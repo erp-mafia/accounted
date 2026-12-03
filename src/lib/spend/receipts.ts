@@ -42,6 +42,13 @@ const EXTENSIONS: Record<string, string> = {
   'image/heif': 'heif',
 }
 
+/**
+ * One receipt download, body included. safeFetch leaves the timeout to the
+ * caller; without one a stalled download would hold the run, and its lease,
+ * until the function is stopped.
+ */
+export const RECEIPT_DOWNLOAD_TIMEOUT_MS = 30_000
+
 function fileName(file: SpendFile, index: number): string {
   if (file.name) return file.name
   return `kvitto-${index + 1}.${EXTENSIONS[file.contentType] ?? 'bin'}`
@@ -62,7 +69,12 @@ export async function storeSpendReceipts(
 
     let bytes: Buffer | null
     try {
-      const response = await safeFetch(file.downloadUrl, { method: 'GET', cache: 'no-store' }, {}, deps)
+      const response = await safeFetch(
+        file.downloadUrl,
+        { method: 'GET', cache: 'no-store', signal: AbortSignal.timeout(RECEIPT_DOWNLOAD_TIMEOUT_MS) },
+        {},
+        deps,
+      )
       if (!response.ok) return { ok: false, permanent: false, reason: 'download_failed', fileName: name, documentIds }
       bytes = await readBodyWithCap(response, MAX_DOCUMENT_SIZE)
     } catch {

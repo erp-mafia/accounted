@@ -91,6 +91,24 @@ describe('GET /api/spend/cron', () => {
     expect(body).toMatchObject({ success: true, connections: 2, received: 3, rejected: 1, failed: 0, deferred: 0, errors: 0 })
   })
 
+  it('takes the connections waiting longest first, and at most 200 a tick', async () => {
+    // Stored newest first, so only the read's own order puts the oldest first.
+    h.db.tables.spend_connections = Array.from({ length: 205 }, (_, i) => ({
+      id: `c-${String(205 - i).padStart(3, '0')}`,
+      company_id: `company-${i}`,
+      status: 'active',
+      next_run_at: new Date(Date.UTC(2026, 0, 1, 0, 205 - i)).toISOString(),
+      lease_until: '1970-01-01T00:00:00.000Z',
+    }))
+    h.sync.mockImplementation(async (_db: unknown, id: string) => synced(id))
+    const body = await (await GET(request())).json()
+    const ids = h.sync.mock.calls.map((call) => call[1] as string)
+    expect(body).toMatchObject({ connections: 200 })
+    expect(ids).toHaveLength(200)
+    expect(ids.slice(0, 3)).toEqual(['c-001', 'c-002', 'c-003'])
+    expect(ids).not.toContain('c-201')
+  })
+
   it('keeps going when one connection throws, and counts a failed sync', async () => {
     h.sync.mockImplementation(async (_db: unknown, id: string) => {
       if (id === 'due') throw new Error('boom')
@@ -142,6 +160,30 @@ describe('GET /api/spend/cron', () => {
       const body = await (await GET(request())).json()
       expect(body).toMatchObject({ success: true, revocations: { revoked: 1, failed: 0 } })
       expect(fetchImpl).toHaveBeenCalledTimes(1)
+      expect(h.db.tables.spend_connections.find((row) => row.id === 'ended')!.connection_handle).toBeNull()
+    } finally {
+      setSpendConnectDepsForTesting({})
+    }
+  })
+
+  it('ends owed grants at Connect first, so a tick whose expenses take the whole budget still ends them', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-10-17T10:00:00Z'))
+    h.sync.mockImplementation(async (_db: unknown, id: string) => {
+      // Every connection's expenses take four minutes: the budget is gone after the first.
+      vi.setSystemTime(new Date('2026-10-17T10:04:00Z'))
+      return synced(id, 1)
+    })
+    const handle = 'spd_' + 'h'.repeat(40)
+    Object.assign(h.db.tables.spend_connections.find((row) => row.id === 'ended')!, { connection_handle: handle, ended_at: '2026-10-17T09:00:00Z' })
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ disconnected: true }), { status: 200 }))
+    setSpendConnectDepsForTesting({
+      config: { baseUrl: 'https://connect.example.se', key: 'gnubok_ck_test_key_value_123456' },
+      fetch: fetchImpl as unknown as typeof fetch,
+    })
+    try {
+      const body = await (await GET(request())).json()
+      expect(body).toMatchObject({ revocations: { revoked: 1, failed: 0 }, deferred: 1 })
       expect(h.db.tables.spend_connections.find((row) => row.id === 'ended')!.connection_handle).toBeNull()
     } finally {
       setSpendConnectDepsForTesting({})

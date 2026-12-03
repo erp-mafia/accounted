@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
@@ -18,7 +18,7 @@ import {
   SettingsRowNote,
   SettingsSectionHeader,
 } from '@/components/settings/SettingsRows'
-import { useSpendHealthText } from '@/components/spend/reason-text'
+import { useSpendFetchToast, useSpendHealthText, type SpendFetchResultJson } from '@/components/spend/reason-text'
 import type { SpendConnectionJson, SpendProviderJson, SpendSettingsJson } from '@/components/spend/types'
 import { loadBasCatalog, type CatalogAccount } from '@/lib/bookkeeping/bas-catalog-client'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
@@ -51,6 +51,8 @@ export function SpendSettingsContent() {
   const { dialogProps, confirm } = useDestructiveConfirm()
   const [connections, setConnections] = useState<SpendConnectionJson[] | null>(null)
   const [available, setAvailable] = useState(true)
+  /** The connections could not be read: not the same as an installation without Kortköp. */
+  const [connectionsFailed, setConnectionsFailed] = useState(false)
   const [providers, setProviders] = useState<SpendProviderJson[] | null>(null)
   const [providersError, setProvidersError] = useState<string | null>(null)
   const [connecting, setConnecting] = useState<string | null>(null)
@@ -58,12 +60,21 @@ export function SpendSettingsContent() {
   const [apiKey, setApiKey] = useState('')
 
   const load = useCallback(async () => {
+    let connectionsRead = false
     try {
       const res = await fetch('/api/spend/connections')
       const json = (await res.json()) as { data?: { connections: SpendConnectionJson[]; available: boolean } }
-      setConnections(json.data?.connections ?? [])
-      setAvailable(json.data?.available ?? false)
-      if (!json.data?.available) return
+      // Only an answer says whether Kortköp is available here; a failed read offers Retry.
+      if (!res.ok || !json.data) {
+        setConnectionsFailed(true)
+        setConnections((current) => current ?? [])
+        return
+      }
+      connectionsRead = true
+      setConnectionsFailed(false)
+      setConnections(json.data.connections)
+      setAvailable(json.data.available)
+      if (!json.data.available) return
       const providersRes = await fetch('/api/spend/providers')
       const providersJson = await providersRes.json()
       if (!providersRes.ok) {
@@ -75,7 +86,8 @@ export function SpendSettingsContent() {
       setProviders((providersJson.data?.providers ?? []) as SpendProviderJson[])
     } catch {
       setConnections((current) => current ?? [])
-      setProvidersError(t('providers_failed'))
+      if (!connectionsRead) setConnectionsFailed(true)
+      else setProvidersError(t('providers_failed'))
     }
   }, [errorLocale, t])
 
@@ -156,8 +168,16 @@ export function SpendSettingsContent() {
         confirmLabel: t('disconnect_confirm'),
       },
       async () => {
-        const res = await fetch(`/api/spend/connections/${connection.id}/disconnect`, { method: 'POST' })
-        const json = await res.json()
+        // The action owns its error feedback: a request that never answers, or answers unreadably, says so too.
+        let res: Response
+        let json: { error?: unknown }
+        try {
+          res = await fetch(`/api/spend/connections/${connection.id}/disconnect`, { method: 'POST' })
+          json = await res.json()
+        } catch (err) {
+          toast({ title: t('disconnect_failed'), variant: 'destructive' })
+          throw err
+        }
         if (!res.ok || json.error) {
           toast({ title: t('disconnect_failed'), description: getErrorMessage(json, { statusCode: res.status, locale: errorLocale }), variant: 'destructive' })
           throw new Error('disconnect failed')
@@ -177,6 +197,17 @@ export function SpendSettingsContent() {
           <Skeleton className="h-12 w-full" />
           <Skeleton className="h-12 w-full" />
         </div>
+      ) : connectionsFailed ? (
+        <SettingsGroup>
+          <SettingsRow label={t('unavailable_label')}>
+            <SettingsRowNote>{t('load_failed')}</SettingsRowNote>
+            <SettingsRowEnd>
+              <Button variant="outline" onClick={() => void load()}>
+                {t('retry')}
+              </Button>
+            </SettingsRowEnd>
+          </SettingsRow>
+        </SettingsGroup>
       ) : !available ? (
         <SettingsGroup>
           <SettingsRow label={t('unavailable_label')}>
@@ -315,14 +346,20 @@ function ConnectionSettings({
   const t = useTranslations('spend')
   const errorLocale = useLocale() as ErrorLocale
   const { toast } = useToast()
+  const fetchToast = useSpendFetchToast()
   const { accounts } = useAccounts()
   const [catalog, setCatalog] = useState<CatalogAccount[]>([])
   const [draft, setDraft] = useState<SpendSettingsJson>(connection.resolved_settings)
   const [saving, setSaving] = useState(false)
   const [fetching, setFetching] = useState(false)
 
+  // The saved settings the form started from. A refresh (Hämta nu, another
+  // save) moves an untouched form along and keeps what the person is editing.
+  const savedRef = useRef(connection.resolved_settings)
   useEffect(() => {
-    setDraft(connection.resolved_settings)
+    const before = savedRef.current
+    savedRef.current = connection.resolved_settings
+    setDraft((current) => (JSON.stringify(current) === JSON.stringify(before) ? connection.resolved_settings : current))
   }, [connection.resolved_settings])
 
   useEffect(() => {
@@ -363,11 +400,7 @@ function ConnectionSettings({
         toast({ title: t('fetch_failed'), description: getErrorMessage(json, { statusCode: res.status, locale: errorLocale }), variant: 'destructive' })
         return
       }
-      const results = (json.data?.results ?? []) as Array<{ status: string; received: number; errorCode?: string }>
-      const failed = results.find((r) => r.status === 'failed')
-      const received = results.reduce((sum, r) => sum + r.received, 0)
-      if (failed) toast({ title: t('fetch_failed'), description: healthText(failed.errorCode ?? null), variant: 'destructive' })
-      else toast({ title: received > 0 ? t('fetch_done', { count: received }) : t('fetch_nothing') })
+      fetchToast((json.data?.results ?? []) as SpendFetchResultJson[])
       onSaved()
     } catch {
       toast({ title: t('fetch_failed'), variant: 'destructive' })
@@ -399,6 +432,8 @@ function ConnectionSettings({
         return
       }
       toast({ title: t('saved_toast', { count: json.data?.reevaluated_items ?? 0 }) })
+      // The form takes what was saved, another person's change to the other account included.
+      if (json.data?.settings) setDraft(json.data.settings as SpendSettingsJson)
       onSaved()
     } catch {
       toast({ title: t('save_failed'), variant: 'destructive' })

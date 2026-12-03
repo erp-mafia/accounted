@@ -14,6 +14,7 @@ import { mappingVersion } from '@/lib/posting/mapping-version'
 import { postingPort } from '@/lib/posting/port'
 import type { BusinessEventDraft } from '@/lib/posting/types'
 import type { CreateJournalEntryInput, JournalEntry } from '@/types'
+import { linkedEntryCancelled } from './claims'
 import { buildSpendItemEntry, evaluateSpendExpense, spendItemDescription, spendItemNotes } from './evaluate'
 import { loadSpendCompanyContext } from './master-data'
 import { resolveSpendSettings } from './settings'
@@ -56,28 +57,67 @@ export interface BookSpendItemResult {
   linked_documents: number
 }
 
+/** The expense as stored (status as written, not normalized) and its connection; 'failed' when a read did not answer. */
 async function loadItem(
   ctx: OperationContext,
   itemId: string,
-): Promise<{ item: SpendItemRow; connection: Pick<SpendConnectionRow, 'id' | 'provider' | 'provider_name' | 'settings' | 'status'> } | null> {
-  const { data: item } = await ctx.supabase
+): Promise<{ item: SpendItemRow; connection: Pick<SpendConnectionRow, 'id' | 'provider' | 'provider_name' | 'settings' | 'status'> } | null | 'failed'> {
+  const { data: item, error: itemError } = await ctx.supabase
     .from('spend_items')
     .select(`${SPEND_ITEM_SUMMARY_COLUMNS}, expense`)
     .eq('id', itemId)
     .eq('company_id', ctx.companyId)
     .maybeSingle()
+  // A failed read is not a missing expense.
+  if (itemError) {
+    ctx.log.error('spend item read for booking failed', itemError, { itemId })
+    return 'failed'
+  }
   if (!item) return null
-  const { data: connection } = await ctx.supabase
+  const { data: connection, error: connectionError } = await ctx.supabase
     .from('spend_connections')
     .select('id, provider, provider_name, settings, status')
     .eq('id', (item as { connection_id: string }).connection_id)
     .eq('company_id', ctx.companyId)
     .maybeSingle()
+  if (connectionError) {
+    ctx.log.error('spend connection read for booking failed', connectionError, { itemId })
+    return 'failed'
+  }
   if (!connection) return null
   return {
-    item: normalizeItemSummary(item as unknown as SpendItemRow),
+    item: item as unknown as SpendItemRow,
     connection: connection as unknown as Pick<SpendConnectionRow, 'id' | 'provider' | 'provider_name' | 'settings' | 'status'>,
   }
+}
+
+/**
+ * A link left behind by a booking that failed after its claim (the draft is
+ * cancelled) is no booking: clear it, only while it still names that draft,
+ * so the expense can be booked. A dry run only reads. Answers whether the
+ * expense is free to book now; 'failed' when that could not be read.
+ */
+async function releaseCancelledClaim(
+  ctx: OperationContext,
+  item: SpendItemRow,
+  options: { dryRun?: boolean },
+): Promise<boolean | 'failed'> {
+  if (!item.journal_entry_id) return true
+  const admin = createServiceClientNoCookies()
+  const cancelled = await linkedEntryCancelled(admin, ctx.companyId, item.journal_entry_id)
+  if (cancelled !== true) return cancelled
+  if (options.dryRun) return true
+  const { error } = await admin
+    .from('spend_items')
+    .update({ journal_entry_id: null })
+    .eq('id', item.id)
+    .eq('journal_entry_id', item.journal_entry_id)
+  if (error) {
+    ctx.log.error('spend item link to a cancelled draft could not be cleared', error, { itemId: item.id, entryId: item.journal_entry_id })
+    return 'failed'
+  }
+  ctx.log.warn('spend item link to a cancelled draft cleared before booking', { itemId: item.id, entryId: item.journal_entry_id })
+  return true
 }
 
 /** Link the expense's receipts to the committed verifikat. Never throws: a missing underlag surfaces on the worklist. */
@@ -132,10 +172,14 @@ export async function bookSpendItem(
 ): Promise<OperationOutcome<BookSpendItemResult>> {
   const { supabase, companyId, userId, log } = ctx
   const loaded = await loadItem(ctx, input.item_id)
+  if (loaded === 'failed') return { ok: false, code: 'SPEND_READ_FAILED' }
   if (!loaded) return { ok: false, code: 'SPEND_ITEM_NOT_FOUND', details: { item_id: input.item_id } }
-  const { item, connection } = loaded
+  const { connection } = loaded
 
-  if (item.journal_entry_id) return { ok: false, code: 'SPEND_ITEM_ALREADY_BOOKED', details: { journal_entry_id: item.journal_entry_id } }
+  const free = await releaseCancelledClaim(ctx, loaded.item, options)
+  if (free === 'failed') return { ok: false, code: 'SPEND_READ_FAILED' }
+  if (!free) return { ok: false, code: 'SPEND_ITEM_ALREADY_BOOKED', details: { journal_entry_id: loaded.item.journal_entry_id } }
+  const item = normalizeItemSummary({ ...loaded.item, journal_entry_id: null })
   if (item.status === 'rejected' || item.status === 'no_entry') {
     return { ok: false, code: 'SPEND_ITEM_NOT_BOOKABLE', details: { status: item.status, reasons: item.reasons } }
   }
@@ -239,9 +283,20 @@ export async function bookSpendItem(
     return { ok: false, code: 'SPEND_ITEM_BOOKING_FAILED' }
   }
 
+  // A live draft holds the expense's one-live-verifikat index, so a failed
+  // cancel is tried again before it is logged for a person.
   const cancelDraft = async () => {
-    const { error } = await supabase.from('journal_entries').update({ status: 'cancelled' }).eq('id', draft.id).eq('status', 'draft')
-    if (error) log.error('spend item draft cleanup failed', error, { entryId: draft.id })
+    const cancel = async () => (await supabase.from('journal_entries').update({ status: 'cancelled' }).eq('id', draft.id).eq('status', 'draft')).error
+    const error = (await cancel()) && (await cancel())
+    if (error) log.error('spend item draft cleanup failed; the draft holds the expense until it is cancelled', error, { entryId: draft.id })
+  }
+  // Reads count a linked expense as booked (normalizeItemSummary): the unlink
+  // is tried twice and a failure is logged, never silent. A link that stays
+  // names a cancelled draft, which the next booking clears (releaseCancelledClaim).
+  const unlinkDraft = async () => {
+    const unlink = async () => (await admin.from('spend_items').update({ journal_entry_id: null }).eq('id', item.id).eq('journal_entry_id', draft.id)).error
+    const error = (await unlink()) && (await unlink())
+    if (error) log.error('spend item unlink after a failed booking failed; it points at a cancelled draft', error, { itemId: item.id, entryId: draft.id })
   }
 
   const { data: claimed, error: claimError } = await admin
@@ -253,11 +308,15 @@ export async function bookSpendItem(
     .eq('raw_sha256', item.raw_sha256)
     .select('id')
   if (claimError || !claimed || claimed.length === 0) {
-    await cancelDraft()
     if (claimError) {
+      // An error does not prove the claim did not apply (its answer can be
+      // lost): unlink this draft first, as after a failed commit.
       log.error('spend item claim failed', claimError, { itemId: item.id })
+      await unlinkDraft()
+      await cancelDraft()
       return { ok: false, code: 'SPEND_ITEM_BOOKING_FAILED' }
     }
+    await cancelDraft()
     // Booked by someone else, or replaced by a newer export, since our read.
     const { data: now } = await admin.from('spend_items').select('journal_entry_id, raw_sha256').eq('id', item.id).maybeSingle()
     const current = now as { journal_entry_id: string | null; raw_sha256: string } | null
@@ -280,11 +339,7 @@ export async function bookSpendItem(
       log.warn('spend item commit answered an error but the verifikat is posted', { itemId: item.id, entryId: draft.id })
       committed = landed as JournalEntry
     } else {
-      // Reads count a linked expense as booked (normalizeItemSummary): the
-      // unlink is tried twice and a failure is logged, never silent.
-      const unlink = async () => (await admin.from('spend_items').update({ journal_entry_id: null }).eq('id', item.id).eq('journal_entry_id', draft.id)).error
-      const unlinkError = (await unlink()) && (await unlink())
-      if (unlinkError) log.error('spend item unlink after a failed commit failed; it points at a cancelled draft', unlinkError, { itemId: item.id, entryId: draft.id })
+      await unlinkDraft()
       await cancelDraft()
       if (isBookkeepingError(err)) return { ok: false, code: 'SPEND_ITEM_BOOKING_FAILED', error: err }
       log.error('spend item commit failed', err as Error, { itemId: item.id, entryId: draft.id })
@@ -331,7 +386,8 @@ export async function bookSpendItem(
 export const SPEND_BOOK_BATCH_MAX = 50
 
 export interface BookSpendItemsResult {
-  booked: Array<{ item_id: string } & BookSpendItemResult>
+  /** `warnings`: the codes of what the booking of that expense left for a person (a receipt that could not be linked). */
+  booked: Array<{ item_id: string; warnings?: string[] } & BookSpendItemResult>
   failed: Array<{ item_id: string; code: string }>
 }
 
@@ -378,20 +434,33 @@ export async function bookSpendItems(
   if (options.dryRun) {
     // The total is what the verifikat will post, reverse-charge lines
     // included, so an unattended ceiling prices the batch as it books. Each
-    // entry names the version it previews, for the approval to pin.
+    // entry names the version it previews, for the approval to pin. An
+    // expense the live checks refuse now (a period locked since it arrived)
+    // is named in `refused` with its code, never priced or pinned.
     const previews: Array<{ item_id: string; total_debit: number; raw_sha256: string }> = []
+    const refused: Array<{ item_id: string; code: string }> = []
     for (const row of bookable) {
-      const preview = await bookSpendItem(ctx, single(row.id), { dryRun: true })
+      let preview: OperationOutcome<BookSpendItemResult>
+      try {
+        preview = await bookSpendItem(ctx, single(row.id), { dryRun: true })
+      } catch (err) {
+        // As in the live loop: one expense that cannot be read is reported, the rest are previewed.
+        ctx.log.error('spend batch preview of one expense failed', err as Error, { itemId: row.id })
+        refused.push({ item_id: row.id, code: 'SPEND_ITEM_BOOKING_FAILED' })
+        continue
+      }
       if (preview.ok && preview.dryRun) {
         const entry = preview.preview.journal_entry as { total_debit?: number } | undefined
         previews.push({ item_id: row.id, total_debit: entry?.total_debit ?? 0, raw_sha256: String(preview.preview.raw_sha256) })
+      } else if (!preview.ok) {
+        refused.push({ item_id: row.id, code: preview.code })
       }
     }
     const totalDebit = roundOre(sumOre(previews.map((p) => p.total_debit)))
     return {
       ok: true,
       dryRun: true,
-      preview: { item_ids: previews.map((p) => p.item_id), skipped, total_debit: totalDebit, entries: previews },
+      preview: { item_ids: previews.map((p) => p.item_id), skipped, refused, total_debit: totalDebit, entries: previews },
     }
   }
   const result: BookSpendItemsResult = {
@@ -401,6 +470,7 @@ export async function bookSpendItems(
       ...unpinned.map((row) => ({ item_id: row.id, code: 'SPEND_ITEM_CHANGED' })),
     ],
   }
+  const warnings: OperationWarning[] = []
   for (const row of bookable) {
     let outcome: OperationOutcome<BookSpendItemResult>
     try {
@@ -411,8 +481,14 @@ export async function bookSpendItems(
       result.failed.push({ item_id: row.id, code: 'SPEND_ITEM_BOOKING_FAILED' })
       continue
     }
-    if (outcome.ok && !outcome.dryRun) result.booked.push({ item_id: row.id, ...outcome.data })
-    else if (!outcome.ok) result.failed.push({ item_id: row.id, code: outcome.code })
+    if (outcome.ok && !outcome.dryRun) {
+      // A voucher whose receipt could not be linked stays booked, and says so with its expense.
+      const codes = (outcome.warnings ?? []).map((warning) => warning.code)
+      result.booked.push({ item_id: row.id, ...outcome.data, ...(codes.length > 0 ? { warnings: codes } : {}) })
+      for (const warning of outcome.warnings ?? []) {
+        if (!warnings.some((w) => w.code === warning.code)) warnings.push(warning)
+      }
+    } else if (!outcome.ok) result.failed.push({ item_id: row.id, code: outcome.code })
   }
-  return { ok: true, created: result.booked.length > 0, data: result }
+  return { ok: true, created: result.booked.length > 0, data: result, ...(warnings.length > 0 ? { warnings } : {}) }
 }

@@ -37,7 +37,14 @@ export async function GET(request: Request) {
   if (state.length < 16 || result.length < 16 || state.length > 200 || result.length > 256) {
     return settingsUrl(canonical, 'spend_error=SPEND_CONNECT_INVALID')
   }
-  const pending = await findPendingSpendConnection(state)
+  let pending: Awaited<ReturnType<typeof findPendingSpendConnection>>
+  try {
+    pending = await findPendingSpendConnection(state)
+  } catch (err) {
+    // Not an expired attempt: the person may simply try again.
+    log.error('spend pending connection read failed on return', err as Error)
+    return settingsUrl(canonical, 'spend_error=SPEND_CONNECT_FAILED')
+  }
   if (!pending || !pending.created_by) return settingsUrl(canonical, 'spend_error=SPEND_CONNECT_EXPIRED')
 
   // The stored origin is re-validated: the app or a registered brand domain, never an arbitrary URL.

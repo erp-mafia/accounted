@@ -99,8 +99,13 @@ export async function buildSpendMasterData(
     for (const dimension of (dimensionRows ?? []) as Array<{ id: string; sie_dim_no: number; name: string }>) {
       const values = valueRows
         .filter((value) => value.dimension_id === dimension.id)
-        .map((value) => ({ code: value.code, name: (value.name || value.code).slice(0, 200) }))
-      dimensions.push({ code: String(dimension.sie_dim_no), name: (dimension.name || String(dimension.sie_dim_no)).slice(0, 100), values })
+        // A blank name is no name: Connect requires one, so the code stands in.
+        .map((value) => ({ code: value.code, name: ((value.name ?? '').trim() || value.code).slice(0, 200) }))
+      dimensions.push({
+        code: String(dimension.sie_dim_no),
+        name: ((dimension.name ?? '').trim() || String(dimension.sie_dim_no)).slice(0, 100),
+        values,
+      })
     }
   }
 

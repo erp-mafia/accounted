@@ -82,6 +82,36 @@ function connectFetch(routes: Record<string, Handler>) {
   return fetchImpl
 }
 
+/** The Connect paths a stand-in was called on, in order. */
+const pathsOf = (fetchImpl: ReturnType<typeof connectFetch>) => fetchImpl.mock.calls.map((call) => new URL(call[0] as string).pathname)
+
+/** The fake client with one table answering every read with a database error. */
+function failingTable(table: string) {
+  const failing: Record<string, unknown> = {}
+  for (const method of ['select', 'eq', 'neq', 'is', 'in', 'lt', 'lte', 'gte', 'order', 'range', 'limit', 'maybeSingle', 'single']) {
+    failing[method] = () => failing
+  }
+  failing.then = (resolve: (value: unknown) => void) => resolve({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+  return { from: (name: string) => (name === table ? failing : h.db.client.from(name)) } as never
+}
+
+/** The fake client with the first update of one table preceded by `before`, to stage a race. */
+function beforeFirstUpdate(table: string, before: (patch: Record<string, unknown>) => boolean) {
+  let fired = false
+  return {
+    from: (name: string) => {
+      const builder = h.db.client.from(name) as Record<string, (value: Record<string, unknown>) => unknown>
+      if (name !== table || fired) return builder
+      const original = builder.update
+      builder.update = (value) => {
+        if (!fired && before(value)) fired = true
+        return original(value)
+      }
+      return builder
+    },
+  }
+}
+
 function connectionAnswer(overrides: Record<string, unknown> = {}) {
   return {
     connectionHandle: HANDLE,
@@ -398,10 +428,16 @@ describe('finishing the consent round trip', () => {
     expect(h.db.tables.spend_connections[0].status).toBe('connecting')
   })
 
+  it('a pending attempt that cannot be read is no expired one: the lookup fails', async () => {
+    h.db.tables.spend_connections.push(pendingRow())
+    h.admin.mockImplementation(() => failingTable('spend_connections'))
+    await expect(findPendingSpendConnection(STATE)).rejects.toThrow('spend pending connection read failed')
+  })
+
   it('activates the pending row with the handle Connect gives, and the same state cannot finish twice', async () => {
     const pending = pendingRow()
     h.db.tables.spend_connections.push({ ...pending })
-    connectFetch({
+    const fetchImpl = connectFetch({
       '/complete': (body) => {
         expect(body).toEqual({ state: STATE, result: RESULT })
         return json(connectionAnswer())
@@ -430,6 +466,27 @@ describe('finishing the consent round trip', () => {
     })
     // The repeated return got the live handle back: it is never ended at Connect.
     expect(h.db.tables.spend_connections[0]).toMatchObject({ status: 'active', connection_handle: HANDLE })
+    expect(pathsOf(fetchImpl)).toEqual(['/api/connect/spend/complete', '/api/connect/spend/complete'])
+  })
+
+  it('keeps a newer attempt that replaced the row while Connect answered for another company', async () => {
+    const pending = pendingRow()
+    h.db.tables.spend_connections.push({ ...pending })
+    const newerState = sha256Hex('n'.repeat(43))
+    connectFetch({
+      '/complete': () => {
+        // The person starts again while this return waits for Connect.
+        h.db.tables.spend_connections[0].pending_state_sha256 = newerState
+        return json(connectionAnswer({ providerOrgNumber: '5560001111' }))
+      },
+      '/disconnect': () => json({ disconnected: true }),
+    })
+    expect(await completeSpendConnectReturn(pending as never, { state: STATE, result: RESULT }, log)).toEqual({
+      ok: false,
+      code: 'SPEND_COMPANY_MISMATCH',
+    })
+    expect(h.db.tables.spend_connections).toHaveLength(1)
+    expect(h.db.tables.spend_connections[0]).toMatchObject({ status: 'connecting', pending_state_sha256: newerState })
   })
 
   it('releases the grant at Connect when the consent window closed while Connect answered, and stores nothing', async () => {
@@ -583,23 +640,24 @@ describe('connecting with an API key', () => {
   })
 
   it('releases the new handle at Connect when another connect stored the provider first', async () => {
+    const winner = 'spd_' + 'w'.repeat(40)
+    const released: string[] = []
     const fetchImpl = connectFetch({
       '/connect-key': () => {
-        // Another request finishes connecting between our check and our insert.
-        h.db.tables.spend_connections.push(connectionRow({ id: 'conn-other' }))
+        // Another request finishes connecting between our check and our insert, with its own grant.
+        h.db.tables.spend_connections.push(connectionRow({ id: 'conn-other', connection_handle: winner }))
         return json(connectionAnswer({ mode: 'api_key' }))
       },
       '/disconnect': (_body, headers) => {
-        expect(headers['X-Connector-Connection']).toBe(HANDLE)
+        released.push(headers['X-Connector-Connection'])
         return json({ disconnected: true })
       },
     })
     expect(await connectSpendWithApiKey(ctx(), { provider: 'pleo', api_key: API_KEY })).toEqual({ ok: false, code: 'SPEND_ALREADY_CONNECTED' })
-    expect(fetchImpl.mock.calls.map((call) => new URL(call[0] as string).pathname)).toEqual([
-      '/api/connect/spend/connect-key',
-      '/api/connect/spend/disconnect',
-    ])
-    expect(h.db.tables.spend_connections.map((row) => row.id)).toEqual(['conn-other'])
+    expect(pathsOf(fetchImpl)).toEqual(['/api/connect/spend/connect-key', '/api/connect/spend/disconnect'])
+    // Only the losing grant is ended; the winner keeps its own.
+    expect(released).toEqual([HANDLE])
+    expect(h.db.tables.spend_connections).toEqual([expect.objectContaining({ id: 'conn-other', connection_handle: winner })])
   })
 })
 
@@ -658,6 +716,42 @@ describe('disconnecting', () => {
     })
     expect(fetchImpl).toHaveBeenCalledTimes(1)
     expect(h.db.tables.spend_connections[0]).toMatchObject({ status: 'disconnected', connection_handle: null })
+  })
+
+  it('ends the grant a consent return stored while the disconnect read the row, instead of dropping it unrevoked', async () => {
+    h.db.tables.spend_connections[0] = pendingRow()
+    const fetchImpl = connectFetch({ '/disconnect': () => json({ disconnected: true }) })
+    // The return activates the row after the disconnect read it without a handle.
+    const racing = beforeFirstUpdate('spend_connections', (patch) => {
+      if (patch.status !== 'disconnected') return false
+      Object.assign(h.db.tables.spend_connections[0], { status: 'active', connection_handle: HANDLE, pending_state_sha256: null })
+      return true
+    })
+    h.admin.mockImplementation(() => racing)
+    expect(await disconnectSpendConnection(ctx(), { connection_id: 'conn-1' })).toEqual({
+      ok: true,
+      data: { connection_id: 'conn-1', status: 'disconnected' },
+    })
+    expect(pathsOf(fetchImpl)).toEqual(['/api/connect/spend/disconnect'])
+    expect(h.db.tables.spend_connections[0]).toMatchObject({ status: 'disconnected', connection_handle: null })
+  })
+
+  it('a connection that cannot be read is no missing one, and nothing is ended', async () => {
+    const fetchImpl = connectFetch({})
+    expect(await disconnectSpendConnection({ ...ctx(), supabase: failingTable('spend_connections') }, { connection_id: 'conn-1' })).toEqual({
+      ok: false,
+      code: 'SPEND_DISCONNECT_FAILED',
+    })
+    expect(fetchImpl).not.toHaveBeenCalled()
+    expect(h.db.tables.spend_connections[0].status).toBe('active')
+  })
+
+  it('makes an end still owed at Connect due for the next retry at once', async () => {
+    h.db.tables.spend_connections[0].next_run_at = '2999-01-01T00:00:00Z'
+    connectFetch({ '/disconnect': () => { throw new TypeError('fetch failed') } })
+    await disconnectSpendConnection(ctx(), { connection_id: 'conn-1' })
+    expect(h.db.tables.spend_connections[0]).toMatchObject({ status: 'disconnected', connection_handle: HANDLE })
+    expect(Date.parse(h.db.tables.spend_connections[0].next_run_at as string)).toBeLessThanOrEqual(Date.now())
   })
 
   it("previews without calling Connect, and refuses another company's connection", async () => {
@@ -801,6 +895,14 @@ describe('settings', () => {
     expect(h.admin).not.toHaveBeenCalled()
     expect(h.db.updates).toEqual([])
   })
+
+  it('a connection that cannot be read is no missing one: the save fails and nothing is written', async () => {
+    expect(await updateSpendSettings({ ...ctx(), supabase: failingTable('spend_connections') }, { connection_id: 'conn-1', settings: { wallet_account: null } })).toEqual({
+      ok: false,
+      code: 'SPEND_SETTINGS_FAILED',
+    })
+    expect(h.db.updates).toEqual([])
+  })
 })
 
 describe('reads', () => {
@@ -840,6 +942,19 @@ describe('reads', () => {
     expect(await listSpendItems(ctx('company-2'), {})).toMatchObject({ ok: true, data: { total: 0, items: [] } })
   })
 
+  it('lists the newest expenses first and pages them, counting every one', async () => {
+    h.db.tables.spend_items.push(
+      itemRow({ id: 'item-old', external_id: 'exp-old', expense_date: '2026-10-01' }),
+      itemRow({ id: 'item-new', external_id: 'exp-new', expense_date: '2026-10-09' }),
+      itemRow({ id: 'item-mid', external_id: 'exp-mid', expense_date: '2026-10-05' }),
+    )
+    const first = await listSpendItems(ctx(), { limit: 2 })
+    const second = await listSpendItems(ctx(), { limit: 2, offset: 2 })
+    if (!first.ok || first.dryRun || !second.ok || second.dryRun) throw new Error('expected data')
+    expect(first.data).toMatchObject({ total: 3, items: [{ id: 'item-new' }, { id: 'item-mid' }] })
+    expect(second.data).toMatchObject({ total: 3, items: [{ id: 'item-old' }] })
+  })
+
   it('counts an expense with a verifikat as booked, also when its status was not written after the commit', async () => {
     h.db.tables.spend_items.push(
       itemRow({ status: 'ready', journal_entry_id: 'je-1' }),
@@ -857,6 +972,28 @@ describe('reads', () => {
     h.db.tables.spend_items.push(itemRow())
     expect(await getSpendItem(ctx(), { item_id: 'nope' })).toEqual({ ok: false, code: 'SPEND_ITEM_NOT_FOUND', details: { item_id: 'nope' } })
     expect(await getSpendItem(ctx('company-2'), { item_id: 'item-1' })).toMatchObject({ ok: false, code: 'SPEND_ITEM_NOT_FOUND' })
+  })
+
+  it('answers an expense or a connection that cannot be read as a read failure, not as missing', async () => {
+    h.db.tables.spend_connections.push(connectionRow())
+    h.db.tables.spend_items.push(itemRow())
+    expect(await getSpendItem({ ...ctx(), supabase: failingTable('spend_items') }, { item_id: 'item-1' })).toEqual({ ok: false, code: 'SPEND_READ_FAILED' })
+    expect(await getSpendItem({ ...ctx(), supabase: failingTable('spend_connections') }, { item_id: 'item-1' })).toEqual({ ok: false, code: 'SPEND_READ_FAILED' })
+  })
+
+  it('reads an expense linked to a draft a failed booking cancelled as waiting, with the verifikat it books as', async () => {
+    h.db.tables.spend_connections.push(connectionRow())
+    h.db.tables.spend_items.push(itemRow({ journal_entry_id: 'je-cancelled' }), itemRow({ id: 'item-2', external_id: 'exp-2', journal_entry_id: 'je-posted' }))
+    h.db.tables.journal_entries = [
+      { id: 'je-cancelled', company_id: COMPANY, status: 'cancelled' },
+      { id: 'je-posted', company_id: COMPANY, status: 'posted' },
+    ]
+    const stale = await getSpendItem(ctx(), { item_id: 'item-1' })
+    if (!stale.ok || stale.dryRun) throw new Error('expected data')
+    expect(stale.data.item).toMatchObject({ status: 'ready', journal_entry_id: null })
+    expect(stale.data.proposal.lines.length).toBeGreaterThan(0)
+    // A posted verifikat is the booking.
+    expect(await getSpendItem(ctx(), { item_id: 'item-2' })).toMatchObject({ ok: true, data: { item: { status: 'booked', journal_entry_id: 'je-posted' } } })
   })
 
   it('shows a ready expense with the verifikat it books as', async () => {
@@ -971,6 +1108,37 @@ describe('owed revocations', () => {
     expect(await retryOwedSpendRevocations(log, { deadlineMs: Date.now() - 1 })).toEqual({ revoked: 0, failed: 0 })
     expect(late).not.toHaveBeenCalled()
   })
+
+  it.each([
+    ['a bare 401 from a proxy', () => new Response('Unauthorized', { status: 401 })],
+    ['a gateway page in place of the route', () => new Response('<html>Not Found</html>', { status: 404 })],
+    ['an answer in the wrong shape', () => json({ ok: true })],
+  ])('keeps every handle and stops on an answer Connect did not give itself (%s)', async (_name, answer) => {
+    h.db.tables.spend_connections.push(
+      connectionRow({ id: 'conn-a', status: 'disconnected', ended_at: '2026-10-17T10:00:00Z', connection_handle: HANDLE }),
+      connectionRow({ id: 'conn-b', provider: 'other', status: 'disconnected', ended_at: '2026-10-17T10:01:00Z', connection_handle: HANDLE }),
+    )
+    const fetchImpl = connectFetch({ '/disconnect': answer })
+    expect(await retryOwedSpendRevocations(log)).toEqual({ revoked: 0, failed: 1 })
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    expect(h.db.tables.spend_connections.map((row) => row.connection_handle)).toEqual([HANDLE, HANDLE])
+  })
+
+  it('lets one that keeps failing for now wait its turn, so the others are tried meanwhile', async () => {
+    const failing = 'spd_' + 'f'.repeat(40)
+    h.db.tables.spend_connections.push(
+      connectionRow({ id: 'conn-failing', status: 'disconnected', ended_at: '2026-10-17T10:00:00Z', connection_handle: failing }),
+      // Failed for now a few minutes ago: not due yet.
+      connectionRow({ id: 'conn-waiting', provider: 'other', status: 'disconnected', next_run_at: '2999-01-01T00:00:00Z', connection_handle: HANDLE }),
+    )
+    const fetchImpl = connectFetch({ '/disconnect': () => json({ error: 'busy', code: 'CONNECTOR_SPEND_PROVIDER_ERROR', retryable: true }, 503) })
+    expect(await retryOwedSpendRevocations(log)).toEqual({ revoked: 0, failed: 1 })
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    const failed = h.db.tables.spend_connections.find((row) => row.id === 'conn-failing')!
+    expect(failed.connection_handle).toBe(failing)
+    // Its next try waits half an hour: a run in between takes the rows behind it.
+    expect(Date.parse(failed.next_run_at as string)).toBeGreaterThan(Date.now() + 29 * 60 * 1000)
+  })
 })
 
 describe('receiving now', () => {
@@ -996,6 +1164,12 @@ describe('receiving now', () => {
     h.sync.mockClear()
     expect(await fetchSpendNow(ctx(), { connection_id: 'conn-2' })).toMatchObject({ ok: true, data: { results: [{ connectionId: 'conn-2' }] } })
     expect(h.sync).toHaveBeenCalledTimes(1)
+  })
+
+  it('answers active connections that cannot be read as a read failure, not as none', async () => {
+    h.db.tables.spend_connections.push(connectionRow())
+    expect(await fetchSpendNow({ ...ctx(), supabase: failingTable('spend_connections') }, {})).toEqual({ ok: false, code: 'SPEND_READ_FAILED' })
+    expect(h.sync).not.toHaveBeenCalled()
   })
 
   it('refuses the sandbox and a company without an active connection; a dry run names the connections', async () => {

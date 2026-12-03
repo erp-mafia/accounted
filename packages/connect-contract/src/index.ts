@@ -2767,8 +2767,10 @@ export const DELIVERY_START_OPERATIONS = ['methods', 'send'] as const satisfies 
  *
  * - The service holds the integrator credential and the company's grant at
  *   the provider (OAuth tokens, or an API key the provider issued to the
- *   company). The installation never sees either: it keeps the connection
- *   handle `complete` or `connectKey` returned and sends it as
+ *   company). The installation never stores either and never sees OAuth
+ *   tokens or the integrator credential; a company's own API key passes
+ *   through it once, in the `connectKey` request, and is not kept. It keeps
+ *   the connection handle `complete` or `connectKey` returned and sends it as
  *   SPEND_CONNECTION_HEADER. The service keeps only its hash and refuses a
  *   handle bound to another key or company (CONNECTOR_CONNECTION_NOT_OWNED).
  * - Connecting through the provider's consent page is a browser round trip.

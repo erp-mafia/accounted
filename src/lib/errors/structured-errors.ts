@@ -12621,10 +12621,12 @@ const SPEND: Record<string, StructuredErrorEntry> = {
     message_sv: 'Det finns inget räkenskapsår för utgiftens datum. Lägg upp räkenskapsåret och bokför igen.',
     message_en: 'There is no fiscal year for the expense date. Add the fiscal year and book again.',
   },
+  // A commit whose answer was lost may still have posted: the message does
+  // not promise that no verifikat exists, it says where to look first.
   SPEND_ITEM_BOOKING_FAILED: {
     httpStatus: 500,
-    message_sv: 'Utgiften kunde inte bokföras. Inget verifikat skapades.',
-    message_en: 'The expense could not be booked. No journal entry was created.',
+    message_sv: 'Utgiften kunde inte bokföras. Se efter i Kortköp om den står som bokförd innan du försöker igen.',
+    message_en: 'The expense could not be booked. Check in Kortköp whether it shows as booked before you try again.',
   },
 }
 

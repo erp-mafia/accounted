@@ -9,6 +9,7 @@ import { fetchChartVatTreatments } from '@/lib/bookkeeping/chart-vat-treatments'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
 import {
+  SPEND_CONNECT_PROTOCOL_ERROR,
   SPEND_CONNECT_UNCONFIGURED,
   SpendConnectError,
   authorizeSpend,
@@ -19,6 +20,7 @@ import {
   listSpendProviders,
   type SpendConnectDeps,
 } from './connect-client'
+import { linkedEntryCancelled } from './claims'
 import { buildSpendItemEntry, evaluateSpendExpense, spendItemDescription, type SpendReason } from './evaluate'
 import { loadSpendCompanyContext } from './master-data'
 import {
@@ -242,14 +244,19 @@ export async function startSpendConnect(
   }
 }
 
-/** The pending row a returning browser's state belongs to, read with the service role. */
+/**
+ * The pending row a returning browser's state belongs to, read with the
+ * service role. Throws on a failed read: an attempt that cannot be read is
+ * not an expired one.
+ */
 export async function findPendingSpendConnection(state: string): Promise<SpendConnectionServerRow | null> {
-  const { data } = await admin()
+  const { data, error } = await admin()
     .from('spend_connections')
     .select('id, company_id, provider, provider_name, status, created_by, pending_state_sha256, pending_expires_at, pending_return_origin')
     .eq('pending_state_sha256', sha256Hex(state))
     .eq('status', 'connecting')
     .maybeSingle()
+  if (error) throw new Error(`spend pending connection read failed: ${error.message}`)
   return (data as unknown as SpendConnectionServerRow | null) ?? null
 }
 
@@ -298,7 +305,14 @@ export async function completeSpendConnectReturn(
     } catch {
       // the pending row is ended either way
     }
-    await client.from('spend_connections').delete().eq('id', pending.id).eq('status', 'connecting')
+    // Only while the row still holds this attempt's state: a newer attempt
+    // that replaced it while Connect answered keeps its row.
+    await client
+      .from('spend_connections')
+      .delete()
+      .eq('id', pending.id)
+      .eq('status', 'connecting')
+      .eq('pending_state_sha256', sha256Hex(input.state))
     return { ok: false, code: 'SPEND_COMPANY_MISMATCH' }
   }
 
@@ -449,14 +463,34 @@ export async function disconnectSpendConnection(
   input: { connection_id: string },
   options: { dryRun?: boolean } = {},
 ): Promise<OperationOutcome<{ connection_id: string; status: 'disconnected' }>> {
+  const first = await disconnectOnce(ctx, input, options)
+  if (first !== 'handle_changed') return first
+  // A consent return stored a handle after this disconnect read the row:
+  // read it again and end that grant too, never drop it unrevoked.
+  const second = await disconnectOnce(ctx, input, options)
+  if (second !== 'handle_changed') return second
+  ctx.log.error('spend disconnect kept losing to a concurrent write', new Error('handle changed while disconnecting'), { connectionId: input.connection_id })
+  return { ok: false, code: 'SPEND_DISCONNECT_FAILED' }
+}
+
+async function disconnectOnce(
+  ctx: OperationContext,
+  input: { connection_id: string },
+  options: { dryRun?: boolean },
+): Promise<OperationOutcome<{ connection_id: string; status: 'disconnected' }> | 'handle_changed'> {
   // Read through the caller's client: membership is proven by RLS, or by the
   // door for service-role callers.
-  const { data: row } = await ctx.supabase
+  const { data: row, error: readError } = await ctx.supabase
     .from('spend_connections')
     .select('id, status, provider_name, provider_company_name')
     .eq('id', input.connection_id)
     .eq('company_id', ctx.companyId)
     .maybeSingle()
+  // A failed read is not a missing connection: nothing was ended.
+  if (readError) {
+    ctx.log.error('spend connection read for a disconnect failed', readError, { connectionId: input.connection_id })
+    return { ok: false, code: 'SPEND_DISCONNECT_FAILED' }
+  }
   const connection = row as Pick<SpendConnectionRow, 'id' | 'status' | 'provider_name' | 'provider_company_name'> | null
   if (!connection) return { ok: false, code: 'SPEND_CONNECTION_NOT_FOUND', details: { connection_id: input.connection_id } }
   if (connection.status === 'disconnected' && options.dryRun) {
@@ -501,7 +535,7 @@ export async function disconnectSpendConnection(
     }
     return { ok: true, data: { connection_id: connection.id, status: 'disconnected' }, ...(warnings.length ? { warnings } : {}) }
   }
-  const { error } = await admin()
+  const end = admin()
     .from('spend_connections')
     .update({
       status: 'disconnected',
@@ -512,30 +546,51 @@ export async function disconnectSpendConnection(
       ended_at: new Date().toISOString(),
       ended_by: ctx.userId,
       lease_until: new Date(0).toISOString(),
+      // An end still owed at Connect is due for the cron's retry at once.
+      next_run_at: new Date().toISOString(),
     })
     .eq('id', connection.id)
     .eq('company_id', ctx.companyId)
+  // Only over the handle this disconnect saw: one a consent return stored
+  // since is ended too before the row says disconnected.
+  const { data: ended, error } = await (handle ? end.eq('connection_handle', handle) : end.is('connection_handle', null)).select('id')
   if (error) {
     ctx.log.error('spend disconnect failed', error, { connectionId: connection.id })
     return { ok: false, code: 'SPEND_DISCONNECT_FAILED' }
   }
+  if (!ended || ended.length === 0) return 'handle_changed'
   return { ok: true, data: { connection_id: connection.id, status: 'disconnected' }, ...(warnings.length ? { warnings } : {}) }
 }
 
 /** How many owed revocations one cron run retries. */
 const REVOCATION_RETRY_BATCH = 20
 
+/** How long an owed revocation that failed for now waits before its next try; the others are tried meanwhile. */
+const REVOCATION_RETRY_MS = 30 * 60 * 1000
+
 /** Answers about the installation itself (no key, a key without the scope): no handle can be ended until a person acts. */
 const INSTALLATION_CODES = new Set([SPEND_CONNECT_UNCONFIGURED, 'CONNECTOR_SCOPE_MISSING', 'CONNECTOR_KEY_INVALID', 'CONNECTOR_KEY_MISSING', 'CONNECTOR_KEY_SUSPENDED'])
 
 /**
+ * An answer Connect itself did not give: an error status without Connect's
+ * envelope (a proxy's 401 or 404, a gateway page) or a body in the wrong
+ * shape. It says nothing about the handle, so it is treated like a refusal
+ * of the installation.
+ */
+function notConnectsAnswer(err: SpendConnectError): boolean {
+  return err.code.startsWith('HTTP_') || err.code === SPEND_CONNECT_PROTOCOL_ERROR
+}
+
+/**
  * Ended connections whose end at Connect is still owed (Connect could not be
  * reached when a person disconnected): end them there now and clear the
- * handle. Run by the spend cron, each row only before `deadlineMs`. A
- * transient failure stays owed for the next run; a refusal about that one
- * handle (Connect or the provider no longer holds it, or will never end it)
- * clears it, so it cannot hold the queue; one about the installation stops
- * the run.
+ * handle. Run by the spend cron, each row only before `deadlineMs`, the
+ * longest waiting first. A transient failure stays owed and waits
+ * REVOCATION_RETRY_MS (next_run_at), so rows that keep failing never hold
+ * the others back; a refusal Connect states about that one handle (Connect
+ * or the provider no longer holds it, or will never end it) clears it; one
+ * about the installation, or an answer that is not Connect's, stops the run
+ * and keeps every handle.
  */
 export async function retryOwedSpendRevocations(log: Logger, options: { deadlineMs?: number } = {}): Promise<{ revoked: number; failed: number }> {
   const client = admin()
@@ -544,7 +599,8 @@ export async function retryOwedSpendRevocations(log: Logger, options: { deadline
     .select('id, company_id, connection_handle')
     .eq('status', 'disconnected')
     .not('connection_handle', 'is', null)
-    .order('ended_at', { ascending: true })
+    .lte('next_run_at', new Date().toISOString())
+    .order('next_run_at', { ascending: true })
     .limit(REVOCATION_RETRY_BATCH)
   if (error) throw new Error(`spend owed revocations read failed: ${error.message}`)
   let revoked = 0
@@ -555,14 +611,20 @@ export async function retryOwedSpendRevocations(log: Logger, options: { deadline
       await disconnectAtConnect(row.company_id, row.connection_handle, connectDeps)
     } catch (err) {
       const code = err instanceof SpendConnectError ? err.code : 'unknown'
-      if (err instanceof SpendConnectError && INSTALLATION_CODES.has(err.code)) {
+      if (err instanceof SpendConnectError && (INSTALLATION_CODES.has(err.code) || notConnectsAnswer(err))) {
         failed += 1
-        log.warn('spend owed revocations stopped: Connect refuses this installation', { connectionId: row.id, code })
+        log.warn('spend owed revocations stopped: Connect refuses this installation or did not answer itself', { connectionId: row.id, code })
         break
       }
       if (!(err instanceof SpendConnectError) || err.retryable) {
         failed += 1
-        log.warn('spend owed revocation at Connect failed; retried next run', { connectionId: row.id, code })
+        log.warn('spend owed revocation at Connect failed; retried later', { connectionId: row.id, code })
+        const { error: delayError } = await client
+          .from('spend_connections')
+          .update({ next_run_at: new Date(Date.now() + REVOCATION_RETRY_MS).toISOString() })
+          .eq('id', row.id)
+          .eq('status', 'disconnected')
+        if (delayError) log.error('spend owed revocation delay failed', delayError, { connectionId: row.id })
         continue
       }
       // Refused for this handle for good: nothing more can be ended through it.
@@ -593,16 +655,22 @@ export async function updateSpendSettings(
   const patch = spendSettingsPatchSchema.safeParse(input.settings)
   if (!patch.success) return { ok: false, code: 'VALIDATION_ERROR', details: { issues: patch.error.issues.slice(0, 5) } }
   type SettingsRow = Pick<SpendConnectionRow, 'id' | 'company_id' | 'provider_name' | 'settings' | 'status' | 'updated_at'>
-  const read = async (): Promise<SettingsRow | null> => {
-    const { data } = await ctx.supabase
+  // 'failed' is a read that did not answer: never reported as a missing connection.
+  const read = async (): Promise<SettingsRow | null | 'failed'> => {
+    const { data, error } = await ctx.supabase
       .from('spend_connections')
       .select('id, company_id, provider_name, settings, status, updated_at')
       .eq('id', input.connection_id)
       .eq('company_id', ctx.companyId)
       .maybeSingle()
+    if (error) {
+      ctx.log.error('spend settings read failed', error, { connectionId: input.connection_id })
+      return 'failed'
+    }
     return (data as SettingsRow | null) ?? null
   }
   let connection = await read()
+  if (connection === 'failed') return { ok: false, code: 'SPEND_SETTINGS_FAILED' }
   if (!connection) return { ok: false, code: 'SPEND_CONNECTION_NOT_FOUND', details: { connection_id: input.connection_id } }
 
   // The chart is the member's to read; only the write needs the server.
@@ -635,8 +703,10 @@ export async function updateSpendSettings(
       ctx.log.error('spend settings update kept losing to other writes', new Error('settings changed while saving'), { connectionId: input.connection_id })
       return { ok: false, code: 'SPEND_SETTINGS_FAILED' }
     }
-    connection = await read()
-    if (!connection) return { ok: false, code: 'SPEND_CONNECTION_NOT_FOUND', details: { connection_id: input.connection_id } }
+    const fresh = await read()
+    if (fresh === 'failed') return { ok: false, code: 'SPEND_SETTINGS_FAILED' }
+    if (!fresh) return { ok: false, code: 'SPEND_CONNECTION_NOT_FOUND', details: { connection_id: input.connection_id } }
+    connection = fresh
   }
 
   let reevaluated: number
@@ -703,20 +773,34 @@ export interface SpendItemDetail {
 }
 
 export async function getSpendItem(ctx: OperationContext, input: { item_id: string }): Promise<OperationOutcome<SpendItemDetail>> {
-  const { data: item } = await ctx.supabase
+  const { data: item, error: itemError } = await ctx.supabase
     .from('spend_items')
     .select(`${SPEND_ITEM_SUMMARY_COLUMNS}, expense`)
     .eq('id', input.item_id)
     .eq('company_id', ctx.companyId)
     .maybeSingle()
+  // A failed read is not a missing expense.
+  if (itemError) {
+    ctx.log.error('spend item read failed', itemError, { itemId: input.item_id })
+    return { ok: false, code: 'SPEND_READ_FAILED' }
+  }
   if (!item) return { ok: false, code: 'SPEND_ITEM_NOT_FOUND', details: { item_id: input.item_id } }
-  const row = normalizeItemSummary(item as unknown as SpendItemRow)
-  const { data: connection } = await ctx.supabase
+  const stored = item as unknown as SpendItemRow
+  // A link to a verifikat a failed booking cancelled is no booking: the
+  // expense reads as waiting, and booking it again clears the link.
+  const staleClaim = stored.journal_entry_id ? await linkedEntryCancelled(ctx.supabase, ctx.companyId, stored.journal_entry_id) : false
+  if (staleClaim === 'failed') return { ok: false, code: 'SPEND_READ_FAILED' }
+  const row = normalizeItemSummary(staleClaim ? { ...stored, journal_entry_id: null } : stored)
+  const { data: connection, error: connectionError } = await ctx.supabase
     .from('spend_connections')
     .select('id, provider, provider_name, status, settings')
     .eq('id', row.connection_id)
     .eq('company_id', ctx.companyId)
     .maybeSingle()
+  if (connectionError) {
+    ctx.log.error('spend item connection read failed', connectionError, { itemId: input.item_id })
+    return { ok: false, code: 'SPEND_READ_FAILED' }
+  }
   if (!connection) return { ok: false, code: 'SPEND_ITEM_NOT_FOUND', details: { item_id: input.item_id } }
   const conn = connection as unknown as SpendConnectionRow
   const settings = resolveSpendSettings(conn.settings)
@@ -768,7 +852,12 @@ export async function fetchSpendNow(
   if (await isSandboxCompany(ctx.supabase, ctx.companyId)) return { ok: false, code: 'SPEND_SANDBOX_BLOCKED' }
   let query = ctx.supabase.from('spend_connections').select('id').eq('company_id', ctx.companyId).eq('status', 'active')
   if (input.connection_id) query = query.eq('id', input.connection_id)
-  const { data } = await query
+  const { data, error } = await query
+  // A failed read is not "no active connection".
+  if (error) {
+    ctx.log.error('spend active connections read failed', error)
+    return { ok: false, code: 'SPEND_READ_FAILED' }
+  }
   const ids = ((data ?? []) as Array<{ id: string }>).map((r) => r.id)
   if (ids.length === 0) return { ok: false, code: 'SPEND_CONNECTION_NOT_FOUND', details: { connection_id: input.connection_id ?? null } }
   if (options.dryRun) return { ok: true, dryRun: true, preview: { connection_ids: ids } }

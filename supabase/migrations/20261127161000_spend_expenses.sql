@@ -195,10 +195,11 @@ CREATE TRIGGER set_updated_at_spend_items
   FOR EACH ROW EXECUTE FUNCTION public.update_updated_at_column();
 
 -- A booked expense is the basis of a posted verifikat: what it was booked
--- from (the model, the archived provider answer, the amount, the date, the
--- receipts) and the link to the verifikat stay as they were. Status and
--- review fields may still move, and the link may be cleared only when the
--- verifikat itself is gone (ON DELETE SET NULL) or was cancelled as a draft.
+-- from (the model, the archived provider answer with its media type, the
+-- amount, the date, the receipts) and the link to the verifikat stay as they
+-- were. Status and review fields may still move, and the link may be cleared
+-- only when the verifikat itself is gone (ON DELETE SET NULL) or was
+-- cancelled as a draft.
 CREATE OR REPLACE FUNCTION public.spend_items_freeze_booked()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -210,6 +211,7 @@ BEGIN
   END IF;
   IF NEW.expense IS DISTINCT FROM OLD.expense
      OR NEW.raw_body IS DISTINCT FROM OLD.raw_body
+     OR NEW.raw_content_type IS DISTINCT FROM OLD.raw_content_type
      OR NEW.raw_sha256 IS DISTINCT FROM OLD.raw_sha256
      OR NEW.amount IS DISTINCT FROM OLD.amount
      OR NEW.currency IS DISTINCT FROM OLD.currency

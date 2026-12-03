@@ -47,6 +47,11 @@ import { SPEND_CONNECTION_SERVER_COLUMNS, type SpendConnectionServerRow, type Sp
  */
 
 const LEASE_MS = 5 * 60 * 1000
+/**
+ * Past the caller's deadline, the expenses of a page already read still get
+ * this long to be stored and answered; the rest are answered next run.
+ */
+const PAGE_GRACE_MS = 60 * 1000
 /** The provider gives an export an hour; Connect answers for us after 45 minutes. Poll well inside that. */
 const POLL_INTERVAL_MS = 5 * 60 * 1000
 const MASTER_DATA_REFRESH_MS = 24 * 60 * 60 * 1000
@@ -89,22 +94,68 @@ export interface SpendSyncOptions {
    * Absolute deadline (epoch ms) from the cron's time budget, checked before
    * each page is read: one page can wait 65 s at Connect and a run is up to
    * MAX_PAGES of them, so a budget checked only between connections lets one
-   * started near its end run past the cron's maxDuration. A stopped run
-   * releases the lease with what it answered.
+   * started near its end run past the cron's maxDuration. The expenses of a
+   * page already read stop at PAGE_GRACE_MS past it. A stopped run answers
+   * what it stored and releases the lease.
    */
   deadlineMs?: number
 }
 
-async function claimLease(admin: SupabaseClient, connectionId: string, now: Date): Promise<SpendConnectionServerRow | null> {
+/**
+ * The run's hold on a connection. `until` is the lease_until it wrote, and
+ * the token: renewing and releasing apply only while the row still holds it,
+ * so a run that outlived its lease never clears the next run's lease, and
+ * stops before it answers anything under it.
+ */
+interface Lease {
+  connectionId: string
+  until: string
+  renewedAt: number
+}
+
+async function claimLease(
+  admin: SupabaseClient,
+  connectionId: string,
+  now: Date,
+): Promise<{ connection: SpendConnectionServerRow; lease: Lease } | null> {
+  const until = new Date(now.getTime() + LEASE_MS).toISOString()
   const { data, error } = await admin
     .from('spend_connections')
-    .update({ lease_until: new Date(now.getTime() + LEASE_MS).toISOString() })
+    .update({ lease_until: until })
     .eq('id', connectionId)
     .eq('status', 'active')
     .lt('lease_until', now.toISOString())
     .select(SPEND_CONNECTION_SERVER_COLUMNS)
   if (error) throw new Error(`spend lease claim failed: ${error.message}`)
-  return ((data ?? [])[0] as unknown as SpendConnectionServerRow | undefined) ?? null
+  const connection = ((data ?? [])[0] as unknown as SpendConnectionServerRow | undefined) ?? null
+  return connection ? { connection, lease: { connectionId, until, renewedAt: now.getTime() } } : null
+}
+
+/**
+ * Keep the lease: extend it while the row still holds this run's token.
+ * False when another run holds the connection now. Without `force` it writes
+ * only once half the lease has passed since the last renewal.
+ */
+async function holdLease(admin: SupabaseClient, lease: Lease, clock: () => number, force: boolean): Promise<boolean> {
+  const at = clock()
+  if (!force && at - lease.renewedAt < LEASE_MS / 2) return true
+  const until = new Date(at + LEASE_MS).toISOString()
+  const { data, error } = await admin
+    .from('spend_connections')
+    .update({ lease_until: until })
+    .eq('id', lease.connectionId)
+    .eq('lease_until', lease.until)
+    .select('id')
+  if (error) throw new Error(`spend lease renewal failed: ${error.message}`)
+  if (!data || data.length === 0) return false
+  lease.until = until
+  lease.renewedAt = at
+  return true
+}
+
+/** Thrown inside a run that found another run holding its connection: it stops and leaves the row to that run. */
+class SpendLeaseLost extends Error {
+  readonly name = 'SpendLeaseLost'
 }
 
 /**
@@ -331,7 +382,14 @@ export async function storeSpendExpense(admin: SupabaseClient, expense: SpendExp
   if (unchangedFiles) return received(itemId)
   if (!connection.created_by) {
     // Documents are stored under a person; without the one who connected,
-    // nobody can hold them. Reconnecting sets a new owner.
+    // nobody can hold them. Reconnecting sets a new owner. The expense is
+    // rejected here too, so it never reads as ready while the provider has it back.
+    const { error } = await admin
+      .from('spend_items')
+      .update({ status: 'rejected', reasons: [{ code: 'internal_error', params: {} }] })
+      .eq('id', itemId)
+      .is('journal_entry_id', null)
+    if (error) throw new Error(`spend item owner rejection failed: ${error.message}`)
     return {
       kind: 'answer',
       itemId,
@@ -350,7 +408,21 @@ export async function storeSpendExpense(admin: SupabaseClient, expense: SpendExp
     ctx.receipts,
   )
   if (!stored.ok) {
-    if (!stored.permanent) return { kind: 'deferred', itemId }
+    if (!stored.permanent) {
+      // The receipts stored before the one that failed stay on the expense,
+      // not loose in the archive; it stays unanswered, and the next delivery
+      // stores the rest (the same file resolves to the same document).
+      if (stored.documentIds.length > 0) {
+        const { error } = await admin
+          .from('spend_items')
+          .update({ document_ids: stored.documentIds })
+          .eq('id', itemId)
+          .is('journal_entry_id', null)
+          .eq('raw_sha256', expense.raw.sha256)
+        if (error) throw new Error(`spend item partial documents failed: ${error.message}`)
+      }
+      return { kind: 'deferred', itemId }
+    }
     const reasonSv = receiptRejectionSv(stored)
     // The receipts stored before the unusable one stay on the expense, not
     // loose in the archive; the same file in a new export is the same document.
@@ -442,7 +514,9 @@ async function sendMasterDataIfDue(
  * answer whose reply is lost leaves them marked as what Connect was told.
  * Expenses Connect no longer held (it answered them itself at its deadline,
  * or never offered them) are unmarked again: they come back only when the
- * person exports them again.
+ * person exports them again. Answers the ids Connect did not hold, so the
+ * run counts only what Connect took. Each chunk is answered only while the
+ * run still holds the lease: another run may be answering the same expenses.
  */
 async function acknowledge(
   admin: SupabaseClient,
@@ -450,9 +524,12 @@ async function acknowledge(
   answers: Array<{ itemId: string; result: SpendAckResult }>,
   now: Date,
   options: SpendSyncOptions,
-): Promise<void> {
+  holdLeaseNow: () => Promise<boolean>,
+): Promise<Set<string>> {
+  const unknownItems = new Set<string>()
   for (let i = 0; i < answers.length; i += SPEND_ACK_MAX) {
     const chunk = answers.slice(i, i + SPEND_ACK_MAX)
+    if (!(await holdLeaseNow())) throw new SpendLeaseLost('another run holds the connection')
     for (const outcome of ['received', 'rejected'] as const) {
       const ids = chunk.filter((answer) => answer.result.outcome === outcome).map((answer) => answer.itemId)
       if (ids.length === 0) continue
@@ -475,6 +552,7 @@ async function acknowledge(
       })
       const unknown = new Set(response.unknown)
       const ids = chunk.filter((answer) => unknown.has(answer.result.externalId)).map((answer) => answer.itemId)
+      ids.forEach((id) => unknownItems.add(id))
       if (ids.length > 0) {
         const { error } = await admin
           .from('spend_items')
@@ -485,10 +563,13 @@ async function acknowledge(
       }
     }
   }
+  return unknownItems
 }
 
 export async function syncSpendConnection(admin: SupabaseClient, connectionId: string, options: SpendSyncOptions): Promise<SpendSyncResult> {
   const now = options.now ?? new Date()
+  // The time the run is at: a fixed `now` (tests) holds still, otherwise the wall clock.
+  const clock = () => (options.now ? options.now.getTime() : Date.now())
   const log = options.log
   const result: SpendSyncResult = {
     connectionId,
@@ -500,13 +581,26 @@ export async function syncSpendConnection(admin: SupabaseClient, connectionId: s
     masterData: 'unchanged',
   }
 
-  const connection = await claimLease(admin, connectionId, now)
-  if (!connection) {
+  const claimed = await claimLease(admin, connectionId, now)
+  if (!claimed) {
     const { data } = await admin.from('spend_connections').select('status').eq('id', connectionId).maybeSingle()
     return { ...result, status: (data as { status: string } | null)?.status === 'active' ? 'locked' : 'inactive' }
   }
+  const { connection, lease } = claimed
+  const keepLease = async (force: boolean) => {
+    if (!(await holdLease(admin, lease, clock, force))) throw new SpendLeaseLost('another run holds the connection')
+  }
+  /** Every write that ends the run applies only while this run still holds the lease. */
+  const release = (patch: Record<string, unknown>) =>
+    admin
+      .from('spend_connections')
+      .update({ lease_until: new Date(0).toISOString(), ...patch })
+      .eq('id', connectionId)
+      .eq('lease_until', lease.until)
+      .select('id')
 
   let failure: SpendConnectError | null = null
+  let failedAt = now
   let pagesRead = 0
   try {
     if (!connection.connection_handle) {
@@ -527,31 +621,52 @@ export async function syncSpendConnection(admin: SupabaseClient, connectionId: s
         log.info('spend sync stopped on the time budget; the rest is read next run', { connectionId, pagesRead })
         break
       }
+      await keepLease(false)
       const answer = await fetchSpendExpenses(connection.company_id, connection.connection_handle, { limit: SPEND_EXPENSES_PAGE_MAX }, options.connect)
       pagesRead += 1
-      const answers: Array<{ itemId: string; result: SpendAckResult }> = []
+      const answers: Array<{ itemId: string; result: SpendAckResult; changedAfterBooking: boolean }> = []
       for (const expense of answer.expenses) {
+        // A page read just before the deadline still has receipts to store:
+        // what is not stored by the grace is left unanswered for the next run.
+        if (options.deadlineMs !== undefined && Date.now() >= options.deadlineMs + PAGE_GRACE_MS) {
+          result.stoppedEarly = true
+          log.info('spend sync stopped inside a page on the time budget; the rest is answered next run', { connectionId, pagesRead })
+          break
+        }
+        await keepLease(false)
         const stored = await storeSpendExpense(admin, expense, storeContext)
         if (stored.kind === 'deferred') {
           result.deferred += 1
           continue
         }
-        answers.push({ itemId: stored.itemId, result: stored.result })
-        if (stored.result.outcome === 'received') result.received += 1
-        else result.rejected += 1
-        if (stored.changedAfterBooking) result.changedAfterBooking += 1
+        answers.push({ itemId: stored.itemId, result: stored.result, changedAfterBooking: stored.changedAfterBooking })
       }
-      if (answers.length > 0) await acknowledge(admin, connection, answers, now, options)
+      const unknown = answers.length > 0 ? await acknowledge(admin, connection, answers, now, options, () => holdLease(admin, lease, clock, true)) : new Set<string>()
+      // Counted once Connect took the answer: one it no longer held is not received here.
+      for (const answered of answers) {
+        if (answered.changedAfterBooking) result.changedAfterBooking += 1
+        if (unknown.has(answered.itemId)) continue
+        if (answered.result.outcome === 'received') result.received += 1
+        else result.rejected += 1
+      }
+      if (result.stoppedEarly) break
       // A page of only deferred expenses would come back unchanged: wait for the next run.
       if (!answer.more || answers.length === 0) break
     }
   } catch (err) {
+    if (err instanceof SpendLeaseLost) {
+      // Another run claimed the connection after this one outlived its lease:
+      // that run answers the expenses and writes the health; this one stops.
+      log.warn('spend sync lost its lease to another run and stopped', { connectionId, pagesRead })
+      return { ...result, status: 'locked', stoppedEarly: true }
+    }
     if (!(err instanceof SpendConnectError)) {
       // Release the lease before the error leaves: the next run may retry.
-      await admin.from('spend_connections').update({ lease_until: new Date(0).toISOString() }).eq('id', connectionId)
+      await release({})
       throw err
     }
     failure = err
+    failedAt = new Date(clock())
   }
 
   if (!failure && result.stoppedEarly && pagesRead === 0) {
@@ -559,18 +674,13 @@ export async function syncSpendConnection(admin: SupabaseClient, connectionId: s
     // connection, so only the lease is released. Its health, failure count
     // and last success stay what they were; writing "ok" here would clear a
     // connection that waits for a person without a single page read.
-    const { error: releaseError } = await admin
-      .from('spend_connections')
-      .update({
-        lease_until: new Date(0).toISOString(),
-        next_run_at: new Date(now.getTime() + POLL_INTERVAL_MS).toISOString(),
-      })
-      .eq('id', connectionId)
+    const { error: releaseError } = await release({ next_run_at: new Date(now.getTime() + POLL_INTERVAL_MS).toISOString() })
     if (releaseError) log.error('spend connection release failed', releaseError, { connectionId })
     return result
   }
 
-  const failed = failure ? failureHealth(connection, failure, now) : null
+  // The retry wait starts when the failure came, not when the run started.
+  const failed = failure ? failureHealth(connection, failure, failedAt) : null
   if (failure) {
     result.status = 'failed'
     result.errorCode = failure.code
@@ -578,20 +688,17 @@ export async function syncSpendConnection(admin: SupabaseClient, connectionId: s
     log.warn('spend sync failed', { connectionId, code: failure.code, status: failure.status, retryable: failure.retryable })
   }
   // The lease holder is the only writer of these columns, so the row read at the claim is current.
-  const { error: releaseError } = await admin
-    .from('spend_connections')
-    .update({
-      lease_until: new Date(0).toISOString(),
-      health: failed ? failed.health : 'ok',
-      health_code: failed ? failed.health_code : null,
-      failures_in_row: failed ? failed.failures_in_row : 0,
-      last_error_code: failed ? failed.last_error_code : connection.last_error_code,
-      last_error_at: failed ? failed.last_error_at : connection.last_error_at,
-      last_success_at: failed ? connection.last_success_at : now.toISOString(),
-      next_run_at: failed ? failed.next_run_at : new Date(now.getTime() + POLL_INTERVAL_MS).toISOString(),
-    })
-    .eq('id', connectionId)
+  const { data: released, error: releaseError } = await release({
+    health: failed ? failed.health : 'ok',
+    health_code: failed ? failed.health_code : null,
+    failures_in_row: failed ? failed.failures_in_row : 0,
+    last_error_code: failed ? failed.last_error_code : connection.last_error_code,
+    last_error_at: failed ? failed.last_error_at : connection.last_error_at,
+    last_success_at: failed ? connection.last_success_at : now.toISOString(),
+    next_run_at: failed ? failed.next_run_at : new Date(now.getTime() + POLL_INTERVAL_MS).toISOString(),
+  })
   if (releaseError) log.error('spend connection release failed', releaseError, { connectionId })
+  else if (!released || released.length === 0) log.warn('spend sync outlived its lease; the run that holds it now writes the health', { connectionId })
   return result
 }
 
@@ -636,13 +743,15 @@ export async function reevaluateSpendItems(
     // provider already counts it as delivered, so it waits for a person.
     const status = evaluation.status === 'rejected' ? 'review' : evaluation.status
     // Only over the version evaluated: an export that replaced the expense
-    // in between was evaluated by the sync that stored it.
+    // in between was evaluated by the sync that stored it. Only while it
+    // still waits: a receipt the sync refused in between keeps the rejection.
     const { data: updated, error } = await admin
       .from('spend_items')
       .update({ status, reasons: evaluation.reasons })
       .eq('id', row.id)
       .is('journal_entry_id', null)
       .eq('raw_sha256', row.raw_sha256)
+      .in('status', ['ready', 'review'])
       .select('id')
     if (error) throw new Error(`spend re-evaluation failed: ${error.message}`)
     if (updated && updated.length > 0) changed += 1

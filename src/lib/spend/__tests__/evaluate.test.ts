@@ -94,7 +94,7 @@ function sides(lines: CreateJournalEntryLineInput[]) {
 
 const sum = (values: number[]) => roundOre(values.reduce((a, b) => a + b, 0))
 
-/** sum(debit) === sum(credit) > 0, one side per line, every amount to the öre. */
+/** sum(debit) === sum(credit) > 0, exactly one side per line (never a zero line), every amount to the öre. */
 function expectBalanced(lines: CreateJournalEntryLineInput[]) {
   const debit = sum(lines.map((l) => l.debit_amount))
   const credit = sum(lines.map((l) => l.credit_amount))
@@ -103,7 +103,7 @@ function expectBalanced(lines: CreateJournalEntryLineInput[]) {
   for (const l of lines) {
     expect(l.debit_amount).toBeGreaterThanOrEqual(0)
     expect(l.credit_amount).toBeGreaterThanOrEqual(0)
-    expect(l.debit_amount === 0 || l.credit_amount === 0).toBe(true)
+    expect((l.debit_amount > 0) !== (l.credit_amount > 0)).toBe(true)
     expect(roundOre(l.debit_amount)).toBe(l.debit_amount)
     expect(roundOre(l.credit_amount)).toBe(l.credit_amount)
   }
@@ -342,6 +342,13 @@ describe('buildSpendItemEntry', () => {
     expect(entry.deductibleVat).toBe(250)
     // Without the receipt nothing is deducted.
     expect(buildSpendItemEntry(expense({ files: [] }), entryCtx()).deductibleVat).toBe(0)
+  })
+
+  it('gives a line whose description is blank the merchant, then the kind, as its text', () => {
+    const blank = buildSpendItemEntry(expense({ lines: [line({ description: '  ' })] }), entryCtx())
+    expect(blank.lines[0]).toMatchObject({ account_number: '5410', line_description: 'Clas Ohlson' })
+    const noMerchant = buildSpendItemEntry(expense({ merchant: null, lines: [line({ description: '' })] }), entryCtx())
+    expect(noMerchant.lines[0]).toMatchObject({ account_number: '5410', line_description: 'Kortköp' })
   })
 
   it.each([
@@ -690,6 +697,12 @@ describe('spendItemDescription', () => {
 
   it('stays within 200 characters', () => {
     expect(spendItemDescription(expense({ note: 'x'.repeat(500) }), 'Pleo')).toHaveLength(200)
+  })
+
+  it('shortens a long note, never the system the expense came from', () => {
+    const text = spendItemDescription(expense({ note: 'x'.repeat(500) }), 'Pleo')
+    expect(text.endsWith(', Pleo')).toBe(true)
+    expect(text.startsWith('Kortköp Clas Ohlson (Anna Berg): xxx')).toBe(true)
   })
 })
 

@@ -527,6 +527,47 @@ describe('syncSpendConnection: receipts', () => {
     expect(first).toMatchObject({ externalId: 'exp-1', outcome: 'rejected', reasonCode: 'internal_error' })
     expect(second).toMatchObject({ externalId: 'exp-2', outcome: 'received' })
     expect(mocks.uploadDocument).not.toHaveBeenCalled()
+    // Rejected here as well: the provider has it back, so it never reads as ready.
+    const items = byExternalId(db)
+    expect(items['exp-1']).toMatchObject({ status: 'rejected', reasons: [{ code: 'internal_error', params: {} }], ack_outcome: 'rejected' })
+    expect(items['exp-2']).toMatchObject({ status: 'ready', ack_outcome: 'received' })
+  })
+
+  it('keeps the receipts stored before one that could not be downloaded with the waiting expense, and stores the rest next run', async () => {
+    mocks.safeFetch.mockImplementation(async (url: string) =>
+      url.endsWith('/file-2') ? new Response('unavailable', { status: 503 }) : new Response(new Uint8Array(PDF)),
+    )
+    const db = seed()
+    const twoReceipts = purchase('exp-1', { files: [receipt('file-1'), receipt('file-2')] })
+    expect(await run(db, connect({ pages: [page([twoReceipts])] }))).toMatchObject({ received: 0, deferred: 1 })
+    // Not loose in the archive, and still unanswered: not bookable yet.
+    expect(db.tables.spend_items[0]).toMatchObject({ document_ids: ['doc-1'], status: 'ready' })
+    expect(db.tables.spend_items[0].ack_outcome ?? null).toBeNull()
+
+    // The next delivery stores both; the first is the same document by its idempotency key.
+    mocks.safeFetch.mockImplementation(async () => new Response(new Uint8Array(PDF)))
+    mocks.uploadDocument.mockImplementation(async (...args: unknown[]) => ({
+      id: (args[4] as { idempotency_key: string }).idempotency_key.endsWith(':file-1') ? 'doc-1' : 'doc-2',
+    }))
+    const c = connect({ pages: [page([twoReceipts])] })
+    expect(await run(db, c)).toMatchObject({ received: 1, deferred: 0 })
+    expect(db.tables.spend_items[0]).toMatchObject({ document_ids: ['doc-1', 'doc-2'], ack_outcome: 'received' })
+  })
+
+  it('answers the provider only once every receipt is stored, not when the upload starts', async () => {
+    let finishUpload: (value: { id: string }) => void = () => {}
+    mocks.uploadDocument.mockImplementation(() => new Promise((resolve) => (finishUpload = resolve)))
+    const db = seed()
+    const c = connect({ pages: [page([purchase('exp-1')])] })
+    const running = run(db, c)
+
+    await vi.waitFor(() => expect(mocks.uploadDocument).toHaveBeenCalledTimes(1))
+    // Connect drops its copy on the answer: nothing is answered while the receipt is still being stored.
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(c.of('/acknowledge')).toHaveLength(0)
+    finishUpload({ id: 'doc-1' })
+    expect(await running).toMatchObject({ received: 1 })
+    expect(c.of('/acknowledge')).toHaveLength(1)
   })
 })
 
@@ -624,6 +665,70 @@ describe('syncSpendConnection: the run', () => {
     }
   })
 
+  it('stops inside a page once the deadline has passed by the grace: answers what it stored, the rest comes next run', async () => {
+    // A page read just before the deadline still downloads receipts; the
+    // cron's maxDuration is 300 s against a 200 s budget.
+    const deadlineMs = Date.now() + 60_000
+    const clock = vi.spyOn(Date, 'now')
+    try {
+      mocks.safeFetch.mockImplementation(async () => {
+        // The first receipt took the rest of the grace.
+        clock.mockReturnValue(deadlineMs + 61_000)
+        return new Response(new Uint8Array(PDF))
+      })
+      const db = seed()
+      const c = connect({ pages: [page([purchase('exp-1'), purchase('exp-2', { files: [receipt('file-2')] })], true)] })
+      const result = await run(db, c, { deadlineMs })
+
+      expect(result).toMatchObject({ status: 'synced', received: 1, stoppedEarly: true })
+      expect((c.of('/acknowledge')[0].body.results as SpendAckResult[]).map((r) => r.externalId)).toEqual(['exp-1'])
+      // Not stored and not answered: Connect offers it again next run.
+      expect(db.tables.spend_items.map((row) => row.external_id)).toEqual(['exp-1'])
+      expect(c.of('/expenses')).toHaveLength(1)
+      expect(db.tables.spend_connections[0]).toMatchObject({ lease_until: EPOCH, health: 'ok' })
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('stops before it answers anything once another run took its lease, and leaves that lease and the health to it', async () => {
+    // A run that outlived its five minutes: the cron claimed the connection meanwhile.
+    const db = seed({ connection: { health: 'degraded', health_code: 'CONNECTOR_SPEND_PROVIDER_ERROR', failures_in_row: 2 } })
+    const c = connect({
+      pages: [
+        () => {
+          db.tables.spend_connections[0].lease_until = at(9 * MINUTE)
+          return page([expense('exp-1')])()
+        },
+      ],
+    })
+    const result = await run(db, c)
+
+    expect(result).toMatchObject({ status: 'locked', received: 0, stoppedEarly: true })
+    // That run answers the expense; two answers would unmark each other's.
+    expect(c.of('/acknowledge')).toHaveLength(0)
+    expect(db.tables.spend_connections[0]).toMatchObject({
+      lease_until: at(9 * MINUTE),
+      health: 'degraded',
+      health_code: 'CONNECTOR_SPEND_PROVIDER_ERROR',
+      failures_in_row: 2,
+    })
+  })
+
+  it('never clears a lease another run took when it fails on something other than Connect', async () => {
+    const db = seed()
+    const c = connect({
+      pages: [
+        () => {
+          db.tables.spend_connections[0].lease_until = at(9 * MINUTE)
+          return page([expense('exp-1')])()
+        },
+      ],
+    })
+    await expect(run(failingTable(db, 'spend_items'), c)).rejects.toThrow()
+    expect(db.tables.spend_connections[0].lease_until).toBe(at(9 * MINUTE))
+  })
+
   it('a run the deadline stops before its first page only releases the lease: the health is not reset', async () => {
     const db = seed({
       connection: {
@@ -675,8 +780,10 @@ describe('syncSpendConnection: the run', () => {
   it('logs the expenses Connect no longer holds when it acknowledges, and leaves them unanswered here', async () => {
     const db = seed()
     const c = connect({ pages: [page([expense('exp-1'), expense('exp-2')])], acknowledge: () => json({ accepted: 1, unknown: ['exp-1'] }) })
-    await run(db, c)
+    const result = await run(db, c)
 
+    // Counted as received only where Connect took the answer.
+    expect(result).toMatchObject({ received: 1, rejected: 0 })
     expect(log.warn).toHaveBeenCalledWith('spend acknowledgement named expenses Connect no longer holds', { connectionId: 'conn-1', unknown: 1 })
     const items = byExternalId(db)
     expect(items['exp-1']).toMatchObject({ ack_outcome: null, acknowledged_at: null })
@@ -835,6 +942,30 @@ describe('syncSpendConnection: health', () => {
     })
   })
 
+  it("waits out the provider's Retry-After from when the refusal came, not from when the run started", async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(NOW)
+      const db = seed()
+      const slowRefusal: Answer = () => {
+        // The run worked a minute before the provider's 429 came.
+        vi.setSystemTime(new Date(NOW.getTime() + MINUTE))
+        return fail(429, 'CONNECTOR_SPEND_PROVIDER_RATE_LIMITED', true, '300')()
+      }
+      const admin = db.client as unknown as SupabaseClient
+      // No fixed `now`: the run reads the clock, as in production.
+      const result = await syncSpendConnection(admin, 'conn-1', { log: log as never, connect: connect({ pages: [slowRefusal] }).deps })
+
+      expect(result).toMatchObject({ status: 'failed', errorCode: 'CONNECTOR_SPEND_PROVIDER_RATE_LIMITED' })
+      expect(db.tables.spend_connections[0]).toMatchObject({
+        last_error_at: at(MINUTE),
+        next_run_at: at(MINUTE + 5 * MINUTE),
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('needs a person for a connection without a handle, without calling Connect', async () => {
     const db = seed({ connection: { connection_handle: null } })
     const c = connect()
@@ -949,6 +1080,25 @@ describe('reevaluateSpendItems', () => {
     expect(changed).toBe(1)
     expect(db.tables.spend_items.find((row) => row.id === 'i-ready')).toMatchObject({ status: 'review', reasons: [{ code: 'vat_without_receipt', params: {} }] })
     expect(db.tables.spend_items.find((row) => row.id === 'i-review')).toMatchObject({ status: 'ready', reasons: [] })
+  })
+
+  it('keeps a receipt rejection the sync wrote while the expense was evaluated: the same answer, refused since', async () => {
+    const db = itemsDb()
+    for (const row of db.tables.spend_items) row.raw_sha256 = 'a'.repeat(64)
+    const rejecting = intercept(db, 'spend_items', 'update', () => {
+      // The sync's receipt download fails for good just before this write; the answer (and its hash) is the same.
+      Object.assign(db.tables.spend_items.find((row) => row.id === 'i-review')!, {
+        status: 'rejected',
+        reasons: [{ code: 'receipt_unusable', params: { file: 'kvitto.html', reason: 'type_not_accepted' } }],
+      })
+      return true
+    })
+    await reevaluateSpendItems(rejecting, connection, { wallet_account: '1930', out_of_pocket_account: '2820' })
+
+    expect(db.tables.spend_items.find((row) => row.id === 'i-review')).toMatchObject({
+      status: 'rejected',
+      reasons: [{ code: 'receipt_unusable', params: { file: 'kvitto.html', reason: 'type_not_accepted' } }],
+    })
   })
 
   it('answers 0 when nothing waits', async () => {

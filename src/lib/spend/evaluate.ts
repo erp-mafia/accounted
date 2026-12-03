@@ -330,8 +330,9 @@ function mirror(lines: CreateJournalEntryLineInput[]): CreateJournalEntryLineInp
   return lines.map((line) => ({ ...line, debit_amount: line.credit_amount, credit_amount: line.debit_amount }))
 }
 
+/** The line's own text, else the merchant, else the kind: a blank description is no text. */
 function lineText(expense: SpendExpenseModel, description: string | null): string {
-  return (description ?? expense.merchant?.name ?? spendKindLabel(expense.kind)).slice(0, 200)
+  return (description?.trim() || expense.merchant?.name || spendKindLabel(expense.kind)).slice(0, 200)
 }
 
 export function buildSpendItemEntry(expense: SpendExpenseModel, ctx: SpendEntryContext): SpendEntryPlan {
@@ -424,12 +425,21 @@ export function buildSpendItemEntry(expense: SpendExpenseModel, ctx: SpendEntryC
   return { lines, problems: [], deductibleVat }
 }
 
-/** The verifikat text: what, who, and from which system. At most 200 characters. */
+/** The longest verifikat text. */
+const DESCRIPTION_MAX = 200
+
+/**
+ * The verifikat text: what, who, and from which system. At most 200
+ * characters; a long note is shortened, never the system it came from.
+ */
 export function spendItemDescription(expense: SpendExpenseModel, providerName: string): string {
   const what = expense.merchant?.name ? `${spendKindLabel(expense.kind)} ${expense.merchant.name}` : spendKindLabel(expense.kind)
   const who = expense.person?.name ? ` (${expense.person.name})` : ''
   const note = expense.note ? `: ${expense.note.replace(/\s+/g, ' ').trim()}` : ''
-  return `${what}${who}${note}, ${providerName}`.slice(0, 200)
+  const source = `, ${providerName}`
+  const head = `${what}${who}${note}`
+  if (head.length + source.length <= DESCRIPTION_MAX) return `${head}${source}`
+  return `${head.slice(0, Math.max(0, DESCRIPTION_MAX - source.length))}${source}`.slice(0, DESCRIPTION_MAX)
 }
 
 /** The verifikat notes: the provider's reference, the original currency, the attendees. */

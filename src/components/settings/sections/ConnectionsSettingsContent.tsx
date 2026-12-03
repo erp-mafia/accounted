@@ -173,8 +173,8 @@ interface Status {
   mail: MailboxSummary | null
   /** The connected POS venue(s); null when none. */
   pos: { label: string; attention: boolean } | null
-  /** The connected spend platform(s); null when none. */
-  spend: { label: string; attention: boolean } | null
+  /** The connected spend platform(s); null when none, 'unknown' when they could not be read. */
+  spend: { label: string; attention: boolean } | null | 'unknown'
 }
 
 /**
@@ -338,7 +338,9 @@ export function ConnectionsSettingsContent() {
           }
         })(),
         spend: (() => {
-          const rows = spend.status === 'fulfilled' ? ((spend.value.data ?? []) as Array<{ provider_name: string; provider_company_name: string | null; health: string }>) : []
+          // A failed read is unknown, as for the bank: the row must not offer Koppla to a company that may be connected.
+          if (spend.status !== 'fulfilled' || spend.value.error) return 'unknown' as const
+          const rows = (spend.value.data ?? []) as Array<{ provider_name: string; provider_company_name: string | null; health: string }>
           if (rows.length === 0) return null
           return {
             label: rows.map((r) => (r.provider_company_name ? `${r.provider_name} (${r.provider_company_name})` : r.provider_name)).join(', '),
@@ -822,15 +824,21 @@ export function ConnectionsSettingsContent() {
             })}
           {/* Kortköp: core, not an extension (provider code lives in Accounted Connect). */}
           {!isSandbox &&
-            (spendOffered || status?.spend) &&
+            (spendOffered || (status?.spend && status.spend !== 'unknown')) &&
             row({
               logo: <CreditCardIcon className="h-4 w-4 text-muted-foreground" aria-hidden="true" />,
               name: t('spend'),
               help: t('spend_help'),
-              state: status?.spend ? (status.spend.attention ? t('spend_state_attention', { provider: status.spend.label }) : status.spend.label) : null,
+              state:
+                status?.spend && status.spend !== 'unknown'
+                  ? status.spend.attention
+                    ? t('spend_state_attention', { provider: status.spend.label })
+                    : status.spend.label
+                  : null,
               href: '/settings/spend',
-              connected: status ? status.spend !== null : null,
-              attention: status?.spend?.attention ?? false,
+              // Unknown while the connections cannot be read: Öppna, never Koppla.
+              connected: status && status.spend !== 'unknown' ? status.spend !== null : null,
+              attention: status?.spend && status.spend !== 'unknown' ? status.spend.attention : false,
             })}
           {showCollections &&
             row({

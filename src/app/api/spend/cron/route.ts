@@ -14,18 +14,25 @@ export const maxDuration = 300
  * between connections (lib/spend/sync.ts deadlineMs).
  */
 const TIME_BUDGET_MS = 200_000
+/**
+ * The first part of every run is the owed revocations': a tick whose
+ * expenses fill the whole budget still ends at Connect the grants a person
+ * disconnected while Connect could not be reached.
+ */
+const REVOCATION_BUDGET_MS = 30_000
 const BATCH = 200
 
 /**
  * GET /api/spend/cron, every five minutes.
  *
- * Receives the waiting expenses of every active spend connection whose next
+ * First it ends at Connect the connections a person disconnected while
+ * Connect could not be reached, within REVOCATION_BUDGET_MS. Then it
+ * receives the waiting expenses of every active spend connection whose next
  * run is due (lib/spend/sync.ts), sends the coding vocabulary when it
  * changed, and answers each expense to the provider. A provider gives an
  * export an hour, so the cadence stays well inside it. Each connection is
  * leased for the run, so this and a person's "Hämta nu" never take the same
- * expenses at once. Nothing is booked. Last, it ends at Connect the
- * connections a person disconnected while Connect could not be reached.
+ * expenses at once. Nothing is booked.
  *
  * Without a connector key the capability does not exist on this
  * installation, and the run ends at once.
@@ -36,6 +43,14 @@ export const GET = withCronContext('cron.spend', async (_request, ctx) => {
   }
   const supabase = createServiceClientNoCookies()
   const deadlineMs = ctx.startedAt + TIME_BUDGET_MS
+
+  // Disconnects that could not reach Connect at the time: end them there now.
+  let revocations = { revoked: 0, failed: 0 }
+  try {
+    revocations = await retryOwedSpendRevocations(ctx.log, { deadlineMs: ctx.startedAt + REVOCATION_BUDGET_MS })
+  } catch (err) {
+    ctx.log.error('spend owed revocations failed', err as Error)
+  }
 
   const { data, error } = await supabase
     .from('spend_connections')
@@ -56,16 +71,6 @@ export const GET = withCronContext('cron.spend', async (_request, ctx) => {
     }
     results.push(await syncSpendConnection(supabase, connectionId, { log: itemCtx.log, deadlineMs }))
   })
-
-  // Disconnects that could not reach Connect at the time: end them there now.
-  let revocations = { revoked: 0, failed: 0 }
-  if (Date.now() < deadlineMs) {
-    try {
-      revocations = await retryOwedSpendRevocations(ctx.log, { deadlineMs })
-    } catch (err) {
-      ctx.log.error('spend owed revocations failed', err as Error)
-    }
-  }
 
   const received = results.reduce((sum, r) => sum + r.received, 0)
   const rejected = results.reduce((sum, r) => sum + r.rejected, 0)

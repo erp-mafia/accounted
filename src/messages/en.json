@@ -19294,7 +19294,7 @@
     "next": "Next",
     "status_changed": "Changed after booking",
     "status_booked": "Booked",
-    "status_no_entry": "Booked from the bank",
+    "status_no_entry": "To be booked from the bank",
     "status_rejected": "Sent back",
     "status_receiving": "Receiving",
     "status_review": "Review",

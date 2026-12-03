@@ -11,7 +11,7 @@ function account(account_number: string, account_name: string, default_vat_treat
   return { company_id: 'c1', account_number, account_name, default_vat_treatment, is_active: true, ...extra }
 }
 
-// In account order: the fake ignores .order(), the real read sorts by account number.
+// In account order, as the read sorts by account number.
 const CHART: Row[] = [
   account('1220', 'Inventarier och verktyg', 'standard_25'),
   account('1460', 'Lager av handelsvaror', 'standard_25'),
@@ -172,6 +172,17 @@ describe('buildSpendMasterData', () => {
   it('builds a body the contract accepts', async () => {
     const { supabase } = supabaseWith({ chart_of_accounts: CHART, dimensions: DIMENSIONS, dimension_values: DIMENSION_VALUES })
     const { body } = await buildSpendMasterData(supabase, 'c1', { vatRegistered: true, dimensionsEnabled: true })
+    expect(spendMasterDataRequestSchema.safeParse({ idempotencyKey: 'master-data-1', ...body }).success).toBe(true)
+  })
+
+  it('names a dimension or value whose name is only spaces by its number or code, so the vocabulary still reaches the provider', async () => {
+    const { supabase } = supabaseWith({
+      chart_of_accounts: CHART,
+      dimensions: [{ id: 'd1', company_id: 'c1', sie_dim_no: 1, name: '   ', is_active: true, sort_order: 1 }],
+      dimension_values: [{ company_id: 'c1', dimension_id: 'd1', code: '100', name: '  ', is_active: true }],
+    })
+    const { body } = await buildSpendMasterData(supabase, 'c1', { vatRegistered: true, dimensionsEnabled: true })
+    expect(body.dimensions).toEqual([{ code: '1', name: '1', values: [{ code: '100', name: '100' }] }])
     expect(spendMasterDataRequestSchema.safeParse({ idempotencyKey: 'master-data-1', ...body }).success).toBe(true)
   })
 

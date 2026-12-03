@@ -22,7 +22,7 @@ export const POST = withRouteContext(
     const outcome = await bookSpendItems({ supabase, companyId: companyId!, userId: user.id, log }, body.data)
     if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
     if (outcome.dryRun) throw new Error('unreachable: no dry run on the dashboard')
-    return NextResponse.json({ data: outcome.data })
+    return NextResponse.json({ data: outcome.data, ...(outcome.warnings ? { warnings: outcome.warnings } : {}) })
   },
   { requireWrite: true },
 )

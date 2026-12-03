@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
@@ -19,7 +19,7 @@ import { TH_CLASS, TD_CLASS, HOVER_REVEAL_CLASS } from '@/components/ui/dry-tabl
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
-import { useSpendHealthText, useSpendKindText } from '@/components/spend/reason-text'
+import { useSpendFetchToast, useSpendHealthText, useSpendKindText, type SpendFetchResultJson } from '@/components/spend/reason-text'
 import type { SpendConnectionJson, SpendItemJson } from '@/components/spend/types'
 
 const SpendItemDialog = dynamic(() => import('@/components/spend/SpendItemDialog'), { ssr: false })
@@ -65,6 +65,7 @@ export default function SpendPage() {
   const { canWrite } = useCanWrite()
   const { toast } = useToast()
   const healthText = useSpendHealthText()
+  const fetchToast = useSpendFetchToast()
   const kindText = useSpendKindText()
   const searchParams = useSearchParams()
   const [items, setItems] = useState<SpendItemJson[]>([])
@@ -83,8 +84,11 @@ export default function SpendPage() {
    */
   const [ready, setReady] = useState<ReadyExpense[]>([])
   const readyTotal = ready.length
+  /** The newest list read: an older one that answers last never writes the page. */
+  const latestLoad = useRef(0)
 
   const load = useCallback(async () => {
+    const requestId = ++latestLoad.current
     setLoading(true)
     try {
       const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(page * PAGE_SIZE) })
@@ -98,18 +102,26 @@ export default function SpendPage() {
       if (!itemsRes.ok || !connectionsRes.ok) throw new Error('spend list failed')
       const itemsJson = (await itemsRes.json()) as { data: { items: SpendItemJson[]; total: number } }
       const connectionsJson = (await connectionsRes.json()) as { data: { connections: SpendConnectionJson[] } }
+      if (requestId !== latestLoad.current) return
+      // Booking the last expense on the last page empties it: step back to the last page that has rows.
+      const lastPage = Math.max(0, Math.ceil(itemsJson.data.total / PAGE_SIZE) - 1)
+      if (itemsJson.data.items.length === 0 && page > lastPage) {
+        setPage(lastPage)
+        return
+      }
       setItems(itemsJson.data.items)
       setTotal(itemsJson.data.total)
       setConnections(connectionsJson.data.connections)
       setReady(readyNow)
       setLoadFailed(false)
     } catch {
+      if (requestId !== latestLoad.current) return
       setItems([])
       setTotal(0)
       setReady([])
       setLoadFailed(true)
     } finally {
-      setLoading(false)
+      if (requestId === latestLoad.current) setLoading(false)
     }
   }, [filter, page])
 
@@ -129,11 +141,7 @@ export default function SpendPage() {
         toast({ title: t('fetch_failed'), description: getErrorMessage(json, { statusCode: res.status, locale: errorLocale }), variant: 'destructive' })
         return
       }
-      const results = (json.data?.results ?? []) as Array<{ status: string; received: number; errorCode?: string }>
-      const failed = results.find((r) => r.status === 'failed')
-      const received = results.reduce((sum, r) => sum + r.received, 0)
-      if (failed) toast({ title: t('fetch_failed'), description: healthText(failed.errorCode ?? null), variant: 'destructive' })
-      else toast({ title: received > 0 ? t('fetch_done', { count: received }) : t('fetch_nothing') })
+      fetchToast((json.data?.results ?? []) as SpendFetchResultJson[])
       void load()
     } catch {
       toast({ title: t('fetch_failed'), variant: 'destructive' })
@@ -153,6 +161,8 @@ export default function SpendPage() {
     setBookingAll(true)
     let booked = 0
     let failed = 0
+    // What a booking left for a person (a receipt that could not be linked), said once.
+    let warning: { message_sv: string; message_en: string } | undefined
     try {
       for (let i = 0; i < ready.length; i += BOOK_BATCH_MAX) {
         const batch = ready.slice(i, i + BOOK_BATCH_MAX)
@@ -171,8 +181,12 @@ export default function SpendPage() {
         }
         booked += (json.data?.booked ?? []).length as number
         failed += (json.data?.failed ?? []).length as number
+        warning ??= (json.warnings as Array<{ message_sv: string; message_en: string }> | undefined)?.[0]
       }
-      toast({ title: failed > 0 ? t('booked_many_partial', { booked, failed }) : t('booked_many', { count: booked }) })
+      toast({
+        title: failed > 0 ? t('booked_many_partial', { booked, failed }) : t('booked_many', { count: booked }),
+        ...(warning ? { description: errorLocale === 'en' ? warning.message_en : warning.message_sv } : {}),
+      })
     } catch {
       toast({ title: t('book_failed'), variant: 'destructive' })
     } finally {
@@ -279,14 +293,21 @@ export default function SpendPage() {
                 {items.map((item) => (
                   <tr
                     key={item.id}
-                    className="group cursor-pointer transition-colors duration-150 hover:bg-secondary/35"
+                    // Every row opens its expense from the keyboard too, not only the ones with a booking button.
+                    tabIndex={0}
+                    className="group cursor-pointer transition-colors duration-150 hover:bg-secondary/35 focus-visible:bg-secondary/35 focus-visible:outline-none"
                     onClick={() => setOpenItemId(item.id)}
+                    onKeyDown={(e) => {
+                      if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return
+                      e.preventDefault()
+                      setOpenItemId(item.id)
+                    }}
                   >
                     <td className={cn(TD_CLASS, 'whitespace-nowrap tabular-nums')}>{formatDate(item.expense_date)}</td>
                     <td className={cn(TD_CLASS, 'whitespace-nowrap text-muted-foreground')}>{kindText(item.kind)}</td>
                     <td className={cn(TD_CLASS, 'max-w-[220px] truncate')}>{item.merchant_name ?? ''}</td>
                     <td className={cn(TD_CLASS, 'max-w-[160px] truncate text-muted-foreground')}>{item.person_name ?? ''}</td>
-                    <td className={cn(TD_CLASS, 'whitespace-nowrap text-right tabular-nums')}>{formatCurrency(item.amount)}</td>
+                    <td className={cn(TD_CLASS, 'whitespace-nowrap text-right tabular-nums')}>{formatCurrency(item.amount, item.currency)}</td>
                     <td className={cn(TD_CLASS, 'whitespace-nowrap text-right tabular-nums text-muted-foreground')}>
                       {item.document_ids.length > 0 ? item.document_ids.length : ''}
                     </td>

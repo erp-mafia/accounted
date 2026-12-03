@@ -8,7 +8,7 @@
  */
 import { z } from 'zod'
 import { SPEND_EXPENSE_KINDS } from '@accounted/connect-contract'
-import { accountNumberSchema, isoDateSchema } from '@/lib/invariants/zod'
+import { accountNumberSchema, saneIsoDateSchema } from '@/lib/invariants/zod'
 import { spendSettingsPatchSchema } from '@/lib/spend/settings'
 import type { SpendConnectionView } from '@/lib/spend/service'
 import type { SpendItemSummaryRow } from '@/lib/spend/types'
@@ -21,7 +21,8 @@ const booking = () => import('@/lib/spend/book-item')
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
-const isoDate = isoDateSchema
+// A real calendar date: 2026-02-30 is a validation error, not a database one.
+const isoDate = saneIsoDateSchema
 const accountNumber = accountNumberSchema
 
 const Reason = z.object({
@@ -374,7 +375,7 @@ export const spendItemGet = defineOperation({
     proposal: z.object({ lines: z.array(ProposalLine) }),
     expense: z.record(z.string(), z.unknown()),
   }),
-  errorCodes: ['SPEND_ITEM_NOT_FOUND'],
+  errorCodes: ['SPEND_ITEM_NOT_FOUND', 'SPEND_READ_FAILED'],
   http: { method: 'GET', path: '/api/v1/companies/:companyId/spend/items/:itemId', pathParams: { itemId: 'item_id' } },
   mcp: {
     name: 'gnubok_get_spend_item',
@@ -455,6 +456,7 @@ export const spendItemBook = defineOperation({
     'PERIOD_LOCKED',
     'SPEND_ITEM_NO_FISCAL_PERIOD',
     'SPEND_ITEM_BOOKING_FAILED',
+    'SPEND_READ_FAILED',
   ],
   http: { method: 'POST', path: '/api/v1/companies/:companyId/spend/items/:itemId/book', pathParams: { itemId: 'item_id' } },
   mcp: {
@@ -535,6 +537,7 @@ export const spendItemsBook = defineOperation({
       ok: true,
       created: outcome.created,
       data: { booked: outcome.data.booked as unknown as Record<string, unknown>[], failed: outcome.data.failed },
+      ...(outcome.warnings ? { warnings: outcome.warnings } : {}),
     }
   },
 })
@@ -559,7 +562,7 @@ export const spendFetch = defineOperation({
   },
   input: z.object({ connection_id: z.string().uuid().optional() }),
   output: z.object({ results: z.array(z.record(z.string(), z.unknown())) }),
-  errorCodes: ['SPEND_SANDBOX_BLOCKED', 'SPEND_CONNECTION_NOT_FOUND'],
+  errorCodes: ['SPEND_SANDBOX_BLOCKED', 'SPEND_CONNECTION_NOT_FOUND', 'SPEND_READ_FAILED'],
   http: { method: 'POST', path: '/api/v1/companies/:companyId/spend/fetch' },
   run: async (ctx, input, { dryRun }) => {
     const outcome = await (await service()).fetchSpendNow(ctx, input, { dryRun })

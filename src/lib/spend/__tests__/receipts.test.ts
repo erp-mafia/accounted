@@ -70,7 +70,14 @@ describe('storeSpendReceipts', () => {
     const outcome = await storeSpendReceipts(admin, { ...ARGS, files: [pdf, jpeg] }, receiptDeps)
 
     expect(outcome).toEqual({ ok: true, documentIds: ['doc-1', 'doc-2'] })
-    expect(mocks.safeFetch).toHaveBeenNthCalledWith(1, pdf.downloadUrl, { method: 'GET', cache: 'no-store' }, {}, receiptDeps)
+    // Every download carries its own timeout: safeFetch leaves it to the caller.
+    expect(mocks.safeFetch).toHaveBeenNthCalledWith(
+      1,
+      pdf.downloadUrl,
+      { method: 'GET', cache: 'no-store', signal: expect.any(AbortSignal) },
+      {},
+      receiptDeps,
+    )
     expect(mocks.readBodyWithCap).toHaveBeenCalledWith(expect.any(Response), MAX_DOCUMENT_SIZE)
 
     const [client, userId, companyId, stored, metadata] = mocks.uploadDocument.mock.calls[0]

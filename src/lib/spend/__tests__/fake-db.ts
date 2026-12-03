@@ -2,9 +2,11 @@
  * A small in-memory stand-in for the PostgREST query builder, enough for the
  * spend sync, service and booking: select (column lists ignored), insert,
  * update and delete with eq / neq / is / not is / in / lt / lte / gt / gte filters,
- * maybeSingle / single, order / range / limit as no-ops, a count for
- * select(..., { count }), and the unique keys of spend_connections and
- * spend_items so a racing insert answers 23505 like Postgres.
+ * order / range / limit on reads as PostgREST applies them (nulls last when
+ * ascending), maybeSingle / single (more than one row read is PGRST116, as
+ * PostgREST answers), a count for select(..., { count }) over every matching
+ * row, and the unique keys of spend_connections and spend_items so a racing
+ * insert answers 23505 like Postgres.
  */
 type Row = Record<string, unknown>
 type Filter = (row: Row) => boolean
@@ -27,7 +29,9 @@ const UNIQUE: Record<string, (rows: Row[], row: Row) => boolean> = {
     rows.some((r) => r.company_id === row.company_id && r.provider === row.provider && r.external_id === row.external_id),
 }
 
+/** Numbers as numbers, everything else (ISO dates and times included) as text. */
 function compare(a: unknown, b: unknown): number {
+  if (typeof a === 'number' && typeof b === 'number') return a - b
   const x = String(a)
   const y = String(b)
   return x < y ? -1 : x > y ? 1 : 0
@@ -47,6 +51,32 @@ export function createFakeDb(seed: Record<string, Row[]> = {}): FakeDb {
     let toInsert: Row[] = []
     let single = false
     let returning = false
+    const orders: Array<{ column: string; ascending: boolean }> = []
+    let range: { from: number; to: number } | null = null
+    let limit: number | null = null
+
+    /** What a read answers: ordered, then cut to its range and limit. */
+    const shape = (rows: Row[]): Row[] => {
+      let out = [...rows]
+      if (orders.length > 0) {
+        out.sort((a, b) => {
+          for (const { column, ascending } of orders) {
+            const x = a[column] ?? null
+            const y = b[column] ?? null
+            if (x === y) continue
+            // Postgres puts nulls last in ascending order, first in descending.
+            if (x === null) return ascending ? 1 : -1
+            if (y === null) return ascending ? -1 : 1
+            const order = compare(x, y)
+            if (order !== 0) return ascending ? order : -order
+          }
+          return 0
+        })
+      }
+      if (range) out = out.slice(range.from, range.to + 1)
+      if (limit !== null) out = out.slice(0, limit)
+      return out
+    }
 
     const run = (): { data: unknown; error: { code: string; message: string } | null; count?: number } => {
       const rows = (tables[table] ??= [])
@@ -71,9 +101,15 @@ export function createFakeDb(seed: Record<string, Row[]> = {}): FakeDb {
         updates.push({ table, patch, matched: matched.length })
         if (!returning) return { data: null, error: null }
       }
-      const data = matched.map((row) => ({ ...row }))
-      if (single) return { data: data[0] ?? null, error: null }
-      return { data, error: null, count: data.length }
+      const data = (mode === 'select' ? shape(matched) : matched).map((row) => ({ ...row }))
+      if (single) {
+        // PostgREST refuses a single-row read that matches more than one row.
+        if (mode === 'select' && data.length > 1) {
+          return { data: null, error: { code: 'PGRST116', message: 'JSON object requested, multiple (or no) rows returned' } }
+        }
+        return { data: data[0] ?? null, error: null }
+      }
+      return { data, error: null, count: matched.length }
     }
 
     const chain: Record<string, unknown> = {
@@ -133,9 +169,18 @@ export function createFakeDb(seed: Record<string, Row[]> = {}): FakeDb {
         filters.push((row) => compare(row[col], value) >= 0)
         return chain
       },
-      order: () => chain,
-      range: () => chain,
-      limit: () => chain,
+      order: (column: string, options?: { ascending?: boolean }) => {
+        orders.push({ column, ascending: options?.ascending !== false })
+        return chain
+      },
+      range: (from: number, to: number) => {
+        range = { from, to }
+        return chain
+      },
+      limit: (count: number) => {
+        limit = count
+        return chain
+      },
       maybeSingle: () => {
         single = true
         return chain

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { createFakeDb } from '@/lib/spend/__tests__/fake-db'
 import { getDashboardNavFlags } from '../nav-flags'
 
 function makeSupabase(
@@ -122,5 +123,24 @@ describe('getDashboardNavFlags', () => {
       hasPosSales: false,
       hasSpend: true,
     })
+  })
+
+  it.each([
+    [['connecting'], false],
+    [['active'], true],
+    // Expenses received before a disconnect stay reachable.
+    [['disconnected'], true],
+    [['connecting', 'disconnected'], true],
+  ])('counts a live or ended spend connection for the Kortköp row, never one still at the consent page (%j)', async (statuses, shown) => {
+    // Real filtering on the rows: the probe's own status and company filters decide.
+    const db = createFakeDb({
+      spend_connections: [
+        ...statuses.map((status, i) => ({ id: `sc${i}`, company_id: 'c1', status })),
+        { id: 'other', company_id: 'c2', status: 'active' },
+      ],
+    })
+    const rpc = vi.fn(async () => ({ data: [{ has_webshop: false, has_mileage_trips: false }], error: null }))
+    const supabase = { from: db.client.from, rpc } as unknown as SupabaseClient
+    expect((await getDashboardNavFlags(supabase, 'c1')).hasSpend).toBe(shown)
   })
 })

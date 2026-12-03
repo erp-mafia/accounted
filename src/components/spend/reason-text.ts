@@ -1,6 +1,7 @@
 'use client'
 
 import { useTranslations } from 'next-intl'
+import { useToast } from '@/components/ui/use-toast'
 import { formatCurrency } from '@/lib/utils'
 import type { SpendKind, SpendReasonJson } from './types'
 
@@ -99,5 +100,30 @@ export function useSpendHealthText(): (code: string | null) => string {
       default:
         return t('health_other', { code })
     }
+  }
+}
+
+/** One connection's answer to "Hämta nu" (lib/spend/sync.ts SpendSyncResult). */
+export interface SpendFetchResultJson {
+  status: string
+  received: number
+  errorCode?: string
+}
+
+/**
+ * What "Hämta nu" tells the person, on Kortköp and in its settings alike:
+ * what arrived, and which connection failed. One connection failing never
+ * hides what another one received.
+ */
+export function useSpendFetchToast(): (results: SpendFetchResultJson[]) => void {
+  const t = useTranslations('spend')
+  const { toast } = useToast()
+  const healthText = useSpendHealthText()
+  return (results) => {
+    const failed = results.find((r) => r.status === 'failed')
+    const received = results.reduce((sum, r) => sum + r.received, 0)
+    if (received > 0) toast({ title: t('fetch_done', { count: received }) })
+    if (failed) toast({ title: t('fetch_failed'), description: healthText(failed.errorCode ?? null), variant: 'destructive' })
+    else if (received === 0) toast({ title: t('fetch_nothing') })
   }
 }

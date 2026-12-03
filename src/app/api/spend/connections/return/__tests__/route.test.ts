@@ -148,6 +148,16 @@ describe('GET /api/spend/connections/return', () => {
     expect(h.requireFlowInitiator).not.toHaveBeenCalled()
   })
 
+  it('answers an attempt that cannot be read as failed, not as expired, so the person tries again', async () => {
+    const failing: Record<string, unknown> = {}
+    for (const method of ['select', 'eq', 'maybeSingle']) failing[method] = () => failing
+    failing.then = (resolve: (value: unknown) => void) => resolve({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+    const tables = h.db.client
+    h.db = { ...h.db, client: { from: (name: string) => (name === 'spend_connections' ? failing : tables.from(name)) } }
+    expect(location(await GET(valid()))).toBe('https://app.accounted.se/settings/spend?spend_error=SPEND_CONNECT_FAILED')
+    expect(h.requireFlowInitiator).not.toHaveBeenCalled()
+  })
+
   it('refuses a browser that belongs to someone else than the person who started', async () => {
     h.requireFlowInitiator.mockResolvedValue({
       ok: false,

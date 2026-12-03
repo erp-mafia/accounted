@@ -47,7 +47,8 @@ export default function SpendItemDialog({ itemId, open, onOpenChange, onBooked }
   const kindText = useSpendKindText()
   const [detail, setDetail] = useState<SpendItemDetailJson | null>(null)
   const [loadFailed, setLoadFailed] = useState(false)
-  const [acknowledged, setAcknowledged] = useState(false)
+  /** The version the person said they looked at: a newer one shown after a 409 needs a new look. */
+  const [acknowledgedVersion, setAcknowledgedVersion] = useState<string | null>(null)
   const [debitAccount, setDebitAccount] = useState('')
   const [booking, setBooking] = useState(false)
 
@@ -68,10 +69,17 @@ export default function SpendItemDialog({ itemId, open, onOpenChange, onBooked }
   }, [open, load])
 
   const item = detail?.item ?? null
+  const version = item ? `${item.id}:${item.raw_sha256}` : null
+  const acknowledged = version !== null && acknowledgedVersion === version
   const booked = Boolean(item?.journal_entry_id)
-  const bookable = !!item && !booked && (item.status === 'ready' || item.status === 'review') && item.ack_outcome === 'received'
   const needsAck = !!detail && detail.reasons.length > 0
   const needsDebitAccount = !!detail && detail.reasons.some((r) => r.code === 'counter_account_needed')
+  // Bookable only while the server proposes a verifikat (or waits for the debit
+  // account): one the live checks refuse now, a period locked since it
+  // arrived, shows why and no booking controls.
+  const proposesEntry = !!detail && (needsDebitAccount || detail.proposal.lines.length > 0)
+  const bookable =
+    !!item && !booked && (item.status === 'ready' || item.status === 'review') && item.ack_outcome === 'received' && proposesEntry
   const debitAccountValid = isAccountNumber(debitAccount)
   const canBook =
     canWrite &&
@@ -103,7 +111,9 @@ export default function SpendItemDialog({ itemId, open, onOpenChange, onBooked }
         return
       }
       const voucher = json.data?.voucher_series && json.data?.voucher_number ? formatVoucher(json.data) : ''
-      toast({ title: t('booked_toast', { voucher }) })
+      // Booked, with what is left for a person (a receipt that could not be linked).
+      const warning = (json.warnings as Array<{ message_sv: string; message_en: string }> | undefined)?.[0]
+      toast({ title: t('booked_toast', { voucher }), ...(warning ? { description: errorLocale === 'en' ? warning.message_en : warning.message_sv } : {}) })
       onBooked()
     } catch {
       toast({ title: t('book_failed'), variant: 'destructive' })
@@ -127,7 +137,7 @@ export default function SpendItemDialog({ itemId, open, onOpenChange, onBooked }
             {item && detail
               ? t('dialog_description', {
                   date: formatDate(item.expense_date),
-                  amount: formatCurrency(item.amount),
+                  amount: formatCurrency(item.amount, item.currency),
                   person: item.person_name ?? t('unknown_person'),
                   provider: detail.connection.provider_name,
                 })
@@ -195,7 +205,7 @@ export default function SpendItemDialog({ itemId, open, onOpenChange, onBooked }
                         <TableCell className="text-muted-foreground">
                           {Object.entries(l.dimensions).map(([dim, value]) => `${dim}: ${value}`).join(', ')}
                         </TableCell>
-                        <TableCell className={NUM}>{formatCurrency(l.amount)}</TableCell>
+                        <TableCell className={NUM}>{formatCurrency(l.amount, item.currency)}</TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -280,7 +290,7 @@ export default function SpendItemDialog({ itemId, open, onOpenChange, onBooked }
 
             {needsAck && bookable ? (
               <label className="flex items-center gap-2 text-[13px]">
-                <Checkbox checked={acknowledged} onCheckedChange={(v) => setAcknowledged(v === true)} />
+                <Checkbox checked={acknowledged} onCheckedChange={(v) => setAcknowledgedVersion(v === true ? version : null)} />
                 <span>{t('acknowledge')}</span>
               </label>
             ) : null}

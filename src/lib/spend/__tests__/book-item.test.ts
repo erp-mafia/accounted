@@ -417,6 +417,92 @@ describe('bookSpendItem', () => {
     })
     expect(h.db.tables.spend_items[0]).toMatchObject({ status: 'booked' })
   })
+
+  it('answers an expense or a connection that cannot be read as a read failure, not as missing', async () => {
+    for (const table of ['spend_items', 'spend_connections']) {
+      const failing: Record<string, unknown> = {}
+      for (const method of ['select', 'eq', 'maybeSingle']) failing[method] = () => failing
+      failing.then = (resolve: (value: unknown) => void) => resolve({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+      const supabase = { from: (name: string) => (name === table ? failing : h.db.client.from(name)) }
+      expect(await bookSpendItem({ ...ctx(), supabase: supabase as never }, { item_id: 'item-1' })).toEqual({ ok: false, code: 'SPEND_READ_FAILED' })
+    }
+    expect(h.createDraftEntry).not.toHaveBeenCalled()
+  })
+
+  it('books an expense whose link names a draft a failed booking cancelled, and clears that link first', async () => {
+    seed({ journal_entry_id: 'je-stale' })
+    h.db.tables.journal_entries.push({ id: 'je-stale', company_id: COMPANY, status: 'cancelled' })
+    // A preview reads it as free without writing.
+    expect(await bookSpendItem(ctx(), { item_id: 'item-1' }, { dryRun: true })).toMatchObject({ ok: true, dryRun: true })
+    expect(h.db.tables.spend_items[0].journal_entry_id).toBe('je-stale')
+
+    expect(await bookSpendItem(ctx(), { item_id: 'item-1' })).toMatchObject({ ok: true, data: { journal_entry_id: 'je-1' } })
+    expect(h.db.tables.spend_items[0]).toMatchObject({ journal_entry_id: 'je-1', status: 'booked' })
+  })
+
+  it('still refuses an expense whose link names a draft that is not cancelled: a booking is on its way', async () => {
+    seed({ journal_entry_id: 'je-busy' })
+    h.db.tables.journal_entries.push({ id: 'je-busy', company_id: COMPANY, status: 'draft' })
+    expect(await bookSpendItem(ctx(), { item_id: 'item-1' })).toEqual({
+      ok: false,
+      code: 'SPEND_ITEM_ALREADY_BOOKED',
+      details: { journal_entry_id: 'je-busy' },
+    })
+    expect(h.createDraftEntry).not.toHaveBeenCalled()
+  })
+
+  it('unlinks its draft before cancelling it when the claim applied but its answer was lost', async () => {
+    h.adminClient = {
+      from: (table: string) => {
+        const builder = h.db.client.from(table) as Record<string, (...args: unknown[]) => unknown>
+        if (table !== 'spend_items') return builder
+        const update = builder.update
+        builder.update = (value: unknown) => {
+          const chain = update(value) as Record<string, unknown>
+          if (typeof (value as Record<string, unknown>).journal_entry_id !== 'string') return chain
+          // The claim applies, but its answer is lost on the way back.
+          const then = chain.then as (resolve: (v: unknown) => void, reject?: (e: unknown) => void) => void
+          chain.then = (resolve: (v: unknown) => void, reject?: (e: unknown) => void) =>
+            then(() => resolve({ data: null, error: { message: 'fetch failed', code: '' } }), reject)
+          return chain
+        }
+        return builder
+      },
+    }
+    expect(await bookSpendItem(ctx(), { item_id: 'item-1' })).toEqual({ ok: false, code: 'SPEND_ITEM_BOOKING_FAILED' })
+    // Not pointing at a cancelled draft: it can be booked again.
+    expect(h.db.tables.spend_items[0].journal_entry_id).toBeNull()
+    expect(h.db.tables.journal_entries[0].status).toBe('cancelled')
+    expect(h.commitEntry).not.toHaveBeenCalled()
+  })
+
+  it('tries the cancel of its draft again, so a live draft does not hold the expense', async () => {
+    h.createDraftEntry.mockImplementation(async () => {
+      h.db.tables.journal_entries.push({ id: 'je-1', status: 'draft' })
+      h.db.tables.spend_items[0].journal_entry_id = 'je-other'
+      return { id: 'je-1' }
+    })
+    let failOnce = true
+    const supabase = {
+      from: (name: string) => {
+        const builder = h.db.client.from(name) as Record<string, (...args: unknown[]) => unknown>
+        if (name !== 'journal_entries') return builder
+        const update = builder.update
+        builder.update = (value: unknown) => {
+          const chain = update(value) as Record<string, unknown>
+          if (!failOnce) return chain
+          failOnce = false
+          const failing: Record<string, unknown> = {}
+          for (const method of ['eq']) failing[method] = () => failing
+          failing.then = (resolve: (v: unknown) => void) => resolve({ data: null, error: { message: 'deadlock detected', code: '40P01' } })
+          return failing
+        }
+        return builder
+      },
+    }
+    expect(await bookSpendItem({ ...ctx(), supabase: supabase as never }, { item_id: 'item-1' })).toMatchObject({ ok: false, code: 'SPEND_ITEM_ALREADY_BOOKED' })
+    expect(h.db.tables.journal_entries.find((row) => row.id === 'je-1')!.status).toBe('cancelled')
+  })
 })
 
 describe('bookSpendItems', () => {
@@ -535,6 +621,7 @@ describe('bookSpendItems', () => {
       preview: {
         item_ids: ['item-1', 'item-2'],
         skipped: ['item-review'],
+        refused: [],
         total_debit: 205,
         entries: [
           { item_id: 'item-1', total_debit: 125, raw_sha256: SHA },
@@ -545,6 +632,34 @@ describe('bookSpendItems', () => {
     expect(h.admin).not.toHaveBeenCalled()
     expect(h.createDraftEntry).not.toHaveBeenCalled()
     expect(h.db.updates).toEqual([])
+  })
+
+  it('names in its preview, with the code, an expense the live checks refuse now or that cannot be read, and previews the rest', async () => {
+    seedMany()
+    // item-1's period locked after it arrived.
+    h.checkPeriodLock.mockResolvedValueOnce({ locked: true, reason: 'period_locked' })
+    expect(await bookSpendItems(ctx(), { item_ids: ['item-1', 'item-2'] }, { dryRun: true })).toMatchObject({
+      ok: true,
+      dryRun: true,
+      preview: { item_ids: ['item-2'], refused: [{ item_id: 'item-1', code: 'PERIOD_LOCKED' }], total_debit: 80 },
+    })
+
+    h.findFiscalPeriod.mockRejectedValueOnce(new Error('canceling statement due to statement timeout'))
+    expect(await bookSpendItems(ctx(), { item_ids: ['item-1', 'item-2'] }, { dryRun: true })).toMatchObject({
+      ok: true,
+      dryRun: true,
+      preview: { item_ids: ['item-2'], refused: [{ item_id: 'item-1', code: 'SPEND_ITEM_BOOKING_FAILED' }], total_debit: 80 },
+    })
+  })
+
+  it('keeps a booked expense whose receipt could not be linked booked, and says so with its id', async () => {
+    seedMany()
+    h.linkToJournalEntry.mockRejectedValue(new Error('storage down'))
+    expect(await bookSpendItems(ctx(), { item_ids: ['item-1', 'item-2'] })).toMatchObject({
+      ok: true,
+      data: { booked: [{ item_id: 'item-1', warnings: ['SPEND_ITEM_RECEIPT_NOT_LINKED'] }, { item_id: 'item-2' }], failed: [] },
+      warnings: [{ code: 'SPEND_ITEM_RECEIPT_NOT_LINKED' }],
+    })
   })
 
   it('books a pinned batch exactly as previewed: an expense changed since, or not in the preview, is reported as changed', async () => {

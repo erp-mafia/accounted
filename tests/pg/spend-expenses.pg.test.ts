@@ -268,6 +268,8 @@ describe('spend_items: one row per provider expense, frozen once booked', () => 
     const frozen: Array<[string, unknown]> = [
       ['expense', JSON.stringify({ externalId: 'changed' })],
       ['raw_body', '{"id":"other"}'],
+      // The archived answer's media type belongs to the answer.
+      ['raw_content_type', 'text/html'],
       ['raw_sha256', 'b'.repeat(64)],
       ['amount', 999],
       ['currency', 'EUR'],
