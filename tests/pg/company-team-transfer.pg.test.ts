@@ -10,7 +10,8 @@ import { insertAuthUser } from '@/tests/pg/fixtures'
 //   1. a yes moves the company to the byrå team, gives the byrå's all-company
 //      members access, keeps every existing member, clears the old customer
 //      number and marks the ask accepted
-//   2. only the company's owner can say yes
+//   2. only the company's owner can say yes; an owner who also runs the byrå
+//      asks and says yes themselves (lib/clients/take-in.ts moveOwnCompanyIn)
 //   3. an answered ask, another byrå's client, or an ask from someone who no
 //      longer runs the byrå is refused, and nothing moves
 //   4. one open ask per company
@@ -118,6 +119,21 @@ describe('accept_company_team_transfer', () => {
     expect(members.get(colleague)).toEqual({ role: 'member', source: 'team' })
     expect(members.has(limited)).toBe(false)
     expect(await askStatus(requestId)).toMatchObject({ status: 'accepted', decided_by: customerId })
+  })
+
+  it('moves a company whose owner runs the byrå on their own ask and yes', async () => {
+    // A consultant's own client company, created in their personal team.
+    const consultant = await insertAuthUser()
+    const personalTeam = await insertTeam(consultant, 'personal')
+    const byraTeam = await insertTeam(consultant, 'byra')
+    const companyId = await insertCompany(consultant, personalTeam)
+    const requestId = await insertAsk(companyId, byraTeam, consultant)
+
+    await accept(requestId, consultant)
+
+    expect(await companyRow(companyId)).toEqual({ team_id: byraTeam, byra_client_number: null })
+    expect((await membersOf(companyId)).get(consultant)).toEqual({ role: 'owner', source: 'direct' })
+    expect(await askStatus(requestId)).toMatchObject({ status: 'accepted', decided_by: consultant })
   })
 
   it('refuses anyone but the owner', async () => {

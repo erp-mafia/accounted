@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { huvudbokDrilldownHref } from '../report-drilldown'
 import { DATE_RANGE_SLUGS, REPORT_CATALOG, getLibrarySections, getReport, reportAppliesToForm } from '../catalog'
 
 describe('report catalog: legal-form gates', () => {
@@ -61,5 +62,23 @@ describe('report catalog: the library footnote', () => {
     const withPdf = REPORT_CATALOG.filter((r) => r.exports?.includes('pdf')).length
     expect(withBoth * 2).toBeGreaterThan(total)
     expect(withPdf).toBeLessThan(total)
+  })
+})
+
+describe('report catalog: Kontoanalys', () => {
+  it('lists Kontoanalys among the ledgers as an account picker that opens the huvudbok for that account', () => {
+    const entry = getReport('kontoanalys')
+    expect(entry?.picksAccount).toBe(true)
+    expect(entry?.route).toBe('/reports/huvudbok')
+    expect(entry?.category).toBe('ledgers')
+    // Every legal form keeps a huvudbok, so every form gets the row.
+    expect(entry?.entityType).toBeUndefined()
+    const ledgers = getLibrarySections('enskild_firma', false, false).find((s) => s.category === 'ledgers')
+    expect(ledgers?.items.map((i) => i.slug)).toEqual(expect.arrayContaining(['huvudbok', 'kontoanalys']))
+    expect(huvudbokDrilldownHref('1930', {})).toBe('/reports/huvudbok?account=1930')
+  })
+
+  it('is the only account-picking report', () => {
+    expect(REPORT_CATALOG.filter((r) => r.picksAccount).map((r) => r.slug)).toEqual(['kontoanalys'])
   })
 })

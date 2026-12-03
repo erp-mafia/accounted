@@ -1,7 +1,8 @@
 import { notFound, redirect } from 'next/navigation'
 import { getReport } from '@/lib/reports/catalog'
 import { FocusedReport } from '@/components/reports/FocusedReport'
-import { getDashboardCompanyId, getDashboardFiscalPeriods } from '../../request-context'
+import { ownerTaxHref as ownerTaxHrefFor } from '@/lib/bolaget/gate'
+import { getDashboardAuthContext, getDashboardCompanyId, getDashboardFiscalPeriods } from '../../request-context'
 import type { FiscalPeriod } from '@/types'
 
 /**
@@ -32,11 +33,18 @@ export default async function ReportSlugPage({
     ? await getDashboardFiscalPeriods()
     : { data: [] }
 
+  // The owner's K10 belongs with the company's INK2: the declaration links
+  // to the K10 underlag where the company has Ägarskatt.
+  const ownerTaxHref = slug === 'ink2-declaration' && companyId
+    ? await ownerTaxHrefFor((await getDashboardAuthContext()).supabase, companyId)
+    : null
+
   return (
     <FocusedReport
       slug={slug}
       initialPeriods={(periods ?? []) as FiscalPeriod[]}
       initialCompanyId={companyId}
+      ownerTaxHref={ownerTaxHref}
     />
   )
 }

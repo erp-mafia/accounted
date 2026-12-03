@@ -268,6 +268,10 @@ export interface UserUiState {
   // Kom igång steps this user chose to skip, keyed per company
   // (companyId -> step ids, lib/onboarding/checklist SKIPPABLE_SETUP_STEPS).
   setup_skipped?: Record<string, string[]>
+  // Where this user left the move of the books from another system, keyed
+  // per company (companyId -> the act's login or SIE step and the old
+  // system, lib/onboarding-books/move-stop). Null in a patch clears it.
+  books_move?: Record<string, { step: 'provider' | 'sie'; provider: string | null; bank_first?: true } | null>
   // Hem's first-thing block closed by this user, keyed per company
   // (companyId -> ISO timestamp of the close, lib/onboarding/first-thing).
   first_thing_closed?: Record<string, string>
@@ -473,6 +477,16 @@ export const FOREIGN_CURRENCIES: readonly Currency[] = CURRENCIES.filter((c) => 
  */
 export const INVOICE_QR_MODES = ['auto', 'bank_app', 'swish', 'payment_link', 'none'] as const
 export type InvoiceQrMode = (typeof INVOICE_QR_MODES)[number]
+
+/**
+ * The invoice PDF's layout (company_settings.invoice_layout, migration
+ * 20261201224712): standard, or one of two variants that arrange the
+ * identity band and rule the line table differently
+ * (lib/invoices/pdf/styles.ts: INVOICE_LAYOUT_SPECS). Every layout prints
+ * the same fields. Must match the CHECK constraint.
+ */
+export const INVOICE_LAYOUTS = ['standard', 'letter', 'centered'] as const
+export type InvoiceLayout = (typeof INVOICE_LAYOUTS)[number]
 
 export interface InvoicePaymentAccount {
   bank_name: string | null
@@ -768,6 +782,9 @@ export interface CompanySettings {
   invoice_custom_font_name: string | null
   invoice_header_text: string | null
   invoice_footer_text: string | null
+  // The PDF layout (INVOICE_LAYOUTS). Optional in TS: a row read before the
+  // column's migration has it absent, and renders as standard.
+  invoice_layout?: InvoiceLayout
 
   // Editable invoice email texts. null = all defaults.
   invoice_email_texts: InvoiceEmailTexts | null
@@ -814,6 +831,8 @@ export interface CompanySettings {
   // Dimensions (kostnadsställe/projekt): UI-visibility toggle only, never
   // load-bearing for correctness. Free tier (product decision 2026-07-02).
   dimensions_enabled: boolean
+  /** What agents learn waits for a person's approval (gnubok_remember_fact stages it). Owner or admin, in the app only. */
+  agent_memory_requires_approval?: boolean
 
   // Körjournal (mileage log): UI-visibility toggle only, never load-bearing
   // for correctness. The nav row also shows when mileage_trips rows exist.
@@ -1301,6 +1320,15 @@ export interface Customer {
    * absent.
    */
   invoice_send_way?: string | null
+
+  /**
+   * The customer's own Peppol ID, stored as `scheme:identifier`
+   * (0088:7300010000001): an e-invoice is addressed to it instead of scheme
+   * 0007 and the org number (lib/invoices/peppol-identifiers.ts
+   * buyerPeppolParticipant). Null = the org number. Optional in TS: a row read
+   * before the column's migration has it absent.
+   */
+  peppol_id?: string | null
 
   // Notes
   notes: string | null
@@ -2303,6 +2331,8 @@ export interface CreateCustomerInput {
   invoice_marking?: string | null
   /** Skickas som; null follows the company's send order. */
   invoice_send_way?: string | null
+  /** The customer's own Peppol ID (scheme:identifier); null addresses e-invoices to the org number. */
+  peppol_id?: string | null
   notes?: string
 }
 

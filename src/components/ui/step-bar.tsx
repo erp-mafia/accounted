@@ -1,5 +1,6 @@
 import * as React from 'react'
 import { PAGE_BOTTOM_BAR_PROPS } from '@/components/ui/fab-clearance'
+import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 
 /**
@@ -43,5 +44,18 @@ export function StepBar({
       </div>
       </div>
     </>
+  )
+}
+
+/**
+ * The bar while its step is not known yet. The assistant button stands above
+ * the bar: mounted with the page's data it moved the button up under the
+ * pointer, so every stage the page loads through draws this one.
+ */
+export function StepBarSkeleton() {
+  return (
+    <StepBar note={<Skeleton className="animate-late h-3.5 w-24" />}>
+      <Skeleton className="animate-late h-7 w-40 rounded-md pointer-coarse:h-10" />
+    </StepBar>
   )
 }

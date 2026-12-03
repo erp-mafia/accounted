@@ -7,6 +7,7 @@ import {
   counterpartySearchTerms,
   counterpartySweepLogic,
   normalizeOcrReference,
+  textWords,
 } from './duplicate-payment-guard'
 import { MIN_REFERENCE_KEY_DIGITS, distinctiveReferenceKeys } from './ocr-keys'
 import {
@@ -19,6 +20,7 @@ import {
 import { resolveTransactionAmountSek } from '@/lib/transactions/booking-duplicate-detection'
 import { findExactCoveringSet } from '@/lib/reconciliation/covering-set'
 import { roundOre } from '@/lib/money'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { createLogger } from '@/lib/logger'
 import { filterOwedInvoices } from '@/lib/invoices/overdue'
 
@@ -144,6 +146,17 @@ type Row = {
 const ROW_COLUMNS =
   'id, date, amount, description, merchant_name, reference, journal_entry_id, currency, amount_sek, exchange_rate'
 
+/** Candidates one detector returns. */
+const MAX_CANDIDATES = 5
+/**
+ * Rows one currency sweep reads, newest first. Far more than it returns: a
+ * row that is another invoice's recorded payment is dropped after the read
+ * (isAnotherInvoicesMoney), and those must not fill the read ahead of the one
+ * row that is the duplicate. Bounded all the same: the guard is advisory and
+ * runs in the request that books the payment.
+ */
+const SWEEP_ROW_LIMIT = 100
+
 /**
  * Scan unlinked positive (inbound) business bank transactions that could be
  * the payment for this customer invoice. Used by the mark-paid duplicate
@@ -187,6 +200,7 @@ export async function findDuplicatePaymentCandidatesForInvoice(
     companyId,
     direction: 'inbound',
     needle,
+    counterpartyName: invoice.customer_name,
     reference: {
       amount: paymentAmount,
       currency: paymentCurrency,
@@ -258,6 +272,7 @@ export async function findDuplicatePaymentCandidatesForSupplierInvoice(
     companyId,
     direction: 'outbound',
     needle,
+    counterpartyName: invoice.supplier_name,
     reference: {
       amount: paymentAmount,
       currency: paymentCurrency,
@@ -308,12 +323,14 @@ async function sweepByCounterparty(
     /** inbound = customer payment (amount > 0); outbound = supplier payment (amount < 0). */
     direction: 'inbound' | 'outbound'
     needle: string
+    /** The name the needle was taken from: the counterparty of the invoice being paid. */
+    counterpartyName: string | null | undefined
     reference: ComparableAmount
     paymentDate: string
     logContext: Record<string, unknown>
   },
 ): Promise<Row[]> {
-  const { companyId, direction, needle, reference, paymentDate, logContext } = args
+  const { companyId, direction, needle, counterpartyName, reference, paymentDate, logContext } = args
   if (!COUNTERPARTY_NEEDLE_SHAPE.test(needle)) {
     log.warn('duplicate-payment guard skipped', { reason: 'unsafe_needle', ...logContext })
     return []
@@ -360,7 +377,7 @@ async function sweepByCounterparty(
         .lte('date', dateHigh)
         .or(counterpartySweepLogic(sweep.currencyFilter, needle))
         .order('date', { ascending: false })
-        .limit(5)
+        .limit(SWEEP_ROW_LIMIT)
     }),
   )
 
@@ -371,12 +388,147 @@ async function sweepByCounterparty(
     }
   }
 
-  return Array.from(merged.values())
-    .filter((row) =>
-      magnitudesWithinTolerance(reference, rowAmount(row), DUPLICATE_AMOUNT_TOLERANCE_PCT),
-    )
+  const inBand = Array.from(merged.values()).filter((row) =>
+    magnitudesWithinTolerance(reference, rowAmount(row), DUPLICATE_AMOUNT_TOLERANCE_PCT),
+  )
+  const paidCounterparties = await recordedPaymentCounterparties(supabase, companyId, inBand, logContext)
+  return inBand
+    .filter((row) => !isAnotherInvoicesMoney(row, paidCounterparties, counterpartyName))
     .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
-    .slice(0, 5)
+    .slice(0, MAX_CANDIDATES)
+}
+
+/**
+ * Whether a booked row is the money of the invoice whose recorded payment
+ * holds it: a payment row names the row's verifikat, and the row's text names
+ * that invoice's counterparty, by the probe the sweep itself makes
+ * (counterpartyNeedle against description and merchant_name).
+ *
+ * WHY. A row matched to one invoice from the bank side carries that invoice's
+ * tag and never reaches the sweep. A row linked to the verifikat "Markera som
+ * betald" posted (lib/reconciliation/voucher-bank-link.ts, a confirmed
+ * suggestion, Matcha mot befintlig verifikation, a sync sweep) carries none.
+ * Read as "booked, belongs to no invoice", it came back as already_booked for
+ * the same counterparty's next invoice of that amount: a monthly rent, a
+ * subscription. The remedy that reason names is a storno of a correct payment.
+ *
+ * WHY THE NAME. The verifikat alone is not enough. A row that names this
+ * invoice's counterparty but is held by another counterparty's payment (the
+ * matcher linked it on amount and date alone, or a person did) is the case
+ * the guard exists for: marking this invoice paid would book the bank account
+ * twice for one row. Such a row stays a candidate.
+ *
+ * WHY THE WEIGHT. The probe is a substring of the first word, and first words
+ * are shared: "BRF MÅNEN" carries the needle of Brf Solen, "Hyra januari"
+ * that of Jan Ek. So the row must also name the counterparty that holds it at
+ * least as fully as the one now paying, counted in whole words (nameWeight).
+ * "BRF MÅNEN" held by Brf Solen's payment names Brf Månen more fully and
+ * stays a candidate when Brf Månen's invoice is paid. A tie is left with the
+ * invoice that holds the row: the same counterparty's next invoice, or a
+ * text that carries no more of one name than of the other.
+ */
+function isAnotherInvoicesMoney(
+  row: Row,
+  paidCounterparties: Map<string, string[]>,
+  payingCounterpartyName: string | null | undefined,
+): boolean {
+  if (!row.journal_entry_id) return false
+  const names = paidCounterparties.get(row.journal_entry_id)
+  if (!names) return false
+  const text = `${row.description ?? ''} ${row.merchant_name ?? ''}`.toLowerCase()
+  const words = textWords(text)
+  const payingWeight = nameWeight(payingCounterpartyName, words)
+  return names.some((name) => {
+    const needle = counterpartyNeedle(name)
+    return needle !== null && text.includes(needle) && nameWeight(name, words) >= payingWeight
+  })
+}
+
+/**
+ * How many words of a counterparty's name the row's text carries as whole
+ * words: the sweep's needle and every ranking term (counterpartySearchTerms),
+ * each once.
+ */
+function nameWeight(name: string | null | undefined, words: Set<string>): number {
+  const needle = counterpartyNeedle(name)
+  const nameWords = new Set([...(needle ? [needle] : []), ...counterpartySearchTerms(name)])
+  let weight = 0
+  for (const word of nameWords) {
+    if (words.has(word)) weight += 1
+  }
+  return weight
+}
+
+type EmbeddedOne<T> = T | T[] | null | undefined
+
+/** A to-one embed as PostgREST answers it: the object, or null. An array is tolerated. */
+function embeddedOne<T>(value: EmbeddedOne<T>): T | null {
+  if (Array.isArray(value)) return value[0] ?? null
+  return value ?? null
+}
+
+/**
+ * Per verifikat these rows are booked on, the counterparty of every invoice
+ * a payment row books on it: the customer behind an invoice_payments row, the
+ * supplier behind a supplier_invoice_payments row. Both reskontra are asked
+ * on both sides, since a refund runs against the grain. A verifikat no
+ * payment row names is absent.
+ *
+ * A read that fails adds nothing, so its rows stay candidates: a warning too
+ * many is the safe side of an advisory guard, a duplicate hidden is not.
+ */
+async function recordedPaymentCounterparties(
+  supabase: SupabaseClient,
+  companyId: string,
+  rows: Row[],
+  logContext: Record<string, unknown>,
+): Promise<Map<string, string[]>> {
+  const voucherIds = Array.from(
+    new Set(rows.map((row) => row.journal_entry_id).filter((id): id is string => !!id)),
+  )
+  const byVoucher = new Map<string, string[]>()
+  if (voucherIds.length === 0) return byVoucher
+  const add = (voucherId: string | null, name: string | null | undefined) => {
+    if (!voucherId || !name) return
+    byVoucher.set(voucherId, [...(byVoucher.get(voucherId) ?? []), name])
+  }
+  const failed = (error: { message: string }) =>
+    log.warn('duplicate-payment guard: recorded payments not read, booked rows kept as candidates', {
+      message: error.message,
+      ...logContext,
+    })
+
+  const [customerPayments, supplierPayments] = await Promise.all([
+    readInSlices<{
+      journal_entry_id: string | null
+      invoice: EmbeddedOne<{ customer: EmbeddedOne<{ name: string | null }> }>
+    }>(voucherIds, (slice) =>
+      supabase
+        .from('invoice_payments')
+        .select('journal_entry_id, invoice:invoices(customer:customers(name))')
+        .eq('company_id', companyId)
+        .in('journal_entry_id', slice),
+    ),
+    readInSlices<{
+      journal_entry_id: string | null
+      supplier_invoice: EmbeddedOne<{ supplier: EmbeddedOne<{ name: string | null }> }>
+    }>(voucherIds, (slice) =>
+      supabase
+        .from('supplier_invoice_payments')
+        .select('journal_entry_id, supplier_invoice:supplier_invoices(supplier:suppliers(name))')
+        .eq('company_id', companyId)
+        .in('journal_entry_id', slice),
+    ),
+  ])
+  if (customerPayments.error) failed(customerPayments.error)
+  for (const payment of customerPayments.data) {
+    add(payment.journal_entry_id, embeddedOne(embeddedOne(payment.invoice)?.customer)?.name)
+  }
+  if (supplierPayments.error) failed(supplierPayments.error)
+  for (const payment of supplierPayments.data) {
+    add(payment.journal_entry_id, embeddedOne(embeddedOne(payment.supplier_invoice)?.supplier)?.name)
+  }
+  return byVoucher
 }
 
 /** Normalised OCR keys worth comparing: digits only, at least MIN_OCR_DIGITS, deduplicated. */
@@ -536,7 +688,7 @@ async function findAggregateCandidates(
       match_confidence: MATCH_REASON_CONFIDENCE.aggregate_exact,
       aggregate_invoice_numbers: set.map((s) => s.invoiceNumber),
     })
-    if (candidates.length >= 5) break
+    if (candidates.length >= MAX_CANDIDATES) break
   }
   return candidates
 }

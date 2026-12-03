@@ -48,6 +48,74 @@ export function isBjornLundenScopeError(error: unknown): boolean {
   )
 }
 
+const BL_LOG_TEXT_MAX = 160;
+// A status word or reason phrase (FORBIDDEN, Internal Server Error): letters
+// only, so no key, GUID or number rides along in it.
+const BL_STATUS_WORD = /^[A-Za-z_ ]{1,40}$/;
+const GUID_SHAPE = /[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}/gi;
+// A long run with a digit in it is a token or a key, never a word of BL's
+// sentence; a Java class name such as BeanCreationException stays readable.
+const OPAQUE_RUN = /[A-Za-z0-9_\-+/=]{24,}/g;
+
+function blErrorRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+/**
+ * BL's own words in an error answer, cut down for a log line: its status word
+ * (`FORBIDDEN`, `INTERNAL_SERVER_ERROR`) and its message. BL answers errors as
+ * a serialized Spring ResponseEntity, `{"headers":{},"body":{"status",
+ * "message",...},"statusCode","statusCodeValue"}`, so both are read from
+ * `body` first and the top level second; a body that is text (not JSON, a
+ * JSON string, or a `body` that is a string) is the message itself. Never the
+ * raw body, which carries a headers object: the message loses every `secret`
+ * passed (the key and the token the call sent) and anything shaped like a
+ * GUID or a token, and is cut at a word boundary within 160 characters, so
+ * the logger's personnummer redaction still sees whole numbers.
+ */
+export function bjornLundenErrorSummary(
+  body: string | undefined,
+  secrets: ReadonlyArray<string | null | undefined> = [],
+): { blStatus: string | null; blMessage: string | null } {
+  if (!body?.trim()) return { blStatus: null, blMessage: null };
+  let parsed: unknown = body;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    // Not JSON (a gateway's HTML or plain text): its text is the message.
+  }
+  const text = (value: unknown): string | null =>
+    typeof value === 'string' && value.trim() ? value.trim() : null;
+  const top = blErrorRecord(parsed);
+  const inner = blErrorRecord(top?.body);
+  const pick = (key: string): string | null => text(inner?.[key]) ?? text(top?.[key]);
+  const status = pick('status') ?? pick('statusCode') ?? pick('error');
+  // Every secret, however short, longest first: a key inside a longer one
+  // must not leave the rest of the longer one readable.
+  const keys = secrets
+    .filter((secret): secret is string => !!secret?.trim())
+    .sort((a, b) => b.length - a.length);
+  let message = (top ? pick('message') ?? text(top.body) : text(parsed)) ?? '';
+  for (const key of keys) message = message.split(key).join('[key]');
+  message = message
+    .replace(GUID_SHAPE, '[guid]')
+    .replace(OPAQUE_RUN, (run) => (/\d/.test(run) ? '[token]' : run))
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (message.length > BL_LOG_TEXT_MAX) {
+    const lastSpace = message.lastIndexOf(' ', BL_LOG_TEXT_MAX);
+    message = message.slice(0, lastSpace > 0 ? lastSpace : BL_LOG_TEXT_MAX);
+  }
+  return {
+    blStatus: status && BL_STATUS_WORD.test(status) && !keys.some((key) => status.includes(key))
+      ? status
+      : null,
+    blMessage: message || null,
+  };
+}
+
 function isRetryableError(error: unknown): boolean {
   if (isTimeoutError(error)) return true;
   if (error instanceof BjornLundenApiError) {

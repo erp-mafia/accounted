@@ -3,10 +3,11 @@ import type { ReactNode } from 'react'
 interface DashboardContentProps {
   /**
    * Streamed sections (server components behind Suspense in
-   * app/(dashboard)/page.tsx): the notice line and the Att göra pane. The
-   * shell renders at once and each slot fills in as its queries resolve.
+   * app/(dashboard)/page.tsx). The shell renders at once and the pane fills
+   * in as its queries resolve. On Hem the notice line comes inside the pane's
+   * boundary, so it never lands above a pane already on screen.
    */
-  notices: ReactNode
+  notices?: ReactNode
   panes: ReactNode
 }
 

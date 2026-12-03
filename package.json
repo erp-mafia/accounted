@@ -19,6 +19,7 @@
     "notice:generate": "tsx scripts/generate-notice.ts",
     "notice:check": "tsx scripts/generate-notice.ts --check",
     "validate:ixbrl": "node scripts/validate-ixbrl.mjs",
+    "validate:ku-xsd": "tsx scripts/validate-ku-xsd.ts",
     "predev": "npm run setup:extensions && node scripts/inject-public-branding.mjs && npm run support:pages",
     "dev": "next dev",
     "prebuild": "npm run setup:extensions && node scripts/inject-public-branding.mjs && npm run support:pages",

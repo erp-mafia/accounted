@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   ArrowDownTrayIcon,
@@ -64,12 +64,14 @@ export function ReportExportMenu({
   const { pending, download } = useExportDownload()
   // Resolved after mount: the slot is a sibling rendered above, present
   // only on the focused report page (never on the standalone VAT page).
-  const [slot, setSlot] = useState<HTMLElement | null>(null)
-  useEffect(() => {
+  // Undefined until then, and nothing is drawn: drawn where it was mounted,
+  // the button showed in the report's own row and then jumped to the bar.
+  const [slot, setSlot] = useState<HTMLElement | null | undefined>(undefined)
+  useLayoutEffect(() => {
     setSlot(document.getElementById(REPORT_TOOLBAR_SLOT_ID))
   }, [])
   const hasItems = !!items && items.length > 0
-  if (!hasItems && !children) return null
+  if (slot === undefined || (!hasItems && !children)) return null
 
   const menu = (
     <div className="flex items-center justify-end gap-2">

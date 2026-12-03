@@ -845,6 +845,72 @@ describe('generatePeppolBisBillingInvoice', () => {
       expect(`${issue?.messageSv} ${issue?.messageEn}`).not.toMatch(/aktiebolag|limited compan/i)
     })
   })
+
+  describe("the buyer's own Peppol id (customers.peppol_id)", () => {
+    /** The AccountingCustomerParty block, so a match cannot come from the seller. */
+    function buyerParty(xml: string): string {
+      const start = xml.indexOf('<cac:AccountingCustomerParty>')
+      return xml.slice(start, xml.indexOf('</cac:AccountingCustomerParty>', start))
+    }
+
+    it('addresses BT-49 and the recipient to a GLN (0088), keeping the org number as the legal registration', () => {
+      const input = makeValidInput()
+      input.customer = makeCustomer({ ...input.customer, peppol_id: '0088:7300010000001' })
+
+      const result = generatePeppolBisBillingInvoice(input)
+
+      expect(result.ok).toBe(true)
+      if (!result.ok) return
+      const buyer = buyerParty(result.xml)
+      expect(buyer).toContain('<cbc:EndpointID schemeID="0088">7300010000001</cbc:EndpointID>')
+      expect(buyer).not.toContain('<cbc:EndpointID schemeID="0007">')
+      expect(buyer).toContain('<cbc:ID schemeID="0007">5566778899</cbc:ID>')
+      expect(buyer).toContain('<cbc:CompanyID schemeID="0007">5566778899</cbc:CompanyID>')
+      expect(result.xml).toContain('<cbc:EndpointID schemeID="0007">5560160680</cbc:EndpointID>')
+      expect(result.recipient).toEqual({ scheme: '0088', identifier: '7300010000001' })
+      expect(result.sender).toEqual({ scheme: '0007', identifier: '5560160680' })
+    })
+
+    it('addresses an own 0007 id that is not the org number to that number', () => {
+      const input = makeValidInput()
+      input.customer = makeCustomer({ ...input.customer, peppol_id: '0007:8020021237' })
+
+      const result = generatePeppolBisBillingInvoice(input)
+
+      expect(result.ok).toBe(true)
+      if (!result.ok) return
+      expect(buyerParty(result.xml)).toContain('<cbc:EndpointID schemeID="0007">8020021237</cbc:EndpointID>')
+      expect(result.recipient).toEqual({ scheme: '0007', identifier: '8020021237' })
+    })
+
+    it('addresses the buyer to 0007 and the org number when the card holds none, as before', () => {
+      for (const none of [null, '']) {
+        const input = makeValidInput()
+        input.customer = makeCustomer({ ...input.customer, peppol_id: none })
+
+        const result = generatePeppolBisBillingInvoice(input)
+
+        expect(result.ok).toBe(true)
+        if (!result.ok) return
+        expect(buyerParty(result.xml)).toContain('<cbc:EndpointID schemeID="0007">5566778899</cbc:EndpointID>')
+        expect(result.recipient).toEqual({ scheme: '0007', identifier: '5566778899' })
+      }
+    })
+
+    it('refuses a stored id it cannot read instead of sending to the org number', () => {
+      const input = makeValidInput()
+      input.customer = makeCustomer({ ...input.customer, peppol_id: '0088:12345' })
+
+      const result = generatePeppolBisBillingInvoice(input)
+
+      expect(result.ok).toBe(false)
+      if (result.ok) return
+      const issue = result.issues.find(({ code }) => code === 'BUYER_PEPPOL_ID_INVALID')
+      expect(issue).toMatchObject({ field: 'customer.peppol_id' })
+      expect(issue?.messageSv).toContain('GLN (0088) har 13 siffror')
+      expect(issue?.messageEn).toContain('GLN (0088) has 13 digits')
+    })
+  })
 })
 
 // crm#1084: the article number frozen on the line travels as BT-155 (Item

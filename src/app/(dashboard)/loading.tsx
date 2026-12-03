@@ -1,19 +1,19 @@
 'use client'
 
 import { usePathname } from 'next/navigation'
-import { PageHeader } from '@/components/ui/page-header'
+import { PageBarSkeleton } from '@/components/common/ListPageSkeleton'
 import { Skeleton } from '@/components/ui/skeleton'
 
 /**
  * Shared loading fallback for the dashboard segment. It is the Suspense
  * fallback for Hem (app/(dashboard)/page.tsx) and for every child route that
- * has no loading.tsx of its own. The top bar carries the title, so the
- * fallback is the bar plus hairline-separated rows: the silhouette of every
- * list page, and neutral enough on the pages that are not lists.
+ * has no loading.tsx of its own. The top bar is all those pages have in
+ * common, so the fallback is the bar: rows drawn here stood where most of them
+ * have none, and the content that replaced them jumped.
  *
  * /chat is the exception: MainContainer renders it full-bleed (no padding),
- * so the rows would stretch edge-to-edge and read broken. The chat branch
- * mirrors the two-pane chat shell instead: conversation sidebar + empty
+ * so the bar's own negative margins would push it out of the page. The chat
+ * branch mirrors the two-pane chat shell instead: conversation sidebar + empty
  * conversation pane (see ChatLayout/ChatSidebar).
  */
 export default function DashboardLoading() {
@@ -55,17 +55,5 @@ export default function DashboardLoading() {
     )
   }
 
-  return (
-    <div className="animate-late space-y-8">
-      <PageHeader title={<Skeleton className="h-4 w-24" />} />
-      <div className="-mx-2">
-        {['w-44', 'w-52', 'w-40', 'w-48', 'w-44', 'w-56'].map((w, i) => (
-          <div key={i} className="flex h-11 items-center gap-3 border-b-hairline px-2">
-            <Skeleton className={`h-3.5 ${w}`} />
-            <Skeleton className="ml-auto h-3.5 w-16" />
-          </div>
-        ))}
-      </div>
-    </div>
-  )
+  return <PageBarSkeleton />
 }

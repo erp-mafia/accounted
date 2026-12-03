@@ -587,6 +587,8 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   gnubok_list_company_roles: 'companies:read',
   gnubok_add_company_role: 'companies:write',
   gnubok_end_company_role: 'companies:write',
+  gnubok_correct_company_role: 'companies:write',
+  gnubok_remove_company_role: 'companies:write',
   gnubok_set_signatory_rule: 'companies:write',
   gnubok_get_beneficial_owners: 'companies:read',
   gnubok_confirm_beneficial_owners: 'companies:write',

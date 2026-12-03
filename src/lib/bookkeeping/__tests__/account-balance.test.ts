@@ -3,17 +3,16 @@ import { createQueuedMockSupabase } from '@/tests/helpers'
 import { accountBalanceThrough } from '../account-balance'
 
 /**
- * The two-step entry-lines fetch (lib/bookkeeping/entry-lines.ts) reads the
- * parent entries first, then the bare lines keyed by journal_entry_id.
+ * The balance read once the company's ledger summaries are built: the
+ * readiness answer, then the account's sums per day (ledger-balance.ts).
  */
-function enqueueGl(
+function enqueueDays(
   enqueue: (r: { data?: unknown; error?: unknown }) => void,
-  rows: Array<{ debit_amount: number; credit_amount: number }>,
+  rows: Array<{ debit: number; credit: number }>,
 ) {
-  enqueue({ data: rows.length ? [{ id: 'entry-1' }] : [] })
-  if (rows.length === 0) return
+  enqueue({ data: true })
   enqueue({
-    data: rows.map((r, i) => ({ id: `line-${i}`, journal_entry_id: 'entry-1', ...r })),
+    data: rows.map((r, i) => ({ fiscal_period_id: 'fp-1', entry_date: `2026-02-${10 + i}`, slot: 0, ...r })),
   })
 }
 
@@ -26,7 +25,7 @@ describe('accountBalanceThrough', () => {
     // -50 000, read from the IB date on.
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     enqueue({ data: { floor_date: '2026-01-01', amount: '-50000.00', entry_ids: ['ib-2026'] } })
-    enqueueGl(enqueue, [{ debit_amount: 0, credit_amount: 50000 }])
+    enqueueDays(enqueue, [{ debit: 0, credit: 50000 }])
 
     const balance = await accountBalanceThrough(supabase as never, 'company-1', '2893', '2026-11-12')
 
@@ -36,26 +35,27 @@ describe('accountBalanceThrough', () => {
       p_account_number: '2893',
       p_through: '2026-11-12',
     })
-    expect(findCalls('journal_entries', 'gte')).toContainEqual(['entry_date', '2026-01-01'])
-    expect(findCalls('journal_entries', 'lte')).toContainEqual(['entry_date', '2026-11-12'])
+    expect(findCalls('ledger_account_days', 'gte')).toContainEqual(['entry_date', '2026-01-01'])
+    expect(findCalls('ledger_account_days', 'lte')).toContainEqual(['entry_date', '2026-11-12'])
   })
 
   it('sums all history through the day for an account that never had an ingående balans', async () => {
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     enqueue({ data: null })
-    enqueueGl(enqueue, [
-      { debit_amount: 0, credit_amount: 50000 },
-      { debit_amount: 12000, credit_amount: 0 },
+    enqueueDays(enqueue, [
+      { debit: 0, credit: 50000 },
+      { debit: 12000, credit: 0 },
     ])
 
     expect(await accountBalanceThrough(supabase as never, 'company-1', '2893', '2026-11-12')).toBe(-38000)
-    expect(findCalls('journal_entries', 'gte')).toEqual([])
-    expect(findCalls('journal_entries', 'lte')).toContainEqual(['entry_date', '2026-11-12'])
+    expect(findCalls('ledger_account_days', 'gte')).toEqual([])
+    expect(findCalls('ledger_account_days', 'lte')).toContainEqual(['entry_date', '2026-11-12'])
   })
 
-  it('answers null, never 0, when the lines cannot be read', async () => {
+  it('answers null, never 0, when the day sums cannot be read', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: null })
+    enqueue({ data: true })
     enqueue({ error: { message: 'connection reset' } })
     expect(await accountBalanceThrough(supabase as never, 'company-1', '2893', '2026-11-12')).toBeNull()
   })

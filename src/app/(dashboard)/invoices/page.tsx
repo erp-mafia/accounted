@@ -20,7 +20,7 @@ import { RowStatus, type RowStatusDescriptor } from '@/components/ui/row-status'
 import { AttnLine } from '@/components/ui/attn-line'
 import { IntentLink } from '@/components/ui/intent-link'
 import { ToolbarSearch, TOOLBAR_SEARCH_END_CLASS } from '@/components/ui/toolbar-search'
-import { LateReveal, Skeleton } from '@/components/ui/skeleton'
+import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { DataListEmpty } from '@/components/ui/data-list'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import {
@@ -388,7 +388,7 @@ export default function InvoicesPage() {
   // The kundreskontra against 1510, in the top bar: read once the list is on
   // screen, nothing until it has arrived (lib/reports/reskontra-tie.ts). The
   // invoicing-only role reaches no reports, and a quote is no receivable.
-  const reskontraTie = useReskontraTie('customer', {
+  const { tie: reskontraTie, expected: reskontraExpected } = useReskontraTie('customer', {
     enabled: !isQuotesList && !isInvoicer && !isLoading,
     accountingMethod: companySettings ? (companySettings.accounting_method ?? null) : undefined,
   })
@@ -1261,6 +1261,7 @@ export default function InvoicesPage() {
       <PageHeader
         title={t(isQuotesList ? 'title_quotes' : 'title')}
         meta={reskontraTie ? <ReskontraTieSentence tie={reskontraTie} ledger="customer" /> : undefined}
+        reserveMeta={reskontraExpected && !isQuotesList && !isInvoicer}
         action={<>
           {isQuotesList ? (
             // One way to make a quote, so a plain button: no modes to remember.
@@ -1414,6 +1415,8 @@ export default function InvoicesPage() {
           {tCommon('refresh_failed')}
         </AttnLine>
       ) : (
+        // With the rows, not before them: it moved the list's skeleton.
+        !isLoading &&
         !isQuotesList &&
         registerCoverage.has_pre_register_invoices &&
         registerCoverage.covers_from && (
@@ -1487,17 +1490,16 @@ export default function InvoicesPage() {
       )}
 
       {isLoading ? (
-        <LateReveal>
-          {[1, 2, 3, 4, 5, 6].map((i) => (
-            <div key={i} className="flex h-11 items-center gap-8 border-b-hairline">
-              <Skeleton className="h-3.5 w-12" />
-              <Skeleton className="h-3.5 w-48" />
-              <Skeleton className="ml-auto hidden h-3.5 w-20 sm:block" />
-              <Skeleton className="h-3.5 w-20" />
-              <Skeleton className="h-3.5 w-16" />
-            </div>
-          ))}
-        </LateReveal>
+        <TableSkeleton
+          rows={6}
+          columns={[
+            { bar: 'w-12' },
+            { bar: 'w-48', cell: 'w-full' },
+            { bar: 'w-20', cell: 'hidden sm:table-cell', right: true },
+            { bar: 'w-20', right: true },
+            { bar: 'w-16', right: true },
+          ]}
+        />
       ) : loadFailed && invoices.length === 0 ? (
         <LoadError
           title={t(isQuotesList ? 'quotes_load_failed_title' : 'load_failed_title')}

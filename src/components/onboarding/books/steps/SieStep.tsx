@@ -27,6 +27,7 @@ import {
   openProviderWindow, pointWindow, providerAccept, providerConnect, providerImportRegisters, providerSubmitToken, useProviderMessage,
 } from '../lib/provider'
 import type { BooksCtx } from '../context'
+import { noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 
@@ -335,6 +336,9 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
               apiRef.current?.setFeedCap(Math.min(totalVouchers, writtenSoFar + written))
             })
           : (res.ok ? data.result : data?.error?.details?.result)) as { success?: boolean; journalEntriesCreated?: number; openingBalanceEntryId?: string | null; errors?: string[] } | undefined
+        // A company switch in another tab stopped the import before it
+        // started: the tab guard checks which company is active.
+        if (!res.ok) noteActiveCompanyChanged(data?.error?.code)
         if (!res.ok && !result) throw new Error(getErrorMessage(data))
         if (!result?.success) throw new Error(result?.errors?.length ? result.errors.join(' ') : getErrorMessage(data))
         writtenSoFar += result.journalEntriesCreated ?? 0
@@ -567,6 +571,9 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
                 <Button variant="ghost" className="text-muted-foreground" onClick={() => { setFiles([]); setOptsOpen(false) }}>{t('sie_other_file')}</Button>
                 <Button variant="ghost" className="text-muted-foreground" onClick={() => inputRef.current?.click()}>{t('sie_add_file')}</Button>
               </>
+            ) : flags.hasBanking && !ctx.findings?.bank.connected ? (
+              // The file is not at hand: the bank need not wait for it, and the act comes back here after.
+              <Button variant="ghost" className="text-muted-foreground" onClick={() => dispatch({ type: 'BANK_FIRST', flags })}>{t('bank_first')}</Button>
             ) : null}
             {ready.length > 0 && !parsing ? (
               <Button size="lg" disabled={!orgConfirmed} onClick={() => void runImport()}>{t('sie_import', { count: nYears })}</Button>

@@ -41,7 +41,8 @@
  * reached while time is left. Abandoned signings are worked in the first
  * half of the budget and by the same rule. The two debit
  * sweeps make no bank call and have a budget of their own. And a payment
- * planned for a later day is read every few hours, not every run
+ * planned for a later day is read every few hours, not every run, as is one
+ * the bank has stopped answering about, until its date is long past
  * (isDueForStatusRead).
  */
 
@@ -119,6 +120,29 @@ export const SIGNING_PASS_RESERVE_MS = 90_000
 export const CANCEL_FOLLOW_DAYS = 7
 /** An executed order is swept for its debit this long after the bank executed it. */
 export const EXECUTED_ORDER_SWEEP_DAYS = 14
+/** How often the status cron runs: every 15 minutes (vercel.json, docker/crontab.self-hosted). */
+export const STATUS_RUN_EVERY_MS = 15 * 60_000
+/**
+ * A payment the bank has not answered about for this long is no longer asked
+ * about on every run (isDueForStatusRead). A refused read (a 422 such as
+ * RESOURCE_BLOCKED or FORMAT_ERROR, isRefusedRead) is refused the same way
+ * on every run, and was asked again every 15 minutes for weeks, one warning
+ * each. Two planned reads (SCHEDULED_PAYMENT_READ_EVERY_MS) missed: a planned
+ * payment whose one read a run left for the next is not slowed down.
+ */
+export const UNANSWERED_READ_BACKOFF_MS = 2 * SCHEDULED_PAYMENT_READ_EVERY_MS
+/**
+ * Such a payment is not asked about at all once the bank has not answered
+ * about it for this many days and its execution date is this many days past:
+ * a bank that was only down for a while is asked again when it is back. By
+ * then the bank has paid it or never will, and its answer
+ * would change nothing the poll can do: a debit in the bank feed still
+ * settles one that was paid (ingest and the debit sweeps, which read no bank),
+ * and the order keeps its status. Betalningar keeps saying since when the
+ * bank has not answered (bankSilentSince), for a person to resolve. Two weeks,
+ * as long as an executed order is swept for its debit (EXECUTED_ORDER_SWEEP_DAYS).
+ */
+export const UNANSWERED_READ_STOP_DAYS = EXECUTED_ORDER_SWEEP_DAYS
 /**
  * The debit read is bounded by booking date; the matcher then applies the
  * exact window to the booking date or the value date, which may lie a few
@@ -326,16 +350,34 @@ interface RunLimits {
  * planned payment someone asked the bank to cancel (cancelAsked): the bank
  * may want the cancel signed in the online bank, and the person who did that
  * is waiting to see it here (lifecycle.ts, crm#1699).
+ *
+ * One the bank has not answered about for UNANSWERED_READ_BACKOFF_MS (every
+ * read since refused or unanswered) is asked once every
+ * SCHEDULED_PAYMENT_READ_EVERY_MS, counted from its last answer, and not at
+ * all once that answer and its execution date are UNANSWERED_READ_STOP_DAYS
+ * past. The six hours are counted in cron ticks (STATUS_RUN_EVERY_MS), the
+ * run's own time and the answer's both rounded down to one: a run reaches
+ * this a varying while after its start, and on whole ticks exactly one run
+ * in six hours is the one. A run that does not happen, or leaves the payment
+ * for the next, costs it that slot.
  */
 export function isDueForStatusRead(
   order: Pick<PaymentOrderRow, 'status' | 'requested_execution_date' | 'provider_status_at'>,
   now: Date = new Date(),
   cancelAsked = false,
 ): boolean {
-  if (order.status !== 'accepted' || cancelAsked) return true
-  if (!(order.requested_execution_date > addDaysIso(todayIsoStockholm(now), SCHEDULED_PAYMENT_AHEAD_DAYS))) return true
+  if (cancelAsked) return true
   const answered = order.provider_status_at ? Date.parse(order.provider_status_at) : Number.NaN
-  return !Number.isFinite(answered) || now.getTime() - answered >= SCHEDULED_PAYMENT_READ_EVERY_MS
+  const sinceAnswer = now.getTime() - answered
+  if (Number.isFinite(answered) && sinceAnswer >= UNANSWERED_READ_BACKOFF_MS) {
+    const silentForDays = sinceAnswer >= UNANSWERED_READ_STOP_DAYS * 86_400_000
+    if (silentForDays && order.requested_execution_date < addDaysIso(todayIsoStockholm(now), -UNANSWERED_READ_STOP_DAYS)) return false
+    const tick = (ms: number) => Math.floor(ms / STATUS_RUN_EVERY_MS) * STATUS_RUN_EVERY_MS
+    return (tick(now.getTime()) - tick(answered)) % SCHEDULED_PAYMENT_READ_EVERY_MS === 0
+  }
+  if (order.status !== 'accepted') return true
+  if (!(order.requested_execution_date > addDaysIso(todayIsoStockholm(now), SCHEDULED_PAYMENT_AHEAD_DAYS))) return true
+  return !Number.isFinite(answered) || sinceAnswer >= SCHEDULED_PAYMENT_READ_EVERY_MS
 }
 
 /**

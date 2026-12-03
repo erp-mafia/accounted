@@ -14,14 +14,17 @@ type QueryRecord = Record<string, unknown[][]>
  * here is which band was applied to which currency, and which needle probed
  * which columns.
  */
-function createRecordingSupabase(pages: Array<Array<Record<string, unknown>>>) {
+function createRecordingSupabase(
+  pages: Array<Array<Record<string, unknown>> | { error: { code: string; message: string } }>,
+) {
   const queries: QueryRecord[] = []
 
   const build = (table: string) => {
     const index = queries.length
     const record: QueryRecord = { from: [[table]] }
     queries.push(record)
-    const result = { data: pages[index] ?? [], error: null }
+    const page = pages[index]
+    const result = page && !Array.isArray(page) ? { data: null, error: page.error } : { data: page ?? [], error: null }
 
     const chain: unknown = new Proxy(
       {},
@@ -173,6 +176,155 @@ describe('findDuplicatePaymentCandidatesForInvoice', () => {
       ['tx-booked', 'already_booked', 'je-61'],
       ['tx-unlinked', 'name_amount_fuzzy', null],
     ])
+  })
+
+  // A row linked to the verifikat "Markera som betald" posted carries no
+  // invoice tag. When its text names the counterparty of the invoice whose
+  // payment holds it, it is that invoice's money: no duplicate of the next one.
+  describe('a booked row whose verifikat is a recorded invoice payment', () => {
+    const rows = [
+      bankRow({ id: 'tx-march', date: '2026-04-10', journal_entry_id: 'je-march-payment' }),
+      bankRow({ id: 'tx-booked-direct', date: '2026-05-09', journal_entry_id: 'je-income' }),
+      bankRow({ id: 'tx-unlinked', date: '2026-05-11' }),
+    ]
+    const customerPayment = (journalEntryId: string, customerName: string | null) => ({
+      journal_entry_id: journalEntryId,
+      invoice: { customer: { name: customerName } },
+    })
+    const supplierPayment = (journalEntryId: string, supplierName: string | null) => ({
+      journal_entry_id: journalEntryId,
+      supplier_invoice: { supplier: { name: supplierName } },
+    })
+    const sweep = (supabase: SupabaseClient) =>
+      findDuplicatePaymentCandidatesForInvoice(supabase, {
+        companyId: 'company-1',
+        invoice: sekInvoice,
+        paymentAmount: 12500,
+        paymentDate: '2026-05-10',
+      })
+    const ALL = [
+      ['tx-booked-direct', 'already_booked'],
+      ['tx-march', 'already_booked'],
+      ['tx-unlinked', 'name_amount_fuzzy'],
+    ]
+    const WITHOUT_MARCH = [
+      ['tx-booked-direct', 'already_booked'],
+      ['tx-unlinked', 'name_amount_fuzzy'],
+    ]
+
+    it('is no candidate when the row names that invoice\'s customer, and a row booked straight from the bank side still is', async () => {
+      const { supabase, queries } = createRecordingSupabase([rows, [customerPayment('je-march-payment', 'Acme AB')], []])
+
+      const candidates = await sweep(supabase)
+
+      expect(candidates.map((c) => [c.id, c.match_reason])).toEqual(WITHOUT_MARCH)
+      // Both reskontra are asked, for the booked rows' verifikat only, inside the company.
+      expect(queries.map((q) => q.from[0][0])).toEqual(['transactions', 'invoice_payments', 'supplier_invoice_payments'])
+      expect(queries[1].select).toEqual([['journal_entry_id, invoice:invoices(customer:customers(name))']])
+      expect(queries[2].select).toEqual([['journal_entry_id, supplier_invoice:supplier_invoices(supplier:suppliers(name))']])
+      for (const q of queries.slice(1)) {
+        expect(q.eq).toEqual([['company_id', 'company-1']])
+        expect(q.in).toEqual([['journal_entry_id', ['je-march-payment', 'je-income']]])
+      }
+    })
+
+    it('is no candidate when the supplier reskontra holds it for a supplier the row names', async () => {
+      const { supabase } = createRecordingSupabase([rows, [], [supplierPayment('je-march-payment', 'ACME Sverige AB')]])
+
+      expect((await sweep(supabase)).map((c) => [c.id, c.match_reason])).toEqual(WITHOUT_MARCH)
+    })
+
+    // The matcher links on amount and date alone, and so can a person: a row
+    // that names this customer on another customer's payment is the warning.
+    it('stays a candidate when the payment that holds it is another counterparty\'s, one the row does not name', async () => {
+      const { supabase } = createRecordingSupabase([rows, [customerPayment('je-march-payment', 'Gamma Rör AB')], []])
+
+      expect((await sweep(supabase)).map((c) => [c.id, c.match_reason])).toEqual(ALL)
+    })
+
+    it('is no candidate on a verifikat that pays several invoices when one of their customers is the one it names', async () => {
+      const { supabase } = createRecordingSupabase([
+        rows,
+        [customerPayment('je-march-payment', 'Gamma Rör AB'), customerPayment('je-march-payment', 'Acme AB')],
+        [],
+      ])
+
+      expect((await sweep(supabase)).map((c) => [c.id, c.match_reason])).toEqual(WITHOUT_MARCH)
+    })
+
+    // The probe is a substring of the first word, and first words are shared:
+    // the row must name its holder at least as fully as the one now paying.
+    describe('when the first word is shared or sits inside other text', () => {
+      const guard = (supabase: SupabaseClient, customerName: string) =>
+        findDuplicatePaymentCandidatesForInvoice(supabase, {
+          companyId: 'company-1',
+          invoice: { ...sekInvoice, customer_name: customerName },
+          paymentAmount: 12500,
+          paymentDate: '2026-05-10',
+        })
+      const held = (description: string) => [
+        bankRow({ id: 'tx-held', description, merchant_name: null, journal_entry_id: 'je-payment' }),
+      ]
+
+      it.each([
+        // [what, the row's text, the holder's customer, the customer now paying]
+        ['a generic first word: the row names the paying housing association, not the one that holds it', 'BRF MÅNEN', 'Brf Solen', 'Brf Månen'],
+        ['a short first word inside another word of the text', 'Hyra januari Beta Måleri', 'Jan Ek', 'Beta Måleri AB'],
+        ['a two-letter first word inside a name', 'AXEL BETA', 'El & Bygg AB', 'Beta Måleri AB'],
+      ])('stays a candidate: %s', async (_label, text, holder, paying) => {
+        const { supabase } = createRecordingSupabase([held(text), [customerPayment('je-payment', holder)], []])
+
+        expect((await guard(supabase, paying)).map((c) => [c.id, c.match_reason])).toEqual([['tx-held', 'already_booked']])
+      })
+
+      it.each([
+        ['the row names its holder more fully than the one now paying', 'Swish från ANNA BERG', 'Anna Berg', 'Anna Andersson'],
+        ['the same housing association\'s next invoice', 'BRF MÅNEN', 'Brf Månen', 'Brf Månen'],
+        ['the text carries no more of one name than of the other', 'BRF AVGIFT', 'Brf Solen', 'Brf Månen'],
+      ])('is no candidate: %s', async (_label, text, holder, paying) => {
+        const { supabase } = createRecordingSupabase([held(text), [customerPayment('je-payment', holder)], []])
+
+        expect(await guard(supabase, paying)).toEqual([])
+      })
+    })
+
+    it.each([
+      ['has no name', null],
+      ['has a name with nothing to probe for', 'AB'],
+    ])('stays a candidate when the counterparty of the payment %s', async (_label, name) => {
+      const { supabase } = createRecordingSupabase([rows, [customerPayment('je-march-payment', name)], []])
+
+      expect((await sweep(supabase)).map((c) => [c.id, c.match_reason])).toEqual(ALL)
+    })
+
+    it('stays a candidate when the payment rows cannot be read: a warning too many, never a duplicate hidden', async () => {
+      const failed = { error: { code: '57014', message: 'canceling statement due to statement timeout' } }
+      const { supabase } = createRecordingSupabase([rows, failed, failed])
+
+      expect((await sweep(supabase)).map((c) => [c.id, c.match_reason])).toEqual(ALL)
+    })
+
+    it('asks nothing when no row is booked', async () => {
+      const { supabase, queries } = createRecordingSupabase([[bankRow({ id: 'tx-unlinked' })]])
+
+      await sweep(supabase)
+
+      expect(queries.map((q) => q.from[0][0])).toEqual(['transactions'])
+    })
+
+    it('recorded payments do not hide the duplicate behind them: the sweep reads far more rows than it returns', async () => {
+      const recorded = Array.from({ length: 6 }, (_, i) =>
+        bankRow({ id: `tx-paid-${i}`, date: `2026-05-0${i + 3}`, journal_entry_id: `je-paid-${i}` }),
+      )
+      const { supabase, queries } = createRecordingSupabase([
+        [...recorded, bankRow({ id: 'tx-duplicate', date: '2026-04-20', journal_entry_id: 'je-income' })],
+        recorded.map((row) => customerPayment(String(row.journal_entry_id), 'Acme AB')),
+        [],
+      ])
+
+      expect((await sweep(supabase)).map((c) => [c.id, c.match_reason])).toEqual([['tx-duplicate', 'already_booked']])
+      expect(queries[0].limit).toEqual([[100]])
+    })
   })
 
   it('EUR invoice with a rate: bands EUR rows in EUR and kronor rows in kronor', async () => {

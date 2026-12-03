@@ -17,6 +17,12 @@ interface PageHeaderProps {
    * contract as the title: wrap user data in a data-ph-mask element.
    */
   meta?: React.ReactNode
+  /**
+   * The facts line arrives after the page. On a phone it is a line of its own
+   * under the bar: this keeps that line from the first paint, and also when
+   * the read turns out to have nothing to say, so the page never moves for it.
+   */
+  reserveMeta?: boolean
   action?: React.ReactNode
   /**
    * The page this one sits under, as a quiet link before the title
@@ -71,7 +77,7 @@ export function PageHeaderBelow({ children }: { children: React.ReactNode }) {
   )
 }
 
-export function PageHeader({ title, description, meta, action, help, parent }: PageHeaderProps) {
+export function PageHeader({ title, description, meta, reserveMeta, action, help, parent }: PageHeaderProps) {
   // The page-header* class hooks carry no styling of their own: the
   // .page-header rules in globals.css turn this header into the panel's top
   // bar, and pages that hand-roll a header reuse the same hooks.
@@ -103,9 +109,13 @@ export function PageHeader({ title, description, meta, action, help, parent }: P
     </div>
     {/* On a phone the facts line is never cut beside the title: it is the
         page's first line under the bar. From md up it is in the bar. */}
-    {meta ? (
+    {meta || reserveMeta ? (
       <PageHeaderBelow>
-        <p data-ph-unmask="">{meta}</p>
+        <p data-ph-unmask="" className={reserveMeta ? 'min-h-5' : undefined}>
+          {meta}
+          {/* An empty line is taken out of the page (.page-header-below > :empty); a reserved one is not. */}
+          {reserveMeta && <span aria-hidden="true" />}
+        </p>
       </PageHeaderBelow>
     ) : null}
     </>

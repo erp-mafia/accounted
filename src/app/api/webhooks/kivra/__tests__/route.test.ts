@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const providers = vi.hoisted(() => ({ value: {} as Record<string, unknown> }))
 const connect = vi.hoisted(() => ({ onKivraIntegrationCreated: vi.fn(), onKivraIntegrationDeleted: vi.fn() }))
 const findReceivingConnection = vi.hoisted(() => vi.fn())
-const deliver = vi.hoisted(() => ({ deliverMailboxDocument: vi.fn(), resolveInboxOwner: vi.fn() }))
+const deliver = vi.hoisted(() => ({ deliverAnnouncedDocument: vi.fn(), resolveInboxOwner: vi.fn() }))
 const afterTasks = vi.hoisted(() => [] as Array<() => Promise<void>>)
 
 vi.mock('next/server', async (importOriginal) => ({
@@ -63,12 +63,12 @@ describe('POST /api/webhooks/kivra', () => {
     const connection = { company_id: 'company-1', receive_state: 'active' }
     findReceivingConnection.mockResolvedValue(connection)
     deliver.resolveInboxOwner.mockResolvedValue('owner-1')
-    deliver.deliverMailboxDocument.mockResolvedValue('filed')
+    deliver.deliverAnnouncedDocument.mockResolvedValue('filed')
     const response = await POST(signed({ id: 'event_3', event_type: 'content.created', data: { company_key: 'ck', content_key: 'cc', vat_number: 'SE442005920801' } }))
     expect(response.status).toBe(200)
-    expect(deliver.deliverMailboxDocument).not.toHaveBeenCalled()
+    expect(deliver.deliverAnnouncedDocument).not.toHaveBeenCalled()
     await afterTasks[0]!()
-    expect(deliver.deliverMailboxDocument).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ connection, ref: 'cc', ownerId: 'owner-1' }))
+    expect(deliver.deliverAnnouncedDocument).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ connection, ref: 'cc', ownerId: 'owner-1' }))
   })
 
   it('acknowledges content for a company that is not connected without filing anything', async () => {

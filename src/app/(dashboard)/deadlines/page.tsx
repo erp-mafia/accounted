@@ -13,7 +13,7 @@ import { PageHeader } from '@/components/ui/page-header'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
-import { Skeleton, LateReveal } from '@/components/ui/skeleton'
+import { DeadlineListSkeleton } from '@/components/deadlines/DeadlineListSkeleton'
 import { LoadError } from '@/components/ui/empty-state'
 import {
   DropdownMenu,
@@ -492,14 +492,7 @@ export default function DeadlinesPage() {
     return (
       <div className="space-y-8">
         {pageHeader}
-        <LateReveal className="space-y-3">
-          {[1, 2, 3, 4].map((i) => (
-            <div key={i} className="flex items-center gap-3 py-3">
-              <Skeleton className="h-7 w-7 rounded-full" />
-              <Skeleton className="h-4 w-48" />
-            </div>
-          ))}
-        </LateReveal>
+        <DeadlineListSkeleton />
       </div>
     )
   }

@@ -1,5 +1,5 @@
 import { ListPageSkeleton } from '@/components/common/ListPageSkeleton'
 
 export default function BookkeepingLoading() {
-  return <ListPageSkeleton toolbar={false} />
+  return <ListPageSkeleton route="/bookkeeping" toolbar="near" />
 }

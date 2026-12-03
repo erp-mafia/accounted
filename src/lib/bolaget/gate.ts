@@ -13,7 +13,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { keepsShareRegister, resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { isBolagetEnabled, isBolagetRegistersEnabled } from '@/lib/env/bolaget-switch'
 import { commitmentsEnabledFor } from '@/lib/env/commitments-switch'
-import type { BolagetHubAccess } from './hub'
+import { BOLAGET_TABS, type BolagetHubAccess } from './hub'
 
 export type BolagetGateCode = 'BOLAGET_DISABLED' | 'BOLAGET_NOT_FOR_LEGAL_FORM'
 
@@ -44,4 +44,15 @@ export async function bolagetHubAccess(supabase: SupabaseClient, companyId: stri
     money: (await bolagetGate(supabase, companyId, 'all')) === null,
     agreements: commitmentsEnabledFor(companyId),
   }
+}
+
+/**
+ * Where the owner's K10 underlag is (Bolaget › Ägarskatt), or null where the
+ * company has no Ägarskatt. The INK2 declaration links to it: the owner's K10
+ * belongs with the company's return. The same gate as the page's own, so the
+ * link never leads to a 404.
+ */
+export async function ownerTaxHref(supabase: SupabaseClient, companyId: string): Promise<string | null> {
+  if ((await bolagetGate(supabase, companyId, 'all')) !== null) return null
+  return BOLAGET_TABS.find((tab) => tab.key === 'owner_tax')?.href ?? null
 }

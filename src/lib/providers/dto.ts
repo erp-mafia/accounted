@@ -274,7 +274,8 @@ export interface SalesInvoiceLineDto {
   /**
    * Set on a row the mapper built from the invoice's own booked voucher, one
    * per account, because the provider's invoice carries no rows of the
-   * document (Björn Lundén). Such a row is its account: one the provider sent
+   * document (Björn Lundén), and on a supplier invoice row the provider sends
+   * as a leg of that voucher (Fortnox, Visma). Such a row is its account: one the provider sent
    * no text for is named by `accountNumber` before it is stored, and is never
    * stored blank (extensions/general/arcim-migration/lib/voucher-row-names.ts).
    * A row the provider sent as a row of its own keeps its description, an

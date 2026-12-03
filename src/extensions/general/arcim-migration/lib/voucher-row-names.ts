@@ -11,8 +11,14 @@
  * such a row is, and they are written at most once, so a blank one is never
  * revisited.
  *
+ * A Fortnox or Visma supplier invoice sends its rows as the legs of its
+ * registration voucher (account and amount), and their mappers mark them the
+ * same way: most such legs carry no text, and were stored blank.
+ *
  * The order, for a voucher row:
- *   1. what the provider sent (BL's accountName, else its text), kept as it is;
+ *   1. what the provider sent (BL's accountName, else its text; a Fortnox or
+ *      Visma row's own text, else the provider's name for the account), kept
+ *      as it is;
  *   2. the name the company itself has for the account in its chart, which
  *      the SIE import of a migrated company carried over from the source.
  *      nameVoucherRows, run by each writer before it maps the invoice, where
@@ -26,9 +32,9 @@
  * not hold the account may book something else on it. A row written once
  * says only what is known.
  *
- * A row a provider sent as a row of its own (Fortnox, Visma, Bokio, Briox,
- * WINT) is never touched: its description, an empty one included, is the
- * document's.
+ * A row a provider sent as a line of the document (any sales invoice row
+ * Fortnox, Visma, Bokio, Briox or WINT sends) is never touched: its
+ * description, an empty one included, is the document's.
  */
 
 import type { SalesInvoiceDto, SalesInvoiceLineDto, SupplierInvoiceDto, SupplierInvoiceLineDto } from '@/lib/providers/dto'

@@ -185,11 +185,14 @@ export function CalendarFeedSettings() {
 
   if (isLoading) {
     return (
-      <div aria-busy className="space-y-3 py-3">
-        <Skeleton className="h-4 w-40" />
-        <Skeleton className="h-4 w-full" />
-        <Skeleton className="h-4 w-3/4" />
-      </div>
+      // The group's heading and its one row, as they stand before a link exists.
+      <SettingsGroup label={t('title')} help={t('description')}>
+        <SettingsRow label={<Skeleton className="animate-late h-3.5 w-36" />}>
+          <SettingsRowEnd>
+            <Skeleton className="animate-late h-7 w-36 rounded-md" />
+          </SettingsRowEnd>
+        </SettingsRow>
+      </SettingsGroup>
     )
   }
 

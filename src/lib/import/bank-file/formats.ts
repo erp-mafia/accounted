@@ -19,6 +19,7 @@ import { northmillFormat } from './formats/northmill'
 import { wiseFormat } from './formats/wise'
 import { wiseStatementFormat } from './formats/wise-statement'
 import { myntFormat } from './formats/mynt'
+import { paypalFormat } from './formats/paypal'
 import { camt053Format } from './formats/camt053'
 import { genericCSVFormat } from './formats/generic-csv'
 
@@ -30,6 +31,8 @@ import { genericCSVFormat } from './formats/generic-csv'
  * columns no bank file has, while Länsförsäkringar also claims a file with
  * no header it knows when a leading row holds two dates and an amount in the
  * fifth column, which a Mynt row with a purchase in another currency does.
+ * PayPal goes there too, for the same reason: its header names columns no
+ * bank file has.
  * Generic CSV is last: it never auto-detects (manual fallback only).
  */
 const FORMATS: BankFileFormat[] = [
@@ -40,6 +43,7 @@ const FORMATS: BankFileFormat[] = [
   swedbankFormat,
   handelsbankenFormat,
   myntFormat,
+  paypalFormat,
   lansforsakringarFormat,
   icaBankenFormat,
   skandiaFormat,

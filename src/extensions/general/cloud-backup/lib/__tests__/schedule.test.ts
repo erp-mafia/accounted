@@ -9,6 +9,7 @@ import {
   planScheduledRun,
   runClaimState,
   stockholmHourToUtcHour,
+  timedOutAttempt,
 } from '../schedule'
 import type { CloudSchedule } from '../../types'
 
@@ -255,6 +256,36 @@ describe('planScheduledRun', () => {
         sync_started_at: '2026-07-12T11:00:30.000Z',
       }))
     ).toMatchObject({ action: 'run', interrupted: true, claimed: { consecutive_failures: 2 } })
+  })
+})
+
+describe('timedOutAttempt', () => {
+  it('counts the night once and keeps the schedule due, so the next hourly run tries again', () => {
+    const claimed = makeSchedule({ consecutive_failures: 1, last_auto_sync_at: '2026-07-11T03:02:00.000Z' })
+    const outcome = timedOutAttempt(claimed, NOW)
+    expect(outcome).toEqual({ interrupted_at: NOW.toISOString(), consecutive_failures: 2 })
+    const released = { ...claimed, ...outcome, sync_started_at: null }
+    expect(isScheduleDue(released, new Date(NOW.getTime() + 3_600_000))).toBe(true)
+    // Failing the ordinary way on that retry does not count the night again.
+    expect(failuresAfterFailedAttempt(released, NOW)).toBe(2)
+  })
+
+  it('gives the night up when the retry runs out of time too, or the retry after a kill does', () => {
+    for (const interruptedAt of ['2026-07-12T11:00:30.000Z', NOW.toISOString()]) {
+      const claimed = makeSchedule({ consecutive_failures: 2, interrupted_at: interruptedAt })
+      const outcome = timedOutAttempt(claimed, NOW)
+      expect(outcome).toEqual({
+        last_auto_sync_at: NOW.toISOString(),
+        last_auto_sync_status: 'error',
+        last_auto_sync_error: expect.any(String),
+      })
+      expect(isScheduleDue({ ...claimed, ...outcome }, new Date(NOW.getTime() + 3_600_000))).toBe(false)
+    }
+  })
+
+  it('starts over the next night: an interruption before today\'s slot is not tonight\'s', () => {
+    const claimed = makeSchedule({ consecutive_failures: 2, interrupted_at: '2026-07-11T04:00:30.000Z' })
+    expect(timedOutAttempt(claimed, NOW)).toEqual({ interrupted_at: NOW.toISOString(), consecutive_failures: 3 })
   })
 })
 

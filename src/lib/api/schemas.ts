@@ -96,7 +96,7 @@ import {
   supplierLineAccrualRefusals,
 } from '@/lib/bookkeeping/accruals/line-eligibility'
 import { INVOICE_VAT_TREATMENT_OVERRIDES } from '@/lib/invoices/invoice-vat-override'
-import { MAX_BANK_ROW_SPLIT } from '@/lib/reconciliation/limits'
+import { MAX_BANK_ROW_SPLIT, MAX_BATCH_ROT_RUT_PAYOUTS, MAX_CONFIRM_SUGGESTION_IDS } from '@/lib/reconciliation/limits'
 import {
   ARTICLE_HOUSEWORK_TYPE_VALUES,
   DEDUCTION_LINE_ERRORS,
@@ -124,6 +124,7 @@ import {
 } from '@/lib/invariants/personal-number-shape'
 import {
   CURRENCIES,
+  INVOICE_LAYOUTS,
   INVOICE_QR_MODES,
   SUPPLIER_INVOICE_REVERSE_CHARGE_KINDS,
   type AuditAction,
@@ -140,6 +141,7 @@ import {
 import { stockholmYearMonth, todayIsoStockholm } from '@/lib/dates/iso'
 import { lineQuantityIssue, LINE_QUANTITY_MESSAGES } from '@/lib/invoices/line-quantity'
 import { SEND_ORDER_WAYS } from '@/lib/invoices/send-order'
+import { CUSTOMER_PEPPOL_ID_MESSAGES, parseCustomerPeppolId } from '@/lib/invoices/peppol-identifiers'
 import { VoucherWhoFilterSchema } from '@/lib/bookkeeping/voucher-actor'
 
 export const SIECreateAccountsSchema = z.object({
@@ -1645,6 +1647,25 @@ const CustomerInvoiceSendWaySchema = z
   .optional()
   .describe("The way this customer's invoices go out first: peppol, kivra, billo or email. The invoice editor picks it when the invoice can go that way, else the company's invoice_send_order decides. Null follows the company's order.")
 
+/**
+ * The customer's own Peppol ID, `scheme:identifier`, stored in the form
+ * parseCustomerPeppolId (lib/invoices/peppol-identifiers.ts) answers. '' and
+ * null both mean none (on update, a clear): e-invoices then go to scheme 0007
+ * and the org number.
+ */
+const CustomerPeppolIdSchema = z
+  .string()
+  .nullable()
+  .transform((value, ctx) => {
+    if (value === null || value.trim() === '') return null
+    const parsed = parseCustomerPeppolId(value)
+    if (parsed.ok) return parsed.peppolId
+    ctx.addIssue({ code: 'custom', message: CUSTOMER_PEPPOL_ID_MESSAGES[parsed.issue].en })
+    return z.NEVER
+  })
+  .optional()
+  .describe("The customer's own Peppol participant ID as scheme:identifier, e.g. 0088:7300010000001 for a GLN. An e-invoice to the customer is addressed to it instead of scheme 0007 and org_number. Schemes: 0007, 0088, 0192, 0184, 0037, 0208, 0204, 9930, 0009, 0211, 0213, 0096. '' or null: none (on update, a clear).")
+
 export const CreateCustomerSchema = z.object({
   name: z.string().min(1, 'Customer name is required'),
   customer_type: CustomerTypeSchema,
@@ -1682,6 +1703,7 @@ export const CreateCustomerSchema = z.object({
   invoice_reference: CustomerInvoiceReferenceSchema,
   invoice_marking: CustomerInvoiceMarkingSchema,
   invoice_send_way: CustomerInvoiceSendWaySchema,
+  peppol_id: CustomerPeppolIdSchema,
   notes: z.string().optional(),
 }).superRefine((customer, ctx) => {
   if (customer.personal_number && customer.customer_type !== 'individual') {
@@ -1837,6 +1859,7 @@ export const UpdateCustomerSchema = z.object({
   invoice_reference: CustomerInvoiceReferenceSchema,
   invoice_marking: CustomerInvoiceMarkingSchema,
   invoice_send_way: CustomerInvoiceSendWaySchema,
+  peppol_id: CustomerPeppolIdSchema,
   notes: z.string().optional(),
 }).superRefine((customer, ctx) => {
   if (
@@ -3596,6 +3619,25 @@ export const MatchBatchSchema = z
         }),
       )
       .optional(),
+    // Skatteverket's ROT/RUT payout of a begäran that reached the bank in the
+    // same deposit as the customers' payments
+    // (lib/invoices/batch-rot-rut-payouts.ts): the begäran and what
+    // Skatteverket paid on it, exactly its decided_total (else
+    // requested_total). The verifikat books the payout's own lines (1513, or
+    // under kontantmetoden the share's försäljning and moms). Customer
+    // batches only; bare in the listed MCP schema, the rule in the refusals.
+    rot_rut_payouts: z
+      .array(
+        z.object({
+          request_id: uuid,
+          amount: z.number().refine((amount) => amount > 0, 'Payout amount must be greater than 0'),
+        }),
+      )
+      .refine(
+        (payouts) => payouts.length <= MAX_BATCH_ROT_RUT_PAYOUTS,
+        `At most ${MAX_BATCH_ROT_RUT_PAYOUTS} ROT/RUT payout rows`,
+      )
+      .optional(),
   })
   .superRefine((data, ctx) => {
     if (data.force && !(data.expected_journal_entry_ids?.length)) {
@@ -3628,6 +3670,23 @@ export const MatchBatchSchema = z
         path: ['customer_receivables'],
         message: 'customer_receivables go with customer_invoice allocations only (an incoming payment)',
       })
+    }
+    if (data.rot_rut_payouts?.length) {
+      if (data.allocations.some((a) => a.kind !== 'customer_invoice')) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['rot_rut_payouts'],
+          message: 'rot_rut_payouts go with customer_invoice allocations only (an incoming payment)',
+        })
+      }
+      const requestIds = data.rot_rut_payouts.map((payout) => payout.request_id)
+      if (new Set(requestIds).size !== requestIds.length) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['rot_rut_payouts'],
+          message: 'Each ROT/RUT begäran at most once',
+        })
+      }
     }
     // At most five extra rows on the verifikat, fees and the rows from before together, as the RPC.
     const debtRows = data.supplier_debts?.length ?? 0
@@ -4358,6 +4417,11 @@ export const UpdateSettingsSchema = z.object({
     .optional(),
   invoice_header_text: z.string().max(INVOICE_HEADER_TEXT_MAX_LENGTH).nullable().optional(),
   invoice_footer_text: z.string().max(INVOICE_FOOTER_TEXT_MAX_LENGTH).nullable().optional(),
+  // The PDF layout (migration 20261201224712, lib/invoices/pdf/styles.ts).
+  invoice_layout: z
+    .enum(INVOICE_LAYOUTS)
+    .optional()
+    .describe('Invoice PDF layout: standard (logo left, title right), letter (the customer top right as in a letter, ruled table) or centered (centred logo, striped table). Every layout prints the same fields.'),
   // Automation
   send_invoice_reminders: z.boolean().optional(),
   reminder_days_level_1: z.number().int().min(1).max(365).optional(),
@@ -4563,6 +4627,39 @@ function refineVatFilingPeriod(
 }
 
 export const VatFilingPeriodSchema = z.object(vatFilingPeriodShape).superRefine(refineVatFilingPeriod)
+
+/** The cadence whose earlier periods the "mark earlier periods as filed" dialog lists. */
+export const EarlierVatPeriodsQuerySchema = z.object({ period_type: vatFilingPeriodShape.period_type })
+
+/**
+ * "Mark earlier periods as filed": the last period to mark (period_type, year,
+ * period, as on a single mark) and optionally the first, in the same cadence
+ * and not after the last.
+ */
+export const MarkEarlierVatFilingsSchema = z
+  .object({
+    ...vatFilingPeriodShape,
+    from: z
+      .object({ year: vatFilingPeriodShape.year, period: vatFilingPeriodShape.period })
+      .optional()
+      .describe('The first period to mark, included; omitted, from the first period of the books.'),
+  })
+  .superRefine((data, ctx) => {
+    refineVatFilingPeriod(data, ctx)
+    const from = data.from
+    if (!from) return
+    const perYear = data.period_type === 'monthly' ? 12 : data.period_type === 'quarterly' ? 4 : 1
+    if (from.period > perYear) {
+      ctx.addIssue({ code: 'custom', path: ['from', 'period'], message: `For ${data.period_type} period_type, period must be 1-${perYear}.` })
+    }
+    if (from.year > data.year || (from.year === data.year && from.period > data.period)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['from'],
+        message: 'from must not come after the last period (year, period).',
+      })
+    }
+  })
 
 /** The period of a reviewed momsredovisning on the dashboard voucher door (CreateDashboardJournalEntrySchema). */
 export const VatSettlementPeriodSchema = z
@@ -4783,8 +4880,11 @@ export const RunReconciliationSchema = z.object({
 // (transactions.potential_journal_entry_id). Each pair is revalidated
 // server-side at confirm time; stale pairs are skipped, never failing the batch.
 export const ConfirmJeSuggestionsSchema = z.object({
-  transaction_ids: z.array(uuid).min(1).max(500),
+  transaction_ids: z.array(uuid).min(1).max(MAX_CONFIRM_SUGGESTION_IDS),
   action: z.enum(['confirm', 'reject']),
+  // The verifikat the person reviewed per bank row: a row whose suggestion
+  // names another one at the press is skipped (suggestion_changed).
+  expected_journal_entry_ids: z.record(uuid, uuid).optional(),
 })
 
 // ============================================================
@@ -4820,6 +4920,13 @@ export const AccountBalancesQuerySchema = z.object({
 export const ValidateVatNumberSchema = z.object({
   vat_number: z.string().min(4, 'VAT number must be at least 4 characters'),
   customer_id: uuid.optional(),
+})
+
+// GET /api/invoices/email-domain: whether an invoice recipient's domain takes
+// mail (lib/email/recipient-domain.ts). The domain alone, never the whole
+// address: a query string is copied into request logs.
+export const RecipientDomainQuerySchema = z.object({
+  domain: z.string().trim().min(1, 'Ange en domän').max(253, 'Domänen är för lång'),
 })
 
 // ============================================================
@@ -6655,6 +6762,7 @@ export const BANK_FILE_FORMAT_IDS = [
   'wise',
   'wise_statement',
   'mynt',
+  'paypal',
   'generic_csv',
   'camt053',
 ] as const satisfies readonly BankFileFormatId[]
@@ -6691,6 +6799,16 @@ export const BankFileCheckDuplicatesSchema = z.object({
   // A 19xx bank ledger or a company card's liability ledger (execute's rule).
   settlement_account: z.string().regex(CASH_OR_CARD_LEDGER_PATTERN).optional(),
 })
+
+/**
+ * The ledger each currency of a bank file goes to, sent with the bank-file
+ * execute request for a file holding several (a PayPal or Wise download): an
+ * ISO currency code to a 19xx bank ledger or a company card's ledger.
+ */
+export const BankFileCurrencyAccountsSchema = z.record(
+  z.string().regex(/^[A-Z]{3}$/, 'Expected an ISO currency code (USD)'),
+  z.string().regex(CASH_OR_CARD_LEDGER_PATTERN, 'Expected a BAS 19xx bank account or a company card account number'),
+)
 
 /**
  * The statement's own bank account as the parse route read it from the file

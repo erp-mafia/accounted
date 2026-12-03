@@ -4,7 +4,7 @@ import { onKivraIntegrationCreated, onKivraIntegrationDeleted } from '@/lib/digi
 import { findReceivingConnection } from '@/lib/digital-mailboxes/connections'
 import { parseKivraWebhook, verifyKivraWebhookSignature } from '@/lib/digital-mailboxes/kivra'
 import { getDigitalMailboxProviders } from '@/lib/digital-mailboxes/providers'
-import { deliverMailboxDocument, resolveInboxOwner } from '@/lib/digital-mailboxes/receive'
+import { deliverAnnouncedDocument, resolveInboxOwner } from '@/lib/digital-mailboxes/receive'
 import { createLogger } from '@/lib/logger'
 
 const log = createLogger('digital-mailboxes.kivra.webhook')
@@ -85,7 +85,7 @@ export async function POST(request: Request) {
     try {
       const ownerId = await resolveInboxOwner(service, connection)
       if (!ownerId) return
-      const outcome = await deliverMailboxDocument(service, {
+      const outcome = await deliverAnnouncedDocument(service, {
         connection,
         receiver,
         ref: contentKey,
