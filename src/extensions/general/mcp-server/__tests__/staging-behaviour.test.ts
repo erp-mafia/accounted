@@ -1646,6 +1646,18 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
     rows: { companies: { entity_type: 'aktiebolag' }, fiscal_periods: { ...FISCAL_YEAR_2026, name: '2026' } },
     empty: ['tax_loss_carryforwards'],
   },
+  // A receipt on the wrong posted verifikat (the holder, OTHER_INVOICE_UUID)
+  // and the verifikat it belongs to (the call's journal_entry_id), both in an
+  // open period: the dry run reads them and stages; no copy and no strike.
+  gnubok_strike_document_link: {
+    args: { reason: 'Kvittot hör till en annan verifikation.' },
+    rows: {
+      document_attachments: { file_name: 'kvitto.pdf', journal_entry_id: OTHER_INVOICE_UUID, is_current_version: true, link_struck_at: null },
+      journal_entries: { status: 'posted', entry_date: '2026-11-02', voucher_series: 'A', voucher_number: 36, fiscal_period_id: SOME_UUID },
+      fiscal_periods: { period_start: '2026-01-01', period_end: '2026-12-31', is_closed: false, locked_at: null, closed_externally: false, closing_entry_id: null },
+    },
+    empty: ['transactions', 'supplier_invoices'],
+  },
   gnubok_detach_document_from_transaction: {
     rows: { transactions: { document_id: SOME_UUID }, document_attachments: { journal_entry_id: null } },
   },

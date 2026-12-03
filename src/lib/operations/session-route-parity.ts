@@ -468,7 +468,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'DELETE /api/documents/:id': covered([`DELETE ${V}/documents/:id`, 'gnubok_delete_document']),
   'POST /api/documents/:id/link': covered([`POST ${V}/documents/:id/link`, 'gnubok_link_document_to_voucher']),
   'POST /api/documents/:id/detach': gap('P3', 'detach a duplicate underlag from a posted verifikat'),
-  'POST /api/documents/:id/strike': gap('P2', 'strike the link of an underlag attached to the wrong verifikat and give the right one a copy'),
+  'POST /api/documents/:id/strike': covered([`POST ${V}/documents/:id/strike`, 'gnubok_strike_document_link']),
   'POST /api/documents/:id/versions': gap('P3', 'new version of a document'),
   'POST /api/documents/:id/admission': gap('P3', 'admit or discard a held document'),
   'POST /api/documents/:id/classification': covered([`PUT ${V}/documents/:id/type`, 'gnubok_set_document_type']),
@@ -1227,7 +1227,9 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * 163 -> 164 (#4097): striking the link of an underlag attached to the
  * wrong verifikat (POST /api/documents/:id/strike), new and dashboard-only;
  * an MCP door would be a staged operation of its own.
- * 164 -> 163 (#4099): preparing a salary run's net pay as bank payments,
+ * 164 -> 163: that strike, through POST /api/v1/companies/:companyId/documents/:id/strike
+ * and the staged gnubok_strike_document_link.
+ * 163 -> 162 (#4099): preparing a salary run's net pay as bank payments,
  * through the staged gnubok_prepare_salary_payments.
  */
-export const GAP_CEILING = 163
+export const GAP_CEILING = 162

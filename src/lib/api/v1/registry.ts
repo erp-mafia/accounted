@@ -196,6 +196,14 @@ export interface EndpointDefinition {
   stageSupported?: boolean
 
   /**
+   * True for writes only a person may approve in the app, whatever the input
+   * (WEB_ONLY_APPROVAL_TYPES in lib/pending-operations/risk-tiers.ts): without
+   * ?stage=true they answer 400 STAGE_REQUIRED (lib/operations/v1.ts), and no
+   * key approves what they stage. Their `stage` parameter says so.
+   */
+  stageRequired?: boolean
+
+  /**
    * True for writes whose dry run answers a `preview_token` and whose commit
    * accepts it back in the Preview-Token header, refusing with 409
    * PREVIEW_STALE when the preview no longer holds (lib/operations/
@@ -551,11 +559,14 @@ export function queryParameters(def: EndpointDefinition): QueryParameter[] {
   }
   // withApiV1 reads ?stage on every request and refuses it where unsupported.
   if (def.stageSupported && !params.some((p) => p.name === 'stage')) {
+    const reasonNote =
+      'A `reason` in the body (why you propose it, at most 500 characters) is shown to the approver as agent_reason and kept with the decision.'
     params.push({
       name: 'stage',
       required: false,
-      description:
-        'true stages the write for approval instead of committing it: 202 with the pending operation to approve via POST /pending-operations/{id}/approve. Absent or false commits; other values are 400. A `reason` in the body (why you propose it, at most 500 characters) is shown to the approver as agent_reason and kept with the decision.',
+      description: def.stageRequired
+        ? `true stages the write for a person to approve in Accounted: 202 with the pending operation. Absent or false answers 400 STAGE_REQUIRED and does nothing (a dry run still previews); other values are 400. No key approves it: POST /pending-operations/{id}/approve refuses it. ${reasonNote}`
+        : `true stages the write for approval instead of committing it: 202 with the pending operation to approve via POST /pending-operations/{id}/approve. Absent or false commits; other values are 400. ${reasonNote}`,
       schema: { type: 'string' },
     })
   }
