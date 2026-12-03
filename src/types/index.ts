@@ -5085,9 +5085,14 @@ export interface WebshopPayout {
   updated_at: string
 }
 
-/** Per-payment-method booking policy in webshop_store_settings. */
+/**
+ * Per-payment-method booking policy in webshop_store_settings. A 'book'
+ * policy may name the verifikationsserie (one letter A-Z) its orders' Bokför
+ * and its kontantfakturor are numbered in; without one they take the
+ * company's series for their source type.
+ */
 export type WebshopPaymentMethodPolicy =
-  | { mode: 'book'; account: string }
+  | { mode: 'book'; account: string; voucher_series?: string | null }
   | { mode: 'invoice' }
 
 /**

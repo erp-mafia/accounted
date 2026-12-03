@@ -402,6 +402,9 @@ export const POST = withRouteContext(
           lines,
         },
         log,
+        // The series the store books the order's payment method in, read
+        // with the store settings above.
+        { storeSettings: settingsFor(order) },
       )
 
       // Only the draft can be refused by a switch: the claim on webshop_orders

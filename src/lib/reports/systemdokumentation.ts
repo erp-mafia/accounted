@@ -16,12 +16,12 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { AccountingFramework, AccountingMethod, CompanyRole, EntityType, JournalEntrySourceType, MomsPeriod } from '@/types'
+import type { AccountingFramework, AccountingMethod, CompanyRole, EntityType, JournalEntrySourceType, MomsPeriod, WebshopStoreSettings } from '@/types'
 import { createLogger } from '@/lib/logger'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { getBranding } from '@/lib/branding/service'
 import { flagEnabled, isSelfHosted } from '@/lib/env/public-flags'
-import { STANDARD_VOUCHER_SERIES_MAP, resolveDefaultSeriesForSource, voucherSeriesLabel, type VoucherSeriesMap } from '@/lib/bookkeeping/voucher-series-resolver'
+import { STANDARD_VOUCHER_SERIES_MAP, isVoucherSeriesLetter, resolveDefaultSeriesForSource, voucherSeriesLabel, type VoucherSeriesMap } from '@/lib/bookkeeping/voucher-series-resolver'
 import { cashAccountSeriesOverride } from '@/lib/bookkeeping/cash-account-voucher-series'
 import { CASH_PARTIAL_FIRST_DESCRIPTION } from '@/lib/bookkeeping/invoice-lines'
 import { readCollectionsEnv } from '@/lib/collections/flags'
@@ -155,6 +155,8 @@ export interface SystemdokumentationFacts {
   accounts: SystemdokumentationAccount[]
   sequences: { voucher_series: string; last_number: number }[]
   cashAccounts: { name: string | null; ledger_account: string; voucher_series: string | null; source: string | null; enabled: boolean }[]
+  /** The webshop stores' settings; absent: no store has any. */
+  webshopStores?: Pick<WebshopStoreSettings, 'platform' | 'store_scope' | 'payment_method_account_map'>[]
   members: { user_id: string; role: CompanyRole; joined_at: string }[]
   apiKeys: SystemdokumentationApiKeyRow[]
   dimensions: { name: string }[]
@@ -299,6 +301,21 @@ export function buildSystemdokumentation(facts: SystemdokumentationFacts): Syste
       return series ? [{ account_name: a.name ?? a.ledger_account, ledger_account: a.ledger_account, series, series_label: seriesLabel(series, labels) }] : []
     })
 
+  // Every series a store names for a payment method, stores and methods in a
+  // fixed order: a configured series is documented before it is used.
+  const webshopOverrides = [...(facts.webshopStores ?? [])]
+    .sort((a, b) => a.store_scope.localeCompare(b.store_scope) || a.platform.localeCompare(b.platform))
+    .flatMap((store) =>
+      Object.entries(store.payment_method_account_map ?? {})
+        .sort(([a], [b]) => a.localeCompare(b))
+        .flatMap(([method, policy]) =>
+          // The series a booked method names (resolvePaymentAccount reads it the same way).
+          policy?.mode === 'book' && isVoucherSeriesLetter(policy.voucher_series)
+            ? [{ store: store.store_scope, payment_method: method, series: policy.voucher_series, series_label: seriesLabel(policy.voucher_series, labels) }]
+            : [],
+        ),
+    )
+
   const sequences = [...facts.sequences]
     .sort((a, b) => a.voucher_series.localeCompare(b.voucher_series))
     .map((v) => ({ series: v.voucher_series, series_label: seriesLabel(v.voucher_series, labels), last_number: v.last_number }))
@@ -428,6 +445,7 @@ export function buildSystemdokumentation(facts: SystemdokumentationFacts): Syste
     verifikationsserier: {
       per_source_type: perSourceType,
       cash_account_overrides: cashOverrides,
+      webshop_overrides: webshopOverrides,
       sequences,
       ordning: [...VOUCHER_SERIES_RULES.ordning],
       undantag: [...VOUCHER_SERIES_RULES.undantag],
@@ -547,6 +565,13 @@ export async function loadSystemdokumentationFacts(
     optional<{ id: string }>(companyId, 'whatsapp_phone_links', supabase.from('whatsapp_phone_links').select('id').eq('last_company_id', companyId).is('revoked_at', null).limit(1)),
   ])
 
+  // The stores' payment-method settings: a series a store names is a
+  // configured series, so a failed read fails the document.
+  const webshopStores = await required<Pick<WebshopStoreSettings, 'platform' | 'store_scope' | 'payment_method_account_map'>>(
+    'webbutiker',
+    supabase.from('webshop_store_settings').select('platform, store_scope, payment_method_account_map').eq('company_id', companyId),
+  )
+
   // The live collections connection, if any. A failed read is reported and
   // left out, like the other side tables.
   const collectionsRows = await optional<SystemdokumentationCollections>(
@@ -621,6 +646,7 @@ export async function loadSystemdokumentationFacts(
     accounts,
     sequences,
     cashAccounts,
+    webshopStores,
     members,
     apiKeys,
     dimensions,

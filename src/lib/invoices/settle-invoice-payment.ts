@@ -146,6 +146,12 @@ export interface SettleInvoicePaymentParams {
    * Ignored once the invoice is booked: its payment clears 1510 as always.
    */
   recognizeSaleAtPayment?: boolean
+  /**
+   * The series the generated cash verifikat is numbered in (a kontantfaktura
+   * made from a webshop order whose store names one for its payment method,
+   * paidAtIssueOrderSeries). Unset: the company's series for the source type.
+   */
+  voucherSeries?: string
 }
 
 export type SettleInvoicePaymentResult =
@@ -506,7 +512,7 @@ export async function settleInvoicePayment(
           posting,
           // Bokslutsmetoden's two steps for a ROT/RUT invoice; a kontantfaktura
           // under faktureringsmetoden reports the whole moms now.
-          { deferDeductionShare: accountingMethod === 'cash' },
+          { deferDeductionShare: accountingMethod === 'cash', voucherSeries: params.voucherSeries },
         )
         journalEntryId = journalEntry?.id ?? null
       } else {

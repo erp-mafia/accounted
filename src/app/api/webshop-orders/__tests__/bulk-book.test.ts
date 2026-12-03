@@ -282,6 +282,26 @@ describe('POST /api/webshop-orders/bulk-book', () => {
     expect(input.lines[0].account_number).toBe('1580')
   })
 
+  it('numbers each verifikat in the series the store names for the method, without a second settings read', async () => {
+    enqueue({ data: [makeOrderRow()] })
+    enqueue({
+      data: [
+        {
+          id: 'settings-1',
+          company_id: 'company-1',
+          platform: 'woocommerce',
+          store_scope: 'butik.example.se',
+          payment_method_account_map: { swish: { mode: 'book', account: '1930', voucher_series: 'S' } },
+        },
+      ],
+    })
+    enqueue({ data: [{ id: ORDER_1 }] }) // claim
+    const { status } = await parseJsonResponse(await postBulk({ order_ids: [ORDER_1] }))
+    expect(status).toBe(200)
+    expect(mockCreateDraftEntry.mock.calls[0][3]).toMatchObject({ source_type: 'webshop_order', voucher_series: 'S' })
+    expect(findCalls('webshop_store_settings', 'select')).toHaveLength(1)
+  })
+
   it('routes revenue through the revenue template and keeps VAT derived', async () => {
     enqueue({
       data: [
