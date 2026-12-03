@@ -82,7 +82,8 @@ export function isBankText(text: string | null | undefined): text is string {
  * The one definition of the Open Payments feed's title (mapBankFeedRows in
  * lib/bank-feed/sync.ts), and of the text dedup compares a row that feed
  * stored under the placeholder by, read from the name and the remittance
- * stored beside it (storedDedupText in lib/transactions/ingest.ts).
+ * stored beside it (IngestFeed.titlesFromRemittance, storedDedupText in
+ * lib/transactions/ingest.ts).
  */
 export function bankFeedRowTitle(row: {
   message: string | null | undefined

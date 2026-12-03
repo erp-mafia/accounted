@@ -14,7 +14,6 @@ import { dbError } from '@/lib/errors/db-error'
 import { chunk } from '@/lib/utils'
 import { ID_READ_CHUNK } from '@/lib/reconciliation/limits'
 import { amountToOre, BANK_REDATE_MAX_DAYS, bankFeedRowTitle, bridgesFormerPlaceholder, contentBucketKey, descriptionsBridge, normalizeImportedDescription, reconcileStableExternalIds } from '@/lib/transactions/external-id'
-import { OPEN_PAYMENTS_AGGREGATOR } from '@/lib/bank-sync/aggregator'
 import { addDaysIso } from '@/lib/dates/iso'
 import { classifyTransactionMethod } from '@/lib/transactions/transaction-method'
 import { isImportedTransaction } from '@/lib/transactions/origin'
@@ -24,7 +23,7 @@ import { INGEST_MATCHERS } from '@/lib/composition/ingest-matchers'
 import { OPEN_INVOICES } from '@/lib/composition/open-invoices'
 import { DEPOSIT_SPLIT_BOOKING } from '@/lib/composition/deposit-split-booking'
 import { INGEST_FEEDS } from '@/lib/composition/ingest-feeds'
-import { feedCarriesSplits, feedRereadsStoredRows } from '@/lib/transactions/ingest-feed'
+import { feedCarriesSplits, feedRereadsStoredRows, feedTitlesFromRemittance } from '@/lib/transactions/ingest-feed'
 import { createIngestClaims, INGEST_POOL_OWNERS, startIngestMatchers, type IngestBatch } from '@/lib/transactions/ingest-matcher'
 import {
   gateIngestMatchers,
@@ -215,10 +214,11 @@ type StoredDedupRow = {
  * miss a genuine re-import (description only for rows predating the
  * original_description column).
  *
- * A row the Open Payments feed stored under FALLBACK_DESCRIPTION before the
- * feed titled a row from the counterparty's name or the structured remittance
- * is compared by the title the feed gives it now (bankFeedRowTitle), read
- * from the name and the remittance stored beside it. Its re-read carries
+ * A row a feed stored under FALLBACK_DESCRIPTION before the feed titled a row
+ * from the counterparty's name or the structured remittance
+ * (IngestFeed.titlesFromRemittance: Open Payments) is compared by the title
+ * the feed gives it now (bankFeedRowTitle), read from the name and the
+ * remittance stored beside it. Its re-read carries
  * that title, and a row the bank sent no text for is not its copy: compared
  * by the placeholder, such a row could take a fee's copy in the fee's place,
  * and the fee then a bank file's copy of itself, so the new row was never
@@ -226,7 +226,7 @@ type StoredDedupRow = {
  */
 function storedDedupText(tx: StoredDedupRow): string {
   const text = normalizeImportedDescription(tx.original_description ?? tx.description)
-  if (tx.import_source !== OPEN_PAYMENTS_AGGREGATOR) return text
+  if (!feedTitlesFromRemittance(INGEST_FEEDS, tx.import_source)) return text
   return normalizeImportedDescription(bankFeedRowTitle({ message: text, counterpartyName: tx.merchant_name, reference: tx.reference }))
 }
 

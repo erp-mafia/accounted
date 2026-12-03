@@ -25,6 +25,14 @@ export interface IngestFeed {
   readonly rereadsStoredRows: boolean
   /** A row may carry its Bankgirot split (raw.parts), stored beside the row. */
   readonly carriesSplits: boolean
+  /**
+   * The feed titles a row the bank sent no message for from the
+   * counterparty's name, else the structured remittance (bankFeedRowTitle),
+   * and stored such rows under FALLBACK_DESCRIPTION before it did: dedup reads
+   * a stored row of the feed by that title, from the name and the remittance
+   * stored beside it (storedDedupText in ingest.ts).
+   */
+  readonly titlesFromRemittance: boolean
 }
 
 /** True when a feed in `feeds` delivers `importSource` and re-reads its stored rows. */
@@ -35,4 +43,9 @@ export function feedRereadsStoredRows(feeds: readonly IngestFeed[], importSource
 /** True when a feed in `feeds` delivers `importSource` and its rows may carry a split. */
 export function feedCarriesSplits(feeds: readonly IngestFeed[], importSource: string | null | undefined): boolean {
   return feeds.some((feed) => feed.carriesSplits && feed.importSource === importSource)
+}
+
+/** True when a feed in `feeds` delivers `importSource` and titles a row from its remittance. */
+export function feedTitlesFromRemittance(feeds: readonly IngestFeed[], importSource: string | null | undefined): boolean {
+  return feeds.some((feed) => feed.titlesFromRemittance && feed.importSource === importSource)
 }
