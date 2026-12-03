@@ -56,7 +56,7 @@ function leg(opts: {
 }
 
 /**
- * The answer of get_unexplained_bank_legs: the legs of the window's posted
+ * The answer of get_unexplained_bank_legs_json: the legs of the window's posted
  * verifikat on the account that nothing explains yet. The read's own rules
  * (scaffolding, the payment and bank-row anchors, the rows being explained)
  * are tested against Postgres in tests/pg/bank-reconciliation-facts.pg.test.ts;
@@ -118,7 +118,7 @@ describe('detectExplainingVoucherSets', () => {
     // ±7-day windows on the account, the rows themselves named.
     expect(supabase.from).not.toHaveBeenCalled()
     expect(supabase.rpc).toHaveBeenCalledTimes(1)
-    expect(supabase.rpc).toHaveBeenCalledWith('get_unexplained_bank_legs', {
+    expect(supabase.rpc).toHaveBeenCalledWith('get_unexplained_bank_legs_json', {
       p_company_id: COMPANY,
       p_account_number: '1930',
       p_low: '2026-07-23',
@@ -241,6 +241,8 @@ describe('detectExplainingVoucherSets', () => {
     const sets = await run([row('tx', '2026-07-31', 1000)])
 
     expect(sets.size).toBe(0)
+    // Any other error is not a missing wrapper: no second read.
+    expect(supabase.rpc).toHaveBeenCalledTimes(1)
   })
 
   it('fails open (nothing) when the read throws', async () => {
@@ -251,5 +253,70 @@ describe('detectExplainingVoucherSets', () => {
     const sets = await run([row('tx', '2026-07-31', 1000)])
 
     expect(sets.size).toBe(0)
+  })
+
+  it('searches every unexplained leg in one run, past the 1000 rows a set answer holds', async () => {
+    // In the read's line order: a thousand legs of an earlier row's window
+    // that explain nothing here, then the two that explain the aggregate.
+    const legs = [
+      ...Array.from({ length: 1000 }, (_, i) => leg({ id: `B${i + 1}`, date: '2026-03-16', debit: 1 })),
+      leg({ id: 'A57', date: '2026-07-31', debit: 62500 }),
+      leg({ id: 'A58', date: '2026-07-31', debit: 25750 }),
+    ].map((l) => ({
+      journal_entry_id: l.journal_entry.id,
+      entry_date: l.journal_entry.entry_date,
+      description: l.journal_entry.description,
+      voucher_series: l.journal_entry.voucher_series,
+      voucher_number: l.journal_entry.voucher_number,
+      status: l.journal_entry.status,
+      source_type: l.journal_entry.source_type,
+      account_number: l.account_number,
+      debit_amount: l.debit_amount,
+      credit_amount: l.credit_amount,
+    }))
+    // PostgREST's max-rows: a set-returning function is cut at 1000 rows
+    // without an error; the jsonb wrapper answers every leg in one row.
+    const capped = {
+      from: vi.fn(),
+      rpc: vi.fn((fn: string) =>
+        Promise.resolve(
+          fn === 'get_unexplained_bank_legs_json'
+            ? { data: legs, error: null }
+            : { data: legs.slice(0, 1000), error: null },
+        ),
+      ),
+    }
+
+    const sets = await detectExplainingVoucherSets(capped as never, {
+      companyId: COMPANY,
+      bankAccountNumber: '1930',
+      transactions: [row('tx-march', '2026-03-16', -999), row('tx-bg', '2026-07-31', 88250)],
+    })
+
+    expect(sets.get('tx-bg')?.vouchers.map((v) => v.journal_entry_id).sort()).toEqual(['A57', 'A58'])
+    expect(capped.rpc).toHaveBeenCalledTimes(1)
+  })
+
+  it('reads the set-returning function while the wrapper is not in the database yet', async () => {
+    enqueue({ data: null, error: { code: 'PGRST202', message: 'Could not find the function public.get_unexplained_bank_legs_json' } })
+    enqueueScan([
+      leg({ id: 'A57', date: '2026-07-31', debit: 62500 }),
+      leg({ id: 'A58', date: '2026-07-31', debit: 25750 }),
+    ])
+
+    const sets = await run([row('tx-bg', '2026-07-31', 88250)])
+
+    expect(sets.get('tx-bg')?.vouchers.map((v) => v.journal_entry_id).sort()).toEqual(['A57', 'A58'])
+    expect(supabase.rpc.mock.calls.map(([fn]) => fn)).toEqual(['get_unexplained_bank_legs_json', 'get_unexplained_bank_legs'])
+  })
+
+  it('falls back on a schema cache ahead of the database too, and fails open when the fallback fails', async () => {
+    enqueue({ data: null, error: { code: '42883', message: 'function public.get_unexplained_bank_legs_json does not exist' } })
+    enqueue({ data: null, error: { message: 'statement timeout' } })
+
+    const sets = await run([row('tx-bg', '2026-07-31', 88250)])
+
+    expect(sets.size).toBe(0)
+    expect(supabase.rpc.mock.calls.map(([fn]) => fn)).toEqual(['get_unexplained_bank_legs_json', 'get_unexplained_bank_legs'])
   })
 })
