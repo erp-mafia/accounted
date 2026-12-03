@@ -668,6 +668,12 @@ export default function PendingOperationsPage() {
   // One dialog at a time, in the order the approvals answered: the queue can
   // bring a second one while the first is being read.
   const [voucherConfirms, setVoucherConfirms] = useState<Array<{ op: PendingOperation; warnings: VoucherWarning[] }>>([])
+  // A salary run's bank payments where the pay may already have left
+  // (SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED): the person answers here,
+  // never the agent that staged it, and the approval goes again with the
+  // answer. One prompt at a time, in the order the approvals answered.
+  const [unpaidPayConfirms, setUnpaidPayConfirms] = useState<PendingOperation[]>([])
+  const [unpaidPayChecked, setUnpaidPayChecked] = useState(false)
   const { toast } = useToast()
   // Whether the "Bokför utkasten" toast CTA leads anywhere: bulk Bokför on
   // /invoices only selects drafts when the company books at issue. Under
@@ -1078,6 +1084,12 @@ export default function PendingOperationsPage() {
 
   const voucherConfirm = voucherConfirms[0] ?? null
   const closeVoucherConfirm = () => setVoucherConfirms((prev) => prev.slice(1))
+  const unpaidPayConfirm = unpaidPayConfirms[0] ?? null
+  // The next prompt starts unticked.
+  const closeUnpaidPayConfirm = () => {
+    setUnpaidPayChecked(false)
+    setUnpaidPayConfirms((prev) => prev.slice(1))
+  }
   const duplicatePrompt = duplicatePrompts[0] ?? null
   const closeDuplicatePrompt = () => setDuplicatePrompts((prev) => prev.slice(1))
   const duplicatePromptTransactionId =
@@ -1252,6 +1264,10 @@ export default function PendingOperationsPage() {
     if (refusal.code === 'VOUCHER_NEEDS_CONFIRMATION' && Array.isArray(warnings) && warnings.length > 0) {
       const prompt = { op, warnings: warnings as VoucherWarning[] }
       setVoucherConfirms((prev) => [...prev.filter((waiting) => waiting.op.id !== op.id), prompt])
+      return true
+    }
+    if (refusal.code === 'SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED') {
+      setUnpaidPayConfirms((prev) => [...prev.filter((waiting) => waiting.id !== op.id), op])
       return true
     }
     const copy = FIXABLE_REFUSAL_COPY[refusal.code]
@@ -2504,6 +2520,35 @@ export default function PendingOperationsPage() {
           void queueApproval(op, undefined, warnings.map((warning) => warning.code))
         }}
       />
+
+      {/* Salary bank payments for a run that may already be paid: the person
+          confirms the pay has not left another way, and the same approval is
+          sent again with that answer. */}
+      <ConfirmationDialog
+        open={unpaidPayConfirm !== null}
+        onOpenChange={(open) => {
+          if (!open) closeUnpaidPayConfirm()
+        }}
+        title={unpaidPayConfirm?.title || t('salary_unpaid_title')}
+        warningText={t('salary_unpaid_body')}
+        confirmLabel={t('approve')}
+        confirmDisabled={!unpaidPayChecked}
+        isSubmitting={false}
+        onConfirm={() => {
+          const op = unpaidPayConfirm
+          closeUnpaidPayConfirm()
+          if (op) void queueApproval(op, undefined, ['SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED'])
+        }}
+      >
+        <label className="flex items-start gap-2 text-[13px]">
+          <Checkbox
+            checked={unpaidPayChecked}
+            onCheckedChange={(v) => setUnpaidPayChecked(v === true)}
+            className="mt-0.5"
+          />
+          <span>{t('salary_unpaid_label')}</span>
+        </label>
+      </ConfirmationDialog>
 
       {/* Bulk commit confirmation dialog */}
       <ConfirmationDialog
