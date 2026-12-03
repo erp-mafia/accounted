@@ -19,7 +19,6 @@ import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { isBankCashAccount } from '@/lib/cash-accounts/invoice-payee-rules'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
-import { useCashAccounts } from '@/lib/reference-data/hooks'
 import { CURRENCIES, type CashAccount } from '@/types'
 
 /**
@@ -65,9 +64,6 @@ export default function AddCurrencyAccountDialog({
   const [nameEdited, setNameEdited] = useState(false)
   // Blank: the server picks the ledger account.
   const [ledger, setLedger] = useState('')
-  // Every ledger a cash account holds, enabled or not: the (company, ledger)
-  // pair is unique.
-  const { cashAccounts } = useCashAccounts()
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -84,17 +80,11 @@ export default function AddCurrencyAccountDialog({
     setError(null)
   }
 
-  const ledgerHolder = ledger ? cashAccounts.find((account) => account.ledger_account === ledger) : undefined
+  // The range only: whether the number is free is the server's answer, shown
+  // in the dialog (a cached account list here could be out of date).
+  const ledgerReady = ledger === '' || isBankCashAccount({ ledger_account: ledger })
   // Said once the number is whole; until then the hint names the range.
-  const ledgerProblem =
-    ledger.length < 4
-      ? null
-      : !isBankCashAccount({ ledger_account: ledger })
-        ? t('ledger_invalid')
-        : ledgerHolder
-          ? t('ledger_taken', { ledger, name: ledgerHolder.name?.trim() || ledger })
-          : null
-  const ledgerReady = ledger === '' || (ledger.length === 4 && ledgerProblem === null)
+  const ledgerInvalid = ledger.length === 4 && !ledgerReady
 
   const canSubmit = name.trim().length > 0 && ledgerReady && !submitting
 
@@ -175,12 +165,12 @@ export default function AddCurrencyAccountDialog({
             maxLength={4}
             placeholder={t('ledger_placeholder')}
             className="tabular-nums"
-            aria-invalid={ledgerProblem !== null}
+            aria-invalid={ledgerInvalid}
             aria-describedby="currency-account-ledger-hint"
             onChange={(e) => setLedger(e.target.value.replace(/\D/g, ''))}
           />
           <div id="currency-account-ledger-hint" className="text-xs text-muted-foreground">
-            {ledgerProblem ? <span className="text-destructive">{ledgerProblem}</span> : t('ledger_hint')}
+            {ledgerInvalid ? <span className="text-destructive">{t('ledger_invalid')}</span> : t('ledger_hint')}
           </div>
         </div>
 

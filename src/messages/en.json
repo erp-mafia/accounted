@@ -21037,9 +21037,8 @@
     "currency_label": "Currency",
     "ledger_label": "Ledger account",
     "ledger_placeholder": "Picked automatically",
-    "ledger_hint": "Leave blank for the currency's own account, such as 1933 for USD, or the next free one. You can also enter your own in 1920-1999.",
+    "ledger_hint": "Leave blank or enter an account in 1920-1999.",
     "ledger_invalid": "Enter an account in 1920-1999.",
-    "ledger_taken": "{ledger} is already used by {name}.",
     "submit": "Add account",
     "created_toast": "{name} was added on {ledger}"
   },
