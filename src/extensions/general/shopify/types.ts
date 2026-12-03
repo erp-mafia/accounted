@@ -65,6 +65,18 @@ export interface ShopifyMoneyBag {
   shopMoney: { amount: string; currencyCode: string }
 }
 
+/**
+ * One payment transaction of an order (OrderTransaction): an attempt, an
+ * authorization, a capture, a refund. Kind and status are Shopify's enum
+ * values (SALE, CAPTURE, ...; SUCCESS, FAILURE, ...).
+ */
+export interface ShopifyOrderTransaction {
+  kind: string
+  status: string
+  /** The gateway handle, as paymentGatewayNames lists it; null when Shopify has none. */
+  gateway: string | null
+}
+
 /** Minimal refund shape; Shopify returns refunds inline on the order. */
 export interface ShopifyRefund {
   legacyResourceId: string
@@ -128,8 +140,18 @@ export interface ShopifyOrder {
    * it as Avbruten), whatever its financial status.
    */
   cancelledAt: string | null
-  /** Gateway display names; the booking dialog's payment-method map key. */
+  /**
+   * Every gateway used on the order, failed attempts included, so it does
+   * not say which one took the money when it lists more than one. The
+   * payment method (the store's account map key) is one of these names.
+   */
   paymentGatewayNames: string[]
+  /**
+   * The order's transactions, read in a follow-up request only for a paid
+   * order listing more than one gateway (orderTender); absent otherwise, and
+   * when the list could not be read whole.
+   */
+  transactions?: ShopifyOrderTransaction[]
   /**
    * Whether the store's prices include tax (typical Swedish B2C store).
    * Governs how line/shipping totals decompose into net + tax.
