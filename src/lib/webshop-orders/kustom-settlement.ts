@@ -5,10 +5,13 @@
  * WooCommerce feeds use. Nothing here books anything; the user books the rows
  * from the Orders page, one verifikat per day like any other store.
  *
- * Kustom has no API connection here, so the file is the feed. One report is
- * one payout: a summary record (total_sale_amount ... total_settlement_amount,
+ * Kustom has no API connection here, so the file is the feed. A payout's
+ * report is a summary record (total_sale_amount ... total_settlement_amount,
  * payout_date, merchant_id), then one record per transaction (type, amount,
- * capture_date, order_id, capture_id or refund_id, ...).
+ * capture_date, order_id, capture_id or refund_id, ...). The portal's report
+ * for a date range is a summary of the range per currency (summary_total_*),
+ * then one such block per payout: each block is read as its payout's own
+ * report, and the range summary must equal the blocks' sum.
  *
  * Dates. A SALE is a capture: the merchant captures when the goods ship, so
  * the capture is the delivery and the beskattningsgrundande händelse (ML
@@ -63,9 +66,9 @@ const CONSUMER_VAT_PAIRS = 4
 const VAT_ROUNDING_PER_RATE = 0.02
 
 /**
- * Sales and returns one report may hold. Each row is looked up and written on
- * upload, so the cap bounds the database work of one request; one payout's
- * report holds far fewer.
+ * Sales and returns one file may hold, over all its payouts. Each row is
+ * looked up and written on upload, so the cap bounds the database work of one
+ * request; a month of a busy shop holds far fewer.
  */
 export const KUSTOM_SETTLEMENT_MAX_ROWS = 10_000
 
@@ -92,13 +95,13 @@ export type KustomSettlementRefusal =
   | 'KUSTOM_SETTLEMENT_NO_CONSUMER_VAT'
   /** capture_id or refund_id is missing, so a row has no stable key. */
   | 'KUSTOM_SETTLEMENT_ID_COLUMNS_MISSING'
-  /** The same capture or refund twice in one file. */
+  /** The same capture or refund twice in one file, in one payout or two. */
   | 'KUSTOM_SETTLEMENT_DUPLICATE_ROW'
   /** Amounts are not decimals (the portal's minor-units format), or a cell is not an amount. */
   | 'KUSTOM_SETTLEMENT_AMOUNT_FORMAT'
   /** A capture date without its time, or a date cell that is not ISO. */
   | 'KUSTOM_SETTLEMENT_DATE_FORMAT'
-  /** The transactions do not add up to the summary: a cut or edited file. */
+  /** The transactions do not add up to the summary, or the payouts to the range's summary: a cut or edited file. */
   | 'KUSTOM_SETTLEMENT_TOTALS_MISMATCH'
   /** The file stops inside a quoted field or mid-record: a download that was cut. */
   | 'KUSTOM_SETTLEMENT_CUT_SHORT'
@@ -158,9 +161,12 @@ export interface KustomSettlementFile {
   entries: KustomEntry[]
 }
 
+/** A file read: one payout's report, or the range report's payouts in file order. */
 export type KustomSettlementOutcome =
-  | { ok: true; file: KustomSettlementFile }
+  | { ok: true; files: KustomSettlementFile[] }
   | { ok: false; code: KustomSettlementRefusal }
+
+type KustomPayoutOutcome = { ok: true; file: KustomSettlementFile } | { ok: false; code: KustomSettlementRefusal }
 
 /**
  * ⚠️ STORED-KEY FORMAT. Persisted to webshop_orders.external_id: changing it
@@ -325,10 +331,12 @@ export function kustomImport(
 }
 
 /**
- * Read one Kustom settlement report. Pure: the caller asks the Orders page
- * for the order numbers it already has (kustomOrderNumbers), builds the rows
- * with kustomImport, writes them with upsertWebshopOrders and shows the
- * payout.
+ * Read a Kustom settlement report: one payout's, or the portal's report for a
+ * date range, one block per payout. Pure: the caller asks the Orders page for
+ * the order numbers it already has (kustomOrderNumbers), builds each payout's
+ * rows with kustomImport, writes them with upsertWebshopOrders and shows the
+ * payouts. One payout that cannot be read refuses the file: nothing is half
+ * read.
  */
 export function parseKustomSettlementReport(content: string): KustomSettlementOutcome {
   const text = content.replace(/^﻿/, '')
@@ -339,13 +347,79 @@ export function parseKustomSettlementReport(content: string): KustomSettlementOu
   if (unterminated) return { ok: false, code: 'KUSTOM_SETTLEMENT_CUT_SHORT' }
   const normalized = records.map((r) => r.map((f) => f.trim()))
 
-  const summaryAt = normalized.findIndex((r) => r.includes('total_settlement_amount'))
-  const headerAt = normalized.findIndex((r) => r.includes('type') && r.includes('amount'))
-  if (summaryAt < 0 || headerAt < 0 || headerAt <= summaryAt + 1) {
-    return { ok: false, code: 'KUSTOM_SETTLEMENT_NOT_RECOGNIZED' }
+  // A payout's block starts at its summary's header and runs to the next one.
+  const starts = normalized.flatMap((r, i) => (r.includes('total_settlement_amount') ? [i] : []))
+  if (starts.length === 0) return { ok: false, code: 'KUSTOM_SETTLEMENT_NOT_RECOGNIZED' }
+  const state: ReadState = { seen: new Set(), rows: 0 }
+  const files: KustomSettlementFile[] = []
+  for (const [i, start] of starts.entries()) {
+    const outcome = readPayout(normalized.slice(start, starts[i + 1] ?? normalized.length), state)
+    if (!outcome.ok) return outcome
+    files.push(outcome.file)
   }
-  const summary: CsvRecord = { index: columnIndex(normalized[summaryAt]), fields: normalized[summaryAt + 1] }
-  const header = normalized[headerAt]
+  const rangeRefusal = rangeSummaryRefusal(normalized.slice(0, starts[0]), files)
+  if (rangeRefusal) return { ok: false, code: rangeRefusal }
+  return { ok: true, files }
+}
+
+/** What reading a file's payouts shares across them. */
+interface ReadState {
+  /** Every capture and refund read so far, by its stored key. */
+  seen: Set<string>
+  /** Sales and returns read so far, against KUSTOM_SETTLEMENT_MAX_ROWS. */
+  rows: number
+}
+
+/** The range summary's amount columns, and the payout term each one sums. */
+const RANGE_TERMS: ReadonlyArray<
+  [string, 'sales' | 'returns' | 'reversals' | 'fees' | 'feeVat' | 'holdback' | 'release' | 'settlement']
+> = [
+  ['summary_total_sale_amount', 'sales'],
+  ['summary_total_return_amount', 'returns'],
+  ['summary_total_reversal_amount', 'reversals'],
+  ['summary_total_fee_amount', 'fees'],
+  ['summary_total_tax_amount', 'feeVat'],
+  ['summary_total_holdback_amount', 'holdback'],
+  ['summary_total_release_amount', 'release'],
+  ['summary_total_settlement_amount', 'settlement'],
+]
+
+/**
+ * A report for a date range opens with its sums per currency. A file cut
+ * between two payouts, or with a payout taken out, reads clean block by
+ * block, so the payouts must add up to those sums, currency by currency.
+ * Null when they do, or when the records before the first payout hold no
+ * range summary (one payout's report).
+ */
+function rangeSummaryRefusal(preamble: string[][], files: KustomSettlementFile[]): KustomSettlementRefusal | null {
+  const headerAt = preamble.findIndex((r) => r.includes('summary_total_settlement_amount'))
+  if (headerAt < 0) return null
+  const index = columnIndex(preamble[headerAt])
+  const rows: CsvRecord[] = preamble.slice(headerAt + 1).map((fields) => ({ index, fields }))
+  const decimalMark = inferDecimalMark(rows.flatMap((row) => RANGE_TERMS.map(([name]) => cell(row, name))))
+  if (decimalMark === null) return 'KUSTOM_SETTLEMENT_AMOUNT_FORMAT'
+  const stated = new Set<string>()
+  for (const row of rows) {
+    const currency = (cell(row, 'summary_settlement_currency') || 'SEK').toUpperCase()
+    stated.add(currency)
+    const payouts = files.filter((f) => f.payout.currency === currency).map((f) => f.payout)
+    for (const [name, term] of RANGE_TERMS) {
+      const value = cell(row, name) === '' ? 0 : parseSwedishAmount(cell(row, name), decimalMark)
+      if (value === null) return 'KUSTOM_SETTLEMENT_AMOUNT_FORMAT'
+      // As a payout reads them: the settlement keeps its sign, the totals are amounts.
+      const expected = term === 'settlement' ? value : Math.abs(value)
+      if (!equalOre(sumOre(payouts.map((p) => p[term])), expected)) return 'KUSTOM_SETTLEMENT_TOTALS_MISMATCH'
+    }
+  }
+  return files.every((f) => stated.has(f.payout.currency)) ? null : 'KUSTOM_SETTLEMENT_TOTALS_MISMATCH'
+}
+
+/** One payout's block: its summary header and record, its transaction header and rows. */
+function readPayout(block: string[][], state: ReadState): KustomPayoutOutcome {
+  const headerAt = block.findIndex((r) => r.includes('type') && r.includes('amount'))
+  if (headerAt < 2) return { ok: false, code: 'KUSTOM_SETTLEMENT_NOT_RECOGNIZED' }
+  const summary: CsvRecord = { index: columnIndex(block[0]), fields: block[1] }
+  const header = block[headerAt]
   const merchantId = cell(summary, 'merchant_id')
   if (!merchantId || !header.includes('capture_date')) {
     return { ok: false, code: 'KUSTOM_SETTLEMENT_NOT_RECOGNIZED' }
@@ -356,16 +430,16 @@ export function parseKustomSettlementReport(content: string): KustomSettlementOu
   // Every record of an export is as wide as its header, so a last record
   // that is narrower was cut between two fields: its amount can still add up
   // while a later column (the shipping country) is gone.
-  const lastRecord = normalized[normalized.length - 1]
-  if (normalized.length - 1 > headerAt && lastRecord.length < header.length) {
+  const lastRecord = block[block.length - 1]
+  if (block.length - 1 > headerAt && lastRecord.length < header.length) {
     return { ok: false, code: 'KUSTOM_SETTLEMENT_CUT_SHORT' }
   }
   const isInStoreColumn = header.map((name) => name.startsWith('ipp_'))
 
   const index = columnIndex(header)
-  const transactions: CsvRecord[] = normalized.slice(headerAt + 1).map((fields) => ({ index, fields }))
+  const transactions: CsvRecord[] = block.slice(headerAt + 1).map((fields) => ({ index, fields }))
 
-  // One decimal mark for the whole file, proven by its cells: the portal's
+  // One decimal mark for the whole payout, proven by its cells: the portal's
   // minor-units format ("95840") proves none and is refused rather than read
   // as kronor.
   const summaryColumns = [
@@ -406,14 +480,13 @@ export function parseKustomSettlementReport(content: string): KustomSettlementOu
   const reference = cell(summary, 'payment_reference') || null
 
   const entries: KustomEntry[] = []
-  const seen = new Set<string>()
   const saleAmounts: number[] = []
   const returnAmounts: number[] = []
 
   for (const t of transactions) {
     const type = cell(t, 'type').toUpperCase()
     if (type !== 'SALE' && type !== 'RETURN') continue
-    if (entries.length === KUSTOM_SETTLEMENT_MAX_ROWS) return { ok: false, code: 'KUSTOM_SETTLEMENT_TOO_MANY_ROWS' }
+    if (state.rows === KUSTOM_SETTLEMENT_MAX_ROWS) return { ok: false, code: 'KUSTOM_SETTLEMENT_TOO_MANY_ROWS' }
     const kind = type === 'SALE' ? 'sale' : 'return'
 
     const amount = amountOf(cell(t, 'amount'))
@@ -423,8 +496,8 @@ export function parseKustomSettlementReport(content: string): KustomSettlementOu
     const id = kind === 'sale' ? cell(t, 'capture_id') : cell(t, 'refund_id')
     if (!id) return { ok: false, code: 'KUSTOM_SETTLEMENT_ID_COLUMNS_MISSING' }
     const externalId = kind === 'sale' ? kustomCaptureExternalId(merchantId, id) : kustomRefundExternalId(merchantId, id)
-    if (seen.has(externalId)) return { ok: false, code: 'KUSTOM_SETTLEMENT_DUPLICATE_ROW' }
-    seen.add(externalId)
+    if (state.seen.has(externalId)) return { ok: false, code: 'KUSTOM_SETTLEMENT_DUPLICATE_ROW' }
+    state.seen.add(externalId)
 
     const pairs: Array<{ rate: number; tax: number }> = []
     for (let i = 1; i <= CONSUMER_VAT_PAIRS; i++) {
@@ -487,6 +560,7 @@ export function parseKustomSettlementReport(content: string): KustomSettlementOu
       },
     })
     ;(kind === 'sale' ? saleAmounts : returnAmounts).push(amount)
+    state.rows += 1
   }
 
   if (

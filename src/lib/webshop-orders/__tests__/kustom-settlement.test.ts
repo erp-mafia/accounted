@@ -30,6 +30,7 @@ interface Tx {
   shipTo?: string
   device?: string
   vat?: Array<[string, string]>
+  currency?: string
 }
 
 function tx(t: Tx): string {
@@ -44,7 +45,7 @@ function tx(t: Tx): string {
     t.ref ?? '',
     '',
     t.amount,
-    'SEK',
+    t.currency ?? 'SEK',
     t.refundId ?? '',
     t.country ?? 'SE',
     vat[0]?.[0] ?? '',
@@ -111,10 +112,16 @@ function report(overrides: { summary?: string; header?: string; rows?: string[] 
   return [SUMMARY_HEADER, summary, overrides.header ?? TX_HEADER, ...rows].join('\n')
 }
 
-function read(content: string) {
+function readAll(content: string) {
   const outcome = parseKustomSettlementReport(content)
   if (!outcome.ok) throw new Error(`refused: ${outcome.code}`)
-  return outcome.file
+  return outcome.files
+}
+
+function read(content: string) {
+  const files = readAll(content)
+  expect(files).toHaveLength(1)
+  return files[0]
 }
 
 function imported(content: string, knownElsewhere?: Set<string>) {
@@ -440,6 +447,104 @@ describe('parseKustomSettlementReport', () => {
     const { rows } = imported(content)
     expect(rows[2]).toMatchObject({ total: -300, total_tax: -60 })
     expect(rows[2].vat_breakdown).toEqual([{ rate: 25, net: 240, tax: 60 }])
+  })
+})
+
+/** The portal's report for a date range: its sums per currency, then each payout's block. */
+const RANGE_HEADER =
+  'summary_total_sale_amount;summary_total_fee_amount;summary_total_return_amount;summary_total_reversal_amount;summary_total_commission_amount;summary_total_holdback_amount;summary_total_repay_amount;summary_total_release_amount;summary_total_fee_correction_amount;summary_total_settlement_amount;summary_total_tax_amount;summary_settlement_currency;summary_payout_date_start;summary_payout_date_end'
+
+function rangeRow(currency: string, sales: string, fees: string, returns: string, settlement: string, feeVat: string): string {
+  return `${sales};${fees};${returns};0.00;0.00;0.00;0.00;0.00;0.00;${settlement};${feeVat};${currency};2026-10-31T23:00:00.000Z;2026-11-30T22:59:59.999Z`
+}
+
+/** An invented euro payout from a second merchant id: 100.00 - 1.10 - 0.28 = 98.62. */
+const EURO_PAYOUT = [
+  SUMMARY_HEADER,
+  '100.00;1.10;0.00;0.00;0.00;0.00;0.00;0.00;0.00;98.62;0.28;PAY200;EUR;2026-11-20T00:00:00.000Z;M200;NET',
+  TX_HEADER,
+  tx({ type: 'SALE', capture: '2026-11-19T10:00:00.000Z', order: 'dddd4444', captureId: 'cap-9', ref: 'REFD', amount: '100.00', currency: 'EUR', vat: [['2500', '20.00']] }),
+  tx({ type: 'FEE', capture: '2026-11-19T10:00:00.000Z', order: 'dddd4444', captureId: 'cap-9', amount: '1.10', currency: 'EUR' }),
+].join('\n')
+
+const SEK_ROW = rangeRow('SEK', '1862.00', '18.10', '300.00', '1539.37', '4.53')
+const EUR_ROW = rangeRow('EUR', '100.00', '1.10', '0.00', '98.62', '0.28')
+
+function rangeReport(sums: string[] = [SEK_ROW, EUR_ROW], payouts: string[] = [report(), EURO_PAYOUT]): string {
+  return [RANGE_HEADER, ...sums, ...payouts].join('\n')
+}
+
+describe('parseKustomSettlementReport, a report for a date range', () => {
+  it('reads each payout as its own report, in file order', () => {
+    const files = readAll(rangeReport())
+    expect(files.map((f) => f.payout)).toEqual([read(report()).payout, expect.objectContaining({
+      reference: 'PAY200',
+      merchantId: 'M200',
+      payoutDate: '2026-11-20',
+      currency: 'EUR',
+      sales: 100,
+      fees: 1.1,
+      feeVat: 0.28,
+      settlement: 98.62,
+    })])
+    expect(kustomImport(files[0])).toEqual(imported(report()))
+    expect(kustomImport(files[1]).rows).toEqual([
+      expect.objectContaining({
+        external_id: kustomCaptureExternalId('M200', 'cap-9'),
+        store_scope: 'M200',
+        currency: 'EUR',
+        total: 100,
+        total_tax: 20,
+        is_paid: true,
+      }),
+    ])
+    expect(files.map((f) => kustomPayoutRecord(f.payout)?.external_id)).toEqual([
+      'kustom_M100_payout_PAY123',
+      'kustom_M200_payout_PAY200',
+    ])
+  })
+
+  it('refuses a range report a payout is missing from, or whose sums the payouts do not make', () => {
+    expect(refusal(rangeReport(undefined, [report()]))).toBe('KUSTOM_SETTLEMENT_TOTALS_MISMATCH')
+    expect(refusal(rangeReport([SEK_ROW]))).toBe('KUSTOM_SETTLEMENT_TOTALS_MISMATCH')
+    expect(refusal(rangeReport([SEK_ROW, EUR_ROW.replace('98.62', '98.61')]))).toBe('KUSTOM_SETTLEMENT_TOTALS_MISMATCH')
+    expect(refusal(rangeReport([SEK_ROW, EUR_ROW.replace('0.28;EUR', '0.29;EUR')]))).toBe('KUSTOM_SETTLEMENT_TOTALS_MISMATCH')
+    expect(refusal(rangeReport([SEK_ROW, EUR_ROW, rangeRow('DKK', '5.00', '0.00', '0.00', '5.00', '0.00')]))).toBe(
+      'KUSTOM_SETTLEMENT_TOTALS_MISMATCH',
+    )
+  })
+
+  it('refuses the whole file when one of its payouts cannot be read', () => {
+    const noVat = EURO_PAYOUT.replace(TX_HEADER, TX_HEADER.replace('tax_rate_1;tax_amount_1;tax_rate_2;tax_amount_2;', ''))
+    expect(refusal(rangeReport(undefined, [report(), noVat]))).toBe('KUSTOM_SETTLEMENT_NO_CONSUMER_VAT')
+    const cut = rangeReport().split('\n').slice(0, -2).join('\n')
+    expect(refusal(cut)).toBe('KUSTOM_SETTLEMENT_TOTALS_MISMATCH')
+  })
+
+  it('refuses a capture that two payouts both list', () => {
+    const again = report().replace('PAY123', 'PAY124')
+    const sums = [rangeRow('SEK', '3724.00', '36.20', '600.00', '3078.74', '9.06')]
+    expect(refusal(rangeReport(sums, [report(), again]))).toBe('KUSTOM_SETTLEMENT_DUPLICATE_ROW')
+  })
+
+  it('counts the row cap over the whole file, not per payout', () => {
+    const half = KUSTOM_SETTLEMENT_MAX_ROWS / 2
+    const block = (from: number, reference: string) =>
+      report({
+        rows: Array.from({ length: half + 1 }, (_, i) =>
+          sale({ captureId: `cap-${from + i}`, amount: '1.00', vat: [['2500', '0.20']] }),
+        ),
+        summary: summaryOf(`${half + 1}.00`, '0.00', `${half + 1}.00`).replace('PAY9', reference),
+      })
+    expect(refusal([block(0, 'PAY1'), block(half + 1, 'PAY2')].join('\n'))).toBe('KUSTOM_SETTLEMENT_TOO_MANY_ROWS')
+  })
+
+  it('reads payouts one after another without a range summary', () => {
+    const again = report({
+      rows: [sale({ captureId: 'cap-77', amount: '125.00', vat: [['2500', '25.00']] })],
+      summary: summaryOf('125.00', '0.00', '125.00').replace('PAY9', 'PAY77'),
+    })
+    expect(readAll([report(), again].join('\n')).map((f) => f.payout.reference)).toEqual(['PAY123', 'PAY77'])
   })
 })
 
