@@ -157,6 +157,8 @@ const EMP2_ID = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
 const CLAIM_ID = '99999999-9999-4999-8999-999999999999'
 const LINE_ID = '88888888-8888-4888-8888-888888888888'
 const AGI_ID = '77777777-7777-4777-8777-777777777777'
+/** The declaration's version as read: the delete lands only on the row as read. */
+const VERSION = '2026-09-20T08:00:00.123456+00:00'
 const MEMBER = { data: { company_id: COMPANY_ID, role: 'member' }, error: null }
 const BASE = `https://x.test/api/v1/companies/${COMPANY_ID}/salary-runs/${RUN_ID}`
 
@@ -543,7 +545,7 @@ describe('POST /salary-runs/:id/revert', () => {
         { data: { id: RUN_ID, status: 'draft' }, error: null },
       ],
       agi_declarations: [
-        { data: [{ id: AGI_ID, status: 'generated', period_year: 2026, period_month: 9 }], error: null },
+        { data: [{ id: AGI_ID, status: 'generated', period_year: 2026, period_month: 9, updated_at: VERSION }], error: null },
         { data: [{ id: AGI_ID }], error: null },
       ],
       extension_data: { data: [], error: null },
@@ -557,6 +559,8 @@ describe('POST /salary-runs/:id/revert', () => {
     // service role no policy asks it.
     expect(c.calls).toContainEqual({ table: 'agi_declarations', method: 'eq', args: ['status', 'generated'] })
     expect(c.calls).toContainEqual({ table: 'agi_declarations', method: 'is', args: ['tax_paid_at', null] })
+    // ...and only on the row as it was read: a run added or a status moved since keeps it.
+    expect(c.calls).toContainEqual({ table: 'agi_declarations', method: 'eq', args: ['updated_at', VERSION] })
     // The period's submission record was asked for in both spellings of the key.
     expect(c.calls).toContainEqual({
       table: 'extension_data',
@@ -718,7 +722,7 @@ describe('POST /salary-runs/:id/unapprove', () => {
         { data: { id: RUN_ID, status: 'review' }, error: null },
       ],
       agi_declarations: [
-        { data: [{ id: AGI_ID, status: 'generated', period_year: 2026, period_month: 9 }], error: null },
+        { data: [{ id: AGI_ID, status: 'generated', period_year: 2026, period_month: 9, updated_at: VERSION }], error: null },
         { data: [{ id: AGI_ID }], error: null },
       ],
       extension_data: { data: [], error: null },

@@ -269,7 +269,8 @@ describe('POST /api/salary/runs/[id]/unapprove', () => {
 
     enqueueMany([
       { data: approvedRun },                          // salary_runs lookup
-      { data: [{ id: 'agi-1', status: 'generated', period_year: 2026, period_month: 11 }] }, // agi_declarations lookup
+      // agi_declarations lookup
+      { data: [{ id: 'agi-1', status: 'generated', period_year: 2026, period_month: 11, updated_at: '2026-11-20T08:00:00.123456+00:00' }] },
       { data: [] },                                   // no Skatteverket submission record for 202611
       { data: { id: 'run-1', status: 'review' } },    // salary_runs update
       { data: [{ id: 'agi-1' }] },                    // agi_declarations delete

@@ -57,6 +57,7 @@ function declaration(id: string, salaryRunId: string, patch: Row = {}): Row {
     total_gross: 868,
     total_tax: 260,
     total_avgifter: 180,
+    updated_at: '2026-10-19T13:32:41.123456+00:00',
     ...patch,
   }
 }
@@ -231,16 +232,14 @@ describe('revertSalaryRunToDraft and the AGI generated in review', () => {
     expect(db.rows('agi_declarations')).toEqual([])
   })
 
-  it('keeps the declaration when the submission record cannot be read', async () => {
+  it('refuses and writes nothing when the submission record cannot be read', async () => {
     const db = createPayrollFakeDb(
       { salary_runs: [run(OCTOBER_RUN)], agi_declarations: [declaration('agi-november', OCTOBER_RUN)] },
       { failOn: ({ table }) => table === 'extension_data' },
     )
 
-    expect(await revertSalaryRunToDraft(context(db), OCTOBER_RUN)).toMatchObject({
-      ok: true,
-      data: { deletedAgiDeclarationId: null },
-    })
+    expect(await revertSalaryRunToDraft(context(db), OCTOBER_RUN)).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR' })
+    expect(db.rows('salary_runs')[0]).toMatchObject({ status: 'review', agi_generated_at: '2026-10-19T13:32:41Z' })
     expect(db.rows('agi_declarations')).toHaveLength(1)
   })
 
@@ -262,22 +261,62 @@ describe('revertSalaryRunToDraft and the AGI generated in review', () => {
     expect(db.rows('salary_runs')[0]).toMatchObject({ status: 'draft', agi_generated_at: null })
   })
 
-  it("keeps a month's declaration that lists another run's pay, though several runs a month are switched off", async () => {
-    const db = createPayrollFakeDb({
-      salary_runs: [run(OCTOBER_RUN)],
-      agi_declarations: [declaration('agi-november', OCTOBER_RUN, { salary_run_ids: [OCTOBER_RUN, 'run-other'] })],
+  describe('a month summed over several runs before the switch was turned off', () => {
+    // SALARY_EXTRA_RUNS_COMPANY_IDS does not list the company here: the rows
+    // still list their runs, and the step back reads them as a month's.
+    it("keeps a month's declaration that lists another run's pay and leaves it covering no run", async () => {
+      const db = createPayrollFakeDb({
+        salary_runs: [run(OCTOBER_RUN)],
+        agi_declarations: [declaration('agi-november', OCTOBER_RUN, { salary_run_ids: [OCTOBER_RUN, 'run-other'] })],
+      })
+
+      expect(await revertSalaryRunToDraft(context(db), OCTOBER_RUN)).toMatchObject({
+        ok: true,
+        data: { deletedAgiDeclarationId: null },
+      })
+      expect(db.rows('agi_declarations')).toEqual([expect.objectContaining({ id: 'agi-november', salary_run_ids: [] })])
     })
 
-    expect(await revertSalaryRunToDraft(context(db), OCTOBER_RUN)).toMatchObject({
-      ok: true,
-      data: { deletedAgiDeclarationId: null },
+    it('keeps a declaration already left covering no run', async () => {
+      const db = createPayrollFakeDb({
+        salary_runs: [run(OCTOBER_RUN)],
+        agi_declarations: [declaration('agi-november', OCTOBER_RUN, { salary_run_ids: [] })],
+      })
+
+      expect(await revertSalaryRunToDraft(context(db), OCTOBER_RUN)).toMatchObject({
+        ok: true,
+        data: { deletedAgiDeclarationId: null },
+      })
+      expect(db.rows('agi_declarations')).toHaveLength(1)
     })
-    expect(db.rows('agi_declarations')).toHaveLength(1)
+
+    it("sees the run in another run's month declaration that is in signing or exported", async () => {
+      for (const status of ['pending_signature', 'exported']) {
+        const held = declaration('agi-november', 'run-other', { status, salary_run_ids: ['run-other', OCTOBER_RUN] })
+        const reverting = createPayrollFakeDb({ salary_runs: [run(OCTOBER_RUN)], agi_declarations: [held] })
+        expect(await revertSalaryRunToDraft(context(reverting), OCTOBER_RUN)).toMatchObject({ ok: true })
+        // Seen as filed: the stamp stays and nothing is touched.
+        expect(reverting.rows('salary_runs')[0]).toMatchObject({ status: 'draft', agi_generated_at: '2026-10-19T13:32:41Z' })
+        expect(reverting.rows('agi_declarations')).toEqual([expect.objectContaining({ status, salary_run_ids: ['run-other', OCTOBER_RUN] })])
+
+        const recalling = createPayrollFakeDb({
+          salary_runs: [run(OCTOBER_RUN, { status: 'approved', payment_file_format: null, payment_file_generated_at: null })],
+          agi_declarations: [held],
+        })
+        expect(await unapproveSalaryRun(context(recalling), OCTOBER_RUN)).toMatchObject({
+          ok: false,
+          code: 'SALARY_RUN_UNAPPROVE_AGI_FILED',
+        })
+      }
+    })
   })
 
   it.each([
     ['moves to signing', { status: 'pending_signature' }],
     ['is paid from', { tax_paid_at: '2026-12-12T08:00:00Z' }],
+    // A generation of another run of the month adds it: the row is rewritten,
+    // and the trigger moves updated_at.
+    ['gains another run', { salary_run_ids: [OCTOBER_RUN, 'run-other'], updated_at: '2026-10-19T13:35:00.000001+00:00' }],
   ])('keeps a declaration that %s between the read and the delete', async (_label, patch) => {
     const seed = { salary_runs: [run(OCTOBER_RUN)], agi_declarations: [declaration('agi-november', OCTOBER_RUN)] }
     const db = createPayrollFakeDb(seed, {
@@ -332,6 +371,20 @@ describe('unapproveSalaryRun and a declaration that is not only generated', () =
       ok: true,
       data: { deletedAgiDeclarationId: null },
     })
+    expect(db.rows('agi_declarations')).toHaveLength(1)
+  })
+
+  it('refuses and writes nothing when the submission record cannot be read', async () => {
+    const db = createPayrollFakeDb(
+      { salary_runs: [approved()], agi_declarations: [declaration('agi-november', OCTOBER_RUN)] },
+      { failOn: ({ table }) => table === 'extension_data' },
+    )
+
+    expect(await unapproveSalaryRun(context(db), OCTOBER_RUN)).toMatchObject({
+      ok: false,
+      code: 'SALARY_RUN_UNAPPROVE_FAILED',
+    })
+    expect(db.rows('salary_runs')[0]).toMatchObject({ status: 'approved' })
     expect(db.rows('agi_declarations')).toHaveLength(1)
   })
 

@@ -30,6 +30,23 @@ const APPROVED = {
   payment_file_generated_at: null,
 }
 
+/** The month's declaration as the step back reads it: its period, its runs and its version. */
+function monthRow(id: string, holder: string, runs: string[] | null, patch: Record<string, unknown> = {}) {
+  return {
+    id,
+    status: 'generated',
+    period_year: 2026,
+    period_month: 12,
+    salary_run_id: holder,
+    salary_run_ids: runs,
+    updated_at: '2026-12-01T10:00:00.123456+00:00',
+    ...patch,
+  }
+}
+
+/** The Skatteverket submission record of the month: none. */
+const NO_SUBMISSION = { data: [] }
+
 function context(supabase: unknown): OperationContext {
   return { supabase, companyId: COMPANY_ID, userId: 'user-1', log } as unknown as OperationContext
 }
@@ -51,7 +68,8 @@ describe('unapproveSalaryRun: a run of a month with several runs', () => {
       { data: APPROVED }, // the run
       // The month's declaration, taken over by this run after the month was
       // filed and paid for the other run.
-      { data: [{ id: 'agi-1', status: 'generated', salary_run_id: 'run-c', salary_run_ids: ['run-a', 'run-c'] }] },
+      { data: [monthRow('agi-1', 'run-c', ['run-a', 'run-c'])] },
+      NO_SUBMISSION,
       { data: [{ id: 'agi-1' }] }, // the declaration left covering no run, before the status moves
       { data: { id: 'run-c', status: 'review' } }, // the status flip
     ])
@@ -68,7 +86,8 @@ describe('unapproveSalaryRun: a run of a month with several runs', () => {
     enqueueMany([
       { data: { ...APPROVED, is_correction: true } }, // a correction of one of the month's runs
       // The month's declaration, held by the correction, covering it and the other run.
-      { data: [{ id: 'agi-1', status: 'generated', salary_run_id: 'run-c2', salary_run_ids: ['run-a', 'run-c2'] }] },
+      { data: [monthRow('agi-1', 'run-c2', ['run-a', 'run-c2'])] },
+      NO_SUBMISSION,
       { data: [{ id: 'agi-1' }] }, // left covering no run
       { data: { id: 'run-c2', status: 'review' } }, // the status flip
     ])
@@ -88,7 +107,8 @@ describe('unapproveSalaryRun: a run of a month with several runs', () => {
       { data: APPROVED }, // the run holding the declaration
       // Left covering no run by the other run's recall, or by this run's own
       // recall that cleared it and then stopped before the status moved.
-      { data: [{ id: 'agi-1', status: 'generated', salary_run_id: 'run-c', salary_run_ids: [] }] },
+      { data: [monthRow('agi-1', 'run-c', [])] },
+      NO_SUBMISSION,
       { data: [{ id: 'agi-1' }] }, // still covering no run
       { data: { id: 'run-c', status: 'review' } }, // the status flip
     ])
@@ -101,11 +121,45 @@ describe('unapproveSalaryRun: a run of a month with several runs', () => {
     expect(findCalls('agi_declarations', 'update')).toEqual([[{ salary_run_ids: [] }]])
   })
 
+  it("leaves the month's declaration exactly as it is while its underlag is with Skatteverket", async () => {
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: APPROVED },
+      { data: [monthRow('agi-1', 'run-c', ['run-a', 'run-c'])] },
+      // The underlag posted, the row not yet pending_signature: it may be
+      // signed as it stands, so it keeps the runs it covers.
+      { data: [{ key: 'agi_submission_202612' }] },
+      { data: { id: 'run-c', status: 'review' } }, // the status flip
+    ])
+
+    const result = await unapproveSalaryRun(context(supabase), 'run-c')
+
+    expect(result).toMatchObject({ ok: true, data: { deletedAgiDeclarationId: null } })
+    expect(findCall('agi_declarations', 'update')).toBeUndefined()
+    expect(findCall('agi_declarations', 'delete')).toBeUndefined()
+  })
+
+  it('refuses and writes nothing when the submission record cannot be read', async () => {
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: APPROVED },
+      { data: [monthRow('agi-1', 'run-c', ['run-a', 'run-c'])] },
+      { error: { message: 'boom' } }, // the submission record read
+    ])
+
+    const result = await unapproveSalaryRun(context(supabase), 'run-c')
+
+    expect(result).toMatchObject({ ok: false, code: 'SALARY_RUN_UNAPPROVE_FAILED' })
+    expect(findCall('agi_declarations', 'update')).toBeUndefined()
+    expect(findCall('salary_runs', 'update')).toBeUndefined()
+  })
+
   it('previews that recall without deleting the declaration', async () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     enqueueMany([
       { data: APPROVED },
-      { data: [{ id: 'agi-1', status: 'generated', salary_run_id: 'run-c', salary_run_ids: [] }] },
+      { data: [monthRow('agi-1', 'run-c', [])] },
+      NO_SUBMISSION,
       { count: 0 }, // payslips already sent
     ])
 
@@ -118,7 +172,8 @@ describe('unapproveSalaryRun: a run of a month with several runs', () => {
     const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
     enqueueMany([
       { data: APPROVED },
-      { data: [{ id: 'agi-1', status: 'generated', salary_run_id: 'run-c', salary_run_ids: ['run-a', 'run-c'] }] },
+      { data: [monthRow('agi-1', 'run-c', ['run-a', 'run-c'])] },
+      NO_SUBMISSION,
       // Signing started after the read: the clear matches no row.
       { data: [] },
     ])
@@ -133,12 +188,8 @@ describe('unapproveSalaryRun: a run of a month with several runs', () => {
     const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
     enqueueMany([
       { data: APPROVED },
-      {
-        data: [
-          { id: 'agi-2', status: 'generated', period_year: 2026, period_month: 12, salary_run_id: 'run-c', salary_run_ids: ['run-c'] },
-        ],
-      },
-      { data: [] }, // no Skatteverket submission record for the month
+      { data: [monthRow('agi-2', 'run-c', ['run-c'])] },
+      NO_SUBMISSION,
       { data: { id: 'run-c', status: 'review' } },
       { data: [{ id: 'agi-2' }] }, // the delete
     ])
@@ -153,7 +204,8 @@ describe('unapproveSalaryRun: a run of a month with several runs', () => {
     const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
     enqueueMany([
       { data: APPROVED },
-      { data: [{ id: 'agi-1', status: 'generated', salary_run_id: 'run-c', salary_run_ids: ['run-a', 'run-c'] }] },
+      { data: [monthRow('agi-1', 'run-c', ['run-a', 'run-c'])] },
+      NO_SUBMISSION,
       { error: { message: 'boom' } },
     ])
 
@@ -167,7 +219,7 @@ describe('unapproveSalaryRun: a run of a month with several runs', () => {
     const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
     enqueueMany([
       { data: APPROVED },
-      { data: [{ id: 'agi-1', status: 'submitted', salary_run_id: 'run-a', salary_run_ids: ['run-a', 'run-c'] }] },
+      { data: [monthRow('agi-1', 'run-a', ['run-a', 'run-c'], { status: 'submitted' })] },
     ])
 
     const result = await unapproveSalaryRun(context(supabase), 'run-c')
@@ -184,7 +236,8 @@ describe('revertSalaryRunToDraft: a run of a month with several runs', () => {
     const { supabase, enqueueMany, findCall, findCalls, calls } = createQueuedMockSupabase()
     enqueueMany([
       { data: REVIEW }, // the run
-      { data: [{ id: 'agi-1', status: 'generated', salary_run_id: 'run-c', salary_run_ids: ['run-a', 'run-c'] }] },
+      { data: [monthRow('agi-1', 'run-c', ['run-a', 'run-c'])] },
+      NO_SUBMISSION,
       { data: [{ id: 'agi-1' }] }, // left covering no run
       { data: { id: 'run-c', status: 'draft' } }, // the status flip
     ])
@@ -198,11 +251,27 @@ describe('revertSalaryRunToDraft: a run of a month with several runs', () => {
     expect(writes).toEqual(['agi_declarations', 'salary_runs'])
   })
 
+  it("leaves the month's declaration exactly as it is while its underlag is with Skatteverket", async () => {
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: REVIEW },
+      { data: [monthRow('agi-1', 'run-c', ['run-a', 'run-c'])] },
+      { data: [{ key: 'agi_submission_202612' }] },
+      { data: { id: 'run-c', status: 'draft' } }, // the status flip
+    ])
+
+    const result = await revertSalaryRunToDraft(context(supabase), 'run-c')
+
+    expect(result).toMatchObject({ ok: true, data: { deletedAgiDeclarationId: null } })
+    expect(findCall('agi_declarations', 'update')).toBeUndefined()
+  })
+
   it('does not revert the run when the declaration moved on before the clear', async () => {
     const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
     enqueueMany([
       { data: REVIEW },
-      { data: [{ id: 'agi-1', status: 'generated', salary_run_id: 'run-c', salary_run_ids: ['run-a', 'run-c'] }] },
+      { data: [monthRow('agi-1', 'run-c', ['run-a', 'run-c'])] },
+      NO_SUBMISSION,
       { data: [] }, // signing started after the read: the clear matches no row
     ])
 
@@ -216,12 +285,8 @@ describe('revertSalaryRunToDraft: a run of a month with several runs', () => {
     const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
     enqueueMany([
       { data: REVIEW },
-      {
-        data: [
-          { id: 'agi-2', status: 'generated', period_year: 2026, period_month: 12, salary_run_id: 'run-c', salary_run_ids: ['run-c'] },
-        ],
-      },
-      { data: [] }, // no Skatteverket submission record for the month
+      { data: [monthRow('agi-2', 'run-c', ['run-c'])] },
+      NO_SUBMISSION,
       { data: { id: 'run-c', status: 'draft' } },
       { data: [{ id: 'agi-2' }] }, // the delete
     ])
