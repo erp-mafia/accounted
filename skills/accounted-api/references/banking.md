@@ -3611,7 +3611,7 @@ Example response `200`:
         "last_success_at": "2026-10-14T12:05:02Z",
         "next_run_at": "2026-10-14T12:10:00Z",
         "settings": {
-          "wallet_account": "1941",
+          "wallet_account": null,
           "out_of_pocket_account": "2820"
         },
         "created_at": "2026-10-01T09:00:00Z",
@@ -3711,7 +3711,7 @@ Example request:
 ```json
 {
   "settings": {
-    "wallet_account": "1941"
+    "out_of_pocket_account": "2893"
   }
 }
 ```
@@ -3966,7 +3966,7 @@ Example response `200`:
     "connection_id": "0b3a…",
     "provider": "pleo",
     "external_id": "59540ed2-0d68-4e36-9e31-58223975d9e9",
-    "kind": "card_purchase",
+    "kind": "out_of_pocket",
     "expense_date": "2026-10-14",
     "currency": "SEK",
     "amount": 625,
@@ -3980,7 +3980,7 @@ Example response `200`:
     "changed_after_booking": false,
     "journal_entry_id": null,
     "booked_at": null,
-    "description": "Kortköp Papper & Penna AB (Anna Exempel): Pärmar, Pleo",
+    "description": "Utlägg Papper & Penna AB (Anna Exempel): Pärmar, Pleo",
     "provider_name": "Pleo",
     "proposal": {
       "lines": [
@@ -3997,10 +3997,10 @@ Example response `200`:
           "line_description": "Ingående moms 25 %"
         },
         {
-          "account_number": "1941",
+          "account_number": "2820",
           "debit_amount": 0,
           "credit_amount": 625,
-          "line_description": "Betalt med företagskort"
+          "line_description": "Att betala till den som la ut"
         }
       ]
     },
