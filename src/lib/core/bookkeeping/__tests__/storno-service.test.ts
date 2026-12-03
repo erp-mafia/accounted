@@ -648,6 +648,24 @@ describe('correctEntry', () => {
     ])
   })
 
+  it('answers a retryable failure, not "already reversed", when the database refused the CAS and both are cancelled', async () => {
+    setupResults()
+    // 8: a statement timeout: Postgres rolled the compare-and-set back, so the original stays posted.
+    results.splice(8, 1, { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+
+    const supabase = makeClient()
+    const failure = await correctEntry(supabase as never, 'company-1', 'user-1', 'orig-1', correctedLines).catch(
+      (error: unknown) => error,
+    )
+
+    expect(failure).toBeInstanceOf(BookkeepingDatabaseError)
+    expect(failure).toMatchObject({ code: 'BOOKKEEPING_DATABASE_ERROR', operation: 'mark_original_reversed', pgCode: '57014' })
+    expect(vi.mocked(cancelOrphanedEntry).mock.calls).toEqual([
+      [supabase, 'company-1', 'user-1', 'reversal-1'],
+      [supabase, 'company-1', 'user-1', 'corrected-1'],
+    ])
+  })
+
   it('treats an ambiguous CAS error that did land as a completed correction', async () => {
     setupResults()
     // 8: the CAS reports an error although the UPDATE committed; then the

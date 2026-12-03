@@ -265,6 +265,24 @@ describe('classifyDocument', () => {
     expect(system).toMatch(/never because of who it is addressed to/)
   })
 
+  it('types a self-billing invoice by its seller, not by the buyer who issued it', () => {
+    // A broker's self-billing invoice (issued by the buyer, the company named
+    // as seller) was typed supplier_invoice: "who issued it decides" read the
+    // broker's header as the issuer of a purchase.
+    const system = buildClassifySystem(company)
+    expect(system).toContain('A self-billing invoice is the exception')
+    expect(system).toContain('the seller decides the type. The company named as seller means customer_invoice, the company named as buyer means supplier_invoice.')
+    expect(system).toContain('A self-billing credit note is still credit_note.')
+    expect(system).toContain('A mention of self-billing in terms or a payout clause does not make a document self-billing.')
+    expect(system).toMatch(/- customer_invoice: .*Also a self-billing invoice, marked so in its title or on its face .* that names the company as the seller apart from the buyer who issued it/)
+    // A fee invoice that calls the company "Seller" and mentions self-billing payouts stays a purchase.
+    expect(system).toMatch(/- customer_invoice: .*A mention of self-billing in terms or a payout clause does not make a document self-billing\./)
+    expect(system).toMatch(/- supplier_invoice: .*Not a self-billing invoice that names the company as the seller: that is a customer_invoice\./)
+    // A self-billing invoice the company issued as buyer carries its own name on top and is still a purchase.
+    expect(system).toMatch(/- supplier_invoice: .*Also a self-billing invoice that names the company as the buyer, even when the company's own name heads it/)
+    expect(system).toMatch(/- customer_invoice: .*Never a self-billing invoice that names the company as the buyer: that is a supplier_invoice\./)
+  })
+
   it('tells the model that a bill for an agreement is not the agreement', () => {
     // Seen 2026-09-21: a Bitwarden subscription invoice was typed agreement.subscription and became an agreement with obligations and a deadline.
     const system = buildClassifySystem({ name: 'Arcim Technology AB', orgNumber: '559538-6219' })

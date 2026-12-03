@@ -955,11 +955,14 @@ function chartAccount(row: OssChartRow): OssChartAccount {
 const VAT_ACCOUNT_NAME = /moms|\bvat\b/i
 
 /**
- * The OSS accounts a reader sets the country on: the ones that name one, the
- * sales accounts a verifikat in `unaccounted` waits for and, for a company
- * that places sales by account, the VAT accounts whose name states a country
- * (a VAT account that names none is not read as OSS VAT, so the sales booked
- * with it would show no VAT).
+ * The OSS accounts a reader sets the country on. A company places sales by
+ * account once a sales account names its country or a verifikat in
+ * `unaccounted` waits for one. It then gets every sales account with VAT
+ * code OSS, whatever quarter is open, so an account is set up once and not
+ * only in a quarter it was used in, and the VAT accounts whose name states a
+ * country (a VAT account that names none is not read as OSS VAT, so the
+ * sales booked with it would show no VAT). A company that places every sale
+ * by its order gets none of them.
  */
 export function ossAccountsOf(input: {
   /** Class 3 accounts with VAT code OSS. */
@@ -971,11 +974,15 @@ export function ossAccountsOf(input: {
   accountsWithoutCountry: readonly string[]
 }): OssAccount[] {
   const waitedFor = new Set(input.accountsWithoutCountry)
+  const namesCountry = (account: OssChartAccount) => account.country !== null && account.vat_rate !== null
+  const placesByAccount = input.salesAccounts.some(
+    (account) => namesCountry(account) || waitedFor.has(account.account_number),
+  )
   const accounts: OssAccount[] = []
 
   for (const account of input.salesAccounts) {
-    const named = account.country !== null && account.vat_rate !== null
-    if (!named && !waitedFor.has(account.account_number)) continue
+    if (!placesByAccount) break
+    const named = namesCountry(account)
     const suggested = named ? null : suggestOssAccount(account.account_name)
     accounts.push({
       account_number: account.account_number,
@@ -985,11 +992,10 @@ export function ossAccountsOf(input: {
       vat_rate: named ? account.vat_rate : null,
       suggested_country: suggested?.country ?? null,
       suggested_vat_rate: suggested?.vat_rate ?? null,
-      blocks_vouchers: !named,
+      blocks_vouchers: !named && waitedFor.has(account.account_number),
     })
   }
 
-  const placesByAccount = accounts.length > 0
   for (const account of input.vatAccounts) {
     let suggestedCountry: string | null = null
     if (account.country === null) {

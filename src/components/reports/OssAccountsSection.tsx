@@ -61,6 +61,8 @@ export function OssAccountsSection({ accounts, onSaved }: { accounts: OssAccount
   )
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  /** Rows the reader changed. A row prefilled from its name and still without a rate is left out until it is touched. */
+  const [touched, setTouched] = useState<ReadonlySet<string>>(() => new Set())
 
   const countries = useMemo(() => {
     const names = new Intl.DisplayNames([locale === 'en' ? 'en' : 'sv'], { type: 'region' })
@@ -78,11 +80,15 @@ export function OssAccountsSection({ accounts, onSaved }: { accounts: OssAccount
     const changed = country !== account.country || rate !== account.vat_rate
     return { account, draft, country, rate, rateMissing, changed }
   })
-  const changes = rows.filter((row) => row.changed)
+  // A prefilled row that is still missing its rate is not saved and does not
+  // hold back the rows the reader completed: the list holds every OSS sales
+  // account, and most of them may not be in use yet.
+  const changes = rows.filter((row) => row.changed && (touched.has(row.account.account_number) || !row.rateMissing))
   const canSave = changes.length > 0 && !changes.some((row) => row.rateMissing)
 
   const setDraft = (accountNumber: string, patch: Partial<Draft>) => {
     setError(null)
+    setTouched((current) => new Set(current).add(accountNumber))
     setDrafts((current) => ({ ...current, [accountNumber]: { ...current[accountNumber], ...patch } }))
   }
 

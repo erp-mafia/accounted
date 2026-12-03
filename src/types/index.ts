@@ -3755,6 +3755,8 @@ export interface WhatsAppPhoneLink {
   verified_at: string
   revoked_at: string | null
   muted_at: string | null
+  /** The questions from the company's question list are off for this link (migration 20261203192100). */
+  questions_off_at: string | null
   last_message_at: string | null
   created_at: string
   updated_at: string
