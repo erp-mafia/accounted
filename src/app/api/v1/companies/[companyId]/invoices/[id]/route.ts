@@ -490,7 +490,7 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
       // `country` went missing (#2783).
       const { data: customer, error: customerErr } = await ctx.supabase
         .from('customers')
-        .select('id, customer_type, vat_number, vat_number_validated, country, personal_number')
+        .select('id, customer_type, vat_number, vat_number_validated, country, personal_number, services_supplied_abroad')
         .eq('company_id', ctx.companyId!)
         .eq('id', cur.customer_id as string)
         .maybeSingle()

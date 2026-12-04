@@ -427,6 +427,9 @@ export default function CustomerDetailPage({
             </span>
           </DefRow>
         )}
+        {customer.services_supplied_abroad && (
+          <DefRow label={t('def_services_abroad')}>{t('services_abroad_value')}</DefRow>
+        )}
         <DefRow label={t('def_payment_terms')}>
           {t('payment_terms_value', { days: customer.default_payment_terms ?? 30 })}
         </DefRow>

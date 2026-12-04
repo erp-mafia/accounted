@@ -123,6 +123,7 @@ export function previewPlaceholderCustomer(nowIso: string = new Date().toISOStri
     default_payment_terms: 30,
     invoice_reference: null,
     invoice_marking: null,
+    services_supplied_abroad: false,
     notes: null,
     created_at: nowIso,
     updated_at: nowIso,

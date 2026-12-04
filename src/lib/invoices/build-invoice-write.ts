@@ -96,7 +96,8 @@ import {
  * phantom-column scanner (tests/schema/no-phantom-columns.test.ts), which
  * cannot resolve a select built at runtime.
  *
- *  - customer_type, vat_number_validated, country: decide the VAT treatment
+ *  - customer_type, vat_number_validated, country, services_supplied_abroad:
+ *    decide the VAT treatment
  *  - id, vat_number: explainVatTreatment (which condition failed, remediation)
  *  - personal_number: ROT/RUT fallback to the customer card (individual only)
  *
@@ -106,7 +107,7 @@ import {
  */
 export type InvoiceBuilderCustomer = Pick<
   Customer,
-  'id' | 'customer_type' | 'vat_number' | 'vat_number_validated' | 'personal_number'
+  'id' | 'customer_type' | 'vat_number' | 'vat_number_validated' | 'personal_number' | 'services_supplied_abroad'
 > & { country: string | null }
 
 // The validated line shape (a superset of what create/update schemas produce).

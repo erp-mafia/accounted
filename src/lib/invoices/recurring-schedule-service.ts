@@ -389,11 +389,11 @@ export async function executeRecurringSchedule(
     throw new Error(`customer not found for schedule ${schedule.id}`)
   }
 
-  const vatRules = getVatRules(customer.customer_type, customer.vat_number_validated, customer.country)
+  const vatRules = getVatRules(customer.customer_type, customer.vat_number_validated, customer.country, customer.services_supplied_abroad)
   // A stored rate that is not a Swedish rate this customer may lawfully carry
   // (getPermittedVatRates, the set buildInvoiceWriteData gates on) refuses the
   // run, as before.
-  const permittedRates = getPermittedVatRates(customer.customer_type, customer.vat_number_validated, customer.country)
+  const permittedRates = getPermittedVatRates(customer.customer_type, customer.vat_number_validated, customer.country, customer.services_supplied_abroad)
   const allowedRates = new Set(permittedRates.map((r) => r.rate))
   // The line's rate follows the customer's VAT treatment, by the invoice
   // editor's rule (components/invoices/line-vat-rates.ts): a stored rate is
@@ -405,7 +405,7 @@ export async function executeRecurringSchedule(
   // established, and a stored 25 must not put Swedish VAT under an export
   // (ruta 40) or reverse-charge header (crm#1285). A domestic customer's
   // default set holds 25/12/6/0, so its stored rates are kept as they are.
-  const adoptableRates = getArticleVatRateAdoptionSet(customer.customer_type, customer.vat_number_validated, customer.country)
+  const adoptableRates = getArticleVatRateAdoptionSet(customer.customer_type, customer.vat_number_validated, customer.country, customer.services_supplied_abroad)
   // A line picked from the artikelregister (accounted#52) becomes an invoice
   // line with that article, as the invoice editor writes one: the article's
   // number and revenue account are copied when this invoice is created, and a

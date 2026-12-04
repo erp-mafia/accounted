@@ -29,7 +29,13 @@ export interface RecurringScheduleRow {
   payment_terms_days: number
   currency: string
   next_run_date: string
-  customer: { name: string | null; customer_type: CustomerType; vat_number_validated: boolean | null; country: string | null } | null
+  customer: {
+    name: string | null
+    customer_type: CustomerType
+    vat_number_validated: boolean | null
+    country: string | null
+    services_supplied_abroad?: boolean | null
+  } | null
   items: Array<{ line_type?: string | null; quantity: number | string; unit_price: number | string; vat_rate: number | string | null }>
 }
 
@@ -37,8 +43,13 @@ export interface RecurringScheduleRow {
 export function recurringRunTotal(schedule: RecurringScheduleRow, vatRegistered: boolean): number {
   const customer = schedule.customer
   if (!customer) return 0
-  const rules = getVatRules(customer.customer_type, customer.vat_number_validated === true, customer.country)
-  const adoptable = getArticleVatRateAdoptionSet(customer.customer_type, customer.vat_number_validated === true, customer.country)
+  const rules = getVatRules(customer.customer_type, customer.vat_number_validated === true, customer.country, customer.services_supplied_abroad)
+  const adoptable = getArticleVatRateAdoptionSet(
+    customer.customer_type,
+    customer.vat_number_validated === true,
+    customer.country,
+    customer.services_supplied_abroad,
+  )
   let total = 0
   for (const item of schedule.items) {
     if (isTextLine(item)) continue
@@ -104,7 +115,7 @@ export async function loadRecurringSchedules(
     supabase
       .from('recurring_invoice_schedules')
       .select(
-        'id, name, day_of_month, interval_months, payment_terms_days, currency, next_run_date, customer:customers(name, customer_type, vat_number_validated, country), items:recurring_invoice_schedule_items(line_type, quantity, unit_price, vat_rate)',
+        'id, name, day_of_month, interval_months, payment_terms_days, currency, next_run_date, customer:customers(name, customer_type, vat_number_validated, country, services_supplied_abroad), items:recurring_invoice_schedule_items(line_type, quantity, unit_price, vat_rate)',
       )
       .eq('company_id', companyId)
       .eq('status', 'active'),

@@ -7716,6 +7716,14 @@ const ARTICLE: Record<string, StructuredErrorEntry> = {
     message_sv: 'Landet stämmer inte med kundtypen eller VAT-numrets landsprefix.',
     message_en: 'The country does not agree with the customer type or the VAT number\'s country prefix.',
   },
+  // ML 6 kap. 58-59 §§ (lib/vat/services-supplied-abroad.ts).
+  CUSTOMER_SERVICES_ABROAD_NOT_ALLOWED: {
+    httpStatus: 400,
+    message_sv:
+      'Tjänster utomlands enligt 6 kap. 58-59 §§ mervärdesskattelagen kan bara väljas för en privatperson som bor utanför EU.',
+    message_en:
+      'Services supplied abroad under ML 6 kap. 58-59 §§ can only be chosen for an individual customer who lives outside the EU.',
+  },
   CUSTOMER_PERSONAL_NUMBER_CONFLICT: {
     httpStatus: 400,
     message_sv:

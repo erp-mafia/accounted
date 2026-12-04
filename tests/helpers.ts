@@ -326,6 +326,7 @@ export function makeCustomer(overrides: Partial<Customer> = {}): Customer {
     default_payment_terms: 30,
     invoice_reference: null,
     invoice_marking: null,
+    services_supplied_abroad: false,
     notes: null,
     created_at: '2024-01-01T00:00:00Z',
     updated_at: '2024-01-01T00:00:00Z',

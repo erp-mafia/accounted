@@ -24,7 +24,13 @@ interface DraftRow {
  * (resolveInvoiceVatRules). A write that changes one of them moves the
  * header of that customer's open drafts.
  */
-export const DRAFT_VAT_CUSTOMER_FIELDS = ['customer_type', 'vat_number', 'vat_number_validated', 'country'] as const
+export const DRAFT_VAT_CUSTOMER_FIELDS = [
+  'customer_type',
+  'vat_number',
+  'vat_number_validated',
+  'country',
+  'services_supplied_abroad',
+] as const
 
 /**
  * The invoices whose VAT header follows their customer: open drafts that are
@@ -110,6 +116,7 @@ export async function syncDraftVatHeadersForCustomer(
       vat_number: string | null
       vat_number_validated: boolean | null
       country: string | null
+      services_supplied_abroad: boolean | null
     }
     const customerDefault = resolveInvoiceVatRules(current)
 

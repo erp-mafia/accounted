@@ -2041,7 +2041,12 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     : domesticReverseChargeRules?.ok
       ? domesticReverseChargeRules.rules
       : selectedCustomer
-        ? getVatRules(selectedCustomer.customer_type, selectedCustomer.vat_number_validated, selectedCustomer.country)
+        ? getVatRules(
+            selectedCustomer.customer_type,
+            selectedCustomer.vat_number_validated,
+            selectedCustomer.country,
+            selectedCustomer.services_supplied_abroad,
+          )
         : null
 
   // Rendered options and the default are deliberately two different sets:
