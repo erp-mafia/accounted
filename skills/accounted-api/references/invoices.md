@@ -826,6 +826,199 @@ Example response `200`:
 
 ---
 
+### `GET /api/v1/companies/{companyId}/invoices/{id}/attachments`
+
+**List the files emailed with a customer invoice after its PDF (its attachments), in the order they are sent.**
+`scope:invoices:read · risk:low · idempotent`
+
+Every email delivery of the invoice carries these files; an e-faktura over Peppol embeds them too. Works in every state of the invoice, so a draft can be checked before it is sent.
+
+**Use when:** You want to check which files go out with an invoice before sending it, or which went out with it.
+**Do not use for:** The internal documents an invoice rests on, never sent (GET /invoices/{id}/underlag).
+
+**Pitfalls:**
+- A Kivra or Billo mailbox and the PDF download do not carry the attachments.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `id` | path | `string` | yes |  |
+
+Response `200`:
+```ts
+{
+  data: {
+    invoice_id: string,
+    attachments: { document_id: string, file_name: string, mime_type: string | null, file_size_bytes: number | null, created_at: string }[]
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "invoice_id": "1d2e…",
+    "attachments": [
+      {
+        "document_id": "4f1c…",
+        "file_name": "tidrapport-oktober.pdf",
+        "mime_type": "application/pdf",
+        "file_size_bytes": 48210,
+        "created_at": "2026-11-06T13:05:10Z"
+      }
+    ]
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `POST /api/v1/companies/{companyId}/invoices/{id}/attachments`
+
+**Attach archived documents to a draft customer invoice, to be emailed with it after its PDF.**
+`scope:invoices:draft · risk:low · idempotent · dry-run · reversible`
+
+Attaches each document in the order given; a document already attached stays once, so a repeat is harmless. Sends nothing: the invoice stays a draft to be checked and sent later. Answers the invoice's whole attachment list. Only a draft that has never been emailed takes changes: on any other invoice the call is 409 INVOICE_ATTACHMENTS_FIXED and nothing changes. Dry-runnable.
+
+**Use when:** A draft invoice should go out with a time report, a specification or a copy of a receipt invoiced onward. Upload a new file first (POST /documents) and attach its id.
+**Do not use for:** Documents the invoice rests on that the customer should not get (POST /invoices/{id}/underlag). Sending the invoice (POST /invoices/{id}/send, which also takes attachment_document_ids).
+
+**Pitfalls:**
+- Only a draft that has never been emailed takes changes: on any other invoice the call is 409 INVOICE_ATTACHMENTS_FIXED and nothing changes.
+- Every document must be a current version in the same company: anything else is 404 INVOICE_ATTACHMENT_DOCUMENT_NOT_FOUND and nothing is attached.
+- At most 10 files per invoice (400 INVOICE_ATTACHMENTS_TOO_MANY) and 25 MB together (400 INVOICE_ATTACHMENTS_TOO_LARGE).
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `id` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+
+Request body:
+```ts
+{ document_ids: string[] }
+```
+
+Example request:
+```json
+{
+  "document_ids": [
+    "4f1c…"
+  ]
+}
+```
+
+Response `200`:
+```ts
+{
+  data: {
+    invoice_id: string,
+    attachments: { document_id: string, file_name: string, mime_type: string | null, file_size_bytes: number | null, created_at: string }[]
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "invoice_id": "1d2e…",
+    "attachments": [
+      {
+        "document_id": "4f1c…",
+        "file_name": "tidrapport-oktober.pdf",
+        "mime_type": "application/pdf",
+        "file_size_bytes": 48210,
+        "created_at": "2026-11-06T13:05:10Z"
+      }
+    ]
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `DELETE /api/v1/companies/{companyId}/invoices/{id}/attachments/{documentId}`
+
+**Take one attached file off a draft customer invoice before it is sent.**
+`scope:invoices:draft · risk:low · idempotent · dry-run · reversible`
+
+Removes only the attachment: the document stays in the archive like any other upload. Only a draft that has never been emailed takes changes: on any other invoice the call is 409 INVOICE_ATTACHMENTS_FIXED and nothing changes. Dry-runnable.
+
+**Use when:** A wrong file was attached to a draft.
+**Do not use for:** Deleting the document (DELETE /documents/{id}) or removing underlag (DELETE /invoices/{id}/underlag/{documentId}).
+
+**Pitfalls:**
+- Only a draft that has never been emailed takes changes: on any other invoice the call is 409 INVOICE_ATTACHMENTS_FIXED and nothing changes.
+- A document that is not attached to the invoice is 404 INVOICE_ATTACHMENT_NOT_FOUND.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `id` | path | `string` | yes |  |
+| `documentId` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+
+Response `200`:
+```ts
+{
+  data: { invoice_id: string, document_id: string, removed: true },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "invoice_id": "1d2e…",
+    "document_id": "4f1c…",
+    "removed": true
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
 ### `POST /api/v1/companies/{companyId}/invoices/{id}/book`
 
 **Book a sent customer invoice that was issued without a verifikat (the deferred Bokför step).**

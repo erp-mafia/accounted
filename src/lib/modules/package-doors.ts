@@ -356,6 +356,9 @@ const CUSTOMER_INVOICES: PackageDoors = {
     'op:invoices.send-peppol',
     'op:invoices.underlag.attach',
     'op:invoices.underlag.detach',
+    // Files on a draft already there; sends nothing.
+    'op:invoices.attachments.attach',
+    'op:invoices.attachments.detach',
     'op:peppol.register',
     'op:peppol.request-access',
     'op:recurring-invoice-schedules.update',

@@ -96,6 +96,7 @@ import {
 import { invoicesCancel } from './invoice-cancel'
 import { invoicesLinkCreditNote } from './invoice-credit-link'
 import { invoicesUnderlagAttach, invoicesUnderlagDetach, invoicesUnderlagList } from './invoice-underlag'
+import { invoicesAttachmentsAttach, invoicesAttachmentsDetach, invoicesAttachmentsList } from './invoice-attachments'
 import { invoicesLatePaymentInterestGet } from './late-payment-interest'
 import {
   recurringInvoiceSchedulesCreate,
@@ -395,6 +396,10 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   invoicesUnderlagList,
   invoicesUnderlagAttach,
   invoicesUnderlagDetach,
+  // files emailed with an invoice (its Bilagor): changed on a draft only, under invoices:draft
+  invoicesAttachmentsList,
+  invoicesAttachmentsAttach,
+  invoicesAttachmentsDetach,
   // recurring-invoice-schedules (återkommande fakturor: v1 and MCP; the dashboard routes enforce the same rules)
   recurringInvoiceSchedulesList,
   recurringInvoiceSchedulesCreate,

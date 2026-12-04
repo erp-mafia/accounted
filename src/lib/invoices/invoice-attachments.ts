@@ -242,15 +242,25 @@ export async function linkInvoiceAttachments(
 /**
  * Remove an attachment from a draft invoice. Only the link goes: the
  * document stays in the archive like any other upload.
+ *
+ * With `dryRun` the checks run and nothing is removed (the v1 dry run).
  */
 export async function unlinkInvoiceAttachment(
   supabase: SupabaseClient,
   companyId: string,
   invoiceId: string,
   documentId: string,
+  options: { dryRun?: boolean } = {},
 ): Promise<InvoiceAttachmentResult<null>> {
   const notEditable = await checkEditableInvoice(supabase, companyId, invoiceId)
   if (notEditable) return fail(notEditable)
+
+  if (options.dryRun) {
+    const existing = await listInvoiceAttachments(supabase, companyId, invoiceId)
+    return existing.some((a) => a.document_id === documentId)
+      ? { ok: true, value: null }
+      : fail('INVOICE_ATTACHMENT_NOT_FOUND')
+  }
 
   const { data, error } = await supabase
     .from('invoice_attachments')
