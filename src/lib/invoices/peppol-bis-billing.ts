@@ -443,7 +443,8 @@ function prepareInvoice(input: PeppolInvoiceInput):
   // instead of defaulting a form.
   const senderId = peppolSenderParticipant(company)
   const sendsAsGln = senderId.ok && senderId.participant.scheme === '0088'
-  if (isEntityType(company.entity_type) && usesPersonnummerAsOrgNumber(company.entity_type) && !sendsAsGln) {
+  const glnMissing = !senderId.ok && senderId.code === 'PEPPOL_SENDER_GLN_REQUIRED'
+  if (isEntityType(company.entity_type) && usesPersonnummerAsOrgNumber(company.entity_type) && glnMissing) {
     const form = legalFormProfile(company.entity_type).label
     issues.push(validationIssue(
       'SUPPLIER_ENTITY_TYPE_UNSUPPORTED', 'company.peppol_gln',

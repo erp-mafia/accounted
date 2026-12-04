@@ -155,14 +155,17 @@ export type PeppolSenderResult =
  * (peppol-registration.ts, preparePeppolParticipant).
  */
 export function peppolSenderParticipant(settings: PeppolSenderSettings): PeppolSenderResult {
+  // Every e-invoice names the seller's organisationsnummer as its legal
+  // registration (BT-30), a sole trader's included: without one there is
+  // nothing to send, whatever the GLN.
+  const orgNumber = orgNumberKey(settings.org_number)
+  if (orgNumber === null) return { ok: false, code: 'PEPPOL_REGISTRATION_ORG_NUMBER_REQUIRED' }
   if (sendsPeppolAsGln(settings)) {
     const gln = settings.peppol_gln?.trim() ?? ''
     return isValidGln(gln)
       ? { ok: true, participant: { scheme: '0088', identifier: gln } }
       : { ok: false, code: 'PEPPOL_SENDER_GLN_REQUIRED' }
   }
-  const orgNumber = orgNumberKey(settings.org_number)
-  if (orgNumber === null) return { ok: false, code: 'PEPPOL_REGISTRATION_ORG_NUMBER_REQUIRED' }
   return { ok: true, participant: { scheme: '0007', identifier: orgNumber } }
 }
 

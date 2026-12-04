@@ -942,7 +942,16 @@ export async function getCompanySettings(ctx: OperationContext): Promise<Operati
     .maybeSingle()
   if (isMissingColumnError(read.error)) {
     // Vercel serves this code up to a few hours before CI applies a
-    // migration; the resource reads the absent columns as null.
+    // migration; the resource reads the absent columns as null. The newest
+    // (peppol_gln) is dropped first, so the older recent columns keep their
+    // stored values while only its migration is on its way.
+    read = await ctx.supabase
+      .from('company_settings')
+      .select(`${SETTINGS_READ_COLUMNS}, vat_small_business_exemption, invoice_layout, invoice_show_project`)
+      .eq('company_id', ctx.companyId)
+      .maybeSingle()
+  }
+  if (isMissingColumnError(read.error)) {
     read = await ctx.supabase.from('company_settings').select(SETTINGS_READ_COLUMNS).eq('company_id', ctx.companyId).maybeSingle()
   }
   const { data, error } = read

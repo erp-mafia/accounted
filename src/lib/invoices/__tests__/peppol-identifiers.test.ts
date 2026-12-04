@@ -174,8 +174,11 @@ describe('peppolSenderParticipant', () => {
       .toEqual({ ok: false, code: 'PEPPOL_SENDER_GLN_REQUIRED' })
     expect(peppolSenderParticipant({ org_number: '800101-1231', entity_type: 'enskild_firma', peppol_gln: '7300010000002' }))
       .toEqual({ ok: false, code: 'PEPPOL_SENDER_GLN_REQUIRED' })
-    expect(peppolSenderParticipant({ org_number: null, entity_type: 'enskild_firma' }))
-      .toEqual({ ok: false, code: 'PEPPOL_SENDER_GLN_REQUIRED' })
+  })
+
+  it('refuses a sole trader without an organisationsnummer even with a GLN: BT-30 needs it', () => {
+    expect(peppolSenderParticipant({ org_number: null, entity_type: 'enskild_firma', peppol_gln: '7300010000001' }))
+      .toEqual({ ok: false, code: 'PEPPOL_REGISTRATION_ORG_NUMBER_REQUIRED' })
   })
 
   it('reads a personnummer-shaped number under an unknown form as a sole trader', () => {

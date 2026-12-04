@@ -888,6 +888,16 @@ describe('generatePeppolBisBillingInvoice', () => {
       expect(seller).not.toContain('<cbc:ID schemeID="0007">')
     })
 
+    it('refuses a sole trader with a GLN but no organisationsnummer as missing the number, not the GLN', () => {
+      const result = generatePeppolBisBillingInvoice(soleTrader({ org_number: null, peppol_gln: '7300010000001' }))
+
+      expect(result.ok).toBe(false)
+      if (result.ok) return
+      const codes = result.issues.map(({ code }) => code)
+      expect(codes).toContain('SUPPLIER_ORG_NUMBER_INVALID')
+      expect(codes).not.toContain('SUPPLIER_ENTITY_TYPE_UNSUPPORTED')
+    })
+
     it('treats a GLN with a wrong check digit as no GLN', () => {
       const result = generatePeppolBisBillingInvoice(soleTrader({ peppol_gln: '7300010000002' }))
 
