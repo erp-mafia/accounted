@@ -24,6 +24,7 @@ import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { typeAndCountryForUpdate, type TypeStated } from '@/lib/import/shared/stated-fields'
 import { invoiceTermsFor } from '@/lib/invoices/due-date'
 import { resolveDefaultPaymentTerms } from '@/lib/customers/default-payment-terms'
+import { canHoldServicesSuppliedAbroad } from '@/lib/vat/services-supplied-abroad'
 
 /**
  * A large register goes in as several requests (lib/import/register-import-flow.ts
@@ -63,6 +64,8 @@ interface ExistingCustomer {
   default_payment_terms: number
   notes: string | null
   customer_type: string
+  /** Tjänster utomlands (ML 6 kap. 58-59 §§): cleared when the update takes the card out of that case. */
+  services_supplied_abroad: boolean | null
 }
 
 /**
@@ -167,7 +170,7 @@ export const POST = withRouteContext(
           .select(
             'id, name, customer_number, org_number, email, phone, address_line1, address_line2, ' +
               'postal_code, city, country, vat_number, default_payment_terms, notes, ' +
-              'customer_type, personal_number',
+              'customer_type, personal_number, services_supplied_abroad',
           )
           .eq('company_id', companyId)
           .range(from, to),
@@ -205,6 +208,14 @@ export const POST = withRouteContext(
           // Merge mode: only overwrite fields where the file has a non-empty value.
           const merged: Record<string, unknown> = { ...typeAndCountry.write }
           const customerType = typeAndCountry.write.customer_type ?? match.customer_type
+          // A file that makes a private customer abroad a business, or moves
+          // it into the EU, clears Tjänster utomlands, as updateCustomer does.
+          if (
+            match.services_supplied_abroad === true
+            && !canHoldServicesSuppliedAbroad(customerType, typeAndCountry.write.country ?? match.country)
+          ) {
+            merged.services_supplied_abroad = false
+          }
           if (row.name) merged.name = row.name
           if (row.customer_number) merged.customer_number = row.customer_number
           if (customerType === 'individual') {

@@ -404,6 +404,8 @@ describe('customer update: every door writes the same change', () => {
 const NOT_ON_THE_AGENT_TOOLS: Record<string, string> = {
   invoice_email_bcc_addresses: 'a hidden copy of every invoice email; set in the web app (tools/list budget)',
   address_state: 'the state or province of a US or Canadian address; set in the web app or v1 (tools/list budget)',
+  services_supplied_abroad:
+    'the ML 6 kap. 58-59 §§ choice for a private customer outside the EU; set in the web app or v1, read back by gnubok_get_customer (tools/list budget)',
 }
 
 /** gnubok_create_customer names two fields its own way. */

@@ -7,11 +7,9 @@
  * A package counts as startable only while its availability is on: off and
  * winding_down are the package switched off, which the start gate
  * (lib/modules/package-gate.ts) refuses with PACKAGE_OFF; not_in_plan and
- * not_in_country count as not startable too (neither applies to these two
- * packages today: no module in them needs a plan capability, and the
- * country is Sweden). Without capabilities (the read failed) every package
- * counts as on, as the start gate lets a start through when its own read
- * fails. A company without a stored profile or a package switch resolves to
+ * not_in_country count as not startable too. Without capabilities (the
+ * read failed) every package counts as on, as the start gate lets a start
+ * through when its own read fails. A company without a stored profile or a package switch resolves to
  * every package on, so it sees the Inkorg it always had.
  *
  * Pure: the page loads, this decides.
@@ -57,6 +55,7 @@ export function inkorgCompany(
   return {
     startable: {
       supplierInvoices: packageStartable(capabilities, 'supplier-invoices-and-payments'),
+      customerInvoices: packageStartable(capabilities, 'customer-invoices'),
       expenses: packageStartable(capabilities, 'expenses'),
       soleTrader,
       cashMethod: facts.accountingMethod === 'cash',

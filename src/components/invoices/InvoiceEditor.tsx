@@ -123,6 +123,7 @@ import { UNDECRYPTABLE_PERSONAL_NUMBER_MASK } from '@/lib/customers/mask-persona
 import { ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
 import { oreRoundingAccountOff } from '@/lib/bookkeeping/ledger-carried-sek'
 import { selfBilledSaleAmounts } from '@/lib/invoices/self-billed-amounts'
+import type { SelfBilledInboxSource, SelfBilledReadingRow } from '@/components/invoices/editor/self-billed-reading'
 import { isFiscalYear, normalizeOrgNumber } from '@/lib/invariants'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import AccrualPeriodControl from '@/components/bookkeeping/AccrualPeriodControl'
@@ -298,6 +299,36 @@ export type InvoiceEditorProps = (
   /** Open with this document type preselected (the "Ny offert" entry in the
    *  invoice list's split button). Create mode only. */
   initialDocumentType?: InvoiceDocumentType
+  /** A received självfaktura registered from an Inkorg document (PH 325):
+   *  the form opens filled in from its reading, and the document is put on
+   *  the registration's verifikat. Create mode with initialSelfBilled only. */
+  selfBilledFromInbox?: SelfBilledInboxSource
+}
+
+/** A row read off a självfaktura, as the form holds a product row. */
+function selfBilledReadingFormItem(row: SelfBilledReadingRow) {
+  return {
+    line_type: 'product' as const,
+    description: row.description,
+    quantity: row.quantity,
+    unit: row.unit,
+    unit_price: row.unit_price,
+    discount_percent: null,
+    vat_rate: row.vat_rate,
+    article_id: null,
+    sales_order_item_id: null,
+    revenue_account: null,
+    deduction_type: null,
+    labor_hours: null,
+    work_type: null,
+    housing_designation: null,
+    apartment_number: null,
+    brf_org_number: null,
+    accrual_period_start: null,
+    accrual_period_end: null,
+    accrual_balance_account: null,
+    dimensions: null,
+  }
 }
 
 // Subset of Article fields the line picker needs to pre-fill a row.
@@ -439,6 +470,10 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // 2026-08-17). Self-billing is never available when editing a draft.
   const mode: 'invoice' | 'self_billed' =
     props.initialSelfBilled && !isEditMode ? 'self_billed' : 'invoice'
+  // Registered from an Inkorg document (PH 325): fixed for the editor's lifetime, like the mode.
+  const fromInbox = mode === 'self_billed' && !isCopyMode ? props.selfBilledFromInbox ?? null : null
+  // What was read, for the effects that fill the dates once (a ref: it never changes).
+  const inboxReadingRef = useRef(fromInbox?.values ?? null)
   const createDocumentType: InvoiceDocumentType =
     !isEditMode && !isCopyMode && !props.initialSelfBilled && props.initialDocumentType
       ? props.initialDocumentType
@@ -1050,20 +1085,21 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
           invoice_date: '',
           due_date: '',
           valid_until: '',
-          currency: 'SEK',
+          currency: fromInbox?.values.currency ?? 'SEK',
           payment_cash_account_id: '',
           qr_mode: null,
           document_type: createDocumentType,
           delivery_address: { ...EMPTY_DELIVERY_ADDRESS_FORM },
           payment_link_url: '',
           payment_link_auto: true,
-          external_invoice_number: '',
+          external_invoice_number: fromInbox?.values.external_invoice_number ?? '',
           self_billing_agreement_ref: '',
           received_date: '',
           // The unified entry row (tfoot input) is how lines are born: a fresh
           // form starts with zero committed rows and the schema's min(1) plus
-          // the next-step line ask for the first one.
-          items: [],
+          // the next-step line ask for the first one. A självfaktura from the
+          // Inkorg starts with the rows its reading gives, one per moms sats.
+          items: fromInbox ? fromInbox.values.rows.map(selfBilledReadingFormItem) : [],
         },
   })
 
@@ -1071,12 +1107,16 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
 
   // Set date defaults on client only to avoid hydration mismatch. Skipped when
   // editing: the draft's own dates are already loaded into the form.
+  // A självfaktura from the Inkorg opens on the dates read off the document
+  // and the day it came in; what the reading lacks gets the usual default.
   useEffect(() => {
     if (isEditMode) return
     const today = todayIsoStockholm()
-    setValue('invoice_date', today)
-    setValue('received_date', today)
-    setValue('due_date', invoiceDueDate(today, DEFAULT_PAYMENT_TERM_DAYS))
+    const read = inboxReadingRef.current
+    const invoiceDate = read?.invoice_date ?? today
+    setValue('invoice_date', invoiceDate)
+    setValue('received_date', read?.received_date ?? today)
+    setValue('due_date', read?.due_date ?? invoiceDueDate(invoiceDate, DEFAULT_PAYMENT_TERM_DAYS))
     setValue('valid_until', addDaysIso(today, 30))
   }, [])
 
@@ -1841,7 +1881,9 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
           // unchanged one keeps the invoice's due date, a hand-picked one too.
           const termsFollow =
             cardBeforeEdit?.id !== customer.id || cardBeforeEdit.default_payment_terms !== customer.default_payment_terms
-          if (customer.default_payment_terms != null && termsFollow) {
+          // A självfaktura's förfallodatum read off the document is the
+          // customer's own, never replaced by the terms on its card.
+          if (customer.default_payment_terms != null && termsFollow && !inboxReadingRef.current?.due_date) {
             const fill = planCustomerTermsFill({
               invoiceDate: getValues('invoice_date') || '',
               // A private person's invoice is due within 50 days
@@ -2057,7 +2099,12 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     : domesticReverseChargeRules?.ok
       ? domesticReverseChargeRules.rules
       : selectedCustomer
-        ? getVatRules(selectedCustomer.customer_type, selectedCustomer.vat_number_validated, selectedCustomer.country)
+        ? getVatRules(
+            selectedCustomer.customer_type,
+            selectedCustomer.vat_number_validated,
+            selectedCustomer.country,
+            selectedCustomer.services_supplied_abroad,
+          )
         : null
 
   // Rendered options and the default are deliberately two different sets:
@@ -2535,6 +2582,27 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
         title: ts('created_title'),
         description: ts('created_description', { number: data.external_invoice_number ?? '' }),
       })
+      // From the Inkorg (PH 325): the document is the sale's verifikation
+      // (BFL 5 kap. 6 §), put on the verifikat the registration posted, which
+      // also takes it out of the Inkorg. Under kontantmetoden nothing is
+      // posted yet and the document stays for the payment. A link that fails
+      // leaves the invoice registered: the person adds the document from the
+      // verifikat (Välj befintligt underlag).
+      const journalEntryId: string | null = result.data?.journal_entry_id ?? null
+      if (fromInbox && journalEntryId) {
+        const linked = await fetch(`/api/documents/${encodeURIComponent(fromInbox.documentId)}/link`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ journal_entry_id: journalEntryId, inbox_item_id: fromInbox.inboxItemId }),
+        }).catch(() => null) // A request that fails is a link that failed: the toast below says so and how to add it.
+        if (!linked?.ok) {
+          toast({
+            title: ts('inbox_link_failed_title'),
+            description: ts('inbox_link_failed_description'),
+            variant: 'destructive',
+          })
+        }
+      }
       router.replace(`/invoices/${result.data.id}`)
     } catch (error) {
       toast({
@@ -4488,6 +4556,21 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
               </>
             )}
 
+            {/* From the Inkorg (PH 325): what was read is a proposal to
+                check against the document, one click away in a new tab. */}
+            {isSelfBilled && fromInbox && (
+              <p className="mt-4 text-sm text-muted-foreground">
+                {ts('from_inbox_note')}{' '}
+                <a
+                  className={QUIET_LINK_CLASS}
+                  href={`/api/documents/${encodeURIComponent(fromInbox.documentId)}/inline`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {ts('from_inbox_open_document')}
+                </a>
+              </p>
+            )}
             {isSelfBilled && (
               <div className="mt-4 grid gap-4 sm:grid-cols-2">
                 <div className="space-y-2">

@@ -11,7 +11,8 @@ import { reverseChargeBoxDispute, whyKeyFor, type BookingProposal } from '@/lib/
  * opens the review (accounted#37). So does a learned pair whose
  * reverse-charge box nothing confirms (reverse_charge_box_unconfirmed), and
  * a learned counterpart whose moms is no one rate (vat_unknown): it books no
- * moms of its own, so the underlag's moms is stated in the review.
+ * moms of its own, so the underlag's moms is stated in the review. A saved
+ * fact's account without one catalog template says the fact names no moms.
  */
 export function useProposalWhy(): (p: BookingProposal) => string {
   const t = useTranslations('tx_quick_review')
@@ -20,7 +21,9 @@ export function useProposalWhy(): (p: BookingProposal) => string {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const base = t(why.key as any, why.values)
     // Unknown moms first; a disputed or unconfirmed box still follows it.
-    const text = p.vat_unknown ? `${base} · ${t('rec_why_vat_unknown')}` : base
+    const text = p.vat_unknown
+      ? `${base} · ${t(p.source === 'memory' ? 'rec_why_memory_vat' : 'rec_why_vat_unknown')}`
+      : base
     if (reverseChargeBoxDispute(p)) return `${text} · ${t('rec_why_box_disputed')}`
     return p.reverse_charge_box_unconfirmed ? `${text} · ${t('rec_why_box_unconfirmed')}` : text
   }

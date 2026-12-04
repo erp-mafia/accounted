@@ -19,7 +19,7 @@ import { cn } from '@/lib/utils'
 /**
  * The draggable divider between the underlag and the form beside it, on the
  * screens that put the two in two columns (the booking screen, the booking
- * dialogs). The share the document takes is the person's, kept in
+ * dialogs, the verifikat page). The share the document takes is the person's, kept in
  * ui_state.document_split for every screen, company and device.
  *
  * Until the person drags, the form takes the width its columns need
@@ -43,6 +43,11 @@ const FORM_VAR = '--form-share'
 export const DOCUMENT_SPLIT_GRID = {
   lg: 'lg:grid-cols-[minmax(0,1fr)_minmax(0,clamp(560px,45%,680px))] lg:pointer-fine:grid-cols-[minmax(0,var(--document-share))_minmax(0,var(--form-share))]',
   xl: 'xl:grid-cols-[minmax(0,1fr)_minmax(0,clamp(560px,45%,680px))] xl:pointer-fine:grid-cols-[minmax(0,var(--document-share))_minmax(0,var(--form-share))]',
+  // A page, not a dialog: the width it is given, which a docked assistant
+  // narrows, decides (the nearest @container), not the window's. 960px is
+  // the form's 560px, the gap and a document column still worth reading.
+  container:
+    '@min-[960px]:grid-cols-[minmax(0,1fr)_minmax(0,clamp(560px,45%,680px))] @min-[960px]:pointer-fine:grid-cols-[minmax(0,var(--document-share))_minmax(0,var(--form-share))]',
 } as const
 
 /** The grid's columns as CSS variables: the automatic layout, or the person's share. */
@@ -56,6 +61,7 @@ function shareStyle(share: number | null): CSSProperties {
 const DIVIDER_SHOWN = {
   lg: 'hidden lg:pointer-fine:block',
   xl: 'hidden xl:pointer-fine:block',
+  container: 'hidden @min-[960px]:pointer-fine:block',
 } as const
 
 /** The divider's 8px hit area, centred in the gap after the document column. */
@@ -133,7 +139,7 @@ export function useDocumentSplit(): DocumentSplit {
  * While the layout is the automatic one, a drag or a key starts from where
  * the divider is on screen.
  */
-export function DocumentSplitDivider({ split, from, gap }: { split: DocumentSplit; from: 'lg' | 'xl'; gap: 6 | 8 }) {
+export function DocumentSplitDivider({ split, from, gap }: { split: DocumentSplit; from: keyof typeof DIVIDER_SHOWN; gap: 6 | 8 }) {
   const t = useTranslations('document_viewer')
   const self = useRef<HTMLDivElement>(null)
   const drag = useRef<{ grid: HTMLElement; left: number; width: number; gap: number; share: number } | null>(null)

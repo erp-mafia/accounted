@@ -98,6 +98,7 @@ async function bookedRows(items: ReturnType<typeof formRow>[], defaultDims: Reco
       vat_number: 'SE556677889901',
       vat_number_validated: true,
       personal_number: null,
+      services_supplied_abroad: false,
       country: 'SE',
     },
     documentType: 'invoice',

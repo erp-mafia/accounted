@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { getPool, withUserContext } from './setup'
 import { insertAuthUser, insertCompanyMember, seedCompany, setActiveCompany } from './fixtures'
 
-// pg-real coverage for 20261204141000_self_billing_drafts.sql (#4105):
+// pg-real coverage for 20261204152500_self_billing_drafts.sql (#4105):
 // self_billing_drafts is read by the company's members and written only by a
 // writer of the active company (the supplier_invoices model), anon has no
 // grant, and supplier_invoices.self_billing_draft_id lets a draft be issued

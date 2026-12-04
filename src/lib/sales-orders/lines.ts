@@ -40,11 +40,16 @@ export type NormalizeLinesResult =
 
 export function normalizeSalesOrderLines(
   items: SalesOrderItemInput[],
-  customer: Pick<Customer, 'customer_type' | 'vat_number_validated'> & { country?: string | null },
+  customer: Pick<Customer, 'customer_type' | 'vat_number_validated'> & {
+    country?: string | null
+    /** ML 6 kap. 58-59 §§; every caller passes the full row. */
+    services_supplied_abroad?: boolean | null
+  },
 ): NormalizeLinesResult {
-  const vatRules = getVatRules(customer.customer_type, customer.vat_number_validated, customer.country)
+  const abroad = customer.services_supplied_abroad
+  const vatRules = getVatRules(customer.customer_type, customer.vat_number_validated, customer.country, abroad)
   const allowed = new Set(
-    getPermittedVatRates(customer.customer_type, customer.vat_number_validated, customer.country).map((r) => r.rate),
+    getPermittedVatRates(customer.customer_type, customer.vat_number_validated, customer.country, abroad).map((r) => r.rate),
   )
 
   const rows: SalesOrderLineRow[] = []

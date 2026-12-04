@@ -680,6 +680,37 @@ describe('POST /api/import/customers/execute', () => {
       expect(merged()).not.toHaveProperty('country')
     })
 
+    it('clears Tjänster utomlands when the file moves a private customer abroad into the EU', async () => {
+      const abroad = {
+        ...euCard, name: 'Alex Example', customer_type: 'individual', country: 'US', email: 'alex@example.test',
+        vat_number: null, vat_number_validated: false, services_supplied_abroad: true,
+      }
+      mockFetchAllRows.mockResolvedValueOnce([abroad]).mockResolvedValueOnce([abroad])
+      enqueue({ data: cardAfterUpdate(abroad) })
+
+      const res = await importFile('Namn,E-post,Kundtyp,Land\nAlex Example,alex@example.test,Privat,DE\n')
+      const { status } = await parseJsonResponse(res)
+
+      expect(status).toBe(200)
+      expect(merged()).toMatchObject({ country: 'DE', services_supplied_abroad: false })
+    })
+
+    it('keeps Tjänster utomlands when the file leaves the type and country alone', async () => {
+      const abroad = {
+        ...euCard, name: 'Alex Example', customer_type: 'individual', country: 'US', email: 'alex@example.test',
+        vat_number: null, vat_number_validated: false, services_supplied_abroad: true,
+      }
+      mockFetchAllRows.mockResolvedValueOnce([abroad]).mockResolvedValueOnce([abroad])
+      enqueue({ data: cardAfterUpdate(abroad) })
+
+      const res = await importFile('Namn,E-post,Telefon\nAlex Example,alex@example.test,+1 212 555 0100\n')
+      const { status } = await parseJsonResponse(res)
+
+      expect(status).toBe(200)
+      expect(merged().phone).toBe('+1 212 555 0100')
+      expect(merged()).not.toHaveProperty('services_supplied_abroad')
+    })
+
     it('refuses a personnummer-shaped org number on a foreign business the file does not type', async () => {
       mockFetchAllRows.mockResolvedValueOnce([euCard]).mockResolvedValueOnce([euCard])
 

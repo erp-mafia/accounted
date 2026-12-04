@@ -43,9 +43,15 @@ import type {
  * bank, with seen_count the earlier bookings that agree. It is no rule, and
  * never books without a review.
  *
+ * 'memory' is the account a fact the company saved for its agents names for
+ * the row's counterparty (lib/transactions/memory-account.ts), with
+ * memory_fact_ids the facts. It books through the one catalog template on
+ * that account, else as the account with the underlag's moms (vat_unknown),
+ * and never books without a review.
+ *
  * Client-safe: pure data and pure functions over the static catalog.
  */
-export type ProposalSource = 'rule' | 'recent' | 'catalog' | 'counterparty' | 'assistant' | 'manual' | 'clearing' | 'precedent'
+export type ProposalSource = 'rule' | 'recent' | 'catalog' | 'counterparty' | 'assistant' | 'manual' | 'clearing' | 'precedent' | 'memory'
 
 /**
  * What a clearing proposal (source 'clearing') rests on: another block's own
@@ -208,11 +214,14 @@ export interface BookingProposal {
    * rate of the net, such as a mixed invoice's (hasUnknownVat in
    * counterparty-templates.ts). It books no moms of its own, so the
    * underlag's moms is stated in a review: it is never booked without one,
-   * and never offered as momsfri.
+   * and never offered as momsfri. Also set on a 'memory' proposal no single
+   * catalog template books: the saved fact names the account, not the moms.
    */
   vat_unknown?: boolean
   /** Source 'clearing': the record behind it. Never booked without a review. */
   clearing?: ClearingEvidence
+  /** Source 'memory': the saved facts (agent_memory ids) that name the account. */
+  memory_fact_ids?: string[]
   /**
    * Set on the assistant's proposal for a row that one of the company's
    * auto-learned mapping rows would have proposed for, where those rows are
@@ -654,6 +663,8 @@ export function whyKeyFor(p: BookingProposal): { key: string; values?: Record<st
       return { key: 'rec_why_recent' }
     case 'precedent':
       return { key: 'rec_why_precedent', values: { count: p.seen_count ?? 1 } }
+    case 'memory':
+      return { key: 'rec_why_memory' }
     case 'assistant':
       return { key: p.has_underlag ? 'rec_why_assistant_doc' : 'rec_why_assistant_row' }
     default:
@@ -805,9 +816,11 @@ export function clearingReasonSv(e: ClearingEvidence): string {
 /** The why in Swedish, for surfaces without the UI's message catalog (the MCP tool). */
 export function whyTextSv(p: BookingProposal): string {
   // Unknown moms is said first; a box the read disputes is said after it.
-  const why = p.vat_unknown
-    ? `${sourceWhySv(p)}, men momsen på motpartens bokningar är inte 25, 12 eller 6 % av beloppet och går inte att föreslå: bokför momsen som underlaget anger (vat_amount), inte som momsfri`
-    : sourceWhySv(p)
+  const why = !p.vat_unknown
+    ? sourceWhySv(p)
+    : p.source === 'memory'
+      ? `${sourceWhySv(p)}, men minnet säger inte vilken moms: bokför momsen som underlaget anger (vat_amount), eller ingen om underlaget saknar moms`
+      : `${sourceWhySv(p)}, men momsen på motpartens bokningar är inte 25, 12 eller 6 % av beloppet och går inte att föreslå: bokför momsen som underlaget anger (vat_amount), inte som momsfri`
   const box = reverseChargeBoxDispute(p)
   if (!box) {
     return p.reverse_charge_box_unconfirmed
@@ -842,6 +855,8 @@ function sourceWhySv(p: BookingProposal): string {
       const count = p.seen_count ?? 1
       return `Som förra gången: motparten är bokförd så ${count} ${count === 1 ? 'gång' : 'gånger'} tidigare. Ingen regel finns för motparten, så bokningen granskas`
     }
+    case 'memory':
+      return `Bolagets sparade minne säger konto ${businessAccount(p)} för motparten (memory_fact_ids). Det är ingen regel, så bokningen granskas`
     case 'assistant':
       return p.has_underlag ? 'Assistentens läsning av underlaget' : 'Assistentens läsning av raden'
     default:

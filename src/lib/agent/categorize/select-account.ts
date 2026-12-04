@@ -146,7 +146,8 @@ export interface AccountCandidate {
    * of it books only through a review that states the underlag's moms.
    */
   vatUnknown?: boolean
-  source: 'counterparty_template' | 'mapping_rule' | 'history' | 'pattern'
+  /** memory: the account a fact the company saved names for the counterparty (lib/transactions/memory-account.ts). */
+  source: 'counterparty_template' | 'mapping_rule' | 'history' | 'memory' | 'pattern'
   /** Deterministic confidence in [0,1]. */
   confidence: number
   matchReason?: string
