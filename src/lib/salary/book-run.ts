@@ -119,6 +119,22 @@ type RosterRow = SalaryRosterRow & Record<string, unknown> & {
   line_items: Array<Record<string, unknown>> | null
 }
 
+/**
+ * A negative net pay on the roster, as a refusal naming each employee, or
+ * null: the salary verifikat credits the net pay to the bank and would not
+ * balance. Every booking door asks it before anything is posted, whatever
+ * status the run is in (validateRunForApproval stops it at the approval).
+ */
+function negativeNetRefusal(roster: readonly RosterRow[]): Extract<BookRunResult<never>, { ok: false }> | null {
+  const negativeNet = negativeNetPayees(roster as unknown as ApprovalRosterRow[])
+  if (negativeNet.length === 0) return null
+  return {
+    ok: false,
+    code: 'SALARY_RUN_NEGATIVE_NET_PAY',
+    details: { reason: negativeNet.map(negativeNetSentence).join(' '), negative_net: negativeNet },
+  }
+}
+
 async function loadRoster(
   supabase: SupabaseClient,
   salaryRunId: string,
@@ -594,6 +610,9 @@ async function loadPaidRunForBooking(
 
   const roster = await loadRoster(supabase, args.salaryRunId)
   if (!roster.ok) return roster
+  // A run approved before negative net pay was stopped at the approval.
+  const negativeNet = negativeNetRefusal(roster.data)
+  if (negativeNet) return negativeNet
   return { ok: true, data: { run, roster: roster.data } }
 }
 
@@ -751,14 +770,8 @@ export async function advanceAndBookSalaryRun(
   // or paid run reaches here without the review rules below): the verifikat
   // credits the net to the bank and would not balance. Refused before any
   // status moves, naming each employee.
-  const negativeNet = negativeNetPayees(roster as unknown as ApprovalRosterRow[])
-  if (negativeNet.length > 0) {
-    return {
-      ok: false,
-      code: 'SALARY_RUN_NEGATIVE_NET_PAY',
-      details: { reason: negativeNet.map(negativeNetSentence).join(' '), negative_net: negativeNet },
-    }
-  }
+  const negativeNet = negativeNetRefusal(roster)
+  if (negativeNet) return negativeNet
 
   if (status === 'draft' || status === 'review') {
     // The approval rules every door shares (lib/salary/approve-run.ts). A
