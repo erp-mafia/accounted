@@ -69,6 +69,7 @@ import { GET as collectionSettlements } from '@/app/api/v1/companies/[companyId]
 import { POST as bookCollectedPayment } from '@/app/api/v1/companies/[companyId]/collections/payments/[paymentId]/book/route'
 import { POST as bookSetoff } from '@/app/api/v1/companies/[companyId]/setoffs/route'
 import { POST as linkCreditNote } from '@/app/api/v1/companies/[companyId]/invoices/[id]/link-credit-note/route'
+import { POST as sendInvoice } from '@/app/api/v1/companies/[companyId]/invoices/[id]/send/route'
 import { listEndpoints } from '../registry'
 import '../load-routes'
 
@@ -269,7 +270,7 @@ describe('inputs the invoicing role is refused on an operation it keeps', () => 
   const LINK_WITH_REFUND = { credit_note_id: OTHER_ID, journal_entry_id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' }
 
   it('names every input rule here or in self-billed.test.ts', () => {
-    expect(Object.keys(INVOICER_API_INPUT_ROUTES).sort()).toEqual(['invoices.create', 'invoices.link-credit-note'])
+    expect(Object.keys(INVOICER_API_INPUT_ROUTES).sort()).toEqual(['invoices.create', 'invoices.link-credit-note', 'invoices.send'])
   })
 
   it.each([
@@ -309,6 +310,44 @@ describe('inputs the invoicing role is refused on an operation it keeps', () => 
     expect(res.status).toBe(200)
     expect(run).toHaveBeenCalledTimes(1)
     expect(run.mock.calls[0]![1]).toEqual(expect.objectContaining(LINK_WITH_REFUND))
+  })
+})
+
+describe('archived documents mailed with an invoice', () => {
+  const send: Door = {
+    operation: 'invoices.send',
+    handler: sendInvoice as Handler,
+    method: 'POST',
+    url: `https://x.test/api/v1/companies/${COMPANY_ID}/invoices/${ID}/send`,
+    params: { companyId: COMPANY_ID, id: ID },
+  }
+
+  it.each([
+    ['the commit', ''],
+    ['the dry run', '?dry_run=true'],
+  ])('refuses an invoicer key the attachments: %s, before anything is read', async (_door, query) => {
+    const { calls } = asRole('invoicer')
+
+    const res = await call(send, query, { attachment_document_ids: [OTHER_ID] })
+
+    expect(res.status).toBe(403)
+    const body = await res.json()
+    expect(body.error.code).toBe('FORBIDDEN')
+    expect(body.error.details.code).toBe(INVOICER_ROUTE_REFUSAL.code)
+    expect(calls.filter((c) => !WRAPPER_TABLES.includes(c.table))).toEqual([])
+  })
+
+  it('leaves the invoicer a send without attachments, and the attachments to the other roles', async () => {
+    for (const [role, ids] of [
+      ['invoicer', []],
+      ['owner', [OTHER_ID]],
+      ['member', [OTHER_ID]],
+    ] as const) {
+      asRole(role)
+      const res = await call(send, '?dry_run=true', { attachment_document_ids: ids })
+      const body = res.status === 200 ? {} : await res.json()
+      expect(body.error?.details?.code, role).not.toBe(INVOICER_ROUTE_REFUSAL.code)
+    }
   })
 })
 

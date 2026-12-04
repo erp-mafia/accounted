@@ -3,7 +3,7 @@ import type { ApiKeyScope } from '@/lib/auth/api-keys'
 // Pure data module (no server imports): the same classifier the settings UI
 // and the v1 REST wrapper use, so "what counts as a write" has one owner.
 import { scopeKind } from '@/lib/auth/scope-catalog'
-import { INVOICER_ROUTE_REFUSAL, roleAllowsMcpTool, roleAllowsScope } from '@/lib/auth/invoicer-role'
+import { INVOICER_ROUTE_REFUSAL, roleAllowsMcpTool, roleAllowsScope, roleReadsMcpResources } from '@/lib/auth/invoicer-role'
 import { getMultiUserState, isMembershipDormant } from '@/lib/entitlements/multi-user'
 import { getUserCompanies } from '@/lib/company/context'
 import { readLiveMembership, type LiveMembership } from '@/lib/company/company-access'
@@ -783,11 +783,7 @@ export function assertMcpCompanyWriteAccess(
       `This company membership has the Invoicing role: only tools for customers, invoices (quotes and orders included) and articles are allowed${scope ? `, and this one requires the "${scope}" scope` : ''}. Ask a company owner or admin to change the role.`
     )
   }
-  if (refusal === INVOICER_ROUTE_REFUSAL.code) {
-    throw Object.assign(codedError('FORBIDDEN', INVOICER_ROUTE_REFUSAL.messageEn), {
-      details: { code: INVOICER_ROUTE_REFUSAL.code },
-    })
-  }
+  if (refusal === INVOICER_ROUTE_REFUSAL.code) throw invoicerRouteError()
   if (refusal === 'ROLE_READ_ONLY') {
     throw readOnlyToolError(
       refusal,
@@ -800,6 +796,23 @@ export function assertMcpCompanyWriteAccess(
       `This connection has read-only access to ${context.companyName}: tools that require the "${scope}" scope change company data and are refused there. Use read tools only, or give the connection write access to this company under Agents > Connect an agent.`
     )
   }
+}
+
+/** The dashboard's answer to the invoicing role outside its routes, as a thrown tool error. */
+function invoicerRouteError(): Error {
+  return Object.assign(codedError('FORBIDDEN', INVOICER_ROUTE_REFUSAL.messageEn), {
+    details: { code: INVOICER_ROUTE_REFUSAL.code },
+  })
+}
+
+/**
+ * Gate of resources/read: the data resources read the books, the bank, the
+ * archive and the company's state, which the invoicing-only role reads
+ * nowhere in the app (lib/auth/invoicer-role.ts roleReadsMcpResources).
+ * Called right after the company is resolved, before the resource reads.
+ */
+export function assertMcpResourceAccess(context: McpCompanyContext): void {
+  if (!roleReadsMcpResources(context.role)) throw invoicerRouteError()
 }
 
 /** readOnlyRefusal as a thrown tool error: the dispatch carries `details` to the agent (tool-result.ts). */

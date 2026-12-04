@@ -21,6 +21,7 @@ import {
   roleAllowsScope,
   roleMayIssueInvoicePaid,
   roleReachesRoute,
+  roleReadsMcpResources,
 } from '../invoicer-role'
 
 const ID = '7f3c2a10-1b2c-4d5e-8f90-123456789abc'
@@ -342,6 +343,7 @@ describe('the doors the role is refused inside its scopes', () => {
     expect(INVOICER_API_INPUT_ROUTES).toEqual({
       'invoices.create': { input: 'is_self_billed', route: 'POST /api/invoices/self-billed' },
       'invoices.link-credit-note': { input: 'journal_entry_id', route: 'POST /api/invoices/[id]/link-to-voucher' },
+      'invoices.send': { input: 'attachment_document_ids', route: 'POST /api/invoices/[id]/attachments' },
     })
     expect(INVOICER_MCP_TOOL_ROUTES).toEqual({
       gnubok_get_party: 'GET /api/parties/[id]',
@@ -414,6 +416,7 @@ describe('roleAllowsApiInput', () => {
   it('refuses the invoicer a call that carries one of the inputs, and no other role', () => {
     expect(roleAllowsApiInput('invoicer', 'invoices.create', { is_self_billed: true })).toBe(false)
     expect(roleAllowsApiInput('invoicer', 'invoices.link-credit-note', { credit_note_id: ID, journal_entry_id: JE })).toBe(false)
+    expect(roleAllowsApiInput('invoicer', 'invoices.send', { attachment_document_ids: [ID] })).toBe(false)
     for (const role of ['owner', 'admin', 'member', 'viewer', null, undefined]) {
       expect(roleAllowsApiInput(role, 'invoices.link-credit-note', { journal_entry_id: JE }), String(role)).toBe(true)
     }
@@ -425,6 +428,22 @@ describe('roleAllowsApiInput', () => {
     expect(roleAllowsApiInput('invoicer', 'invoices.link-credit-note', { credit_note_id: ID })).toBe(true)
     expect(roleAllowsApiInput('invoicer', 'invoices.link-credit-note', { journal_entry_id: null })).toBe(true)
     expect(roleAllowsApiInput('invoicer', 'invoices.update', { is_self_billed: true })).toBe(true)
+    // An empty list attaches nothing.
+    expect(roleAllowsApiInput('invoicer', 'invoices.send', { attachment_document_ids: [] })).toBe(true)
+    expect(roleAllowsApiInput('invoicer', 'invoices.send', { additional_bcc: ['x@example.com'] })).toBe(true)
+  })
+})
+
+describe('roleReadsMcpResources', () => {
+  it('keeps the invoicer out of the data resources, and no other role', () => {
+    expect(['owner', 'admin', 'member', 'viewer', 'invoicer', null, undefined].filter(roleReadsMcpResources)).toEqual([
+      'owner',
+      'admin',
+      'member',
+      'viewer',
+      null,
+      undefined,
+    ])
   })
 })
 

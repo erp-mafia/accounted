@@ -55,7 +55,8 @@ import { ok } from '@/lib/api/v1/response'
 import { dryRunPreview } from '@/lib/api/v1/dry-run'
 import { registerEndpoint, dataEnvelope } from '@/lib/api/v1/registry'
 import { withApiV1 } from '@/lib/api/v1/with-api-v1'
-import { v1ErrorResponse, v1ErrorResponseFromCode, v1ValidationError } from '@/lib/api/v1/errors'
+import { v1ErrorResponse, v1ErrorResponseFromCode, v1InvoicerRouteRefusal, v1ValidationError } from '@/lib/api/v1/errors'
+import { roleAllowsApiInput } from '@/lib/auth/invoicer-role'
 import { renderInvoicePdfBuffer } from '@/lib/invoices/render-invoice-pdf'
 import { snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
 import { invoicePartiesVerdict, simplifiedInvoiceWarning } from '@/lib/invoices/invoice-parties'
@@ -222,6 +223,19 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
           details: { field: 'body', message: 'Body is not valid JSON.' },
         })
       }
+    }
+
+    // Archived documents mailed with the invoice: what the dashboard does at
+    // POST /api/invoices/[id]/attachments, a route the invoicing role does
+    // not reach (lib/auth/invoicer-role.ts INVOICER_API_INPUT_ROUTES).
+    // Refused before anything is read, dry run included.
+    if (
+      rawBody !== null &&
+      typeof rawBody === 'object' &&
+      !Array.isArray(rawBody) &&
+      !roleAllowsApiInput(ctx.companyRole, 'invoices.send', rawBody as Record<string, unknown>)
+    ) {
+      return v1InvoicerRouteRefusal(ctx.log, ctx.requestId)
     }
 
     const idParse = z.string().uuid().safeParse(id)

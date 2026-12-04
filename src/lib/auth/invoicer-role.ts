@@ -268,9 +268,15 @@ export const INVOICER_API_INPUT_ROUTES: Readonly<Record<string, { input: string;
   // An existing verifikat as the credit note's refund: the payment row
   // link-to-voucher records for an invoice.
   'invoices.link-credit-note': { input: 'journal_entry_id', route: 'POST /api/invoices/[id]/link-to-voucher' },
+  // Archived documents linked to the invoice and mailed with it.
+  'invoices.send': { input: 'attachment_document_ids', route: 'POST /api/invoices/[id]/attachments' },
 }
 
-/** May a membership with this role make this call with these inputs (INVOICER_API_INPUT_ROUTES)? */
+/**
+ * May a membership with this role make this call with these inputs
+ * (INVOICER_API_INPUT_ROUTES)? An input counts once it is set: not missing,
+ * null, false or an empty list.
+ */
 export function roleAllowsApiInput(
   role: string | null | undefined,
   operation: string,
@@ -280,6 +286,7 @@ export function roleAllowsApiInput(
   const { input: field, route } = INVOICER_API_INPUT_ROUTES[operation]
   const value = input[field]
   if (value === undefined || value === null || value === false) return true
+  if (Array.isArray(value) && value.length === 0) return true
   return roleReachesRoute(role, route)
 }
 
@@ -314,6 +321,17 @@ export function roleAllowsMcpTool(
   if (tool.operation !== undefined && !roleAllowsApiOperation(role, tool.operation)) return false
   if (!Object.hasOwn(INVOICER_MCP_TOOL_ROUTES, tool.name)) return true
   return roleReachesRoute(role, INVOICER_MCP_TOOL_ROUTES[tool.name])
+}
+
+/**
+ * May a membership with this role read the MCP data resources
+ * (Accounted://recent-activity, ledger/context, attention, arkiv/*, the
+ * company context, ...)? They read the books, the bank, the archive and the
+ * company's state, which no route of INVOICER_ROUTES serves, so an invoicer
+ * reads none of them.
+ */
+export function roleReadsMcpResources(role: string | null | undefined): boolean {
+  return !isInvoicerRole(role)
 }
 
 /** Where an invoicer lands, and where a page outside INVOICER_PAGES sends them. */

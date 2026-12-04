@@ -9,6 +9,8 @@
  *     approves needs a scope the role is refused. That a staging tool
  *     commits nothing is staging-behaviour.test.ts's to prove.
  * Every tool of the role's scopes that runs on the call is classified below.
+ * The data resources (the books, the bank, the archive, the company's
+ * state) are refused to the role on both of their URIs.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { eventBus } from '@/lib/events/bus'
@@ -83,6 +85,18 @@ async function callTool(name: string, args: Record<string, unknown>) {
   )
   const body = (await response.json()) as { result?: { isError?: boolean; content?: Array<{ text: string }> } }
   return { isError: body.result?.isError === true, text: body.result?.content?.[0]?.text ?? '' }
+}
+
+async function readResource(uri: string) {
+  const response = await handleMcpRequest(
+    new Request('http://localhost:3000/api/extensions/ext/mcp-server/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test-token' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'resources/read', params: { uri } }),
+    }),
+  )
+  const body = (await response.json()) as { error?: { message?: string }; result?: { contents?: unknown[] } }
+  return { error: body.error?.message ?? null, read: Array.isArray(body.result?.contents) }
 }
 
 /** A tool of the role's scopes as the rule reads it: its operation, and whether it stages. */
@@ -204,5 +218,33 @@ describe('the MCP dispatcher', () => {
       const result = await callTool(name, args)
       expect(result.text, name).not.toContain(INVOICER_ROUTE_REFUSAL.code)
     }
+  })
+})
+
+describe('the MCP data resources', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    eventBus.clear()
+    useKey(INVOICER_API_SCOPES)
+  })
+
+  it.each(['Accounted://recent-activity', `Accounted://company/${COMPANY_ID}/recent-activity`, 'Accounted://company/current'])(
+    'refuses an invoicer key %s with the dashboard answer',
+    async (uri) => {
+      membership.role = 'invoicer'
+
+      const result = await readResource(uri)
+
+      expect(result.read).toBe(false)
+      expect(result.error).toContain(INVOICER_ROUTE_REFUSAL.messageEn)
+    },
+  )
+
+  it('lets a key of the owner role past the role rule', async () => {
+    membership.role = 'owner'
+
+    const result = await readResource('Accounted://recent-activity')
+
+    expect(result.error ?? '').not.toContain(INVOICER_ROUTE_REFUSAL.messageEn)
   })
 })

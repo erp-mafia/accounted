@@ -449,6 +449,7 @@ import {
   addCompanyToNextHint,
   addCompanyToTopLevelNext,
   assertMcpCompanyWriteAccess,
+  assertMcpResourceAccess,
   codedError,
   companyEchoFromContext,
   companyEchoPayload,
@@ -33352,6 +33353,7 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
             // Under a pin only the pinned company's resources are readable.
             allowedCompanyIds: pinnedCompanyId ? [pinnedCompanyId] : allowedCompanyIds,
           })
+          assertMcpResourceAccess(context)
           const result = await scoped.resource.read({
             supabase,
             companyId: context.companyId,
@@ -33513,6 +33515,7 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
             defaultCompanyId: companyId,
             allowedCompanyIds: pinnedCompanyId ? [pinnedCompanyId] : allowedCompanyIds,
           })
+          assertMcpResourceAccess(context)
           const result = await dataResource.read({
             supabase,
             companyId: context.companyId,
