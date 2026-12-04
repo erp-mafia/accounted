@@ -173,6 +173,11 @@ export type StreamEvent =
       // previews read only the fields they need.
       params: Record<string, unknown>
       staged: StagedOperationResult
+      // The staged row's title and its message (pending_operations.
+      // title_i18n), which the approval card says in the viewer's language;
+      // absent when the row could not be read.
+      title?: string
+      title_i18n?: unknown
     }
   | {
       // The agent successfully wrote a memory mid-conversation (remember_fact
@@ -669,6 +674,7 @@ export async function runChatTurn(args: RunTurnArgs): Promise<void> {
             tool_name: tu.name,
             params: tu.input as Record<string, unknown>,
             staged: result,
+            ...(await readStagedTitle(supabase, companyId, result.operation_id)),
           })
         }
 
@@ -1044,6 +1050,35 @@ async function stampAgentMetadata(
     .from('pending_operations')
     .update({ agent_metadata: meta })
     .eq('id', operationId)
+}
+
+/**
+ * The staged row's title and its message, for the approval card: the
+ * staging answer carries neither (its message is written for MCP clients).
+ * Never throws, so the staged tool call is never reported as failed: a row
+ * that cannot be read is logged and gives nothing, and the card keeps that
+ * message.
+ */
+async function readStagedTitle(
+  supabase: SupabaseClient,
+  companyId: string,
+  operationId: string,
+): Promise<{ title?: string; title_i18n?: unknown }> {
+  try {
+    const { data, error } = await supabase
+      .from('pending_operations')
+      .select('title, title_i18n')
+      .eq('id', operationId)
+      .eq('company_id', companyId)
+      .maybeSingle()
+    if (error) log.warn('staged title not read for the approval card', { operationId, code: error.code })
+    if (error || !data) return {}
+    const row = data as { title: string; title_i18n?: unknown }
+    return { title: row.title, title_i18n: row.title_i18n ?? null }
+  } catch (err) {
+    log.warn('staged title not read for the approval card', { operationId, error: err instanceof Error ? err.message : String(err) })
+    return {}
+  }
 }
 
 // ── Tool conversion ────────────────────────────────────────────────────────

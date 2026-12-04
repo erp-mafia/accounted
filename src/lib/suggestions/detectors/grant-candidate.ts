@@ -48,6 +48,7 @@ import {
   type GrantPattern,
   type SupplierInvoiceGrantPattern,
 } from '@/lib/grants/types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 import { SUGGESTION_RANKS } from '../package-proposals'
 import type { Detector, DetectorContext, SuggestionProposal } from '../types'
 
@@ -165,7 +166,7 @@ export function grantProposal(candidate: GrantCandidate): SuggestionProposal {
     key: grantSuggestionKey(candidate.counterpartyKey),
     operationType: 'create_grant',
     params: params as unknown as Record<string, unknown>,
-    title: `Godkänn ${candidate.counterpartyLabel} automatiskt nästa gång, upp till ${formatKronor(limit)}?`,
+    title: stagedTitle('suggest_grant')`Godkänn ${candidate.counterpartyLabel} automatiskt nästa gång, upp till ${formatKronor(limit)}?`,
     reason:
       `Samma motpart bokad på samma sätt ${candidate.bookingCount} gånger (${booking}). ` +
       `Med regeln bokför din agent nästa transaktion från ${candidate.counterpartyLabel} likadant utan att fråga, ` +
@@ -224,7 +225,7 @@ export function supplierInvoiceGrantProposal(candidate: SupplierInvoiceGrantCand
     key: supplierGrantSuggestionKey(candidate.supplierId),
     operationType: 'create_grant',
     params: params as unknown as Record<string, unknown>,
-    title: `Godkänn ${candidate.supplierLabel} automatiskt nästa gång, upp till ${formatKronor(limit)}?`,
+    title: stagedTitle('suggest_grant')`Godkänn ${candidate.supplierLabel} automatiskt nästa gång, upp till ${formatKronor(limit)}?`,
     reason:
       `Samma leverantör bokförd på samma sätt ${candidate.bookingCount} gånger (${booking}). ` +
       `Med regeln registrerar och bokför din agent nästa faktura från ${candidate.supplierLabel} i inkorgen likadant utan att fråga, ` +

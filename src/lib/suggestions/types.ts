@@ -21,6 +21,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { CoreEvent, CoreEventType } from '@/lib/events/types'
 import type { Logger } from '@/lib/logger'
 import type { CompanyCapabilities } from '@/lib/modules/capabilities'
+import type { StagedTitle } from '@/lib/pending-operations/staged-title'
 
 /**
  * The operations a suggestion can propose today: a package switch, and a
@@ -41,8 +42,12 @@ export interface SuggestionProposal {
   operationType: SuggestionOperationType
   /** pending_operations.params: what the executor runs. Never personal data. */
   params: Record<string, unknown>
-  /** The question, plain Swedish: "Slå på Lön?". The pending operation's title. */
-  title: string
+  /**
+   * The question, plain Swedish: "Slå på Lön?". The pending operation's title,
+   * written with the stagedTitle tag so the approver reads it in their own
+   * language (lib/pending-operations/staged-title.ts).
+   */
+  title: StagedTitle
   /** Why, plain Swedish, one or two sentences. Shown to the approver and the agent. */
   reason: string
   /** Higher first: at most three open suggestions are shown, the most useful first. */
@@ -106,6 +111,8 @@ export interface OpenSuggestion {
   /** The package the switch concerns; null for an operation of another kind. */
   package_id: string | null
   title: string
+  /** The title's message (pending_operations.title_i18n), null without one: Att göra says it in the viewer's language. */
+  title_i18n?: unknown
   reason: string | null
   created_at: string
 }

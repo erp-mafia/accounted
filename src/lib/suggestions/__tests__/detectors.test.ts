@@ -79,10 +79,12 @@ describe('first-employee: Slå på Lön?', () => {
       key: 'enable_package:payroll',
       operationType: 'enable_package',
       params: { package_id: 'payroll', source: 'suggestion' },
-      title: 'Slå på Lön?',
+      title: expect.objectContaining({ text: 'Slå på Lön?' }),
       rank: 30,
       preview: { package: 'Lön', change: 'Slå på' },
     })
+    // The approval queue and Att göra say it in the viewer's language.
+    expect(proposal.title.message).toEqual({ key: 'suggest_enable_package', values: [{ sv: 'Lön', en: 'Payroll' }] })
     expect(proposal.reason).toMatch(/^Du har registrerat en anställd\./)
   })
 })
@@ -104,7 +106,7 @@ describe('sales-channel-connected: Slå på Kassa och webbshop?', () => {
     const webshop = salesChannelConnectedDetector.propose({ packageId: 'pos-and-webshop', channel: 'webshop' })
     expect(pos.key).toBe('enable_package:pos-and-webshop')
     expect(webshop.key).toBe(pos.key)
-    expect(pos.title).toBe('Slå på Kassa och webbshop?')
+    expect(pos.title.text).toBe('Slå på Kassa och webbshop?')
     expect(pos.reason).toMatch(/^Du har kopplat ett kassasystem\./)
     expect(webshop.reason).toMatch(/^Du har kopplat en webbshop\./)
   })
@@ -182,7 +184,10 @@ describe('hide-unused: Dölj <paket>?', () => {
       key: 'disable_package:assets',
       operationType: 'disable_package',
       params: { package_id: 'assets', source: 'suggestion' },
-      title: 'Dölj Inventarier?',
+      title: expect.objectContaining({
+        text: 'Dölj Inventarier?',
+        message: { key: 'suggest_disable_package', values: [{ sv: 'Inventarier', en: 'Fixed assets' }] },
+      }),
       reason: 'Du har inte använt Inventarier på sex månader, och inget är öppet där. Du kan slå på det igen när du vill.',
       rank: 10,
     })

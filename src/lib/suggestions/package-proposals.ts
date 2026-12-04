@@ -5,6 +5,7 @@
  */
 import { getPackage, type PackageId } from '@/lib/modules/packages'
 import type { SwitchablePackageId } from '@/lib/modules/profiles'
+import { localizedValue, stagedTitle } from '@/lib/pending-operations/staged-title'
 import type { DetectorContext, SuggestionProposal } from './types'
 
 /** Higher first: the order the open suggestions are shown in (at most three). */
@@ -28,12 +29,13 @@ export function enablePackageProposal(
   packageId: SwitchablePackageId,
   opts: { reason: string; rank: number },
 ): SuggestionProposal {
-  const name = getPackage(packageId).nameSv
+  const pkg = getPackage(packageId)
+  const name = pkg.nameSv
   return {
     key: packageSuggestionKey('enable_package', packageId),
     operationType: 'enable_package',
     params: { package_id: packageId, source: 'suggestion' },
-    title: `Slå på ${name}?`,
+    title: stagedTitle('suggest_enable_package')`Slå på ${localizedValue(name, pkg.name)}?`,
     reason: opts.reason,
     rank: opts.rank,
     preview: { package: name, change: 'Slå på' },
@@ -44,12 +46,13 @@ export function disablePackageProposal(
   packageId: SwitchablePackageId,
   opts: { reason: string; rank: number },
 ): SuggestionProposal {
-  const name = getPackage(packageId).nameSv
+  const pkg = getPackage(packageId)
+  const name = pkg.nameSv
   return {
     key: packageSuggestionKey('disable_package', packageId),
     operationType: 'disable_package',
     params: { package_id: packageId, source: 'suggestion' },
-    title: `Dölj ${name}?`,
+    title: stagedTitle('suggest_disable_package')`Dölj ${localizedValue(name, pkg.name)}?`,
     reason: opts.reason,
     rank: opts.rank,
     preview: { package: name, change: 'Dölj' },

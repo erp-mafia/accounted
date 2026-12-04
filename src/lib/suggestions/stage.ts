@@ -10,7 +10,10 @@
  * database before the migrations that know the operation types, the actor
  * type or the function do. The database then refuses (check_violation on the
  * operation or actor type, an unknown function or table) and this logs and
- * skips: the suggestion is simply made on a later event.
+ * skips: the suggestion is simply made on a later event. A database without
+ * the title's message (p_title_i18n, migration 20261204052000) is the one
+ * exception: the suggestion is staged again without it, with its Swedish
+ * title only.
  */
 import { stagedRiskLevel } from '@/lib/pending-operations/stage'
 import { assertNoPlaintextPersonnummer } from '@/lib/pending-operations/staging-pii-guard'
@@ -52,18 +55,27 @@ export async function stageSuggestion(
     assertNoPlaintextPersonnummer(proposal.params, 'params')
     assertNoPlaintextPersonnummer(previewData, 'preview_data')
 
-    const { data, error } = await ctx.supabase.rpc('stage_company_suggestion', {
+    const args = {
       p_company_id: ctx.companyId,
       p_user_id: ctx.userId,
       p_suggestion_key: proposal.key,
       p_detector: detectorId,
       p_rank: proposal.rank,
       p_operation_type: proposal.operationType,
-      p_title: proposal.title,
+      p_title: proposal.title.text,
       p_params: proposal.params,
       p_preview_data: previewData,
       p_risk_level: stagedRiskLevel(proposal.operationType, proposal.params),
-    })
+    }
+    // The title in the approver's language (lib/pending-operations/
+    // staged-title.ts). The code is live a few minutes before the migration
+    // that takes it runs: until then PostgREST does not know the parameter
+    // (PGRST202), and the suggestion is staged again without it.
+    const message = proposal.title.message
+    const stage = (withMessage: boolean) =>
+      ctx.supabase.rpc('stage_company_suggestion', withMessage && message ? { ...args, p_title_i18n: message } : args)
+    const first = await stage(true)
+    const { data, error } = message && first.error?.code === 'PGRST202' ? await stage(false) : first
     if (error) {
       if (isNotInDatabase(error)) {
         ctx.log.warn('suggestion skipped: the database does not have the suggestion operation yet (deploy order)', {

@@ -5614,6 +5614,8 @@ export interface StoredStagedOperation {
   operation_number?: number | null
   operation_type: string
   title?: string | null
+  /** The title's message (PendingOperation.title_i18n): the card says it in the viewer's language. */
+  title_i18n?: unknown
   risk_level?: string | null
   preview_data?: unknown
   params?: Record<string, unknown> | null

@@ -16,6 +16,7 @@ vi.mock('@/lib/modules/capabilities', () => ({
 }))
 
 import { createLogger } from '@/lib/logger'
+import { StagedTitle } from '@/lib/pending-operations/staged-title'
 import { createDetectorContext, runDetector } from '../run'
 import { detectorsByEventType, registerSuggestionDetectorHandler, runEventDetectors } from '../handler'
 import type { Detector } from '../types'
@@ -55,7 +56,7 @@ describe('runDetector', () => {
       key: `enable_package:p${s.n}`,
       operationType: 'enable_package',
       params: { package_id: 'payroll' },
-      title: 't',
+      title: new StagedTitle('t', null),
       reason: 'r',
       rank: 1,
     }),
