@@ -12,6 +12,7 @@ import { readTeamSubscription } from '@/lib/stripe/team-subscription'
 import { loadByraPrice } from '@/lib/byra-billing/price'
 import { byraPriceView, companyOwnPriceView, type ClientsAccessView } from '@/lib/byra-billing/view'
 import { fetchClientOverview } from '@/lib/clients/fetch-client-overview'
+import { listTakeInCandidates, takeInNotice } from '@/lib/clients/take-in'
 import { getStripe } from '@/lib/stripe/client'
 import { createServiceClient } from '@/lib/supabase/server'
 import { createLogger } from '@/lib/logger'
@@ -55,6 +56,19 @@ export default async function ClientsPage({
   // in each client company.
   const campaign = switchCampaign()
   const bankSwitchCampaign = campaign.on ? { deadline: campaign.deadline, passed: switchDaysLeft(campaign.deadline) < 0 } : null
+
+  // The companies the byrå person works in that sit outside the client list,
+  // for the notice above it: the take-in route's read behind the same gate
+  // (owner or admin, service client). Started now, so it runs beside the
+  // access reads below. Best-effort: a failed read leaves the notice out.
+  const takeInRead = canCreate
+    ? listTakeInCandidates(createServiceClient(), { userId: user.id, teamId: overview.team.id })
+        .then(takeInNotice)
+        .catch((error: unknown) => {
+          log.warn('take-in candidates read failed: the notice is left out', { error: error instanceof Error ? error.message : String(error) })
+          return null
+        })
+    : Promise.resolve(null)
 
   // Who pays for each client's full access (lib/byra-billing), where byrå
   // billing is on. The overview above checked the byrå membership; the
@@ -111,6 +125,27 @@ export default async function ClientsPage({
       ? t(access.price.interval === 'year' ? 'per_year' : 'per_month', { amount: formatKronor(access.price.totalNowOre / 100) })
       : null
   const paidReturn = (await searchParams).access === 'paid'
+  const takeIn = await takeInRead
+  const accessShown = showAccess ? access : null
+
+  // One attention line at a time: back from Stripe, the card line; then the
+  // companies outside the client list; then the test's end.
+  const attention =
+    accessShown && paidReturn ? (
+      <AttnLine tone="info">{t('access_paid_return')}</AttnLine>
+    ) : takeIn ? (
+      <TakeInCompanyButton
+        notice={{
+          text: takeIn.soonestTrialEndsAt
+            ? t('take_in_notice_trial', { count: takeIn.count, date: formatDateLong(takeIn.soonestTrialEndsAt, locale) })
+            : t('take_in_notice', { count: takeIn.count }),
+          action: t('take_in_notice_action', { count: takeIn.count }),
+        }}
+      />
+    ) : accessShown?.licence.kind === 'test' ? (
+      <AttnLine>{t('access_test_notice', { date: formatDateLong(accessShown.licence.endsAt, locale) })}</AttnLine>
+    ) : null
+  const summary = accessShown && !paidReturn && accessShown.licence.kind !== 'test' && overview.clients.length > 0 ? accessShown : null
 
   return (
     <div className="space-y-8">
@@ -131,28 +166,22 @@ export default async function ClientsPage({
           </div>
         }
       />
-      {showAccess && access && (
+      {(attention || summary) && (
         <div className="space-y-2">
-          {/* One attention line at a time: back from Stripe, the card line; then the test's end. */}
-          {paidReturn ? (
-            <AttnLine tone="info">{t('access_paid_return')}</AttnLine>
-          ) : access.licence.kind === 'test' ? (
-            <AttnLine>{t('access_test_notice', { date: formatDateLong(access.licence.endsAt, locale) })}</AttnLine>
-          ) : (
-            overview.clients.length > 0 && (
-              <p className="text-[13px] text-muted-foreground">
-                {t('access_summary', { full: fullCount, total: overview.clients.length })}
-                {paidAmount && <>, {t('access_summary_paid', { count: access.paidCount, amount: paidAmount })}</>}
-                {canCreate && (
-                  <>
-                    {' '}
-                    <Link href="/clients/billing" className={ATTN_ACTION_CLASS}>
-                      {t('billing_link')}
-                    </Link>
-                  </>
-                )}
-              </p>
-            )
+          {attention}
+          {summary && (
+            <p className="text-[13px] text-muted-foreground">
+              {t('access_summary', { full: fullCount, total: overview.clients.length })}
+              {paidAmount && <>, {t('access_summary_paid', { count: summary.paidCount, amount: paidAmount })}</>}
+              {canCreate && (
+                <>
+                  {' '}
+                  <Link href="/clients/billing" className={ATTN_ACTION_CLASS}>
+                    {t('billing_link')}
+                  </Link>
+                </>
+              )}
+            </p>
           )}
         </div>
       )}
