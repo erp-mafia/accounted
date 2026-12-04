@@ -347,7 +347,7 @@ import { creatorFields, resolvePersonNames } from '@/lib/attribution/person-name
 import { loadCompanySkillRows, ownSkill } from '@/lib/agent-skills/company-skills'
 import { skillAppliesToCompany } from '@/lib/agent-skills/applicability'
 import { buildOwnSkill, buildOwnText, OWN_SKILL_COPY } from '@/lib/agent-skills/own-skill-body'
-import { conflictingVoucherClaims, loadDocumentClaims, loadDocumentClaimsAndWaitingLinks, sharedDocumentWarning } from '@/lib/receipt-hunt/document-claims'
+import { conflictingVoucherClaims, loadDocumentClaims, loadDocumentClaimsAndWaitingLinks, sharedDocumentWarningFor } from '@/lib/receipt-hunt/document-claims'
 import { SkillBodySchema } from '@/lib/agent-skills/validation'
 import { recordCommunityFeedback } from '@/lib/agent-skills/community'
 import type { SkillTier } from './skills'
@@ -21315,7 +21315,7 @@ export const tools: McpTool[] = [
       // A copy claims nothing, so the shared-document warning (only one
       // verifikat can hold it) does not apply to it; a receipt or an invoice
       // copied onto a second verifikat gets the double-booking note instead.
-      const note = copy ? copyDoubleBookingNote(doc.doc_type) : sharedDocumentWarning(claims, { journal_entry_id: journalEntryId })
+      const note = copy ? copyDoubleBookingNote(doc.doc_type) : await sharedDocumentWarningFor(supabase, companyId, claims, { journal_entry_id: journalEntryId })
 
       return stage({
         supabase,

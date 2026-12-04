@@ -465,6 +465,7 @@ describe('POST /transactions/:id/attach-document', () => {
       transactions: [
         { data: { id: TX_ID, document_id: null, journal_entry_id: null, merchant_name: 'Clas Ohlson', amount: -499, currency: 'SEK', date: '2026-04-12' }, error: null },
         { data: [{ id: OTHER_TX_ID, document_id: DOC_ID }], error: null }, // pinned on another row
+        { data: [{ id: OTHER_TX_ID, date: '2026-04-10', amount: -499, currency: 'SEK', description: 'CLAS OHLSON', merchant_name: 'Clas Ohlson' }], error: null }, // that row, as the warning names it
       ],
       document_attachments: { data: { id: DOC_ID, file_name: 'k.pdf', journal_entry_id: null }, error: null },
       invoice_inbox_items: [
@@ -480,7 +481,8 @@ describe('POST /transactions/:id/attach-document', () => {
     expect(res.status).toBe(200)
     const preview = (await res.json()).data.preview
     expect(preview.moves_from_transaction_ids).toEqual([OTHER_TX_ID])
-    expect(preview.shared_document_warning).toContain(`banktransaktion ${OTHER_TX_ID.slice(0, 8)}`)
+    expect(preview.shared_document_warning).toMatch(/banktransaktion 2026-04-10, −499\skr, Clas Ohlson/)
+    expect(preview.shared_document_warning).not.toContain(OTHER_TX_ID.slice(0, 8))
     expect(preview.shared_document_warning).toContain('flyttas underlaget hit')
     expect(preview.shared_document_warning).not.toMatch(/Godkänn båda/)
     expect(wrote(client)).toBe(false)

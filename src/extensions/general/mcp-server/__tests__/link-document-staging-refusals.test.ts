@@ -57,6 +57,8 @@ function setup(opts: {
   period?: Record<string, unknown>
   /** Waiting link proposals on the document (the claims read); then the insert. */
   pending?: Array<{ id: string; params: Record<string, unknown> }>
+  /** The numbers of the waiting proposals the warning names (pending_operations.operation_number). */
+  numbers?: Array<{ id: string; operation_number: number }>
 }) {
   return createTableMockSupabase({
     document_attachments: {
@@ -65,7 +67,7 @@ function setup(opts: {
     // First the target, then (only when the document sits elsewhere) its holder.
     journal_entries: [{ data: TARGET }, { data: opts.holder ?? null }],
     fiscal_periods: { data: opts.period ?? OPEN_2026 },
-    pending_operations: [{ data: opts.pending ?? [] }, { data: { id: 'op-new' } }],
+    pending_operations: [{ data: opts.pending ?? [] }, ...(opts.numbers ? [{ data: opts.numbers }] : []), { data: { id: 'op-new' } }],
     transactions: { data: [] },
   })
 }
@@ -243,6 +245,7 @@ describe('gnubok_link_document_to_voucher: refusals at staging', () => {
     it('stages next to a proposal for a bank transaction, warning that only one verifikat can get the document', async () => {
       const { supabase } = setup({
         pending: [{ id: OTHER_OP_ID, params: { document_id: DOC_ID, transaction_id: TX_ID } }],
+        numbers: [{ id: OTHER_OP_ID, operation_number: 12 }],
       })
 
       const result = (await linkDocument.execute(
@@ -252,10 +255,34 @@ describe('gnubok_link_document_to_voucher: refusals at staging', () => {
 
       expect(result.dry_run).toBe(true)
       const warning = result.preview.compliance_warning as string
-      expect(warning).toContain('banktransaktion 00000000')
+      expect(warning).toContain('Förslag 12')
       expect(warning).toContain('bara en av verifikationerna kan få det')
       expect(warning).toContain('egen kopia per verifikation')
       expect(warning).not.toContain('flera delar')
+    })
+
+    // A bank statement staged as underlag for four bank rows, then linked to
+    // one verifikat while the four still waited: the person rejected the four
+    // and opened the link, whose warning still named them by id prefixes no
+    // screen shows. It names them by number, says it was written when the
+    // link was staged, and that a rejected proposal holds nothing.
+    it('names the waiting proposals by number, as of staging, and says a rejected one holds nothing', async () => {
+      const ops = ['a1a1a1a1', 'b2b2b2b2', 'c3c3c3c3', 'd4d4d4d4'].map((p) => `${p}-0000-4000-8000-000000000000`)
+      const { supabase } = setup({
+        pending: ops.map((id, i) => ({ id, params: { document_id: DOC_ID, transaction_id: `0000000${i}-0000-4000-8000-000000000000` } })),
+        numbers: [34, 33, 31, 32].map((operation_number, i) => ({ id: ops[i], operation_number })),
+      })
+
+      const result = (await linkDocument.execute(
+        { document_id: DOC_ID, journal_entry_id: TARGET_ID, dry_run: true },
+        COMPANY_ID, USER_ID, supabase as never, ACTOR,
+      )) as { dry_run: boolean; preview: Record<string, unknown> }
+
+      const warning = result.preview.compliance_warning as string
+      expect(warning).toMatch(/^Samma underlag var redan kopplat eller föreslaget när det här föreslogs: Förslag 31; Förslag 32; Förslag 33; Förslag 34\./)
+      expect(warning).toContain('Ett förslag som har avvisats sedan dess håller inte underlaget.')
+      for (const id of ops) expect(warning).not.toContain(id.slice(0, 8))
+      expect(warning).not.toMatch(/banktransaktion 0000000/)
     })
   })
 })
