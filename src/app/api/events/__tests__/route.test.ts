@@ -44,7 +44,7 @@ vi.mock('@/lib/entitlements/multi-user', async (importOriginal) => {
   }
 })
 
-import { DEFAULT_SCOPES } from '@/lib/auth/api-keys'
+import { COMPANY_ARCHIVED_ANSWER, DEFAULT_SCOPES } from '@/lib/auth/api-keys'
 import { GET } from '../route'
 
 interface ErrorEnvelope {
@@ -174,6 +174,27 @@ describe('GET /api/events', () => {
 
     expect(status).toBe(401)
     expect(body.error.code).toBe('UNAUTHORIZED')
+  })
+
+  it("answers an archived company's service-account key 403 SERVICE_ACCOUNT_SUSPENDED with the archived reason", async () => {
+    mockExtractBearerToken.mockReturnValue('gnubok_sk_archived')
+    mockValidateApiKey.mockResolvedValue({
+      error: 'Service account suspended: its company is archived',
+      status: 403,
+      code: 'SERVICE_ACCOUNT_SUSPENDED',
+      answer: COMPANY_ARCHIVED_ANSWER,
+    })
+
+    const response = await GET(createMockRequest('/api/events'))
+    const { status, body } = await parseJsonResponse<ErrorEnvelope>(response)
+
+    expect(status).toBe(403)
+    expect(body.error).toMatchObject({
+      code: 'SERVICE_ACCOUNT_SUSPENDED',
+      message: COMPANY_ARCHIVED_ANSWER.messageSv,
+      message_en: COMPANY_ARCHIVED_ANSWER.messageEn,
+      remediation: COMPANY_ARCHIVED_ANSWER.remediation,
+    })
   })
 
   it('returns 429 with a RATE_LIMITED code for a rate-limited API key', async () => {

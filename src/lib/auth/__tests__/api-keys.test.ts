@@ -31,8 +31,10 @@ import {
   TOOL_SCOPE_MAP,
   API_KEY_SCOPES,
   RATE_LIMIT_RETRY_AFTER_SECONDS,
+  COMPANY_ARCHIVED_ANSWER,
 } from '../api-keys'
 import { createClient } from '@supabase/supabase-js'
+import { createQueuedMockSupabase } from '@/tests/helpers'
 
 const mockCreateClient = vi.mocked(createClient)
 
@@ -623,6 +625,77 @@ describe('validateApiKey', () => {
       const result = await validateApiKey('gnubok_sk_test-key-value')
       expect(result).toMatchObject({ status: 403, code: 'SERVICE_ACCOUNT_SUSPENDED' })
       expect(mockRpc).toHaveBeenCalledWith('api_key_refusal', { p_key_hash: expect.any(String) })
+    })
+
+    describe('the reason a suspended account gives', () => {
+      /**
+       * validateApiKey's reads in order: the validation (no row), the
+       * refusal's code, then the key's company and whether it is archived.
+       */
+      function suspendedKey(keyRead: { data?: unknown; error?: unknown }, companyRead: { data?: unknown; error?: unknown } = {}) {
+        const mock = createQueuedMockSupabase()
+        mock.enqueueMany([{ data: [] }, { data: 'SERVICE_ACCOUNT_SUSPENDED' }, keyRead, companyRead])
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        mockCreateClient.mockReturnValue(mock.supabase as any)
+        return mock
+      }
+
+      it('says the company is archived, with sentences of its own, keeping the code and the 403', async () => {
+        const mock = suspendedKey({ data: { company_id: 'company-456' } }, { data: { archived_at: '2026-12-03T18:57:33Z' } })
+
+        const result = await validateApiKey('gnubok_sk_test-key-value')
+
+        expect(result).toEqual({
+          error: 'Service account suspended: its company is archived',
+          status: 403,
+          code: 'SERVICE_ACCOUNT_SUSPENDED',
+          answer: COMPANY_ARCHIVED_ANSWER,
+        })
+        const hash = hashApiKey('gnubok_sk_test-key-value')
+        // The live service-account key with this hash, current or in its rotation grace.
+        expect(mock.findCall('api_keys', 'or')).toEqual([`key_hash.eq.${hash},previous_key_hash.eq.${hash}`])
+        expect(mock.findCall('api_keys', 'is')).toEqual(['revoked_at', null])
+        expect(mock.findCall('api_keys', 'not')).toEqual(['service_account_id', 'is', null])
+        expect(mock.findCall('companies', 'eq')).toEqual(['id', 'company-456'])
+        // The archived sentences say nothing of the sponsor's role.
+        expect(COMPANY_ARCHIVED_ANSWER.messageEn).toContain('archived')
+        expect(COMPANY_ARCHIVED_ANSWER.messageSv).toContain('arkiverat')
+        expect(COMPANY_ARCHIVED_ANSWER.messageEn).not.toMatch(/owner|admin/)
+      })
+
+      it("keeps the sponsor's reason, and no sentences of its own, when the company is live", async () => {
+        suspendedKey({ data: { company_id: 'company-456' } }, { data: { archived_at: null } })
+
+        expect(await validateApiKey('gnubok_sk_test-key-value')).toEqual({
+          error: 'Service account suspended: its sponsor is no longer an owner or admin of the company',
+          status: 403,
+          code: 'SERVICE_ACCOUNT_SUSPENDED',
+        })
+      })
+
+      it.each([
+        ['the key read fails', { error: { code: '57014', message: 'canceling statement due to statement timeout' } }, {}],
+        ['the key is not found', { data: null }, {}],
+        ['the company read fails', { data: { company_id: 'company-456' } }, { error: { code: '57014', message: 'timeout' } }],
+      ])("keeps the 403 and the sponsor's reason when %s", async (_case, keyRead, companyRead) => {
+        suspendedKey(keyRead, companyRead)
+
+        expect(await validateApiKey('gnubok_sk_test-key-value')).toEqual({
+          error: 'Service account suspended: its sponsor is no longer an owner or admin of the company',
+          status: 403,
+          code: 'SERVICE_ACCOUNT_SUSPENDED',
+        })
+      })
+
+      it('reads no company for a paused agent', async () => {
+        const mock = createQueuedMockSupabase()
+        mock.enqueueMany([{ data: [] }, { data: 'AGENT_PAUSED' }])
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        mockCreateClient.mockReturnValue(mock.supabase as any)
+
+        expect(await validateApiKey('gnubok_sk_test-key-value')).toMatchObject({ status: 403, code: 'AGENT_PAUSED' })
+        expect(mock.supabase.from).not.toHaveBeenCalled()
+      })
     })
 
     it('falls back to the bare 401 when the refusal lookup fails (a DB without the function)', async () => {

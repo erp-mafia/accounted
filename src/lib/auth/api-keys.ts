@@ -6,6 +6,8 @@ import { createLogger } from '@/lib/logger'
 // company cookie, and this file is reachable from bundles where that import
 // is a build error.
 import { getActiveCompanyId } from '@/lib/company/active-company'
+import type { StructuredErrorRemediation } from '@/lib/errors/structured-errors'
+import { toError } from '@/lib/errors/to-error'
 import { partnerClientNames, partnerSlugOf } from './oauth-partner-clients'
 
 const KEY_PREFIX = 'gnubok_sk_'
@@ -249,6 +251,18 @@ export interface ApiKeyServiceAccount {
  */
 export type ApiKeyRefusalCode = 'AGENT_PAUSED' | 'SERVICE_ACCOUNT_SUSPENDED'
 
+/**
+ * The sentences a door answers a coded refusal with when the registry entry's
+ * own do not fit the key's case: a suspended service account whose company is
+ * archived (the entry speaks of the sponsor's role). Spread as is into
+ * errorResponseFromCode or v1ErrorResponseFromCode; the code and the 403 stay.
+ */
+export interface ApiKeyRefusalAnswer {
+  messageSv: string
+  messageEn: string
+  remediation: StructuredErrorRemediation
+}
+
 /** What a connector is called in the records, by the provider that minted its key (api_keys.client). */
 const CONNECTOR_LABELS: Readonly<Record<string, string>> = {
   claude: 'Claude (Anthropic)',
@@ -401,7 +415,7 @@ export async function validateApiKey(
        */
       clientName?: string | null
     }
-  | { error: string; status: number; code?: ApiKeyRefusalCode; rateLimit?: ApiKeyRateLimit }
+  | { error: string; status: number; code?: ApiKeyRefusalCode; answer?: ApiKeyRefusalAnswer; rateLimit?: ApiKeyRateLimit }
 > {
   if (isRefreshToken(key)) {
     return {
@@ -524,24 +538,86 @@ const CODED_REFUSALS: Record<ApiKeyRefusalCode, string> = {
   SERVICE_ACCOUNT_SUSPENDED: 'Service account suspended: its sponsor is no longer an owner or admin of the company',
 }
 
+/** SERVICE_ACCOUNT_SUSPENDED's reason when the key's company is archived (keyCompanyArchived). */
+const COMPANY_ARCHIVED_REFUSAL = 'Service account suspended: its company is archived'
+
+/**
+ * SERVICE_ACCOUNT_SUSPENDED for a key whose company is archived. The registry
+ * entry's own sentences give the other reason, a sponsor who is no longer an
+ * owner or admin, which an owner can undo; restoring a role does nothing while
+ * the company is archived. Same code and 403, these sentences.
+ */
+export const COMPANY_ARCHIVED_ANSWER: ApiKeyRefusalAnswer = {
+  messageSv:
+    'Tjänstekontot är vilande: företaget är arkiverat i Accounted. Kontots nycklar fungerar inte så länge företaget är arkiverat.',
+  messageEn:
+    "The service account is suspended: its company is archived in Accounted. The account's keys do not work while the company is archived.",
+  remediation: {
+    description:
+      "Stop calling with this key. Restoring the sponsor's role does not help: every key of the account is refused while the company is archived.",
+  },
+}
+
 /**
  * Why the validation answered no row, when the reason has a code of its own:
  * the key's agent is paused, or its service account is suspended. The key is
  * otherwise live, so the caller gets a structured 403 instead of the 401 an
  * unknown key gets (a person can fix it, the integrator cannot). One extra
- * read, on the refusal path only. Any failure (a DB without api_key_refusal
- * answers PGRST202) falls back to the generic 401.
+ * read, on the refusal path only, and one more for a suspended account, to
+ * say which reason holds. Any failure of the first (a DB without
+ * api_key_refusal answers PGRST202) falls back to the generic 401.
  */
 async function codedRefusal(
   supabase: SupabaseClient,
   hash: string,
-): Promise<{ error: string; status: number; code: ApiKeyRefusalCode } | null> {
+): Promise<{ error: string; status: number; code: ApiKeyRefusalCode; answer?: ApiKeyRefusalAnswer } | null> {
   try {
     const { data, error } = await supabase.rpc('api_key_refusal', { p_key_hash: hash })
     if (error || (data !== 'AGENT_PAUSED' && data !== 'SERVICE_ACCOUNT_SUSPENDED')) return null
-    return { error: CODED_REFUSALS[data as ApiKeyRefusalCode], status: 403, code: data as ApiKeyRefusalCode }
+    const code = data as ApiKeyRefusalCode
+    if (code === 'SERVICE_ACCOUNT_SUSPENDED' && (await keyCompanyArchived(supabase, hash))) {
+      return { error: COMPANY_ARCHIVED_REFUSAL, status: 403, code, answer: COMPANY_ARCHIVED_ANSWER }
+    }
+    return { error: CODED_REFUSALS[code], status: 403, code }
   } catch {
     return null
+  }
+}
+
+/**
+ * Whether the company of the live service-account key with this hash is
+ * archived. service_account_is_active (migration 20261016120000) suspends an
+ * account's keys for one of two reasons: its company is archived, or its
+ * sponsor is no longer an owner or admin there (revoking an account revokes
+ * its keys, so a live key is never refused for that). This names which, for
+ * the refusal's sentence only: the database already decided the refusal. The
+ * key's company is its account's for life (api_keys_guard_service_account).
+ * False on any failure, logged, which keeps the sponsor's sentence.
+ */
+async function keyCompanyArchived(supabase: SupabaseClient, hash: string): Promise<boolean> {
+  try {
+    const { data: key, error } = await supabase
+      .from('api_keys')
+      .select('company_id')
+      .or(`key_hash.eq.${hash},previous_key_hash.eq.${hash}`)
+      .is('revoked_at', null)
+      .not('service_account_id', 'is', null)
+      .limit(1)
+      .maybeSingle()
+    if (error) throw error
+    const companyId = (key as { company_id?: unknown } | null)?.company_id
+    if (typeof companyId !== 'string') return false
+    const { data: company, error: companyError } = await supabase
+      .from('companies')
+      .select('archived_at')
+      .eq('id', companyId)
+      .maybeSingle()
+    if (companyError) throw companyError
+    return Boolean((company as { archived_at?: unknown } | null)?.archived_at)
+  } catch (err) {
+    // The 403 stands either way; only its reason falls back to the sponsor's.
+    createLogger('auth/api-keys').warn('suspended key: whether its company is archived was not read', toError(err))
+    return false
   }
 }
 

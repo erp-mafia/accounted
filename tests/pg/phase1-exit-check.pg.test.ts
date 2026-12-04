@@ -62,7 +62,8 @@ import { Client } from 'pg'
 import { eventDedupeKey } from '@/lib/events/dedupe-key'
 import { operationInputHash } from '@/lib/suggestion-log/provenance'
 import { DecisionReceiptSchema } from '@/lib/suggestion-log/receipts'
-import { createServiceClientNoCookies, generateApiKey, validateApiKey } from '@/lib/auth/api-keys'
+import { COMPANY_ARCHIVED_ANSWER, createServiceClientNoCookies, generateApiKey, validateApiKey } from '@/lib/auth/api-keys'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { GET as capabilitiesRoute } from '@/app/api/v1/companies/[companyId]/capabilities/route'
 import { POST as createServiceAccountRoute } from '@/app/api/v1/companies/[companyId]/service-accounts/route'
 import { POST as mintKeyRoute } from '@/app/api/v1/companies/[companyId]/service-accounts/[id]/keys/route'
@@ -639,6 +640,27 @@ describe('Phase 1 exit check (pg)', () => {
       params({ companyId: h.companyId }),
     )
     expect(response.status).toBe(403)
-    expect((await json(response)).error?.code).toBe('SERVICE_ACCOUNT_SUSPENDED')
+    const body = await json(response)
+    expect(body.error?.code).toBe('SERVICE_ACCOUNT_SUSPENDED')
+    // The sponsor's role is the reason given: an owner can restore it.
+    expect(body.error).toMatchObject({ message_en: getErrorEntry('SERVICE_ACCOUNT_SUSPENDED')!.message_en })
+  })
+
+  it("refuses the key of an archived company's account the same way, saying the company is archived", async () => {
+    const h = await seedHarness()
+    await getPool().query(`UPDATE public.companies SET archived_at = now() WHERE id = $1`, [h.companyId])
+    const response = await capabilitiesRoute(
+      request('GET', `/api/v1/companies/${h.companyId}/capabilities`, { key: h.apiKey }),
+      params({ companyId: h.companyId }),
+    )
+    expect(response.status).toBe(403)
+    const body = await json(response)
+    // Same code and status as a demoted sponsor; the sentences name the archive, not a role to restore.
+    expect(body.error).toMatchObject({
+      code: 'SERVICE_ACCOUNT_SUSPENDED',
+      message: COMPANY_ARCHIVED_ANSWER.messageSv,
+      message_en: COMPANY_ARCHIVED_ANSWER.messageEn,
+      recovery_hint: COMPANY_ARCHIVED_ANSWER.remediation.description,
+    })
   })
 })
