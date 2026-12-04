@@ -12,7 +12,14 @@ import { isVatBoxAccount } from '@/lib/vat/account-vat-box'
 import { EU_COUNTRIES, isOtherEuCountry } from '@/lib/vat/eu-countries'
 import { OSS_ALL_EU_COUNTRIES, suggestOssAccount, type OssAccountKind } from '@/lib/vat/oss-accounts'
 import type { WebshopCountryAccountRule, WebshopOrder } from '@/types'
-import { OSS_VAT_ACCOUNT, SWEDISH_RULE_RATES, isOssRule, sameVatRate } from './country-routing'
+import {
+  COUNTRY_RULE_PLATFORMS,
+  OSS_VAT_ACCOUNT,
+  SWEDISH_RULE_RATES,
+  carriesTaxedCountry,
+  isOssRule,
+  sameVatRate,
+} from './country-routing'
 import { readReleasedWebshopBookings } from './released-booking'
 
 /**
@@ -27,8 +34,9 @@ import { readReleasedWebshopBookings } from './released-booking'
  *
  *   - The webshop order it books. The "Vi redovisar OSS" country rule books
  *     every EU country on one shared pair (3106/2670), so the ledger cannot
- *     say which country a krona belongs to; the order row can (Shopify's
- *     destination country and VAT split).
+ *     say which country a krona belongs to; the order row can (the
+ *     destination country and VAT split a Shopify or WooCommerce row
+ *     carries).
  *   - Its accounts, for a verifikat that books no order (an invoice, a sale
  *     booked by hand, an imported voucher), when the company keeps one sales
  *     account per country and rate and the account names both
@@ -283,8 +291,10 @@ export interface OssClassifyInput {
    */
   linkedEntryDates: ReadonlyMap<string, string>
   /**
-   * Shopify rows to another EU country paid (or ordered) in the quarter,
-   * booked or not, for the warnings about orders missing from the underlag.
+   * Shopify and WooCommerce rows to another EU country paid (or ordered) in
+   * the quarter, booked or not, for the warnings about orders missing from
+   * the underlag: rows that carry the country the sale is taxed in
+   * (carriesTaxedCountry).
    */
   quarterOrders: readonly OssOrder[]
   /**
@@ -1235,28 +1245,34 @@ async function loadParentBookingDates(
   return dates
 }
 
-/** Shopify rows to another EU country paid in the quarter (ordered, when unpaid), for the warnings. */
+/**
+ * Rows to another EU country paid in the quarter (ordered, when unpaid), for
+ * the warnings: the Shopify and WooCommerce rows that carry the country the
+ * sale is taxed in (carriesTaxedCountry). A WooCommerce row synced before the
+ * sync read the shipping address holds the billing country and is left out.
+ */
 async function loadQuarterOrders(supabase: SupabaseClient, companyId: string, start: string, end: string): Promise<OssOrder[]> {
-  type Page = PromiseLike<{ data: OssOrder[] | null; error: { message: string } | null }>
+  type QuarterOrder = OssOrder & Pick<WebshopOrder, 'customer_country_taxed'>
+  type Page = PromiseLike<{ data: QuarterOrder[] | null; error: { message: string } | null }>
   const [paid, unpaid] = await Promise.all([
-    fetchAllRows<OssOrder>(({ from, to }) =>
+    fetchAllRows<QuarterOrder>(({ from, to }) =>
       supabase
         .from('webshop_orders')
-        .select('id, platform, row_type, parent_order_id, order_number, customer_country, currency, exchange_rate, vat_breakdown, journal_entry_id, manually_booked_journal_entry_id, manually_booked_at, invoice_id, legacy_transaction_id, is_paid, paid_date, order_date')
+        .select('id, platform, row_type, parent_order_id, order_number, customer_country, customer_country_taxed, currency, exchange_rate, vat_breakdown, journal_entry_id, manually_booked_journal_entry_id, manually_booked_at, invoice_id, legacy_transaction_id, is_paid, paid_date, order_date')
         .eq('company_id', companyId)
-        .eq('platform', 'shopify')
+        .in('platform', [...COUNTRY_RULE_PLATFORMS])
         .in('customer_country', EU_DESTINATIONS)
         .gte('paid_date', start)
         .lte('paid_date', end)
         .order('id', { ascending: true })
         .range(from, to) as unknown as Page,
     ),
-    fetchAllRows<OssOrder>(({ from, to }) =>
+    fetchAllRows<QuarterOrder>(({ from, to }) =>
       supabase
         .from('webshop_orders')
-        .select('id, platform, row_type, parent_order_id, order_number, customer_country, currency, exchange_rate, vat_breakdown, journal_entry_id, manually_booked_journal_entry_id, manually_booked_at, invoice_id, legacy_transaction_id, is_paid, paid_date, order_date')
+        .select('id, platform, row_type, parent_order_id, order_number, customer_country, customer_country_taxed, currency, exchange_rate, vat_breakdown, journal_entry_id, manually_booked_journal_entry_id, manually_booked_at, invoice_id, legacy_transaction_id, is_paid, paid_date, order_date')
         .eq('company_id', companyId)
-        .eq('platform', 'shopify')
+        .in('platform', [...COUNTRY_RULE_PLATFORMS])
         .in('customer_country', EU_DESTINATIONS)
         .is('paid_date', null)
         .gte('order_date', start)
@@ -1265,7 +1281,7 @@ async function loadQuarterOrders(supabase: SupabaseClient, companyId: string, st
         .range(from, to) as unknown as Page,
     ),
   ])
-  return [...paid, ...unpaid]
+  return [...paid, ...unpaid].filter(carriesTaxedCountry)
 }
 
 /** The OSS underlag for a calendar quarter. */

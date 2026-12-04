@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { WEBSHOP_ORDER_CANCELLED_STATUS } from '@/lib/webshop-orders/booking-status'
+import { taxedCountryOf } from '@/lib/webshop-orders/country-routing'
 import { upsertWebshopOrders } from '@/lib/webshop-orders/ingest'
 import type { WebshopOrderUpsert } from '@/lib/webshop-orders/types'
 import { createLogger, type Logger } from '@/lib/logger'
@@ -412,21 +413,20 @@ function shipsNothing(order: Pick<ShopifyOrder, 'lineItems'>): boolean {
 
 /**
  * The country stored as webshop_orders.customer_country: the country that
- * decides how the sale is taxed. A goods order takes its shipping
- * (destination) country (crm#1032). An order with nothing to ship (#98) has
- * no destination: for electronically supplied services to a consumer the
- * place of supply is where the customer lives, and the billing address is
- * one of the listed items of evidence for that (art. 24f(a), Implementing
- * Regulation (EU) 282/2011), so it takes the billing country. Never billing
- * for an order with a physical line: billing is not where goods go, and a
- * local pickup (goods, no shipping address) stays null rather than guessed.
+ * decides how the sale is taxed (taxedCountryOf). A goods order takes its
+ * shipping (destination) country (crm#1032). An order with nothing to ship
+ * (#98) takes the billing country. Never billing for an order with a
+ * physical line: a local pickup (goods, no shipping address) stays null
+ * rather than guessed.
  */
 export function orderCountryOf(
   order: Pick<ShopifyOrder, 'shippingAddress' | 'billingAddress' | 'lineItems'>,
 ): string | null {
-  const destination = shippingCountryOf(order)
-  if (destination) return destination
-  return shipsNothing(order) ? isoCountryOf(order.billingAddress) : null
+  return taxedCountryOf({
+    destination: shippingCountryOf(order),
+    billing: isoCountryOf(order.billingAddress),
+    withoutShipping: shipsNothing(order),
+  })
 }
 
 /**

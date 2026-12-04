@@ -724,8 +724,26 @@ describe('buildOrderBookingLines with country rules (crm#1032)', () => {
       expect(resolveBookingWarnings(noCountry())).toEqual([])
       expect(resolveBookingWarnings(noCountry(), { country_account_rules: [] })).toEqual([])
       expect(
-        resolveBookingWarnings({ ...noCountry(), platform: 'woocommerce' }, shopifySettings),
+        resolveBookingWarnings({ ...noCountry(), platform: 'zettle' }, shopifySettings),
       ).toEqual([])
+    })
+
+    it('warns for a WooCommerce order synced on its billing country, and books it as Swedish', () => {
+      // The billing country does not say where the goods went: never routed
+      // to Denmark on it, and unknown in a store that sells abroad.
+      const order = { ...noCountry(), platform: 'woocommerce', customer_country: 'DK', customer_country_taxed: false }
+      expect(resolveBookingWarnings(order, shopifySettings)).toEqual(['country_unknown'])
+      const lines = buildOrderBookingLines({ order, settings: shopifySettings })
+      expect(lineFor(lines, '3001')?.credit_amount).toBe(400)
+      expect(lineFor(lines, '2611')?.credit_amount).toBe(100)
+    })
+
+    it('routes a WooCommerce order the sync read the destination of', () => {
+      const order = { ...noCountry(), platform: 'woocommerce', customer_country: 'DK', customer_country_taxed: true }
+      expect(resolveBookingWarnings(order, shopifySettings)).not.toContain('country_unknown')
+      const lines = buildOrderBookingLines({ order, settings: shopifySettings })
+      expect(lineFor(lines, '3001')).toBeUndefined()
+      expect(lineFor(lines, '2611')).toBeUndefined()
     })
   })
 })

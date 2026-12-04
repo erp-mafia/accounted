@@ -103,7 +103,8 @@ function offersSwedishMode(rule: DraftRule): boolean {
 type LoadState = 'loading' | 'failed' | 'ready'
 
 /**
- * Accounts per destination country for a Shopify store (country_account_rules).
+ * Accounts per destination country for a Shopify or WooCommerce store
+ * (country_account_rules).
  * An order books each VAT bucket on these accounts, in the single dialog's
  * prefill, in bulk booking and in the MCP suggestion; an order to a country
  * outside Sweden without a row is skipped by bulk booking, and one to Sweden

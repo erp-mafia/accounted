@@ -51,6 +51,8 @@ function makeOrder(overrides: Partial<WebshopOrder> = {}): WebshopOrder {
     customer_email: 'anna@example.se',
     customer_orgnr: null,
     customer_country: 'SE',
+    customer_country_taxed: false,
+    customer_address_country: null,
     customer_address_line1: null,
     customer_address_line2: null,
     customer_postal_code: null,
