@@ -149,6 +149,7 @@ describe('POST /api/clients/:companyId/access', () => {
     const { status, body } = await parseJsonResponse<ErrorBody & { error: { details?: { next_at?: string } } }>(response)
     expect(status).toBe(429)
     expect(body.error.code).toBe('RATE_LIMITED')
+    expect(JSON.stringify(body)).toContain('2026-12-10T08:00:00.000Z')
   })
 
   it('answers 409 for a company with nobody to mail and one the byrå pays for, 503 when the mail failed', async () => {

@@ -11,7 +11,7 @@ import { getActiveCompanyId } from '@/lib/company/active-company'
 import { getStripe } from '@/lib/stripe/client'
 import { endCompanySubscriptions, readCompanyStripeRef } from '@/lib/stripe/company-subscription'
 import { releaseByraPaidCompany } from '@/lib/byra-billing/actions'
-import { byraBillingConfigured } from '@/lib/byra-billing/config'
+import { byraPaymentsPossible } from '@/lib/byra-billing/config'
 
 // company.deleted ends the company's bank connections at the bank inline
 // (lib/events/handlers/company-deleted-bank-feed-handler.ts), up to 30 s a
@@ -160,11 +160,11 @@ export async function POST(
   // 3c. A company its byrå pays for leaves the byrå's subscription
   // (lib/byra-billing), on the same terms as 3b: the byrå is not charged for
   // a company nobody can open, and a failure leaves the company visible.
-  // Where byrå billing is off nothing is read, and Stripe is asked only for
-  // a company the byrå pays for: an installation without a Stripe key
-  // deletes as before.
+  // Without Stripe nothing is read (an installation without a Stripe key
+  // deletes as before), and Stripe is asked only for a company the byrå
+  // pays for.
   try {
-    if (byraBillingConfigured()) await releaseByraPaidCompany(service, getStripe, companyId)
+    if (byraPaymentsPossible()) await releaseByraPaidCompany(service, getStripe, companyId)
   } catch (err) {
     log.error("Failed to take the company out of its byrå's subscription before archive", err, { companyId })
     return NextResponse.json(

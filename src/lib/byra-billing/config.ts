@@ -16,6 +16,16 @@ export function byraCompanyPriceId(): string | undefined {
   return process.env.STRIPE_PRICE_BYRA_COMPANY?.trim() || undefined
 }
 
+/**
+ * Whether a byrå may already pay for client companies here: a hosted
+ * installation with Stripe. Wider than byraBillingConfigured on purpose: a
+ * company deleted after the byrå price was taken away still leaves the
+ * byrå's subscription.
+ */
+export function byraPaymentsPossible(): boolean {
+  return !isSelfHosted() && Boolean(process.env.STRIPE_SECRET_KEY)
+}
+
 /** Whether byråer can choose and pay for client companies on this installation. */
 export function byraBillingConfigured(): boolean {
   return !isSelfHosted() && Boolean(process.env.STRIPE_SECRET_KEY) && Boolean(byraCompanyPriceId())

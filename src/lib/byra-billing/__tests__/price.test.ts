@@ -45,6 +45,11 @@ describe('byraPriceFromStripe', () => {
     })
   })
 
+  it('refuses a price billed every few months, or on a divided quantity, rather than show it monthly per company', () => {
+    expect(byraPriceFromStripe(stripePrice({ recurring: { interval: 'month', interval_count: 3, usage_type: 'licensed' } as Stripe.Price.Recurring }))).toBeNull()
+    expect(byraPriceFromStripe(stripePrice({ transform_quantity: { divide_by: 5, round: 'up' } }))).toBeNull()
+  })
+
   it('refuses tiers priced only in fractions of an öre rather than read them as free', () => {
     const fractional = { up_to: null, unit_amount: null, unit_amount_decimal: '19900.5', flat_amount: null, flat_amount_decimal: null } as unknown as Stripe.Price.Tier
     expect(byraPriceFromStripe(stripePrice({ billing_scheme: 'tiered', tiers_mode: 'volume', unit_amount: null, tiers: [fractional] }))).toBeNull()

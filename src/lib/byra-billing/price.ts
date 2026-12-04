@@ -34,14 +34,19 @@ function wholeOre(value: number | null | undefined): number | null {
 
 /**
  * The price as the byrå pages read it, or null when it is not one they can
- * show exactly: not in kronor, not recurring by month or year, a metered or
- * fractional öre amount, or tiers without amounts. Null is shown as "price
+ * show exactly: not in kronor, not recurring every month or every year, a
+ * transformed quantity, a metered or fractional öre amount, or tiers without
+ * amounts. Null is shown as "price
  * could not be read" and nothing is sold, never as a guess.
  */
 export function byraPriceFromStripe(price: Stripe.Price): ByraPrice | null {
   if (price.currency !== 'sek') return null
   const interval = price.recurring?.interval
   if (interval !== 'month' && interval !== 'year') return null
+  // Every third month, or a quantity divided before it is priced, would be
+  // shown as a monthly price per company it is not.
+  if ((price.recurring?.interval_count ?? 1) !== 1) return null
+  if (price.transform_quantity) return null
   if (price.recurring?.usage_type === 'metered') return null
   if (price.billing_scheme === 'tiered') {
     const mode = price.tiers_mode

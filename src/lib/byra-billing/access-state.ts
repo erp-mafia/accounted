@@ -63,10 +63,10 @@ export function clientAccessState(
   // The company's own subscription wins: it pays whatever the byrå chose.
   if (company.ownSubscriptionPays) return { kind: 'company' }
   if (company.payer === 'byra' && subscription?.grantsAccess) return { kind: 'byra', from: subscription.firstChargeAt }
-  if (company.payer === 'company') return { kind: 'requested', requestedAt: company.requestedAt }
   // An agreement, the byrå's open-ended one or the company's own, covers it
-  // whatever the test does: nothing to choose.
+  // whatever the test or an earlier ask says: nothing to choose.
   if (licence.kind === 'agreement' || company.ownAgreement) return { kind: 'agreement' }
+  if (company.payer === 'company') return { kind: 'requested', requestedAt: company.requestedAt }
   if (licence.kind === 'test') return { kind: 'test', endsAt: licence.endsAt }
   return { kind: 'free' }
 }

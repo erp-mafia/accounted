@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type Stripe from 'stripe'
-import type { Logger } from '@/lib/logger'
+import { createLogger, type Logger } from '@/lib/logger'
 import { endPaidGrants, statusGrantsAccess, throwOnWriteError } from '@/lib/stripe/paid-grants'
 import {
   applyTeamSubscription,
@@ -12,7 +12,10 @@ import { sendByraPayRequestMail } from '@/lib/email/send-byra-pay-request'
 import type { ByraPayerChoice } from './access-state'
 import { clientContactEmails } from './client-contacts'
 import { byraCompanyPriceId } from './config'
+import { deferredFirstCharge } from './defer'
 import { readTeamLicence } from './load-access'
+
+const log = createLogger('byra-billing/actions')
 
 /**
  * What a byrå's owner or admin does with a client company's full access:
@@ -25,8 +28,6 @@ import { readTeamLicence } from './load-access'
 /** A pause between two asks to the same company to pay, like the byrå's bank switch nudge. */
 export const PAY_REQUEST_PAUSE_DAYS = 7
 
-/** Stripe's floor for a trial end set by Checkout is 48 hours ahead; one hour of margin on top. */
-const STRIPE_MIN_TRIAL_END_MS = 49 * 3600 * 1000
 
 /** Statuses after which a subscription never charges again. */
 const ENDED_STATUSES = new Set(['canceled', 'incomplete_expired'])
@@ -111,8 +112,41 @@ async function liveTeamSubscription(
     }
   }
   if (!row?.stripe_customer_id) return null
-  const { data } = await stripe.subscriptions.list({ customer: row.stripe_customer_id, limit: 20 })
-  return data.find((sub) => sub.metadata?.team_id === teamId && !ENDED_STATUSES.has(sub.status)) ?? null
+  for await (const sub of stripe.subscriptions.list({ customer: row.stripe_customer_id, limit: 100 })) {
+    if (sub.metadata?.team_id === teamId && !ENDED_STATUSES.has(sub.status)) return sub
+  }
+  return null
+}
+
+/**
+ * The byrå's one Stripe customer. Made with a key and parameters that are the
+ * team's alone, so two first activations at the same moment (two admins, two
+ * tabs) get the same customer from Stripe and every checkout of the byrå
+ * lands on it; the person's email is added after. The mirror keeps the first
+ * customer written. Throws on a Stripe error or a failed write.
+ */
+async function claimByraCustomer(
+  service: SupabaseClient,
+  stripe: Stripe,
+  input: { teamId: string; teamName: string; email: string | null },
+): Promise<string> {
+  const customer = await stripe.customers.create(
+    { name: input.teamName, metadata: { team_id: input.teamId } },
+    { idempotencyKey: `byra-customer-${input.teamId}` },
+  )
+  if (input.email && !customer.email) {
+    // Where Stripe sends the receipts until Checkout asks; a failure only leaves it for Checkout.
+    await stripe.customers.update(customer.id, { email: input.email }).catch((err) => {
+      log.warn('byrå customer email not set', { teamId: input.teamId, error: err instanceof Error ? err.message : String(err) })
+    })
+  }
+  throwOnWriteError(
+    'team_subscriptions',
+    await service
+      .from('team_subscriptions')
+      .upsert({ team_id: input.teamId, stripe_customer_id: customer.id }, { onConflict: 'team_id', ignoreDuplicates: true }),
+  )
+  return (await readTeamSubscription(service, input.teamId))?.stripe_customer_id ?? customer.id
 }
 
 export type ActivateResult =
@@ -179,25 +213,10 @@ export async function activateByraPays(service: SupabaseClient, stripe: Stripe, 
   // incomplete first payment): no company is added to it until it does.
   if (live) return { ok: false, reason: 'payment_due' }
 
-  let customerId = row?.stripe_customer_id ?? null
-  if (!customerId) {
-    // Keyed on the team and the person: the same first activation sent twice
-    // (two tabs, a double press) gets the one customer, not one each. Stripe
-    // answers a key with the parameters it was first used with, so the
-    // person is in it: another admin's email would be refused.
-    const customer = await stripe.customers.create(
-      { name: teamName, email: input.userEmail ?? undefined, metadata: { team_id: teamId } },
-      { idempotencyKey: `byra-customer-${teamId}-${userId}` },
-    )
-    customerId = customer.id
-    throwOnWriteError(
-      'team_subscriptions',
-      await service.from('team_subscriptions').upsert({ team_id: teamId, stripe_customer_id: customerId }, { onConflict: 'team_id' }),
-    )
-  }
+  const customerId = row?.stripe_customer_id ?? (await claimByraCustomer(service, stripe, { teamId, teamName, email: input.userEmail }))
 
-  const testEndMs = licence.kind === 'test' ? new Date(licence.endsAt).getTime() : null
-  const trialEnd = testEndMs && testEndMs - Date.now() > STRIPE_MIN_TRIAL_END_MS ? Math.floor(testEndMs / 1000) : undefined
+  const firstCharge = licence.kind === 'test' ? deferredFirstCharge(licence.endsAt) : null
+  const trialEnd = firstCharge ? Math.floor(new Date(firstCharge).getTime() / 1000) : undefined
 
   const session = await stripe.checkout.sessions.create({
     mode: 'subscription',
@@ -213,8 +232,11 @@ export async function activateByraPays(service: SupabaseClient, stripe: Stripe, 
     // team_id routes the completion to the byrå (subscription-sync.ts);
     // never company_id, which would read as a company's own subscription.
     metadata: { team_id: teamId, activate_company_id: companyId, chosen_by: userId },
+    // activate_company_id on the subscription too: until that company is
+    // added, its first company is on its way (team-subscription.ts), however
+    // late Stripe delivers the completion.
     subscription_data: {
-      metadata: { team_id: teamId },
+      metadata: { team_id: teamId, activate_company_id: companyId },
       ...(trialEnd ? { trial_end: trialEnd } : {}),
     },
     locale: input.locale,
@@ -251,9 +273,12 @@ export async function stopByraPays(
   } catch (err) {
     // Stripe still charges for the company: the choice comes back, so the
     // byrå sees it and can stop it again.
+    // A choice made for the company meanwhile (an ask to pay) stays.
     throwOnWriteError(
       'byra_company_payers',
-      await service.from('byra_company_payers').upsert({ ...previous, updated_at: new Date().toISOString() }, { onConflict: 'company_id' }),
+      await service
+        .from('byra_company_payers')
+        .upsert({ ...previous, updated_at: new Date().toISOString() }, { onConflict: 'company_id', ignoreDuplicates: true }),
     )
     throw err
   }
@@ -309,7 +334,7 @@ export async function requestCompanyPays(
     byraName: teamName,
     requesterId: userId,
     recipients,
-    chargeFrom: licence.kind === 'test' ? licence.endsAt : null,
+    chargeFrom: licence.kind === 'test' ? deferredFirstCharge(licence.endsAt) : null,
     reminder: keepChoice,
     log,
   }).catch((err) => {
@@ -347,7 +372,7 @@ export async function readByraPayRequest(
   const licence = await readTeamLicence(service, payer.team_id)
   // An open-ended agreement covers the company: the ask no longer holds.
   if (licence.kind === 'agreement') return null
-  return { teamName: teamRow.name, chargeFrom: licence.kind === 'test' ? licence.endsAt : null }
+  return { teamName: teamRow.name, chargeFrom: licence.kind === 'test' ? deferredFirstCharge(licence.endsAt) : null }
 }
 
 /**

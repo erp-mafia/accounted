@@ -6,12 +6,14 @@ import { PageHeader } from '@/components/ui/page-header'
 import { LIST_BLEED_CLASS, TD_CLASS, TH_CLASS } from '@/components/ui/dry-table-classes'
 import { loadByraStripeView } from '@/lib/byra-billing/billing-page'
 import { byraBillingConfigured } from '@/lib/byra-billing/config'
-import { byraPriceIdFor, loadByraAccess } from '@/lib/byra-billing/load-access'
+import { byraPriceIdFor, loadByraAccess, teamSubscriptionOpen } from '@/lib/byra-billing/load-access'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { byraPriceIsFlat, byraTotalOre, byraUnitOreAt, loadByraPrice } from '@/lib/byra-billing/price'
 import { getByraMembership } from '@/lib/clients/fetch-client-overview'
 import { getStripe } from '@/lib/stripe/client'
 import { createServiceClient } from '@/lib/supabase/server'
-import { cn, formatDate, formatDateLong, formatKronor } from '@/lib/utils'
+import { chunk, cn, formatDate, formatDateLong, formatKronor } from '@/lib/utils'
 import { getDashboardAuthContext } from '../../request-context'
 import { ChangeCardButton, StopPayingButton } from './ByraBillingActions'
 
@@ -35,28 +37,36 @@ export default async function ByraBillingPage() {
   const locale = await getLocale()
   const service = createServiceClient()
 
-  const { data: companyRows, error: companiesError } = await service
-    .from('companies')
-    .select('id, name')
-    .eq('team_id', membership.teamId)
-    .is('archived_at', null)
-  if (companiesError) throw new Error(`companies read failed: ${companiesError.message}`)
-  const companies = (companyRows ?? []) as Array<{ id: string; name: string }>
+  const companies = await fetchAllRows<{ id: string; name: string }>(({ from, to }) =>
+    service
+      .from('companies')
+      .select('id, name')
+      .eq('team_id', membership.teamId)
+      .is('archived_at', null)
+      .order('id', { ascending: true })
+      .range(from, to),
+  )
   const ids = companies.map((c) => c.id)
-  const { data: settingsRows, error: settingsError } = ids.length
-    ? await service.from('company_settings').select('company_id, company_name').in('company_id', ids)
-    : { data: [], error: null }
-  if (settingsError) throw new Error(`company_settings read failed: ${settingsError.message}`)
+  // Read in slices: a byrå with many clients would pass the URL's length and
+  // the rows one read answers.
+  const settingsRows: Array<{ company_id: string; company_name: string | null }> = []
+  for (const slice of chunk(ids, ID_READ_CHUNK)) {
+    const { data, error } = await service.from('company_settings').select('company_id, company_name').in('company_id', slice)
+    if (error) throw new Error(`company_settings read failed: ${error.message}`)
+    settingsRows.push(...((data ?? []) as typeof settingsRows))
+  }
   const displayName = new Map(companies.map((c) => [c.id, c.name]))
-  for (const row of (settingsRows ?? []) as Array<{ company_id: string; company_name: string | null }>) {
+  for (const row of settingsRows) {
     if (row.company_name?.trim()) displayName.set(row.company_id, row.company_name.trim())
   }
   const byName = (a: string, b: string) => (displayName.get(a) ?? '').localeCompare(displayName.get(b) ?? '', 'sv')
 
   const access = await loadByraAccess(service, membership.teamId, ids)
   // An open-ended agreement is paid outside the app: nothing here to show,
-  // unless the byrå still has a subscription of its own to see and stop.
-  if (access.licence.kind === 'agreement' && !access.subscription?.grantsAccess) redirect('/clients')
+  // unless the byrå still has a subscription of its own to see and stop,
+  // behind on a payment included.
+  const subscriptionOpen = teamSubscriptionOpen(access.subscriptionRow)
+  if (access.licence.kind === 'agreement' && !subscriptionOpen) redirect('/clients')
   const priceId = byraPriceIdFor(access.subscriptionRow)
   const [price, stripeView] = await Promise.all([
     priceId ? loadByraPrice(getStripe(), priceId) : Promise.resolve(null),
@@ -69,11 +79,7 @@ export default async function ByraBillingPage() {
   // byrå can stop paying twice).
   // Listed while the subscription has not ended, a failed payment included:
   // the byrå sees what it is charged for and can stop it.
-  const subscriptionStatus = access.subscriptionRow?.stripe_subscription_id ? access.subscriptionRow.status : null
-  const paid =
-    subscriptionStatus && !['canceled', 'incomplete_expired'].includes(subscriptionStatus)
-      ? ids.filter((id) => access.companies.get(id)?.payer === 'byra').sort(byName)
-      : []
+  const paid = subscriptionOpen ? ids.filter((id) => access.companies.get(id)?.payer === 'byra').sort(byName) : []
   const paidSet = new Set(paid)
   const paying = idsIn('company').filter((id) => !paidSet.has(id))
   const requested = idsIn('requested')

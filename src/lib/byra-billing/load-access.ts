@@ -62,13 +62,21 @@ export async function readTeamLicence(service: SupabaseClient, teamId: string, n
 }
 
 /**
+ * The byrå has a subscription that has not ended: live, or behind on a
+ * payment (past_due, unpaid), so there is still a card to change and
+ * companies it is charged for to stop.
+ */
+export function teamSubscriptionOpen(row: TeamSubscriptionRow | null): boolean {
+  return Boolean(row?.stripe_subscription_id && row.status && !['canceled', 'incomplete_expired'].includes(row.status))
+}
+
+/**
  * The price the byrå pays per company: its own subscription's while that has
  * not ended (a byrå keeps the price it subscribed on), else the byrå price a
  * new checkout sells. Undefined where byrå billing is off.
  */
 export function byraPriceIdFor(row: TeamSubscriptionRow | null): string | undefined {
-  const current = row?.stripe_subscription_id && row.status && !['canceled', 'incomplete_expired'].includes(row.status)
-  return (current && row?.stripe_price_id) || byraCompanyPriceId()
+  return (teamSubscriptionOpen(row) && row?.stripe_price_id) || byraCompanyPriceId()
 }
 
 /** The facts the states read off the byrå's subscription mirror. */

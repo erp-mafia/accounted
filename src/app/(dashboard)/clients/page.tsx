@@ -7,7 +7,7 @@ import { PageHeader } from '@/components/ui/page-header'
 import { switchCampaign, switchDaysLeft } from '@/lib/bank-feed/switch-campaign'
 import { hasFullAccess } from '@/lib/byra-billing/access-state'
 import { byraBillingConfigured } from '@/lib/byra-billing/config'
-import { byraPriceIdFor, loadByraAccess } from '@/lib/byra-billing/load-access'
+import { byraPriceIdFor, loadByraAccess, teamSubscriptionOpen } from '@/lib/byra-billing/load-access'
 import { loadByraPrice } from '@/lib/byra-billing/price'
 import { byraPriceView, type ClientsAccessView } from '@/lib/byra-billing/view'
 import { fetchClientOverview } from '@/lib/clients/fetch-client-overview'
@@ -62,6 +62,7 @@ export default async function ClientsPage({
   // column out rather than failing the client list.
   const locale = await getLocale()
   let access: ClientsAccessView | null = null
+  let subscriptionOpen = false
   if (byraBillingConfigured()) {
     try {
       const overviewAccess = await loadByraAccess(
@@ -72,6 +73,7 @@ export default async function ClientsPage({
       // An open-ended agreement has nothing to choose: no column, no price to ask Stripe for.
       const priceId = byraPriceIdFor(overviewAccess.subscriptionRow)
       const price = overviewAccess.licence.kind === 'agreement' || !priceId ? null : await loadByraPrice(getStripe(), priceId)
+      subscriptionOpen = teamSubscriptionOpen(overviewAccess.subscriptionRow)
       access = {
         licence: overviewAccess.licence,
         companies: Object.fromEntries(overviewAccess.companies),
@@ -85,8 +87,9 @@ export default async function ClientsPage({
     }
   }
   const showAccess = access !== null && access.licence.kind !== 'agreement'
-  // Under an agreement too, while the byrå still has a subscription of its own to see and stop.
-  const showBillingLink = canCreate && access !== null && (showAccess || access.subscriptionLive)
+  // Under an agreement too, while the byrå still has a subscription of its
+  // own to see and stop, behind on a payment included.
+  const showBillingLink = canCreate && access !== null && (showAccess || subscriptionOpen)
   const fullCount = access ? Object.values(access.companies).filter((c) => hasFullAccess(c.state, access.licence)).length : 0
   const paidAmount =
     access?.price && access.paidCount > 0

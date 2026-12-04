@@ -46,7 +46,7 @@ const byraBillingOnMock = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/byra-billing/actions', () => ({
   releaseByraPaidCompany: (...args: unknown[]) => releaseByraMock(...args),
 }))
-vi.mock('@/lib/byra-billing/config', () => ({ byraBillingConfigured: () => byraBillingOnMock() }))
+vi.mock('@/lib/byra-billing/config', () => ({ byraPaymentsPossible: () => byraBillingOnMock() }))
 
 import { createServiceClient } from '@/lib/supabase/server'
 import { requireAuth } from '@/lib/auth/require-auth'
@@ -496,7 +496,7 @@ describe('POST /api/company/[id]/delete: the company subscription', () => {
     expect(releaseByraMock.mock.invocationCallOrder[0]).toBeLessThan(updateSpies.companies.mock.invocationCallOrder[0])
   })
 
-  it('reads nothing of byrå billing where it is off', async () => {
+  it('reads nothing of byrå billing without Stripe', async () => {
     byraBillingOnMock.mockReturnValue(false)
     const { updateSpies } = ownerOfAcme()
 

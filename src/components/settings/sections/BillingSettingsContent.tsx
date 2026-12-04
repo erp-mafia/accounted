@@ -321,8 +321,14 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
         // itself is told about the byrå instead, so it counts no trial days.
         const msLeft = trialEndsAt && !byraRequest ? new Date(trialEndsAt).getTime() - Date.now() : null
         const daysLeft = msLeft !== null ? Math.max(0, Math.ceil(msLeft / 86_400_000)) : null
-        // The byrå's test defers the first charge as a trial does (billing/checkout).
-        const chargeFrom = byraRequest?.chargeFrom ?? trialEndsAt
+        // The byrå's test defers the first charge as a trial does, and
+        // checkout waits for the later of the two (billing/checkout).
+        const chargeFrom =
+          byraRequest?.chargeFrom && trialEndsAt
+            ? new Date(byraRequest.chargeFrom).getTime() > new Date(trialEndsAt).getTime()
+              ? byraRequest.chargeFrom
+              : trialEndsAt
+            : (byraRequest?.chargeFrom ?? trialEndsAt)
         const msToCharge = chargeFrom ? new Date(chargeFrom).getTime() - Date.now() : null
         const chargeDeferred = msToCharge !== null && msToCharge > DEFER_THRESHOLD_MS
         const firstChargeAt = typeof d.firstChargeAt === 'string' ? d.firstChargeAt : null

@@ -83,14 +83,20 @@ function stripeMock(live: Stripe.Subscription | null) {
     if (!live) throw Object.assign(new Error('No such subscription'), { code: 'resource_missing' })
     return live
   })
-  const list = vi.fn(async () => ({ data: live ? [live] : [] }))
+  // Read page after page (for await), as Stripe's list is.
+  const list = vi.fn(() => ({
+    async *[Symbol.asyncIterator]() {
+      if (live) yield live
+    },
+  }))
   const update = vi.fn(async (_id: string, params: { items: Array<{ quantity: number }> }) => subscription(live?.status ?? 'active', params.items[0]!.quantity))
   const cancel = vi.fn(async () => subscription('canceled'))
   const customersCreate = vi.fn(async () => ({ id: 'cus_new' }))
   const sessionsCreate = vi.fn(async () => ({ url: 'https://checkout.stripe.test/s' }))
+  const customersUpdate = vi.fn(async () => ({}))
   const stripe = {
     subscriptions: { retrieve, list, update, cancel },
-    customers: { create: customersCreate, update: vi.fn() },
+    customers: { create: customersCreate, update: customersUpdate },
     checkout: { sessions: { create: sessionsCreate } },
   } as unknown as Stripe
   return { stripe, retrieve, update, cancel, customersCreate, sessionsCreate }
@@ -151,7 +157,8 @@ describe('activateByraPays', () => {
     const { db, writes } = world()
     const { stripe, customersCreate, sessionsCreate } = stripeMock(null)
     expect(await activateByraPays(db, stripe, ACTIVATE)).toEqual({ ok: true, kind: 'checkout', url: 'https://checkout.stripe.test/s' })
-    expect(customersCreate).toHaveBeenCalledWith({ name: 'Byrån AB', email: 'agare@byran.se', metadata: { team_id: TEAM } }, expect.anything())
+    // The team's alone, so two admins at once get the one customer; the person's email after.
+    expect(customersCreate).toHaveBeenCalledWith({ name: 'Byrån AB', metadata: { team_id: TEAM } }, { idempotencyKey: `byra-customer-${TEAM}` })
     expect(writes).toContainEqual(expect.objectContaining({ table: 'team_subscriptions', row: { team_id: TEAM, stripe_customer_id: 'cus_new' } }))
     const params = (sessionsCreate.mock.calls[0] as unknown[])[0] as Record<string, unknown> & { metadata: Record<string, string>; subscription_data: Record<string, unknown> }
     expect(params).toMatchObject({
@@ -164,17 +171,17 @@ describe('activateByraPays', () => {
     })
     // Never a company id: the webhook would read it as the company's own subscription.
     expect(params.metadata).not.toHaveProperty('company_id')
-    expect(params.subscription_data).toEqual({ metadata: { team_id: TEAM }, trial_end: Date.parse('2026-12-31T22:59:59.000Z') / 1000 })
+    expect(params.subscription_data).toEqual({ metadata: { team_id: TEAM, activate_company_id: B }, trial_end: Date.parse('2026-12-31T22:59:59.000Z') / 1000 })
     // Nothing is chosen until the card is in.
     expect(writes.some((w) => w.table === 'byra_company_payers')).toBe(false)
   })
 
-  it('charges at checkout once the test ends within two days', async () => {
+  it("waits for Stripe's earliest allowed charge when the test ends within two days, never charging days it covers", async () => {
     const { db } = world({ licence: [{ team_id: TEAM, source: 'manual', capability_key: 'ai', expires_at: '2026-12-04T12:00:00.000Z' }] })
     const { stripe, sessionsCreate } = stripeMock(null)
     await activateByraPays(db, stripe, ACTIVATE)
     const params = (sessionsCreate.mock.calls[0] as unknown[])[0] as { subscription_data: Record<string, unknown> }
-    expect(params.subscription_data).toEqual({ metadata: { team_id: TEAM } })
+    expect(params.subscription_data).toEqual({ metadata: { team_id: TEAM, activate_company_id: B }, trial_end: Math.floor((NOW + 49 * 3600 * 1000) / 1000) })
   })
 
   it('adds nothing to a subscription whose payment has failed', async () => {
@@ -202,7 +209,7 @@ describe('activateByraPays', () => {
     const { db } = world()
     const { stripe, customersCreate } = stripeMock(null)
     await activateByraPays(db, stripe, ACTIVATE)
-    expect(customersCreate).toHaveBeenCalledWith(expect.anything(), { idempotencyKey: `byra-customer-${TEAM}-${BYRA_OWNER}` })
+    expect(customersCreate).toHaveBeenCalledWith(expect.anything(), { idempotencyKey: `byra-customer-${TEAM}` })
   })
 
   it('pays for nothing an open-ended agreement already covers', async () => {

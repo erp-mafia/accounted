@@ -94,6 +94,8 @@ describe('clientAccessState', () => {
     expect(clientAccessState({ kind: 'agreement' }, null, NOTHING)).toEqual({ kind: 'agreement' })
     expect(clientAccessState(NONE, null, { ...NOTHING, ownAgreement: true })).toEqual({ kind: 'agreement' })
     expect(clientAccessState(TEST, null, { ...NOTHING, ownAgreement: true })).toEqual({ kind: 'agreement' })
+    // An agreement given after an ask covers the company: the ask no longer matters.
+    expect(clientAccessState(NONE, null, { ...NOTHING, payer: 'company', ownAgreement: true })).toEqual({ kind: 'agreement' })
   })
 })
 
