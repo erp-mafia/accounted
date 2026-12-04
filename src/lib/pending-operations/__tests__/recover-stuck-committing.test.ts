@@ -48,7 +48,7 @@ function createCapturingSupabase() {
         }
         return chain
       }
-    for (const method of ['select', 'update', 'eq', 'lt', 'order', 'range', 'maybeSingle']) {
+    for (const method of ['select', 'update', 'eq', 'lt', 'in', 'is', 'order', 'range', 'maybeSingle']) {
       chain[method] = vi.fn(record(method))
     }
     chain.then = (resolve: (v: unknown) => unknown) => Promise.resolve(result).then(resolve)
@@ -117,6 +117,37 @@ describe('buildRecoveryUpdate', () => {
       stuck_since: row.updated_at,
       swept_at: '2026-07-22T02:30:00.000Z',
     })
+  })
+
+  it('finalizes a batch cut off part way to failed_partial, saying what stands and what is left', () => {
+    const row = makeRow({ operation_type: 'reconciliation_match' })
+    const update = buildRecoveryUpdate(
+      row,
+      {
+        evidence: 'reconciliation_pairs_partly_linked',
+        message: 'The approval was cut off part way: 2 of the 3 pairs stand linked.',
+        detail: { pair_count: 3, linked_pair_count: 2, open_pairs: [{ external_ids: ['tx-3'], journal_entry_ids: ['je-3'] }] },
+      },
+      '2026-07-22T02:30:00.000Z',
+    )
+
+    expect(update.status).toBe('failed_partial')
+    expect(update.resolved_at).toBe('2026-07-22T02:30:00.000Z')
+    expect(update.result_data).toEqual({
+      error: 'The approval was cut off part way: 2 of the 3 pairs stand linked.',
+      reason: 'stuck_committing',
+      recovery: {
+        reason: 'stuck_committing',
+        evidence: 'reconciliation_pairs_partly_linked',
+        stuck_since: row.updated_at,
+        swept_at: '2026-07-22T02:30:00.000Z',
+        pair_count: 3,
+        linked_pair_count: 2,
+        open_pairs: [{ external_ids: ['tx-3'], journal_entry_ids: ['je-3'] }],
+      },
+    })
+    // Never the no-trace outcome.
+    expect(update.result_data.outcome_unknown).toBeUndefined()
   })
 
   it('marks the outcome unknown when no evidence exists, never rejected or pending', () => {
@@ -241,6 +272,100 @@ describe('findPostedEvidence', () => {
     expect(captures).toHaveLength(0)
   })
 
+  describe('reconciliation_match: the staged pairs, linked one after another in one request', () => {
+    const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+    const CASH = uuid(999)
+    // Two rows one verifikat each, then one row split over two verifikat: the
+    // shapes the use_proposals path stages.
+    const PAIRS = [
+      { external_ids: [uuid(1)], journal_entry_ids: [uuid(101)] },
+      { external_ids: [uuid(2)], journal_entry_ids: [uuid(102)] },
+      {
+        external_ids: [uuid(3)],
+        journal_entry_ids: [uuid(103), uuid(104)],
+        allocations: [{ journal_entry_id: uuid(103), amount: 100 }, { journal_entry_id: uuid(104), amount: 50 }],
+      },
+    ]
+    const batchRow = () =>
+      makeRow({ operation_type: 'reconciliation_match', params: { account_key: `bank:${CASH}`, pairs: PAIRS } })
+
+    it('every pair linked as staged is positive evidence', async () => {
+      const { supabase, captures, enqueue } = createCapturingSupabase()
+      enqueue({
+        data: [
+          { id: uuid(1), journal_entry_id: uuid(101) },
+          { id: uuid(2), journal_entry_id: uuid(102) },
+          { id: uuid(3), journal_entry_id: null },
+        ],
+      })
+      enqueue({
+        data: [
+          { id: uuid(501), transaction_id: uuid(3), journal_entry_id: uuid(103) },
+          { id: uuid(502), transaction_id: uuid(3), journal_entry_id: uuid(104) },
+        ],
+      })
+
+      expect(await findPostedEvidence(supabase, batchRow())).toBe('reconciliation_pairs_linked')
+      expect(captures.map((c) => c.target)).toEqual(['transactions', 'transaction_voucher_links'])
+      expect(captures[0].filters).toEqual(
+        expect.arrayContaining([
+          { method: 'eq', args: ['company_id', 'company-1'] },
+          { method: 'in', args: ['id', [uuid(1), uuid(2), uuid(3)]] },
+        ]),
+      )
+    })
+
+    it('a batch cut off part way is partial: the linked count and the pairs that are not, never "no trace"', async () => {
+      const { supabase, enqueue } = createCapturingSupabase()
+      // The first two pairs linked, the request stopped before the split.
+      enqueue({
+        data: [
+          { id: uuid(1), journal_entry_id: uuid(101) },
+          { id: uuid(2), journal_entry_id: uuid(102) },
+          { id: uuid(3), journal_entry_id: null },
+        ],
+      })
+      enqueue({ data: [] })
+
+      const evidence = await findPostedEvidence(supabase, batchRow())
+
+      expect(evidence).toMatchObject({
+        evidence: 'reconciliation_pairs_partly_linked',
+        detail: {
+          account_key: `bank:${CASH}`,
+          pair_count: 3,
+          linked_pair_count: 2,
+          open_pairs: [{ external_ids: [uuid(3)], journal_entry_ids: [uuid(103), uuid(104)] }],
+        },
+      })
+      expect((evidence as { message: string }).message).toMatch(/2 of the 3 pairs stand linked/)
+    })
+
+    it('nothing linked is no evidence: the outcome stays unknown', async () => {
+      const { supabase, enqueue } = createCapturingSupabase()
+      enqueue({ data: PAIRS.map((p) => ({ id: p.external_ids[0], journal_entry_id: null })) })
+      enqueue({ data: [] })
+
+      expect(await findPostedEvidence(supabase, batchRow())).toBeNull()
+    })
+
+    it('params that are not staged pairs say nothing, without a read', async () => {
+      const { supabase, captures } = createCapturingSupabase()
+
+      for (const params of [{ account_key: `bank:${CASH}` }, { pairs: PAIRS }, { account_key: `bank:${CASH}`, pairs: [{ external_ids: ['x'] }] }]) {
+        expect(await findPostedEvidence(supabase, makeRow({ operation_type: 'reconciliation_match', params }))).toBeNull()
+      }
+      expect(captures).toHaveLength(0)
+    })
+
+    it('a failed read throws, so the sweep leaves the row for its next run', async () => {
+      const { supabase, enqueue } = createCapturingSupabase()
+      enqueue({ error: { message: 'connection reset' } })
+
+      await expect(findPostedEvidence(supabase, batchRow())).rejects.toThrow(/connection reset/)
+    })
+  })
+
   it('throws on probe errors so the caller skips instead of rejecting', async () => {
     const { supabase, enqueue } = createCapturingSupabase()
     enqueue({ error: { message: 'connection reset' } })
@@ -277,7 +402,7 @@ describe('recoverStuckCommittingOperations', () => {
 
     const summary = await recoverStuckCommittingOperations(supabase, { log, now })
 
-    expect(summary).toEqual({ scanned: 2, committed: 1, unknown: 1, skipped: 0 })
+    expect(summary).toEqual({ scanned: 2, committed: 1, partial: 0, unknown: 1, skipped: 0 })
 
     // Listing: status CAS filter + threshold on updated_at (the claim
     // timestamp, bumped by the updated_at trigger on the pending->committing
@@ -339,6 +464,57 @@ describe('recoverStuckCommittingOperations', () => {
     })
   })
 
+  it('closes a match batch cut off part way as failed_partial with a CAS, logged as an error', async () => {
+    const { supabase, captures, enqueue } = createCapturingSupabase()
+    const { log, calls } = createLogSpy()
+    const tx = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+    const je = (n: number) => `00000000-0000-4000-8000-${String(1000 + n).padStart(12, '0')}`
+    const pairs = [1, 2, 3, 4].map((n) => ({ external_ids: [tx(n)], journal_entry_ids: [je(n)] }))
+
+    enqueue({
+      data: [
+        makeRow({
+          id: 'op-batch',
+          operation_type: 'reconciliation_match',
+          params: { account_key: `bank:${tx(999)}`, pairs },
+        }),
+      ],
+    })
+    // Three of four rows linked when the request was stopped.
+    enqueue({
+      data: [
+        { id: tx(1), journal_entry_id: je(1) },
+        { id: tx(2), journal_entry_id: je(2) },
+        { id: tx(3), journal_entry_id: je(3) },
+        { id: tx(4), journal_entry_id: null },
+      ],
+    })
+    enqueue({ data: [] }) // transaction_voucher_links
+    enqueue({ data: { id: 'op-batch' } }) // CAS finalize
+
+    const summary = await recoverStuckCommittingOperations(supabase, { log })
+
+    expect(summary).toEqual({ scanned: 1, committed: 0, partial: 1, unknown: 0, skipped: 0 })
+    const write = captures.at(-1)!
+    expect(write.target).toBe('pending_operations')
+    expect(write.payload).toMatchObject({
+      status: 'failed_partial',
+      result_data: {
+        reason: 'stuck_committing',
+        recovery: { evidence: 'reconciliation_pairs_partly_linked', pair_count: 4, linked_pair_count: 3, open_pairs: [pairs[3]] },
+      },
+    })
+    expect(write.filters).toEqual(
+      expect.arrayContaining([
+        { method: 'eq', args: ['id', 'op-batch'] },
+        { method: 'eq', args: ['status', 'committing'] },
+      ]),
+    )
+    const line = calls.find((c) => c.args[0] === 'pending_op_recovery')!
+    expect(line.level).toBe('error')
+    expect(line.args[1]).toMatchObject({ outcome: 'failed_partial', evidence: 'reconciliation_pairs_partly_linked' })
+  })
+
   it('skips a row when the evidence probe fails, leaving it for the next run', async () => {
     const { supabase, captures, enqueue } = createCapturingSupabase()
     const { log, calls } = createLogSpy()
@@ -356,7 +532,7 @@ describe('recoverStuckCommittingOperations', () => {
 
     const summary = await recoverStuckCommittingOperations(supabase, { log })
 
-    expect(summary).toEqual({ scanned: 1, committed: 0, unknown: 0, skipped: 1 })
+    expect(summary).toEqual({ scanned: 1, committed: 0, partial: 0, unknown: 0, skipped: 1 })
     // No terminal write was attempted: only the listing + the failed probe.
     expect(captures.filter((c) => c.payload !== undefined)).toHaveLength(0)
     const line = calls.find((c) => c.args[0] === 'pending_op_recovery')
@@ -400,7 +576,7 @@ describe('recoverStuckCommittingOperations', () => {
 
     const summary = await recoverStuckCommittingOperations(supabase, { log })
 
-    expect(summary).toEqual({ scanned: 1, committed: 0, unknown: 0, skipped: 1 })
+    expect(summary).toEqual({ scanned: 1, committed: 0, partial: 0, unknown: 0, skipped: 1 })
     const line = calls.find((c) => c.args[0] === 'pending_op_recovery')
     expect((line?.args[1] as Record<string, unknown>).outcome).toBe('lost_cas')
   })
@@ -413,6 +589,6 @@ describe('recoverStuckCommittingOperations', () => {
 
     const summary = await recoverStuckCommittingOperations(supabase, { log })
 
-    expect(summary).toEqual({ scanned: 0, committed: 0, unknown: 0, skipped: 0 })
+    expect(summary).toEqual({ scanned: 0, committed: 0, partial: 0, unknown: 0, skipped: 0 })
   })
 })

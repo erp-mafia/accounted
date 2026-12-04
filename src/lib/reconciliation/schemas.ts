@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { MAX_BANK_ROW_SPLIT, MAX_LINK_REQUEST_ENTRIES } from './limits'
+import { MAX_BANK_ROW_SPLIT, MAX_LINK_REQUEST_ENTRIES, MAX_LINK_REQUEST_PAIRS } from './limits'
 
 /**
  * Shared shapes for the account-keyed reconciliation surface.
@@ -63,7 +63,7 @@ export const ReconciliationPairSchema = z
 export const reconciliationLinksBodyFields = {
   pairs: z
     .array(ReconciliationPairSchema)
-    .max(200)
+    .max(MAX_LINK_REQUEST_PAIRS)
     .refine(
       (pairs) => pairs.reduce((sum, p) => sum + p.journal_entry_ids.length, 0) <= MAX_LINK_REQUEST_ENTRIES,
       { message: `Högst ${MAX_LINK_REQUEST_ENTRIES} verifikat per anrop, sammanlagt över alla par.` },

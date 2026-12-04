@@ -605,6 +605,8 @@ import { getAccountStatus } from '@/lib/reconciliation/service'
 import { listAccountItems } from '@/lib/reconciliation/items'
 import { matchPairs, type SkippedPair } from '@/lib/reconciliation/actions'
 import { describeMatchPairs, type MatchPairsPreview } from '@/lib/reconciliation/pair-preview'
+import { oneApprovalBatch } from '@/lib/reconciliation/approval-batch'
+import { MAX_LINK_REQUEST_PAIRS } from '@/lib/reconciliation/limits'
 import { signOffAccount } from '@/lib/reconciliation/signoff'
 import { bookResidualAndLink, RESIDUAL_MAX_AMOUNT } from '@/lib/reconciliation/residual'
 import {
@@ -18007,9 +18009,9 @@ export const tools: McpTool[] = [
       // No host enforces inputSchema: a pair without both id arrays used to
       // crash the engine ("Cannot read properties of undefined"). The same
       // schema as the dashboard and v1 links routes, so the limits are one
-      // definition too (lib/reconciliation/limits.ts): at most 200 pairs and
-      // MAX_LINK_REQUEST_ENTRIES verifikat in all, which also bounds the
-      // ledger reads a stage-time dry run makes.
+      // definition too (lib/reconciliation/limits.ts): at most
+      // MAX_LINK_REQUEST_PAIRS pairs and MAX_LINK_REQUEST_ENTRIES verifikat in
+      // all, which also bounds the ledger reads a stage-time dry run makes.
       const pairsCheck = reconciliationLinksBodyFields.pairs.safeParse(rawPairs)
       if (!pairsCheck.success) {
         throw fieldValidationError('Invalid pairs', zodFieldIssues(pairsCheck.error, rawPairs).map((issue) => ({
@@ -18073,10 +18075,6 @@ export const tools: McpTool[] = [
         // what is left after all of them (0 when the rows explain it all).
         remainderByEntry.set(a.journal_entry_id, typeof a.remainder_amount === 'number' ? a.remainder_amount : 0)
       }
-      const remainders = Array.from(remainderByEntry, ([journal_entry_id, remainder_amount]) => ({
-        journal_entry_id,
-        remainder_amount,
-      })).filter((r) => r.remainder_amount !== 0)
       for (const [journalEntryId, externalIds] of rowsByEntry) {
         resolvedPairs.push({
           external_ids: externalIds,
@@ -18128,6 +18126,27 @@ export const tools: McpTool[] = [
             )
       }
 
+      // The proposals, applied at once, were one batch however many there
+      // were, and an approval larger than its request could finish was cut
+      // off by the route's time limit, part linked and part not. The
+      // proposals in a batch take what one approval links in time, the cap
+      // explicit pairs have (approval-batch.ts); the rest is the next call's,
+      // once this batch is approved. A pair holding a row the caller named
+      // always stays, and so does a pair of verifikat settled against each
+      // other: only named pairs make one.
+      const namedRows = new Set(pairs.flatMap((p) => p.external_ids))
+      const { batch: stagedPairs, left: pairsLeft } = oneApprovalBatch(resolvedPairs, {
+        named: (p) => p.external_ids.length === 0 || p.external_ids.some((id) => namedRows.has(id)),
+      })
+      const stagedEntries = new Set(stagedPairs.flatMap((p) => p.journal_entry_ids))
+      const remainders = Array.from(remainderByEntry, ([journal_entry_id, remainder_amount]) => ({
+        journal_entry_id,
+        remainder_amount,
+      })).filter((r) => r.remainder_amount !== 0 && stagedEntries.has(r.journal_entry_id))
+      // The settlements are the last pairs, in the dry run's order: the batch
+      // holds the first of them.
+      const stagedSettled = settledPreview.slice(0, stagedPairs.filter((p) => p.external_ids.length === 0).length)
+
       // What the reviewer reads before approving: every pair's outside rows
       // (date, text, amount) and its verifikat, with what the verifikat
       // holds on the account, so "do these rows belong to this verifikat"
@@ -18136,7 +18155,7 @@ export const tools: McpTool[] = [
       // card falls back to the counts.
       let pairPreview: MatchPairsPreview | null = null
       try {
-        pairPreview = await describeMatchPairs(supabase, companyId, accountKey, resolvedPairs, {
+        pairPreview = await describeMatchPairs(supabase, companyId, accountKey, stagedPairs, {
           remainders: remainderByEntry,
         })
       } catch (err) {
@@ -18154,14 +18173,16 @@ export const tools: McpTool[] = [
         type: 'reconciliation_match',
         title: reconciliationMatchTitle(
           await stagedAccountLabel(supabase, companyId, accountKey, args),
-          resolvedPairs.length,
-          settledPreview.length === resolvedPairs.length ? settledPreview.reduce((n, s) => n + s.entries.length, 0) : null,
+          stagedPairs.length,
+          stagedSettled.length === stagedPairs.length ? stagedSettled.reduce((n, s) => n + s.entries.length, 0) : null,
         ),
-        params: { account_key: accountKey, pairs: resolvedPairs },
+        params: { account_key: accountKey, pairs: stagedPairs },
         preview: {
           account_key: accountKey,
-          pair_count: resolvedPairs.length,
-          pairs: resolvedPairs,
+          pair_count: stagedPairs.length,
+          pairs: stagedPairs,
+          // Linkable pairs this batch leaves for the next call.
+          ...(pairsLeft.length > 0 ? { pairs_left: pairsLeft.length } : {}),
           ...(pairPreview
             ? {
                 ledger_account: pairPreview.ledger_account,
@@ -18176,19 +18197,33 @@ export const tools: McpTool[] = [
           ...(remainders.length > 0 ? { remainders } : {}),
           // What the reviewer approves for a pair without an outside row: the
           // verifikat, their amounts on the account, and that they sum to zero.
-          ...(settledPreview.length > 0 ? { settled: settledPreview } : {}),
+          ...(stagedSettled.length > 0 ? { settled: stagedSettled } : {}),
           skipped_at_stage: preview.skipped,
           source: useProposals ? 'proposals' : 'explicit',
         },
         actor,
-        next: {
-          // Names the undo: agents asked for an unlink tool that exists but is
-          // search-only (agent feedback seq 854089).
-          description:
-            'After approval, re-read the bridge to confirm the residual. A wrong link is undone with gnubok_reconcile_unmatch (account_key and external_id, or settlement_id for verifikat settled against each other; through gnubok_stage_tool when it is not in tools/list).',
-          tool: 'gnubok_get_reconciliation_status',
-          args: { account_key: accountKey },
-        },
+        next:
+          pairsLeft.length > 0
+            ? {
+                // The next batch: a dry run, so a call before this batch is
+                // approved stages nothing (it would offer the same pairs).
+                description: `This batch holds ${stagedPairs.length} of the ${resolvedPairs.length} linkable pairs: the proposals in one approval take at most ${MAX_LINK_REQUEST_PAIRS} rows, what it links in time. Once it is approved, call gnubok_reconcile_match with use_proposals: true again for the other ${pairsLeft.length} proposals. A wrong link is undone with gnubok_reconcile_unmatch.`,
+                tool: 'gnubok_reconcile_match',
+                args: {
+                  account_key: accountKey,
+                  use_proposals: true,
+                  ...(typeof args.confidence_threshold === 'number' ? { confidence_threshold: confidenceThreshold } : {}),
+                  dry_run: true,
+                },
+              }
+            : {
+                // Names the undo: agents asked for an unlink tool that exists but is
+                // search-only (agent feedback seq 854089).
+                description:
+                  'After approval, re-read the bridge to confirm the residual. A wrong link is undone with gnubok_reconcile_unmatch (account_key and external_id, or settlement_id for verifikat settled against each other; through gnubok_stage_tool when it is not in tools/list).',
+                tool: 'gnubok_get_reconciliation_status',
+                args: { account_key: accountKey },
+              },
         ...stagingOptions(args),
       })
     },
@@ -30574,9 +30609,10 @@ export const tools: McpTool[] = [
           outcome.status === 'rejected'
             ? 'Operation already rejected.'
             : outcome.status === 'failed_partial'
-              ? 'Operation already resolved as failed_partial: it failed after posting an ' +
-                'irreversible voucher. See result_data.posted_ids for what was posted and ' +
-                'correct it with a storno if needed.'
+              ? 'Operation already resolved as failed_partial: it stopped after part of it was done. ' +
+                'result_data says what was done: posted_ids names a voucher it posted (correct it ' +
+                'with a storno if needed), recovery the links of a reconciliation batch that stand ' +
+                'and the pairs that do not.'
               : outcome.status === 'unknown'
                 ? 'Operation already resolved as unknown: an approval was interrupted and its outcome ' +
                   'is unclear, so it may or may not have posted. It was not replayed and can no longer ' +

@@ -70,9 +70,10 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
           : opStatus === 'expired'
             ? 'Operation already expired and can no longer be rejected.'
             : opStatus === 'failed_partial'
-              ? 'Operation already resolved as failed_partial: it failed after posting an ' +
-                'irreversible voucher. It can no longer be rejected; see result_data.posted_ids ' +
-                'for what was posted and correct it with a storno if needed.'
+              ? 'Operation already resolved as failed_partial: it stopped after part of it was done. ' +
+                'It can no longer be rejected. result_data says what was done: posted_ids names a ' +
+                'voucher it posted (correct it with a storno if needed), recovery the links of a ' +
+                'reconciliation batch that stand and the pairs that do not.'
               : opStatus === 'unknown'
                 ? 'Operation already resolved as unknown: an approval was interrupted and its outcome ' +
                   'is unclear, so it may or may not have posted. It was not replayed and can no longer ' +
