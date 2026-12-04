@@ -18,7 +18,7 @@ vi.mock('@/extensions/general/skatteverket/lib/api-client', async (importOrigina
 })
 
 const mockBuildMomsuppgift = vi.fn()
-const mockResolveRedovisare = vi.fn()
+const mockResolveArbetsgivare = vi.fn()
 // resolveRedovisningsperiod stays REAL: the status tests below exercise the
 // fiscal_periods lookup behind it against the queued supabase double.
 vi.mock('@/extensions/general/skatteverket/lib/declaration-prep', async (importOriginal) => {
@@ -26,7 +26,7 @@ vi.mock('@/extensions/general/skatteverket/lib/declaration-prep', async (importO
   return {
     ...actual,
     buildMomsuppgift: (...a: unknown[]) => mockBuildMomsuppgift(...a),
-    resolveRedovisare: (...a: unknown[]) => mockResolveRedovisare(...a),
+    resolveArbetsgivare: (...a: unknown[]) => mockResolveArbetsgivare(...a),
   }
 })
 
@@ -717,7 +717,7 @@ describe('gnubok_agi_status: run-scoped filing state', () => {
   }
 
   beforeEach(() => {
-    mockResolveRedovisare.mockResolvedValue('165560000000')
+    mockResolveArbetsgivare.mockResolvedValue('165560000000')
     // Nothing retrievable live: the run-scoping under test is purely local.
     mockKvittenser.mockResolvedValue({ ok: false, status: 404 })
     mockResolveUserReadAuth.mockResolvedValue({
@@ -997,7 +997,7 @@ describe('Skatteverket read tools: a session that is gone', () => {
   // crm#1263: the receipts were read on the caller's own token only, so a
   // member who never connected was told NOT_CONNECTED for a connected company.
   const agiStatusRead = (tokens: unknown[]) => {
-    mockResolveRedovisare.mockResolvedValue('165560000000')
+    mockResolveArbetsgivare.mockResolvedValue('165560000000')
     const { supabase } = createTableMockSupabase({
       salary_runs: { data: { id: 'sr-1', period_year: 2026, period_month: 9, agi_generated_at: null, agi_submitted_at: null } },
       skatteverket_tokens: { data: tokens },
@@ -1160,7 +1160,7 @@ describe('Skatteverket tools: Skatteverket does not answer', () => {
   })
 
   it('gnubok_agi_status names the run record that needs no Skatteverket', async () => {
-    mockResolveRedovisare.mockResolvedValue('165560000000')
+    mockResolveArbetsgivare.mockResolvedValue('165560000000')
     mockResolveUserReadAuth.mockResolvedValue({
       ok: true,
       auth: { mode: 'user', userId: 'user-1', companyId: 'company-1' },

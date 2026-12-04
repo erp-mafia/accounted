@@ -178,6 +178,17 @@ describe('buildAgiUnderlag', () => {
     await expect(buildAgiUnderlag(supabase as never, 'company-1', '')).rejects.toThrow(/salaryRunId/)
   })
 
+  it('refuses a company without an organisationsnummer as AGI generation does, naming the field', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { status: 'booked' } })
+    enqueue({ data: { org_number: null, entity_type: 'aktiebolag' } }) // company_settings
+    enqueue({ data: { org_number: null, entity_type: 'aktiebolag' } }) // companies
+    await expect(buildAgiUnderlag(supabase as never, 'company-1', 'sr-1')).rejects.toMatchObject({
+      code: 'AGI_INCOMPLETE_DATA',
+      details: { missing_fields: ['organisationsnummer'], reason: 'company_data_missing' },
+    })
+  })
+
   it('throws when no AGI XML exists', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { status: 'booked' } })
