@@ -265,8 +265,10 @@ describe("the v1 endpoints the role's scopes reach", () => {
     expect(left).toEqual(
       [
         // What its dashboard routes do: customers, articles, invoices from
-        // draft to sent (mark-sent without paid_at_issue), credit notes
-        // (POST /api/invoices with credited_invoice_id) and quotes.
+        // draft to sent, credit notes (POST /api/invoices with
+        // credited_invoice_id) and quotes. Two inputs are refused in the
+        // handler, as the dashboard has no route of the role's for them:
+        // mark-sent's paid_at_issue and create's is_self_billed.
         'articles.list',
         'customers.bulk-create',
         'customers.create',
@@ -285,7 +287,9 @@ describe("the v1 endpoints the role's scopes reach", () => {
         'invoices.quote-status',
         'invoices.send',
         'invoices.update',
-        // Crediting's other half, which only v1 and MCP offer: the link books nothing.
+        // Crediting's other half, which only v1 and MCP offer; no dashboard
+        // route to follow. It books nothing; with journal_entry_id it also
+        // records the refund an existing verifikat booked.
         'invoices.link-credit-note',
         // Opening a collection case: staged only, and a person approves it in the app.
         'collections.cases.open',

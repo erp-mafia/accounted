@@ -16,6 +16,8 @@ import {
   roleAllowsApiOperation,
   roleAllowsScope,
   roleMayIssueInvoicePaid,
+  roleReachesRoute,
+  SELF_BILLED_SALE_ROUTE,
 } from '../invoicer-role'
 
 const ID = '7f3c2a10-1b2c-4d5e-8f90-123456789abc'
@@ -319,7 +321,7 @@ describe('the v1 operations the role is refused inside its scopes', () => {
   })
 
   it('names dashboard routes that exist, go through withRouteContext and refuse the role', () => {
-    for (const route of Object.values(INVOICER_API_OPERATION_ROUTES)) {
+    for (const route of [...Object.values(INVOICER_API_OPERATION_ROUTES), SELF_BILLED_SALE_ROUTE]) {
       const [method, path] = route.split(' ')
       const file = join(ROOT, 'src/app', path, 'route.ts')
       expect(existsSync(file), route).toBe(true)
@@ -327,6 +329,19 @@ describe('the v1 operations the role is refused inside its scopes', () => {
       expect(source, route).toMatch(new RegExp(`export const ${method}\\b`))
       expect(source, route).toContain('withRouteContext')
       expect(invoicerRouteAccess(method, path.replaceAll(/\[\w+\]/g, ID)), route).toBeNull()
+    }
+  })
+})
+
+describe('roleReachesRoute', () => {
+  it('answers for the invoicer as the allowlist does, and lets every other role through', () => {
+    expect(roleReachesRoute('invoicer', 'POST /api/invoices/[id]/send')).toBe(true)
+    expect(roleReachesRoute('invoicer', 'GET /api/customers/[id]')).toBe(true)
+    expect(roleReachesRoute('invoicer', SELF_BILLED_SALE_ROUTE)).toBe(false)
+    expect(roleReachesRoute('invoicer', 'POST /api/invoices/[id]/mark-paid')).toBe(false)
+    expect(roleReachesRoute('invoicer', 'DELETE /api/invoices/[id]/underlag/[documentId]')).toBe(false)
+    for (const role of ['owner', 'admin', 'member', 'viewer', null, undefined]) {
+      expect(roleReachesRoute(role, SELF_BILLED_SALE_ROUTE), String(role)).toBe(true)
     }
   })
 })

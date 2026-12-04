@@ -186,13 +186,28 @@ export const INVOICER_ROUTE_REFUSAL = {
   messageEn: 'The Invoicing role reaches only customers, invoices, quotes, orders and articles.',
 } as const
 
+/** A uuid for a bracketed segment, so a route is matched as a request to it is. */
+const ANY_UUID = '00000000-0000-4000-8000-000000000000'
+
+/**
+ * May a membership with this role do what this dashboard route does? Every
+ * role but invoicer may (the route's own checks still apply); an invoicer
+ * only where INVOICER_ROUTES holds the route, as withRouteContext decides
+ * it. A route is `METHOD /api/path` with each uuid segment bracketed, as the
+ * route files name them.
+ */
+export function roleReachesRoute(role: string | null | undefined, route: string): boolean {
+  if (!isInvoicerRole(role)) return true
+  const [method, path] = route.split(' ')
+  return invoicerRouteAccess(method, path.replace(/\[\w+\]/g, ANY_UUID)) !== null
+}
+
 /**
  * v1 operations inside INVOICER_API_SCOPES that do what a dashboard route
- * does, each with that route (`[id]` and `[documentId]` as in the route
- * files). INVOICER_ROUTES holds none of these routes, so the role does none
- * of this in the app: registering a payment, booking, the underlag around
- * the invoice, makulering of a quote or proforma, a collected payment and a
- * set-off.
+ * does, each with that route. INVOICER_ROUTES holds none of them, so the
+ * role does none of this in the app: registering a payment, booking, the
+ * underlag around the invoice, makulering of a quote or proforma, a
+ * collected payment and a set-off.
  */
 export const INVOICER_API_OPERATION_ROUTES: Readonly<Record<string, string>> = {
   // Debit the bank, credit 1510 (or the sale itself, kontantmetoden).
@@ -212,17 +227,25 @@ export const INVOICER_API_OPERATION_ROUTES: Readonly<Record<string, string>> = {
 
 /**
  * May a membership with this role use this v1 operation? The scope gate
- * (roleAllowsScope) runs first; inside the role's scopes an invoicer may use
- * an operation of INVOICER_API_OPERATION_ROUTES only where INVOICER_ROUTES
- * holds its dashboard route, so the dashboard list stays the one definition
- * of what the role may do. withApiV1 refuses the rest before the handler
- * runs (commit, dry run and staging alike), with INVOICER_ROUTE_REFUSAL.
- * Over MCP the same writes only stage, and approving is outside the role.
+ * (roleAllowsScope) runs first; inside the role's scopes an operation of
+ * INVOICER_API_OPERATION_ROUTES is the role's only where it reaches the
+ * operation's dashboard route (roleReachesRoute), so the dashboard list
+ * stays the one definition of what the role may do. withApiV1 refuses the
+ * rest before the handler runs (commit, dry run and staging alike), with
+ * INVOICER_ROUTE_REFUSAL. Over MCP the same writes only stage, and
+ * approving is outside the role.
  */
 export function roleAllowsApiOperation(role: string | null | undefined, operation: string): boolean {
-  if (!isInvoicerRole(role) || !Object.hasOwn(INVOICER_API_OPERATION_ROUTES, operation)) return true
-  return Object.hasOwn(INVOICER_ROUTES, INVOICER_API_OPERATION_ROUTES[operation])
+  if (!Object.hasOwn(INVOICER_API_OPERATION_ROUTES, operation)) return true
+  return roleReachesRoute(role, INVOICER_API_OPERATION_ROUTES[operation])
 }
+
+/**
+ * The dashboard route that registers a self-billing invoice the company
+ * received (mottagen självfaktura, booked at once): what v1 invoices.create
+ * does with is_self_billed, which asks roleReachesRoute for it.
+ */
+export const SELF_BILLED_SALE_ROUTE = 'POST /api/invoices/self-billed'
 
 /** Where an invoicer lands, and where a page outside INVOICER_PAGES sends them. */
 export const INVOICER_HOME = '/invoices'

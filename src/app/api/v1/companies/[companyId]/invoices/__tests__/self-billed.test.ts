@@ -34,6 +34,7 @@ vi.mock('@/lib/invoices/self-billed-sale', () => ({
 
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { resolveSelfBilledSaleDraft, createSelfBilledSaleInvoice } from '@/lib/invoices/self-billed-sale'
+import { INVOICER_ROUTE_REFUSAL } from '@/lib/auth/invoicer-role'
 import { POST as createInvoice } from '../route'
 import { createTableMockSupabase } from '@/tests/helpers'
 
@@ -221,5 +222,46 @@ describe('POST /api/v1/.../invoices with is_self_billed', () => {
     await createInvoice(makePost(normal), companyParams(COMPANY_ID)).catch(() => undefined)
     expect(mockCreate).not.toHaveBeenCalled()
     expect(mockResolve).not.toHaveBeenCalled()
+  })
+})
+
+// The dashboard registers a received självfaktura at POST
+// /api/invoices/self-billed, which the invoicing role does not reach
+// (lib/auth/invoicer-role.ts): v1 refuses the role the same sale, booked at
+// once, before anything is read.
+describe('POST /api/v1/.../invoices with is_self_billed for a key of the invoicing role', () => {
+  function asRole(role: string) {
+    const mock = createTableMockSupabase({ company_members: { data: { company_id: COMPANY_ID, role }, error: null } })
+    mockServiceClient.mockReturnValue(mock.supabase)
+    return mock
+  }
+
+  it.each([
+    ['the commit', false],
+    ['the dry run', true],
+  ])('refuses %s with the dashboard 403 before the books are read', async (_door, dryRun) => {
+    const { calls } = asRole('invoicer')
+
+    const res = await createInvoice(makePost(VALID_BODY, { dryRun }), companyParams(COMPANY_ID))
+
+    expect(res.status).toBe(403)
+    const json = await res.json()
+    expect(json.error.code).toBe('FORBIDDEN')
+    expect(json.error.details.code).toBe(INVOICER_ROUTE_REFUSAL.code)
+    // Only the wrapper's own reads: the membership and the Idempotency-Key cache.
+    const wrapperTables = ['company_members', 'idempotency_keys', 'rpc:claim_idempotency_key']
+    expect(calls.filter((c) => !wrapperTables.includes(c.table))).toEqual([])
+    expect(mockResolve).not.toHaveBeenCalled()
+    expect(mockCreate).not.toHaveBeenCalled()
+  })
+
+  it.each(['owner', 'admin', 'member'])('leaves the self-billed sale to a key of the %s role', async (role) => {
+    asRole(role)
+    mockCreate.mockResolvedValue({ ok: true, invoice: CREATED_INVOICE })
+
+    const res = await createInvoice(makePost(VALID_BODY), companyParams(COMPANY_ID))
+
+    expect(res.status).toBe(201)
+    expect(mockCreate).toHaveBeenCalledTimes(1)
   })
 })
