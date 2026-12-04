@@ -3675,7 +3675,7 @@ export interface InvoiceInboxItem {
   bank_match_evidence_level?: 'exakt' | 'stark' | 'trolig' | 'mojlig' | null
   bank_match_checked_at?: string | null
   bank_match_source_key?: string | null
-  // Why the last check proposed nothing (migration 20261204140000).
+  // Why the last check proposed nothing (migration 20261204143000).
   bank_match_no_match_reason?: 'not_searchable' | 'no_bank_row' | 'several_bank_rows' | 'other_underlag' | 'no_agreement' | null
 
   created_at: string

@@ -16,7 +16,7 @@
 --
 -- The evidence-level CHECK is replaced by one that also allows mojlig; every
 -- value the old one allowed stays allowed. Both CHECKs are added NOT VALID and
--- validated in 20261204140100, in a separate transaction, as 20261017010000
+-- validated in 20261204143100, in a separate transaction, as 20261017010000
 -- did. Nothing is backfilled: the rules version in the stored key makes the
 -- app look at each open item once more.
 

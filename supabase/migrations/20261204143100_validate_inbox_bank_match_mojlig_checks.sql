@@ -1,6 +1,6 @@
 SELECT set_config('lock_timeout', '5s', true);
 
--- Validate the match-on-arrival CHECKs added NOT VALID in 20261204140000.
+-- Validate the match-on-arrival CHECKs added NOT VALID in 20261204143000.
 -- pg-test: skip (validates CHECKs only)
 --
 -- Separate transaction: the preceding ALTER held its lock only for the
