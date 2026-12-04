@@ -394,6 +394,8 @@ const SUPPLIER_INVOICES_AND_PAYMENTS: PackageDoors = {
     'POST /api/supplier-invoices',
     'POST /api/v1/companies/:companyId/supplier-invoices',
     'op:inbox-items.convert-to-supplier-invoice',
+    // A självfaktura saved as a draft is new work, as its direct registration is (#4105).
+    'op:supplier-invoices.self-billing-drafts.create',
     'mcp:gnubok_create_supplier_invoice_from_inbox',
     'mcp:gnubok_register_booked_supplier_invoice',
     'pending:create_supplier_invoice_from_inbox',
@@ -439,6 +441,9 @@ const SUPPLIER_INVOICES_AND_PAYMENTS: PackageDoors = {
     'POST /api/supplier-invoices/payment-batches',
     'POST /api/supplier-invoices/payment-batches/:id/cancel',
     'POST /api/supplier-invoices/payment-batches/preview',
+    // Issuing or deleting a draft the package already holds settles it (#4105).
+    'DELETE /api/supplier-invoices/self-billing-drafts/:id',
+    'POST /api/supplier-invoices/self-billing-drafts/:id/issue',
     'POST /api/suppliers',
     'DELETE /api/suppliers/:id',
     'PUT /api/suppliers/:id',
@@ -462,6 +467,8 @@ const SUPPLIER_INVOICES_AND_PAYMENTS: PackageDoors = {
     'op:supplier-invoices.delete',
     'op:supplier-invoices.mark-bank-entered',
     'op:supplier-invoices.reject',
+    'op:supplier-invoices.self-billing-drafts.delete',
+    'op:supplier-invoices.self-billing-drafts.issue',
     'op:supplier-invoices.uncredit',
     'op:supplier-invoices.update',
     'op:supplier-invoices.update-item-account',

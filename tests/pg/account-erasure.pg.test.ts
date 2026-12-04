@@ -125,6 +125,7 @@ const RETAINED = new Set([
   'supplier_invoice_attest_links.attester_user_id', // The attester an attest link speaks for; the link refuses anyone no longer a member.
   'supplier_invoice_attest_batches.attester_user_id', // The attester a batched attest link speaks for; the link refuses anyone no longer a member.
   'supplier_invoices.approved_by', // Who gave the attest; the company keeps the record.
+  'self_billing_drafts.created_by', // Who saved a självfaktura draft before it is issued; the company's record (SET NULL on a hard delete).
   'company_payment_verifications.started_by', // Who created the payment provider's verification form link; the company keeps the record.
   'supplier_payee_confirmations.decided_by', // Who confirmed or rejected a supplier account; the company keeps the payment control record.
   'vat_check_reviews.actor', // Who accepted or withdrew a VAT warning for a period; the company keeps the review record.

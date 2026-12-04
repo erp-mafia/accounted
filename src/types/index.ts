@@ -563,6 +563,11 @@ export interface CompanySettings {
   entity_type: EntityType
   company_name: string | null
   org_number: string | null
+  // The company's own GLN (Peppol scheme 0088). A company whose org number
+  // is the owner's personnummer sends its e-invoices with it as sender id
+  // (peppolSenderParticipant). Optional in TS: a row read before the column's
+  // migration has it absent, which reads as no GLN.
+  peppol_gln?: string | null
 
   // Address
   address_line1: string | null
@@ -1812,6 +1817,12 @@ export interface SupplierInvoiceItem {
   // for non-RC lines. The supplier charges no VAT so vat_rate stays 0; this
   // rate drives the fiktiv-moms + basbelopp booking. See the booking engine.
   reverse_charge_rate: number | null
+  // Begränsat avdrag under omvänd skattskyldighet: the share (0 to below 1)
+  // of the row's fiktiv moms the company deducts on 2645/2647; the output
+  // moms stays whole and the rest is cost on the row's account. Null (or
+  // absent, pre-migration fixtures) deducts all of it. Only read on a
+  // reverse-charge invoice (reverseChargeDeductionShareOf).
+  reverse_charge_deduction_share?: number | null
 
   // Periodisering: when set, the registration entry debits
   // accrual_balance_account instead of account_number, and an
@@ -3696,9 +3707,11 @@ export interface InvoiceInboxItem {
   // already paid by, a proposal and never a link (lib/documents/inbox-bank-match.ts).
   bank_match_transaction_id?: string | null
   bank_match_basis?: 'rule_ocr_reference' | 'rule_counterparty' | 'rule_amount_date' | null
-  bank_match_evidence_level?: 'exakt' | 'stark' | 'trolig' | null
+  bank_match_evidence_level?: 'exakt' | 'stark' | 'trolig' | 'mojlig' | null
   bank_match_checked_at?: string | null
   bank_match_source_key?: string | null
+  // Why the last check proposed nothing (migration 20261204143000).
+  bank_match_no_match_reason?: 'not_searchable' | 'no_bank_row' | 'several_bank_rows' | 'other_underlag' | 'no_agreement' | null
 
   created_at: string
   updated_at: string
@@ -4013,6 +4026,16 @@ export interface VatDeclaration {
    * (lib/reports/vat-declaration.ts), never by hand.
    */
   rcInputAccountTotals?: Record<string, { debit: number; credit: number }>
+  /**
+   * True when a reverse-charge purchase of the period states a deduction
+   * share (supplier_invoice_items.reverse_charge_deduction_share): the input
+   * moms on 2645/2647 is then below the output moms in rutor 30-32 by the
+   * company's own statement (ML 2023:200 13 kap. 29 §), ruta 48 at zero
+   * included. RC_INPUT_VAT_MISMATCH stays a warning a person can review
+   * instead of blocking the close. Absent means no share was stated (or an
+   * older deploy), and the checks judge as before.
+   */
+  rcDeductionShareStated?: boolean
   /**
    * Net debit balance of the reverse-charge BASIS accounts (44xx/45xx),
    * grouped per momssats: r25/r12/r6. Carried so a caller that reads the

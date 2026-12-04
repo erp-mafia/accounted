@@ -27,6 +27,7 @@ import { newEditorHref } from '@/lib/invoices/editor/new-editor-params'
 import { cn, formatCurrency } from '@/lib/utils'
 import { shortDate } from '@/lib/inkorg/dates'
 import { removalPutsBack, type DecisionAction, type DecisionEvidence, type FocusDecision as Decision } from '@/lib/inkorg/decision'
+import type { BankMatchNoMatchReason } from '@/lib/documents/inbox-bank-match'
 import { itemHeadline, type InkorgItem } from '@/lib/inkorg/items'
 import { ownerPaidLines, templateCostAccount, type CounterpartyTemplateMatch } from '@/lib/inkorg/owner-paid'
 import type { PackageId } from '@/lib/modules/packages'
@@ -133,6 +134,7 @@ export function FocusDecision({
   onBook,
   openEditor = null,
   canWrite = true,
+  noMatchReason = null,
 }: {
   item: InkorgItem
   decision: Decision
@@ -160,6 +162,8 @@ export function FocusDecision({
   openEditor?: number | null
   /** False for a read-only member: every answer is locked. */
   canWrite?: boolean
+  /** Why the bank check found no payment, while that still holds (bank_match_no_match_reason). */
+  noMatchReason?: BankMatchNoMatchReason | null
 }) {
   const t = useTranslations('inkorg')
   const tWork = useTranslations('inbox_workspace')
@@ -604,6 +608,10 @@ export function FocusDecision({
         ) : (
           <Evidence evidence={evidence} suggestion={suggestion} />
         )}
+        {/* What the bank check found, when it proposed no payment; a document with nothing to search by says nothing here. */}
+        {evidence?.kind !== 'bank_match' && noMatchReason && noMatchReason !== 'not_searchable' && (
+          <p className="text-xs text-muted-foreground">{t(`bank_check_${noMatchReason}`)}</p>
+        )}
       </div>
 
       {bookingLine}
@@ -911,7 +919,9 @@ function BankMatchEvidence({ evidence, item }: { evidence: Extract<DecisionEvide
         </span>
       </div>
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted-foreground">
-        <span>{t(evidence.cardAgrees ? 'reason_rule_amount_date_card' : `reason_${evidence.basis}`, { doc })}</span>
+        <span>
+          {t(evidence.level === 'mojlig' ? 'reason_mojlig' : evidence.cardAgrees ? 'reason_rule_amount_date_card' : `reason_${evidence.basis}`, { doc })}
+        </span>
         <span className="inline-flex items-center rounded-md border border-border px-2 py-0.5 text-xs leading-none tracking-[0.02em] text-foreground">
           {t(`level_${evidence.level}`)}
         </span>

@@ -46,6 +46,14 @@ import {
 import { isUnsettledSupplierInvoiceStatus } from '@/lib/supplier-invoices/lifecycle'
 import { reverseChargeAccountRefusal } from '@/lib/supplier-invoices/create'
 import { fetchChartVatTreatments } from '@/lib/bookkeeping/chart-vat-treatments'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import {
+  groupReverseChargeByRate,
+  reverseChargeDeductionRowConflict,
+  reverseChargeDeductionShareOf,
+  reverseChargeNonDeductibleVat,
+} from '@/lib/bookkeeping/supplier-invoice-registration-lines'
+import type { SupplierInvoiceItem } from '@/types'
 
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
 
@@ -245,11 +253,8 @@ export async function moveSupplierInvoiceItemAccount(
   // A reverse-charge line cannot move to an account that declares the
   // purchase in a box of its own: the basis pair would declare it twice. The
   // same refusal as at registration (reverseChargeAccountRefusal).
-  const accountRefusal = reverseChargeAccountRefusal(
-    inv.reverse_charge === true,
-    [{ account_number: accountNumber }],
-    inv.reverse_charge === true ? await fetchChartVatTreatments(supabase, companyId) : null,
-  )
+  const chart = inv.reverse_charge === true ? await fetchChartVatTreatments(supabase, companyId) : null
+  const accountRefusal = reverseChargeAccountRefusal(inv.reverse_charge === true, [{ account_number: accountNumber }], chart)
   if (accountRefusal) {
     return {
       ok: false,
@@ -258,22 +263,54 @@ export async function moveSupplierInvoiceItemAccount(
     }
   }
 
+  // A reverse-charge line that deducts only part of its fiktiv moms booked
+  // the rest on its cost line (reverseChargeNonDeductibleVat): the move takes
+  // it along, and an account that reports ruta 20-24 itself cannot carry it,
+  // the same refusal as at registration (reverseChargeDeductionRefusal).
+  const invoiceItems = chart ? await reverseChargeInvoiceItems(ctx, supplierInvoiceId) : null
+  const deducting = invoiceItems?.find((item) => item.id === itemId)
+  // The row read above must be among them: a move that cannot see its own
+  // row's share would move the net alone and leave the rest behind.
+  if (chart && (!invoiceItems || !deducting)) return { ok: false, code: 'SI_ITEM_ACCOUNT_UPDATE_FAILED' }
+  if (
+    chart &&
+    deducting &&
+    reverseChargeDeductionShareOf(deducting) !== null &&
+    reverseChargeDeductionRowConflict({ ...deducting, account_number: accountNumber }, chart, inv.currency ?? 'SEK') !== null
+  ) {
+    return {
+      ok: false,
+      code: 'SI_CREATE_INVALID_INPUT',
+      details: {
+        reason: 'reverse_charge_deduction_share_row',
+        why: 'box_account',
+        field: 'account_number',
+        account_number: accountNumber,
+        supplier_invoice_item_id: itemId,
+      },
+    }
+  }
+
   const entryId = inv.registration_journal_entry_id
   const itemDimensions = bookedItemDimensions(inv.default_dimensions, row.dimensions)
 
   // What the correction strikes and adds is the SEK amount the registration
   // verifikat booked for this line: the registration's own conversion at the
-  // invoice's stored rate, rounding included, never a fresh rate. A foreign
-  // invoice without a usable rate cannot be matched against the verifikat
-  // and is refused before anything is written.
+  // invoice's stored rate, rounding included, never a fresh rate, with the
+  // fiktiv moms it does not deduct. A foreign invoice without a usable rate
+  // cannot be matched against the verifikat and is refused before anything
+  // is written.
   let bookedSek = Number(row.line_total)
   if (entryId) {
     try {
-      bookedSek = toSekOrThrow(
-        Number(row.line_total),
-        inv.currency ?? 'SEK',
-        inv.exchange_rate == null ? null : Number(inv.exchange_rate),
-      )
+      const exchangeRate = inv.exchange_rate == null ? null : Number(inv.exchange_rate)
+      bookedSek = toSekOrThrow(Number(row.line_total), inv.currency ?? 'SEK', exchangeRate)
+      if (chart && invoiceItems && deducting) {
+        const nonDeductible = reverseChargeNonDeductibleVat(
+          groupReverseChargeByRate(invoiceItems, chart, (item) => item.account_number, inv.currency ?? 'SEK', exchangeRate),
+        )
+        bookedSek = roundOre(bookedSek + (nonDeductible.byItem.get(deducting) ?? 0))
+      }
     } catch (err) {
       if (!(err instanceof SupplierInvoiceFxRateMissingError)) throw err
       return {
@@ -369,6 +406,34 @@ export async function moveSupplierInvoiceItemAccount(
     return corrected
   }
   return { ok: true, data: { changed: true, corrected: true } }
+}
+
+/**
+ * Every row of a reverse-charge invoice, as the registration booked them:
+ * the share of one row's fiktiv moms it does not deduct is computed with its
+ * rate group (reverseChargeNonDeductibleVat). Read whole (all columns, past
+ * PostgREST's row cap), so a release whose migration is still on its way
+ * reads what the table has. Null when the read fails: the caller then
+ * refuses rather than move a line short.
+ */
+async function reverseChargeInvoiceItems(
+  ctx: OperationContext,
+  supplierInvoiceId: string,
+): Promise<SupplierInvoiceItem[] | null> {
+  try {
+    return await fetchAllRows<SupplierInvoiceItem>(({ from, to }) =>
+      ctx.supabase
+        .from('supplier_invoice_items')
+        .select('*')
+        .eq('supplier_invoice_id', supplierInvoiceId)
+        .order('sort_order', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, to),
+    )
+  } catch (error) {
+    ctx.log.error('supplier invoice item move: reading the invoice rows failed', error as Error, { supplierInvoiceId })
+    return null
+  }
 }
 
 async function planForEntry(

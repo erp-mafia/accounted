@@ -9,6 +9,11 @@
  *       tenant slot). Re-running adjusts the same row.
  *   npx tsx --env-file=.env.local scripts/peppol/access.ts disable <company_id|orgnr> [--note "..."]
  *   npx tsx --env-file=.env.local scripts/peppol/access.ts show <company_id|orgnr>
+ *   npx tsx --env-file=.env.local scripts/peppol/access.ts gln <company_id|orgnr> <gln|none>
+ *       Sets a sole trader's own GLN, its Peppol id when it sends, once you have
+ *       checked that the GLN is the firm's (GS1); "none" clears it. Refuses a
+ *       wrong check digit, a company that sends as its organisationsnummer and
+ *       a GLN another company holds.
  *
  * Nothing here talks to Qvalia; it only flips what the product allows.
  */
@@ -19,6 +24,7 @@ import {
   getPeppolAccess,
   setPeppolAccess,
 } from '@/lib/invoices/peppol-access'
+import { setCompanyPeppolGln } from '@/lib/invoices/peppol-gln'
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
 const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY
@@ -118,6 +124,15 @@ async function main(): Promise<void> {
       })
       console.log(`disabled: ${await describe(companyId)}`)
       console.log(JSON.stringify(row, null, 2))
+      return
+    }
+    case 'gln': {
+      const companyId = await resolveCompanyId(target)
+      const value = rest[0]
+      if (!value) throw new Error('gln expects a GLN or "none"')
+      const result = await setCompanyPeppolGln(service, companyId, value === 'none' ? null : value)
+      if (!result.ok) throw new Error(`GLN not set (${result.reason}): ${await describe(companyId)}`)
+      console.log(`GLN ${result.gln ?? 'cleared'}: ${await describe(companyId)}`)
       return
     }
     default:

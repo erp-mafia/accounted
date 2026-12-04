@@ -4192,8 +4192,16 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   },
   PEPPOL_REGISTRATION_PERSONAL_NUMBER: {
     httpStatus: 422,
-    message_sv: 'Enskild firma med personnummer kan ännu inte registreras för Peppol: det skulle publicera personuppgifter i Peppol-katalogen. Stöd för GLN-nummer kommer.',
-    message_en: 'A sole trader identified by a personal identity number cannot be registered for Peppol yet: it would publish personal data in the Peppol directory. GLN support is coming.',
+    message_sv: 'En enskild firma kan inte ta emot e-faktura via Peppol: registreringen skulle publicera personnumret i Peppol-katalogen. Att skicka e-faktura går med firmans eget GLN-nummer.',
+    message_en: "A sole trader cannot receive e-invoices via Peppol: the registration would publish the owner's personal identity number in the Peppol directory. Sending e-invoices works with the firm's own GLN.",
+  },
+  // A sole trader sends as its own GLN (peppolSenderParticipant), never as
+  // the owner's personnummer; without one it cannot use Peppol at all.
+  // Support adds the GLN once it has checked that it is the firm's.
+  PEPPOL_SENDER_GLN_REQUIRED: {
+    httpStatus: 422,
+    message_sv: 'En enskild firma skickar e-faktura via Peppol med ett eget GLN-nummer i stället för personnumret. Skicka firmans GLN till support, så kontrollerar vi att det är firmans och lägger in det.',
+    message_en: "A sole trader sends e-invoices via Peppol with its own GLN instead of the personal identity number. Send the firm's GLN to support, and we check that it is the firm's and add it.",
   },
   PEPPOL_REGISTRATION_COMPANY_NAME_REQUIRED: {
     httpStatus: 422,
@@ -7991,9 +7999,21 @@ export const SI_CREATE_INVALID_INPUT_REASONS = {
   },
   limited_deduction_without_seller_vat: {
     message_sv:
-      'Begränsat momsavdrag gäller bara avdragsgill moms som leverantören tagit ut, inte när företaget saknar momsregistrering eller köpet har omvänd skattskyldighet, är momsfritt eller är export.',
+      'Begränsat momsavdrag gäller bara moms som företaget får dra av: inte när företaget saknar momsregistrering, och inte när köpet är momsfritt eller export.',
     message_en:
-      'vat_deduction_share only applies to deductible Swedish moms the supplier charged: not for a company outside the VAT register, nor under reverse charge, exempt or export. Omit it.',
+      'vat_deduction_share only applies to moms the company may deduct: not for a company outside the VAT register, nor on an exempt or export purchase. Omit it.',
+  },
+  reverse_charge_deduction_share_without_reverse_charge: {
+    message_sv:
+      'Avdragsandelen för omvänd skattskyldighet anges bara på en faktura med omvänd skattskyldighet. Är det moms som leverantören tagit ut, ange den avdragsgilla momsen på raden i stället.',
+    message_en:
+      "reverse_charge_deduction_share is only accepted on a reverse-charge invoice. For moms the supplier charged, send the deductible part as the line's vat_amount instead.",
+  },
+  reverse_charge_deduction_share_row: {
+    message_sv:
+      'Avdragsandelen kan bara anges på en rad med ett belopp, på ett kostnadskonto som inte själv redovisar köpet i ruta 20-24. Bokför raden på ett vanligt kostnadskonto och försök igen.',
+    message_en:
+      'reverse_charge_deduction_share needs a line with an amount (not 0, not the öresavrundning) on a cost account that does not itself report the purchase in box 20-24 (details.why: not_a_purchase or box_account): book the line on an ordinary cost account.',
   },
   limited_deduction_line_without_vat: {
     message_sv: 'Begränsat momsavdrag kan bara anges på en fakturarad med svensk moms. Kontrollera radnumret och radens momssats.',
@@ -8445,6 +8465,23 @@ const SUPPLIER_INVOICE_WAVE4: Record<string, StructuredErrorEntry> = {
     message_sv: 'Självfakturans dokument kunde inte skapas. Försök igen eller kontakta supporten.',
     message_en: 'The self-billing invoice document could not be rendered.',
     retryable: true,
+  },
+  // Self-billing drafts (#4105): prepared without a number, issued later.
+  SI_SELF_BILL_DRAFT_NOT_FOUND: {
+    httpStatus: 404,
+    message_sv: 'Utkastet till självfaktura finns inte. Det kan redan vara utfärdat eller borttaget.',
+    message_en: 'The self-billing draft does not exist. It may already be issued or deleted.',
+  },
+  SI_SELF_BILL_DRAFT_BUSY: {
+    httpStatus: 409,
+    message_sv: 'Självfakturan utfärdas just nu. Vänta en stund och ladda om sidan.',
+    message_en: 'The self-billing draft is being issued right now. Wait a moment and reload.',
+    retryable: true,
+  },
+  SI_SELF_BILL_DRAFT_ALREADY_ISSUED: {
+    httpStatus: 409,
+    message_sv: 'Utkastet är redan utfärdat. Självfakturan finns bland leverantörsfakturorna.',
+    message_en: 'The self-billing draft is already issued. The invoice is among the supplier invoices.',
   },
   SI_DELETE_INVALID_STATUS: {
     httpStatus: 400,

@@ -34,6 +34,13 @@ export function isBasResultAccount(account: string): boolean {
   return RESULT_ACCOUNT.test(account)
 }
 
+const COST_ACCOUNT = /^[4-8]\d{3}$/
+
+/** A resultatkonto for costs, classes 4-8: the account an utlägg is stored under (CreateExpenseClaimSchema). */
+export function isBasCostAccount(account: string): boolean {
+  return COST_ACCOUNT.test(account)
+}
+
 /**
  * The direction a line on a förutbetald (deferral) interim account is
  * periodiserad in, or null when the account holds no deferral by its BAS

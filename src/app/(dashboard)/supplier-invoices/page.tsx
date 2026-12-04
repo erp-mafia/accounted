@@ -106,6 +106,12 @@ const NewSupplierInvoiceDialog = dynamic(
   { loading: DialogLoadingSkeleton },
 )
 
+// Självfakturor att utfärda (#4105): only a company whose billing system
+// saves self-billing drafts has any, so it stays out of the first load.
+const SelfBillingDraftsSection = dynamic(() =>
+  import('@/components/supplier-invoices/SelfBillingDraftsSection').then((m) => m.SelfBillingDraftsSection),
+)
+
 const PaymentFileDialog = dynamic(
   () => import('@/components/supplier-invoices/PaymentFileDialog'),
   { loading: DialogLoadingSkeleton },
@@ -767,6 +773,8 @@ export default function SupplierInvoicesPage() {
           </p>
         </PageHeaderBelow>
       )}
+
+      <SelfBillingDraftsSection onIssued={() => void fetchInvoices()} />
 
       {/* Toolbar (V7 list toolbars): the view segments first, the remaining
           status views in the Status picker, then sök and Mer at the right

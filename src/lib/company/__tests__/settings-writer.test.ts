@@ -91,6 +91,7 @@ const HAND_WRITERS: Record<string, string> = {
   'app/api/v1/companies/[companyId]/salary/settings/route.ts': 'creates the missing row behind requireSettingsAdmin',
   'lib/reminders/automatic.ts': "Accounted's own column, written with the service role behind requireAdmin; answers the state it reads back",
   'lib/skatteverket/skattekonto-account.ts': 'derives a missing value from the books, no person asking',
+  'lib/invoices/peppol-gln.ts': "support sets a sole trader's GLN with the service role from the operator script, once it has checked that the GLN is the firm's; no settings door writes it",
 }
 
 function sourceFiles(dir: string, out: string[] = []): string[] {

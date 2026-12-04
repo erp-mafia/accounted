@@ -13,7 +13,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import type { InboxPurchaseCategory } from '@/lib/categories/inbox-purchase-category'
 import type { PurchaseCategoryAlternative } from '@/lib/categories/propose-purchase-category'
 import type { DocumentReading } from '@/lib/documents/reading/types'
-import type { BankMatch } from '@/lib/documents/inbox-bank-match'
+import type { BankMatch, BankMatchNoMatchReason } from '@/lib/documents/inbox-bank-match'
 import { inboxKindLabelKey, isOwnIssuedInvoice } from '@/lib/documents/inbox-kind'
 import { formatAccountWithName } from '@/lib/bookkeeping/client-account-names'
 import { shortDate, shortDateTime } from '@/lib/inkorg/dates'
@@ -45,6 +45,8 @@ interface ItemDetail {
   reading?: DocumentReading
   /** The bank row the Inkorg found when the document arrived (match on arrival), or null. */
   bank_match?: BankMatch | null
+  /** Why the bank check found none, while that still holds, or null. */
+  bank_match_no_match_reason?: BankMatchNoMatchReason | null
   /** The supplier card the reading matched, whose accounts the document's are checked against. */
   matched_supplier_id?: string | null
   /** The posted verifikat the same file sits on already, or null. */
@@ -366,6 +368,7 @@ export function FocusStage({
             onBook={onBook}
             canWrite={canWrite}
             openEditor={openEditor}
+            noMatchReason={detail?.bank_match_no_match_reason ?? null}
           />
 
           <div className="border-t-hairline">
