@@ -26,6 +26,7 @@ export const DOC_TYPES = [
   'decision.skatteverket',
   'minutes.board',
   'minutes.agm',
+  'share_register',
   'share_subscription_list',
   'annual_report',
   'other',
@@ -39,6 +40,18 @@ export type DocType = (typeof DOC_TYPES)[number]
  * on its shelf in Dokument.
  */
 export const UNDERLAG_DOC_TYPES: readonly DocType[] = ['receipt', 'supplier_invoice', 'credit_note']
+
+/**
+ * The company's own corporate records: the Bolagshandlingar shelf in
+ * Dokument, and the corporate group of the archive map and graph.
+ */
+export const CORPORATE_DOC_TYPES: readonly DocType[] = [
+  'minutes.board',
+  'minutes.agm',
+  'share_register',
+  'share_subscription_list',
+  'annual_report',
+]
 
 export function isDocType(value: unknown): value is DocType {
   return typeof value === 'string' && (DOC_TYPES as readonly string[]).includes(value)
@@ -67,6 +80,7 @@ export const DOC_TYPE_DESCRIPTIONS: Record<DocType, string> = {
   'decision.skatteverket': 'A decision, registration letter or extract from Skatteverket (F-skatt, moms, arbetsgivare, register extracts) with nothing to pay on it. A bill to pay from an authority is a supplier_invoice.',
   'minutes.board': 'Board minutes (styrelseprotokoll).',
   'minutes.agm': 'General meeting minutes (bolagsstämmoprotokoll, extra bolagsstämma).',
+  share_register: 'The company\'s share register (aktiebok), or an extract of it (utdrag ur aktieboken): its shareholders with their share numbers, number of shares and the changes over time. Not a receipt or an invoice, whatever figures it shows. A subscription list for a new issue is share_subscription_list.',
   share_subscription_list: 'A subscription list (teckningslista) for shares or warrants.',
   annual_report: 'An annual report (årsredovisning) or financial statements for a fiscal year.',
   other: 'Anything else. Give a short suggested_type.',

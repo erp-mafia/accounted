@@ -27,7 +27,7 @@ Returns document metadata (file name, MIME type, size, SHA-256, version, upload 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
 | `companyId` | path | `string` | yes |  |
-| `doc_type` | query | `"supplier_invoice" \| "receipt" \| "credit_note" \| "customer_invoice" \| "bank_statement" \| "tax_account_statement" \| "agreement.lease" \| "agreement.loan" \| "agreement.rental" \| "agreement.insurance" \| "agreement.employment" \| "agreement.shareholder" \| "agreement.investment" \| "agreement.customer" \| "agreement.subscription" \| "agreement.other" \| "registration.bolagsverket" \| "filing.bolagsverket" \| "decision.skatteverket" \| "minutes.board" \| "minutes.agm" \| "share_subscription_list" \| "annual_report" \| "other" \| "agreements" \| "authority" \| "corporate" \| "receipts" \| "supplier_invoices" \| "customer_invoices" \| "bank_statements" \| "untyped"` | no | Only documents of this type (receipt, supplier_invoice, agreement.loan ...), of this folder (agreements, authority, corporate, receipts, supplier_invoices, customer_invoices, bank_statements, other), or with no type (untyped). Default: all. |
+| `doc_type` | query | `"supplier_invoice" \| "receipt" \| "credit_note" \| "customer_invoice" \| "bank_statement" \| "tax_account_statement" \| "agreement.lease" \| "agreement.loan" \| "agreement.rental" \| "agreement.insurance" \| "agreement.employment" \| "agreement.shareholder" \| "agreement.investment" \| "agreement.customer" \| "agreement.subscription" \| "agreement.other" \| "registration.bolagsverket" \| "filing.bolagsverket" \| "decision.skatteverket" \| "minutes.board" \| "minutes.agm" \| "share_register" \| "share_subscription_list" \| "annual_report" \| "other" \| "agreements" \| "authority" \| "corporate" \| "receipts" \| "supplier_invoices" \| "customer_invoices" \| "bank_statements" \| "untyped"` | no | Only documents of this type (receipt, supplier_invoice, agreement.loan ...), of this folder (agreements, authority, corporate, receipts, supplier_invoices, customer_invoices, bank_statements, other), or with no type (untyped). Default: all. |
 | `linked` | query | `"true" \| "false"` | no | true = only documents linked to a verifikat, false = only unlinked ones. Default: both. |
 | `journal_entry_id` | query | `string` | no | Only the documents of this verifikat. |
 | `uploaded_from` | query | `string` | no | Uploaded on or after this date (UTC). |
@@ -585,7 +585,7 @@ A person's type, as "Ändra typ" in Dokument: it becomes the current classificat
 Request body:
 ```ts
 {
-  doc_type: "supplier_invoice" | "receipt" | "credit_note" | "customer_invoice" | "bank_statement" | "tax_account_statement" | "agreement.lease" | "agreement.loan" | "agreement.rental" | "agreement.insurance" | "agreement.employment" | "agreement.shareholder" | "agreement.investment" | "agreement.customer" | "agreement.subscription" | "agreement.other" | "registration.bolagsverket" | "filing.bolagsverket" | "decision.skatteverket" | "minutes.board" | "minutes.agm" | "share_subscription_list" | "annual_report" | "other"
+  doc_type: "supplier_invoice" | "receipt" | "credit_note" | "customer_invoice" | "bank_statement" | "tax_account_statement" | "agreement.lease" | "agreement.loan" | "agreement.rental" | "agreement.insurance" | "agreement.employment" | "agreement.shareholder" | "agreement.investment" | "agreement.customer" | "agreement.subscription" | "agreement.other" | "registration.bolagsverket" | "filing.bolagsverket" | "decision.skatteverket" | "minutes.board" | "minutes.agm" | "share_register" | "share_subscription_list" | "annual_report" | "other"
 }
 ```
 
@@ -602,7 +602,7 @@ Response `200`:
 {
   data: {
     document_id: string,
-    doc_type: "supplier_invoice" | "receipt" | "credit_note" | "customer_invoice" | "bank_statement" | "tax_account_statement" | "agreement.lease" | "agreement.loan" | "agreement.rental" | "agreement.insurance" | "agreement.employment" | "agreement.shareholder" | "agreement.investment" | "agreement.customer" | "agreement.subscription" | "agreement.other" | "registration.bolagsverket" | "filing.bolagsverket" | "decision.skatteverket" | "minutes.board" | "minutes.agm" | "share_subscription_list" | "annual_report" | "other",
+    doc_type: "supplier_invoice" | "receipt" | "credit_note" | "customer_invoice" | "bank_statement" | "tax_account_statement" | "agreement.lease" | "agreement.loan" | "agreement.rental" | "agreement.insurance" | "agreement.employment" | "agreement.shareholder" | "agreement.investment" | "agreement.customer" | "agreement.subscription" | "agreement.other" | "registration.bolagsverket" | "filing.bolagsverket" | "decision.skatteverket" | "minutes.board" | "minutes.agm" | "share_register" | "share_subscription_list" | "annual_report" | "other",
     previous_doc_type: string | null
   },
   meta: {

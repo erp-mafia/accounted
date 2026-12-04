@@ -450,7 +450,7 @@ export const documentsSetType = defineOperation({
   },
   input: z.object({
     document_id: DOCUMENT_ID,
-    doc_type: z.enum(DOC_TYPES).describe('minutes.board = Styrelseprotokoll, minutes.agm = Stämmoprotokoll.'),
+    doc_type: z.enum(DOC_TYPES).describe('minutes.board = Styrelseprotokoll, minutes.agm = Stämmoprotokoll, share_register = Aktiebok.'),
   }),
   output: z.object({
     document_id: z.string().uuid(),
@@ -467,7 +467,7 @@ export const documentsSetType = defineOperation({
     name: 'gnubok_set_document_type',
     title: 'Set Document Type',
     description:
-      'Stage setting an archived document\'s type, as "Ändra typ" in Dokument: it moves from Utan typ to its folder (minutes.board, minutes.agm: Bolagshandlingar). Nothing is booked; set again to undo. document_id from gnubok_list_records or an upload.',
+      'Stage setting an archived document\'s type, as "Ändra typ" in Dokument: it moves from Utan typ to its folder (minutes.board, minutes.agm, share_register: Bolagshandlingar). Nothing is booked; set again to undo. document_id from gnubok_list_records or an upload.',
     keywords: [
       'dokumenttyp',
       'ändra typ',

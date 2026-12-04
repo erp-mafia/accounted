@@ -20,7 +20,7 @@ describe('readLaneFor', () => {
 
 describe('isActingType', () => {
   it('is every agreement, registration, filing, decision and minutes, plus the corporate records', () => {
-    for (const t of ['agreement.loan', 'agreement.other', 'registration.bolagsverket', 'filing.bolagsverket', 'decision.skatteverket', 'minutes.agm', 'share_subscription_list', 'annual_report']) expect(isActingType(t)).toBe(true)
+    for (const t of ['agreement.loan', 'agreement.other', 'registration.bolagsverket', 'filing.bolagsverket', 'decision.skatteverket', 'minutes.agm', 'share_register', 'share_subscription_list', 'annual_report']) expect(isActingType(t)).toBe(true)
     for (const t of ['receipt', 'supplier_invoice', 'bank_statement', 'other', null, undefined]) expect(isActingType(t)).toBe(false)
   })
 })

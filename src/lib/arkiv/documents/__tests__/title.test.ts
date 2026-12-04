@@ -15,6 +15,7 @@ describe('documentTitle', () => {
     expect(documentTitle({ docType: 'filing.bolagsverket', fileName: 'Anmälan.pdf', payload: payload({ filing_type: 'ändringsanmälan (ny styrelseledamot)' }) })).toBe('Ändringsanmälan till Bolagsverket')
     expect(documentTitle({ docType: 'minutes.agm', fileName: 'x.pdf', payload: payload({ meeting_kind: 'extra', meeting_date: '2026-05-22' }) })).toBe('Extra bolagsstämma 2026-05-22')
     expect(documentTitle({ docType: 'annual_report', fileName: 'ar.pdf', payload: payload({ fiscal_year_end: '2025-12-31' }) })).toBe('Årsredovisning 2025')
+    expect(documentTitle({ docType: 'share_register', fileName: 'scan_0001.pdf', payload: payload({ total_amount: 0.04 }) })).toBe('Aktiebok')
   })
 
   it('prefers the agreement title, falls back to the kind and then to the file name', () => {

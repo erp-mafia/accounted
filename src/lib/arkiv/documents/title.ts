@@ -83,6 +83,8 @@ export function documentTitle(input: { docType: string | null; fileName: string;
       return ['Styrelseprotokoll', settled(p, 'meeting_date')].filter(Boolean).join(' ')
     case 'minutes.agm':
       return [settled(p, 'meeting_kind') === 'extra' ? 'Extra bolagsstämma' : 'Bolagsstämma', settled(p, 'meeting_date')].filter(Boolean).join(' ')
+    case 'share_register':
+      return 'Aktiebok'
     case 'share_subscription_list':
       return ['Teckningslista', settled(p, 'decision_date')].filter(Boolean).join(' ')
     case 'annual_report': {
