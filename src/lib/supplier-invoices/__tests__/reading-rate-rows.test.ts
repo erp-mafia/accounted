@@ -5,7 +5,7 @@ import { readingRowsPerRate, type PartialReading } from '../reading-rate-rows'
 function receipt(
   lines: Array<[description: string, net: number, vatRatePercent: number | null]>,
   totals: { vat: number | null; total: number | null; rounding?: number | null },
-  currency = 'SEK',
+  extra: { currency?: string; vatBreakdown?: PartialReading['vatBreakdown'] } = {},
 ): PartialReading {
   return {
     lineItems: lines.map(([description, net, vatRate]) => ({
@@ -17,12 +17,13 @@ function receipt(
       accountSuggestion: null,
     })),
     totals: { subtotal: null, vatAmount: totals.vat, total: totals.total, roundingAmount: totals.rounding ?? null },
-    vatBreakdown: [],
-    invoice: { currency },
+    vatBreakdown: extra.vatBreakdown ?? [],
+    invoice: { currency: extra.currency ?? 'SEK' },
   }
 }
 
 const REGISTERED = { vatRegistered: true }
+const sek = (amount: number, vat: number) => ({ amount, vat, currency: 'SEK' })
 
 // Food at 6 % and household goods at 25 % on one receipt: 100,00 + 6,00 and 80,00 + 20,00.
 const MIXED = receipt(
@@ -36,7 +37,7 @@ const MIXED = receipt(
 
 describe('readingRowsPerRate: a receipt with goods at several satser', () => {
   it('gives one row per sats, the read lines summed, in the order the satser come', () => {
-    expect(readingRowsPerRate(MIXED, { amount: 206, vat: 26, currency: 'SEK' }, REGISTERED)).toEqual([
+    expect(readingRowsPerRate(MIXED, sek(206, 26), REGISTERED)).toEqual([
       { vat_rate: 0.06, net: 100 },
       { vat_rate: 0.25, net: 80 },
     ])
@@ -50,21 +51,126 @@ describe('readingRowsPerRate: a receipt with goods at several satser', () => {
       ],
       { vat: 25, total: 125 },
     )
-    expect(readingRowsPerRate(oneRate, { amount: 125, vat: 25, currency: 'SEK' }, REGISTERED)).toBeNull()
+    expect(readingRowsPerRate(oneRate, sek(125, 25), REGISTERED)).toBeNull()
+  })
+
+  it('takes a 0 % line as no sats: one sats with an öresavrundning line read as an item stays one row', () => {
+    // 79,68 at 25 % (19,92) is 99,60, paid as 100,00: the 0,40 read as a line at 0 %.
+    const rounded = receipt(
+      [
+        ['Lampa', 79.68, 25],
+        ['Öresavrundning', 0.4, 0],
+      ],
+      { vat: 19.92, total: 100 },
+    )
+    expect(readingRowsPerRate(rounded, sek(100, 19.92), REGISTERED)).toBeNull()
+  })
+
+  it('folds a 0 % line (dricks) into the largest sats as cost without moms', () => {
+    // Food 100,00 at 12 % (12,00), wine 80,00 at 25 % (20,00) and 30,00 dricks: 242,00.
+    const withTip = receipt(
+      [
+        ['Lunch', 100, 12],
+        ['Vin', 80, 25],
+        ['Dricks', 30, 0],
+      ],
+      { vat: 32, total: 242 },
+    )
+    expect(readingRowsPerRate(withTip, sek(242, 32), REGISTERED)).toEqual([
+      { vat_rate: 0.12, net: 130 },
+      { vat_rate: 0.25, net: 80 },
+    ])
+  })
+
+  it('folds a refund at 0 % (pant back) into the largest sats', () => {
+    const pant = receipt(
+      [
+        ['Läsk', 100, 6],
+        ['Batterier', 40, 25],
+        ['Pant retur', -2, 0],
+      ],
+      { vat: 16, total: 154 },
+    )
+    expect(readingRowsPerRate(pant, sek(154, 16), REGISTERED)).toEqual([
+      { vat_rate: 0.06, net: 98 },
+      { vat_rate: 0.25, net: 40 },
+    ])
+  })
+
+  it('takes the moms specification when the lines were read incl. moms', () => {
+    // The lines carry their gross (106,00 and 100,00); the specification has the nets.
+    const gross = receipt(
+      [
+        ['Bröd', 106, 6],
+        ['Diskmedel', 100, 25],
+      ],
+      { vat: 26, total: 206 },
+      {
+        vatBreakdown: [
+          { rate: 6, base: 100, amount: 6 },
+          { rate: 25, base: 80, amount: 20 },
+        ],
+      },
+    )
+    expect(readingRowsPerRate(gross, sek(206, 26), REGISTERED)).toEqual([
+      { vat_rate: 0.06, net: 100 },
+      { vat_rate: 0.25, net: 80 },
+    ])
+  })
+
+  it('reads a line without a sats at 25 %, and only keeps it when the moms says so', () => {
+    const confirmed = receipt(
+      [
+        ['Bröd', 100, 6],
+        ['Okänd vara', 80, null],
+      ],
+      { vat: 26, total: 206 },
+    )
+    expect(readingRowsPerRate(confirmed, sek(206, 26), REGISTERED)).toEqual([
+      { vat_rate: 0.06, net: 100 },
+      { vat_rate: 0.25, net: 80 },
+    ])
+    // The same line was food at 6 %: the receipt's moms (9,00) is not the rows' (18,50).
+    const wrong = receipt(
+      [
+        ['Bröd', 100, 6],
+        ['Okänd vara', 50, null],
+      ],
+      { vat: 9, total: 159 },
+    )
+    expect(readingRowsPerRate(wrong, sek(159, 9), REGISTERED)).toBeNull()
   })
 
   it('gives nothing once the amount or the moms no longer fit the receipt (the person changed them)', () => {
-    expect(readingRowsPerRate(MIXED, { amount: 250, vat: 26, currency: 'SEK' }, REGISTERED)).toBeNull()
-    expect(readingRowsPerRate(MIXED, { amount: 206, vat: 40, currency: 'SEK' }, REGISTERED)).toBeNull()
-    expect(readingRowsPerRate(MIXED, { amount: 206, vat: 0, currency: 'SEK' }, REGISTERED)).toBeNull()
+    expect(readingRowsPerRate(MIXED, sek(250, 26), REGISTERED)).toBeNull()
+    expect(readingRowsPerRate(MIXED, sek(236, 26), REGISTERED)).toBeNull() // dricks added to Belopp
+    expect(readingRowsPerRate(MIXED, sek(206, 40), REGISTERED)).toBeNull()
+    expect(readingRowsPerRate(MIXED, sek(206, 0), REGISTERED)).toBeNull()
   })
 
-  it('gives nothing for a company that is not momsregistrerad, another currency, or no lines', () => {
-    const figures = { amount: 206, vat: 26, currency: 'SEK' }
-    expect(readingRowsPerRate(MIXED, figures, { vatRegistered: false })).toBeNull()
-    expect(readingRowsPerRate(MIXED, { ...figures, currency: 'EUR' }, REGISTERED)).toBeNull()
-    expect(readingRowsPerRate(null, figures, REGISTERED)).toBeNull()
-    expect(readingRowsPerRate({ totals: { total: 206, vatAmount: 26 } }, figures, REGISTERED)).toBeNull()
+  it('takes an amount off by no more than a seller rounds', () => {
+    expect(readingRowsPerRate(MIXED, sek(206.01, 26), REGISTERED)).toHaveLength(2)
+    expect(readingRowsPerRate(MIXED, sek(206.03, 26), REGISTERED)).toBeNull()
+  })
+
+  it('gives nothing for a company that is not momsregistrerad, or no reading with lines', () => {
+    expect(readingRowsPerRate(MIXED, sek(206, 26), { vatRegistered: false })).toBeNull()
+    expect(readingRowsPerRate(null, sek(206, 26), REGISTERED)).toBeNull()
+    expect(readingRowsPerRate({ totals: { total: 206, vatAmount: 26 } }, sek(206, 26), REGISTERED)).toBeNull()
+  })
+
+  it('splits only in kronor: a receipt or a claim in another currency keeps its single row', () => {
+    const inNok = receipt(
+      [
+        ['Mat', 100, 12],
+        ['Annet', 80, 25],
+      ],
+      { vat: 32, total: 212 },
+      { currency: 'NOK' },
+    )
+    expect(readingRowsPerRate(inNok, { amount: 212, vat: 32, currency: 'NOK' }, REGISTERED)).toBeNull()
+    expect(readingRowsPerRate(inNok, sek(212, 32), REGISTERED)).toBeNull()
+    expect(readingRowsPerRate(MIXED, { amount: 206, vat: 26, currency: 'EUR' }, REGISTERED)).toBeNull()
   })
 
   it('compares the currency without case, and reads a reading without one as SEK', () => {
@@ -81,7 +187,7 @@ describe('readingRowsPerRate: a receipt with goods at several satser', () => {
       ],
       { vat: 21.12, total: 120, rounding: 0.18 },
     )
-    expect(readingRowsPerRate(rounded, { amount: 120, vat: 21.12, currency: 'SEK' }, REGISTERED)).toEqual([
+    expect(readingRowsPerRate(rounded, sek(120, 21.12), REGISTERED)).toEqual([
       { vat_rate: 0.25, net: 80 },
       { vat_rate: 0.06, net: 18.7 },
     ])
@@ -99,25 +205,11 @@ describe('readingRowsPerRate: a receipt with goods at several satser', () => {
       ],
       { vat: 0.69, total: 10.99 },
     )
-    expect(readingRowsPerRate(perLine, { amount: 10.99, vat: 0.69, currency: 'SEK' }, REGISTERED)).toEqual([
+    expect(readingRowsPerRate(perLine, sek(10.99, 0.69), REGISTERED)).toEqual([
       { vat_rate: 0.25, net: 0.3 },
       { vat_rate: 0.06, net: 10 },
     ])
     // A moms further off than one öre per two lines is not the receipt's.
-    expect(readingRowsPerRate(perLine, { amount: 11.03, vat: 0.73, currency: 'SEK' }, REGISTERED)).toBeNull()
-  })
-
-  it('keeps a refund line at its own sats, negative (pant back on the receipt)', () => {
-    const pant = receipt(
-      [
-        ['Läsk', 100, 6],
-        ['Pant retur', -2, 0],
-      ],
-      { vat: 6, total: 104 },
-    )
-    expect(readingRowsPerRate(pant, { amount: 104, vat: 6, currency: 'SEK' }, REGISTERED)).toEqual([
-      { vat_rate: 0.06, net: 100 },
-      { vat_rate: 0, net: -2 },
-    ])
+    expect(readingRowsPerRate(perLine, sek(11.03, 0.73), REGISTERED)).toBeNull()
   })
 })

@@ -28,9 +28,13 @@ export interface PartialReading {
 
 /** The document's goods at one moms sats. */
 export interface ReadingRateRow {
-  /** The moms sats as a fraction: 0.25, 0.12, 0.06 or 0. */
+  /** The moms sats as a fraction: 0.25, 0.12 or 0.06. */
   vat_rate: number
-  /** The goods at this sats, excl. moms, in the document's currency. Negative for a refund line (pant). */
+  /**
+   * The goods at this sats, excl. moms, in kronor. The largest row also
+   * carries the document's 0 % part (cost without moms), which may make it
+   * smaller than its goods.
+   */
   net: number
 }
 
@@ -83,9 +87,16 @@ function asExtraction(
  * - a company that is not momsregistrerad deducts no moms, and nothing is
  *   split from a sats it does not book (rowsFromReading books its rows gross
  *   at 0 %);
+ * - the document is not in kronor: Swedish moms on a receipt is in kronor,
+ *   and a foreign seller's VAT at the same percentages is never Swedish
+ *   ingående moms;
  * - the reading is in another currency than the form, has no lines at
- *   Swedish satser, or gives a single sats;
+ *   Swedish satser, or charges moms at fewer than two satser;
  * - the person changed the amount or the moms so that the rows no longer fit.
+ *
+ * A 0 % part (öresavrundning read as a line, dricks, pant back) is no sats of
+ * its own: it is cost without moms, folded into the largest row, so a receipt
+ * with one sats and an öresavrundning line stays one row.
  *
  * "Add up" allows what a document itself does: a moms within the rounding a
  * seller may do line by line (statedVatTolerance, the rule a supplier
@@ -99,7 +110,7 @@ export function readingRowsPerRate(
 ): ReadingRateRow[] | null {
   if (!reading || !company.vatRegistered) return null
   const currency = (reading.invoice?.currency || 'SEK').toUpperCase()
-  if (currency !== figures.currency.toUpperCase()) return null
+  if (currency !== 'SEK' || figures.currency.toUpperCase() !== 'SEK') return null
   const amount = roundOre(figures.amount)
   const vat = roundOre(figures.vat)
   if (!(amount > 0) || vat < 0) return null
@@ -107,18 +118,21 @@ export function readingRowsPerRate(
   const { rows } = rowsFromReading(asExtraction(reading, currency), { vatRegistered: true, reverseCharge: false })
   const netByRate = new Map<number, number>()
   for (const row of rows) netByRate.set(row.vat_rate, sumOre([netByRate.get(row.vat_rate) ?? 0, row.amount]))
-  const rateRows = [...netByRate]
+  const charged = [...netByRate]
+    .filter(([vat_rate, net]) => vat_rate > 0 && net !== 0)
     .map(([vat_rate, net]) => ({ vat_rate, net }))
-    .filter((row) => row.net !== 0)
-  if (rateRows.length < 2) return null
+  if (charged.length < 2) return null
+  const withoutVat = netByRate.get(0) ?? 0
 
   // The moms of the rows: per sats on its summed net, as a document states it.
-  const rowsVat = sumOre(rateRows.map((row) => netVat(row.net, row.vat_rate)))
-  const tolerance = statedVatTolerance(Math.max(reading.lineItems?.length ?? 0, rateRows.length))
+  const rowsVat = sumOre(charged.map((row) => netVat(row.net, row.vat_rate)))
+  const tolerance = statedVatTolerance(Math.max(reading.lineItems?.length ?? 0, charged.length))
   if (Math.abs(roundOre(vat - rowsVat)) > tolerance) return null
 
-  const exact = roundOre(sumOre(rateRows.map((row) => row.net)) + vat)
+  const exact = roundOre(sumOre([...charged.map((row) => row.net), withoutVat]) + vat)
   const left = Math.abs(roundOre(amount - exact))
   if (left !== 0 && left > tolerance && !isWholeKronaRoundingOf(exact, amount, currency)) return null
-  return rateRows
+
+  const largest = charged.reduce((best, row, index) => (Math.abs(row.net) > Math.abs(charged[best].net) ? index : best), 0)
+  return charged.map((row, index) => (index === largest ? { ...row, net: sumOre([row.net, withoutVat]) } : row))
 }

@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { ENTITY_TYPES } from '@/lib/company/entity-type'
 import { PURCHASE_CATEGORY_CODES } from '@/lib/categories/purchase-categories'
 import { MILEAGE_COUNTER_ACCOUNTS } from '@/lib/mileage/counter-accounts'
+import { isBasCostAccount } from '@/lib/bookkeeping/result-account-ranges'
 import { normaliseSwish, isValidSwish } from '@/lib/payments/swish'
 import {
   normalizeSwedbankId,
@@ -6643,7 +6644,7 @@ export const CreateExpenseClaimSchema = z
     vat_amount: z.number().nonnegative().default(0),
     currency: expenseCurrency.default('SEK'),
     exchange_rate: z.number().positive().optional(),
-    expense_account: accountNumberSchema.refine((a) => /^[4-8]/.test(a), {
+    expense_account: accountNumberSchema.refine(isBasCostAccount, {
       message: 'Kostnadskontot måste vara ett resultatkonto (klass 4-8)',
     }),
     employee_id: uuid.optional().nullable(),

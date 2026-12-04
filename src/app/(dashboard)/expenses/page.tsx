@@ -60,7 +60,7 @@ import { isGeneratedVatAccount, isReverseChargeBasisLeg } from '@/lib/bookkeepin
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import { useCapability, useCompanyOptional } from '@/contexts/CompanyContext'
 import { CAPABILITY } from '@/lib/entitlements/keys'
-import { formatAmountInput, roundOre } from '@/lib/money'
+import { formatAmountInput } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants'
 import { useToast } from '@/components/ui/use-toast'
@@ -70,7 +70,7 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { postDocumentForm, uploadViaSignedUrl } from '@/lib/documents/direct-upload'
 import { expenseClaimantKey, outstandingByClaimant as groupOutstandingByClaimant } from '@/lib/expenses/expense-payout-candidates'
 import { lastOwnerClaimantName } from '@/lib/expenses/payer'
-import { primaryCostAccount, receiptCostRows } from '@/lib/expenses/receipt-rows'
+import { claimExpenseAccount, receiptCostSplit } from '@/lib/expenses/receipt-rows'
 import { readingRowsPerRate, type PartialReading } from '@/lib/supplier-invoices/reading-rate-rows'
 import {
   PLAIN_DOCUMENT_UPLOAD_URL,
@@ -411,7 +411,7 @@ export default function ExpenseClaimsPage() {
   }, [upload, inboxChoice, inboxOptions])
   // A receipt with goods at several moms satser opens with a cost row per
   // sats, each on the account picked for it, while its rows still fit
-  // Belopp and Varav moms (readingRowsPerRate, receiptCostRows). Otherwise one
+  // Belopp and Varav moms (readingRowsPerRate, receiptCostSplit). Otherwise one
   // cost row, as before. The moms stays one 2641 row with Varav moms.
   const vatRegistered = companySettings?.vat_registered === true
   const receiptRates = useMemo(
@@ -421,16 +421,36 @@ export default function ExpenseClaimsPage() {
         : null,
     [sellerCountry, receiptReading, parsedAmount, parsedVat, currency, vatRegistered],
   )
-  const receiptCost = useMemo(
+  const receiptSplit = useMemo(
     () =>
       receiptRates
-        ? receiptCostRows(receiptRates, (rate) => rateAccounts[rateKey(rate)] || expenseAccount, {
+        ? receiptCostSplit(receiptRates, (rate) => rateAccounts[rateKey(rate)] || expenseAccount, {
             amount: parsedAmount,
             vat: parsedVat,
           })
         : null,
     [receiptRates, rateAccounts, expenseAccount, parsedAmount, parsedVat],
   )
+  const receiptCost = receiptSplit?.rows ?? null
+  /** A sats put on an account: every sats keeps the account it shows, and the
+   *  claim's cost account follows the largest row, so the single row the form
+   *  falls back to (the receipt no longer fits Belopp or Moms) stays there. */
+  const pickRateAccount = (vatRate: number, account: string) => {
+    if (!receiptRates) return
+    const picks = Object.fromEntries(
+      receiptRates.map((row) => [rateKey(row.vat_rate), rateAccounts[rateKey(row.vat_rate)] || expenseAccount]),
+    )
+    picks[rateKey(vatRate)] = account
+    const { rows } = receiptCostSplit(receiptRates, (rate) => picks[rateKey(rate)], {
+      amount: parsedAmount,
+      vat: parsedVat,
+    })
+    setRateAccounts(picks)
+    setExpenseAccount(
+      claimExpenseAccount(rows.map((row) => ({ account: row.account, debit: row.amount, credit: 0 })), expenseAccount),
+    )
+    setBookingRows(null)
+  }
   const generatedRows = useMemo<BookingRow[]>(() => {
     if (sellerCountry === 'se') {
       const vatRow = (key: number) =>
@@ -971,18 +991,9 @@ export default function ExpenseClaimsPage() {
         amount: parsedAmount,
         vat_amount: parsedVat,
         currency,
-        // The claim is stored under the largest cost row it books (the moms
-        // legs and a reverse-charge basis pair are no cost of the purchase),
-        // the account the next receipt from this seller opens with.
-        expense_account: primaryCostAccount(
-          editorRows
-            .filter((row) => !isGeneratedVatAccount(row.account) && !isReverseChargeBasisLeg(row.account))
-            .map((row) => ({
-              account: row.account,
-              amount: roundOre((parseFloat(row.debit) || 0) - (parseFloat(row.credit) || 0)),
-            })),
-          expenseAccount,
-        ),
+        // The claim is stored under the largest cost row it books: the
+        // account the next receipt from this seller opens with.
+        expense_account: claimExpenseAccount(editorRows, expenseAccount),
       }
       if (claimant === OWNER_VALUE) body.claimant_name = ownerName || t('owner_fallback_name')
       else body.employee_id = claimant
@@ -1766,18 +1777,19 @@ export default function ExpenseClaimsPage() {
                           </SelectContent>
                         </Select>
                       </div>
-                      {receiptRates
-                        ? receiptRates.map((row) => {
+                      {receiptSplit
+                        ? receiptSplit.rates.map((row) => {
                             // A cost account per moms sats of the receipt, the
-                            // template's or the chosen account until one is picked.
-                            const account = rateAccounts[rateKey(row.vat_rate)] || expenseAccount
+                            // template's or the chosen account until one is
+                            // picked, beside the amount it books.
+                            const account = row.account
                             return (
                               <div key={rateKey(row.vat_rate)} className="space-y-2">
                                 {/* The receipt's own amount: masked in session replay. */}
                                 <Label htmlFor={`ec_rate_account_${rateKey(row.vat_rate)}`} data-ph-mask="">
                                   {t('form_expense_account_rate', {
                                     rate: Math.round(row.vat_rate * 100),
-                                    amount: `${formatAmount(row.net)} ${currency}`,
+                                    amount: `${formatAmount(row.amount)} ${currency}`,
                                   })}
                                 </Label>
                                 <AccountCombobox
@@ -1785,10 +1797,7 @@ export default function ExpenseClaimsPage() {
                                   value={account}
                                   accounts={accounts}
                                   selectedName={accountName(account)}
-                                  onChange={(v) => {
-                                    setRateAccounts((prev) => ({ ...prev, [rateKey(row.vat_rate)]: v }))
-                                    setBookingRows(null)
-                                  }}
+                                  onChange={(v) => pickRateAccount(row.vat_rate, v)}
                                 />
                               </div>
                             )
@@ -1809,7 +1818,7 @@ export default function ExpenseClaimsPage() {
                           )}
                     </div>
                   )}
-                  {bookingRows === null && receiptRates && (
+                  {bookingRows === null && receiptSplit && (
                     <p className="text-xs text-muted-foreground">{t('receipt_rates_hint')}</p>
                   )}
                   {bookingRows === null && sellerCountry !== 'se' && (
