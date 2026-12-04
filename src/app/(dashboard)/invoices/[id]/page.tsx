@@ -385,7 +385,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // its number, so the invoice links it and is not credited again here.
   const [undoneCreditNote, setUndoneCreditNote] = useState<Invoice | null>(null)
   const [showUncreditDialog, setShowUncreditDialog] = useState(false)
-  const [originalInvoice, setOriginalInvoice] = useState<Invoice | null>(null)
+  const [originalInvoice, setOriginalInvoice] = useState<(Invoice & OriginalAfterCredits) | null>(null)
   const [convertedFromInvoice, setConvertedFromInvoice] = useState<Invoice | null>(null)
   // Offert: the invoice created from this quote (converted_from_id points
   // back here), and the accept/decline round trip.
@@ -893,7 +893,8 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
         setCreditNote(creditNotes.find((c) => c.status !== 'cancelled') ?? null)
         setUndoneCreditNote(creditNotes.find((c) => !!c.credit_undone_at) ?? null)
         if (originalRes?.data) {
-          setOriginalInvoice(originalRes.data as Invoice)
+          // Its credit notes ride along (credit_notes) for settledByCredits.
+          setOriginalInvoice(originalRes.data as unknown as Invoice & OriginalAfterCredits)
         }
         if (convertedRes?.data) {
           setConvertedFromInvoice(convertedRes.data as Invoice)
@@ -2048,7 +2049,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
     !!originalInvoice &&
     (
       // Credited, or after a partial credit its open amount written.
-      !settledByCredits(originalInvoice as Invoice & OriginalAfterCredits) ||
+      !settledByCredits(originalInvoice) ||
       (
         creditNoteNeedsJournalEntry(accountingMethod, originalInvoice) &&
         !invoice.journal_entry_id
