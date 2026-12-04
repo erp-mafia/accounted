@@ -2095,6 +2095,15 @@ export const CreateSupplierInvoiceItemSchema = z.object({
       message: 'reverse_charge_rate must be 0.06, 0.12, or 0.25',
     })
     .optional(),
+  // Begränsat avdrag under omvänd skattskyldighet (ML 2023:200 13 kap. 29 §,
+  // e.g. blandad verksamhet): the share, 0 to 1, of the line's self-assessed
+  // moms that is deducted as ingående moms (2645/2647, ruta 48). The output
+  // moms (26x4, ruta 30-32) stays whole and the rest is booked as cost on the
+  // line's account; the payable does not change. Omitted or 1 = all of it.
+  // Only on a reverse-charge invoice, on a purchase line (amount above 0) on
+  // a cost account that does not itself report ruta 20-24. Moms the supplier
+  // charged is limited with vat_amount instead.
+  reverse_charge_deduction_share: z.number().min(0).max(1).optional(),
   // Särskild löneskatt på pensionskostnader (SLP): when true the booking
   // engine injects a self-balancing 7533 D / 2514 K pair at 24.26 % of the
   // line total (lib/bookkeeping/slp-lines.ts). The pair never changes the

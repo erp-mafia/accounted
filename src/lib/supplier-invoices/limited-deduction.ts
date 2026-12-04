@@ -19,11 +19,19 @@
  * vat_amount of 0 reads as "nothing stored" and would be recomputed from the
  * rate. Pure, so the editor, its review dialog and the payload agree, and the
  * MCP inbox door (deductStagedLines) books a row the way the editor does.
+ *
+ * Under omvänd skattskyldighet the same share limits the moms the buyer
+ * self-assesses (ML 2023:200 13 kap. 29 §, blandad verksamhet): the row is
+ * the supplier's net and stays so, because the fiktiv moms is computed on it.
+ * The share travels as reverse_charge_deduction_share and the registration
+ * books it (reverseChargeNonDeductibleVat): the output moms whole, 2645|2647
+ * the share, the rest on the row's cost account.
  */
 
 import { BOOKING_TEMPLATES } from '@/lib/bookkeeping/booking-templates'
 import { netVat } from '@/lib/bookkeeping/gross-split'
 import { roundOre } from '@/lib/money'
+import { reverseChargeRateOf } from './reverse-charge-rate'
 
 export interface LimitedDeductionRow {
   amount: number
@@ -56,7 +64,11 @@ export function invoicedRowVat(row: Pick<LimitedDeductionRow, 'amount' | 'vat_ra
 /** The moms deducted on a row at a share of its moms, in whole öre. */
 export function deductibleRowVat(row: Pick<LimitedDeductionRow, 'amount' | 'vat_rate' | 'invoiced_vat'>, share: number): number {
   const full = invoicedRowVat(row)
-  return Math.min(Math.max(roundOre(full * share), 0), full)
+  const deducted = roundOre(full * share)
+  // Between 0 and the row's moms on either side: a reverse-charge rabatt
+  // row's moms is negative (reverseChargeDeductionRow).
+  const held = full >= 0 ? Math.min(Math.max(deducted, 0), full) : Math.max(Math.min(deducted, 0), full)
+  return held === 0 ? 0 : held
 }
 
 /**
@@ -220,4 +232,51 @@ export function deductStagedLines<T extends StagedDeductionLine>(
     return { ...line, line_total: row.amount, vat_rate: row.vat_rate, vat_amount: deductible, vat_deduction_share: share }
   })
   return { lines: staged, deducted, invalidLines }
+}
+
+/**
+ * A reverse-charge row as the deduction panel reads it: its moms is the moms
+ * the buyer self-assesses, the amount at its reverse-charge sats
+ * (reverseChargeRateOf), so invoicedRowVat and deductibleRowVat give the
+ * figures the panel shows. The share is of that moms.
+ */
+export function reverseChargeDeductionRow(
+  row: { amount: number; vat_rate?: number | null; reverse_charge_rate?: number | null },
+): LimitedDeductionRow {
+  return { amount: row.amount, vat_rate: reverseChargeRateOf(row) }
+}
+
+export interface StagedReverseChargeDeduction<T> {
+  /** The lines to stage: a line deducting part of its fiktiv moms carries reverse_charge_deduction_share. */
+  lines: Array<T & { reverse_charge_deduction_share?: number }>
+  /** Per line given a share below 1: the share the registration books it at. */
+  shared: Array<{ line_number: number; share: number }>
+  /** Line numbers given a share that the invoice does not have or whose amount is 0. */
+  invalidLines: number[]
+}
+
+/**
+ * Begränsat avdrag under omvänd skattskyldighet on the MCP inbox door's
+ * staged lines, by line number. The line keeps its net (the fiktiv moms is
+ * computed on it) and carries the share; the registration books the rest of
+ * the fiktiv moms as cost on the line's account (reverseChargeNonDeductibleVat),
+ * as it does for a share from the web editor. A rabatt line takes a share
+ * too, so its moms reduction splits the same way. A share of 1 is all of
+ * it, so nothing is staged for it.
+ */
+export function shareStagedReverseChargeLines<T extends { line_number: number; line_total: number }>(
+  lines: readonly T[],
+  shares: ReadonlyMap<number, number>,
+): StagedReverseChargeDeduction<T> {
+  const invalidLines = [...shares.keys()].filter(
+    (lineNumber) => (lines.find((line) => line.line_number === lineNumber)?.line_total ?? 0) === 0,
+  )
+  const shared: StagedReverseChargeDeduction<T>['shared'] = []
+  const staged = lines.map((line) => {
+    const share = shares.get(line.line_number)
+    if (share === undefined || share >= 1 || line.line_total === 0) return line
+    shared.push({ line_number: line.line_number, share })
+    return { ...line, reverse_charge_deduction_share: share }
+  })
+  return { lines: staged, shared, invalidLines }
 }

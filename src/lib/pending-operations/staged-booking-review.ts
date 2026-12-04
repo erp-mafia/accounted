@@ -95,6 +95,8 @@ async function supplierInvoiceReview(
       vat_rate: reverseCharge ? 0 : Number(item.vat_rate) || 0,
       vat_amount: reverseCharge ? 0 : Number(item.vat_amount) || 0,
       reverse_charge_rate: reverseCharge ? (item.reverse_charge_rate ?? null) : null,
+      // The share of the self-assessed moms the line deducts, as the executor stores it.
+      reverse_charge_deduction_share: reverseCharge ? (item.reverse_charge_deduction_share ?? null) : null,
       accrual_period_start: item.accrual_period_start ?? null,
       accrual_period_end: item.accrual_period_end ?? null,
       accrual_balance_account: item.accrual_balance_account ?? null,

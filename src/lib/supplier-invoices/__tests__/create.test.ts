@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createTableMockSupabase, makeSupplier, type TableMockResolver } from '@/tests/helpers'
 import type { Logger } from '@/lib/logger'
+import { roundOre } from '@/lib/money'
 
 const mockRegistrationEntry = vi.fn()
 vi.mock('@/lib/bookkeeping/supplier-invoice-entries', async () => {
@@ -700,5 +701,92 @@ describe('createSupplierInvoice: a reverse-charge line on an account with a box 
       { dryRun: true },
     )
     expect(result.ok).toBe(true)
+  })
+})
+
+// Begränsat avdrag under omvänd skattskyldighet (ML 2023:200 13 kap. 29 §):
+// the share of a row's self-assessed moms the company deducts. Stored on the
+// row (the registration books it), refused where it cannot be booked.
+describe('createSupplierInvoice: a deduction share under reverse charge', () => {
+  const rc = (items: CreateSupplierInvoiceInput['items']) =>
+    body({ reverse_charge: true, items } as Partial<CreateSupplierInvoiceInput>)
+
+  beforeEach(() => {
+    setTable('suppliers', { data: makeSupplier({ id: SUPPLIER_ID, supplier_type: 'eu_business' }) })
+    setTable('company_settings', { data: { accounting_method: 'accrual', vat_registered: true } })
+    setTable('chart_of_accounts', { data: [] })
+  })
+
+  it('previews the verifikat with 2614 whole, 2645 the share and the rest on the cost account', async () => {
+    const result = await createSupplierInvoice(ctx(), rc([
+      { description: 'Plattform', amount: 10000, account_number: '6540', vat_rate: 0, reverse_charge_deduction_share: 0.4 },
+      { description: 'Support', amount: 2000, account_number: '6550', vat_rate: 0 },
+    ]), { dryRun: true })
+    if (!result.ok || !result.dryRun) throw new Error(JSON.stringify(result))
+    expect(result.preview.total).toBe(12000)
+    expect(result.preview.items.map((item) => item.reverse_charge_deduction_share)).toEqual([0.4, null])
+    const byAccount = Object.fromEntries(
+      (result.preview.verifikat?.lines ?? []).map((l) => [l.account_number, roundOre(l.debit_amount - l.credit_amount)]),
+    )
+    expect(byAccount).toMatchObject({ '6540': 11500, '6550': 2000, '2645': 1500, '2614': -3000, '2440': -12000 })
+    expectNothingWritten()
+  })
+
+  it('stores the share on its row and names the column only on that row', async () => {
+    setTable('rpc:get_next_arrival_number', { data: 7 })
+    setTable('supplier_invoices', { data: { id: 'si-new', invoice_date: '2024-06-01', currency: 'SEK', reverse_charge: true } })
+    setTable('supplier_invoice_items', { data: [{ id: 'i-1', sort_order: 0 }, { id: 'i-2', sort_order: 1 }] })
+    mockRegistrationEntry.mockResolvedValue({ id: 'je-1' })
+    await createSupplierInvoice(ctx(), rc([
+      { description: 'Plattform', amount: 10000, account_number: '6540', vat_rate: 0, reverse_charge_deduction_share: 0.4 },
+      { description: 'Support', amount: 2000, account_number: '6550', vat_rate: 0, reverse_charge_deduction_share: 1 },
+    ]))
+    const insert = calls.find((c) => c.table === 'supplier_invoice_items' && c.method === 'insert')
+    const rows = insert?.args[0] as Array<Record<string, unknown>>
+    expect(rows[0]).toMatchObject({ account_number: '6540', reverse_charge_deduction_share: 0.4 })
+    // A share of 1 is all of it: stored as NULL, by leaving the column out.
+    expect(rows[1]).not.toHaveProperty('reverse_charge_deduction_share')
+    // The registration books the rows as stored.
+    const booked = mockRegistrationEntry.mock.calls[0]?.[4] as Array<Record<string, unknown>>
+    expect(booked[0]).toMatchObject({ reverse_charge_deduction_share: 0.4 })
+  })
+
+  it('refuses a share on an invoice without reverse charge, and writes nothing', async () => {
+    setTable('suppliers', { data: makeSupplier({ id: SUPPLIER_ID, supplier_type: 'swedish_business' }) })
+    const result = await createSupplierInvoice(ctx(), body({
+      items: [{ description: 'Pärmar', amount: 1000, account_number: '6110', vat_rate: 0.25, reverse_charge_deduction_share: 0.5 }],
+    } as Partial<CreateSupplierInvoiceInput>))
+    expect(result).toEqual({
+      ok: false,
+      code: 'SI_CREATE_INVALID_INPUT',
+      details: {
+        reason: 'reverse_charge_deduction_share_without_reverse_charge',
+        field: 'items[0].reverse_charge_deduction_share',
+      },
+    })
+    expectNothingWritten()
+  })
+
+  it('refuses a share on a row whose account reports ruta 20-24 itself, or a row of 0 kr, and writes nothing', async () => {
+    expect(await createSupplierInvoice(ctx(), rc([
+      { description: 'Tjänst', amount: 1000, account_number: '4535', vat_rate: 0, reverse_charge_deduction_share: 0.5 },
+    ]))).toEqual({
+      ok: false,
+      code: 'SI_CREATE_INVALID_INPUT',
+      details: {
+        reason: 'reverse_charge_deduction_share_row',
+        field: 'items[0].reverse_charge_deduction_share',
+        account_number: '4535',
+        why: 'box_account',
+      },
+    })
+    expect(await createSupplierInvoice(ctx(), rc([
+      { description: 'Tjänst', amount: 1000, account_number: '6540', vat_rate: 0 },
+      { description: 'Gratis', amount: 0, account_number: '6540', vat_rate: 0, reverse_charge_deduction_share: 0 },
+    ]))).toMatchObject({
+      code: 'SI_CREATE_INVALID_INPUT',
+      details: { reason: 'reverse_charge_deduction_share_row', why: 'not_a_purchase', field: 'items[1].reverse_charge_deduction_share' },
+    })
+    expectNothingWritten()
   })
 })
