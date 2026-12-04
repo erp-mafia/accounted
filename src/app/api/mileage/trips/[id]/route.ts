@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateBody } from '@/lib/api/validate'
 import { UpdateMileageTripSchema } from '@/lib/api/schemas'
+import { toError } from '@/lib/errors/to-error'
 
 type Params = { params: Promise<{ id: string }> }
 
@@ -11,7 +12,7 @@ type Params = { params: Promise<{ id: string }> }
  */
 export const PATCH = withRouteContext<Params>(
   'mileage.trips.update',
-  async (request, { supabase, companyId }, { params }) => {
+  async (request, { supabase, companyId, log }, { params }) => {
     const { id } = await params
     const validation = await validateBody(request, UpdateMileageTripSchema)
     if (!validation.success) return validation.response
@@ -74,6 +75,7 @@ export const PATCH = withRouteContext<Params>(
       .single()
 
     if (error || !updated) {
+      log.error('trip update failed', toError(error ?? 'no row returned'))
       return NextResponse.json({ error: 'Resan kunde inte uppdateras' }, { status: 500 })
     }
     return NextResponse.json({ data: updated })
@@ -83,7 +85,7 @@ export const PATCH = withRouteContext<Params>(
 
 export const DELETE = withRouteContext<Params>(
   'mileage.trips.delete',
-  async (_request, { supabase, companyId }, { params }) => {
+  async (_request, { supabase, companyId, log }, { params }) => {
     const { id } = await params
 
     const { data: existing } = await supabase
@@ -111,6 +113,7 @@ export const DELETE = withRouteContext<Params>(
       .eq('status', 'draft')
 
     if (error) {
+      log.error('trip delete failed', toError(error))
       return NextResponse.json({ error: 'Resan kunde inte tas bort' }, { status: 500 })
     }
     return NextResponse.json({ data: { deleted: true } })

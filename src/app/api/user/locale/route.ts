@@ -3,6 +3,10 @@ import { z } from 'zod'
 import { requireAuth } from '@/lib/auth/require-auth'
 import { LOCALE_COOKIE, SUPPORTED_LOCALES, type Locale } from '@/i18n/config'
 import { httpOnlyCookieOptions, requestProtocolFromHeaders } from '@/lib/supabase/cookie-options'
+import { toError } from '@/lib/errors/to-error'
+import { createLogger } from '@/lib/logger'
+
+const log = createLogger('user/locale')
 
 const BodySchema = z.object({
   locale: z.enum(SUPPORTED_LOCALES),
@@ -31,6 +35,7 @@ export async function POST(request: Request) {
     .upsert({ user_id: user.id, locale }, { onConflict: 'user_id' })
 
   if (upsertError) {
+    log.error('language preference save failed', toError(upsertError))
     return NextResponse.json({ error: 'Could not save language preference' }, { status: 500 })
   }
 

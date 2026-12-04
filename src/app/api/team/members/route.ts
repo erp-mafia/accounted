@@ -2,6 +2,10 @@ import { createServiceClient } from '@/lib/supabase/server'
 import { NextResponse, type NextRequest } from 'next/server'
 import { requireAuth } from '@/lib/auth/require-auth'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { toError } from '@/lib/errors/to-error'
+import { createLogger } from '@/lib/logger'
+
+const log = createLogger('team/members')
 
 /**
  * GET /api/team/members
@@ -110,6 +114,7 @@ export async function GET(request: NextRequest) {
     .order('joined_at', { ascending: true })
 
   if (membersError) {
+    log.error('team members read failed', toError(membersError))
     return NextResponse.json({ error: 'Kunde inte hämta teammedlemmar.' }, { status: 500 })
   }
 

@@ -36,6 +36,10 @@ import {
   validateScopes,
   type ApiKeyScope,
 } from '@/lib/auth/api-keys'
+import { toError } from '@/lib/errors/to-error'
+import { createLogger } from '@/lib/logger'
+
+const log = createLogger('mcp-oauth/authorize')
 
 /**
  * OAuth 2.0 Authorization Endpoint.
@@ -345,6 +349,7 @@ export async function GET(request: Request) {
     // silent downgrade or widening.
     const lookup = await lookupCompanyRole(supabase, user.id, companyId)
     if (lookup.error) {
+      log.error('company role lookup failed', toError(lookup.error))
       return NextResponse.json(
         { error: 'server_error', error_description: 'Could not resolve your role in the company' },
         { status: 500 }
@@ -365,7 +370,8 @@ export async function GET(request: Request) {
       pickerCompanies = await listUserCompaniesForPicker(supabase, user.id, {
         activeCompanyId: companyId,
       })
-    } catch {
+    } catch (err) {
+      log.error('picker companies read failed', toError(err))
       return NextResponse.json(
         { error: 'server_error', error_description: 'Could not resolve your companies' },
         { status: 500 }

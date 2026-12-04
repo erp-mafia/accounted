@@ -2,6 +2,10 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createServiceClient } from '@/lib/supabase/server'
 import { hashInviteToken } from '@/lib/auth/invite-tokens'
 import { filterTeamClientCompanyIds } from '@/lib/company/member-company-access'
+import { toError } from '@/lib/errors/to-error'
+import { createLogger } from '@/lib/logger'
+
+const log = createLogger('pending-invites')
 
 /**
  * Invite-recovery helpers for the onboarding surfaces.
@@ -75,12 +79,12 @@ async function claimPendingInvitation(
       .select('id')
 
     if (error) {
-      console.error('[pending-invites] invitation claim failed', { table, invitationId, error })
+      log.error('invitation claim failed', toError(error), { table, invitationId })
       return 'error'
     }
     return Array.isArray(data) && data.length > 0 ? 'claimed' : 'gone'
   } catch (err) {
-    console.error('[pending-invites] invitation claim failed', { table, invitationId, error: err })
+    log.error('invitation claim failed', toError(err), { table, invitationId })
     return 'error'
   }
 }
@@ -145,7 +149,7 @@ async function redeemInvitation(
     inserted = await insertMembership()
   } catch (err) {
     // Thrown instead of answered: a failed insert all the same.
-    console.error('[pending-invites] membership insert failed', err)
+    log.error('membership insert failed', toError(err), { table, invitationId })
     await releaseInvitationClaim(serviceClient, table, invitationId)
     return { status: 'error' }
   }
@@ -153,7 +157,7 @@ async function redeemInvitation(
   if (!inserted.error) return { status: 'accepted', membership: inserted.data }
   if (inserted.error.code === '23505') return { status: 'already_member' }
 
-  console.error('[pending-invites] membership insert failed', inserted.error)
+  log.error('membership insert failed', toError(inserted.error), { table, invitationId })
   await releaseInvitationClaim(serviceClient, table, invitationId)
   return { status: 'error' }
 }

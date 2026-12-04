@@ -11,6 +11,7 @@ import {
   supportsAccountingFramework,
 } from '@/lib/company/entity-type'
 import { changeAccountingFramework } from '@/lib/company/accounting-framework-change'
+import { toError } from '@/lib/errors/to-error'
 
 /**
  * GET /api/company/current
@@ -203,6 +204,7 @@ export const PATCH = withRouteContext(
       p_accounting_framework: validation.data.accounting_framework ?? null,
     })
     if (error) {
+      ctx.log.error('entity type change failed', toError(error))
       return NextResponse.json({ error: 'Företagsformen kunde inte ändras' }, { status: 500 })
     }
     const result = (data ?? {}) as { ok?: boolean; code?: string; changed?: boolean }

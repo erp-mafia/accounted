@@ -1,6 +1,10 @@
 import { NextResponse } from 'next/server'
 import { requireAuth } from '@/lib/auth/require-auth'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
+import { toError } from '@/lib/errors/to-error'
+import { createLogger } from '@/lib/logger'
+
+const log = createLogger('company')
 
 /**
  * GET /api/company?owned=true&archived=false
@@ -33,6 +37,7 @@ export async function GET(request: Request) {
   const { data, error } = await query
 
   if (error) {
+    log.error('companies read failed', toError(error))
     return NextResponse.json({ error: getUserErrorMessage(error) }, { status: 500 })
   }
 

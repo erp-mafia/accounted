@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { RATTELSE_FLAGS_MAX_IDS } from '@/lib/bookkeeping/rattelse-flags'
+import { toError } from '@/lib/errors/to-error'
 
 /**
  * GET /api/bookkeeping/journal-entries/rattelse-flags?ids=a,b,c
@@ -14,7 +15,7 @@ import { RATTELSE_FLAGS_MAX_IDS } from '@/lib/bookkeeping/rattelse-flags'
  */
 export const GET = withRouteContext(
   'bookkeeping.journal_entries.rattelse_flags',
-  async (request, { supabase, companyId }) => {
+  async (request, { supabase, companyId, log }) => {
     const idsParam = new URL(request.url).searchParams.get('ids') ?? ''
     const ids = idsParam.split(',').map((s) => s.trim()).filter(Boolean)
 
@@ -32,6 +33,7 @@ export const GET = withRouteContext(
       .in('journal_entry_id', ids)
 
     if (error) {
+      log.error('rattelse flags read failed', toError(error))
       return NextResponse.json({ error: 'Kunde inte hämta rättelsemarkeringar' }, { status: 500 })
     }
 

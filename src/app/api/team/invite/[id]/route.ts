@@ -3,6 +3,10 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { requireAuth } from '@/lib/auth/require-auth'
 import { generateInviteToken, getInviteExpiry } from '@/lib/auth/invite-tokens'
 import { sendTeamInviteMail } from '@/lib/email/send-team-invite'
+import { toError } from '@/lib/errors/to-error'
+import { createLogger } from '@/lib/logger'
+
+const log = createLogger('team/invite')
 
 /**
  * Kept verbatim from the pre-unfreeze hardcoded 403: personal teams remain
@@ -106,6 +110,7 @@ export async function POST(
     .eq('id', invite.id)
 
   if (updateError) {
+    log.error('team invitation resend failed', toError(updateError))
     return NextResponse.json({ error: 'Kunde inte skicka om inbjudan.' }, { status: 500 })
   }
 
@@ -165,6 +170,7 @@ export async function DELETE(
     .eq('id', invite.id)
 
   if (revokeError) {
+    log.error('team invitation revoke failed', toError(revokeError))
     return NextResponse.json({ error: 'Kunde inte återkalla inbjudan.' }, { status: 500 })
   }
 

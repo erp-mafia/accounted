@@ -12,6 +12,7 @@ import { resolveRequestAppOrigin } from '@/lib/domains/trusted-app-origin'
 import { readClientProfileChoice, storeClientProfile } from '@/lib/company/client-profile'
 import { PROFILE_IDS } from '@/lib/modules/profiles'
 import { GRANTABLE_COMPANY_ROLES } from '@/lib/company/member-roles'
+import { toError } from '@/lib/errors/to-error'
 
 const InviteSchema = z.object({
   email: z.string().trim().toLowerCase().pipe(z.string().email('Ogiltig e-postadress.')),
@@ -248,6 +249,7 @@ export const POST = withRouteContext(
         .eq('id', existingInvite.id)
 
       if (error) {
+        log.error('invitation reissue failed', toError(error))
         return NextResponse.json({ error: 'Kunde inte skapa inbjudan.' }, { status: 500 })
       }
     } else {
@@ -264,6 +266,7 @@ export const POST = withRouteContext(
         })
 
       if (error) {
+        log.error('invitation insert failed', toError(error))
         return NextResponse.json({ error: 'Kunde inte skapa inbjudan.' }, { status: 500 })
       }
     }
