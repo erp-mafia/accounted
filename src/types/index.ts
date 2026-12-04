@@ -1334,6 +1334,18 @@ export interface Customer {
    */
   peppol_id?: string | null
 
+  /**
+   * Tjänster utomlands (ML 6 kap. 58-59 §§): the seller's statement that this
+   * private customer lives outside the EU and buys services 6 kap. 59 § lists
+   * that are not used in Sweden, so they are supplied abroad and invoiced at
+   * 0 % without Swedish VAT (lib/vat/services-supplied-abroad.ts). Only an
+   * individual can hold it. Required in TS, unlike the newer optional
+   * columns: the invoice builder reads it to decide the VAT treatment, and a
+   * narrow select that left it out should fail to compile rather than invoice
+   * the customer with Swedish VAT. Every reader tests it with === true.
+   */
+  services_supplied_abroad: boolean
+
   // Notes
   notes: string | null
 
@@ -2352,6 +2364,8 @@ export interface CreateCustomerInput {
   invoice_send_way?: string | null
   /** The customer's own Peppol ID (scheme:identifier); null addresses e-invoices to the org number. */
   peppol_id?: string | null
+  /** Tjänster utomlands (ML 6 kap. 58-59 §§): only for an individual living outside the EU. */
+  services_supplied_abroad?: boolean
   notes?: string
 }
 

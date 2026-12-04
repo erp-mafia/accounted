@@ -44,6 +44,8 @@ export function customerFormInitialData(customer: Customer): Partial<CreateCusto
     invoice_send_way: customer.invoice_send_way ?? null,
     // Left out, the form would save the field blank and clear a stored ID.
     peppol_id: customer.peppol_id ?? null,
+    // Left out, the form would save the choice unticked and clear it.
+    services_supplied_abroad: customer.services_supplied_abroad === true,
     notes: customer.notes || undefined,
   } satisfies Record<keyof CreateCustomerInput, unknown>
 }
