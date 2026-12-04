@@ -514,6 +514,7 @@ import { VAT_ROUNDING_ACCOUNT } from '@/lib/reports/vat-settlement'
 import { previewVoucherVatDeclaration } from '@/lib/vat/voucher-vat-impact'
 import { FOREIGN_SELLER_VAT_NOTE, FOREIGN_SELLER_VAT_RATE_WARNING, swedishVatNumberAbroadNote } from '@/lib/vat/reverse-charge-box'
 import { runVoucherWarningsGuard } from '@/lib/bookkeeping/voucher-warnings-guard'
+import { foreignSellerVoucherWarnings } from '@/lib/vat/voucher-foreign-seller-warning'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import {
   AGENT_AMOUNT_FORMAT,
@@ -28751,6 +28752,8 @@ export const tools: McpTool[] = [
       // may back one verifikat).
       const inboxItemId = (args.inbox_item_id as string | undefined) ?? null
       let inboxDocumentId: string | null = null
+      // The underlag's reading, for the warnings that judge the lines against it.
+      let inboxReading: unknown = null
       if (inboxItemId) {
         const { data: inbox, error: inboxErr } = await supabase
           .from('invoice_inbox_items')
@@ -28790,6 +28793,7 @@ export const tools: McpTool[] = [
           )
         }
         inboxDocumentId = (inbox.document_id as string | null) ?? null
+        inboxReading = (inbox as { extracted_data?: unknown }).extracted_data ?? null
       }
 
       // NOTE: source_type is intentionally NOT included in the staged params.
@@ -28817,10 +28821,16 @@ export const tools: McpTool[] = [
       // seen them, then staged with the confirmed codes, which the approver
       // sees and the commit checks again (lib/bookkeeping/voucher-warnings-guard.ts).
       // A migrated IB moves balances only and is never asked.
+      // A receipt from a seller abroad booked without its reverse charge, or
+      // in a box the seller's region cannot have: asked with the rest.
+      const foreignSeller = isOpeningBalance || !inboxReading
+        ? []
+        : await foreignSellerVoucherWarnings(supabase, companyId, bookedLines, [inboxReading], log)
       const voucherGuard = isOpeningBalance
         ? null
         : await runVoucherWarningsGuard(supabase, companyId, { entry_date: entryDate, description, lines: bookedLines }, log, {
             acknowledged: acknowledgedWarningCodes(args),
+            ...(foreignSeller.length > 0 ? { extra: foreignSeller } : {}),
           })
       if (voucherGuard && !voucherGuard.ok) {
         throw Object.assign(
