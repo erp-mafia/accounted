@@ -63,8 +63,17 @@ export async function resolveRedovisare(
   companyId: string,
 ): Promise<string> {
   const redovisare = await companyRedovisare(supabase, companyId)
-  if (!redovisare) throw codedRefusal('SKV_ORG_NUMBER_MISSING', getErrorEntry('SKV_ORG_NUMBER_MISSING')!.message_en)
+  if (!redovisare) throw orgNumberMissingRefusal()
   return redovisare
+}
+
+/**
+ * The refusal of a company without an organisationsnummer: SKV_ORG_NUMBER_MISSING,
+ * which says where the number is filled in. Thrown by resolveRedovisare, and
+ * answered by the ombud doors that read the number themselves.
+ */
+export function orgNumberMissingRefusal(): Error {
+  return codedRefusal('SKV_ORG_NUMBER_MISSING', getErrorEntry('SKV_ORG_NUMBER_MISSING')!.message_en)
 }
 
 /**

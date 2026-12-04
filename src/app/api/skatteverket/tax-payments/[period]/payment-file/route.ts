@@ -121,12 +121,9 @@ export const GET = withRouteContext<{ params: Promise<{ period: string }> }>(
     .single()
 
   const orgNumber = company ? await readCompanyOrgNumber(supabase, companyId) : null
-  if (!company || !orgNumber) {
-    return NextResponse.json(
-      { error: 'Organisationsnummer saknas för företaget.' },
-      { status: 400 }
-    )
-  }
+  // The skattekonto's OCR is made from the number: without one, the refusal
+  // every Skatteverket door gives for it, with where it is filled in.
+  if (!company || !orgNumber) return errorResponseFromCode('SKV_ORG_NUMBER_MISSING', log, { requestId })
 
   // The reference is the company's twelve-digit identity plus a Luhn check
   // digit (13 digits), not the ten-digit form: Skatteverket rejects the short
