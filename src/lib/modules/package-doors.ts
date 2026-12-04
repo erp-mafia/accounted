@@ -661,6 +661,7 @@ const PAYROLL: PackageDoors = {
     'op:salary-runs.attach-expense-claims',
     'op:salary-runs.correct',
     'op:salary-runs.employees.add',
+    'op:salary-runs.employees.adjust',
     'op:salary-runs.employees.remove',
     'op:salary-runs.lines.create',
     'op:salary-runs.lines.delete',

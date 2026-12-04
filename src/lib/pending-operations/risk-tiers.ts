@@ -207,6 +207,9 @@ const RISK_TIERS = {
   delete_payslip_line: 'medium',
   mark_salary_run_paid: 'medium',
   correct_salary_run: 'high',
+  // The review step's adjustment of skatt and avgifter (salary-run-adjustment.ts):
+  // it changes what is booked, declared and paid, before the run is approved.
+  set_payslip_adjustment: 'medium',
   set_worked_days: 'medium',
   delete_worked_days: 'medium',
   add_employee_benefit: 'medium',

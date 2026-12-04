@@ -142,6 +142,27 @@ describe('advanceAndBookSalaryRun', () => {
     expect(createSalaryRunEntries).not.toHaveBeenCalled()
   })
 
+  // A negative net used to reach the engine and fail there as an unbalanced
+  // verifikat after the person had approved the staged booking.
+  it.each(['review', 'approved'])('refuses a negative net pay on a run in %s, naming the employee, before any status moves', async (status) => {
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: makeRun({ status }) },
+      { data: [makeSre({ gross_salary: 1000, tax_withheld: 0, net_salary: -1500 })] },
+    ])
+
+    const result = await advanceAndBookSalaryRun(supabase as never, ARGS)
+
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.code).toBe('SALARY_RUN_NEGATIVE_NET_PAY')
+      expect(result.details?.reason).toMatch(/^Anna Svensson: Nettolönen blir negativ/)
+      expect(result.details?.negative_net).toEqual([{ employee_id: 'e1', name: 'Anna Svensson', net_salary: -1500 }])
+    }
+    expect(findCall('salary_runs', 'update')).toBeUndefined()
+    expect(createSalaryRunEntries).not.toHaveBeenCalled()
+  })
+
   it('walks review → approved → paid → booked and surfaces bank-detail warnings', async () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     enqueueMany([
@@ -518,6 +539,35 @@ describe('bookPaidSalaryRun', () => {
     }
     expect(checkPeriodLock).not.toHaveBeenCalled()
     expect(createSalaryRunEntries).not.toHaveBeenCalled()
+  })
+
+  it('refuses a paid run with a negative net pay, naming the employee, before claiming or posting', async () => {
+    // A run approved before negative net pay was stopped at the approval.
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: makeRun({ status: 'paid' }) },
+      { data: [makeSre({ gross_salary: 1000, tax_withheld: 0, net_salary: -1500 })] },
+    ])
+
+    const result = await bookPaidSalaryRun(supabase as never, ARGS)
+
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.code).toBe('SALARY_RUN_NEGATIVE_NET_PAY')
+      expect(result.details?.reason).toMatch(/^Anna Svensson: Nettolönen blir negativ/)
+    }
+    expect(supabase.rpc).not.toHaveBeenCalled()
+    expect(findCall('salary_runs', 'update')).toBeUndefined()
+    expect(createSalaryRunEntries).not.toHaveBeenCalled()
+    // The v1 dry run answers the same refusal.
+    enqueueMany([
+      { data: makeRun({ status: 'paid' }) },
+      { data: [makeSre({ gross_salary: 1000, tax_withheld: 0, net_salary: -1500 })] },
+    ])
+    expect(await previewPaidSalaryRunBooking(supabase as never, ARGS)).toMatchObject({
+      ok: false,
+      code: 'SALARY_RUN_NEGATIVE_NET_PAY',
+    })
   })
 
   it('books a paid run and returns the entry ids', async () => {

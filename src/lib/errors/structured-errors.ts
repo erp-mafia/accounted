@@ -8726,6 +8726,19 @@ const SALARY: Record<string, StructuredErrorEntry> = {
         'Calculate the run: gnubok_calculate_salary_run or POST /salary-runs/{id}/calculate. Only a draft calculates, so a run in review goes back first: gnubok_revert_salary_run or POST /salary-runs/{id}/revert.',
     },
   },
+  // An employee's net payout is below zero (lib/salary/approve-run.ts
+  // negativeNetPayees): the nettolöneavdrag or a manual tax exceed the pay.
+  // The salary verifikat credits the net to the bank, so it would not
+  // balance, and the payment file has no line for it.
+  SALARY_RUN_NEGATIVE_NET_PAY: {
+    httpStatus: 400,
+    message_sv: 'Lönekörningen kan inte bokföras: en anställd får negativ nettolön.',
+    message_en: 'The salary run cannot be booked: an employee\'s net pay is negative.',
+    remediation: {
+      description:
+        'Lower the nettolöneavdrag (or the manual tax) until the net pay is at least 0. A run in review goes back to draft first (gnubok_revert_salary_run or POST /salary-runs/{id}/revert); change the line (gnubok_update_payslip_line or gnubok_delete_payslip_line), recalculate, then book again.',
+    },
+  },
   SALARY_RUN_CREATE_FAILED: {
     httpStatus: 500,
     message_sv: 'Lönekörningen kunde inte skapas.',
@@ -9052,6 +9065,26 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     httpStatus: 400,
     message_sv: 'Lönekörningen måste vara i granskningsstatus för att återställas till utkast.',
     message_en: 'The salary run must be in review status to revert it to draft.',
+  },
+  SALARY_RUN_ADJUSTMENT_NOT_REVIEW: {
+    httpStatus: 400,
+    message_sv: 'Skatt och arbetsgivaravgifter kan bara justeras medan lönekörningen granskas.',
+    message_en: 'Tax and employer contributions can only be adjusted while the salary run is in review.',
+    remediation: {
+      description:
+        'A draft is calculated first (gnubok_calculate_salary_run) and then in review. An approved run goes back to review with gnubok_unapprove_salary_run; a paid or booked run is changed with a correction run (gnubok_correct_salary_run).',
+    },
+  },
+  SALARY_RUN_ADJUSTMENT_STALE: {
+    httpStatus: 409,
+    message_sv:
+      'Lönebeskedet har ändrats sedan justeringen föreslogs: lönekörningen har räknats om eller justerats i appen. Justeringen sparades inte. Föreslå den på nytt utifrån de nya beloppen.',
+    message_en:
+      'The payslip has changed since the adjustment was proposed: the run was recalculated or adjusted in the app. The adjustment was not saved. Propose it again from the new figures.',
+    remediation: {
+      description:
+        'details.changed names the figures that moved. Read the payslip again (gnubok_get_payslip), then stage the adjustment again with gnubok_set_payslip_adjustment.',
+    },
   },
   SALARY_RUN_UNAPPROVE_NOT_APPROVED: {
     httpStatus: 400,
