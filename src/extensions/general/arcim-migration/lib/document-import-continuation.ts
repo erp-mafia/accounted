@@ -156,12 +156,12 @@ async function compareAndSet(
   rowId: string,
   version: string,
   value: DocumentImportRunSummary,
-  /** A new driver: the member the run now acts as. */
+  /** A new driver: the member the run now acts as. Absent keeps the row's (undefined is not sent). */
   userId?: string,
 ): Promise<string | null> {
   const { data, error } = await supabase
     .from('extension_data')
-    .update(userId ? { value, user_id: userId } : { value })
+    .update({ value, user_id: userId })
     .eq('id', rowId)
     .eq('updated_at', version)
     .select('updated_at')
