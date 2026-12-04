@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { getPool, withUserContext } from './setup'
+import type { PoolClient } from 'pg'
+import { getClient, getPool, withUserContext } from './setup'
 import { insertAuthUser, insertPostedJournalEntry, seedCompany } from './fixtures'
 
 /**
@@ -267,6 +269,227 @@ describe('next_documents_for_integrity_check ordering', () => {
   })
 })
 
+/**
+ * 20261204070100 reads the batch from idx_document_attachments_integrity_queue
+ * (20261204070000) instead of ordering every current document: the shipped
+ * body scanned the whole table, probed the ledger once per document and
+ * sorted all of them, so its cost grew with every document stored until the
+ * call passed the 8 s statement timeout and the nightly check did not run.
+ * The answer must not move: the shipped body of 20260901130000 runs next to
+ * the function on the same rows, in one statement so both see the same
+ * snapshot.
+ *
+ * The documents and their checks are seeded inside a transaction that is
+ * rolled back, dated in 1990 and 1991 so they lead both halves of the queue,
+ * a minute apart so no two tie: the order and the cut at the limit are the
+ * same whichever plan reads them. Every other document in the database is
+ * given a check dated 2999 in that transaction, so the seeded ones lead
+ * however many documents the other suites left behind.
+ */
+describe('next_documents_for_integrity_check reads its batch from an index (20261204070100)', () => {
+  const shippedBody = readFileSync(
+    new URL('../../supabase/migrations/20260901130000_document_integrity_checks.sql', import.meta.url),
+    'utf8',
+  )
+    .split('CREATE OR REPLACE FUNCTION public.next_documents_for_integrity_check')[1]!
+    .split('AS $$')[1]!
+    .split('$$;')[0]!
+    .trim()
+    .replace(/;$/, '')
+    .replaceAll('p_limit', '$1::int')
+
+  let company: { userId: string; companyId: string }
+
+  beforeAll(async () => {
+    company = await seedCompany()
+  })
+
+  interface Seeded {
+    /** The current versions in the order the queue owes them: never checked by age, then by newest check. */
+    queueOrder: string[]
+    /** Superseded versions: never queued, checked or not. */
+    superseded: string[]
+  }
+
+  /** Seeds on one client in an open transaction. The caller rolls back. */
+  async function seed(client: PoolClient): Promise<Seeded> {
+    // Every document other suites left behind gets a check dated 2999: it leaves the never-checked half and goes to
+    // the back of the other one, so the seeded documents lead both halves however many documents the database holds.
+    await client.query(
+      `INSERT INTO public.document_integrity_checks
+         (company_id, document_id, checked_at, expected_sha256, computed_sha256, storage_path, result)
+       SELECT d.company_id, d.id, '2999-01-01', d.sha256_hash, d.sha256_hash, d.storage_path, 'passed'
+         FROM public.document_attachments d
+        WHERE NOT EXISTS (SELECT 1 FROM public.document_integrity_checks c WHERE c.document_id = d.id)`,
+    )
+    let minute = 0
+    const doc = async (isCurrent = true) => {
+      const id = randomUUID()
+      await client.query(
+        `INSERT INTO public.document_attachments
+           (id, user_id, company_id, file_name, mime_type, file_size_bytes, storage_path, sha256_hash, upload_source, is_current_version, created_at)
+         VALUES ($1, $2, $3, 'underlag.pdf', 'application/pdf', 1024, $4, $5, 'file_upload', $6, $7)`,
+        [id, company.userId, company.companyId, `documents/${company.companyId}/${id}.pdf`, makeHash(), isCurrent, new Date(Date.UTC(1990, 0, 1, 0, minute++)).toISOString()],
+      )
+      return id
+    }
+    const check = async (documentId: string, minuteOf1991: number, result = 'passed') => {
+      await client.query(
+        `INSERT INTO public.document_integrity_checks
+           (company_id, document_id, checked_at, expected_sha256, computed_sha256, storage_path, result)
+         VALUES ($1, $2, $3, $4, $4, 'documents/x.pdf', $5)`,
+        [company.companyId, documentId, new Date(Date.UTC(1991, 0, 1, 0, minuteOf1991)).toISOString(), makeHash(), result],
+      )
+    }
+
+    // Checked and never-checked documents interleave in created_at order: the walk passes the checked ones.
+    const checkedAt5 = await doc()
+    const never1 = await doc()
+    const checkedTwice = await doc()
+    const never2 = await doc()
+    const supersededNever = await doc(false)
+    const unreadableAt3 = await doc()
+    const never3 = await doc()
+    const supersededChecked = await doc(false)
+    const checkedAt2 = await doc()
+    const never4 = await doc()
+    const never5 = await doc()
+    const checkedAt6 = await doc()
+    await check(checkedAt5, 5)
+    await check(checkedTwice, 1)
+    await check(checkedTwice, 8)
+    await check(unreadableAt3, 3, 'unreadable')
+    await check(supersededChecked, 0)
+    await check(checkedAt2, 2)
+    await check(checkedAt6, 6)
+
+    return {
+      queueOrder: [never1, never2, never3, never4, never5, checkedAt2, unreadableAt3, checkedAt5, checkedAt6, checkedTwice],
+      superseded: [supersededNever, supersededChecked],
+    }
+  }
+
+  /** Seeds, then runs fn as the service role in the same transaction, which is rolled back. `before` runs first, as the superuser. */
+  async function seeded<T>(fn: (client: PoolClient, rows: Seeded) => Promise<T>, before: string[] = []): Promise<T> {
+    const client = await getClient()
+    try {
+      await client.query('BEGIN')
+      for (const statement of before) await client.query(statement)
+      const rows = await seed(client)
+      await client.query(`SELECT set_config('request.jwt.claims', '{"role":"service_role"}', true)`)
+      await client.query('SET LOCAL ROLE service_role')
+      return await fn(client, rows)
+    } finally {
+      await client.query('ROLLBACK').catch(() => {})
+      client.release()
+    }
+  }
+
+  it('answers as the shipped body did, row for row and in order, at every limit', async () => {
+    const { compared, rows } = await seeded(async (client, rows) => {
+      const mine = [...rows.queueOrder, ...rows.superseded]
+      const compared: Array<{ limit: number | null; before: string[]; after: string[] }> = []
+      for (const limit of [null, -1, 0, 1, 2, 4, 5, 6, 7, 1000, 5000]) {
+        const { rows: answer } = await client.query<{ before: string[]; after: string[] }>(
+          `SELECT
+             (SELECT coalesce(array_agg(o.id), '{}') FROM (${shippedBody}) o) AS before,
+             (SELECT coalesce(array_agg(f.id ORDER BY f.n), '{}')
+                FROM public.next_documents_for_integrity_check($1)
+                  WITH ORDINALITY AS f(id, user_id, company_id, storage_path, sha256_hash, file_name, last_checked_at, n)) AS after`,
+          [limit],
+        )
+        compared.push({
+          limit,
+          before: answer[0]!.before.filter((id) => mine.includes(id)),
+          after: answer[0]!.after.filter((id) => mine.includes(id)),
+        })
+      }
+      return { compared, rows }
+    })
+    for (const { limit, before, after } of compared) expect(after, `limit ${limit}`).toEqual(before)
+    // The seed reaches both steps: never-checked by age, then by the newest check; never a superseded version.
+    expect(compared.find((c) => c.limit === 1000)!.after).toEqual(rows.queueOrder)
+    expect(compared.find((c) => c.limit === 2)!.after).toEqual(rows.queueOrder.slice(0, 2))
+  })
+
+  it('walks the index in created_at order and stops at the batch: no sort, no scan of the whole table', async () => {
+    interface Node { 'Node Type': string; 'Relation Name'?: string; 'Index Name'?: string; 'Actual Rows'?: number; Plans?: Node[] }
+    const notices: string[] = []
+    const onNotice = (notice: { message?: string }) => {
+      if (notice.message) notices.push(notice.message)
+    }
+    await seeded(
+      async (client) => {
+        client.on('notice', onNotice)
+        try {
+          await client.query('SELECT count(*) FROM public.next_documents_for_integrity_check(3)')
+        } finally {
+          client.off('notice', onNotice)
+        }
+      },
+      [
+        // auto_explain's settings are the superuser's to set: before the role changes.
+        ...['log_min_duration = 0', 'log_nested_statements = on', 'log_analyze = on', 'log_format = json', 'log_level = notice'].map((s) => `SET LOCAL auto_explain.${s}`),
+        // A table this small is cheaper to read whole, or to hash: priced out to show the shape a large table gets
+        // (the plan the function gets on 600,000 documents, with every setting at its default).
+        ...['enable_seqscan', 'enable_bitmapscan', 'enable_hashjoin', 'enable_mergejoin'].map((s) => `SET LOCAL ${s} = off`),
+      ],
+    )
+    const plans = notices
+      .filter((m) => m.includes('"Plan"'))
+      .map((m) => JSON.parse(m.slice(m.indexOf('{'))) as { 'Query Text': string; Plan: Node })
+    const neverChecked = plans.find((p) => p['Query Text'].includes('NOT EXISTS'))
+    expect(neverChecked, 'the never-checked step ran').toBeDefined()
+    const nodes: Node[] = []
+    const visit = (node: Node) => {
+      nodes.push(node)
+      for (const child of node.Plans ?? []) visit(child)
+    }
+    visit(neverChecked!.Plan)
+    expect(nodes.map((n) => n['Node Type'])).not.toContain('Sort')
+    const documentScans = nodes.filter((n) => n['Relation Name'] === 'document_attachments')
+    const queueWalk = documentScans.find((n) => n['Index Name'] === 'idx_document_attachments_integrity_queue')
+    expect(queueWalk, 'the walk reads the queue index').toBeDefined()
+    // Three never-checked documents come after three checked ones in created_at order: six entries, then it stops.
+    expect(queueWalk!['Actual Rows']).toBe(6)
+    // The table itself is read for the batch only, by primary key.
+    expect(documentScans.filter((n) => n !== queueWalk).map((n) => n['Index Name'])).toEqual(['document_attachments_pkey'])
+    // The batch was full, so the least-recently-checked step never ran.
+    expect(plans.some((p) => p['Query Text'].includes('DISTINCT ON'))).toBe(false)
+  })
+
+  it("is the queue's alone: a company's newest current documents are never read through it", async () => {
+    // GET /api/documents reads a company's newest current documents. Through an index keyed on created_at, a company
+    // whose documents are all old is found only after every other company's newer row: the queue's index is keyed
+    // on the UTC time instead, which only the queue orders by. A sort is priced out, so an index on created_at
+    // would be taken here.
+    interface Node { 'Index Name'?: string; Plans?: Node[] }
+    const client = await getClient()
+    try {
+      await client.query('BEGIN')
+      for (const setting of ['enable_seqscan', 'enable_bitmapscan', 'enable_sort']) await client.query(`SET LOCAL ${setting} = off`)
+      const { rows } = await client.query<{ 'QUERY PLAN': Array<{ Plan: Node }> }>(
+        `EXPLAIN (FORMAT JSON)
+         SELECT * FROM public.document_attachments
+          WHERE company_id = $1 AND is_current_version = true
+          ORDER BY created_at DESC
+          LIMIT 50`,
+        [company.companyId],
+      )
+      const indexes: string[] = []
+      const visit = (node: Node) => {
+        if (node['Index Name']) indexes.push(node['Index Name'])
+        for (const child of node.Plans ?? []) visit(child)
+      }
+      visit(rows[0]!['QUERY PLAN'][0]!.Plan)
+      expect(indexes).not.toContain('idx_document_attachments_integrity_queue')
+    } finally {
+      await client.query('ROLLBACK').catch(() => {})
+      client.release()
+    }
+  })
+})
+
 describe('document_integrity_checks: RLS and grants', () => {
   let userId: string
   let companyId: string
@@ -401,6 +624,20 @@ describe('document_integrity_checks: RLS and grants', () => {
     )
     expect(rows.map((r) => r.indexname)).toContain('idx_document_integrity_checks_document')
     expect(rows.map((r) => r.indexname)).toContain('idx_document_integrity_checks_company')
+
+    // The queue's walk over the never-checked documents (20261204070000): current versions, by their UTC creation
+    // time, holding what the walk reads.
+    const { rows: queue } = await getPool().query<{ indexdef: string; valid: boolean }>(
+      `SELECT pg_get_indexdef(i.indexrelid) AS indexdef, i.indisvalid AS valid
+         FROM pg_index i
+        WHERE i.indexrelid = 'public.idx_document_attachments_integrity_queue'::regclass`,
+    )
+    expect(queue).toHaveLength(1)
+    expect(queue[0]!.valid).toBe(true)
+    // pg_get_indexdef spells the key either way, depending on the server version.
+    expect(queue[0]!.indexdef).toMatch(
+      /ON public\.document_attachments USING btree \(\(?(timezone\('UTC'::text, created_at\)|created_at AT TIME ZONE 'UTC'::text)\)?\) INCLUDE \(id, created_at\) WHERE \(?is_current_version( = true)?\)?$/,
+    )
   })
 
   it('retires the index that served the old queue', async () => {
