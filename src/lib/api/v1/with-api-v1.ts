@@ -93,7 +93,13 @@ import { runLoggingAnswered500 } from '@/lib/observability/request-errors-node'
 import { toError } from '@/lib/errors/to-error'
 import { withSIEExternalReport } from '@/lib/import/sie-period-read'
 import type { V1RequiredScope } from '@/lib/auth/scopes'
-import { INVOICER_API_SCOPES, INVOICER_ROLE, roleAllowsScope } from '@/lib/auth/invoicer-role'
+import {
+  INVOICER_API_SCOPES,
+  INVOICER_ROLE,
+  INVOICER_ROUTE_REFUSAL,
+  roleAllowsApiOperation,
+  roleAllowsScope,
+} from '@/lib/auth/invoicer-role'
 import { getMultiUserState, isMembershipDormant } from '@/lib/entitlements/multi-user'
 import { readLiveMembership, type LiveMembership } from '@/lib/company/company-access'
 import { readOnlyRefusal, type ReadOnlyReason } from '@/lib/auth/require-write'
@@ -578,6 +584,8 @@ interface CompanyGateInput {
   allowedCompanyIds: string[] | null
   readOnlyCompanyIds: string[] | null
   method: string
+  /** The endpoint's operation id, for the role's per-operation rule (roleAllowsApiOperation). */
+  operation: string
   requiredScope: V1RequiredScope
   requestId: string
   log: Logger
@@ -620,7 +628,7 @@ async function checkCompanyAccessGate(
   companyId: string,
   notFoundDetails: Record<string, unknown> | undefined,
 ): Promise<CompanyGateResult> {
-  const { supabase, log, requestId, forensic, method, requiredScope } = input
+  const { supabase, log, requestId, forensic, method, operation, requiredScope } = input
 
   let membership: LiveMembership | null
   try {
@@ -684,6 +692,26 @@ async function checkCompanyAccessGate(
           'This company membership has the Invoicing role: only customers, invoices (quotes and orders included) and articles are reachable. Ask a company owner or admin to change the role.',
       },
     }), { role: membershipRole, permissionRefusal: 'ROLE_SCOPE_LIMITED' })
+  }
+
+  // Inside those scopes the role reaches only what its dashboard routes do:
+  // an operation whose route is outside INVOICER_ROUTES (registering a
+  // payment, booking, the underlag around the invoice) is refused with the
+  // dashboard's answer. Here, before the handler reads or writes anything,
+  // so a dry run and a staging are refused as a commit is.
+  if (!roleAllowsApiOperation(membershipRole, operation)) {
+    log.warn('invoicer membership refused an operation outside its routes', {
+      companyId,
+      method,
+      operation,
+      ...forensic,
+    })
+    return refuse(await v1ErrorResponseFromCode('FORBIDDEN', log, {
+      requestId,
+      messageSv: INVOICER_ROUTE_REFUSAL.messageSv,
+      messageEn: INVOICER_ROUTE_REFUSAL.messageEn,
+      details: { code: INVOICER_ROUTE_REFUSAL.code },
+    }), { role: membershipRole, permissionRefusal: INVOICER_ROUTE_REFUSAL.code })
   }
 
   const isWrite =
@@ -1019,6 +1047,7 @@ export function withApiV1<P extends DynamicParams = { params: Promise<Record<str
         allowedCompanyIds: auth.allowedCompanyIds,
         readOnlyCompanyIds: auth.readOnlyCompanyIds,
         method: request.method,
+        operation,
         requiredScope,
         requestId,
         log: userLog,

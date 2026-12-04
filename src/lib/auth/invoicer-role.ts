@@ -28,7 +28,10 @@
  *     user's session also redirects first (redirectInvoicerOffPage in the
  *     dashboard's request-context.ts).
  *   - API keys and MCP: only INVOICER_API_SCOPES (with-api-v1 company gate,
- *     MCP company routing, the portfolio scope).
+ *     MCP company routing, the portfolio scope). Inside those scopes the
+ *     v1 gate also refuses the operations of INVOICER_API_OPERATION_ROUTES,
+ *     whose dashboard routes are outside INVOICER_ROUTES
+ *     (roleAllowsApiOperation).
  *
  * Pure data and matchers, no server imports: the menu bundles it.
  * __tests__/invoicer-role.test.ts pins every list, so a route or page joins
@@ -171,6 +174,54 @@ export const INVOICER_ROUTES: Readonly<Record<string, InvoicerRouteAccess>> = {
   'GET /api/settings': 'session',
   'POST /api/vat/validate': 'session',
   'GET /api/currency/rate': 'session',
+}
+
+/**
+ * What a door answers an invoicer outside the role's routes: the dashboard
+ * (withRouteContext), the extension dispatcher and the v1 gate alike.
+ */
+export const INVOICER_ROUTE_REFUSAL = {
+  code: 'INVOICER_ROUTE_NOT_ALLOWED',
+  messageSv: 'Rollen Fakturering når bara kunder, fakturor, offerter, order och artiklar.',
+  messageEn: 'The Invoicing role reaches only customers, invoices, quotes, orders and articles.',
+} as const
+
+/**
+ * v1 operations inside INVOICER_API_SCOPES that do what a dashboard route
+ * does, each with that route (`[id]` and `[documentId]` as in the route
+ * files). INVOICER_ROUTES holds none of these routes, so the role does none
+ * of this in the app: registering a payment, booking, the underlag around
+ * the invoice, makulering of a quote or proforma, a collected payment and a
+ * set-off.
+ */
+export const INVOICER_API_OPERATION_ROUTES: Readonly<Record<string, string>> = {
+  // Debit the bank, credit 1510 (or the sale itself, kontantmetoden).
+  'invoices.mark-paid': 'POST /api/invoices/[id]/mark-paid',
+  // The deferred Bokför step of an invoice sent without its verifikat.
+  'invoices.book': 'POST /api/invoices/[id]/book',
+  'invoices.bulk-book': 'POST /api/invoices/bulk-book',
+  'invoices.underlag.attach': 'POST /api/invoices/[id]/underlag',
+  'invoices.underlag.detach': 'DELETE /api/invoices/[id]/underlag/[documentId]',
+  // Makulerar a quote or a proforma invoice.
+  'invoices.cancel': 'POST /api/invoices/[id]/cancel',
+  // A payment the collection agency took in for the invoice.
+  'collections.payments.book': 'POST /api/collections/payments/[id]/book',
+  // Settles the invoice against a supplier invoice of the same party.
+  'invoices.setoff.book': 'POST /api/parties/[id]/setoffs',
+}
+
+/**
+ * May a membership with this role use this v1 operation? The scope gate
+ * (roleAllowsScope) runs first; inside the role's scopes an invoicer may use
+ * an operation of INVOICER_API_OPERATION_ROUTES only where INVOICER_ROUTES
+ * holds its dashboard route, so the dashboard list stays the one definition
+ * of what the role may do. withApiV1 refuses the rest before the handler
+ * runs (commit, dry run and staging alike), with INVOICER_ROUTE_REFUSAL.
+ * Over MCP the same writes only stage, and approving is outside the role.
+ */
+export function roleAllowsApiOperation(role: string | null | undefined, operation: string): boolean {
+  if (!isInvoicerRole(role) || !Object.hasOwn(INVOICER_API_OPERATION_ROUTES, operation)) return true
+  return Object.hasOwn(INVOICER_ROUTES, INVOICER_API_OPERATION_ROUTES[operation])
 }
 
 /** Where an invoicer lands, and where a page outside INVOICER_PAGES sends them. */

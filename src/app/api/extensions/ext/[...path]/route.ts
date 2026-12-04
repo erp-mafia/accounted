@@ -5,7 +5,7 @@ import { createExtensionContext } from '@/lib/extensions/context-factory'
 import { resolveSessionCompany, withActiveCompanyHeader } from '@/lib/api/with-route-context'
 import { TAB_COMPANY_HEADER, shouldRefuseForTabCompany } from '@/lib/company/tab-guard'
 import type { ActiveCompanyFacts } from '@/lib/company/active-company'
-import { isInvoicerRole } from '@/lib/auth/invoicer-role'
+import { INVOICER_ROUTE_REFUSAL, isInvoicerRole } from '@/lib/auth/invoicer-role'
 import {
   companyAdminRequiredResponse,
   isCompanyAdmin,
@@ -382,13 +382,13 @@ async function dispatchRequest(
   // does not narrow (lib/auth/invoicer-role.ts).
   if (isInvoicerRole(resolved.role)) {
     log.warn('extension call blocked: invoicer role', { userId: user.id })
-    recordShadow({ outcome: 'deny', code: 'INVOICER_ROUTE_NOT_ALLOWED', by: 'gate' })
+    recordShadow({ outcome: 'deny', code: INVOICER_ROUTE_REFUSAL.code, by: 'gate' })
     return answer(
       errorResponseFromCode('FORBIDDEN', log, {
         requestId,
-        messageSv: 'Rollen Fakturering når bara kunder, fakturor, offerter, order och artiklar.',
-        messageEn: 'The Invoicing role reaches only customers, invoices, quotes, orders and articles.',
-        details: { code: 'INVOICER_ROUTE_NOT_ALLOWED' },
+        messageSv: INVOICER_ROUTE_REFUSAL.messageSv,
+        messageEn: INVOICER_ROUTE_REFUSAL.messageEn,
+        details: { code: INVOICER_ROUTE_REFUSAL.code },
       }),
     )
   }

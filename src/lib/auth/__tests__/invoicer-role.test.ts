@@ -2,15 +2,18 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
+  INVOICER_API_OPERATION_ROUTES,
   INVOICER_API_SCOPES,
   INVOICER_HOME,
   INVOICER_PAGES,
+  INVOICER_ROUTE_REFUSAL,
   INVOICER_ROUTES,
   invoicerRouteAccess,
   isAttestRole,
   isBookkeepingWriterRole,
   invoicerPageRedirect,
   isInvoicerPagePath,
+  roleAllowsApiOperation,
   roleAllowsScope,
   roleMayIssueInvoicePaid,
 } from '../invoicer-role'
@@ -296,5 +299,59 @@ describe('roleMayIssueInvoicePaid', () => {
   it('leaves the approval of one staged over MCP outside the role', () => {
     expect(INVOICER_API_SCOPES.some((scope) => scope.startsWith('pending_operations:'))).toBe(false)
     expect(Object.keys(INVOICER_ROUTES).some((route) => route.includes('pending-operations'))).toBe(false)
+  })
+})
+
+describe('the v1 operations the role is refused inside its scopes', () => {
+  // The guard, as for INVOICER_ROUTES: an operation leaves or joins this
+  // list only by editing this test.
+  it('is exactly this list, each with the dashboard route that does the same', () => {
+    expect(INVOICER_API_OPERATION_ROUTES).toEqual({
+      'invoices.mark-paid': 'POST /api/invoices/[id]/mark-paid',
+      'invoices.book': 'POST /api/invoices/[id]/book',
+      'invoices.bulk-book': 'POST /api/invoices/bulk-book',
+      'invoices.underlag.attach': 'POST /api/invoices/[id]/underlag',
+      'invoices.underlag.detach': 'DELETE /api/invoices/[id]/underlag/[documentId]',
+      'invoices.cancel': 'POST /api/invoices/[id]/cancel',
+      'collections.payments.book': 'POST /api/collections/payments/[id]/book',
+      'invoices.setoff.book': 'POST /api/parties/[id]/setoffs',
+    })
+  })
+
+  it('names dashboard routes that exist, go through withRouteContext and refuse the role', () => {
+    for (const route of Object.values(INVOICER_API_OPERATION_ROUTES)) {
+      const [method, path] = route.split(' ')
+      const file = join(ROOT, 'src/app', path, 'route.ts')
+      expect(existsSync(file), route).toBe(true)
+      const source = readFileSync(file, 'utf8')
+      expect(source, route).toMatch(new RegExp(`export const ${method}\\b`))
+      expect(source, route).toContain('withRouteContext')
+      expect(invoicerRouteAccess(method, path.replaceAll(/\[\w+\]/g, ID)), route).toBeNull()
+    }
+  })
+})
+
+describe('roleAllowsApiOperation', () => {
+  it('refuses the invoicer each operation whose dashboard route it is refused, and no other role', () => {
+    for (const operation of Object.keys(INVOICER_API_OPERATION_ROUTES)) {
+      expect(roleAllowsApiOperation('invoicer', operation), operation).toBe(false)
+      for (const role of ['owner', 'admin', 'member', 'viewer', null, undefined]) {
+        expect(roleAllowsApiOperation(role, operation), `${role} ${operation}`).toBe(true)
+      }
+    }
+  })
+
+  it('leaves the invoicer every other operation, which its scopes decide', () => {
+    for (const operation of ['invoices.create', 'invoices.mark-sent', 'invoices.send', 'invoices.credit', 'customers.create', 'constructor']) {
+      expect(roleAllowsApiOperation('invoicer', operation), operation).toBe(true)
+    }
+  })
+
+  it('answers as the dashboard answers the role outside its routes', () => {
+    expect(INVOICER_ROUTE_REFUSAL).toEqual({
+      code: 'INVOICER_ROUTE_NOT_ALLOWED',
+      messageSv: 'Rollen Fakturering når bara kunder, fakturor, offerter, order och artiklar.',
+      messageEn: 'The Invoicing role reaches only customers, invoices, quotes, orders and articles.',
+    })
   })
 })

@@ -153,6 +153,34 @@ describe('permission shadow', () => {
     ])
   })
 
+  it("marks an invoicer key's refusal at a v1 door its dashboard routes do not give it as the allowlist's", async () => {
+    // A manual key commits directly, so decide() allows what the gate refused.
+    const invoicerKey = (door: string, role = 'invoicer') =>
+      agentObs({
+        door,
+        method: 'POST',
+        doorRule: { ...DOOR_SPECS.INVOICING, stageable: false },
+        principal: { kind: 'agent', userId: USER, key: { kind: 'manual', scopes: ['invoices:write'], apiKeyId: KEY, agentIdentityId: null } },
+        role,
+        today: { outcome: 'deny', code: 'INVOICER_ROUTE_NOT_ALLOWED', by: 'gate' },
+      })
+    shadowPermission(invoicerKey('v1:invoices.mark-paid'))
+    // A door the role's routes give it, and another role at the refused
+    // door: a refusal there is no documented exception.
+    shadowPermission(invoicerKey('v1:invoices.send'))
+    shadowPermission(invoicerKey('v1:invoices.book', 'member'))
+    // The MCP twin stages; its door is not a v1 door.
+    shadowPermission(invoicerKey('mcp:gnubok_mark_invoice_as_paid'))
+    await flush()
+    const rows = vi.mocked(insertShadowRow).mock.calls.map(([row]) => [row.door, row.expected, row.expected_reason])
+    expect(rows).toEqual([
+      ['v1:invoices.mark-paid', true, 'INVOICER_OUTSIDE_ALLOWLIST'],
+      ['v1:invoices.send', false, null],
+      ['v1:invoices.book', false, null],
+      ['mcp:gnubok_mark_invoice_as_paid', false, null],
+    ])
+  })
+
   it('does nothing with PERMISSIONS_SHADOW=off', async () => {
     process.env.PERMISSIONS_SHADOW = 'off'
     const spy = vi.spyOn(decideModule, 'decide')
