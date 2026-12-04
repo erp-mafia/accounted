@@ -409,6 +409,7 @@ describe('stripe POST /backfill', () => {
     supabase.auth.getUser.mockResolvedValue({ data: { user: USER }, error: null })
     const service = serviceReturning(
       { data: [ACTIVE] }, // the connection
+      { data: [] }, // the company's cash accounts: the balance was never moved, so 1686
       { data: null }, // no SIE migration
       { data: [{ id: 'je-13', entry_date: '2026-10-17' }] }, // hand-entered vouchers from the 17th
       { data: [{ id: 'line-1', journal_entry_id: 'je-13', account_number: '1686' }] }, // its 1686 leg
@@ -435,5 +436,34 @@ describe('stripe POST /backfill', () => {
     })
     expect(service.findCall('journal_entries', 'eq')).toEqual(['company_id', 'company-1'])
     expect(service.findCalls('journal_entry_lines', 'in')).toContainEqual(['account_number', ['1686']])
+  })
+
+  it('reads the books on the account the company chose for the balance, not 1686', async () => {
+    // A company that has always kept Stripe on 1943 moved the balance there:
+    // its own vouchers on 1943 say which days the books already hold.
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    supabase.auth.getUser.mockResolvedValue({ data: { user: USER }, error: null })
+    const service = serviceReturning(
+      { data: [ACTIVE] }, // the connection
+      { data: [{ id: 'cash-stripe', ledger_account: '1943', bank_connection_id: null, payment_provider: 'stripe' }] },
+      { data: null }, // no SIE migration
+      { data: [{ id: 'je-20', entry_date: '2026-10-20' }] }, // a hand-entered voucher from the 17th on
+      { data: [{ id: 'line-1', journal_entry_id: 'je-20', account_number: '1943' }] }, // its 1943 leg
+    )
+    enqueue({ data: [] }) // cursor update (session client)
+    vi.mocked(syncStripeBalanceTransactions).mockResolvedValue({
+      fetched: 0,
+      imported: 0,
+      duplicates: 0,
+      errors: 0,
+      foreignCurrency: 0,
+    })
+    const res = await findRoute('POST', '/backfill').handler(
+      makeRequest('POST', { from: '2026-10-17' }),
+      makeContext(supabase),
+    )
+    expect(res.status).toBe(200)
+    expect((await res.json()).booked_through).toBe('2026-10-20')
+    expect(service.findCalls('journal_entry_lines', 'in')).toContainEqual(['account_number', ['1943']])
   })
 })

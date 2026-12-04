@@ -22,7 +22,26 @@ vi.mock('@/lib/composition/ledger-move-twins', () => ({
 const ensureChartAccount = vi.fn()
 vi.mock('@/lib/cash-accounts/invoice-payee', () => ({ ensureChartAccount: (...a: unknown[]) => ensureChartAccount(...a) }))
 
-import { changeBankAccountLedgers, changeCashAccountLedgers } from '../ledger-change'
+const ensureManualCashAccount = vi.fn()
+vi.mock('@/lib/cash-accounts/service', () => ({ ensureManualCashAccount: (...a: unknown[]) => ensureManualCashAccount(...a) }))
+
+// The booking guard's coverage rule, per settlement account: which rows' days the books hold there.
+const coveredOn = vi.fn<(ledger: string) => string[]>(() => [])
+vi.mock('@/lib/bookkeeping/feed-row-coverage', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/bookkeeping/feed-row-coverage')>()
+  return {
+    ...actual,
+    coveredFeedRows: async (_s: unknown, _c: unknown, rows: Array<{ id: string }>, ledgerOf: (id: string) => string | undefined) => {
+      const ledger = rows.length > 0 ? ledgerOf(rows[0].id) : undefined
+      const ids = ledger ? coveredOn(ledger).filter((id) => rows.some((r) => r.id === id)) : []
+      return ids.length > 0
+        ? [{ settlement_account: ledger, covered_through: '2026-11-03', covered_by: 'manual_voucher', transaction_ids: ids }]
+        : []
+    },
+  }
+})
+
+import { changeBankAccountLedgers, changeCashAccountLedgers, changeProviderBalanceLedger } from '../ledger-change'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 
 const COMPANY = 'company-1'
@@ -95,6 +114,7 @@ function setup(options: {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  coveredOn.mockImplementation(() => [])
   requireCompanyAdmin.mockResolvedValue(null)
   prepareTwins.mockResolvedValue({ setAside: [], overBookedBuckets: 0 })
   applyTwins.mockResolvedValue(0)
@@ -569,12 +589,18 @@ describe('changeCashAccountLedgers on an account no bank connection holds', () =
   const manual = (ledger = '1932') => cashRow('cash-manual', null, ledger, { name: 'PayPal EUR', currency: 'EUR' })
   const ask = (ledger: string) => ({ accounts: [{ cash_account_id: 'cash-manual', ledger_account: ledger }] })
 
-  /** The account's row, who holds the asked number, and what the UPDATE answers. */
-  function setupManual(options: { row?: unknown; holder?: unknown; update?: { data?: unknown; error?: unknown }; booked?: number; unbooked?: number } = {}) {
+  /**
+   * The account's row, who holds the asked number, and what the UPDATE
+   * answers. `company` is every cash account of the company, as the read of
+   * which one is the Stripe balance sees them (default: the row alone).
+   */
+  function setupManual(options: { row?: unknown; company?: unknown[]; holder?: unknown; update?: { data?: unknown; error?: unknown }; booked?: number; unbooked?: number } = {}) {
     const mock = setup({ accounts: [], cash: [], booked: options.booked, unbooked: options.unbooked })
-    mock.setTable('cash_accounts', () => {
+    mock.setTable('cash_accounts', (chain) => {
       if (mock.findCalls('cash_accounts', 'update').length > 0) return options.update ?? { data: [{ id: 'cash-manual' }] }
       if (mock.findCalls('cash_accounts', 'maybeSingle').length > 0) return { data: options.holder ?? null }
+      const providerRead = chain.some((c) => c.method === 'select' && String(c.args[0]).includes('payment_provider'))
+      if (providerRead) return { data: options.company ?? [options.row ?? manual()] }
       return { data: [options.row ?? manual()] }
     })
     return { ...mock, updates: () => mock.findCalls('cash_accounts', 'update').map(([values]) => values) }
@@ -626,10 +652,15 @@ describe('changeCashAccountLedgers on an account no bank connection holds', () =
     const till = setupManual()
     await expect(changeCashAccountLedgers(till.ctx, ask('1910')))
       .resolves.toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { reason: 'not_a_bank_account' } })
-    const stripe = setupManual({ row: manual('1686') })
-    await expect(changeCashAccountLedgers(stripe.ctx, ask('1945')))
+    // A clearing account on 1686 that is not the Stripe balance (another
+    // account is marked as it) never moves.
+    const clearing = setupManual({
+      row: manual('1686'),
+      company: [manual('1686'), cashRow('cash-stripe', null, '1943', { payment_provider: 'stripe' })],
+    })
+    await expect(changeCashAccountLedgers(clearing.ctx, ask('1945')))
       .resolves.toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { reason: 'not_a_bank_account' } })
-    expect([...till.updates(), ...stripe.updates()]).toEqual([])
+    expect([...till.updates(), ...clearing.updates()]).toEqual([])
   })
 
   it('answers no moves for the number it already has', async () => {
@@ -648,5 +679,207 @@ describe('changeCashAccountLedgers on an account no bank connection holds', () =
         ],
       }),
     ).resolves.toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { reason: 'unconnected_account_alone', cash_account_id: 'cash-manual' } })
+  })
+})
+
+// A company that has always kept Stripe on an account of its own (1943,
+// where its earlier system put the opening balance) got the Stripe balance
+// on 1686 when it connected Stripe, with no way to move it.
+describe('the Stripe balance, a payment provider\'s balance', () => {
+  const stripeRow = (ledger = '1686', overrides: Record<string, unknown> = {}) =>
+    cashRow('cash-stripe', null, ledger, { name: 'Stripe-saldo', ...overrides })
+  const ask = (ledger: string) => ({ accounts: [{ cash_account_id: 'cash-stripe', ledger_account: ledger }] })
+
+  function setupStripe(options: { row?: unknown; company?: unknown[]; holder?: unknown; booked?: number; unbooked?: number; stripeConnected?: boolean } = {}) {
+    const row = options.row ?? stripeRow()
+    const mock = setup({ accounts: [], cash: [], booked: options.booked, unbooked: options.unbooked })
+    // The company has the Stripe feed: an unmarked account on 1686 is its balance.
+    mock.setTable('stripe_connections', { data: options.stripeConnected === false ? [] : [{ id: 'stripe-conn' }] })
+    mock.setTable('cash_accounts', (chain) => {
+      if (chain.some((c) => c.method === 'update')) return { data: [{ id: 'cash-stripe' }] }
+      if (chain.some((c) => c.method === 'maybeSingle')) return { data: options.holder ?? null }
+      if (chain.some((c) => c.method === 'select' && String(c.args[0]).includes('payment_provider'))) return { data: options.company ?? [row] }
+      return { data: [row] }
+    })
+    return { ...mock, updates: () => mock.findCalls('cash_accounts', 'update').map(([values]) => values) }
+  }
+
+  it('moves the balance off 1686 onto the company\'s own account, marked so the feed follows it', async () => {
+    const { ctx, updates } = setupStripe({ booked: 1, unbooked: 0 })
+    await expect(changeCashAccountLedgers(ctx, ask('1943'), { dryRun: true })).resolves.toMatchObject({
+      ok: true,
+      dryRun: true,
+      preview: { moves: [{ cash_account_id: 'cash-stripe', from_ledger: '1686', to_ledger: '1943', booked_rows: 1, unbooked_rows: 0 }] },
+    })
+    expect(updates()).toEqual([])
+
+    await expect(changeCashAccountLedgers(ctx, ask('1943'))).resolves.toMatchObject({
+      ok: true,
+      data: { connection_id: null, moves: [{ from_ledger: '1686', to_ledger: '1943' }] },
+    })
+    // The chart has 1943 already in the real case; a number it lacks gets the account's own name.
+    expect(ensureChartAccount).toHaveBeenCalledWith(ctx.supabase, COMPANY, 'user-1', '1943', 'Stripe-saldo')
+    expect(updates()).toEqual([{ ledger_account: '1943', payment_provider: 'stripe' }])
+  })
+
+  it('moves a balance that was moved before, back to 1686 too', async () => {
+    const { ctx, updates } = setupStripe({ row: stripeRow('1943', { payment_provider: 'stripe' }) })
+    await expect(changeCashAccountLedgers(ctx, ask('1686'))).resolves.toMatchObject({
+      ok: true,
+      data: { moves: [{ from_ledger: '1943', to_ledger: '1686' }] },
+    })
+    expect(updates()).toEqual([{ ledger_account: '1686', payment_provider: 'stripe' }])
+  })
+
+  it('books the balance on 1686 or a bank account, nothing else', async () => {
+    for (const ledger of ['1910', '1580', '1689', '2890']) {
+      const { ctx, updates } = setupStripe()
+      await expect(changeCashAccountLedgers(ctx, ask(ledger))).resolves.toMatchObject({
+        ok: false,
+        code: 'VALIDATION_ERROR',
+        messageSv: 'Stripe-saldot kan bokföras på 1686 eller på ett bankkonto i 1920-1999.',
+        details: { reason: 'not_a_provider_balance_account' },
+      })
+      expect(updates()).toEqual([])
+    }
+  })
+
+  it('refuses a number another account holds, and merges nothing', async () => {
+    const { ctx, updates } = setupStripe({ holder: { id: 'cash-bank' } })
+    await expect(changeCashAccountLedgers(ctx, ask('1930'))).resolves.toMatchObject({ ok: false, code: 'CASH_ACCOUNT_LEDGER_TAKEN' })
+    expect(updates()).toEqual([])
+  })
+
+  it('takes an unmarked account on 1686 for the Stripe balance only where the company has the Stripe feed', async () => {
+    const { ctx, updates } = setupStripe({ stripeConnected: false })
+    await expect(changeCashAccountLedgers(ctx, ask('1943')))
+      .resolves.toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { reason: 'not_a_bank_account' } })
+    expect(updates()).toEqual([])
+  })
+
+  it('refuses a move that would let rows the books already hold on the old number be booked again', async () => {
+    // tx-1 sits on a day a hand-entered samlingsverifikat on 1686 holds; on
+    // 1943 nothing holds it, so moved it could be booked a second time. tx-2
+    // is held on both (the migrated ledger counts on every number).
+    const { ctx, updates, setTable } = setupStripe()
+    setTable('open_bank_rows', (chain: Array<{ method: string }>) =>
+      chain.some((c) => c.method === 'range')
+        ? { data: [
+            { id: 'tx-1', date: '2026-11-02', import_source: 'stripe' },
+            { id: 'tx-2', date: '2026-11-03', import_source: 'stripe' },
+          ] }
+        : { count: 2 })
+    coveredOn.mockImplementation((ledger) => (ledger === '1686' ? ['tx-1', 'tx-2'] : ['tx-2']))
+
+    for (const dryRun of [true, false]) {
+      await expect(changeCashAccountLedgers(ctx, ask('1943'), { dryRun })).resolves.toMatchObject({
+        ok: false,
+        code: 'VALIDATION_ERROR',
+        messageSv: expect.stringMatching(/^1 obokförda Stripe-rader ligger på dagar som bokföringen redan har på 1686/),
+        details: { reason: 'rows_held_on_old_account', transaction_ids: ['tx-1'] },
+      })
+    }
+    expect(updates()).toEqual([])
+    expect(ensureChartAccount).not.toHaveBeenCalled()
+  })
+
+  it('says another account became the balance when the one-per-company index refuses the mark', async () => {
+    const { ctx, setTable } = setupStripe()
+    setTable('cash_accounts', (chain: Array<{ method: string; args: unknown[] }>) => {
+      if (chain.some((c) => c.method === 'update')) {
+        return { error: { code: '23505', message: 'duplicate key value violates unique constraint "cash_accounts_one_balance_per_provider"' } }
+      }
+      if (chain.some((c) => c.method === 'maybeSingle')) return { data: null }
+      return { data: [stripeRow()] }
+    })
+    await expect(changeCashAccountLedgers(ctx, ask('1943'))).resolves.toEqual({ ok: false, code: 'BANK_CONFIGURATION_CHANGED' })
+  })
+})
+
+describe('changeProviderBalanceLedger', () => {
+  const created = cashRow('cash-new', null, '1686', { name: 'Stripe-saldo' })
+
+  /** A company whose Stripe feed has created no account yet, until ensureManualCashAccount does. */
+  function setupUnborn(options: { holder?: unknown } = {}) {
+    let exists = false
+    ensureManualCashAccount.mockImplementation(async () => {
+      exists = true
+      return 'cash-new'
+    })
+    const mock = setup({ accounts: [], cash: [] })
+    mock.setTable('stripe_connections', { data: [{ id: 'stripe-conn' }] })
+    mock.setTable('cash_accounts', (chain) => {
+      if (chain.some((c) => c.method === 'update')) return { data: [{ id: 'cash-new' }] }
+      if (chain.some((c) => c.method === 'maybeSingle')) return { data: options.holder ?? null }
+      return { data: exists ? [created] : [] }
+    })
+    return { ...mock, updates: () => mock.findCalls('cash_accounts', 'update').map(([values]) => values) }
+  }
+
+  it('answers the choice before the feed has created the account as a move from 1686 with nothing on it', async () => {
+    const { ctx, updates } = setupUnborn()
+    await expect(changeProviderBalanceLedger(ctx, 'stripe', '1943', { dryRun: true })).resolves.toEqual({
+      ok: true,
+      dryRun: true,
+      preview: {
+        connection_id: null,
+        moves: [{
+          name: 'Stripe-saldo', iban_last4: null, currency: 'SEK', cash_account_id: null,
+          from_ledger: '1686', to_ledger: '1943', booked_rows: 0, unbooked_rows: 0, swapped: false,
+        }],
+      },
+    })
+    expect(ensureManualCashAccount).not.toHaveBeenCalled()
+    expect(updates()).toEqual([])
+  })
+
+  it('creates the account where the feed would and moves it, so the first sync already reads the chosen one', async () => {
+    const { ctx, updates } = setupUnborn()
+    await expect(changeProviderBalanceLedger(ctx, 'stripe', '1943')).resolves.toMatchObject({
+      ok: true,
+      data: { moves: [{ cash_account_id: 'cash-new', from_ledger: '1686', to_ledger: '1943' }] },
+    })
+    expect(ensureManualCashAccount).toHaveBeenCalledWith(ctx.supabase, COMPANY, '1686', 'SEK', 'Stripe-saldo')
+    expect(updates()).toEqual([{ ledger_account: '1943', payment_provider: 'stripe' }])
+  })
+
+  it('creates nothing for a number it may not book on, or one another account holds', async () => {
+    const refused = setupUnborn()
+    await expect(changeProviderBalanceLedger(refused.ctx, 'stripe', '1910')).resolves.toMatchObject({
+      ok: false,
+      details: { reason: 'not_a_provider_balance_account' },
+    })
+    const held = setupUnborn({ holder: { id: 'cash-bank' } })
+    await expect(changeProviderBalanceLedger(held.ctx, 'stripe', '1930')).resolves.toMatchObject({ ok: false, code: 'CASH_ACCOUNT_LEDGER_TAKEN' })
+    expect(ensureManualCashAccount).not.toHaveBeenCalled()
+  })
+
+  it('needs nothing created to stay on 1686', async () => {
+    const { ctx, updates } = setupUnborn()
+    await expect(changeProviderBalanceLedger(ctx, 'stripe', '1686')).resolves.toEqual({ ok: true, data: { connection_id: null, moves: [] } })
+    expect(ensureManualCashAccount).not.toHaveBeenCalled()
+    expect(updates()).toEqual([])
+  })
+
+  it('moves an account the feed has created through the account\'s own door', async () => {
+    const mock = setup({ accounts: [], cash: [] })
+    mock.setTable('stripe_connections', { data: [{ id: 'stripe-conn' }] })
+    mock.setTable('cash_accounts', (chain) => {
+      if (chain.some((c) => c.method === 'update')) return { data: [{ id: 'cash-new' }] }
+      if (chain.some((c) => c.method === 'maybeSingle')) return { data: null }
+      return { data: [created] }
+    })
+    await expect(changeProviderBalanceLedger({ ...mock.ctx }, 'stripe', '1943')).resolves.toMatchObject({
+      ok: true,
+      data: { moves: [{ cash_account_id: 'cash-new', to_ledger: '1943' }] },
+    })
+    expect(ensureManualCashAccount).not.toHaveBeenCalled()
+  })
+
+  it('is owner/admin only, on a dry run too', async () => {
+    requireCompanyAdmin.mockResolvedValueOnce({ ok: false, code: 'FORBIDDEN', messageSv: 'Bara ägare' })
+    const { ctx, updates } = setupUnborn()
+    await expect(changeProviderBalanceLedger(ctx, 'stripe', '1943', { dryRun: true })).resolves.toMatchObject({ ok: false, code: 'FORBIDDEN' })
+    expect(updates()).toEqual([])
   })
 })

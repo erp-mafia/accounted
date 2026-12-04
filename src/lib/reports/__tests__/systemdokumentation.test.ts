@@ -44,6 +44,7 @@ function facts(overrides: Partial<SystemdokumentationFacts> = {}): Systemdokumen
       { voucher_series: 'B', last_number: 12 },
       { voucher_series: 'A', last_number: 340 },
     ],
+    stripeBalanceLedger: '1686',
     cashAccounts: [
       { name: 'Företagskonto', ledger_account: '1930', voucher_series: null, source: 'enable_banking', enabled: true },
       { name: 'Sparkonto', ledger_account: '1940', voucher_series: 'F', source: 'manual', enabled: true },
@@ -162,6 +163,13 @@ describe('buildSystemdokumentation', () => {
     expect(stripe.description).toContain('aldrig båda')
     const automatic = r.behandlingsregler.find((x) => x.rubrik === 'Maskinell och automatisk bokföring')!
     expect(automatic.text).not.toContain('Stripe')
+  })
+
+  it('states the account the company chose for the Stripe balance, not 1686', () => {
+    const stripe = buildSystemdokumentation(facts({ stripeBalanceLedger: '1943' })).delsystem.find((d) => d.key === 'stripe')!
+    expect(stripe.kontering).toContain('Betalning: debet 1943')
+    expect(stripe.kontering).toContain('Utbetalning: debet 1930, kredit 1943')
+    expect(stripe.kontering).not.toContain('1686')
   })
 
   it('carries the shared behandlingsregler and the per-company rounding and lock settings', () => {

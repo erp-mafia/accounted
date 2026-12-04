@@ -39,7 +39,8 @@
  * An account no bank connection holds (a payment service, a currency account,
  * an account fed by statement files) has no selection to save:
  * changeUnconnectedAccountLedger re-ledgers its row in place by the same
- * rules, inside the bank accounts' 1920-1999.
+ * rules, inside the bank accounts' 1920-1999. The Stripe balance may also
+ * book on 1686 (lib/cash-accounts/provider-balance.ts).
  */
 
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
@@ -58,6 +59,17 @@ import { currencyKey, physicalAccountKey } from '@/lib/cash-accounts/ledger-slot
 import { bankAccountLabel, ibanLast4 } from '@/lib/cash-accounts/selection-refusal'
 import { ensureChartAccount } from '@/lib/cash-accounts/invoice-payee'
 import { isBankCashAccount } from '@/lib/cash-accounts/invoice-payee-rules'
+import {
+  isProviderBalanceLedger,
+  PROVIDER_BALANCE_ACCOUNT,
+  PROVIDER_BALANCE_DEFAULT_LEDGER,
+  type PaymentProvider,
+  type ProviderBalanceRow,
+} from '@/lib/cash-accounts/provider-balance'
+import { readProviderBalanceAccount } from '@/lib/cash-accounts/provider-balance-read'
+import { ensureManualCashAccount } from '@/lib/cash-accounts/service'
+import { coveredFeedRows, FEED_CONNECTOR_IMPORT_SOURCES } from '@/lib/bookkeeping/feed-row-coverage'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import type { LedgerMoveTwinsPlan } from '@/lib/cash-accounts/move-twins'
 import { LEDGER_MOVE_TWINS } from '@/lib/composition/ledger-move-twins'
 
@@ -463,8 +475,11 @@ type NamedCashRow = CashRow & { name: string | null }
  * Re-ledger one account that no bank connection holds. The row is the
  * account, so its unbooked transactions, payee details and primary flag stay
  * with it and posted verifikat stay where they are, as for a synced account.
- * Both numbers are bank accounts (1920-1999): a clearing account (Stripe
- * 1686), a till or a company card is found by its own number and never moves.
+ * Both numbers are bank accounts (1920-1999): a till or a company card is
+ * found by its own number and never moves. The one clearing account that
+ * moves is a payment provider's balance (`balanceOf`, the Stripe balance):
+ * between 1686 and the bank accounts, marked with its provider in the same
+ * UPDATE so its feed follows it (lib/cash-accounts/provider-balance.ts).
  * A number any other row holds is taken; nothing is merged. The UPDATE carries
  * what was read, so an account a bank connection took over meanwhile, or one
  * already moved, is refused. audit_cash_accounts_routing logs the change.
@@ -473,9 +488,20 @@ async function changeUnconnectedAccountLedger(
   ctx: OperationContext,
   account: NamedCashRow,
   toLedger: string,
-  options: { dryRun?: boolean },
+  options: { dryRun?: boolean; balanceOf?: PaymentProvider },
 ): Promise<OperationOutcome<CashAccountLedgerChangeView>> {
-  if (!isBankCashAccount(account) || !isBankCashAccount({ ledger_account: toLedger })) {
+  const { balanceOf } = options
+  if (balanceOf) {
+    if (!isProviderBalanceLedger(account.ledger_account) || !isProviderBalanceLedger(toLedger)) {
+      return {
+        ok: false,
+        code: 'VALIDATION_ERROR',
+        messageSv: 'Stripe-saldot kan bokföras på 1686 eller på ett bankkonto i 1920-1999.',
+        messageEn: 'The Stripe balance can be booked on 1686 or on a bank account in 1920-1999.',
+        details: { field: 'ledger_account', reason: 'not_a_provider_balance_account' },
+      }
+    }
+  } else if (!isBankCashAccount(account) || !isBankCashAccount({ ledger_account: toLedger })) {
     return { ok: false, code: 'VALIDATION_ERROR', details: { field: 'ledger_account', reason: 'not_a_bank_account' } }
   }
   const view: CashAccountLedgerChangeView = { connection_id: null, moves: [] }
@@ -496,13 +522,36 @@ async function changeUnconnectedAccountLedger(
     if (holderError) return saveFailure(holderError)
     if (holder) return taken
 
+    if (balanceOf && account.id) {
+      let freed: string[]
+      try {
+        freed = await feedRowsTheMoveFrees(ctx, account.id, account.ledger_account, toLedger)
+      } catch (error) {
+        return saveFailure(error)
+      }
+      if (freed.length > 0) {
+        return {
+          ok: false,
+          code: 'VALIDATION_ERROR',
+          messageSv:
+            `${freed.length} obokförda Stripe-rader ligger på dagar som bokföringen redan har på ${account.ledger_account}, så de går inte att bokföra där. `
+            + `På ${toLedger} skulle de gå att bokföra en gång till. Koppla dem till verifikatet som har dem eller ignorera dem, och byt sedan konto.`,
+          messageEn:
+            `${freed.length} unbooked Stripe rows fall on days the books already hold on ${account.ledger_account}, so they cannot be booked there. `
+            + `On ${toLedger} they could be booked a second time. Link them to the verifikat that holds them or ignore them, then change the account.`,
+          details: { field: 'ledger_account', reason: 'rows_held_on_old_account', transaction_ids: freed },
+        }
+      }
+    }
+
     try {
-      const counts = await rowCounts(ctx, account.id)
+      const counts = await rowCounts(ctx, account.id || null)
       view.moves.push({
         name: account.name?.trim() || null,
         iban_last4: ibanLast4(account.iban) ?? null,
         currency: account.currency.toUpperCase(),
-        cash_account_id: account.id,
+        // Null for a provider balance the feed has not created yet (changeProviderBalanceLedger).
+        cash_account_id: account.id || null,
         from_ledger: account.ledger_account,
         to_ledger: toLedger,
         booked_rows: counts.booked,
@@ -510,7 +559,11 @@ async function changeUnconnectedAccountLedger(
         swapped: false,
       })
       if (!options.dryRun) {
-        await ensureChartAccount(ctx.supabase, ctx.companyId, ctx.userId, toLedger, `Bankkonto ${account.currency.toUpperCase()}`)
+        // A number the chart lacks gets its BAS name (1686), else the account's own.
+        const fallbackName = balanceOf
+          ? account.name?.trim() || PROVIDER_BALANCE_ACCOUNT[balanceOf].name
+          : `Bankkonto ${account.currency.toUpperCase()}`
+        await ensureChartAccount(ctx.supabase, ctx.companyId, ctx.userId, toLedger, fallbackName)
       }
     } catch (error) {
       return saveFailure(error)
@@ -518,9 +571,10 @@ async function changeUnconnectedAccountLedger(
 
     if (!options.dryRun) {
       const { data: moved, error } = await retryWhileCashAccountBusy(
-        async () => ctx.supabase
-          .from('cash_accounts')
-          .update({ ledger_account: toLedger })
+        async () => (balanceOf
+          // The provider's balance is marked in the same UPDATE, so its feed follows it.
+          ? ctx.supabase.from('cash_accounts').update({ ledger_account: toLedger, payment_provider: balanceOf })
+          : ctx.supabase.from('cash_accounts').update({ ledger_account: toLedger }))
           .eq('company_id', ctx.companyId)
           .eq('id', account.id)
           .eq('ledger_account', account.ledger_account)
@@ -529,7 +583,10 @@ async function changeUnconnectedAccountLedger(
         (outcome) => isCashAccountBusy(outcome.error),
       )
       // UNIQUE (company_id, ledger_account): another row took it since the read.
-      if (error?.code === '23505') return taken
+      // UNIQUE (company_id, payment_provider): another account became the balance.
+      if (error?.code === '23505') {
+        return /cash_accounts_one_balance_per_provider/.test(error.message ?? '') ? { ok: false, code: 'BANK_CONFIGURATION_CHANGED' } : taken
+      }
       if (error) return saveFailure(error)
       if ((moved ?? []).length === 0) return { ok: false, code: 'BANK_CONFIGURATION_CHANGED' }
       ctx.log.info('unconnected account ledger changed', { cashAccountId: account.id, from: account.ledger_account, to: toLedger })
@@ -537,6 +594,39 @@ async function changeUnconnectedAccountLedger(
   }
   if (options.dryRun) return { ok: true, dryRun: true, preview: { ...view } }
   return { ok: true, data: view }
+}
+
+/**
+ * The provider balance's unbooked feed rows the booking guard refuses on the
+ * number the account leaves but would let through on the one it moves to:
+ * their days are in the books on the old number (a hand-entered
+ * samlingsverifikat there), and nothing on the new one says so. Moved, they
+ * could be booked a second time. coveredFeedRows is the guard's own rule, so
+ * the move and the guard agree; a day the migrated ledger holds counts on
+ * every number and frees nothing.
+ */
+async function feedRowsTheMoveFrees(
+  ctx: OperationContext,
+  cashAccountId: string,
+  fromLedger: string,
+  toLedger: string,
+): Promise<string[]> {
+  const rows = await fetchAllRows<{ id: string; date: string; import_source: string | null }>(({ from, to }) =>
+    ctx.supabase
+      .from('open_bank_rows')
+      .select('id, date, import_source')
+      .eq('company_id', ctx.companyId)
+      .eq('cash_account_id', cashAccountId)
+      .in('import_source', [...FEED_CONNECTOR_IMPORT_SOURCES])
+      .order('date')
+      .order('id')
+      .range(from, to),
+  )
+  if (rows.length === 0) return []
+  const heldOn = async (ledger: string) =>
+    new Set((await coveredFeedRows(ctx.supabase, ctx.companyId, rows, () => ledger)).flatMap((c) => c.transaction_ids))
+  const [before, after] = await Promise.all([heldOn(fromLedger), heldOn(toLedger)])
+  return rows.filter((row) => before.has(row.id) && !after.has(row.id)).map((row) => row.id)
 }
 
 const LEDGER_ADMIN_MESSAGE = 'Bara företagets ägare eller en administratör kan byta bokföringskonto på ett bankkonto.'
@@ -577,7 +667,15 @@ export async function changeCashAccountLedgers(
   const unconnected = ids.find((id) => !rows.get(id)!.bank_connection_id)
   if (unconnected) {
     if (ids.length > 1) return invalid('unconnected_account_alone', { cash_account_id: unconnected })
-    return changeUnconnectedAccountLedger(ctx, rows.get(unconnected)!, requests[0].ledger_account, options)
+    // The Stripe balance moves by the provider's rule and keeps its feed.
+    let balanceOf: PaymentProvider | undefined
+    try {
+      const stripeBalance = await readProviderBalanceAccount(ctx.supabase, ctx.companyId, 'stripe')
+      if (stripeBalance?.id === unconnected) balanceOf = 'stripe'
+    } catch (readError) {
+      return saveFailure(readError)
+    }
+    return changeUnconnectedAccountLedger(ctx, rows.get(unconnected)!, requests[0].ledger_account, { ...options, balanceOf })
   }
   // Held by a connection that does not sync it: nothing there to save it on.
   const unsynced = ids.find((id) => !rows.get(id)!.external_uid)
@@ -593,4 +691,55 @@ export async function changeCashAccountLedgers(
     },
     options,
   )
+}
+
+/**
+ * Which ledger account a payment provider's balance books on from now on,
+ * named by the provider instead of by a cash account: the door of the Stripe
+ * panel, which shows the choice before the feed has created the account. An
+ * account that exists moves as changeCashAccountLedgers moves it. One the
+ * feed has not created yet (no row has arrived) is answered on a dry run as
+ * a move from 1686 with nothing on it, and the change creates it where the
+ * feed would and then moves it, so the very first sync reads the balance the
+ * chosen account carries. Owner/admin only, on a dry run too.
+ */
+export async function changeProviderBalanceLedger(
+  ctx: OperationContext,
+  provider: PaymentProvider,
+  toLedger: string,
+  options: { dryRun?: boolean } = {},
+): Promise<OperationOutcome<CashAccountLedgerChangeView>> {
+  const denied = await requireCompanyAdmin(ctx, LEDGER_ADMIN_MESSAGE)
+  if (denied) return denied
+  let account: ProviderBalanceRow | null
+  try {
+    account = await readProviderBalanceAccount(ctx.supabase, ctx.companyId, provider)
+  } catch (error) {
+    return saveFailure(error)
+  }
+  if (account) {
+    return changeCashAccountLedgers(ctx, { accounts: [{ cash_account_id: account.id, ledger_account: toLedger }] }, options)
+  }
+
+  const { name, currency } = PROVIDER_BALANCE_ACCOUNT[provider]
+  const unborn: NamedCashRow = {
+    id: '',
+    name,
+    ledger_account: PROVIDER_BALANCE_DEFAULT_LEDGER,
+    bank_connection_id: null,
+    external_uid: null,
+    iban: null,
+    currency,
+  }
+  // The rules and the counts without writing, also before a real change.
+  const preview = await changeUnconnectedAccountLedger(ctx, unborn, toLedger, { dryRun: true, balanceOf: provider })
+  if (!preview.ok || options.dryRun) return preview
+  if (toLedger === PROVIDER_BALANCE_DEFAULT_LEDGER) return { ok: true, data: { connection_id: null, moves: [] } }
+  let created: string
+  try {
+    created = await ensureManualCashAccount(ctx.supabase, ctx.companyId, PROVIDER_BALANCE_DEFAULT_LEDGER, currency, name)
+  } catch (error) {
+    return saveFailure(error)
+  }
+  return changeCashAccountLedgers(ctx, { accounts: [{ cash_account_id: created, ledger_account: toLedger }] }, options)
 }

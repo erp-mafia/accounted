@@ -59,10 +59,15 @@ function send(connectionId: string, accounts: readonly LedgerChangeAccount[], dr
 
 /** The same change for one account no bank connection holds. A dry run answers the move and writes nothing. */
 export function changeAccountLedger(cashAccountId: string, ledgerAccount: string, options: { dryRun: boolean }): Promise<CashAccountLedgerMove[]> {
-  return patchMoves<CashAccountLedgerMove>(
-    `/api/cash-accounts/${encodeURIComponent(cashAccountId)}/ledger${options.dryRun ? '?dry_run=true' : ''}`,
-    { ledger_account: ledgerAccount },
-  )
+  return changeLedgerThrough(`/api/cash-accounts/${encodeURIComponent(cashAccountId)}/ledger`, ledgerAccount, options)
+}
+
+/**
+ * The same change through a door that names the account its own way and
+ * answers the same moves (the Stripe balance, named by its provider).
+ */
+export function changeLedgerThrough(url: string, ledgerAccount: string, options: { dryRun: boolean }): Promise<CashAccountLedgerMove[]> {
+  return patchMoves<CashAccountLedgerMove>(`${url}${options.dryRun ? '?dry_run=true' : ''}`, { ledger_account: ledgerAccount })
 }
 
 /** What the change would do: every account that moves, with its booked and unbooked rows. Writes nothing. */
