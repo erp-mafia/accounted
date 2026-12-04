@@ -16,6 +16,7 @@ import { isDefaultCatalogTool } from '../tool-reach'
 import { ALL_SCOPES, DEFAULT_OAUTH_SCOPES, TOOL_SCOPE_MAP } from '@/lib/auth/scope-catalog'
 import { companyMembersChain, createPagedMockSupabase, manyRows } from '@/tests/helpers'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
+import { NOT_STRUCTURED_MIME_FILTER, STRUCTURED_MIME_TYPES } from '@/lib/documents/read/types'
 
 vi.mock('@/lib/supabase/server', () => ({
   createClient: vi.fn(),
@@ -113,6 +114,8 @@ function mockSupabase(opts: {
   inboxLocalPart?: string
   /** The company's active agreements; set, the Arkiv digest's tables answer (unset, they stay unexpected). */
   arkivAgreements?: Array<{ id: string; title: string }>
+  /** The company's admitted document_attachments rows; the mock honours the MIME filter Arkiv lists with. */
+  arkivDocuments?: Array<{ mime_type: string | null }>
   errors?: { profile?: string; memory?: string; atoms?: string; dimensionValues?: string }
 }) {
   const profile = opts.profile === undefined ? null : opts.profile
@@ -264,11 +267,23 @@ function mockSupabase(opts: {
         })
         return chain
       }
-      if (opts.arkivAgreements && ['document_attachments', 'agreements', 'company_facts'].includes(table)) {
-        const rows = table === 'agreements' ? opts.arkivAgreements : []
+      if ((opts.arkivAgreements || opts.arkivDocuments) && ['document_attachments', 'agreements', 'company_facts'].includes(table)) {
+        let notStructured = false
         const chain: Record<string, unknown> = {}
         for (const m of ['select', 'eq', 'is', 'neq', 'order', 'limit']) chain[m] = vi.fn(() => chain)
-        chain.then = (resolve: (v: unknown) => void) => resolve({ data: rows, count: rows.length, error: null })
+        chain.or = vi.fn((filter: string) => {
+          if (filter === NOT_STRUCTURED_MIME_FILTER) notStructured = true
+          return chain
+        })
+        chain.then = (resolve: (v: unknown) => void) => {
+          const rows =
+            table === 'agreements'
+              ? (opts.arkivAgreements ?? [])
+              : table === 'document_attachments'
+                ? (opts.arkivDocuments ?? []).filter((d) => !notStructured || !(STRUCTURED_MIME_TYPES as readonly string[]).includes(d.mime_type ?? ''))
+                : []
+          return resolve({ data: rows, count: rows.length, error: null })
+        }
         return chain
       }
       throw new Error(`Unexpected table in test mock: ${table}`)
@@ -304,6 +319,15 @@ describe('gnubok_get_agent_briefing tool', () => {
       const getRecord = tools.find((t) => t.name === 'gnubok_get_record')!
       await expect(getRecord.execute({ record_ref: `agreement:${AGREEMENT.id}` }, 'company-1', 'user-1', {} as never, { type: 'api_key' }))
         .rejects.toMatchObject({ code: 'ARKIV_NOT_ENABLED' })
+    })
+
+    it('counts as documents only what gnubok_list_records lists, never the archived bank responses', async () => {
+      // A company whose archive holds only bank data files: gnubok_list_records returns none of them, so a
+      // briefing that counted them sent the agent looking for documents that no Arkiv tool shows.
+      const tool = tools.find((t) => t.name === 'gnubok_get_agent_briefing')!
+      const supabase = mockSupabase({ profile: null, arkivDocuments: [{ mime_type: 'application/json' }, { mime_type: 'application/json' }, { mime_type: 'application/pdf' }, { mime_type: null }] })
+      const result = (await tool.execute({}, 'company-1', 'user-1', supabase as never, { type: 'api_key' })) as { arkiv?: { documents: number } }
+      expect(result.arkiv?.documents).toBe(2)
     })
 
     it('hands a company with the brain its subject and its active agreements', async () => {

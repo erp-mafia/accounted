@@ -340,7 +340,12 @@ const KNOWN_STALE_ON_CONFLICT: Record<string, string> = {}
 //   moved here from the employee route (its update(patch) moved with it) and
 //   reads the payslip through one column list shared by the preview and the
 //   approval's staleness check.
-const UNRESOLVED_CEILING = 462
+// 463 (2026-12-04): +1 for the agent briefing's Arkiv document count
+// (extensions/general/mcp-server/server.ts), which now applies
+// NOT_STRUCTURED_MIME_FILTER, the shared .or() that every other Arkiv read
+// (list, search, map, graph) already carries, so all of them count the same
+// documents. Its columns (mime_type) are literals in that one definition.
+const UNRESOLVED_CEILING = 463
 
 /**
  * Floor on statically resolved column references. Guards the guard: if a change
