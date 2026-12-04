@@ -96,6 +96,8 @@ function mockSupabase(opts: {
   accountingMethod?: string | null
   // company_settings.company_name: the name edited in Inställningar.
   settingsCompanyName?: string | null
+  // The company's answer to the agent's questions (lib/questions/consent.ts). undefined → not on the row.
+  agentQuestions?: { allowed: boolean; decided_at: string | null }
   // Dimension registry (dimensions PR3). Default: empty → block omitted.
   dimensionRows?: Array<{ id: string; sie_dim_no: number; name: string }>
   dimensionValueRows?: Array<{ dimension_id: string; code: string; name: string }>
@@ -215,12 +217,20 @@ function mockSupabase(opts: {
                 data:
                   opts.accountingMethod === undefined &&
                   opts.dimensionsEnabled === undefined &&
-                  opts.settingsCompanyName === undefined
+                  opts.settingsCompanyName === undefined &&
+                  opts.agentQuestions === undefined
                     ? null
                     : {
                         accounting_method: opts.accountingMethod ?? null,
                         dimensions_enabled: opts.dimensionsEnabled ?? false,
                         company_name: opts.settingsCompanyName ?? null,
+                        ...(opts.agentQuestions
+                          ? {
+                              agent_questions_allowed: opts.agentQuestions.allowed,
+                              agent_questions_decided_at: opts.agentQuestions.decided_at,
+                              agent_questions_decided_by: opts.agentQuestions.decided_at ? 'user-1' : null,
+                            }
+                          : {}),
                       },
                 error: null,
               }),
@@ -432,6 +442,43 @@ describe('gnubok_get_agent_briefing tool', () => {
     expect(result.company.accounting_framework).toBeNull()
     const schema = tool.outputSchema as { properties: { company: { properties: Record<string, unknown> } } }
     expect(schema.properties.company.properties.accounting_framework).toBeDefined()
+  })
+
+  describe("the company's answer to the agent's questions (company.agent_questions)", () => {
+    afterEach(() => {
+      vi.unstubAllEnvs()
+    })
+
+    type WithAnswer = { company: { agent_questions?: { allowed: boolean; decided_at: string | null } } }
+    const brief = async (opts: Parameters<typeof mockSupabase>[0]) => {
+      const tool = tools.find((t) => t.name === 'gnubok_get_agent_briefing')!
+      return (await tool.execute({}, 'company-1', 'user-1', mockSupabase(opts) as never, { type: 'api_key' })) as WithAnswer
+    }
+
+    it('reports a yes with when it was given, where the question list is switched on', async () => {
+      vi.stubEnv('COMPANY_QUESTIONS_COMPANY_IDS', 'company-1')
+      const result = await brief({ profile: null, agentQuestions: { allowed: true, decided_at: '2026-12-04T09:00:00.000Z' } })
+      expect(result.company.agent_questions).toEqual({ allowed: true, decided_at: '2026-12-04T09:00:00.000Z' })
+    })
+
+    it('reports no, with no date, for a company that has not answered', async () => {
+      vi.stubEnv('COMPANY_QUESTIONS_COMPANY_IDS', 'company-1')
+      const result = await brief({ profile: null, agentQuestions: { allowed: false, decided_at: null } })
+      expect(result.company.agent_questions).toEqual({ allowed: false, decided_at: null })
+    })
+
+    it('leaves the key out where the question list is switched off, whatever the row says', async () => {
+      vi.stubEnv('COMPANY_QUESTIONS_COMPANY_IDS', '')
+      const result = await brief({ profile: null, agentQuestions: { allowed: true, decided_at: '2026-12-04T09:00:00.000Z' } })
+      expect(result.company).not.toHaveProperty('agent_questions')
+    })
+
+    it('keeps the key out of the outputSchema and out of required: the tools/list budget holds', () => {
+      const tool = tools.find((t) => t.name === 'gnubok_get_agent_briefing')!
+      const schema = tool.outputSchema as { required: string[]; properties: { company: { properties: Record<string, unknown>; required: string[] } } }
+      expect(schema.properties.company.properties).not.toHaveProperty('agent_questions')
+      expect(schema.properties.company.required).not.toContain('agent_questions')
+    })
   })
 
   it('names the company as Inställningar does after a rename: feedback seq 580571, 670221', async () => {

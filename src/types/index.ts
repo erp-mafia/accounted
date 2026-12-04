@@ -278,6 +278,10 @@ export interface UserUiState {
   // When this user last went through Hem's question walk, keyed per company
   // (companyId -> ISO timestamp); only questions filed later are walked again.
   hem_questions_passed?: Record<string, string>
+  // When this user put off Hem's ask whether the agent may ask the company,
+  // keyed per company (companyId -> ISO timestamp, lib/questions/consent).
+  // Hides the ask for this person only; the company's answer is not touched.
+  agent_questions_not_now?: Record<string, string>
   // One-time Discord invite card (components/community/DiscordInviteCard):
   // ISO timestamp of when the user closed it or clicked through. Per user,
   // not per company: it is one community.
@@ -837,6 +841,12 @@ export interface CompanySettings {
   dimensions_enabled: boolean
   /** What agents learn waits for a person's approval (gnubok_remember_fact stages it). Owner or admin, in the app only. */
   agent_memory_requires_approval?: boolean
+  /** Whether Accounted's question agent may ask the company, in the app and on WhatsApp (lib/questions/consent.ts). Owner or admin, in the app only. */
+  agent_questions_allowed?: boolean
+  /** When that was last answered, yes or no; null until someone has. */
+  agent_questions_decided_at?: string | null
+  /** Who last answered it. */
+  agent_questions_decided_by?: string | null
 
   // Körjournal (mileage log): UI-visibility toggle only, never load-bearing
   // for correctness. The nav row also shows when mileage_trips rows exist.

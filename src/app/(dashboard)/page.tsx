@@ -5,6 +5,7 @@ import { cookies } from 'next/headers'
 import DashboardContent from '@/components/dashboard/DashboardContent'
 import { ChecklistSkeleton, PanesSkeleton } from '@/components/dashboard/HemSkeletons'
 import { HemDone } from '@/components/dashboard/HemDone'
+import { HemAgentQuestions } from '@/components/dashboard/HemAgentQuestions'
 import { HEM_ACTION_SLOT_ID } from '@/components/dashboard/hem-slot'
 import { parseHemView } from '@/components/dashboard/need-model'
 import { RefreshWhenRestored } from '@/components/system/RefreshWhenRestored'
@@ -23,6 +24,7 @@ import {
 } from './request-context'
 import { HemChecklistSection, HemLeftAfterKnownSection, HemNoticesSection, HemPanesSection } from './hem-sections'
 import { HemFirstThingSection } from './hem-first-thing-section'
+import { asksAboutAgentQuestions } from './hem-reads'
 import { isHemFirstThingEnabled } from '@/lib/onboarding/first-thing-rollout'
 import { PageHeader } from '@/components/ui/page-header'
 import { HelpPopover } from '@/components/ui/help-popover'
@@ -189,6 +191,24 @@ export default async function DashboardPage({
     </Suspense>
   ) : null
 
+  // The ask whether Accounted's question agent may ask the company, under
+  // the headline before Kom igång: an owner or admin of a company with the
+  // question list switched on that has not answered (asksAboutAgentQuestions;
+  // nothing is read for any other company). Never in front of the page.
+  const agentQuestionsAsk =
+    vy === 'hem' && (await asksAboutAgentQuestions(companyId, user.id, settings)) ? (
+      <HemAgentQuestions companyId={companyId} filled={!setupOpen} />
+    ) : null
+  const afterHeadline =
+    vy !== 'hem' ? null : agentQuestionsAsk ? (
+      <>
+        {agentQuestionsAsk}
+        {checklist}
+      </>
+    ) : (
+      checklist
+    )
+
   // Hem (Att göra V8): the notice line, then the streamed pane, which opens
   // with the date and the headline and carries Kom igång right under it.
   // Hem lists what needs the person; Börja and Gjort are views of the same
@@ -205,7 +225,7 @@ export default async function DashboardPage({
             <HemPanesSection
               view={vy}
               initialStep={initialStep}
-              afterHeadline={vy === 'hem' ? checklist : null}
+              afterHeadline={afterHeadline}
               companyId={companyId}
               now={now}
               setupOpen={setupOpen}

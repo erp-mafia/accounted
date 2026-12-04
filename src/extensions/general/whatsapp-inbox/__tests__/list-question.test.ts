@@ -201,6 +201,10 @@ function membership(companyId: string, name: string | null, opts: { role?: strin
   }
 }
 
+/** Settings rows of companies that said yes to the agent's questions (lib/questions/consent.ts). */
+const saidYes = (...companyIds: string[]): Record<string, unknown>[] =>
+  companyIds.map((companyId) => ({ company_id: companyId, agent_questions_allowed: true }))
+
 /** Open questions as the list hands them out, each with the company whose list it is on. */
 const openOf = (questions: CompanyQuestion[], companyId: string = COMPANY) => questions.map((question) => ({ companyId, question }))
 
@@ -216,6 +220,8 @@ function db(
     link?: WhatsAppPhoneLink
     conversation?: WhatsAppConversation
     questions?: Record<string, unknown>[]
+    /** The companies' settings rows; every company said yes to the agent's questions unless given. */
+    settings?: Record<string, unknown>[]
   } = {},
 ) {
   const writes: Write[] = []
@@ -227,6 +233,7 @@ function db(
       whatsapp_phone_links: [{ ...(opts.link ?? makeLink()) }],
       whatsapp_conversations: [{ ...(opts.conversation ?? makeConversation()) }],
       company_questions: opts.questions ?? [],
+      company_settings: opts.settings ?? saidYes(COMPANY, OTHER_COMPANY, THIRD_COMPANY),
     },
     writes,
   )
@@ -628,6 +635,32 @@ describe('sendListQuestion: when a question is sent', () => {
   it.each(['owner', 'admin', 'member'])('sends to a member with the bookkeeping role %s', async (role) => {
     const { supabase } = db({ role })
     expect(await sendListQuestion(supabase, offer())).toBe('sent')
+  })
+
+  it("sends nothing and writes nothing for a company that has not said yes to the agent's questions, or said no", async () => {
+    for (const settings of [[], [{ company_id: COMPANY, agent_questions_allowed: false }]]) {
+      const { supabase, writes } = db({ settings })
+      expect(await sendListQuestion(supabase, offer())).toBe('not_sent')
+      expect(writes).toEqual([])
+    }
+    expect(sendButtonsMock).not.toHaveBeenCalled()
+    expect(historyMock).not.toHaveBeenCalled()
+  })
+
+  it("sends the question to a company that said yes, after reading the company's answer", async () => {
+    const { supabase, mock } = db()
+    expect(await sendListQuestion(supabase, offer())).toBe('sent')
+    expect(mock.supabase.from).toHaveBeenCalledWith('company_settings')
+    expect(sendButtonsMock).toHaveBeenCalledTimes(1)
+  })
+
+  it("sends nothing when the company's answer cannot be read", async () => {
+    const failing = createTableMockSupabase({
+      company_members: { data: { role: 'owner' } },
+      company_settings: { error: { message: 'statement timeout' } },
+    })
+    expect(await sendListQuestion(failing.supabase as unknown as SupabaseClient, offer())).toBe('not_sent')
+    expect(sendButtonsMock).not.toHaveBeenCalled()
   })
 
   it('counts yesterday\'s questions as none today', async () => {
@@ -1207,6 +1240,26 @@ describe('which question a person who keeps the books of several companies gets'
     expect(routedMock).not.toHaveBeenCalled()
   })
 
+  it("reads and sends no question of a company that has not said yes, though the list is on for it", async () => {
+    vi.stubEnv('COMPANY_QUESTIONS_COMPANY_IDS', '*')
+    routedMock.mockResolvedValue({ companyId: OTHER_COMPANY, via: 'pin' })
+    listMock.mockResolvedValue(openOf([older], THIRD_COMPANY))
+    const { supabase } = db({ memberships: three(), settings: saidYes(THIRD_COMPANY) })
+
+    expect(await onText(supabase)).toBe('sent')
+
+    expect(listMock).toHaveBeenCalledWith(supabase, [THIRD_COMPANY])
+    expect(sendButtonsMock.mock.calls[0][1].buttons[0].id).toBe(`cq:${THIRD_COMPANY}:${QUESTION_ID}:o:office`)
+  })
+
+  it('reads no question at all when none of the companies said yes', async () => {
+    vi.stubEnv('COMPANY_QUESTIONS_COMPANY_IDS', '*')
+    const { supabase } = db({ memberships: three(), settings: [] })
+    expect(await onText(supabase)).toBe('not_sent')
+    expect(listMock).not.toHaveBeenCalled()
+    expect(sendButtonsMock).not.toHaveBeenCalled()
+  })
+
   it('puts the questions of the routed company first, though another company has an older one', async () => {
     vi.stubEnv('COMPANY_QUESTIONS_COMPANY_IDS', '*')
     routedMock.mockResolvedValue({ companyId: OTHER_COMPANY, via: 'pin' })
@@ -1410,6 +1463,14 @@ describe('when a question is filed', () => {
     expect(sendButtonsMock).not.toHaveBeenCalled()
   })
 
+  it("sends nothing for a company that has not said yes, and reads neither its members' links nor the question", async () => {
+    const { supabase, mock } = db({ settings: [] })
+    await offerFiledListQuestion(supabase, filed)
+    expect(sendButtonsMock).not.toHaveBeenCalled()
+    expect(readRowMock).not.toHaveBeenCalled()
+    expect(mock.supabase.from).not.toHaveBeenCalledWith('whatsapp_phone_links')
+  })
+
   it('sends nothing to a paused or a revoked link', async () => {
     const paused = db({ link: makeLink({ muted_at: '2026-11-19T00:00:00.000Z' }) })
     await offerFiledListQuestion(paused.supabase, filed)
@@ -1586,6 +1647,10 @@ describe('whether the question list reaches a person', () => {
   it.each(['owner', 'admin', 'member'])('says yes for a %s of a company with the list on', async (role) => {
     const { supabase } = db({ role })
     expect(await listQuestionsReachPerson(supabase, USER)).toBe(true)
+  })
+
+  it("says no when the person's company has not said yes to the agent's questions", async () => {
+    expect(await listQuestionsReachPerson(db({ settings: [] }).supabase, USER)).toBe(false)
   })
 
   it('says no for a person who only reads the books, one in an archived company, or one in a company without the list', async () => {
@@ -2588,6 +2653,7 @@ describe('a question closed as settled through another door', () => {
       whatsapp_conversations: conversationsTable,
       whatsapp_phone_links: linksTable,
       company_members: membersTable,
+      company_settings: { data: saidYes(COMPANY) },
     })
     return { supabase: mock.supabase as unknown as SupabaseClient, mock, conversations, contextWrites }
   }

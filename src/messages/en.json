@@ -21631,7 +21631,13 @@
     "pooling_off_toast": "The company no longer shares anonymous patterns",
     "contribution_on_toast": "Thanks, the company contributes content",
     "contribution_off_toast": "The company no longer contributes content",
-    "save_failed": "Could not save the choice"
+    "save_failed": "Could not save the choice",
+    "agent_questions_label": "Questions from the agent",
+    "agent_questions_help": "The agent reads the books and asks in the app and on WhatsApp when something is unclear. The answers are saved on the company.",
+    "agent_questions_yes_by": "Yes by {name}, {date}",
+    "agent_questions_no_by": "No by {name}, {date}",
+    "agent_questions_yes_on": "Yes, {date}",
+    "agent_questions_no_on": "No, {date}"
   },
   "signing_page": {
     "meta_title": "Sign document",
@@ -23552,6 +23558,11 @@
     "when_now": "Now",
     "rutin_title": "To approve",
     "rutin_show_all": "Review proposals",
+    "agent_questions_title": "Should the agent ask when something is unclear?",
+    "agent_questions_why": "It reads the books and asks here and on WhatsApp. The answers are saved on the company.",
+    "agent_questions_yes": "Yes, ask",
+    "agent_questions_not_now": "Not now",
+    "agent_questions_not_now_failed": "It could not be saved. Try again.",
     "foot_label": "More in To do",
     "foot_done": "Done",
     "start_with": "Start with {name}",
