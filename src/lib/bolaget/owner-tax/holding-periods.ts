@@ -19,7 +19,7 @@
  * stops there: the shares not traced by then count as held all year, and
  * `renumbered` says so. Pure: no I/O.
  */
-import { compareEvents, voidedEventIds } from '../register-state'
+import { compareEvents, eventDay, voidedEventIds } from '../register-state'
 import type { HoldingRange, ShareEvent, TransferReason } from '../types'
 
 /** Entries that start a new holding for the receiver. */
@@ -110,7 +110,7 @@ export function holdingPeriodsInYear(args: {
       } else if (e.kind === 'overlatelse' && e.from_party_id && e.transfer_reason && CONTINUITY_REASONS.includes(e.transfer_reason)) {
         next.push({ ...inside, party: e.from_party_id })
       } else {
-        const day = e.occurred_on && e.occurred_on < e.event_date ? e.occurred_on : e.event_date
+        const day = eventDay(e)
         add(day > yearStart ? day : yearStart, n)
       }
     }

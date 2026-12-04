@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   checkCorrection,
+  datedByEventDay,
   mergeRanges,
   nextFreeShareNumber,
   replayShareRegister,
@@ -225,6 +226,81 @@ describe('replayShareRegister: stored notes the history cannot hold', () => {
       ev({ kind: 'overlatelse', event_date: '2021-01-01', share_class_id: A, from_party_id: 'bo', to_party_id: 'cia', range_start: 1, range_end: 10, transfer_reason: 'kop' }),
     ]
     expect(() => replayShareRegister(events, null, { notes: 'collect' })).toThrow(/ägs inte/)
+  })
+})
+
+describe('datedByEventDay', () => {
+  const holders = (events: ShareEvent[], asOf: string) =>
+    Object.fromEntries(summarizeHoldings(replayShareRegister(datedByEventDay(events), asOf).ranges, classes).holders.map((h) => [h.party_id, h.shares]))
+
+  it('dates an entry made in use by the day of its event, and clears occurred_on', () => {
+    const events = [...founding(), ev({ kind: 'overlatelse', event_date: '2026-03-01', occurred_on: '2025-11-15', from_party_id: 'anna', to_party_id: 'cia', share_class_id: A, range_start: 1, range_end: 100, transfer_reason: 'kop' })]
+    const dated = datedByEventDay(events)
+    expect(dated[2]).toMatchObject({ event_date: '2025-11-15', occurred_on: null, event_number: 3 })
+    // The register as entered shows Anna on 2025-12-31; the owner that day was Cia.
+    expect(summarizeHoldings(replayShareRegister(events, '2025-12-31').ranges, classes).holders.find((h) => h.party_id === 'cia')).toBeUndefined()
+    expect(holders(events, '2025-12-31')).toEqual({ anna: 500, bo: 400, cia: 100 })
+  })
+
+  it('never dates an entry before the one it builds on on the same shares', () => {
+    const events = [
+      ...founding(),
+      ev({ kind: 'overlatelse', event_date: '2026-01-20', from_party_id: 'anna', to_party_id: 'cia', share_class_id: A, range_start: 1, range_end: 100, transfer_reason: 'kop' }),
+      ev({ kind: 'overlatelse', event_date: '2026-03-01', occurred_on: '2025-12-01', from_party_id: 'cia', to_party_id: 'dana', share_class_id: A, range_start: 1, range_end: 100, transfer_reason: 'kop' }),
+      // Other shares: not held back by the transfers above.
+      ev({ kind: 'overlatelse', event_date: '2026-03-02', occurred_on: '2025-12-02', from_party_id: 'bo', to_party_id: 'erik', share_class_id: B, range_start: 601, range_end: 700, transfer_reason: 'kop' }),
+    ]
+    expect(datedByEventDay(events).map((e) => e.event_date)).toEqual(['2020-01-10', '2020-01-10', '2026-01-20', '2026-01-20', '2025-12-02'])
+    expect(holders(events, '2025-12-31')).toEqual({ anna: 600, bo: 300, erik: 100 })
+    expect(holders(events, '2026-01-31')).toEqual({ anna: 500, bo: 300, dana: 100, erik: 100 })
+  })
+
+  it('dates nothing before a split, and a split after every entry before it', () => {
+    const events = [
+      ...founding(),
+      ev({ kind: 'overlatelse', event_date: '2024-05-01', occurred_on: '2024-02-01', from_party_id: 'anna', to_party_id: 'cia', share_class_id: A, range_start: 1, range_end: 100, transfer_reason: 'kop' }),
+      ev({ kind: 'split', event_date: '2024-06-01', occurred_on: '2024-01-01', ratio: 2 }),
+      ev({ kind: 'overlatelse', event_date: '2024-09-01', occurred_on: '2024-01-15', from_party_id: 'cia', to_party_id: 'dana', share_class_id: A, range_start: 1, range_end: 200, transfer_reason: 'kop' }),
+    ]
+    expect(datedByEventDay(events).map((e) => e.event_date)).toEqual(['2020-01-10', '2020-01-10', '2024-02-01', '2024-02-01', '2024-02-01'])
+    expect(holders(events, '2024-12-31')).toEqual({ anna: 1000, bo: 800, dana: 200 })
+  })
+
+  it('leaves rättelser and voided entries out of the dating, and the dated entries end where the register does', () => {
+    n = 0
+    const formed = ev({ kind: 'bildande', event_date: '2025-10-10', to_party_id: 'anna', share_class_id: A, range_start: 1, range_end: 500 })
+    const voids = ev({ kind: 'rattelse', event_date: '2026-12-04', corrects_event_id: formed.id, note: 'x' })
+    const again = ev({ kind: 'bildande', event_date: '2026-12-04', occurred_on: '2025-10-10', to_party_id: 'anna', share_class_id: A, range_start: 1, range_end: 500 })
+    const events = [formed, voids, again]
+    expect(datedByEventDay(events).map((e) => e.event_date)).toEqual(['2025-10-10', '2026-12-04', '2025-10-10'])
+    expect(replayShareRegister(events, '2025-12-31').totalShares).toBe(0)
+    expect(holders(events, '2025-12-31')).toEqual({ anna: 500 })
+    expect(replayShareRegister(datedByEventDay(events)).ranges).toEqual(replayShareRegister(events).ranges)
+  })
+
+  it('holds nothing back for a note on the shares: a pant entered between a sale and its late entry', () => {
+    const events = [
+      ...founding(),
+      ev({ kind: 'pant', event_date: '2026-01-15', range_start: 1, range_end: 100, counterparty_party_id: 'bank', note_status: 'open' }),
+      ev({ kind: 'overlatelse', event_date: '2026-02-10', occurred_on: '2025-12-01', from_party_id: 'anna', to_party_id: 'cia', share_class_id: A, range_start: 1, range_end: 100, transfer_reason: 'kop' }),
+    ]
+    expect(datedByEventDay(events).map((e) => e.event_date)).toEqual(['2020-01-10', '2020-01-10', '2026-01-15', '2025-12-01'])
+    expect(holders(events, '2025-12-31')).toEqual({ anna: 500, bo: 400, cia: 100 })
+  })
+
+  it('keeps the own day of an entry numbered before one it builds on, and dates the rest by their events', () => {
+    // Set up out of order: entry 2 was given its own earlier day, entries 3 and 4 are dated before entry 2 on the same shares.
+    n = 0
+    const events = [
+      ev({ kind: 'bildande', event_date: '2020-01-10', to_party_id: 'anna', share_class_id: A, range_start: 1, range_end: 100 }),
+      ev({ kind: 'overlatelse', event_date: '2021-06-01', occurred_on: '2021-01-01', from_party_id: 'anna', to_party_id: 'bo', share_class_id: A, range_start: 1, range_end: 50, transfer_reason: 'kop' }),
+      ev({ kind: 'overlatelse', event_date: '2021-03-01', from_party_id: 'anna', to_party_id: 'cia', share_class_id: A, range_start: 1, range_end: 50, transfer_reason: 'kop' }),
+      ev({ kind: 'overlatelse', event_date: '2021-03-01', from_party_id: 'cia', to_party_id: 'anna', share_class_id: A, range_start: 1, range_end: 50, transfer_reason: 'kop' }),
+      ev({ kind: 'overlatelse', event_date: '2026-02-10', occurred_on: '2025-11-15', from_party_id: 'anna', to_party_id: 'dana', share_class_id: A, range_start: 51, range_end: 100, transfer_reason: 'kop' }),
+    ]
+    expect(datedByEventDay(events).map((e) => e.event_date)).toEqual(['2020-01-10', '2021-06-01', '2021-03-01', '2021-03-01', '2025-11-15'])
+    expect(holders(events, '2021-04-01')).toEqual({ anna: 100 })
+    expect(holders(events, '2025-12-31')).toEqual({ bo: 50, dana: 50 })
   })
 })
 
