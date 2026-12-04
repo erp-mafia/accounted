@@ -201,6 +201,7 @@ When the user wants to pay the moms from the bank, \`gnubok_prepare_payments({ c
 - **\`capability_blocked\` (403) on approval**: the company's plan does not include Skatteverket filing. Tell the user; they file manually at skatteverket.se.
 - **\`SKATTEVERKET_UNAVAILABLE\`**: Skatteverket did not answer, or its service was down; nothing was filed and the operation stays pending. Approve the same operation again in a few minutes; do not ask the user to reconnect.
 - **\`SKATTEVERKET_SUBMIT_REJECTED\`** or \`SKATTEVERKET_API_ERROR\`: show Skatteverket's message verbatim, do not retry a write blindly, re-run step 6.
+- **\`SKV_ORG_NUMBER_MISSING\`** (validate or submit): the company has no organisationsnummer in Accounted, so nothing can be checked or filed under it. Only the user can add it, under Inställningar → Företagsuppgifter; do not retry until they say it is there.
 
 ## Stop conditions: this needs a human
 

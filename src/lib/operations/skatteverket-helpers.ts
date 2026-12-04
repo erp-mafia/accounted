@@ -164,6 +164,7 @@ export const skattekontoSync = defineOperation({
     pitfalls: [
       CONNECTION_PITFALL,
       'The paid Skatteverket capability is required: 403 SKATTEVERKET_CAPABILITY_BLOCKED otherwise.',
+      'A company without an organisationsnummer is refused with 400 SKV_ORG_NUMBER_MISSING before Skatteverket is called (the dry run does not check it). Only a person can add the number, under Settings → Company details (Inställningar → Företagsuppgifter).',
       'Skatteverket only returns roughly the last 555 days; older history comes from a skattekonto file import.',
     ],
     example: {
@@ -182,7 +183,9 @@ export const skattekontoSync = defineOperation({
     saldo_kronofogden: z.number(),
     synced_at: z.string(),
   }),
-  errorCodes: SKV_ERROR_CODES,
+  // Unlike the AGI checks, whose payload names the employer, the sync asks
+  // about the company's own organisationsnummer.
+  errorCodes: [...SKV_ERROR_CODES, 'SKV_ORG_NUMBER_MISSING'],
   http: { method: 'POST', path: '/api/v1/companies/:companyId/skattekonto/sync' },
   run: async (ctx, _input, { dryRun }) => {
     const outcome = await syncSkattekontoFromSkatteverket(ctx, { dryRun })
