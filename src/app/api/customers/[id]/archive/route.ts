@@ -10,7 +10,7 @@ import { isUuid } from '@/lib/invariants/uuid'
  * Arkivera on the customer card: the customer leaves the customer list and
  * the pickers, and keeps its invoices and history. The rule is the v1
  * DELETE's (lib/customers/archive.ts): refused while the customer still owes
- * on an invoice.
+ * on an invoice, has an active recurring invoice or an active autogiro mandate.
  */
 export const POST = withRouteContext(
   'customer.archive',
@@ -30,6 +30,15 @@ export const POST = withRouteContext(
           messageSv: 'Kunden har fakturor som inte är betalda eller krediterade och kan inte arkiveras förrän de är det.',
           messageEn: 'The customer has invoices that are not paid or credited and cannot be archived until they are.',
         })
+      }
+      if (outcome.code === 'CUSTOMER_HAS_ACTIVE_RECURRING_INVOICES') {
+        return errorResponseFromCode(outcome.code, opLog, {
+          requestId,
+          details: { active_recurring_schedule_count: outcome.activeScheduleCount },
+        })
+      }
+      if (outcome.code === 'CUSTOMER_HAS_ACTIVE_AUTOGIRO_MANDATE') {
+        return errorResponseFromCode(outcome.code, opLog, { requestId, details: { active_mandate_count: outcome.activeMandateCount } })
       }
       if (outcome.code === 'CUSTOMER_NOT_FOUND') return errorResponseFromCode('CUSTOMER_NOT_FOUND', opLog, { requestId })
       opLog.error('customer archive failed', outcome.error)

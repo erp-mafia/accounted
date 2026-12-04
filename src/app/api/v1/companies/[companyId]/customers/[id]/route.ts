@@ -325,6 +325,7 @@ registerEndpoint({
   pitfalls: [
     'Idempotency-Key is mandatory.',
     'A customer who still owes on an invoice (sent / partially_paid / overdue with an amount remaining) cannot be archived: returns 409 CUSTOMER_HAS_INVOICES. Credit notes and fully credited invoices do not count. Issue a kreditfaktura first if you need to close the relationship cleanly. This protects ML 17 kap 24§: the customer record is the canonical source of buyer name/address for invoice reissuance.',
+    'A customer still billed on its own cannot be archived either: an active recurring invoice schedule returns 409 CUSTOMER_HAS_ACTIVE_RECURRING_INVOICES (pause it first), an active autogiro mandate 409 CUSTOMER_HAS_ACTIVE_AUTOGIRO_MANDATE (cancel it first).',
     '204 No Content is returned on success: there is no response body to parse.',
   ],
   example: {
@@ -366,6 +367,18 @@ export const DELETE = withApiV1<{ params: Promise<{ companyId: string; id: strin
         return v1ErrorResponseFromCode('CUSTOMER_HAS_INVOICES', ctx.log, {
           requestId: ctx.requestId,
           details: { open_invoice_count: outcome.openInvoiceCount },
+        })
+      }
+      if (outcome.code === 'CUSTOMER_HAS_ACTIVE_RECURRING_INVOICES') {
+        return v1ErrorResponseFromCode(outcome.code, ctx.log, {
+          requestId: ctx.requestId,
+          details: { active_recurring_schedule_count: outcome.activeScheduleCount },
+        })
+      }
+      if (outcome.code === 'CUSTOMER_HAS_ACTIVE_AUTOGIRO_MANDATE') {
+        return v1ErrorResponseFromCode(outcome.code, ctx.log, {
+          requestId: ctx.requestId,
+          details: { active_mandate_count: outcome.activeMandateCount },
         })
       }
       ctx.log.warn('customers.delete: not found', { customerId, companyId: ctx.companyId })

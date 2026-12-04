@@ -1137,6 +1137,54 @@ describe('DELETE /api/v1/companies/:companyId/customers/:id', () => {
     expect(body.error.details.open_invoice_count).toBe(3)
   })
 
+  it('refuses to archive a customer with an active recurring invoice, counting only active schedules', async () => {
+    withWriteScope()
+    const supabaseMock = makeFlexibleSupabase({
+      company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+      invoices: { data: [], error: null, count: 0 },
+      recurring_invoice_schedules: { data: [], error: null, count: 1 },
+    } as never)
+    mockServiceClient.mockReturnValue(supabaseMock)
+
+    const res = await deleteCustomer(
+      makeDeleteRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/customers/${CUSTOMER_ID}`),
+      detailParams(COMPANY_ID, CUSTOMER_ID),
+    )
+
+    expect(res.status).toBe(409)
+    const body = await res.json()
+    expect(body.error.code).toBe('CUSTOMER_HAS_ACTIVE_RECURRING_INVOICES')
+    expect(body.error.details.active_recurring_schedule_count).toBe(1)
+    expect(supabaseMock.captured.filters.recurring_invoice_schedules).toEqual(
+      expect.arrayContaining([['eq', 'company_id', COMPANY_ID], ['eq', 'customer_id', CUSTOMER_ID], ['eq', 'status', 'active']]),
+    )
+    expect(supabaseMock.captured.update).toEqual([])
+  })
+
+  it('refuses to archive a customer with an active autogiro mandate', async () => {
+    withWriteScope()
+    const supabaseMock = makeFlexibleSupabase({
+      company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+      invoices: { data: [], error: null, count: 0 },
+      autogiro_mandates: { data: [], error: null, count: 1 },
+    } as never)
+    mockServiceClient.mockReturnValue(supabaseMock)
+
+    const res = await deleteCustomer(
+      makeDeleteRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/customers/${CUSTOMER_ID}`),
+      detailParams(COMPANY_ID, CUSTOMER_ID),
+    )
+
+    expect(res.status).toBe(409)
+    const body = await res.json()
+    expect(body.error.code).toBe('CUSTOMER_HAS_ACTIVE_AUTOGIRO_MANDATE')
+    expect(body.error.details.active_mandate_count).toBe(1)
+    expect(supabaseMock.captured.filters.autogiro_mandates).toEqual(
+      expect.arrayContaining([['eq', 'customer_id', CUSTOMER_ID], ['eq', 'status', 'active']]),
+    )
+    expect(supabaseMock.captured.update).toEqual([])
+  })
+
   it('returns 400 VALIDATION_ERROR when :id is not a UUID', async () => {
     withWriteScope()
     mockServiceClient.mockReturnValue(

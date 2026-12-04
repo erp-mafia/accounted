@@ -7562,6 +7562,26 @@ const CUSTOMER: Record<string, StructuredErrorEntry> = {
     message_sv: 'Kunden har fakturor och kan inte tas bort.',
     message_en: 'Customer cannot be deleted while invoices reference it.',
   },
+  // Archiving refused (lib/customers/archive.ts): something still bills the
+  // customer on its own, and an archived card is missing from the list.
+  CUSTOMER_HAS_ACTIVE_RECURRING_INVOICES: {
+    httpStatus: 409,
+    message_sv: 'Kunden har en aktiv återkommande faktura. Pausa den först, sedan kan kunden arkiveras.',
+    message_en: 'The customer has an active recurring invoice. Pause it first, then archive the customer.',
+    remediation: {
+      description:
+        'An active recurring invoice schedule keeps creating (and, when set, sending) invoices to this customer. Pause it first (PATCH /api/v1/companies/{companyId}/recurring-invoice-schedules/{id} with status paused), then retry. details.active_recurring_schedule_count says how many.',
+    },
+  },
+  CUSTOMER_HAS_ACTIVE_AUTOGIRO_MANDATE: {
+    httpStatus: 409,
+    message_sv: 'Kunden har ett aktivt autogiromedgivande. Avsluta medgivandet först, sedan kan kunden arkiveras.',
+    message_en: 'The customer has an active autogiro mandate. Cancel the mandate first, then archive the customer.',
+    remediation: {
+      description:
+        "An active autogiro mandate is still debited for this customer's invoices. Cancel it under the customer's autogiro section first, then retry.",
+    },
+  },
   // A hard delete refused because rows still point at the customer and the
   // database would silently null them (ON DELETE SET NULL), crm#263.
   // lib/customers/delete-guard.ts picks the code; details.dependents has

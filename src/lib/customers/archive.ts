@@ -6,6 +6,9 @@
  * since the open invoice is reminded and reissued from the card, which holds
  * the buyer's name and address (ML 17 kap 24 §). What counts as owed is
  * filterOwedInvoices: a fully credited invoice or a credit note never does.
+ * Nor is a customer that something still bills on its own: an active
+ * recurring schedule (the run reads the card whether archived or not) or an
+ * active autogiro mandate.
  *
  * Restoring is updateCustomer with archived_at null (lib/customers/customer-commands.ts).
  */
@@ -16,6 +19,8 @@ export type ArchiveCustomerOutcome =
   | { ok: true; dryRun: true }
   | { ok: true; dryRun: false; archivedAt: string }
   | { ok: false; code: 'CUSTOMER_HAS_INVOICES'; openInvoiceCount: number }
+  | { ok: false; code: 'CUSTOMER_HAS_ACTIVE_RECURRING_INVOICES'; activeScheduleCount: number }
+  | { ok: false; code: 'CUSTOMER_HAS_ACTIVE_AUTOGIRO_MANDATE'; activeMandateCount: number }
   | { ok: false; code: 'CUSTOMER_NOT_FOUND' }
   | { ok: false; code: 'DB_ERROR'; error: unknown }
 
@@ -30,15 +35,23 @@ export async function archiveCustomer(
   customerId: string,
   options: { dryRun?: boolean } = {},
 ): Promise<ArchiveCustomerOutcome> {
-  const { count, error: owedError } = await filterOwedInvoices(
-    supabase
-      .from('invoices')
-      .select('id', { count: 'exact', head: true })
-      .eq('company_id', companyId)
-      .eq('customer_id', customerId),
-  )
-  if (owedError) return { ok: false, code: 'DB_ERROR', error: owedError }
-  if ((count ?? 0) > 0) return { ok: false, code: 'CUSTOMER_HAS_INVOICES', openInvoiceCount: count ?? 0 }
+  const count = (table: string) =>
+    supabase.from(table).select('id', { count: 'exact', head: true }).eq('company_id', companyId).eq('customer_id', customerId)
+  const [owed, schedules, mandates] = await Promise.all([
+    filterOwedInvoices(count('invoices')),
+    count('recurring_invoice_schedules').eq('status', 'active'),
+    count('autogiro_mandates').eq('status', 'active'),
+  ])
+  for (const result of [owed, schedules, mandates]) {
+    if (result.error) return { ok: false, code: 'DB_ERROR', error: result.error }
+  }
+  if ((owed.count ?? 0) > 0) return { ok: false, code: 'CUSTOMER_HAS_INVOICES', openInvoiceCount: owed.count ?? 0 }
+  if ((schedules.count ?? 0) > 0) {
+    return { ok: false, code: 'CUSTOMER_HAS_ACTIVE_RECURRING_INVOICES', activeScheduleCount: schedules.count ?? 0 }
+  }
+  if ((mandates.count ?? 0) > 0) {
+    return { ok: false, code: 'CUSTOMER_HAS_ACTIVE_AUTOGIRO_MANDATE', activeMandateCount: mandates.count ?? 0 }
+  }
   if (options.dryRun) return { ok: true, dryRun: true }
 
   const archivedAt = new Date().toISOString()

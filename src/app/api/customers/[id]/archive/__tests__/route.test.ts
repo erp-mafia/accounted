@@ -88,6 +88,39 @@ describe('POST /api/customers/[id]/archive', () => {
     expect(mock.findCall('customers', 'update')).toBeUndefined()
   })
 
+  it('refuses while an active recurring invoice still bills the customer', async () => {
+    mock.setTable('invoices', { count: 0 })
+    mock.setTable('recurring_invoice_schedules', { count: 1 })
+
+    const response = await POST(archiveRequest(), params())
+    const { status, body } = await parseJsonResponse<{ error: { code: string; message: string; details?: { active_recurring_schedule_count?: number } } }>(response)
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('CUSTOMER_HAS_ACTIVE_RECURRING_INVOICES')
+    expect(body.error.message).toBe('Kunden har en aktiv återkommande faktura. Pausa den först, sedan kan kunden arkiveras.')
+    expect(body.error.details?.active_recurring_schedule_count).toBe(1)
+    expect(mock.findCalls('recurring_invoice_schedules', 'eq')).toEqual(
+      expect.arrayContaining([['company_id', 'company-1'], ['customer_id', CUSTOMER_ID], ['status', 'active']]),
+    )
+    expect(mock.findCall('customers', 'update')).toBeUndefined()
+  })
+
+  it('refuses while an active autogiro mandate is debited for the customer', async () => {
+    mock.setTable('invoices', { count: 0 })
+    mock.setTable('autogiro_mandates', { count: 1 })
+
+    const response = await POST(archiveRequest(), params())
+    const { status, body } = await parseJsonResponse<{ error: { code: string; details?: { active_mandate_count?: number } } }>(response)
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('CUSTOMER_HAS_ACTIVE_AUTOGIRO_MANDATE')
+    expect(body.error.details?.active_mandate_count).toBe(1)
+    expect(mock.findCalls('autogiro_mandates', 'eq')).toEqual(
+      expect.arrayContaining([['company_id', 'company-1'], ['customer_id', CUSTOMER_ID], ['status', 'active']]),
+    )
+    expect(mock.findCall('customers', 'update')).toBeUndefined()
+  })
+
   it('counts only what the customer owes and sets archived_at on the company-scoped row', async () => {
     mock.setTable('invoices', { count: 0 })
     mock.setTable('customers', { data: { id: CUSTOMER_ID } })
