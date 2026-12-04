@@ -393,3 +393,44 @@ describe('gnubok_create_invoice: the preview is a dry run of the commit', () => 
     expect(invoice).toMatchObject({ vat_amount: 216, reverse_charge_text: null })
   })
 })
+
+describe('gnubok_create_invoice: a row that prints its amount only', () => {
+  it('stages the mark and stores it at approval, one unit at its price', async () => {
+    const fixture = { customer: domestic }
+    const { result, params } = await stage(fixture, {
+      customer_id: 'cust-1',
+      invoice_date: '2026-06-01',
+      items: [{ description: 'Fast pris enligt bilaga', quantity: 1, unit: 'st', unit_price: 30000, vat_rate: 25, amount_only: true }],
+    })
+    expect(result.staged).toBe(true)
+
+    const { result: committed, items } = await commit(fixture, params)
+
+    expect(committed.status).toBe('committed')
+    expect(items![0]).toMatchObject({ amount_only: true, quantity: 1, line_total: 30000, vat_amount: 7500 })
+  })
+
+  it.each([
+    { name: 'another quantity', line: { quantity: 3 }, field: 'items.0.quantity' },
+    { name: 'a discount', line: { quantity: 1, discount_percent: 10 }, field: 'items.0.discount_percent' },
+  ])('refuses the mark on a row with $name before staging', async ({ line, field }) => {
+    const { supabase, inserts } = createRoutingSupabase({ customer: domestic })
+
+    await expect(
+      createInvoice.execute(
+        {
+          customer_id: 'cust-1',
+          items: [{ description: 'Fast pris', unit: 'st', unit_price: 30000, amount_only: true, ...line }],
+        },
+        'company-1',
+        'user-1',
+        supabase as never,
+      ),
+    ).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      message: expect.stringContaining('amount_only'),
+      issues: [expect.objectContaining({ field })],
+    })
+    expect(inserts.pending_operations).toBeUndefined()
+  })
+})

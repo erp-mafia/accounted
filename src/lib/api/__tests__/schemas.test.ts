@@ -614,6 +614,26 @@ describe('CreateInvoiceItemSchema', () => {
     expect(result.success).toBe(false)
   })
 
+  it('accepts amount_only on a row of one unit without a discount', () => {
+    const result = CreateInvoiceItemSchema.safeParse(validInvoiceItem({ quantity: 1, amount_only: true }))
+    expect(result.success).toBe(true)
+    if (result.success) expect(result.data.amount_only).toBe(true)
+  })
+
+  it('refuses amount_only on a row of another quantity, on the quantity', () => {
+    const result = CreateInvoiceItemSchema.safeParse(validInvoiceItem({ quantity: 3, amount_only: true }))
+    expect(result.success).toBe(false)
+    if (!result.success) expect(result.error.issues.map((i) => i.path.join('.'))).toContain('quantity')
+  })
+
+  it('refuses amount_only on a discounted row, on the discount', () => {
+    const result = CreateInvoiceItemSchema.safeParse(
+      validInvoiceItem({ quantity: 1, discount_percent: 10, amount_only: true }),
+    )
+    expect(result.success).toBe(false)
+    if (!result.success) expect(result.error.issues.map((i) => i.path.join('.'))).toContain('discount_percent')
+  })
+
   it('accepts orgnr-shaped brf_org_number values', () => {
     for (const value of ['769600-0000', '7696000000', '167696000000']) {
       const result = CreateInvoiceItemSchema.safeParse(validInvoiceItem({ brf_org_number: value }))

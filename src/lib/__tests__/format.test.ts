@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { formatAmount, formatRowAmount, formatWholeKr, formatDateTime, formatDate, isSaneDateString } from '@/lib/utils'
+import { formatAmount, formatRowAmount, formatWholeKr, formatDateTime, formatDate, isSaneDateString, listMixesCurrencies } from '@/lib/utils'
 
 // Intl sv-SE groups thousands with a non-breaking / narrow space (U+00A0 or
 // U+202F depending on ICU version) and may render negatives with U+2212. Both
@@ -34,6 +34,28 @@ describe('formatRowAmount', () => {
   it('keeps the code of any other currency', () => {
     expect(norm(formatRowAmount(1234.5, 'EUR'))).toContain('€')
     expect(norm(formatRowAmount(10, 'USD'))).toMatch(/US\$|\$/)
+  })
+
+  it('writes "kr" on a krona amount in a list that mixes currencies', () => {
+    expect(norm(formatRowAmount(2250, 'SEK', { listMixesCurrencies: true }))).toBe('2 250 kr')
+    expect(norm(formatRowAmount(2250, null, { listMixesCurrencies: true }))).toBe('2 250 kr')
+    expect(norm(formatRowAmount(2250, 'USD', { listMixesCurrencies: true }))).toMatch(/US\$|\$/)
+    expect(norm(formatRowAmount(2250, 'SEK', { listMixesCurrencies: false }))).toBe('2 250')
+  })
+})
+
+describe('listMixesCurrencies', () => {
+  it('is true only when the rows hold more than one currency', () => {
+    expect(listMixesCurrencies([])).toBe(false)
+    expect(listMixesCurrencies(['SEK', 'SEK'])).toBe(false)
+    expect(listMixesCurrencies(['USD', 'USD'])).toBe(false)
+    expect(listMixesCurrencies(['SEK', 'USD'])).toBe(true)
+    expect(listMixesCurrencies(['EUR', 'USD'])).toBe(true)
+  })
+
+  it('counts a NULL currency as SEK', () => {
+    expect(listMixesCurrencies([null, 'SEK', undefined])).toBe(false)
+    expect(listMixesCurrencies([null, 'EUR'])).toBe(true)
   })
 })
 

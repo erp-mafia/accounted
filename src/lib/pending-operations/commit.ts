@@ -2308,7 +2308,7 @@ async function commitUpdateInvoice(
     const { data: itemRows, error: itemsFetchError } = await supabase
       .from('invoice_items')
       .select(
-        'line_type, description, quantity, unit, unit_price, discount_percent, vat_rate, article_id, revenue_account, sales_order_item_id, deduction_type, labor_hours, work_type, housing_designation, apartment_number, brf_org_number, accrual_period_start, accrual_period_end, accrual_balance_account, dimensions',
+        'line_type, description, quantity, unit, unit_price, discount_percent, amount_only, vat_rate, article_id, revenue_account, sales_order_item_id, deduction_type, labor_hours, work_type, housing_designation, apartment_number, brf_org_number, accrual_period_start, accrual_period_end, accrual_balance_account, dimensions',
       )
       .eq('invoice_id', invoiceId)
       .order('sort_order', { ascending: true })
@@ -2864,6 +2864,8 @@ async function commitSendCreditNote(
   // Self-billed originals carry their number in external_invoice_number.
   const originalInvoiceNumber = original.invoice_number ?? original.external_invoice_number ?? undefined
   const { buffer: pdfBuffer } = await renderInvoicePdfBuffer({
+    supabase,
+    companyId,
     invoice: creditNote,
     customer,
     items,
@@ -3033,10 +3035,12 @@ async function commitSendInvoice(
   if (isFreshAllocation) {
     try {
       await renderInvoicePdfBuffer({
+        supabase,
         invoice: { ...(invoice as Invoice), invoice_number: 'F-PREVIEW' },
         customer,
         items,
         company: company as CompanySettings,
+        companyId,
         paymentAccountRequired,
       })
     } catch (err) {
@@ -3119,6 +3123,8 @@ async function commitSendInvoice(
   // stale 'draft' status would stamp the customer's PDF with "UTKAST".
   const renderableInvoice = { ...(invoice as Invoice), status: 'sent' as const }
   const { buffer: pdfBuffer } = await renderInvoicePdfBuffer({
+    supabase,
+    companyId,
     invoice: renderableInvoice,
     customer,
     items,

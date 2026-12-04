@@ -926,12 +926,13 @@ import { getUserCompanies } from '@/lib/company/context'
 import { CURRENCIES, INVOICE_QR_MODES, SUPPLIER_INVOICE_REVERSE_CHARGE_KINDS } from '@/types'
 import { InvoiceDeliveryAddressSchema, type InvoiceDeliveryAddress } from '@/lib/invoices/delivery-address'
 import type { Transaction, TransactionCategory, EntityType, VatTreatment, MappingRule, Invoice, InvoiceQrMode, Currency, Customer, PendingOperation, YearEndBlockerCode, SalesOrder, SalesOrderItem, SalesOrderStatus } from '@/types'
-import type { InvoiceExtractionResult, SupplierInvoiceReverseChargeKind } from '@/types'
+import type { ArticleType, InvoiceExtractionResult, SupplierInvoiceReverseChargeKind } from '@/types'
 import { isMatchableInvoiceStatus, isMatchableSupplierInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import { creditNoteRefusal } from '@/lib/invoices/credit-invoice'
 import { noteCompletionLog } from '@/lib/extensions/completion-log'
 import { loadInvoiceTerms } from '@/lib/invoices/due-date'
 import { lineQuantityIssue, LINE_QUANTITY_MESSAGES } from '@/lib/invoices/line-quantity'
+import { amountOnlyIssueField, amountOnlyLineIssue, AMOUNT_ONLY_LINE_MESSAGES, AMOUNT_ONLY_LINE_MESSAGES_SV } from '@/lib/invoices/amount-only-line'
 import { SEND_ORDER_WAYS } from '@/lib/invoices/send-order'
 import { bookDirectDocumentCurrency, bookDirectFxRefusal } from '@/lib/bookkeeping/book-direct-prefill'
 import { stagedTitle, mapTitleText, joinTitleValues, type StagedTitle } from '@/lib/pending-operations/staged-title'
@@ -947,6 +948,8 @@ type StagedInvoiceLineInput = {
   unit_price?: number
   /** Line discount 0-100 (rabatt i procent); totals are computed net of it. */
   discount_percent?: number
+  /** Print description and amount only (lib/invoices/amount-only-line.ts). */
+  amount_only?: boolean
   vat_rate?: number
   article_id?: string
   revenue_account?: string | null
@@ -1024,6 +1027,8 @@ const CREATE_INVOICE_ITEM_KEYS: ReadonlySet<string> = new Set([
   'accrual_period_start',
   'accrual_period_end',
   'accrual_balance_account',
+  // The row prints its description and amount only.
+  'amount_only',
 ])
 
 type ResolvedInvoiceLine = StagedInvoiceLineInput & {
@@ -1042,6 +1047,8 @@ type InvoiceLineArticle = {
   revenue_account: string | null
   currency: string | null
   active: boolean
+  /** vara or tjanst; read by the invoice tools (a vara never prints amount only). */
+  type?: ArticleType | null
 }
 
 /**
@@ -1099,6 +1106,17 @@ function resolveInvoiceLineFromArticle(
       !(item.discount_percent >= 0 && item.discount_percent <= 100))
   ) {
     throw badArgument(`items.${index}.discount_percent`, `Item ${lineNo}: discount_percent must be a number between 0 and 100`)
+  }
+  if (item.amount_only != null && typeof item.amount_only !== 'boolean') {
+    throw badArgument(`items.${index}.amount_only`, `Item ${lineNo}: amount_only must be true or false`)
+  }
+  const amountOnlyIssue = amountOnlyLineIssue(item, article?.type)
+  if (amountOnlyIssue) {
+    throw badArgument(
+      `items.${index}.${amountOnlyIssueField(amountOnlyIssue)}`,
+      `Item ${lineNo}: ${AMOUNT_ONLY_LINE_MESSAGES[amountOnlyIssue]}`,
+      AMOUNT_ONLY_LINE_MESSAGES_SV[amountOnlyIssue],
+    )
   }
   if (item.article_id && !article) {
     throw codedRefusal(
@@ -11308,6 +11326,7 @@ export const tools: McpTool[] = [
               unit: { type: 'string' },
               unit_price: { type: 'number' },
               discount_percent: { type: 'number', description: 'Line discount 0-100; line_total is net of it' },
+              amount_only: { type: 'boolean' },
               line_total: { type: 'number' },
               vat_rate: { type: 'number' },
               vat_amount: { type: 'number' },
@@ -11346,7 +11365,7 @@ export const tools: McpTool[] = [
       const { data: invoice, error } = await supabase
         .from('invoices')
         .select(
-          'id, invoice_number, external_invoice_number, status, document_type, valid_until, quote_status, converted_from_id, customer_id, invoice_date, due_date, delivery_date, currency, subtotal, vat_amount, total, ore_rounding, deduction_total, paid_amount, remaining_amount, your_reference, our_reference, invoice_marking, notes, default_dimensions, journal_entry_id, is_self_billed, credited_invoice_id, customer:customers(name), items:invoice_items(id, sort_order, line_type, description, quantity, unit, unit_price, discount_percent, line_total, vat_rate, vat_amount, article_id, revenue_account, sales_order_item_id, deduction_type, labor_hours, work_type, housing_designation, apartment_number, brf_org_number, accrual_period_start, accrual_period_end, accrual_balance_account, dimensions)',
+          'id, invoice_number, external_invoice_number, status, document_type, valid_until, quote_status, converted_from_id, customer_id, invoice_date, due_date, delivery_date, currency, subtotal, vat_amount, total, ore_rounding, deduction_total, paid_amount, remaining_amount, your_reference, our_reference, invoice_marking, notes, default_dimensions, journal_entry_id, is_self_billed, credited_invoice_id, customer:customers(name), items:invoice_items(id, sort_order, line_type, description, quantity, unit, unit_price, discount_percent, amount_only, line_total, vat_rate, vat_amount, article_id, revenue_account, sales_order_item_id, deduction_type, labor_hours, work_type, housing_designation, apartment_number, brf_org_number, accrual_period_start, accrual_period_end, accrual_balance_account, dimensions)',
         )
         .eq('id', invoiceId)
         .eq('company_id', companyId)
@@ -11364,6 +11383,7 @@ export const tools: McpTool[] = [
         unit: string
         unit_price: number
         discount_percent: number | null
+        amount_only: boolean | null
         line_total: number
         vat_rate: number
         vat_amount: number | null
@@ -11393,6 +11413,7 @@ export const tools: McpTool[] = [
         unit: row.unit,
         unit_price: row.unit_price,
         discount_percent: row.discount_percent ?? 0,
+        amount_only: row.amount_only === true,
         line_total: row.line_total,
         vat_rate: row.vat_rate,
         vat_amount: row.vat_amount ?? 0,
@@ -11665,7 +11686,7 @@ export const tools: McpTool[] = [
       if (articleIds.length > 0) {
         const { data: articleRows, error: articleError } = await supabase
           .from('articles')
-          .select('id, name, name_en, unit, price_excl_vat, vat_rate, revenue_account, currency, active')
+          .select('id, name, name_en, unit, price_excl_vat, vat_rate, revenue_account, currency, active, type')
           .eq('company_id', companyId)
           .in('id', articleIds)
         if (articleError) throw new Error(`Failed to load articles: ${articleError.message}`)
@@ -27323,15 +27344,16 @@ export const tools: McpTool[] = [
               unit: { type: 'string', description: 'st, tim, dag, mån' },
               unit_price: { type: 'number', description: 'Price per unit excl. VAT' },
               discount_percent: { type: 'number', description: 'Line discount 0-100; pass back to keep it.' },
+              amount_only: { type: 'boolean', description: 'Print amount, not qty/price; qty 1, no discount' },
               vat_rate: { type: 'number', description: 'VAT rate 0-100 (optional override)' },
               article_id: {
                 type: 'string',
-                description: 'Article UUID (gnubok_list_articles). Prefills description, unit, price, revenue account and (VAT rules permitting) vat_rate; line values win. Pass back to keep.',
+                description: 'Article UUID (gnubok_list_articles); fills what the line omits, vat_rate if VAT rules allow. Pass back to keep.',
               },
               line_type: {
                 type: 'string',
                 enum: ['product', 'text'],
-                description: 'text = free-text row: no amounts, never books, quantity/price rules skipped.',
+                description: 'text = free-text row: no amounts, never books.',
               },
               revenue_account: {
                 type: ['string', 'null'],
@@ -27483,7 +27505,7 @@ export const tools: McpTool[] = [
         if (articleIds.length > 0) {
           const { data: articleRows, error: articleError } = await supabase
             .from('articles')
-            .select('id, name, name_en, unit, price_excl_vat, vat_rate, revenue_account, currency, active')
+            .select('id, name, name_en, unit, price_excl_vat, vat_rate, revenue_account, currency, active, type')
             .eq('company_id', companyId)
             .in('id', articleIds)
           if (articleError) throw new Error(`Failed to load articles: ${articleError.message}`)

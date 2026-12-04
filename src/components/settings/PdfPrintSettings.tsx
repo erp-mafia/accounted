@@ -51,6 +51,7 @@ type PdfToggleField =
   | 'invoice_show_swish'
   | 'invoice_show_logo'
   | 'invoice_show_article_number'
+  | 'invoice_show_project'
 
 /** Compact switch row for the show/hide grid: small label, "?", Switch. */
 function PdfToggleRow({
@@ -400,6 +401,11 @@ export function PdfPrintSettings({ settings, onUpdate }: PdfPrintSettingsProps) 
       help: t('show_article_number_help'),
       defaultOn: false,
     },
+    // An invoice carries a project only with dimensions on; a switch already
+    // on stays reachable so it can be turned off.
+    ...(settings.dimensions_enabled === true || settings.invoice_show_project === true
+      ? [{ field: 'invoice_show_project' as const, label: t('show_project_label'), help: t('show_project_help'), defaultOn: false }]
+      : []),
     // No company-name switch or placement: the fixed layout always prints the
     // legal name in Från and the footer (and in the logo slot without a
     // logo). The columns stay for API compatibility (DECISIONS 2026-10-02).
