@@ -15,6 +15,7 @@ import {
   planCustomerSwitchVatSnap,
   planVatPlanSnap,
   resolveLineVatRates,
+  resolveLineVatRatesFor,
 } from '@/components/invoices/line-vat-rates'
 
 const swedish = { customer_type: 'swedish_business' as const, vat_number_validated: false }
@@ -247,3 +248,57 @@ describe('planVatPlanSnap', () => {
 
 // The "Swedish VAT to a foreign business" sentence moved to
 // explainVatTreatment() (lib/invoices/__tests__/vat-rules.test.ts).
+
+describe('services supplied abroad (ML 6 kap. 58-59 §§): goods and ROT/RUT lines keep the domestic plan', () => {
+  const abroad = {
+    customer_type: 'individual' as const,
+    vat_number_validated: false,
+    country: 'US',
+    services_supplied_abroad: true,
+  }
+
+  it('marks the customer plan as the services one, 0 % by default', () => {
+    const plan = resolveLineVatRates(abroad)
+    expect(plan.servicesAbroad).toBe(true)
+    expect(plan.defaultRate).toBe(0)
+    expect(resolveLineVatRates(swedish).servicesAbroad).toBe(false)
+  })
+
+  it('gives a service line the customer plan and a goods or ROT/RUT line the domestic one', () => {
+    expect(resolveLineVatRatesFor(abroad, null, {}).defaultRate).toBe(0)
+    expect(resolveLineVatRatesFor(abroad, null, { article_type: 'tjanst' }).defaultRate).toBe(0)
+    const goods = resolveLineVatRatesFor(abroad, null, { article_type: 'vara' })
+    expect(goods.defaultRate).toBe(25)
+    expect(goods.hasSingleDefault).toBe(false)
+    expect(goods.defaultRates.map((r) => r.rate)).toEqual([25, 12, 6, 0])
+    expect(resolveLineVatRatesFor(abroad, null, { deduction_type: 'rut' }).defaultRate).toBe(25)
+    // Any other customer: the same plan on every line.
+    expect(resolveLineVatRatesFor(swedish, null, { article_type: 'vara' })).toEqual(resolveLineVatRates(swedish))
+  })
+
+  it('leaves goods and ROT/RUT lines on their rate when the switch goes to such a customer', () => {
+    const snaps = planVatPlanSnap({
+      items: [
+        { vat_rate: 25 },
+        { vat_rate: 25, article_type: 'vara' },
+        { vat_rate: 25, deduction_type: 'rot' },
+        { vat_rate: 25, article_type: 'tjanst' },
+      ],
+      previousDefaultRate: 25,
+      next: resolveLineVatRates(abroad),
+    })
+    expect(snaps).toEqual([
+      { index: 0, rate: 0 },
+      { index: 3, rate: 0 },
+    ])
+  })
+
+  it('moves every line still on the services default back when the switch leaves', () => {
+    const snaps = planVatPlanSnap({
+      items: [{ vat_rate: 0 }, { vat_rate: 25, article_type: 'vara' }],
+      previousDefaultRate: 0,
+      next: resolveLineVatRates(swedish),
+    })
+    expect(snaps).toEqual([{ index: 0, rate: 25 }])
+  })
+})

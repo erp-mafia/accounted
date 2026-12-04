@@ -18,6 +18,8 @@ import {
   getAvailableVatRates,
   getPermittedVatRates,
   getVatRules,
+  lineLeavesServicesAbroad,
+  lineVatDefaults,
   resolveInvoiceVatRules,
   type VatTreatmentCustomer,
 } from '../vat-rules'
@@ -54,8 +56,8 @@ describe('getVatRules for a private customer', () => {
     expect(getVatRules('individual', false, 'US', false)).toEqual(swedish)
     expect(getVatRules('individual', false, 'SE', true)).toEqual(swedish)
     expect(getVatRules('individual', false, 'DE', true)).toEqual(swedish)
-    // The Isle of Man counts as the EU (ML 2 kap. 21 §).
-    expect(getVatRules('individual', false, 'IM', true)).toEqual(swedish)
+    // Monaco is treated as France (ML 2 kap. 23 § 1 p.).
+    expect(getVatRules('individual', false, 'MC', true)).toEqual(swedish)
     expect(getVatRules('individual', false, null, true)).toEqual(swedish)
   })
 
@@ -208,5 +210,34 @@ describe('the notice', () => {
     expect(localizeVatNotice(PRIVATE_SERVICES_ABROAD_NOTICE_SV, 'en')).toBe(
       'Service supplied outside Sweden, not subject to Swedish VAT (ML 6 kap. 58-59 §§, Swedish VAT Act).',
     )
+  })
+})
+
+describe('lineVatDefaults: only service lines are supplied abroad', () => {
+  it('gives a service line 0 % and adopts no article rate', () => {
+    for (const line of [{}, { article_type: 'tjanst' }]) {
+      const defaults = lineVatDefaults(abroad, line)
+      expect(defaults.defaultRate).toBe(0)
+      expect(defaults.adoptableRates.size).toBe(0)
+      expect(lineLeavesServicesAbroad(abroad, line)).toBe(false)
+    }
+  })
+
+  it('gives a goods line or a ROT/RUT line the domestic defaults', () => {
+    for (const line of [{ article_type: 'vara' }, { deduction_type: 'rot' }, { article_type: 'tjanst', deduction_type: 'rut' }]) {
+      const defaults = lineVatDefaults(abroad, line)
+      expect(defaults.defaultRate, JSON.stringify(line)).toBe(25)
+      expect([...defaults.adoptableRates]).toEqual([25, 12, 6, 0])
+      expect(lineLeavesServicesAbroad(abroad, line)).toBe(true)
+    }
+  })
+
+  it('is the customer default on every line for anyone else', () => {
+    const exportBusiness = { customer_type: 'non_eu_business' as const, country: 'US', vat_number_validated: false }
+    expect(lineVatDefaults(exportBusiness, { article_type: 'vara' }).defaultRate).toBe(0)
+    expect(lineLeavesServicesAbroad(exportBusiness, { article_type: 'vara' })).toBe(false)
+    const plainPerson = { ...abroad, services_supplied_abroad: false }
+    expect(lineVatDefaults(plainPerson, {}).defaultRate).toBe(25)
+    expect(lineLeavesServicesAbroad(plainPerson, { article_type: 'vara' })).toBe(false)
   })
 })

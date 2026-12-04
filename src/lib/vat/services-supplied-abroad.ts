@@ -22,28 +22,25 @@
  * carry it and when it applies; lib/invoices/vat-rules.ts turns it into the
  * invoice's treatment (0 %, export, ruta 40, the fixed notice).
  */
-import type { CustomerType } from '@/types'
-import { isAssignedCountryCode, normalizeCountryCode } from './country-codes'
-import { isEuMemberCountry } from './eu-countries'
-
-/**
- * Territories ML 2 kap. 21 § andra stycket treats as the EU beside the
- * members' own: Monaco and the Isle of Man. Akrotiri and Dhekelia have no
- * country code of their own.
- */
-const EQUATED_WITH_THE_EU: ReadonlySet<string> = new Set(['MC', 'IM'])
+import type { ArticleType, CustomerType } from '@/types'
+import { isAssignedCountryCode, isEuVatAreaCountry, normalizeCountryCode } from './country-codes'
 
 /**
  * True when a person whose card says this country lives outside the EU in the
- * sense of ML 2 kap. 21-22 §§: not in a member state, Monaco or the Isle of
- * Man. A third territory with a code of its own (Åland, the Channel Islands,
- * the French overseas departments) is outside. Sweden is inside, and so is
- * an unknown or unassigned code: the rule then falls back to Swedish VAT.
+ * sense of ML 2 kap. 21-23 §§, read through the repo's one definition of the
+ * EU VAT area (isEuVatAreaCountry: the members, and Monaco, whose
+ * transactions 23 § 1 p. treats as France's). 21 § andra stycket also names
+ * the Isle of Man, but 23 § 2 p. treats a transaction "avsedd för" the Isle of
+ * Man as one for the United Kingdom, which has been outside the EU since
+ * 2021: a person living there lives outside. So does a third territory with a
+ * code of its own (22 §: Åland, the Channel Islands, the French overseas
+ * departments). Sweden is inside, and so is an unknown or unassigned code:
+ * the rule then falls back to Swedish VAT.
  */
 export function livesOutsideEu(country: string | null | undefined): boolean {
   const code = normalizeCountryCode(country)
   if (!code || !isAssignedCountryCode(code)) return false
-  return !isEuMemberCountry(code) && !EQUATED_WITH_THE_EU.has(code)
+  return !isEuVatAreaCountry(code)
 }
 
 /**
@@ -70,6 +67,24 @@ export function servicesSuppliedAbroadApply(
   servicesSuppliedAbroad: boolean | null | undefined,
 ): boolean {
   return servicesSuppliedAbroad === true && canHoldServicesSuppliedAbroad(customerType, country)
+}
+
+/**
+ * Whether one invoice line can be a service supplied abroad. 6 kap. 58-59 §§
+ * cover the services 59 § lists, never goods: a line of a goods article
+ * (vara) keeps Swedish VAT unless the goods are exported, which the invoice
+ * states with its delivery country (10 kap. 64 §). A ROT, RUT or grön teknik
+ * line is work done in or on a home in Sweden: none of it is on the 59 §
+ * list, so it stays under the main rule (6 kap. 35 §), and work on the home
+ * itself is a service connected with a property in Sweden (6 kap. 38 §).
+ * Such a line takes the customer's domestic rate even when the card states
+ * services supplied abroad.
+ */
+export function lineMayBeSuppliedAbroad(line: {
+  article_type?: ArticleType | string | null
+  deduction_type?: string | null
+}): boolean {
+  return line.article_type !== 'vara' && !line.deduction_type
 }
 
 /** The refusal when a card that cannot carry the choice is given it. */

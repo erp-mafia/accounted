@@ -19,10 +19,10 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { eventBus } from '@/lib/events'
 import { emitInvoiceSent } from '@/lib/invoices/invoice-sent-event'
 import {
-  getArticleVatRateAdoptionSet,
+  deriveInvoiceVatHeader,
   getPermittedVatRates,
   getVatRules,
-  SMALL_BUSINESS_EXEMPTION_NOTICE_SV,
+  lineVatDefaults,
 } from '@/lib/invoices/vat-rules'
 import { readSmallBusinessExemption, smallBusinessExemptionApplies } from '@/lib/invoices/small-business-exemption'
 import { sekOfForeign } from '@/lib/bookkeeping/currency-utils'
@@ -84,6 +84,7 @@ import {
 // from here.
 export { getStockholmDateHour } from '@/lib/invoices/recurring-run-date'
 import type {
+  ArticleType,
   Invoice,
   InvoiceItem,
   Customer,
@@ -397,15 +398,14 @@ export async function executeRecurringSchedule(
   const allowedRates = new Set(permittedRates.map((r) => r.rate))
   // The line's rate follows the customer's VAT treatment, by the invoice
   // editor's rule (components/invoices/line-vat-rates.ts): a stored rate is
-  // adopted only when it is in the customer's DEFAULT set
-  // (getArticleVatRateAdoptionSet), otherwise the customer's default applies.
+  // adopted only when it is in the line's DEFAULT set
+  // (lineVatDefaults().adoptableRates), otherwise the line's default applies.
   // The schedule dialog never asked for a rate (it stored 25 on every line),
   // so a stored rate is a prefill, not a choice: under huvudregeln (ML 6 kap.
   // 33 §) a service to a foreign business is taxed where the buyer is
   // established, and a stored 25 must not put Swedish VAT under an export
   // (ruta 40) or reverse-charge header (crm#1285). A domestic customer's
   // default set holds 25/12/6/0, so its stored rates are kept as they are.
-  const adoptableRates = getArticleVatRateAdoptionSet(customer.customer_type, customer.vat_number_validated, customer.country, customer.services_supplied_abroad)
   // A line picked from the artikelregister (accounted#52) becomes an invoice
   // line with that article, as the invoice editor writes one: the article's
   // number and revenue account are copied when this invoice is created, and a
@@ -424,9 +424,15 @@ export async function executeRecurringSchedule(
   )
   const articleOf = (item: RecurringInvoiceScheduleItem): ScheduleArticle | undefined =>
     item.article_id ? articles.get(item.article_id) : undefined
+  // Per line (lineVatDefaults): to a customer whose services are supplied
+  // abroad (ML 6 kap. 58-59 §§) a goods article's line keeps the domestic
+  // rules, its stored rate adopted and 25 % as the default; every other line
+  // and every other customer gets the customer's set and vatRules.rate.
   const lineRate = (item: RecurringInvoiceScheduleItem): number => {
-    const stored = item.vat_rate ?? articleOf(item)?.vat_rate ?? null
-    return stored != null && adoptableRates.has(stored) ? stored : vatRules.rate
+    const article = articleOf(item)
+    const defaults = lineVatDefaults(customer, { article_type: article?.type ?? null })
+    const stored = item.vat_rate ?? article?.vat_rate ?? null
+    return stored != null && defaults.adoptableRates.has(stored) ? stored : defaults.defaultRate
   }
 
   // 2. Compute amounts (mirrors POST /api/invoices). Text rows carry no
@@ -488,6 +494,14 @@ export async function executeRecurringSchedule(
 
   const uniqueRates = new Set(items.map(lineRate))
   const isMixedRate = uniqueRates.size > 1
+  // The header from the rules and the line rates, by the builder's one
+  // derivation: a run whose lines all carry a Swedish rate (a goods schedule
+  // to a customer whose services are supplied abroad, a taxed-where-performed
+  // supply to a foreign business) is not headed with the 0 % notice.
+  const vatHeader = deriveInvoiceVatHeader(vatRules, [...uniqueRates], {
+    vatRegistered: !notVatRegistered,
+    smallBusinessExemption: smallBusinessExemptionApplies(smallBusinessExemption, customer, items),
+  })
 
   // 3. Dates: invoice_date = Stockholm's calendar day of `today` (the real
   //    instant of the run), due_date = +payment_terms_days. The UTC day lags
@@ -576,12 +590,10 @@ export async function executeRecurringSchedule(
       // company stamps the sale as momsfri (treatment 'exempt', no ruta, and
       // the notice of the small-business exemption when it applies it, else
       // none); every line rate is already zeroed above.
-      vat_treatment: notVatRegistered ? 'exempt' : vatRules.treatment,
+      vat_treatment: vatHeader.vat_treatment,
       vat_rate: isMixedRate ? null : (uniqueRates.values().next().value ?? vatRules.rate),
-      moms_ruta: notVatRegistered ? null : vatRules.momsRuta,
-      reverse_charge_text: notVatRegistered
-        ? smallBusinessExemptionApplies(smallBusinessExemption, customer, items) ? SMALL_BUSINESS_EXEMPTION_NOTICE_SV : null
-        : (vatRules.reverseChargeText || null),
+      moms_ruta: vatHeader.moms_ruta,
+      reverse_charge_text: vatHeader.reverse_charge_text,
       // The schedule's Er referens, else the card's Fakturareferens as it is
       // today (crm#1200), so a change to the card reaches the next invoice.
       your_reference: yourReferenceForNewInvoice(schedule.your_reference, customer),
@@ -794,6 +806,8 @@ interface ScheduleArticle {
   article_number: string | null
   revenue_account: string | null
   vat_rate: number | null
+  /** vara or tjanst: a goods line is never a service supplied abroad (lineVatDefaults). */
+  type?: ArticleType | null
 }
 
 /** This company's articles linked from the schedule's product lines, by id. */
@@ -813,7 +827,7 @@ async function loadScheduleArticles(
   if (ids.length === 0) return new Map()
   const { data, error } = await supabase
     .from('articles')
-    .select('id, article_number, revenue_account, vat_rate')
+    .select('id, article_number, revenue_account, vat_rate, type')
     .eq('company_id', companyId)
     .in('id', ids)
   // A failed read must not quietly book linked lines by VAT treatment.

@@ -189,6 +189,62 @@ describe('gnubok_create_invoice: article_id on items', () => {
     expect(result.preview.vat_treatment).toBe('export')
   })
 
+  // ML 6 kap. 58-59 §§: a private customer outside the EU whose services are
+  // supplied abroad. Only service lines take 0 %; a goods article's line keeps
+  // its own, domestic rate.
+  const ABROAD_CUSTOMER = {
+    id: 'cust-abroad',
+    name: 'Alex Example',
+    customer_type: 'individual',
+    country: 'US',
+    vat_number_validated: false,
+    services_supplied_abroad: true,
+    default_payment_terms: 30,
+  }
+
+  it('adopts a goods article rate for a customer whose services are supplied abroad', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueueHappyPath(enqueue, ABROAD_CUSTOMER, [{ ...ARTICLE, name: 'Bok', type: 'vara' }])
+
+    const result = (await createInvoice.execute(
+      { customer_id: 'cust-abroad', invoice_date: '2026-12-04', items: [{ article_id: ARTICLE_ID, quantity: 1 }] },
+      'company-1',
+      'user-1',
+      supabase as never,
+    )) as { staged: boolean; preview: { items: Array<Record<string, unknown>>; vat_amount?: number; vat_treatment?: string } }
+
+    expect(result.staged).toBe(true)
+    expect(result.preview.items[0]).toMatchObject({ vat_rate: 25 })
+    expect(result.preview.vat_amount).toBe(300)
+    expect(result.preview.vat_treatment).toBe('standard_25')
+  })
+
+  it('keeps a service article on 0 % (export) for a customer whose services are supplied abroad', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    const service = { ...ARTICLE, type: 'tjanst' }
+    enqueue({ data: ABROAD_CUSTOMER, error: null })
+    enqueue({ data: [service], error: null }) // articles (prefill)
+    enqueue({ data: { vat_registered: true }, error: null }) // company_settings
+    enqueue({ data: [{ id: ARTICLE_ID, type: 'tjanst' }], error: null }) // article types for a line without a rate
+    enqueue({ data: [{ account_number: '3041' }], error: null })
+    enqueue({ data: [{ id: ARTICLE_ID, article_number: null }], error: null })
+    enqueue({ data: null, error: null })
+    enqueue({ data: null, error: null })
+    enqueue({ data: { id: 'op-1' }, error: null })
+
+    const result = (await createInvoice.execute(
+      { customer_id: 'cust-abroad', invoice_date: '2026-12-04', items: [{ article_id: ARTICLE_ID, quantity: 1 }] },
+      'company-1',
+      'user-1',
+      supabase as never,
+    )) as { staged: boolean; preview: { items: Array<Record<string, unknown>>; vat_amount?: number; vat_treatment?: string } }
+
+    expect(result.staged).toBe(true)
+    expect(result.preview.items[0]).toMatchObject({ vat_rate: 0 })
+    expect(result.preview.vat_amount).toBe(0)
+    expect(result.preview.vat_treatment).toBe('export')
+  })
+
   it('still honors an explicit line vat_rate for a foreign customer (taxed where performed)', async () => {
     // A Stockholm hotel night sold to a German company legitimately carries
     // 12%: the explicit-line escape hatch must survive the adoption guard.

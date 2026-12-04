@@ -2073,6 +2073,56 @@ describe('executeRecurringSchedule article links (accounted#52)', () => {
     expect(insertedLines()[0]).toMatchObject({ article_id: 'art-1', vat_rate: 0, vat_amount: 0 })
   })
 
+  // ML 6 kap. 58-59 §§: services only. A goods article's line keeps its
+  // domestic rate, a service line takes 0 % (export, ruta 40).
+  const abroadCustomer = makeCustomer({
+    id: 'cust-1',
+    customer_type: 'individual',
+    country: 'US',
+    org_number: null,
+    vat_number: null,
+    vat_number_validated: false,
+    services_supplied_abroad: true,
+  })
+
+  it('gives a goods article line its rate and a service line 0 % for a customer whose services are supplied abroad', async () => {
+    enqueue({ data: abroadCustomer, error: null })
+    enqueue({
+      data: [
+        { id: 'art-goods', article_number: null, revenue_account: null, vat_rate: 25, type: 'vara' },
+        { id: 'art-service', article_number: null, revenue_account: null, vat_rate: 25, type: 'tjanst' },
+      ],
+      error: null,
+    })
+    enqueueTail(abroadCustomer)
+
+    await executeRecurringSchedule(
+      client,
+      makeSchedule([{ article_id: 'art-goods' }, { article_id: 'art-service' }, { description: 'Rådgivning' }]),
+      today,
+    )
+
+    expect(insertedLines().map((line) => line.vat_rate)).toEqual([25, 0, 0])
+    const header = findCalls('invoices', 'insert')[0][0] as Record<string, unknown>
+    expect(header).toMatchObject({ vat_treatment: 'export', moms_ruta: '40' })
+    expect(String(header.reverse_charge_text)).toContain('ML 6 kap. 58-59 §§')
+  })
+
+  it('heads a goods-only run as a Swedish sale, without the 58-59 §§ notice', async () => {
+    enqueue({ data: abroadCustomer, error: null })
+    enqueue({ data: [{ id: 'art-goods', article_number: null, revenue_account: null, vat_rate: 25, type: 'vara' }], error: null })
+    enqueueTail(abroadCustomer)
+
+    await executeRecurringSchedule(client, makeSchedule([{ article_id: 'art-goods' }]), today)
+
+    expect(insertedLines()[0]).toMatchObject({ vat_rate: 25, vat_amount: 250 })
+    expect(findCalls('invoices', 'insert')[0][0]).toMatchObject({
+      vat_treatment: 'standard_25',
+      moms_ruta: '05',
+      reverse_charge_text: null,
+    })
+  })
+
   it('books by VAT treatment when the article account is inactive, or balance-sheet on a VAT line', async () => {
     enqueue({ data: domesticCustomer, error: null })
     enqueue({

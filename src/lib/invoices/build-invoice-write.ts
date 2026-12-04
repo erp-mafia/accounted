@@ -3,6 +3,8 @@ import type { ArticleType, Currency, Customer, DeductionType, InvoiceDocumentTyp
 import {
   deriveInvoiceVatHeader,
   explainVatTreatment,
+  lineLeavesServicesAbroad,
+  lineVatDefaults,
   outsideScopeLineRefusal,
   resolveInvoiceVatRules,
   type InvoiceVatOverride,
@@ -12,6 +14,7 @@ import {
 import { isOutsideScopeInvoiceTreatment, isZeroRatedInvoiceTreatment } from '@/lib/bookkeeping/invoice-line-vat-treatment'
 import { isInvoiceLinePostingAccount, isZeroVatOnlyPostingAccount } from '@/lib/invoices/posting-account'
 import { normalizeCountryCode } from '@/lib/vat/country-codes'
+import { servicesSuppliedAbroadApply } from '@/lib/vat/services-supplied-abroad'
 import { normalizeDeliveryAddress, type InvoiceDeliveryAddress } from '@/lib/invoices/delivery-address'
 import { computeLineNet, computeLineVat } from '@/lib/bookkeeping/invoice-line-amounts'
 import { roundOre } from '@/lib/money'
@@ -382,6 +385,38 @@ export async function buildInvoiceWriteData(params: {
   if (isOutsideScopeInvoiceTreatment(vatRules.treatment)) {
     const lineRefusal = outsideScopeLineRefusal(items)
     if (lineRefusal) return { ok: false, code: 'INVOICE_VAT_TREATMENT_OUTSIDE_SCOPE_LINE', details: lineRefusal }
+  }
+  // Services supplied abroad (ML 6 kap. 58-59 §§) are services only: a line
+  // that states no rate takes the customer's 0 % default as a service, but a
+  // goods article's line or a ROT/RUT line takes the domestic default
+  // (lineVatDefaults), stated on the line so every step below reads it. The
+  // article types are read only for such a customer, and only for the lines
+  // that leave their rate out.
+  if (
+    resolved.explainFromCustomer &&
+    servicesSuppliedAbroadApply(customer.customer_type, customer.country, customer.services_supplied_abroad)
+  ) {
+    const unrated = items.filter((item) => item.line_type !== 'text' && item.vat_rate === undefined)
+    const articleIds = Array.from(new Set(unrated.map((item) => item.article_id).filter((id): id is string => !!id)))
+    const articleTypes = new Map<string, ArticleType | null>()
+    if (articleIds.length > 0) {
+      const { data: typeRows, error: typeError } = await supabase
+        .from('articles')
+        .select('id, type')
+        .eq('company_id', companyId)
+        .in('id', articleIds)
+      if (typeError) return { ok: false, dbError: typeError }
+      for (const row of (typeRows ?? []) as Array<{ id: string; type?: ArticleType | null }>) {
+        articleTypes.set(row.id, row.type ?? null)
+      }
+    }
+    for (const item of unrated) {
+      const line = {
+        article_type: item.article_id ? (articleTypes.get(item.article_id) ?? null) : null,
+        deduction_type: item.deduction_type ?? null,
+      }
+      if (lineLeavesServicesAbroad(customer, line)) item.vat_rate = lineVatDefaults(customer, line).defaultRate
+    }
   }
 
   // Periodisering guards. The line schema already validates the period shape;

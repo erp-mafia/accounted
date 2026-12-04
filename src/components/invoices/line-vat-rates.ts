@@ -1,10 +1,13 @@
 import {
   getAvailableVatRates,
   getPermittedVatRates,
+  lineLeavesServicesAbroad,
   resolveInvoiceVatRules,
   type InvoiceVatOverride,
+  type LineSupplyFacts,
   type VatRateOption,
 } from '@/lib/invoices/vat-rules'
+import { lineMayBeSuppliedAbroad, servicesSuppliedAbroadApply } from '@/lib/vat/services-supplied-abroad'
 import type { CustomerType } from '@/types'
 
 /**
@@ -44,7 +47,7 @@ export interface VatRateCustomer {
 }
 
 /** One invoice line as the editor's form holds it. */
-export interface VatRateLine {
+export interface VatRateLine extends LineSupplyFacts {
   vat_rate?: number | null
   line_type?: 'product' | 'text' | null
 }
@@ -60,6 +63,13 @@ export interface LineVatRatePlan {
   hasSingleDefault: boolean
   /** True only when there is genuinely nothing to choose between. */
   isPickerLocked: boolean
+  /**
+   * True when the 0 % default is services supplied abroad (ML 6 kap. 58-59
+   * §§): a goods article's line or a ROT/RUT line follows the customer's
+   * domestic plan instead (resolveLineVatRatesFor) and keeps its rate on a
+   * snap to this plan.
+   */
+  servicesAbroad: boolean
 }
 
 /**
@@ -87,6 +97,7 @@ export function resolveLineVatRates(
       defaultRate: FALLBACK_VAT_RATE,
       hasSingleDefault: false,
       isPickerLocked: false,
+      servicesAbroad: false,
     }
   }
   if (override) {
@@ -99,6 +110,7 @@ export function resolveLineVatRates(
         defaultRate: stated[0]?.rate ?? FALLBACK_VAT_RATE,
         hasSingleDefault: stated.length === 1,
         isPickerLocked: stated.length === 1,
+        servicesAbroad: false,
       }
     }
   }
@@ -112,7 +124,32 @@ export function resolveLineVatRates(
     defaultRate: defaultRates[0]?.rate ?? FALLBACK_VAT_RATE,
     hasSingleDefault: defaultRates.length === 1,
     isPickerLocked: options.length === 1,
+    servicesAbroad: servicesSuppliedAbroadApply(customer.customer_type, customer.country, abroad),
   }
+}
+
+/**
+ * The plan one line follows. To a customer whose services are supplied
+ * abroad (ML 6 kap. 58-59 §§) a goods article's line or a ROT/RUT line is not
+ * such a service (lineMayBeSuppliedAbroad): it follows the customer's
+ * domestic plan, so it starts on 25 % and adopts its article's rate. Every
+ * other line, and every line to any other customer, follows
+ * resolveLineVatRates.
+ */
+export function resolveLineVatRatesFor(
+  customer: VatRateCustomer | null | undefined,
+  override: InvoiceVatOverride | null | undefined,
+  line: LineSupplyFacts,
+): LineVatRatePlan {
+  if (customer && lineLeavesServicesAbroad(customer, line)) {
+    return resolveLineVatRates({ ...customer, services_supplied_abroad: false }, override)
+  }
+  return resolveLineVatRates(customer, override)
+}
+
+/** Whether a snap to `next` may move this line: a goods or ROT/RUT line keeps its rate under services supplied abroad. */
+function snapsTo(next: Pick<LineVatRatePlan, 'servicesAbroad'>, line: VatRateLine): boolean {
+  return !next.servicesAbroad || lineMayBeSuppliedAbroad(line)
 }
 
 /**
@@ -138,13 +175,16 @@ export function planCustomerSwitchVatSnap(params: {
   items: VatRateLine[]
   previousDefaultRate: number
   nextDefaultRate: number
+  /** The plan switched to, when its 0 % is services supplied abroad: goods and ROT/RUT lines stay. */
+  next?: Pick<LineVatRatePlan, 'servicesAbroad'>
 }): Array<{ index: number; rate: number }> {
-  const { items, previousDefaultRate, nextDefaultRate } = params
+  const { items, previousDefaultRate, nextDefaultRate, next } = params
   if (previousDefaultRate === nextDefaultRate) return []
 
   const snaps: Array<{ index: number; rate: number }> = []
   items.forEach((item, index) => {
     if (item?.line_type === 'text') return
+    if (next && item && !snapsTo(next, item)) return
     // An absent rate falls back to the old default, exactly like the server
     // does (item.vat_rate ?? getVatRules().rate), so such a line still follows.
     const current = item?.vat_rate ?? previousDefaultRate
@@ -169,7 +209,7 @@ export function planVatPlanSnap(params: {
 }): Array<{ index: number; rate: number }> {
   const { items, previousDefaultRate, next } = params
   if (!next.isPickerLocked) {
-    return planCustomerSwitchVatSnap({ items, previousDefaultRate, nextDefaultRate: next.defaultRate })
+    return planCustomerSwitchVatSnap({ items, previousDefaultRate, nextDefaultRate: next.defaultRate, next })
   }
   const snaps: Array<{ index: number; rate: number }> = []
   items.forEach((item, index) => {
