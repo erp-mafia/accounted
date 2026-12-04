@@ -88,11 +88,14 @@ import { useProposalTitle } from '@/components/pending-operations/proposal-title
 import { pickSpotCheck, SPOT_CHECK_SIZE, type SpotCheckReason } from '@/components/pending-operations/spot-check'
 import {
   ProposalReviewDrawerBody,
+  REVIEW_DRAWER_CLASS,
+  REVIEW_DRAWER_WIDE_CLASS,
   ReviewActionButtons,
   ReviewRejectChips,
   ReviewRisk,
   ReviewWalk,
   ReviewWalkLoading,
+  drawerSetsUnderlagBeside,
   useIrreversiblePrimary,
   useReviewGate,
   type RejectFeedback,
@@ -2366,8 +2369,14 @@ export default function PendingOperationsPage() {
       >
         {/* 640px, the width the Arkiv document review uses: at the 480px
             default the previews' two-column rows squeezed file names and
-            texts into a column a word wide (crm#1003). */}
-        <SlideOverContent aria-describedby={undefined} className="w-[640px]">
+            texts into a column a word wide (crm#1003). A proposal that rests
+            on an underlag gets the width to show it beside the proposal, as
+            wide as the booking dialog with its document; the panel's own max
+            width keeps it on a smaller screen. */}
+        <SlideOverContent
+          aria-describedby={undefined}
+          className={detailOp && drawerSetsUnderlagBeside(detailOp) ? REVIEW_DRAWER_WIDE_CLASS : REVIEW_DRAWER_CLASS}
+        >
           {detailOp && (
             <>
               <SlideOverHeader kicker={sourceLine(detailOp)} title={proposalTitle(detailOp)} />
