@@ -865,7 +865,7 @@ import { emptyResult } from '@/lib/documents/inbox-extraction/extract-invoice-fi
 import { skvRequest, SkatteverketAuthError, isApigwClientRefusal, skvUnreachable, skvUnavailableAnswer } from '@/extensions/general/skatteverket/lib/api-client'
 import { agiGetKvittenser } from '@/extensions/general/skatteverket/lib/agi-client'
 import { readAgiSubmissionStatus } from '@/extensions/general/skatteverket/lib/agi-submission-status'
-import { buildMomsuppgift, resolveRedovisare } from '@/extensions/general/skatteverket/lib/declaration-prep'
+import { buildMomsuppgift, resolveArbetsgivare } from '@/extensions/general/skatteverket/lib/declaration-prep'
 import { readVatRefusal } from '@/extensions/general/skatteverket/lib/vat-refusal'
 import { fetchVatDeclarationStatus, vatDeclarationOnFile } from '@/extensions/general/skatteverket/lib/declaration-status'
 import { booksLockOffer } from '@/lib/operations/vat-filings'
@@ -22854,7 +22854,7 @@ export const tools: McpTool[] = [
           .eq('company_id', companyId)
           .maybeSingle()
         const run = salaryRunOrThrow(lookup, salaryRunId)
-        const arbetsgivare = await resolveRedovisare(supabase, companyId)
+        const arbetsgivare = await resolveArbetsgivare(supabase, companyId)
         // The payout month, the redovisningsperiod the generator and the
         // submit wrote: the earned month named another period's kvittens.
         const period = formatAgiPeriodCompact(agiReportingPeriod(run))

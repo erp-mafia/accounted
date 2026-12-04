@@ -71,7 +71,7 @@ describe('surfaces on the shared voucher lines table', () => {
  */
 describe('long account names wrap instead of pushing the amounts out', () => {
   const src = fs.readFileSync(path.resolve(__dirname, '../VoucherLinesTable.tsx'), 'utf8')
-  const bodyCells = [...src.matchAll(/<td className=\{cn\(VTD_CLASS,([^}]*)\)\}>/g)].map((m) => m[1])
+  const bodyCells = [...src.matchAll(/<td(?: translate="no")? className=\{cn\(VTD_CLASS,([^}]*)\)\}>/g)].map((m) => m[1])
 
   it('the Konto column has neither a fixed width nor nowrap', () => {
     expect(src).not.toMatch(/w-\[180px\]/)
@@ -83,6 +83,22 @@ describe('long account names wrap instead of pushing the amounts out', () => {
     const amountCells = bodyCells.filter((cls) => cls.includes('tabular-nums'))
     expect(amountCells).toHaveLength(2)
     for (const cls of amountCells) expect(cls).toContain('whitespace-nowrap')
+  })
+})
+
+/*
+ * A page the browser translates swaps the text nodes it translates for its
+ * own, while React keeps writing updates into the ones it rendered: a figure
+ * that changed in place kept its old value on screen. The figures stay out of
+ * translation.
+ */
+describe('the figures stay out of page translation', () => {
+  const src = fs.readFileSync(path.resolve(__dirname, '../VoucherLinesTable.tsx'), 'utf8')
+
+  it('marks the Debet, Kredit and Summa cells translate="no"', () => {
+    const figureCells = [...src.matchAll(/<td([^>]*?)className=\{cn\((?:VTD_CLASS|TOTAL_TD_CLASS), '[^']*text-right[^']*'\)\}>/g)]
+    expect(figureCells).toHaveLength(4)
+    for (const [, attributes] of figureCells) expect(attributes).toContain('translate="no"')
   })
 })
 

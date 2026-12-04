@@ -16,10 +16,11 @@ export function AccountChip({ account, name, className }: { account: string | nu
   // echoes the number back, so the chip never reads "6540 6540".
   const bas = getAccountName(account)
   const shown = (name && name.trim()) || (bas !== account ? bas : '')
+  // translate="no" on the number, not the name, as in AccountNumber.
   return (
     <span className={cn('inline-flex h-6 max-w-[16rem] items-center gap-1.5 rounded-md bg-secondary/60 px-2 text-xs', className)}>
-      <span className="truncate">{shown || account}</span>
-      {shown && <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">{account}</span>}
+      <span className="truncate" translate={shown ? undefined : 'no'}>{shown || account}</span>
+      {shown && <span translate="no" className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">{account}</span>}
     </span>
   )
 }

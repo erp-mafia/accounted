@@ -63,8 +63,11 @@ export function AccountNumber({
   // The tooltip still shows the BAS name as reference.
   const displayName = name || companyName || desc?.name
 
+  // translate="no" on the number, not the name: a translated page would keep
+  // a figure's old value once React updates it.
   const numberElement = (
     <span
+      translate="no"
       className={cn(
         'font-mono',
         size === 'sm' ? 'text-xs' : 'text-sm',
@@ -98,6 +101,7 @@ export function AccountNumber({
             )}
           >
             <span
+              translate="no"
               className={cn(
                 'font-mono',
                 size === 'sm' ? 'text-xs' : 'text-sm',
@@ -122,7 +126,7 @@ export function AccountNumber({
               </span>
             </div>
             <div className="font-medium">
-              <span className="font-mono mr-1.5">{number}</span>
+              <span translate="no" className="font-mono mr-1.5">{number}</span>
               {desc.name}
             </div>
             <p className="text-xs text-muted-foreground leading-relaxed">
