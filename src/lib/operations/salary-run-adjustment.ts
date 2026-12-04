@@ -9,7 +9,10 @@
  * service, lib/salary/payslip-adjustment.ts: the same rules
  * (SalaryEmployeeOverrideSchema), the same review gate and the same write.
  * The staging is the service's dry run, so an adjustment that could never be
- * saved is refused before it is staged; the approval runs it for real.
+ * saved is refused before it is staged; the approval runs it for real, held
+ * to the payslip the preview read (expected_payslip, pinned at staging): a
+ * run calculated again or adjusted in the app since then refuses it with
+ * SALARY_RUN_ADJUSTMENT_STALE.
  *
  * MCP only: the v1 salary-run payslip PATCH sets this month's salary and
  * does not take an adjustment, and giving it one would change its public
@@ -35,25 +38,40 @@ const RunTotals = z.object({
   total_employer_cost: z.number(),
 })
 
-/** The staged title: what the approver reads before anything else. */
+/** The staged title: what the approver reads before anything else. Only the fields sent change. */
 function adjustmentTitle(input: Record<string, unknown>, preview?: Record<string, unknown>): string {
   const name = typeof preview?.employee_name === 'string' && preview.employee_name ? preview.employee_name : null
+  const forName = name ? ` för ${name}` : ''
   const tax = input.tax_withheld_override
   const avgifter = input.avgifter_amount_override
-  const noUnderlag = input.avgifter_basis_override === 0
-  if (tax == null && avgifter == null && input.avgifter_basis_override == null) {
-    return name ? `Rensa justering av skatt och avgifter för ${name}` : 'Rensa justering av skatt och avgifter'
-  }
-  const parts = [
-    typeof tax === 'number' ? `skatteavdrag ${roundOre(tax)} kr` : 'beräknat skatteavdrag',
-    noUnderlag
-      ? 'inte underlag för arbetsgivaravgifter'
-      : typeof avgifter === 'number'
-        ? `arbetsgivaravgifter ${roundOre(avgifter)} kr`
-        : 'beräknade arbetsgivaravgifter',
-  ]
-  return `Justera skatt och avgifter${name ? ` för ${name}` : ''}: ${parts.join(', ')}`
+  const basis = input.avgifter_basis_override
+  const parts: string[] = []
+  if (typeof tax === 'number') parts.push(`skatteavdrag ${roundOre(tax)} kr`)
+  else if (tax === null) parts.push('beräknat skatteavdrag')
+  if (basis === 0) parts.push('inte underlag för arbetsgivaravgifter')
+  else if (typeof avgifter === 'number') parts.push(`arbetsgivaravgifter ${roundOre(avgifter)} kr`)
+  else if (avgifter === null || basis === null) parts.push('beräknade arbetsgivaravgifter')
+  if (parts.length === 0) return `Ändra anledning till justeringen av skatt och avgifter${forName}`
+  const clears = [tax, avgifter, basis].every((value) => value === null)
+  if (clears) return `Rensa justering av skatt och avgifter${forName}`
+  return `Justera skatt och avgifter${forName}: ${parts.join(', ')}`
 }
+
+const ExpectedPayslip = z
+  .object({
+    gross_salary: z.number(),
+    tax_withheld: z.number(),
+    net_salary: z.number(),
+    avgifter_amount: z.number(),
+    avgifter_basis: z.number(),
+    tax_withheld_override: z.number().nullable(),
+    avgifter_amount_override: z.number().nullable(),
+    avgifter_basis_override: z.number().nullable(),
+    override_reason: z.string().nullable(),
+  })
+  .describe(
+    'Set by the staging from the dry run: leave it out. When given, the adjustment is refused (SALARY_RUN_ADJUSTMENT_STALE) unless the payslip still shows these calculated figures and this adjustment.',
+  )
 
 export const salaryRunsEmployeesAdjust = defineOperation({
   id: 'salary-runs.employees.adjust',
@@ -64,7 +82,7 @@ export const salaryRunsEmployeesAdjust = defineOperation({
   docs: {
     summary: 'Adjust one employee\'s skatteavdrag and arbetsgivaravgifter on a salary run in review, with a reason.',
     description:
-      'The review step\'s manual adjustment (Avancerat läge in the app), saved by the same service under the same rules: the adjusted figures replace the calculated ones in the booking, the AGI and the payment file, and the net pay moves by the tax difference. Send the whole adjustment, as the app saves it: tax_withheld_override, avgifter_amount_override and avgifter_basis_override (a number, or null for the calculated figure) and reason. All three null clears it. Dry-runnable: the preview shows the employee\'s tax, net pay, avgifter and employer cost before and after.',
+      'The review step\'s manual adjustment (Avancerat läge in the app), saved by the same service under the same rules: the adjusted figures replace the calculated ones in the booking, the AGI and the payment file, and the net pay moves by the tax difference. Send only the fields that change, with reason: tax_withheld_override, avgifter_amount_override and avgifter_basis_override (a number, or null for the calculated figure); a field left out keeps what is on the payslip, and all three null clears the adjustment. Dry-runnable: the preview shows the employee\'s tax, net pay, avgifter and employer cost before and after.',
     useWhen:
       'The user has a fact the calculation cannot know: a jämkning decision from Skatteverket for this month that is not on the employee, FoU-avdrag on the arbetsgivaravgifter, or pay that is no underlag for arbetsgivaravgifter (for example under 1 000 kr from the employer in the year).',
     doNotUseFor:
@@ -76,6 +94,8 @@ export const salaryRunsEmployeesAdjust = defineOperation({
       'avgifter_basis_override is a switch, not an amount: 0 means the pay is no underlag for arbetsgivaravgifter (declared in the AGI in fält 131-134) and goes with avgifter_amount_override 0; null keeps the calculated underlag. A partial underlag above 0 cannot be declared in the AGI and is refused.',
       'An avgifter adjustment is ignored for an F-skatt payee, who forms no underlag for arbetsgivaravgifter.',
       'The adjustment stays through a recalculation: it replaces whatever the engine calculates. Clear it (all three null) when it no longer applies.',
+      'The approval holds to the payslip the preview showed: when the run was calculated again or adjusted in the app after staging, it is refused with SALARY_RUN_ADJUSTMENT_STALE (details.changed names the figures that moved) and nothing is saved. Read the payslip and stage again.',
+      'The rules see the payslip as it would be after the change: an avgifter_amount_override sent alone next to an avgiftsunderlag of 0 kr already on the payslip is refused (VALIDATION_ERROR); send both.',
       'A tax adjustment that turns the net pay negative stops the approval of the run; the preview\'s warnings say so before staging.',
     ],
     example: {
@@ -111,18 +131,19 @@ export const salaryRunsEmployeesAdjust = defineOperation({
       .string()
       .uuid()
       .describe('The employee: employee_id on gnubok_get_salary_run. Not the salary_run_employee_id.'),
-    tax_withheld_override: OVERRIDE.tax_withheld_override
-      .unwrap()
-      .describe('The month\'s skatteavdrag in whole kronor, replacing the calculated one. null = the calculated skatteavdrag.'),
-    avgifter_amount_override: OVERRIDE.avgifter_amount_override
-      .unwrap()
-      .describe('The arbetsgivaravgifter in SEK, replacing the calculated ones. null = the calculated avgifter. 0 together with avgifter_basis_override 0 when the pay is no underlag.'),
-    avgifter_basis_override: OVERRIDE.avgifter_basis_override
-      .unwrap()
-      .describe('0 = the pay is no underlag for arbetsgivaravgifter (send avgifter_amount_override 0 with it); null = the calculated underlag. No other amount is accepted.'),
-    reason: OVERRIDE.reason
-      .unwrap()
-      .describe('Why the calculated figures are replaced, e.g. "Jämkning enligt beslut från Skatteverket". Required with any adjustment; null only when clearing.'),
+    tax_withheld_override: OVERRIDE.tax_withheld_override.describe(
+      'The month\'s skatteavdrag in whole kronor, replacing the calculated one. null = the calculated skatteavdrag; left out = unchanged.',
+    ),
+    avgifter_amount_override: OVERRIDE.avgifter_amount_override.describe(
+      'The arbetsgivaravgifter in SEK, replacing the calculated ones. null = the calculated avgifter; left out = unchanged. 0 together with avgifter_basis_override 0 when the pay is no underlag.',
+    ),
+    avgifter_basis_override: OVERRIDE.avgifter_basis_override.describe(
+      '0 = the pay is no underlag for arbetsgivaravgifter (send avgifter_amount_override 0 with it); null = the calculated underlag; left out = unchanged. No other amount is accepted.',
+    ),
+    reason: OVERRIDE.reason.describe(
+      'Why the calculated figures are replaced, e.g. "Jämkning enligt beslut från Skatteverket". Required while any adjustment remains; null only when clearing.',
+    ),
+    expected_payslip: ExpectedPayslip.optional(),
   }),
   output: z.object({
     salary_run_id: z.string().uuid(),
@@ -137,12 +158,18 @@ export const salaryRunsEmployeesAdjust = defineOperation({
     override_reason: z.string().nullable(),
     run_totals: RunTotals.nullable().describe('The run totals with the adjustment; null when they could not be refreshed (the figures are still right on every read).'),
   }),
-  errorCodes: ['SALARY_RUN_NOT_FOUND', 'SALARY_RUN_ADJUSTMENT_NOT_REVIEW', 'SALARY_RUN_EMPLOYEE_NOT_FOUND', 'VALIDATION_ERROR'],
+  errorCodes: [
+    'SALARY_RUN_NOT_FOUND',
+    'SALARY_RUN_ADJUSTMENT_NOT_REVIEW',
+    'SALARY_RUN_ADJUSTMENT_STALE',
+    'SALARY_RUN_EMPLOYEE_NOT_FOUND',
+    'VALIDATION_ERROR',
+  ],
   mcp: {
     name: 'gnubok_set_payslip_adjustment',
     title: 'Set Payslip Tax Adjustment',
     description:
-      'Stage the review step\'s manual adjustment of one employee\'s skatteavdrag and arbetsgivaravgifter on a salary run in review, with a reason, under the app\'s rules. Send the whole adjustment; null keeps a calculated figure, all null clears it.',
+      'Stage a manual adjustment of one employee\'s skatteavdrag and arbetsgivaravgifter on a salary run in review, with a reason. Send only the fields that change; null restores a calculated figure. Refused at approval if the payslip changed after staging.',
     keywords: [
       'justera skatt',
       'skattejustering',
@@ -157,16 +184,21 @@ export const salaryRunsEmployeesAdjust = defineOperation({
     stage: {
       pendingType: 'set_payslip_adjustment',
       title: adjustmentTitle,
+      // The approval holds to the payslip the preview read: a run calculated
+      // again, or adjusted in the app, since then refuses it (STALE).
+      pinParams: (input, preview) =>
+        preview?.as_read && typeof preview.as_read === 'object' ? { ...input, expected_payslip: preview.as_read } : input,
     },
   },
   run: async (ctx, input, { dryRun }) => {
-    const { salary_run_id, employee_id, ...fields } = input
+    const { salary_run_id, employee_id, expected_payslip, ...fields } = input
     const result = await setPayslipAdjustment(ctx.supabase, {
       companyId: ctx.companyId,
       salaryRunId: salary_run_id,
       employeeId: employee_id,
       fields,
       dryRun,
+      ...(expected_payslip ? { expected: expected_payslip } : {}),
       log: ctx.log,
     })
     if (!result.ok) return { ok: false, code: result.code, details: result.details }

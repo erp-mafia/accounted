@@ -9075,6 +9075,17 @@ const SALARY: Record<string, StructuredErrorEntry> = {
         'A draft is calculated first (gnubok_calculate_salary_run) and then in review. An approved run goes back to review with gnubok_unapprove_salary_run; a paid or booked run is changed with a correction run (gnubok_correct_salary_run).',
     },
   },
+  SALARY_RUN_ADJUSTMENT_STALE: {
+    httpStatus: 409,
+    message_sv:
+      'Lönebeskedet har ändrats sedan justeringen föreslogs: lönekörningen har räknats om eller justerats i appen. Justeringen sparades inte. Föreslå den på nytt utifrån de nya beloppen.',
+    message_en:
+      'The payslip has changed since the adjustment was proposed: the run was recalculated or adjusted in the app. The adjustment was not saved. Propose it again from the new figures.',
+    remediation: {
+      description:
+        'details.changed names the figures that moved. Read the payslip again (gnubok_get_payslip), then stage the adjustment again with gnubok_set_payslip_adjustment.',
+    },
+  },
   SALARY_RUN_UNAPPROVE_NOT_APPROVED: {
     httpStatus: 400,
     message_sv:

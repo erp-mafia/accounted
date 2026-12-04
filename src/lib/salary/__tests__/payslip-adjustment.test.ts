@@ -2,12 +2,17 @@
  * The review step's adjustment of skatt and avgifter
  * (lib/salary/payslip-adjustment.ts), the one service behind the app's
  * Avancerat läge and the agent's gnubok_set_payslip_adjustment: the schema's
- * rules, the review gate, the dry run's before and after, and the write.
+ * rules, the review gate, the dry run's before and after, and the write,
+ * held to the payslip a staged adjustment previewed.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
-import { setPayslipAdjustment, type PayslipAdjustmentFields } from '@/lib/salary/payslip-adjustment'
+import {
+  setPayslipAdjustment,
+  type PayslipAdjustmentExpected,
+  type PayslipAdjustmentFields,
+} from '@/lib/salary/payslip-adjustment'
 
 const COMPANY_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const RUN_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
@@ -49,15 +54,29 @@ beforeEach(() => {
   supabase = mock.supabase as unknown as SupabaseClient
 })
 
-const adjust = (fields: Record<string, unknown>, dryRun?: boolean) =>
+const adjust = (fields: Record<string, unknown>, dryRun?: boolean, expected?: PayslipAdjustmentExpected) =>
   setPayslipAdjustment(supabase, {
     companyId: COMPANY_ID,
     salaryRunId: RUN_ID,
     employeeId: EMPLOYEE_ID,
     fields: fields as PayslipAdjustmentFields,
     dryRun,
+    ...(expected ? { expected } : {}),
     log,
   })
+
+/** PAYSLIP as the dry run reads it: what a staged adjustment holds to. */
+const AS_READ: PayslipAdjustmentExpected = {
+  gross_salary: 30000,
+  tax_withheld: 7000,
+  net_salary: 23000,
+  avgifter_amount: 9426,
+  avgifter_basis: 30000,
+  tax_withheld_override: null,
+  avgifter_amount_override: null,
+  avgifter_basis_override: null,
+  override_reason: null,
+}
 
 describe('setPayslipAdjustment: the rules', () => {
   it('refuses an adjustment without a reason, before any read', async () => {
@@ -111,6 +130,7 @@ describe('setPayslipAdjustment: the dry run', () => {
     if (!result.ok || !result.data.dryRun) throw new Error('expected a preview')
     expect(result.data.preview).toEqual({
       employee_name: 'Anna Svensson',
+      as_read: AS_READ,
       current: { tax_withheld_override: null, avgifter_amount_override: null, avgifter_basis_override: null, override_reason: null },
       adjusted: {
         tax_withheld_override: 6200,
@@ -161,6 +181,75 @@ describe('setPayslipAdjustment: the dry run', () => {
     mock.enqueue({ data: { id: RUN_ID, status: 'review' }, error: null })
     mock.enqueue({ data: null, error: null })
     expect(await adjust(TAX_ADJUSTMENT, true)).toEqual({ ok: false, code: 'SALARY_RUN_EMPLOYEE_NOT_FOUND' })
+  })
+
+  it('applies the rules to the payslip as it would be: an avgift sent alone next to an underlag of 0 kr is refused', async () => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'review' }, error: null })
+    mock.enqueue({
+      data: { ...PAYSLIP, avgifter_amount_override: 0, avgifter_basis_override: 0, override_reason: 'Under 1 000 kr i år' },
+      error: null,
+    })
+
+    const result = await adjust({ avgifter_amount_override: 5000, reason: 'FoU-avdrag' }, true)
+
+    expect(result).toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { field: 'avgifter_amount_override' } })
+  })
+})
+
+describe('setPayslipAdjustment: a staged adjustment held to its preview', () => {
+  it('writes when the payslip still reads as previewed', async () => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'review' }, error: null })
+    mock.enqueue({ data: PAYSLIP, error: null }) // the payslip, against the preview
+    mock.enqueue({ data: { ...PAYSLIP, tax_withheld_override: 6200, override_reason: 'Jämkning' }, error: null })
+    mock.enqueue({ data: [], error: null })
+    mock.enqueue({ data: [{ id: RUN_ID }], error: null })
+
+    const result = await adjust({ tax_withheld_override: 6200, reason: 'Jämkning' }, false, AS_READ)
+
+    expect(result).toMatchObject({ ok: true, data: { dryRun: false } })
+    expect(mock.findCalls('salary_run_employees', 'update')[0][0]).toEqual({ tax_withheld_override: 6200, override_reason: 'Jämkning' })
+  })
+
+  it('refuses a run calculated again since the preview, before the old tax lands on new pay', async () => {
+    // Back to draft, overtime added, calculated again: 40 000 kr gross.
+    mock.enqueue({ data: { id: RUN_ID, status: 'review' }, error: null })
+    mock.enqueue({
+      data: { ...PAYSLIP, gross_salary: 40000, tax_withheld: 10200, net_salary: 29800, avgifter_amount: 12568, avgifter_basis: 40000 },
+      error: null,
+    })
+
+    const result = await adjust({ tax_withheld_override: 6200, reason: 'Jämkning' }, false, AS_READ)
+
+    expect(result).toEqual({
+      ok: false,
+      code: 'SALARY_RUN_ADJUSTMENT_STALE',
+      details: { changed: ['gross_salary', 'tax_withheld', 'net_salary', 'avgifter_amount', 'avgifter_basis'] },
+    })
+    expect(mock.findCalls('salary_run_employees', 'update')).toHaveLength(0)
+  })
+
+  it('refuses when someone adjusted the payslip in the app since the preview', async () => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'review' }, error: null })
+    mock.enqueue({ data: { ...PAYSLIP, avgifter_amount_override: 5000, override_reason: 'FoU-avdrag' }, error: null })
+
+    const result = await adjust({ tax_withheld_override: 6200, reason: 'Jämkning' }, false, AS_READ)
+
+    expect(result).toEqual({
+      ok: false,
+      code: 'SALARY_RUN_ADJUSTMENT_STALE',
+      details: { changed: ['avgifter_amount_override', 'override_reason'] },
+    })
+    expect(mock.findCalls('salary_run_employees', 'update')).toHaveLength(0)
+  })
+
+  it('reads no öre difference as a change', async () => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'review' }, error: null })
+    mock.enqueue({ data: { ...PAYSLIP, avgifter_amount: 9426.0000001 }, error: null })
+    mock.enqueue({ data: PAYSLIP, error: null })
+    mock.enqueue({ data: [], error: null })
+    mock.enqueue({ data: [{ id: RUN_ID }], error: null })
+
+    expect(await adjust(TAX_ADJUSTMENT, false, AS_READ)).toMatchObject({ ok: true })
   })
 })
 

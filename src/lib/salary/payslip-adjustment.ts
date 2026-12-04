@@ -14,7 +14,18 @@
  * AGI hold the adjusted figures, and a change is a correction run.
  *
  * Only the fields sent are written, so adjusting the tax leaves an avgifter
- * adjustment in place; null clears one. The stored run totals are re-derived
+ * adjustment in place; null clears one. Where the row is read (a dry run, and
+ * a write that holds to what was previewed), the rules also see the row as it
+ * would be after the write, so an avgift sent alone cannot land next to an
+ * avgiftsunderlag of 0 kr already on the row.
+ *
+ * A staged adjustment holds to the payslip its preview showed (`expected`):
+ * the calculated figures and the adjustment already on the row. When either
+ * has changed by the approval (the run went back to draft and was calculated
+ * again, or someone adjusted it in the app), the write is refused with
+ * SALARY_RUN_ADJUSTMENT_STALE instead of laying the old figures over new pay.
+ *
+ * The stored run totals are re-derived
  * afterwards (refreshRunTotals). The adjustment is saved before that, so a
  * failed refresh is logged and answers run_totals null: every surface that
  * shows figures recomputes them from the rows anyway.
@@ -23,6 +34,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { z } from 'zod'
 import { SalaryEmployeeOverrideSchema } from '@/lib/api/schemas'
 import type { Logger } from '@/lib/logger'
+import { roundOre } from '@/lib/money'
 import { negativeNetSentence } from './approve-run'
 import { effectiveRow, type EffectiveFiguresInput } from './effective-figures'
 import { refreshRunTotals, type OverrideAffectedTotals } from './refresh-run-totals'
@@ -59,8 +71,38 @@ export interface PayslipAdjustedFigures {
   employer_cost: number
 }
 
+/**
+ * The payslip as the preview read it, which a staged adjustment holds to: the
+ * calculated figures and the adjustment already on the row.
+ */
+export interface PayslipAdjustmentExpected {
+  gross_salary: number
+  tax_withheld: number
+  net_salary: number
+  avgifter_amount: number
+  avgifter_basis: number
+  tax_withheld_override: number | null
+  avgifter_amount_override: number | null
+  avgifter_basis_override: number | null
+  override_reason: string | null
+}
+
+const EXPECTED_FIELDS = [
+  'gross_salary',
+  'tax_withheld',
+  'net_salary',
+  'avgifter_amount',
+  'avgifter_basis',
+  'tax_withheld_override',
+  'avgifter_amount_override',
+  'avgifter_basis_override',
+  'override_reason',
+] as const satisfies readonly (keyof PayslipAdjustmentExpected)[]
+
 export interface PayslipAdjustmentPreview {
   employee_name: string | null
+  /** The payslip as read now: what a staged adjustment holds to at its approval. */
+  as_read: PayslipAdjustmentExpected
   current: AdjustmentColumns
   adjusted: AdjustmentColumns
   before: PayslipAdjustedFigures
@@ -90,6 +132,8 @@ interface PayslipAdjustmentArgs {
   fields: PayslipAdjustmentFields
   /** Check and preview only: nothing is written. */
   dryRun?: boolean
+  /** Refuse unless the payslip still reads as this (a staged adjustment's preview). */
+  expected?: PayslipAdjustmentExpected
   log: Pick<Logger, 'warn' | 'error'>
 }
 
@@ -120,6 +164,41 @@ function adjustmentColumns(row: PayslipAdjustmentRow): AdjustmentColumns {
     avgifter_basis_override: row.avgifter_basis_override ?? null,
     override_reason: row.override_reason ?? null,
   }
+}
+
+function asRead(row: PreviewRow): PayslipAdjustmentExpected {
+  return {
+    gross_salary: Number(row.gross_salary) || 0,
+    tax_withheld: Number(row.tax_withheld) || 0,
+    net_salary: Number(row.net_salary) || 0,
+    avgifter_amount: Number(row.avgifter_amount) || 0,
+    avgifter_basis: Number(row.avgifter_basis) || 0,
+    ...adjustmentColumns(row),
+  }
+}
+
+function sameValue(a: number | string | null, b: number | string | null): boolean {
+  if (a === null || b === null) return a === b
+  if (typeof a === 'string' || typeof b === 'string') return a === b
+  return roundOre(Number(a)) === roundOre(Number(b))
+}
+
+/** The fields of the payslip that no longer read as expected. */
+function changedSince(expected: PayslipAdjustmentExpected, now: PayslipAdjustmentExpected): string[] {
+  return EXPECTED_FIELDS.filter((field) => !sameValue(expected[field] ?? null, now[field] ?? null))
+}
+
+/** The schema's rules over the adjustment as the row would hold it after the write. */
+function checkAdjusted(columns: AdjustmentColumns): Extract<RunEmployeeResult<never>, { ok: false }> | null {
+  const checked = SalaryEmployeeOverrideSchema.safeParse({
+    tax_withheld_override: columns.tax_withheld_override,
+    avgifter_amount_override: columns.avgifter_amount_override,
+    avgifter_basis_override: columns.avgifter_basis_override,
+    reason: columns.override_reason,
+  })
+  if (checked.success) return null
+  const issue = checked.error.issues[0]
+  return { ok: false, code: 'VALIDATION_ERROR', details: { field: issue.path.join('.') || null, message: issue.message } }
 }
 
 function adjustedFigures(row: EffectiveFiguresInput): PayslipAdjustedFigures {
@@ -171,7 +250,10 @@ export async function setPayslipAdjustment(
     return { ok: false, code: 'SALARY_RUN_ADJUSTMENT_NOT_REVIEW', details: { current_status: status } }
   }
 
-  if (args.dryRun) {
+  // The row is read for a preview, and for a write that holds to one; the
+  // dashboard's own write sends every field and reads nothing more.
+  let read: PreviewRow | null = null
+  if (args.dryRun || args.expected) {
     const { data: current, error } = await supabase
       .from('salary_run_employees')
       .select(PREVIEW_COLUMNS)
@@ -181,7 +263,17 @@ export async function setPayslipAdjustment(
       .maybeSingle()
     if (error) return { ok: false, code: 'INTERNAL_ERROR', details: { message: error.message } }
     if (!current) return { ok: false, code: 'SALARY_RUN_EMPLOYEE_NOT_FOUND' }
-    const row = current as unknown as PreviewRow
+    read = current as unknown as PreviewRow
+    if (args.expected) {
+      const changed = changedSince(args.expected, asRead(read))
+      if (changed.length > 0) return { ok: false, code: 'SALARY_RUN_ADJUSTMENT_STALE', details: { changed } }
+    }
+    const invalid = checkAdjusted(adjustmentColumns({ ...read, ...patch }))
+    if (invalid) return invalid
+  }
+
+  if (args.dryRun && read) {
+    const row = read
     const adjustedRow: PreviewRow = { ...row, ...patch }
     const after = adjustedFigures(adjustedRow)
     const name = [row.employee?.first_name, row.employee?.last_name].filter(Boolean).join(' ') || null
@@ -197,6 +289,7 @@ export async function setPayslipAdjustment(
         dryRun: true,
         preview: {
           employee_name: name,
+          as_read: asRead(row),
           current: adjustmentColumns(row),
           adjusted: adjustmentColumns(adjustedRow),
           before: adjustedFigures(row),
