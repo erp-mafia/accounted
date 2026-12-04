@@ -12,7 +12,7 @@ import { resolveInvoicePaymentAccount } from '@/lib/cash-accounts/invoice-paymen
 import { computeLineAmounts, computeLineVat, hasLineDiscount } from '@/lib/bookkeeping/invoice-line-amounts'
 import { getDisplayTotal } from '@/lib/bookkeeping/invoice-rounding'
 import { invoiceOcrReference } from '@/lib/invoices/ocr-reference'
-import { buyerPeppolParticipant, CUSTOMER_PEPPOL_ID_MESSAGES } from '@/lib/invoices/peppol-identifiers'
+import { buyerPeppolParticipant, CUSTOMER_PEPPOL_ID_MESSAGES, peppolSenderParticipant } from '@/lib/invoices/peppol-identifiers'
 import { isPeppolInvoiceLine } from '@/lib/invoices/peppol-lines'
 import { toSingleLine } from '@/lib/utils'
 import { normalizeDeliveryAddress } from '@/lib/invoices/delivery-address'
@@ -92,7 +92,10 @@ export type PeppolInvoiceResult =
       ok: true
       xml: string
       filename: string
-      /** BT-34: the seller's EndpointID, scheme 0007 and its organisationsnummer. */
+      /**
+       * BT-34: the seller's EndpointID (peppolSenderParticipant): 0007 and its
+       * organisationsnummer, or 0088 and its own GLN for a sole trader.
+       */
       sender: PeppolParticipant
       /** BT-49: the buyer's EndpointID, the customer's own Peppol ID or 0007 and its organisationsnummer. */
       recipient: PeppolParticipant
@@ -234,11 +237,19 @@ function prepareParty(
   },
   vatRequired: boolean,
   issues: PeppolValidationIssue[],
+  /**
+   * The party is not identified on the network by its organisationsnummer:
+   * a sole trader that sends as its own GLN (peppolSenderParticipant). Its
+   * number, the owner's personnummer, stays the legal registration
+   * identifier (BT-30), as on the paper invoice and in its VAT number.
+   */
+  options: { identifiedByGln?: boolean } = {},
 ): PreparedParty | null {
   const prefixSv = role === 'supplier' ? 'Säljaren' : 'Köparen'
   const prefixEn = role === 'supplier' ? 'The seller' : 'The buyer'
   const fieldPrefix = role === 'supplier' ? 'company' : 'customer'
   const orgNumber = normalizeOrganizationNumber(source.orgNumber)
+  const personalNumberRefused = orgNumber !== null && !isLegalPersonOrgNumber(orgNumber) && options.identifiedByGln !== true
 
   if (!hasText(source.name)) {
     issues.push(validationIssue(
@@ -253,12 +264,18 @@ function prepareParty(
       `${prefixEn} must have a valid Swedish organization number.`,
     ))
   }
-  if (orgNumber && !isLegalPersonOrgNumber(orgNumber)) {
-    issues.push(validationIssue(
-      `${role.toUpperCase()}_PARTICIPANT_IDENTIFIER_UNSUPPORTED`, `${fieldPrefix}.org_number`,
-      `${prefixSv} måste använda ett organisationsnummer för 0007. Personnummerbaserade identifierare kräver GLN-stöd.`,
-      `${prefixEn} must use an organization number for scheme 0007. Personal-identity-based identifiers require GLN support.`,
-    ))
+  if (personalNumberRefused) {
+    issues.push(role === 'supplier'
+      ? validationIssue(
+        'SUPPLIER_PARTICIPANT_IDENTIFIER_UNSUPPORTED', 'company.peppol_gln',
+        'Säljarens organisationsnummer är ett personnummer, så e-fakturan skickas med firmans eget GLN-nummer som Peppol-id. Lägg in GLN under Inställningar > Kopplingar > E-faktura via Peppol.',
+        "The seller's organisation number is a personal identity number, so the e-invoice is sent with the firm's own GLN as its Peppol id. Add the GLN under Settings > Connections > E-invoicing via Peppol.",
+      )
+      : validationIssue(
+        'BUYER_PARTICIPANT_IDENTIFIER_UNSUPPORTED', 'customer.org_number',
+        `${prefixSv} måste använda ett organisationsnummer för 0007. Personnummerbaserade identifierare kräver GLN-stöd.`,
+        `${prefixEn} must use an organization number for scheme 0007. Personal-identity-based identifiers require GLN support.`,
+      ))
   }
   if (!hasText(source.addressLine1) || !hasText(source.postalCode) || !hasText(source.city)) {
     issues.push(validationIssue(
@@ -275,7 +292,7 @@ function prepareParty(
     ))
   }
 
-  if (!orgNumber || !isLegalPersonOrgNumber(orgNumber) || !hasText(source.name) || !hasText(source.addressLine1) ||
+  if (!orgNumber || personalNumberRefused || !hasText(source.name) || !hasText(source.addressLine1) ||
       !hasText(source.postalCode) || !hasText(source.city) || source.country?.toUpperCase() !== 'SE') {
     return null
   }
@@ -417,17 +434,21 @@ function prepareInvoice(input: PeppolInvoiceInput):
       'The customer must be a Swedish business or organization.',
     ))
   }
-  // Every form with an organisationsnummer sends under scheme 0007. A form
-  // whose org number is the owner's personnummer would publish it as its
-  // Peppol identifier, so it waits for a 0088 GLN. prepareParty refuses a
-  // personnummer-shaped number whatever the form, so an unrecognised
-  // entity_type falls through to that check instead of defaulting a form.
-  if (isEntityType(company.entity_type) && usesPersonnummerAsOrgNumber(company.entity_type)) {
+  // The seller's Peppol id (peppolSenderParticipant): every form with an
+  // organisationsnummer sends under scheme 0007. A form whose org number is
+  // the owner's personnummer sends under 0088 and its own GLN, never as the
+  // personnummer, and cannot send without one. prepareParty refuses a
+  // personnummer-shaped number whatever the form unless the seller sends as
+  // a GLN, so an unrecognised entity_type falls through to that check
+  // instead of defaulting a form.
+  const senderId = peppolSenderParticipant(company)
+  const sendsAsGln = senderId.ok && senderId.participant.scheme === '0088'
+  if (isEntityType(company.entity_type) && usesPersonnummerAsOrgNumber(company.entity_type) && !sendsAsGln) {
     const form = legalFormProfile(company.entity_type).label
     issues.push(validationIssue(
-      'SUPPLIER_ENTITY_TYPE_UNSUPPORTED', 'company.entity_type',
-      `${form} har ägarens personnummer som organisationsnummer och behöver därför ett separat GLN som Peppol-identifierare. GLN kan inte konfigureras ännu.`,
-      `The company's legal form (${form}) uses the owner's personal identity number as its organisation number, so it needs a separate GLN as its Peppol identifier. GLN cannot be configured yet.`,
+      'SUPPLIER_ENTITY_TYPE_UNSUPPORTED', 'company.peppol_gln',
+      `${form} har ägarens personnummer som organisationsnummer och skickar därför e-faktura med ett eget GLN-nummer som Peppol-id. Lägg in firmans GLN under Inställningar > Kopplingar > E-faktura via Peppol.`,
+      `The company's legal form (${form}) uses the owner's personal identity number as its organisation number, so it sends e-invoices with its own GLN as its Peppol id. Add the firm's GLN under Settings > Connections > E-invoicing via Peppol.`,
     ))
   }
 
@@ -442,7 +463,7 @@ function prepareInvoice(input: PeppolInvoiceInput):
     country: company.country,
     email: company.email,
     phone: company.phone,
-  }, true, issues)
+  }, true, issues, { identifiedByGln: sendsAsGln })
   const buyer = prepareParty('buyer', {
     name: customer.name,
     orgNumber: customer.org_number,
@@ -643,7 +664,16 @@ function prepareInvoice(input: PeppolInvoiceInput):
     sizeBytes: file.content.byteLength,
   }))))
 
-  if (issues.length > 0 || !supplier || !buyer || !payment || !buyerEndpoint || !buyerEndpoint.ok) {
+  // A seller without a Peppol id has had its issue above (no org number, a
+  // personnummer without a GLN); the fallback only keeps the refusal explained.
+  if (!senderId.ok && issues.length === 0) {
+    issues.push(validationIssue(
+      'SUPPLIER_ORG_NUMBER_INVALID', 'company.org_number',
+      'Säljaren måste ha ett giltigt svenskt organisationsnummer.',
+      'The seller must have a valid Swedish organization number.',
+    ))
+  }
+  if (issues.length > 0 || !senderId.ok || !supplier || !buyer || !payment || !buyerEndpoint || !buyerEndpoint.ok) {
     return { prepared: null, issues }
   }
   // BT-112 from the amounts the XML actually prints (BR-CO-15), BT-114 as the
@@ -656,7 +686,7 @@ function prepareInvoice(input: PeppolInvoiceInput):
     prepared: {
       supplier,
       buyer,
-      sender: { scheme: '0007', identifier: supplier.orgNumber },
+      sender: senderId.participant,
       recipient: buyerEndpoint.participant,
       payment,
       productItems,
@@ -718,12 +748,19 @@ function renderParty(
       : null,
   ].filter(Boolean)
 
+  // BT-29: a seller that sends as its GLN (a sole trader) is identified by
+  // it here too, so the owner's personnummer is not offered as the seller's
+  // identifier; BT-30 below keeps it as the legal registration number.
+  const identification: PeppolParticipant = wrapper === 'AccountingSupplierParty' && endpoint.scheme === '0088'
+    ? endpoint
+    : { scheme: '0007', identifier: party.orgNumber }
+
   return [
     `  <cac:${wrapper}>`,
     '    <cac:Party>',
     `      <cbc:EndpointID schemeID="${escapeXml(endpoint.scheme)}">${escapeXml(endpoint.identifier)}</cbc:EndpointID>`,
     '      <cac:PartyIdentification>',
-    `        <cbc:ID schemeID="0007">${party.orgNumber}</cbc:ID>`,
+    `        <cbc:ID schemeID="${escapeXml(identification.scheme)}">${escapeXml(identification.identifier)}</cbc:ID>`,
     '      </cac:PartyIdentification>',
     '      <cac:PostalAddress>',
     renderAddress(party),

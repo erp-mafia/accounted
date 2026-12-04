@@ -228,15 +228,27 @@ describe('GET /api/v1/companies/:companyId/peppol/registration', () => {
     expect(body.data.registration.last_error).toBeUndefined()
   })
 
-  it('tells a personnummer-based sole trader up front that it cannot be registered', async () => {
+  it('tells a personnummer-based sole trader up front that it needs its own GLN and cannot be registered', async () => {
     mockServiceClient.mockReturnValue(makeClient({
       company_members: role('member'),
       peppol_registrations: { data: [], error: null },
       company_settings: { data: { org_number: '800101-1234', company_name: 'Firma', vat_number: null, city: null, country: 'SE' }, error: null },
     }))
     const body = await (await get()).json()
-    expect(body.data.participant).toEqual({ ok: false, code: 'PEPPOL_REGISTRATION_PERSONAL_NUMBER' })
+    expect(body.data.participant).toEqual({ ok: false, code: 'PEPPOL_SENDER_GLN_REQUIRED' })
+    expect(body.data.receiving_participant).toEqual({ ok: false, code: 'PEPPOL_REGISTRATION_PERSONAL_NUMBER' })
     expect(body.data.registration).toBeNull()
+  })
+
+  it('lets a sole trader with its own GLN send, never receive', async () => {
+    mockServiceClient.mockReturnValue(makeClient({
+      company_members: role('member'),
+      peppol_registrations: { data: [], error: null },
+      company_settings: { data: { org_number: '800101-1231', company_name: 'Firma', vat_number: null, city: null, country: 'SE', entity_type: 'enskild_firma', peppol_gln: '7300010000001' }, error: null },
+    }))
+    const body = await (await get()).json()
+    expect(body.data.participant).toEqual({ ok: true, code: null })
+    expect(body.data.receiving_participant).toEqual({ ok: false, code: 'PEPPOL_REGISTRATION_PERSONAL_NUMBER' })
   })
 })
 
@@ -449,7 +461,7 @@ describe('POST /api/v1/companies/:companyId/peppol/access-request', () => {
     }
   })
 
-  it('422 PEPPOL_REGISTRATION_PERSONAL_NUMBER for a sole trader, on the dry run too, recording nothing', async () => {
+  it('422 PEPPOL_SENDER_GLN_REQUIRED for a sole trader without its own GLN, on the dry run too, recording nothing', async () => {
     for (const query of ['', '?dry_run=true']) {
       const client = makeClient({
         company_members: role('owner'),
@@ -459,10 +471,23 @@ describe('POST /api/v1/companies/:companyId/peppol/access-request', () => {
       mockServiceClient.mockReturnValue(client)
       const res = await post({ wants_receiving: true }, query)
       expect(res.status).toBe(422)
-      expect((await res.json()).error.code).toBe('PEPPOL_REGISTRATION_PERSONAL_NUMBER')
+      expect((await res.json()).error.code).toBe('PEPPOL_SENDER_GLN_REQUIRED')
       expect(wrote(client)).toBe(false)
       expect(sendEmailMock).not.toHaveBeenCalled()
     }
+  })
+
+  it('422 PEPPOL_REGISTRATION_PERSONAL_NUMBER when a sole trader with a GLN asks to receive, recording nothing', async () => {
+    const client = makeClient({
+      company_members: role('owner'),
+      company_settings: { data: { org_number: '800101-1231', company_name: 'Firma', country: 'SE', entity_type: 'enskild_firma', peppol_gln: '7300010000001', is_sandbox: false }, error: null },
+      peppol_access: { data: null, error: null },
+    })
+    mockServiceClient.mockReturnValue(client)
+    const res = await post({ wants_receiving: true })
+    expect(res.status).toBe(422)
+    expect((await res.json()).error.code).toBe('PEPPOL_REGISTRATION_PERSONAL_NUMBER')
+    expect(wrote(client)).toBe(false)
   })
 
   it('a dry run records nothing, mails nobody and says whether Peppol would switch on', async () => {

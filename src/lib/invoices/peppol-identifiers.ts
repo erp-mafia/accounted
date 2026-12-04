@@ -1,5 +1,6 @@
 import { peppolParticipantSchema, type PeppolParticipant } from '@accounted/connect-contract'
-import { isLegalPersonOrgNumber, normalizeOrgNumber } from '@/lib/invariants/org-number'
+import { isEntityType, usesPersonnummerAsOrgNumber } from '@/lib/company/entity-type'
+import { isLegalPersonOrgNumber, normalizeOrgNumber, orgNumberKey } from '@/lib/invariants/org-number'
 
 /**
  * One definition of what a Peppol participant identifier looks like once the
@@ -110,6 +111,71 @@ export function parseCustomerPeppolId(value: string): CustomerPeppolIdResult {
   const participant = peppolParticipantSchema.safeParse({ scheme, identifier })
   if (!participant.success) return { ok: false, issue: 'format' }
   return { ok: true, peppolId: `${participant.data.scheme}:${participant.data.identifier}`, participant: participant.data }
+}
+
+/**
+ * A GLN (GS1 Global Location Number, Peppol scheme 0088): thirteen digits,
+ * the last the GS1 check digit (weights 1 and 3 from the left, the sum's
+ * complement to the next ten). Peppol refuses a 0088 identifier that fails it
+ * (PEPPOL-COMMON-R040, fatal), so a mistyped GLN is caught where it is typed
+ * instead of at the access point.
+ */
+export function isValidGln(value: string | null | undefined): boolean {
+  if (typeof value !== 'string' || !/^\d{13}$/.test(value)) return false
+  let sum = 0
+  for (let i = 0; i < 12; i += 1) sum += Number(value[i]) * (i % 2 === 0 ? 1 : 3)
+  return (10 - (sum % 10)) % 10 === Number(value[12])
+}
+
+/** What the sender rule reads from the company settings. */
+export interface PeppolSenderSettings {
+  org_number: string | null
+  entity_type?: string | null
+  peppol_gln?: string | null
+}
+
+export type PeppolSenderResult =
+  | { ok: true; participant: PeppolParticipant }
+  | { ok: false; code: 'PEPPOL_REGISTRATION_ORG_NUMBER_REQUIRED' | 'PEPPOL_SENDER_GLN_REQUIRED' }
+
+/**
+ * Who a company is on the Peppol network when it sends: the seller's
+ * EndpointID (BT-34) and the sender the access point routes from.
+ *
+ * - A company with an organisationsnummer of its own sends as 0007 and that
+ *   number.
+ * - A company whose organisationsnummer is the owner's personnummer (an
+ *   enskild firma, or any number shaped like a personnummer) sends as 0088
+ *   and its own GLN (company_settings.peppol_gln), never as the personnummer:
+ *   DIGG advises a sole trader to use a GLN so the personnummer stays out of
+ *   Peppol's routing metadata. Without a valid GLN it cannot send.
+ *
+ * Receiving is not decided here: a registration publishes the company in the
+ * Peppol directory, and only a legal person registers
+ * (peppol-registration.ts, preparePeppolParticipant).
+ */
+export function peppolSenderParticipant(settings: PeppolSenderSettings): PeppolSenderResult {
+  if (sendsPeppolAsGln(settings)) {
+    const gln = settings.peppol_gln?.trim() ?? ''
+    return isValidGln(gln)
+      ? { ok: true, participant: { scheme: '0088', identifier: gln } }
+      : { ok: false, code: 'PEPPOL_SENDER_GLN_REQUIRED' }
+  }
+  const orgNumber = orgNumberKey(settings.org_number)
+  if (orgNumber === null) return { ok: false, code: 'PEPPOL_REGISTRATION_ORG_NUMBER_REQUIRED' }
+  return { ok: true, participant: { scheme: '0007', identifier: orgNumber } }
+}
+
+/**
+ * Whether the company sends as its GLN rather than its organisationsnummer:
+ * its legal form uses the owner's personnummer as org number, or the stored
+ * number is not a legal person's. The settings page offers the GLN field
+ * exactly then.
+ */
+export function sendsPeppolAsGln(settings: Pick<PeppolSenderSettings, 'org_number' | 'entity_type'>): boolean {
+  if (isEntityType(settings.entity_type) && usesPersonnummerAsOrgNumber(settings.entity_type)) return true
+  const orgNumber = orgNumberKey(settings.org_number)
+  return orgNumber !== null && !isLegalPersonOrgNumber(orgNumber)
 }
 
 /**

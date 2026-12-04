@@ -61,6 +61,7 @@ export const GENERAL_SETTINGS_FIELDS = [
   'postal_code',
   'city',
   'registered_office',
+  'peppol_gln',
   'country',
   'phone',
   'email',
@@ -232,6 +233,7 @@ const SettingsResource = z.object({
   org_number: nullableString.describe('The company org number. For an enskild firma it is the owner\'s personnummer and the last four digits are masked.'),
   onboarding_complete: nullableBoolean,
   contact_person: nullableString.describe('Default "Vår referens" on new invoices (column default_our_reference).'),
+  peppol_gln: nullableString.describe('The company\'s own GLN (13 digits). A company whose org number is the owner\'s personnummer (enskild firma) sends its Peppol e-invoices with it as its Peppol id (scheme 0088); null when none.'),
   invoice_qr_mode: z
     .enum(INVOICE_QR_MODES)
     .nullable()

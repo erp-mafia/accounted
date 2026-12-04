@@ -141,7 +141,7 @@ import {
 import { stockholmYearMonth, todayIsoStockholm } from '@/lib/dates/iso'
 import { lineQuantityIssue, LINE_QUANTITY_MESSAGES } from '@/lib/invoices/line-quantity'
 import { SEND_ORDER_WAYS } from '@/lib/invoices/send-order'
-import { CUSTOMER_PEPPOL_ID_MESSAGES, parseCustomerPeppolId } from '@/lib/invoices/peppol-identifiers'
+import { CUSTOMER_PEPPOL_ID_MESSAGES, isValidGln, parseCustomerPeppolId } from '@/lib/invoices/peppol-identifiers'
 import { VoucherWhoFilterSchema } from '@/lib/bookkeeping/voucher-actor'
 
 export const SIECreateAccountsSchema = z.object({
@@ -4202,6 +4202,16 @@ export const UpdateSettingsSchema = z.object({
   // Säte: the municipality the company is registered in, printed as säte in
   // the annual report. Not the postal town (`city`).
   registered_office: z.string().trim().max(100, 'Säte får vara max 100 tecken').nullable().optional(),
+  // The company's own GLN (Peppol scheme 0088): a sole trader sends its
+  // e-invoices with it as sender id instead of the owner's personnummer
+  // (peppolSenderParticipant). Spaces and hyphens are dropped; '' clears it.
+  peppol_gln: z.preprocess(
+    (v) => (typeof v === 'string' ? v.replace(/[\s-]/g, '') || null : v),
+    z.string()
+      .refine(isValidGln, 'Ett GLN-nummer har 13 siffror och den sista är en kontrollsiffra. Kontrollera numret.')
+      .nullable()
+      .optional(),
+  ).describe("The company's own GLN (GS1 Global Location Number: 13 digits, the last a GS1 check digit). A company whose organisation number is the owner's personnummer (enskild firma) sends its Peppol e-invoices with it as its Peppol id (scheme 0088) instead of the personnummer; it is not used for any other legal form. '' or null clears it."),
   country: z.string().optional(),
   f_skatt: z.boolean().optional(),
   vat_registered: z.boolean().optional(),

@@ -109,7 +109,7 @@ function toDelivery(d: PeppolDeliverySummary): z.infer<typeof Delivery> {
 }
 
 const SCOPE_PITFALL =
-  'Peppol here is BIS Billing 3: senders whose org number is not a personnummer (every legal form except enskild firma), standard invoices only (no credit notes, quotes, proformas or self-billing), Swedish org-number buyers whose org number is not a personnummer, SEK with taxable Swedish VAT at 6/12/25 %, no ROT/RUT deductions. Anything else is listed as a blocker.'
+  'Peppol here is BIS Billing 3: senders whose org number is not a personnummer, or a sole trader (enskild firma) with its own GLN in peppol_gln, which it then sends as (scheme 0088); standard invoices only (no credit notes, quotes, proformas or self-billing), Swedish org-number buyers whose org number is not a personnummer, SEK with taxable Swedish VAT at 6/12/25 %, no ROT/RUT deductions. Anything else is listed as a blocker.'
 
 // ---------------------------------------------------------------------------
 // invoices.peppol-readiness
@@ -491,11 +491,11 @@ export const peppolGetRegistration = defineOperation({
   docs: {
     summary: 'Read the company\'s Peppol receiving status: access grant, eligibility and registration.',
     description:
-      'Whether this environment has an access point and whether it supports receiving, the company\'s Peppol access (sending cap, whether receiving is chosen), whether it needs a paid plan first (plan_required), whether the company can be registered at all (a 10-digit organisation number that is not a personnummer, a company name), and the registration of its participant id (0007 + org number) with its status and last error.',
+      'Whether this environment has an access point and whether it supports receiving, the company\'s Peppol access (sending cap, whether receiving is chosen), whether it needs a paid plan first (plan_required), whether the company can use Peppol at all (participant: a 10-digit organisation number that is not a personnummer, or for a sole trader its own GLN, and a company name), whether it can also register to receive (receiving_participant: a legal person only), and the registration of its participant id (0007 + org number) with its status and last error.',
     useWhen: 'Before POST /peppol/registration, or to explain why the company does not receive e-invoices.',
     doNotUseFor: 'Sending (GET /invoices/{id}/peppol checks an invoice) or reading received e-invoices (they arrive in the invoice inbox).',
     pitfalls: [
-      'participant.ok=false with PEPPOL_REGISTRATION_PERSONAL_NUMBER means a sole trader identified by personnummer: it cannot be published in the Peppol directory.',
+      'participant.ok=false with PEPPOL_SENDER_GLN_REQUIRED means a sole trader (its org number is the owner\'s personnummer) without its own GLN: it sends e-invoices with the GLN as Peppol id, set as peppol_gln with PATCH /settings. receiving_participant.ok=false with PEPPOL_REGISTRATION_PERSONAL_NUMBER means it cannot register to receive: that would publish the personnummer in the Peppol directory.',
       'registration.can_retry says whether registering again can help; a permanent verdict (e.g. CONNECTOR_PEPPOL_PARTICIPANT_TAKEN) needs support.',
       'plan_required=true: the company has no Peppol yet and no paid plan. Peppol is switched on by itself within minutes of the company choosing a plan (or adding a card to its trial).',
     ],
@@ -507,6 +507,7 @@ export const peppolGetRegistration = defineOperation({
           access: { status: 'enabled', send_enabled: true, receive_enabled: true, max_sends: 10, sent_count: 3, remaining_sends: 7 },
           plan_required: false,
           participant: { ok: true, code: null },
+          receiving_participant: { ok: true, code: null },
           registration: EXAMPLE_REGISTRATION,
         },
         meta: META,
@@ -519,7 +520,10 @@ export const peppolGetRegistration = defineOperation({
     receiving_supported: z.boolean(),
     access: Access,
     plan_required: z.boolean().describe('True when the company has no Peppol yet and no paid plan; it is switched on by itself once it pays.'),
-    participant: z.object({ ok: z.boolean(), code: z.string().nullable() }),
+    participant: z.object({ ok: z.boolean(), code: z.string().nullable() })
+      .describe('Whether the company can use Peppol at all: send e-invoices, which is what access opens.'),
+    receiving_participant: z.object({ ok: z.boolean(), code: z.string().nullable() })
+      .describe('Whether it can also register to receive: a legal person only, since a registration publishes the org and VAT number in the Peppol directory.'),
     registration: Registration.nullable(),
   }),
   http: { method: 'GET', path: REGISTRATION_PATH },
@@ -533,7 +537,7 @@ export const peppolGetRegistration = defineOperation({
   run: async (ctx) => {
     const outcome = await getPeppolRegistrationStatus(ctx)
     if (!outcome.ok || outcome.dryRun) return outcome
-    const { transport, receiving_supported, access, plan_required, participant, registration } = outcome.data
+    const { transport, receiving_supported, access, plan_required, participant, receiving_participant, registration } = outcome.data
     return {
       ok: true,
       data: {
@@ -546,6 +550,7 @@ export const peppolGetRegistration = defineOperation({
         access: toAccess(access),
         plan_required,
         participant: { ok: participant.ok, code: participant.code },
+        receiving_participant: { ok: receiving_participant.ok, code: receiving_participant.code },
         registration: toRegistration(registration),
       },
     }
@@ -639,7 +644,8 @@ export const peppolRequestAccess = defineOperation({
       'A company that already has access answers 409 PEPPOL_ACCESS_ALREADY_ENABLED; receiving is switched on with POST /peppol/registration, a higher cap through support.',
       'A company whose Peppol the operators switched off answers 403 PEPPOL_ACCESS_DISABLED: getting it back goes through support.',
       'wants_receiving=true is for owners and admins (it publishes the company in the Peppol directory): a member key gets 403 FORBIDDEN.',
-      'A company that cannot be a Peppol participant answers 422 with the code GET /peppol/registration reports in participant.code (PEPPOL_REGISTRATION_PERSONAL_NUMBER for a sole trader identified by personnummer); nothing is recorded.',
+      'A company that cannot send answers 422 with the code GET /peppol/registration reports in participant.code (PEPPOL_SENDER_GLN_REQUIRED for a sole trader without its own GLN: set peppol_gln with PATCH /settings first); nothing is recorded.',
+      'wants_receiving=true for a company that cannot register to receive (a sole trader) answers 422 PEPPOL_REGISTRATION_PERSONAL_NUMBER; ask without it to switch on sending.',
       'plan_required=true means nothing was switched on: tell the user Peppol needs a paid plan (Inställningar > Abonnemang); it switches on by itself once they pay.',
     ],
     example: {
@@ -665,6 +671,7 @@ export const peppolRequestAccess = defineOperation({
     'PEPPOL_SANDBOX_NOT_ALLOWED',
     'PEPPOL_ACCESS_ALREADY_ENABLED',
     'PEPPOL_ACCESS_DISABLED',
+    'PEPPOL_SENDER_GLN_REQUIRED',
     'PEPPOL_REGISTRATION_PERSONAL_NUMBER',
     'PEPPOL_REGISTRATION_ORG_NUMBER_REQUIRED',
     'PEPPOL_REGISTRATION_COMPANY_NAME_REQUIRED',

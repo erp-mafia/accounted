@@ -4131,8 +4131,15 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   },
   PEPPOL_REGISTRATION_PERSONAL_NUMBER: {
     httpStatus: 422,
-    message_sv: 'Enskild firma med personnummer kan ännu inte registreras för Peppol: det skulle publicera personuppgifter i Peppol-katalogen. Stöd för GLN-nummer kommer.',
-    message_en: 'A sole trader identified by a personal identity number cannot be registered for Peppol yet: it would publish personal data in the Peppol directory. GLN support is coming.',
+    message_sv: 'En enskild firma kan inte ta emot e-faktura via Peppol: registreringen skulle publicera personnumret i Peppol-katalogen. Att skicka e-faktura går med firmans eget GLN-nummer.',
+    message_en: "A sole trader cannot receive e-invoices via Peppol: the registration would publish the owner's personal identity number in the Peppol directory. Sending e-invoices works with the firm's own GLN.",
+  },
+  // A sole trader sends as its own GLN (peppolSenderParticipant), never as
+  // the owner's personnummer; without one it cannot use Peppol at all.
+  PEPPOL_SENDER_GLN_REQUIRED: {
+    httpStatus: 422,
+    message_sv: 'En enskild firma skickar e-faktura via Peppol med ett eget GLN-nummer i stället för personnumret. Lägg in firmans GLN under Inställningar > Kopplingar > E-faktura via Peppol.',
+    message_en: "A sole trader sends e-invoices via Peppol with its own GLN instead of the personal identity number. Add the firm's GLN under Settings > Connections > E-invoicing via Peppol.",
   },
   PEPPOL_REGISTRATION_COMPANY_NAME_REQUIRED: {
     httpStatus: 422,

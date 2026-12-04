@@ -707,7 +707,8 @@ Peppol is part of the paid plans. For a company on a paid plan (or a trial with 
 - A company that already has access answers 409 PEPPOL_ACCESS_ALREADY_ENABLED; receiving is switched on with POST /peppol/registration, a higher cap through support.
 - A company whose Peppol the operators switched off answers 403 PEPPOL_ACCESS_DISABLED: getting it back goes through support.
 - wants_receiving=true is for owners and admins (it publishes the company in the Peppol directory): a member key gets 403 FORBIDDEN.
-- A company that cannot be a Peppol participant answers 422 with the code GET /peppol/registration reports in participant.code (PEPPOL_REGISTRATION_PERSONAL_NUMBER for a sole trader identified by personnummer); nothing is recorded.
+- A company that cannot send answers 422 with the code GET /peppol/registration reports in participant.code (PEPPOL_SENDER_GLN_REQUIRED for a sole trader without its own GLN: set peppol_gln with PATCH /settings first); nothing is recorded.
+- wants_receiving=true for a company that cannot register to receive (a sole trader) answers 422 PEPPOL_REGISTRATION_PERSONAL_NUMBER; ask without it to switch on sending.
 - plan_required=true means nothing was switched on: tell the user Peppol needs a paid plan (Inställningar > Abonnemang); it switches on by itself once they pay.
 
 | Parameter | In | Type | Required | Notes |
@@ -778,13 +779,13 @@ Example response `200`:
 **Read the company's Peppol receiving status: access grant, eligibility and registration.**
 `scope:companies:read · risk:low · idempotent`
 
-Whether this environment has an access point and whether it supports receiving, the company's Peppol access (sending cap, whether receiving is chosen), whether it needs a paid plan first (plan_required), whether the company can be registered at all (a 10-digit organisation number that is not a personnummer, a company name), and the registration of its participant id (0007 + org number) with its status and last error.
+Whether this environment has an access point and whether it supports receiving, the company's Peppol access (sending cap, whether receiving is chosen), whether it needs a paid plan first (plan_required), whether the company can use Peppol at all (participant: a 10-digit organisation number that is not a personnummer, or for a sole trader its own GLN, and a company name), whether it can also register to receive (receiving_participant: a legal person only), and the registration of its participant id (0007 + org number) with its status and last error.
 
 **Use when:** Before POST /peppol/registration, or to explain why the company does not receive e-invoices.
 **Do not use for:** Sending (GET /invoices/{id}/peppol checks an invoice) or reading received e-invoices (they arrive in the invoice inbox).
 
 **Pitfalls:**
-- participant.ok=false with PEPPOL_REGISTRATION_PERSONAL_NUMBER means a sole trader identified by personnummer: it cannot be published in the Peppol directory.
+- participant.ok=false with PEPPOL_SENDER_GLN_REQUIRED means a sole trader (its org number is the owner's personnummer) without its own GLN: it sends e-invoices with the GLN as Peppol id, set as peppol_gln with PATCH /settings. receiving_participant.ok=false with PEPPOL_REGISTRATION_PERSONAL_NUMBER means it cannot register to receive: that would publish the personnummer in the Peppol directory.
 - registration.can_retry says whether registering again can help; a permanent verdict (e.g. CONNECTOR_PEPPOL_PARTICIPANT_TAKEN) needs support.
 - plan_required=true: the company has no Peppol yet and no paid plan. Peppol is switched on by itself within minutes of the company choosing a plan (or adding a card to its trial).
 
@@ -801,6 +802,7 @@ Response `200`:
     access: { status: "none" | "requested" | "enabled" | "disabled", send_enabled: boolean, receive_enabled?: boolean, max_sends: number | null, sent_count: number, remaining_sends: number | null },
     plan_required: boolean,
     participant: { ok: boolean, code: string | null },
+    receiving_participant: { ok: boolean, code: string | null },
     registration: { registration_id: string, provider: string, participant_scheme: string, participant_identifier: string, status: "pending" | "registered" | "failed" | "deregistered", registered_at: string | null, deregistered_at: string | null, last_error_code: string | null, stale_pending: boolean, can_retry: boolean, updated_at: string } | null
   },
   meta: {
@@ -835,6 +837,10 @@ Example response `200`:
     },
     "plan_required": false,
     "participant": {
+      "ok": true,
+      "code": null
+    },
+    "receiving_participant": {
       "ok": true,
       "code": null
     },
@@ -1429,6 +1435,7 @@ Response `200`:
     org_number: string | null,
     onboarding_complete: boolean | null,
     contact_person: string | null,
+    peppol_gln: string | null,
     invoice_qr_mode: "auto" | "bank_app" | "swish" | "payment_link" | "none" | null,
     invoice_layout: "standard" | "letter" | "centered" | null,
     company_name: string | null,
@@ -1614,6 +1621,7 @@ Request body:
   postal_code?: string,
   city?: string,
   registered_office?: string | null,
+  peppol_gln?: string | null,
   country?: string,
   phone?: string,
   email?: string | "",
@@ -1718,6 +1726,7 @@ Response `200`:
     org_number: string | null,
     onboarding_complete: boolean | null,
     contact_person: string | null,
+    peppol_gln: string | null,
     invoice_qr_mode: "auto" | "bank_app" | "swish" | "payment_link" | "none" | null,
     invoice_layout: "standard" | "letter" | "centered" | null,
     company_name: string | null,
@@ -1908,6 +1917,7 @@ Response `200`:
     org_number: string | null,
     onboarding_complete: boolean | null,
     contact_person: string | null,
+    peppol_gln: string | null,
     invoice_qr_mode: "auto" | "bank_app" | "swish" | "payment_link" | "none" | null,
     invoice_layout: "standard" | "letter" | "centered" | null,
     company_name: string | null,
@@ -2304,6 +2314,7 @@ Response `200`:
     org_number: string | null,
     onboarding_complete: boolean | null,
     contact_person: string | null,
+    peppol_gln: string | null,
     invoice_qr_mode: "auto" | "bank_app" | "swish" | "payment_link" | "none" | null,
     invoice_layout: "standard" | "letter" | "centered" | null,
     company_name: string | null,

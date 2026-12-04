@@ -2582,6 +2582,7 @@
       "housework_type": "Tax reduction",
       "active": "Active",
       "registered_office": "Registered office",
+      "peppol_gln": "GLN (Peppol)",
       "website": "Website",
       "tax_contact_name": "Tax contact",
       "tax_contact_phone": "Tax contact phone",
@@ -5150,7 +5151,17 @@
     "sends_unlimited": "{used} sends this month, no limit",
     "request_receiving_label": "We also want to receive e-invoices via Peppol",
     "access_enabled_receiving": "Enabled for sending and receiving e-invoices.",
-    "access_enabled_send_only": "Enabled for sending e-invoices. Switch on receiving below if you also want to receive."
+    "access_enabled_send_only": "Enabled for sending e-invoices. Switch on receiving below if you also want to receive.",
+    "access_enabled_send": "Enabled for sending e-invoices.",
+    "gln_label": "GLN",
+    "gln_help": "The firm's own GLN, 13 digits, from GS1. A sole trader sends e-invoices via Peppol with the GLN as its Peppol id instead of the personal identity number.",
+    "gln_placeholder": "13 digits",
+    "gln_note": "Used as the sender when the firm sends e-invoices via Peppol. A sole trader cannot receive e-invoices via Peppol.",
+    "gln_save": "Save",
+    "gln_saving": "Saving…",
+    "gln_saved_title": "GLN saved",
+    "gln_saved_description": "E-invoices via Peppol are sent with this GLN as the sender.",
+    "gln_save_failed_title": "Could not save the GLN"
   },
   "settings_self_billing": {
     "heading": "Self-billing invoices (purchases)",
