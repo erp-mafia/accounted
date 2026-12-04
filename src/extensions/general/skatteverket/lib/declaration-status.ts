@@ -11,6 +11,8 @@ import { resolveRedovisare, resolveRedovisningsperiod } from './declaration-prep
 import { skvAuthCodeToStructured } from './error-map'
 import { isSkatteverketEnabled } from '@/lib/skatteverket/enabled'
 import { recordVatFilingConfirmed } from '@/lib/vat/filing-record-store'
+import { recordVatDecision } from '@/lib/reports/vat-skatteverket-decisions'
+import { createServiceClient } from '@/lib/supabase/server'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 
 /**
@@ -19,9 +21,10 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
  * Fetches Skatteverket's /inlamnat (the declaration as submitted) and/or
  * /beslutat (the beslut) views for one period, so API consumers (v1 REST) can
  * compare their books against actually-filed data. Read-only on SKV's side.
- * Locally it writes the regulator audit rows and, for a declaration this app
- * locked for signing that Skatteverket now has on file, the period's
- * confirmed filing record (confirmLockedSubmission below, crm#1607).
+ * Locally it writes the regulator audit rows, the beslut it read
+ * (fetchDeclarationView below) and, for a declaration this app locked for
+ * signing that Skatteverket now has on file, the period's confirmed filing
+ * record (confirmLockedSubmission below, crm#1607).
  *
  * Auth follows the company-scoped read model (#1673, resolve-auth.ts): the
  * caller's own token when they connected, otherwise any other member's active
@@ -205,6 +208,11 @@ export type DeclarationViewFetch =
  * skv_error (expectJson) and fails as SKATTEVERKET_API_ERROR. The upstream
  * body is logged server-side only: forwarding it would leak Skatteverket
  * system details, so the caller gets the status and a generic sentence.
+ *
+ * A beslut read here is kept (lib/reports/vat-skatteverket-decisions.ts): which
+ * periods Skatteverket decided on their own places a helårsmoms period after
+ * a switch from shorter periods. Best effort: the answer is Skatteverket's
+ * either way, and the next read keeps it.
  */
 export async function fetchDeclarationView(
   auth: Parameters<typeof skvRequestWithAuth>[0],
@@ -250,6 +258,16 @@ export async function fetchDeclarationView(
           ? 'Skatteverket svarade med ett svar som inte kunde tolkas.'
           : `Skatteverket svarade med ${res.status}.`,
       },
+    }
+  }
+  if (view === 'beslutat' && body !== null) {
+    try {
+      await recordVatDecision(createServiceClient(), companyId, redovisningsperiod, body)
+    } catch (err) {
+      log.warn('skv declaration-status: keeping the beslut failed', {
+        redovisningsperiod,
+        message: err instanceof Error ? err.message : String(err),
+      })
     }
   }
   return { ok: true, body }

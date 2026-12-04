@@ -3930,6 +3930,35 @@ export interface VatAccountWithoutRuta {
   amount: number
 }
 
+/**
+ * How Skatteverket's stored decisions placed a helårsmoms period
+ * (resolvePeriodDates, lib/reports/vat-declaration.ts). Only for a räkenskapsår
+ * in which Skatteverket decided an earlier period on its own: the trace of a
+ * switch to helårsmoms, after which the period ending with the räkenskapsår
+ * covers only the months after the last of them.
+ *
+ * `applied`: the period starts on `remainderStart`, because Skatteverket's
+ * decision for the period ending with the räkenskapsår equals the books' net
+ * for those months. Otherwise the period is the whole räkenskapsår, and the
+ * fields say why: no decision with an amount for that period is stored
+ * (`yearEndDecidedNet` null), or its amount is not the books' (`remainderNet`).
+ */
+export interface HelarsmomsDecisions {
+  applied: boolean
+  /** The räkenskapsår's first day: where the period starts when not applied. */
+  fiscalYearStart: string
+  /** The last redovisningsperiod (YYYYMM, its last month) Skatteverket decided inside the räkenskapsår before its last month. */
+  lastDecidedPeriod: string
+  /** The first day after that period: where the period starts when applied. */
+  remainderStart: string
+  /** The redovisningsperiod of the räkenskapsår's last month (YYYYMM). */
+  yearEndPeriod: string
+  /** Ruta 49 as Skatteverket decided it for yearEndPeriod, whole kronor; null when no such decision, or none with an amount, is stored. */
+  yearEndDecidedNet: number | null
+  /** The books' net as filed from remainderStart to the period end, whole kronor; null when there was no decided amount to compare it with. */
+  remainderNet: number | null
+}
+
 // VAT declaration response
 export interface VatDeclaration {
   period: {
@@ -4009,6 +4038,12 @@ export interface VatDeclaration {
    * the declaration for review; absent means "not checked", never "complete".
    */
   kontantmetodCutoff?: KontantmetodCutoffVatFacts
+  /**
+   * A helårsmoms period of a räkenskapsår in which Skatteverket decided an
+   * earlier period on its own: where the period starts and why (see
+   * HelarsmomsDecisions). Absent for every other period.
+   */
+  helarsmomsDecisions?: HelarsmomsDecisions
   // Supporting data
   /**
    * Verifikat in the period from customer invoices (booking, payment, cash

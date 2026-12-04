@@ -160,6 +160,11 @@ export function generateExternalId(
     return `paypal_${tx.raw_line}`
   }
 
+  // Pleo: the expense id, when the export has the column (formats/pleo.ts).
+  if (formatId === 'pleo' && tx.raw_line) {
+    return `pleo_${tx.raw_line}`
+  }
+
   // For CSV formats, create a composite hash
   const composite = `${formatId}|${tx.date}|${tx.description}|${tx.amount}|${rowIndex}`
   const hash = crypto.createHash('sha256').update(composite).digest('hex').substring(0, 16)
