@@ -48,6 +48,8 @@ describe('the invoicer allowlist', () => {
       'GET /api/customers/[id]': 'session',
       'PATCH /api/customers/[id]': 'scoped',
       'DELETE /api/customers/[id]': 'scoped',
+      'POST /api/customers/[id]/archive': 'scoped',
+      'DELETE /api/customers/[id]/archive': 'scoped',
       'GET /api/articles': 'session',
       'POST /api/articles': 'scoped',
       'GET /api/articles/[id]': 'session',

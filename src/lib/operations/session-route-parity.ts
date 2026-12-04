@@ -518,6 +518,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/customers/merge': covered([`POST ${V}/customers/merge`, 'gnubok_merge_customers']),
   'POST /api/customers/merge/undo': covered([`POST ${V}/customers/merges/:mergeId/undo`]),
   'DELETE /api/customers/:id': covered([`DELETE ${V}/customers/:id`]),
+  'POST /api/customers/:id/archive': covered([`DELETE ${V}/customers/:id`], 'the v1 DELETE archives'),
+  'DELETE /api/customers/:id/archive': covered([`PATCH ${V}/customers/:id`], 'archived_at: null restores'),
   'PATCH /api/customers/:id/collections-exclusion': gap(
     'P3',
     '"Skicka aldrig till inkasso" on a customer; served only while collections is offered, joins PATCH /api/v1/customers/:id when collections leaves the dark launch',
