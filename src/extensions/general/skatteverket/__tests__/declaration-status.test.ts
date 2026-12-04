@@ -59,6 +59,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchVatDeclarationStatus } from '../lib/declaration-status'
 import { SkatteverketAuthError, asSkvUnavailable } from '../lib/api-client'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
+import { createQueuedMockSupabase } from '@/tests/helpers'
 import { NO_ANSWER } from './skv-no-answer-fixture'
 
 const supabase = {} as SupabaseClient
@@ -111,6 +112,26 @@ describe('fetchVatDeclarationStatus', () => {
       periodType: 'monthly', year: 2026, period: 3,
     })
     expect(result).toMatchObject({ ok: false, code: 'VALIDATION_ERROR', http_status: 400 })
+    expect(mockSkvRequestWithAuth).not.toHaveBeenCalled()
+  })
+
+  it('missing org number, as the real resolver refuses it → still VALIDATION_ERROR 400, in Swedish, saying where it is filled in', async () => {
+    const actual = await vi.importActual<typeof import('../lib/declaration-prep')>('../lib/declaration-prep')
+    mockResolveRedovisare.mockImplementation(actual.resolveRedovisare)
+    const { supabase: noNumber, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { org_number: null, entity_type: 'aktiebolag' } }) // company_settings
+    enqueue({ data: { org_number: null, entity_type: 'aktiebolag' } }) // companies
+
+    const result = await fetchVatDeclarationStatus(noNumber as never, 'user-1', 'company-1', {
+      periodType: 'monthly', year: 2026, period: 3,
+    })
+
+    expect(result).toEqual({
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      http_status: 400,
+      error: 'Organisationsnummer saknas. Organisationsnumret fylls i under Inställningar → Företagsuppgifter.',
+    })
     expect(mockSkvRequestWithAuth).not.toHaveBeenCalled()
   })
 

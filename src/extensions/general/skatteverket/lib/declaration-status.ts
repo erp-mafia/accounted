@@ -11,6 +11,7 @@ import { resolveRedovisare, resolveRedovisningsperiod } from './declaration-prep
 import { skvAuthCodeToStructured } from './error-map'
 import { isSkatteverketEnabled } from '@/lib/skatteverket/enabled'
 import { recordVatFilingConfirmed } from '@/lib/vat/filing-record-store'
+import { getErrorMessage } from '@/lib/errors/get-error-message'
 
 /**
  * Registry-resolved read service for filed momsdeklarationer (issue #1663).
@@ -59,13 +60,14 @@ export async function fetchVatDeclarationStatus(
     redovisare = await resolveRedovisare(supabase, companyId)
   } catch (err) {
     // Missing org number in company settings: a configuration problem the
-    // caller can fix, not a server error.
+    // caller can fix, not a server error. In Swedish, as this door has always
+    // answered it: the refusal's own text (SKV_ORG_NUMBER_MISSING) is English.
     return {
       ok: false,
       code: 'VALIDATION_ERROR',
       http_status: 400,
       error:
-        err instanceof Error ? err.message : 'Organisationsnummer saknas i företagsinställningar',
+        err instanceof Error ? getErrorMessage(err) : 'Organisationsnummer saknas i företagsinställningar',
     }
   }
 

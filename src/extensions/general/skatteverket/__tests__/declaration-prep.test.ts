@@ -52,10 +52,14 @@ describe('resolveRedovisare', () => {
     expect(redovisare).toBe('165560000000')
   })
 
-  it('throws when org number is missing', async () => {
+  it('refuses a company without an organisationsnummer with SKV_ORG_NUMBER_MISSING, saying where it is filled in', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueue({ data: { org_number: null, entity_type: 'aktiebolag' } })
-    await expect(resolveRedovisare(supabase as never, 'company-1')).rejects.toThrow(/Organisationsnummer saknas/)
+    enqueue({ data: { org_number: null, entity_type: 'aktiebolag' } }) // company_settings
+    enqueue({ data: { org_number: null, entity_type: 'aktiebolag' } }) // companies
+    await expect(resolveRedovisare(supabase as never, 'company-1')).rejects.toMatchObject({
+      code: 'SKV_ORG_NUMBER_MISSING',
+      message: 'The organisation number is missing. The organisation number is filled in under Settings → Company details.',
+    })
   })
 })
 
@@ -145,6 +149,17 @@ describe('buildMomsuppgift', () => {
     })
 
     expect(result.redovisningsperiod).toBe('202512')
+  })
+
+  it('refuses a company without an organisationsnummer before computing anything', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { org_number: null, entity_type: 'aktiebolag' } }) // company_settings
+    enqueue({ data: { org_number: null, entity_type: 'aktiebolag' } }) // companies
+
+    await expect(
+      buildMomsuppgift(supabase as never, 'company-1', { periodType: 'monthly', year: 2026, period: 6 }),
+    ).rejects.toMatchObject({ code: 'SKV_ORG_NUMBER_MISSING' })
+    expect(mockCalculateVatDeclaration).not.toHaveBeenCalled()
   })
 })
 
