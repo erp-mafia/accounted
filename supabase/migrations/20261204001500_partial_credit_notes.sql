@@ -217,7 +217,7 @@ BEGIN
              ) END AS payout_items,
              -- One customer: the verifikat the invoice was booked by, the
              -- invoice engine's own (the latest when there are several) or
-             -- else the one it is linked to (crm#1094).
+             -- else the one it is linked to.
              CASE WHEN p_customer_id IS NOT NULL THEN coalesce(
                (SELECT json_build_object('id', e.id, 'voucher_number', e.voucher_number,
                                          'voucher_series', e.voucher_series, 'description', e.description)
