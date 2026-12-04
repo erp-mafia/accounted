@@ -83,6 +83,13 @@ const followPairedReceiptMock = vi.fn()
 vi.mock('@/lib/operations/inbox-companion', () => ({
   followPairedReceipt: (...args: unknown[]) => followPairedReceiptMock(...args),
 }))
+// The receipts series reads its setting and the underlag itself
+// (lib/bookkeeping/receipt-voucher-series, tested there); blank by default.
+const mockResolveReceiptSeries = vi.fn()
+vi.mock('@/lib/bookkeeping/receipt-voucher-series', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bookkeeping/receipt-voucher-series')>()),
+  resolveReceiptVoucherSeries: (...args: unknown[]) => mockResolveReceiptSeries(...args),
+}))
 
 function findRoute(method: string, path: string) {
   return testRoutes(invoiceInboxExtension).find(
@@ -136,6 +143,8 @@ describe('POST /items/:id/book-direct', () => {
     reverseOrphanedJournalEntryMock.mockResolvedValue(undefined)
     followPairedReceiptMock.mockReset()
     followPairedReceiptMock.mockResolvedValue({ status: 'no_receipt' })
+    mockResolveReceiptSeries.mockReset()
+    mockResolveReceiptSeries.mockResolvedValue(undefined)
     createJournalEntryMock.mockResolvedValue({
       id: 'je-1',
       voucher_series: 'A',
@@ -323,6 +332,64 @@ describe('POST /items/:id/book-direct', () => {
     expect(followPairedReceiptMock).toHaveBeenCalledWith(
       expect.objectContaining({ companyId: 'company-1', userId: 'user-1' }),
       'item-1',
+    )
+  })
+
+  it('books a receipt into the receipts series when the company has one', async () => {
+    mockResolveReceiptSeries.mockResolvedValue('K')
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: makeInvoiceInboxItem({ id: 'item-1', document_id: 'doc-1' }) })
+    enqueue({ data: CLAIMED })
+    const request = createMockRequest('/items/item-1/book-direct', { method: 'POST', body: VALID_BODY, searchParams: { _id: 'item-1' } })
+    const { status } = await parseJsonResponse(await route.handler(request, buildCtx(supabase)))
+
+    expect(status).toBe(200)
+    expect(mockResolveReceiptSeries).toHaveBeenCalledWith(expect.anything(), 'company-1', { inboxItemIds: ['item-1'], transactionId: null })
+    expect(createJournalEntryMock).toHaveBeenCalledWith(
+      expect.anything(),
+      'company-1',
+      'user-1',
+      expect.objectContaining({ source_type: 'inbox_item', voucher_series: 'K' }),
+      undefined, undefined,
+    )
+  })
+
+  it('names no series when the receipts series does not apply, as before', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: makeInvoiceInboxItem({ id: 'item-1', document_id: 'doc-1' }) })
+    enqueue({ data: CLAIMED })
+    const request = createMockRequest('/items/item-1/book-direct', { method: 'POST', body: VALID_BODY, searchParams: { _id: 'item-1' } })
+    await route.handler(request, buildCtx(supabase))
+
+    const input = createJournalEntryMock.mock.calls[0][3] as Record<string, unknown>
+    expect('voucher_series' in input).toBe(false)
+  })
+
+  it("books a receipt against a bank row whose account has its own series in the account's series", async () => {
+    mockResolveReceiptSeries.mockResolvedValue('K')
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: makeInvoiceInboxItem({ id: 'item-1', document_id: 'doc-1' }) })
+    enqueue({ data: { ...makeTransaction({ id: TX_UUID, journal_entry_id: null, amount: -99, cash_account_id: 'ca-1' }), transaction_voucher_links: [] } })
+    enqueue({ data: [] }) // the gate: no posted verifikat booked from the row
+    enqueue({ data: { voucher_series: 'M' } }) // the bank account's own series
+    enqueue({ data: { ledger_account: '1930', currency: 'SEK' } }) // settlement account
+    enqueue({ data: [{ id: TX_UUID }] }) // transaction link
+    enqueue({ data: CLAIMED })
+    const request = createMockRequest('/items/item-1/book-direct', {
+      method: 'POST',
+      body: { ...VALID_BODY, transaction_id: TX_UUID },
+      searchParams: { _id: 'item-1' },
+    })
+    const { status } = await parseJsonResponse(await route.handler(request, buildCtx(supabase)))
+
+    expect(status).toBe(200)
+    expect(mockResolveReceiptSeries).toHaveBeenCalledWith(expect.anything(), 'company-1', { inboxItemIds: ['item-1'], transactionId: TX_UUID })
+    expect(createJournalEntryMock).toHaveBeenCalledWith(
+      expect.anything(),
+      'company-1',
+      'user-1',
+      expect.objectContaining({ source_type: 'bank_transaction', voucher_series: 'M' }),
+      undefined, undefined,
     )
   })
 

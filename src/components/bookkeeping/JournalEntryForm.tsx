@@ -162,6 +162,12 @@ interface Props {
   /** Bank account the entry is booked from; its voucher_series override
    *  (Inställningar → Bokföring) seeds the picker. */
   cashAccountId?: string | null
+  /** Documents the host holds as the entry's underlag until the booking links
+   *  them (the bank row's uploads and inkorg picks). With the company's
+   *  receipts series set, a receipt underlag moves the picker's default to it
+   *  until the person picks a series. The standalone form reads its own
+   *  uploads instead. */
+  underlagDocumentIds?: readonly string[]
   /** Fired after the duplicate guard's match action links the transaction to
    *  the existing voucher (no new entry was created). */
   onDuplicateMatched?: (journalEntryId: string) => void
@@ -231,6 +237,7 @@ export default function JournalEntryForm({
   duplicateMatchTransaction,
   seriesPicker,
   cashAccountId,
+  underlagDocumentIds,
   onDuplicateMatched,
   onHasContentChange,
   onUploadedFilesChange,
@@ -286,6 +293,9 @@ export default function JournalEntryForm({
   // then the submit omits voucher_series so the route resolves it itself: an
   // unresolved 'A' must never override the bank account's own series.
   const [seriesResolved, setSeriesResolved] = useState(!embedded)
+  // Whether the person chose the series in the picker: the receipts series
+  // below never moves their pick.
+  const [seriesPicked, setSeriesPicked] = useState(false)
   // The source_type the entry will be committed with. Seeded from the prop
   // (undefined -> 'manual' for the standalone form). Applying a booking template
   // whose category maps to a dedicated source type (e.g. VAT -> vat_settlement)
@@ -297,6 +307,9 @@ export default function JournalEntryForm({
   // default series without re-fetching /api/settings. Populated by the settings
   // effect below.
   const seriesMapRef = useRef<Record<string, string> | null>(null)
+  // Whether the standalone form's series is the receipts series it set (and
+  // so goes back to the type's default when the receipt is gone).
+  const receiptSeriesAppliedRef = useRef(false)
   const defaultSeriesRef = useRef<string>('A')
   // Mirror of effectiveSourceType for the settings-fetch callback: if a template
   // routed the source type before /api/settings resolved, the late callback must
@@ -344,6 +357,24 @@ export default function JournalEntryForm({
     NEEDS_DOC.has(effectiveSourceType) &&
     !uploadedFiles.some((f) => f.status === 'uploaded')
   const sendNoDocRequired = offerNoDocChoice && noDocRequired
+  // The receipts series (Inställningar > Bokföring, Kvitton;
+  // lib/bookkeeping/receipt-voucher-series.ts): until the person picks a
+  // series, an underlag that is a receipt moves the default to it. What the
+  // underlag is, the server says (the next-number route reads its type), so
+  // the series shown is the series posted. Null while it cannot apply: no
+  // receipts series set (nothing is asked, as before it existed), a draft
+  // being edited, no picker, or a series the person picked.
+  const receiptSeriesSet = /^[A-Z]$/.test(companySettings?.receipt_voucher_series ?? '')
+  const heldUnderlagIds = embedded
+    ? [...(underlagDocumentIds ?? [])]
+    : uploadedFiles.flatMap((f) => (f.status === 'uploaded' && f.id ? [f.id] : []))
+  const receiptUnderlagKey =
+    receiptSeriesSet && showSeries && !editEntryId && !seriesPicked
+      ? heldUnderlagIds.sort().slice(0, 20).join(',')
+      : null
+  // The bank row being booked: its pinned document and matched inbox items
+  // are underlag the server reads itself.
+  const receiptRowId = embedded && sourceType === 'bank_transaction' ? (sourceId ?? null) : null
   const { accounts, isLoading: accountsLoading, error: accountsError } = useAccounts()
   // Chart row per account number: what a line's momskod may be follows the
   // account's own momskod (crm#1096). Until the chart is known no line takes
@@ -444,7 +475,7 @@ export default function JournalEntryForm({
     seriesMapRef.current =
       (companySettings.default_voucher_series_per_source_type as Record<string, string> | null) ?? null
     defaultSeriesRef.current = companySettings.default_voucher_series || 'A'
-    if (!embedded && !editEntryId) {
+    if (!embedded && !editEntryId && !receiptSeriesAppliedRef.current) {
       applySeriesForSourceType(effectiveSourceTypeRef.current)
     }
   }, [companySettings, embedded, sourceType, editEntryId, applySeriesForSourceType])
@@ -504,6 +535,12 @@ export default function JournalEntryForm({
     } else {
       if (sourceType) qs.set('source_type', sourceType)
       if (cashAccountId) qs.set('cash_account_id', cashAccountId)
+      // The underlag, only while the receipts series can apply: the answer
+      // is then the series the receipt takes, behind the bank account's own.
+      if (receiptUnderlagKey !== null) {
+        if (receiptRowId) qs.set('transaction_id', receiptRowId)
+        if (receiptUnderlagKey) qs.set('document_ids', receiptUnderlagKey)
+      }
     }
     fetch(`/api/bookkeeping/voucher-sequences/next?${qs}`)
       .then((r) => (r.ok ? r.json() : null))
@@ -525,7 +562,55 @@ export default function JournalEntryForm({
     return () => {
       cancelled = true
     }
-  }, [showSeries, seriesResolved, entryDate, voucherSeries, sourceType, cashAccountId])
+  }, [showSeries, seriesResolved, entryDate, voucherSeries, sourceType, cashAccountId, receiptUnderlagKey, receiptRowId])
+
+  // Embedded (the bank row's booking): the underlag changed before the person
+  // picked a series, so the server is asked again, as when the form opened.
+  const askedUnderlagRef = useRef<string | null | undefined>(undefined)
+  useEffect(() => {
+    if (!embedded) return
+    const asked = askedUnderlagRef.current
+    askedUnderlagRef.current = receiptUnderlagKey
+    if (asked !== undefined && receiptUnderlagKey !== null && asked !== receiptUnderlagKey) {
+      setSeriesResolved(false)
+    }
+  }, [embedded, receiptUnderlagKey])
+
+  // Standalone: the form's own uploads. The picker's default is the receipts
+  // series while every upload is a receipt, and goes back to the type's
+  // default when that stops being true.
+  useEffect(() => {
+    if (embedded || receiptUnderlagKey === null) return
+    const backToType = () => {
+      if (!receiptSeriesAppliedRef.current) return
+      receiptSeriesAppliedRef.current = false
+      applySeriesForSourceType(effectiveSourceTypeRef.current)
+    }
+    if (receiptUnderlagKey === '') {
+      backToType()
+      return
+    }
+    let cancelled = false
+    const qs = new URLSearchParams({ source_type: effectiveSourceType, document_ids: receiptUnderlagKey })
+    fetch(`/api/bookkeeping/voucher-sequences/next?${qs}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((body) => {
+        if (cancelled || !body) return
+        const series = body?.data?.series
+        if (body?.data?.receipt === true && typeof series === 'string' && /^[A-Z]$/.test(series)) {
+          receiptSeriesAppliedRef.current = true
+          setVoucherSeries(series)
+        } else {
+          backToType()
+        }
+      })
+      .catch(() => {
+        // The default stays as it is: the type's series.
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [embedded, receiptUnderlagKey, effectiveSourceType, applySeriesForSourceType])
 
   // Fetch exchange rate from Riksbanken when currency changes
   const fetchRate = useCallback(async (currency: Currency) => {
@@ -1750,6 +1835,7 @@ export default function JournalEntryForm({
                 onValueChange={(v) => {
                   setVoucherSeries(v)
                   setSeriesResolved(true)
+                  setSeriesPicked(true)
                 }}
               >
                 <SelectTrigger className="mt-1 h-8">

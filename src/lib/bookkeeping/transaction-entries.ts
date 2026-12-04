@@ -1,5 +1,6 @@
 import { findFiscalPeriod } from './engine'
 import { resolveCashAccountVoucherSeries } from './cash-account-voucher-series'
+import { firstVoucherSeries, resolveReceiptVoucherSeries } from './receipt-voucher-series'
 import { bankBookingContext } from './bank-booking-context'
 import { resolveSekAmountOrNull, buildCurrencyMetadata } from './currency-utils'
 import { coerceDimensionsBag, mergeDimensionBags } from './dimension-resolver'
@@ -488,13 +489,16 @@ export async function createTransactionJournalEntry(
     ? [baseDescription, ...extraParts].filter(Boolean).join(' · ').slice(0, 500)
     : baseDescription
 
-  // The transaction's bank account may carry its own verifikationsserie;
-  // undefined lets the engine fall back to the per-source-type default.
-  const voucherSeries = await resolveCashAccountVoucherSeries(
-    supabase,
-    companyId,
-    transaction.cash_account_id,
-  )
+  // The transaction's bank account may carry its own verifikationsserie, and
+  // a row whose underlag is a receipt takes the receipts series when the
+  // company has one (receipt-voucher-series.ts); undefined lets the engine
+  // fall back to the per-source-type default.
+  const voucherSeries = (
+    await firstVoucherSeries({
+      bankAccount: () => resolveCashAccountVoucherSeries(supabase, companyId, transaction.cash_account_id),
+      receipt: () => resolveReceiptVoucherSeries(supabase, companyId, { transactionId: transaction.id }),
+    })
+  )?.series
 
   const input: CreateJournalEntryInput = {
     fiscal_period_id: fiscalPeriodId,

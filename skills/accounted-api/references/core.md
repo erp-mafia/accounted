@@ -1477,6 +1477,7 @@ Response `200`:
     invoice_header_text: string | null,
     invoice_footer_text: string | null,
     default_voucher_series: string | null,
+    receipt_voucher_series: string | null,
     sector_slug: string | null,
     self_billing_prefix: string | null,
     self_billing_acceptance_text: string | null,
@@ -1605,6 +1606,7 @@ Patches any subset of the non-legal company settings: contact and address, invoi
 - invoice_email_texts only accepts the placeholders {fakturanummer} {kundnamn} {förnamn} {företag} {förfallodatum} {belopp}.
 - reminder_days_level_1 < _2 < _3 must hold after the change (stored values fill in the ones not sent).
 - The booking engine reads default_voucher_series_per_source_type, not default_voucher_series: send the map to move bookings to another series.
+- receipt_voucher_series is the series of vouchers whose underlag is a receipt, whatever way they are booked; it is not a key of default_voucher_series_per_source_type. null or "" clears it.
 - salary_vacation_year_basis cannot change while open vacation balances exist.
 - Turning dimensions_enabled on also registers the dimension codes already on journal lines as archived registry values, as the settings page does; the warning DIMENSION_CODES_IMPORTED says how many.
 
@@ -1695,6 +1697,7 @@ Request body:
   reminder_interest_rate_override?: number | null,
   default_voucher_series?: string,
   default_voucher_series_per_source_type?: Record<string, string>,
+  receipt_voucher_series?: string | null,
   voucher_series_labels?: Record<string, string>,
   sector_slug?: string | null,
   dimensions_enabled?: boolean,
@@ -1771,6 +1774,7 @@ Response `200`:
     invoice_header_text: string | null,
     invoice_footer_text: string | null,
     default_voucher_series: string | null,
+    receipt_voucher_series: string | null,
     sector_slug: string | null,
     self_billing_prefix: string | null,
     self_billing_acceptance_text: string | null,
@@ -1964,6 +1968,7 @@ Response `200`:
     invoice_header_text: string | null,
     invoice_footer_text: string | null,
     default_voucher_series: string | null,
+    receipt_voucher_series: string | null,
     sector_slug: string | null,
     self_billing_prefix: string | null,
     self_billing_acceptance_text: string | null,
@@ -2363,6 +2368,7 @@ Response `200`:
     invoice_header_text: string | null,
     invoice_footer_text: string | null,
     default_voucher_series: string | null,
+    receipt_voucher_series: string | null,
     sector_slug: string | null,
     self_billing_prefix: string | null,
     self_billing_acceptance_text: string | null,

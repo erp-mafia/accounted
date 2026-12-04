@@ -43,6 +43,8 @@ import { reverseOrphanedJournalEntry } from '@/lib/bookkeeping/cancel-orphaned-e
 import { isCashAccountBusy, retryWhileCashAccountBusy } from '@/lib/bookkeeping/cash-account-busy'
 import { bookkeepingErrorResponse } from '@/lib/bookkeeping/errors'
 import { resolveSettlementAccount } from '@/lib/bookkeeping/settlement-account'
+import { resolveCashAccountVoucherSeries } from '@/lib/bookkeeping/cash-account-voucher-series'
+import { firstVoucherSeries, resolveReceiptVoucherSeries } from '@/lib/bookkeeping/receipt-voucher-series'
 import { linkToJournalEntry } from '@/lib/core/documents/document-service'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { renderChannelContextNotes } from '@/lib/documents/channel-context-notes'
@@ -260,6 +262,24 @@ export async function bookInboxItemDirectly(
   // The bank row's own ledger account: the booking context names it, and the
   // row holds the verifikat's line on it once claimed below.
   let settlementAccount: string | null = null
+  // A receipt takes the receipts series when the company has one, behind the
+  // bank account's own series when booked against a bank row
+  // (receipt-voucher-series.ts). Anything else posts on its type's series as
+  // it always has: this door names no series unless the receipt rule applies.
+  const receiptSeries = await resolveReceiptVoucherSeries(ctx.supabase, ctx.companyId, {
+    inboxItemIds: [item.id],
+    transactionId: transaction?.id ?? null,
+  })
+  const voucherSeries = receiptSeries
+    ? (
+        await firstVoucherSeries({
+          bankAccount: transaction
+            ? () => resolveCashAccountVoucherSeries(ctx.supabase, ctx.companyId, transaction!.cash_account_id)
+            : undefined,
+          receipt: async () => receiptSeries,
+        })
+      )?.series
+    : undefined
   try {
     if (transaction) {
       settlementAccount = await resolveSettlementAccount(ctx.supabase, ctx.companyId, transaction.cash_account_id,
@@ -290,6 +310,7 @@ export async function bookInboxItemDirectly(
           : {}),
         notes: effectiveNotes,
         lines: body.lines,
+        ...(voucherSeries ? { voucher_series: voucherSeries } : {}),
       },
     })
   } catch (err) {

@@ -233,6 +233,12 @@ export function SystemdokumentationPDF({ report }: SystemdokumentationPDFProps) 
               ))}
             </View>
           ) : null}
+          {report.verifikationsserier.receipts ? (
+            <View>
+              <Text style={styles.ruleTitle}>Egen serie för kvitton</Text>
+              <Bullet text={`Verifikat vars underlag är kvitton: serie ${report.verifikationsserier.receipts.series} ${report.verifikationsserier.receipts.series_label}`} />
+            </View>
+          ) : null}
           <Text style={styles.ruleTitle}>Nummer tilldelade under räkenskapsåret</Text>
           {report.verifikationsserier.sequences.length === 0 ? (
             <Text style={styles.sectionNote}>Inga verifikationsnummer har tilldelats ännu.</Text>

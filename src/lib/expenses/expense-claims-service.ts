@@ -28,6 +28,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Currency } from '@/types'
 import type { CreateJournalEntryInput, CreateJournalEntryLineInput } from '@/types'
 import { findFiscalPeriod } from '@/lib/bookkeeping/engine'
+import { resolveReceiptVoucherSeries } from '@/lib/bookkeeping/receipt-voucher-series'
 import { linkToJournalEntry } from '@/lib/core/documents/document-service'
 import {
   claimInboxItemForEntry,
@@ -551,6 +552,14 @@ export async function registerExpenseClaim(
     return { ok: false, code: 'CLAIM_INSERT_FAILED', detail: insertError?.message }
   }
 
+  // A claim whose receipt is typed as one takes the receipts series when the
+  // company has one (receipt-voucher-series.ts: no pick and no bank account
+  // here, so the receipt is the first step that can apply); otherwise the
+  // engine's per-type default.
+  const voucherSeries = await resolveReceiptVoucherSeries(supabase, companyId, {
+    documentIds: [input.document_id],
+    inboxItemIds: [input.inbox_item_id],
+  })
   const entryInput: CreateJournalEntryInput = {
     fiscal_period_id: plan.fiscalPeriodId,
     entry_date: input.expense_date,
@@ -558,6 +567,7 @@ export async function registerExpenseClaim(
     source_type: 'expense_claim',
     source_id: claim.id,
     lines: plan.lines,
+    ...(voucherSeries ? { voucher_series: voucherSeries } : {}),
   }
 
   let journalEntryId: string

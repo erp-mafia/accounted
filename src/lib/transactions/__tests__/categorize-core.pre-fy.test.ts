@@ -169,6 +169,7 @@ describe('categorizeMatchedTransaction: pre-FY transaction gets a journal entry'
     enqueue({
       data: [{ id: 'period-first', period_start: '2026-05-12', is_closed: false, locked_at: null }],
     })
+    enqueue({ data: { receipt_voucher_series: null } }) // the receipts series: blank, the type decides
     // guarded transactions update
     enqueue({
       data: [txRow({ is_business: false, category: 'private', journal_entry_id: 'je-prefy-1' })],
