@@ -751,6 +751,10 @@ export interface CompanySettings {
   // Print the article number column on the invoice PDF and send it as the
   // seller's item identifier in the e-invoice (default false, crm#1084).
   invoice_show_article_number?: boolean
+  // Print the invoice's project (code and name) as its own row under Vår
+  // referens on the invoice PDF (default false). Optional in TS: a row read
+  // before the column's migration has it absent, which prints no row.
+  invoice_show_project?: boolean
   invoice_show_company_name: boolean
   invoice_company_name_position: 'header' | 'footer'
   invoice_late_fee_text: string | null
@@ -2146,6 +2150,12 @@ export interface InvoiceItem {
   // TS for pre-migration fixtures; treat undefined the same as 0.
   discount_percent?: number
 
+  // The row prints its description and amount only, without quantity, unit
+  // and unit price (a fixed price). Accepted at quantity 1 without a
+  // discount (lib/invoices/amount-only-line.ts). Optional in TS for rows
+  // read before the column existed; treat undefined as false.
+  amount_only?: boolean
+
   // Calculated (net of discount_percent)
   line_total: number
 
@@ -2170,6 +2180,12 @@ export interface InvoiceItem {
   // edit that drops the link would free the quantity for double invoicing:
   // every write path round-trips it.
   sales_order_item_id?: string | null
+
+  // On a partial kreditfaktura: the original's row this row credits. What a
+  // row has left to credit is DERIVED from these links (never stored): its
+  // quantity less the rows of active credit notes that point at it
+  // (lib/invoices/partial-credit.ts). Null on every other row.
+  credited_item_id?: string | null
 
   // Periodisering: when set, the revenue entry credits
   // accrual_balance_account instead of the line's revenue account, and an
@@ -2267,6 +2283,9 @@ export interface RecurringInvoiceSchedule {
   status: RecurringInvoiceScheduleStatus
 
   next_run_date: string
+  // Last day a run may create an invoice (inclusive); the run after it
+  // creates nothing and pauses the schedule. null = no end.
+  end_date?: string | null
   last_run_at: string | null
   last_invoice_id: string | null
   last_run_warning: string | null
@@ -3911,6 +3930,35 @@ export interface VatAccountWithoutRuta {
   amount: number
 }
 
+/**
+ * How Skatteverket's stored decisions placed a helårsmoms period
+ * (resolvePeriodDates, lib/reports/vat-declaration.ts). Only for a räkenskapsår
+ * in which Skatteverket decided an earlier period on its own: the trace of a
+ * switch to helårsmoms, after which the period ending with the räkenskapsår
+ * covers only the months after the last of them.
+ *
+ * `applied`: the period starts on `remainderStart`, because Skatteverket's
+ * decision for the period ending with the räkenskapsår equals the books' net
+ * for those months. Otherwise the period is the whole räkenskapsår, and the
+ * fields say why: no decision with an amount for that period is stored
+ * (`yearEndDecidedNet` null), or its amount is not the books' (`remainderNet`).
+ */
+export interface HelarsmomsDecisions {
+  applied: boolean
+  /** The räkenskapsår's first day: where the period starts when not applied. */
+  fiscalYearStart: string
+  /** The last redovisningsperiod (YYYYMM, its last month) Skatteverket decided inside the räkenskapsår before its last month. */
+  lastDecidedPeriod: string
+  /** The first day after that period: where the period starts when applied. */
+  remainderStart: string
+  /** The redovisningsperiod of the räkenskapsår's last month (YYYYMM). */
+  yearEndPeriod: string
+  /** Ruta 49 as Skatteverket decided it for yearEndPeriod, whole kronor; null when no such decision, or none with an amount, is stored. */
+  yearEndDecidedNet: number | null
+  /** The books' net as filed from remainderStart to the period end, whole kronor; null when there was no decided amount to compare it with. */
+  remainderNet: number | null
+}
+
 // VAT declaration response
 export interface VatDeclaration {
   period: {
@@ -3990,6 +4038,12 @@ export interface VatDeclaration {
    * the declaration for review; absent means "not checked", never "complete".
    */
   kontantmetodCutoff?: KontantmetodCutoffVatFacts
+  /**
+   * A helårsmoms period of a räkenskapsår in which Skatteverket decided an
+   * earlier period on its own: where the period starts and why (see
+   * HelarsmomsDecisions). Absent for every other period.
+   */
+  helarsmomsDecisions?: HelarsmomsDecisions
   // Supporting data
   /**
    * Verifikat in the period from customer invoices (booking, payment, cash

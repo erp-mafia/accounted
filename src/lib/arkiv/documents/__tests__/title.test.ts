@@ -15,6 +15,7 @@ describe('documentTitle', () => {
     expect(documentTitle({ docType: 'filing.bolagsverket', fileName: 'Anmälan.pdf', payload: payload({ filing_type: 'ändringsanmälan (ny styrelseledamot)' }) })).toBe('Ändringsanmälan till Bolagsverket')
     expect(documentTitle({ docType: 'minutes.agm', fileName: 'x.pdf', payload: payload({ meeting_kind: 'extra', meeting_date: '2026-05-22' }) })).toBe('Extra bolagsstämma 2026-05-22')
     expect(documentTitle({ docType: 'annual_report', fileName: 'ar.pdf', payload: payload({ fiscal_year_end: '2025-12-31' }) })).toBe('Årsredovisning 2025')
+    expect(documentTitle({ docType: 'share_register', fileName: 'scan_0001.pdf', payload: payload({ total_amount: 0.04 }) })).toBe('Aktiebok')
   })
 
   it('prefers the agreement title, falls back to the kind and then to the file name', () => {
@@ -31,6 +32,7 @@ describe('documentDate', () => {
   it('reads the date the document carries, by type, and nothing else', () => {
     expect(documentDate('supplier_invoice', payload({ invoice_date: '2026-04-10', due_date: '2026-04-24' }))).toBe('2026-04-10')
     expect(documentDate('minutes.board', payload({ meeting_date: '2026-05-22' }))).toBe('2026-05-22')
+    expect(documentDate('share_register', payload({ as_of_date: '2026-03-31' }))).toBe('2026-03-31')
     expect(documentDate('agreement.loan', payload({ signed_on: '2025-01-15', disbursed_on: '2026-02-02' }))).toBe('2025-01-15')
     expect(documentDate('registration.bolagsverket', payload({ registration_date: '2025-07-17', issued_on: '2026-07-28' }))).toBe('2026-07-28')
     expect(documentDate('receipt', payload({ receipt_date: 'igår' }))).toBeNull()

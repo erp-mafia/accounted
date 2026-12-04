@@ -38,6 +38,7 @@ import { ReportExportMenu } from '@/components/reports/ReportExportMenu'
 import { useReportRowExpansion } from '@/components/reports/ReportRowExpansion'
 import { VatFilingStatusCard } from '@/components/reports/VatFilingStatusCard'
 import { VatFiledChangesLine } from '@/components/reports/VatFiledChangesLine'
+import { VatHelarsmomsDecisionsLine } from '@/components/reports/VatHelarsmomsDecisionsLine'
 import { VatMarkEarlierFiledDialog, useEarlierVatPeriods } from '@/components/reports/VatMarkEarlierFiledDialog'
 import { PayDeclarationViaBankButton } from '@/components/payments/PayDeclarationViaBankButton'
 import { VatChecksCard } from '@/components/reports/VatChecksCard'
@@ -1075,6 +1076,16 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
     setChosenStep(null)
   }, [periodType, year, period, fiscalPeriodId])
 
+  // Skatteverket has the declaration on file, or a beslut was read: the filing
+  // record moves, and a beslut can move where a helårsmoms period starts
+  // (VatDeclaration.helarsmomsDecisions), so the declaration and the
+  // momsredovisning are read again.
+  const onSkatteverketAnswer = () => {
+    setFilingsRefreshKey((k) => k + 1)
+    setRetryKey((k) => k + 1)
+    setSettlementRefreshKey((k) => k + 1)
+  }
+
   useEffect(() => {
     if (!fetchKey || periodType === null) return
     const params = new URLSearchParams({
@@ -1531,6 +1542,13 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
         <div
           className={`space-y-8 transition-opacity duration-150 ${loading ? 'opacity-60' : ''}`}
         >
+          {/* A helårsmoms period Skatteverket's decisions placed: where it
+              starts and why (resolvePeriodDates). Part of the declaration it
+              explains, so it dims with it while the next period loads. */}
+          {data.helarsmomsDecisions && (
+            <VatHelarsmomsDecisionsLine decisions={data.helarsmomsDecisions} periodEnd={data.period.end} />
+          )}
+
           {/* Stegen (concept): the filing pipeline as a horizontal stepper
               (kontrollera, granska, bokför, lämna in), showing one step's
               content at a time. Errors and a period with nothing in any ruta
@@ -1872,7 +1890,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
                 }
                 hasData={data !== null}
                 localBlocked={checksBlocked}
-                onFilingConfirmed={() => setFilingsRefreshKey((k) => k + 1)}
+                onFilingConfirmed={onSkatteverketAnswer}
                 actions={
                   <>
                     <VatFilingDownloadMenu
@@ -1968,7 +1986,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
             }
             hasData={data !== null}
             localBlocked={checksBlocked}
-            onFilingConfirmed={() => setFilingsRefreshKey((k) => k + 1)}
+            onFilingConfirmed={onSkatteverketAnswer}
           />
         </section>
       )}

@@ -7,7 +7,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 // fakturadatum before the company's first fiscal year.
 
 const { mockHasActiveCreditNote } = vi.hoisted(() => ({ mockHasActiveCreditNote: vi.fn(async (..._args: unknown[]) => false) }))
-vi.mock('@/lib/invoices/active-credit-note', () => ({ invoiceHasActiveCreditNote: mockHasActiveCreditNote }))
+vi.mock('@/lib/invoices/active-credit-note', () => ({ invoiceCreditedInFull: mockHasActiveCreditNote }))
 vi.mock('@/lib/invoices/sale-first', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/invoices/sale-first')>()),
   planSaleBeforeSettlement: vi.fn(async () => ({ ok: true, required: false })),

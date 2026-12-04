@@ -23,6 +23,7 @@ import {
   type ExecuteResult,
 } from '@/lib/invoices/recurring-schedule-service'
 import { advancePeriodStart } from '@/lib/invoices/recurring-placeholders'
+import { runDateAfterEnd } from '@/lib/invoices/recurring-run-date'
 import {
   claimRecurringScheduleRun,
   heldWarning,
@@ -41,7 +42,11 @@ export interface RecurringRunOptions {
   now: Date
   /** The route-level sandbox flag (ASVS V2.3), passed on to the service. */
   suppressAutoSend: boolean
-  /** Written with the record. Absent, the record leaves next_run_date as it is. */
+  /**
+   * Written with the record. Absent, the record leaves next_run_date as it
+   * is. Past the schedule's end_date (runDateAfterEnd), the record pauses the
+   * schedule too: this run billed its last date.
+   */
   nextRunDate?: string
   /**
    * The warning a run that is given back leaves: nothing was created, or
@@ -83,6 +88,9 @@ export async function runRecurringSchedule(
   }
 
   const provisionalWarning = schedule.auto_send && !suppressAutoSend ? SEND_NOT_CONFIRMED_WARNING : null
+  // The run that bills the schedule's last date on or before its end date
+  // stops it in the same write that moves next_run_date past the end.
+  const endsWithThisRun = !!nextRunDate && runDateAfterEnd(nextRunDate, schedule.end_date)
   /** The token the record left on last_run_at once it landed: the schedule is this run's while it stays. */
   let recordedAt: string | null = null
   /** The latest token this run has written, or sent, to last_run_at: the claim, the record's, the hold's. */
@@ -118,6 +126,7 @@ export async function runRecurringSchedule(
       .from('recurring_invoice_schedules')
       .update({
         ...(nextRunDate ? { next_run_date: nextRunDate } : {}),
+        ...(endsWithThisRun ? { status: 'paused' } : {}),
         last_run_at: recordTs,
         last_invoice_id: invoiceId,
         // Until the send answers: if the run dies while sending, this is

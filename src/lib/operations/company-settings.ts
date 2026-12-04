@@ -83,6 +83,7 @@ export const GENERAL_SETTINGS_FIELDS = [
   'invoice_payment_accounts',
   'invoice_prefix',
   'next_invoice_number',
+  'next_quote_number',
   'next_arrival_number',
   'invoice_default_days',
   'invoice_default_notes',
@@ -96,6 +97,7 @@ export const GENERAL_SETTINGS_FIELDS = [
   'invoice_qr_mode',
   'invoice_show_logo',
   'invoice_show_article_number',
+  'invoice_show_project',
   'invoice_show_company_name',
   'invoice_company_name_position',
   'invoice_late_fee_text',
@@ -259,7 +261,7 @@ const SettingsResource = z.object({
   ...Object.fromEntries(
     [
       'ore_rounding', 'invoice_show_ocr', 'invoice_ocr_length_digit', 'invoice_show_bankgiro', 'invoice_show_plusgiro', 'invoice_show_swish',
-      'invoice_show_payment_qr', 'invoice_show_logo', 'invoice_show_article_number', 'invoice_show_company_name', 'invoice_payment_links_enabled', 'send_invoice_reminders',
+      'invoice_show_payment_qr', 'invoice_show_logo', 'invoice_show_article_number', 'invoice_show_project', 'invoice_show_company_name', 'invoice_payment_links_enabled', 'send_invoice_reminders',
       'reminder_fee_enabled', 'dimensions_enabled', 'mileage_enabled', 'sales_orders_enabled',
       'quotes_enabled', 'proforma_enabled', 'recurring_invoices_enabled', 'self_billing_enabled', 'f_skatt',
       'vat_registered', 'vat_small_business_exemption', 'vat_taxable_base_over_40m', 'vat_has_eu_trade', 'periodisk_sammanstallning_enabled',
@@ -270,7 +272,7 @@ const SettingsResource = z.object({
   ),
   ...Object.fromEntries(
     [
-      'next_invoice_number', 'next_arrival_number', 'invoice_default_days', 'reminder_days_level_1',
+      'next_invoice_number', 'next_quote_number', 'next_arrival_number', 'invoice_default_days', 'reminder_days_level_1',
       'reminder_days_level_2', 'reminder_days_level_3', 'reminder_fee_amount', 'reminder_interest_rate_override',
       'fiscal_year_start_month', 'preliminary_tax_monthly', 'aktiekapital', 'antal_aktier', 'auto_lock_period_days',
       'next_self_billing_number',

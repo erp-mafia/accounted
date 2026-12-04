@@ -25,6 +25,9 @@
  *                    can be filed for it. listPayoutsAwaitingRecipients
  *                    lists those payouts with the aktiebok's split as the
  *                    start; the person confirms or changes it.
+ *                    recordLedgerPayout takes one such payout by its
+ *                    verifikat and starts where the step starts (the
+ *                    machine door).
  *
  * The functions take plain inputs, so a stämma decision (W2) or an owner
  * tax view (W4) can call them. Every write is dry-runnable; the dry run
@@ -38,8 +41,9 @@ import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { fetchEntryLines } from '@/lib/bookkeeping/entry-lines'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { roundOre, sumOre } from '@/lib/money'
+import { normalizeOrgNumber } from '@/lib/invariants/org-number'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
-import { ensureRegisterParty, loadRegisterParties, type PartyRef } from '../people'
+import { checkPartyRef, ensureRegisterParty, loadRegisterParties, loadRegisterPeople, matchRegisterPerson, PartyRefError, type PartyRef } from '../people'
 import { loadShareRegisterData } from '../share-register'
 import { HOLDING_KINDS, type RegisterParty } from '../types'
 import { splitDividend, type DistributionRow } from './dividend-math'
@@ -1302,4 +1306,167 @@ export async function recordLedgerDividend(
     },
     created: true,
   }
+}
+
+export interface LedgerPayoutRecordInput {
+  /** The payout verifikat in the ledger (D 2898), one the "who received" step offers. */
+  payout_entry_id: string
+  decided_by: DividendDecidedBy
+  /** The payout's day when omitted, as the app's step starts. */
+  decided_on?: string | null
+  /** The payout's day when omitted; the KU31 inkomstår follows it, so it stays in the payout's year, on or after its day. */
+  paid_on?: string | null
+  /** The aktiebok's split on the payout's day when omitted (listPayoutsAwaitingRecipients). */
+  recipients?: LedgerDividendInput['recipients'] | null
+  note?: string | null
+}
+
+/**
+ * The "who received" step for one payout, as a machine door stages it: the
+ * payout named by its verifikat, the days and the recipients starting where
+ * the app's step starts them (the payout's day, the aktiebok's split), then
+ * recordLedgerDividend. Only a payout the step offers is taken: not one
+ * already linked to a dividend, one that undoes a decision, or one an unpaid
+ * dividend in the register pays with its own pay step (recording recipients
+ * for it would report the same money twice). The payment day stays in the
+ * payout verifikat's year, on or after its day: KU31 reports a dividend in
+ * the year of its payment_date (ku31.ts), so another day would move the
+ * payout to another year's KU31. The dry run checks every recipient the
+ * commit would register, once each, and previews each with its name, the
+ * payout's voucher and the stämma that decided.
+ */
+export async function recordLedgerPayout(
+  ctx: OperationContext,
+  input: LedgerPayoutRecordInput,
+  { dryRun }: { dryRun: boolean },
+): Promise<OperationOutcome<DividendCreated>> {
+  const entry = await payoutEntry(ctx.supabase, ctx.companyId, input.payout_entry_id)
+  if (entry === null || entry.debit <= 0) return { ok: false, code: 'DIVIDEND_PAYOUT_ENTRY_INVALID' }
+  const year = Number(entry.entry_date.slice(0, 4))
+  const payout = (await listPayoutsAwaitingRecipients(ctx, year)).find((p) => p.journal_entry_id === input.payout_entry_id)
+  if (!payout) {
+    if (await entryTaken(ctx.supabase, ctx.companyId, input.payout_entry_id, null)) return { ok: false, code: 'DIVIDEND_ENTRY_TAKEN' }
+    const unclaimed = await payoutsAwaitingRecipients(ctx.supabase, ctx.companyId, year, [])
+    if (!unclaimed.some((p) => p.journal_entry_id === input.payout_entry_id)) return { ok: false, code: 'DIVIDEND_PAYOUT_ENTRY_INVALID' }
+    return {
+      ok: false,
+      code: 'DIVIDEND_ENTRY_TAKEN',
+      details: { register_dividend_unpaid: true },
+      messageSv: 'En utdelning i registret som inte är utbetald har samma belopp. Markera den utbetald och koppla verifikatet där i stället.',
+      messageEn: 'An unpaid dividend in the register has the same amount. Mark it paid and link this voucher there instead.',
+    }
+  }
+
+  const recipients: LedgerDividendInput['recipients'] =
+    input.recipients && input.recipients.length > 0
+      ? input.recipients
+      : payout.suggestion.rows.map((r) => ({ party_id: r.party_id, name: r.name, share_count: r.share_count, amount: r.amount }))
+  // Who each one is, before anything is staged: a party of this company, or
+  // a name the commit registers (never a personnummer, checkPartyRef).
+  const known = await loadRegisterParties(ctx.companyId, recipients.flatMap((r) => (r.party_id ? [r.party_id] : [])))
+  try {
+    for (const r of recipients) {
+      if (r.party_id && !known.has(r.party_id)) return { ok: false, code: 'BOLAGET_PARTY_NOT_FOUND' }
+      if (!r.party_id) checkPartyRef(r, 'mottagaren')
+    }
+  } catch (error) {
+    if (error instanceof PartyRefError) return { ok: false, code: error.code, messageSv: error.message }
+    throw error
+  }
+  const repeated = await repeatedRecipient(ctx, recipients, known)
+  if (repeated !== null) {
+    return {
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      details: { recipient: repeated },
+      messageSv: `Samma mottagare finns med två gånger (${repeated}).`,
+      messageEn: `The same recipient is listed twice (${repeated}).`,
+    }
+  }
+  const named = recipients.map((r) => ({ ...r, name: (r.party_id ? known.get(r.party_id)?.name : null) ?? r.name ?? null }))
+
+  const paidOn = input.paid_on ?? payout.entry_date
+  if (paidOn < payout.entry_date || paidOn.slice(0, 4) !== payout.entry_date.slice(0, 4)) {
+    return {
+      ok: false,
+      code: 'BOLAGET_DATES_INVALID',
+      details: { paid_on: paidOn, payout_entry_date: payout.entry_date },
+      messageSv: `Utbetalningsdagen ska ligga samma år som utbetalningens verifikat (${payout.entry_date}) och inte före det: året avgör vilken KU31 utdelningen redovisas i.`,
+      messageEn: `The payment day must be in the same year as the payout's verifikat (${payout.entry_date}) and not before it: the year decides which KU31 reports the dividend.`,
+    }
+  }
+
+  const ledgerInput: LedgerDividendInput = {
+    decided_on: input.decided_on ?? payout.entry_date,
+    decided_by: input.decided_by,
+    paid_on: paidOn,
+    payout_entry_id: input.payout_entry_id,
+    recipients: named,
+    note: input.note ?? null,
+  }
+  let outcome: OperationOutcome<DividendCreated>
+  try {
+    outcome = await recordLedgerDividend(ctx, ledgerInput, { dryRun })
+  } catch (error) {
+    // A party removed or renamed between the preview and the approval.
+    if (error instanceof PartyRefError) return { ok: false, code: error.code, messageSv: error.message }
+    throw error
+  }
+  if (!outcome.ok || !outcome.dryRun) return outcome
+  return {
+    ok: true,
+    dryRun: true,
+    preview: {
+      ...outcome.preview,
+      voucher: payout.voucher,
+      decided_by: input.decided_by,
+      recipients: named.map((r) => ({
+        party_id: r.party_id ?? null,
+        name: r.name,
+        kind: r.kind ?? null,
+        org_number: r.org_number ?? null,
+        share_count: r.share_count ?? null,
+        amount: roundOre(r.amount),
+      })),
+    },
+  }
+}
+
+/**
+ * The first recipient the commit would register as somebody already in the
+ * list, by its name, or null when each is somebody else. Mirrors
+ * ensureRegisterParty in the commit's order, without writing: a party_id; a
+ * person's name matched against the register people and the names before it
+ * (matchRegisterPerson); a company's organisationsnummer, which ensure_party
+ * finds. A company without one is always new.
+ */
+async function repeatedRecipient(
+  ctx: OperationContext,
+  recipients: LedgerDividendInput['recipients'],
+  known: Map<string, RegisterParty>,
+): Promise<string | null> {
+  const isPerson = (r: PartyRef) => !r.party_id && r.kind !== 'company' && !r.org_number
+  const people = recipients.some(isPerson) ? await loadRegisterPeople(ctx.supabase, ctx.companyId) : []
+  const byOrg = new Map<string, string>()
+  for (const p of known.values()) {
+    const org = normalizeOrgNumber(p.org_number)
+    if (org) byOrg.set(org, p.party_id)
+  }
+  const seen = new Set<string>()
+  for (const [i, r] of recipients.entries()) {
+    let id: string
+    if (r.party_id) id = r.party_id
+    else if (isPerson(r)) {
+      const match = matchRegisterPerson(people, r.name ?? '')
+      id = match?.id ?? `new-person:${i}`
+      if (!match) people.push({ id, display_name: (r.name ?? '').trim() })
+    } else {
+      // ensure_party finds a company by a valid organisationsnummer only (createRegisterParty).
+      const org = normalizeOrgNumber(r.org_number)
+      id = org ? (byOrg.get(org) ?? `org:${org}`) : `new-company:${i}`
+    }
+    if (seen.has(id)) return (r.party_id ? known.get(r.party_id)?.name : null) ?? r.name ?? id
+    seen.add(id)
+  }
+  return null
 }

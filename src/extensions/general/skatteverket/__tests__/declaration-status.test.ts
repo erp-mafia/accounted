@@ -42,6 +42,15 @@ vi.mock('@/lib/vat/filing-record-store', () => ({
   recordVatFilingConfirmed: (...a: unknown[]) => mockRecordVatFilingConfirmed(...a),
 }))
 
+// A beslut read is kept for the helårsmoms placement, with the service role.
+const mockRecordVatDecision = vi.fn()
+vi.mock('@/lib/reports/vat-skatteverket-decisions', async (importOriginal) => {
+  const actual = (await importOriginal()) as Record<string, unknown>
+  return { ...actual, recordVatDecision: (...a: unknown[]) => mockRecordVatDecision(...a) }
+})
+const SERVICE_CLIENT = { service: true }
+vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => SERVICE_CLIENT }))
+
 vi.mock('@/lib/extensions/context-factory', () => ({
   createExtensionContext: () => ({
     supabase: {},
@@ -87,6 +96,7 @@ beforeEach(() => {
     tokenUserId: 'user-2',
   })
   mockRecordVatFilingConfirmed.mockResolvedValue({ record: {}, created: true, changed: true })
+  mockRecordVatDecision.mockResolvedValue(undefined)
   mockSettingsGet.mockResolvedValue(null)
 })
 afterEach(() => {
@@ -232,6 +242,48 @@ describe('fetchVatDeclarationStatus', () => {
     expect(result).toMatchObject({ ok: true, submitted: null, decided: { beslut: 'X' } })
     expect(mockSkvRequestWithAuth).toHaveBeenCalledTimes(1)
     expect(mockSkvRequestWithAuth.mock.calls[0][2]).toBe('/beslutat/165560000167/202603')
+  })
+
+  // The beslut is what shows which periods Skatteverket decided on their own:
+  // a helårsmoms period after a switch from kvartalsmoms starts after them
+  // (lib/reports/vat-skatteverket-decisions.ts).
+  describe('keeps the beslut it read', () => {
+    it('keeps a beslut for its period, with the service role, and never the declaration as filed', async () => {
+      const beslut = { beslutadTidpunkt: '2026-05-02T10:00:00Z', momsuppgift: { summaMoms: -400 } }
+      mockSkvRequestWithAuth
+        .mockResolvedValueOnce(skvJson(200, { kvittensnummer: 'K-1' }))
+        .mockResolvedValueOnce(skvJson(200, beslut))
+
+      const result = await fetchVatDeclarationStatus(supabase, 'user-1', 'company-1', {
+        periodType: 'quarterly', year: 2026, period: 1,
+      })
+
+      expect(result).toMatchObject({ ok: true, decided: beslut })
+      expect(mockRecordVatDecision).toHaveBeenCalledTimes(1)
+      expect(mockRecordVatDecision).toHaveBeenCalledWith(SERVICE_CLIENT, 'company-1', '202603', beslut)
+    })
+
+    it('keeps nothing when Skatteverket has no beslut for the period', async () => {
+      mockSkvRequestWithAuth.mockResolvedValueOnce(skvJson(404, {}))
+
+      const result = await fetchVatDeclarationStatus(supabase, 'user-1', 'company-1', {
+        periodType: 'quarterly', year: 2026, period: 1, state: 'decided',
+      })
+
+      expect(result).toMatchObject({ ok: true, decided: null })
+      expect(mockRecordVatDecision).not.toHaveBeenCalled()
+    })
+
+    it("answers with Skatteverket's beslut when keeping it fails", async () => {
+      mockRecordVatDecision.mockRejectedValue(new Error('vat_skatteverket_decisions write failed: boom'))
+      mockSkvRequestWithAuth.mockResolvedValueOnce(skvJson(200, { momsuppgift: { summaMoms: 12 } }))
+
+      const result = await fetchVatDeclarationStatus(supabase, 'user-1', 'company-1', {
+        periodType: 'monthly', year: 2026, period: 3, state: 'decided',
+      })
+
+      expect(result).toMatchObject({ ok: true, decided: { momsuppgift: { summaMoms: 12 } } })
+    })
   })
 
   it('yearly resolves the fiscal-year end month (broken räkenskapsår)', async () => {

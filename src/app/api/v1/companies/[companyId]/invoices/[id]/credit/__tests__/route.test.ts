@@ -229,6 +229,63 @@ function creditSupabase(original: Original, accountingMethod = 'accrual', compan
   })
 }
 
+const ITEM_UUID = '99999999-9999-4999-8999-999999999999'
+
+/**
+ * The books for a partial credit: 10 h at 1 000 + 25 % moms, sent, booked at
+ * issue. Answers by what each query asks, and applies the writes to the
+ * original and the new credit note.
+ */
+function partialCreditSupabase(overrides: Record<string, unknown> = {}) {
+  const original: Record<string, unknown> = {
+    ...ORIGINAL_SENT_INVOICE,
+    journal_entry_id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+    remaining_amount: 12500,
+    ore_rounding: true,
+    items: [{ ...ITEM, id: ITEM_UUID, quantity: 10, unit: 'tim', unit_price: 1000 }],
+    ...overrides,
+  }
+  let creditNote: Record<string, unknown> | null = null
+  let creditItems: Array<Record<string, unknown>> = []
+  const eqValue = (chain: { method: string; args: unknown[] }[], column: string) =>
+    chain.find((c) => c.method === 'eq' && c.args[0] === column)?.args[1]
+  const mock = createTableMockSupabase({
+    company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+    invoices: (chain) => {
+      const insert = chain.find((c) => c.method === 'insert')
+      if (insert) {
+        creditNote = { ...(insert.args[0] as Record<string, unknown>), id: CREDIT_ID }
+        return { data: { id: CREDIT_ID } }
+      }
+      const update = chain.find((c) => c.method === 'update')
+      const id = eqValue(chain, 'id')
+      if (update) {
+        Object.assign(id === CREDIT_ID ? creditNote! : original, update.args[0])
+        return { data: [{ id }] }
+      }
+      if (eqValue(chain, 'credited_invoice_id') === INVOICE_ID) {
+        return { data: creditNote ? [{ ...creditNote, items: creditItems }] : [] }
+      }
+      if (id === INVOICE_ID) {
+        return { data: { ...original, credit_notes: creditNote ? [creditNote] : [] } }
+      }
+      if (id === CREDIT_ID) {
+        return { data: { ...creditNote, document_type: 'invoice', customer: original.customer, items: creditItems } }
+      }
+      return { data: null }
+    },
+    invoice_items: (chain) => {
+      const insert = chain.find((c) => c.method === 'insert')
+      if (insert) creditItems = insert.args[0] as Array<Record<string, unknown>>
+      return { data: null }
+    },
+    journal_entries: { data: null },
+    accrual_schedules: { data: null, count: 0 },
+    company_settings: { data: { company_name: 'Test AB', accounting_method: 'accrual', entity_type: 'enskild_firma' } },
+  })
+  return { ...mock, original }
+}
+
 function writes(calls: Array<{ table: string; method: string }>) {
   return calls.filter(
     (c) => c.table !== 'idempotency_keys' && ['insert', 'update', 'delete'].includes(c.method),
@@ -499,6 +556,97 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/credit', () => {
 
     expect(res.status).toBe(400)
     expect((await res.json()).error.code).toBe('VALIDATION_ERROR')
+  })
+
+  it.each([
+    [{ lines: [] }],
+    [{ lines: [{ line_id: 'not-a-uuid', quantity: 1 }] }],
+    [{ lines: [{ line_id: ITEM_UUID, quantity: 0 }] }],
+    [{ lines: [{ line_id: ITEM_UUID, quantity: -1 }] }],
+  ])('returns 400 VALIDATION_ERROR for invalid lines %o', async (body) => {
+    const { supabase, calls } = createTableMockSupabase({
+      company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+    })
+    mockServiceClient.mockReturnValue(supabase)
+
+    const res = await creditInvoice(makeRequest(url(), body), detailParams(COMPANY_ID, INVOICE_ID))
+
+    expect(res.status).toBe(400)
+    expect((await res.json()).error.code).toBe('VALIDATION_ERROR')
+    expect(calls.some((c) => c.table === 'invoices')).toBe(false)
+  })
+
+  it('credits chosen rows: KR-<original>-1 of those rows, its own entry, the original open for the rest', async () => {
+    const { supabase, calls, original } = partialCreditSupabase()
+    mockServiceClient.mockReturnValue(supabase)
+
+    const res = await creditInvoice(
+      makeRequest(url(), { reason: 'Fyra timmar för mycket', lines: [{ line_id: ITEM_UUID, quantity: 4 }] }),
+      detailParams(COMPANY_ID, INVOICE_ID),
+    )
+
+    expect(res.status).toBe(201)
+    const body = await res.json()
+    expect(body.data).toMatchObject({
+      invoice_number: 'KR-2026-0042-1',
+      credited_invoice_id: INVOICE_ID,
+      status: 'sent',
+      subtotal: -4000,
+      vat_amount: -1000,
+      total: -5000,
+      journal_entry_id: JE_ID,
+    })
+    const items = calls.find((c) => c.table === 'invoice_items' && c.method === 'insert')?.args[0]
+    expect(items).toEqual([expect.objectContaining({ credited_item_id: ITEM_UUID, quantity: -4, line_total: -4000, vat_amount: -1000 })])
+    expect(original).toMatchObject({ status: 'sent', remaining_amount: 7500 })
+  })
+
+  it('returns 400 INVOICE_CREDIT_QUANTITY_EXCEEDS_REMAINING above what is left of the row, writing nothing', async () => {
+    const { supabase, calls } = partialCreditSupabase()
+    mockServiceClient.mockReturnValue(supabase)
+
+    const res = await creditInvoice(
+      makeRequest(url(), { lines: [{ line_id: ITEM_UUID, quantity: 11 }] }),
+      detailParams(COMPANY_ID, INVOICE_ID),
+    )
+
+    expect(res.status).toBe(400)
+    const body = await res.json()
+    expect(body.error.code).toBe('INVOICE_CREDIT_QUANTITY_EXCEEDS_REMAINING')
+    expect(body.error.details).toMatchObject({ line_id: ITEM_UUID, requested: 11, remaining: 10 })
+    expect(writes(calls)).toEqual([])
+  })
+
+  it('returns 400 INVOICE_CREDIT_PARTIAL_NOT_SUPPORTED for a foreign-currency invoice, writing nothing', async () => {
+    const { supabase, calls } = partialCreditSupabase({ currency: 'EUR', exchange_rate: 11.5 })
+    mockServiceClient.mockReturnValue(supabase)
+
+    const res = await creditInvoice(
+      makeRequest(url(), { lines: [{ line_id: ITEM_UUID, quantity: 1 }] }),
+      detailParams(COMPANY_ID, INVOICE_ID),
+    )
+
+    expect(res.status).toBe(400)
+    const body = await res.json()
+    expect(body.error.code).toBe('INVOICE_CREDIT_PARTIAL_NOT_SUPPORTED')
+    expect(body.error.details).toMatchObject({ reason: 'foreign_currency' })
+    expect(writes(calls)).toEqual([])
+  })
+
+  it('returns 404 for a partial credit of a missing invoice', async () => {
+    mockServiceClient.mockReturnValue(
+      createTableMockSupabase({
+        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+        invoices: { data: null, error: null },
+      }).supabase,
+    )
+
+    const res = await creditInvoice(
+      makeRequest(url(), { lines: [{ line_id: ITEM_UUID, quantity: 1 }] }),
+      detailParams(COMPANY_ID, INVOICE_ID),
+    )
+
+    expect(res.status).toBe(404)
   })
 
   it('returns 401 when no bearer token is supplied', async () => {

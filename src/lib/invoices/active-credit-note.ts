@@ -1,22 +1,23 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { dbError } from '@/lib/errors/db-error'
-import { hasActiveCreditNote } from '@/lib/transactions/invoice-document-refusal'
+import { creditsCoverInvoice } from '@/lib/bookkeeping/invoice-open-amount'
 
 /**
- * Whether an active credit note stands against this invoice, read here so a
- * door cannot forget an embed. What counts as active is hasActiveCreditNote's.
- * Throws on a failed read: an unread credit note is not an absent one.
+ * Whether the active credit notes against this invoice credit it in full,
+ * read here so a door cannot forget an embed. What counts is
+ * creditsCoverInvoice's: a partial credit leaves the rest payable. Throws on
+ * a failed read: an unread credit note is not an absent one.
  */
-export async function invoiceHasActiveCreditNote(
+export async function invoiceCreditedInFull(
   supabase: SupabaseClient,
   companyId: string,
-  invoiceId: string,
+  invoice: { id: string; total?: number | string | null },
 ): Promise<boolean> {
   const { data, error } = await supabase
     .from('invoices')
-    .select('status, creation_complete')
+    .select('status, creation_complete, total')
     .eq('company_id', companyId)
-    .eq('credited_invoice_id', invoiceId)
+    .eq('credited_invoice_id', invoice.id)
   if (error) throw dbError(error)
-  return hasActiveCreditNote({ credit_notes: (data ?? []) as Array<{ status: string; creation_complete?: boolean | null }> })
+  return creditsCoverInvoice(invoice, (data ?? []) as Array<{ status: string; creation_complete?: boolean | null; total?: number | null }>)
 }

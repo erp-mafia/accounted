@@ -401,6 +401,23 @@ describe('gnubok_list_supplier_invoices: attest and "I banken" marks', () => {
   })
 })
 
+describe('gnubok_list_supplier_invoices: notes', () => {
+  it('projects the free note and returns it on each invoice, null when there is none', async () => {
+    const { supabase, enqueue, findCall } = createQueuedMockSupabase()
+    enqueue({
+      data: [invoiceRow({ notes: 'Betalningspåminnelse, inte en ny faktura' }), invoiceRow({ id: 'si-2', notes: null })],
+      count: 2,
+    })
+
+    const result = (await tool().execute({}, COMPANY, USER, supabase as never)) as ListResult
+
+    const [columns] = findCall('supplier_invoices', 'select') as [string]
+    expect(columns).toMatch(/\bnotes\b/)
+    expect(result.invoices[0]).toMatchObject({ notes: 'Betalningspåminnelse, inte en ny faktura' })
+    expect(result.invoices[1]).toMatchObject({ notes: null })
+  })
+})
+
 // crm#1282: the app showed two invoices as "I betalning" (an open bank
 // payment order, unsigned at the bank) while this listing said approved with
 // the full remaining_amount, so the agent could not tell what had happened.

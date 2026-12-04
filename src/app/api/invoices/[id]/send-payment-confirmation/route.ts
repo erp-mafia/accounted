@@ -138,6 +138,8 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       // (not_payable), so the confirmation never carries a pay-again code.
       pdfBuffer = (
         await renderInvoicePdfBuffer({
+          supabase,
+          companyId,
           invoice: invoice as Invoice,
           customer,
           items,

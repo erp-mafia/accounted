@@ -8,7 +8,7 @@ description: >-
   transactions and reconciliation, payroll (lön), VAT/moms and financial
   reports, SIE import/export, documents, webhooks. Covers auth with
   gnubok_sk_ API keys, conventions (dry-run, idempotency, cursor
-  pagination, scopes), and all 503 endpoints.
+  pagination, scopes), and all 506 endpoints.
 ---
 
 <!-- GENERATED FILE, do not edit. Source: lib/api/v1 registry + scripts/api-skill/overlays. Regenerate with `npm run apiskill:generate`. -->
@@ -225,7 +225,7 @@ call can undo it, e.g. invoice credit).
 
 ## Endpoint index
 
-API version `2026-05-12`, 503 operations. Paths are shown without
+API version `2026-05-12`, 506 operations. Paths are shown without
 their `/api/v1` prefix (full base URL: `https://app.accounted.se/api/v1`).
 
 ### Core (25)
@@ -371,7 +371,7 @@ POST /companies/{companyId}/tax-loss-carryforwards : Save one fiscal year of the
 GET /companies/{companyId}/tax-loss-carryforwards/{id} : One fiscal year of the underskottsregister, checked against the year before it [scope:reports:read risk:low idempotent]
 ```
 
-### Invoices (AR) (35)
+### Invoices (AR) (38)
 
 Full detail: [references/invoices.md](references/invoices.md)
 
@@ -385,6 +385,9 @@ POST /companies/{companyId}/invoices : Create a draft invoice, proforma, or deli
 GET /companies/{companyId}/invoices/{id} : Retrieve a single invoice by id [scope:invoices:read risk:low idempotent]
 PATCH /companies/{companyId}/invoices/{id} : Update a draft invoice (metadata fields, optionally replacing line items) [scope:invoices:draft risk:low idempotent dry-run reversible]
 DELETE /companies/{companyId}/invoices/{id} : Delete a draft invoice (hard delete if unnumbered, makulering if numbered) [scope:invoices:write risk:high idempotent dry-run]
+GET /companies/{companyId}/invoices/{id}/attachments : List the files emailed with a customer invoice after its PDF (its attachments), in the order they are sent [scope:invoices:read risk:low idempotent]
+POST /companies/{companyId}/invoices/{id}/attachments : Attach archived documents to a draft customer invoice, to be emailed with it after its PDF [scope:invoices:draft risk:low idempotent dry-run reversible]
+DELETE /companies/{companyId}/invoices/{id}/attachments/{documentId} : Take one attached file off a draft customer invoice before it is sent [scope:invoices:draft risk:low idempotent dry-run reversible]
 POST /companies/{companyId}/invoices/{id}/book : Book a sent customer invoice that was issued without a verifikat (the deferred Bokför step) [scope:invoices:write risk:high idempotent dry-run]
 POST /companies/{companyId}/invoices/{id}/cancel : Cancel (makulera) a quote or a proforma invoice [scope:invoices:write risk:low idempotent dry-run]
 GET /companies/{companyId}/invoices/{id}/collection : Read an invoice's collection case: stage, what the provider waits for, the actions it offers, amounts and timeline [scope:invoices:read risk:low idempotent]

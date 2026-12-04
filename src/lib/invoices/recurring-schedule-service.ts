@@ -1005,6 +1005,8 @@ async function sendInvoiceFromSchedule(
   // receive a "UTKAST" stamp.
   const renderableInvoice = { ...invoice, status: 'sent' as const }
   const { buffer: pdfBuffer } = await renderInvoicePdfBuffer({
+    supabase,
+    companyId,
     invoice: renderableInvoice,
     customer: invoice.customer,
     items,
