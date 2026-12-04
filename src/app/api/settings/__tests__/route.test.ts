@@ -1068,44 +1068,23 @@ describe('PUT /api/settings', () => {
     expect(findCall('company_settings', 'update')).toBeUndefined()
   })
 
-  // A sole trader's own GLN, its Peppol id when it sends (peppolSenderParticipant).
-  it('saves a GLN with spaces and hyphens dropped, and clears it sent empty', async () => {
+  // A sole trader's own GLN is its identity on the Peppol network: support
+  // sets it once it has checked the GLN is the firm's (lib/invoices/peppol-gln.ts).
+  it('never writes the GLN from a settings save', async () => {
     enqueueMany([
       { data: { entity_type: 'enskild_firma', onboarding_complete: true } }, // fetch oldSettings
-      { data: { id: 's1', peppol_gln: '7300010000001' } },                    // update ... returning
+      { data: { id: 's1', company_name: 'Firma' } },                          // update ... returning
       { data: null, count: 5 },                                               // deadlines count
     ])
-    const saved = await PUT(createMockRequest('/api/settings', {
-      method: 'PUT',
-      body: { peppol_gln: ' 730001-000000 1 ' },
-    }), { params: Promise.resolve({}) })
-    expect((await parseJsonResponse(saved)).status).toBe(200)
-    expect(findCall('company_settings', 'update')?.[0]).toEqual({ peppol_gln: '7300010000001' })
-
-    reset()
-    enqueueMany([
-      { data: { entity_type: 'enskild_firma', onboarding_complete: true } },
-      { data: { id: 's1', peppol_gln: null } },
-      { data: null, count: 5 },
-    ])
-    const cleared = await PUT(createMockRequest('/api/settings', {
-      method: 'PUT',
-      body: { peppol_gln: '' },
-    }), { params: Promise.resolve({}) })
-    expect((await parseJsonResponse(cleared)).status).toBe(200)
-    expect(findCall('company_settings', 'update')?.[0]).toEqual({ peppol_gln: null })
-  })
-
-  it('rejects a GLN whose check digit is wrong, before touching the table', async () => {
     const response = await PUT(createMockRequest('/api/settings', {
       method: 'PUT',
-      body: { peppol_gln: '7300010000002' },
+      body: { company_name: 'Firma', peppol_gln: '7300010000001' },
     }), { params: Promise.resolve({}) })
-    const { status, body } = await parseJsonResponse(response)
 
-    expect(status).toBe(400)
-    expect(JSON.stringify(body)).toContain('Ett GLN-nummer har 13 siffror')
-    expect(findCall('company_settings', 'update')).toBeUndefined()
+    expect((await parseJsonResponse(response)).status).toBe(200)
+    const update = findCall('company_settings', 'update')?.[0] as Record<string, unknown>
+    expect(update).toMatchObject({ company_name: 'Firma' })
+    expect(update.peppol_gln).toBeUndefined()
   })
 
   it('rejects invalid invoice recipients with otherwise valid payment accounts', async () => {

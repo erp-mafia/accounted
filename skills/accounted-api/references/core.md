@@ -707,7 +707,7 @@ Peppol is part of the paid plans. For a company on a paid plan (or a trial with 
 - A company that already has access answers 409 PEPPOL_ACCESS_ALREADY_ENABLED; receiving is switched on with POST /peppol/registration, a higher cap through support.
 - A company whose Peppol the operators switched off answers 403 PEPPOL_ACCESS_DISABLED: getting it back goes through support.
 - wants_receiving=true is for owners and admins (it publishes the company in the Peppol directory): a member key gets 403 FORBIDDEN.
-- A company that cannot send answers 422 with the code GET /peppol/registration reports in participant.code (PEPPOL_SENDER_GLN_REQUIRED for a sole trader without its own GLN: set peppol_gln with PATCH /settings first); nothing is recorded.
+- A company that cannot send answers 422 with the code GET /peppol/registration reports in participant.code (PEPPOL_SENDER_GLN_REQUIRED for a sole trader without its own GLN: the user sends it to support, which adds it once it has checked that it is the firm's); nothing is recorded.
 - wants_receiving=true for a company that cannot register to receive (a sole trader) answers 422 PEPPOL_REGISTRATION_PERSONAL_NUMBER; ask without it to switch on sending.
 - plan_required=true means nothing was switched on: tell the user Peppol needs a paid plan (Inställningar > Abonnemang); it switches on by itself once they pay.
 
@@ -785,7 +785,7 @@ Whether this environment has an access point and whether it supports receiving, 
 **Do not use for:** Sending (GET /invoices/{id}/peppol checks an invoice) or reading received e-invoices (they arrive in the invoice inbox).
 
 **Pitfalls:**
-- participant.ok=false with PEPPOL_SENDER_GLN_REQUIRED means a sole trader (its org number is the owner's personnummer) without its own GLN: it sends e-invoices with the GLN as Peppol id, set as peppol_gln with PATCH /settings. receiving_participant.ok=false with PEPPOL_REGISTRATION_PERSONAL_NUMBER means it cannot register to receive: that would publish the personnummer in the Peppol directory.
+- participant.ok=false with PEPPOL_SENDER_GLN_REQUIRED means a sole trader (its org number is the owner's personnummer) without its own GLN: it sends e-invoices with the GLN as Peppol id, which Accounted support adds (peppol_gln, read-only in GET /settings) once it has checked that the GLN is the firm's. receiving_participant.ok=false with PEPPOL_REGISTRATION_PERSONAL_NUMBER means it cannot register to receive: that would publish the personnummer in the Peppol directory.
 - registration.can_retry says whether registering again can help; a permanent verdict (e.g. CONNECTOR_PEPPOL_PARTICIPANT_TAKEN) needs support.
 - plan_required=true: the company has no Peppol yet and no paid plan. Peppol is switched on by itself within minutes of the company choosing a plan (or adding a card to its trial).
 
@@ -1623,7 +1623,6 @@ Request body:
   postal_code?: string,
   city?: string,
   registered_office?: string | null,
-  peppol_gln?: string | null,
   country?: string,
   phone?: string,
   email?: string | "",

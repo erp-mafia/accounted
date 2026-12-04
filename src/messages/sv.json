@@ -2605,7 +2605,6 @@
       "housework_type": "Skattereduktion",
       "active": "Aktiv",
       "registered_office": "Säte",
-      "peppol_gln": "GLN-nummer (Peppol)",
       "website": "Webbplats",
       "tax_contact_name": "Kontaktperson för skatt",
       "tax_contact_phone": "Telefon till kontaktperson för skatt",
@@ -5192,13 +5191,10 @@
     "access_enabled_send": "Aktiverat för att skicka e-fakturor.",
     "gln_label": "GLN-nummer",
     "gln_help": "Firmans eget GLN, 13 siffror, från GS1. En enskild firma skickar e-faktura via Peppol med GLN som Peppol-id i stället för personnumret.",
-    "gln_placeholder": "13 siffror",
-    "gln_note": "Används som avsändare när firman skickar e-faktura via Peppol. En enskild firma kan inte ta emot e-faktura via Peppol.",
-    "gln_save": "Spara",
-    "gln_saving": "Sparar…",
-    "gln_saved_title": "GLN sparat",
-    "gln_saved_description": "E-fakturor via Peppol skickas med det här GLN-numret som avsändare.",
-    "gln_save_failed_title": "Kunde inte spara GLN"
+    "gln_missing": "Inget GLN-nummer inlagt. Skicka firmans GLN till support, så kontrollerar vi att det är firmans och lägger in det.",
+    "gln_support_link": "Skicka GLN till support",
+    "gln_support_subject": "GLN för e-faktura via Peppol",
+    "gln_note": "Används som avsändare när firman skickar e-faktura via Peppol. En enskild firma kan inte ta emot e-faktura via Peppol."
   },
   "settings_self_billing": {
     "heading": "Självfakturor (inköp)",

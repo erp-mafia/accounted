@@ -61,7 +61,6 @@ export const GENERAL_SETTINGS_FIELDS = [
   'postal_code',
   'city',
   'registered_office',
-  'peppol_gln',
   'country',
   'phone',
   'email',
@@ -177,8 +176,12 @@ export const TAX_PROFILE_FIELDS = [
 /** settings.update-bookkeeping-lock: the company-wide lock. */
 export const BOOKKEEPING_LOCK_FIELDS = ['bookkeeping_locked_through', 'auto_lock_period_days'] as const
 
-/** Read-only in the resource: the legal identity and onboarding state. */
-const IDENTITY_FIELDS = ['entity_type', 'org_number', 'onboarding_complete'] as const
+/**
+ * Read-only in the resource: the legal identity and onboarding state, and the
+ * sole trader's GLN, which support sets once it has checked the GLN is the
+ * firm's (sending as a Peppol participant is an identity claim).
+ */
+const IDENTITY_FIELDS = ['entity_type', 'org_number', 'onboarding_complete', 'peppol_gln'] as const
 
 const RESOURCE_FIELDS = [
   ...IDENTITY_FIELDS,
@@ -235,7 +238,7 @@ const SettingsResource = z.object({
   org_number: nullableString.describe('The company org number. For an enskild firma it is the owner\'s personnummer and the last four digits are masked.'),
   onboarding_complete: nullableBoolean,
   contact_person: nullableString.describe('Default "Vår referens" on new invoices (column default_our_reference).'),
-  peppol_gln: nullableString.describe('The company\'s own GLN (13 digits). A company whose org number is the owner\'s personnummer (enskild firma) sends its Peppol e-invoices with it as its Peppol id (scheme 0088); null when none.'),
+  peppol_gln: nullableString.describe('The company\'s own GLN (13 digits). A company whose org number is the owner\'s personnummer (enskild firma) sends its Peppol e-invoices with it as its Peppol id (scheme 0088); null when none. Read-only: Accounted support sets it once it has checked that the GLN is the firm\'s.'),
   invoice_qr_mode: z
     .enum(INVOICE_QR_MODES)
     .nullable()

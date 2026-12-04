@@ -857,7 +857,7 @@ describe('generatePeppolBisBillingInvoice', () => {
       return input
     }
 
-    it('refuses an enskild firma without a GLN and says where to add one', () => {
+    it('refuses an enskild firma without a GLN and says how to get one added', () => {
       const result = generatePeppolBisBillingInvoice(soleTrader())
 
       expect(result.ok).toBe(false)
@@ -865,7 +865,7 @@ describe('generatePeppolBisBillingInvoice', () => {
       const issue = result.issues.find(({ code }) => code === 'SUPPLIER_ENTITY_TYPE_UNSUPPORTED')
       expect(issue?.field).toBe('company.peppol_gln')
       expect(issue?.messageSv).toBe(
-        'Enskild firma har ägarens personnummer som organisationsnummer och skickar därför e-faktura med ett eget GLN-nummer som Peppol-id. Lägg in firmans GLN under Inställningar > Kopplingar > E-faktura via Peppol.',
+        'Enskild firma har ägarens personnummer som organisationsnummer och skickar därför e-faktura med ett eget GLN-nummer som Peppol-id. Skicka firmans GLN till support, så kontrollerar vi att det är firmans och lägger in det.',
       )
       expect(issue?.messageEn).toMatch(/sends e-invoices with its own GLN as its Peppol id/)
       expect(`${issue?.messageSv} ${issue?.messageEn}`).not.toMatch(/aktiebolag|limited compan/i)

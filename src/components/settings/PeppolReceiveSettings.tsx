@@ -10,13 +10,10 @@ import { SupportLink } from '@/components/ui/support-link'
 import { useToast } from '@/components/ui/use-toast'
 import {
   SettingsGroup,
-  SettingsInput,
   SettingsRow,
   SettingsRowEnd,
   SettingsRowNote,
 } from '@/components/settings/SettingsRows'
-import { useSaveSettings } from '@/components/settings/use-save-settings'
-import { useCompany } from '@/contexts/CompanyContext'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
@@ -62,7 +59,11 @@ interface PeppolSettingsPayload {
   participant: PeppolParticipantView
   /** Whether it can also register to receive (a legal person only). */
   receiving_participant: PeppolParticipantView
-  /** The company's own GLN: its Peppol id when it sends, for a sole trader (`applicable`). */
+  /**
+   * The company's own GLN: its Peppol id when it sends, for a sole trader
+   * (`applicable`). Read-only here: support sets it once it has checked that
+   * the GLN is the firm's, since sending as a participant is an identity claim.
+   */
   sender_gln: { applicable: boolean; value: string | null }
   registration: PeppolRegistrationView | null
 }
@@ -88,10 +89,6 @@ export function PeppolReceiveSettings() {
   const locale = useLocale()
   const { toast } = useToast()
   const { canWrite } = useCanWrite()
-  const { role } = useCompany()
-  const saveSettings = useSaveSettings()
-  const [glnDraft, setGlnDraft] = useState('')
-  const [isSavingGln, setIsSavingGln] = useState(false)
   const [state, setState] = useState<PeppolSettingsPayload | null>(null)
   const [loadFailed, setLoadFailed] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
@@ -105,7 +102,6 @@ export function PeppolReceiveSettings() {
       const payload = (await response.json()) as { data?: PeppolSettingsPayload }
       if (!payload.data) throw new Error()
       setState(payload.data)
-      setGlnDraft(payload.data.sender_gln?.value ?? '')
       setLoadFailed(false)
     } catch {
       setLoadFailed(true)
@@ -137,11 +133,9 @@ export function PeppolReceiveSettings() {
   const receivingBlockedText = receivingBlocked
     ? registryText(state.receiving_participant.code ?? 'PEPPOL_REGISTRATION_PERSONAL_NUMBER', localeKey)
     : null
-  // A sole trader's own GLN, its Peppol id when it sends. Saved with the
-  // company settings, so owners and admins only, as every settings save.
+  // A sole trader's own GLN, its Peppol id when it sends.
   const glnApplicable = !!state?.sender_gln.applicable
-  const canEditGln = canWrite && (role === 'owner' || role === 'admin')
-  const glnChanged = glnDraft.replace(/[\s-]/g, '') !== (state?.sender_gln.value ?? '')
+  const gln = state?.sender_gln.value ?? null
   // Translated through the error registry; an unknown code falls back to the
   // generic registration failure text rather than leaking anything raw.
   const registrationErrorText = registration?.last_error_code && registration.status !== 'deregistered'
@@ -182,15 +176,6 @@ export function PeppolReceiveSettings() {
       setIsRequesting(false)
     }
   }, [load, localeKey, t, toast, wantsReceiving])
-
-  const saveGln = useCallback(async () => {
-    setIsSavingGln(true)
-    const saved = await saveSettings({ peppol_gln: glnDraft }, { failedTitle: t('gln_save_failed_title') })
-    setIsSavingGln(false)
-    if (!saved) return
-    toast({ title: t('gln_saved_title'), description: t('gln_saved_description') })
-    await load()
-  }, [glnDraft, load, saveSettings, t, toast])
 
   const toggleReceiving = useCallback(async (next: boolean) => {
     setIsSaving(true)
@@ -315,31 +300,21 @@ export function PeppolReceiveSettings() {
         </div>
       </SettingsRow>
 
-      {/* A sole trader sends as its own GLN, never as the personnummer: the
-          field comes first, since without it there is no access to ask for. */}
+      {/* A sole trader sends as its own GLN, never as the personnummer.
+          Support adds it once it has checked that the GLN is the firm's. */}
       {state !== null && transportAvailable && glnApplicable && (
-        <SettingsRow label={t('gln_label')} htmlFor="peppol-gln" help={t('gln_help')} align="baseline">
-          <div className="min-w-0 flex-1 space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <SettingsInput
-                id="peppol-gln"
-                inputMode="numeric"
-                autoComplete="off"
-                className="min-w-0 max-w-[16rem] flex-1 tabular-nums"
-                value={glnDraft}
-                onChange={(event) => setGlnDraft(event.target.value)}
-                placeholder={t('gln_placeholder')}
-                disabled={!canEditGln || isSavingGln}
-              />
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => void saveGln()}
-                disabled={!canEditGln || isSavingGln || !glnChanged}
-              >
-                {isSavingGln ? t('gln_saving') : t('gln_save')}
-              </Button>
-            </div>
+        <SettingsRow label={t('gln_label')} help={t('gln_help')} align="baseline">
+          <div className="min-w-0 flex-1 space-y-1 text-sm">
+            {gln ? (
+              <span className="block tabular-nums">{gln}</span>
+            ) : (
+              <SettingsRowNote className="block">
+                {t('gln_missing')}{' '}
+                <SupportLink variant="inline" className="text-xs" subject={t('gln_support_subject')}>
+                  {t('gln_support_link')}
+                </SupportLink>
+              </SettingsRowNote>
+            )}
             <SettingsRowNote className="block">{t('gln_note')}</SettingsRowNote>
           </div>
         </SettingsRow>

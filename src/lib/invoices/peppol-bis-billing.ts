@@ -268,8 +268,8 @@ function prepareParty(
     issues.push(role === 'supplier'
       ? validationIssue(
         'SUPPLIER_PARTICIPANT_IDENTIFIER_UNSUPPORTED', 'company.peppol_gln',
-        'Säljarens organisationsnummer är ett personnummer, så e-fakturan skickas med firmans eget GLN-nummer som Peppol-id. Lägg in GLN under Inställningar > Kopplingar > E-faktura via Peppol.',
-        "The seller's organisation number is a personal identity number, so the e-invoice is sent with the firm's own GLN as its Peppol id. Add the GLN under Settings > Connections > E-invoicing via Peppol.",
+        'Säljarens organisationsnummer är ett personnummer, så e-fakturan skickas med firmans eget GLN-nummer som Peppol-id. Skicka firmans GLN till support, så kontrollerar vi att det är firmans och lägger in det.',
+        "The seller's organisation number is a personal identity number, so the e-invoice is sent with the firm's own GLN as its Peppol id. Send the firm's GLN to support, and we check that it is the firm's and add it.",
       )
       : validationIssue(
         'BUYER_PARTICIPANT_IDENTIFIER_UNSUPPORTED', 'customer.org_number',
@@ -447,8 +447,8 @@ function prepareInvoice(input: PeppolInvoiceInput):
     const form = legalFormProfile(company.entity_type).label
     issues.push(validationIssue(
       'SUPPLIER_ENTITY_TYPE_UNSUPPORTED', 'company.peppol_gln',
-      `${form} har ägarens personnummer som organisationsnummer och skickar därför e-faktura med ett eget GLN-nummer som Peppol-id. Lägg in firmans GLN under Inställningar > Kopplingar > E-faktura via Peppol.`,
-      `The company's legal form (${form}) uses the owner's personal identity number as its organisation number, so it sends e-invoices with its own GLN as its Peppol id. Add the firm's GLN under Settings > Connections > E-invoicing via Peppol.`,
+      `${form} har ägarens personnummer som organisationsnummer och skickar därför e-faktura med ett eget GLN-nummer som Peppol-id. Skicka firmans GLN till support, så kontrollerar vi att det är firmans och lägger in det.`,
+      `The company's legal form (${form}) uses the owner's personal identity number as its organisation number, so it sends e-invoices with its own GLN as its Peppol id. Send the firm's GLN to support, and we check that it is the firm's and add it.`,
     ))
   }
 

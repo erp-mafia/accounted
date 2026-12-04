@@ -169,7 +169,6 @@ function toUpdatePayload(c: CompanySettingsChanges) {
     postal_code: c.postal_code,
     city: c.city,
     registered_office: c.registered_office,
-    peppol_gln: c.peppol_gln,
     country: c.country,
     f_skatt: c.f_skatt,
     vat_registered: c.vat_registered,
