@@ -7,6 +7,8 @@ export interface RenderSelfBillingPdfInput {
   items: SelfBillingPdfItem[]
   snapshot: SelfBillingSnapshot
   branding?: SelfBillingBranding
+  /** A draft not yet issued (#4105): stamped UTKAST, no number. */
+  draft?: boolean
 }
 
 /**

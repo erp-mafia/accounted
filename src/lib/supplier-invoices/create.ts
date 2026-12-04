@@ -227,7 +227,17 @@ export interface CreatedSupplierInvoice {
 }
 
 export type CreateSupplierInvoiceResult =
-  | { ok: true; dryRun: true; preview: CreateSupplierInvoicePreview }
+  | {
+      ok: true
+      dryRun: true
+      preview: CreateSupplierInvoicePreview
+      /**
+       * A self-billing invoice's parties as they would be frozen now, for a
+       * draft's preview document (#4105); null on any other invoice. Not in
+       * the preview: the v1 dry run answers the preview as it always did.
+       */
+      selfBillingSnapshot: SelfBillingSnapshot | null
+    }
   | CreatedSupplierInvoice
   | CreateSupplierInvoiceFailure
 
@@ -448,7 +458,16 @@ export async function createSupplierInvoice(
    * verifikat, a private payment or a självfaktura is refused before any
    * write, sequence number or document link.
    */
-  options: { dryRun?: boolean; registerOnly?: boolean } = {},
+  options: {
+    dryRun?: boolean
+    registerOnly?: boolean
+    /**
+     * The self-billing draft this registration issues (#4105). Stamped on the
+     * row in the same INSERT that draws the number; its unique index refuses
+     * a second invoice from the same draft (SI_SELF_BILL_DRAFT_ALREADY_ISSUED).
+     */
+    selfBillingDraftId?: string
+  } = {},
 ): Promise<CreateSupplierInvoiceResult> {
   const { supabase, companyId, userId, log } = ctx
   const dryRun = options.dryRun === true
@@ -925,6 +944,7 @@ export async function createSupplierInvoice(
         would_create_registration_journal_entry: booksOnRegistration || paidPrivately,
         verifikat: verifikat.verifikat,
       },
+      selfBillingSnapshot,
     }
   }
 
@@ -1003,6 +1023,9 @@ export async function createSupplierInvoice(
       is_self_billed: selfBilled,
       self_billing_agreement_ref: selfBillingAgreementRef,
       self_billing_snapshot: selfBillingSnapshot,
+      // Only the issue of a draft names one (#4105). Undefined is left out of
+      // the request body, so no other registration depends on the column.
+      self_billing_draft_id: selfBilled ? options.selfBillingDraftId : undefined,
       invoice_date: body.invoice_date,
       due_date: dueDate,
       delivery_date: body.delivery_date || null,
@@ -1593,6 +1616,12 @@ async function duplicateOrInsertFailure(
   const pgErr = invoiceError as { code?: string; message?: string } | null
   const isDuplicateNumber =
     pgErr?.code === '23505' && (pgErr.message || '').includes('idx_supplier_invoices_company_supplier_number')
+
+  // The draft was issued already (a retried claim, #4105): the INSERT that
+  // would have drawn a second number failed whole, so nothing was spent.
+  if (pgErr?.code === '23505' && (pgErr.message || '').includes('idx_supplier_invoices_self_billing_draft')) {
+    return { ok: false, code: 'SI_SELF_BILL_DRAFT_ALREADY_ISSUED' }
+  }
 
   // A self-billing invoice brings no number of its own: a clash on the
   // series-assigned one is a failure, not a duplicate of the caller's.

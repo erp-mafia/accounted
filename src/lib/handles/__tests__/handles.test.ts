@@ -53,6 +53,7 @@ describe('the prefix table (a public contract)', () => {
       business_event: 'bev',
       sie_import: 'sie',
       accrual_schedule: 'acs',
+      self_billing_draft: 'sbd',
     })
   })
 

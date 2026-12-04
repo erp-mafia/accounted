@@ -123,6 +123,13 @@ import {
   supplierInvoicesUpdateItemAccount,
 } from './supplier-invoice-actions'
 import {
+  selfBillingDraftsCreate,
+  selfBillingDraftsDelete,
+  selfBillingDraftsGet,
+  selfBillingDraftsIssue,
+  selfBillingDraftsList,
+} from './self-billing-drafts'
+import {
   expenseClaimsCreate,
   expenseClaimsDelete,
   expenseClaimsGet,
@@ -428,6 +435,12 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   supplierInvoicesUpdateItemAccount,
   supplierInvoicesChangeSupplier,
   supplierInvoicesMarkBankEntered,
+  // self-billing-drafts (#4105)
+  selfBillingDraftsList,
+  selfBillingDraftsGet,
+  selfBillingDraftsCreate,
+  selfBillingDraftsDelete,
+  selfBillingDraftsIssue,
   // expense-claims
   expenseClaimsList,
   expenseClaimsGet,

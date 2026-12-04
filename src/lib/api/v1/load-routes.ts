@@ -137,6 +137,10 @@ import '@/app/api/v1/companies/[companyId]/supplier-invoices/[id]/mark-paid/rout
 import '@/app/api/v1/companies/[companyId]/supplier-invoices/[id]/credit/route'
 // Självfaktura document (crm#1367).
 import '@/app/api/v1/companies/[companyId]/supplier-invoices/[id]/self-billing-pdf/route'
+import '@/app/api/v1/companies/[companyId]/supplier-invoices/self-billing-drafts/route'
+import '@/app/api/v1/companies/[companyId]/supplier-invoices/self-billing-drafts/[id]/route'
+import '@/app/api/v1/companies/[companyId]/supplier-invoices/self-billing-drafts/[id]/issue/route'
+import '@/app/api/v1/companies/[companyId]/supplier-invoices/self-billing-drafts/[id]/pdf/route'
 
 // Phase 5 PR-1: Payroll registers: employees + salary-runs CRUD.
 import '@/app/api/v1/companies/[companyId]/employees/route'

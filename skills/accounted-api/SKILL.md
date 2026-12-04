@@ -8,7 +8,7 @@ description: >-
   transactions and reconciliation, payroll (lön), VAT/moms and financial
   reports, SIE import/export, documents, webhooks. Covers auth with
   gnubok_sk_ API keys, conventions (dry-run, idempotency, cursor
-  pagination, scopes), and all 506 endpoints.
+  pagination, scopes), and all 512 endpoints.
 ---
 
 <!-- GENERATED FILE, do not edit. Source: lib/api/v1 registry + scripts/api-skill/overlays. Regenerate with `npm run apiskill:generate`. -->
@@ -225,7 +225,7 @@ call can undo it, e.g. invoice credit).
 
 ## Endpoint index
 
-API version `2026-05-12`, 506 operations. Paths are shown without
+API version `2026-05-12`, 512 operations. Paths are shown without
 their `/api/v1` prefix (full base URL: `https://app.accounted.se/api/v1`).
 
 ### Core (25)
@@ -432,7 +432,7 @@ POST /companies/{companyId}/customers/merge : Merge duplicate customers into one
 POST /companies/{companyId}/customers/merges/{mergeId}/undo : Undo a customer merge [scope:customers:write risk:medium idempotent dry-run reversible]
 ```
 
-### Suppliers (AP) (51)
+### Suppliers (AP) (57)
 
 Full detail: [references/suppliers.md](references/suppliers.md)
 
@@ -476,6 +476,12 @@ GET /companies/{companyId}/supplier-invoices/attest-policy : Read the company's 
 PUT /companies/{companyId}/supplier-invoices/attest-policy : Save the company's attest policy for supplier invoices [scope:suppliers:write risk:high idempotent dry-run reversible]
 POST /companies/{companyId}/supplier-invoices/attest-substitutes : Name a substitute for a supplier invoice attester for a period [scope:suppliers:write risk:high idempotent dry-run reversible]
 DELETE /companies/{companyId}/supplier-invoices/attest-substitutes/{id} : Remove a substitute for a supplier invoice attester [scope:suppliers:write risk:low idempotent dry-run]
+GET /companies/{companyId}/supplier-invoices/self-billing-drafts : List the self-billing drafts waiting to be issued [scope:suppliers:read risk:low idempotent]
+POST /companies/{companyId}/supplier-invoices/self-billing-drafts : Save a självfaktura as a draft, without a number, for a person to review and issue [scope:suppliers:register risk:low idempotent dry-run reversible]
+GET /companies/{companyId}/supplier-invoices/self-billing-drafts/{id} : Read one self-billing draft with the registration it holds [scope:suppliers:read risk:low idempotent]
+DELETE /companies/{companyId}/supplier-invoices/self-billing-drafts/{id} : Delete a self-billing draft. No number was drawn, so the series keeps no gap [scope:suppliers:register risk:low idempotent dry-run]
+POST /companies/{companyId}/supplier-invoices/self-billing-drafts/{id}/issue : Issue a self-billing draft: it takes its number from the series and is registered as a supplier invoice [scope:suppliers:write risk:medium idempotent dry-run]
+GET /companies/{companyId}/supplier-invoices/self-billing-drafts/{id}/pdf : Download the preview of a self-billing draft (stamped UTKAST) [scope:suppliers:read risk:low idempotent]
 GET /companies/{companyId}/supplier-payment-batches : List supplier payment batches (betalfiler), newest first, with settlement progress [scope:suppliers:read risk:low idempotent]
 POST /companies/{companyId}/supplier-payment-batches : Create a supplier payment file (betalfil: pain.001, or an LB file for Svea Bank) for one or more supplier invoices [scope:suppliers:write risk:high idempotent dry-run]
 GET /companies/{companyId}/supplier-payment-batches/{id} : Read one supplier payment batch (betalfil) with its lines and live settlement [scope:suppliers:read risk:low idempotent]
