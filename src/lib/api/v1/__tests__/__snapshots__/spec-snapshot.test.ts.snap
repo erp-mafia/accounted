@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`v1 spec snapshot > matches the recorded endpoint count > endpoint-count 1`] = `503`;
+exports[`v1 spec snapshot > matches the recorded endpoint count > endpoint-count 1`] = `506`;
 
 exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-keys 1`] = `
 [
@@ -24,6 +24,7 @@ exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-key
   "DELETE /api/v1/companies/:companyId/fiscal-periods/:id/arsredovisning/signatures/:signatureId",
   "DELETE /api/v1/companies/:companyId/inbox-items/:id",
   "DELETE /api/v1/companies/:companyId/invoices/:id",
+  "DELETE /api/v1/companies/:companyId/invoices/:id/attachments/:documentId",
   "DELETE /api/v1/companies/:companyId/invoices/:id/underlag/:documentId",
   "DELETE /api/v1/companies/:companyId/journal-entries/:id",
   "DELETE /api/v1/companies/:companyId/journal-entries/:id/no-document-required",
@@ -102,6 +103,7 @@ exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-key
   "GET /api/v1/companies/:companyId/inbox-items/removed",
   "GET /api/v1/companies/:companyId/invoices",
   "GET /api/v1/companies/:companyId/invoices/:id",
+  "GET /api/v1/companies/:companyId/invoices/:id/attachments",
   "GET /api/v1/companies/:companyId/invoices/:id/collection",
   "GET /api/v1/companies/:companyId/invoices/:id/pdf",
   "GET /api/v1/companies/:companyId/invoices/:id/peppol",
@@ -365,6 +367,7 @@ exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-key
   "POST /api/v1/companies/:companyId/inbox-items/:id/stamp",
   "POST /api/v1/companies/:companyId/inbox-items/:id/unmatch-transaction",
   "POST /api/v1/companies/:companyId/invoices",
+  "POST /api/v1/companies/:companyId/invoices/:id/attachments",
   "POST /api/v1/companies/:companyId/invoices/:id/book",
   "POST /api/v1/companies/:companyId/invoices/:id/cancel",
   "POST /api/v1/companies/:companyId/invoices/:id/collection",
@@ -522,7 +525,7 @@ exports[`v1 spec snapshot > matches the recorded module catalogue > endpoint-mod
   "expenses": 5,
   "import": 8,
   "inbox": 14,
-  "invoicing": 40,
+  "invoicing": 43,
   "ledger": 143,
   "parties": 1,
   "payments": 20,

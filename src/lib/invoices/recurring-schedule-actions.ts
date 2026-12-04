@@ -19,7 +19,11 @@
  *     effect (periodPlaceholderProblem);
  *   - a reactivation or a new day_of_month moves next_run_date to the next
  *     strictly future run, never today, so no edit sends an invoice the same
- *     hour; any other edit leaves it alone.
+ *     hour; any other edit leaves it alone;
+ *   - an end_date (the last day a run may create an invoice) is not before
+ *     the first run, and an active schedule's next run is not after it
+ *     (runDateAfterEnd): the hourly run pauses a schedule at its end, so an
+ *     active schedule past it would only pause at its next run date.
  *
  * The dashboard routes (app/api/invoices/recurring) keep their own envelope
  * and enforce the same rules with the same helpers (recurring-run-date,
@@ -34,7 +38,7 @@ import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { roundOre } from '@/lib/money'
 import { applyRecurringScheduleUpdate } from './apply-recurring-schedule-update'
 import { periodPlaceholderProblem } from './recurring-placeholders'
-import { runDateMatchesDayOfMonth } from './recurring-run-date'
+import { runDateAfterEnd, runDateMatchesDayOfMonth } from './recurring-run-date'
 import {
   computeInitialRunDate,
   computeNextRunDate,
@@ -122,6 +126,7 @@ export interface RecurringScheduleListed {
   currency: string
   auto_send: boolean
   next_run_date: string
+  end_date: string | null
   period_start: string | null
   last_run_at: string | null
   last_invoice_id: string | null
@@ -183,7 +188,7 @@ export async function listRecurringSchedules(
   let query = ctx.supabase
     .from('recurring_invoice_schedules')
     .select(
-      'id, name, status, customer_id, day_of_month, interval_months, send_hour, payment_terms_days, currency, auto_send, default_dimensions, next_run_date, period_start, last_run_at, last_invoice_id, last_run_warning, generated_count, customer:customers(name), items:recurring_invoice_schedule_items(*)',
+      'id, name, status, customer_id, day_of_month, interval_months, send_hour, payment_terms_days, currency, auto_send, default_dimensions, next_run_date, end_date, period_start, last_run_at, last_invoice_id, last_run_warning, generated_count, customer:customers(name), items:recurring_invoice_schedule_items(*)',
       { count: 'exact' },
     )
     .eq('company_id', ctx.companyId)
@@ -210,6 +215,7 @@ export async function listRecurringSchedules(
       currency: row.currency as string,
       auto_send: row.auto_send as boolean,
       next_run_date: row.next_run_date as string,
+      end_date: (row.end_date as string | null | undefined) ?? null,
       period_start: (row.period_start as string | null | undefined) ?? null,
       last_run_at: (row.last_run_at as string | null | undefined) ?? null,
       last_invoice_id: (row.last_invoice_id as string | null | undefined) ?? null,
@@ -246,6 +252,7 @@ export interface RecurringScheduleCreated {
   auto_send: boolean
   status: 'active'
   next_run_date: string
+  end_date: string | null
   item_count: number
 }
 
@@ -294,6 +301,14 @@ export async function createRecurringSchedule(
   }
 
   const nextRunDate = computeInitialRunDate(new Date(), input.day_of_month, input.start_date)
+  // A schedule that ends before its first run would never create an invoice.
+  if (runDateAfterEnd(nextRunDate, input.end_date)) {
+    return refused(
+      'end_date',
+      `Slutdatumet ${input.end_date} ligger före första körningen ${nextRunDate}: schemat skulle aldrig skapa någon faktura. Välj ett senare slutdatum, eller ta bort det.`,
+      `end_date ${input.end_date} is before the first run ${nextRunDate}: the schedule would never create an invoice. Pick a later end_date or leave it out.`,
+    )
+  }
   if (dryRun) {
     // auto_send stands in the preview: a schedule that sends by itself is
     // outbound customer email that never sees an approval again.
@@ -311,6 +326,7 @@ export async function createRecurringSchedule(
         currency: input.currency,
         auto_send: input.auto_send,
         projected_first_run_date: nextRunDate,
+        end_date: input.end_date ?? null,
         monthly_total_excl_vat: totalExclVat(input.items),
         items: input.items,
         ...(input.default_dimensions && Object.keys(input.default_dimensions).length > 0
@@ -356,6 +372,7 @@ export async function createRecurringSchedule(
       auto_send: input.auto_send,
       status: 'active',
       next_run_date: nextRunDate,
+      end_date: input.end_date ?? null,
       item_count: itemRows.length,
     },
   }
@@ -388,6 +405,7 @@ const CHANGE_FIELDS = [
   'auto_send',
   'status',
   'next_run_date',
+  'end_date',
   'default_dimensions',
   'items',
 ] as const
@@ -418,6 +436,7 @@ interface CurrentSchedule {
   auto_send: boolean
   default_dimensions: Record<string, string> | null
   next_run_date: string
+  end_date: string | null
   customer: { name?: string | null; email?: string | null } | null
   items: Array<Record<string, unknown>> | null
 }
@@ -441,7 +460,7 @@ export async function updateRecurringSchedule(
   const { data, error } = await supabase
     .from('recurring_invoice_schedules')
     .select(
-      'id, name, status, customer_id, day_of_month, interval_months, send_hour, payment_terms_days, currency, your_reference, our_reference, notes, period_start, auto_send, default_dimensions, next_run_date, customer:customers(name, email), items:recurring_invoice_schedule_items(*)',
+      'id, name, status, customer_id, day_of_month, interval_months, send_hour, payment_terms_days, currency, your_reference, our_reference, notes, period_start, auto_send, default_dimensions, next_run_date, end_date, customer:customers(name, email), items:recurring_invoice_schedule_items(*)',
     )
     .eq('id', scheduleId)
     .eq('company_id', companyId)
@@ -545,6 +564,20 @@ export async function updateRecurringSchedule(
     if (reactivating) updateRow.last_run_warning = null
   }
 
+  // An active schedule runs up to its end date and no further: one whose next
+  // run would already be past it would create nothing more, so the change is
+  // refused instead of leaving the run to pause it on that date.
+  const effectiveStatus = fieldChanges.status ?? current.status
+  const effectiveNextRun = (updateRow.next_run_date as string | undefined) ?? current.next_run_date
+  const effectiveEndDate = fieldChanges.end_date !== undefined ? fieldChanges.end_date : (current.end_date ?? null)
+  if (effectiveStatus === 'active' && runDateAfterEnd(effectiveNextRun, effectiveEndDate)) {
+    return refused(
+      'end_date',
+      `Slutdatumet ${effectiveEndDate} ligger före nästa körning ${effectiveNextRun}: ett aktivt schema skulle inte skapa fler fakturor. Välj ett senare slutdatum, ta bort det, eller pausa schemat.`,
+      `end_date ${effectiveEndDate} is before the next run ${effectiveNextRun}: an active schedule would create no more invoices. Pick a later end_date, set it to null, or pause the schedule.`,
+    )
+  }
+
   if (dryRun) {
     const currentItems = orderedItems(current)
     const currentPreview = {
@@ -564,6 +597,7 @@ export async function updateRecurringSchedule(
       auto_send: current.auto_send,
       default_dimensions: current.default_dimensions ?? {},
       next_run_date: current.next_run_date,
+      end_date: current.end_date ?? null,
       items: currentItems,
     }
     return {
