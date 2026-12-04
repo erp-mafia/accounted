@@ -225,6 +225,12 @@ function creditItemsFor(creditNoteId: string, items: SupplierInvoiceItem[]) {
     // The self-assessed RC rate, so the credit reverses fiktiv moms at the
     // rate the original was booked at.
     reverse_charge_rate: item.reverse_charge_rate ?? null,
+    // The share of that fiktiv moms the original deducted, when it has one,
+    // so the credit note's own rows tell the same (a kontantmetod carry books
+    // from them). Named only when stored, as on every insert of a row.
+    ...(item.reverse_charge_deduction_share != null
+      ? { reverse_charge_deduction_share: item.reverse_charge_deduction_share }
+      : {}),
     // Display parity: the journal reversal reads the ORIGINAL items, so the
     // 7533/2514 swap and the dimension cells are right either way.
     apply_slp: item.apply_slp ?? false,

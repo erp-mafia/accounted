@@ -1786,6 +1786,12 @@ export interface SupplierInvoiceItem {
   // for non-RC lines. The supplier charges no VAT so vat_rate stays 0; this
   // rate drives the fiktiv-moms + basbelopp booking. See the booking engine.
   reverse_charge_rate: number | null
+  // Begränsat avdrag under omvänd skattskyldighet: the share (0 to below 1)
+  // of the row's fiktiv moms the company deducts on 2645/2647; the output
+  // moms stays whole and the rest is cost on the row's account. Null (or
+  // absent, pre-migration fixtures) deducts all of it. Only read on a
+  // reverse-charge invoice (reverseChargeDeductionShareOf).
+  reverse_charge_deduction_share?: number | null
 
   // Periodisering: when set, the registration entry debits
   // accrual_balance_account instead of account_number, and an

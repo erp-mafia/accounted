@@ -13,6 +13,8 @@ import { isPersonPayer, type PayerChoice } from '@/lib/expenses/payer'
 import { supplierInvoiceEditorAmounts } from './editor-amounts'
 import { bookLimitedDeduction, limitedDeductionApplies } from './limited-deduction'
 import { reverseChargeRateOf } from './reverse-charge-rate'
+import { reverseChargeDeductionRowConflict } from '@/lib/bookkeeping/supplier-invoice-registration-lines'
+import type { ChartVatTreatments } from '@/lib/bookkeeping/vat-entries'
 import type { StatedRateVat } from '@/lib/vat/document-vat'
 import type { SupplierInvoiceReverseChargeKind, VatTreatment } from '@/types'
 
@@ -140,6 +142,32 @@ export interface BuildSupplierInvoicePayloadOptions {
    * it, so the registration books the moms the invoice states (crm#1367).
    */
   statedVat?: StatedRateVat[] | null
+  /**
+   * The company's momskoder. Under reverse charge a row's deduction share is
+   * sent only where the registration books it
+   * (reverseChargeDeductionRowConflict); without them every share is sent and
+   * the API refuses one it cannot book.
+   */
+  chartVatTreatments?: ChartVatTreatments
+}
+
+/**
+ * Under reverse charge: the share of a row's self-assessed moms the person
+ * deducts (the row's vat_deduction_share, the panel the editor shows for a
+ * domestic row too), as the API takes it. Undefined for all of it, and for a
+ * row the registration cannot book a share on.
+ */
+export function reverseChargeDeductionShareToSend(
+  item: SupplierInvoiceLineItem,
+  currency: string,
+  chart: ChartVatTreatments | undefined,
+): number | undefined {
+  const share = item.vat_deduction_share
+  if (share == null || !(share < 1)) return undefined
+  if (chart && reverseChargeDeductionRowConflict({ account_number: item.account_number, line_total: item.amount, vat_rate: 0 }, chart, currency)) {
+    return undefined
+  }
+  return Math.max(share, 0)
 }
 
 /**
@@ -164,7 +192,11 @@ export function buildSupplierInvoicePayload(
 ) {
   const { inboxItemId, uploadedDocumentId, oreRounding, defaultDims, canUseAccrual, euSupplier } = opts
   // A row with begränsat momsavdrag books its non-deductible moms as cost.
-  const bookedItems = bookLimitedDeduction(data.items, limitedDeductionApplies(data)).items
+  // Under reverse charge the row stays the supplier's net and the share
+  // travels on its own (reverseChargeDeductionShareToSend).
+  const bookedItems = data.reverse_charge
+    ? data.items
+    : bookLimitedDeduction(data.items, limitedDeductionApplies(data)).items
   // The treatment is the invoice's, from its own rows: a row with no
   // deductible moms books at 0 %, but the supplier still charged moms.
   const vatTreatment = inferVatTreatment(data.items, data.reverse_charge)
@@ -173,6 +205,9 @@ export function buildSupplierInvoicePayload(
     bookedItems, data.currency, data.reverse_charge, oreRounding, statedVat,
   )
   const items: SupplierInvoiceLineItem[] = roundingItem ? [...bookedItems, roundingItem] : bookedItems
+  const reverseChargeShares = items.map((item) =>
+    data.reverse_charge ? reverseChargeDeductionShareToSend(item, data.currency, opts.chartVatTreatments) : undefined,
+  )
   const paidByPerson = isPersonPayer(data.payer)
   // When paid privately, due_date is irrelevant: but the API still requires
   // a YYYY-MM-DD value. Default to invoice_date so the field passes validation.
@@ -219,7 +254,7 @@ export function buildSupplierInvoicePayload(
     ...(statedVat && statedVatAccepted
       ? { vat_breakdown: statedVat.map((entry) => ({ vat_rate: entry.rate, vat_amount: entry.vatAmount })) }
       : {}),
-    items: items.map((item) => ({
+    items: items.map((item, index) => ({
       description: item.description,
       amount: item.amount,
       account_number: item.account_number,
@@ -228,6 +263,9 @@ export function buildSupplierInvoicePayload(
       // API refuses: a row without a valid one sends its default).
       vat_rate: data.reverse_charge ? 0 : item.vat_rate,
       reverse_charge_rate: data.reverse_charge ? reverseChargeRateOf(item) : undefined,
+      // Begränsat avdrag under omvänd skattskyldighet: the share of the
+      // row's self-assessed moms deducted on 2645/2647.
+      ...(reverseChargeShares[index] !== undefined ? { reverse_charge_deduction_share: reverseChargeShares[index] } : {}),
       // The deductible part of the row's moms (begränsat momsavdrag).
       ...(!data.reverse_charge && item.vat_amount != null ? { vat_amount: item.vat_amount } : {}),
       // Periodisering: only sent when the row has a complete period AND the

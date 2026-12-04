@@ -109,6 +109,7 @@ export type SupplierInvoiceBookingItem = Pick<
   | 'vat_rate'
   | 'vat_amount'
   | 'reverse_charge_rate'
+  | 'reverse_charge_deduction_share'
   | 'accrual_period_start'
   | 'accrual_period_end'
   | 'accrual_balance_account'
@@ -266,6 +267,16 @@ export function inputVatLines(
   return lines
 }
 
+/** One self-assessed rate of a reverse-charge invoice (groupReverseChargeByRate). */
+export interface ReverseChargeRateGroup<T> {
+  /** The rows' summed base in SEK. */
+  base: number
+  /** The part of `base` that takes the basis pair. */
+  basisBase: number
+  /** The rows that deduct only part of their fiktiv moms, with their SEK base and share. */
+  limited: Array<{ item: T; baseSek: number; share: number }>
+}
+
 /**
  * Group items by their self-assessed reverse-charge rate and sum, per rate,
  * the base (line_total in SEK) and the part of it that needs the basis pair.
@@ -286,6 +297,14 @@ export function inputVatLines(
  * buyer self-assesses at 25% (huvudregeln) or the explicit per-item
  * reverse_charge_rate. Without this a 0%-rate RC line would key on rate 0 and
  * the `rate > 0` guard of the callers would skip its VAT lines.
+ *
+ * A row with a deduction share (reverseChargeDeductionShareOf) is listed in
+ * its group's `limited`, with its SEK base, when it can carry one: a purchase
+ * (base above 0) on a cost account that takes the basis pair. A row on an
+ * account that reports ruta 20-24 itself has no cost account beside it for
+ * the moms it does not deduct (that account's box would read it as
+ * purchase), so every door refuses the share there
+ * (reverseChargeDeductionRefusal) and it is not read here either.
  */
 export function groupReverseChargeByRate<T extends SupplierInvoiceBookingItem>(
   items: T[],
@@ -293,18 +312,116 @@ export function groupReverseChargeByRate<T extends SupplierInvoiceBookingItem>(
   bookedAccount: (item: T) => string,
   currency: string,
   exchangeRate: number | null,
-): Map<number, { base: number; basisBase: number }> {
-  const byRate = new Map<number, { base: number; basisBase: number }>()
+): Map<number, ReverseChargeRateGroup<T>> {
+  const byRate = new Map<number, ReverseChargeRateGroup<T>>()
   for (const item of items) {
     if (isSupplierInvoiceRoundingItem(item, item.line_total, currency)) continue
     const { rate, basisPair } = reverseChargeOnAccount(bookedAccount(item), resolveReverseChargeRate(item), chart)
     const baseSek = toSekOrThrow(item.line_total, currency, exchangeRate)
-    const group = byRate.get(rate) ?? { base: 0, basisBase: 0 }
+    const group = byRate.get(rate) ?? { base: 0, basisBase: 0, limited: [] }
     group.base += baseSek
     if (basisPair) group.basisBase += baseSek
+    const share = reverseChargeDeductionShareOf(item)
+    if (share !== null && basisPair && baseSek > 0) group.limited.push({ item, baseSek, share })
     byRate.set(rate, group)
   }
   return byRate
+}
+
+/**
+ * The share of a reverse-charge row's fiktiv moms the company deducts
+ * (reverse_charge_deduction_share), or null when it deducts all of it: no
+ * share, one that does not parse, or 1 and above. Below 0 reads as 0.
+ * PostgREST can serialise the numeric column as a string.
+ */
+export function reverseChargeDeductionShareOf(
+  item: Pick<SupplierInvoiceBookingItem, 'reverse_charge_deduction_share'>,
+): number | null {
+  const raw = item.reverse_charge_deduction_share
+  if (raw == null) return null
+  const share = Number(raw)
+  if (!Number.isFinite(share) || share >= 1) return null
+  return Math.max(share, 0)
+}
+
+/** Why a reverse-charge row cannot deduct only part of its fiktiv moms. */
+export type ReverseChargeDeductionRowConflict =
+  /** A rabatt row, a zero row or the öresavrundning: nothing bought, no moms of its own to split. */
+  | 'not_a_purchase'
+  /** The row's account reports ruta 20-24 itself: the moms not deducted has no cost account beside it. */
+  | 'box_account'
+
+/**
+ * Whether a reverse-charge row can carry a deduction share: the rule
+ * groupReverseChargeByRate books by, for the doors that refuse a share it
+ * would not book (and the editor, which only offers one where it books).
+ * Null when it can. `chart` is the company's momskoder.
+ */
+export function reverseChargeDeductionRowConflict(
+  item: Pick<SupplierInvoiceBookingItem, 'account_number' | 'line_total' | 'vat_rate'>,
+  chart: ChartVatTreatments,
+  currency: string,
+): ReverseChargeDeductionRowConflict | null {
+  const amount = Number(item.line_total)
+  if (!(amount > 0) || isSupplierInvoiceRoundingItem({ account_number: item.account_number, vat_rate: Number(item.vat_rate ?? 0) }, amount, currency)) {
+    return 'not_a_purchase'
+  }
+  return reverseChargeOnAccount(item.account_number, 0.25, chart).basisPair ? null : 'box_account'
+}
+
+/** What a limited deduction under reverse charge moves to cost. */
+export interface ReverseChargeNonDeductibleVat<T> {
+  /** Per row, in SEK: the fiktiv moms it does not deduct, booked on its cost account. */
+  byItem: Map<T, number>
+  /** Per self-assessed rate, in SEK: the sum of byItem, the part the input leg (2645|2647) leaves out. */
+  byRate: Map<number, number>
+}
+
+/**
+ * Begränsat avdrag under omvänd skattskyldighet (ML 2023:200 13 kap. 29 §;
+ * Skatteverket: the self-assessed moms is deducted "helt eller delvis" in
+ * ruta 48, the output moms is reported whole in ruta 30-32). Per row the
+ * fiktiv moms is the row's base at the group's rate (netVat), the deducted
+ * part that moms times the share to the öre (as deductibleRowVat books a
+ * domestic row), and the rest is the row's non-deductible moms.
+ *
+ * The group's fiktiv moms is computed on its summed base and the rows' on
+ * their own, so they can differ by an öre: when the rows' non-deductible
+ * moms adds up to more than the group's moms (everything non-deductible,
+ * each row rounded up), the largest row gives the difference back, so the
+ * input leg never goes below 0 and the verifikat balances to the öre. A
+ * group whose base is not above 0 books no reverse-charge lines at all
+ * (supplierInvoiceRowLines), and so nothing here.
+ */
+export function reverseChargeNonDeductibleVat<T>(
+  groups: ReadonlyMap<number, ReverseChargeRateGroup<T>>,
+): ReverseChargeNonDeductibleVat<T> {
+  const byItem = new Map<T, number>()
+  const byRate = new Map<number, number>()
+  for (const [rate, group] of groups) {
+    if (!(rate > 0) || !(group.base > 0) || group.limited.length === 0) continue
+    const groupVat = netVat(group.base, rate)
+    const rows = group.limited.map(({ item, baseSek, share }) => {
+      const rowVat = netVat(baseSek, rate)
+      const deducted = Math.min(Math.max(roundOre(rowVat * share), 0), rowVat)
+      return { item, nonDeductible: roundOre(rowVat - deducted) }
+    })
+    let excess = roundOre(rows.reduce((sum, row) => sum + row.nonDeductible, 0) - groupVat)
+    for (const row of [...rows].sort((a, b) => b.nonDeductible - a.nonDeductible)) {
+      if (excess <= 0) break
+      const giveBack = Math.min(excess, row.nonDeductible)
+      row.nonDeductible = roundOre(row.nonDeductible - giveBack)
+      excess = roundOre(excess - giveBack)
+    }
+    let total = 0
+    for (const row of rows) {
+      if (row.nonDeductible === 0) continue
+      byItem.set(row.item, roundOre((byItem.get(row.item) ?? 0) + row.nonDeductible))
+      total = roundOre(total + row.nonDeductible)
+    }
+    if (total !== 0) byRate.set(rate, total)
+  }
+  return { byItem, byRate }
 }
 
 /**
@@ -409,6 +526,18 @@ export function supplierInvoiceRowLines(
   // default; every other line (VAT, RC/basis, 2440) carries the default only.
   const defaultDimensions = coerceDimensionsBag(header.default_dimensions)
 
+  // Reverse charge: the fiktiv moms per self-assessed rate, read first so a
+  // row that deducts only part of it (reverseChargeNonDeductibleVat) carries
+  // the rest on its own cost line below.
+  const reverseCharge = isSupplierInvoiceReverseCharge(header, supplierType)
+  if (reverseCharge && !chart) {
+    throw new Error('supplierInvoiceRowLines: a reverse-charge invoice needs the company momskoder (fetchChartVatTreatments)')
+  }
+  const rcByRate = reverseCharge && chart
+    ? groupReverseChargeByRate(items, chart, bookingAccount, header.currency, header.exchange_rate)
+    : null
+  const rcNonDeductible = rcByRate ? reverseChargeNonDeductibleVat(rcByRate) : null
+
   // Aggregate expense amounts by (account, dimensions) and convert to SEK.
   // Periodiserade lines book their net to the 17xx/29xx interim account instead
   // of the cost account (resolveBookingAccount); VAT and 2440 are untouched:
@@ -416,7 +545,8 @@ export function supplierInvoiceRowLines(
   const expenseBuckets = groupExpenseBuckets(
     items,
     bookingAccount,
-    (item) => toSekOrThrow(item.line_total, header.currency, header.exchange_rate),
+    (item) =>
+      toSekOrThrow(item.line_total, header.currency, header.exchange_rate) + (rcNonDeductible?.byItem.get(item) ?? 0),
     defaultDimensions
   )
 
@@ -432,7 +562,7 @@ export function supplierInvoiceRowLines(
     })
   }
 
-  if (isSupplierInvoiceReverseCharge(header, supplierType)) {
+  if (rcByRate) {
     // Reverse charge: fiktiv moms entries per rate group
     // Domestic (byggtjänster etc.): 2647/26x4, EU/non-EU: 2645/26x4
     //
@@ -455,14 +585,9 @@ export function supplierInvoiceRowLines(
     // Drive iteration off the basis (line_total per rate), not stored
     // vat_amount: fiktiv moms is always statutory base × rate. This keeps
     // RC immune to per-line manual VAT overrides (which only make sense for
-    // domestic deductible-VAT adjustments).
-    if (!chart) {
-      throw new Error('supplierInvoiceRowLines: a reverse-charge invoice needs the company momskoder (fetchChartVatTreatments)')
-    }
-    const rcByRate = groupReverseChargeByRate(
-      items, chart, bookingAccount,
-      header.currency, header.exchange_rate,
-    )
+    // domestic deductible-VAT adjustments). A limited deduction is a share of
+    // the fiktiv moms instead (reverse_charge_deduction_share): the input leg
+    // leaves out what the rows moved to their cost lines above.
     const rcSupplierType = supplierType as 'eu_business' | 'non_eu_business' | 'swedish_business'
     for (const [rate, { base, basisBase }] of rcByRate) {
       if (rate > 0 && base > 0) {
@@ -471,6 +596,7 @@ export function supplierInvoiceRowLines(
           rate,
           kind: supplierInvoiceReverseChargeKind(rcSupplierType, header.reverse_charge_kind),
           basisBase,
+          nonDeductibleVat: rcNonDeductible?.byRate.get(rate) ?? 0,
         })
         lines.push(...rcLines.map((l) => ({ ...l, dimensions: defaultDimensions })))
       }

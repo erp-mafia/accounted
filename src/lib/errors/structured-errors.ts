@@ -7902,9 +7902,21 @@ export const SI_CREATE_INVALID_INPUT_REASONS = {
   },
   limited_deduction_without_seller_vat: {
     message_sv:
-      'Begränsat momsavdrag gäller bara avdragsgill moms som leverantören tagit ut, inte när företaget saknar momsregistrering eller köpet har omvänd skattskyldighet, är momsfritt eller är export.',
+      'Begränsat momsavdrag gäller bara moms som företaget får dra av: inte när företaget saknar momsregistrering, och inte när köpet är momsfritt eller export.',
     message_en:
-      'vat_deduction_share only applies to deductible Swedish moms the supplier charged: not for a company outside the VAT register, nor under reverse charge, exempt or export. Omit it.',
+      'vat_deduction_share only applies to moms the company may deduct: not for a company outside the VAT register, nor on an exempt or export purchase. Omit it.',
+  },
+  reverse_charge_deduction_share_without_reverse_charge: {
+    message_sv:
+      'Avdragsandelen för omvänd skattskyldighet anges bara på en faktura med omvänd skattskyldighet. Är det moms som leverantören tagit ut, ange den avdragsgilla momsen på raden i stället.',
+    message_en:
+      "reverse_charge_deduction_share is only accepted on a reverse-charge invoice. For moms the supplier charged, send the deductible part as the line's vat_amount instead.",
+  },
+  reverse_charge_deduction_share_row: {
+    message_sv:
+      'Avdragsandelen kan bara anges på en inköpsrad med ett belopp över noll, på ett kostnadskonto som inte själv redovisar köpet i ruta 20-24. Bokför raden på ett vanligt kostnadskonto och försök igen.',
+    message_en:
+      'reverse_charge_deduction_share needs a purchase line (amount above 0) on a cost account that does not itself report the purchase in box 20-24 (details.why: not_a_purchase or box_account): book the line on an ordinary cost account.',
   },
   limited_deduction_line_without_vat: {
     message_sv: 'Begränsat momsavdrag kan bara anges på en fakturarad med svensk moms. Kontrollera radnumret och radens momssats.',

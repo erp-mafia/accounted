@@ -92,6 +92,8 @@ function makeMock(opts: {
   settingsRead?: { data: unknown; error: unknown }
   /** When set, company_attest_policies answers this read (the attest policy); no row otherwise. */
   attestPolicyRead?: { data: unknown; error: unknown }
+  /** The kontoplan's momskoder chart_of_accounts serves (fetchChartVatTreatments); none otherwise. */
+  chart?: Array<{ account_number: string; default_vat_treatment: string | null; default_vat_rate: number | null }>
 }) {
   const inboxResult = { data: opts.inbox ?? null, error: opts.inbox ? null : { message: 'not found' } }
   const supplierByOrgResult = { data: opts.supplierByOrg ?? null, error: null }
@@ -212,6 +214,9 @@ function makeMock(opts: {
       }
       if (table === 'company_attest_policies') {
         return staticChain(opts.attestPolicyRead ?? { data: null, error: null })
+      }
+      if (table === 'chart_of_accounts') {
+        return staticChain({ data: opts.chart ?? [], error: null })
       }
       if (table === 'dimensions' && opts.dimensions) {
         return staticChain({ data: opts.dimensions.registry ?? [], error: null })
@@ -2647,13 +2652,60 @@ describe('gnubok_create_supplier_invoice_from_inbox: begränsat momsavdrag per l
       .rejects.toThrow(/from 0 to 1/)
   })
 
-  it('refuses a share under reverse charge, where the seller charges no deductible moms', async () => {
+  it('under reverse charge stages the share of the self-assessed moms on the line, which keeps its net', async () => {
+    const { result, params } = await stage(
+      [{ ...accounts[0], vat_deduction_share: 0.4 }, accounts[1], accounts[2]],
+      { vat_treatment_override: 'reverse_charge' },
+    )
+    expect(result.staged).toBe(true)
+    const items = params.items as Array<{ line_total: number; vat_amount: number; reverse_charge_deduction_share?: number; vat_deduction_share?: number }>
+    // The fiktiv moms is computed on the net, so the line stays the supplier's net.
+    expect(items[0]).toMatchObject({ line_total: 14055, vat_amount: 0, reverse_charge_deduction_share: 0.4 })
+    expect(items[0].vat_deduction_share).toBeUndefined()
+    expect(items[1].reverse_charge_deduction_share).toBeUndefined()
+    expect(result.preview.reverse_charge_deduction).toMatchObject({ lines: [{ line_number: 1, share: 0.4 }] })
+    expect(result.preview.limited_vat_deduction).toBeUndefined()
+
+    // What the approval commits: the share goes in as the API takes it.
+    const conversion = stagedConversion(params as unknown as Record<string, unknown>)
+    expect(conversion.ok).toBe(true)
+    if (conversion.ok) {
+      expect(conversion.body.reverse_charge).toBe(true)
+      expect(conversion.body.items[0]).toMatchObject({ quantity: 1, unit_price: 14055, vat_rate: 0, reverse_charge_deduction_share: 0.4 })
+      expect(conversion.body.items[1]).not.toHaveProperty('reverse_charge_deduction_share')
+    }
+  })
+
+  it('under reverse charge a share of 1 is all of it: nothing is staged', async () => {
+    const { params } = await stage(
+      [{ ...accounts[0], vat_deduction_share: 1 }, accounts[1], accounts[2]],
+      { vat_treatment_override: 'reverse_charge' },
+    )
+    expect((params.items[0] as Record<string, unknown>).reverse_charge_deduction_share).toBeUndefined()
+  })
+
+  it('under reverse charge refuses a share on a line whose account reports ruta 20-24 itself', async () => {
     const err = await stage(
-      [{ ...accounts[0], vat_deduction_share: 0.5 }, accounts[1], accounts[2]],
+      [{ line_number: 1, account_number: '4535', vat_deduction_share: 0.5 }, accounts[1], accounts[2]],
       { vat_treatment_override: 'reverse_charge' },
     ).catch((e: unknown) => e)
-    expect((err as Error).message).toMatch(/omvänd skattskyldighet/)
-    // The person the agent relays to reads why, not the generic sentence.
+    expect((err as Error).message).toMatch(/line 1: its account 4535 reports the purchase in ruta 20-24 itself/)
+    expect(getStructuredError(err).message_sv).toBe(SI_CREATE_INVALID_INPUT_REASONS.reverse_charge_deduction_share_row.message_sv)
+  })
+
+  it('under reverse charge refuses a share on a line the invoice does not have', async () => {
+    await expect(stage(
+      [...accounts, { line_number: 4, vat_deduction_share: 0.5 }],
+      { vat_treatment_override: 'reverse_charge' },
+    )).rejects.toThrow(/line 4: the invoice has no such line or it buys nothing/)
+  })
+
+  it('refuses a share on an export invoice, where no seller moms is deductible', async () => {
+    const err = await stage(
+      [{ ...accounts[0], vat_deduction_share: 0.5 }, accounts[1], accounts[2]],
+      { vat_treatment_override: 'export' },
+    ).catch((e: unknown) => e)
+    expect((err as Error).message).toMatch(/vat_treatment 'export' carries no deductible seller moms/)
     expect(getStructuredError(err).message_sv).toBe(SI_CREATE_INVALID_INPUT_REASONS.limited_deduction_without_seller_vat.message_sv)
   })
 })

@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, useState, useEffect, useRef, useCallback, type ReactNode } from 'react'
+import { Fragment, useState, useEffect, useRef, useCallback, useMemo, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { useForm, Controller, useFieldArray } from 'react-hook-form'
@@ -76,7 +76,9 @@ import {
   invoicedRowVat,
   isPersonbilLeaseOrHireAccount,
   limitedDeductionApplies,
+  reverseChargeDeductionRow,
 } from '@/lib/supplier-invoices/limited-deduction'
+import { reverseChargeDeductionRowConflict } from '@/lib/bookkeeping/supplier-invoice-registration-lines'
 import { rememberedReverseChargeKind } from '@/lib/supplier-invoices/remembered-kind'
 import { VatRateCell, RcRateSelect, AmountCell } from '@/components/supplier-invoices/supplier-invoice-cells'
 import { useSupplierInvoiceData } from '@/components/supplier-invoices/use-supplier-invoice-data'
@@ -288,6 +290,9 @@ export default function NewSupplierInvoiceForm({
     periods,
     periodsLoaded,
   } = useSupplierInvoiceData()
+  // The company's momskoder: which accounts report a reverse-charge box
+  // themselves, for the review's verifikat and the deduction share's rows.
+  const chartVatTreatments = useMemo(() => chartVatTreatmentsOf(accounts), [accounts])
   const { settings: companySettingsRow } = useCompanySettings()
 
   /** The fiscal year a date is booked in, when the periods are known. */
@@ -1206,10 +1211,25 @@ export default function NewSupplierInvoiceForm({
   // --- Begränsat momsavdrag (personbil, representation; crm#1617) ---
   // The row keeps the invoice's net and moms sats; the panel says how much of
   // that moms is deducted. The rest is booked on the row's cost account
-  // (bookLimitedDeduction), so the payable stays the invoice total.
+  // (bookLimitedDeduction), so the payable stays the invoice total. Under
+  // reverse charge the same panel limits the self-assessed moms (blandad
+  // verksamhet): the output moms stays whole, the share goes to 2645/2647 and
+  // the rest to the row's cost account (reverse_charge_deduction_share), on a
+  // row the registration can book it on (reverseChargeDeductionRowConflict).
   function limitedDeductionAvailable(index: number): boolean {
     const item = watchedItems?.[index]
-    if (!item || !vatRegistered) return false
+    if (!item) return false
+    if (watchedReverseCharge) {
+      return (
+        invoicedRowVat(reverseChargeDeductionRow(item)) > 0 &&
+        reverseChargeDeductionRowConflict(
+          { account_number: item.account_number, line_total: item.amount, vat_rate: 0 },
+          chartVatTreatments,
+          watchedCurrency || 'SEK',
+        ) === null
+      )
+    }
+    if (!vatRegistered) return false
     if (!limitedDeductionApplies({ reverse_charge: watchedReverseCharge, is_self_billed: watchedSelfBilled })) return false
     return invoicedRowVat(item) > 0
   }
@@ -1236,7 +1256,13 @@ export default function NewSupplierInvoiceForm({
   function renderLimitedDeductionPanel(index: number) {
     const item = watchedItems?.[index]
     if (!item) return null
-    const invoiced = invoicedRowVat(item)
+    // Under reverse charge the panel's moms is the self-assessed moms, and
+    // the rest is booked as cost beside a payable that does not change.
+    const row = watchedReverseCharge ? reverseChargeDeductionRow(item) : item
+    const invoiced = invoicedRowVat(row)
+    const cost = watchedReverseCharge
+      ? roundOre(invoiced - deductibleRowVat(row, item.vat_deduction_share ?? 1))
+      : (nonDeductibleVat[index] ?? 0)
     return (
       <div className="rounded-lg p-3 space-y-2 bg-control shadow-raised">
         <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -1250,7 +1276,7 @@ export default function NewSupplierInvoiceForm({
             control={control}
             render={({ field }) => (
               <AmountCell
-                value={deductibleRowVat(item, field.value ?? 1)}
+                value={deductibleRowVat(row, field.value ?? 1)}
                 onChange={(kronor) => field.onChange(invoiced > 0 ? kronor / invoiced : 0)}
                 id={`deductible-vat-${index}`}
                 className="h-8 w-28 text-right tabular-nums"
@@ -1260,7 +1286,7 @@ export default function NewSupplierInvoiceForm({
           <span className="text-muted-foreground tabular-nums">
             {t('deductible_vat_of', {
               vat: formatAmount(invoiced),
-              cost: formatAmount(nonDeductibleVat[index] ?? 0),
+              cost: formatAmount(cost),
             })}
           </span>
           <Button
@@ -1272,7 +1298,9 @@ export default function NewSupplierInvoiceForm({
             {t('deductible_vat_remove')}
           </Button>
         </div>
-        <p className="text-xs text-muted-foreground">{t('deductible_vat_hint')}</p>
+        <p className="text-xs text-muted-foreground">
+          {t(watchedReverseCharge ? 'deductible_vat_hint_reverse_charge' : 'deductible_vat_hint')}
+        </p>
       </div>
     )
   }
@@ -1839,6 +1867,7 @@ export default function NewSupplierInvoiceForm({
       canUseAccrual,
       euSupplier,
       statedVat,
+      chartVatTreatments,
     })
   }
 
@@ -3156,10 +3185,16 @@ export default function NewSupplierInvoiceForm({
               reverseCharge={pendingData.reverse_charge}
               reverseChargeKind={pendingData.reverse_charge && euSupplier ? pendingData.reverse_charge_kind || undefined : undefined}
               paymentReference={pendingData.payment_reference || undefined}
-              items={bookLimitedDeduction(pendingData.items, limitedDeductionApplies(pendingData)).items}
+              items={
+                // Under reverse charge the rows stay the supplier's nets and
+                // carry their deduction share to the review's verifikat.
+                pendingData.reverse_charge
+                  ? pendingData.items
+                  : bookLimitedDeduction(pendingData.items, limitedDeductionApplies(pendingData)).items
+              }
               oreRounding={oreRounding}
               bookingMoment={effectiveBookingMoment}
-              chartVatTreatments={chartVatTreatmentsOf(accounts)}
+              chartVatTreatments={chartVatTreatments}
               defaultDimensions={defaultDims}
               statedVat={statedVatFromInvoiceField(
                 bookLimitedDeduction(pendingData.items, limitedDeductionApplies(pendingData)).items,

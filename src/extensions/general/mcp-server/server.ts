@@ -134,7 +134,7 @@ import {
   type ReverseChargeKind,
   type ReverseChargeSupplierType,
 } from '@/lib/bookkeeping/vat-entries'
-import { chartAccountNamesLoader, chartVatTreatmentsLoader } from '@/lib/bookkeeping/chart-vat-treatments'
+import { chartAccountNamesLoader, chartVatTreatmentsLoader, fetchChartVatTreatments } from '@/lib/bookkeeping/chart-vat-treatments'
 import {
   expandVoucherLineVatCodes,
   VOUCHER_LINE_VAT_KINDS,
@@ -559,7 +559,8 @@ import {
   resolveSupplierInvoiceReverseChargeKind,
   supplierInvoicePayableTotal,
 } from '@/lib/supplier-invoices/create'
-import { deductStagedLines } from '@/lib/supplier-invoices/limited-deduction'
+import { deductStagedLines, shareStagedReverseChargeLines } from '@/lib/supplier-invoices/limited-deduction'
+import { reverseChargeDeductionRowConflict } from '@/lib/bookkeeping/supplier-invoice-registration-lines'
 import { inferVatTreatment } from '@/lib/supplier-invoices/form-payload'
 import { OperationError, throwOutcomeFailure } from '@/lib/operations/errors'
 import { customerMatchExpectedLines } from '@/lib/invoices/customer-match-expected-lines'
@@ -14394,7 +14395,7 @@ export const tools: McpTool[] = [
       const { data, error } = await supabase
         .from('supplier_invoices')
         .select(
-          'id, supplier_id, arrival_number, supplier_invoice_number, invoice_date, due_date, received_date, delivery_date, status, currency, exchange_rate, exchange_rate_date, subtotal, subtotal_sek, vat_amount, vat_amount_sek, total, total_sek, vat_treatment, reverse_charge, reverse_charge_kind, payment_reference, paid_at, paid_amount, remaining_amount, is_credit_note, credited_invoice_id, is_self_billed, self_billing_number, self_billing_agreement_ref, registration_journal_entry_id, payment_journal_entry_id, transaction_id, document_id, notes, default_dimensions, reversed_at, approved_at, bank_entered_at, auto_debit, created_at, updated_at, supplier:suppliers(name), items:supplier_invoice_items(id, sort_order, description, quantity, unit, unit_price, line_total, account_number, vat_code, vat_rate, vat_amount, reverse_charge_rate, apply_slp, dimensions), payments:supplier_invoice_payments(id, payment_date, amount, currency, exchange_rate, exchange_rate_difference, journal_entry_id, transaction_id, notes, created_at)',
+          'id, supplier_id, arrival_number, supplier_invoice_number, invoice_date, due_date, received_date, delivery_date, status, currency, exchange_rate, exchange_rate_date, subtotal, subtotal_sek, vat_amount, vat_amount_sek, total, total_sek, vat_treatment, reverse_charge, reverse_charge_kind, payment_reference, paid_at, paid_amount, remaining_amount, is_credit_note, credited_invoice_id, is_self_billed, self_billing_number, self_billing_agreement_ref, registration_journal_entry_id, payment_journal_entry_id, transaction_id, document_id, notes, default_dimensions, reversed_at, approved_at, bank_entered_at, auto_debit, created_at, updated_at, supplier:suppliers(name), items:supplier_invoice_items(id, sort_order, description, quantity, unit, unit_price, line_total, account_number, vat_code, vat_rate, vat_amount, reverse_charge_rate, reverse_charge_deduction_share, apply_slp, dimensions), payments:supplier_invoice_payments(id, payment_date, amount, currency, exchange_rate, exchange_rate_difference, journal_entry_id, transaction_id, notes, created_at)',
         )
         .eq('id', supplierInvoiceId)
         .eq('company_id', companyId)
@@ -19590,7 +19591,7 @@ export const tools: McpTool[] = [
                 type: 'number',
                 minimum: 0,
                 maximum: 1,
-                description: 'Begränsat momsavdrag, per line: the share of this line\'s moms that is deductible ingående moms, e.g. 0.5 for leasing or hiring a personbil. Representation: deductible moms / the line\'s moms. The rest is booked as cost on the line\'s account, so the payable stays the invoice total. 0 = none deductible; omit = all of it. Set it on each line it applies to; other lines on the same invoice (a fee, insurance at 0 %) keep their own moms. Only on a line with Swedish moms, never under reverse charge, exempt or export.',
+                description: 'Begränsat momsavdrag, per line: the share of this line\'s moms that is deductible ingående moms, e.g. 0.5 for leasing or hiring a personbil. Representation: deductible moms / the line\'s moms. The rest is booked as cost on the line\'s account, so the payable stays the invoice total. 0 = none deductible; omit = all of it. Set it on each line it applies to; other lines on the same invoice (a fee, insurance at 0 %) keep their own moms. Reverse charge: the share of the self-assessed moms deducted (blandad verksamhet), output moms whole, rest as cost; not on an account reporting ruta 20-24 itself. Never exempt or export.',
               },
               dimensions: {
                 type: 'object',
@@ -20446,16 +20447,52 @@ export const tools: McpTool[] = [
       // and with them the payable on 2440, stay the invoice total. The share
       // stays on the staged line: what the approver saw, and a field no
       // grant pattern covers, so it is never confirmed unattended.
-      if (lineDeductionShares.size > 0 && (vatIsCost || noDeductibleSellerVat)) {
+      //
+      // Under omvänd skattskyldighet the share limits the moms the buyer
+      // self-assesses (ML 2023:200 13 kap. 29 §): the line keeps its net and
+      // carries reverse_charge_deduction_share, and the registration books
+      // the output moms whole, 2645|2647 the share and the rest as cost on
+      // the line's account, as for a share from the web editor. A line on an
+      // account that reports ruta 20-24 itself has no cost account for the
+      // rest (reverseChargeDeductionRowConflict): refused here, and again by
+      // the registration (reverseChargeDeductionRefusal).
+      const reverseChargeDeduction = reverseCharge && lineDeductionShares.size > 0
+        ? shareStagedReverseChargeLines(readLineItems, lineDeductionShares)
+        : null
+      if (reverseChargeDeduction && reverseChargeDeduction.shared.length > 0) {
+        const chart = await fetchChartVatTreatments(supabase, companyId)
+        for (const { line_number: lineNumber } of reverseChargeDeduction.shared) {
+          const line = readLineItems.find((l) => l.line_number === lineNumber)
+          if (line && reverseChargeDeductionRowConflict(line, chart, currency) === 'box_account') {
+            throw Object.assign(
+              codedRefusal(
+                'SI_CREATE_INVALID_INPUT',
+                `line_overrides vat_deduction_share on line ${lineNumber}: its account ${line.account_number} reports the purchase in ruta 20-24 itself, so the moms not deducted has no cost account to go on. Book the line on an ordinary cost account (line_overrides account_number) and retry.`,
+              ),
+              { reason: 'reverse_charge_deduction_share_row' },
+            )
+          }
+        }
+      }
+      if (reverseChargeDeduction && reverseChargeDeduction.invalidLines.length > 0) {
+        throw Object.assign(
+          codedRefusal(
+            'SI_CREATE_INVALID_INPUT',
+            `line_overrides vat_deduction_share on line ${reverseChargeDeduction.invalidLines.join(', ')}: the invoice has no such line or it buys nothing (an amount of 0 or below), so it has no self-assessed moms to deduct in part. Lines are numbered as in items_preview.`,
+          ),
+          { reason: 'reverse_charge_deduction_share_row' },
+        )
+      }
+      if (!reverseCharge && lineDeductionShares.size > 0 && (vatIsCost || noDeductibleSellerVat)) {
         const why = vatIsCost
           ? 'the company is not registered for VAT, so none of the seller\'s moms is deductible: it is all cost already'
-          : `${reverseCharge ? 'omvänd skattskyldighet' : `vat_treatment '${vatTreatment}'`} carries no deductible seller moms`
+          : `vat_treatment '${vatTreatment}' carries no deductible seller moms`
         throw Object.assign(
           codedRefusal('SI_CREATE_INVALID_INPUT', `vat_deduction_share: ${why}. Retry without vat_deduction_share.`),
           { reason: 'limited_deduction_without_seller_vat' },
         )
       }
-      const limitedDeduction = lineDeductionShares.size > 0 ? deductStagedLines(readLineItems, lineDeductionShares) : null
+      const limitedDeduction = !reverseCharge && lineDeductionShares.size > 0 ? deductStagedLines(readLineItems, lineDeductionShares) : null
       if (limitedDeduction && limitedDeduction.invalidLines.length > 0) {
         throw Object.assign(
           codedRefusal(
@@ -20465,8 +20502,9 @@ export const tools: McpTool[] = [
           { reason: 'limited_deduction_line_without_vat' },
         )
       }
-      const pricedLineItems = limitedDeduction?.lines ?? readLineItems
+      const pricedLineItems = reverseChargeDeduction?.lines ?? limitedDeduction?.lines ?? readLineItems
       const limitedVatDeduction = limitedDeduction?.deducted ?? []
+      const reverseChargeDeducted = reverseChargeDeduction?.shared ?? []
       // The foreign VAT the cost lines carry, as the lines were read.
       const foreignVatAsCost = roundOre(
         printedLines.reduce(
@@ -20721,6 +20759,14 @@ export const tools: McpTool[] = [
               limited_vat_deduction: {
                 lines: limitedVatDeduction,
                 note: 'Begränsat momsavdrag: on these lines only deductible_vat is booked as ingående moms; vat_as_cost is added to the line amount on its cost account. The payable stays the invoice total.',
+              },
+            }
+          : {}),
+        ...(reverseChargeDeducted.length > 0
+          ? {
+              reverse_charge_deduction: {
+                lines: reverseChargeDeducted,
+                note: 'Begränsat avdrag under omvänd skattskyldighet: on these lines the self-assessed output moms (2614/2624/2634, ruta 30-32) is booked whole, only share of it is deducted on 2645 (2647 domestic, ruta 48) and the rest is booked as cost on the line\'s account. The payable stays the net.',
               },
             }
           : {}),
