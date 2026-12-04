@@ -19653,7 +19653,7 @@ export const tools: McpTool[] = [
                 type: 'number',
                 minimum: 0,
                 maximum: 1,
-                description: 'Begränsat momsavdrag, per line: the share of this line\'s moms that is deductible ingående moms, e.g. 0.5 for leasing or hiring a personbil. Representation: deductible moms / the line\'s moms. The rest is booked as cost on the line\'s account, so the payable stays the invoice total. 0 = none deductible; omit = all of it. Set it on each line it applies to; other lines on the same invoice (a fee, insurance at 0 %) keep their own moms. Reverse charge: the share of the self-assessed moms deducted (blandad verksamhet), output moms whole, rest as cost; not on an account reporting ruta 20-24 itself. Never exempt or export.',
+                description: 'Begränsat momsavdrag, per line: the share of the line\'s moms that is deductible, e.g. 0.5 for leasing or hiring a personbil; representation: deductible moms / the line\'s moms. The rest is cost on the line\'s account; the payable is unchanged. 0 = none; omit = all. Set it per line; other lines keep their moms. Reverse charge: the share of the self-assessed moms, output moms whole; not on an account reporting ruta 20-24 itself. Never exempt or export.',
               },
               dimensions: {
                 type: 'object',
