@@ -27,7 +27,7 @@ import { AttachDocumentSchema } from '@/lib/api/schemas'
 import { getDocumentMetadata, listDocumentsPage, removeDocument } from '@/lib/documents/document-actions'
 import { setDocumentTypeByPerson } from '@/lib/documents/classify/set-type'
 import { fillTypeFromClassification } from '@/lib/documents/locked-period'
-import { DOC_TYPES } from '@/lib/documents/classify/taxonomy'
+import { CORPORATE_DOC_TYPES, DOC_TYPES } from '@/lib/documents/classify/taxonomy'
 import { FOLDER_ORDER } from '@/lib/arkiv/folders'
 import { typesFor } from '@/lib/arkiv/list-records'
 import {
@@ -434,7 +434,7 @@ export const documentsSetType = defineOperation({
   docs: {
     summary: 'Set what an archived document is (its type in Dokument).',
     description:
-      'A person\'s type, as "Ändra typ" in Dokument: it becomes the current classification, the model never overrides it, and the document moves to the folder of the type (minutes.board and minutes.agm to Bolagshandlingar). What an earlier agreement type derived (the agreement, its deadlines and facts) is withdrawn unless the new type is the same kind of agreement. A receipt, supplier invoice or credit note type can put a document nobody booked in Underlag. Dry-runnable.',
+      `A person's type, as "Ändra typ" in Dokument: it becomes the current classification, the model never overrides it, and the document moves to the folder of the type (${CORPORATE_DOC_TYPES.join(', ')} to Bolagshandlingar). What an earlier agreement type derived (the agreement, its deadlines and facts) is withdrawn unless the new type is the same kind of agreement. A receipt, supplier invoice or credit note type can put a document nobody booked in Underlag. Dry-runnable.`,
     useWhen: 'A document sits under Utan typ or under the wrong type, e.g. board or general meeting minutes uploaded through the API.',
     doNotUseFor:
       'Booking a document (that is the inbox and the verifikat), or linking it to a verifikat (POST /documents/{id}/link, gnubok_link_document_to_voucher).',
@@ -467,7 +467,7 @@ export const documentsSetType = defineOperation({
     name: 'gnubok_set_document_type',
     title: 'Set Document Type',
     description:
-      'Stage setting an archived document\'s type, as "Ändra typ" in Dokument: it moves from Utan typ to its folder (minutes.board, minutes.agm, share_register: Bolagshandlingar). Nothing is booked; set again to undo. document_id from gnubok_list_records or an upload.',
+      `Stage an archived document's type, as "Ändra typ" in Dokument: it moves to its folder (${CORPORATE_DOC_TYPES.join(', ')}: Bolagshandlingar). Nothing is booked; set again to undo. document_id from gnubok_list_records or an upload.`,
     keywords: [
       'dokumenttyp',
       'ändra typ',

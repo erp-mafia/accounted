@@ -32,6 +32,7 @@ describe('documentDate', () => {
   it('reads the date the document carries, by type, and nothing else', () => {
     expect(documentDate('supplier_invoice', payload({ invoice_date: '2026-04-10', due_date: '2026-04-24' }))).toBe('2026-04-10')
     expect(documentDate('minutes.board', payload({ meeting_date: '2026-05-22' }))).toBe('2026-05-22')
+    expect(documentDate('share_register', payload({ as_of_date: '2026-03-31' }))).toBe('2026-03-31')
     expect(documentDate('agreement.loan', payload({ signed_on: '2025-01-15', disbursed_on: '2026-02-02' }))).toBe('2025-01-15')
     expect(documentDate('registration.bolagsverket', payload({ registration_date: '2025-07-17', issued_on: '2026-07-28' }))).toBe('2026-07-28')
     expect(documentDate('receipt', payload({ receipt_date: 'igår' }))).toBeNull()

@@ -151,6 +151,7 @@ export function documentDate(docType: string | null, payload: Payload | null): s
     'decision.skatteverket': ['decision_date'],
     'minutes.board': ['meeting_date'],
     'minutes.agm': ['meeting_date'],
+    share_register: ['as_of_date'],
     share_subscription_list: ['decision_date'],
     annual_report: ['signed_on', 'fiscal_year_end'],
   }

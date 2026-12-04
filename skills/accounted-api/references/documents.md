@@ -565,7 +565,7 @@ Example response `200`:
 **Set what an archived document is (its type in Dokument).**
 `scope:documents:write · risk:low · idempotent · dry-run · reversible`
 
-A person's type, as "Ändra typ" in Dokument: it becomes the current classification, the model never overrides it, and the document moves to the folder of the type (minutes.board and minutes.agm to Bolagshandlingar). What an earlier agreement type derived (the agreement, its deadlines and facts) is withdrawn unless the new type is the same kind of agreement. A receipt, supplier invoice or credit note type can put a document nobody booked in Underlag. Dry-runnable.
+A person's type, as "Ändra typ" in Dokument: it becomes the current classification, the model never overrides it, and the document moves to the folder of the type (minutes.board, minutes.agm, share_register, share_subscription_list, annual_report to Bolagshandlingar). What an earlier agreement type derived (the agreement, its deadlines and facts) is withdrawn unless the new type is the same kind of agreement. A receipt, supplier invoice or credit note type can put a document nobody booked in Underlag. Dry-runnable.
 
 **Use when:** A document sits under Utan typ or under the wrong type, e.g. board or general meeting minutes uploaded through the API.
 **Do not use for:** Booking a document (that is the inbox and the verifikat), or linking it to a verifikat (POST /documents/{id}/link, accounted_link_document_to_voucher).
