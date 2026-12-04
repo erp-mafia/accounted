@@ -114,6 +114,25 @@ describe('ensureInvoiceNumber', () => {
     expect(invoice.invoice_number).toBeNull()
   })
 
+  it("carries the series' width from the refusal, so the sentence prints the number as the series writes it", async () => {
+    const invoice: { id: string; invoice_number: string | null } = { id: 'inv-1', invoice_number: null }
+    supabase.rpc.mockResolvedValue({
+      data: null,
+      error: {
+        code: 'PT409',
+        message: 'INVOICE_NUMBER_SERIES_BEHIND',
+        details: JSON.stringify({ prefix: '', next_invoice_number: 1, highest_number: 24, first_allowed: 25, width: 2 }),
+      },
+    })
+
+    const behind = (await ensureInvoiceNumber(supabase as never, 'company-1', invoice).catch(
+      (e: unknown) => e,
+    )) as InvoiceNumberSeriesBehindError
+
+    expect(behind.details).toEqual({ prefix: '', highest_number: 24, first_allowed: 25, width: 2 })
+    expect(behind.message).toContain('upp till 24 i nummerserien')
+  })
+
   it('keeps other RPC failures a plain error', async () => {
     const invoice = { id: 'inv-1', invoice_number: null }
     supabase.rpc.mockResolvedValue({ data: null, error: { code: 'PT409', message: 'SOMETHING_ELSE', details: null } })

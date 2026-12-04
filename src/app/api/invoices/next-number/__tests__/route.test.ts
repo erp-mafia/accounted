@@ -76,6 +76,17 @@ describe('GET /api/invoices/next-number', () => {
     })
   })
 
+  it('prints the numbers of a series written without zeros the way it writes them', async () => {
+    enqueue({
+      data: { prefix: '', next_invoice_number: 1, next_number: null, highest_number: 24, behind: true, first_allowed: 25, width: 2 },
+      error: null,
+    })
+
+    const { body } = await parseJsonResponse<{ data: Record<string, unknown> }>(await get(''))
+
+    expect(body.data).toMatchObject({ highest_number: '24', continue_number: '25', first_allowed: 25 })
+  })
+
   it('reads the PF- series for proformas', async () => {
     enqueue({
       data: { prefix: 'PF-', next_invoice_number: 3, next_number: 'PF-003', highest_number: 2, behind: false, first_allowed: 3 },

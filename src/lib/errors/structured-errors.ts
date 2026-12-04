@@ -12919,6 +12919,15 @@ const COMPANY_SETTINGS: Record<string, StructuredErrorEntry> = {
       'next_invoice_number is already used or lies under a number the series already has. Choose a number past the highest one (details.first_allowed), or a new invoice_prefix.',
     thrown_message_sv: true,
   },
+  // Same for the offert series: the service names the highest OF- number.
+  SETTINGS_QUOTE_NUMBER_IN_SERIES: {
+    httpStatus: 400,
+    message_sv:
+      'Nästa offertnummer finns redan eller ligger under ett nummer som redan finns i offertserien. Ange ett nummer efter det högsta.',
+    message_en:
+      'next_quote_number is already used or lies under a number the quote series already has. Choose a number past the highest one (details.first_allowed).',
+    thrown_message_sv: true,
+  },
   SETTINGS_SHARE_CAPITAL_PAIR: {
     httpStatus: 400,
     message_sv: 'Aktiekapital och antal aktier måste anges tillsammans. Fyll i båda fälten eller lämna båda tomma.',

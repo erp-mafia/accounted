@@ -68,6 +68,7 @@ import { importExistingDimensionCodes } from '@/lib/dimensions/import-existing'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { requireSettingsAdmin } from '@/lib/company/settings-writer'
 import { invoiceSeriesBehindMessages, readInvoiceSeries } from '@/lib/company/invoice-number-series'
+import { quoteSeriesBehindMessages, readHighestQuoteNumber } from '@/lib/company/quote-number-series'
 import { resolveOrgNumberChange } from '@/lib/company/org-number'
 import { billingIdentityChanged, syncCompanyStripeIdentity } from '@/lib/stripe/customer-identity'
 import {
@@ -214,6 +215,7 @@ function toUpdatePayload(c: CompanySettingsChanges) {
     defer_invoice_booking: c.defer_invoice_booking,
     invoice_prefix: c.invoice_prefix,
     next_invoice_number: c.next_invoice_number,
+    next_quote_number: c.next_quote_number,
     next_arrival_number: c.next_arrival_number,
     invoice_default_days: c.invoice_default_days,
     invoice_default_notes: c.invoice_default_notes,
@@ -333,8 +335,41 @@ async function checkInvoiceSeriesChange(
   }
   if (!series || series.highest_number === null || nextNumber > series.highest_number) return null
 
-  const behind = { prefix, highest_number: series.highest_number, first_allowed: series.first_allowed }
+  const behind = {
+    prefix,
+    highest_number: series.highest_number,
+    first_allowed: series.first_allowed,
+    ...(series.width !== undefined ? { width: series.width } : {}),
+  }
   return refuse('SETTINGS_INVOICE_NUMBER_IN_SERIES', invoiceSeriesBehindMessages(behind).sv, behind)
+}
+
+/**
+ * The offert series: a next quote number the series already has, or one under
+ * its highest number, would give the next quote a taken number or restart the
+ * series under it, so the save is refused with the number to use. Judged only
+ * when the save changes the number. A failed read fails closed.
+ */
+async function checkQuoteSeriesChange(
+  ctx: Pick<OperationContext, 'supabase' | 'companyId' | 'log'>,
+  body: CompanySettingsChanges,
+  oldSettings: SettingsRow | null,
+): Promise<ReturnType<typeof refuse> | { ok: false; code: 'UNKNOWN_ERROR'; error: unknown } | null> {
+  const nextNumber = body.next_quote_number
+  if (nextNumber === undefined) return null
+  if (nextNumber === ((oldSettings?.next_quote_number as number | null | undefined) ?? 1)) return null
+
+  let highest: number | null
+  try {
+    highest = await readHighestQuoteNumber(ctx.supabase, ctx.companyId)
+  } catch (error) {
+    ctx.log.error('quote series read failed before a settings save', error as Error)
+    return { ok: false, code: 'UNKNOWN_ERROR', error }
+  }
+  if (highest === null || nextNumber > highest) return null
+
+  const behind = { highest_number: highest, first_allowed: highest + 1 }
+  return refuse('SETTINGS_QUOTE_NUMBER_IN_SERIES', quoteSeriesBehindMessages(behind).sv, behind)
 }
 
 /** Why the semesterår basis cannot change right now; the one place that rule lives. */
@@ -487,6 +522,8 @@ export async function updateCompanySettings(
 
   const seriesRefusal = await checkInvoiceSeriesChange(ctx, body, oldSettings)
   if (seriesRefusal) return seriesRefusal
+  const quoteSeriesRefusal = await checkQuoteSeriesChange(ctx, body, oldSettings)
+  if (quoteSeriesRefusal) return quoteSeriesRefusal
 
   // Turning VAT registration off retires the VAT-dependent flags, and
   // dropping EU trade retires the EU sales list: stale true values would
@@ -888,7 +925,7 @@ export async function withEntityTypeFallback<T extends SettingsRow>(
  * recent columns must still return every setting that is stored.
  */
 const SETTINGS_READ_COLUMNS =
-  'entity_type, company_name, org_number, address_line1, address_line2, postal_code, city, registered_office, country, phone, email, website, default_our_reference, tax_contact_name, tax_contact_phone, tax_contact_email, bank_name, clearing_number, account_number, bankgiro, plusgiro, swish, iban, bic, swedbank_signer_id, swedbank_corporate_pay_id, nordea_signer_id, invoice_payment_accounts, invoice_prefix, next_invoice_number, next_arrival_number, invoice_default_days, invoice_default_notes, ore_rounding, invoice_show_ocr, invoice_show_bankgiro, invoice_show_plusgiro, invoice_show_swish, invoice_show_payment_qr, invoice_qr_mode, invoice_show_logo, invoice_show_article_number, invoice_show_company_name, invoice_company_name_position, invoice_late_fee_text, invoice_credit_terms_text, invoice_payment_links_enabled, invoice_email_texts, invoice_email_cc_addresses, invoice_email_bcc_addresses, invoice_email_reply_to, invoice_primary_color, invoice_accent_color, invoice_font_family, invoice_header_text, invoice_footer_text, send_invoice_reminders, reminder_days_level_1, reminder_days_level_2, reminder_days_level_3, reminder_text_overrides, reminder_fee_enabled, reminder_fee_amount, reminder_interest_rate_override, default_voucher_series, default_voucher_series_per_source_type, voucher_series_labels, sector_slug, dimensions_enabled, mileage_enabled, sales_orders_enabled, quotes_enabled, proforma_enabled, recurring_invoices_enabled, self_billing_enabled, self_billing_prefix, next_self_billing_number, self_billing_acceptance_text, salary_vacation_year_basis, f_skatt, vat_registered, vat_number, moms_period, vat_taxable_base_over_40m, vat_has_eu_trade, vat_filing_method, periodisk_sammanstallning_enabled, periodisk_sammanstallning_period, periodisk_sammanstallning_filing_method, kontrolluppgifter_enabled, rot_rut_enabled, oss_enabled, ioss_enabled, intrastat_enabled, punktskatt_enabled, fyllnadsinbetalning_enabled, fiscal_year_start_month, preliminary_tax_monthly, pays_salaries, employer_registered, employer_seasonal, accounting_method, defer_invoice_booking, aktiekapital, antal_aktier, bookkeeping_locked_through, auto_lock_period_days, onboarding_complete, nordea_agreement_id, invoice_late_fee_text_en, invoice_credit_terms_text_en, invoice_ocr_length_digit, invoice_send_order, preliminary_tax_first_due_date'
+  'entity_type, company_name, org_number, address_line1, address_line2, postal_code, city, registered_office, country, phone, email, website, default_our_reference, tax_contact_name, tax_contact_phone, tax_contact_email, bank_name, clearing_number, account_number, bankgiro, plusgiro, swish, iban, bic, swedbank_signer_id, swedbank_corporate_pay_id, nordea_signer_id, invoice_payment_accounts, invoice_prefix, next_invoice_number, next_quote_number, next_arrival_number, invoice_default_days, invoice_default_notes, ore_rounding, invoice_show_ocr, invoice_show_bankgiro, invoice_show_plusgiro, invoice_show_swish, invoice_show_payment_qr, invoice_qr_mode, invoice_show_logo, invoice_show_article_number, invoice_show_company_name, invoice_company_name_position, invoice_late_fee_text, invoice_credit_terms_text, invoice_payment_links_enabled, invoice_email_texts, invoice_email_cc_addresses, invoice_email_bcc_addresses, invoice_email_reply_to, invoice_primary_color, invoice_accent_color, invoice_font_family, invoice_header_text, invoice_footer_text, send_invoice_reminders, reminder_days_level_1, reminder_days_level_2, reminder_days_level_3, reminder_text_overrides, reminder_fee_enabled, reminder_fee_amount, reminder_interest_rate_override, default_voucher_series, default_voucher_series_per_source_type, voucher_series_labels, sector_slug, dimensions_enabled, mileage_enabled, sales_orders_enabled, quotes_enabled, proforma_enabled, recurring_invoices_enabled, self_billing_enabled, self_billing_prefix, next_self_billing_number, self_billing_acceptance_text, salary_vacation_year_basis, f_skatt, vat_registered, vat_number, moms_period, vat_taxable_base_over_40m, vat_has_eu_trade, vat_filing_method, periodisk_sammanstallning_enabled, periodisk_sammanstallning_period, periodisk_sammanstallning_filing_method, kontrolluppgifter_enabled, rot_rut_enabled, oss_enabled, ioss_enabled, intrastat_enabled, punktskatt_enabled, fyllnadsinbetalning_enabled, fiscal_year_start_month, preliminary_tax_monthly, pays_salaries, employer_registered, employer_seasonal, accounting_method, defer_invoice_booking, aktiekapital, antal_aktier, bookkeeping_locked_through, auto_lock_period_days, onboarding_complete, nordea_agreement_id, invoice_late_fee_text_en, invoice_credit_terms_text_en, invoice_ocr_length_digit, invoice_send_order, preliminary_tax_first_due_date'
 
 /**
  * The settings row for the API read (settings.get): every column a settings

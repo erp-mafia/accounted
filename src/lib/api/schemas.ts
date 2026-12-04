@@ -4328,6 +4328,9 @@ export const UpdateSettingsSchema = z.object({
   fx_revaluation_monthly: z.boolean().optional(),
   invoice_prefix: z.string().nullable().optional(),
   next_invoice_number: z.number().int().positive().optional(),
+  // The next offert number (OF-nnn). The save refuses one the series already
+  // has or one under its highest number (SETTINGS_QUOTE_NUMBER_IN_SERIES).
+  next_quote_number: z.number().int().min(1).max(999_999_999).optional(),
   next_arrival_number: z.number().int().positive().optional(),
   invoice_default_days: z.number().int().positive().optional(),
   invoice_default_notes: z.string().nullable().optional(),

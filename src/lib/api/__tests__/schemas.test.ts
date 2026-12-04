@@ -2155,6 +2155,13 @@ describe('UpdateSettingsSchema', () => {
     expect(UpdateSettingsSchema.safeParse({ next_arrival_number: 1.5 }).success).toBe(false)
   })
 
+  it('accepts a next_quote_number where an offert series continues, and nothing that is not a whole number from 1', () => {
+    expect(UpdateSettingsSchema.safeParse({ next_quote_number: 13 }).success).toBe(true)
+    expect(UpdateSettingsSchema.safeParse({ next_quote_number: 0 }).success).toBe(false)
+    expect(UpdateSettingsSchema.safeParse({ next_quote_number: 1.5 }).success).toBe(false)
+    expect(UpdateSettingsSchema.safeParse({ next_quote_number: 1_000_000_000 }).success).toBe(false)
+  })
+
   it('accepts vat_registered: true with required vat_number and moms_period', () => {
     const result = UpdateSettingsSchema.safeParse({
       vat_registered: true,
