@@ -13,11 +13,14 @@ vi.mock('@/lib/bookkeeping/engine', () => ({ findFiscalPeriod: vi.fn() }))
 vi.mock('@/lib/reports/trial-balance', () => ({ generateTrialBalance: vi.fn() }))
 vi.mock('@/lib/bookkeeping/entry-lines', () => ({ fetchEntryLines: vi.fn() }))
 vi.mock('@/lib/bolaget/share-register', () => ({ loadShareRegisterData: vi.fn() }))
-vi.mock('@/lib/bolaget/people', () => ({
+vi.mock('@/lib/bolaget/people', async (importOriginal) => ({
   loadRegisterParties: vi.fn(),
   ensureRegisterParty: vi.fn(),
   loadFullPersonnummer: vi.fn(),
   checkPartyRef: vi.fn(),
+  loadRegisterPeople: vi.fn(async () => []),
+  // The real name rule, so the dry run's duplicate check is the commit's.
+  matchRegisterPerson: (await importOriginal<typeof import('@/lib/bolaget/people')>()).matchRegisterPerson,
   PartyRefError: class PartyRefError extends Error {
     constructor(
       readonly code: string,
@@ -39,7 +42,7 @@ const { findFiscalPeriod } = await import('@/lib/bookkeeping/engine')
 const { generateTrialBalance } = await import('@/lib/reports/trial-balance')
 const { fetchEntryLines } = await import('@/lib/bookkeeping/entry-lines')
 const { loadShareRegisterData } = await import('@/lib/bolaget/share-register')
-const { loadRegisterParties } = await import('@/lib/bolaget/people')
+const { loadRegisterParties, loadRegisterPeople, ensureRegisterParty } = await import('@/lib/bolaget/people')
 const { checkFreeEquity } = await import('../free-equity')
 const { syncKu31Deadline, upsertCapitalDeadline } = await import('../deadlines')
 const { createDividend, bookDividend, payDividend, cancelDividend, recordLedgerDividend, recordLedgerPayout, listLedgerDividendPayouts, listPayoutsAwaitingRecipients } = await import('../dividends')
@@ -693,7 +696,6 @@ describe('recordLedgerPayout (who received, by the payout verifikat)', () => {
   it('records the recipients given against the payout, and books nothing', async () => {
     ledgerWithPayout()
     dividends()
-    const { ensureRegisterParty } = await import('@/lib/bolaget/people')
     vi.mocked(ensureRegisterParty).mockImplementation(async (_ctx, ref) => ref.party_id as string)
     const outcome = await recordLedgerPayout(
       ctx,
@@ -747,6 +749,87 @@ describe('recordLedgerPayout (who received, by the payout verifikat)', () => {
     expect(await recordLedgerPayout(ctx, { payout_entry_id: 'je-pay', decided_by: 'arsstamma' }, { dryRun: true })).toEqual({
       ok: false,
       code: 'DIVIDEND_ENTRY_TAKEN',
+    })
+  })
+
+  describe('the payment day stays in the payout verifikat\'s year (the KU31 year follows payment_date)', () => {
+    const december = { ...payoutLine, journal_entries: { ...payoutLine.journal_entries, entry_date: '2025-12-20' } }
+
+    it('refuses a payment day in the next year, which would move the payout to that year\'s KU31', async () => {
+      ledgerWithPayout([december])
+      dividends()
+      const outcome = await recordLedgerPayout(ctx, { payout_entry_id: 'je-pay', decided_by: 'arsstamma', decided_on: '2025-12-01', paid_on: '2026-01-10' }, { dryRun: true })
+      expect(outcome).toMatchObject({ ok: false, code: 'BOLAGET_DATES_INVALID', details: { paid_on: '2026-01-10', payout_entry_date: '2025-12-20' } })
+      expect((outcome as { messageSv?: string }).messageSv).toContain('KU31')
+    })
+
+    it('refuses a payment day before the payout verifikat', async () => {
+      ledgerWithPayout([december])
+      dividends()
+      expect(
+        await recordLedgerPayout(ctx, { payout_entry_id: 'je-pay', decided_by: 'arsstamma', decided_on: '2025-12-01', paid_on: '2025-12-19' }, { dryRun: true }),
+      ).toMatchObject({ ok: false, code: 'BOLAGET_DATES_INVALID' })
+    })
+
+    it('takes a payment day later in the same year, and the payout\'s day when none is given', async () => {
+      ledgerWithPayout([december])
+      dividends()
+      expect(
+        await recordLedgerPayout(ctx, { payout_entry_id: 'je-pay', decided_by: 'arsstamma', decided_on: '2025-12-01', paid_on: '2025-12-31' }, { dryRun: true }),
+      ).toMatchObject({ ok: true, dryRun: true, preview: { decided_on: '2025-12-01', paid_on: '2025-12-31' } })
+      expect(await recordLedgerPayout(ctx, { payout_entry_id: 'je-pay', decided_by: 'arsstamma' }, { dryRun: true })).toMatchObject({
+        ok: true,
+        preview: { paid_on: '2025-12-20' },
+      })
+    })
+  })
+
+  describe('a recipient listed twice is refused in the dry run, before any party is registered', () => {
+    const twice = async (recipients: Array<Record<string, unknown>>, dryRun = true) =>
+      recordLedgerPayout(ctx, { payout_entry_id: 'je-pay', decided_by: 'arsstamma', recipients: recipients as never }, { dryRun })
+
+    it('the same party twice', async () => {
+      ledgerWithPayout()
+      dividends()
+      expect(await twice([{ party_id: ANNA, amount: 25_000 }, { party_id: ANNA, amount: 25_000 }])).toMatchObject({
+        ok: false,
+        code: 'VALIDATION_ERROR',
+        details: { recipient: 'Anna Ek' },
+      })
+    })
+
+    it('the same new name twice, also at the approval: nothing is registered first', async () => {
+      ledgerWithPayout()
+      dividends()
+      const list = [{ name: 'Cecilia Berg', amount: 25_000 }, { name: ' cecilia berg ', amount: 25_000 }]
+      expect(await twice(list)).toMatchObject({ ok: false, code: 'VALIDATION_ERROR' })
+      expect(await twice(list, false)).toMatchObject({ ok: false, code: 'VALIDATION_ERROR' })
+      expect(ensureRegisterParty).not.toHaveBeenCalled()
+      expect(mock.payloads('dividends', 'insert')).toEqual([])
+    })
+
+    it('a name the aktiebok already means next to that party', async () => {
+      ledgerWithPayout()
+      dividends()
+      vi.mocked(loadRegisterPeople).mockResolvedValueOnce([{ id: ANNA, display_name: 'Anna Ek' }])
+      expect(await twice([{ party_id: ANNA, amount: 25_000 }, { name: 'anna ek', amount: 25_000 }])).toMatchObject({ ok: false, code: 'VALIDATION_ERROR' })
+    })
+
+    it('the same organisationsnummer twice', async () => {
+      ledgerWithPayout()
+      dividends()
+      expect(
+        await twice([
+          { name: 'Ett AB', kind: 'company', org_number: '556016-0680', amount: 25_000 },
+          { name: 'Ett Aktiebolag', kind: 'company', org_number: '5560160680', amount: 25_000 },
+        ]),
+      ).toMatchObject({ ok: false, code: 'VALIDATION_ERROR' })
+    })
+
+    it('stages two different people', async () => {
+      ledgerWithPayout()
+      dividends()
+      expect(await twice([{ name: 'Cecilia Berg', amount: 25_000 }, { name: 'David Berg', amount: 25_000 }])).toMatchObject({ ok: true, dryRun: true })
     })
   })
 
