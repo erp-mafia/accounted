@@ -2,7 +2,7 @@
 
 import { useTranslations } from 'next-intl'
 import { maskIban, maskPayeeAccount } from '@/lib/payments/account-mask'
-import { batchInOneCurrency } from '@/components/pending-operations/review-model'
+import { batchInOneCurrency } from '@/lib/payments/orders/batch-currency'
 import { PayeeList, type PayeeListRow } from './PayeeList'
 
 /** The payments a staged supplier payment proposal states, as its review lists them. */
@@ -84,14 +84,17 @@ export function stagedSupplierPayees(data: Record<string, unknown> | null | unde
   const total = data?.total_amount
   const currency = data?.currency
   if (!Array.isArray(lines) || lines.length === 0) return null
-  if (typeof total !== 'number' || !Number.isFinite(total) || typeof currency !== 'string') return null
+  // null: the dry run states no total for payments in more than one currency.
+  const stated = total === null || (typeof total === 'number' && Number.isFinite(total))
+  if (!stated || typeof currency !== 'string') return null
   const payees: PayeeListRow[] = []
   for (const line of lines) {
     const payee = stagedPayee(line)
     if (!payee) return null
     payees.push(payee)
   }
-  // total_amount adds the amounts whatever their currency: a total only
-  // where they share the one the preview names, as the review's head.
-  return { payees, total: batchInOneCurrency(data) ? { amount: total, currency } : null }
+  // A total only where the payments share the currency the preview names, as
+  // the review's head: a batch staged before the dry run left a sum across
+  // currencies out still carries one.
+  return { payees, total: typeof total === 'number' && batchInOneCurrency(data) ? { amount: total, currency } : null }
 }

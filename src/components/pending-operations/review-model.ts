@@ -20,6 +20,7 @@ import { isUuid } from '@/lib/invariants/uuid'
 import { isRegisterBookedInvoiceParams } from '@/lib/invoices/register-booked-invoice-mode'
 import { isHandledElsewhere } from '@/lib/pending-operations/handled-elsewhere'
 import { closedByRefusalReason } from '@/lib/pending-operations/approval-refusal'
+import { batchInOneCurrency } from '@/lib/payments/orders/batch-currency'
 import { currencyForField } from './preview-facts'
 import { bankRowDocumentRef, proposalDocumentRef, type DocumentFileRef, type ProposalDocumentRef } from './proposal-document'
 import { complianceWarningOf, type ComplianceWarning } from './vocabulary'
@@ -360,23 +361,6 @@ const HEADLINE_KEYS = ['total', 'amount', 'transaction_amount', 'payment_amount'
 // pairing of documents with verifikat states how many files it links, which
 // read as kronor would be a headline of "2 kr" for two files.
 const NO_AMOUNT_TYPES: ReadonlySet<string> = new Set(['link_documents_to_vouchers'])
-
-/**
- * Whether every line of a staged batch is in the currency its preview names.
- * A batch's total_amount adds its lines' amounts whatever their currency
- * (lib/payments/orders/prepare.ts adds a payment abroad to the kronor ones),
- * so it is an amount only when this holds: the review's head and the batch's
- * own list (SupplierPayeeList) state the total only then. A line that names
- * no currency says nothing against it.
- */
-export function batchInOneCurrency(previewData: unknown): boolean {
-  const data = record(previewData)
-  if (!Array.isArray(data.lines)) return true
-  return data.lines.every((line) => {
-    const currency = record(line).currency
-    return currency === undefined || currency === null || currency === data.currency
-  })
-}
 
 /**
  * The headline number of a proposal: the amount its preview states, else the

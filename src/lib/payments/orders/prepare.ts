@@ -23,6 +23,7 @@ import { executionDateFor } from '@/lib/payments/bank-days'
 import { formatForeignPayeeLabel, formatPayeeLabel, type SupplierPayee } from '@/lib/payments/supplier-payee'
 import { crossBorderPaymentsAdmitted } from './pilot'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
+import { roundOre } from '@/lib/money'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
 import { createServiceClient } from '@/lib/supabase/server'
 import { PAYMENT_ATTEST_GATE } from '@/lib/composition/payment-attest-gate'
@@ -30,6 +31,7 @@ import { loadDebtor } from './debtor'
 import { resolveOrderPayee } from './payee'
 import { loadInvoiceDocumentFacts, withInvoiceDocument } from './invoice-document'
 import { isOpenPaymentOrder } from './status'
+import { batchInOneCurrency } from './batch-currency'
 import { logPaymentOrderEvents, type PaymentOrderRow } from './types'
 
 export interface PreparePaymentOrdersInput {
@@ -358,6 +360,7 @@ export async function preparePaymentOrders(
     // Each line carries its invoice's document, so the person checks the
     // payment against what the supplier actually wrote before signing.
     const documents = await loadInvoiceDocumentFacts(supabase, companyId, previewLines.map((line) => String(line.supplier_invoice_id)))
+    const currency = previewLines.length ? String(previewLines[0].currency) : 'SEK'
     return {
       ok: true,
       dryRun: true,
@@ -366,8 +369,12 @@ export async function preparePaymentOrders(
         debtor: { bank_name: debtor.debtor.bank_name, bic: debtor.debtor.bic },
         lines: previewLines.map((line) => withInvoiceDocument(line, documents)),
         skipped,
-        total_amount: Math.round(previewLines.reduce((sum, line) => sum + Number(line.amount), 0) * 100) / 100,
-        currency: previewLines.length ? String(previewLines[0].currency) : 'SEK',
+        // A total is an amount in one currency: none for a payment abroad
+        // beside kronor ones, whose lines each state their own.
+        total_amount: batchInOneCurrency({ lines: previewLines, currency })
+          ? roundOre(previewLines.reduce((sum, line) => sum + Number(line.amount), 0))
+          : null,
+        currency,
         replaces_drafts: draftIdsToReplace.length,
         payee_check: 'decided by the database at creation; a new or changed account is confirmed by a person at approval',
       },
