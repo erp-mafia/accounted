@@ -199,7 +199,7 @@ describe('POST /api/settings/peppol/access', () => {
 
   it('refuses a sole trader without its own GLN: nothing recorded, nobody mailed', async () => {
     enqueue({ data: { is_sandbox: false }, error: null })                         // sandbox check
-    enqueue({ data: { company_name: 'Firma', org_number: '800101-1234', entity_type: 'enskild_firma' }, error: null })
+    enqueue({ data: { company_name: 'Firma', org_number: '800101-1231', entity_type: 'enskild_firma' }, error: null })
 
     const response = await post({ wants_receiving: true })
     expect(response.status).toBe(422)
@@ -210,7 +210,7 @@ describe('POST /api/settings/peppol/access', () => {
 
   it('refuses an enskild firma by its legal form even when the stored number is not personnummer-shaped', async () => {
     enqueue({ data: { is_sandbox: false }, error: null })
-    enqueue({ data: { company_name: 'Firma', org_number: '198001011234', entity_type: 'enskild_firma' }, error: null })
+    enqueue({ data: { company_name: 'Firma', org_number: '198001011231', entity_type: 'enskild_firma' }, error: null })
 
     const response = await post()
     expect(response.status).toBe(422)

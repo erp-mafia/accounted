@@ -122,7 +122,7 @@ describe('preparePeppolParticipant', () => {
 
   it('describes eligibility as ok/code for the settings page', () => {
     expect(describePeppolParticipantEligibility(settings)).toEqual({ ok: true, code: null })
-    expect(describePeppolParticipantEligibility({ ...settings, org_number: '8001011234' }))
+    expect(describePeppolParticipantEligibility({ ...settings, org_number: '8001011231' }))
       .toEqual({ ok: false, code: 'PEPPOL_SENDER_GLN_REQUIRED' })
     expect(describePeppolParticipantEligibility({ ...settings, org_number: null }))
       .toEqual({ ok: false, code: 'PEPPOL_REGISTRATION_ORG_NUMBER_REQUIRED' })

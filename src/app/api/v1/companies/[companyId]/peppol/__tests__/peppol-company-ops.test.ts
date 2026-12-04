@@ -232,7 +232,7 @@ describe('GET /api/v1/companies/:companyId/peppol/registration', () => {
     mockServiceClient.mockReturnValue(makeClient({
       company_members: role('member'),
       peppol_registrations: { data: [], error: null },
-      company_settings: { data: { org_number: '800101-1234', company_name: 'Firma', vat_number: null, city: null, country: 'SE' }, error: null },
+      company_settings: { data: { org_number: '800101-1231', company_name: 'Firma', vat_number: null, city: null, country: 'SE' }, error: null },
     }))
     const body = await (await get()).json()
     expect(body.data.participant).toEqual({ ok: false, code: 'PEPPOL_SENDER_GLN_REQUIRED' })
@@ -465,7 +465,7 @@ describe('POST /api/v1/companies/:companyId/peppol/access-request', () => {
     for (const query of ['', '?dry_run=true']) {
       const client = makeClient({
         company_members: role('owner'),
-        company_settings: { data: { org_number: '800101-1234', company_name: 'Firma', country: 'SE', entity_type: 'enskild_firma', is_sandbox: false }, error: null },
+        company_settings: { data: { org_number: '800101-1231', company_name: 'Firma', country: 'SE', entity_type: 'enskild_firma', is_sandbox: false }, error: null },
         peppol_access: { data: null, error: null },
       })
       mockServiceClient.mockReturnValue(client)

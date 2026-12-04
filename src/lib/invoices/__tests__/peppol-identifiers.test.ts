@@ -191,4 +191,11 @@ describe('peppolSenderParticipant', () => {
     expect(peppolSenderParticipant({ org_number: null, entity_type: 'aktiebolag' }))
       .toEqual({ ok: false, code: 'PEPPOL_REGISTRATION_ORG_NUMBER_REQUIRED' })
   })
+
+  it('checks the number as the export does: a wrong Luhn digit is no organisationsnummer, GLN or not', () => {
+    expect(peppolSenderParticipant({ org_number: '559538-6218', entity_type: 'aktiebolag' }))
+      .toEqual({ ok: false, code: 'PEPPOL_REGISTRATION_ORG_NUMBER_REQUIRED' })
+    expect(peppolSenderParticipant({ org_number: '800101-1232', entity_type: 'enskild_firma', peppol_gln: '7300010000001' }))
+      .toEqual({ ok: false, code: 'PEPPOL_REGISTRATION_ORG_NUMBER_REQUIRED' })
+  })
 })

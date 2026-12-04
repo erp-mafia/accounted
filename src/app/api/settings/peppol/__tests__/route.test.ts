@@ -32,7 +32,7 @@ const enabledAccess = {
   created_at: '2026-08-21T16:00:00.000Z', updated_at: '2026-08-21T16:00:00.000Z',
 }
 const companySettings = { org_number: '559538-6219', company_name: 'Arcim Technology AB', vat_number: 'SE559538621901', city: 'Stockholm', country: 'SE' }
-const personnummerSettings = { org_number: '800101-1234', company_name: 'Firma', vat_number: null, city: null, country: 'SE' }
+const personnummerSettings = { org_number: '800101-1231', company_name: 'Firma', vat_number: null, city: null, country: 'SE' }
 
 const registeredRow = {
   id: 'reg-1',
