@@ -121,16 +121,6 @@ export function joinTitleValues(parts: ReadonlyArray<StagedTitle | string>): Sta
   return rest.length === 0 ? first : stagedTitle('list_pair')`${first}, ${joinTitleValues(rest)}`
 }
 
-/** The stored text of a title given as a StagedTitle or, from an older caller, as text. */
-export function titleText(title: StagedTitle | string): string {
-  return typeof title === 'string' ? title : title.text
-}
-
-/** The message of a title, or null for plain text. */
-export function titleMessage(title: StagedTitle | string): StagedTitleMessage | null {
-  return typeof title === 'string' ? null : title.message
-}
-
 const KEY_RE = /^[a-z0-9_]+$/
 const MAX_DEPTH = 8
 
