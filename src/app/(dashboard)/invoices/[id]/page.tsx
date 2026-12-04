@@ -44,6 +44,7 @@ import {
   type SeriesContinuation,
 } from '@/lib/invoices/next-number-preview'
 import { creditNoteNeedsJournalEntry } from '@/lib/bookkeeping/booking-mode'
+import { settledByCredits, type OriginalAfterCredits } from '@/lib/bookkeeping/invoice-open-amount'
 import { getCreditNoteSendMode } from '@/lib/invoices/credit-note-send-mode'
 import { canCopyInvoice } from '@/lib/invoices/copy-invoice'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
@@ -849,7 +850,9 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
         data.credited_invoice_id
           ? supabase
               .from('invoices')
-              .select('id, invoice_number, status, journal_entry_id, paid_at, paid_amount, total')
+              .select(
+                'id, invoice_number, status, journal_entry_id, paid_at, paid_amount, total, remaining_amount, deduction_total, deduction_reclaimed_total, credit_notes:invoices!credited_invoice_id(status, creation_complete, total, deduction_total)',
+              )
               .eq('id', data.credited_invoice_id)
               .single()
           : Promise.resolve(null),
@@ -2044,7 +2047,8 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
     invoice.status === 'sent' &&
     !!originalInvoice &&
     (
-      originalInvoice.status !== 'credited' ||
+      // Credited, or after a partial credit its open amount written.
+      !settledByCredits(originalInvoice as Invoice & OriginalAfterCredits) ||
       (
         creditNoteNeedsJournalEntry(accountingMethod, originalInvoice) &&
         !invoice.journal_entry_id

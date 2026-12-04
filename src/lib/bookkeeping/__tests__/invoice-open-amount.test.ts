@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
-  activeCreditedShare,
   creditsCoverInvoice,
   invoiceOpenAmount,
   isActiveCreditNote,
+  issuedCreditedShare,
+  issuedCreditsCoverInvoice,
+  settledByCredits,
 } from '../invoice-open-amount'
 import { planInvoicePayment } from '@/lib/invoices/apply-invoice-payment'
 
@@ -27,7 +29,7 @@ describe('invoiceOpenAmount', () => {
   it('reads a ROT/RUT credit note for the customer\'s share, as the original\'s', () => {
     // 25 000 with 7 500 deduction, credited in full: nothing open either side.
     const credit = { ...sent(-25000), deduction_total: 7500 }
-    expect(activeCreditedShare([credit])).toBe(17500)
+    expect(issuedCreditedShare([credit])).toBe(17500)
     expect(invoiceOpenAmount({ total: 25000, deduction_total: 7500 }, 0, [credit])).toBe(0)
   })
 
@@ -42,6 +44,43 @@ describe('invoiceOpenAmount', () => {
       ok: false,
       code: 'MATCH_AMOUNT_EXCEEDS_REMAINING',
     })
+  })
+})
+
+describe('only issued credit notes lower what is open', () => {
+  it('a draft lowers nothing: a payment storno beside a full credit draft reopens the whole invoice', () => {
+    const draft = { status: 'draft', creation_complete: true, total: -12500 }
+    expect(invoiceOpenAmount({ total: 12500 }, 0, [draft])).toBe(12500)
+    // A leftover partial draft beside an issued partial credit counts once.
+    expect(invoiceOpenAmount({ total: 12500 }, 0, [{ ...draft, total: -2500 }, sent(-2500)])).toBe(10000)
+  })
+
+  it('one imported at rest in credited was netted by its source system: it lowers nothing again', () => {
+    expect(invoiceOpenAmount({ total: 9694 }, 4847, [{ status: 'credited', creation_complete: true, total: -4847 }])).toBe(4847)
+  })
+
+  it('the payment doors still refuse what a full draft covers; the flip waits for issued credit notes', () => {
+    const draft = { status: 'draft', creation_complete: true, total: -12500 }
+    expect(creditsCoverInvoice({ total: 12500 }, [draft])).toBe(true)
+    expect(issuedCreditsCoverInvoice({ total: 12500 }, [draft])).toBe(false)
+    expect(issuedCreditsCoverInvoice({ total: 12500 }, [sent(-10000), sent(-2500)])).toBe(true)
+  })
+})
+
+describe('settledByCredits', () => {
+  const original = { status: 'sent', total: 12500, paid_amount: 0 }
+
+  it('is true once the original shows its credit notes: credited, or its open amount written', () => {
+    expect(settledByCredits({ ...original, status: 'credited' })).toBe(true)
+    expect(settledByCredits({ ...original, remaining_amount: 10000, credit_notes: [sent(-2500)] })).toBe(true)
+    // Paid for the rest: nothing open, nothing owed back below zero.
+    expect(settledByCredits({ ...original, status: 'paid', paid_amount: 12500, remaining_amount: 0, credit_notes: [sent(-2500)] })).toBe(true)
+  })
+
+  it('is false when the credit stopped before the original showed it, or the credit notes were not read', () => {
+    expect(settledByCredits({ ...original, remaining_amount: 12500, credit_notes: [sent(-2500)] })).toBe(false)
+    expect(settledByCredits({ ...original, remaining_amount: 0, credit_notes: [sent(-12500)] })).toBe(false)
+    expect(settledByCredits({ ...original, remaining_amount: 10000 })).toBe(false)
   })
 })
 

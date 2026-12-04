@@ -402,6 +402,9 @@ describe('settleInvoicePayment', () => {
       // paid_amount still 500, within the half-öre band.
       expect(findCalls('invoices', 'gt')).toEqual([['paid_amount', 500 - ORE_TOLERANCE]])
       expect(findCalls('invoices', 'lt')).toEqual([['paid_amount', 500 + ORE_TOLERANCE]])
+      // And its remaining_amount the one the plan read: a partial credit in
+      // between also loses this write rather than being overwritten.
+      expect(findCalls('invoices', 'eq')).toContainEqual(['remaining_amount', 750])
       expect(findCalls('invoice_payments', 'delete')).toHaveLength(1)
       expect(vi.mocked(cancelOrphanedPaymentEntry)).toHaveBeenCalledWith(
         expect.anything(),

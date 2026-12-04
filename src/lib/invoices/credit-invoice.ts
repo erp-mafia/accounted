@@ -64,21 +64,26 @@ import { archiveIssuedInvoicePdf, type IssuePartialFailure } from './issue-and-b
 import { recordManualInvoiceDelivery } from './invoice-deliveries'
 import { isCreditableInvoiceStatus } from '@/lib/bookkeeping/creditable-statuses'
 import {
-  activeCreditedShare,
   creditsCoverInvoice,
   hasActiveCreditNote,
   invoiceOpenAmount,
+  issuedCreditedShare,
+  issuedCreditsCoverInvoice,
   type CreditNoteAgainstInvoice,
 } from '@/lib/bookkeeping/invoice-open-amount'
 import {
+  asksForSameCredit,
   createPartialCreditNoteDraft,
   partialCreditLedgerRefusal,
   partialCreditNoteFields,
   partialCreditNoteItems,
+  partialCreditNoteLines,
   partialCreditNoteNumber,
   partialCreditOriginalRefusal,
   planPartialCredit,
   readEarlierCreditNotes,
+  unfinishedPartialCredit,
+  type EarlierCreditNote,
   type PartialCreditLine,
 } from './partial-credit'
 
@@ -179,7 +184,7 @@ export function creditNoteRefusal(
   ) {
     return {
       code: 'INVOICE_CREDIT_PARTIALLY_CREDITED',
-      details: { credited_amount: activeCreditedShare(original.credit_notes) },
+      details: { credited_amount: issuedCreditedShare(original.credit_notes) },
     }
   }
   return null
@@ -627,7 +632,11 @@ export async function creditInvoice(
   }
 
   const refusal = creditNoteRefusal(originalRow, { partial: !!partialLines })
-  if (refusal) return { ok: false, ...refusal }
+  // A partial credit whose issue stopped is finished by its retry, even when
+  // a payment reached the original in between (partially_paid): checked
+  // below, once the credit notes are read.
+  const mayFinish = !!partialLines && refusal?.code === 'INVOICE_CREDIT_NOT_SENT' && originalRow.status === 'partially_paid'
+  if (refusal && !mayFinish) return { ok: false, ...refusal }
 
   const { data: settings, error: settingsError } = await supabase
     .from('company_settings')
@@ -646,6 +655,34 @@ export async function creditInvoice(
   // on its own date, by the Bokför step.
   const booksOriginalFirst = creditBooksOriginalFirst(companySettings, originalRow)
 
+  const today = todayIsoStockholm()
+  let earlier: EarlierCreditNote[] = []
+  if (partialLines) {
+    try {
+      earlier = await readEarlierCreditNotes(supabase, companyId, originalRow.id)
+    } catch (error) {
+      return { ok: false, code: 'UNKNOWN_ERROR', error }
+    }
+    // A retry of a partial credit that stopped finishes that credit note,
+    // never a second one; any other partial credit waits for it.
+    const unfinished = unfinishedPartialCredit(originalRow, earlier, { journalEntryRequired })
+    if (unfinished) {
+      if (!asksForSameCredit(unfinished, partialLines)) {
+        return {
+          ok: false,
+          code: 'INVOICE_CREDIT_PARTIAL_UNFINISHED',
+          details: {
+            credit_note_id: unfinished.id,
+            credit_note_number: unfinished.invoice_number ?? null,
+            lines: partialCreditNoteLines(unfinished),
+          },
+        }
+      }
+      return finishPartialCredit(ctx, originalRow.id, unfinished, companySettings, today, journalEntryRequired, !!options.dryRun)
+    }
+    if (refusal) return { ok: false, ...refusal }
+  }
+
   // What this first version credits only in full (partial-credit.ts).
   if (partialLines) {
     const partialRefusal = partialCreditOriginalRefusal(originalRow, { journalEntryRequired })
@@ -661,7 +698,6 @@ export async function creditInvoice(
   // Fail closed before anything is written: the credit note is dated today
   // in Stockholm and its verifikat needs an open period for that date. A
   // missing period refuses too: the entry builder would book nothing.
-  const today = todayIsoStockholm()
   if (journalEntryRequired) {
     const periodRefusal = await creditPeriodRefusal(supabase, companyId, today)
     if (periodRefusal) return { ok: false, ...periodRefusal }
@@ -685,7 +721,7 @@ export async function creditInvoice(
 
   const originalRef = creditNoteOriginalReference(originalRow) as string
   if (partialLines) {
-    const partial = await creditPartOfInvoice(ctx, originalRow, partialLines, input.reason, {
+    const partial = await creditPartOfInvoice(ctx, originalRow, partialLines, earlier, input.reason, {
       dryRun: !!options.dryRun,
       today,
       journalEntryRequired,
@@ -745,6 +781,7 @@ async function creditPartOfInvoice(
   ctx: CreditInvoiceContext,
   originalRow: Invoice & { items?: InvoiceItem[] | null },
   lines: readonly PartialCreditLine[],
+  earlier: readonly EarlierCreditNote[],
   reason: string | null | undefined,
   context: {
     dryRun: boolean
@@ -760,12 +797,6 @@ async function creditPartOfInvoice(
   | { ok: true; dryRun?: false; creditNote: CreditRow }
 > {
   const { supabase, companyId, userId, log } = ctx
-  let earlier: Awaited<ReturnType<typeof readEarlierCreditNotes>>
-  try {
-    earlier = await readEarlierCreditNotes(supabase, companyId, originalRow.id)
-  } catch (error) {
-    return { ok: false, code: 'UNKNOWN_ERROR', error }
-  }
   const plan = planPartialCredit(originalRow, lines, earlier)
   if (!plan.ok) return { ok: false, code: plan.code, details: plan.details }
 
@@ -794,7 +825,7 @@ async function creditPartOfInvoice(
         original_invoice_number: originalRef,
         // The original after this credit: 'credited' once its credit notes
         // cover it, otherwise its payment state with this open amount.
-        original_credited_in_full: creditsCoverInvoice(originalRow, creditNotesAfter),
+        original_credited_in_full: issuedCreditsCoverInvoice(originalRow, creditNotesAfter),
         original_open_amount: Math.max(
           0,
           invoiceOpenAmount(
@@ -825,6 +856,47 @@ async function creditPartOfInvoice(
     .single()
   if (readError || !creditNote) return { ok: false, code: 'INVOICE_CREATE_ITEMS_FAILED', error: readError ?? undefined }
   return { ok: true, creditNote: creditNote as CreditRow }
+}
+
+/**
+ * The retry of a partial credit that stopped: the same credit note issued
+ * again, each step done once (issueCreditNoteDraft: a draft is issued, a sent
+ * one has its verifikat found and linked, then the original settled). A dry
+ * run says which credit note it finishes.
+ */
+async function finishPartialCredit(
+  ctx: CreditInvoiceContext,
+  originalId: string,
+  unfinished: EarlierCreditNote,
+  companySettings: CompanySettings,
+  today: string,
+  journalEntryRequired: boolean,
+  dryRun: boolean,
+): Promise<CreditInvoiceResult> {
+  const { data: creditNote, error } = await ctx.supabase
+    .from('invoices')
+    .select(CREDIT_ROW_SELECT)
+    .eq('id', unfinished.id)
+    .eq('company_id', ctx.companyId)
+    .maybeSingle()
+  if (error || !creditNote) {
+    return { ok: false, code: 'UNKNOWN_ERROR', error: error ?? { message: 'Unfinished credit note not found' } }
+  }
+  const row = creditNote as CreditRow
+  if (dryRun) {
+    return {
+      ok: true,
+      dryRun: true,
+      preview: {
+        finishes_credit_note_id: row.id,
+        invoice_number: row.invoice_number,
+        status: row.status,
+        total: row.total,
+        would_create_journal_entry: journalEntryRequired && !row.journal_entry_id,
+      },
+    }
+  }
+  return issueCreated(ctx, originalId, row, companySettings, today, journalEntryRequired)
 }
 
 /** The issue of a credit note this call created or found, and the answer of creditInvoice. */

@@ -2636,12 +2636,12 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   INVOICE_CREDIT_PARTIAL_NOT_SUPPORTED: {
     httpStatus: 400,
     message_sv:
-      'Fakturan kan inte delkrediteras: delkreditering fungerar ännu inte för fakturor i utländsk valuta, med ROT/RUT, med periodisering, obetalda fakturor under kontantmetoden, fakturor där öresavrundning bokförts, fakturor vars rader inte summerar till totalen eller fakturor som redan har en hel kreditfaktura. Kreditera hela fakturan i stället.',
+      'Fakturan kan inte delkrediteras: delkreditering fungerar ännu inte för fakturor i utländsk valuta, med ROT/RUT, med periodisering, obetalda fakturor under kontantmetoden, fakturor där öresavrundning bokförts, fakturor vars rader inte summerar till totalen, fakturor med negativa rader (rabatt eller avdrag) eller fakturor som redan har en hel kreditfaktura. Kreditera hela fakturan i stället.',
     message_en:
-      'The invoice cannot be partly credited: partial credit does not yet cover foreign-currency invoices, ROT/RUT, periodisering, unpaid invoices under kontantmetoden, invoices whose issue booked an öresavrundning, invoices whose rows do not add up to their totals, or invoices that already carry a full credit note. Credit the whole invoice instead.',
+      'The invoice cannot be partly credited: partial credit does not yet cover foreign-currency invoices, ROT/RUT, periodisering, unpaid invoices under kontantmetoden, invoices whose issue booked an öresavrundning, invoices whose rows do not add up to their totals, invoices with negative rows (a rabatt or deduction), or invoices that already carry a full credit note. Credit the whole invoice instead.',
     remediation: {
       description:
-        'details.reason: foreign_currency, rot_rut, accrual, cash_method_unpaid, ore_rounding_booked, lines_not_header or unlinked_credit_note. Send the credit without lines to credit the whole invoice, then issue a new invoice for what should still be charged.',
+        'details.reason: foreign_currency, rot_rut, accrual, cash_method_unpaid, ore_rounding_booked, lines_not_header, negative_rows or unlinked_credit_note. Send the credit without lines to credit the whole invoice, then issue a new invoice for what should still be charged.',
     },
   },
   INVOICE_CREDIT_LINES_INVALID: {
@@ -2660,6 +2660,26 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     remediation: {
       description:
         'details.remaining is what earlier active credit notes left of the row (details.line_id); details.requested is what was asked. Credit at most the remaining quantity. details.reason credit_exceeds_invoice: another credit of the same invoice was issued at the same time; read the invoice again.',
+    },
+  },
+  INVOICE_CREDIT_PARTIAL_UNFINISHED: {
+    httpStatus: 409,
+    message_sv:
+      'En tidigare delkreditering av fakturan är inte slutförd. Skicka samma rader och antal igen för att slutföra den innan du krediterar mer.',
+    message_en:
+      'An earlier partial credit of the invoice is not finished. Send the same rows and quantities again to finish it before crediting more.',
+    remediation: {
+      description:
+        'details.credit_note_id and details.credit_note_number name the credit note whose issue stopped; details.lines are its rows and quantities. Retry with exactly those lines: the same credit note is issued, never a second one. Then credit the rest.',
+    },
+  },
+  INVOICE_CREDIT_PARTIAL_CONCURRENT: {
+    httpStatus: 409,
+    message_sv: 'En annan kreditering av samma fakturarader gjordes samtidigt. Läs fakturan igen och försök på nytt.',
+    message_en: 'Another credit of the same invoice rows was made at the same time. Read the invoice again and retry.',
+    remediation: {
+      description:
+        'Nothing was kept from this request: its credit note no longer fitted once the concurrent one was counted. Read the invoice and its credit notes again, then retry with what is left of the rows.',
     },
   },
   INVOICE_CREDIT_PARTIALLY_CREDITED: {

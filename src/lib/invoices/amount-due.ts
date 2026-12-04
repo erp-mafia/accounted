@@ -13,6 +13,8 @@
  */
 import { roundOre } from '@/lib/money'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
+import { invoiceCustomerOutstanding } from '@/lib/bookkeeping/customer-share'
+import { isOwedInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import { getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
 import type { CompanySettings, Invoice } from '@/types'
 
@@ -44,9 +46,31 @@ export type AmountDueInvoice = PayableInvoiceShape &
   Pick<Invoice, 'total' | 'currency'> & {
     ore_rounding?: boolean | null
     deduction_total?: number | null
+    deduction_reclaimed_total?: number | null
     paid_amount?: number | null
     remaining_amount?: number | null
   }
+
+/**
+ * Whether a partial credit lowered what an issued invoice asks for: its
+ * remaining_amount (the open amount, invoice-open-amount.ts) is below what
+ * the payments alone leave of the customer's share. Payments never do that
+ * on an invoice that is not partly paid, and öresavrundning moves "Att
+ * betala", not remaining_amount. Only issued invoices: a draft's
+ * remaining_amount is written when it is created and not when it is edited,
+ * and nothing can credit a draft.
+ */
+function partlyCredited(invoice: AmountDueInvoice): boolean {
+  if (!isOwedInvoiceStatus(invoice.status)) return false
+  if (typeof invoice.remaining_amount !== 'number') return false
+  const total = Number(invoice.total)
+  if (!Number.isFinite(total)) return false
+  const leftByPayments = invoiceCustomerOutstanding(
+    { total, deduction_total: invoice.deduction_total, deduction_reclaimed_total: invoice.deduction_reclaimed_total },
+    invoice.paid_amount ?? 0,
+  )
+  return roundOre(leftByPayments - invoice.remaining_amount) > 0
+}
 
 /**
  * The remainder of a partly paid invoice. `remaining_amount` is the ledger's
@@ -70,7 +94,8 @@ export function partlyPaidRemainder(
  * encode:
  *   - 0 when the document is not a payment request (isInvoicePayableStatus):
  *     paid, cancelled, credited, a credit note, proforma, quote, delivery note;
- *   - the remainder when it is partly paid (partlyPaidRemainder);
+ *   - the remainder when it is partly paid or partly credited
+ *     (partlyPaidRemainder);
  *   - otherwise "Att betala" (öresavrundning, then the ROT/RUT deduction),
  *     the same figure the PDF totals block and the invoice email print.
  * Never negative; callers treat 0 as "nothing to pay, no QR".
@@ -81,6 +106,6 @@ export function invoiceAmountDue(
 ): number {
   if (!isInvoicePayableStatus(invoice)) return 0
   const { toPay } = getAmountToPay(invoice, company)
-  if (invoice.status === 'partially_paid') return partlyPaidRemainder(invoice, toPay)
+  if (invoice.status === 'partially_paid' || partlyCredited(invoice)) return partlyPaidRemainder(invoice, toPay)
   return Math.max(0, roundOre(toPay))
 }

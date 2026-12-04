@@ -15,7 +15,7 @@ import type { Logger } from '@/lib/logger'
 import type { OperationOutcome } from '@/lib/operations/types'
 import type { AccountingMethod, CreditNote, EntityType } from '@/types'
 import { equalOre, roundOre } from '@/lib/money'
-import { creditsCoverInvoice, invoiceOpenAmount, type CreditNoteAgainstInvoice } from '@/lib/bookkeeping/invoice-open-amount'
+import { invoiceOpenAmount, issuedCreditsCoverInvoice, type CreditNoteAgainstInvoice } from '@/lib/bookkeeping/invoice-open-amount'
 
 export interface CreditNoteOriginalInvoice {
   id: string
@@ -251,6 +251,9 @@ async function findExistingCreditJournalEntry(
   return data?.id ?? null
 }
 
+/** The statuses of an original a credit moves: issued and not partly paid (creditNoteRefusal). */
+const ORIGINAL_STATUSES_A_CREDIT_SETTLES = ['sent', 'paid', 'overdue']
+
 /**
  * The kundreskontra side of a credit: the credited invoice moves to
  * 'credited', compare-and-set on the statuses a credit may leave. One write
@@ -274,22 +277,32 @@ export async function markOriginalInvoiceCredited(
   supabase: SupabaseClient,
   companyId: string,
   originalInvoiceId: string,
+  options: { partlyPaid?: boolean } = {},
 ): Promise<{ moved: boolean; error: { message: string; code?: string } | null }> {
+  // The last of several partial credits may meet an original a payment
+  // reached in between (its retry finishes it): what the customer paid is
+  // then theirs to get back, as on a paid original.
+  const from = options.partlyPaid ? [...ORIGINAL_STATUSES_A_CREDIT_SETTLES, 'partially_paid'] : ORIGINAL_STATUSES_A_CREDIT_SETTLES
   const { data, error } = await supabase
     .from('invoices')
     .update({ status: 'credited', remaining_amount: 0 })
     .eq('id', originalInvoiceId)
     .eq('company_id', companyId)
-    .in('status', ['sent', 'paid', 'overdue'])
+    .in('status', from)
     .select('id')
   return { moved: !error && !!data && data.length > 0, error: error ?? null }
 }
 
+/** A credit note of the whole original (a full credit): its total mirrors the original's. */
+function mirrorsOriginal(original: { total?: number | string | null }, creditNote: { total?: number | string | null }): boolean {
+  return original.total == null || equalOre(-(Number(creditNote.total) || 0), Number(original.total) || 0)
+}
+
 /**
- * Whether the active credit notes of `originalInvoiceId`, `creditNote`
+ * Whether the issued credit notes of `originalInvoiceId`, `creditNote`
  * among them, credit it in full. A credit note that mirrors the whole
  * original (every full credit) answers without a read; a partial one reads
- * its siblings (creditsCoverInvoice). Throws on a failed read.
+ * its siblings (issuedCreditsCoverInvoice). Throws on a failed read.
  */
 export async function creditCoversOriginal(
   supabase: SupabaseClient,
@@ -297,23 +310,25 @@ export async function creditCoversOriginal(
   original: { id: string; total?: number | string | null },
   creditNote: { total?: number | string | null },
 ): Promise<boolean> {
-  if (original.total == null || equalOre(-(Number(creditNote.total) || 0), Number(original.total) || 0)) return true
+  if (mirrorsOriginal(original, creditNote)) return true
   const { data, error } = await supabase
     .from('invoices')
     .select('status, creation_complete, total')
     .eq('company_id', companyId)
     .eq('credited_invoice_id', original.id)
   if (error) throw new Error(`credit notes of the original could not be read: ${error.message}`)
-  return creditsCoverInvoice(original, (data ?? []) as CreditNoteAgainstInvoice[])
+  return issuedCreditsCoverInvoice(original, (data ?? []) as CreditNoteAgainstInvoice[])
 }
 
 /**
  * After a partial credit: the original keeps its payment state and its
  * remaining_amount becomes its open amount (invoice-open-amount.ts): what is
- * left once paid and every active credit note are counted, floored at zero.
+ * left once paid and every issued credit note are counted, floored at zero.
  * A compare-and-set on paid_amount, so a payment recorded meanwhile is not
- * overwritten (the call then fails and a retry reads it). `changed` is false
- * when the stored remaining already was the open amount (a repair).
+ * overwritten (the call then fails and a retry reads it). A partly paid
+ * original (a payment that reached it before the retry) is settled too, and
+ * moves to 'paid' when payments and credits leave nothing open. `changed` is
+ * false when the stored remaining already was the open amount (a repair).
  */
 export async function settleOriginalAfterPartialCredit(
   supabase: SupabaseClient,
@@ -349,14 +364,18 @@ export async function settleOriginalAfterPartialCredit(
       row.credit_notes,
     ),
   )
-  const changed = !equalOre(Number(row.remaining_amount ?? 0), open)
+  const settled = row.status === 'partially_paid' && open === 0
+  const changed = settled || !equalOre(Number(row.remaining_amount ?? 0), open)
   const { data, error } = await supabase
     .from('invoices')
-    .update({ remaining_amount: roundOre(open) })
+    .update({
+      remaining_amount: roundOre(open),
+      ...(settled ? { status: 'paid', paid_at: new Date().toISOString() } : {}),
+    })
     .eq('id', originalInvoiceId)
     .eq('company_id', companyId)
     .eq('paid_amount', row.paid_amount ?? 0)
-    .in('status', ['sent', 'paid', 'overdue'])
+    .in('status', [...ORIGINAL_STATUSES_A_CREDIT_SETTLES, 'partially_paid'])
     .select('id')
   return { moved: !error && !!data && data.length > 0, changed, error: error ?? null }
 }
@@ -615,6 +634,7 @@ export async function issueCreditNote(input: IssueCreditNoteInput): Promise<Issu
       supabase,
       companyId,
       originalInvoice.id,
+      { partlyPaid: !mirrorsOriginal(originalInvoice, creditNote) },
     )
 
     if (!moved) {

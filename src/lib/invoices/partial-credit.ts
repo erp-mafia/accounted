@@ -24,14 +24,29 @@
  * Refused in this first version, before anything is written: an invoice in a
  * foreign currency, one with ROT/RUT, one with periodisering, one under
  * kontantmetoden that nothing has booked yet, one whose issue verifikat booked
- * an öresavrundning, one whose rows do not add up to its header, and one that
- * already carries a credit note that is not a partial one.
+ * an öresavrundning, one whose rows do not add up to its header, one with a
+ * negative row (a rabatt or a returned quantity: crediting the positive rows
+ * around it could pass the invoice's total), and one that already carries a
+ * credit note that is not a partial one.
+ *
+ * A retry finishes the credit it repeats: a partial credit note whose issue
+ * stopped (still a draft, its verifikat not linked, or the original not yet
+ * showing it) is issued again when the same rows and quantities are asked
+ * for, and any other partial credit waits until it is (unfinishedPartialCredit).
+ * Two partial credits of the same rows at the same time cannot both be
+ * written: each checks its rows against every other credit note once its own
+ * are in, and the one that no longer fits removes itself.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Invoice, InvoiceItem } from '@/types'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { computeLineNet, computeLineVat } from '@/lib/bookkeeping/invoice-line-amounts'
-import { isActiveCreditNote } from '@/lib/bookkeeping/invoice-open-amount'
+import {
+  isActiveCreditNote,
+  isIssuedCreditNote,
+  settledByCredits,
+  type OriginalAfterCredits,
+} from '@/lib/bookkeeping/invoice-open-amount'
 import { hasOreToRound } from '@/lib/bookkeeping/invoice-rounding'
 import { fetchIssueBookedOre } from '@/lib/bookkeeping/ledger-carried-sek'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -55,6 +70,7 @@ export type PartialCreditUnsupportedReason =
   | 'cash_method_unpaid'
   | 'ore_rounding_booked'
   | 'lines_not_header'
+  | 'negative_rows'
   | 'unlinked_credit_note'
 
 export interface PartialCreditUnsupported {
@@ -76,6 +92,9 @@ export interface EarlierCreditNote {
   status: string
   creation_complete?: boolean | null
   total?: number | string | null
+  invoice_number?: string | null
+  journal_entry_id?: string | null
+  created_at?: string | null
   items?: Array<{
     credited_item_id?: string | null
     quantity?: number | string | null
@@ -149,6 +168,9 @@ export function partialCreditOriginalRefusal(
   }
   if (!options.journalEntryRequired) return unsupported('cash_method_unpaid')
   if (!rowsMakeHeader(original)) return unsupported('lines_not_header')
+  if (items.some((item) => !isTextRow(item) && (num(item.quantity) < 0 || num(item.line_total) < 0))) {
+    return unsupported('negative_rows')
+  }
   return null
 }
 
@@ -190,7 +212,9 @@ export async function readEarlierCreditNotes(
 ): Promise<EarlierCreditNote[]> {
   const { data, error } = await supabase
     .from('invoices')
-    .select('id, status, creation_complete, total, items:invoice_items(credited_item_id, quantity, line_total, vat_amount, line_type)')
+    .select(
+      'id, status, creation_complete, total, invoice_number, journal_entry_id, created_at, items:invoice_items(credited_item_id, quantity, line_total, vat_amount, line_type)',
+    )
     .eq('company_id', companyId)
     .eq('credited_invoice_id', originalId)
   if (error) throw dbError(error, 'credit notes of the original')
@@ -207,8 +231,9 @@ export function planPartialCredit(
   original: Pick<PartialCreditOriginal, 'vat_rate'> & { items?: InvoiceItem[] | null },
   lines: readonly PartialCreditLine[],
   earlier: readonly EarlierCreditNote[],
+  options: { counts?: (note: EarlierCreditNote) => boolean } = {},
 ): PartialCreditPlan {
-  const active = earlier.filter(isActiveCreditNote)
+  const active = earlier.filter(options.counts ?? isActiveCreditNote)
   // A full credit note, or one imported without row links, credits rows the
   // links cannot see.
   if (active.some((note) => (note.items ?? []).some((row) => !isTextRow(row) && !row.credited_item_id))) {
@@ -274,6 +299,52 @@ export function planPartialCredit(
   return { ok: true, rows, subtotal, vatAmount, total }
 }
 
+/** A partial credit note: one whose rows name the original's rows they credit. */
+function isPartialCreditNote(note: EarlierCreditNote): boolean {
+  return (note.items ?? []).some((row) => !!row.credited_item_id)
+}
+
+/**
+ * The partial credit note of the original whose issue did not finish, or
+ * null: one still a draft (its verifikat refused, or never issued), one
+ * issued without the verifikat the credit books, or, when the original does not show
+ * what its credit notes did (settledByCredits), the latest one issued. Its
+ * retry issues it again (issueCreditNoteDraft completes each step once).
+ */
+export function unfinishedPartialCredit(
+  original: Omit<OriginalAfterCredits, 'credit_notes'>,
+  earlier: readonly EarlierCreditNote[],
+  options: { journalEntryRequired: boolean },
+): EarlierCreditNote | null {
+  const partials = earlier.filter((note) => isActiveCreditNote(note) && isPartialCreditNote(note))
+  const stopped = partials.find(
+    (note) =>
+      note.status === 'draft' || (options.journalEntryRequired && isIssuedCreditNote(note) && !note.journal_entry_id),
+  )
+  if (stopped) return stopped
+  const issued = partials.filter(isIssuedCreditNote)
+  if (issued.length === 0 || settledByCredits({ ...original, credit_notes: [...earlier] })) return null
+  return [...issued].sort((a, b) => String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')))[0]
+}
+
+/** The rows and quantities a partial credit note credits, as a request names them. */
+export function partialCreditNoteLines(note: EarlierCreditNote): PartialCreditLine[] {
+  return (note.items ?? [])
+    .filter((row) => !!row.credited_item_id)
+    .map((row) => ({ line_id: row.credited_item_id as string, quantity: shownQuantity(Math.abs(num(row.quantity))) }))
+}
+
+/** Whether `lines` ask for exactly the rows and quantities of `note`: the same credit asked for again. */
+export function asksForSameCredit(note: EarlierCreditNote, lines: readonly PartialCreditLine[]): boolean {
+  const credited = partialCreditNoteLines(note)
+  if (credited.length !== lines.length) return false
+  const byRow = new Map(credited.map((line) => [line.line_id, line.quantity]))
+  return lines.every((line) => {
+    const quantity = byRow.get(line.line_id)
+    return quantity !== undefined && Math.abs(quantity - line.quantity) <= QUANTITY_EPSILON
+  })
+}
+
 /** The number of the n:th credit note of an original: KR-<original>-<n>. */
 export function partialCreditNoteNumber(originalReference: string, n: number): string {
   return `${creditNoteNumber(originalReference)}-${n}`
@@ -321,10 +392,48 @@ export type PartialCreditDraftResult =
   | { ok: true; creditNoteId: string }
   | {
       ok: false
-      code: 'INVOICE_CREATE_INSERT_FAILED' | 'INVOICE_CREATE_ITEMS_FAILED' | 'INVOICE_CREDIT_QUANTITY_EXCEEDS_REMAINING'
+      code:
+        | 'INVOICE_CREATE_INSERT_FAILED'
+        | 'INVOICE_CREATE_ITEMS_FAILED'
+        | 'INVOICE_CREDIT_QUANTITY_EXCEEDS_REMAINING'
+        | 'INVOICE_CREDIT_PARTIAL_CONCURRENT'
       details?: Record<string, unknown>
       dbError?: { code?: string; message?: string } | null
     }
+
+/**
+ * How long a credit note still being written counts against a concurrent
+ * one. A request writes its rows within seconds; one left half-written by a
+ * process that stopped (never issued, counted nowhere else) must not block
+ * the rows it named for good.
+ */
+const IN_CREATION_WINDOW_MS = 10 * 60 * 1000
+
+/** A credit note that counts against a concurrent one: active, or still being written. */
+function countsAgainstConcurrent(note: EarlierCreditNote, nowMs: number): boolean {
+  if (note.status === 'cancelled') return false
+  if (isActiveCreditNote(note)) return true
+  const started = note.created_at ? Date.parse(note.created_at) : NaN
+  return Number.isFinite(started) && nowMs - started < IN_CREATION_WINDOW_MS
+}
+
+/**
+ * Whether the rows just written are still what the plan makes of them now
+ * that every other credit note of the original is counted, those still being
+ * written included: a concurrent partial credit of the same rows makes one of
+ * the two (or both) no longer fit, and that one removes itself.
+ */
+function stillFits(
+  original: Pick<PartialCreditOriginal, 'vat_rate'> & { items?: InvoiceItem[] | null },
+  plan: Extract<PartialCreditPlan, { ok: true }>,
+  others: readonly EarlierCreditNote[],
+): boolean {
+  const lines = plan.rows.map((row) => ({ line_id: row.item.id, quantity: row.quantity }))
+  const nowMs = Date.now()
+  const now = planPartialCredit(original, lines, others, { counts: (note) => countsAgainstConcurrent(note, nowMs) })
+  if (!now.ok) return false
+  return now.rows.every((row, i) => equalOre(row.net, plan.rows[i].net) && equalOre(row.vat, plan.rows[i].vat))
+}
 
 /** The cap trigger's refusal (enforce_credit_note_total_within_original): a concurrent credit took the rest. */
 function exceedsOriginal(error: { code?: string; message?: string }): boolean {
@@ -336,13 +445,15 @@ function exceedsOriginal(error: { code?: string; message?: string }): boolean {
  * creation_complete. Numbered after the original's credit notes so far
  * (`earlierCount`, cancelled ones included: a number is never used again);
  * a number a concurrent credit took moves on to the next. A half-written one
- * (rows failed) is removed again. Issuing it is issueCreditNoteDraft's job.
+ * (rows failed) is removed again, and so is one that no longer fits once the
+ * other credit notes are read again (INVOICE_CREDIT_PARTIAL_CONCURRENT, safe
+ * to retry). Issuing it is issueCreditNoteDraft's job.
  */
 export async function createPartialCreditNoteDraft(
   supabase: SupabaseClient,
   companyId: string,
   userId: string,
-  original: Invoice,
+  original: Invoice & { items?: InvoiceItem[] | null },
   plan: Extract<PartialCreditPlan, { ok: true }>,
   earlierCount: number,
   input: { reason?: string | null },
@@ -392,6 +503,27 @@ export async function createPartialCreditNoteDraft(
     if (cleanupError) log.error('failed to clean up incomplete partial credit note', cleanupError, { creditNoteId })
     log.error('partial credit note items insert failed; rolled back', itemsError, { creditNoteId })
     return { ok: false, code: 'INVOICE_CREATE_ITEMS_FAILED', dbError: itemsError }
+  }
+
+  // The rows are in: check them against every other credit note now.
+  let fits: boolean
+  try {
+    const others = (await readEarlierCreditNotes(supabase, companyId, original.id)).filter((note) => note.id !== creditNoteId)
+    fits = stillFits(original, plan, others)
+  } catch (error) {
+    log.error('failed to recheck a partial credit note against the others', error as Error, { creditNoteId })
+    fits = false
+  }
+  if (!fits) {
+    // Unfinished and never issued: removed with its rows (ON DELETE CASCADE).
+    const { error: removeError } = await supabase
+      .from('invoices')
+      .delete()
+      .eq('id', creditNoteId)
+      .eq('company_id', companyId)
+      .eq('creation_complete', false)
+    if (removeError) log.error('failed to remove a partial credit note that lost to a concurrent one', removeError, { creditNoteId })
+    return { ok: false, code: 'INVOICE_CREDIT_PARTIAL_CONCURRENT' }
   }
 
   const { error: completionError } = await supabase

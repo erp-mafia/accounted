@@ -176,7 +176,10 @@ export async function handleInvoicePaid(
 /**
  * credit_note.created handler: crediting an invoice voids the claim, so the
  * ORIGINAL invoice's payment link must be deactivated (the credit note itself
- * never carries one; derived documents don't copy the column).
+ * never carries one; derived documents don't copy the column). A partial
+ * credit too: the link's price was fixed when it was made and would charge
+ * what the credit took away. Sending the invoice again makes a link for what
+ * is left (invoiceAmountDue reads the open amount).
  */
 export async function handleCreditNoteCreated(
   payload: { creditNote: CreditNote; companyId: string },

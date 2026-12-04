@@ -92,8 +92,10 @@ function postedOrReversed(e: Row): boolean {
   return e.status === 'posted' || e.status === 'reversed'
 }
 
-/** get_ar_ledger_invoices, without the early drop and in table order. */
-/** A credit note against the invoice that is still open (20261204001500). */
+/**
+ * A credit note against the invoice that is still open (20261204001500). A
+ * missing document_type is 'invoice', the column's default (see above).
+ */
 function hasOpenCreditNote(invoices: Row[], companyId: unknown, invoiceId: unknown): boolean {
   return invoices.some(
     (c) =>
@@ -104,6 +106,7 @@ function hasOpenCreditNote(invoices: Row[], companyId: unknown, invoiceId: unkno
   )
 }
 
+/** get_ar_ledger_invoices, without the early drop and in table order. */
 export function portArLedgerInvoices(tables: ReskontraTables, args: Row): Row[] {
   const companyId = args.p_company_id
   const asOf = (args.p_as_of_date as string | null | undefined) ?? null

@@ -135,6 +135,10 @@ function earlierNote(id: string, rows: Array<{ item: string; quantity: number; n
     status,
     creation_complete: true,
     total: -roundOre(net + vat),
+    invoice_number: `KR-F-1042-${id.replace('kr-', '')}`,
+    // Issued with its verifikat linked; a draft has none yet.
+    journal_entry_id: status === 'draft' ? null : `je-${id}`,
+    created_at: '2026-12-01T10:00:00Z',
     items: rows.map((r) => ({ credited_item_id: r.item, quantity: -r.quantity, line_total: -r.net, vat_amount: -r.vat, line_type: 'product' })),
   }
 }
@@ -150,24 +154,42 @@ function books(
     earlier?: EarlierCreditNote[]
     settings?: Record<string, unknown>
     extra?: Record<string, { data: unknown }>
-    /** A payment lands on the original between its read and the remaining write. */
-    paymentRace?: boolean
+    /** How many of the original's remaining writes a payment beats (it lands between read and write). */
+    paymentRaces?: number
+    /** Runs when the credit note's header is inserted: a concurrent credit can add its own then. */
+    onHeaderInsert?: (notes: Array<Record<string, unknown>>) => void
   } = {},
 ) {
   const state = {
     original: { ...ORIGINAL, ...(options.original ?? {}) } as Record<string, unknown>,
-    notes: [...(options.earlier ?? [])] as Array<Record<string, unknown>>,
+    notes: (options.earlier ?? []).map((note): Record<string, unknown> => ({ ...note })),
     inserted: null as Record<string, unknown> | null,
     insertedItems: [] as Array<Record<string, unknown>>,
   }
+  let racesLeft = options.paymentRaces ?? 0
   const value = (calls: { method: string; args: unknown[] }[], column: string) =>
     calls.find((c) => c.method === 'eq' && c.args[0] === column)?.args[1]
   const invoices = (calls: { method: string; args: unknown[] }[]) => {
     const insert = calls.find((c) => c.method === 'insert')
     if (insert) {
       state.inserted = { ...(insert.args[0] as Record<string, unknown>), id: CREDIT_ID }
-      state.notes.push({ id: CREDIT_ID, status: 'draft', creation_complete: false, total: state.inserted.total, items: [] })
+      state.notes.push({
+        id: CREDIT_ID,
+        status: 'draft',
+        creation_complete: false,
+        total: state.inserted.total,
+        invoice_number: state.inserted.invoice_number,
+        created_at: '2026-12-04T10:00:00Z',
+        items: [],
+      })
+      options.onHeaderInsert?.(state.notes)
       return { data: { id: CREDIT_ID } }
+    }
+    if (calls.some((c) => c.method === 'delete')) {
+      const id = value(calls, 'id')
+      state.notes = state.notes.filter((note) => note.id !== id)
+      if (id === CREDIT_ID) state.inserted = null
+      return { data: null }
     }
     const update = calls.find((c) => c.method === 'update')
     if (update) {
@@ -178,7 +200,10 @@ function books(
         Object.assign(note, patch)
         Object.assign(state.inserted!, patch)
       } else if (id === ORIGINAL_ID) {
-        if (options.paymentRace && 'remaining_amount' in patch && !('status' in patch)) return { data: [] }
+        if (racesLeft > 0 && 'remaining_amount' in patch && !('status' in patch)) {
+          racesLeft--
+          return { data: [] }
+        }
         Object.assign(state.original, patch)
       }
       return { data: [{ id }] }
@@ -187,6 +212,12 @@ function books(
     if (value(calls, 'id') === ORIGINAL_ID) return { data: { ...state.original, credit_notes: state.notes } }
     if (value(calls, 'id') === CREDIT_ID) {
       return { data: { ...state.inserted, customer: ORIGINAL.customer, items: state.insertedItems, document_type: 'invoice' } }
+    }
+    const earlierNote = state.notes.find((note) => note.id === value(calls, 'id'))
+    if (earlierNote) {
+      return {
+        data: { ...earlierNote, credited_invoice_id: ORIGINAL_ID, customer: ORIGINAL.customer, document_type: 'invoice', invoice_date: '2026-12-01' },
+      }
     }
     return { data: null }
   }
@@ -308,6 +339,14 @@ describe('the first version refuses partial credit of', () => {
   })
   it('an unpaid invoice under kontantmetoden', () => expect(refusal({}, false)).toBe('cash_method_unpaid'))
   it('an invoice whose rows do not add up to its header', () => expect(refusal({ total: 12625 })).toBe('lines_not_header'))
+  it('an invoice with a negative row: a returned quantity or a rabatt', () => {
+    // 10 x 1 000 less 1 x 1 000: crediting all ten would pass the total.
+    const returned = row('item-back', { sort_order: 1, quantity: -1, line_total: -1000, vat_amount: -250 })
+    const rabatt = row('item-rabatt', { sort_order: 1, quantity: 1, unit_price: -1000, line_total: -1000, vat_amount: -250 })
+    const header = { subtotal: 9000, vat_amount: 2250, total: 11250 }
+    expect(refusal({ ...header, items: [WORK, returned] })).toBe('negative_rows')
+    expect(refusal({ ...header, items: [WORK, rabatt] })).toBe('negative_rows')
+  })
   it('nothing else', () => expect(refusal({})).toBeUndefined())
 
   it('an invoice with a periodisering schedule, and one whose issue booked an öresavrundning', async () => {
@@ -410,7 +449,7 @@ describe('creditInvoice with lines', () => {
 
   it('refuses a quantity above what is left of the row before anything is written', async () => {
     const first = earlierNote('kr-1', [{ item: 'item-work', quantity: 9, net: 9000, vat: 2250 }])
-    const { supabase, state } = books({ original: ROUND, earlier: [first] })
+    const { supabase, state } = books({ original: { ...ROUND, remaining_amount: 1250 }, earlier: [first] })
 
     const result = await creditInvoice(ctx(supabase), ORIGINAL_ID, { lines: [{ line_id: 'item-work', quantity: 2 }] })
 
@@ -432,7 +471,7 @@ describe('creditInvoice with lines', () => {
   })
 
   it('a payment recorded meanwhile is not overwritten: the credit reports the original for repair', async () => {
-    const { supabase, state } = books({ original: ROUND, paymentRace: true })
+    const { supabase, state } = books({ original: ROUND, paymentRaces: 1 })
 
     const result = await creditInvoice(ctx(supabase), ORIGINAL_ID, { lines: [{ line_id: 'item-work', quantity: 2 }] })
 
@@ -463,6 +502,125 @@ describe('creditInvoice with lines', () => {
     })
     expect(calls.some((c) => c.method === 'insert' || c.method === 'update')).toBe(false)
     expect(mocks.createJournalEntry).not.toHaveBeenCalled()
+  })
+})
+
+describe('a partial credit that stopped is finished by its retry, never credited twice', () => {
+  const ROUND = {
+    subtotal: 10000,
+    subtotal_sek: 10000,
+    vat_amount: 2500,
+    vat_amount_sek: 2500,
+    total: 12500,
+    total_sek: 12500,
+    remaining_amount: 12500,
+    items: [WORK],
+  }
+  const TWO_HOURS = [{ line_id: 'item-work', quantity: 2 }]
+
+  it('after INVOICE_CREDIT_REPAIR_REQUIRED: the same credit note is settled, no second one or second verifikat', async () => {
+    const { supabase, state } = books({ original: ROUND, paymentRaces: 1 })
+
+    const first = await creditInvoice(ctx(supabase), ORIGINAL_ID, { lines: TWO_HOURS })
+    expect(first).toMatchObject({ ok: false, code: 'INVOICE_CREDIT_REPAIR_REQUIRED' })
+    const second = await creditInvoice(ctx(supabase), ORIGINAL_ID, { lines: TWO_HOURS })
+
+    expect(second).toMatchObject({ ok: true, creditNoteId: CREDIT_ID, journalEntryId: 'je-credit' })
+    expect(state.notes).toHaveLength(1)
+    expect(mocks.createJournalEntry).toHaveBeenCalledTimes(1)
+    expect(state.original).toMatchObject({ status: 'sent', remaining_amount: 10000 })
+  })
+
+  it('after INVOICE_CREDIT_ISSUE_INCOMPLETE: the draft kept is issued, with one verifikat', async () => {
+    mocks.createJournalEntry.mockRejectedValueOnce(new Error('period busy'))
+    const { supabase, state } = books({ original: ROUND })
+
+    const first = await creditInvoice(ctx(supabase), ORIGINAL_ID, { lines: TWO_HOURS })
+    expect(first).toMatchObject({ ok: false, code: 'INVOICE_CREDIT_ISSUE_INCOMPLETE' })
+    expect(state.notes).toEqual([expect.objectContaining({ id: CREDIT_ID, status: 'draft' })])
+    // A draft lowers nothing: the original is as it was.
+    expect(state.original).toMatchObject({ remaining_amount: 12500 })
+
+    const second = await creditInvoice(ctx(supabase), ORIGINAL_ID, { lines: TWO_HOURS })
+
+    expect(second).toMatchObject({ ok: true, creditNoteId: CREDIT_ID })
+    expect(state.notes).toHaveLength(1)
+    expect(state.inserted).toMatchObject({ invoice_number: 'KR-F-1042-1', status: 'sent' })
+    expect(state.original).toMatchObject({ remaining_amount: 10000 })
+  })
+
+  it('refuses another partial credit while one is unfinished, naming it', async () => {
+    const stopped = earlierNote('kr-1', [{ item: 'item-work', quantity: 2, net: 2000, vat: 500 }], 'draft')
+    const { supabase, state } = books({ original: ROUND, earlier: [stopped] })
+
+    const result = await creditInvoice(ctx(supabase), ORIGINAL_ID, { lines: [{ line_id: 'item-work', quantity: 3 }] })
+
+    expect(result).toEqual({
+      ok: false,
+      code: 'INVOICE_CREDIT_PARTIAL_UNFINISHED',
+      details: { credit_note_id: 'kr-1', credit_note_number: 'KR-F-1042-1', lines: TWO_HOURS },
+    })
+    expect(state.inserted).toBeNull()
+  })
+
+  it('finishes it after a payment made the original partly paid, and settles it to paid', async () => {
+    // KR-1 (2 500) issued with its verifikat, its open amount never written;
+    // then 10 000 paid: nothing is left once both count.
+    const issued = earlierNote('kr-1', [{ item: 'item-work', quantity: 2, net: 2000, vat: 500 }])
+    const { supabase, state } = books({
+      original: { ...ROUND, status: 'partially_paid', paid_amount: 10000, remaining_amount: 2500 },
+      earlier: [issued],
+    })
+
+    const result = await creditInvoice(ctx(supabase), ORIGINAL_ID, { lines: TWO_HOURS })
+
+    expect(result).toMatchObject({ ok: true, creditNoteId: 'kr-1', journalEntryId: 'je-kr-1' })
+    expect(mocks.createJournalEntry).not.toHaveBeenCalled()
+    expect(state.original).toMatchObject({ status: 'paid', paid_amount: 10000, remaining_amount: 0 })
+  })
+
+  it('still refuses a new partial credit of a partly paid invoice', async () => {
+    const { supabase } = books({ original: { ...ROUND, status: 'partially_paid', paid_amount: 5000, remaining_amount: 7500 } })
+
+    const result = await creditInvoice(ctx(supabase), ORIGINAL_ID, { lines: TWO_HOURS })
+
+    expect(result).toMatchObject({ ok: false, code: 'INVOICE_CREDIT_NOT_SENT' })
+  })
+})
+
+describe('two partial credits of the same rows at the same time', () => {
+  const ROUND = { subtotal: 10000, subtotal_sek: 10000, vat_amount: 2500, vat_amount_sek: 2500, total: 12500, total_sek: 12500, remaining_amount: 12500, items: [WORK] }
+  const nineHours = earlierNote('kr-9', [{ item: 'item-work', quantity: 9, net: 9000, vat: 2250 }], 'draft')
+
+  it('the one that no longer fits removes itself and keeps nothing', async () => {
+    const { supabase, state } = books({
+      original: ROUND,
+      // A concurrent request wrote its 9 hours while this one was writing its 2.
+      onHeaderInsert: (notes) => {
+        notes.push({ ...nineHours, creation_complete: false, created_at: new Date().toISOString() })
+      },
+    })
+
+    const result = await creditInvoice(ctx(supabase), ORIGINAL_ID, { lines: [{ line_id: 'item-work', quantity: 2 }] })
+
+    expect(result).toMatchObject({ ok: false, code: 'INVOICE_CREDIT_PARTIAL_CONCURRENT' })
+    expect(state.notes.map((note) => note.id)).toEqual(['kr-9'])
+    expect(mocks.createJournalEntry).not.toHaveBeenCalled()
+  })
+
+  it('one left half-written long ago by a process that stopped does not hold its rows', async () => {
+    // Two rows, so the leftover's 9 hours stay under the header cap and only
+    // the row count could refuse the 2 hours.
+    const more = row('item-more', { sort_order: 1, description: 'Mer arbete' })
+    const { supabase, state } = books({
+      original: { ...ROUND, subtotal: 20000, subtotal_sek: 20000, vat_amount: 5000, vat_amount_sek: 5000, total: 25000, total_sek: 25000, remaining_amount: 25000, items: [WORK, more] },
+      earlier: [{ ...nineHours, creation_complete: false, created_at: '2026-01-05T10:00:00Z' }],
+    })
+
+    const result = await creditInvoice(ctx(supabase), ORIGINAL_ID, { lines: [{ line_id: 'item-work', quantity: 2 }] })
+
+    expect(result).toMatchObject({ ok: true, creditNoteId: CREDIT_ID })
+    expect(state.original).toMatchObject({ remaining_amount: 22500 })
   })
 })
 

@@ -348,17 +348,23 @@ export async function syncInvoiceStatusFromPaymentEntry(
           creditNotes,
         ),
       )
-      const revertStatus = newPaidAmount > 0
-        ? 'partially_paid'
-        : customerInvoice.due_date && isPastDue(customerInvoice.due_date, todayIsoStockholm())
-          ? 'overdue'
-          : 'sent'
+      // What is open decides, not what is paid alone: the payments left and
+      // the credit notes can still settle the invoice together (a credit
+      // issued after it was paid), and then it stays paid, paid_at kept.
+      const stillSettled = safePaidAmount > 0 && newRemaining <= 0
+      const revertStatus = stillSettled
+        ? 'paid'
+        : newPaidAmount > 0
+          ? 'partially_paid'
+          : customerInvoice.due_date && isPastDue(customerInvoice.due_date, todayIsoStockholm())
+            ? 'overdue'
+            : 'sent'
 
       const { error: customerUpdateError } = await supabase
         .from('invoices')
         .update({
           status: revertStatus,
-          paid_at: null,
+          ...(stillSettled ? {} : { paid_at: null }),
           paid_amount: safePaidAmount,
           remaining_amount: newRemaining,
         })

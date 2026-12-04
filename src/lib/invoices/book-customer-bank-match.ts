@@ -687,14 +687,19 @@ export async function bookCustomerBankMatch(
     await cancelPaymentEntry(paymentEntryId, explanation)
   }
 
-  // Optimistic lock: the invoice must still be in a matchable state.
-  const { data: updatedRows, error: updateInvError } = await supabase
+  // Optimistic lock: the invoice must still be in a matchable state, and its
+  // remaining_amount still the one the plan read (a partial credit or another
+  // payment in between would otherwise be overwritten by a stale remainder).
+  let invoiceUpdate = supabase
     .from('invoices')
     .update({ status: newStatus, paid_at: paidAt, paid_amount: newPaidAmount, remaining_amount: newRemaining })
     .eq('id', invoiceId)
     .eq('company_id', companyId)
     .in('status', [...MATCHABLE_INVOICE_STATUSES])
-    .select('id')
+  if (typeof invoice.remaining_amount === 'number') {
+    invoiceUpdate = invoiceUpdate.eq('remaining_amount', invoice.remaining_amount)
+  }
+  const { data: updatedRows, error: updateInvError } = await invoiceUpdate.select('id')
 
   if (updateInvError) {
     log.error('failed to update invoice status', updateInvError)
