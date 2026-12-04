@@ -21,32 +21,33 @@ vi.mock('@/lib/supabase/server', () => ({
 }))
 
 const COMPANY_ID = '11111111-1111-4111-8111-111111111111'
-const membership = vi.hoisted(() => ({ role: 'invoicer' }))
+// The role the membership row answers, and every client the calls used.
+const membership = vi.hoisted(() => ({ role: 'invoicer', clients: [] as Array<{ tables: () => string[] }> }))
 
 vi.mock('@/lib/auth/api-keys', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/auth/api-keys')>()
+  const { createRowsMockSupabase } = await import('@/tests/helpers')
   return {
     ...actual,
     extractBearerToken: vi.fn().mockReturnValue('test-token'),
     validateApiKey: vi.fn(),
-    createServiceClientNoCookies: vi.fn(() => ({
-      from: vi.fn((table: string) => {
-        const chain: Record<string, ReturnType<typeof vi.fn>> = {}
-        for (const method of ['select', 'eq', 'is', 'not', 'in', 'gte', 'lte', 'neq', 'or', 'limit']) chain[method] = vi.fn(() => chain)
-        if (table === 'company_members') {
-          chain.maybeSingle = vi.fn().mockResolvedValue({ data: { company_id: COMPANY_ID, role: membership.role }, error: null })
-          return chain
-        }
-        chain.order = vi.fn().mockResolvedValue({ data: [], error: null })
-        chain.range = vi.fn().mockResolvedValue({ data: [], error: null })
-        chain.maybeSingle = vi.fn().mockResolvedValue({ data: null, error: null })
-        chain.single = vi.fn().mockResolvedValue({ data: null, error: null })
-        return chain
-      }),
-      rpc: vi.fn().mockResolvedValue({ data: null, error: null }),
-    })),
+    // One membership row; the tables the permitted calls below read hold none.
+    createServiceClientNoCookies: vi.fn(() => {
+      const mock = createRowsMockSupabase({
+        company_members: [{ company_id: COMPANY_ID, user_id: 'user-1', role: membership.role }],
+        invoices: [],
+        journal_entries: [],
+        transactions: [],
+        rot_rut_payout_request_items: [],
+      })
+      membership.clients.push(mock)
+      return mock.supabase
+    }),
   }
 })
+
+/** Every table the calls so far read. */
+const tablesRead = () => membership.clients.flatMap((client) => client.tables())
 
 import { validateApiKey, TOOL_SCOPE_MAP, type ApiKeyScope } from '@/lib/auth/api-keys'
 import {
@@ -83,8 +84,16 @@ async function callTool(name: string, args: Record<string, unknown>) {
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
     }),
   )
-  const body = (await response.json()) as { result?: { isError?: boolean; content?: Array<{ text: string }> } }
-  return { isError: body.result?.isError === true, text: body.result?.content?.[0]?.text ?? '' }
+  const body = (await response.json()) as {
+    error?: { message?: string }
+    result?: { isError?: boolean; content?: Array<{ text: string }> }
+  }
+  return {
+    // A JSON-RPC error (a refused key, a malformed call) is not a tool result.
+    protocolError: body.error?.message ?? null,
+    isError: body.result?.isError === true,
+    text: body.result?.content?.[0]?.text ?? '',
+  }
 }
 
 async function readResource(uri: string) {
@@ -186,6 +195,7 @@ describe('the MCP dispatcher', () => {
     vi.clearAllMocks()
     eventBus.clear()
     membership.role = 'invoicer'
+    membership.clients = []
     useKey(INVOICER_API_SCOPES)
   })
 
@@ -197,9 +207,11 @@ describe('the MCP dispatcher', () => {
   ])('refuses an invoicer key %s with the dashboard answer before it runs', async (name, args) => {
     const result = await callTool(name, args)
 
+    expect(result.protocolError).toBeNull()
     expect(result.isError).toBe(true)
     expect(result.text).toContain('FORBIDDEN')
     expect(result.text).toContain(INVOICER_ROUTE_REFUSAL.code)
+    expect(tablesRead().filter((table) => table !== 'company_members')).toEqual([])
   })
 
   it('lets a key of the owner role past the role rule on the same tool', async () => {
@@ -207,17 +219,26 @@ describe('the MCP dispatcher', () => {
 
     const result = await callTool('gnubok_generate_rot_rut_file', { deduction_type: 'rot', list_only: true })
 
-    expect(result.text).not.toContain(INVOICER_ROUTE_REFUSAL.code)
+    expect(result.protocolError).toBeNull()
+    expect(result.isError, result.text).toBe(false)
   })
 
-  it('leaves an invoicer key the tools of its routes and the staging of the rest', async () => {
-    for (const [name, args] of [
-      ['gnubok_list_invoices', {}],
-      ['gnubok_book_invoice', { invoice_id: COMPANY_ID }],
-    ] as const) {
-      const result = await callTool(name, args)
-      expect(result.text, name).not.toContain(INVOICER_ROUTE_REFUSAL.code)
-    }
+  it('leaves an invoicer key the tools of its routes', async () => {
+    const result = await callTool('gnubok_list_invoices', {})
+
+    expect(result.protocolError).toBeNull()
+    expect(result.isError, result.text).toBe(false)
+    expect(tablesRead()).toContain('invoices')
+  })
+
+  it('lets an invoicer key reach a staging tool of an operation it is refused on v1', async () => {
+    // The staging itself needs the invoice, which this company does not have:
+    // it is refused for that, past the role rule.
+    const result = await callTool('gnubok_book_invoice', { invoice_id: COMPANY_ID })
+
+    expect(result.protocolError).toBeNull()
+    expect(result.text).not.toBe('')
+    expect(result.text).not.toContain(INVOICER_ROUTE_REFUSAL.code)
   })
 })
 
@@ -225,6 +246,7 @@ describe('the MCP data resources', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     eventBus.clear()
+    membership.clients = []
     useKey(INVOICER_API_SCOPES)
   })
 
@@ -237,6 +259,7 @@ describe('the MCP data resources', () => {
 
       expect(result.read).toBe(false)
       expect(result.error).toContain(INVOICER_ROUTE_REFUSAL.messageEn)
+      expect(tablesRead().filter((table) => table !== 'company_members')).toEqual([])
     },
   )
 
@@ -245,6 +268,7 @@ describe('the MCP data resources', () => {
 
     const result = await readResource('Accounted://recent-activity')
 
-    expect(result.error ?? '').not.toContain(INVOICER_ROUTE_REFUSAL.messageEn)
+    expect(result.error).toBeNull()
+    expect(result.read).toBe(true)
   })
 })
