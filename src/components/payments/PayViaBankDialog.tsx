@@ -420,13 +420,13 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
                         )
                       })}
                     </tbody>
-                    {lines.length > 1 && (
+                    {lines.length > 1 && typeof preview?.total_amount === 'number' && (
                       <tfoot>
                         <tr>
                           <td colSpan={3} className="py-2 pr-3 text-muted-foreground">
                             {t('total')}
                           </td>
-                          <td className="py-2 text-right font-medium tabular-nums">{formatCurrency(preview?.total_amount ?? 0, preview?.currency ?? 'SEK')}</td>
+                          <td className="py-2 text-right font-medium tabular-nums">{formatCurrency(preview.total_amount, preview.currency ?? 'SEK')}</td>
                         </tr>
                       </tfoot>
                     )}

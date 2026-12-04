@@ -174,7 +174,8 @@ export interface PreparedPreview {
   debtor: { bank_name: string | null; bic: string | null }
   lines: PreparedPreviewLine[]
   skipped: Array<{ supplier_invoice_id: string; reason: string }>
-  total_amount: number
+  /** null when the lines are in more than one currency (a payment abroad beside kronor ones). */
+  total_amount: number | null
   currency: string
   replaces_drafts: number
 }

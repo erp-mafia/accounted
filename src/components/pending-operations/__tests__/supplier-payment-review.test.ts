@@ -189,6 +189,27 @@ describe("the amount at the head of the review and on the proposal's row", () =>
     expect(headlineAmount(proposal(abroad([TAILSPIN, PREVIEW.lines[0]], 13700, 'EUR')))).toBeNull()
   })
 
+  it('lists each payment, with no total and no headline, when the dry run states none (total_amount null)', () => {
+    // A batch staged since the dry run leaves a sum across currencies out.
+    const mixed = { ...PREVIEW, lines: [PREVIEW.lines[0], TAILSPIN], total_amount: null, currency: 'SEK' }
+    expect(stagedSupplierPayees(mixed)).toEqual({
+      payees: [
+        { key: PREVIEW.lines[0].supplier_invoice_id, name: 'Northwind Traders', account: 'BG 5050-1055', amount: 12500, currency: 'SEK' },
+        { key: TAILSPIN.supplier_invoice_id, name: 'Tailspin GmbH', account: 'DE00 **** 5678', amount: 1200, currency: 'EUR' },
+      ],
+      total: null,
+    })
+    expect(headlineAmount(proposal(mixed))).toBeNull()
+    for (const locale of ['sv', 'en'] as const) {
+      expect(head(mixed, locale)).toBe('')
+      const text = review(locale, false, mixed).join(' | ')
+      expect(text).toContain('Tailspin GmbH')
+      expect(text).toContain(money(1200, 'EUR'))
+      expect(text).toContain(money(12500))
+      expect(text).not.toContain(locale === 'sv' ? 'Totalt' : 'Total')
+    }
+  })
+
   it('is the total in its currency when every payment is abroad in one currency', () => {
     const euro = abroad([TAILSPIN, WINGTIP], 2000, 'EUR')
     expect(headlineAmount(proposal(euro))).toEqual({ value: 2000, currency: 'EUR' })
