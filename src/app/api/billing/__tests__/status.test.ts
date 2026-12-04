@@ -63,12 +63,15 @@ vi.mock('@/lib/supabase/server', () => ({
 // due to be charged: a trial cancelled in the portal stays 'trialing' in our
 // row until it lapses without a charge.
 const subscriptionsRetrieve = vi.fn()
+// A byrå's client is sold the byrå price, read from Stripe.
+const pricesRetrieve = vi.fn()
 vi.mock('@/lib/stripe/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/stripe/client')>()),
-  getStripe: () => ({ subscriptions: { retrieve: subscriptionsRetrieve } }),
+  getStripe: () => ({ subscriptions: { retrieve: subscriptionsRetrieve }, prices: { retrieve: pricesRetrieve } }),
 }))
 
 import { GET } from '../status/route'
+import { resetByraPriceCache } from '@/lib/byra-billing/price'
 
 interface StatusBody {
   isPaying: boolean
@@ -94,6 +97,7 @@ function authAs(byTable: Record<string, TableResult>) {
 beforeEach(() => {
   vi.clearAllMocks()
   serviceByTable = {}
+  resetByraPriceCache()
 })
 
 describe('GET /api/billing/status', () => {
@@ -666,5 +670,78 @@ describe('GET /api/billing/status subscription amount', () => {
 
     expect('subscriptionAmountExVat' in (body as object)).toBe(false)
     expect(subscriptionsRetrieve).not.toHaveBeenCalled()
+  })
+})
+
+// A byrå's client is sold the byrå price for one company (lib/byra-billing/client-price.ts).
+describe('GET /api/billing/status byrå client price', () => {
+  type PriceBody = StatusBody & { byraClientPrice?: { plan: string; amountExVat: number } }
+  const BYRA_PRICE = {
+    id: 'price_byra',
+    currency: 'sek',
+    billing_scheme: 'per_unit',
+    unit_amount: 19900,
+    recurring: { interval: 'month', usage_type: 'licensed' },
+    tiers_mode: null,
+  }
+  function byraClientOnTrial(kind = 'byra') {
+    authAs({ company_subscriptions: { data: null }, capability_grants: { data: TRIAL_LIVE } })
+    serviceByTable = {
+      companies: { data: { team_id: 'team-1' } },
+      teams: { data: { name: 'Siffran AB', kind } },
+      capability_grants: { data: [] },
+    }
+  }
+
+  it("returns the byrå price and its plan for a byrå's client", async () => {
+    byraBillingOn()
+    pricesRetrieve.mockResolvedValue(BYRA_PRICE)
+    byraClientOnTrial()
+
+    const { status, body } = await parseJsonResponse<PriceBody>(await GET())
+
+    expect(status).toBe(200)
+    expect(body.byraClientPrice).toEqual({ plan: 'monthly', amountExVat: 199 })
+    expect(pricesRetrieve).toHaveBeenCalledWith('price_byra', { expand: ['tiers'] })
+  })
+
+  it('omits it for a company outside a byrå, and where byrå billing is off', async () => {
+    byraBillingOn()
+    pricesRetrieve.mockResolvedValue(BYRA_PRICE)
+    byraClientOnTrial('personal')
+    expect('byraClientPrice' in ((await parseJsonResponse<PriceBody>(await GET())).body as object)).toBe(false)
+
+    vi.unstubAllEnvs()
+    byraClientOnTrial()
+    expect('byraClientPrice' in ((await parseJsonResponse<PriceBody>(await GET())).body as object)).toBe(false)
+    expect(pricesRetrieve).not.toHaveBeenCalled()
+  })
+
+  it('omits it, and shows the page, when Stripe cannot give the price', async () => {
+    byraBillingOn()
+    pricesRetrieve.mockRejectedValue(new Error('stripe unavailable'))
+    byraClientOnTrial()
+
+    const { status, body } = await parseJsonResponse<PriceBody>(await GET())
+
+    expect(status).toBe(200)
+    expect('byraClientPrice' in (body as object)).toBe(false)
+  })
+
+  it('never asks for a paying company: its card shows what its own subscription costs', async () => {
+    byraBillingOn()
+    pricesRetrieve.mockResolvedValue(BYRA_PRICE)
+    subscriptionsRetrieve.mockResolvedValue({ status: 'active', items: { data: [{ price: { currency: 'sek', unit_amount: 24900 } }] } })
+    authAs({
+      company_subscriptions: { data: { status: 'active', plan: 'monthly', current_period_end: '2099-01-01T00:00:00Z', stripe_subscription_id: 'sub_1' } },
+      capability_grants: { data: null },
+    })
+    serviceByTable = { companies: { data: { team_id: 'team-1' } }, teams: { data: { name: 'Siffran AB', kind: 'byra' } } }
+
+    const { body } = await parseJsonResponse<PriceBody>(await GET())
+
+    expect(body.isPaying).toBe(true)
+    expect('byraClientPrice' in (body as object)).toBe(false)
+    expect(pricesRetrieve).not.toHaveBeenCalled()
   })
 })

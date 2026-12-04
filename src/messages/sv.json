@@ -11658,7 +11658,6 @@
     "access_option_company": "Bolaget betalar själv",
     "access_option_company_help": "Bolagets ägare får ett mejl med en länk till Abonnemang. Åtkomsten slås på när bolaget har betalat.",
     "access_option_company_none": "Bolaget har ingen egen ägare i appen att mejla. Bjud in kunden under Användare i bolaget först.",
-    "access_option_company_yearly": "{amount}/mån med årsbetalning",
     "access_price_unknown": "Priset kunde inte läsas just nu. Försök igen om en stund.",
     "access_terms": "Priser exkl. moms. Ingen bindningstid, stäng av när du vill.",
     "access_cta_activate": "Aktivera",

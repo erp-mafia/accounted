@@ -11658,7 +11658,6 @@
     "access_option_company": "The company pays itself",
     "access_option_company_help": "The company's owner gets an email with a link to Subscription. Access is switched on once the company has paid.",
     "access_option_company_none": "The company has no owner of its own in the app to email. Invite the client under Users in the company first.",
-    "access_option_company_yearly": "{amount}/mo billed yearly",
     "access_price_unknown": "The price could not be read just now. Try again shortly.",
     "access_terms": "Prices excl. VAT. No commitment, switch off whenever you like.",
     "access_cta_activate": "Activate",

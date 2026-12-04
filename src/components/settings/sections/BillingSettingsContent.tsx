@@ -105,6 +105,12 @@ interface BillingView {
    */
   chargeFrom: string | null
   /**
+   * A company inside a byrå is sold the byrå price per company
+   * (lib/byra-billing/client-price.ts) instead of the list prices: its plan
+   * and what it costs per interval, SEK exkl. moms. Null for everyone else.
+   */
+  byraClientPrice: { plan: BillingPlan; amountExVat: number } | null
+  /**
    * Paying card: what the company's own subscription costs per interval, SEK
    * exkl. moms. A subscription started before the 2026-10-22 price change
    * keeps its old Stripe price, so the card shows this and never the list
@@ -300,6 +306,7 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
           isDemo?: unknown
           teamAgreement?: unknown
           byraRequest?: unknown
+          byraClientPrice?: unknown
           coverage?: unknown
           subscriptionPlan?: unknown
           subscriptionAmountExVat?: unknown
@@ -356,9 +363,20 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
           rawCoverage && (rawCoverage.kind === 'agreement' || (rawCoverage.kind === 'team' && !byraRequest))
             ? { until: typeof rawCoverage.coveredUntil === 'string' ? rawCoverage.coveredUntil : null }
             : null
-        // A paying company's card shows the interval it actually pays.
+        const rawByraPrice = d.byraClientPrice as { plan?: unknown; amountExVat?: unknown } | null | undefined
+        const byraPlan: BillingPlan | null =
+          rawByraPrice?.plan === 'monthly' || rawByraPrice?.plan === 'yearly' ? rawByraPrice.plan : null
+        const byraAmount = rawByraPrice?.amountExVat
+        const byraClientPrice =
+          byraPlan && typeof byraAmount === 'number' && Number.isFinite(byraAmount) && byraAmount > 0
+            ? { plan: byraPlan, amountExVat: byraAmount }
+            : null
+        // A paying company's card shows the interval it actually pays; a
+        // byrå's client is sold the byrå price's.
         if (d.subscriptionPlan === 'monthly' || d.subscriptionPlan === 'yearly') {
           setPlan(d.subscriptionPlan)
+        } else if (byraClientPrice) {
+          setPlan(byraClientPrice.plan)
         }
         setView({
           isPaying: d.isPaying,
@@ -374,6 +392,7 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
           agreement,
           byraRequest: byraRequest ? { teamName: byraRequest.teamName, testEndsAt: byraRequest.testEndsAt } : null,
           chargeFrom,
+          byraClientPrice,
           subscriptionAmountExVat:
             typeof d.subscriptionAmountExVat === 'number' &&
             Number.isFinite(d.subscriptionAmountExVat) &&
@@ -447,7 +466,9 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
   // and how it is billed underneath. A paying company sees what its own
   // subscription costs, which for anyone who subscribed before 2026-10-22 is
   // the old price. When that amount is unknown no amount is shown.
-  const listPrice = PLAN_PRICES[plan]
+  // A byrå's client is sold the byrå price per company, on its one plan.
+  const byraClientPrice = view.byraClientPrice
+  const listPrice = byraClientPrice ? planPrice(byraClientPrice.plan, byraClientPrice.amountExVat) : PLAN_PRICES[plan]
   const listNote =
     plan === 'yearly'
       ? t('price_note_yearly_billed', { ex: formatCurrency(listPrice.exVat), inc: formatCurrency(listPrice.incVat) })
@@ -508,6 +529,7 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
           configured={view.configured}
           plan={plan}
           firstChargeDeferred={chargeDeferred}
+          priceExVat={byraClientPrice?.amountExVat}
           className="sm:w-full"
         />
         <p className="text-center text-xs text-muted-foreground">
@@ -544,7 +566,8 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
           title={t('paid_title')}
           current={covered}
           headerEnd={
-            selling ? (
+            // A byrå's client has the byrå price alone: nothing to choose.
+            selling && !byraClientPrice ? (
               <SettingsSeg
                 value={plan}
                 onChange={setPlan}

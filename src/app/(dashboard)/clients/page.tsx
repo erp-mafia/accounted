@@ -6,11 +6,11 @@ import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/ui/page-header'
 import { switchCampaign, switchDaysLeft } from '@/lib/bank-feed/switch-campaign'
 import { hasFullAccess } from '@/lib/byra-billing/access-state'
-import { byraBillingConfigured, byraPaymentsPossible } from '@/lib/byra-billing/config'
+import { byraBillingConfigured, byraCompanyPriceId, byraPaymentsPossible } from '@/lib/byra-billing/config'
 import { byraPriceIdFor, loadByraAccess, teamSubscriptionOpen } from '@/lib/byra-billing/load-access'
 import { readTeamSubscription } from '@/lib/stripe/team-subscription'
 import { loadByraPrice } from '@/lib/byra-billing/price'
-import { byraPriceView, type ClientsAccessView } from '@/lib/byra-billing/view'
+import { byraPriceView, companyOwnPriceView, type ClientsAccessView } from '@/lib/byra-billing/view'
 import { fetchClientOverview } from '@/lib/clients/fetch-client-overview'
 import { getStripe } from '@/lib/stripe/client'
 import { createServiceClient } from '@/lib/supabase/server'
@@ -79,7 +79,12 @@ export default async function ClientsPage({
       if (overviewAccess) {
         // An open-ended agreement has nothing to choose: no column, no price to ask Stripe for.
         const priceId = byraPriceIdFor(overviewAccess.subscriptionRow)
-        const price = overviewAccess.licence.kind === 'agreement' || !priceId ? null : await loadByraPrice(getStripe(), priceId)
+        const agreement = overviewAccess.licence.kind === 'agreement'
+        const price = agreement || !priceId ? null : await loadByraPrice(getStripe(), priceId)
+        // A company that pays itself is sold today's byrå price, which a byrå
+        // on an older price of its own does not pay (client-price.ts).
+        const ownPriceId = byraCompanyPriceId()
+        const ownPrice = agreement || !ownPriceId ? null : ownPriceId === priceId ? price : await loadByraPrice(getStripe(), ownPriceId)
         subscriptionOpen = teamSubscriptionOpen(overviewAccess.subscriptionRow)
         access = {
           licence: overviewAccess.licence,
@@ -88,6 +93,7 @@ export default async function ClientsPage({
           subscriptionLive:
             overviewAccess.subscription?.row.status === 'active' || overviewAccess.subscription?.row.status === 'trialing',
           price: byraPriceView(price, overviewAccess.paidCount),
+          companyPrice: companyOwnPriceView(ownPrice),
           canManage: canCreate,
         }
       }
