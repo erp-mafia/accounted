@@ -235,6 +235,7 @@ import {
   shouldShowVatColumn,
   type RowBadge,
 } from '@/lib/invoices/editor/rows'
+import { amountOnlyLineIssue, canMarkAmountOnly, printsAmountOnly } from '@/lib/invoices/amount-only-line'
 import {
   buildEditorPaymentSummary,
   describeEditorPaymentSummary,
@@ -1273,6 +1274,12 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     // The account override rides along regardless of rate; the engine ignores it
     // for reverse-charge/export and validates it against the chart of accounts.
     setValue(`items.${index}.revenue_account`, a.revenue_account ?? null, { shouldDirty: true })
+    // A vara prints its quantity (lib/invoices/amount-only-line.ts): a row
+    // marked amount only becomes an ordinary row again.
+    const picked = watchItems[index]
+    if (picked && amountOnlyLineIssue(picked, a.type) === 'goods') {
+      setValue(`items.${index}.amount_only`, false, { shouldDirty: true })
+    }
     // Skattereduktion: the article's housework_type decides the line's
     // deduction kind and, when it is a Skatteverket arbetstypskod, its work
     // type too. Legacy articles carry only the kind (`ROT`/`RUT`): those
@@ -1389,6 +1396,11 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     const id = fields[index]?.id
     if (!id) return
     const item = getValues(`items.${index}`)
+    // A quantity typed on a row marked amount only (shown where the PDF
+    // prints it, on a följesedel) makes it an ordinary row again.
+    if (item && amountOnlyLineIssue(item) !== null) {
+      setValue(`items.${index}.amount_only`, false, { shouldDirty: true })
+    }
     if (!item?.deduction_type) return
     if (item.labor_hours == null) {
       seedLaborHours(index)
@@ -2446,22 +2458,20 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   }
 
   // "Visa bara belopp" (⋮ menu): the invoice prints the row's description
-  // and amount only. The row is one unit at its price without a discount
-  // while it is on (lib/invoices/amount-only-line.ts), so the price field is
-  // the amount.
+  // and amount only. Offered only on a row that already qualifies (one
+  // unit, no discount, not a vara, not a kundorder row: canMarkAmountOnly),
+  // so turning it on changes no amount; while it is on the quantity and the
+  // discount are out of reach and the price field is the amount.
   function toggleAmountOnly(index: number) {
-    if (watchItems[index]?.amount_only === true) {
-      setValue(`items.${index}.amount_only`, false, { shouldDirty: true })
-      return
+    const on = watchItems[index]?.amount_only !== true
+    if (on) {
+      setDiscountRows((prev) => {
+        const next = new Set(prev)
+        next.delete(index)
+        return next
+      })
     }
-    setValue(`items.${index}.quantity`, 1, { shouldDirty: true, shouldValidate: true })
-    setValue(`items.${index}.discount_percent`, null, { shouldDirty: true, shouldValidate: true })
-    setDiscountRows((prev) => {
-      const next = new Set(prev)
-      next.delete(index)
-      return next
-    })
-    setValue(`items.${index}.amount_only`, true, { shouldDirty: true })
+    setValue(`items.${index}.amount_only`, on, { shouldDirty: true })
   }
 
   // Open/close the optional per-item dimensions override (⋮ menu). Closing
@@ -4806,6 +4816,17 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                       const articleAccount = item?.article_id
                         ? articles.find((a) => a.id === item.article_id)?.revenue_account ?? null
                         : null
+                      const articleType = item?.article_id
+                        ? articles.find((a) => a.id === item.article_id)?.type ?? null
+                        : null
+                      // What the PDF does with the row: its quantity cell
+                      // reads "Bara belopp" exactly when the PDF leaves it out.
+                      const amountOnlyShown = item ? printsAmountOnly(item, watchDocumentType, articleType) : false
+                      // Turning it off is always offered; turning it on only
+                      // where the PDF would print it.
+                      const amountOnlyOffered =
+                        item?.amount_only === true ||
+                        (watchDocumentType !== 'delivery_note' && (item ? canMarkAmountOnly(item, articleType) : false))
                       const badges = item
                         ? rowOptionBadges(item, {
                             articleAccount,
@@ -4895,7 +4916,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                                   under "Annan enhet": any unit the API stores
                                   (an article imported as "pkt") stays
                                   pickable and renders as itself. */}
-                              {item?.amount_only === true ? (
+                              {amountOnlyShown ? (
                                 <div className="flex items-center justify-end px-2 text-[13px] text-muted-foreground">
                                   {t('amount_only_cell')}
                                 </div>
@@ -5067,11 +5088,13 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                                               : t('row_menu_add_discount')}
                                           </DropdownMenuItem>
                                         )}
-                                        <DropdownMenuItem onSelect={() => toggleAmountOnly(index)} className="py-2">
-                                          {item?.amount_only === true
-                                            ? t('row_menu_amount_only_off')
-                                            : t('row_menu_amount_only_on')}
-                                        </DropdownMenuItem>
+                                        {amountOnlyOffered && (
+                                          <DropdownMenuItem onSelect={() => toggleAmountOnly(index)} className="py-2">
+                                            {item?.amount_only === true
+                                              ? t('row_menu_amount_only_off')
+                                              : t('row_menu_amount_only_on')}
+                                          </DropdownMenuItem>
+                                        )}
                                       </>
                                     )}
                                     {/* Ändra moms: with the Moms column hidden

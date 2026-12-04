@@ -49,6 +49,7 @@ import {
   deriveArticleTypeRevenueAccount,
   usableArticleTypeAccounts,
 } from '@/lib/invoices/article-type-revenue-account'
+import { amountOnlyLineIssue } from '@/lib/invoices/amount-only-line'
 
 /**
  * Shared invoice write-builder.
@@ -1001,7 +1002,9 @@ export async function buildInvoiceWriteData(params: {
       unit: item.unit,
       unit_price: item.unit_price,
       discount_percent: discountPercent,
-      amount_only: item.amount_only === true,
+      // Stored only on a row that may print amount only: not on goods, whose
+      // article type is read above (lib/invoices/amount-only-line.ts).
+      amount_only: item.amount_only === true && amountOnlyLineIssue(item, lineArticle(item)?.type) === null,
       line_total: lineTotal,
       vat_rate: itemRate,
       vat_amount: itemVat,

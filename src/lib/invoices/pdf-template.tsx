@@ -977,10 +977,11 @@ export function InvoicePDF({ invoice, customer, items, company, originalInvoiceN
                 </View>
                 {/* A fixed-price row (amount_only) prints its description and
                     amount only: at one unit without a discount the amount
-                    is the unit price (ML 17 kap 24 § p.9). The cells stay
-                    so the columns line up. */}
+                    is the unit price (ML 17 kap 24 § p.9). A följesedel
+                    keeps the delivered quantity. The cells stay so the
+                    columns line up. */}
                 <Text style={styles.colQty}>
-                  {printsAmountOnly(item) ? (
+                  {printsAmountOnly(item, docType) ? (
                     ' '
                   ) : (
                     <>
@@ -989,7 +990,7 @@ export function InvoicePDF({ invoice, customer, items, company, originalInvoiceN
                   )}
                 </Text>
                 {!isDeliveryNote && (
-                  <Text style={styles.colPrice}>{printsAmountOnly(item) ? ' ' : formatPdfAmount(item.unit_price, lang)}</Text>
+                  <Text style={styles.colPrice}>{printsAmountOnly(item, docType) ? ' ' : formatPdfAmount(item.unit_price, lang)}</Text>
                 )}
                 {!isDeliveryNote && showVatColumn && (
                   <Text style={styles.colVat}>{item.vat_rate ?? 0}%</Text>
@@ -1000,7 +1001,7 @@ export function InvoicePDF({ invoice, customer, items, company, originalInvoiceN
                 {/* The row's own figures with its VAT; the totals below are
                     the stored ones, never a sum of these. */}
                 {showInclVatColumns && (
-                  <Text style={styles.colPrice}>{printsAmountOnly(item) ? ' ' : formatPdfAmount(unitPriceInclVat(item), lang)}</Text>
+                  <Text style={styles.colPrice}>{printsAmountOnly(item, docType) ? ' ' : formatPdfAmount(unitPriceInclVat(item), lang)}</Text>
                 )}
                 {showInclVatColumns && (
                   <Text style={styles.colTotal}>{formatPdfAmount(lineInclVat(item), lang)}</Text>

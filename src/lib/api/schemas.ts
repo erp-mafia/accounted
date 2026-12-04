@@ -140,7 +140,7 @@ import {
 } from '@/lib/invoices/recurring-placeholders'
 import { stockholmYearMonth, todayIsoStockholm } from '@/lib/dates/iso'
 import { lineQuantityIssue, LINE_QUANTITY_MESSAGES } from '@/lib/invoices/line-quantity'
-import { amountOnlyLineIssue, AMOUNT_ONLY_LINE_MESSAGES } from '@/lib/invoices/amount-only-line'
+import { amountOnlyIssueField, amountOnlyLineIssue, AMOUNT_ONLY_LINE_MESSAGES } from '@/lib/invoices/amount-only-line'
 import { SEND_ORDER_WAYS } from '@/lib/invoices/send-order'
 import { CUSTOMER_PEPPOL_ID_MESSAGES, parseCustomerPeppolId } from '@/lib/invoices/peppol-identifiers'
 import { VoucherWhoFilterSchema } from '@/lib/bookkeeping/voucher-actor'
@@ -649,12 +649,12 @@ export const CreateInvoiceItemSchema = z
     // (lib/bookkeeping/invoice-line-amounts.ts); the client never sends a total.
     discount_percent: z.number().min(0).max(100).nullable().optional(),
     // The invoice prints the row's description and amount only, without
-    // quantity, unit and unit price: quantity 1, no discount
+    // quantity, unit and unit price: quantity 1, no discount, not goods
     // (lib/invoices/amount-only-line.ts). Booking and e-invoice unchanged.
     amount_only: z
       .boolean()
       .optional()
-      .describe('true: the invoice prints only the description and the amount (a fixed price), without quantity, unit and unit price. Needs quantity 1 and no discount; booking and the e-invoice are unchanged.'),
+      .describe('true: the invoice prints only the description and the amount (a fixed price for a service), without quantity, unit and unit price. Needs quantity 1 and no discount. Not stored on a row whose article is a vara (goods), which prints its quantity. Booking and the e-invoice are unchanged.'),
     vat_rate: z.number().min(0).max(100).optional(),
     // Article linkage. `article_id` ties the line to a catalog article (text
     // rows omit it). `revenue_account` is the legacy wire name for the optional
@@ -734,7 +734,7 @@ export const CreateInvoiceItemSchema = z
     if (amountOnlyIssue) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        path: [amountOnlyIssue === 'no_discount' ? 'discount_percent' : 'quantity'],
+        path: [amountOnlyIssueField(amountOnlyIssue)],
         message: AMOUNT_ONLY_LINE_MESSAGES[amountOnlyIssue],
       })
     }

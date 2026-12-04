@@ -9,7 +9,7 @@ import { InvoicePDF } from '@/lib/invoices/pdf-template'
 import { formatPdfAmount } from '@/lib/invoices/pdf/format'
 import { makeCompanySettings, makeCustomer, makeInvoice } from '@/tests/helpers'
 import { treeText } from './pdf-tree'
-import type { Customer, InvoiceItem } from '@/types'
+import type { Customer, InvoiceDocumentType, InvoiceItem } from '@/types'
 
 function row(overrides: Partial<InvoiceItem>): InvoiceItem {
   return {
@@ -29,10 +29,22 @@ function row(overrides: Partial<InvoiceItem>): InvoiceItem {
   }
 }
 
-function renderText(items: InvoiceItem[], customer: Partial<Customer> = {}): string {
+function renderText(
+  items: InvoiceItem[],
+  customer: Partial<Customer> = {},
+  documentType: InvoiceDocumentType = 'invoice',
+): string {
   return treeText(
     InvoicePDF({
-      invoice: makeInvoice({ id: 'inv-1', status: 'sent', invoice_number: '1001', subtotal: 1, vat_amount: 1, total: 2 }),
+      invoice: makeInvoice({
+        id: 'inv-1',
+        status: 'sent',
+        invoice_number: '1001',
+        subtotal: 1,
+        vat_amount: 1,
+        total: 2,
+        document_type: documentType,
+      }),
       customer: makeCustomer(customer),
       items,
       company: makeCompanySettings({}),
@@ -80,5 +92,10 @@ describe('amount-only rows on the invoice PDF', () => {
   it('prints a kreditfaktura row of a marked row (minus one) with its amount only', () => {
     const text = renderText([row({ amount_only: true, quantity: -1, line_total: -12345.67, vat_amount: -3086.42 })])
     expect(text).not.toContain('tim')
+  })
+
+  it('keeps the delivered quantity of a marked row on a följesedel', () => {
+    const text = renderText([row({ amount_only: true })], {}, 'delivery_note')
+    expect(text).toContain('tim')
   })
 })

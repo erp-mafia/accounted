@@ -173,3 +173,27 @@ describe('buildInvoiceWriteData: tjänst/vara account follows the company histor
     expect(findCalls('ledger_account_days', 'select')).toEqual([])
   })
 })
+
+describe('buildInvoiceWriteData: a vara prints its quantity', () => {
+  // ML 17 kap 24 § p.7 asks for the goods' quantity: the write path stores
+  // amount_only on a service row and leaves it off a row whose article is a vara.
+  it('stores amount_only on a tjänst row and not on a vara row', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { vat_registered: true, fiscal_year_start_month: 1 }, error: null }) // company_settings
+    enqueue({ data: [articles.data[0], articles.data[1]], error: null }) // articles
+    enqueue({ data: [], error: null }) // chart_of_accounts: no tjänst/vara accounts
+
+    const result = await call(supabase as unknown as SupabaseClient, customer, {
+      ...baseHeader,
+      items: [
+        { ...tjanstRow, amount_only: true },
+        { ...varaRow, amount_only: true },
+        { description: 'Fast pris', quantity: 1, unit: 'st', unit_price: 500, vat_rate: 25, amount_only: true },
+      ],
+    })
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.items.map((i) => i.amount_only)).toEqual([true, false, true])
+  })
+})

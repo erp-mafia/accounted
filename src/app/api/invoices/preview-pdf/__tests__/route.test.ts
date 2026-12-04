@@ -965,6 +965,21 @@ describe('POST /api/invoices/preview-pdf', () => {
       expect(lastRenderProps().items[0].article_number).toBeNull()
     })
 
+    it('previews a vara marked amount only with its quantity, as the write path stores it', async () => {
+      enqueue({ data: company, error: null })
+      enqueue({ data: customer, error: null })
+      enqueue({ data: [{ id: ARTICLE_ID, article_number: 'A-100', type: 'vara' }], error: null })
+
+      const serviceRow = { ...validBody.items[0], quantity: 1, amount_only: true }
+      const response = await previewRequest({ ...validBody, items: [{ ...serviceRow, article_id: ARTICLE_ID }, serviceRow] })
+
+      expect(response.status).toBe(200)
+      const { items } = lastRenderProps()
+      expect(items.map((item) => item.amount_only)).toEqual([false, true])
+      // The setting is off: the type is read, the number is not printed.
+      expect(items[0].article_number).toBeNull()
+    })
+
     it('previews a line whose article link is not a uuid as a line without a number, reading no articles', async () => {
       enqueue({ data: { ...company, invoice_show_article_number: true }, error: null })
       enqueue({ data: customer, error: null })

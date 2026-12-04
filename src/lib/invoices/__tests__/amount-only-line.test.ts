@@ -4,7 +4,12 @@
  * discount, where the printed amount is the unit price excluding VAT.
  */
 import { describe, expect, it } from 'vitest'
-import { amountOnlyLineIssue, printsAmountOnly } from '@/lib/invoices/amount-only-line'
+import {
+  amountOnlyIssueField,
+  amountOnlyLineIssue,
+  canMarkAmountOnly,
+  printsAmountOnly,
+} from '@/lib/invoices/amount-only-line'
 
 describe('amountOnlyLineIssue', () => {
   it('accepts one unit without a discount', () => {
@@ -26,6 +31,19 @@ describe('amountOnlyLineIssue', () => {
 
   it('refuses a discount', () => {
     expect(amountOnlyLineIssue({ amount_only: true, quantity: 1, discount_percent: 10 })).toBe('no_discount')
+  })
+
+  it('refuses goods: ML 17 kap 24 § p.7 asks for the quantity of a vara', () => {
+    expect(amountOnlyLineIssue({ amount_only: true, quantity: 1 }, 'vara')).toBe('goods')
+    expect(amountOnlyLineIssue({ amount_only: true, quantity: 1 }, 'tjanst')).toBeNull()
+    // No article: no goods signal, treated as a service.
+    expect(amountOnlyLineIssue({ amount_only: true, quantity: 1 }, null)).toBeNull()
+  })
+
+  it('names the field each issue is reported on', () => {
+    expect(amountOnlyIssueField('needs_quantity_one')).toBe('quantity')
+    expect(amountOnlyIssueField('no_discount')).toBe('discount_percent')
+    expect(amountOnlyIssueField('goods')).toBe('amount_only')
   })
 
   it('has nothing to say about a row without the mark or a text row', () => {
@@ -50,5 +68,35 @@ describe('printsAmountOnly', () => {
     expect(printsAmountOnly({ quantity: 1 })).toBe(false)
     expect(printsAmountOnly({ amount_only: null, quantity: 1 })).toBe(false)
     expect(printsAmountOnly({ amount_only: true, line_type: 'text', quantity: 1 })).toBe(false)
+  })
+})
+
+describe('printsAmountOnly on a följesedel and for goods', () => {
+  it('keeps the delivered quantity on a delivery note', () => {
+    expect(printsAmountOnly({ amount_only: true, quantity: 1 }, 'delivery_note')).toBe(false)
+    expect(printsAmountOnly({ amount_only: true, quantity: 1 }, 'invoice')).toBe(true)
+    expect(printsAmountOnly({ amount_only: true, quantity: 1 }, 'quote')).toBe(true)
+  })
+
+  it('prints the quantity of a row whose article is a vara', () => {
+    expect(printsAmountOnly({ amount_only: true, quantity: 1 }, 'invoice', 'vara')).toBe(false)
+  })
+})
+
+describe('canMarkAmountOnly: the editor offers the mark only where it changes no amount', () => {
+  it('offers it on a service row of one unit without a discount', () => {
+    expect(canMarkAmountOnly({ line_type: 'product', quantity: 1 })).toBe(true)
+    expect(canMarkAmountOnly({ quantity: 1, discount_percent: null }, 'tjanst')).toBe(true)
+  })
+
+  it('never offers it where turning it on would have to change the quantity or the discount', () => {
+    expect(canMarkAmountOnly({ quantity: 5 })).toBe(false)
+    expect(canMarkAmountOnly({ quantity: 1, discount_percent: 10 })).toBe(false)
+  })
+
+  it('never offers it on goods, a kundorder row or a text row', () => {
+    expect(canMarkAmountOnly({ quantity: 1 }, 'vara')).toBe(false)
+    expect(canMarkAmountOnly({ quantity: 1, sales_order_item_id: 'order-line-1' })).toBe(false)
+    expect(canMarkAmountOnly({ line_type: 'text', quantity: 0 })).toBe(false)
   })
 })
