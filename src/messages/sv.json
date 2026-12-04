@@ -5198,7 +5198,14 @@
     "sends_unlimited": "{used} sändningar denna månad, ingen gräns",
     "request_receiving_label": "Vi vill också ta emot e-fakturor via Peppol",
     "access_enabled_receiving": "Aktiverat för att skicka och ta emot e-fakturor.",
-    "access_enabled_send_only": "Aktiverat för att skicka e-fakturor. Slå på mottagning nedan om ni också vill ta emot."
+    "access_enabled_send_only": "Aktiverat för att skicka e-fakturor. Slå på mottagning nedan om ni också vill ta emot.",
+    "access_enabled_send": "Aktiverat för att skicka e-fakturor.",
+    "gln_label": "GLN-nummer",
+    "gln_help": "Firmans eget GLN, 13 siffror, från GS1. En enskild firma skickar e-faktura via Peppol med GLN som Peppol-id i stället för personnumret.",
+    "gln_missing": "Inget GLN-nummer inlagt.",
+    "gln_support_link": "Skicka GLN till support",
+    "gln_support_subject": "GLN för e-faktura via Peppol",
+    "gln_note": "Används som avsändare när firman skickar e-faktura via Peppol. En enskild firma kan inte ta emot e-faktura via Peppol."
   },
   "settings_self_billing": {
     "heading": "Självfakturor (inköp)",

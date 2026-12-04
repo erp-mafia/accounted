@@ -55,7 +55,16 @@ interface PeppolSettingsPayload {
   access: PeppolAccessView
   /** No Peppol yet and no paid plan: it switches on by itself once the company pays. */
   plan_required: boolean
+  /** Whether the company can use Peppol at all: send, which is what access opens. */
   participant: PeppolParticipantView
+  /** Whether it can also register to receive (a legal person only). */
+  receiving_participant: PeppolParticipantView
+  /**
+   * The company's own GLN: its Peppol id when it sends, for a sole trader
+   * (`applicable`). Read-only here: support sets it once it has checked that
+   * the GLN is the firm's, since sending as a participant is an identity claim.
+   */
+  sender_gln: { applicable: boolean; value: string | null }
   registration: PeppolRegistrationView | null
 }
 
@@ -111,13 +120,22 @@ export function PeppolReceiveSettings() {
   // Receiving comes with access; the switch records the company's choice.
   const receivingAvailable = transportAvailable && !!state?.receiving_supported && !!access?.send_enabled
   const planRequired = !!state?.plan_required
-  // The company cannot be a Peppol participant at all (personnummer, no org
-  // number, no name): it can neither send nor receive, so the access request
-  // is refused. Say why where the request would otherwise be.
+  // The company cannot use Peppol at all (no org number, a sole trader
+  // without its GLN, no name): the access request is refused. Say why where
+  // the request would otherwise be.
   const participantBlocked = state !== null && !state.participant.ok
   const eligibilityText = participantBlocked
     ? registryText(state.participant.code ?? 'PEPPOL_REGISTRATION_ORG_NUMBER_REQUIRED', localeKey)
     : null
+  // It can send but not register to receive (a sole trader sends as its GLN):
+  // receiving is neither offered nor asked for.
+  const receivingBlocked = state !== null && !state.receiving_participant.ok
+  const receivingBlockedText = receivingBlocked
+    ? registryText(state.receiving_participant.code ?? 'PEPPOL_REGISTRATION_PERSONAL_NUMBER', localeKey)
+    : null
+  // A sole trader's own GLN, its Peppol id when it sends.
+  const glnApplicable = !!state?.sender_gln.applicable
+  const gln = state?.sender_gln.value ?? null
   // Translated through the error registry; an unknown code falls back to the
   // generic registration failure text rather than leaking anything raw.
   const registrationErrorText = registration?.last_error_code && registration.status !== 'deregistered'
@@ -129,7 +147,7 @@ export function PeppolReceiveSettings() {
   const canRetry = !!registration
     && registration.can_retry
     && registration.status !== 'deregistered'
-    && (retryRepeatsWithdrawal ? transportAvailable : receivingAvailable && !participantBlocked)
+    && (retryRepeatsWithdrawal ? transportAvailable : receivingAvailable && !participantBlocked && !receivingBlocked)
 
   const requestAccess = useCallback(async () => {
     setIsRequesting(true)
@@ -189,7 +207,9 @@ export function PeppolReceiveSettings() {
   const accessLine = (() => {
     if (!access) return null
     switch (access.status) {
-      case 'enabled': return access.receive_enabled ? t('access_enabled_receiving') : t('access_enabled_send_only')
+      case 'enabled':
+        if (access.receive_enabled) return t('access_enabled_receiving')
+        return receivingBlocked ? t('access_enabled_send') : t('access_enabled_send_only')
       case 'requested': return planRequired || participantBlocked ? null : t('access_requested')
       case 'disabled': return t('access_disabled')
       default: return planRequired ? null : t('access_none')
@@ -254,16 +274,18 @@ export function PeppolReceiveSettings() {
               the plan would switch it straight back on. */}
           {state !== null && transportAvailable && !participantBlocked && access?.status === 'none' && (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              <label className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-                <input
-                  type="checkbox"
-                  className="h-4 w-4 shrink-0 rounded-sm border-border"
-                  checked={wantsReceiving}
-                  onChange={(event) => setWantsReceiving(event.target.checked)}
-                  disabled={isRequesting || !canWrite}
-                />
-                <span>{t('request_receiving_label')}</span>
-              </label>
+              {!receivingBlocked && (
+                <label className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 shrink-0 rounded-sm border-border"
+                    checked={wantsReceiving}
+                    onChange={(event) => setWantsReceiving(event.target.checked)}
+                    disabled={isRequesting || !canWrite}
+                  />
+                  <span>{t('request_receiving_label')}</span>
+                </label>
+              )}
               <Button
                 type="button"
                 variant="outline"
@@ -278,13 +300,33 @@ export function PeppolReceiveSettings() {
         </div>
       </SettingsRow>
 
+      {/* A sole trader sends as its own GLN, never as the personnummer.
+          Support adds it once it has checked that the GLN is the firm's. */}
+      {state !== null && transportAvailable && glnApplicable && (
+        <SettingsRow label={t('gln_label')} help={t('gln_help')} align="baseline">
+          <div className="min-w-0 flex-1 space-y-1 text-sm">
+            {gln ? (
+              <span className="block tabular-nums">{gln}</span>
+            ) : (
+              <SettingsRowNote className="block">
+                {t('gln_missing')}{' '}
+                <SupportLink variant="inline" className="text-xs" subject={t('gln_support_subject')}>
+                  {t('gln_support_link')}
+                </SupportLink>
+              </SettingsRowNote>
+            )}
+            <SettingsRowNote className="block">{t('gln_note')}</SettingsRowNote>
+          </div>
+        </SettingsRow>
+      )}
+
       {/* Receiving is the company's choice once it has access, or a
           registration already exists that it must be able to see and withdraw. */}
       {(receivingAvailable || isOn) && (
         <>
           <SettingsRow label={t('enable_label')} help={t('enable_help')}>
-            {participantBlocked && !isOn ? (
-              <SettingsRowNote className="min-w-0">{eligibilityText}</SettingsRowNote>
+            {(participantBlocked || receivingBlocked) && !isOn ? (
+              <SettingsRowNote className="min-w-0">{eligibilityText ?? receivingBlockedText}</SettingsRowNote>
             ) : (
               <SettingsRowEnd>
                 <Switch
