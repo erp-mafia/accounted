@@ -5191,7 +5191,7 @@
     "access_enabled_send": "Enabled for sending e-invoices.",
     "gln_label": "GLN",
     "gln_help": "The firm's own GLN, 13 digits, from GS1. A sole trader sends e-invoices via Peppol with the GLN as its Peppol id instead of the personal identity number.",
-    "gln_missing": "No GLN added. Send the firm's GLN to support, and we check that it is the firm's and add it.",
+    "gln_missing": "No GLN added.",
     "gln_support_link": "Send the GLN to support",
     "gln_support_subject": "GLN for e-invoicing via Peppol",
     "gln_note": "Used as the sender when the firm sends e-invoices via Peppol. A sole trader cannot receive e-invoices via Peppol."
