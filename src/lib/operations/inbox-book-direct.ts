@@ -90,7 +90,8 @@ export async function bookInboxItemDirectly(
     .eq('company_id', ctx.companyId)
     .maybeSingle()
 
-  if (fetchError) {
+  // 22P02: an id that is not a UUID names no item, answered 404 below.
+  if (fetchError && fetchError.code !== '22P02') {
     // Surface the real DB error instead of masking as 404. Common cause:
     // the migration adding `created_journal_entry_id` hasn't been
     // applied to this database (e.g. local dev DB lagging staging).

@@ -820,7 +820,9 @@ export const invoiceInboxExtension: Extension = {
           .eq('company_id', ctx.companyId)
           .maybeSingle()
 
-        if (error) {
+        // 22P02: an id that is not a UUID, which Postgres refuses as one,
+        // names no item either.
+        if (error && error.code !== '22P02') {
           ctx.log.error('inbox item read failed', toError(error))
           return NextResponse.json({ error: error.message }, { status: 500 })
         }
@@ -2560,7 +2562,8 @@ export const invoiceInboxExtension: Extension = {
           .eq('company_id', ctx.companyId)
           .maybeSingle()
 
-        if (itemError) {
+        // 22P02: an id that is not a UUID names no item (as GET /items/:id).
+        if (itemError && itemError.code !== '22P02') {
           ctx.log.error('suggest-booking: inbox lookup failed', { itemId: id, error: itemError.message })
           return NextResponse.json({ error: 'Kunde inte läsa posten' }, { status: 500 })
         }
