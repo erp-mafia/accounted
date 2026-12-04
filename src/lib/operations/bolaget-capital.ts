@@ -17,7 +17,7 @@
 import { z } from 'zod'
 import { saneIsoDateSchema } from '@/lib/invariants/zod'
 import { bolagetGate } from '@/lib/bolaget/gate'
-import { bookDividend, cancelDividend, createDividend, payDividend } from '@/lib/bolaget/capital/dividends'
+import { bookDividend, cancelDividend, createDividend, payDividend, recordLedgerPayout } from '@/lib/bolaget/capital/dividends'
 import { createShareholderContribution } from '@/lib/bolaget/capital/contributions'
 import { bookCapitalChange, createCapitalChange } from '@/lib/bolaget/capital/capital-changes'
 import { loadKu31Status } from '@/lib/bolaget/capital/ku31'
@@ -33,6 +33,7 @@ import {
   MINSKNING_PURPOSES,
   RECORD_DATE_BASES,
 } from '@/lib/bolaget/capital/types'
+import { formatCurrency } from '@/lib/utils'
 import { defineOperation, type OperationContext, type OperationOutcome } from './types'
 import { stagedTitle, mapTitleText } from '@/lib/pending-operations/staged-title'
 
@@ -154,7 +155,7 @@ const Ku31StatusOut = z.object({
   unbooked_dividends: z.number().int(),
   ledger_payouts: z
     .array(z.object({ journal_entry_id: z.string(), voucher: z.string(), entry_date: z.string(), description: z.string(), amount: z.number() }))
-    .describe('Payouts in the ledger in the year (posted verifikat debiting 2898) without recipients in the register: they block the file (KU31_LEDGER_PAYOUT) until who received them is recorded in Accounted (Bolaget, Kapital).'),
+    .describe('Payouts in the ledger in the year (posted verifikat debiting 2898) without recipients in the register: they block the file (KU31_LEDGER_PAYOUT) until who received them is recorded (gnubok_record_ledger_dividend, or Bolaget, Kapital in Accounted).'),
   recipients: z.array(
     z.object({
       party_id: z.string(),
@@ -222,7 +223,7 @@ export const ku31StatusGet = defineOperation({
       'KU31_PERSONNUMMER_MISSING: the person\'s personnummer is added in Accounted (Aktiebok), never through the API.',
       'A recipient with reason foreign_resident is taxed by kupongskatt and left out of the file without blocking it.',
       'KU31_UNBOOKED_DIVIDEND: a dividend with a betalningsdag in the year is only decided; book or cancel it first.',
-      'KU31_LEDGER_PAYOUT: a payout on 2898 in the year (ledger_payouts) has no recipients; who received it is recorded in Accounted (Bolaget, Kapital), where the aktiebok\'s split is offered as the start.',
+      'KU31_LEDGER_PAYOUT: a payout on 2898 in the year (ledger_payouts) has no recipients; gnubok_record_ledger_dividend stages who received it, starting from the aktiebok\'s split (or Bolaget, Kapital in Accounted).',
     ],
     example: { response: { data: { income_year: 2026, deadline: '2027-01-31', ready: false, blockers: [{ code: 'KU31_FAMANS_UNANSWERED', message_sv: 'Svara på om bolaget är ett fåmansföretag...' }] }, meta: META } },
   },
@@ -434,6 +435,111 @@ export const dividendsCancel = defineOperation({
   run: (ctx, input, { dryRun }) => gated(ctx, () => cancelDividend(ctx, input, { dryRun })),
 })
 
+const LedgerRecipientIn = z
+  .object({
+    party_id: UUID.nullish().describe('A person or company in the aktiebok (party_id from gnubok_get_share_register).'),
+    name: NAME.nullish().describe('Or a name, for a recipient not in the aktiebok.'),
+    kind: PARTY_KIND.nullish(),
+    org_number: ORG.nullish().describe('A company\'s organisationsnummer. A personnummer is refused: it is added in Accounted.'),
+    amount: AMOUNT.describe('What this recipient received, SEK.'),
+    share_count: z.number().int().min(0).nullish(),
+  })
+  .strict()
+
+export const dividendsRecordFromLedger = defineOperation({
+  id: 'dividends.record-from-ledger',
+  kind: 'write',
+  scope: 'companies:write',
+  risk: 'medium',
+  reversible: false,
+  docs: {
+    summary: 'Record who received a dividend whose payout is already booked on 2898, so KU31 and the K10 underlag count it.',
+    description:
+      'The "who received" step for a dividend paid before the aktiebok existed (Utdelning som redan är bokförd): links the posted payout verifikat (debit 2898) to the dividend register with each recipient and amount. The recipients default to the aktiebok\'s split on the payout\'s day (today\'s holders when the aktiebok has none then) and must add up to the payout; the decision and payment days default to the payout\'s day. Nothing is booked. Personnummer are added in Accounted (Aktiebok), never here. Dry-runnable; the approval records exactly the recipients the preview showed.',
+    useWhen: 'gnubok_get_ku31_status lists the payout under ledger_payouts (blocker KU31_LEDGER_PAYOUT).',
+    doNotUseFor: 'A dividend recorded in the register and not yet paid (gnubok_pay_dividend links its payout), or a new dividend decision (gnubok_create_dividend).',
+    pitfalls: [
+      'payout_entry_id is journal_entry_id from ledger_payouts in gnubok_get_ku31_status for the payout\'s year.',
+      'DIVIDEND_RECIPIENTS_MISMATCH: the amounts must add up to the payout to the öre.',
+      'DIVIDEND_ENTRY_TAKEN with details.register_dividend_unpaid: an unpaid dividend in the register has the amount; link the payout with gnubok_pay_dividend (journal_entry_id) instead.',
+      'A recipient without a personnummer still blocks KU31 (KU31_PERSONNUMMER_MISSING): it is added in Accounted.',
+      'A record made by mistake is withdrawn with gnubok_cancel_dividend; the verifikat stay.',
+    ],
+    example: {
+      request: { payout_entry_id: '8c3d…', decided_by: 'extra_stamma' },
+      response: { data: { dividend_id: '4d1e…', status: 'paid', total_amount: 50000, record_date: '2026-04-30', payment_date: '2026-04-30', distributions: [{ party_id: '9c1e…', share_count: 1000, amount: 50000 }] }, meta: META },
+    },
+  },
+  input: z
+    .object({
+      payout_entry_id: UUID.describe('The payout verifikat on 2898: journal_entry_id from ledger_payouts in gnubok_get_ku31_status.'),
+      decided_by: z.enum(DIVIDEND_DECIDED_BY).describe('arsstamma or extra_stamma: the stämma that decided the dividend (ABL 18:1).'),
+      decided_on: saneIsoDateSchema.nullish().describe('The decision day; the payout\'s day when omitted.'),
+      paid_on: saneIsoDateSchema.nullish().describe('The day it was paid, which decides the KU31 inkomstår; the payout\'s day when omitted.'),
+      recipients: z
+        .array(LedgerRecipientIn)
+        .min(1)
+        .max(200)
+        .nullish()
+        .describe('Who received how much, adding up to the payout; the aktiebok\'s split when omitted.'),
+      note: NOTE.nullish(),
+    })
+    .strict(),
+  output: DividendCreatedOut,
+  errorCodes: [
+    ...GATE_CODES,
+    'DIVIDEND_PAYOUT_ENTRY_INVALID',
+    'DIVIDEND_ENTRY_TAKEN',
+    'DIVIDEND_RECIPIENTS_MISMATCH',
+    'DIVIDEND_NO_HOLDERS',
+    'BOLAGET_DATES_INVALID',
+    'BOLAGET_PARTY_NOT_FOUND',
+    'BOLAGET_PARTY_INVALID',
+    'BOLAGET_PERSONNUMMER_IN_APP_ONLY',
+    'VALIDATION_ERROR',
+  ],
+  mcp: {
+    name: 'gnubok_record_ledger_dividend',
+    title: 'Record Dividend Already Booked',
+    description:
+      'Stage recording who received a dividend already booked on 2898 (ledger_payouts in gnubok_get_ku31_status), so KU31 and K10 count it. Recipients default to the aktiebok split. Books nothing; personnummer are added in Accounted.',
+    visibility: 'search',
+    keywords: ['utdelning som redan är bokförd', 'bokförd utdelning', 'extrautdelning', 'utdelning 2898', 'mottagare utdelning', 'ku31 utbetalning', 'koppla utdelning'],
+    stage: {
+      pendingType: 'record_ledger_dividend',
+      title: (_input, preview) =>
+        typeof preview?.voucher === 'string' && preview.voucher !== '-'
+          ? `Utdelning som redan är bokförd, ${preview.voucher}`
+          : 'Utdelning som redan är bokförd',
+      // The approval records the days and the recipients the card showed,
+      // not a split the aktiebok gives later.
+      pinParams: (input, preview) => ({
+        ...input,
+        decided_on: preview.decided_on,
+        paid_on: preview.paid_on,
+        recipients: preview.recipients,
+      }),
+      // The card names the payout's voucher and each recipient with the amount.
+      preview: (_input, preview) => ({
+        voucher: preview.voucher,
+        decided_on: preview.decided_on,
+        paid_on: preview.paid_on,
+        total_amount: preview.total_amount,
+        recipients: ((preview.recipients as Array<{ name: string | null; amount: number }> | undefined) ?? []).map(
+          (r) => `${r.name ?? '-'}: ${formatCurrency(r.amount)}`,
+        ),
+      }),
+      extras: () => ({
+        next: {
+          description: 'After approval, read gnubok_get_ku31_status for the year: the payout no longer blocks KU31. A recipient without a personnummer is completed in Accounted.',
+          tool: 'gnubok_get_ku31_status',
+        },
+      }),
+    },
+  },
+  run: (ctx, input, { dryRun }) => gated(ctx, () => recordLedgerPayout(ctx, input, { dryRun })),
+})
+
 export const shareholderContributionsCreate = defineOperation({
   id: 'shareholder-contributions.create',
   kind: 'write',
@@ -627,6 +733,7 @@ export const BOLAGET_CAPITAL_OPERATIONS = [
   dividendsBook,
   dividendsPay,
   dividendsCancel,
+  dividendsRecordFromLedger,
   shareholderContributionsCreate,
   capitalChangesCreate,
   capitalChangesBook,

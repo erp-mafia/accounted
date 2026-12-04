@@ -18,6 +18,14 @@ vi.mock('@/lib/bolaget/people', () => ({
   ensureRegisterParty: vi.fn(),
   loadFullPersonnummer: vi.fn(),
   checkPartyRef: vi.fn(),
+  PartyRefError: class PartyRefError extends Error {
+    constructor(
+      readonly code: string,
+      message: string,
+    ) {
+      super(message)
+    }
+  },
 }))
 vi.mock('../free-equity', () => ({ checkFreeEquity: vi.fn() }))
 vi.mock('../deadlines', () => ({ syncKu31Deadline: vi.fn(), upsertCapitalDeadline: vi.fn(), completeCapitalDeadlines: vi.fn() }))
@@ -34,7 +42,7 @@ const { loadShareRegisterData } = await import('@/lib/bolaget/share-register')
 const { loadRegisterParties } = await import('@/lib/bolaget/people')
 const { checkFreeEquity } = await import('../free-equity')
 const { syncKu31Deadline, upsertCapitalDeadline } = await import('../deadlines')
-const { createDividend, bookDividend, payDividend, cancelDividend, recordLedgerDividend, listLedgerDividendPayouts, listPayoutsAwaitingRecipients } = await import('../dividends')
+const { createDividend, bookDividend, payDividend, cancelDividend, recordLedgerDividend, recordLedgerPayout, listLedgerDividendPayouts, listPayoutsAwaitingRecipients } = await import('../dividends')
 const { linesBalance } = await import('../postings')
 
 const COMPANY = '00000000-0000-4000-8000-00000000c001'
@@ -638,5 +646,115 @@ describe('recordLedgerDividend (who received)', () => {
     )
     expect(await recordLedgerDividend(ctx, input, { dryRun: false })).toMatchObject({ ok: false, code: 'DIVIDEND_ENTRY_TAKEN' })
     expect(mock.payloads('dividend_distributions', 'insert')).toEqual([])
+  })
+})
+
+describe('recordLedgerPayout (who received, by the payout verifikat)', () => {
+  const payoutLine = {
+    journal_entry_id: 'je-pay',
+    account_number: '2898',
+    debit_amount: '50000.00',
+    journal_entries: { id: 'je-pay', voucher_series: 'A', voucher_number: 7, entry_date: '2026-04-30', description: 'Utdelning' },
+  }
+  /** The payout's 2898 lines for every read, and its bank credit for the "only eget kapital credited" check. */
+  function ledgerWithPayout(lines: unknown[] = [payoutLine]) {
+    vi.mocked(fetchEntryLines).mockImplementation((async (args: { lineColumns?: string }) =>
+      String(args.lineColumns).includes('credit_amount') ? [{ journal_entry_id: 'je-pay', account_number: '1930' }] : lines) as never)
+  }
+  /** The dividends table: `register` for the register's load, `linked` for the reads of verifikat dividends name, an id for the insert. */
+  function dividends(register: unknown[] = [], linked: unknown[] = []) {
+    mock.setTable('dividends', (chain) =>
+      chain.some((c) => c.method === 'insert') ? { data: { id: DIVIDEND } } : chain.some((c) => c.method === 'or') ? { data: linked } : { data: register },
+    )
+  }
+
+  it("previews the payout's day and the aktiebok's split, with names, and writes nothing", async () => {
+    ledgerWithPayout()
+    dividends()
+    const outcome = await recordLedgerPayout(ctx, { payout_entry_id: 'je-pay', decided_by: 'extra_stamma' }, { dryRun: true })
+    expect(outcome).toMatchObject({
+      ok: true,
+      dryRun: true,
+      preview: {
+        voucher: 'A7',
+        decided_by: 'extra_stamma',
+        decided_on: '2026-04-30',
+        paid_on: '2026-04-30',
+        total_amount: 50_000,
+        recipients: [
+          { party_id: ANNA, name: 'Anna Ek', share_count: 600, amount: 30_000 },
+          { party_id: BO, name: 'Bo Ek', share_count: 400, amount: 20_000 },
+        ],
+      },
+    })
+    expect(mock.payloads('dividends', 'insert')).toEqual([])
+  })
+
+  it('records the recipients given against the payout, and books nothing', async () => {
+    ledgerWithPayout()
+    dividends()
+    const { ensureRegisterParty } = await import('@/lib/bolaget/people')
+    vi.mocked(ensureRegisterParty).mockImplementation(async (_ctx, ref) => ref.party_id as string)
+    const outcome = await recordLedgerPayout(
+      ctx,
+      { payout_entry_id: 'je-pay', decided_by: 'extra_stamma', decided_on: '2026-04-20', recipients: [{ party_id: ANNA, amount: 50_000 }] },
+      { dryRun: false },
+    )
+    expect(outcome).toMatchObject({ ok: true, data: { status: 'paid', total_amount: 50_000, payment_date: '2026-04-30' } })
+    expect(mock.payloads('dividends', 'insert')[0]).toMatchObject({
+      origin: 'ledger',
+      decided_on: '2026-04-20',
+      decided_by: 'extra_stamma',
+      payout_entry_id: 'je-pay',
+      payment_date: '2026-04-30',
+    })
+    expect(postingPort.postJournalEntry).not.toHaveBeenCalled()
+  })
+
+  it('refuses a recipient the company does not have, and a personnummer, before staging', async () => {
+    ledgerWithPayout()
+    dividends()
+    const unknown = '00000000-0000-4000-8000-0000000b0099'
+    expect(
+      await recordLedgerPayout(ctx, { payout_entry_id: 'je-pay', decided_by: 'arsstamma', recipients: [{ party_id: unknown, amount: 50_000 }] }, { dryRun: true }),
+    ).toMatchObject({ ok: false, code: 'BOLAGET_PARTY_NOT_FOUND' })
+
+    const { checkPartyRef, PartyRefError } = await import('@/lib/bolaget/people')
+    vi.mocked(checkPartyRef).mockImplementationOnce(() => {
+      throw new PartyRefError('BOLAGET_PERSONNUMMER_IN_APP_ONLY', 'Ett personnummer registreras bara i Accounted.')
+    })
+    expect(
+      await recordLedgerPayout(
+        ctx,
+        { payout_entry_id: 'je-pay', decided_by: 'arsstamma', recipients: [{ name: 'Bo Ek', org_number: '198001011234', amount: 50_000 }] },
+        { dryRun: true },
+      ),
+    ).toMatchObject({ ok: false, code: 'BOLAGET_PERSONNUMMER_IN_APP_ONLY' })
+  })
+
+  it('refuses a verifikat that is no posted payout on 2898', async () => {
+    ledgerWithPayout([])
+    dividends()
+    expect(await recordLedgerPayout(ctx, { payout_entry_id: 'je-pay', decided_by: 'arsstamma' }, { dryRun: true })).toEqual({
+      ok: false,
+      code: 'DIVIDEND_PAYOUT_ENTRY_INVALID',
+    })
+  })
+
+  it('refuses a payout a dividend already names', async () => {
+    ledgerWithPayout()
+    dividends([], [{ id: 'd-first', status: 'paid', decision_entry_id: null, payout_entry_id: 'je-pay' }])
+    expect(await recordLedgerPayout(ctx, { payout_entry_id: 'je-pay', decided_by: 'arsstamma' }, { dryRun: true })).toEqual({
+      ok: false,
+      code: 'DIVIDEND_ENTRY_TAKEN',
+    })
+  })
+
+  it('sends a payout an unpaid dividend in the register pays to that dividend: never reported twice', async () => {
+    ledgerWithPayout()
+    dividends([decidedRow({ status: 'booked', decided_on: '2026-04-01', total_amount: '50000.00', decision_entry_id: 'je-d' })])
+    const outcome = await recordLedgerPayout(ctx, { payout_entry_id: 'je-pay', decided_by: 'arsstamma' }, { dryRun: true })
+    expect(outcome).toMatchObject({ ok: false, code: 'DIVIDEND_ENTRY_TAKEN', details: { register_dividend_unpaid: true } })
+    expect(mock.payloads('dividends', 'insert')).toEqual([])
   })
 })

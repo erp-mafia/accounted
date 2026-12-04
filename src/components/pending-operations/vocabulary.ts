@@ -80,6 +80,7 @@ export const SINGLE_ACTION_WARNING_KEYS: Readonly<Record<string, string>> = {
   book_dividend: 'warning_book_dividend',
   pay_dividend: 'warning_pay_dividend',
   cancel_dividend: 'warning_cancel_dividend',
+  record_ledger_dividend: 'warning_record_ledger_dividend',
   create_shareholder_contribution: 'warning_create_shareholder_contribution',
   create_capital_change: 'warning_create_capital_change',
   book_capital_change: 'warning_book_capital_change',

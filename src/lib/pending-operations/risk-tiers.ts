@@ -623,6 +623,10 @@ const RISK_TIERS = {
   // payout, a tillskott, an emission's payment or registration) moves
   // equity in the ledger and is corrected only by storno: high.
   create_dividend: 'medium',
+  // Who received a dividend already booked on 2898 (the "who received"
+  // step): books nothing, but the recipients feed KU31, so medium like the
+  // decision.
+  record_ledger_dividend: 'medium',
   book_dividend: 'high',
   pay_dividend: 'high',
   cancel_dividend: 'high',

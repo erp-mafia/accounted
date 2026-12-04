@@ -25,6 +25,9 @@
  *                    can be filed for it. listPayoutsAwaitingRecipients
  *                    lists those payouts with the aktiebok's split as the
  *                    start; the person confirms or changes it.
+ *                    recordLedgerPayout takes one such payout by its
+ *                    verifikat and starts where the step starts (the
+ *                    machine door).
  *
  * The functions take plain inputs, so a stämma decision (W2) or an owner
  * tax view (W4) can call them. Every write is dry-runnable; the dry run
@@ -39,7 +42,7 @@ import { fetchEntryLines } from '@/lib/bookkeeping/entry-lines'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { roundOre, sumOre } from '@/lib/money'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
-import { ensureRegisterParty, loadRegisterParties, type PartyRef } from '../people'
+import { checkPartyRef, ensureRegisterParty, loadRegisterParties, PartyRefError, type PartyRef } from '../people'
 import { loadShareRegisterData } from '../share-register'
 import { HOLDING_KINDS, type RegisterParty } from '../types'
 import { splitDividend, type DistributionRow } from './dividend-math'
@@ -1301,5 +1304,105 @@ export async function recordLedgerDividend(
       distributions: rows.map((r) => ({ party_id: r.party_id, share_count: r.share_count, amount: r.amount })),
     },
     created: true,
+  }
+}
+
+export interface LedgerPayoutRecordInput {
+  /** The payout verifikat in the ledger (D 2898), one the "who received" step offers. */
+  payout_entry_id: string
+  decided_by: DividendDecidedBy
+  /** The payout's day when omitted, as the app's step starts. */
+  decided_on?: string | null
+  /** The payout's day when omitted; the KU31 inkomstår follows it. */
+  paid_on?: string | null
+  /** The aktiebok's split on the payout's day when omitted (listPayoutsAwaitingRecipients). */
+  recipients?: LedgerDividendInput['recipients'] | null
+  note?: string | null
+}
+
+/**
+ * The "who received" step for one payout, as a machine door stages it: the
+ * payout named by its verifikat, the days and the recipients starting where
+ * the app's step starts them (the payout's day, the aktiebok's split), then
+ * recordLedgerDividend. Only a payout the step offers is taken: not one
+ * already linked to a dividend, one that undoes a decision, or one an unpaid
+ * dividend in the register pays with its own pay step (recording recipients
+ * for it would report the same money twice). The dry run checks every
+ * recipient the commit would register and previews each with its name, the
+ * payout's voucher and the stämma that decided.
+ */
+export async function recordLedgerPayout(
+  ctx: OperationContext,
+  input: LedgerPayoutRecordInput,
+  { dryRun }: { dryRun: boolean },
+): Promise<OperationOutcome<DividendCreated>> {
+  const entry = await payoutEntry(ctx.supabase, ctx.companyId, input.payout_entry_id)
+  if (entry === null || entry.debit <= 0) return { ok: false, code: 'DIVIDEND_PAYOUT_ENTRY_INVALID' }
+  const year = Number(entry.entry_date.slice(0, 4))
+  const payout = (await listPayoutsAwaitingRecipients(ctx, year)).find((p) => p.journal_entry_id === input.payout_entry_id)
+  if (!payout) {
+    if (await entryTaken(ctx.supabase, ctx.companyId, input.payout_entry_id, null)) return { ok: false, code: 'DIVIDEND_ENTRY_TAKEN' }
+    const unclaimed = await payoutsAwaitingRecipients(ctx.supabase, ctx.companyId, year, [])
+    if (!unclaimed.some((p) => p.journal_entry_id === input.payout_entry_id)) return { ok: false, code: 'DIVIDEND_PAYOUT_ENTRY_INVALID' }
+    return {
+      ok: false,
+      code: 'DIVIDEND_ENTRY_TAKEN',
+      details: { register_dividend_unpaid: true },
+      messageSv: 'En utdelning i registret som inte är utbetald har samma belopp. Markera den utbetald och koppla verifikatet där i stället.',
+      messageEn: 'An unpaid dividend in the register has the same amount. Mark it paid and link this voucher there instead.',
+    }
+  }
+
+  const recipients: LedgerDividendInput['recipients'] =
+    input.recipients && input.recipients.length > 0
+      ? input.recipients
+      : payout.suggestion.rows.map((r) => ({ party_id: r.party_id, name: r.name, share_count: r.share_count, amount: r.amount }))
+  // Who each one is, before anything is staged: a party of this company, or
+  // a name the commit registers (never a personnummer, checkPartyRef).
+  const known = await loadRegisterParties(ctx.companyId, recipients.flatMap((r) => (r.party_id ? [r.party_id] : [])))
+  try {
+    for (const r of recipients) {
+      if (r.party_id && !known.has(r.party_id)) return { ok: false, code: 'BOLAGET_PARTY_NOT_FOUND' }
+      if (!r.party_id) checkPartyRef(r, 'mottagaren')
+    }
+  } catch (error) {
+    if (error instanceof PartyRefError) return { ok: false, code: error.code, messageSv: error.message }
+    throw error
+  }
+  const named = recipients.map((r) => ({ ...r, name: (r.party_id ? known.get(r.party_id)?.name : null) ?? r.name ?? null }))
+
+  const ledgerInput: LedgerDividendInput = {
+    decided_on: input.decided_on ?? payout.entry_date,
+    decided_by: input.decided_by,
+    paid_on: input.paid_on ?? payout.entry_date,
+    payout_entry_id: input.payout_entry_id,
+    recipients: named,
+    note: input.note ?? null,
+  }
+  let outcome: OperationOutcome<DividendCreated>
+  try {
+    outcome = await recordLedgerDividend(ctx, ledgerInput, { dryRun })
+  } catch (error) {
+    // A party removed or renamed between the preview and the approval.
+    if (error instanceof PartyRefError) return { ok: false, code: error.code, messageSv: error.message }
+    throw error
+  }
+  if (!outcome.ok || !outcome.dryRun) return outcome
+  return {
+    ok: true,
+    dryRun: true,
+    preview: {
+      ...outcome.preview,
+      voucher: payout.voucher,
+      decided_by: input.decided_by,
+      recipients: named.map((r) => ({
+        party_id: r.party_id ?? null,
+        name: r.name,
+        kind: r.kind ?? null,
+        org_number: r.org_number ?? null,
+        share_count: r.share_count ?? null,
+        amount: roundOre(r.amount),
+      })),
+    },
   }
 }

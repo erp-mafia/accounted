@@ -755,6 +755,16 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   // (the generic trial balance would read as zero fritt eget kapital and refuse).
   gnubok_book_dividend: { args: { source_account: '2098' }, rows: { ...CAPITAL_ROWS, dividends: CAPITAL_DIVIDEND }, empty: ['fiscal_periods'] },
   gnubok_pay_dividend: { rows: { ...CAPITAL_ROWS, dividends: { ...CAPITAL_DIVIDEND, status: 'booked', source_account: '2098' } } },
+  // A payout already booked on 2898 that no dividend in the register names:
+  // the recipients start as the aktiebok's split (Anna, all 1 000 shares).
+  gnubok_record_ledger_dividend: {
+    rows: {
+      ...CAPITAL_ROWS,
+      journal_entries: { entry_date: '2026-05-15', voucher_series: 'A', voucher_number: 7, description: 'Utdelning', status: 'posted' },
+      journal_entry_lines: { journal_entry_id: SOME_UUID, account_number: '2898', debit_amount: 100_000, credit_amount: 0 },
+    },
+    empty: ['dividends'],
+  },
   gnubok_create_shareholder_contribution: {
     args: { holder_name: 'Anna Ek', promised_on: '2026-03-01', amount: 50_000, conditional: true },
     rows: CAPITAL_ROWS,
