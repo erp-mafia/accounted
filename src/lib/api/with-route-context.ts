@@ -47,7 +47,7 @@ import { createLogger, type Logger } from '@/lib/logger'
 import { shouldExposeTimingHeaders } from '@/lib/observability/timing-headers'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { toError } from '@/lib/errors/to-error'
-import { newRequestErrorNotes, runNotingErrors } from '@/lib/observability/request-errors-node'
+import { runLoggingAnswered500 } from '@/lib/observability/request-errors-node'
 import { withSIEPeriodRead } from '@/lib/import/sie-period-read'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { traceIdFromRequest } from '@/lib/observability/trace-context'
@@ -400,14 +400,17 @@ export function withRouteContext<P extends DynamicParams = { params: Promise<Rec
       // The user's id rides along so a write the handler makes through a
       // service-role client (the invoicer role's scoped client, a service
       // client) is audited as theirs, not the row creator's.
-      const errorNotes = newRequestErrorNotes()
+      // A 500 the handler answers with no error line of its own (the info
+      // line below would be all it left) is logged, with the last error the
+      // handler made a message from (getErrorMessage) as its cause: name,
+      // message, code and stack, never a database error's row values.
       let response = malformedParam
         ? errorResponseFromCode(malformedParam.code, ctx.log, {
             requestId,
             reason: `path parameter ${malformedParam.param} is not a uuid`,
           })
         : await runWithActor({ type: 'user', userId: user.id }, () =>
-            runNotingErrors(errorNotes, () =>
+            runLoggingAnswered500(ctx.log, () =>
               requireCompleteLedger
                 ? withSIEPeriodRead(handlerSupabase, companyId, 'report_export', () => handler(request, ctx, params))
                 : handler(request, ctx, params)))
@@ -438,16 +441,6 @@ export function withRouteContext<P extends DynamicParams = { params: Promise<Rec
       }
 
       if (response instanceof Response) response = stamp(response)
-
-      // A 500 the handler answered with no error line of its own: the info
-      // line below is all it would leave. Log it, with the last error the
-      // handler made a message from (getErrorMessage) as its cause: name,
-      // message, code and stack, never a database error's row values.
-      if (response?.status === 500 && !errorNotes.errorLogged) {
-        const cause = errorNotes.cause === undefined ? undefined : toError(errorNotes.cause)
-        if (cause && errorNotes.causeFrames) cause.stack = `${cause.name}: ${cause.message}\n${errorNotes.causeFrames}`
-        ctx.log.error('op answered 500', cause, { status: 500 })
-      }
 
       ctx.log.info('op completed', {
         durationMs: Date.now() - start,

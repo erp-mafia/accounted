@@ -1,21 +1,26 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { globalSingleton } from '@/lib/global-singleton'
+import { toError, type ThrownError } from '@/lib/errors/to-error'
+import type { Logger } from '@/lib/logger'
 import { bindRequestErrorHooks, noteErrorCause } from './request-errors'
 
 /**
  * What one request did with its errors: the server half.
  *
- * withRouteContext logs a handler's answer in one info line, "op completed".
- * A handler that caught a failure and answered 500 itself, with a sentence for
- * the person and no log line, left nothing else: the cause was gone. Two notes
- * taken inside the wrapper's scope let it close that gap for every route:
+ * A door logs a handler's answer in one info line ("op completed" in
+ * withRouteContext). A handler that caught a failure and answered 500 itself,
+ * with a sentence for the person and no log line, left nothing else: the cause
+ * was gone. Two notes taken inside the door's scope let it close that gap for
+ * every route behind it:
  *
  *   - getErrorMessage() notes the error it turns into a message; the last one
  *     is the cause a handler hands the person in its 500;
  *   - the logger notes that an error-level line was written.
  *
- * When the handler answers 500 and no error line was written, the wrapper
- * writes one with the noted cause (lib/api/with-route-context.ts).
+ * When the handler answers 500 and no error line was written, the door writes
+ * one with the noted cause (runLoggingAnswered500): withRouteContext, withApiV1
+ * and the extension dispatcher. withCronContext, which logs every failed run
+ * at error level already, puts the noted cause on that line (notedCause).
  *
  * The notes live here, in an AsyncLocalStorage, and reach getErrorMessage and
  * the logger through the hooks this module binds into ./request-errors, which
@@ -78,4 +83,35 @@ export function newRequestErrorNotes(): RequestErrorNotes {
 /** Run fn with `notes` taking what it does with its errors, across awaits. */
 export function runNotingErrors<T>(notes: RequestErrorNotes, fn: () => Promise<T>): Promise<T> {
   return errorStorage.run(notes, fn)
+}
+
+/**
+ * The noted cause as the Error a log line takes: name, message, code and
+ * stack, never a database error's row values (lib/errors/to-error.ts). A cause
+ * that is no Error carries the frames of the call that made the message from
+ * it. Undefined when the handler made its last message from no error.
+ */
+export function notedCause(notes: RequestErrorNotes): ThrownError | undefined {
+  if (notes.cause === undefined) return undefined
+  const cause = toError(notes.cause)
+  if (notes.causeFrames) cause.stack = `${cause.name}: ${cause.message}\n${notes.causeFrames}`
+  return cause
+}
+
+/**
+ * Run a door's handler with fresh notes. A 500 it answers with no error line
+ * of its own leaves one: `message` at error level, with the noted cause when
+ * there is one. The answer is returned as it is, and a throw passes on to the
+ * door's own catch. Other statuses stay quiet: a deliberate 503 (an
+ * unconfigured service) is an answer, not a failure to trace.
+ */
+export async function runLoggingAnswered500<R extends Response>(
+  log: Logger,
+  handler: () => Promise<R>,
+  message = 'op answered 500',
+): Promise<R> {
+  const notes = newRequestErrorNotes()
+  const response = await runNotingErrors(notes, handler)
+  if (response?.status === 500 && !notes.errorLogged) log.error(message, notedCause(notes), { status: 500 })
+  return response
 }

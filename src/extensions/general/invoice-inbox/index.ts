@@ -88,6 +88,7 @@ import {
 import { inboxAddressCarriesName } from '@/lib/documents/inbox-address'
 import { declaredDocumentType } from '@/lib/documents/upload-types'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
+import { toError } from '@/lib/errors/to-error'
 import { roundOre } from '@/lib/money'
 import { CreateSupplierInvoiceSchema, BookInboxItemDirectlySchema, DashboardBulkBookInboxSchema } from '@/lib/api/schemas'
 import { bulkBookMatchedInboxItems } from '@/lib/transactions/categorize-core'
@@ -582,6 +583,7 @@ export const invoiceInboxExtension: Extension = {
             data = page ?? []
           }
         } catch (error) {
+          ctx.log.error('inbox list read failed', toError(error))
           return NextResponse.json({ error: (error as { message?: string }).message ?? String(error) }, { status: 500 })
         }
 
@@ -662,7 +664,10 @@ export const invoiceInboxExtension: Extension = {
           const docs: Array<{ id: string; extracted_data: Record<string, unknown> | null; extraction_model: string | null }> = []
           for (const ids of chunk(unread, 200)) {
             const { data: part, error: docsError } = await ctx.supabase.from('document_attachments').select('id, extracted_data, extraction_model').in('id', ids)
-            if (docsError) return NextResponse.json({ error: docsError.message }, { status: 500 })
+            if (docsError) {
+              ctx.log.error('inbox document readings read failed', toError(docsError))
+              return NextResponse.json({ error: docsError.message }, { status: 500 })
+            }
             docs.push(...((part ?? []) as typeof docs))
           }
           const readingOf = new Map(
@@ -813,7 +818,10 @@ export const invoiceInboxExtension: Extension = {
           .eq('company_id', ctx.companyId)
           .single()
 
-        if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+        if (error) {
+          ctx.log.error('inbox item read failed', toError(error))
+          return NextResponse.json({ error: error.message }, { status: 500 })
+        }
         if (!stored) return NextResponse.json({ error: 'Not found' }, { status: 404 })
         const data = withDocumentHold(stored as unknown as DocumentHoldRow) as Record<string, unknown>
 
@@ -840,7 +848,7 @@ export const invoiceInboxExtension: Extension = {
           try {
             documentReading = await loadDocumentReading(ctx.supabase, ctx.companyId, { item: { ...(data as unknown as ReadingItemRow) } }, peppolReader)
           } catch (err) {
-            extensionLog.warn('inbox item reading failed', { inboxItemId: id, err: err instanceof Error ? err.message : String(err) })
+            extensionLog.error('inbox item reading failed', toError(err), { inboxItemId: id })
             return NextResponse.json({ error: 'Kunde inte läsa underlagets fält' }, { status: 500 })
           }
         }
@@ -1198,6 +1206,7 @@ export const invoiceInboxExtension: Extension = {
                 .eq('company_id', ctx.companyId)
 
           if (updateError) {
+            ctx.log.error('inbox item extraction save failed', toError(updateError))
             return NextResponse.json({ error: updateError.message }, { status: 500 })
           }
 
@@ -1283,6 +1292,7 @@ export const invoiceInboxExtension: Extension = {
             },
           })
         } catch (err) {
+          ctx.log.error('inbox address read failed', toError(err))
           return NextResponse.json(
             { error: err instanceof Error ? err.message : 'Failed to load inbox' },
             { status: 500 }
@@ -2338,6 +2348,7 @@ export const invoiceInboxExtension: Extension = {
         try {
           return NextResponse.json({ data: await readInboundMailHistory(ctx.supabase, ctx.companyId, days) })
         } catch (error) {
+          ctx.log.error('inbound mail history read failed', toError(error))
           const message = (error as { message?: string } | null)?.message ?? String(error)
           return NextResponse.json({ error: message }, { status: 500 })
         }
