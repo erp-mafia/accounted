@@ -5903,6 +5903,7 @@ Reads the company's skattekonto saldo and transactions (booked and upcoming) fro
 **Pitfalls:**
 - Needs a live Skatteverket connection: 401 SKATTEVERKET_NOT_CONNECTED when the company has none or it expired (personal BankID sessions last about ten hours by design). Only a person can reconnect; do not retry until they confirm.
 - The paid Skatteverket capability is required: 403 SKATTEVERKET_CAPABILITY_BLOCKED otherwise.
+- A company without an organisationsnummer is refused with 400 SKV_ORG_NUMBER_MISSING before Skatteverket is called (the dry run does not check it). Only a person can add the number, under Settings → Company details (Inställningar → Företagsuppgifter).
 - Skatteverket only returns roughly the last 555 days; older history comes from a skattekonto file import.
 
 | Parameter | In | Type | Required | Notes |

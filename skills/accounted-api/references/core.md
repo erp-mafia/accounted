@@ -23,7 +23,7 @@ Returns the grant of the key that makes the request: `mode` (`live` or `test`), 
 - With `company_access` `all_memberships`, companies the user joins later become reachable too; an `allowlist` key never reaches a company outside its list, including one it creates with POST /companies.
 - A non-owner membership in a company whose multi-user plan has lapsed is refused on every call (403 with reason `multi_user_frozen`); this response does not show that state.
 - Archived companies are not listed, the same as GET /api/v1/companies.
-- A service account's key reaches only the account's company, and every write it makes is recorded under the account's name. When the sponsor stops being an owner or admin, the key is refused with 403 SERVICE_ACCOUNT_SUSPENDED, here too.
+- A service account's key reaches only the account's company, and every write it makes is recorded under the account's name. When the sponsor stops being an owner or admin, or the company is archived, the key is refused with 403 SERVICE_ACCOUNT_SUSPENDED, here too. Restoring the sponsor's role lifts only the first.
 - While the person responsible for the agent has paused it, every key of the agent is refused with 403 AGENT_PAUSED, here too. Tell the user; only that person can resume it, under Settings.
 
 Response `200`:
@@ -941,7 +941,7 @@ Returns every service account of the company, live ones first, then the revoked 
 
 **Pitfalls:**
 - Needs a person's key with service_accounts:manage, held by an owner or admin of the company. A service account's own key is refused (403 SERVICE_ACCOUNT_KEY_NOT_PERMITTED).
-- status suspended means the sponsor is no longer an owner or admin: the account's keys answer 403 SERVICE_ACCOUNT_SUSPENDED until the role is restored.
+- status suspended means the sponsor is no longer an owner or admin, or the company is archived: the account's keys answer 403 SERVICE_ACCOUNT_SUSPENDED until that changes. Restoring the sponsor's role lifts only the first.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -1003,7 +1003,7 @@ Creates a service account in the company: a non-human principal for an integrati
 **Do not use for:** Giving a person access (invite them to the company instead). Changing the sponsor or the name: revoke the account and create a new one.
 
 **Pitfalls:**
-- A service account can never do more than its sponsor: when the sponsor stops being an owner or admin, every key of the account is refused (403 SERVICE_ACCOUNT_SUSPENDED) until the role is restored.
+- A service account can never do more than its sponsor: when the sponsor stops being an owner or admin, every key of the account is refused (403 SERVICE_ACCOUNT_SUSPENDED) until the role is restored. While the company is archived its keys are refused with the same code, whatever the sponsor's role.
 - Names are unique among the company's live accounts (409 SERVICE_ACCOUNT_NAME_TAKEN); a revoked account frees its name.
 - At most 25 live service accounts per company (409 SERVICE_ACCOUNT_LIMIT).
 - Not available with a test key (403 TEST_KEY_WRITE_BLOCKED): there is no dry-run.
@@ -1175,7 +1175,7 @@ Creates a gnubok_sk_ key that acts as the service account: it reaches only the a
 - Each requested scope must be held by the calling key (403 SERVICE_ACCOUNT_SCOPE_NOT_HELD, details.not_held lists the rest).
 - A staging write scope together with pending_operations:approve needs acknowledge_sod: true (409 API_KEY_SOD_CONFLICT otherwise).
 - At most 5 live keys per account (409 SERVICE_ACCOUNT_KEY_LIMIT). A revoked account takes no new key (409 SERVICE_ACCOUNT_REVOKED); a suspended one neither (403 SERVICE_ACCOUNT_SUSPENDED).
-- When the sponsor stops being an owner or admin, the key is refused at every call with 403 SERVICE_ACCOUNT_SUSPENDED until the role is restored.
+- When the sponsor stops being an owner or admin, the key is refused at every call with 403 SERVICE_ACCOUNT_SUSPENDED until the role is restored. While the company is archived it is refused with the same code, whatever the role.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|

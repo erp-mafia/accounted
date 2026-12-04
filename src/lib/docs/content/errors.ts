@@ -43,6 +43,19 @@ function classify(code: string): string {
   return 'Other'
 }
 
+/**
+ * A code whose registry entry words one of its reasons while a door answers
+ * another with sentences of its own: the catalogue names the other too, so
+ * the entry a docs_url links fits every answer with the code.
+ */
+const OTHER_REASONS = new Map<string, string>([
+  // The archived company's answer (COMPANY_ARCHIVED_ANSWER in lib/auth/api-keys.ts).
+  [
+    'SERVICE_ACCOUNT_SUSPENDED',
+    'Also answered while the company is archived, whatever the sponsor\'s role: no key of the account works while the company is archived, and restoring the role does not lift it.',
+  ],
+])
+
 function statusLabel(status: number): string {
   switch (status) {
     case 400: return 'Bad request'
@@ -130,6 +143,11 @@ export function buildErrorReferenceMd(): string {
         if (entry.remediation.resource) {
           lines.push(`Related resource: \`${entry.remediation.resource}\``)
         }
+        lines.push('')
+      }
+      const otherReason = OTHER_REASONS.get(code)
+      if (otherReason) {
+        lines.push(`**Other reason:** ${otherReason}`)
         lines.push('')
       }
     }

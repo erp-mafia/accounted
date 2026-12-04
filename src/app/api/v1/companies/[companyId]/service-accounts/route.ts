@@ -44,7 +44,7 @@ registerEndpoint({
     'Listing the API keys of people (not exposed over the API). Reading a key\'s secret: it is returned once, when the key is minted.',
   pitfalls: [
     'Needs a person\'s key with service_accounts:manage, held by an owner or admin of the company. A service account\'s own key is refused (403 SERVICE_ACCOUNT_KEY_NOT_PERMITTED).',
-    'status suspended means the sponsor is no longer an owner or admin: the account\'s keys answer 403 SERVICE_ACCOUNT_SUSPENDED until the role is restored.',
+    'status suspended means the sponsor is no longer an owner or admin, or the company is archived: the account\'s keys answer 403 SERVICE_ACCOUNT_SUSPENDED until that changes. Restoring the sponsor\'s role lifts only the first.',
   ],
   example: {
     response: {
@@ -88,7 +88,7 @@ registerEndpoint({
   doNotUseFor:
     'Giving a person access (invite them to the company instead). Changing the sponsor or the name: revoke the account and create a new one.',
   pitfalls: [
-    'A service account can never do more than its sponsor: when the sponsor stops being an owner or admin, every key of the account is refused (403 SERVICE_ACCOUNT_SUSPENDED) until the role is restored.',
+    'A service account can never do more than its sponsor: when the sponsor stops being an owner or admin, every key of the account is refused (403 SERVICE_ACCOUNT_SUSPENDED) until the role is restored. While the company is archived its keys are refused with the same code, whatever the sponsor\'s role.',
     'Names are unique among the company\'s live accounts (409 SERVICE_ACCOUNT_NAME_TAKEN); a revoked account frees its name.',
     'At most 25 live service accounts per company (409 SERVICE_ACCOUNT_LIMIT).',
     'Not available with a test key (403 TEST_KEY_WRITE_BLOCKED): there is no dry-run.',

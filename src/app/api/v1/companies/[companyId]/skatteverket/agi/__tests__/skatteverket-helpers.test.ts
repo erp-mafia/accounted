@@ -38,6 +38,11 @@ vi.mock('@/lib/extensions/registry', () => ({ extensionRegistry: { get: (...args
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { codedRefusal } from '@/lib/errors/refusal'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
+import {
+  skattekontoSync as skattekontoSyncOperation,
+  skatteverketAgiValidateHuvuduppgift,
+  skatteverketAgiValidateIndividuppgift,
+} from '@/lib/operations/skatteverket-helpers'
 import { POST as validateHu } from '../validate-huvuduppgift/route'
 import { POST as validateIu } from '../validate-individuppgift/route'
 import { POST as syncSkattekonto } from '../../../skattekonto/sync/route'
@@ -271,6 +276,13 @@ describe('POST /skattekonto/sync', () => {
       code: 'SKV_ORG_NUMBER_MISSING',
       message: getErrorEntry('SKV_ORG_NUMBER_MISSING')!.message_sv,
     })
+  })
+
+  it('documents SKV_ORG_NUMBER_MISSING on the sync only: the AGI checks take the employer from the payload', () => {
+    expect(skattekontoSyncOperation.errorCodes).toContain('SKV_ORG_NUMBER_MISSING')
+    expect(skattekontoSyncOperation.docs.pitfalls.join(' ')).toContain('400 SKV_ORG_NUMBER_MISSING')
+    expect(skatteverketAgiValidateHuvuduppgift.errorCodes).not.toContain('SKV_ORG_NUMBER_MISSING')
+    expect(skatteverketAgiValidateIndividuppgift.errorCodes).not.toContain('SKV_ORG_NUMBER_MISSING')
   })
 
   it('403 SKATTEVERKET_CAPABILITY_BLOCKED without the paid capability', async () => {
