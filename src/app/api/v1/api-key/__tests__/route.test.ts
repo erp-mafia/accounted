@@ -27,7 +27,8 @@ vi.mock('@supabase/supabase-js', async () => {
   return { ...actual, createClient: vi.fn().mockReturnValue({}) }
 })
 
-import { OAUTH_MCP_KEY_NAME, validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
+import { COMPANY_ARCHIVED_ANSWER, OAUTH_MCP_KEY_NAME, validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { GET } from '../route'
 import { toHandle } from '@/lib/handles'
 
@@ -261,6 +262,42 @@ describe('GET /api/v1/api-key: the grant', () => {
     const res = await GET(makeRequest(), staticRouteContext())
     expect(res.status).toBe(403)
     expect((await res.json()).error.code).toBe('SERVICE_ACCOUNT_SUSPENDED')
+  })
+
+  it("answers an archived company's service-account key 403 SERVICE_ACCOUNT_SUSPENDED with the archived reason, not the sponsor's", async () => {
+    mockValidate.mockResolvedValue({
+      error: 'Service account suspended: its company is archived',
+      status: 403,
+      code: 'SERVICE_ACCOUNT_SUSPENDED',
+      answer: COMPANY_ARCHIVED_ANSWER,
+    })
+    const res = await GET(makeRequest(), staticRouteContext())
+    expect(res.status).toBe(403)
+    const body = await res.json()
+    expect(body.error).toMatchObject({
+      code: 'SERVICE_ACCOUNT_SUSPENDED',
+      message: COMPANY_ARCHIVED_ANSWER.messageSv,
+      message_en: COMPANY_ARCHIVED_ANSWER.messageEn,
+      recovery_hint: COMPANY_ARCHIVED_ANSWER.remediation.description,
+    })
+    const sponsor = getErrorEntry('SERVICE_ACCOUNT_SUSPENDED')!
+    expect(body.error.message_en).not.toBe(sponsor.message_en)
+    expect(body.error.recovery_hint).not.toBe(sponsor.remediation!.description)
+  })
+
+  it("keeps the registry's sponsor sentences for a suspended key whose company is live", async () => {
+    mockValidate.mockResolvedValue({
+      error: 'Service account suspended: its sponsor is no longer an owner or admin of the company',
+      status: 403,
+      code: 'SERVICE_ACCOUNT_SUSPENDED',
+    })
+    const body = await (await GET(makeRequest(), staticRouteContext())).json()
+    const sponsor = getErrorEntry('SERVICE_ACCOUNT_SUSPENDED')!
+    expect(body.error).toMatchObject({
+      message: sponsor.message_sv,
+      message_en: sponsor.message_en,
+      recovery_hint: sponsor.remediation!.description,
+    })
   })
 
   it("answers a paused agent's key 403 AGENT_PAUSED with a message the agent can relay", async () => {

@@ -32057,7 +32057,7 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
       // only send the client into a sign-in that cannot fix it (a reconnect
       // lands on the same paused agent). Everything else is the challenge.
       if (authResult.code) {
-        return errorResponseFromCode(authResult.code, log, { reason: authResult.error })
+        return errorResponseFromCode(authResult.code, log, { reason: authResult.error, ...authResult.answer })
       }
       return invalidToken()
     }

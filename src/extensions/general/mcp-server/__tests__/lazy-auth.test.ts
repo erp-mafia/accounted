@@ -50,6 +50,7 @@ vi.mock('../skills', async (importOriginal) => {
 })
 
 import { handleMcpRequest } from '../server'
+import { COMPANY_ARCHIVED_ANSWER } from '@/lib/auth/api-keys'
 import { findSkill } from '../skills'
 import { CONNECT_TRIGGER_TOOL } from '../server-instructions'
 import { isPublicTool } from '../public-tools'
@@ -384,6 +385,26 @@ describe('MCP lazy authentication', () => {
     const body = await response.json()
     expect(body.error).toMatchObject({ code: 'SERVICE_ACCOUNT_SUSPENDED', message: expect.any(String), message_en: expect.any(String) })
     expect(body.error.message_en).toContain('suspended')
+  })
+
+  it("answers an archived company's service-account key with the archived reason, not the sponsor's", async () => {
+    mocks.validateApiKey.mockResolvedValueOnce({
+      error: 'Service account suspended: its company is archived',
+      status: 403,
+      code: 'SERVICE_ACCOUNT_SUSPENDED',
+      answer: COMPANY_ARCHIVED_ANSWER,
+    })
+    const response = await handleMcpRequest(
+      rpc('tools/call', { name: 'gnubok_list_companies', arguments: {} }, { token: 'gnubok_sk_archived' })
+    )
+    expect(response.status).toBe(403)
+    const body = await response.json()
+    expect(body.error).toMatchObject({
+      code: 'SERVICE_ACCOUNT_SUSPENDED',
+      message: COMPANY_ARCHIVED_ANSWER.messageSv,
+      message_en: COMPANY_ARCHIVED_ANSWER.messageEn,
+      remediation: COMPANY_ARCHIVED_ANSWER.remediation,
+    })
   })
 
   it("answers a paused agent's key with the structured 403 AGENT_PAUSED, not the 401 challenge", async () => {

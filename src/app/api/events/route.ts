@@ -213,7 +213,7 @@ export async function GET(request: Request) {
       return errorResponseFromCode(
         authResult.code ?? (authResult.status === 429 ? 'RATE_LIMITED' : 'UNAUTHORIZED'),
         log,
-        { reason: authResult.error },
+        { reason: authResult.error, ...authResult.answer },
       )
     }
 
