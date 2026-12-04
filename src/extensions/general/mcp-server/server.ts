@@ -15583,7 +15583,8 @@ export const tools: McpTool[] = [
         filter_summary: filterSummary,
       })
 
-      const lineCount = blockedLines.length > 0 ? `${taggableLines} av ${rows.length}` : `${rows.length}`
+      const lineCount =
+        blockedLines.length > 0 ? stagedTitle('count_of_total')`${taggableLines} av ${rows.length}` : `${rows.length}`
       const tagged = blockedLines.length > 0 ? `the ${taggableLines} matched POSTED lines that can be tagged` : 'every matched POSTED line'
       const left =
         blockedLines.length > 0

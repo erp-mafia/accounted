@@ -27,7 +27,7 @@ import { ACCOUNT_VAT_BOXES } from '@/lib/vat/account-vat-box'
 import { ossAccountCountriesTitle, setOssAccountCountries } from '@/lib/vat/oss-account-countries'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import { defineOperation } from './types'
-import { stagedTitle, mapTitleText } from '@/lib/pending-operations/staged-title'
+import { stagedTitle, mapTitleText, titleWithin } from '@/lib/pending-operations/staged-title'
 
 const Account = z.object({
   id: z.string().uuid(),
@@ -291,7 +291,8 @@ export const accountsActivate = defineOperation({
     keywords: ['aktivera konton', 'lägg till baskonton', 'kontoplan'],
     stage: {
       pendingType: 'activate_accounts',
-      title: (input) => mapTitleText(stagedTitle('activate_accounts')`Aktivera konton: ${(input.account_numbers as string[]).join(', ')}`, (text) => text.slice(0, 200)),
+      title: (input) =>
+        titleWithin(200, (input.account_numbers as string[]).join(', '), (list) => stagedTitle('activate_accounts')`Aktivera konton: ${list}`),
     },
   },
   run: (ctx, { account_numbers }, { dryRun }) => activateAccounts(ctx, account_numbers, { dryRun }),
@@ -350,7 +351,8 @@ export const accountsDeactivate = defineOperation({
     keywords: ['inaktivera konton', 'rensa kontoplan', 'kontoplan'],
     stage: {
       pendingType: 'deactivate_accounts',
-      title: (input) => mapTitleText(stagedTitle('deactivate_accounts')`Inaktivera konton: ${(input.account_numbers as string[]).join(', ')}`, (text) => text.slice(0, 200)),
+      title: (input) =>
+        titleWithin(200, (input.account_numbers as string[]).join(', '), (list) => stagedTitle('deactivate_accounts')`Inaktivera konton: ${list}`),
     },
   },
   run: (ctx, { account_numbers, include_used }, { dryRun }) =>

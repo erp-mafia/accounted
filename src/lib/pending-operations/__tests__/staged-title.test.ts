@@ -10,6 +10,7 @@ import {
   renderTitleMessage,
   stagedTitle,
   StagedTitle,
+  titleWithin,
   type TitleTranslator,
 } from '../staged-title'
 import { periodTitle } from '../period-title'
@@ -55,6 +56,17 @@ describe('stagedTitle', () => {
     const title = mapTitleText(stagedTitle('create_share_class')`Nytt aktieslag ${''}`, (text) => text.trim())
     expect(title.text).toBe('Nytt aktieslag')
     expect(title.message).toEqual({ key: 'create_share_class', values: [''] })
+  })
+
+  it('cuts a long last value so the Swedish text keeps its bound, and the message carries the same cut', () => {
+    const list = Array.from({ length: 80 }, (_, i) => String(3000 + i)).join(', ')
+    const build = (value: string) => stagedTitle('activate_accounts')`Aktivera konton: ${value}`
+    const title = titleWithin(200, list, build)
+    expect(title.text).toBe(`Aktivera konton: ${list}`.slice(0, 200))
+    const cut = list.slice(0, 200 - 'Aktivera konton: '.length)
+    expect(title.message).toEqual({ key: 'activate_accounts', values: [cut] })
+    expect(renderTitleMessage(stored(title).title_i18n, translator('en'), 'en')).toBe(`Activate accounts: ${cut}`.trim())
+    expect(titleWithin(200, '3010, 3011', build).text).toBe('Aktivera konton: 3010, 3011')
   })
 
   it('joins values with a comma, each translated on its own', () => {

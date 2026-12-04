@@ -112,6 +112,18 @@ export function mapTitleText(title: StagedTitle, change: (text: string) => strin
 }
 
 /**
+ * A title whose last value is cut so its Swedish text stays within `max`
+ * characters, the text `.slice(0, max)` gave, while the message carries the
+ * same cut value: the queue's rendering is bounded in every language.
+ * `build` must end the title with the value.
+ */
+export function titleWithin(max: number, value: string, build: (value: string) => StagedTitle): StagedTitle {
+  const full = build(value)
+  const over = full.text.length - max
+  return over > 0 ? build(value.slice(0, Math.max(0, value.length - over))) : full
+}
+
+/**
  * Title values joined with ", " into one value, each part translated on its
  * own: the text is parts.join(', '). Empty for no parts.
  */

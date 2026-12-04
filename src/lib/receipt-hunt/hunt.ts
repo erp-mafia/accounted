@@ -256,7 +256,7 @@ export async function fetchCandidateTransactions(
 async function fetchPool(
   supabase: SupabaseClient,
   companyId: string,
-): Promise<{ pool: HuntPoolItem[]; fileNames: Map<string, string> }> {
+): Promise<{ pool: HuntPoolItem[]; fileNames: Map<string, string | null> }> {
   const attachments = await fetchAllRows<{ id: string; file_name: string | null }>((range) =>
     supabase
       .from('document_attachments')
@@ -269,8 +269,10 @@ async function fetchPool(
       .order('id', { ascending: true })
       .range(range.from, range.to),
   )
-  const fileNames = new Map<string, string>()
-  for (const a of attachments) fileNames.set(a.id, a.file_name ?? 'underlag')
+  // Null for a document without a name: the preview says "underlag", the
+  // title says it in the approver's language (buildTitle).
+  const fileNames = new Map<string, string | null>()
+  for (const a of attachments) fileNames.set(a.id, a.file_name ?? null)
 
   const items = await fetchAllRows<HuntPoolItem>((range) =>
     whereInboxItemOpen(
@@ -355,7 +357,7 @@ async function resolveOwnerUserId(
   return owner?.user_id ?? (data[0] as { user_id: string }).user_id
 }
 
-function buildTitle(proposal: HuntProposal, fileName: string | undefined, tx: HuntTransaction): StagedTitle {
+function buildTitle(proposal: HuntProposal, fileName: string | null | undefined, tx: HuntTransaction): StagedTitle {
   const counterparty =
     proposal.merchant_name || tx.merchant_name || tx.description || stagedTitle('unknown_counterparty')`okänd motpart`
   return stagedTitle('attach_hunted_document')`Koppla underlag: ${fileName ?? stagedTitle('document_fallback')`underlag`} → ${counterparty}`
@@ -497,7 +499,7 @@ export async function huntCompany(
               currency: p.currency,
               sekTotal: p.sek_total ?? null,
               date: p.receipt_date,
-              fileName: fileNames.get(p.document_id) ?? null,
+              fileName: fileNames.get(p.document_id) ?? 'underlag',
             },
             confidence: p.confidence,
             matchReasons: p.matchReasons,

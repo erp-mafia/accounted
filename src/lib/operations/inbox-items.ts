@@ -34,7 +34,7 @@ import { peppolReader } from '@/lib/invoices/peppol-reading'
 import { BankMatchSchema } from '@/lib/documents/inbox-bank-match'
 import { proposeBankMatchForInboxItem } from './inbox-bank-match'
 import { defineOperation } from './types'
-import { stagedTitle, mapTitleText, type StagedTitle } from '@/lib/pending-operations/staged-title'
+import { stagedTitle, titleWithin, type StagedTitle } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -49,12 +49,9 @@ const text = (value: unknown): string | null => (typeof value === 'string' && va
  */
 export function deleteInboxItemTitle(preview: Record<string, unknown>): StagedTitle {
   const what = [text(preview.supplier_name), text(preview.file_name) ?? text(preview.email_subject)].filter(Boolean)
-  return mapTitleText(
-    what.length > 0
-      ? stagedTitle('delete_inbox_item')`Ta bort post ur inkorgen: ${what.join(', ')}`
-      : stagedTitle('delete_inbox_item_unnamed')`Ta bort post ur inkorgen`,
-    (title) => title.slice(0, 200),
-  )
+  return what.length > 0
+    ? titleWithin(200, what.join(', '), (named) => stagedTitle('delete_inbox_item')`Ta bort post ur inkorgen: ${named}`)
+    : stagedTitle('delete_inbox_item_unnamed')`Ta bort post ur inkorgen`
 }
 
 const UNDERLAG_STATUS = z
