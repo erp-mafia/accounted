@@ -48,6 +48,14 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       // is a new document row there, which enforce_period_lock_documents
       // refuses: the 400 every document door gives it, not a 500.
       if (isPeriodLockRefusal(error)) return errorResponse(error, log, { requestId })
+      // A file whose bytes are not the type it claims (createNewVersion's
+      // content check) is the person's own file, which a retry cannot fix:
+      // 400 DOC_UPLOAD_INVALID_CONTENT in the registry's words, logged as a
+      // warning. The service's own sentence can speak of file_content_base64,
+      // so it reaches the log only.
+      if ((error as { code?: unknown } | null)?.code === 'DOC_UPLOAD_INVALID_CONTENT') {
+        return errorResponse(error, log, { requestId })
+      }
       console.error('[documents/versions/POST] Version creation failed:', error)
       return NextResponse.json(
         { error: error instanceof Error ? getUserErrorMessage(error) : 'Version creation failed' },

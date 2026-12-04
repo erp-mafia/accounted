@@ -44,7 +44,11 @@ const stagedDownload = vi.fn()
 const stagedRemove = vi.fn()
 vi.mock('@/lib/auth/api-keys', () => ({
   createServiceClientNoCookies: () => ({
-    storage: { from: () => ({ download: stagedDownload, remove: stagedRemove }) },
+    storage: {
+      from: () => ({ download: stagedDownload, remove: stagedRemove }),
+      // The real createNewVersion checks the bucket before it reads the bytes.
+      getBucket: async () => ({ data: { id: 'documents' }, error: null }),
+    },
   }),
 }))
 
@@ -175,9 +179,38 @@ describe('POST /api/documents/[id]/versions', () => {
     expect(body.error.message).toBe(getErrorEntry('DOC_UPLOAD_PERIOD_LOCKED')!.message_sv)
   })
 
-  it('still returns 500 for a version that failed for another reason', async () => {
-    mockCreateNewVersion.mockRejectedValue(new Error('Failed to upload new version: socket closed'))
-    const res = await POST(makeReq(), createMockRouteParams({ id: DOC_1 }))
-    expect(res.status).toBe(500)
+  // The document service refuses bytes that are not the type the file
+  // claims (validateDocumentMagicBytes, DOC_UPLOAD_INVALID_CONTENT): the
+  // person's own file, which a retry cannot fix. It answered 500, logged as a
+  // fault of ours, with the service's sentence about file_content_base64.
+  it("answers a file that is not the type it claims 400 DOC_UPLOAD_INVALID_CONTENT in the registry's words, not logged as an error", async () => {
+    const actual = await vi.importActual<typeof import('@/lib/core/documents/document-service')>('@/lib/core/documents/document-service')
+    // The real content check: makeReq sends the text "content" as a PDF.
+    mockCreateNewVersion.mockImplementationOnce(actual.createNewVersion)
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const res = await POST(makeReq(), createMockRouteParams({ id: DOC_1 }))
+      const { status, body } = await parseJsonResponse<{ error: { code: string; message: string } }>(res)
+      expect(status).toBe(400)
+      expect(body.error.code).toBe('DOC_UPLOAD_INVALID_CONTENT')
+      expect(body.error.message).toBe('Filen kunde inte läsas som en giltig PDF eller bild. Kontrollera att filen inte är skadad.')
+      expect(JSON.stringify(body)).not.toContain('file_content_base64')
+      expect(consoleError).not.toHaveBeenCalled()
+    } finally {
+      consoleError.mockRestore()
+    }
+  })
+
+  it('still returns 500 for a version that failed for another reason, logged as an error', async () => {
+    const failure = new Error('Failed to upload new version: socket closed')
+    mockCreateNewVersion.mockRejectedValue(failure)
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const res = await POST(makeReq(), createMockRouteParams({ id: DOC_1 }))
+      expect(res.status).toBe(500)
+      expect(consoleError).toHaveBeenCalledWith('[documents/versions/POST] Version creation failed:', failure)
+    } finally {
+      consoleError.mockRestore()
+    }
   })
 })
