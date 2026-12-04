@@ -1531,12 +1531,6 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
         />
       )}
 
-      {/* A helårsmoms period Skatteverket's decisions placed: where it
-          starts and why (resolvePeriodDates). */}
-      {data?.helarsmomsDecisions && !awaitingFiscalPeriod && (
-        <VatHelarsmomsDecisionsLine decisions={data.helarsmomsDecisions} periodEnd={data.period.end} />
-      )}
-
       {!error && (awaitingFiscalPeriod || (loading && !data)) && (
         <>
           <ReportBodyLoading />
@@ -1548,6 +1542,13 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
         <div
           className={`space-y-8 transition-opacity duration-150 ${loading ? 'opacity-60' : ''}`}
         >
+          {/* A helårsmoms period Skatteverket's decisions placed: where it
+              starts and why (resolvePeriodDates). Part of the declaration it
+              explains, so it dims with it while the next period loads. */}
+          {data.helarsmomsDecisions && (
+            <VatHelarsmomsDecisionsLine decisions={data.helarsmomsDecisions} periodEnd={data.period.end} />
+          )}
+
           {/* Stegen (concept): the filing pipeline as a horizontal stepper
               (kontrollera, granska, bokför, lämna in), showing one step's
               content at a time. Errors and a period with nothing in any ruta

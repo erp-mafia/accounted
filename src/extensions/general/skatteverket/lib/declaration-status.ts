@@ -21,9 +21,10 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
  * Fetches Skatteverket's /inlamnat (the declaration as submitted) and/or
  * /beslutat (the beslut) views for one period, so API consumers (v1 REST) can
  * compare their books against actually-filed data. Read-only on SKV's side.
- * Locally it writes the regulator audit rows and, for a declaration this app
- * locked for signing that Skatteverket now has on file, the period's
- * confirmed filing record (confirmLockedSubmission below, crm#1607).
+ * Locally it writes the regulator audit rows, the beslut it read
+ * (fetchDeclarationView below) and, for a declaration this app locked for
+ * signing that Skatteverket now has on file, the period's confirmed filing
+ * record (confirmLockedSubmission below, crm#1607).
  *
  * Auth follows the company-scoped read model (#1673, resolve-auth.ts): the
  * caller's own token when they connected, otherwise any other member's active

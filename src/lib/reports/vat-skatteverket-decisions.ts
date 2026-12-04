@@ -20,7 +20,9 @@
  * Only the server writes a decision, with the service role, after a read of
  * Skatteverket's /beslutat (extensions/general/skatteverket/lib/
  * declaration-status.ts). A browser session reads its company's decisions and
- * has no INSERT, so no row can claim a beslut Skatteverket did not give.
+ * has no INSERT, so no row can claim a beslut Skatteverket did not give. Only
+ * the decided net and the time of the beslut are kept, never the body: for an
+ * enskild firma its redovisare is the owner's personnummer.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { HelarsmomsDecisions } from '@/types'
