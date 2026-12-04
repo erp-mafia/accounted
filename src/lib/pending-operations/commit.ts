@@ -2863,6 +2863,7 @@ async function commitSendCreditNote(
   // Self-billed originals carry their number in external_invoice_number.
   const originalInvoiceNumber = original.invoice_number ?? original.external_invoice_number ?? undefined
   const { buffer: pdfBuffer } = await renderInvoicePdfBuffer({
+    supabase,
     invoice: creditNote,
     customer,
     items,
@@ -3032,6 +3033,7 @@ async function commitSendInvoice(
   if (isFreshAllocation) {
     try {
       await renderInvoicePdfBuffer({
+        supabase,
         invoice: { ...(invoice as Invoice), invoice_number: 'F-PREVIEW' },
         customer,
         items,
@@ -3118,6 +3120,7 @@ async function commitSendInvoice(
   // stale 'draft' status would stamp the customer's PDF with "UTKAST".
   const renderableInvoice = { ...(invoice as Invoice), status: 'sent' as const }
   const { buffer: pdfBuffer } = await renderInvoicePdfBuffer({
+    supabase,
     invoice: renderableInvoice,
     customer,
     items,

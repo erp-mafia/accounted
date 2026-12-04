@@ -1094,6 +1094,9 @@ export const InvoicePreviewSchema = z.object({
   deduction_housing_designation: z.string().max(128).nullish(),
   deduction_apartment_number: z.string().max(25).nullish(),
   deduction_brf_org_number: z.string().max(32).nullish(),
+  // The invoice's project (dimension 6) prints under Vår referens when the
+  // company's invoice_show_project is on.
+  default_dimensions: DimensionsBagSchema.optional(),
   items: z.array(PreviewInvoiceItemSchema).max(1000).optional().transform((v) => v ?? []),
 })
 
@@ -4369,6 +4372,12 @@ export const UpdateSettingsSchema = z.object({
   // An article number column on the invoice PDF and the seller's item
   // identifier in the e-invoice (crm#1084). Default off.
   invoice_show_article_number: z.boolean().optional(),
+  // The invoice's project as its own row under Vår referens on the PDF
+  // (migration 20261203230000, lib/invoices/pdf-project.ts). Default off.
+  invoice_show_project: z
+    .boolean()
+    .optional()
+    .describe("true: the invoice PDF prints the invoice's project (dimension 6 in default_dimensions, its code and name) as its own row under Vår referens. Default false."),
   // Superseded by the fixed invoice layout (company name in Från and the
   // footer on every invoice): still accepted and stored so existing callers
   // keep working, but no settings UI writes them any more. The describe

@@ -302,6 +302,7 @@ export const POST = withRouteContext(
     if (isFreshAllocation) {
       try {
         await renderInvoicePdfBuffer({
+          supabase,
           invoice: { ...(invoice as Invoice), invoice_number: 'F-PREVIEW' },
           customer,
           items,
@@ -376,6 +377,7 @@ export const POST = withRouteContext(
     // the customer receives a PDF stamped "UTKAST".
     const renderableInvoice = { ...(invoice as Invoice), status: 'sent' as const }
     const { buffer: pdfBuffer } = await renderInvoicePdfBuffer({
+      supabase,
       invoice: renderableInvoice,
       customer,
       items,

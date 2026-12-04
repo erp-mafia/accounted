@@ -17,7 +17,8 @@
 import { createElement as h } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { Document, Page, Text, renderToBuffer } from '@react-pdf/renderer'
-import { makeCompanySettings, makeCustomer, makeInvoice } from '@/tests/helpers'
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { createQueuedMockSupabase, makeCompanySettings, makeCustomer, makeInvoice } from '@/tests/helpers'
 import type { CompanySettings, InvoiceItem } from '@/types'
 
 // The uploaded file: a TrueType font with composite Å, Ä, Ö and an "ff"
@@ -42,6 +43,8 @@ import { renderInvoicePdfBuffer } from '@/lib/invoices/render-invoice-pdf'
 import { readPdfTextLayer } from '@/lib/documents/read/pdf'
 import { formatPdfAmount } from '@/lib/invoices/pdf/format'
 import { generateOcrReference } from '@/lib/bankgiro/luhn'
+
+const db = createQueuedMockSupabase().supabase as unknown as SupabaseClient
 
 /** A company with an uploaded font; each test uploads its own file, so each gets a fresh registration. */
 function companyWithUploadedFont(upload: number, overrides: Partial<CompanySettings> = {}): CompanySettings {
@@ -152,7 +155,7 @@ describe('an uploaded invoice font across documents', { timeout: 30_000 }, () =>
       total: 5123.75,
       ore_rounding: true,
     })
-    const { buffer, paymentQr } = await renderInvoicePdfBuffer({ invoice, customer: makeCustomer(), items: [item], company })
+    const { buffer, paymentQr } = await renderInvoicePdfBuffer({ supabase: db, invoice, customer: makeCustomer(), items: [item], company })
 
     expect(paymentQr.kind).toBe('bank_app')
     const qr = JSON.parse(paymentQr.kind === 'bank_app' ? paymentQr.payload : '{}') as { due: number; iref: string }

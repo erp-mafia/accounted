@@ -118,6 +118,7 @@ export async function renderStoredInvoicePdf(
     // the sent file.
     buffer = (
       await renderInvoicePdfBuffer({
+        supabase,
         invoice: typed as Invoice,
         customer: typed.customer as Customer,
         items,

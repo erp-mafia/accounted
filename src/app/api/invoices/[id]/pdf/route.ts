@@ -133,6 +133,7 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
   try {
     // Generate PDF
     const { buffer: pdfBuffer } = await renderInvoicePdfBuffer({
+      supabase,
       invoice: invoice as Invoice,
       customer: invoice.customer as Customer,
       items,

@@ -14,6 +14,7 @@ import {
 import type { ReactNode } from 'react'
 import type { Invoice, InvoiceItem, Customer, CompanySettings, InvoiceDocumentType } from '@/types'
 import type { InvoicePdfPaymentQr } from '@/lib/invoices/payment-qr'
+import { invoicePdfProjectText, type InvoicePdfProject } from '@/lib/invoices/pdf-project'
 import { getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
 import { computeLineVat } from '@/lib/bookkeeping/invoice-line-amounts'
 import { isTextLikeLine } from '@/lib/invoices/display'
@@ -301,6 +302,13 @@ export interface InvoicePDFProps {
   paymentAreaPage?: number
   /** Filled in while react-pdf lays the document out: where the summary and the payment area landed. */
   placement?: InvoicePdfPlacement
+  /**
+   * The invoice's project, printed as its own row under Vår referens.
+   * Resolved by the render entry point (lib/invoices/pdf-project.ts): null
+   * or omitted when the company's invoice_show_project is off or the invoice
+   * has no project.
+   */
+  project?: InvoicePdfProject | null
 }
 
 /**
@@ -324,7 +332,7 @@ export interface InvoicePdfPlacement {
  * breaks depend only on the rows and the note, never on the status, the
  * payment settings or the QR code.
  */
-export function InvoicePDF({ invoice, customer, items, company, originalInvoiceNumber, isPreview, language, branding, paymentQr, paymentAreaPage, placement }: InvoicePDFProps) {
+export function InvoicePDF({ invoice, customer, items, company, originalInvoiceNumber, isPreview, language, branding, paymentQr, paymentAreaPage, placement, project }: InvoicePDFProps) {
   const lang: PdfLang = language ?? customer.language ?? 'sv'
   const L = LABELS[lang]
   // Build the stylesheet per-render so each invoice picks up its company's
@@ -750,6 +758,13 @@ export function InvoicePDF({ invoice, customer, items, company, originalInvoiceN
       {invoice.our_reference && (
         <Text style={styles.metaReference} hyphenationCallback={wrapDescriptionWords}>
           <Text style={styles.metaMuted}>{L.ourReference}</Text> {invoice.our_reference}
+        </Text>
+      )}
+      {/* The invoice's project, directly under Vår referens (or where it
+          would be): the company's own marking, never the buyer's. */}
+      {project && (
+        <Text style={invoice.our_reference ? styles.metaLine : styles.metaReference} hyphenationCallback={wrapDescriptionWords}>
+          <Text style={styles.metaMuted}>{L.project}</Text> {invoicePdfProjectText(project)}
         </Text>
       )}
     </View>

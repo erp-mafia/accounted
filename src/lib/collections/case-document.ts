@@ -113,6 +113,7 @@ async function renderAndArchive(
   // The one render entry point: the same payee, branding and payment QR code
   // as every other surface that prints this invoice.
   const { buffer } = await renderInvoicePdfBuffer({
+    supabase: db,
     invoice: renderable,
     customer: inv.customer,
     items,

@@ -215,6 +215,17 @@ describe('POST /api/invoices/preview-pdf', () => {
     expect(lastRenderProps().invoice.delivery_address).toBeNull()
   })
 
+  it('carries the invoice\'s dimensions and company, so the project row previews as it prints', async () => {
+    enqueue({ data: company, error: null })
+    enqueue({ data: customer, error: null })
+
+    const response = await previewRequest({ ...validBody, default_dimensions: { '6': 'P-100' } })
+
+    expect(response.status).toBe(200)
+    expect(lastRenderProps().invoice.default_dimensions).toEqual({ '6': 'P-100' })
+    expect(lastRenderProps().invoice.company_id).toBe('company-1')
+  })
+
   it('leaves valid_until null on non-quote documents', async () => {
     enqueue({ data: company, error: null })
     enqueue({ data: customer, error: null })

@@ -322,6 +322,7 @@ async function buildCreditNotePreview(params: {
     ...fields,
     id: 'preview',
     user_id: params.userId,
+    company_id: companyId,
     invoice_number: creditNoteNumber(originalReference),
     status: 'draft',
     document_type: 'invoice',
@@ -541,6 +542,7 @@ async function buildDraftPreview(params: {
   const invoice = {
     id: 'preview',
     user_id: params.userId,
+    company_id: companyId,
     customer_id: customer.id,
     invoice_number: optionalTrimmed(input.invoice_number),
     invoice_date: invoiceDate,
@@ -569,6 +571,8 @@ async function buildDraftPreview(params: {
     invoice_marking: optionalTrimmed(input.invoice_marking),
     delivery_address: input.delivery_address ?? null,
     notes: input.notes || null,
+    // The project row (lib/invoices/pdf-project.ts) reads dimension 6.
+    default_dimensions: input.default_dimensions ?? {},
     payment_link_url: previewPaymentLink(input.payment_link_url),
     payment_cash_account_id: payeeChoice.fields.payment_cash_account_id,
     payment_details: payee,

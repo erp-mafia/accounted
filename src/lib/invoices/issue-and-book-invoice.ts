@@ -246,6 +246,7 @@ export async function archiveIssuedInvoicePdf(args: {
     // underlag carries the same QR code as the document the customer holds
     // (and the preview): it used to archive no payment-link code at all.
     const { buffer: pdfBuffer } = await renderInvoicePdfBuffer({
+      supabase,
       invoice: renderableInvoice,
       customer: invoice.customer as Customer,
       items,

@@ -459,6 +459,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     if (isFreshAllocation) {
       try {
         await renderInvoicePdfBuffer({
+          supabase: ctx.supabase,
           invoice: { ...(typed as Invoice), invoice_number: 'F-PREVIEW' },
           customer,
           items,
@@ -612,6 +613,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     try {
       pdfBuffer = (
         await renderInvoicePdfBuffer({
+          supabase: ctx.supabase,
           invoice: renderableInvoice,
           customer,
           items,
