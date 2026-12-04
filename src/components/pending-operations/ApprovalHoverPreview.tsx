@@ -20,10 +20,11 @@ import type { PendingOperation } from '@/types'
 import { askBuiltVerifikat, BUILT_VERIFIKAT_ASK_AFTER_MS } from './built-verifikat'
 import { StagedLinesTable } from './OperationPreview'
 import { FactRows, ReviewTitleContext } from './preview-parts'
+import { useProposalTitle } from './proposal-title'
 import { approvalPreviewOf, type ApprovalPreview } from './review-model'
 import { singleActionWarning } from './vocabulary'
 
-type PreviewOp = Pick<PendingOperation, 'operation_type' | 'params' | 'preview_data' | 'title'>
+type PreviewOp = Pick<PendingOperation, 'operation_type' | 'params' | 'preview_data' | 'title' | 'title_i18n'>
 
 type T = ReturnType<typeof useTranslations>
 
@@ -138,8 +139,9 @@ export function ApprovalPreviewCard({
   built?: BuiltRows
 }) {
   const t = useTranslations('pending')
+  const proposalTitle = useProposalTitle()
   const parts = cardParts(op, lockedReason, t, verifikatBuiltAtApproval(op) ? (built ?? { state: 'asking' }) : null)
-  return isEmpty(parts) ? null : <Card title={op.title} parts={parts} />
+  return isEmpty(parts) ? null : <Card title={proposalTitle(op)} parts={parts} />
 }
 
 /**
@@ -199,6 +201,7 @@ export function ApprovalHoverPreview({
   children: ReactElement
 }) {
   const t = useTranslations('pending')
+  const proposalTitle = useProposalTitle()
   // The card's state, followed (not controlled), with each opening counted.
   const [card, setCard] = useState({ open: false, opening: 0 })
   const builtAtApproval = !off && verifikatBuiltAtApproval(op)
@@ -231,7 +234,7 @@ export function ApprovalHoverPreview({
         className="w-[26rem] max-w-[calc(100vw-2rem)] p-3 text-[13px] leading-5"
         onClick={(event) => event.stopPropagation()}
       >
-        <Card title={op.title} parts={parts} />
+        <Card title={proposalTitle(op)} parts={parts} />
       </TooltipContent>
     </Tooltip>
   )

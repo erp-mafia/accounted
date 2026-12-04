@@ -56,7 +56,7 @@ describe.each([
     expect(op.mcp?.stage?.pendingType).toBe(pendingType)
     expect(OPERATION_RISK_TIERS[pendingType]).toBe('medium')
     expect(OPERATION_DOORS[op.id]).toEqual({ permission: 'tax.prepare', effect: 'ledger' })
-    expect(op.mcp?.stage?.title(input, PREVIEW)).toBe(title)
+    expect(op.mcp?.stage?.title(input, PREVIEW)?.text).toBe(title)
     expect((op.mcp?.description ?? '').length).toBeLessThanOrEqual(280)
     expect(op.id).toBe(`vat-momsredovisning-marks.${action}`)
   })

@@ -23,6 +23,7 @@ import { loadOwnerLoansView } from '@/lib/bolaget/owner-tax/loans-view'
 import { K10InputsBody, LoanInterestBody, OwnerLoanCreateBody, OwnerLoanUpdateBody } from '@/lib/bolaget/owner-tax/schemas'
 import { DEFAULT_LOAN_ACCOUNTS, LOAN_DIRECTIONS, LOAN_EXCEPTIONS, LOAN_KINDS, LOAN_RELATIONS, LOAN_STATUSES } from '@/lib/bolaget/owner-tax/types'
 import { defineOperation, type OperationContext, type OperationOutcome } from './types'
+import { stagedTitle, mapTitleText } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -378,7 +379,7 @@ export const k10InputsSet = defineOperation({
     description: 'Stage an owner\'s K10 figures for an inkomstår that the books do not hold: sparat utdelningsutrymme, omkostnadsbelopp, a löneunderlag or own pay override, holdings in other fåmansföretag (the grundbelopp split), the spouse among the delägare, whether the shares are kvalificerade.',
     visibility: 'search',
     keywords: ['k10', 'sparat utdelningsutrymme', 'omkostnadsbelopp', 'löneunderlag', 'gränsbelopp'],
-    stage: { pendingType: 'set_k10_owner_inputs', title: (input) => `K10-underlag ${typeof input.income_year === 'number' ? input.income_year : ''}`.trim() },
+    stage: { pendingType: 'set_k10_owner_inputs', title: (input) => mapTitleText(stagedTitle('set_k10_owner_inputs')`K10-underlag ${typeof input.income_year === 'number' ? input.income_year : ''}`, (text) => text.trim()) },
   },
   run: (ctx, input, { dryRun }) =>
     gated(ctx, async () => {
@@ -428,7 +429,7 @@ export const ownerLoansCreate = defineOperation({
     keywords: ['aktieägarlån', 'lån från ägare', 'lån till ägare', 'låneförbud', 'närståendelån', 'borgen för ägare'],
     stage: {
       pendingType: 'create_owner_loan',
-      title: (input) => (input.direction === 'borrows' ? 'Lån från ägare eller närstående' : input.kind === 'security' ? 'Säkerhet för ägare eller närstående' : 'Lån till ägare eller närstående'),
+      title: (input) => (input.direction === 'borrows' ? stagedTitle('create_owner_loan_borrows')`Lån från ägare eller närstående` : input.kind === 'security' ? stagedTitle('create_owner_loan_security')`Säkerhet för ägare eller närstående` : stagedTitle('create_owner_loan')`Lån till ägare eller närstående`),
     },
   },
   run: (ctx, input, { dryRun }) =>
@@ -469,7 +470,7 @@ export const ownerLoansUpdate = defineOperation({
     description: 'Stage a change to an owner loan: outstanding after a repayment, terms, exception claimed, or repaid or cancelled. Checked again against the låneförbud. Books nothing.',
     visibility: 'search',
     keywords: ['återbetalt lån', 'aktieägarlån', 'lån ägare ändra', 'låneförbud'],
-    stage: { pendingType: 'update_owner_loan', title: (input) => (input.status === 'repaid' ? 'Ägarlån återbetalt' : input.status === 'cancelled' ? 'Ägarlån makulerat' : 'Ändrat ägarlån') },
+    stage: { pendingType: 'update_owner_loan', title: (input) => (input.status === 'repaid' ? stagedTitle('update_owner_loan_repaid')`Ägarlån återbetalt` : input.status === 'cancelled' ? stagedTitle('update_owner_loan_cancelled')`Ägarlån makulerat` : stagedTitle('update_owner_loan')`Ändrat ägarlån`) },
   },
   run: (ctx, input, { dryRun }) => gated(ctx, () => updateOwnerLoan(ctx, input, { dryRun })),
 })
@@ -499,7 +500,7 @@ export const ownerLoansSetInterest = defineOperation({
     description: 'Stage the interest on an owner loan for an inkomstår and the tax withheld (KU20 fields 503 and 001). Warns when less than 30 % was withheld on interest to a natural person. Books nothing.',
     visibility: 'search',
     keywords: ['ränta aktieägarlån', 'ku20', 'ränta ägare', 'skatteavdrag ränta', 'ränteinkomst'],
-    stage: { pendingType: 'set_owner_loan_interest', title: (input) => `Ränta på ägarlån ${typeof input.income_year === 'number' ? input.income_year : ''}`.trim() },
+    stage: { pendingType: 'set_owner_loan_interest', title: (input) => mapTitleText(stagedTitle('set_owner_loan_interest')`Ränta på ägarlån ${typeof input.income_year === 'number' ? input.income_year : ''}`, (text) => text.trim()) },
   },
   run: (ctx, input, { dryRun }) => gated(ctx, () => setLoanInterest(ctx, input, { dryRun })),
 })

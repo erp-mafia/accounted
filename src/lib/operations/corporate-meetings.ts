@@ -26,6 +26,7 @@ import {
   MEETING_STATUSES,
 } from '@/lib/bolaget/meetings/types'
 import { defineOperation, type OperationContext, type OperationOutcome } from './types'
+import { stagedTitle, type StagedTitle } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -306,8 +307,10 @@ export const corporateMeetingsCreate = defineOperation({
       pendingType: 'create_corporate_meeting',
       title: (input) => {
         const kind = typeof input.kind === 'string' ? input.kind : ''
-        const label = KIND_TITLES[kind] ?? 'Nytt möte'
-        return `${label}${typeof input.meeting_date === 'string' ? ` ${input.meeting_date}` : ''}`
+        const label = KIND_TITLES[kind] ?? stagedTitle('corporate_meeting_new')`Nytt möte`
+        return typeof input.meeting_date === 'string'
+          ? stagedTitle('create_corporate_meeting')`${label} ${input.meeting_date}`
+          : stagedTitle('create_corporate_meeting_undated')`${label}`
       },
       extras: () => ({ next: { description: 'After approval, read the meeting with gnubok_list_corporate_meetings and gnubok_get_corporate_meeting.', tool: 'gnubok_list_corporate_meetings' } }),
     },
@@ -315,11 +318,11 @@ export const corporateMeetingsCreate = defineOperation({
   run: (ctx, input, { dryRun }) => gated(ctx, () => createMeeting(ctx, input, { dryRun })),
 })
 
-const KIND_TITLES: Record<string, string> = {
-  arsstamma: 'Årsstämma',
-  extra_stamma: 'Extra bolagsstämma',
-  styrelsemote: 'Styrelsemöte',
-  per_capsulam: 'Beslut per capsulam',
+const KIND_TITLES: Record<string, StagedTitle> = {
+  arsstamma: stagedTitle('corporate_meeting_arsstamma')`Årsstämma`,
+  extra_stamma: stagedTitle('corporate_meeting_extra_stamma')`Extra bolagsstämma`,
+  styrelsemote: stagedTitle('corporate_meeting_styrelsemote')`Styrelsemöte`,
+  per_capsulam: stagedTitle('corporate_meeting_per_capsulam')`Beslut per capsulam`,
 }
 
 /** The change to a meeting, exported for the dashboard route (which takes the id from its path). */
@@ -367,7 +370,7 @@ export const corporateMeetingsUpdate = defineOperation({
     description: 'Stage a change to a meeting whose minutes are unsigned: date, place, chair, protokollförare, justerare, kallelse, attendance or röstlängd presence.',
     visibility: 'search',
     keywords: ['ändra möte', 'justerare', 'kallelse', 'närvaro', 'röstlängd', 'ombud'],
-    stage: { pendingType: 'update_corporate_meeting', title: () => 'Ändra möte' },
+    stage: { pendingType: 'update_corporate_meeting', title: () => stagedTitle('update_corporate_meeting')`Ändra möte` },
   },
   run: (ctx, input, { dryRun }) =>
     gated(ctx, () => {
@@ -448,28 +451,35 @@ export const corporateMeetingsDecisionsRecord = defineOperation({
     keywords: ['stämmobeslut', 'styrelsebeslut', 'utdelning', 'besluta utdelning', 'välja styrelse', 'välja ordförande', 'utse vd', 'ansvarsfrihet', 'nyemission', 'fondemission', 'ändra bolagsordning'],
     stage: {
       pendingType: 'record_corporate_decision',
-      title: (input) => `Beslut: ${typeof input.title === 'string' ? input.title : typeof input.kind === 'string' ? DECISION_TITLES[input.kind] ?? input.kind : 'ändring'}`,
+      title: (input) =>
+        stagedTitle('record_corporate_decision')`Beslut: ${
+          typeof input.title === 'string'
+            ? input.title
+            : typeof input.kind === 'string'
+              ? DECISION_TITLES[input.kind] ?? input.kind
+              : stagedTitle('corporate_decision_change')`ändring`
+        }`,
     },
   },
   run: (ctx, input, { dryRun }) => gated(ctx, () => recordDecision(ctx, input, { dryRun })),
 })
 
-const DECISION_TITLES: Record<string, string> = {
-  faststallande_rr_br: 'fastställande av resultat- och balansräkning',
-  resultatdisposition: 'disposition av resultatet',
-  utdelning: 'utdelning',
-  ansvarsfrihet: 'ansvarsfrihet',
-  val_styrelse: 'val av styrelse',
-  val_revisor: 'val av revisor',
-  val_ordforande_vd: 'val av ordförande eller verkställande direktör',
-  arvoden: 'arvoden',
-  andrad_bolagsordning: 'ändrad bolagsordning',
-  nyemission: 'nyemission',
-  fondemission: 'fondemission',
-  minskning: 'minskning av aktiekapitalet',
-  optioner: 'teckningsoptioner',
-  aterbetalning_villkorat_tillskott: 'återbetalning av villkorat tillskott',
-  ovrigt: 'övrigt',
+const DECISION_TITLES: Record<string, StagedTitle> = {
+  faststallande_rr_br: stagedTitle('corporate_decision_faststallande_rr_br')`fastställande av resultat- och balansräkning`,
+  resultatdisposition: stagedTitle('corporate_decision_resultatdisposition')`disposition av resultatet`,
+  utdelning: stagedTitle('corporate_decision_utdelning')`utdelning`,
+  ansvarsfrihet: stagedTitle('corporate_decision_ansvarsfrihet')`ansvarsfrihet`,
+  val_styrelse: stagedTitle('corporate_decision_val_styrelse')`val av styrelse`,
+  val_revisor: stagedTitle('corporate_decision_val_revisor')`val av revisor`,
+  val_ordforande_vd: stagedTitle('corporate_decision_val_ordforande_vd')`val av ordförande eller verkställande direktör`,
+  arvoden: stagedTitle('corporate_decision_arvoden')`arvoden`,
+  andrad_bolagsordning: stagedTitle('corporate_decision_andrad_bolagsordning')`ändrad bolagsordning`,
+  nyemission: stagedTitle('corporate_decision_nyemission')`nyemission`,
+  fondemission: stagedTitle('corporate_decision_fondemission')`fondemission`,
+  minskning: stagedTitle('corporate_decision_minskning')`minskning av aktiekapitalet`,
+  optioner: stagedTitle('corporate_decision_optioner')`teckningsoptioner`,
+  aterbetalning_villkorat_tillskott: stagedTitle('corporate_decision_aterbetalning_villkorat_tillskott')`återbetalning av villkorat tillskott`,
+  ovrigt: stagedTitle('corporate_decision_ovrigt')`övrigt`,
 }
 
 export const corporateMeetingsHold = defineOperation({
@@ -497,7 +507,7 @@ export const corporateMeetingsHold = defineOperation({
     description: 'Stage marking a meeting as held: board minutes get their number (ABL 8:26), an årsstämma records its date on the årsredovisning, deadlines follow. Minutes are signed by a person in Accounted.',
     visibility: 'search',
     keywords: ['stämman hållen', 'mötet hållet', 'protokollnummer', 'fastställelseintyg', 'stämmodatum'],
-    stage: { pendingType: 'hold_corporate_meeting', title: () => 'Markera mötet som hållet' },
+    stage: { pendingType: 'hold_corporate_meeting', title: () => stagedTitle('hold_corporate_meeting')`Markera mötet som hållet` },
   },
   run: (ctx, input, { dryRun }) => gated(ctx, () => holdMeeting(ctx, input.corporate_meeting_id, { dryRun })),
 })

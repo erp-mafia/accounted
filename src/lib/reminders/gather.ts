@@ -10,6 +10,7 @@ import { roundOre } from '@/lib/money'
 import { expireStaleDailyBatches, resolveDailyBatchOwner } from '@/lib/pending-operations/daily-batch-staging'
 import { getRiskLevel } from '@/lib/pending-operations/risk-tiers'
 import { traceIdColumn, writeWithTraceId } from '@/lib/observability/trace-column'
+import { titleI18nColumn, writeWithTitleMessage } from '@/lib/pending-operations/staged-title-column'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { chunk } from '@/lib/utils'
 import { checkReminderBank } from './bank'
@@ -239,14 +240,16 @@ export async function stageReminderBatch(
   if (!owner) return { status: 'no_owner', sent }
 
   const params: ReminderBatchParams = { batch_date: gathered.batchDate, items, excluded: gathered.excluded }
-  const { data: inserted, error: insertError } = await writeWithTraceId((traceId) => db
+  const title = reminderBatchTitle(gathered.batchDate, items.length, unseenFailures)
+  const { data: inserted, error: insertError } = await writeWithTraceId((traceId) => writeWithTitleMessage(title.message, (titleMessage) => db
     .from('pending_operations')
     .insert({
       company_id: companyId,
       user_id: owner,
       operation_type: REMINDER_BATCH_TYPE,
       status: 'pending',
-      title: reminderBatchTitle(gathered.batchDate, items.length, unseenFailures),
+      title: title.text,
+      ...titleI18nColumn(titleMessage),
       params,
       preview_data: {
         batch_date: gathered.batchDate,
@@ -264,7 +267,7 @@ export async function stageReminderBatch(
       created_at: now.toISOString(),
     })
     .select('id')
-    .single())
+    .single()))
   if (insertError) {
     // Another run staged it first (one pending batch per company, one per day).
     if ((insertError as { code?: string }).code === '23505') return { status: 'already_staged', sent }

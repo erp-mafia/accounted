@@ -48,6 +48,7 @@ import {
 import { k3IxbrlEnabled } from '@/lib/bokslut/ixbrl/k3-release'
 import { defineOperation, type OperationOutcome } from './types'
 import { SigningRequestCreatedOut } from './signing-requests'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 /*
  * The services load on first use: this module sits in the operation
@@ -274,7 +275,7 @@ export const arsredovisningUpdateNarrative = defineOperation({
     description:
       'Stage an edit of the årsredovisning texts: förvaltningsberättelse, resultatdisposition, AGM date and decision, ÅRL 5 kap. disclosures, K3 note texts and K3 disclosure answers. Only sent fields change; null resets to the generated text.',
     keywords: ['förvaltningsberättelse', 'årsredovisning text', 'resultatdisposition', 'noter', 'årsstämma', 'ställda säkerheter', 'eventualförpliktelser'],
-    stage: { pendingType: 'update_arsredovisning_narrative', title: () => 'Ändra årsredovisningens texter' },
+    stage: { pendingType: 'update_arsredovisning_narrative', title: () => stagedTitle('update_arsredovisning_narrative')`Ändra årsredovisningens texter` },
   },
   run: async (ctx, { fiscal_period_id, ...input }, { dryRun }) =>
     mapped(
@@ -330,7 +331,7 @@ export const arsredovisningUpdateCompliance = defineOperation({
     description:
       'Stage answers to the årsredovisning compliance questions (publikt bolag, moderföretag, revisionsberättelse, ...) or the narrative, K2-assessment and signer-roster confirmations. Unanswered stays null; false asserts the condition does not apply.',
     keywords: ['årsredovisning', 'k2', 'k3', 'bekräfta', 'undertecknare', 'revisionsberättelse', 'moderföretag'],
-    stage: { pendingType: 'update_arsredovisning_compliance', title: () => 'Ändra årsredovisningens kontrollfrågor' },
+    stage: { pendingType: 'update_arsredovisning_compliance', title: () => stagedTitle('update_arsredovisning_compliance')`Ändra årsredovisningens kontrollfrågor` },
   },
   run: async (ctx, { fiscal_period_id, ...input }, { dryRun }) =>
     mapped(
@@ -404,7 +405,7 @@ export const arsredovisningCreateVersion = defineOperation({
     stage: {
       pendingType: 'create_arsredovisning_version',
       title: (input) =>
-        input.action === 'finalize' ? 'Lås årsredovisningen för underskrift' : 'Spara en version av årsredovisningen',
+        input.action === 'finalize' ? stagedTitle('create_arsredovisning_version_finalize')`Lås årsredovisningen för underskrift` : stagedTitle('create_arsredovisning_version')`Spara en version av årsredovisningen`,
       // The approver approves the content the preview hashed: a commit after
       // the books or texts changed is refused instead of freezing unseen content.
       pinParams: (input, preview) => ({
@@ -493,7 +494,7 @@ export const arsredovisningAddSignatory = defineOperation({
     keywords: ['underskrift', 'undertecknare', 'styrelseledamot', 'vd', 'årsredovisning', 'skriva under'],
     stage: {
       pendingType: 'add_arsredovisning_signature',
-      title: (input) => `Lägg till undertecknare: ${String(input.signer_name)} (${String(input.role)})`,
+      title: (input) => stagedTitle('add_arsredovisning_signature')`Lägg till undertecknare: ${String(input.signer_name)} (${String(input.role)})`,
     },
   },
   run: async (ctx, { fiscal_period_id, ...input }, { dryRun }) =>
@@ -683,7 +684,7 @@ export const arsredovisningRequestSignatures = defineOperation({
     keywords: ['signera årsredovisning', 'styrelsen signerar', 'underskrift årsredovisning', 'bankid årsredovisning', 'skicka årsredovisning för underskrift'],
     stage: {
       pendingType: 'request_arsredovisning_signatures',
-      title: () => 'Skicka årsredovisningen till styrelsen för underskrift med BankID',
+      title: () => stagedTitle('request_arsredovisning_signatures')`Skicka årsredovisningen till styrelsen för underskrift med BankID`,
     },
   },
   run: async (ctx, input, { dryRun }) =>

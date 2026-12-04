@@ -29,6 +29,7 @@ import { changeSupplierInvoiceSupplier } from '@/lib/supplier-invoices/change-su
 import { updateSupplierInvoiceHeader } from '@/lib/supplier-invoices/update-header'
 import { UpdateSupplierInvoiceSchema } from '@/lib/api/schemas'
 import { defineOperation } from './types'
+import { stagedTitle, mapTitleText } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -60,6 +61,14 @@ function toState(row: SupplierInvoice): z.infer<typeof SupplierInvoiceState> {
     remaining_amount: row.remaining_amount ?? null,
     registration_journal_entry_id: row.registration_journal_entry_id ?? null,
   }
+}
+
+/** What a staged title names a supplier invoice by: its own number, else its arrival number. */
+function supplierInvoiceTitleNumber(preview: Record<string, unknown> | undefined) {
+  return (
+    preview?.supplier_invoice_number ??
+    (preview?.arrival_number != null ? stagedTitle('supplier_invoice_arrival')`ankomst ${String(preview.arrival_number)}` : '')
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -112,7 +121,7 @@ export const supplierInvoicesDelete = defineOperation({
     description:
       'Stage deleting an unbooked, unpaid supplier invoice (no verifikat, payment, accrual or payment batch). Refused for credit notes and anything booked: credit a booked invoice instead.',
     keywords: ['ta bort leverantörsfaktura', 'radera leverantörsfaktura', 'felregistrerad leverantörsfaktura', 'dubblett leverantörsfaktura'],
-    stage: { pendingType: 'delete_supplier_invoice', title: () => 'Ta bort leverantörsfaktura' },
+    stage: { pendingType: 'delete_supplier_invoice', title: () => stagedTitle('delete_supplier_invoice')`Ta bort leverantörsfaktura` },
   },
   run: (ctx, { supplier_invoice_id }, { dryRun }) => deleteSupplierInvoice(ctx, supplier_invoice_id, { dryRun }),
 })
@@ -182,7 +191,7 @@ export const supplierInvoicesUncredit = defineOperation({
     description:
       'Stage undoing a supplier invoice credit: a storno cancels the credit note\'s verifikat, the credit note is kept as reversed and the original is restored from its payments. Pass the original invoice id; a credit note\'s id is refused. No-op when the original is not credited.',
     keywords: ['ångra kreditering', 'ångra kreditfaktura', 'återställ leverantörsfaktura', 'felaktig kreditering'],
-    stage: { pendingType: 'uncredit_supplier_invoice', title: () => 'Ångra kreditering av leverantörsfaktura' },
+    stage: { pendingType: 'uncredit_supplier_invoice', title: () => stagedTitle('uncredit_supplier_invoice')`Ångra kreditering av leverantörsfaktura` },
   },
   run: async (ctx, { supplier_invoice_id }, { dryRun }) => {
     const outcome = await uncreditSupplierInvoice(ctx, supplier_invoice_id, { dryRun })
@@ -305,8 +314,10 @@ export const supplierInvoicesUpdate = defineOperation({
     stage: {
       pendingType: 'update_supplier_invoice',
       title: (_input, preview) => {
-        const number = preview?.supplier_invoice_number ?? (preview?.arrival_number != null ? `ankomst ${String(preview.arrival_number)}` : '')
-        return `Ändra leverantörsfaktura ${String(number)}`.trim()
+        return mapTitleText(
+          stagedTitle('update_supplier_invoice')`Ändra leverantörsfaktura ${supplierInvoiceTitleNumber(preview)}`,
+          (text) => text.trim(),
+        )
       },
       // The approver reads what the agent reads: an open bank payment that
       // keeps its own day, or a check of it that could not run
@@ -393,7 +404,7 @@ export const supplierInvoicesUpdateItemAccount = defineOperation({
     keywords: ['byt konto leverantörsfaktura', 'fel konto', 'flytta rad', 'rätta konto', 'omkontering'],
     stage: {
       pendingType: 'update_supplier_invoice_item_account',
-      title: (input) => `Flytta leverantörsfakturarad till konto ${String(input.account_number)}`,
+      title: (input) => stagedTitle('update_supplier_invoice_item_account')`Flytta leverantörsfakturarad till konto ${String(input.account_number)}`,
     },
   },
   run: (ctx, { supplier_invoice_id, supplier_invoice_item_id, account_number }, { dryRun }) =>
@@ -487,8 +498,13 @@ export const supplierInvoicesChangeSupplier = defineOperation({
       pendingType: 'change_supplier_invoice_supplier',
       title: (_input, preview) => {
         const to = (preview?.to as { name?: string } | undefined)?.name
-        const number = preview?.supplier_invoice_number ?? (preview?.arrival_number != null ? `ankomst ${String(preview.arrival_number)}` : '')
-        return `Byt leverantör på leverantörsfaktura ${String(number)}${to ? ` till ${to}` : ''}`.replace(/\s+/g, ' ').trim()
+        const number = supplierInvoiceTitleNumber(preview)
+        return mapTitleText(
+          to
+            ? stagedTitle('change_supplier_invoice_supplier_to')`Byt leverantör på leverantörsfaktura ${number} till ${to}`
+            : stagedTitle('change_supplier_invoice_supplier')`Byt leverantör på leverantörsfaktura ${number}`,
+          (text) => text.replace(/\s+/g, ' ').trim(),
+        )
       },
     },
   },

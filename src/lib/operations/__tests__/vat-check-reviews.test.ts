@@ -45,7 +45,7 @@ describe('vat-check-reviews.mark: contract', () => {
     expect(vatCheckReviewsMark.mcp?.name).toBe('gnubok_mark_vat_check_reviewed')
     expect(vatCheckReviewsMark.mcp?.visibility).toBeUndefined()
     expect(vatCheckReviewsMark.mcp?.stage?.pendingType).toBe('mark_vat_check_reviewed')
-    expect(vatCheckReviewsMark.mcp?.stage?.title(input)).toBe(
+    expect(vatCheckReviewsMark.mcp?.stage?.title(input)?.text).toBe(
       'Markera momsvarning RC_BASIS_MISSING som granskad för Helår 2026',
     )
     expect((vatCheckReviewsMark.mcp?.description ?? '').length).toBeLessThanOrEqual(280)

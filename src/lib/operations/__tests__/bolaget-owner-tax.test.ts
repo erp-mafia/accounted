@@ -143,9 +143,9 @@ describe('Bolaget owner tax operations', () => {
     expect(writes.map((o) => o.mcp?.stage?.pendingType)).toEqual(['set_k10_owner_inputs', 'create_owner_loan', 'update_owner_loan', 'set_owner_loan_interest'])
     for (const op of writes) expect(operationForPendingType(op.mcp!.stage!.pendingType)).toBe(op)
     expect(writes.every((o) => o.risk !== 'high')).toBe(true)
-    expect(ownerLoansCreate.mcp?.stage?.title({ direction: 'borrows' })).toBe('Lån från ägare eller närstående')
-    expect(ownerLoansCreate.mcp?.stage?.title({ direction: 'lends', kind: 'security' })).toBe('Säkerhet för ägare eller närstående')
-    expect(k10InputsSet.mcp?.stage?.title({ income_year: 2026 })).toBe('K10-underlag 2026')
+    expect(ownerLoansCreate.mcp?.stage?.title({ direction: 'borrows' })?.text).toBe('Lån från ägare eller närstående')
+    expect(ownerLoansCreate.mcp?.stage?.title({ direction: 'lends', kind: 'security' })?.text).toBe('Säkerhet för ägare eller närstående')
+    expect(k10InputsSet.mcp?.stage?.title({ income_year: 2026 })?.text).toBe('K10-underlag 2026')
   })
 
   it('names the loan counterparty by party_id or by name', async () => {

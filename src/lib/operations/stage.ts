@@ -21,6 +21,7 @@ import type { PeriodStatusForDate } from '@/lib/core/bookkeeping/period-status'
 import { AGENT_REASON_ARG, splitAgentReason } from '@/lib/pending-operations/agent-reason'
 import { stagedAdvisories } from '@/lib/pending-operations/staged-advisories'
 import { insertStagedOperation, stagedRiskLevel } from '@/lib/pending-operations/stage'
+import type { StagedTitle } from '@/lib/pending-operations/staged-title'
 import {
   checkTransactionClaims,
   supersedeTransactionClaims,
@@ -40,7 +41,7 @@ export type OperationStageBinding = NonNullable<OperationMcpBinding['stage']>
 
 export interface StagePlan {
   pendingType: PendingOperationType
-  title: string
+  title: StagedTitle
   params: Record<string, unknown>
   preview: Record<string, unknown>
   extras: OperationStageExtras

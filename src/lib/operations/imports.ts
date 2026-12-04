@@ -25,6 +25,7 @@ import { formatCurrency } from '@/lib/utils'
 import type { ContinuityDiscrepancy } from '@/types'
 import type { OperationOutcome } from './types'
 import { defineOperation } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -94,7 +95,7 @@ export const importsBankUndo = defineOperation({
     keywords: ['ångra bankimport', 'ångra import', 'bankfil', 'fel fil importerad', 'ta bort importerade transaktioner'],
     stage: {
       pendingType: 'undo_bank_import',
-      title: () => 'Ångra bankfilsimport',
+      title: () => stagedTitle('undo_bank_import')`Ångra bankfilsimport`,
       // An agent sees transaction ids, not import ids (crm#1528): the
       // approval commits the import the dry run resolved, never a re-lookup.
       pinParams: (input, preview) => ({
@@ -196,7 +197,10 @@ export const importsSieUndo = defineOperation({
     hints: { destructive: true },
     stage: {
       pendingType: 'undo_sie_import',
-      title: (_input, preview = {}) => ['Ångra SIE-import', preview.filename].filter(Boolean).join(': '),
+      title: (_input, preview = {}) =>
+        preview.filename
+          ? stagedTitle('undo_sie_import_file')`Ångra SIE-import: ${preview.filename}`
+          : stagedTitle('undo_sie_import')`Ångra SIE-import`,
       preview: (input, preview) => ({
         import_id: preview.import_id,
         filename: preview.filename,
@@ -359,7 +363,9 @@ export const importsOpeningBalanceReviewAcknowledge = defineOperation({
     stage: {
       pendingType: 'acknowledge_opening_balance_review',
       title: (_input, preview) =>
-        `Bekräfta granskningen av ingående balanser för ${String(preview?.period_name ?? 'räkenskapsåret')}`,
+        stagedTitle('acknowledge_opening_balance_review')`Bekräfta granskningen av ingående balanser för ${
+          preview?.period_name != null ? String(preview.period_name) : stagedTitle('the_fiscal_year')`räkenskapsåret`
+        }`,
       // The approval confirms the review the preview compared, never one a
       // later import raised or an IB corrected since.
       pinParams: (input, preview) => ({

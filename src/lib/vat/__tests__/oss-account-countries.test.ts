@@ -177,8 +177,8 @@ describe('setOssAccountCountries', () => {
 
 describe('ossAccountCountriesTitle', () => {
   it('names the accounts, and counts the ones past the first eight', () => {
-    expect(ossAccountCountriesTitle(['3149', '2671'])).toBe('OSS-land på konton: 3149, 2671')
+    expect(ossAccountCountriesTitle(['3149', '2671']).text).toBe('OSS-land på konton: 3149, 2671')
     const eleven = Array.from({ length: 11 }, (_, i) => String(3140 + i))
-    expect(ossAccountCountriesTitle(eleven)).toBe('OSS-land på konton: 3140, 3141, 3142, 3143, 3144, 3145, 3146, 3147 och 3 till')
+    expect(ossAccountCountriesTitle(eleven).text).toBe('OSS-land på konton: 3140, 3141, 3142, 3143, 3144, 3145, 3146, 3147 och 3 till')
   })
 })

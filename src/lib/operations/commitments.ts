@@ -23,6 +23,7 @@ import {
 import { AGREEMENT_KINDS, AGREEMENT_PERIODS, GROUP_RELATIONS, SECURITY_KINDS } from '@/lib/commitments/types'
 import { saneIsoDateSchema } from '@/lib/invariants/zod'
 import { defineOperation } from './types'
+import { stagedTitle, type StagedTitle } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -269,10 +270,16 @@ export const agreementsListObligations = defineOperation({
   run: (ctx, input) => listObligations(ctx, input),
 })
 
-const agreementStageTitle = (prefix: string) => (input: Record<string, unknown>, preview?: Record<string, unknown>) => {
-  const title = typeof input.title === 'string' && input.title.trim() ? input.title.trim() : typeof preview?.title === 'string' ? preview.title : 'avtal'
-  return `${prefix}: ${title}`
-}
+/** The agreement's name for a staged title (`title` writes the title around it). */
+const agreementStageTitle =
+  (title: (name: string | StagedTitle) => StagedTitle) => (input: Record<string, unknown>, preview?: Record<string, unknown>) =>
+    title(
+      typeof input.title === 'string' && input.title.trim()
+        ? input.title.trim()
+        : typeof preview?.title === 'string'
+          ? preview.title
+          : stagedTitle('agreement_unnamed')`avtal`,
+    )
 
 export const agreementsCreate = defineOperation({
   id: 'agreements.create',
@@ -306,7 +313,7 @@ export const agreementsCreate = defineOperation({
     description: 'Stage registering an agreement (rent, lease, loan, subscription, insurance, permit, IP right, domain, guarantee): dates, notice, amount and period give expected payments and Viktiga datum. Nothing is booked.',
     visibility: 'search',
     keywords: ['registrera avtal', 'nytt avtal', 'hyresavtal', 'leasingavtal', 'försäkring', 'tillstånd', 'domän', 'uppsägningstid'],
-    stage: { pendingType: 'create_agreement', title: agreementStageTitle('Registrera avtal') },
+    stage: { pendingType: 'create_agreement', title: agreementStageTitle((name) => stagedTitle('create_agreement')`Registrera avtal: ${name}`) },
   },
   run: (ctx, input, { dryRun }) => createAgreement(ctx, input, { dryRun }),
 })
@@ -339,7 +346,7 @@ export const agreementsUpdate = defineOperation({
     description: 'Stage a change to a manually registered agreement (amount, period, dates, notice, counterparty, document link); its expected payments and Viktiga datum follow.',
     visibility: 'search',
     keywords: ['ändra avtal', 'ny hyra', 'förlängt avtal', 'uppdatera avtal'],
-    stage: { pendingType: 'update_agreement', title: agreementStageTitle('Ändra avtal') },
+    stage: { pendingType: 'update_agreement', title: agreementStageTitle((name) => stagedTitle('update_agreement')`Ändra avtal: ${name}`) },
   },
   run: (ctx, input, { dryRun }) => {
     const { agreement_id, ...changes } = input
@@ -371,7 +378,7 @@ export const agreementsEnd = defineOperation({
     description: 'Stage ending a manually registered agreement: no expected payments after the day it ended, and its notice and end dates leave Viktiga datum.',
     visibility: 'search',
     keywords: ['avsluta avtal', 'uppsagt avtal', 'avtal upphört'],
-    stage: { pendingType: 'end_agreement', title: agreementStageTitle('Avsluta avtal') },
+    stage: { pendingType: 'end_agreement', title: agreementStageTitle((name) => stagedTitle('end_agreement')`Avsluta avtal: ${name}`) },
   },
   run: (ctx, input, { dryRun }) => {
     const { agreement_id, ...rest } = input
@@ -424,10 +431,13 @@ export const securitiesList = defineOperation({
   run: (ctx, input) => listSecurities(ctx, input),
 })
 
-const securityStageTitle = (prefix: string) => (input: Record<string, unknown>) => {
-  const description = typeof input.description === 'string' && input.description.trim() ? input.description.trim() : 'säkerhet'
-  return `${prefix}: ${description}`
-}
+/** The security's description for a staged title (`title` writes the title around it). */
+const securityStageTitle = (title: (description: string | StagedTitle) => StagedTitle) => (input: Record<string, unknown>) =>
+  title(
+    typeof input.description === 'string' && input.description.trim()
+      ? input.description.trim()
+      : stagedTitle('security_unnamed')`säkerhet`,
+  )
 
 export const securitiesCreate = defineOperation({
   id: 'securities.create',
@@ -457,7 +467,7 @@ export const securitiesCreate = defineOperation({
     description: 'Stage registering a ställd säkerhet (företagsinteckning, fastighetsinteckning, äganderättsförbehåll, belånad fordran) or an eventualförpliktelse (borgen) for the årsredovisning notes.',
     visibility: 'search',
     keywords: ['registrera säkerhet', 'företagsinteckning', 'borgen', 'pantbrev', 'äganderättsförbehåll', 'eventualförpliktelse'],
-    stage: { pendingType: 'create_security', title: securityStageTitle('Registrera säkerhet') },
+    stage: { pendingType: 'create_security', title: securityStageTitle((description) => stagedTitle('create_security')`Registrera säkerhet: ${description}`) },
   },
   run: (ctx, input, { dryRun }) => createSecurity(ctx, input, { dryRun }),
 })
@@ -486,7 +496,7 @@ export const securitiesUpdate = defineOperation({
     description: 'Stage a change to a ställd säkerhet or eventualförpliktelse (amount, dates, who it is for), or release it with valid_to.',
     visibility: 'search',
     keywords: ['ändra säkerhet', 'släppt borgen', 'utlöst pant'],
-    stage: { pendingType: 'update_security', title: securityStageTitle('Ändra säkerhet') },
+    stage: { pendingType: 'update_security', title: securityStageTitle((description) => stagedTitle('update_security')`Ändra säkerhet: ${description}`) },
   },
   run: (ctx, input, { dryRun }) => {
     const { security_id, ...changes } = input
@@ -525,10 +535,13 @@ export const groupLinksList = defineOperation({
   run: (ctx) => listGroupLinks(ctx),
 })
 
-const groupLinkStageTitle = (prefix: string) => (input: Record<string, unknown>) => {
-  const name = typeof input.counterparty_name === 'string' && input.counterparty_name.trim() ? input.counterparty_name.trim() : 'koncernföretag'
-  return `${prefix}: ${name}`
-}
+/** The group company's name for a staged title (`title` writes the title around it). */
+const groupLinkStageTitle = (title: (name: string | StagedTitle) => StagedTitle) => (input: Record<string, unknown>) =>
+  title(
+    typeof input.counterparty_name === 'string' && input.counterparty_name.trim()
+      ? input.counterparty_name.trim()
+      : stagedTitle('group_link_unnamed')`koncernföretag`,
+  )
 
 export const groupLinksCreate = defineOperation({
   id: 'group-links.create',
@@ -562,7 +575,7 @@ export const groupLinksCreate = defineOperation({
     description: 'Stage registering a parent company, subsidiary or associate with ownership and voting percent; an active parent prefills the koncernförhållanden note.',
     visibility: 'search',
     keywords: ['moderbolag', 'dotterbolag', 'koncern', 'intresseföretag', 'registrera koncern'],
-    stage: { pendingType: 'create_group_link', title: groupLinkStageTitle('Registrera koncernföretag') },
+    stage: { pendingType: 'create_group_link', title: groupLinkStageTitle((name) => stagedTitle('create_group_link')`Registrera koncernföretag: ${name}`) },
   },
   run: (ctx, input, { dryRun }) => createGroupLink(ctx, input, { dryRun }),
 })
@@ -591,7 +604,7 @@ export const groupLinksUpdate = defineOperation({
     description: 'Stage a change to a parent, subsidiary or associate link (ownership, votes, dates, säte), or end it with valid_to.',
     visibility: 'search',
     keywords: ['ändra koncern', 'såld dotterbolag', 'ändrad ägarandel'],
-    stage: { pendingType: 'update_group_link', title: groupLinkStageTitle('Ändra koncernföretag') },
+    stage: { pendingType: 'update_group_link', title: groupLinkStageTitle((name) => stagedTitle('update_group_link')`Ändra koncernföretag: ${name}`) },
   },
   run: (ctx, input, { dryRun }) => {
     const { group_link_id, ...changes } = input

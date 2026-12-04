@@ -18,7 +18,7 @@ import { DEFAULT_LIMIT, MAX_LIMIT, decodeDefaultCursor, nextCursorFromPage } fro
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { getCanonicalAppOrigin } from '@/lib/domains/trusted-app-origin'
 import { isoDateSchema } from '@/lib/invariants/zod'
-import { formatPeriodLabel } from '@/lib/reports/period-dates'
+import { periodTitle } from '@/lib/pending-operations/period-title'
 import {
   getCompanyPaymentVerification,
   getPaymentsAvailability,
@@ -37,6 +37,7 @@ import { formatPayeeLabel } from '@/lib/payments/supplier-payee'
 import { maskPayeeAccount } from '@/lib/payments/bank-account'
 import { maskIban } from './supplier-payment-batches'
 import { defineOperation, type OperationContext } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const ORDER_ID = z
   .string()
@@ -783,18 +784,20 @@ export const paymentOrdersPrepare = defineOperation({
           | undefined
         if (skattekonto) {
           if (skattekonto.source === 'due_date') {
-            return `Förbered bankbetalning till Skatteverket: allt som förfaller ${skattekonto.due_date}`
+            return stagedTitle('prepare_skattekonto_payment_due')`Förbered bankbetalning till Skatteverket: allt som förfaller ${skattekonto.due_date}`
           }
           if (skattekonto.source === 'vat_declaration') {
-            return `Förbered bankbetalning till Skatteverket: moms ${formatPeriodLabel(skattekonto.period_type as 'monthly' | 'quarterly' | 'yearly', Number(skattekonto.year), Number(skattekonto.period))}`
+            return stagedTitle('prepare_skattekonto_payment_vat')`Förbered bankbetalning till Skatteverket: moms ${periodTitle(skattekonto.period_type as 'monthly' | 'quarterly' | 'yearly', Number(skattekonto.year), Number(skattekonto.period))}`
           }
           if (skattekonto.source === 'agi') {
-            return `Förbered bankbetalning till Skatteverket: arbetsgivardeklaration ${skattekonto.year}-${String(skattekonto.month).padStart(2, '0')}`
+            return stagedTitle('prepare_skattekonto_payment_agi')`Förbered bankbetalning till Skatteverket: arbetsgivardeklaration ${skattekonto.year}-${String(skattekonto.month).padStart(2, '0')}`
           }
-          return 'Förbered bankbetalning till Skatteverket'
+          return stagedTitle('prepare_skattekonto_payment')`Förbered bankbetalning till Skatteverket`
         }
         const count = Array.isArray(input.supplier_invoice_ids) ? input.supplier_invoice_ids.length : 0
-        return `Förbered bankbetalning: ${count} ${count === 1 ? 'leverantörsfaktura' : 'leverantörsfakturor'}`
+        return count === 1
+          ? stagedTitle('prepare_payment_orders_one')`Förbered bankbetalning: ${count} leverantörsfaktura`
+          : stagedTitle('prepare_payment_orders')`Förbered bankbetalning: ${count} leverantörsfakturor`
       },
     },
   },
@@ -1020,7 +1023,7 @@ export const paymentOrdersCancel = defineOperation({
       'Stage cancelling a bank payment. Before the bank has it the draft is cancelled in Accounted; after that the bank is asked and ' +
       'the order is cancelled only when the bank confirms. An executed payment cannot be cancelled.',
     keywords: ['makulera betalning', 'avbryt bankbetalning', 'stoppa betalning', 'ta bort betalningsuppdrag', 'återkalla betalning'],
-    stage: { pendingType: 'cancel_payment_order', title: () => 'Makulera bankbetalning' },
+    stage: { pendingType: 'cancel_payment_order', title: () => stagedTitle('cancel_payment_order')`Makulera bankbetalning` },
   },
   run: async (ctx, { payment_order_id }, { dryRun }) => {
     const outcome = await cancelPaymentOrder(ctx, { orderId: payment_order_id, dryRun })

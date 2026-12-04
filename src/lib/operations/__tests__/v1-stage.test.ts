@@ -82,6 +82,7 @@ import { ok } from '@/lib/api/v1/response'
 import { createTableMockSupabase, type TableMockResolver } from '@/tests/helpers'
 import { defineOperation, type OperationOutcome } from '../types'
 import { v1OperationHandler } from '../v1'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const mockValidate = validateApiKey as ReturnType<typeof vi.fn>
 const mockServiceClient = createServiceClientNoCookies as ReturnType<typeof vi.fn>
@@ -121,7 +122,7 @@ const widgetsCreate = defineOperation({
     title: 'Create Widget',
     stage: {
       pendingType: 'create_supplier',
-      title: (input) => `Skapa ${String(input.name)}`,
+      title: (input) => stagedTitle('test_create')`Skapa ${String(input.name)}`,
       // What the approver saw is pinned into the staged params.
       pinParams: (input, preview) => ({ ...input, pay_to: preview.pay_to }),
     },
@@ -160,7 +161,7 @@ const widgetsHandOver = defineOperation({
   input: z.object({ invoice_id: z.string() }),
   output: z.object({ case_id: z.string() }),
   http: { method: 'POST', path: '/api/v1/companies/:companyId/widgets/hand-over' },
-  mcp: { name: 'gnubok_hand_over_widget', title: 'Hand Over Widget', stage: { pendingType: 'open_collection_case', title: () => 'Lämna över' } },
+  mcp: { name: 'gnubok_hand_over_widget', title: 'Hand Over Widget', stage: { pendingType: 'open_collection_case', title: () => stagedTitle('test_hand_over')`Lämna över` } },
   run: (...args) => handoverRun(...args),
 })
 const widgetsCaseAction = defineOperation({
@@ -173,7 +174,7 @@ const widgetsCaseAction = defineOperation({
   input: z.object({ invoice_id: z.string(), action: z.string() }),
   output: z.object({ case_id: z.string() }),
   http: { method: 'POST', path: '/api/v1/companies/:companyId/widgets/case-action' },
-  mcp: { name: 'gnubok_widget_case_action', title: 'Widget Case Action', stage: { pendingType: 'collection_case_action', title: () => 'Åtgärd' } },
+  mcp: { name: 'gnubok_widget_case_action', title: 'Widget Case Action', stage: { pendingType: 'collection_case_action', title: () => stagedTitle('test_action')`Åtgärd` } },
   run: (...args) => caseActionRun(...args),
 })
 // A strict input that also has its own reason, as some operations do
@@ -189,7 +190,7 @@ const widgetsWriteOff = defineOperation({
   input: z.object({ widget_id: z.string(), reason: z.string().min(1) }).strict(),
   output: z.object({ widget_id: z.string() }),
   http: { method: 'POST', path: '/api/v1/companies/:companyId/widgets/write-off' },
-  mcp: { name: 'gnubok_write_off_widget', title: 'Write Off Widget', stage: { pendingType: 'create_supplier', title: () => 'Skriv av' } },
+  mcp: { name: 'gnubok_write_off_widget', title: 'Write Off Widget', stage: { pendingType: 'create_supplier', title: () => stagedTitle('test_write_off')`Skriv av` } },
   run: (...args) => lossRun(...args),
 })
 const strictRun = vi.fn<(...args: unknown[]) => Promise<OperationOutcome<{ widget_id: string }>>>()
@@ -203,7 +204,7 @@ const widgetsStrict = defineOperation({
   input: z.object({ name: z.string().min(1) }).strict(),
   output: z.object({ widget_id: z.string() }),
   http: { method: 'POST', path: '/api/v1/companies/:companyId/widgets/strict' },
-  mcp: { name: 'gnubok_create_strict_widget', title: 'Create Strict Widget', stage: { pendingType: 'create_supplier', title: () => 'Skapa' } },
+  mcp: { name: 'gnubok_create_strict_widget', title: 'Create Strict Widget', stage: { pendingType: 'create_supplier', title: () => stagedTitle('test_create_strict')`Skapa` } },
   run: (...args) => strictRun(...args),
 })
 const POST_WRITE_OFF = v1OperationHandler(widgetsWriteOff)

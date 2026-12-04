@@ -65,8 +65,8 @@ describe('commitments operations', () => {
       'create_group_link',
       'update_group_link',
     ])
-    expect(agreementsCreate.mcp?.stage?.title({ title: 'Hyresavtal kontor' })).toBe('Registrera avtal: Hyresavtal kontor')
-    expect(securitiesUpdate.mcp?.stage?.title({ description: 'Borgen' })).toBe('Ändra säkerhet: Borgen')
+    expect(agreementsCreate.mcp?.stage?.title({ title: 'Hyresavtal kontor' })?.text).toBe('Registrera avtal: Hyresavtal kontor')
+    expect(securitiesUpdate.mcp?.stage?.title({ description: 'Borgen' })?.text).toBe('Ändra säkerhet: Borgen')
   })
 
   it('refuse a personnummer-shaped or unknown field in the strict inputs', () => {

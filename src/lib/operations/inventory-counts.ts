@@ -28,6 +28,7 @@ import { SaveStockCountSchema, StockCountRowSchema } from '@/lib/bokslut/stock-c
 import { getStockCount } from '@/lib/bokslut/stock-count/signing'
 import { stockRowValue } from '@/lib/bokslut/stock-count/valuation'
 import { defineOperation, type OperationOutcome } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -255,7 +256,7 @@ export const inventoryCountsSave = defineOperation({
       pendingType: 'save_inventory_count',
       title: (input) => {
         const rows = Array.isArray(input.rows) ? input.rows.length : 0
-        return input.inventory_count_id ? `Ändra inventeringslista (${rows} rader)` : `Ny inventeringslista (${rows} rader)`
+        return input.inventory_count_id ? stagedTitle('update_inventory_count')`Ändra inventeringslista (${rows} rader)` : stagedTitle('create_inventory_count')`Ny inventeringslista (${rows} rader)`
       },
     },
   },
@@ -332,7 +333,7 @@ export const inventoryCountsBook = defineOperation({
       'Stage booking the lagerförändring of a signed stock count on balansdagen: counted value per kind against the 14xx ledger balance, against 49xx. Once per fiscal year.',
     visibility: 'search',
     keywords: ['bokför lagerförändring', 'lagerförändring bokslut', 'varulager bokföring', 'inventering bokför'],
-    stage: { pendingType: 'book_inventory_count', title: () => 'Bokför lagerförändring enligt inventering' },
+    stage: { pendingType: 'book_inventory_count', title: () => stagedTitle('book_inventory_count')`Bokför lagerförändring enligt inventering` },
   },
   run: (ctx, input, { dryRun }) =>
     guarded(ctx.companyId, async () => {

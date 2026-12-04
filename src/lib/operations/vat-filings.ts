@@ -27,7 +27,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { z } from 'zod'
 import { MarkVatFilingSchema, VatFilingPeriodSchema } from '@/lib/api/schemas'
-import { formatPeriodLabel } from '@/lib/reports/period-dates'
+import { periodTitle } from '@/lib/pending-operations/period-title'
 import {
   markVatPeriodFiled,
   previewMarkVatPeriodFiled,
@@ -39,6 +39,7 @@ import { readFiledPeriodLock } from '@/lib/vat/filed-period-lock'
 import type { VatFilingPeriodType } from '@/lib/vat/filing-record'
 import { settingsUpdateBookkeepingLock } from './company-settings'
 import { defineOperation, type OperationStageExtras } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -74,12 +75,9 @@ function storePeriod(input: PeriodInput) {
   return { periodType: input.period_type, year: input.year, period: input.period }
 }
 
-function stageLabel(input: Record<string, unknown>): string {
-  return formatPeriodLabel(
-    input.period_type as VatFilingPeriodType,
-    Number(input.year),
-    Number(input.period),
-  )
+/** The period a staged mark names in its title (formatPeriodLabel's text). */
+function stageTitle(input: Record<string, unknown>) {
+  return periodTitle(input.period_type as VatFilingPeriodType, Number(input.year), Number(input.period))
 }
 
 /**
@@ -229,7 +227,7 @@ export const vatFilingsMark = defineOperation({
     keywords: ['markera som inlämnad', 'inlämnad', 'momsdeklaration inlämnad', 'helårsmoms', 'kvittensnummer', 'deklarerat'],
     stage: {
       pendingType: 'mark_vat_period_filed',
-      title: (input) => `Markera momsdeklaration ${stageLabel(input)} som inlämnad`,
+      title: (input) => stagedTitle('mark_vat_period_filed')`Markera momsdeklaration ${stageTitle(input)} som inlämnad`,
       extras: (_input, preview) =>
         preview.lock_offer ? { next: lockOfferHint(preview.lock_offer as LockOffer, 'once_approved') } : {},
     },
@@ -285,7 +283,7 @@ export const vatFilingsUnmark = defineOperation({
     keywords: ['ångra inlämnad', 'avmarkera', 'inte inlämnad', 'momsdeklaration', 'helårsmoms'],
     stage: {
       pendingType: 'unmark_vat_period_filed',
-      title: (input) => `Ångra inlämnad-markering för momsdeklaration ${stageLabel(input)}`,
+      title: (input) => stagedTitle('unmark_vat_period_filed')`Ångra inlämnad-markering för momsdeklaration ${stageTitle(input)}`,
     },
   },
   run: async (ctx, input, { dryRun }) => {

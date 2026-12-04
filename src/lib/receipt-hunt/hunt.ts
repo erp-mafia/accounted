@@ -37,6 +37,8 @@ import {
   type HuntProposal,
   type HuntTransaction,
 } from './select'
+import { stagedTitle, type StagedTitle } from '@/lib/pending-operations/staged-title'
+import { titleI18nColumn, writeWithTitleMessages } from '@/lib/pending-operations/staged-title-column'
 
 /**
  * Smallest purchase worth hunting a receipt for, in kronor.
@@ -353,9 +355,10 @@ async function resolveOwnerUserId(
   return owner?.user_id ?? (data[0] as { user_id: string }).user_id
 }
 
-function buildTitle(proposal: HuntProposal, fileName: string, tx: HuntTransaction): string {
-  const counterparty = proposal.merchant_name || tx.merchant_name || tx.description || 'okänd motpart'
-  return `Koppla underlag: ${fileName} → ${counterparty}`
+function buildTitle(proposal: HuntProposal, fileName: string | undefined, tx: HuntTransaction): StagedTitle {
+  const counterparty =
+    proposal.merchant_name || tx.merchant_name || tx.description || stagedTitle('unknown_counterparty')`okänd motpart`
+  return stagedTitle('attach_hunted_document')`Koppla underlag: ${fileName ?? stagedTitle('document_fallback')`underlag`} → ${counterparty}`
 }
 
 /**
@@ -524,15 +527,18 @@ export async function huntCompany(
   const byId = new Map(transactions.map((t) => [t.id, t]))
   const riskLevel = getRiskLevel(OPERATION_TYPE)
 
-  const rowsWith = (traceId: string | null) => proposals.map((proposal) => {
+  const rowsWith = (traceId: string | null, withTitleMessages: boolean) => proposals.map((proposal) => {
     const tx = byId.get(proposal.transaction_id) as HuntTransaction
     const fileName = fileNames.get(proposal.document_id) ?? 'underlag'
     const hunted = proposal.mailProvenance != null
+    const title = buildTitle(proposal, fileNames.get(proposal.document_id), tx)
     return {
       company_id: companyId,
       user_id: userId,
       operation_type: OPERATION_TYPE,
-      title: buildTitle(proposal, fileName, tx),
+      title: title.text,
+      // The title in the approver's language (lib/pending-operations/staged-title.ts).
+      ...titleI18nColumn(withTitleMessages ? title.message : null),
       params: {
         transaction_id: proposal.transaction_id,
         document_id: proposal.document_id,
@@ -564,7 +570,9 @@ export async function huntCompany(
     }
   })
 
-  const { error } = await writeWithTraceId((traceId) => supabase.from('pending_operations').insert(rowsWith(traceId)))
+  const { error } = await writeWithTraceId((traceId) =>
+    writeWithTitleMessages((withTitleMessages) => supabase.from('pending_operations').insert(rowsWith(traceId, withTitleMessages))),
+  )
   if (error) throw new Error(`Failed to stage receipt-hunt proposals: ${error.message}`)
 
   return { ...base, proposed: proposals.length }

@@ -27,6 +27,7 @@ import { isoDateSchema } from '@/lib/invariants/zod'
 import { prepareSalaryBankPayment } from '@/lib/salary/payment/pay-via-bank'
 import { OrderOut, paymentsPageUrl, toOrderOut } from './payment-orders'
 import { defineOperation, type OperationOutcome } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 /** The refusal a person answers at approval: the net pay has not left another way. */
 export const SALARY_UNPAID_CONFIRMATION = 'SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED'
@@ -141,8 +142,8 @@ export const salaryRunsPrepareBankPayment = defineOperation({
       pendingType: 'prepare_salary_payment_orders',
       title: (_input, preview) =>
         typeof preview?.period === 'string'
-          ? `Förbered bankbetalning av lönerna för ${preview.period}`
-          : 'Förbered bankbetalning av lönerna',
+          ? stagedTitle('prepare_salary_payment_orders_period')`Förbered bankbetalning av lönerna för ${preview.period}`
+          : stagedTitle('prepare_salary_payment_orders')`Förbered bankbetalning av lönerna`,
       extras: (_input, preview) => ({
         next: {
           description:

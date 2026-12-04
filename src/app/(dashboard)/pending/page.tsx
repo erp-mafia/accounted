@@ -84,6 +84,7 @@ import {
   REJECTION_CATEGORY_LABELS,
   rejectionCategoryLabel,
 } from '@/components/pending-operations/vocabulary'
+import { useProposalTitle } from '@/components/pending-operations/proposal-title'
 import { pickSpotCheck, SPOT_CHECK_SIZE, type SpotCheckReason } from '@/components/pending-operations/spot-check'
 import {
   ProposalReviewDrawerBody,
@@ -442,13 +443,15 @@ function RowAmount({ op }: { op: PendingOperation }) {
 }
 
 /**
- * A staged title as the list reads it: its leading type ("Manuell
- * verifikation:") and the part that identifies the item. A title with no
- * such prefix is all name.
+ * A staged title as the list reads it, in the viewer's language: its leading
+ * type ("Manuell verifikation:") and the part that identifies the item. A
+ * title with no such prefix is all name. `full` is the whole title.
  */
-function splitRowTitle(title: string): { type: string | null; name: string } {
+function splitRowTitle(title: string): { type: string | null; name: string; full: string } {
   const cut = title.indexOf(': ')
-  return cut > 0 && cut <= 30 && cut + 2 < title.length ? { type: title.slice(0, cut + 1), name: title.slice(cut + 2) } : { type: null, name: title }
+  return cut > 0 && cut <= 30 && cut + 2 < title.length
+    ? { type: title.slice(0, cut + 1), name: title.slice(cut + 2), full: title }
+    : { type: null, name: title, full: title }
 }
 
 type SourceFilter = 'all' | 'agent' | 'high_risk'
@@ -476,6 +479,8 @@ function stagedDay(op: PendingOperation): string {
 
 export default function PendingOperationsPage() {
   const t = useTranslations('pending')
+  // A proposal's title in the viewer's language (lib/pending-operations/staged-title.ts).
+  const proposalTitle = useProposalTitle()
   const tCollections = useTranslations('collections')
   const tReminders = useTranslations('reminders')
   const tSkills = useTranslations('skills_registry')
@@ -859,11 +864,11 @@ export default function PendingOperationsPage() {
   function dailyBatchRow(type: DailyBatchType, op: PendingOperation): { title: string; detail: string } {
     if (type === REMINDER_BATCH_TYPE) {
       const count = reminderRunItems(op.params).length
-      return { title: count > 0 ? tReminders('batch_row', { count }) : op.title, detail: tReminders('batch_run_detail') }
+      return { title: count > 0 ? tReminders('batch_row', { count }) : proposalTitle(op), detail: tReminders('batch_run_detail') }
     }
     const items = runItems(op.params)
     return {
-      title: items.length > 0 ? capitalizeFirst(tCollections(batchRowKey(items), { count: items.length })) : op.title,
+      title: items.length > 0 ? capitalizeFirst(tCollections(batchRowKey(items), { count: items.length })) : proposalTitle(op),
       detail: tCollections('batch_run_detail'),
     }
   }
@@ -1030,7 +1035,7 @@ export default function PendingOperationsPage() {
       // meant closing a toast before each click (crm#1618). A filing that
       // still needs a BankID signature opens its signing step instead.
       const signingUrl = signingUrlOf(json.data)
-      if (signingUrl) setSigningPrompt({ title: op.title, url: signingUrl })
+      if (signingUrl) setSigningPrompt({ title: proposalTitle(op), url: signingUrl })
       setApprovalResults((prev) => clearFailure(prev, op.id))
       dropFromList(op.id)
       recordWalkDecision(op, true)
@@ -1041,7 +1046,7 @@ export default function PendingOperationsPage() {
       const message = kind === 'network' ? t('bulk_request_failed') : err instanceof Error ? getErrorMessage(err) : 'Okänt fel'
       noteFailure(op, { kind, message })
       toast({
-        title: t('approve_failed', { title: op.title }),
+        title: t('approve_failed', { title: proposalTitle(op) }),
         description: message,
         variant: 'destructive',
         action: (
@@ -1200,7 +1205,7 @@ export default function PendingOperationsPage() {
         ),
       )
       // Look-alike titles are told apart by the proposal's number.
-      const titles = new Map(operations.map((op) => [op.id, [proposalNumberLabel(op, t), op.title].filter(Boolean).join(' · ')]))
+      const titles = new Map(operations.map((op) => [op.id, [proposalNumberLabel(op, t), proposalTitle(op)].filter(Boolean).join(' · ')]))
       setBulkOutcome({
         summary: waitingApartLine ? `${parts.join(', ')}. ${waitingApartLine}` : parts.join(', '),
         items: undone.map((r) => ({ id: r.id, title: titles.get(r.id) ?? r.id, reason: reasonOf(r) })),
@@ -1364,7 +1369,7 @@ export default function PendingOperationsPage() {
           throw new Error(getErrorMessage(json, { statusCode: res.status }))
         }
         recordWalkDecision(target, false)
-        toast({ title: 'Avvisad', description: target.title })
+        toast({ title: 'Avvisad', description: proposalTitle(target) })
       }
 
       setRejectTarget(null)
@@ -1774,7 +1779,7 @@ export default function PendingOperationsPage() {
                   <div className="flex min-w-0 items-baseline gap-3">
                     {/* data-ph-mask: the title carries counterparty and amount. */}
                     <p className="min-w-0 flex-1 break-words text-[13px] font-medium text-strong" data-ph-mask="">
-                      {pendingDailyBatchTypeOf(op) ? dailyBatchRow(pendingDailyBatchTypeOf(op)!, op).title : op.title}
+                      {pendingDailyBatchTypeOf(op) ? dailyBatchRow(pendingDailyBatchTypeOf(op)!, op).title : proposalTitle(op)}
                     </p>
                     {!pendingDailyBatchTypeOf(op) && <ReviewRisk op={op} quiet />}
                     <RowAmount op={op} />
@@ -2032,7 +2037,7 @@ export default function PendingOperationsPage() {
                     key={op.id}
                     role="button"
                     tabIndex={0}
-                    aria-label={op.title}
+                    aria-label={proposalTitle(op)}
                     onClick={() => setDetailOpId(op.id)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
@@ -2080,7 +2085,7 @@ export default function PendingOperationsPage() {
                     <div className="min-w-0 flex-1">
                       {/* break-words: titles carry file names with no space to
                           wrap at, which ran out of the row (crm#1003). */}
-                      <div className="break-words text-[13px] leading-snug">{op.title}</div>
+                      <div className="break-words text-[13px] leading-snug">{proposalTitle(op)}</div>
                       <div className="mt-0.5 break-words text-xs text-muted-foreground">
                         {sub}
                         {op.status === 'rejected' && op.rejection_reason
@@ -2132,7 +2137,7 @@ export default function PendingOperationsPage() {
                     ? t('review_missing_named', { fields: rowMissing.join(', ') })
                     : undefined)
               const approveDisabled = !canWrite || periodLocked || rowMissing.length > 0 || isBulkCommitting
-              const rowTitle = splitRowTitle(op.title)
+              const rowTitle = splitRowTitle(proposalTitle(op))
               const fixCopy = FIXABLE_REFUSAL_COPY[fixNotes[op.id]]
               // A locked or closed period disables Godkänn on the row, so the
               // line says why before anything else staged with it (crm#1923).
@@ -2179,7 +2184,7 @@ export default function PendingOperationsPage() {
                 <div
                   role="button"
                   tabIndex={0}
-                  aria-label={op.title}
+                  aria-label={rowTitle.full}
                   onClick={() => openReview(op)}
                   onKeyDown={(e) => {
                     // Only the row itself: Enter or Space on the checkbox or
@@ -2223,7 +2228,7 @@ export default function PendingOperationsPage() {
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span
                       className="flex min-w-0 items-baseline gap-1 text-[13px]"
-                      title={runRow?.detail ?? `${op.title} · ${formatRelativeTime(op.created_at, t)}`}
+                      title={runRow?.detail ?? `${rowTitle.full} · ${formatRelativeTime(op.created_at, t)}`}
                       data-ph-mask=""
                     >
                       {/* Which proposal this is: its own number, the same
@@ -2341,7 +2346,7 @@ export default function PendingOperationsPage() {
         <SlideOverContent aria-describedby={undefined} className="w-[640px]">
           {detailOp && (
             <>
-              <SlideOverHeader kicker={sourceLine(detailOp)} title={detailOp.title} />
+              <SlideOverHeader kicker={sourceLine(detailOp)} title={proposalTitle(detailOp)} />
               {/* The fixed review template (ProposalReview): the amount, the
                   one attention line, the proposal as typed fields and the
                   verifikat it posts, the underlag as the file, how a resolved
@@ -2492,7 +2497,7 @@ export default function PendingOperationsPage() {
           next read of the queue then closes the proposal as handled. */}
       <DuplicateBookingDialog
         candidate={duplicatePrompt?.candidate ?? null}
-        subject={duplicatePrompt?.op.title}
+        subject={duplicatePrompt ? proposalTitle(duplicatePrompt.op) : undefined}
         onCancel={closeDuplicatePrompt}
         onBookAnyway={() => {
           if (!duplicatePrompt) return
@@ -2730,6 +2735,7 @@ function RejectDialog({
 }) {
   const t = useTranslations('pending')
   const tCommon = useTranslations('common')
+  const proposalTitle = useProposalTitle()
   const [category, setCategory] = useState<PendingOperationRejectionCategory | ''>('')
   const [reason, setReason] = useState('')
   const [shownTarget, setShownTarget] = useState(target)
@@ -2754,7 +2760,9 @@ function RejectDialog({
         <DialogHeader>
           <DialogTitle>{target === 'bulk' ? t('reject_bulk_title', { count: selectedCount }) : t('reject_title')}</DialogTitle>
           {/* data-ph-mask: the operation title carries counterparty and amount */}
-          <DialogDescription data-ph-mask="">{target === 'bulk' ? t('reject_bulk_description') : target?.title}</DialogDescription>
+          <DialogDescription data-ph-mask="">
+            {target === 'bulk' ? t('reject_bulk_description') : target ? proposalTitle(target) : null}
+          </DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
           <div className="space-y-1">

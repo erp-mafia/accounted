@@ -47,7 +47,7 @@ describe('agi-filings.mark: contract', () => {
     expect(agiFilingsMark.risk).toBe('low')
     expect(agiFilingsMark.mcp?.name).toBe('gnubok_mark_agi_period_filed')
     expect(agiFilingsMark.mcp?.stage?.pendingType).toBe('mark_agi_period_filed')
-    expect(agiFilingsMark.mcp?.stage?.title(input)).toBe('Markera arbetsgivardeklaration 2026-08 som inlämnad')
+    expect(agiFilingsMark.mcp?.stage?.title(input)?.text).toBe('Markera arbetsgivardeklaration 2026-08 som inlämnad')
   })
 
   it('refuses a month outside 1-12 and a malformed date (validation, 400)', () => {

@@ -109,7 +109,7 @@ describe('documents.strike-link', () => {
 
     expect(documentsStrikeLink.risk).toBe('high')
     expect(plan.pendingType).toBe('strike_document_link')
-    expect(plan.title).toBe('Stryk underlag på A36, kopia till A37')
+    expect(plan.title.text).toBe('Stryk underlag på A36, kopia till A37')
     // The approval holds to the verifikat the card names.
     expect(plan.params).toEqual({ ...input, holder_journal_entry_id: WRONG })
     expect(documentsStrikeLink.input.safeParse(plan.params).success).toBe(true)
@@ -146,6 +146,6 @@ describe('documents.strike-link', () => {
       struck_on: { journal_entry_id: WRONG, voucher_series: null, voucher_number: null },
     })
 
-    expect(plan.title).toBe(`Stryk underlag på ${WRONG}, kopia till A37`)
+    expect(plan.title.text).toBe(`Stryk underlag på ${WRONG}, kopia till A37`)
   })
 })

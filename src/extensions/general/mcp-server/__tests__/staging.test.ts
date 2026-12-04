@@ -73,8 +73,9 @@ describe('staged operation titles: must carry contextual data', () => {
     )
 
     // Match `stage({ ..., type: '<op>', title: <title>, ...` in each call
-    // site: the named arguments keep the title right after the type.
-    const callPattern = /stage\(\{[^]*?\btype: ['"][a-z_]+['"],\s*title: (`[^`]+`|'[^']+'|"[^"]+")/g
+    // site: the named arguments keep the title right after the type. A title
+    // is written with the stagedTitle tag (lib/pending-operations/staged-title.ts).
+    const callPattern = /stage\(\{[^]*?\btype: ['"][a-z_]+['"],\s*title: (?:stagedTitle\('[a-z0-9_]+'\))?(`[^`]+`|'[^']+'|"[^"]+")/g
 
     const titles: string[] = []
     let match: RegExpExecArray | null

@@ -15,6 +15,7 @@ import type { Logger } from '@/lib/logger'
 import { insertStagedOperation, type StagedOperationInserted } from '@/lib/pending-operations/stage'
 import { categorizeTransaction, type CategorizeInput } from '@/lib/transactions/categorize-core'
 import type { PendingOperationActorType } from '@/types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 export async function stageBlockedCategorization(
   supabase: SupabaseClient,
@@ -47,7 +48,7 @@ export async function stageBlockedCategorization(
       companyId: input.companyId,
       userId: input.userId,
       operationType: 'categorize_transaction',
-      title: `Kategorisera: ${tx.merchant_name || tx.description || 'Transaktion'} ${tx.amount} ${tx.currency}`,
+      title: stagedTitle('categorize_transaction')`Kategorisera: ${tx.merchant_name || tx.description || stagedTitle('transaction')`Transaktion`} ${tx.amount} ${tx.currency}`,
       params: {
         transaction_id: input.transactionId,
         category,

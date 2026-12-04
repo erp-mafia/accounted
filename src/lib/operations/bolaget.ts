@@ -24,6 +24,7 @@ import { rolesView, shareEventsView, shareRegisterView } from '@/lib/bolaget/vie
 import { COMPANY_ROLE_KINDS, SHARE_EVENT_KINDS, TRANSFER_REASONS, type ShareClass } from '@/lib/bolaget/types'
 import { requireCompanyAdmin } from './access'
 import { defineOperation, type OperationContext, type OperationOutcome } from './types'
+import { stagedTitle, mapTitleText, type StagedTitle } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -507,8 +508,10 @@ export const shareRegisterEventsCreate = defineOperation({
       pendingType: 'register_share_event',
       title: (input) => {
         const kind = typeof input.kind === 'string' ? input.kind : 'anteckning'
-        const label = SHARE_EVENT_LABEL_FOR_TITLE[kind] ?? 'Anteckning'
-        return `Aktiebok: ${label}${typeof input.event_date === 'string' ? ` ${input.event_date}` : ''}`
+        const label = SHARE_EVENT_LABEL_FOR_TITLE[kind] ?? stagedTitle('share_event_note_capitalized')`Anteckning`
+        return typeof input.event_date === 'string'
+          ? stagedTitle('register_share_event')`Aktiebok: ${label} ${input.event_date}`
+          : stagedTitle('register_share_event_undated')`Aktiebok: ${label}`
       },
       extras: (input) => ({
         next: {
@@ -523,21 +526,21 @@ export const shareRegisterEventsCreate = defineOperation({
     adminGated(ctx, () => registerShareEvent(ctx, { ...input, created_via: ctx.pendingOperationId ? 'mcp' : 'api' }, { dryRun })),
 })
 
-const SHARE_EVENT_LABEL_FOR_TITLE: Record<string, string> = {
-  bildande: 'bildande',
-  ingaende: 'ingående innehav',
-  nyemission: 'nyemission',
-  fondemission: 'fondemission',
-  overlatelse: 'överlåtelse',
-  indragning: 'indragning',
-  omvandling: 'omvandling',
-  split: 'split',
-  sammanlaggning: 'sammanläggning',
-  aktiebrev: 'aktiebrev',
-  pant: 'pantsättning',
-  nyttjanderatt: 'nyttjanderätt',
-  anteckning: 'anteckning',
-  rattelse: 'rättelse',
+const SHARE_EVENT_LABEL_FOR_TITLE: Record<string, StagedTitle> = {
+  bildande: stagedTitle('share_event_bildande')`bildande`,
+  ingaende: stagedTitle('share_event_ingaende')`ingående innehav`,
+  nyemission: stagedTitle('share_event_nyemission')`nyemission`,
+  fondemission: stagedTitle('share_event_fondemission')`fondemission`,
+  overlatelse: stagedTitle('share_event_overlatelse')`överlåtelse`,
+  indragning: stagedTitle('share_event_indragning')`indragning`,
+  omvandling: stagedTitle('share_event_omvandling')`omvandling`,
+  split: stagedTitle('share_event_split')`split`,
+  sammanlaggning: stagedTitle('share_event_sammanlaggning')`sammanläggning`,
+  aktiebrev: stagedTitle('share_event_aktiebrev')`aktiebrev`,
+  pant: stagedTitle('share_event_pant')`pantsättning`,
+  nyttjanderatt: stagedTitle('share_event_nyttjanderatt')`nyttjanderätt`,
+  anteckning: stagedTitle('share_event_anteckning')`anteckning`,
+  rattelse: stagedTitle('share_event_rattelse')`rättelse`,
 }
 
 const ForbehallIn = {
@@ -581,7 +584,7 @@ export const shareClassesCreate = defineOperation({
     description: 'Stage a new share class (aktieslag) with votes per share and its förbehåll (samtycke, förköp, hembud, omvandling, inlösen).',
     visibility: 'search',
     keywords: ['aktieslag', 'a-aktier', 'b-aktier', 'röstvärde', 'förbehåll', 'hembudsförbehåll', 'förköpsförbehåll'],
-    stage: { pendingType: 'create_share_class', title: (input) => `Nytt aktieslag ${typeof input.code === 'string' ? input.code : ''}`.trim() },
+    stage: { pendingType: 'create_share_class', title: (input) => mapTitleText(stagedTitle('create_share_class')`Nytt aktieslag ${typeof input.code === 'string' ? input.code : ''}`, (text) => text.trim()) },
   },
   run: (ctx, input, { dryRun }) => adminGated(ctx, async () => classOutcome(await createShareClass(ctx, input, { dryRun }))),
 })
@@ -620,7 +623,7 @@ export const shareClassesUpdate = defineOperation({
     description: 'Stage a change to a share class: name, votes per share or förbehåll. Votes change ownership percent and beneficial owners.',
     visibility: 'search',
     keywords: ['ändra aktieslag', 'röstvärde', 'förbehåll', 'bolagsordning'],
-    stage: { pendingType: 'update_share_class', title: () => 'Ändra aktieslag' },
+    stage: { pendingType: 'update_share_class', title: () => stagedTitle('update_share_class')`Ändra aktieslag` },
   },
   run: (ctx, input, { dryRun }) =>
     adminGated(ctx, () => {
@@ -665,7 +668,7 @@ export const companyRolesCreate = defineOperation({
     description: 'Stage a role from a date: styrelseledamot, ordförande, suppleant, VD, vice VD, särskild firmatecknare, revisor or kontaktperson.',
     visibility: 'search',
     keywords: ['ny styrelseledamot', 'ny vd', 'tillsätta vd', 'välja styrelse', 'firmatecknare', 'revisor', 'styrelseändring'],
-    stage: { pendingType: 'add_company_role', title: (input) => `Ny roll: ${typeof input.role === 'string' ? input.role : ''}`.trim() },
+    stage: { pendingType: 'add_company_role', title: (input) => mapTitleText(stagedTitle('add_company_role')`Ny roll: ${typeof input.role === 'string' ? input.role : ''}`, (text) => text.trim()) },
   },
   run: (ctx, input, { dryRun }) =>
     adminGated(ctx, () =>
@@ -718,7 +721,7 @@ export const companyRolesEnd = defineOperation({
     description: 'Stage ending a role (board, VD, firmatecknare, revisor) on its last day; the history is kept.',
     visibility: 'search',
     keywords: ['avgå', 'lämna styrelsen', 'entlediga', 'vd avgår', 'avsluta roll'],
-    stage: { pendingType: 'end_company_role', title: () => 'Avsluta roll' },
+    stage: { pendingType: 'end_company_role', title: () => stagedTitle('end_company_role')`Avsluta roll` },
   },
   run: (ctx, input, { dryRun }) =>
     adminGated(ctx, () => {
@@ -778,7 +781,7 @@ export const companyRolesCorrect = defineOperation({
     description: 'Stage correcting a role entered wrong (board, VD, firmatecknare, revisor): its person, role, dates or registration date.',
     visibility: 'search',
     keywords: ['rätta roll', 'ändra roll', 'fel datum styrelse', 'ändra styrelse', 'fel tillträdesdatum'],
-    stage: { pendingType: 'correct_company_role', title: () => 'Rätta roll' },
+    stage: { pendingType: 'correct_company_role', title: () => stagedTitle('correct_company_role')`Rätta roll` },
   },
   run: (ctx, input, { dryRun }) =>
     adminGated(ctx, () => {
@@ -823,7 +826,7 @@ export const companyRolesRemove = defineOperation({
     visibility: 'search',
     keywords: ['ta bort roll', 'felregistrerad roll', 'radera styrelseledamot'],
     hints: { destructive: true },
-    stage: { pendingType: 'remove_company_role', title: () => 'Ta bort roll' },
+    stage: { pendingType: 'remove_company_role', title: () => stagedTitle('remove_company_role')`Ta bort roll` },
   },
   run: (ctx, input, { dryRun }) => adminGated(ctx, () => removeCompanyRole(ctx, input, { dryRun })),
 })
@@ -859,7 +862,7 @@ export const signatoryRulesSet = defineOperation({
     description: 'Stage a new firmateckning text from a date; the one in force ends the day before.',
     visibility: 'search',
     keywords: ['firmateckning', 'teckna firman', 'firmatecknare'],
-    stage: { pendingType: 'set_signatory_rule', title: () => 'Ny firmateckning' },
+    stage: { pendingType: 'set_signatory_rule', title: () => stagedTitle('set_signatory_rule')`Ny firmateckning` },
   },
   run: (ctx, input, { dryRun }) =>
     adminGated(ctx, () => setSignatoryRule(ctx, { ...input, source: input.decision_id ? 'decision' : 'person' }, { dryRun })),
@@ -921,7 +924,7 @@ export const beneficialOwnersConfirm = defineOperation({
     description: 'Stage the LRVH 2:1 record of who the verkliga huvudmän are (or that there is none). A changed set adds a deadline to file with Bolagsverket.',
     visibility: 'search',
     keywords: ['verklig huvudman', 'bekräfta verkliga huvudmän', 'lrvh', 'anmäla verklig huvudman'],
-    stage: { pendingType: 'confirm_beneficial_owners', title: () => 'Verkliga huvudmän: utredning' },
+    stage: { pendingType: 'confirm_beneficial_owners', title: () => stagedTitle('confirm_beneficial_owners')`Verkliga huvudmän: utredning` },
   },
   run: (ctx, input, { dryRun }) => adminGated(ctx, () => confirmBeneficialOwners(ctx, input, { dryRun })),
 })

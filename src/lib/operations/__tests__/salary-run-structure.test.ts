@@ -161,7 +161,7 @@ describe('contract', () => {
     ])
     for (const op of writes) {
       expect(op.mcp!.description, op.id).toMatch(/\bStage\b/)
-      const title = op.mcp!.stage!.title({ salary_run_id: RUN_ID, description: 'Bonus', amount: 1000 })
+      const title = op.mcp!.stage!.title({ salary_run_id: RUN_ID, description: 'Bonus', amount: 1000 }).text
       expect(title.length, op.id).toBeGreaterThan(0)
       expect(title, op.id).not.toContain('\n')
     }
@@ -546,7 +546,7 @@ describe('salary-runs.lines.create', () => {
   })
 
   it('titles the approval with the line text and the amount the service will store', () => {
-    expect(salaryRunsLinesCreate.mcp!.stage!.title({ ...BONUS, amount: 1234.565 })).toBe(
+    expect(salaryRunsLinesCreate.mcp!.stage!.title({ ...BONUS, amount: 1234.565 }).text).toBe(
       'Lägg till lönebeskedsrad: Kvartalsbonus Q2 (1234.57 kr)',
     )
   })

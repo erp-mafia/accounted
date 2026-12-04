@@ -72,9 +72,9 @@ describe('invoices.cancel: contract', () => {
   })
 
   it('titles the approval after the document it cancels', () => {
-    expect(cancelQuoteOrProformaTitle({ document_type: 'quote', invoice_number: 'OF-007' })).toBe('Makulera offert OF-007')
-    expect(cancelQuoteOrProformaTitle({ document_type: 'proforma', invoice_number: null })).toBe('Makulera proformafaktura')
-    expect(cancelQuoteOrProformaTitle(undefined)).toBe('Makulera offert')
+    expect(cancelQuoteOrProformaTitle({ document_type: 'quote', invoice_number: 'OF-007' }).text).toBe('Makulera offert OF-007')
+    expect(cancelQuoteOrProformaTitle({ document_type: 'proforma', invoice_number: null }).text).toBe('Makulera proformafaktura')
+    expect(cancelQuoteOrProformaTitle(undefined).text).toBe('Makulera offert')
   })
 })
 

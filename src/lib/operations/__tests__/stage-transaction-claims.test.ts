@@ -12,6 +12,7 @@ import { createLogger } from '@/lib/logger'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { defineOperation, type OperationOutcome } from '../types'
 import { stageOperation } from '../stage'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const TX_1 = '11111111-1111-4111-8111-111111111111'
 const TX_2 = '22222222-2222-4222-8222-222222222222'
@@ -41,7 +42,7 @@ const bulkBook = defineOperation({
   mcp: {
     name: 'gnubok_test_bulk_book',
     title: 'Test',
-    stage: { pendingType: 'bulk_book_transactions', title: () => 'Samlingsverifikation' },
+    stage: { pendingType: 'bulk_book_transactions', title: () => stagedTitle('test_bulk_book')`Samlingsverifikation` },
   },
   run: (...args) => run(...args),
 })

@@ -12,6 +12,7 @@ import { DEFAULT_POS_SALES_SETTINGS, posSalesSettingsPatchSchema } from '@/lib/p
 import type { PosConnectionView } from '@/lib/pos-sales/service'
 import type { PosSalesDaySummaryRow } from '@/lib/pos-sales/types'
 import { defineOperation } from './types'
+import { stagedTitle, mapTitleText } from '@/lib/pending-operations/staged-title'
 
 // Loaded on first use: the services pull in the engine, the PDF renderer and
 // the Connect transport, which the registry's importers do not otherwise need.
@@ -340,7 +341,7 @@ export const posSalesConnect = defineOperation({
     keywords: ['koppla kassa', 'kassasystem', 'anslut kassa', 'pos', 'heynow'],
     stage: {
       pendingType: 'connect_pos_venue',
-      title: (input) => `Koppla kassa ${String(input.venue_ref ?? '')} (${String(input.provider ?? '')})`,
+      title: (input) => stagedTitle('connect_pos_venue')`Koppla kassa ${String(input.venue_ref ?? '')} (${String(input.provider ?? '')})`,
     },
   },
   run: async (ctx, input, { dryRun }) => {
@@ -385,7 +386,7 @@ export const posSalesDisconnect = defineOperation({
     keywords: ['koppla från kassa', 'avsluta kassakoppling', 'kassasystem', 'pos'],
     stage: {
       pendingType: 'disconnect_pos_connection',
-      title: () => 'Koppla från kassasystem',
+      title: () => stagedTitle('disconnect_pos_connection')`Koppla från kassasystem`,
     },
   },
   run: async (ctx, input, { dryRun }) => (await service()).disconnectPosConnection(ctx, input, { dryRun }),
@@ -432,7 +433,7 @@ export const posSalesUpdateSettings = defineOperation({
     keywords: ['kontering kassa', 'kassakonto', 'dagskassa konto', '1686', 'dricks', 'kassasystem'],
     stage: {
       pendingType: 'update_pos_sales_settings',
-      title: () => 'Ändra konton för kassasystemet',
+      title: () => stagedTitle('update_pos_sales_settings')`Ändra konton för kassasystemet`,
     },
   },
   run: async (ctx, input, { dryRun }) => (await service()).updatePosSalesSettings(ctx, input, { dryRun }),
@@ -629,7 +630,7 @@ export const posSalesDayBook = defineOperation({
     stage: {
       pendingType: 'book_pos_sales_day',
       // The day itself, never its id (crm#1938): the dry run states it.
-      title: (_input, preview = {}) => `Bokför dagskassa ${typeof preview.business_date === 'string' ? preview.business_date : ''}`.trim(),
+      title: (_input, preview = {}) => mapTitleText(stagedTitle('book_pos_sales_day')`Bokför dagskassa ${typeof preview.business_date === 'string' ? preview.business_date : ''}`, (text) => text.trim()),
       // The approver saw this version of the day: the commit must book it.
       pinParams: (input, preview) =>
         typeof preview.raw_sha256 === 'string' ? { ...input, expected_raw_sha256: preview.raw_sha256 } : input,

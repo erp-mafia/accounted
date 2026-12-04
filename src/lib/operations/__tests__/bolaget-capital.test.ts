@@ -93,7 +93,7 @@ describe('Bolaget capital operations', () => {
       expect(operationForPendingType(op.mcp!.stage!.pendingType)).toBe(op)
     }
     expect([dividendsBook, dividendsPay, shareholderContributionsCreate, capitalChangesBook].map((o) => o.risk)).toEqual(['high', 'high', 'high', 'high'])
-    expect(dividendsCreate.mcp?.stage?.title({ decided_on: '2026-05-01' })).toBe('Utdelning beslutad 2026-05-01')
+    expect(dividendsCreate.mcp?.stage?.title({ decided_on: '2026-05-01' })?.text).toBe('Utdelning beslutad 2026-05-01')
     vi.mocked(bookDividend).mockResolvedValueOnce({ ok: true, dryRun: true, preview: {} })
     await dividendsBook.run({ ...ctx, pendingOperationId: 'po-1' }, { dividend_id: DIVIDEND }, { dryRun: true })
     expect(vi.mocked(bookDividend).mock.calls[0]![0]).toMatchObject({ pendingOperationId: 'po-1' })

@@ -23,6 +23,7 @@ import {
   undoCustomerMerge,
 } from '@/lib/customers/merge-customers'
 import { defineOperation } from './types'
+import { stagedTitle, mapTitleText } from '@/lib/pending-operations/staged-title'
 
 export const customersMerge = defineOperation({
   id: 'customers.merge',
@@ -107,7 +108,10 @@ export const customersMerge = defineOperation({
         const survivor = (preview?.survivor ?? {}) as { name?: string }
         const merged = (preview?.merged ?? []) as { name?: string }[]
         const names = merged.map((card) => card.name ?? '').filter(Boolean).join(', ')
-        return `Slå ihop kunder: ${names} in i ${survivor.name ?? ''}`.replace(/\s+/g, ' ').trim()
+        return mapTitleText(
+          stagedTitle('merge_customers')`Slå ihop kunder: ${names} in i ${survivor.name ?? ''}`,
+          (text) => text.replace(/\s+/g, ' ').trim(),
+        )
       },
     },
   },

@@ -30,6 +30,7 @@ import { CURRENCY_LEDGER_DEFAULTS } from '@/lib/cash-accounts/ledger-slots'
 import { accountNumberSchema } from '@/lib/invariants/zod'
 import type { OperationOutcome } from './types'
 import { defineOperation } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const Payee = z.object({
   bank_name: z.string().nullable(),
@@ -184,7 +185,10 @@ export const cashAccountsCreate = defineOperation({
     keywords: ['nytt bankkonto', 'lägg till bankkonto', 'sparkonto', 'valutakonto', 'manuellt bankkonto', 'kassakonto', 'företagskort', 'kreditkort', 'kortkonto'],
     stage: {
       pendingType: 'create_cash_account',
-      title: (input) => `${input.kind === 'card' ? 'Nytt företagskort' : 'Nytt bankkonto'}: ${String(input.name)}`,
+      title: (input) =>
+        input.kind === 'card'
+          ? stagedTitle('create_company_card')`Nytt företagskort: ${String(input.name)}`
+          : stagedTitle('create_cash_account')`Nytt bankkonto: ${String(input.name)}`,
     },
   },
   run: async (ctx, input, { dryRun }) => {
@@ -246,7 +250,7 @@ export const cashAccountsUpdate = defineOperation({
     description:
       'Stage an edit of a bank account: voucher_series, the payee details invoices print (bankgiro, IBAN, ...), name, invoice_payee, or enabled. Payee and enabled are owner/admin only. Ledger account: gnubok_change_bank_ledgers.',
     keywords: ['ändra bankkonto', 'bankgiro', 'betaluppgifter', 'verifikationsserie bankkonto', 'stäng av bankkonto'],
-    stage: { pendingType: 'update_cash_account', title: () => 'Ändra bankkonto' },
+    stage: { pendingType: 'update_cash_account', title: () => stagedTitle('update_cash_account')`Ändra bankkonto` },
   },
   run: async (ctx, { cash_account_id, ...changes }, { dryRun }) =>
     publicOutcome(await updateCashAccount(ctx, cash_account_id, changes, { dryRun })),
@@ -287,7 +291,7 @@ export const cashAccountsSetPrimary = defineOperation({
     description:
       'Stage making a bank account the company\'s primary (skattekonto counter leg, owner of transactions with no account). Must be an enabled SEK bank account 1920-1999. Only later bookings follow; owner/admin only.',
     keywords: ['primärt bankkonto', 'huvudkonto', 'gör primärt', 'byt huvudbankkonto'],
-    stage: { pendingType: 'set_primary_cash_account', title: () => 'Byt primärt bankkonto' },
+    stage: { pendingType: 'set_primary_cash_account', title: () => stagedTitle('set_primary_cash_account')`Byt primärt bankkonto` },
   },
   run: async (ctx, { cash_account_id }, { dryRun }) =>
     publicOutcome(await setPrimaryCashAccount(ctx, cash_account_id, { dryRun })),
@@ -335,7 +339,7 @@ export const cashAccountsSetPayeeDefault = defineOperation({
     keywords: ['betalningsmottagare', 'fakturans bankkonto', 'standardkonto faktura', 'betala till'],
     stage: {
       pendingType: 'set_invoice_payee_default',
-      title: (input) => `Betalkonto på fakturor i ${String(input.currency)}`,
+      title: (input) => stagedTitle('set_invoice_payee_default')`Betalkonto på fakturor i ${String(input.currency)}`,
     },
   },
   run: async (ctx, input, { dryRun }) => {
@@ -443,7 +447,7 @@ export const cashAccountsChangeLedgers = defineOperation({
       pendingType: 'change_bank_ledgers',
       title: (input) => {
         const n = Array.isArray(input.accounts) ? input.accounts.length : 0
-        return n === 1 ? 'Byt bokföringskonto på bankkonto' : `Byt bokföringskonto på ${n} bankkonton`
+        return n === 1 ? stagedTitle('change_bank_ledgers_one')`Byt bokföringskonto på bankkonto` : stagedTitle('change_bank_ledgers')`Byt bokföringskonto på ${n} bankkonton`
       },
     },
   },

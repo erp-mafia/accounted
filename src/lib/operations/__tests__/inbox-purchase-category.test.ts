@@ -27,25 +27,25 @@ describe('setPurchaseCategoryTitle', () => {
   const ITEM = '22222222-2222-4222-8222-222222222222'
 
   it('names the underlag by the supplier its reading names', () => {
-    expect(setPurchaseCategoryTitle({ inbox_item_id: ITEM, code: 'expense.software.saas' }, { supplier_name: 'Anthropic' })).toBe(
+    expect(setPurchaseCategoryTitle({ inbox_item_id: ITEM, code: 'expense.software.saas' }, { supplier_name: 'Anthropic' }).text).toBe(
       'Ändra kategori för underlag från Anthropic',
     )
   })
 
   it('says when it holds every time', () => {
     expect(
-      setPurchaseCategoryTitle({ inbox_item_id: ITEM, code: 'expense.software.saas', every_time: true }, { supplier_name: 'Anthropic' }),
+      setPurchaseCategoryTitle({ inbox_item_id: ITEM, code: 'expense.software.saas', every_time: true }, { supplier_name: 'Anthropic' }).text,
     ).toBe('Ändra kategori för underlag från Anthropic, varje gång')
   })
 
   it('says a clear is a clear', () => {
-    expect(setPurchaseCategoryTitle({ inbox_item_id: ITEM, code: null, every_time: true }, {})).toBe(
+    expect(setPurchaseCategoryTitle({ inbox_item_id: ITEM, code: null, every_time: true }, {}).text).toBe(
       'Ta bort vald kategori för inkorgspost, varje gång',
     )
   })
 
   it('falls back to the inbox item when the reading names no supplier', () => {
-    expect(setPurchaseCategoryTitle({ inbox_item_id: ITEM, code: 'expense.software.saas' })).toBe('Ändra kategori för inkorgspost')
+    expect(setPurchaseCategoryTitle({ inbox_item_id: ITEM, code: 'expense.software.saas' }).text).toBe('Ändra kategori för inkorgspost')
   })
 })
 

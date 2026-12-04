@@ -491,7 +491,7 @@ describe('Arkiv tools', () => {
     const propose = factory.find((t) => t.name === 'gnubok_propose_fact')!
     const out = await propose.execute({ subject_ref: `company:${CO}`, predicate: 'vat_period', value: 'kvartal', rationale: 'Beslutet från Skatteverket säger kvartal.', evidence: { document_id: DOC, page: 1, quote: 'redovisningsperiod kvartal' } }, CO, 'user-1', supabase, { type: 'user' })
     expect(out).toMatchObject({ staged: true })
-    expect(stage).toHaveBeenCalledWith(supabase, CO, 'user-1', 'arkiv_propose_fact', 'Faktum: Momsperiod = kvartal', expect.objectContaining({ subject_kind: 'company', subject_id: CO, predicate: 'vat_period', value: 'kvartal' }), expect.objectContaining({ predicate: 'Momsperiod', value: 'kvartal', prior_value: 'helt beskattningsår' }), { type: 'user' })
+    expect(stage).toHaveBeenCalledWith(supabase, CO, 'user-1', 'arkiv_propose_fact', expect.objectContaining({ text: 'Faktum: Momsperiod = kvartal' }), expect.objectContaining({ subject_kind: 'company', subject_id: CO, predicate: 'vat_period', value: 'kvartal' }), expect.objectContaining({ predicate: 'Momsperiod', value: 'kvartal', prior_value: 'helt beskattningsår' }), { type: 'user' })
   })
 })
 

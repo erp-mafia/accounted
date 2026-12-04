@@ -396,7 +396,7 @@ describe('payment-orders.prepare with skattekonto', () => {
     expect(parse({ cash_account_id: ACCOUNT, skattekonto: { source: 'due_date', due_date: '2026-11-12' } })).toBe(true)
     expect(parse({ cash_account_id: ACCOUNT, skattekonto: { source: 'due_date', due_date: '2026-11-31' } })).toBe(false)
     expect(parse({ cash_account_id: ACCOUNT, skattekonto: { source: 'due_date' } })).toBe(false)
-    expect(paymentOrdersPrepare.mcp?.stage?.title?.({ skattekonto: { source: 'due_date', due_date: '2026-11-12' } })).toBe(
+    expect(paymentOrdersPrepare.mcp?.stage?.title?.({ skattekonto: { source: 'due_date', due_date: '2026-11-12' } })?.text).toBe(
       'Förbered bankbetalning till Skatteverket: allt som förfaller 2026-11-12',
     )
 

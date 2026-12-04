@@ -14,9 +14,11 @@
 import { z } from 'zod'
 import { MarkVatCheckReviewedSchema } from '@/lib/api/schemas'
 import { formatPeriodLabel } from '@/lib/reports/period-dates'
+import { periodTitle } from '@/lib/pending-operations/period-title'
 import { markVatCheckReviewed } from '@/lib/vat/check-review-service'
 import type { VatFilingPeriodType } from '@/lib/vat/filing-record'
 import { defineOperation } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -93,7 +95,8 @@ export const vatCheckReviewsMark = defineOperation({
     keywords: ['granskad', 'markera som granskad', 'momsvarning', 'varning granskad', 'RC_BASIS_MISSING', 'kvittera varning'],
     stage: {
       pendingType: 'mark_vat_check_reviewed',
-      title: (input) => `Markera momsvarning ${String(input.check_code)} som granskad för ${stageLabel(input)}`,
+      title: (input) =>
+        stagedTitle('mark_vat_check_reviewed')`Markera momsvarning ${String(input.check_code)} som granskad för ${periodTitle(input.period_type as VatFilingPeriodType, Number(input.year), Number(input.period))}`,
       // The approver approves the figures the preview fingerprinted: a commit
       // after the books changed is refused instead of accepting unseen figures.
       pinParams: (input, preview) => ({

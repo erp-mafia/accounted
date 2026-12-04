@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { isoDateSchema } from '@/lib/invariants/zod'
+import { stagedTitle, type StagedTitle } from '@/lib/pending-operations/staged-title'
 
 /**
  * The daily reminder batch (accounted#104, phase 2): once a day, per company
@@ -124,13 +125,17 @@ export function remainingReminderItems(
 }
 
 /**
- * Swedish, as every staged operation's title (the /pending list is in
- * Swedish). A batch with nothing to send lists the reminders whose outcome
- * nobody knows (unconfirmed, gather.ts).
+ * The batch's staged title (lib/pending-operations/staged-title.ts): Swedish
+ * text, read in the approver's language. A batch with nothing to send lists
+ * the reminders whose outcome nobody knows (unconfirmed, gather.ts).
  */
-export function reminderBatchTitle(batchDate: string, count: number, unconfirmed = 0): string {
+export function reminderBatchTitle(batchDate: string, count: number, unconfirmed = 0): StagedTitle {
   if (count === 0 && unconfirmed > 0) {
-    return `Påminnelser ${batchDate}: ${unconfirmed} ${unconfirmed === 1 ? 'påminnelse' : 'påminnelser'} att kontrollera`
+    return unconfirmed === 1
+      ? stagedTitle('reminder_batch_unconfirmed_one')`Påminnelser ${batchDate}: ${unconfirmed} påminnelse att kontrollera`
+      : stagedTitle('reminder_batch_unconfirmed')`Påminnelser ${batchDate}: ${unconfirmed} påminnelser att kontrollera`
   }
-  return `Påminnelser ${batchDate}: ${count} ${count === 1 ? 'faktura' : 'fakturor'} att granska`
+  return count === 1
+    ? stagedTitle('reminder_daily_batch_one')`Påminnelser ${batchDate}: ${count} faktura att granska`
+    : stagedTitle('reminder_daily_batch')`Påminnelser ${batchDate}: ${count} fakturor att granska`
 }

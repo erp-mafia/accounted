@@ -22,6 +22,7 @@ import {
   SetInboxPurchaseCategorySchema,
 } from '@/lib/documents/inbox-purchase-category'
 import { defineOperation } from './types'
+import { stagedTitle, type StagedTitle } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -42,11 +43,18 @@ export function pinMatchedSupplier(input: Record<string, unknown>, preview: Reco
  * it holds every time. The category itself is named on the card, in the
  * approver's language.
  */
-export function setPurchaseCategoryTitle(input: Record<string, unknown>, preview?: Record<string, unknown>): string {
-  const change = input.code === null ? 'Ta bort vald kategori' : 'Ändra kategori'
+export function setPurchaseCategoryTitle(input: Record<string, unknown>, preview?: Record<string, unknown>): StagedTitle {
+  const change =
+    input.code === null
+      ? stagedTitle('purchase_category_clear')`Ta bort vald kategori`
+      : stagedTitle('purchase_category_change')`Ändra kategori`
   const supplier = typeof preview?.supplier_name === 'string' && preview.supplier_name ? preview.supplier_name : null
-  const target = supplier ? `för underlag från ${supplier}` : 'för inkorgspost'
-  return input.every_time === true ? `${change} ${target}, varje gång` : `${change} ${target}`
+  const target = supplier
+    ? stagedTitle('purchase_category_for_supplier')`för underlag från ${supplier}`
+    : stagedTitle('purchase_category_for_inbox_item')`för inkorgspost`
+  return input.every_time === true
+    ? stagedTitle('set_inbox_purchase_category_every_time')`${change} ${target}, varje gång`
+    : stagedTitle('set_inbox_purchase_category')`${change} ${target}`
 }
 
 export const inboxItemsSetPurchaseCategory = defineOperation({

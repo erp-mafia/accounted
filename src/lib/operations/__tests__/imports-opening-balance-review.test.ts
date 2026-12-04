@@ -70,10 +70,10 @@ describe('imports.opening-balance-review.acknowledge: contract', () => {
   })
 
   it('titles the staged confirmation with the year, never an id', () => {
-    expect(op.mcp?.stage?.title({ fiscal_period_id: YEAR }, PREVIEW)).toBe(
+    expect(op.mcp?.stage?.title({ fiscal_period_id: YEAR }, PREVIEW)?.text).toBe(
       'Bekräfta granskningen av ingående balanser för Räkenskapsår 2026',
     )
-    expect(op.mcp?.stage?.title({ fiscal_period_id: YEAR }, undefined)).not.toContain(YEAR.slice(0, 8))
+    expect(op.mcp?.stage?.title({ fiscal_period_id: YEAR }, undefined)?.text).not.toContain(YEAR.slice(0, 8))
   })
 
   it('pins the approval to the review token and IB verifikat the preview compared', () => {
