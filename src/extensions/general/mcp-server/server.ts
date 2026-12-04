@@ -102,6 +102,7 @@ import {
 import { isEagerAuthRequested } from './auth-mode'
 import { mirrorToolCallToPostHog } from './posthog-tool-call'
 import { createLogger } from '@/lib/logger'
+import { toError } from '@/lib/errors/to-error'
 import { briefBolaget } from '@/lib/bolaget/briefing'
 import {
   planSaleBeforeSettlement,
@@ -32147,6 +32148,9 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
       } catch (err) {
         const code = (err as { code?: string }).code
         const internal = code === 'INTERNAL_ERROR'
+        // The membership read failed, answered 500 below: the line carries the
+        // cause (the dispatcher's own line for this 500 had none).
+        if (internal) log.error('pinned company could not be verified', toError(err), { companyId: pin.pin })
         const message = internal
           ? `Could not verify the pinned company: ${err instanceof Error ? err.message : 'unknown error'}`
           : code === 'FORBIDDEN'

@@ -8,6 +8,7 @@ import {
   normalizeSenderLocalPart,
 } from '@/lib/email/domain-name'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
+import { toError } from '@/lib/errors/to-error'
 import { createLogger } from '@/lib/logger'
 
 const log = createLogger('email-sending-domains')
@@ -573,6 +574,13 @@ export async function updateSendingDomainSettings(
     .single()
 
   if (error || !updated) {
+    // The 500 below leaves its cause: the database's message and code, never
+    // its row values (toError). Without this line the dispatcher logged the
+    // 500 with no cause at all.
+    log.error('sending-domain settings could not be saved', error ? toError(error) : undefined, {
+      operation: 'sending-domain.settings',
+      companyId,
+    })
     return { ok: false, status: 500, error: error?.message ?? 'Kunde inte spara inställningen.' }
   }
   return { ok: true, data: updated as CompanySendingDomain }
