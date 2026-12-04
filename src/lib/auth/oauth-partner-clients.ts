@@ -1,5 +1,4 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { getByraMembership } from '@/lib/clients/fetch-client-overview'
 import { createLogger } from '@/lib/logger'
 
 const partnerLog = createLogger('oauth-partner-clients')
@@ -133,22 +132,16 @@ export async function partnerClientNames(client: SupabaseClient, slugs: readonly
 export const PARTNER_RATE_LIMIT_MAX = 1000
 
 /**
- * The per-minute limit (api_keys.rate_limit_rpm) a partner client gives a key it mints for a user who
- * works in a byrå team, or null: not a partner client, no limit on its row, the user in no byrå team, or a
- * failed read. Null keeps the column default, so a failure never raises a limit.
+ * The per-minute limit (api_keys.rate_limit_rpm) a partner client gives the keys it mints for users who
+ * work in a byrå team, capped at PARTNER_RATE_LIMIT_MAX, or null: not a partner client, no limit on its
+ * row, or a failed read. The caller checks the byrå membership; null keeps the column default.
  */
-export async function partnerByraRateLimit(client: SupabaseClient, storedClient: string | null, userId: string): Promise<number | null> {
+export async function partnerByraRateLimit(client: SupabaseClient, storedClient: string | null): Promise<number | null> {
   const slug = partnerSlugOf(storedClient)
   if (!slug) return null
   const { data, error } = await client.from('oauth_partner_clients').select('byra_rate_limit_rpm').eq('slug', slug).is('revoked_at', null)
   if (error) partnerLog.warn('partner limit read failed, default kept', { slug, code: error.code })
   if (error || !data?.length) return null
   const rpm = Math.max(0, ...(data as { byra_rate_limit_rpm: number | null }[]).map((r) => r.byra_rate_limit_rpm ?? 0))
-  if (rpm <= 0) return null
-  const membership = await getByraMembership(client, userId).catch((e: unknown) => {
-    // The key keeps the column default: a failed read never raises a limit.
-    partnerLog.warn('byrå membership read failed, partner limit not applied', { slug, message: e instanceof Error ? e.message : String(e) })
-    return null
-  })
-  return membership ? Math.min(rpm, PARTNER_RATE_LIMIT_MAX) : null
+  return rpm > 0 ? Math.min(rpm, PARTNER_RATE_LIMIT_MAX) : null
 }
