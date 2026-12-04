@@ -9,6 +9,8 @@ export const vatTreatmentsResource: McpResource = {
   name: 'VAT Treatments',
   description: 'Available VAT treatments and rates per customer type, and the resulting moms ruta on the VAT declaration. Use before creating invoices to pick the right VAT rate.',
   mimeType: 'application/json',
+  // The same rules for every company: no company data.
+  tools: [],
   // Two rate sets, always both, always labelled. Publishing only the default
   // set (the single locked 0% for a foreign business) told an agent that 0% was
   // the only lawful rate, so it would never attempt a lawful Stockholm hotel

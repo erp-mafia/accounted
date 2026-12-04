@@ -14,6 +14,7 @@ export const arkivGraphResource: McpResource = {
   description:
     'The whole company as one graph: accounts with movement, counterparties, agreements, documents, registered facts, people, authorities and what is coming, as nodes with record references and links with evidence (a foreign key, a matched payment, or an aggregate). Aggregated so it stays small; gnubok_get_neighbourhood expands one node.',
   mimeType: 'application/json',
+  tools: ['gnubok_get_neighbourhood'],
   read: async ({ supabase, companyId }) => {
     if (!isArkivBrainEnabled(companyId)) return { enabled: false, reason: 'Arkiv is not switched on for this company.' }
     const graph = await getCompanyGraph(supabase, companyId)

@@ -23,6 +23,8 @@ export const arkivMissingResource: McpResource = {
   description:
     'Documents the bookkeeping says should exist but the archive lacks (a loan with interest but no loan agreement, rent paid but no rental agreement), each with its evidence, where it usually lives, and the intake address to forward it to. Close one with gnubok_resolve_missing.',
   mimeType: 'application/json',
+  // The graph's missing nodes, with their evidence.
+  tools: ['gnubok_get_neighbourhood'],
   read: async ({ supabase, companyId }) => {
     if (!isArkivBrainEnabled(companyId)) return { enabled: false, reason: 'Arkiv is not switched on for this company.' }
     const [findings, inboxAddress] = await Promise.all([

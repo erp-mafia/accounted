@@ -16,5 +16,14 @@ export const ledgerContextResource: McpResource = {
   description:
     'How this company books things: account usage, counterparty and supplier booking patterns with count-grounded evidence, explicit rules, observed VAT profile, conventions. Read before categorizing or creating vouchers; prefer these patterns over guesses. Explicit rules outrank observed patterns.',
   mimeType: 'application/json',
+  tools: [
+    // account usage from the posted lines
+    'gnubok_get_general_ledger',
+    // counterparty patterns and the explicit rules
+    'gnubok_get_counterparty_templates',
+    'gnubok_suggest_categories',
+    // the VAT profile and the accounting method
+    'gnubok_get_company_settings',
+  ],
   read: async ({ supabase, companyId }) => buildLedgerContext(supabase, companyId),
 }

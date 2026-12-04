@@ -60,6 +60,26 @@ export const attentionResource: McpResource = {
   description:
     'One-shot summary of outstanding work for the active company: unbooked transactions, overdue invoices, pending approvals, documents linked to no verifikat, voucher gaps, upcoming deadlines, bank consent expiry, and period-lock alerts. Each category includes a count, up to 5 sample rows, and a suggested next tool call. Use this at session start to orient before chaining read tools.',
   mimeType: 'application/json',
+  tools: [
+    // unbooked bank rows, receipts and bank consents
+    'gnubok_list_uncategorized_transactions',
+    'gnubok_list_feed_connections',
+    // overdue invoices
+    'gnubok_list_invoices',
+    // supplier invoices awaiting approval and utlägg to pay out
+    'gnubok_list_supplier_invoices',
+    'gnubok_list_expense_claims',
+    'gnubok_list_pending_operations',
+    // documents linked to nothing
+    'gnubok_list_records',
+    'gnubok_list_voucher_gaps',
+    'gnubok_list_deadlines',
+    // accounts not signed off
+    'gnubok_list_reconciliation_items',
+    // the lock approaching
+    'gnubok_list_fiscal_periods',
+    'gnubok_get_company_settings',
+  ],
   read: async ({ supabase, companyId }) => {
     const now = new Date()
     // Overdue, the deadline horizon and the open period are judged on the
