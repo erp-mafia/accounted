@@ -1,0 +1,153 @@
+/**
+ * An agent's staged bank payments of supplier invoices
+ * (prepare_payment_orders) as the person reviews them, rendered under both
+ * catalogues.
+ *
+ * Before: the review fell to the generic preview, which shows only labelled
+ * facts, so the person approved the drafts seeing the total and the currency
+ * and never who was paid or to which account. Now it lists each payment as
+ * the salary review does (SalaryPayeeList): the supplier, the account (a
+ * bankgiro or plusgiro whole, an account number masked), the amount, and the
+ * total.
+ */
+import { describe, expect, it } from 'vitest'
+import { createElement } from 'react'
+import { looksSwedish } from '@/scripts/checks/swedish-ui-literal.mjs'
+import { renderInLocale, visibleText } from '@/tests/i18n-render'
+import { formatCurrency } from '@/lib/utils'
+import { OperationPreview } from '../OperationPreview'
+import { SupplierPayeeList, stagedSupplierPayees } from '@/components/payments/SupplierPayeeList'
+
+/** One line of the dry run of lib/payments/orders/prepare.ts, as staging stores it. */
+const line = (id: string, supplier: string, amount: number, payee: Record<string, string>, currency = 'SEK') => ({
+  supplier_invoice_id: id,
+  supplier_name: supplier,
+  supplier_invoice_number: `INV-${id.slice(-1)}`,
+  amount,
+  currency,
+  requested_execution_date: '2026-12-10',
+  date_moved_from: null,
+  payee,
+  reference: { type: 'message', value: `INV-${id.slice(-1)}` },
+  warnings: [],
+  alternative_payee: null,
+})
+
+// English-neutral names and made-up accounts, so whatever reads as Swedish is the UI's.
+const PREVIEW = {
+  cash_account_id: '22222222-2222-4222-8222-222222222222',
+  debtor: { bank_name: 'SEB', bic: 'ESSESESS' },
+  lines: [
+    line('33333333-3333-4333-8333-333333333331', 'Northwind Traders', 12500, { type: 'bankgiro', label: 'BG 5050-1055', source: 'supplier' }),
+    line('33333333-3333-4333-8333-333333333332', 'Fabrikam Inc', 3420.5, { type: 'bank_account', label: '6000 123456789', source: 'supplier' }),
+    line('33333333-3333-4333-8333-333333333333', 'Contoso Ltd', 899, { type: 'plusgiro', label: 'PG 12345-6', source: 'invoice' }),
+  ],
+  skipped: [],
+  total_amount: 16819.5,
+  currency: 'SEK',
+  replaces_drafts: 0,
+  payee_check: 'decided by the database at creation; a new or changed account is confirmed by a person at approval',
+}
+
+/** An amount as visibleText reads it: its spaces normalised. */
+const money = (amount: number, currency = 'SEK') => formatCurrency(amount, currency).replace(/\s+/g, ' ')
+
+const html = (locale: 'sv' | 'en', template: boolean, preview: Record<string, unknown> = PREVIEW) =>
+  renderInLocale(
+    createElement(OperationPreview, { op: { operation_type: 'prepare_payment_orders', preview_data: preview }, detail: true, template }),
+    locale,
+  )
+
+const review = (locale: 'sv' | 'en', template: boolean, preview: Record<string, unknown> = PREVIEW) =>
+  visibleText(html(locale, template, preview))
+
+describe("an agent's staged supplier payments, as the person reviews them", () => {
+  it.each([false, true])('lists each payment: the supplier, the account, the amount, and the total (template %s)', (template) => {
+    for (const locale of ['sv', 'en'] as const) {
+      const text = review(locale, template).join(' | ')
+      expect(text).toContain('Northwind Traders')
+      expect(text).toContain('BG 5050-1055')
+      expect(text).toContain(money(12500))
+      expect(text).toContain('Fabrikam Inc')
+      expect(text).toContain('6000-****6789')
+      expect(text).toContain(money(3420.5))
+      expect(text).toContain('Contoso Ltd')
+      expect(text).toContain('PG 12345-6')
+      expect(text).toContain(money(899))
+      expect(text).toContain(money(16819.5))
+      expect(text).toContain(locale === 'sv' ? 'Totalt' : 'Total')
+    }
+  })
+
+  it('never shows an account number in full, and keeps the list out of session replays', () => {
+    for (const template of [false, true]) {
+      const page = html('en', template)
+      expect(page).not.toContain('123456789')
+      expect(page).toContain('6000-****6789')
+    }
+    const list = renderInLocale(createElement(SupplierPayeeList, stagedSupplierPayees(PREVIEW)!), 'sv')
+    expect(list).toMatch(/^<div[^>]*data-ph-mask=""/)
+  })
+
+  it('reads nothing Swedish under the English catalogue but the data it pays', () => {
+    expect(review('en', false).filter((text) => looksSwedish(text))).toEqual([])
+    expect(review('en', true).filter((text) => looksSwedish(text))).toEqual([])
+  })
+
+  it('masks a payment abroad to the IBAN country, check digits and last four, and gives no total across currencies', () => {
+    const abroad = {
+      ...PREVIEW,
+      lines: [
+        PREVIEW.lines[0],
+        line('33333333-3333-4333-8333-333333333334', 'Tailspin GmbH', 1200, { type: 'iban', label: 'DE00 1234 5678 9012 3456 78 (TESTDEFFXXX)', source: 'supplier' }, 'EUR'),
+      ],
+      total_amount: 13700,
+    }
+    const page = html('en', false, abroad)
+    const text = visibleText(page).join(' | ')
+    expect(text).toContain('Tailspin GmbH')
+    expect(text).toContain('DE00 **** 5678')
+    expect(page).not.toContain('1234 5678 9012')
+    expect(text).toContain(money(1200, 'EUR'))
+    expect(text).toContain(money(12500))
+    // 13 700 adds euro to kronor: no total rather than a wrong one.
+    expect(text).not.toContain(money(13700))
+    expect(text).not.toContain('Total')
+  })
+
+  it('keeps the plain review for a payment in to the skattekonto, which states no lines', () => {
+    const skattekonto = {
+      cash_account_id: '22222222-2222-4222-8222-222222222222',
+      debtor: { bank_name: 'SEB', bic: 'ESSESESS' },
+      amount: 25340,
+      currency: 'SEK',
+      requested_execution_date: '2026-12-11',
+      date_moved_from: null,
+      payee: { type: 'bankgiro', label: 'BG 5050-1055', name: 'Skatteverket' },
+      reference: { type: 'ocr', value: '1234567897' },
+      warnings: [],
+      replaces_drafts: 0,
+    }
+    expect(stagedSupplierPayees(skattekonto)).toBeNull()
+    const text = review('sv', false, skattekonto)
+    // The generic preview's labelled facts, as before.
+    expect(text).toContain('Belopp')
+    expect(text.join(' | ')).toContain(money(25340))
+  })
+
+  it('keeps the plain review, never the number, when a line does not state its payment whole', () => {
+    // A label in a form the preview does not write: shown nowhere rather than in full.
+    const unknownLabel = { ...PREVIEW, lines: [{ ...PREVIEW.lines[1], payee: { type: 'bank_account', label: '6000-123456789', source: 'supplier' } }] }
+    expect(stagedSupplierPayees(unknownLabel)).toBeNull()
+    const page = html('en', false, unknownLabel)
+    expect(page).not.toContain('123456789')
+    expect(visibleText(page)).toContain('Total amount')
+    expect(visibleText(page).join(' | ')).toContain(money(16819.5))
+
+    expect(stagedSupplierPayees({ ...PREVIEW, lines: [{ ...PREVIEW.lines[0], amount: '12500.00' }] })).toBeNull()
+    expect(stagedSupplierPayees({ ...PREVIEW, lines: [{ ...PREVIEW.lines[0], payee: { type: 'swish', label: '123 456 78 90' } }] })).toBeNull()
+    expect(stagedSupplierPayees({ ...PREVIEW, lines: [] })).toBeNull()
+    expect(stagedSupplierPayees({ ...PREVIEW, total_amount: undefined })).toBeNull()
+    expect(stagedSupplierPayees(null)).toBeNull()
+  })
+})

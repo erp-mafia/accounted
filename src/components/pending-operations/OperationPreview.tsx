@@ -27,6 +27,7 @@ import { BulkSendInvoicesPreview } from './BulkSendInvoicesPreview'
 import { ReconciliationMatchPreview, hasReconciliationMatchDetails } from './ReconciliationMatchPreview'
 import { PurchaseCategoryPreview } from './PurchaseCategoryPreview'
 import { SalaryPayeeList, stagedSalaryPayees } from '@/components/salary/SalaryPayeeList'
+import { SupplierPayeeList, stagedSupplierPayees } from '@/components/payments/SupplierPayeeList'
 import { ProposalDocument } from './ProposalDocument'
 import { proposalDocumentRef } from './proposal-document'
 import { DocumentViewButton } from '@/components/bookkeeping/DocumentViewButton'
@@ -1286,6 +1287,13 @@ export function OperationPreview({
         // staged preview is that dialog's dry run.
         const salary = stagedSalaryPayees(op.preview_data)
         return salary ? <SalaryPayeeList payees={salary.payees} total={salary.total} /> : <GenericPreview data={op.preview_data} detail={detail} />
+      }
+      case 'prepare_payment_orders': {
+        // Each supplier payment as Betala via banken lists it: the staged
+        // preview is that dialog's dry run. A payment in to the skattekonto
+        // states no lines and keeps the plain review.
+        const supplier = stagedSupplierPayees(op.preview_data)
+        return supplier ? <SupplierPayeeList payees={supplier.payees} total={supplier.total} /> : <GenericPreview data={op.preview_data} detail={detail} />
       }
       default:
         return <GenericPreview data={op.preview_data} detail={detail} />

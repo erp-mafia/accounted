@@ -34,8 +34,7 @@ import { BANK_ACCOUNTS_INCLUDED_PER_MONTH, BANK_PAYMENTS_INCLUDED_PER_MONTH, get
 import { isBankConfirming, PAYMENT_ORDER_STATUSES } from '@/lib/payments/orders/status'
 import type { PaymentOrderRow } from '@/lib/payments/orders/types'
 import { formatPayeeLabel } from '@/lib/payments/supplier-payee'
-import { maskPayeeAccount } from '@/lib/payments/bank-account'
-import { maskIban } from './supplier-payment-batches'
+import { maskIban, maskPayeeAccount } from '@/lib/payments/account-mask'
 import { defineOperation, type OperationContext } from './types'
 
 const ORDER_ID = z
