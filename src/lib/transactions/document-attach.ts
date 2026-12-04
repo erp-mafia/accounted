@@ -414,8 +414,10 @@ export async function attachDocumentToTransaction(
     ])
     if (claims instanceof Error) return failed(claims)
     if (previousStays instanceof Error) return failed(previousStays)
-    // Those rows, and the proposals still waiting for the same document,
-    // named as the person approving sees them.
+    // Those rows, and the proposals still waiting for the same document: a
+    // proposal by its number. The rows keep their id prefix: this door needs
+    // transactions:write, not transactions:read, and does not know the
+    // caller's key, so it never names another bank row by date, amount and text.
     const sharedWarning = await sharedDocumentWarningFor(
       supabase,
       companyId,
@@ -424,6 +426,7 @@ export async function attachDocumentToTransaction(
         ...movedFrom.map((id) => ({ document_id: documentId, operation_id: null, transaction_id: id, journal_entry_id: null })),
       ],
       { transaction_id: transactionId },
+      { bankRows: false },
     ).catch((error: unknown) => error as Error)
     if (sharedWarning instanceof Error) return failed(sharedWarning)
     const extracted = (inbox?.extracted_data ?? {}) as {

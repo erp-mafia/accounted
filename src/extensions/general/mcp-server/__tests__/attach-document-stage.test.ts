@@ -373,12 +373,7 @@ describe('gnubok_attach_document_to_transaction: staging', () => {
   it('says the document moves here when another unbooked transaction holds it, and names that transaction', async () => {
     const OTHER = 'c0c0c0c0-0000-4000-8000-000000000003'
     const { supabase, findCalls } = db({
-      transactions: [
-        { data: TX_ROW },
-        { data: [{ id: OTHER, document_id: DOC }] },
-        // The row as the warning names it.
-        { data: [{ id: OTHER, date: '2026-11-30', amount: -1.49, currency: 'SEK', description: 'Avgift', merchant_name: null }] },
-      ],
+      transactions: [{ data: TX_ROW }, { data: [{ id: OTHER, document_id: DOC }] }],
       invoice_inbox_items: inboxItems([OTHER]),
       bank_row_anchors: { data: [] }, // no verifikat books that transaction
     })
@@ -390,9 +385,10 @@ describe('gnubok_attach_document_to_transaction: staging', () => {
     expect(result.staged).toBe(true)
     const warning = result.preview.compliance_warning as string
     expect(warning).toMatch(/^Samma underlag var redan kopplat eller föreslaget när det här föreslogs/)
-    // Named by what the person sees on the row, not an id prefix no screen shows.
-    expect(warning).toMatch(/banktransaktion 2026-11-30, −1,49\skr, Avgift/)
-    expect(warning).not.toContain('c0c0c0c0')
+    // By id prefix: the tool needs transactions:write, not transactions:read,
+    // so another bank row's date, amount and text are never read for it.
+    expect(warning).toContain('banktransaktion c0c0c0c0')
+    expect(findCalls('transactions', 'select').map((args) => args[0])).not.toContainEqual('id, date, amount, currency, description, merchant_name')
     // Nothing is proposed elsewhere, so nothing is said about rejected proposals.
     expect(warning).not.toContain('avvisats sedan dess')
     expect(warning).toContain('flyttas underlaget hit')
