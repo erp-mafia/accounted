@@ -2,7 +2,7 @@
 
 import { useTranslations } from 'next-intl'
 import type { SalaryBankPaymentPreview } from '@/components/payments/payments-client'
-import { formatCurrency } from '@/lib/utils'
+import { PayeeList } from '@/components/payments/PayeeList'
 
 type SalaryPayee = SalaryBankPaymentPreview['payees'][number]
 
@@ -17,31 +17,17 @@ type SalaryPayee = SalaryBankPaymentPreview['payees'][number]
 export function SalaryPayeeList({ payees, total }: { payees: SalaryPayee[]; total: number }) {
   const t = useTranslations('salary_bank_payment')
   return (
-    // Names, accounts and pay: never readable in a session replay.
-    <div className="text-[13px]" data-ph-mask="">
-      <ul className="divide-y divide-border">
-        {payees.map((payee) => (
-          <li key={payee.employee_id} className="flex items-baseline justify-between gap-4 py-2">
-            {/* Wraps on a phone rather than cut, each part whole: "New
-                account" is what the person checks before signing. */}
-            <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-              <span className="min-w-0 break-words">{payee.name}</span>
-              <span className="whitespace-nowrap tabular-nums text-muted-foreground">{payee.masked_account}</span>
-              {!payee.known_account && (
-                <span className="whitespace-nowrap text-xs text-muted-foreground" title={t('new_account_help')}>
-                  {t('new_account')}
-                </span>
-              )}
-            </span>
-            <span className="whitespace-nowrap tabular-nums">{formatCurrency(payee.amount)}</span>
-          </li>
-        ))}
-      </ul>
-      <div className="flex items-baseline justify-between gap-4 border-t-hairline pt-2 font-medium">
-        <span>{t('total')}</span>
-        <span className="tabular-nums">{formatCurrency(total)}</span>
-      </div>
-    </div>
+    <PayeeList
+      rows={payees.map((payee) => ({
+        key: payee.employee_id,
+        name: payee.name,
+        account: payee.masked_account,
+        amount: payee.amount,
+        tag: payee.known_account ? null : { label: t('new_account'), help: t('new_account_help') },
+      }))}
+      total={{ amount: total }}
+      totalLabel={t('total')}
+    />
   )
 }
 

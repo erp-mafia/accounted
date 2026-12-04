@@ -53,16 +53,9 @@ export type {
   DomesticAccountProblem,
   DomesticBankAccountParts,
 } from '@/lib/bankgiro/domestic-account'
-
-/**
- * An employee's account as salary documents print it: the clearing number and
- * the last four digits of the account, the rest starred ("8327-****1234", the
- * payslip form). A personkonto number is the holder's personnummer, so a list
- * that leaves the payment file never carries it in full.
- */
-export function maskPayeeAccount(clearing: string | null | undefined, account: string | null | undefined): string {
-  return `${normalizeBankNumber(clearing)}-****${normalizeBankNumber(account).slice(-4)}`
-}
+// The masked form lives apart from the bank tables below, so the browser can
+// mask an account without loading them; re-exported here for the payment code.
+export { maskPayeeAccount } from './account-mask'
 
 /**
  * Non-blocking check-digit ("kontrollsiffra") result for an employee's
