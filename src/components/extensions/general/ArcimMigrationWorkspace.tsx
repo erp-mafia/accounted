@@ -810,7 +810,7 @@ export function replacedCopyUnderlagOffer(
   if (!consent) return null
   const runHere = run?.provider === consent.provider ? run : null
   const note = documentImportRunNote(runHere)
-  if (note?.kind === 'running' || note?.kind === 'resuming') return null
+  if (note?.kind === 'running' || note?.kind === 'resuming' || note?.kind === 'queued') return null
   return { consentId: consent.id, provider: consent.provider, count, reconnect: note?.kind === 'reconnect' }
 }
 
@@ -877,6 +877,7 @@ export function DocumentImportRunLine({ run }: { run: DocumentImportRunStatus })
     const provider = ARCIM_PROVIDERS.find(p => p.id === note.provider)?.name ?? note.provider
     return <p className={line}>{t('ext_arcim_documents_last_run_reconnect', { date: formatDate(note.date), provider })}</p>
   }
+  if (note.kind === 'queued') return <p className={line}>{t('ext_arcim_documents_last_run_queued')}</p>
   if (note.kind !== 'complete') {
     return (
       <p className={line}>
