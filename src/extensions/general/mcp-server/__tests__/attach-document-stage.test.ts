@@ -384,8 +384,13 @@ describe('gnubok_attach_document_to_transaction: staging', () => {
 
     expect(result.staged).toBe(true)
     const warning = result.preview.compliance_warning as string
-    expect(warning).toMatch(/^Samma underlag är redan kopplat/)
+    expect(warning).toMatch(/^Samma underlag var redan kopplat eller föreslaget när det här föreslogs/)
+    // By id prefix: the tool needs transactions:write, not transactions:read,
+    // so another bank row's date, amount and text are never read for it.
     expect(warning).toContain('banktransaktion c0c0c0c0')
+    expect(findCalls('transactions', 'select').map((args) => args[0])).not.toContainEqual('id, date, amount, currency, description, merchant_name')
+    // Nothing is proposed elsewhere, so nothing is said about rejected proposals.
+    expect(warning).not.toContain('avvisats sedan dess')
     expect(warning).toContain('flyttas underlaget hit')
     expect(warning).not.toMatch(/Godkänn båda/)
     // An invoice paid in parts gets a copy on the second verifikat instead.
@@ -407,6 +412,7 @@ describe('gnubok_attach_document_to_transaction: staging', () => {
     const { supabase } = db({
       pending_operations: [
         { data: [{ id: 'd0d0d0d0-0000-4000-8000-000000000004', params: { document_id: DOC, transaction_id: 'e0e0e0e0-0000-4000-8000-000000000005' } }] },
+        { data: [{ id: 'd0d0d0d0-0000-4000-8000-000000000004', operation_number: 42 }] }, // its number
         { data: { id: 'op-attach-1' } },
       ],
     })
@@ -416,7 +422,9 @@ describe('gnubok_attach_document_to_transaction: staging', () => {
     )) as Staged
 
     const warning = result.preview.compliance_warning as string
-    expect(warning).toContain('förslag d0d0d0d0 (banktransaktion e0e0e0e0)')
+    expect(warning).toContain('Förslag 42')
+    expect(warning).not.toContain('d0d0d0d0')
+    expect(warning).toContain('avvisats sedan dess')
     expect(warning).toContain('godkänns sist')
     expect(warning).not.toContain('flyttas underlaget hit')
     // Nothing holds it yet, so nothing is listed as leaving.
@@ -449,6 +457,7 @@ describe('gnubok_attach_document_to_transaction: staging', () => {
     const { supabase } = db({
       pending_operations: [
         { data: [{ id: 'd0d0d0d0-0000-4000-8000-000000000004', params: { document_id: DOC, journal_entry_id: 'e0e0e0e0-0000-4000-8000-000000000005' } }] },
+        { data: [{ id: 'd0d0d0d0-0000-4000-8000-000000000004', operation_number: 42 }] }, // its number
         { data: { id: 'op-attach-1' } },
       ],
     })
@@ -458,7 +467,7 @@ describe('gnubok_attach_document_to_transaction: staging', () => {
     )) as Staged
 
     const warning = result.preview.compliance_warning as string
-    expect(warning).toContain('förslag d0d0d0d0 (verifikat e0e0e0e0)')
+    expect(warning).toContain('Förslag 42')
     expect(warning).toContain('bara en av verifikationerna kan få det')
     expect(warning).toContain('egen kopia per verifikation')
     expect(warning).not.toContain('flera delar')

@@ -53,7 +53,7 @@ import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { errorCauseTag } from '@/lib/errors/db-error'
 import { isPeriodLockRefusal } from '@/lib/errors/get-structured-error'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
-import { loadDocumentClaims, sharedDocumentWarning } from '@/lib/receipt-hunt/document-claims'
+import { loadDocumentClaims, sharedDocumentWarningFor } from '@/lib/receipt-hunt/document-claims'
 import {
   completeInboxItemsForBookedTransaction,
   lockedJournalEntryIds,
@@ -414,6 +414,21 @@ export async function attachDocumentToTransaction(
     ])
     if (claims instanceof Error) return failed(claims)
     if (previousStays instanceof Error) return failed(previousStays)
+    // Those rows, and the proposals still waiting for the same document: a
+    // proposal by its number. The rows keep their id prefix: this door needs
+    // transactions:write, not transactions:read, and does not know the
+    // caller's key, so it never names another bank row by date, amount and text.
+    const sharedWarning = await sharedDocumentWarningFor(
+      supabase,
+      companyId,
+      [
+        ...(claims.get(documentId) ?? []).filter((claim) => claim.operation_id !== null),
+        ...movedFrom.map((id) => ({ document_id: documentId, operation_id: null, transaction_id: id, journal_entry_id: null })),
+      ],
+      { transaction_id: transactionId },
+      { bankRows: false },
+    ).catch((error: unknown) => error as Error)
+    if (sharedWarning instanceof Error) return failed(sharedWarning)
     const extracted = (inbox?.extracted_data ?? {}) as {
       supplier?: { name?: string }
       invoice?: { currency?: string; invoiceDate?: string }
@@ -449,14 +464,7 @@ export async function attachDocumentToTransaction(
         journal_entry_id: (tx.journal_entry_id as string | null) ?? null,
         // The unbooked rows the document leaves when this is approved.
         moves_from_transaction_ids: movedFrom,
-        // Those rows, and the proposals still waiting for the same document.
-        shared_document_warning: sharedDocumentWarning(
-          [
-            ...(claims.get(documentId) ?? []).filter((claim) => claim.operation_id !== null),
-            ...movedFrom.map((id) => ({ document_id: documentId, operation_id: null, transaction_id: id, journal_entry_id: null })),
-          ],
-          { transaction_id: transactionId },
-        ),
+        shared_document_warning: sharedWarning,
         // The caller's reason for a document that may look like another purchase's.
         ...(options.checkFit && options.mismatchReason ? { mismatch_reason: options.mismatchReason } : {}),
       },

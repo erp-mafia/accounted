@@ -480,6 +480,8 @@ describe('POST /transactions/:id/attach-document', () => {
     expect(res.status).toBe(200)
     const preview = (await res.json()).data.preview
     expect(preview.moves_from_transaction_ids).toEqual([OTHER_TX_ID])
+    // By id prefix: this door needs transactions:write, not transactions:read,
+    // so the other row's date, amount and text are never read for the warning.
     expect(preview.shared_document_warning).toContain(`banktransaktion ${OTHER_TX_ID.slice(0, 8)}`)
     expect(preview.shared_document_warning).toContain('flyttas underlaget hit')
     expect(preview.shared_document_warning).not.toMatch(/Godkänn båda/)

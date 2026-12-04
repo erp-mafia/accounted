@@ -820,6 +820,39 @@ describe('dispatcher injects __keyScopes into gnubok_get_record', () => {
   })
 })
 
+// gnubok_link_document_to_voucher names a bank row holding the document by its
+// date, amount and text only for a key with transactions:read; without the
+// scopes it takes the caller for the in-app chat and names it in full, so a
+// bookkeeping-only key must arrive as one.
+describe('dispatcher injects __keyScopes into gnubok_link_document_to_voucher', () => {
+  beforeEach(() => {
+    vi.mocked(validateApiKey).mockResolvedValueOnce({
+      userId: 'user-1',
+      companyId: '11111111-1111-4111-8111-111111111111',
+      scopes: ['bookkeeping:write'],
+      apiKeyId: 'key-1',
+      apiKeyName: 'Bookkeeping only',
+      mode: 'live',
+    } as never)
+  })
+
+  it('passes a bookkeeping-only key as __keyScopes', async () => {
+    const link = tools.find((t) => t.name === 'gnubok_link_document_to_voucher')!
+    const spy = vi.spyOn(link, 'execute').mockResolvedValue({ stubbed: true })
+    try {
+      await handleMcpRequest(mcpToolCall('gnubok_link_document_to_voucher', {
+        document_id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+        journal_entry_id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+      }))
+      expect(spy).toHaveBeenCalledTimes(1)
+      const args = spy.mock.calls[0][0] as Record<string, unknown>
+      expect(args.__keyScopes).toEqual(['bookkeeping:write'])
+    } finally {
+      spy.mockRestore()
+    }
+  })
+})
+
 // tools/list advertises company_id on the bridge itself, so agents send it
 // next to `tool`. It used to be dropped there and the inner tool ran on the
 // key's default company (feedback seq 561118, 694132): another company's data,
