@@ -51,7 +51,9 @@
  *      dry-run flag is part of the cache identity and a dry run is never
  *      claimed or cached, so a simulation can never be replayed in place of
  *      the real write that follows it. Neither is a 409 PREVIEW_STALE.
- *   7. Invokes the handler with a typed RouteContext.
+ *   7. Invokes the handler with a typed RouteContext. A 500 the handler
+ *      answers itself without an error line is logged ("op answered 500"),
+ *      with the error it made the message from (lib/observability/request-errors-node.ts).
  *   8. Stamps `X-Request-Id` and `Gnubok-Version` on the response, plus
  *      `Retry-After` on a 429.
  *   9. Catches any thrown value and converts it to the v1 error envelope via
@@ -87,6 +89,8 @@ import type { CommitActor } from '@/lib/bookkeeping/actor-context'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { traceIdFromRequest } from '@/lib/observability/trace-context'
 import { runRequestInTrace } from '@/lib/observability/trace-context-node'
+import { runLoggingAnswered500 } from '@/lib/observability/request-errors-node'
+import { toError } from '@/lib/errors/to-error'
 import { withSIEExternalReport } from '@/lib/import/sie-period-read'
 import type { V1RequiredScope } from '@/lib/auth/scopes'
 import { INVOICER_API_SCOPES, INVOICER_ROLE, roleAllowsScope } from '@/lib/auth/invoicer-role'
@@ -876,7 +880,9 @@ export function withApiV1<P extends DynamicParams = { params: Promise<Record<str
           // Invalid token on a public route is silently downgraded to anon:
           // do not surface 401 since the route doesn't require auth at all.
         }
-        const response = await handler(request, publicCtx, params)
+        // A 500 the handler answers with no error line of its own is logged,
+        // with the error it made the message from (lib/observability/request-errors-node.ts).
+        const response = await runLoggingAnswered500(publicCtx.log, () => handler(request, publicCtx, params))
         return stampHeaders(response, requestId)
       }
 
@@ -1290,9 +1296,14 @@ export function withApiV1<P extends DynamicParams = { params: Promise<Record<str
           })
         }
       }
+      // A 500 the handler answers with no error line of its own (the "op
+      // completed" line below would be all it left) is logged, with the last
+      // error the handler made a message from as its cause: name, message,
+      // code and stack, never a database error's row values
+      // (lib/observability/request-errors-node.ts).
       let response: Response = await runWithActor(
         ctx.actor,
-        () => withSIEExternalReport(supabase,companyId,operation,()=>handler(workingRequest,ctx,handlerParams)),
+        () => runLoggingAnswered500(ctx.log, () => withSIEExternalReport(supabase,companyId,operation,()=>handler(workingRequest,ctx,handlerParams))),
       )
 
       // 9b. Typed handles on the way out: the endpoints in V1_HANDLE_COVERAGE
@@ -1366,8 +1377,13 @@ export function withApiV1<P extends DynamicParams = { params: Promise<Record<str
       const response = await v1ErrorResponse(err, log, { requestId })
       settleShadow?.(response.status)
       const meta = { durationMs: Date.now() - start, status: response.status }
-      if (response.status < 500) log.warn('op failed', err as Error, meta)
-      else log.error('op failed', err as Error, meta)
+      // v1ErrorResponse logged the cause just above, as an Error (toError), at
+      // error level for a 5xx. The 5xx line repeats the outcome only: with the
+      // error again the error tracker got every failure twice. Never the raw
+      // value: a thrown database error object (`if (error) throw error`)
+      // landed in the line as fields, its row values (details) included.
+      if (response.status < 500) log.warn('op failed', toError(err), meta)
+      else log.error('op failed', meta)
       return response
     }
   }

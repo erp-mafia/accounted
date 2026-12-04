@@ -13,10 +13,11 @@ import {
 } from '@/lib/auth/require-write'
 import { requireCapability } from '@/lib/entitlements/has-capability'
 import { requiredCapabilityForExtensionId } from '@/lib/extensions/sectors'
-import { createLogger } from '@/lib/logger'
+import { createLogger, type Logger } from '@/lib/logger'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { traceIdFromRequest } from '@/lib/observability/trace-context'
 import { runRequestInTrace } from '@/lib/observability/trace-context-node'
+import { runLoggingAnswered500 } from '@/lib/observability/request-errors-node'
 import type { ApiRouteDefinition } from '@/lib/extensions/types'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { startPackageForKey } from '@/lib/modules/package-doors'
@@ -25,6 +26,16 @@ import { readCompletionLog, shouldWriteCompletionLog } from '@/lib/extensions/co
 import { sessionShadow } from '@/lib/permissions/shadow'
 
 const dispatcherLog = createLogger('extension-dispatcher')
+
+/**
+ * The handler's answer, with a 500 it answered without an error line of its
+ * own logged at error level: the "extension call completed" info line would
+ * be all it left. The cause is the last error the handler made a message from
+ * (getErrorMessage): name, message, code and stack, never row values.
+ */
+function dispatch(log: Logger, handler: () => Promise<Response>): Promise<Response> {
+  return runLoggingAnswered500(log, handler, 'extension call answered 500')
+}
 
 function generateRequestId(): string {
   return `req_${crypto.randomUUID()}`
@@ -169,6 +180,9 @@ function matchPath(
  *   the trace of a valid `traceparent` header, else a new one, named on the
  *   response in X-Trace-Id unless the handler named its own (the MCP
  *   dispatch reads a trace per JSON-RPC message)
+ * - Logs a 500 the handler answered without an error line of its own
+ *   ("extension call answered 500"), with the error it made the message from
+ *   (lib/observability/request-errors-node.ts)
  */
 async function handleRequest(
   request: Request,
@@ -266,7 +280,7 @@ async function dispatchRequest(
         duplex: 'half',
       })
     }
-    const response = await route.handler(handlerRequest)
+    const response = await dispatch(log, () => route.handler(handlerRequest))
     // The handler may name the call (the MCP endpoint: method, tool, key) or
     // mark it as protocol chatter that needs no line (lib/extensions/completion-log.ts).
     const note = readCompletionLog(handlerRequest)
@@ -316,7 +330,7 @@ async function dispatchRequest(
   // /lookup during onboarding, for example) opt out of company resolution.
   // Dispatch without a context: handlers that opt in must not rely on ctx.
   if (route.skipCompanyContext) {
-    const response = await route.handler(handlerRequest)
+    const response = await dispatch(log.child({ userId: user.id }), () => route.handler(handlerRequest))
     log.info('extension call completed', {
       durationMs: Date.now() - start,
       status: response.status,
@@ -438,7 +452,9 @@ async function dispatchRequest(
   // invoices) record the signed-in user as their actor, as there, and so do
   // the audit rows of its service-role writes.
   const ctx = createExtensionContext(supabase, user.id, companyId, extensionId, requestId, Boolean(user.is_anonymous))
-  const response = await runWithActor({ type: 'user', userId: user.id }, () => route.handler(handlerRequest, ctx))
+  const response = await runWithActor({ type: 'user', userId: user.id }, () =>
+    dispatch(log.child({ userId: user.id, companyId }), () => route.handler(handlerRequest, ctx)),
+  )
   // A 403 from the handler is a check of its own after the gates passed.
   recordShadow(
     response?.status === 403 ? { outcome: 'deny', code: 'HANDLER_FORBIDDEN', by: 'handler' } : { outcome: 'allow' },

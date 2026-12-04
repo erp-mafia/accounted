@@ -22,7 +22,10 @@
  *   throws. A run the platform kills at its maxDuration never closes its
  *   row, which is how the watch job (lib/cron/watch.ts) finds it. An answer
  *   of 400 or above counts as failed and is logged at error level, whether
- *   the handler threw or returned it.
+ *   the handler threw or returned it. A returned failure's line carries the
+ *   last error the handler made a message from (getErrorMessage) as its
+ *   cause, unless the handler logged an error line of its own
+ *   (lib/observability/request-errors-node.ts).
  * - Drains the error tracker before answering: the function is frozen the
  *   moment the response is returned, and an error logged just before it
  *   would otherwise race the freeze.
@@ -48,6 +51,8 @@ import { extensionRegistry } from '@/lib/extensions/registry'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { traceIdFromRequest } from '@/lib/observability/trace-context'
 import { runRequestInTrace } from '@/lib/observability/trace-context-node'
+import { newRequestErrorNotes, notedCause, runNotingErrors } from '@/lib/observability/request-errors-node'
+import { toError } from '@/lib/errors/to-error'
 import { flushObservability } from '@/lib/observability/sink'
 import { finishCronRun, LEDGER_CLOSE_BUDGET_MS, MAX_SUMMARY_BYTES, startCronRun } from '@/lib/cron/run-ledger'
 import { scheduledJobFor } from '@/lib/cron/schedule'
@@ -205,7 +210,9 @@ export function withCronContext(
           result.failed++
           const errorMessage = err instanceof Error ? err.message : String(err)
           result.failures.push({ index: i, error: errorMessage })
-          itemLog.error('cron item failed', err as Error)
+          // As an Error: a thrown database error object would land in the
+          // line as fields, its row values (details) included.
+          itemLog.error('cron item failed', toError(err))
         }
       }
 
@@ -225,15 +232,21 @@ export function withCronContext(
           { headers: { 'X-Request-Id': requestId } },
         )
       }
-      const response = await runWithActor(cronCommitActor(operation), () => handler(request, ctx))
+      const errorNotes = newRequestErrorNotes()
+      const response = await runWithActor(cronCommitActor(operation), () => runNotingErrors(errorNotes, () => handler(request, ctx)))
       if (response instanceof Response && !response.headers.get('X-Request-Id')) {
         response.headers.set('X-Request-Id', requestId)
       }
       const durationMs = Date.now() - start
       const failed = response.status >= 400
       // A handler that returns its failure instead of throwing it used to be
-      // one info line with a status in it: nothing reported it.
-      if (failed) log.error('cron run answered an error status', { durationMs, status: response.status, alert: true })
+      // one info line with a status in it: nothing reported it. The line
+      // carries the error the handler made its answer's message from, unless
+      // the handler logged its own error line (that line has the cause).
+      const cause = failed && !errorNotes.errorLogged ? notedCause(errorNotes) : undefined
+      const failedMeta = { durationMs, status: response.status, alert: true }
+      if (cause) log.error('cron run answered an error status', cause, failedMeta)
+      else if (failed) log.error('cron run answered an error status', failedMeta)
       else log.info('cron run completed', { durationMs, status: response.status })
       await finishCronRun(
         run,
@@ -250,7 +263,9 @@ export function withCronContext(
       return response
     } catch (err) {
       const durationMs = Date.now() - start
-      log.error('cron run failed', err as Error, { durationMs })
+      // As an Error: a thrown database error object would land in the line as
+      // fields, its row values (details) included.
+      log.error('cron run failed', toError(err), { durationMs })
       const response = errorResponse(err, log, { requestId })
       await finishCronRun(run, { status: 'failed', httpStatus: response.status, durationMs, error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) }, undefined, closeWait())
       await flushObservability(flushWait())
