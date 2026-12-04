@@ -81,6 +81,7 @@ import {
 import { DetailPager } from '@/components/common/DetailPager'
 import { SupplierPaymentDialog } from '@/components/supplier-invoices/SupplierPaymentDialog'
 import { PaymentReferenceDialog } from '@/components/supplier-invoices/PaymentReferenceDialog'
+import { SupplierInvoiceNoteDialog } from '@/components/supplier-invoices/SupplierInvoiceNoteDialog'
 import { ChangeSupplierDialog } from '@/components/supplier-invoices/ChangeSupplierDialog'
 import { supplierChangeRowRefusal } from '@/lib/supplier-invoices/change-supplier-rules'
 import { DueDateDialog } from '@/components/supplier-invoices/DueDateDialog'
@@ -282,6 +283,7 @@ export default function SupplierInvoiceDetailPage() {
   const [isFileDialogOpen, setIsFileDialogOpen] = useState(false)
   const [isBankDialogOpen, setIsBankDialogOpen] = useState(false)
   const [isOcrDialogOpen, setIsOcrDialogOpen] = useState(false)
+  const [isNoteDialogOpen, setIsNoteDialogOpen] = useState(false)
   const [isChangeSupplierOpen, setIsChangeSupplierOpen] = useState(false)
   const [isDueDateDialogOpen, setIsDueDateDialogOpen] = useState(false)
   // Betala via banken is offered where bank payments are switched on for the
@@ -705,6 +707,8 @@ export default function SupplierInvoiceDetailPage() {
   // The due date moves on the statuses the header rule takes
   // (lib/supplier-invoices/update-header.ts): registered, approved, overdue.
   const dueDateEditable = canWrite && isUnsettledSupplierInvoiceStatus(invoice.status)
+  // The free note: the same header rule, so it is written while the invoice is unsettled.
+  const notesEditable = canWrite && isUnsettledSupplierInvoiceStatus(invoice.status)
   async function changeLineAccount(itemId: string, account: string) {
     try {
       const res = await fetch(`/api/supplier-invoices/${params.id}/items/${itemId}`, {
@@ -1288,9 +1292,32 @@ export default function SupplierInvoiceDetailPage() {
             </div>
           </DetailSection>
 
-          {invoice.notes && (
-            <DetailSection kicker={t('notes_title')}>
-              <p className="py-2 text-sm text-muted-foreground whitespace-pre-wrap">{invoice.notes}</p>
+          {(invoice.notes || notesEditable) && (
+            <DetailSection
+              kicker={t('notes_title')}
+              aside={
+                invoice.notes && notesEditable ? (
+                  <button
+                    type="button"
+                    onClick={() => setIsNoteDialogOpen(true)}
+                    className="text-xs text-muted-foreground underline-offset-2 hover:underline"
+                  >
+                    {t('notes_edit')}
+                  </button>
+                ) : undefined
+              }
+            >
+              {invoice.notes ? (
+                <p className="py-2 text-sm text-muted-foreground whitespace-pre-wrap" data-ph-mask>{invoice.notes}</p>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setIsNoteDialogOpen(true)}
+                  className="py-2 text-sm text-foreground underline-offset-2 hover:underline"
+                >
+                  {t('notes_add')}
+                </button>
+              )}
             </DetailSection>
           )}
         </div>
@@ -1491,6 +1518,16 @@ export default function SupplierInvoiceDetailPage() {
           current={invoice.payment_reference ?? null}
           onOpenChange={(open) => {
             if (!open) setIsOcrDialogOpen(false)
+          }}
+          onSaved={() => void fetchInvoice()}
+        />
+      )}
+      {isNoteDialogOpen && (
+        <SupplierInvoiceNoteDialog
+          invoiceId={invoice.id}
+          current={invoice.notes ?? null}
+          onOpenChange={(open) => {
+            if (!open) setIsNoteDialogOpen(false)
           }}
           onSaved={() => void fetchInvoice()}
         />
