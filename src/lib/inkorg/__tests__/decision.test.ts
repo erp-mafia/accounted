@@ -337,6 +337,14 @@ describe('rowStatus', () => {
     expect(rowStatus(makeItem({ extracted_data: reading({ documentKind: 'receipt' }) }), MATCH)).toEqual({ kind: 'looks_paid' })
   })
 
+  it('a proposal on the amount alone (mojlig) is a possible payment, never "looks paid"', () => {
+    const possible = { ...MATCH, basis: 'rule_amount_date' as const, evidence_level: 'mojlig' as const }
+    expect(rowStatus(invoice(), possible)).toEqual({ kind: 'maybe_paid' })
+    expect(rowStatus({ ...invoice(), bank_match: possible })).toEqual({ kind: 'maybe_paid' })
+    // The question stays the one a person answers, with the bank row as evidence.
+    expect(focusDecision(invoice(), { bankMatch: possible }).evidence).toMatchObject({ kind: 'bank_match', level: 'mojlig' })
+  })
+
   it('says it looks paid from the first sight, off the match the list read carries', () => {
     expect(rowStatus({ ...invoice(), bank_match: MATCH })).toEqual({ kind: 'looks_paid' })
     expect(rowStatus({ ...invoice(), bank_match: null }, undefined, TODAY)).toEqual(TO_PAY)

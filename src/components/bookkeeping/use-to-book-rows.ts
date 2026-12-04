@@ -43,6 +43,7 @@ import { DEFAULT_SETTLEMENT_ACCOUNT } from '@/lib/reconciliation/cash-account-sc
 import type { SettlementCashAccount } from '@/lib/reconciliation/suggestion-checks'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { pairsOnBankRow } from '@/lib/documents/inbox-bank-match'
 
 /**
  * The inbox rows, as Inkommande reads them (components/inkorg/use-inkorg-data.ts):
@@ -91,7 +92,10 @@ async function readDocuments(): Promise<ToBookDocument[]> {
         date: head.documentDate ?? item.created_at.slice(0, 10),
         amount: head.amount,
         currency: head.amount == null ? null : head.currency,
-        bankMatchTransactionId: item.bank_match?.transaction_id ?? null,
+        // A proposal on the amount alone (mojlig) is never held on its bank
+        // row, where Bokför takes the document along: the document keeps a
+        // row of its own and is confirmed in Inkommande (pairsOnBankRow).
+        bankMatchTransactionId: item.bank_match && pairsOnBankRow(item.bank_match.evidence_level) ? item.bank_match.transaction_id : null,
         kind: resolveInboxKind({ kind_hint: item.kind_hint ?? null, extracted_data: item.extracted_data }),
       }
     })

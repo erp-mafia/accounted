@@ -539,7 +539,7 @@ import { inboxAddressCarriesName, resolveInboxAddress } from '@/lib/documents/in
 import { intakeSourceForInboxItem, type IntakeSourceId } from '@/lib/intake/sources'
 import { loadDocumentReading } from '@/lib/documents/reading/load'
 import { peppolReader } from '@/lib/invoices/peppol-reading'
-import { readInboxBankMatch, type BankMatch, type BankMatchItemRow } from '@/lib/documents/inbox-bank-match'
+import { readInboxBankMatch, storedNoMatchReason, type BankMatch, type BankMatchItemRow } from '@/lib/documents/inbox-bank-match'
 import { proposeBankMatchForInboxItem } from '@/lib/operations/inbox-bank-match'
 import type { ReadingItemRow } from '@/lib/documents/reading/resolve'
 import type { DocumentReading } from '@/lib/documents/reading/types'
@@ -19551,7 +19551,10 @@ export const tools: McpTool[] = [
         log.warn('get_inbox_item: bank match failed', { inboxItemId: id, err: err instanceof Error ? err.message : String(err) })
       }
 
-      return { ...data, intake_source: inboxRowIntakeSource(data), arrivals, purchase_category: purchaseCategories.get(data.id) ?? null, reading, bank_match: bankMatch }
+      // Why the last check found none, while that still holds: the stored
+      // column alone may be stale (the reading changed since).
+      const noMatchReason = bankMatch ? null : storedNoMatchReason(data as BankMatchItemRow)
+      return { ...data, intake_source: inboxRowIntakeSource(data), arrivals, purchase_category: purchaseCategories.get(data.id) ?? null, reading, bank_match: bankMatch, bank_match_no_match_reason: noMatchReason }
     },
   },
 

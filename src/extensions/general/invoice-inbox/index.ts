@@ -31,7 +31,7 @@ import { readingRetryOf } from './lib/provider-retry'
 import { readInboxPairings, type ListedItem } from '@/lib/operations/inbox-pairings'
 import { sameInvoiceItems, type SameInvoiceItem } from '@/lib/inkorg/same-invoice'
 import { readSameFileOnEntry, type SameFileOnEntry } from '@/lib/inkorg/same-file'
-import { readInboxBankMatch, readInboxBankMatches, type BankMatch, type BankMatchItemRow } from '@/lib/documents/inbox-bank-match'
+import { readInboxBankMatch, readInboxBankMatches, storedNoMatchReason, type BankMatch, type BankMatchItemRow } from '@/lib/documents/inbox-bank-match'
 import { NO_ATTACHMENTS_ERROR, rejectedTypeError } from '@/lib/documents/inbox-error-text'
 import { readCardKnown, readCardOf, readKnownCards } from '@/lib/documents/bank-match/known-cards'
 import type { ReadingItemRow } from '@/lib/documents/reading/resolve'
@@ -868,7 +868,7 @@ export const invoiceInboxExtension: Extension = {
           if (checked.includes(id)) {
             const { data: fresh } = await ctx.supabase
               .from('invoice_inbox_items')
-              .select('bank_match_transaction_id, bank_match_basis, bank_match_evidence_level, bank_match_checked_at, bank_match_source_key')
+              .select('bank_match_transaction_id, bank_match_basis, bank_match_evidence_level, bank_match_checked_at, bank_match_source_key, bank_match_no_match_reason')
               .eq('id', id)
               .eq('company_id', ctx.companyId)
               .maybeSingle()
@@ -882,6 +882,9 @@ export const invoiceInboxExtension: Extension = {
         } catch (err) {
           extensionLog.warn('inbox item bank match read failed', { inboxItemId: id, err: err instanceof Error ? err.message : String(err) })
         }
+        // Why the bank check found none, while that still holds (the stored
+        // column alone may be stale): read from the row as stored, too.
+        const noMatchReason = bankMatch ? null : storedNoMatchReason({ ...(data as unknown as BankMatchItemRow) })
 
         // The same file on a posted verifikat already (lib/inkorg/same-file.ts):
         // the focus view offers to take this copy out. Only for an item still
@@ -941,6 +944,7 @@ export const invoiceInboxExtension: Extension = {
             purchase_category_alternatives: purchaseCategory.alternatives,
             account_by_words: accountByWords,
             bank_match: bankMatch,
+            bank_match_no_match_reason: noMatchReason,
             same_file_on_entry: sameFileOnEntry,
             ...(documentReading ? { reading: documentReading } : {}),
           },

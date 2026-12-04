@@ -24,6 +24,7 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { listExpenseClaimsAwaitingPayout } from '@/lib/salary/expense-claim-payout-state'
 import { INBOX_ITEM_DOCUMENT_HOLD, isOpenInboxItem, whereInboxItemOpen, withDocumentHold, type DocumentHoldRow } from '@/lib/documents/inbox-item-state'
+import { BANK_ROW_PAIRING_LEVELS } from '@/lib/documents/inbox-bank-match'
 import {
   groupExpenseClaimsByPerson,
   matchTransactionsToExpensePayouts,
@@ -205,7 +206,8 @@ export async function countOpenBankRows(supabase: SupabaseClient, companyId: str
 /**
  * The inbox documents Att bokföra shows on their bank row (Kvitto hittat)
  * instead of as rows of their own: one per open bank row without underlag
- * that an open inbox item looks paid by (bank_match_transaction_id), as
+ * that an open inbox item looks paid by (bank_match_transaction_id, at a
+ * level shown on the bank row: BANK_ROW_PAIRING_LEVELS), as
  * lib/bookkeeping/to-book.ts buildToBookRows pairs them. Subtracted from
  * the documents so a receipt and its bank row count once. The scan stops at
  * INBOX_SCAN_CAP matched items, the cap countInboxDocuments counts the
@@ -219,7 +221,8 @@ export async function countFoundPairs(supabase: SupabaseClient, companyId: strin
       .select('bank_match_transaction_id')
       .eq('company_id', companyId)
       .not('document_id', 'is', null)
-      .not('bank_match_transaction_id', 'is', null),
+      .not('bank_match_transaction_id', 'is', null)
+      .in('bank_match_evidence_level', [...BANK_ROW_PAIRING_LEVELS]),
   ).limit(INBOX_SCAN_CAP)
   if (error) return logAndZero('inbox_document', companyId, error)
   const matched = (data ?? []) as { bank_match_transaction_id: string | null }[]
