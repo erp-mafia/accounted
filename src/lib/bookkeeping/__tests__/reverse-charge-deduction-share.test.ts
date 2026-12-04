@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import type { SupplierInvoice, SupplierInvoiceItem } from '@/types'
 import { makeSupplierInvoice } from '@/tests/helpers'
+import { roundOre } from '@/lib/money'
 import {
   groupReverseChargeByRate,
   reverseChargeDeductionRowConflict,
@@ -51,7 +52,7 @@ function rcInvoice(over: Partial<SupplierInvoice> = {}): SupplierInvoice {
 /** Debit minus credit per account, rounded to the öre. */
 function net(lines: Array<{ account_number: string; debit_amount: number; credit_amount: number }>): Record<string, number> {
   const out: Record<string, number> = {}
-  for (const l of lines) out[l.account_number] = Math.round(((out[l.account_number] ?? 0) + l.debit_amount - l.credit_amount) * 100) / 100
+  for (const l of lines) out[l.account_number] = roundOre((out[l.account_number] ?? 0) + l.debit_amount - l.credit_amount)
   return out
 }
 
@@ -127,7 +128,7 @@ describe('registration under reverse charge with a deduction share', () => {
     const byAccount = net(lines)
     expect(byAccount['2614']).toBe(-0.01)
     expect(byAccount['2645'] ?? 0).toBe(0)
-    expect(Math.round(((byAccount['6540'] ?? 0) + (byAccount['6550'] ?? 0)) * 100) / 100).toBe(0.05)
+    expect(roundOre((byAccount['6540'] ?? 0) + (byAccount['6550'] ?? 0))).toBe(0.05)
     expect(byAccount['2440']).toBe(-0.04)
     expect(balances(lines)).toBe(true)
   })
@@ -142,7 +143,7 @@ describe('registration under reverse charge with a deduction share', () => {
     const byAccount = net(lines)
     expect(byAccount['2614']).toBe(-0.01)
     expect(byAccount['2645'] ?? 0).toBe(0)
-    expect(Math.round(((byAccount['6540'] ?? 0) + (byAccount['6550'] ?? 0)) * 100) / 100).toBe(0.03)
+    expect(roundOre((byAccount['6540'] ?? 0) + (byAccount['6550'] ?? 0))).toBe(0.03)
     expect(balances(lines)).toBe(true)
   })
 

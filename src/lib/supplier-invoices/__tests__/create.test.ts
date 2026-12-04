@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createTableMockSupabase, makeSupplier, type TableMockResolver } from '@/tests/helpers'
 import type { Logger } from '@/lib/logger'
+import { roundOre } from '@/lib/money'
 
 const mockRegistrationEntry = vi.fn()
 vi.mock('@/lib/bookkeeping/supplier-invoice-entries', async () => {
@@ -725,7 +726,7 @@ describe('createSupplierInvoice: a deduction share under reverse charge', () => 
     expect(result.preview.total).toBe(12000)
     expect(result.preview.items.map((item) => item.reverse_charge_deduction_share)).toEqual([0.4, null])
     const byAccount = Object.fromEntries(
-      (result.preview.verifikat?.lines ?? []).map((l) => [l.account_number, Math.round((l.debit_amount - l.credit_amount) * 100) / 100]),
+      (result.preview.verifikat?.lines ?? []).map((l) => [l.account_number, roundOre(l.debit_amount - l.credit_amount)]),
     )
     expect(byAccount).toMatchObject({ '6540': 11500, '6550': 2000, '2645': 1500, '2614': -3000, '2440': -12000 })
     expectNothingWritten()
