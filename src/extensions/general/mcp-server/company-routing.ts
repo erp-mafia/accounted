@@ -757,7 +757,8 @@ export function mcpCompanyWriteRefusal(
  * read or write, outside the customer, invoice and article scopes, and every
  * company-scoped tool without a scope. Inside them, given the `tool`, it is
  * refused one that runs on the call and does what a dashboard route the role
- * does not reach does, with the dashboard's answer (roleAllowsMcpTool).
+ * does not reach does, and a staging tool whose preview shows what the role
+ * reads nowhere, with the dashboard's answer (roleAllowsMcpTool).
  *
  * `observe` hears the verdict before it is acted on (the permission shadow,
  * ./permission-shadow.ts); it never changes it, and a throwing observer is

@@ -31,8 +31,8 @@
  *     MCP company routing, the portfolio scope). Inside those scopes a door
  *     that does what a route outside INVOICER_ROUTES does is refused too:
  *     the v1 operations of INVOICER_API_OPERATION_ROUTES, the inputs of
- *     INVOICER_API_INPUT_ROUTES and the MCP tools that run on the call
- *     (roleAllowsMcpTool).
+ *     INVOICER_API_INPUT_ROUTES, the MCP tools that run on the call and the
+ *     staging tools of INVOICER_MCP_PREVIEW_ROUTES (roleAllowsMcpTool).
  *
  * Pure data and matchers, no server imports: the menu bundles it.
  * __tests__/invoicer-role.test.ts pins every list, so a route or page joins
@@ -307,16 +307,31 @@ export const INVOICER_MCP_TOOL_ROUTES: Readonly<Record<string, string>> = {
 }
 
 /**
+ * Staging MCP tools whose dry run reads, on the call, what the role reads
+ * nowhere, and shows it in the preview or the title: a verifikat's date and
+ * text (a voucher link), an archived file's name (underlag). Each with the
+ * dashboard route that does what it stages.
+ */
+export const INVOICER_MCP_PREVIEW_ROUTES: Readonly<Record<string, string>> = {
+  gnubok_link_invoice_to_voucher: 'POST /api/invoices/[id]/link-to-voucher',
+  gnubok_attach_invoice_underlag: INVOICER_API_OPERATION_ROUTES['invoices.underlag.attach'],
+  gnubok_detach_invoice_underlag: INVOICER_API_OPERATION_ROUTES['invoices.underlag.detach'],
+}
+
+/**
  * May a membership with this role call this MCP tool? A tool that stages
  * may: what it stages is approved by someone the invoicing role is not (no
  * approval route, no pending_operations scope). One that runs on the call
  * is the role's only where it reaches the tool's dashboard route: its
  * operation's (roleAllowsApiOperation) or its own (INVOICER_MCP_TOOL_ROUTES).
+ * So is a staging tool whose preview shows what the role reads nowhere
+ * (INVOICER_MCP_PREVIEW_ROUTES), since the preview is read on the call.
  */
 export function roleAllowsMcpTool(
   role: string | null | undefined,
   tool: { name: string; operation?: string; stages: boolean },
 ): boolean {
+  if (Object.hasOwn(INVOICER_MCP_PREVIEW_ROUTES, tool.name)) return roleReachesRoute(role, INVOICER_MCP_PREVIEW_ROUTES[tool.name])
   if (tool.stages) return true
   if (tool.operation !== undefined && !roleAllowsApiOperation(role, tool.operation)) return false
   if (!Object.hasOwn(INVOICER_MCP_TOOL_ROUTES, tool.name)) return true
