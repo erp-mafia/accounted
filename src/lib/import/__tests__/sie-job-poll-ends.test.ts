@@ -5,8 +5,8 @@ import { createQueuedMockSupabase } from '@/tests/helpers'
  * The SIE progress poll against its own route. The browser's fetch is answered
  * by GET /api/import/sie/[id] itself, through withRouteContext and the real
  * requireAuth; only the session's Supabase client and the active company are
- * stand-ins. What fetchSIEJob throws decides whether SIEJobProgress asks again
- * (failureEndsPolling).
+ * stand-ins. What fetchSIEJob throws decides whether SIEJobProgress and
+ * waitForSIEJob ask again (failureEndsPolling).
  */
 
 const { supabase, enqueue, reset } = createQueuedMockSupabase()
@@ -20,7 +20,7 @@ vi.mock('@/lib/company/context', () => ({
 }))
 
 import { GET } from '@/app/api/import/sie/[id]/route'
-import { fetchSIEJob } from '../sie-job-client'
+import { fetchSIEJob, waitForSIEJob } from '../sie-job-client'
 import { failureEndsPolling } from '@/lib/http/failed-request'
 
 const IMPORT_ID = '11111111-1111-4111-8111-111111111111'
@@ -68,5 +68,27 @@ describe('the SIE progress poll against GET /api/import/sie/[id]', () => {
     const failure = (answer as { failure: { status: number } }).failure
     expect(failure.status).toBeGreaterThanOrEqual(500)
     expect(failureEndsPolling(failure)).toBe(false)
+  })
+
+  // The wait the migration's SIE step and the books act run each year through
+  // before they start the next one (waitForSIEJob). It ended at the first
+  // failed read, while the year finished on the server.
+  describe('waitForSIEJob', () => {
+    afterEach(() => vi.useRealTimers())
+
+    it('waits through a failed read to the year the server finished', async () => {
+      vi.useFakeTimers()
+      enqueue({ error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+      enqueue({ data: { id: IMPORT_ID, company_id: 'company-1', job_state: 'completed', job_result: { success: true, journalEntriesCreated: 12, errors: [] } } })
+      const outcome = waitForSIEJob(IMPORT_ID).then((result) => ({ result }), (failure: unknown) => ({ failure }))
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(await outcome).toEqual({ result: expect.objectContaining({ success: true, journalEntriesCreated: 12 }) })
+    })
+
+    it('ends when the tab is signed out', async () => {
+      supabase.auth.getUser.mockResolvedValue({ data: { user: null }, error: null })
+      const outcome = await waitForSIEJob(IMPORT_ID).then((result) => ({ result }), (failure: unknown) => ({ failure }))
+      expect(outcome).toEqual({ failure: expect.objectContaining({ status: 401 }) })
+    })
   })
 })
