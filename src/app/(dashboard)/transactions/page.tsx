@@ -410,6 +410,8 @@ export default function TransactionsPage() {
   // "Andra rader" hand-off: the computed proposal lines from QuickReviewDialog,
   // prefilled into TransactionBookingDialog for per-line editing.
   const [bookingDialogProposalLines, setBookingDialogProposalLines] = useState<ProposalLine[] | null>(null)
+  // The payout record handed over with a proposal's lines; read only beside them.
+  const [bookingDialogClearingRef, setBookingDialogClearingRef] = useState<{ proposer: string; ref: string } | null>(null)
   // Radtext for the business lines when the review hands its proposal over.
   const [bookingDialogLineDescription, setBookingDialogLineDescription] = useState<string | null>(null)
   // Account picked from the template picker's "Konton" search results:
@@ -4439,12 +4441,17 @@ export default function TransactionsPage() {
   // from quickReview state: an in-dialog SEK-rate backfill lives only on the
   // enriched row, and the booking dialog stamps the settlement leg's FX
   // metadata from that row's exchange_rate.
-  function handleEditProposedLines(lines: ProposalLine[], transaction: TransactionWithInvoice) {
+  function handleEditProposedLines(
+    lines: ProposalLine[],
+    transaction: TransactionWithInvoice,
+    clearingRef: { proposer: string; ref: string } | null,
+  ) {
     setQuickReviewOpen(false)
     setBookingDialogTransaction(transaction)
     setBookingDialogTemplate(null)
     setBookingDialogAccount(null)
     setBookingDialogProposalLines(lines)
+    setBookingDialogClearingRef(clearingRef)
     // The review's own words for what this is: the edit view opens with the
     // business line already saying it, instead of an empty Radtext.
     setBookingDialogLineDescription(quickReview?.proposal.name_sv ?? null)
@@ -5119,6 +5126,7 @@ export default function TransactionsPage() {
           preselectedTemplate={bookingDialogTemplate}
           proposalLines={bookingDialogProposalLines}
           proposalLineDescription={bookingDialogLineDescription}
+          proposalClearingRef={bookingDialogProposalLines ? bookingDialogClearingRef : null}
           preselectedAccount={bookingDialogAccount}
           onBooked={handleTransactionBooked}
           onUnderlagChange={handleUnderlagChanged}

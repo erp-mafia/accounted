@@ -107,8 +107,13 @@ interface QuickReviewDialogProps {
    * back is the dialog's ENRICHED row (with any in-dialog SEK conversion
    * backfill): the parent must hand that one to the booking dialog so the
    * settlement leg's FX metadata carries the same rate the amounts used.
+   * A payout's lines come with its record, which their booking books too.
    */
-  onEditLines?: (lines: ProposalLine[], transaction: TransactionWithInvoice) => void
+  onEditLines?: (
+    lines: ProposalLine[],
+    transaction: TransactionWithInvoice,
+    clearingRef: { proposer: string; ref: string } | null,
+  ) => void
   /** The row's own underlag was pinned here, or taken off (null): the page keeps its rows in step. */
   onUnderlagChange?: (transactionId: string, documentId: string | null) => void
   /**
@@ -718,7 +723,7 @@ export default function QuickReviewDialog({
 
   function handleEditLines() {
     if (!onEditLines || proposalLines.length === 0) return
-    onEditLines(proposalLines, tx)
+    onEditLines(proposalLines, tx, categorizeBodyFor(proposal).clearing_ref ?? null)
   }
 
   async function handleConfirm() {

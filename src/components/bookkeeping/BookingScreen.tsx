@@ -417,6 +417,14 @@ function TransactionBooking({
     }
   }
   const applySuggestion = () => (proposal ? applyProposal(proposal) : undefined)
+  // A payout's lines filled in from its proposal: the booking also books the
+  // payout itself, so it is not offered again and gets its specification
+  // (POST /api/transactions/[id]/book, clearing_ref).
+  const usedClearingRef = used ? categorizeBodyFor(used.proposal).clearing_ref : undefined
+  const clearingBody = useMemo(
+    () => (usedClearingRef ? { clearing_ref: usedClearingRef } : undefined),
+    [usedClearingRef],
+  )
 
   // A template or counterpart picked beside the row in Bankrader: used at
   // once, as a pick in the quick review was. Taken once, so a reload or the
@@ -631,6 +639,7 @@ function TransactionBooking({
                   initialDate={transaction.date}
                   initialDescription={transaction.description}
                   submitUrl={`/api/transactions/${transaction.id}/book`}
+                  extraBody={clearingBody}
                   sourceType="bank_transaction"
                   sourceId={transaction.id}
                   seriesPicker

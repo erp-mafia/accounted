@@ -51,6 +51,12 @@ interface TransactionBookingDialogProps {
   proposalLines?: ProposalLine[] | null
   /** Radtext for the business lines of a proposal handed over from the review. */
   proposalLineDescription?: string | null
+  /**
+   * The record of a payout proposal handed over with its lines: the booking
+   * also books the payout itself (POST /api/transactions/[id]/book,
+   * clearing_ref), so it gets its specification and is not offered again.
+   */
+  proposalClearingRef?: { proposer: string; ref: string } | null
   /** Account number (string, e.g. '5460') to prefill on the counter line:
    *  set when the user picked an account from the template picker's "Konton"
    *  search results. Ignored when a preselectedTemplate is present. */
@@ -111,12 +117,18 @@ export default function TransactionBookingDialog({
   preselectedTemplate,
   proposalLines,
   proposalLineDescription,
+  proposalClearingRef,
   preselectedAccount,
   onUnderlagChange,
 }: TransactionBookingDialogProps) {
   const t = useTranslations('tx_booking_dialog')
   const { toast } = useToast()
   const documentSplit = useDocumentSplit()
+  // A payout's record goes with its own lines only.
+  const clearingBody = useMemo(
+    () => (proposalClearingRef && proposalLines && proposalLines.length > 0 ? { clearing_ref: proposalClearingRef } : undefined),
+    [proposalClearingRef, proposalLines],
+  )
   // The whole dialog takes a dropped file, not only the dashed box.
   const dropSurfaceRef = useRef<HTMLDivElement>(null)
   const [inboxPickerOpen, setInboxPickerOpen] = useState(false)
@@ -368,6 +380,7 @@ export default function TransactionBookingDialog({
                 initialDate={transaction.date}
                 initialDescription={transaction.description}
                 submitUrl={`/api/transactions/${transaction.id}/book`}
+                extraBody={clearingBody}
                 sourceType="bank_transaction"
                 sourceId={transaction.id}
                 // Series picker seeded from the bank account's own series
