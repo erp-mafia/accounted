@@ -15,8 +15,8 @@ vi.mock('@/lib/stripe/client', () => ({
   }),
 }))
 
-vi.mock('@/lib/reconciliation/gl-balance', () => ({
-  sumAccountBalance: vi.fn(),
+vi.mock('@/lib/bookkeeping/account-balance', () => ({
+  accountBalanceThrough: vi.fn(),
 }))
 
 vi.mock('@/lib/transactions/ingest', () => ({
@@ -40,7 +40,7 @@ vi.mock('@/lib/entitlements/has-capability', async (importOriginal) => {
 import { ingestTransactions } from '@/lib/transactions/ingest'
 import { ensureManualCashAccount } from '@/lib/cash-accounts/service'
 import { syncMappedAccounts } from '@/lib/import/account-sync'
-import { sumAccountBalance } from '@/lib/reconciliation/gl-balance'
+import { accountBalanceThrough } from '@/lib/bookkeeping/account-balance'
 import { eventBus } from '@/lib/events/bus'
 import {
   STRIPE_IMPORT_SOURCE,
@@ -262,7 +262,7 @@ beforeEach(() => {
   balanceTransactionsList.mockReset()
   stubList([])
   // Default: an empty 1686 and no payout before the connection.
-  vi.mocked(sumAccountBalance).mockResolvedValue(0)
+  vi.mocked(accountBalanceThrough).mockResolvedValue(0)
   payoutsList.mockResolvedValue({ data: [] })
   // Default: an account that does not use Managed Payments.
   checkoutSessionsList.mockResolvedValue({ data: [] })
@@ -488,7 +488,7 @@ describe('syncStripeBalanceTransactions', () => {
       // The books hold the Stripe balance (kept by hand up to the day before):
       // the feed starts at the connection day, as the panel says, so a payment
       // made earlier that same day is not lost between the two.
-      vi.mocked(sumAccountBalance).mockResolvedValue(2116.99)
+      vi.mocked(accountBalanceThrough).mockResolvedValue(2116.99)
       stubList([makeCharge({ id: 'txn_night', created: BEFORE_CONNECTING })])
       const { supabase } = createCaptureSupabase({
         company_settings: [{ data: { bookkeeping_locked_through: null }, error: null }],
@@ -497,9 +497,8 @@ describe('syncStripeBalanceTransactions', () => {
       const summary = await syncStripeBalanceTransactions(supabase, { ...CONNECTION, ...TICKET })
 
       expect(listWindowGte()).toBe(DAY_START_SEC)
-      expect(vi.mocked(sumAccountBalance)).toHaveBeenCalledWith(supabase, 'company-1', '1686', {
-        beforeDate: '2026-10-18',
-      })
+      // The balance at the end of the day before the start day, from the latest ingående balans.
+      expect(vi.mocked(accountBalanceThrough)).toHaveBeenCalledWith(supabase, 'company-1', '1686', '2026-10-17')
       // The ledger already answers it: Stripe's payouts are never asked.
       expect(payoutsList).not.toHaveBeenCalled()
       expect(summary.fetched).toBe(1)
@@ -508,7 +507,7 @@ describe('syncStripeBalanceTransactions', () => {
     })
 
     it('treats a failed ledger read like a carried balance (never imports more than before)', async () => {
-      vi.mocked(sumAccountBalance).mockResolvedValue(null)
+      vi.mocked(accountBalanceThrough).mockResolvedValue(null)
       stubList([])
       const { supabase } = createCaptureSupabase()
 
@@ -650,7 +649,7 @@ describe('syncStripeBalanceTransactions', () => {
 
     // Empty 1686, no payout: the open-balance lookback from the connection.
     expect(listWindowGte()).toBe(CONNECTED_SEC - 90 * 86_400)
-    expect(vi.mocked(sumAccountBalance)).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(accountBalanceThrough)).toHaveBeenCalledTimes(1)
   })
 
   it('clamps the overlap at the connection moment while still within a day of it', async () => {
@@ -670,7 +669,7 @@ describe('syncStripeBalanceTransactions', () => {
   const BACKFILL_SEC = Math.floor(Date.parse(BACKFILL) / 1000)
 
   it('honours a backfill day exactly when 1686 already carries the balance before it', async () => {
-    vi.mocked(sumAccountBalance).mockResolvedValue(-120.5)
+    vi.mocked(accountBalanceThrough).mockResolvedValue(-120.5)
     stubList([makeCharge()])
     const { supabase } = createCaptureSupabase({
       company_settings: [{ data: { bookkeeping_locked_through: null }, error: null }],
@@ -679,9 +678,7 @@ describe('syncStripeBalanceTransactions', () => {
     await syncStripeBalanceTransactions(supabase, { ...CONNECTION, last_balance_txn_synced_at: BACKFILL })
 
     expect(listWindowGte()).toBe(BACKFILL_SEC)
-    expect(vi.mocked(sumAccountBalance)).toHaveBeenCalledWith(supabase, 'company-1', '1686', {
-      beforeDate: '2026-01-01',
-    })
+    expect(vi.mocked(accountBalanceThrough)).toHaveBeenCalledWith(supabase, 'company-1', '1686', '2025-12-31')
     expect(payoutsList).not.toHaveBeenCalled()
   })
 
@@ -788,10 +785,58 @@ describe('syncStripeBalanceTransactions', () => {
     expect((rows as unknown[]).length).toBe(2)
     // stableExternalIds: a Stripe id names one booking for good, so a second
     // identical refund in a later ingest call is never a copy of the first.
+    // settlementCashAccountId: the account the number was read for, so a
+    // number the account has since left binds the rows to no account never.
     expect(options).toEqual({
       settlementAccount: STRIPE_LEDGER_ACCOUNT,
+      settlementCashAccountId: 'cash-account-1',
       skipAutoCategorization: true,
       stableExternalIds: true,
+    })
+  })
+
+  describe('the account the company chose for the balance', () => {
+    // A company that has always kept Stripe on 1943 moved the Stripe balance
+    // there: every read of "the balance's account" must say 1943, or rows land
+    // on a new 1686 account and the balance is split again.
+    const MOVED = { data: [{ id: 'cash-stripe', ledger_account: '1943', bank_connection_id: null, payment_provider: 'stripe' }], error: null }
+
+    it('creates nothing on 1686: settles on the chosen account and reads the start balance there', async () => {
+      stubList([makeCharge()])
+      vi.mocked(accountBalanceThrough).mockResolvedValue(48_210.5)
+      const { supabase } = createCaptureSupabase({ cash_accounts: Array.from({ length: 10 }, () => MOVED) })
+
+      await syncStripeBalanceTransactions(supabase, { ...CONNECTION, last_balance_txn_synced_at: CONNECTION.connected_at })
+
+      expect(vi.mocked(accountBalanceThrough)).toHaveBeenCalledWith(supabase, 'company-1', '1943', expect.anything())
+      // The account exists: nothing is made, on 1686 or anywhere.
+      expect(vi.mocked(ensureManualCashAccount)).not.toHaveBeenCalled()
+      expect(vi.mocked(ingestTransactions).mock.calls[0][4]).toMatchObject({
+        settlementAccount: '1943',
+        settlementCashAccountId: 'cash-stripe',
+      })
+      // The chosen account is in the chart already: 1686 is not seeded on its first run.
+      expect(vi.mocked(syncMappedAccounts)).not.toHaveBeenCalled()
+    })
+
+    it('stops when the account moved between its read and the ingest, keeping the cursor', async () => {
+      stubList([makeCharge()])
+      vi.mocked(ingestTransactions).mockRejectedValue(new Error('Ingest settlement account changed; read it again'))
+      const { supabase, cursorWrites } = createCaptureSupabase({ cash_accounts: Array.from({ length: 10 }, () => MOVED) })
+
+      await expect(syncStripeBalanceTransactions(supabase, { ...CONNECTION, last_balance_txn_synced_at: '2026-07-05T00:00:00.000Z' }))
+        .rejects.toThrow('Ingest settlement account changed')
+      expect(cursorWrites()).toEqual([])
+    })
+
+    it('stops instead of guessing 1686 when the cash accounts cannot be read', async () => {
+      stubList([makeCharge()])
+      const unreadable = { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }
+      const { supabase } = createCaptureSupabase({ cash_accounts: [unreadable] })
+
+      await expect(syncStripeBalanceTransactions(supabase, { ...CONNECTION })).rejects.toThrow('cash accounts unreadable')
+      expect(vi.mocked(ingestTransactions)).not.toHaveBeenCalled()
+      expect(vi.mocked(ensureManualCashAccount)).not.toHaveBeenCalled()
     })
   })
 

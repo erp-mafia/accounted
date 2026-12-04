@@ -4,6 +4,8 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { getStripe } from '@/lib/stripe/client'
 import { ingestTransactions } from '@/lib/transactions/ingest'
 import { ensureManualCashAccount } from '@/lib/cash-accounts/service'
+import { PROVIDER_BALANCE_ACCOUNT, PROVIDER_BALANCE_DEFAULT_LEDGER } from '@/lib/cash-accounts/provider-balance'
+import { providerBalanceLedger, readProviderBalanceAccount } from '@/lib/cash-accounts/provider-balance-read'
 import { syncMappedAccounts } from '@/lib/import/account-sync'
 import {
   connectionStartMs,
@@ -13,7 +15,7 @@ import {
 } from '@/lib/feed-sync/cursor-window'
 import { addDaysIso, stockholmWallTimeToUtc, todayIsoStockholm } from '@/lib/dates/iso'
 import { ISO_DATE_RE } from '@/lib/invariants'
-import { sumAccountBalance } from '@/lib/reconciliation/gl-balance'
+import { accountBalanceThrough } from '@/lib/bookkeeping/account-balance'
 import { createLogger, type Logger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { mapWithConcurrency } from '@/lib/concurrency'
@@ -32,10 +34,12 @@ const defaultLog = createLogger('stripe/transaction-sync')
  * bank feed.
  *
  * The Stripe balance becomes a cash account on ledger 1686 (Fordringar för
- * kontokort), and the account's balance transactions land in the transactions
- * inbox exactly like PSD2 bank rows: deduped on external_id, bound to the
- * cash account so booking settles against 1686, and categorized/booked by the
- * user through the normal flows. Nothing here auto-books.
+ * kontokort och kuponger), or on the account the company chose for it
+ * (stripeBalanceLedger), and the account's balance transactions land in the
+ * transactions inbox exactly like PSD2 bank rows: deduped on external_id,
+ * bound to the cash account so booking settles against its ledger account,
+ * and categorized/booked by the user through the normal flows. Nothing here
+ * auto-books.
  *
  * Row model (two-row gross+fee split): every balance transaction produces a
  * main row for its gross amount, plus a fee row (negative) when Stripe
@@ -73,12 +77,12 @@ const defaultLog = createLogger('stripe/transaction-sync')
  * Feed start (crm#1344): neither the connection moment nor a backfill day
  * may cut through the Stripe balance. Money Stripe paid out before the start
  * is in the bank and already booked from there; money still on the balance
- * is not, and the next payout carries it out against 1686. So the run from a
- * start reads that balance into the feed (planFetch) unless 1686 already
- * holds a balance in the ledger, in which case the books carry it and the
- * feed starts at Swedish midnight of the start day.
+ * is not, and the next payout carries it out against the balance's account.
+ * So the run from a start reads that balance into the feed (planFetch) unless
+ * that account already holds a balance in the ledger, in which case the books
+ * carry it and the feed starts at Swedish midnight of the start day.
  *
- * Currency (accounted#58 P1.10): the cash account on 1686 is kept in SEK, and
+ * Currency (accounted#58 P1.10): the balance's cash account is kept in SEK, and
  * a cash account has exactly one currency. A Stripe account can also hold
  * balances in other currencies; Stripe states each balance transaction in
  * the currency of its balance and gives no kronor value for it. Such a row
@@ -88,14 +92,28 @@ const defaultLog = createLogger('stripe/transaction-sync')
  * it in `foreignCurrency`.
  */
 
-/** BAS ledger account for the Stripe balance cash account. */
-export const STRIPE_LEDGER_ACCOUNT = '1686'
+/**
+ * BAS ledger account for the Stripe balance cash account, until the company
+ * chooses another one for it (stripeBalanceLedger).
+ */
+export const STRIPE_LEDGER_ACCOUNT = PROVIDER_BALANCE_DEFAULT_LEDGER
 /** Currency of the Stripe balance cash account; see "Currency" above. */
-const STRIPE_LEDGER_CURRENCY = 'SEK'
+const STRIPE_LEDGER_CURRENCY = PROVIDER_BALANCE_ACCOUNT.stripe.currency
 /** BAS 2026 name for 1686; used when creating the chart account. */
 const STRIPE_LEDGER_ACCOUNT_NAME = 'Fordringar för kontokort och kuponger'
 /** transactions.import_source for Stripe feed rows. */
 export const STRIPE_IMPORT_SOURCE = 'stripe'
+
+/**
+ * The ledger account the Stripe balance books on: the account the company
+ * chose for it, else 1686 (lib/cash-accounts/provider-balance.ts). The feed's
+ * cash account, the ledger its rows settle on, the start rule and the
+ * backfill's coverage all read it. Throws when the cash accounts cannot be
+ * read: rows bound to a guessed 1686 would split the balance again.
+ */
+export function stripeBalanceLedger(supabase: SupabaseClient, companyId: string): Promise<string> {
+  return providerBalanceLedger(supabase, companyId, 'stripe')
+}
 /** Cursor re-poll overlap; external_id dedup makes duplicates no-ops. */
 const CURSOR_OVERLAP_SECONDS = 24 * 60 * 60
 /** Balance transactions per ingest chunk (each maps to at most 2 rows). */
@@ -548,7 +566,7 @@ function managedPaymentsMarks(
 }
 
 /**
- * Whether a balance transaction can land on the SEK cash account on 1686:
+ * Whether a balance transaction can land on the balance's SEK cash account:
  * only one in SEK (see "Currency" in the header).
  */
 export function isLedgerCurrency(txn: Pick<BalanceTxnLike, 'currency'>): boolean {
@@ -742,15 +760,18 @@ async function lastPayoutPerCurrency(
  * callback seeded, or the day a backfill chose. A feed start must not cut
  * through the Stripe balance. Money Stripe paid out before it is in the bank
  * and booked from there; money still on the balance is not, and the next
- * payout takes it out against 1686: left out of the feed, that payout never
+ * payout takes it out against the balance's account (`balanceLedger`, 1686
+ * unless the company chose its own): left out of the feed, that payout never
  * adds up and the sales in it are never booked. So the balance at the start
  * has to reach the books exactly once:
- * - 1686 already has a balance in the ledger before the start day (kept by
- *   hand, imported, or an earlier connection): the books carry it, and the
- *   feed starts at Swedish midnight of the start day, as the panel promises.
- *   A failed ledger read takes this path too: it never reads more than the
- *   feed did before.
- * - 1686 is empty: the run also reads every transaction that was still on
+ * - that account already has a balance in the ledger at the end of the day
+ *   before the start day (kept by hand, imported, or an earlier connection;
+ *   read as the balance sheet reads it, from its latest ingående balans, so a
+ *   chosen account with imported years is not summed once per year): the
+ *   books carry it, and the feed starts at Swedish midnight of the start day,
+ *   as the panel promises. A failed ledger read takes this path too: it never
+ *   reads more than the feed did before.
+ * - it is empty: the run also reads every transaction that was still on
  *   the balance at the start, i.e. made payable after the last payout before
  *   it, and never an earlier payout itself.
  * Either way, what the run reads before the feed start is one window
@@ -764,6 +785,7 @@ export async function planFetch(
   connection: StripeConnection,
   stripe: Pick<Stripe, 'payouts'>,
   requestOptions: Stripe.RequestOptions,
+  balanceLedger: string,
   log: Logger = defaultLog,
   deadlineMs?: number,
 ): Promise<FetchPlan | null> {
@@ -787,12 +809,17 @@ export async function planFetch(
     keep: keepAll,
   }
 
-  const ledgerBalance = await sumAccountBalance(
-    supabase,
-    connection.company_id,
-    STRIPE_LEDGER_ACCOUNT,
-    { beforeDate: startDay },
-  )
+  let ledgerBalance: number | null
+  try {
+    ledgerBalance = await accountBalanceThrough(supabase, connection.company_id, balanceLedger, addDaysIso(startDay, -1))
+  } catch (err) {
+    // The ingående balans could not be read: a failed read, as above.
+    log.warn('ledger balance unreadable; the feed starts at the start day', {
+      connectionId: connection.id,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    ledgerBalance = null
+  }
   if (ledgerBalance === null || ledgerBalance !== 0) return fromStartDay
 
   if (deadlineMs !== undefined && Date.now() >= deadlineMs) return null
@@ -826,25 +853,35 @@ export async function planFetch(
 }
 
 /**
- * Make sure the Stripe balance cash account exists (ledger 1686, source
- * manual so a later remap/promotion follows the normal cash-account rules)
- * and, on the first run, that 1686 exists in the chart of accounts: the
- * booking dialog and AccountPicker only list chart accounts.
+ * The Stripe balance cash account a batch of rows settles on, its id and its
+ * number: the account the company chose, else the one the feed made on 1686,
+ * made now when there is none (source manual so a later remap/promotion
+ * follows the normal cash-account rules). With `seedChart`, on a first run
+ * that books on 1686, also makes sure 1686 is in the chart of accounts: the
+ * booking dialog and AccountPicker only list chart accounts. An account the
+ * company chose is in the chart already: the change that chose it put it
+ * there. Read for every batch: the account can move between two.
  */
-async function ensureStripeBalanceAccount(
+async function stripeBalanceCashAccount(
   supabase: SupabaseClient,
   connection: StripeConnection,
-  firstRun: boolean,
+  seedChart: boolean,
   log: Logger,
-): Promise<void> {
-  await ensureManualCashAccount(
-    supabase,
-    connection.company_id,
-    STRIPE_LEDGER_ACCOUNT,
-    STRIPE_LEDGER_CURRENCY,
-    'Stripe-saldo',
-  )
-  if (firstRun) {
+): Promise<{ id: string; ledger: string }> {
+  const chosen = await readProviderBalanceAccount(supabase, connection.company_id, 'stripe')
+  const account = chosen
+    ? { id: chosen.id, ledger: chosen.ledger_account }
+    : {
+        id: await ensureManualCashAccount(
+          supabase,
+          connection.company_id,
+          STRIPE_LEDGER_ACCOUNT,
+          STRIPE_LEDGER_CURRENCY,
+          PROVIDER_BALANCE_ACCOUNT.stripe.name,
+        ),
+        ledger: STRIPE_LEDGER_ACCOUNT,
+      }
+  if (seedChart && account.ledger === STRIPE_LEDGER_ACCOUNT) {
     const sync = await syncMappedAccounts(
       supabase,
       connection.company_id,
@@ -872,6 +909,7 @@ async function ensureStripeBalanceAccount(
       })
     }
   }
+  return account
 }
 
 export interface SyncOptions {
@@ -945,7 +983,8 @@ export async function syncStripeBalanceTransactions(
 
   let plan: FetchPlan | null
   try {
-    plan = await planFetch(supabase, connection, stripe, requestOptions, log, stopAtMs)
+    const balanceLedger = await stripeBalanceLedger(supabase, connection.company_id)
+    plan = await planFetch(supabase, connection, stripe, requestOptions, balanceLedger, log, stopAtMs)
   } catch (err) {
     return endIfRevoked(err)
   }
@@ -960,7 +999,7 @@ export async function syncStripeBalanceTransactions(
   // Earliest chunk with a row that failed to insert; the cursor never passes
   // it, as in the webshop order syncs.
   let failureFloorMs = Number.POSITIVE_INFINITY
-  // Whether the 1686 cash account is ensured this run. A first run moves no
+  // Whether the balance's cash account is ensured this run. A first run moves no
   // cursor before that: the cursor passing the connection moment is what
   // ends the one-time chart setup, which only an imported row needs.
   let accountReady = false
@@ -1045,12 +1084,24 @@ export async function syncStripeBalanceTransactions(
     // ingest calls (a chunk boundary, a later run), the second must not be
     // dropped as a copy of the first.
     if (rows.length > 0) {
+      // Read for each chunk, not once a run: the account can be moved to
+      // another number while a run is under way (the panel's "Synka nu" and
+      // its account choice sit side by side). Ingest refuses the chunk when
+      // the number no longer names the account read here, so no row binds to
+      // no account: the run stops, its cursor stays, and the next run reads
+      // the chunk again on the account's new number.
+      const balance = await stripeBalanceCashAccount(supabase, connection, false, log)
       const result = await ingestTransactions(
         supabase,
         connection.company_id,
         connection.user_id,
         rows,
-        { settlementAccount: STRIPE_LEDGER_ACCOUNT, skipAutoCategorization: true, stableExternalIds: true },
+        {
+          settlementAccount: balance.ledger,
+          settlementCashAccountId: balance.id,
+          skipAutoCategorization: true,
+          stableExternalIds: true,
+        },
       )
       summary.imported += result.imported
       summary.duplicates += result.duplicates
@@ -1077,7 +1128,7 @@ export async function syncStripeBalanceTransactions(
   const ingestWindow = async (txns: BalanceTxnLike[]): Promise<boolean> => {
     if (txns.length === 0) return true
     if (!accountReady) {
-      await ensureStripeBalanceAccount(supabase, connection, firstRun, log)
+      await stripeBalanceCashAccount(supabase, connection, firstRun, log)
       accountReady = true
     }
     summary.fetched += txns.length
