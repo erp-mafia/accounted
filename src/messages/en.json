@@ -15255,6 +15255,7 @@
     "bank_export_lansforsakringar": "The transactions as CSV, or the account statements as Excel files (.xls), one file per month.",
     "bank_export_mynt": "Log in → Accounting & Export → Ready for Export → add the expenses to a report → download the report (CSV or Excel)",
     "bank_export_paypal": "Log in at paypal.com → Reports → Activity download → All transactions, CSV → download. Every currency comes in the same file.",
+    "bank_export_pleo": "In Pleo: Settings → Accounting → Create your own format: One line, CSV or Excel, the columns Settled date, Settled amount, Settled currency and Merchant name (Note and Expense ID too if you like), and expenses as negative, as Pleo has them by default. Then export the expenses in that format.",
     "csv_data_title": "CSV or Excel",
     "csv_data_description": "Opening balances, customers, suppliers and articles",
     "csv_chip_opening_balances": "Opening balances",

@@ -15255,6 +15255,7 @@
     "bank_export_lansforsakringar": "Transaktionerna som CSV, eller kontoutdragen som Excel-filer (.xls), en fil per månad.",
     "bank_export_mynt": "Logga in → Bokföring & Export → Redo för Export → lägg utläggen i en rapport → ladda ner rapporten (CSV eller Excel)",
     "bank_export_paypal": "Logga in på paypal.com → Rapporter → Aktivitetsrapport (Activity download) → Alla transaktioner, CSV → ladda ner. Alla valutor kommer i samma fil.",
+    "bank_export_pleo": "I Pleo: Settings → Accounting → Create your own format: One line, CSV eller Excel, kolumnerna Settled date, Settled amount, Settled currency och Merchant name (gärna även Note och Expense ID) och utgifterna som minus, som Pleo gör från början. Exportera sedan utgifterna i det formatet.",
     "csv_data_title": "CSV eller Excel",
     "csv_data_description": "Ingående balanser, kunder, leverantörer och artiklar",
     "csv_chip_opening_balances": "Ingående balanser",
