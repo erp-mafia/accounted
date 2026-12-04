@@ -953,9 +953,10 @@ function isMissingTable(error: { code?: string } | null | undefined): boolean {
  * self-assessed moms (reverse_charge_deduction_share, ML 2023:200 13 kap.
  * 29 §). Then the output moms in rutor 30-32 is above the input moms on
  * 2645/2647 by design, and the checks do not read that as moms forgotten
- * (VatDeclaration.rcDeductionShareStated). One indexed read, at most one row.
- * A failed read answers false: the checks then judge the period as they did
- * before shares existed.
+ * (VatDeclaration.rcDeductionShareStated). Read only when rutor 30-32 exceed
+ * that input, over the period's reverse-charge invoices alone. A failed read
+ * answers false: the checks then judge the period as they did before shares
+ * existed.
  */
 export async function fetchRcDeductionShareStated(
   supabase: SupabaseClient,
@@ -963,20 +964,34 @@ export async function fetchRcDeductionShareStated(
   start: string,
   end: string,
 ): Promise<boolean> {
+  type Row = { id: string; supplier_invoice_items: Array<{ reverse_charge_deduction_share: number | string | null }> | null }
+  const states = (rows: Row[]) => rows.some((row) => (row.supplier_invoice_items ?? []).some((item) => item.reverse_charge_deduction_share != null))
   try {
-    const { data, error } = await supabase
-      .from('supplier_invoices')
-      .select('id, supplier_invoice_items!inner(id)')
-      .eq('company_id', companyId)
-      .eq('reverse_charge', true)
-      .not('supplier_invoice_items.reverse_charge_deduction_share', 'is', null)
-      .or(`and(invoice_date.gte.${start},invoice_date.lte.${end}),and(paid_at.gte.${start},paid_at.lte.${end}T23:59:59.999Z)`)
-      .limit(1)
-    if (error) {
-      log.warn('reverse-charge deduction share read failed; the checks judge the period without it', { companyId, error: error.message })
-      return false
-    }
-    return (data ?? []).length > 0
+    // Dated in the period (the registration), or paid in it (kontantmetoden).
+    const dated = await fetchAllRows<Row>(({ from, to }) =>
+      supabase
+        .from('supplier_invoices')
+        .select('id, supplier_invoice_items(reverse_charge_deduction_share)')
+        .eq('company_id', companyId)
+        .eq('reverse_charge', true)
+        .gte('invoice_date', start)
+        .lte('invoice_date', end)
+        .order('id', { ascending: true })
+        .range(from, to),
+    )
+    if (states(dated)) return true
+    const paid = await fetchAllRows<Row>(({ from, to }) =>
+      supabase
+        .from('supplier_invoices')
+        .select('id, supplier_invoice_items(reverse_charge_deduction_share)')
+        .eq('company_id', companyId)
+        .eq('reverse_charge', true)
+        .gte('paid_at', start)
+        .lte('paid_at', `${end}T23:59:59.999Z`)
+        .order('id', { ascending: true })
+        .range(from, to),
+    )
+    return states(paid)
   } catch (err) {
     log.warn('reverse-charge deduction share read failed; the checks judge the period without it', {
       companyId,
