@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { hasActiveCreditNote, invoiceDocumentRefusal } from '../invoice-document-refusal'
+import { creditedInFull, invoiceDocumentRefusal } from '../invoice-document-refusal'
 
 describe('invoiceDocumentRefusal', () => {
   it('lets a faktura with no credit note through', () => {
@@ -28,11 +28,32 @@ describe('invoiceDocumentRefusal', () => {
   })
 })
 
-describe('hasActiveCreditNote', () => {
+describe('creditedInFull', () => {
   it('does not count a cancelled or half-created credit note', () => {
-    expect(hasActiveCreditNote({ credit_notes: [{ status: 'cancelled', creation_complete: true }] })).toBe(false)
-    expect(hasActiveCreditNote({ credit_notes: [{ status: 'draft', creation_complete: false }] })).toBe(false)
-    expect(hasActiveCreditNote({ credit_notes: null })).toBe(false)
+    expect(creditedInFull({ total: 1000, credit_notes: [{ status: 'cancelled', creation_complete: true, total: -1000 }] })).toBe(false)
+    expect(creditedInFull({ total: 1000, credit_notes: [{ status: 'draft', creation_complete: false, total: -1000 }] })).toBe(false)
+    expect(creditedInFull({ total: 1000, credit_notes: null })).toBe(false)
+  })
+
+  it('leaves an invoice a partial credit took part of open for payment', () => {
+    const partly = { document_type: 'invoice', total: 1250, credit_notes: [{ status: 'sent', creation_complete: true, total: -500 }] }
+    expect(creditedInFull(partly)).toBe(false)
+    expect(invoiceDocumentRefusal(partly)).toBeNull()
+  })
+
+  it('refuses an invoice two partial credits cover in full', () => {
+    const covered = {
+      total: 1250,
+      credit_notes: [
+        { status: 'sent', creation_complete: true, total: -500 },
+        { status: 'sent', creation_complete: true, total: '-750' },
+      ],
+    }
+    expect(invoiceDocumentRefusal(covered)).toEqual({ code: 'MATCH_INVOICE_CREDIT_NOTE', details: { reason: 'active_credit_note' } })
+  })
+
+  it('reads a credit note whose total was not read as a full one', () => {
+    expect(creditedInFull({ total: 1250, credit_notes: [{ status: 'sent', creation_complete: true }] })).toBe(true)
   })
 })
 

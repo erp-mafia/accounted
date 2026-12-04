@@ -59,6 +59,23 @@ describe('invoiceAmountDue', () => {
     expect(invoiceAmountDue(partly, company)).toBe(7500)
   })
 
+  it('is the open amount on a partly credited invoice: autogiro, Stripe, Swish and bank QR ask for what is left', () => {
+    // 12 500 sent, 2 500 credited by a partial credit note: 10 000 open, nothing paid.
+    const credited = makeInvoice({ status: 'sent', total: 12500, paid_amount: 0, remaining_amount: 10000 })
+    expect(invoiceAmountDue(credited, company)).toBe(10000)
+    expect(invoiceAmountDue({ ...credited, status: 'overdue' }, company)).toBe(10000)
+  })
+
+  it('keeps öresavrundning on an invoice nothing credited: remaining_amount holds the exact total', () => {
+    const rounded = makeInvoice({ status: 'sent', total: 1250.49, paid_amount: 0, remaining_amount: 1250.49 })
+    expect(invoiceAmountDue(rounded, company)).toBe(1250)
+  })
+
+  it('reads a draft from its total: its remaining_amount is not rewritten when it is edited', () => {
+    const edited = makeInvoice({ status: 'draft', total: 4312.5, paid_amount: 0, remaining_amount: 1250 })
+    expect(invoiceAmountDue(edited, { ore_rounding: false })).toBe(4312.5)
+  })
+
   it('falls back to "Att betala" minus what was paid when the row has no remaining_amount', () => {
     const partly = makeInvoice({
       status: 'partially_paid',

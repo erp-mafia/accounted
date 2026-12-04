@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 // Whether a credit note is active: mocked so it takes no slot in the Supabase
 // mock; the read is pinned by lib/invoices/__tests__/active-credit-note.test.ts.
 const { mockHasActiveCreditNote } = vi.hoisted(() => ({ mockHasActiveCreditNote: vi.fn(async (..._args: unknown[]) => false) }))
-vi.mock('@/lib/invoices/active-credit-note', () => ({ invoiceHasActiveCreditNote: mockHasActiveCreditNote }))
+vi.mock('@/lib/invoices/active-credit-note', () => ({ invoiceCreditedInFull: mockHasActiveCreditNote }))
 
 // The sale-first rule (defer_invoice_booking) has its own suites
 // (lib/invoices/__tests__/sale-first.test.ts and the deferred-door tests);
@@ -402,6 +402,9 @@ describe('settleInvoicePayment', () => {
       // paid_amount still 500, within the half-öre band.
       expect(findCalls('invoices', 'gt')).toEqual([['paid_amount', 500 - ORE_TOLERANCE]])
       expect(findCalls('invoices', 'lt')).toEqual([['paid_amount', 500 + ORE_TOLERANCE]])
+      // And its remaining_amount the one the plan read: a partial credit in
+      // between also loses this write rather than being overwritten.
+      expect(findCalls('invoices', 'eq')).toContainEqual(['remaining_amount', 750])
       expect(findCalls('invoice_payments', 'delete')).toHaveLength(1)
       expect(vi.mocked(cancelOrphanedPaymentEntry)).toHaveBeenCalledWith(
         expect.anything(),

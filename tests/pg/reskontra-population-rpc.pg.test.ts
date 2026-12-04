@@ -29,6 +29,7 @@ import { generateSupplierLedger } from '@/lib/reports/supplier-ledger'
 import { fetchInvoiceRegisterCoverage, hasPreRegisterArInPeriod } from '@/lib/reports/invoice-register-coverage'
 import { aggregateTopSuppliers, fetchPaymentDaysInRange, fetchTopSupplierInvoices } from '@/lib/reports/kpi'
 import {
+  createReskontraClient,
   portArLedgerInvoices,
   portKpiSupplierInvoices,
   portPaidInvoiceDays,
@@ -415,6 +416,83 @@ describe('get_ar_ledger_invoices: the kundreskontra reads the same as its plain 
     const stranger = await insertAuthUser()
     const rows = (await sqlClient(stranger).rpc('get_ar_ledger_invoices', { p_company_id: s.companyId })).data
     expect(rows).toEqual([])
+  })
+})
+
+/** A kreditfaktura of part of `originalId`, issued with its own verifikat. */
+async function insertPartialCreditNote(
+  s: Seeded,
+  c: { id: string; customerId: string; number: string; originalId: string; total: number; status?: string },
+): Promise<void> {
+  const voucher = await insertPostedJournalEntry({
+    userId: s.userId, companyId: s.companyId, fiscalPeriodId: s.fiscalPeriodId, entryDate: '2026-04-01',
+    sourceType: 'credit_note',
+    lines: [
+      { accountNumber: '3001', debitAmount: -c.total, creditAmount: 0 },
+      { accountNumber: '1510', debitAmount: 0, creditAmount: -c.total },
+    ],
+  })
+  await getPool().query(
+    `INSERT INTO public.invoices
+       (id, user_id, company_id, customer_id, invoice_number, invoice_date, due_date, currency,
+        subtotal, vat_amount, total, vat_treatment, vat_rate, status, paid_amount, journal_entry_id,
+        document_type, credited_invoice_id)
+     VALUES ($1, $2, $3, $4, $5, '2026-04-01', '2026-04-01', 'SEK', $6, 0, $6, 'standard_25', 25, $7, 0, $8,
+             'invoice', $9)`,
+    [c.id, s.userId, s.companyId, c.customerId, c.number, c.total, c.status ?? 'sent', voucher, c.originalId],
+  )
+}
+
+/**
+ * Partial credits (20261204001500): paid_amount is money only, so an invoice
+ * credited in part and paid for the rest is 'paid' with its credited part
+ * open beside its open credit note.
+ */
+async function seedPartialCredits() {
+  const s = await seedCompany()
+  const id = idFactory()
+  const cust = await insertCustomer(s, randomUUID(), 'Kund F AB')
+  // 1 250, 400 credited, the 850 left paid: nothing open.
+  await insertInvoice(s, { id: id(1), customerId: cust, number: '101', status: 'paid', total: 1250, paid: 850, paidAt: '2026-04-10T10:00:00Z' })
+  await insertPayment(s, { id: id(51), invoiceId: id(1), date: '2026-04-10', amount: 850 })
+  await insertPartialCreditNote(s, { id: id(2), customerId: cust, number: 'KR-101-1', originalId: id(1), total: -400 })
+  // 1 000, 250 credited, nothing paid: 750 open.
+  await insertInvoice(s, { id: id(3), customerId: cust, number: '102', status: 'sent', total: 1000, dueDate: '2026-12-31' })
+  await insertPartialCreditNote(s, { id: id(4), customerId: cust, number: 'KR-102-1', originalId: id(3), total: -250 })
+  // 500 paid in full, its credit note cancelled: stays out of the live read.
+  await insertInvoice(s, { id: id(5), customerId: cust, number: '103', status: 'paid', total: 500, paid: 500, paidAt: '2026-03-10T10:00:00Z' })
+  await insertPayment(s, { id: id(52), invoiceId: id(5), date: '2026-03-10', amount: 500 })
+  await insertPartialCreditNote(s, { id: id(6), customerId: cust, number: 'KR-103-1', originalId: id(5), total: -100, status: 'cancelled' })
+  return { s, id, cust }
+}
+
+describe('get_ar_ledger_invoices after a partial credit', () => {
+  it('returns a paid original its open credit note stands against, and leaves one with a cancelled credit note out', async () => {
+    const { s, id } = await seedPartialCredits()
+    const rows = (await sqlClient(s.userId).rpc('get_ar_ledger_invoices', { p_company_id: s.companyId })).data as Array<{ id: string }>
+    const ids = rows.map((r) => r.id)
+    expect(ids).toEqual(expect.arrayContaining([id(1), id(2), id(3), id(4)]))
+    expect(ids).not.toContain(id(5))
+    expect(ids).not.toContain(id(6))
+  })
+
+  it('nets each partial credit against its original: the customer owes what was neither credited nor paid', async () => {
+    const { s, cust } = await seedPartialCredits()
+    const tables = await loadTables(s.companyId)
+    // The ledger's one table read (each credit note's original) over the same rows.
+    const reads = createReskontraClient(() => tables).supabase
+    const viaSqlClient = { rpc: sqlClient(s.userId).rpc, from: reads.from } as unknown as SupabaseClient
+
+    const live = await generateARLedger(viaSqlClient, s.companyId, undefined, { strict: true })
+    const entry = live.entries.find((e) => e.customer_id === cust)
+    // 1 250 - 850 - 400 = 0, and 1 000 - 250 = 750.
+    expect(entry?.total_outstanding).toBe(750)
+
+    for (const asOf of [undefined, '2026-04-05', '2026-06-30']) {
+      const viaSql = await generateARLedger(viaSqlClient, s.companyId, asOf, { strict: true })
+      const viaPort = await generateARLedger(reads, s.companyId, asOf, { strict: true })
+      expect({ asOf, ledger: viaSql }).toEqual({ asOf, ledger: viaPort })
+    }
   })
 })
 
