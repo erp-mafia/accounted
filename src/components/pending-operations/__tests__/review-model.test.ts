@@ -151,6 +151,13 @@ describe('headlineAmount', () => {
     expect(headlineAmount(op({ operation_type: 'create_customer', preview_data: { name: 'A' } }))).toBeNull()
   })
 
+  it("is null for a batch's sum across currencies, never for rows that state no currency", () => {
+    const lines = [{ amount: 100, currency: 'SEK' }, { amount: 200, currency: 'EUR' }]
+    expect(headlineAmount(op({ preview_data: { total_amount: 300, currency: 'SEK', lines } }))).toBeNull()
+    expect(headlineAmount(op({ preview_data: { total_amount: 100, currency: 'SEK', lines: lines.slice(0, 1) } }))).toEqual({ value: 100, currency: 'SEK' })
+    expect(headlineAmount(op({ preview_data: { total_amount: 3000, lines: VOUCHER_LINES } }))).toEqual({ value: 3000, currency: 'SEK' })
+  })
+
   it('is null for a pairing of documents with verifikat: its total counts files, not kronor', () => {
     const preview = {
       total: 2,

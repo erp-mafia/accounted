@@ -362,11 +362,29 @@ const HEADLINE_KEYS = ['total', 'amount', 'transaction_amount', 'payment_amount'
 const NO_AMOUNT_TYPES: ReadonlySet<string> = new Set(['link_documents_to_vouchers'])
 
 /**
+ * Whether every line of a staged batch is in the currency its preview names.
+ * A batch's total_amount adds its lines' amounts whatever their currency
+ * (lib/payments/orders/prepare.ts adds a payment abroad to the kronor ones),
+ * so it is an amount only when this holds: the review's head and the batch's
+ * own list (SupplierPayeeList) state the total only then. A line that names
+ * no currency says nothing against it.
+ */
+export function batchInOneCurrency(previewData: unknown): boolean {
+  const data = record(previewData)
+  if (!Array.isArray(data.lines)) return true
+  return data.lines.every((line) => {
+    const currency = record(line).currency
+    return currency === undefined || currency === null || currency === data.currency
+  })
+}
+
+/**
  * The headline number of a proposal: the amount its preview states, else the
  * debit total of the verifikat it posts (always SEK). Null when it names no
- * amount (a new customer, a pairing of documents). `currency` is null when the
- * preview names some other field's currency only: the figure then shows
- * without a unit.
+ * amount (a new customer, a pairing of documents), and when the sum of a batch
+ * would add up amounts in more than one currency (batchInOneCurrency): each
+ * line states its own. `currency` is null when the preview names some other
+ * field's currency only: the figure then shows without a unit.
  */
 export function headlineAmount(
   op: Pick<PendingOperation, 'preview_data'> & Partial<Pick<PendingOperation, 'operation_type'>>,
@@ -375,7 +393,9 @@ export function headlineAmount(
   const data = record(op.preview_data)
   for (const key of HEADLINE_KEYS) {
     const value = finite(data[key])
-    if (value !== null) return { value, currency: currencyForField(key, data) }
+    if (value === null) continue
+    if (key === 'total_amount' && !batchInOneCurrency(data)) return null
+    return { value, currency: currencyForField(key, data) }
   }
   const stated = finite(data.total_debit)
   if (stated !== null) return { value: stated, currency: 'SEK' }
