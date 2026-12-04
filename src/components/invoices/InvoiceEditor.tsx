@@ -873,14 +873,19 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   useEffect(() => {
     articlesRef.current = articles
   }, [articles])
-  // The lines as the rate plans read them: each with its article's type (vara
-  // or tjänst) beside its deduction, so a snap to a customer whose services
-  // are supplied abroad leaves goods and ROT/RUT lines on their rate.
+  // A line's article type (vara or tjänst) for the rate plans. An article the
+  // list does not hold (inactive, or not loaded yet) counts as goods, so its
+  // line keeps its rate rather than drop to the 0 % of services supplied
+  // abroad (lineMayBeSuppliedAbroad).
+  const articleTypeOf = (articleId: string | null | undefined): 'vara' | 'tjanst' | null => {
+    if (!articleId) return null
+    return articlesRef.current.find((article) => article.id === articleId)?.type ?? 'vara'
+  }
+  // The lines as the rate plans read them: each with its article's type beside
+  // its deduction, so a snap to a customer whose services are supplied abroad
+  // leaves goods and ROT/RUT lines on their rate.
   const withArticleTypes = <T extends { article_id?: string | null }>(items: T[] | undefined) =>
-    (items ?? []).map((item) => ({
-      ...item,
-      article_type: articlesRef.current.find((article) => article.id === item?.article_id)?.type ?? null,
-    }))
+    (items ?? []).map((item) => ({ ...item, article_type: articleTypeOf(item?.article_id) }))
   const [savingArticleIndex, setSavingArticleIndex] = useState<number | null>(null)
   // Active balance-sheet, revenue and interest-income accounts (PH 246) for
   // the optional per-line posting override, plus which rows show that picker.
@@ -1302,6 +1307,8 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     }
     const a = articles.find((x) => x.id === articleId)
     if (!a) return
+    // The line as it was before this pick, for the rate below.
+    const before = getValues(`items.${index}`)
     setValue(`items.${index}.article_id`, a.id, { shouldDirty: true })
     // The English benämning on an invoice to an English-language customer.
     setValue(`items.${index}.description`, articleLineName(a, documentLanguageOf(selectedCustomer)), {
@@ -1327,9 +1334,17 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       article_type: a.type ?? null,
       deduction_type: articleDeduction,
     })
+    // A line still on the default of what it was (a goods line on 25 %, a
+    // service line on the services' 0 %) moves to the default of what it
+    // becomes; a rate the user chose stays.
+    const previousPlan = resolveLineVatRatesFor(selectedCustomer, vatPlanOverride, {
+      article_type: articleTypeOf(before?.article_id),
+      deduction_type: before?.deduction_type ?? null,
+    })
+    const inheritedRate = (before?.vat_rate ?? previousPlan.defaultRate) === previousPlan.defaultRate
     if (!linePlan.hasSingleDefault && linePlan.defaultRates.some((r) => r.rate === a.vat_rate)) {
       setValue(`items.${index}.vat_rate`, a.vat_rate, { shouldValidate: true, shouldDirty: true })
-    } else if (linePlan.defaultRate !== vatRatePlan.defaultRate) {
+    } else if (linePlan.defaultRate !== previousPlan.defaultRate && inheritedRate) {
       setValue(`items.${index}.vat_rate`, linePlan.defaultRate, { shouldValidate: true, shouldDirty: true })
     }
     // The account override rides along regardless of rate; the engine ignores it
@@ -1419,7 +1434,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     // domestic default.
     if (next !== null && item?.vat_rate === vatRatePlan.defaultRate) {
       const linePlan = resolveLineVatRatesFor(selectedCustomer, vatPlanOverride, {
-        article_type: articlesRef.current.find((article) => article.id === item?.article_id)?.type ?? null,
+        article_type: articleTypeOf(item?.article_id),
         deduction_type: next,
       })
       if (linePlan.defaultRate !== vatRatePlan.defaultRate) {
