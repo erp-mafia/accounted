@@ -25,6 +25,7 @@ describe('Inkorg row status', () => {
 
   it('a row that deviates keeps its chip', () => {
     expect(source).toMatch(/status\.kind === 'looks_paid' \? \(\s*<Badge variant="warning">/)
+    expect(source).toMatch(/status\.kind === 'maybe_paid' \? \(\s*<Badge variant="secondary">\{t\('status_maybe_paid'\)\}/)
     expect(source).toMatch(/status\.kind === 'unreadable' \? \(\s*<Badge variant="destructive">/)
   })
 })

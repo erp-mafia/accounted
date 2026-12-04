@@ -12,6 +12,8 @@
  * A list question is sent only when all of this holds (sendListQuestion):
  *   - the question list is switched on for the question's company, the
  *     company is not archived, and the question is open;
+ *   - the company said yes to the agent's questions (an owner or admin, on
+ *     Hem or under Datadelning och AI; src/lib/questions/consent.ts);
  *   - the person is owner, admin or member of that company;
  *   - their phone link is active and not paused, and they have not turned
  *     the questions off (questions_off_at, the chat words "inga frågor" or
@@ -28,11 +30,11 @@
  * The conversation does not have to be routed to the question's company.
  *
  * Which question (nextQuestionFor): the open questions of every company the
- * person keeps the books of, those of the company the conversation is routed
- * to (routing.ts) first when there is one, then the rest, the oldest first,
- * leaving out what expired in this conversation. A person who keeps the
- * books of more than one company gets the company's name on the first line
- * of the message.
+ * person keeps the books of that said yes, those of the company the
+ * conversation is routed to (routing.ts) first when there is one, then the
+ * rest, the oldest first, leaving out what expired in this conversation. A
+ * person who keeps the books of more than one company gets the company's name
+ * on the first line of the message.
  *
  * Four moments: a question is filed (offerFiledListQuestion); a burst of
  * receipts has its ack and its own questions are done
@@ -93,6 +95,7 @@ import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { APP_ANSWER_MAX, WHATSAPP_DOOR, answerAsPerson, closeAsPerson } from '@/lib/questions/app-answer'
 import { listOpenQuestionsAcross, type OpenQuestionOfCompany } from '@/lib/questions/list'
 import { hasReplyReader, readReply, type ReplyReading } from '@/lib/questions/reply-reader'
+import { companiesAllowingAgentQuestions } from '@/lib/questions/consent'
 import { readQuestionRow, toQuestion } from '@/lib/questions/rows'
 import { QUESTION_LIMITS, type CompanyQuestion } from '@/lib/questions/types'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
@@ -275,6 +278,22 @@ async function keepsTheBooks(supabase: SupabaseClient, userId: string, companyId
   return isBookkeepingWriterRole((data as { role?: string | null } | null)?.role)
 }
 
+/**
+ * Whether the company said yes to the agent's questions, with the question
+ * list switched on for it (lib/questions/consent.ts). A read that fails is no.
+ */
+async function companySaidYes(supabase: SupabaseClient, companyId: string): Promise<boolean> {
+  try {
+    return (await companiesAllowingAgentQuestions(supabase, [companyId])).has(companyId)
+  } catch (err: unknown) {
+    log.warn('the answer to the agent questions could not be read', {
+      companyId,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return false
+  }
+}
+
 /** A company the person keeps the books of. */
 interface BookkeptCompany {
   id: string
@@ -407,6 +426,7 @@ export async function sendListQuestion(supabase: SupabaseClient, args: SendListQ
   if (!isCompanyQuestionsEnabled(companyId) || question.status !== 'open') return 'not_sent'
   if (!conversationTakesListQuestion(conversation, link, { usesBurstSlot, now })) return 'not_sent'
   if ((await keepsTheBooks(supabase, link.user_id, companyId)) !== true) return 'not_sent'
+  if (!(await companySaidYes(supabase, companyId))) return 'not_sent'
   const to = linkRecipient(link)
   if (!to) return 'not_sent'
 
@@ -509,9 +529,10 @@ function routedFirst(open: readonly OpenQuestionOfCompany[], routedCompanyId: st
 /**
  * The next question for the person, or null when there is none. Taken from
  * the companies they keep the books of that have the question list switched
- * on: with `scope` 'all' from every one of them, the routed company's first,
- * with 'routed' from the routed company alone. A question that expired in
- * this conversation, or sits expired in its slot, is passed by.
+ * on and said yes to the agent's questions: with `scope` 'all' from every one
+ * of them, the routed company's first, with 'routed' from the routed company
+ * alone. A question that expired in this conversation, or sits expired in its
+ * slot, is passed by.
  */
 async function nextQuestionFor(
   supabase: SupabaseClient,
@@ -521,7 +542,11 @@ async function nextQuestionFor(
   now: Date,
 ): Promise<NextQuestion | null> {
   const companies = await bookkeptCompanies(supabase, link.user_id)
-  const withList = companies.filter((company) => isCompanyQuestionsEnabled(company.id))
+  const asking = await companiesAllowingAgentQuestions(
+    supabase,
+    companies.map((company) => company.id),
+  )
+  const withList = companies.filter((company) => asking.has(company.id))
   if (withList.length === 0) return null
 
   // With one company to choose from and no restriction to the routed one, the routing decides nothing.
@@ -660,14 +685,19 @@ export function offerListQuestionOnText(supabase: SupabaseClient, conversationId
 
 /**
  * Whether the question list can reach the person in the chat: it is
- * switched on for a company they keep the books of. Whether their questions
- * are off is not read here. Reads nothing while the list is switched on for
- * nobody; throws when the memberships cannot be read.
+ * switched on for a company they keep the books of that said yes to the
+ * agent's questions. Whether their questions are off is not read here. Reads
+ * nothing while the list is switched on for nobody; throws when the
+ * memberships or the answers cannot be read.
  */
 export async function listQuestionsReachPerson(supabase: SupabaseClient, userId: string): Promise<boolean> {
   if (listIsOnForNobody()) return false
   const companies = await bookkeptCompanies(supabase, userId)
-  return companies.some((company) => isCompanyQuestionsEnabled(company.id))
+  const asking = await companiesAllowingAgentQuestions(
+    supabase,
+    companies.map((company) => company.id),
+  )
+  return asking.size > 0
 }
 
 /** The active, unpaused links with the questions on of the company's members with a bookkeeping role. */
@@ -703,7 +733,8 @@ async function bookkeeperLinks(supabase: SupabaseClient, companyId: string): Pro
 /**
  * A question was filed for the company. It is sent to every member the
  * conditions hold for, whatever company their conversation is routed to;
- * whoever answers first ends it for the others. Never throws.
+ * whoever answers first ends it for the others. Nothing is read for a company
+ * that has not said yes. Never throws.
  */
 export async function offerFiledListQuestion(
   supabase: SupabaseClient,
@@ -711,6 +742,7 @@ export async function offerFiledListQuestion(
 ): Promise<void> {
   try {
     if (!isCompanyQuestionsEnabled(filed.companyId)) return
+    if (!(await companiesAllowingAgentQuestions(supabase, [filed.companyId])).has(filed.companyId)) return
     const links = await bookkeeperLinks(supabase, filed.companyId)
     if (links.length === 0) return
 

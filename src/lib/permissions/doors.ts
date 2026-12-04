@@ -650,6 +650,8 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     '/api/settings/collections': SETTINGS,
     '/api/settings/data-sharing': SETTINGS,
     '/api/settings/agent-memory': SETTINGS,
+    // Whether Accounted's question agent may ask the company (lib/questions/consent.ts).
+    '/api/settings/agent-questions': SETTINGS,
     '/api/settings/skattekonto-account': SETTINGS,
     'POST /api/settings/skattekonto-account/transfer-draft': PAYMENTS,
     '/api/settings/booking-templates': BOOK_RECORD,
@@ -863,6 +865,8 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     'DELETE /api/extensions/ext/mail/connections': READER_HOUSE,
     '/api/extensions/ext/shopify': BOOK_HOUSE,
     '/api/extensions/ext/stripe': BOOK_HOUSE,
+    // Where the Stripe balance books: requireAdmin, as the ledger change of any account is owner/admin.
+    'PATCH /api/extensions/ext/stripe/balance-account': SETTINGS_LEDGER,
     '/api/extensions/ext/woocommerce': BOOK_HOUSE,
     '/api/extensions/ext/zettle': BOOK_HOUSE,
     '/api/extensions/ext/skatteverket': TAX,

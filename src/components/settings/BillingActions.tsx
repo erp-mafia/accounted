@@ -25,12 +25,15 @@ export function BillingActions({
   configured,
   plan = 'yearly',
   firstChargeDeferred = false,
+  priceExVat,
   className,
 }: {
   isPaying: boolean
   configured: boolean
   plan?: BillingPlan
   firstChargeDeferred?: boolean
+  /** The price checkout charges when it is not the plan's list price: a byrå client's byrå price. */
+  priceExVat?: number
   /** Width for the checkout button (e.g. full width inside a plan card). */
   className?: string
 }) {
@@ -83,7 +86,7 @@ export function BillingActions({
     ? t('cta_opening')
     : firstChargeDeferred
       ? t('cta_start_deferred')
-      : t('cta_start_now', { price: formatCurrency(PLAN_PRICES[plan].exVat), period: t(`period_${plan}`) })
+      : t('cta_start_now', { price: formatCurrency(priceExVat ?? PLAN_PRICES[plan].exVat), period: t(`period_${plan}`) })
 
   return (
     <Button

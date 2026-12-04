@@ -94,6 +94,14 @@ export function byraTotalOre(price: ByraPrice, quantity: number): number {
   return total
 }
 
+/**
+ * What a byrå's client company pays per interval on a subscription of its
+ * own, in öre exkl. moms: the byrå price for one company (client-price.ts).
+ */
+export function companyOwnOre(price: ByraPrice): number {
+  return byraTotalOre(price, 1)
+}
+
 /** The price per company at a company count: the tier's unit amount it falls in. */
 export function byraUnitOreAt(price: ByraPrice, quantity: number): number {
   const { scheme } = price

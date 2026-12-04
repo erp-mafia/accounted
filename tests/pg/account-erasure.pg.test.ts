@@ -285,6 +285,9 @@ const RETAINED = new Set([
   // Who at a byrå chose that it pays for a client company, or asked the
   // company to pay itself: the byrå's record behind what it is charged.
   'byra_company_payers.chosen_by',
+  // Who answered whether Accounted's question agent may ask the company: the
+  // company's record of its answer.
+  'company_settings.agent_questions_decided_by',
   'company_settings.user_id',
   'counterparty_aliases.user_id',
   'deadlines.user_id',

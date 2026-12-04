@@ -175,10 +175,10 @@ export async function checkNeverCheckedInboxItems(
         .update({ bank_match_checked_at: new Date().toISOString(), bank_match_source_key: null })
         .eq('company_id', companyId)
         .in('id', ids)
-        // Never checked, or a key the rules in force (-r2, BANK_MATCH_RULES_VERSION)
+        // Never checked, or a key the rules in force (-r3, BANK_MATCH_RULES_VERSION)
         // did not write; spelled out so the phantom-column guard can read it. A
         // claimed item's null key is neither: NULL NOT LIKE is not true.
-        .or('bank_match_checked_at.is.null,bank_match_source_key.not.like.*-r2'),
+        .or('bank_match_checked_at.is.null,bank_match_source_key.not.like.*-r3'),
     ).select('id')
     if (error) throw new Error(error.message)
     claimed = ((data ?? []) as Array<{ id: string }>).map((row) => row.id)

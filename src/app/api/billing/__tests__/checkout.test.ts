@@ -62,8 +62,15 @@ vi.mock('@/lib/byra-billing/actions', () => ({
   readByraPayRequest: (...args: unknown[]) => readByraPayRequestMock(...args),
 }))
 vi.mock('@/lib/byra-billing/config', () => ({ byraBillingConfigured: () => byraBillingOnMock() }))
+// Which price a byrå's client is sold has its own tests
+// (lib/byra-billing/__tests__/client-price.test.ts); the list prices by default.
+const byraClientPriceMock = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/byra-billing/client-price', () => ({
+  byraClientPrice: (...args: unknown[]) => byraClientPriceMock(...args),
+}))
 
 import { POST } from '../checkout/route'
+import { priceIdForPlan } from '@/lib/stripe/client'
 
 const routeParams = { params: Promise.resolve({}) }
 
@@ -92,6 +99,7 @@ beforeEach(() => {
   guardSandboxMock.mockResolvedValue(null)
   readByraPayRequestMock.mockResolvedValue(null)
   byraBillingOnMock.mockReturnValue(true)
+  byraClientPriceMock.mockResolvedValue('list')
   requireAuthMock.mockResolvedValue({
     user: { id: 'user-1', email: 'u@example.com', is_anonymous: false },
     supabase: userSupabase,
@@ -353,6 +361,57 @@ describe('POST /api/billing/checkout', () => {
     expect(status).toBe(200)
     expect(readByraPayRequestMock).toHaveBeenCalledWith(serviceSupabase, 'company-1')
     expect(sessionsCreate.mock.calls[0][0].subscription_data.trial_end).toBe(Math.floor(new Date(testEnd).getTime() / 1000))
+  })
+
+  describe("a byrå's client", () => {
+    it('is charged the byrå price whatever plan was picked', async () => {
+      byraClientPriceMock.mockResolvedValue({ priceId: 'price_byra', plan: 'monthly', amountExVat: 199 })
+      enqueue({ data: { stripe_customer_id: 'cus_existing' } }) // subscription row
+      enqueue({ data: null }) // no trial grant
+      sessionsCreate.mockResolvedValue({ url: 'https://stripe.test/session' })
+
+      const req = createMockRequest('/api/billing/checkout', { method: 'POST', body: { plan: 'yearly' } })
+      const { status } = await parseJsonResponse(await POST(req, routeParams))
+
+      expect(status).toBe(200)
+      expect(byraClientPriceMock).toHaveBeenCalledWith(serviceSupabase, expect.any(Function), 'company-1')
+      expect(sessionsCreate.mock.calls[0][0].line_items).toEqual([{ price: 'price_byra', quantity: 1 }])
+    })
+
+    it('is refused (502, no customer, no session) when the byrå price cannot be read', async () => {
+      byraClientPriceMock.mockResolvedValue('unreadable')
+
+      const req = createMockRequest('/api/billing/checkout', { method: 'POST', body: {} })
+      const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await POST(req, routeParams))
+
+      expect(status).toBe(502)
+      expect(body.error.code).toBe('PRICE_LOOKUP_FAILED')
+      expect(customersCreate).not.toHaveBeenCalled()
+      expect(sessionsCreate).not.toHaveBeenCalled()
+    })
+
+    it('fails closed (500, no session) when it cannot be read whether the company is one', async () => {
+      byraClientPriceMock.mockRejectedValue(new Error('companies read failed'))
+
+      const req = createMockRequest('/api/billing/checkout', { method: 'POST', body: {} })
+      const res = await POST(req, routeParams)
+
+      expect(res.status).toBe(500)
+      expect(sessionsCreate).not.toHaveBeenCalled()
+    })
+  })
+
+  it('charges the list price of the plan picked for everyone else', async () => {
+    vi.mocked(priceIdForPlan).mockReturnValueOnce('price_yearly')
+    enqueue({ data: { stripe_customer_id: 'cus_existing' } })
+    enqueue({ data: null })
+    sessionsCreate.mockResolvedValue({ url: 'https://stripe.test/session' })
+
+    const req = createMockRequest('/api/billing/checkout', { method: 'POST', body: { plan: 'yearly' } })
+    await POST(req, routeParams)
+
+    expect(priceIdForPlan).toHaveBeenCalledWith('yearly')
+    expect(sessionsCreate.mock.calls[0][0].line_items).toEqual([{ price: 'price_yearly', quantity: 1 }])
   })
 
   it('asks nothing of byrå billing where it is off', async () => {

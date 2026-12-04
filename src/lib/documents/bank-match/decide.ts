@@ -68,14 +68,30 @@
  * Among rows at the best level the one nearest the issue-to-due span wins; a
  * tie the date cannot break proposes nothing, since a proposal is a claim
  * about one row. Two rows the OCR names (a payment made twice) give the
- * first. Pure: no client, no I/O.
+ * first.
+ *
+ * When no row agrees on more than the amount, one weaker level remains:
+ *   mojlig  the amount alone (possibleBankMatch), and only for a pair that is
+ *           the only one both ways: the document has exactly one bank row
+ *           whose amount, to the öre in one currency, is its own, money out
+ *           inside the payment window, with nothing on the row naming another
+ *           card or another payee's giro; and that row could be no other open
+ *           document's payment, at any level. A subscription billed by
+ *           another name than the one the bank prints (a card network's
+ *           descriptor, a payment provider) pairs this way, and a person
+ *           confirms it: a proposal is never a link or a booking, and Att
+ *           bokföra never holds a mojlig document on its row
+ *           (pairsOnBankRow). Never money coming in, never a converted
+ *           amount, never late.
+ * Without a proposal the check says why (BankMatchNoMatchReason). Pure: no
+ * client, no I/O.
  */
 import {
   CONVERTED_AMOUNT_TOLERANCE_PERCENT,
   amountVarianceForMatch,
   calculateMerchantSimilarity,
 } from '@/lib/documents/core-receipt-matcher'
-import type { BankMatchBasis, BankMatchEvidenceLevel, ProposableBankRow } from '@/lib/documents/inbox-bank-match'
+import type { BankMatchBasis, BankMatchEvidenceLevel, BankMatchNoMatchReason, ProposableBankRow } from '@/lib/documents/inbox-bank-match'
 import { bankAmountGoesTheWay } from '@/lib/documents/underlag-bank-candidates'
 import { resolveSekAmountOrNull } from '@/lib/bookkeeping/currency-utils'
 import { daysBetweenIso } from '@/lib/dates/iso'
@@ -111,7 +127,7 @@ export interface BankMatchRival {
 /** Name agreement for trolig: substring, token-subset or near-identical names (the receipt matcher's scale). */
 export const NAME_AGREEMENT = 0.8
 
-const LEVEL_RANK: Record<BankMatchEvidenceLevel, number> = { exakt: 3, stark: 2, trolig: 1 }
+const LEVEL_RANK: Record<BankMatchEvidenceLevel, number> = { exakt: 3, stark: 2, trolig: 1, mojlig: 0 }
 
 interface Scored {
   row: ProposableBankRow
@@ -150,9 +166,12 @@ function asRegisteredInvoice(facts: BankMatchFacts, amountSek: number | null, wi
   } as unknown as SupplierInvoice
 }
 
+/** How near two amounts in one currency are the same: the half öre (the matcher's own equality). */
+export const SAME_AMOUNT_TOLERANCE = 0.005
+
 /** The same amount in the same currency, to the half öre (the matcher's own equality). */
 function sameAmount(facts: BankMatchFacts, row: ProposableBankRow): boolean {
-  return rowCurrency(row) === facts.currency && Math.abs(Math.abs(row.amount) - facts.amount) < 0.005
+  return rowCurrency(row) === facts.currency && Math.abs(Math.abs(row.amount) - facts.amount) < SAME_AMOUNT_TOLERANCE
 }
 
 /** The row names a payee giro and the document names others, none of them the row's. */
@@ -348,10 +367,30 @@ export function decideBankMatch(
   amountSek: number | null,
   rivals: readonly BankMatchRival[] = [],
 ): BankMatchDecision | null {
-  const scored = scoreRows(facts, rows, rules, amountSek).filter(
+  const answer = answerBankMatch(facts, rows, rules, amountSek, rivals)
+  return answer !== null && !('reason' in answer) ? answer : null
+}
+
+/**
+ * decideBankMatch with the reason it proposed nothing among rows it had a
+ * claim on: two rows the date cannot tell apart (several_bank_rows), or late
+ * claims every one of which another open item holds better (other_underlag).
+ * Null when it had no claim on any row: then only the amount is left
+ * (possibleBankMatch).
+ */
+export function answerBankMatch(
+  facts: BankMatchFacts,
+  rows: readonly ProposableBankRow[],
+  rules: BankMatchRules,
+  amountSek: number | null,
+  rivals: readonly BankMatchRival[] = [],
+): BankMatchDecision | { reason: BankMatchNoMatchReason } | null {
+  const claims = scoreRows(facts, rows, rules, amountSek)
+  if (claims.length === 0) return null
+  const scored = claims.filter(
     (s) => !s.late || !rivals.some((rival) => yieldsTo(s, scoreRow(rival.facts, s.row, rules, rival.amountSek))),
   )
-  if (scored.length === 0) return null
+  if (scored.length === 0) return { reason: 'other_underlag' }
   const best = Math.max(...scored.map((s) => LEVEL_RANK[s.level]))
   const top = scored
     .filter((s) => LEVEL_RANK[s.level] === best)
@@ -361,6 +400,61 @@ export function decideBankMatch(
         : a.distance - b.distance || a.row.date.localeCompare(b.row.date) || a.row.id.localeCompare(b.row.id),
     )
   const [first, second] = top
-  if (first.level !== 'exakt' && second && second.distance === first.distance) return null
+  if (first.level !== 'exakt' && second && second.distance === first.distance) return { reason: 'several_bank_rows' }
   return { transactionId: first.row.id, basis: first.basis, evidenceLevel: first.level }
+}
+
+/**
+ * The rows the amount alone points at, for mojlig: money out, the same amount
+ * to the öre in one currency, inside the payment window, and nothing on the
+ * row naming another card or another payee's giro. None for money coming in
+ * (a refund reads like any customer's payment), none without a window (only
+ * the OCR pairs a document with no date), and none late.
+ */
+export function amountAloneRows(facts: BankMatchFacts, rows: readonly ProposableBankRow[], rules: BankMatchRules): ProposableBankRow[] {
+  if (facts.direction !== 'out') return []
+  const window = paymentWindow(facts)
+  if (window === null) return []
+  return rows.filter(
+    (row) =>
+      bankAmountGoesTheWay(row.amount, facts.direction) &&
+      sameAmount(facts, row) &&
+      row.date >= window.start &&
+      row.date <= window.end &&
+      cardEvidence(facts.cardLast4, rowTexts(row)) !== 'contradicts' &&
+      !giroContradicts(facts, row, rules),
+  )
+}
+
+/**
+ * The mojlig proposal, or why there is none, for an item with no claim on
+ * any row (answerBankMatch answered null). `rows` are the open rows the
+ * search found. `rowsWithAmount` is how many of the company's bank rows,
+ * booked, claimed or ignored as well as open, carry the amount in the
+ * currency inside the payment window: one, or the pair is not the only one
+ * (a booked row with the amount may be this very payment, booked without
+ * the document), and null when it could not be counted. `rivals` are the
+ * other open items the one row the amount points at could pay, read as each
+ * reads itself, or null when they could not all be read: then the pair
+ * cannot be shown to be the only one, and nothing is proposed. A rival takes
+ * the row from the pair when it could claim it at any level, late included,
+ * or when its own amount alone points at it.
+ */
+export function possibleBankMatch(
+  facts: BankMatchFacts,
+  rows: readonly ProposableBankRow[],
+  rules: BankMatchRules,
+  rowsWithAmount: number | null,
+  rivals: readonly BankMatchRival[] | null,
+): BankMatchDecision | { reason: BankMatchNoMatchReason } {
+  if (rows.length === 0) return { reason: 'no_bank_row' }
+  const candidates = amountAloneRows(facts, rows, rules)
+  if (candidates.length === 0) return { reason: 'no_agreement' }
+  if (candidates.length > 1 || rowsWithAmount !== 1) return { reason: 'several_bank_rows' }
+  const [row] = candidates
+  const taken =
+    rivals === null ||
+    rivals.some((rival) => scoreRow(rival.facts, row, rules, rival.amountSek) !== null || amountAloneRows(rival.facts, [row], rules).length > 0)
+  if (taken) return { reason: 'other_underlag' }
+  return { transactionId: row.id, basis: 'rule_amount_date', evidenceLevel: 'mojlig' }
 }

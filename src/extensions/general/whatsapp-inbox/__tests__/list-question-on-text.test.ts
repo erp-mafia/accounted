@@ -172,7 +172,13 @@ interface Seed {
   conversation?: Row
   questions?: Row[]
   memberships?: Row[]
+  /** The companies' settings rows; every company said yes to the agent's questions unless given. */
+  settings?: Row[]
 }
+
+/** Settings rows of companies that said yes to the agent's questions (lib/questions/consent.ts). */
+const saidYes = (...companyIds: string[]): Row[] =>
+  companyIds.map((companyId) => ({ company_id: companyId, agent_questions_allowed: true }))
 
 /**
  * A linked owner of COMPANY with an idle conversation whose service window
@@ -234,6 +240,7 @@ function world(seed: Seed = {}) {
     whatsapp_conversations: [conversation],
     whatsapp_messages: messages,
     company_members: seed.memberships ?? [member(COMPANY, COMPANY_NAME)],
+    company_settings: seed.settings ?? saidYes(COMPANY, OTHER_COMPANY, THIRD_COMPANY),
     company_questions: questions,
     agent_memory: [],
   }

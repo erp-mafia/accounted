@@ -105,6 +105,14 @@ interface BillingView {
    */
   chargeFrom: string | null
   /**
+   * A company inside a byrå is sold the byrå price per company
+   * (lib/byra-billing/client-price.ts) instead of the list prices: its plan
+   * and what it costs per interval, SEK exkl. moms. 'unknown' when it could
+   * not be read: checkout refuses then, so nothing is offered. Null for
+   * everyone else.
+   */
+  byraClientPrice: { plan: BillingPlan; amountExVat: number } | 'unknown' | null
+  /**
    * Paying card: what the company's own subscription costs per interval, SEK
    * exkl. moms. A subscription started before the 2026-10-22 price change
    * keeps its old Stripe price, so the card shows this and never the list
@@ -300,6 +308,7 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
           isDemo?: unknown
           teamAgreement?: unknown
           byraRequest?: unknown
+          byraClientPrice?: unknown
           coverage?: unknown
           subscriptionPlan?: unknown
           subscriptionAmountExVat?: unknown
@@ -356,9 +365,22 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
           rawCoverage && (rawCoverage.kind === 'agreement' || (rawCoverage.kind === 'team' && !byraRequest))
             ? { until: typeof rawCoverage.coveredUntil === 'string' ? rawCoverage.coveredUntil : null }
             : null
-        // A paying company's card shows the interval it actually pays.
+        const rawByraPrice = d.byraClientPrice as { plan?: unknown; amountExVat?: unknown } | null | undefined
+        const byraPlan: BillingPlan | null =
+          rawByraPrice?.plan === 'monthly' || rawByraPrice?.plan === 'yearly' ? rawByraPrice.plan : null
+        const byraAmount = rawByraPrice?.amountExVat
+        const byraClientPrice =
+          d.byraClientPrice === 'unknown'
+            ? 'unknown'
+            : byraPlan && typeof byraAmount === 'number' && Number.isFinite(byraAmount) && byraAmount > 0
+              ? { plan: byraPlan, amountExVat: byraAmount }
+              : null
+        // A paying company's card shows the interval it actually pays; a
+        // byrå's client is sold the byrå price's.
         if (d.subscriptionPlan === 'monthly' || d.subscriptionPlan === 'yearly') {
           setPlan(d.subscriptionPlan)
+        } else if (byraClientPrice && byraClientPrice !== 'unknown') {
+          setPlan(byraClientPrice.plan)
         }
         setView({
           isPaying: d.isPaying,
@@ -374,6 +396,7 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
           agreement,
           byraRequest: byraRequest ? { teamName: byraRequest.teamName, testEndsAt: byraRequest.testEndsAt } : null,
           chargeFrom,
+          byraClientPrice,
           subscriptionAmountExVat:
             typeof d.subscriptionAmountExVat === 'number' &&
             Number.isFinite(d.subscriptionAmountExVat) &&
@@ -447,7 +470,11 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
   // and how it is billed underneath. A paying company sees what its own
   // subscription costs, which for anyone who subscribed before 2026-10-22 is
   // the old price. When that amount is unknown no amount is shown.
-  const listPrice = PLAN_PRICES[plan]
+  // A byrå's client is sold the byrå price per company, on its one plan;
+  // when that price could not be read, no price and no checkout.
+  const byraPriceUnknown = view.byraClientPrice === 'unknown'
+  const byraClientPrice = view.byraClientPrice === 'unknown' ? null : view.byraClientPrice
+  const listPrice = byraClientPrice ? planPrice(byraClientPrice.plan, byraClientPrice.amountExVat) : PLAN_PRICES[plan]
   const listNote =
     plan === 'yearly'
       ? t('price_note_yearly_billed', { ex: formatCurrency(listPrice.exVat), inc: formatCurrency(listPrice.incVat) })
@@ -500,6 +527,8 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
           : t('agreement_note_open')}
       </p>
     )
+  } else if (byraPriceUnknown) {
+    paidFooter = <p className="text-center text-xs text-muted-foreground">{t('byra_price_unknown')}</p>
   } else {
     paidFooter = (
       <div className="space-y-3">
@@ -508,6 +537,7 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
           configured={view.configured}
           plan={plan}
           firstChargeDeferred={chargeDeferred}
+          priceExVat={byraClientPrice?.amountExVat}
           className="sm:w-full"
         />
         <p className="text-center text-xs text-muted-foreground">
@@ -544,7 +574,8 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
           title={t('paid_title')}
           current={covered}
           headerEnd={
-            selling ? (
+            // A byrå's client has the byrå price alone: nothing to choose.
+            selling && view.byraClientPrice === null ? (
               <SettingsSeg
                 value={plan}
                 onChange={setPlan}
@@ -562,7 +593,9 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
             ? paidPrice && paidNote
               ? { price: paidPrice.exVat, period: t(`period_${plan}`), note: paidNote }
               : {}
-            : { price: listPrice.perMonthEquivalent, period: t('period_monthly'), note: listNote })}
+            : byraPriceUnknown
+              ? {}
+              : { price: listPrice.perMonthEquivalent, period: t('period_monthly'), note: listNote })}
           items={
             <>
               <CheckItem label={t('includes_free')} gloss={t('includes_free_gloss')} />

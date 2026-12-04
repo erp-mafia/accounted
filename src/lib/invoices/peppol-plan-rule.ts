@@ -1,10 +1,11 @@
 /**
  * Peppol access follows the company's plan.
  *
- * A company that can be a Peppol participant (an organisationsnummer and a
- * name, never a sole trader's personnummer) and pays gets Peppol the moment
- * it asks: sending, capped at PEPPOL_MONTHLY_SENDS transmissions a calendar
- * month, and receiving when it chose to. A company that does not pay keeps
+ * A company that can send over Peppol (an organisationsnummer, or a sole
+ * trader's own GLN, and a name; describePeppolParticipantEligibility) and
+ * pays gets Peppol the moment it asks: sending, capped at
+ * PEPPOL_MONTHLY_SENDS transmissions a calendar month, and receiving when it
+ * chose to and can register (a legal person). A company that does not pay keeps
  * its request, is told that Peppol needs a paid plan, and is switched on by
  * the first run after it starts paying.
  *
@@ -24,9 +25,10 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getCompanyIdsWithCapability } from '@/lib/entitlements/has-capability'
 import { CAPABILITY } from '@/lib/entitlements/keys'
+import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import type { PeppolAccessRow } from './peppol-access'
-import { preparePeppolParticipant } from './peppol-registration'
+import { describePeppolParticipantEligibility, describePeppolReceivingEligibility } from './peppol-registration'
 
 /** Transmissions a paying company may send per calendar month (Europe/Stockholm). */
 export const PEPPOL_MONTHLY_SENDS = 10
@@ -98,20 +100,38 @@ async function readRuleRows(service: SupabaseClient, companyIds?: readonly strin
   return rows
 }
 
-/** The companies that can be a Peppol participant, as the registration itself decides it. */
-async function participantCompanyIds(service: SupabaseClient, companyIds: readonly string[]): Promise<Set<string>> {
-  const ok = new Set<string>()
+/**
+ * Which of these companies can send over Peppol, and which of those can also
+ * register to receive, as the access request and the registration decide it.
+ */
+async function participantCompanyIds(
+  service: SupabaseClient,
+  companyIds: readonly string[],
+): Promise<{ sending: Set<string>; receiving: Set<string> }> {
+  const sending = new Set<string>()
+  const receiving = new Set<string>()
   for (let i = 0; i < companyIds.length; i += IN_CHUNK) {
-    const { data, error } = await service
+    const chunk = companyIds.slice(i, i + IN_CHUNK)
+    const withGln = await service
       .from('company_settings')
-      .select('company_id, org_number, company_name, vat_number, city, country, entity_type, is_sandbox')
-      .in('company_id', companyIds.slice(i, i + IN_CHUNK))
+      .select('company_id, org_number, company_name, vat_number, city, country, entity_type, is_sandbox, peppol_gln')
+      .in('company_id', chunk)
+    // Live a few minutes before the migration that adds peppol_gln runs:
+    // without the column no company has a GLN yet.
+    const { data, error } = isMissingColumnError(withGln.error)
+      ? await service
+        .from('company_settings')
+        .select('company_id, org_number, company_name, vat_number, city, country, entity_type, is_sandbox')
+        .in('company_id', chunk)
+      : withGln
     if (error) throw new Error(`Failed to read company settings: ${error.message}`)
-    for (const row of (data ?? []) as Array<Parameters<typeof preparePeppolParticipant>[0] & { company_id: string; is_sandbox: boolean | null }>) {
-      if (!row.is_sandbox && preparePeppolParticipant(row).ok) ok.add(row.company_id)
+    for (const row of (data ?? []) as Array<Parameters<typeof describePeppolParticipantEligibility>[0] & { company_id: string; is_sandbox: boolean | null }>) {
+      if (row.is_sandbox || !describePeppolParticipantEligibility(row).ok) continue
+      sending.add(row.company_id)
+      if (describePeppolReceivingEligibility(row).ok) receiving.add(row.company_id)
     }
   }
-  return ok
+  return { sending, receiving }
 }
 
 /**
@@ -145,11 +165,11 @@ export async function applyPeppolPlanRule(args: {
   const lapsed = rows.filter((row) => row.status === 'enabled' && !paid.has(row.company_id))
   const participants = waiting.length > 0
     ? await participantCompanyIds(service, waiting.map((row) => row.company_id))
-    : new Set<string>()
+    : { sending: new Set<string>(), receiving: new Set<string>() }
   const now = (args.now ?? new Date()).toISOString()
 
   for (const row of waiting) {
-    if (!participants.has(row.company_id)) continue
+    if (!participants.sending.has(row.company_id)) continue
     // A first switch-on gets the standard cap; a paused company comes back
     // with the cap it had, an operator's unlimited (null) included.
     const firstTime = row.enabled_at === null
@@ -160,7 +180,8 @@ export async function applyPeppolPlanRule(args: {
         enabled_at: now,
         enabled_by: PEPPOL_PLAN_RULE_ACTOR,
         disabled_at: null,
-        receive_enabled: wantsReceiving(row),
+        // A sole trader sends as its GLN and never registers to receive.
+        receive_enabled: wantsReceiving(row) && participants.receiving.has(row.company_id),
         ...(firstTime ? { max_sends: row.max_sends ?? PEPPOL_MONTHLY_SENDS } : {}),
       })
       .eq('company_id', row.company_id)
