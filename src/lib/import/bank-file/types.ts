@@ -109,6 +109,7 @@ export type BankFileFormatId =
   | 'wise_statement'
   | 'mynt'
   | 'paypal'
+  | 'pleo'
   | 'generic_csv'
   | 'camt053'
 
