@@ -580,6 +580,8 @@ export function canUndo(action: DecisionAction): boolean {
  *   - looks_paid: a bank row it looks paid by (match on arrival), from the
  *     first sight: the list read carries the stored proposal, checked against
  *     its bank row for the whole page at once;
+ *   - maybe_paid: the same, for a proposal on the amount alone (mojlig):
+ *     a possible payment, never "looks paid";
  *   - paid_by_receipt: an invoice the receipt it came with says is paid,
  *     no bank row found for it yet;
  *   - to_pay: an invoice with a due date that nothing says is paid, and
@@ -597,6 +599,7 @@ export function canUndo(action: DecisionAction): boolean {
  */
 export type RowStatus =
   | { kind: 'looks_paid' }
+  | { kind: 'maybe_paid' }
   | { kind: 'paid_by_receipt' }
   | { kind: 'to_pay'; dueDate: string; overdue: boolean }
   | { kind: 'unreadable' }
@@ -623,7 +626,7 @@ export function rowStatus(
   const kind = headline.kind
   // The company's own invoice is never "paid" by a purchase's bank row (focusDecision).
   if (isOwnIssuedInvoice(item.extracted_data)) return { kind: 'waiting' }
-  if (bankMatch && kind !== 'credit_note') return { kind: 'looks_paid' }
+  if (bankMatch && kind !== 'credit_note') return { kind: bankMatch.evidence_level === 'mojlig' ? 'maybe_paid' : 'looks_paid' }
   if (paidByReceipt(item)) return { kind: 'paid_by_receipt' }
   const due = kind === 'supplier_invoice' ? invoiceDue(item, today) : null
   if (due) return { kind: 'to_pay', ...due }

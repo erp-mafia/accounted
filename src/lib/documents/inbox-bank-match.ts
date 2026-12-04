@@ -32,9 +32,54 @@ import { RULE_LINK_BASES, type LinkEvidence } from '@/lib/links/link-basis'
 import { isKronorCurrency, resolveSekAmountOrNull } from '@/lib/bookkeeping/currency-utils'
 import { isOpenInboxItem } from '@/lib/documents/inbox-item-state'
 
-/** How far a proposal can be trusted: never a score, always what agreed. */
-export const BANK_MATCH_EVIDENCE_LEVELS = ['exakt', 'stark', 'trolig'] as const
+/**
+ * How far a proposal can be trusted: never a score, always what agreed.
+ * mojlig (möjlig) is the weakest: the amount alone, for a pair that is the
+ * only one both ways (lib/documents/bank-match/decide.ts possibleBankMatch).
+ */
+export const BANK_MATCH_EVIDENCE_LEVELS = ['exakt', 'stark', 'trolig', 'mojlig'] as const
 export type BankMatchEvidenceLevel = (typeof BANK_MATCH_EVIDENCE_LEVELS)[number]
+
+/**
+ * The levels Att bokföra shows on the bank row itself (Kvitto hittat), where
+ * the booking screen holds the document as the row's underlag and Bokför
+ * takes it along. Not mojlig: a pair that rests on the amount alone is asked
+ * about in Inkommande, where a person says yes to it or picks another row.
+ */
+export const BANK_ROW_PAIRING_LEVELS = ['exakt', 'stark', 'trolig'] as const satisfies readonly BankMatchEvidenceLevel[]
+
+/** Whether a proposal at `level` is shown on its bank row in Att bokföra (BANK_ROW_PAIRING_LEVELS). */
+export function pairsOnBankRow(level: BankMatchEvidenceLevel): boolean {
+  return (BANK_ROW_PAIRING_LEVELS as readonly string[]).includes(level)
+}
+
+/**
+ * Why a check proposed nothing (bank_match_no_match_reason), so a person or
+ * an agent sees what is missing instead of only an empty answer:
+ *   not_searchable     the document is not one the bank pays (an invoice, a
+ *                      credit note or a receipt), or its reading has no amount;
+ *   no_bank_row        no open bank row has the amount around its dates;
+ *   several_bank_rows  more than one open bank row could be it, and nothing
+ *                      tells them apart;
+ *   other_underlag     the bank row could as well be another open document's
+ *                      payment;
+ *   no_agreement       bank rows have the amount, but nothing else ties one
+ *                      to the document and the amount alone may not: another
+ *                      currency, outside the dates, another card or payee
+ *                      named on the row, or money coming in.
+ */
+export const BANK_MATCH_NO_MATCH_REASONS = ['not_searchable', 'no_bank_row', 'several_bank_rows', 'other_underlag', 'no_agreement'] as const
+export type BankMatchNoMatchReason = (typeof BANK_MATCH_NO_MATCH_REASONS)[number]
+
+export function isBankMatchNoMatchReason(value: unknown): value is BankMatchNoMatchReason {
+  return typeof value === 'string' && (BANK_MATCH_NO_MATCH_REASONS as readonly string[]).includes(value)
+}
+
+export const BankMatchNoMatchReasonSchema = z
+  .enum(BANK_MATCH_NO_MATCH_REASONS)
+  .describe(
+    'Why the last check proposed no bank transaction, while bank_match is null: not_searchable (not an invoice, credit note or receipt, or no amount read), no_bank_row (no open bank transaction with the amount around its dates), several_bank_rows (more than one could be it), other_underlag (the one that could be it could as well pay another open inbox item), no_agreement (bank transactions have the amount, but nothing else ties one to it: another currency, outside the dates, another card or payee on the row, or money coming in). Null when it was never checked, a proposal stands, or the item reads differently since.',
+  )
 
 /** What paired the proposal, in the link-basis vocabulary (lib/links/link-basis.ts). */
 export const BANK_MATCH_BASES = RULE_LINK_BASES
@@ -73,7 +118,7 @@ export const BankMatchSchema = z
       .describe('What paired them: rule_ocr_reference (the OCR), rule_counterparty (the payee\'s bankgiro, plusgiro or bank account), rule_amount_date (amount and date, with the name or the card that paid it).'),
     evidence_level: z
       .enum(BANK_MATCH_EVIDENCE_LEVELS)
-      .describe('exakt: OCR and amount agree. stark: amount and the payee\'s giro or bank account agree, from the payment window on, however late (or amount, window, name and the card that paid it). trolig: amount, the payment window and the name agree (for an invoice paid late, up to 30 days after its due date), or the name is missing and the bank row names the card the document was paid with. Never a score.'),
+      .describe('exakt: OCR and amount agree. stark: amount and the payee\'s giro or bank account agree, from the payment window on, however late (or amount, window, name and the card that paid it). trolig: amount, the payment window and the name agree (for an invoice paid late, up to 30 days after its due date), or the name is missing and the bank row names the card the document was paid with. mojlig: only the amount (to the öre, money out, in the payment window) agrees, and the pair is the only one both ways: no other open bank transaction has the amount near the date, and no other open inbox item could be paid by this one; a person confirms it, nothing books it by itself. Never a score.'),
   })
   .describe('A proposal, never a booking: the item looks already paid by this bank row.')
 
@@ -93,6 +138,7 @@ export interface BankMatchItemRow {
   bank_match_basis?: string | null
   bank_match_evidence_level?: string | null
   bank_match_source_key?: string | null
+  bank_match_no_match_reason?: string | null
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -158,9 +204,11 @@ export function bankMatchSourceKey(item: BankMatchItemRow): string {
  *   1  the first rules; a key written then carries no version;
  *   2  late payments: the payee's giro however late, the name within
  *      LATE_PAYMENT_DAYS, and a late claim yields to another open item;
- *      the payee's bank account inside a Swedish IBAN counts as its giro.
+ *      the payee's bank account inside a Swedish IBAN counts as its giro;
+ *   3  mojlig, the amount alone for a pair that is the only one both ways,
+ *      and the reason a check proposed nothing.
  */
-export const BANK_MATCH_RULES_VERSION = 2
+export const BANK_MATCH_RULES_VERSION = 3
 
 /** "-r2" at the end of a stored key; a fingerprint is hex and never ends so. */
 const RULES_SUFFIX = /-r(\d+)$/
@@ -205,6 +253,20 @@ export function storedBankMatch(item: BankMatchItemRow): StoredBankMatch | null 
   if (!isBankMatchBasis(item.bank_match_basis) || !isBankMatchEvidenceLevel(item.bank_match_evidence_level)) return null
   if (readingOf(item.bank_match_source_key) !== bankMatchSourceKey(item)) return null
   return { transactionId, basis: item.bank_match_basis, evidenceLevel: item.bank_match_evidence_level }
+}
+
+/**
+ * Why the last check proposed nothing, while that still holds as far as the
+ * item alone can tell: the item is open, holds no proposal, and reads as it
+ * did when the check wrote the reason. Null otherwise, and for an item never
+ * checked.
+ */
+export function storedNoMatchReason(item: BankMatchItemRow): BankMatchNoMatchReason | null {
+  if (!isOpenInboxItem(item)) return null
+  if (item.bank_match_transaction_id) return null
+  if (!isBankMatchNoMatchReason(item.bank_match_no_match_reason)) return null
+  if (readingOf(item.bank_match_source_key) !== bankMatchSourceKey(item)) return null
+  return item.bank_match_no_match_reason
 }
 
 /**

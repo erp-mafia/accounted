@@ -18,6 +18,11 @@
  * claim are looked at again, so a late claim of theirs that this item holds
  * better (it arrived later, or reads differently now) is withdrawn.
  *
+ * An item with no claim on any row gets the mojlig proposal when its amount
+ * alone points at one row and no other open item could be paid by that row
+ * (./decide.ts possibleBankMatch), read the same way. Without a proposal the
+ * check stores why (bank_match_no_match_reason).
+ *
  * The answer is rewritten only when it changes. A read failure throws: the
  * callers are best effort and log it, since a proposal is a hint and never
  * the item itself.
@@ -36,14 +41,25 @@ import { underlagPaymentFacts } from '@/lib/documents/underlag-bank-candidates'
 import { fetchExchangeRate } from '@/lib/currency/riksbanken'
 import { isKronorCurrency, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import type { BankMatchNoMatchReason } from '@/lib/documents/inbox-bank-match'
 import type { InvoiceExtractionResult } from '@/types'
 import { INBOX_ITEM_DOCUMENT_HOLD, isOpenInboxItem, whereInboxItemOpen, withDocumentHold, type DocumentHoldRow } from '@/lib/documents/inbox-item-state'
 import { pairInboxItems } from '@/lib/inkorg/pairs'
 import { readDeliverySiblings, type PairableRow } from '@/lib/inkorg/pairs-read'
 import { normaliseCardLast4 } from './card-token'
 import { readKnownCards } from './known-cards'
-import { bankRowClaims, decideBankMatch, NAME_AGREEMENT, type BankMatchDecision, type BankMatchRival, type BankMatchRules } from './decide'
-import { bankMatchFacts, searchRange, type BankMatchFacts, type SupplierCardForMatch } from './facts'
+import {
+  amountAloneRows,
+  answerBankMatch,
+  bankRowClaims,
+  NAME_AGREEMENT,
+  possibleBankMatch,
+  SAME_AMOUNT_TOLERANCE,
+  type BankMatchDecision,
+  type BankMatchRival,
+  type BankMatchRules,
+} from './decide'
+import { bankMatchFacts, paymentWindow, searchRange, type BankMatchFacts, type SupplierCardForMatch } from './facts'
 
 /** The rules, plus the reading's Peppol reader (the invoicing block's, passed in like the rest). */
 export interface BankMatchRefreshRules extends BankMatchRules {
@@ -75,11 +91,13 @@ export type BankMatchRefreshOutcome =
   | {
       status: 'unchanged' | 'updated'
       decision: BankMatchDecision | null
+      /** Why nothing was proposed; null with a decision. */
+      reason: BankMatchNoMatchReason | null
       /** The other items looked at again after the write, and how many of those looks failed (absent when none was). */
       others?: { checked: number; failed: number }
     }
 
-const ITEM_COLUMNS = 'id, status, source, document_id, extracted_data, extraction_skipped, kind_hint, channel_context, email_from, email_received_at, resend_email_id, matched_supplier_id, matched_transaction_id, created_supplier_invoice_id, created_journal_entry_id, routed_to_arkiv_at, created_at, bank_match_transaction_id, bank_match_basis, bank_match_evidence_level, bank_match_checked_at, bank_match_source_key'
+const ITEM_COLUMNS = 'id, status, source, document_id, extracted_data, extraction_skipped, kind_hint, channel_context, email_from, email_received_at, resend_email_id, matched_supplier_id, matched_transaction_id, created_supplier_invoice_id, created_journal_entry_id, routed_to_arkiv_at, created_at, bank_match_transaction_id, bank_match_basis, bank_match_evidence_level, bank_match_checked_at, bank_match_source_key, bank_match_no_match_reason'
 
 /** An open inbox item as a check reads it: the reading's columns, the proposal's, and whether it is open. */
 export interface OpenInboxItemRow extends BankMatchItemRow, ReadingItemRow, DocumentHoldRow {
@@ -222,6 +240,34 @@ async function readOpenItems(supabase: SupabaseClient, companyId: string): Promi
 }
 
 /**
+ * How many of the company's bank rows carry the document's amount, to the
+ * half öre in its currency, money out, inside its payment window: booked,
+ * claimed and ignored rows too, so that a payment already booked without
+ * the document still keeps the amount from pointing at another row. Exact
+ * (a head count), where the search for open rows stops at its limit. Null
+ * for a document without a window, which mojlig never pairs.
+ */
+async function countBankRowsWithAmount(supabase: SupabaseClient, companyId: string, facts: BankMatchFacts): Promise<number | null> {
+  const window = paymentWindow(facts)
+  if (window === null) return null
+  const sign = facts.direction === 'out' ? -1 : 1
+  const [low, high] = [facts.amount - SAME_AMOUNT_TOLERANCE, facts.amount + SAME_AMOUNT_TOLERANCE].map((bound) => sign * bound).sort((a, b) => a - b)
+  const query = supabase
+    .from('transactions')
+    .select('id', { count: 'exact', head: true })
+    .eq('company_id', companyId)
+    .gte('date', window.start)
+    .lte('date', window.end)
+    .gte('amount', low)
+    .lte('amount', high)
+  const { count, error } = isKronorCurrency(facts.currency)
+    ? await query.or('currency.is.null,currency.eq.SEK')
+    : await query.eq('currency', facts.currency)
+  if (error) fail('bank row count', error)
+  return count ?? null
+}
+
+/**
  * The other open items the contested rows could pay, read as each reads
  * itself; null when they cannot all be weighed (more than RIVALS_READ, or one
  * that cannot be read), and then no late claim is proposed.
@@ -314,6 +360,7 @@ export async function refreshInboxItemBankMatch(
   const own = await itemFacts(supabase, companyId, item, rules, deps, today)
 
   let decision: BankMatchDecision | null = null
+  let reason: BankMatchNoMatchReason | null = own ? null : 'not_searchable'
   let claimable: string[] = []
   if (own) {
     const range = searchRange(own.facts, today)
@@ -329,7 +376,10 @@ export async function refreshInboxItemBankMatch(
       convertedTolerance: CONVERTED_AMOUNT_TOLERANCE_PERCENT,
     })
     const claims = bankRowClaims(own.facts, rows, rules, own.amountSek)
-    claimable = claims.claimable.map((row) => row.id)
+    // The rows the amount alone points at belong here too: another item's
+    // mojlig proposal on one of them is no longer the only pair.
+    const alone = amountAloneRows(own.facts, rows, rules)
+    claimable = [...new Set([...claims.claimable, ...alone].map((row) => row.id))]
     let candidates: readonly ProposableBankRow[] = rows
     let rivals: BankMatchRival[] = []
     if (claims.contested.length > 0) {
@@ -342,7 +392,28 @@ export async function refreshInboxItemBankMatch(
         candidates = rows.filter((row) => !contested.has(row.id))
       }
     }
-    decision = decideBankMatch(own.facts, candidates, rules, own.amountSek, rivals)
+    const answer = answerBankMatch(own.facts, candidates, rules, own.amountSek, rivals)
+    if (answer !== null && 'reason' in answer) {
+      reason = answer.reason
+    } else if (answer !== null) {
+      decision = answer
+    } else if (claims.claimable.length > 0) {
+      // Late claims only, and their rivals could not all be weighed.
+      reason = 'other_underlag'
+    } else {
+      // No claim on any row: the amount alone, for a pair that is the only
+      // one both ways. The count and the rivals are read only for the one
+      // row it points at.
+      let rowsWithAmount: number | null = null
+      let rowRivals: BankMatchRival[] | null = []
+      if (alone.length === 1) {
+        rowsWithAmount = await countBankRowsWithAmount(supabase, companyId, own.facts)
+        if (rowsWithAmount === 1) rowRivals = await rivalsFor(supabase, companyId, item, alone, rules, deps, today)
+      }
+      const possible = possibleBankMatch(own.facts, rows, rules, rowsWithAmount, rowRivals)
+      if ('reason' in possible) reason = possible.reason
+      else decision = possible
+    }
   }
 
   const sourceKey = bankMatchCheckKey(item)
@@ -351,8 +422,9 @@ export async function refreshInboxItemBankMatch(
     item.bank_match_source_key === sourceKey &&
     (item.bank_match_transaction_id ?? null) === (decision?.transactionId ?? null) &&
     (item.bank_match_basis ?? null) === (decision?.basis ?? null) &&
-    (item.bank_match_evidence_level ?? null) === (decision?.evidenceLevel ?? null)
-  if (unchanged) return { status: 'unchanged', decision }
+    (item.bank_match_evidence_level ?? null) === (decision?.evidenceLevel ?? null) &&
+    (item.bank_match_no_match_reason ?? null) === reason
+  if (unchanged) return { status: 'unchanged', decision, reason }
 
   // Only while the item is still open: a booking or a pairing that landed
   // since the read wins, and its item keeps no proposal.
@@ -363,6 +435,7 @@ export async function refreshInboxItemBankMatch(
         bank_match_transaction_id: decision?.transactionId ?? null,
         bank_match_basis: decision?.basis ?? null,
         bank_match_evidence_level: decision?.evidenceLevel ?? null,
+        bank_match_no_match_reason: reason,
         bank_match_checked_at: new Date().toISOString(),
         bank_match_source_key: sourceKey,
       })
@@ -371,9 +444,9 @@ export async function refreshInboxItemBankMatch(
   )
   if (updateError) fail('proposal write', updateError)
 
-  if (deps.recheckOthers === false || claimable.length === 0) return { status: 'updated', decision }
+  if (deps.recheckOthers === false || claimable.length === 0) return { status: 'updated', decision, reason }
   const others = await lookAgainAtOthers(supabase, companyId, item.id, claimable, rules, deps)
-  return others.checked > 0 || others.failed > 0 ? { status: 'updated', decision, others } : { status: 'updated', decision }
+  return others.checked > 0 || others.failed > 0 ? { status: 'updated', decision, reason, others } : { status: 'updated', decision, reason }
 }
 
 /** A bank row as transaction.synced carries it, as far as the pre-check reads it. */

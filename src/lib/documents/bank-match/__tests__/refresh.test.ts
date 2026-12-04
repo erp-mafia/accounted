@@ -124,7 +124,7 @@ describe('refreshInboxItemBankMatch', () => {
       transactions: [{ data: [bankRow()] }, { data: [] }],
     })
     const outcome = await refreshInboxItemBankMatch(supabase as never, COMPANY, 'item-1', RULES, DEPS)
-    expect(outcome).toEqual({ status: 'updated', decision: { transactionId: 'tx-1', basis: 'rule_ocr_reference', evidenceLevel: 'exakt' } })
+    expect(outcome).toEqual({ status: 'updated', decision: { transactionId: 'tx-1', basis: 'rule_ocr_reference', evidenceLevel: 'exakt' }, reason: null })
     const [write] = payloads('invoice_inbox_items', 'update') as Array<Record<string, unknown>>
     expect(write).toMatchObject({
       bank_match_transaction_id: 'tx-1',
@@ -158,22 +158,27 @@ describe('refreshInboxItemBankMatch', () => {
     expect(tables()).not.toContain('journal_entries')
   })
 
-  it('records "nothing found" once, and then writes nothing while the answer stands', async () => {
+  it('records "nothing found" once, with why, and then writes nothing while the answer stands', async () => {
     const first = createTableMockSupabase({ invoice_inbox_items: inboxItems(itemRow()), transactions: { data: [] } })
-    expect(await refreshInboxItemBankMatch(first.supabase as never, COMPANY, 'item-1', RULES, DEPS)).toEqual({ status: 'updated', decision: null })
-    expect(first.payloads('invoice_inbox_items', 'update')[0]).toMatchObject({ bank_match_transaction_id: null, bank_match_basis: null })
+    expect(await refreshInboxItemBankMatch(first.supabase as never, COMPANY, 'item-1', RULES, DEPS)).toEqual({ status: 'updated', decision: null, reason: 'no_bank_row' })
+    expect(first.payloads('invoice_inbox_items', 'update')[0]).toMatchObject({ bank_match_transaction_id: null, bank_match_basis: null, bank_match_no_match_reason: 'no_bank_row' })
 
-    const checked = itemRow({ bank_match_checked_at: '2026-09-02T08:01:00Z', bank_match_source_key: bankMatchCheckKey(itemRow()) })
+    const checked = itemRow({ bank_match_checked_at: '2026-09-02T08:01:00Z', bank_match_source_key: bankMatchCheckKey(itemRow()), bank_match_no_match_reason: 'no_bank_row' })
     const again = createTableMockSupabase({ invoice_inbox_items: inboxItems(checked), transactions: { data: [] } })
-    expect(await refreshInboxItemBankMatch(again.supabase as never, COMPANY, 'item-1', RULES, DEPS)).toEqual({ status: 'unchanged', decision: null })
+    expect(await refreshInboxItemBankMatch(again.supabase as never, COMPANY, 'item-1', RULES, DEPS)).toEqual({ status: 'unchanged', decision: null, reason: 'no_bank_row' })
     expect(again.payloads('invoice_inbox_items', 'update')).toEqual([])
+
+    // The same answer without its reason stored (a check under older code) is written again.
+    const withoutReason = itemRow({ bank_match_checked_at: '2026-09-02T08:01:00Z', bank_match_source_key: bankMatchCheckKey(itemRow()) })
+    const rewrite = createTableMockSupabase({ invoice_inbox_items: inboxItems(withoutReason), transactions: { data: [] } })
+    expect(await refreshInboxItemBankMatch(rewrite.supabase as never, COMPANY, 'item-1', RULES, DEPS)).toMatchObject({ status: 'updated', reason: 'no_bank_row' })
   })
 
   it('an answer older rules wrote is written again with the rules in force, the same answer or not', async () => {
     // The key a check stored before rules carried a version: the reading's fingerprint alone.
     const older = itemRow({ bank_match_checked_at: '2026-09-02T08:01:00Z', bank_match_source_key: bankMatchSourceKey(itemRow()) })
     const { supabase, payloads } = createTableMockSupabase({ invoice_inbox_items: inboxItems(older), transactions: { data: [] } })
-    expect(await refreshInboxItemBankMatch(supabase as never, COMPANY, 'item-1', RULES, DEPS)).toEqual({ status: 'updated', decision: null })
+    expect(await refreshInboxItemBankMatch(supabase as never, COMPANY, 'item-1', RULES, DEPS)).toEqual({ status: 'updated', decision: null, reason: 'no_bank_row' })
     expect(payloads('invoice_inbox_items', 'update')[0]).toMatchObject({ bank_match_source_key: bankMatchCheckKey(itemRow()) })
   })
 
@@ -189,7 +194,7 @@ describe('refreshInboxItemBankMatch', () => {
       invoice_inbox_items: inboxItems(proposed),
       transactions: [{ data: [bankRow({ journal_entry_id: 'je-1' })] }, { data: [] }],
     })
-    expect(await refreshInboxItemBankMatch(supabase as never, COMPANY, 'item-1', RULES, DEPS)).toEqual({ status: 'updated', decision: null })
+    expect(await refreshInboxItemBankMatch(supabase as never, COMPANY, 'item-1', RULES, DEPS)).toEqual({ status: 'updated', decision: null, reason: 'no_bank_row' })
     expect(payloads('invoice_inbox_items', 'update')[0]).toMatchObject({ bank_match_transaction_id: null })
   })
 
@@ -246,10 +251,12 @@ describe('refreshInboxItemBankMatch', () => {
      * ./known-cards.ts) sees `statement`; every other read takes `reads` in
      * turn, the last one repeating.
      */
-    const bank = (statement: unknown[], reads: unknown[][]): TableMockResolver => {
+    const bank = (statement: unknown[], reads: unknown[][], rowsWithAmount = 1): TableMockResolver => {
       let read = 0
       return (calls) => {
         if (calls.some((c) => c.method === 'or' && String(c.args[0]).includes('ilike'))) return { data: statement }
+        // The head count of every bank row with the amount (mojlig's own check).
+        if (calls.some((c) => c.method === 'select' && (c.args[1] as { head?: boolean } | undefined)?.head)) return { data: null, count: rowsWithAmount }
         return { data: reads[Math.min(read++, reads.length - 1)] }
       }
     }
@@ -264,7 +271,7 @@ describe('refreshInboxItemBankMatch', () => {
         transactions: bank([xRow], [[xRow], []]),
       })
       const outcome = await refreshInboxItemBankMatch(supabase as never, COMPANY, 'item-1', RULES, { today: '2026-10-19' })
-      expect(outcome).toEqual({ status: 'updated', decision: { transactionId: 'tx-x', basis: 'rule_amount_date', evidenceLevel: 'stark' } })
+      expect(outcome).toEqual({ status: 'updated', decision: { transactionId: 'tx-x', basis: 'rule_amount_date', evidenceLevel: 'stark' }, reason: null })
       // The mail's siblings, in this company.
       expect(findCalls('invoice_inbox_items', 'eq')).toEqual(expect.arrayContaining([['resend_email_id', 'mail-x'], ['company_id', COMPANY]]))
     })
@@ -320,13 +327,35 @@ describe('refreshInboxItemBankMatch', () => {
       expect(await refreshInboxItemBankMatch(paired.supabase as never, COMPANY, 'item-1', RULES, { today: '2026-10-19' })).toEqual({
         status: 'updated',
         decision: { transactionId: 'tx-x', basis: 'rule_amount_date', evidenceLevel: 'trolig' },
+        reason: null,
       })
-      // Without the receipt there is no card, and the name does not agree: nothing.
+      // Without the receipt there is no card, and the name does not agree:
+      // only the amount, the one row with it and no other open item that
+      // row could pay, so mojlig, for a person to confirm.
       const alone = createTableMockSupabase({
         invoice_inbox_items: mail(realInvoice, [realInvoice]),
         transactions: bank([xRow], [[xRow], []]),
       })
-      expect(await refreshInboxItemBankMatch(alone.supabase as never, COMPANY, 'item-1', RULES, { today: '2026-10-19' })).toMatchObject({ decision: null })
+      expect(await refreshInboxItemBankMatch(alone.supabase as never, COMPANY, 'item-1', RULES, { today: '2026-10-19' })).toEqual({
+        status: 'updated',
+        decision: { transactionId: 'tx-x', basis: 'rule_amount_date', evidenceLevel: 'mojlig' },
+        reason: null,
+      })
+      // Counted over every bank row of the company, booked ones too, money out, in the window, in kronor.
+      expect(alone.findCalls('transactions', 'eq')).toContainEqual(['company_id', COMPANY])
+      expect(alone.findCalls('transactions', 'gte')).toEqual(expect.arrayContaining([['date', '2026-09-28'], ['amount', -83.005]]))
+      expect(alone.findCalls('transactions', 'lte')).toEqual(expect.arrayContaining([['date', '2026-10-08'], ['amount', -82.995]]))
+
+      // A second bank row with the amount in the window, booked already: it may be this very payment, so nothing.
+      const booked = createTableMockSupabase({
+        invoice_inbox_items: mail(realInvoice, [realInvoice]),
+        transactions: bank([xRow], [[xRow], []], 2),
+      })
+      expect(await refreshInboxItemBankMatch(booked.supabase as never, COMPANY, 'item-1', RULES, { today: '2026-10-19' })).toEqual({
+        status: 'updated',
+        decision: null,
+        reason: 'several_bank_rows',
+      })
     })
 
     it('a sibling read that fails leaves the card out, never the check', async () => {
@@ -395,7 +424,7 @@ describe('refreshInboxItemBankMatch', () => {
   it('a document the matcher does not pay (a government letter) gets an empty answer and no bank read', async () => {
     loadDocumentReading.mockResolvedValue(reading({ document_type: 'government_letter', amount_due_for_payment: 1250 }))
     const { supabase, tables } = createTableMockSupabase({ invoice_inbox_items: inboxItems(itemRow()) })
-    expect(await refreshInboxItemBankMatch(supabase as never, COMPANY, 'item-1', RULES, DEPS)).toEqual({ status: 'updated', decision: null })
+    expect(await refreshInboxItemBankMatch(supabase as never, COMPANY, 'item-1', RULES, DEPS)).toEqual({ status: 'updated', decision: null, reason: 'not_searchable' })
     expect(tables()).not.toContain('transactions')
   })
 
@@ -409,7 +438,7 @@ describe('refreshInboxItemBankMatch', () => {
       transactions: [{ data: [bankRow({ reference: null, counterparty_account: '999-0003' })] }, { data: [] }],
     })
     const outcome = await refreshInboxItemBankMatch(supabase as never, COMPANY, 'item-1', RULES, DEPS)
-    expect(outcome).toEqual({ status: 'updated', decision: { transactionId: 'tx-1', basis: 'rule_counterparty', evidenceLevel: 'stark' } })
+    expect(outcome).toEqual({ status: 'updated', decision: { transactionId: 'tx-1', basis: 'rule_counterparty', evidenceLevel: 'stark' }, reason: null })
   })
 
   it('a foreign document asks Riksbanken for its kronor value on the issue date', async () => {
@@ -438,7 +467,7 @@ describe('refreshInboxItemBankMatch', () => {
     try {
       // The default rate lookup (Riksbanken through fetchExchangeRate), not an injected one.
       const outcome = await refreshInboxItemBankMatch(supabase as never, COMPANY, 'item-1', RULES, { today: DEPS.today })
-      expect(outcome).toEqual({ status: 'updated', decision: null })
+      expect(outcome).toEqual({ status: 'updated', decision: null, reason: 'no_bank_row' })
       expect(fetchSpy).not.toHaveBeenCalled()
       expect(consoleError).not.toHaveBeenCalled()
     } finally {
@@ -506,12 +535,13 @@ describe('refreshInboxItemBankMatch: a late payment and the other open items', (
     expect(await refreshInboxItemBankMatch(supabase as never, COMPANY, 'item-1', RULES, TODAY)).toEqual({
       status: 'updated',
       decision: { transactionId: 'tx-paid', basis: 'rule_counterparty', evidenceLevel: 'stark' },
+      reason: null,
     })
   })
 
   it('this month\'s item, read as it reads itself, holds the row: last month\'s late claim gives it up', async () => {
     const { supabase } = createTableMockSupabase({ invoice_inbox_items: inbox({ 'item-1': september }, [september, october]), transactions: bank })
-    expect(await refreshInboxItemBankMatch(supabase as never, COMPANY, 'item-1', RULES, TODAY)).toEqual({ status: 'updated', decision: null })
+    expect(await refreshInboxItemBankMatch(supabase as never, COMPANY, 'item-1', RULES, TODAY)).toEqual({ status: 'updated', decision: null, reason: 'other_underlag' })
     // The rival was read through the same reading as the item itself.
     expect(loadDocumentReading).toHaveBeenCalledWith(supabase, COMPANY, { item: october }, undefined)
   })
@@ -531,7 +561,7 @@ describe('refreshInboxItemBankMatch: a late payment and the other open items', (
   it('more open items with the amount than can be weighed: no late claim', async () => {
     const many = Array.from({ length: RIVALS_READ + 1 }, (_, i) => ({ ...october, id: `other-${i}` }))
     const { supabase } = createTableMockSupabase({ invoice_inbox_items: inbox({ 'item-1': september }, [september, ...many]), transactions: bank })
-    expect(await refreshInboxItemBankMatch(supabase as never, COMPANY, 'item-1', RULES, TODAY)).toEqual({ status: 'updated', decision: null })
+    expect(await refreshInboxItemBankMatch(supabase as never, COMPANY, 'item-1', RULES, TODAY)).toEqual({ status: 'updated', decision: null, reason: 'other_underlag' })
     expect(loadDocumentReading).toHaveBeenCalledTimes(1)
   })
 
@@ -541,7 +571,7 @@ describe('refreshInboxItemBankMatch: a late payment and the other open items', (
       return SEPTEMBER
     })
     const { supabase } = createTableMockSupabase({ invoice_inbox_items: inbox({ 'item-1': september }, [september, october]), transactions: bank })
-    expect(await refreshInboxItemBankMatch(supabase as never, COMPANY, 'item-1', RULES, TODAY)).toEqual({ status: 'updated', decision: null })
+    expect(await refreshInboxItemBankMatch(supabase as never, COMPANY, 'item-1', RULES, TODAY)).toEqual({ status: 'updated', decision: null, reason: 'other_underlag' })
   })
 
   it('an item that arrives later and holds a row better: the other item\'s standing late claim is looked at again, once', async () => {
@@ -560,6 +590,7 @@ describe('refreshInboxItemBankMatch: a late payment and the other open items', (
     expect(await refreshInboxItemBankMatch(supabase as never, COMPANY, 'item-2', RULES, TODAY)).toEqual({
       status: 'updated',
       decision: { transactionId: 'tx-paid', basis: 'rule_counterparty', evidenceLevel: 'stark' },
+      reason: null,
       others: { checked: 1, failed: 0 },
     })
     // October's answer, then September's withdrawn: the row is October's.
@@ -581,7 +612,7 @@ describe('refreshInboxItemBankMatch: a late payment and the other open items', (
     expect(stands.findCalls('invoice_inbox_items', 'in')).not.toContainEqual(['bank_match_transaction_id', ['tx-paid']])
 
     const none = createTableMockSupabase({ invoice_inbox_items: inbox({ 'item-2': october }, [september, october], ['item-1']), transactions: { data: [] } })
-    expect(await refreshInboxItemBankMatch(none.supabase as never, COMPANY, 'item-2', RULES, TODAY)).toEqual({ status: 'updated', decision: null })
+    expect(await refreshInboxItemBankMatch(none.supabase as never, COMPANY, 'item-2', RULES, TODAY)).toEqual({ status: 'updated', decision: null, reason: 'no_bank_row' })
     expect(none.payloads('invoice_inbox_items', 'update')).toHaveLength(1)
   })
 
@@ -604,6 +635,7 @@ describe('refreshInboxItemBankMatch: a late payment and the other open items', (
     expect(await refreshInboxItemBankMatch(supabase as never, COMPANY, 'item-2', RULES, { ...TODAY, recheckOthers: false })).toEqual({
       status: 'updated',
       decision: { transactionId: 'tx-paid', basis: 'rule_counterparty', evidenceLevel: 'stark' },
+      reason: null,
     })
     expect(findCalls('invoice_inbox_items', 'in')).not.toContainEqual(['bank_match_transaction_id', ['tx-paid']])
   })
