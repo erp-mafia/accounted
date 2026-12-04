@@ -4967,6 +4967,7 @@
     "unlock_bank_payments": "Betalningar via banken",
     "unlock_bank_payments_gloss": "leverantörsfakturor och inbetalningar till skattekontot, från företagets eget konto",
     "terms_now": "Ingen bindningstid, avsluta när du vill. Betalning via Stripe.",
+    "byra_price_unknown": "Priset kunde inte läsas just nu. Ladda om sidan om en stund.",
     "unlock_help": "Abonnemanget är de externa kopplingarna: banken, Skatteverket, e-post, Stripe och webshoparna. Utan det fortsätter bokföring, fakturering, rapporter och SIE-export som vanligt, och allt finns kvar: räkenskapsinformation bevaras i sju år enligt bokföringslagen oavsett abonnemang. Startar du igen senare fortsätter kopplingarna där de slutade.",
     "without_note": "Utan abonnemang pausas bara de externa kopplingarna. Allt annat finns kvar.",
     "period_monthly": "mån",

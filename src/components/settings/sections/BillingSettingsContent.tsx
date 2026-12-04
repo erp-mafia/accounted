@@ -107,9 +107,11 @@ interface BillingView {
   /**
    * A company inside a byrå is sold the byrå price per company
    * (lib/byra-billing/client-price.ts) instead of the list prices: its plan
-   * and what it costs per interval, SEK exkl. moms. Null for everyone else.
+   * and what it costs per interval, SEK exkl. moms. 'unknown' when it could
+   * not be read: checkout refuses then, so nothing is offered. Null for
+   * everyone else.
    */
-  byraClientPrice: { plan: BillingPlan; amountExVat: number } | null
+  byraClientPrice: { plan: BillingPlan; amountExVat: number } | 'unknown' | null
   /**
    * Paying card: what the company's own subscription costs per interval, SEK
    * exkl. moms. A subscription started before the 2026-10-22 price change
@@ -368,14 +370,16 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
           rawByraPrice?.plan === 'monthly' || rawByraPrice?.plan === 'yearly' ? rawByraPrice.plan : null
         const byraAmount = rawByraPrice?.amountExVat
         const byraClientPrice =
-          byraPlan && typeof byraAmount === 'number' && Number.isFinite(byraAmount) && byraAmount > 0
-            ? { plan: byraPlan, amountExVat: byraAmount }
-            : null
+          d.byraClientPrice === 'unknown'
+            ? 'unknown'
+            : byraPlan && typeof byraAmount === 'number' && Number.isFinite(byraAmount) && byraAmount > 0
+              ? { plan: byraPlan, amountExVat: byraAmount }
+              : null
         // A paying company's card shows the interval it actually pays; a
         // byrå's client is sold the byrå price's.
         if (d.subscriptionPlan === 'monthly' || d.subscriptionPlan === 'yearly') {
           setPlan(d.subscriptionPlan)
-        } else if (byraClientPrice) {
+        } else if (byraClientPrice && byraClientPrice !== 'unknown') {
           setPlan(byraClientPrice.plan)
         }
         setView({
@@ -466,8 +470,10 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
   // and how it is billed underneath. A paying company sees what its own
   // subscription costs, which for anyone who subscribed before 2026-10-22 is
   // the old price. When that amount is unknown no amount is shown.
-  // A byrå's client is sold the byrå price per company, on its one plan.
-  const byraClientPrice = view.byraClientPrice
+  // A byrå's client is sold the byrå price per company, on its one plan;
+  // when that price could not be read, no price and no checkout.
+  const byraPriceUnknown = view.byraClientPrice === 'unknown'
+  const byraClientPrice = view.byraClientPrice === 'unknown' ? null : view.byraClientPrice
   const listPrice = byraClientPrice ? planPrice(byraClientPrice.plan, byraClientPrice.amountExVat) : PLAN_PRICES[plan]
   const listNote =
     plan === 'yearly'
@@ -521,6 +527,8 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
           : t('agreement_note_open')}
       </p>
     )
+  } else if (byraPriceUnknown) {
+    paidFooter = <p className="text-center text-xs text-muted-foreground">{t('byra_price_unknown')}</p>
   } else {
     paidFooter = (
       <div className="space-y-3">
@@ -567,7 +575,7 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
           current={covered}
           headerEnd={
             // A byrå's client has the byrå price alone: nothing to choose.
-            selling && !byraClientPrice ? (
+            selling && view.byraClientPrice === null ? (
               <SettingsSeg
                 value={plan}
                 onChange={setPlan}
@@ -585,7 +593,9 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
             ? paidPrice && paidNote
               ? { price: paidPrice.exVat, period: t(`period_${plan}`), note: paidNote }
               : {}
-            : { price: listPrice.perMonthEquivalent, period: t('period_monthly'), note: listNote })}
+            : byraPriceUnknown
+              ? {}
+              : { price: listPrice.perMonthEquivalent, period: t('period_monthly'), note: listNote })}
           items={
             <>
               <CheckItem label={t('includes_free')} gloss={t('includes_free_gloss')} />

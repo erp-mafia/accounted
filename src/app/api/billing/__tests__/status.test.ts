@@ -717,15 +717,26 @@ describe('GET /api/billing/status byrå client price', () => {
     expect(pricesRetrieve).not.toHaveBeenCalled()
   })
 
-  it('omits it, and shows the page, when Stripe cannot give the price', async () => {
+  it("says the price is unknown, and still shows the page, when Stripe cannot give it: checkout refuses, so nothing is offered at a list price", async () => {
     byraBillingOn()
     pricesRetrieve.mockRejectedValue(new Error('stripe unavailable'))
     byraClientOnTrial()
 
-    const { status, body } = await parseJsonResponse<PriceBody>(await GET())
+    const { status, body } = await parseJsonResponse<StatusBody & { byraClientPrice?: unknown }>(await GET())
 
     expect(status).toBe(200)
-    expect('byraClientPrice' in (body as object)).toBe(false)
+    expect(body.byraClientPrice).toBe('unknown')
+  })
+
+  it('says the price is unknown when it cannot be read whether the company is a byrå client', async () => {
+    byraBillingOn()
+    authAs({ company_subscriptions: { data: null }, capability_grants: { data: TRIAL_LIVE } })
+    serviceByTable = { companies: { data: null, error: { message: 'timeout' } } }
+
+    const { status, body } = await parseJsonResponse<StatusBody & { byraClientPrice?: unknown }>(await GET())
+
+    expect(status).toBe(200)
+    expect(body.byraClientPrice).toBe('unknown')
   })
 
   it('never asks for a paying company: its card shows what its own subscription costs', async () => {

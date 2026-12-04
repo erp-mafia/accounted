@@ -76,12 +76,16 @@ describe('byraClientPrice', () => {
     expect(pricesRetrieve).not.toHaveBeenCalled()
   })
 
-  it('reads nothing where byrå billing is off', async () => {
+  it('reads nothing where byrå billing is off, even for a byrå client', async () => {
     vi.stubEnv('STRIPE_PRICE_BYRA_COMPANY', '')
+    byraClient()
     await expect(byraClientPrice(supabase, stripe, 'company-1')).resolves.toBe('list')
+    reset()
     vi.stubEnv('STRIPE_PRICE_BYRA_COMPANY', 'price_byra')
     vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', 'true')
+    byraClient()
     await expect(byraClientPrice(supabase, stripe, 'company-1')).resolves.toBe('list')
+    expect(mock.calls).toEqual([])
     expect(pricesRetrieve).not.toHaveBeenCalled()
   })
 

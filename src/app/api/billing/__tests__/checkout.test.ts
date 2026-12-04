@@ -70,6 +70,7 @@ vi.mock('@/lib/byra-billing/client-price', () => ({
 }))
 
 import { POST } from '../checkout/route'
+import { priceIdForPlan } from '@/lib/stripe/client'
 
 const routeParams = { params: Promise.resolve({}) }
 
@@ -401,14 +402,16 @@ describe('POST /api/billing/checkout', () => {
   })
 
   it('charges the list price of the plan picked for everyone else', async () => {
+    vi.mocked(priceIdForPlan).mockReturnValueOnce('price_yearly')
     enqueue({ data: { stripe_customer_id: 'cus_existing' } })
     enqueue({ data: null })
     sessionsCreate.mockResolvedValue({ url: 'https://stripe.test/session' })
 
-    const req = createMockRequest('/api/billing/checkout', { method: 'POST', body: { plan: 'monthly' } })
+    const req = createMockRequest('/api/billing/checkout', { method: 'POST', body: { plan: 'yearly' } })
     await POST(req, routeParams)
 
-    expect(sessionsCreate.mock.calls[0][0].line_items).toEqual([{ price: 'price_123', quantity: 1 }])
+    expect(priceIdForPlan).toHaveBeenCalledWith('yearly')
+    expect(sessionsCreate.mock.calls[0][0].line_items).toEqual([{ price: 'price_yearly', quantity: 1 }])
   })
 
   it('asks nothing of byrå billing where it is off', async () => {

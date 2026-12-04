@@ -100,9 +100,10 @@ export async function GET() {
   let byraRequest: { teamName: string; testEndsAt: string | null; chargeFrom: string | null } | null = null
   // A company inside a byrå is sold the byrå price per company
   // (lib/byra-billing/client-price.ts): what its sell view shows and its
-  // checkout charges. Additive field: absent for everyone else, and when the
-  // price could not be read (checkout then refuses rather than guess).
-  let byraPrice: { plan: 'monthly' | 'yearly'; amountExVat: number } | null = null
+  // checkout charges. 'unknown' when the price, or whether the company is a
+  // byrå's client, could not be read: checkout then refuses, so the page
+  // shows no price to buy at. Additive field: absent for everyone else.
+  let byraPrice: { plan: 'monthly' | 'yearly'; amountExVat: number } | 'unknown' | null = null
   // The paying company's interval, so the plan card shows the price it pays.
   let subscriptionPlan: 'monthly' | 'yearly' | null = null
   // A subscription started during the product trial stays Stripe 'trialing'
@@ -156,7 +157,7 @@ export async function GET() {
           log.warn('byrå client price read failed', err as Error, { companyId })
           return 'unreadable' as const
         })
-        if (typeof own === 'object') byraPrice = { plan: own.plan, amountExVat: own.amountExVat }
+        byraPrice = own === 'list' ? null : own === 'unreadable' ? 'unknown' : { plan: own.plan, amountExVat: own.amountExVat }
       }
     } else {
       // The user's own client: company members read their company's
