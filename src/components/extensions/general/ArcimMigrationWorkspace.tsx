@@ -854,6 +854,13 @@ function ProviderMark({
   return <img src={logo} alt={alt} className={cn('h-8 w-8 shrink-0 rounded-sm object-contain', className)} />
 }
 
+/** How a finished run names a source the provider held back. */
+const UNREACHABLE_LEFT_OUT = {
+  supplier_invoice_files: 'ext_arcim_documents_last_run_unreachable',
+  customer_invoice_files: 'ext_arcim_documents_last_run_unreachable_customer_invoices',
+  voucher_files: 'ext_arcim_documents_last_run_unreachable_voucher_files',
+} as const satisfies Record<ArcimUnreachableDocumentSource['source'], string>
+
 /** What a finished underlag run left out, named the same under its connection and in the offer. */
 function documentRunLeftOut(
   note: FinishedDocumentImportNote,
@@ -863,7 +870,7 @@ function documentRunLeftOut(
     note.unmatched > 0 ? t('ext_arcim_documents_last_run_unmatched', { count: note.unmatched }) : null,
     note.locked > 0 ? t('ext_arcim_documents_last_run_locked', { count: note.locked, years: note.lockedYears }) : null,
     note.failed > 0 ? t('ext_arcim_documents_last_run_failed', { count: note.failed }) : null,
-    note.unreachable ? t('ext_arcim_documents_last_run_unreachable') : null,
+    ...note.unreachable.map((source) => t(UNREACHABLE_LEFT_OUT[source])),
   ].filter((item): item is string => item !== null)
 }
 
@@ -2663,9 +2670,14 @@ export function DocumentImportFollowUp({
           <p>
             {entry.source === 'customer_invoice_files'
               ? t(`ext_arcim_documents_customer_invoice_files_${entry.reason}`, { scope, provider })
-              : t(`ext_arcim_documents_supplier_files_${entry.reason}`, { scope })}
+              : entry.source === 'voucher_files'
+                ? t(`ext_arcim_documents_voucher_files_${entry.reason}`, { scope, provider })
+                : t(`ext_arcim_documents_supplier_files_${entry.reason}`, { scope })}
           </p>
-          {entry.reason === 'permission' ? (
+          {/* The voucher files are held back by the access the connection
+              was given, not by the user's rights in Fortnox: the reconnect
+              beside the note asks for it, so the rights remedy is not shown. */}
+          {entry.reason === 'permission' && entry.source !== 'voucher_files' ? (
             <DocumentDisclosure summary={t('ext_arcim_documents_supplier_files_how')}>
               <p>{t('ext_arcim_documents_supplier_files_remedy', { provider, scope })}</p>
               {answer && <p>{answer}</p>}

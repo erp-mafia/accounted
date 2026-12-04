@@ -593,6 +593,26 @@ describe('resumable import (one server slice per call)', () => {
     })
   })
 
+  it('reads the voucher files a connection without Arkiv and Koppla fil held back, and no unknown source', async () => {
+    const fetcher = vi.fn().mockResolvedValue(
+      jsonResponse({
+        success: true,
+        result: {
+          ...result(),
+          unreachableSources: [
+            { source: 'voucher_files', scope: 'connectfile', reason: 'permission', providerMessage: 'Har inte behörighet för scope.' },
+            { source: 'inbox_files', scope: 'archive', reason: 'permission', providerMessage: null },
+          ],
+        },
+      }),
+    )
+    await expect(requestArcimDocumentImport('consent-1', true, fetcher)).resolves.toMatchObject({
+      unreachableSources: [
+        { source: 'voucher_files', scope: 'connectfile', reason: 'permission', providerMessage: 'Har inte behörighet för scope.' },
+      ],
+    })
+  })
+
   it('loops until the server reports the end, passing the cursor back and reporting running totals', async () => {
     const fetcher = vi
       .fn()
@@ -894,8 +914,21 @@ describe('the latest run under its connection (crm#1410)', () => {
       locked: 5,
       lockedYears: '2020/2021',
       failed: 0,
-      unreachable: false,
+      unreachable: [],
     })
+  })
+
+  it('names each source the provider held back once, whatever scopes it refused', () => {
+    const held = {
+      ...run,
+      unreachableSources: [
+        { source: 'voucher_files' as const, scope: 'connectfile' as const, reason: 'permission' as const, providerMessage: null },
+        { source: 'customer_invoice_files' as const, scope: 'invoice' as const, reason: 'error' as const, providerMessage: null },
+        { source: 'customer_invoice_files' as const, scope: 'archive' as const, reason: 'error' as const, providerMessage: null },
+      ],
+    }
+
+    expect(documentImportRunNote(held)).toMatchObject({ unreachable: ['voucher_files', 'customer_invoice_files'] })
   })
 
   it('tells a run that stopped from one still moving (crm#1409)', () => {
@@ -1359,7 +1392,7 @@ describe('the offer after a run the server finished on this connection', () => {
         unmatched: 3,
         locked: 0,
         failed: 0,
-        unreachable: false,
+        unreachable: [],
       },
     })
     // The look is a dry run beside the status read: nothing is fetched until asked.
