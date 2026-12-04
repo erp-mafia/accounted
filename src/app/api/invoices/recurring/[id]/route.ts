@@ -14,7 +14,7 @@ import {
   rollNextRunDateForward,
   getStockholmDateHour,
 } from '@/lib/invoices/recurring-schedule-service'
-import { runDateMatchesDayOfMonth } from '@/lib/invoices/recurring-run-date'
+import { runDateAfterEnd, runDateMatchesDayOfMonth } from '@/lib/invoices/recurring-run-date'
 
 export const GET = withRouteContext(
   'recurring_invoice.get',
@@ -119,6 +119,10 @@ export const PATCH = withRouteContext(
       }
     }
 
+    // The stored status, run date and end date, when this request read them:
+    // the end-date rule below needs them.
+    let stored: { status: string; next_run_date: string; end_date: string | null } | null = null
+
     // Recompute next_run_date when either the schedule is being reactivated
     // (from a stale date) or its day-of-month actually changed via an edit,
     // unless the caller re-phases the schedule with an explicit date.
@@ -129,7 +133,7 @@ export const PATCH = withRouteContext(
     ) {
       const { data: existing } = await supabase
         .from('recurring_invoice_schedules')
-        .select('next_run_date, day_of_month, interval_months')
+        .select('next_run_date, day_of_month, interval_months, status, end_date')
         .eq('id', id)
         .eq('company_id', companyId)
         .single()
@@ -140,6 +144,7 @@ export const PATCH = withRouteContext(
           { status: 404 },
         )
       }
+      stored = existing
 
       const reactivating = input.status === 'active'
       const dayChanged =
@@ -207,6 +212,40 @@ export const PATCH = withRouteContext(
       // safety-pause note, or a stale failure from months ago).
       if (reactivating) {
         updateRow.last_run_warning = null
+      }
+    }
+
+    // An active schedule runs up to its end date and no further: a change
+    // that leaves it active with its next run past the end (a new end date, a
+    // reactivation, a moved run date) is refused, as the machine doors refuse
+    // it (recurring-schedule-actions.ts).
+    if (!stored && input.end_date !== undefined) {
+      const { data } = await supabase
+        .from('recurring_invoice_schedules')
+        .select('status, next_run_date, end_date')
+        .eq('id', id)
+        .eq('company_id', companyId)
+        .maybeSingle()
+      if (!data) {
+        return NextResponse.json(
+          { error: 'Schedule not found', type: 'not_found' },
+          { status: 404 },
+        )
+      }
+      stored = data
+    }
+    if (stored) {
+      const status = input.status ?? stored.status
+      const nextRunDate = (updateRow.next_run_date as string | undefined) ?? stored.next_run_date
+      const endDate = input.end_date !== undefined ? input.end_date : stored.end_date
+      if (status === 'active' && runDateAfterEnd(nextRunDate, endDate)) {
+        return NextResponse.json(
+          {
+            error: 'end_date cannot be before the next run date of an active schedule: pick a later end date, remove it, or pause the schedule',
+            type: 'validation_error',
+          },
+          { status: 400 },
+        )
       }
     }
 

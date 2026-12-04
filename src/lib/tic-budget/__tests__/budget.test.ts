@@ -6,7 +6,7 @@ vi.mock('@/lib/logger', () => ({
   createLogger: () => ({ info: vi.fn(), warn: logs.warn, error: vi.fn(), child: vi.fn() }),
 }))
 
-import { reserveTicCall, ticBudgetCaps, ticCycleStart, toTicCallPurpose } from '../budget'
+import { reserveTicCall, ticBudgetCaps, ticCapFreesOn, ticCycleStart, toTicCallPurpose } from '../budget'
 
 function clientWith(result: { data?: unknown; error?: unknown } | Error) {
   const rpc = vi.fn(async () => {
@@ -33,6 +33,21 @@ describe('ticCycleStart', () => {
   it('follows the Stockholm calendar day, not UTC', () => {
     // 2026-10-21 23:30 UTC is already the 22nd in Stockholm (UTC+2 until 10-25).
     expect(ticCycleStart(new Date('2026-10-21T23:30:00Z'), 22)).toBe('2026-10-22')
+  })
+})
+
+describe('ticCapFreesOn', () => {
+  it('frees a key\'s daily cap on the next Stockholm day', () => {
+    expect(ticCapFreesOn('subject', NOW, 22)).toBe('2026-10-29')
+    // 23:30 UTC on 12-01 is already 00:30 on 12-02 in Stockholm (UTC+1).
+    expect(ticCapFreesOn('subject', new Date('2026-12-01T23:30:00Z'), 22)).toBe('2026-12-03')
+    expect(ticCapFreesOn('subject', new Date('2026-12-31T12:00:00Z'), 22)).toBe('2027-01-01')
+  })
+
+  it('frees a purpose or the total on the first day of the next cycle', () => {
+    expect(ticCapFreesOn('purpose', NOW, 22)).toBe('2026-11-22')
+    expect(ticCapFreesOn('total', new Date('2026-12-21T12:00:00Z'), 22)).toBe('2026-12-22')
+    expect(ticCapFreesOn('total', new Date('2026-12-22T12:00:00Z'), 22)).toBe('2027-01-22')
   })
 })
 

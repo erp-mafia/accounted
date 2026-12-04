@@ -9,6 +9,7 @@ describe('folderFor', () => {
     expect(folderFor('filing.bolagsverket')).toBe('authority')
     expect(folderFor('decision.skatteverket')).toBe('authority')
     expect(folderFor('minutes.agm')).toBe('corporate')
+    expect(folderFor('share_register')).toBe('corporate')
     expect(folderFor('share_subscription_list')).toBe('corporate')
     expect(folderFor('annual_report')).toBe('corporate')
     expect(folderFor('receipt')).toBe('receipts')

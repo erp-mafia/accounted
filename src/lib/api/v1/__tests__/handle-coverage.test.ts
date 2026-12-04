@@ -140,6 +140,7 @@ describe('path parameter typing', () => {
       'accrual-schedules/:id': 'accrual_schedule',
       'agreements/:id': null,
       'assets/:id': 'asset',
+      'attachments/:documentId': 'document',
       'attest-substitutes/:id': null,
       'bank-connections/:connectionId': null,
       'bank/:id': null,

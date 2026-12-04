@@ -45,6 +45,13 @@ describe('formatSeriesNumber', () => {
     expect(formatSeriesNumber('PF-', 1)).toBe('PF-001')
     expect(formatSeriesNumber('', 114647)).toBe('114647')
   })
+
+  it("pads to the series' width: none for a series written without zeros, more for a wider one", () => {
+    expect(formatSeriesNumber('', 25, 2)).toBe('25')
+    expect(formatSeriesNumber('', 9, 1)).toBe('9')
+    expect(formatSeriesNumber('F-', 25, 4)).toBe('F-0025')
+    expect(formatSeriesNumber('', 1000, 3)).toBe('1000')
+  })
 })
 
 describe('invoiceSeriesBehindMessages', () => {
@@ -59,6 +66,12 @@ describe('invoiceSeriesBehindMessages', () => {
   it('prints the highest number with the series prefix', () => {
     const messages = invoiceSeriesBehindMessages({ prefix: 'F-', highest_number: 42, first_allowed: 43 })
     expect(messages.sv).toContain('upp till F-042')
+  })
+
+  it('prints the highest number the way its series writes it', () => {
+    const messages = invoiceSeriesBehindMessages({ prefix: '', highest_number: 24, first_allowed: 25, width: 2 })
+    expect(messages.sv).toContain('upp till 24 i nummerserien')
+    expect(messages.en).toContain('numbers up to 24.')
   })
 })
 

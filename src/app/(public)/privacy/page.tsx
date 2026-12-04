@@ -123,7 +123,7 @@ export default function PrivacyPolicyPage() {
             ],
             [
               'Telefonnummer som du kopplar till WhatsApp-inlämning (lagras krypterat och som hash), chattmeddelanden',
-              'Ta emot kvitton du skickar via WhatsApp och fråga om det som saknas',
+              'Ta emot kvitton du skickar via WhatsApp, fråga om det som saknas och ställa frågor om företagets bokföring',
               'Avtal (art. 6.1 b)',
               'Chattens text 90 dagar; kopplingen tills du tar bort den. Kvittot blir underlag i bokföringen (se biträdesavtalet)',
             ],
@@ -352,6 +352,10 @@ export default function PrivacyPolicyPage() {
           eller en agent som du själv har kopplat till tjänsten, godkänner det. Automatisk bokföring
           sker bara enligt regler som du själv har ställt in. Inga beslut med rättslig verkan eller
           annan betydande påverkan för en person fattas automatiskt (art. 22).
+        </p>
+        <p>
+          Om företaget har sagt ja läser en AI-agent företagets bokföring och ställer frågor om det
+          som är oklart. Svaren sparas hos företaget.
         </p>
         <p>
           En ägare eller administratör kan stänga av AI-funktionerna för företaget under

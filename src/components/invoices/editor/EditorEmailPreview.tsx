@@ -4,20 +4,13 @@ import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { PlusIcon } from '@/components/icons'
 import { Input } from '@/components/ui/input'
-import { Textarea } from '@/components/ui/textarea'
 import { Skeleton } from '@/components/ui/skeleton'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { cn } from '@/lib/utils'
-import {
-  INVOICE_EMAIL_BODY_MAX_LENGTH,
-  INVOICE_EMAIL_SUBJECT_MAX_LENGTH,
-} from '@/lib/api/schemas'
 import { useInvoiceEmailPreview } from './use-editor-previews'
+import { EmailTextRows, type EmailTextOverride } from './EmailTextRows'
 
-export interface EmailTextOverride {
-  subject: string
-  body: string
-}
+export type { EmailTextOverride }
 
 interface EditorEmailPreviewProps {
   /** The preview-email request body; null while the tab is not shown. */
@@ -140,47 +133,14 @@ export function EditorEmailPreview({
             </span>
           </div>
         )}
-        <div className={ROW_CLASS}>
-          <span className={LABEL_CLASS}>{t('email_subject')}</span>
-          {override ? (
-            <Input
-              value={override.subject}
-              maxLength={INVOICE_EMAIL_SUBJECT_MAX_LENGTH}
-              onChange={(event) => onOverrideChange({ ...override, subject: event.target.value })}
-              aria-label={t('email_subject')}
-              className="h-9 text-[13px]"
-            />
-          ) : (
-            <span className="font-medium">{preview.subject}</span>
-          )}
-        </div>
-        {override && (
-          <div className={ROW_CLASS}>
-            <span className={LABEL_CLASS}>{t('email_message')}</span>
-            <Textarea
-              value={override.body}
-              maxLength={INVOICE_EMAIL_BODY_MAX_LENGTH}
-              onChange={(event) => onOverrideChange({ ...override, body: event.target.value })}
-              aria-label={t('email_message')}
-              className="min-h-24 text-[13px]"
-            />
-          </div>
-        )}
-        <div className="flex justify-end pt-1">
-          {override ? (
-            <button type="button" className={QUIET_LINK_CLASS} onClick={() => onOverrideChange(null)}>
-              {t('email_edit_reset')}
-            </button>
-          ) : (
-            <button
-              type="button"
-              className={QUIET_LINK_CLASS}
-              onClick={() => onOverrideChange({ ...preview.editable })}
-            >
-              {t('email_edit')}
-            </button>
-          )}
-        </div>
+        <EmailTextRows
+          subject={preview.subject}
+          editable={preview.editable}
+          override={override}
+          onOverrideChange={onOverrideChange}
+          rowClassName={ROW_CLASS}
+          labelClassName={LABEL_CLASS}
+        />
       </div>
       {/* The template's own HTML, sandboxed: no scripts, no navigation. */}
       <iframe

@@ -113,6 +113,7 @@ export type PickedSkipReason = DispatchSkipReason | 'not_found'
 const SKIP_REASONS: Record<PickedSkipReason, true> = {
   not_invoice: true,
   credited: true,
+  partly_credited: true,
   not_sent: true,
   paid: true,
   not_overdue: true,

@@ -24,6 +24,7 @@ const MAP_FIELDS: Record<string, string[]> = {
   'decision.skatteverket': ['decision_type', 'decision_date', 'amount'],
   'minutes.board': ['meeting_date'],
   'minutes.agm': ['meeting_date', 'meeting_kind'],
+  share_register: ['company_name', 'as_of_date', 'holders'],
   share_subscription_list: ['decision_date', 'issuer_name'],
   annual_report: ['fiscal_year_start', 'fiscal_year_end', 'signed_on'],
   'agreement.rental': ['premises_address', 'signed_on'],

@@ -4,7 +4,7 @@
  * registry facts are presented for confirmation, VAT is a fact only when
  * positively registered, moms period and accounting method are always asked.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TOOL_SCOPE_MAP } from '@/lib/auth/api-keys'
 import { TICAPIError } from '@/extensions/general/tic/lib/tic-types'
 import type { CompanyLookupResult } from '@/lib/company-lookup/types'
@@ -221,5 +221,59 @@ describe('gnubok_lookup_company', () => {
     expect(result.status).toBe('unavailable')
     expect((result.warnings as string[])[0]).toContain('RATE_LIMIT_EXCEEDED')
     expect((result.still_to_ask as string[]).length).toBeGreaterThanOrEqual(6)
+  })
+
+  describe('a refusal of our own budget says which cap and when it frees', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('names the key\'s daily cap and the next Swedish midnight', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      // 23:30 in Stockholm on 2026-12-01 (UTC+1).
+      vi.setSystemTime(new Date('2026-12-01T22:30:00Z'))
+      mocks.lookupCompanyByOrgNumber.mockRejectedValue(
+        new TICAPIError('TIC call budget exhausted (subject)', 429, 'RATE_LIMIT_EXCEEDED', 'subject')
+      )
+      const result = await run('5560000001')
+
+      expect(result.status).toBe('unavailable')
+      const warning = (result.warnings as string[])[0]
+      expect(warning).toContain('Daily lookup limit reached')
+      expect(warning).toContain('20 registry lookups')
+      expect(warning).toContain('00:00 Swedish time (Europe/Stockholm) on 2026-12-02')
+      expect(result.instructions).toMatch(/^Do not retry before 2026-12-02 00:00 Swedish time/)
+      expect((result.still_to_ask as string[]).length).toBeGreaterThanOrEqual(6)
+    })
+
+    it('counts the day in Stockholm, not UTC', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      // Still 2026-12-01 in UTC, already 00:30 on 2026-12-02 in Stockholm.
+      vi.setSystemTime(new Date('2026-12-01T23:30:00Z'))
+      mocks.lookupCompanyByOrgNumber.mockRejectedValue(
+        new TICAPIError('TIC call budget exhausted (subject)', 429, 'RATE_LIMIT_EXCEEDED', 'subject')
+      )
+      const result = await run('5560000001')
+
+      expect((result.warnings as string[])[0]).toContain('on 2026-12-03')
+    })
+
+    it('names the first day of the next cycle when the shared budget is spent', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2026-12-01T10:00:00Z'))
+      mocks.lookupCompanyByOrgNumber.mockRejectedValue(
+        new TICAPIError('TIC call budget exhausted (purpose)', 429, 'RATE_LIMIT_EXCEEDED', 'purpose')
+      )
+      const result = await run('5560000001')
+
+      expect(result.status).toBe('unavailable')
+      expect((result.warnings as string[])[0]).toContain('open again on 2026-12-22')
+      expect(result.instructions).toMatch(/^Do not retry before 2026-12-22/)
+    })
+  })
+
+  it('states the daily cap in its description', () => {
+    expect(tool.description).toContain('Max 20 lookups per key a day, reset 00:00 Swedish time.')
+    expect(tool.description.length).toBeLessThanOrEqual(280)
   })
 })

@@ -204,6 +204,7 @@ describe('gnubok_get_invoice: execute', () => {
       unit: 'tim',
       unit_price: 1200,
       discount_percent: 0,
+      amount_only: false,
       line_total: 2400,
       vat_rate: 25,
       vat_amount: 600,

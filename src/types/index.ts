@@ -751,6 +751,10 @@ export interface CompanySettings {
   // Print the article number column on the invoice PDF and send it as the
   // seller's item identifier in the e-invoice (default false, crm#1084).
   invoice_show_article_number?: boolean
+  // Print the invoice's project (code and name) as its own row under Vår
+  // referens on the invoice PDF (default false). Optional in TS: a row read
+  // before the column's migration has it absent, which prints no row.
+  invoice_show_project?: boolean
   invoice_show_company_name: boolean
   invoice_company_name_position: 'header' | 'footer'
   invoice_late_fee_text: string | null
@@ -2146,6 +2150,12 @@ export interface InvoiceItem {
   // TS for pre-migration fixtures; treat undefined the same as 0.
   discount_percent?: number
 
+  // The row prints its description and amount only, without quantity, unit
+  // and unit price (a fixed price). Accepted at quantity 1 without a
+  // discount (lib/invoices/amount-only-line.ts). Optional in TS for rows
+  // read before the column existed; treat undefined as false.
+  amount_only?: boolean
+
   // Calculated (net of discount_percent)
   line_total: number
 
@@ -2170,6 +2180,12 @@ export interface InvoiceItem {
   // edit that drops the link would free the quantity for double invoicing:
   // every write path round-trips it.
   sales_order_item_id?: string | null
+
+  // On a partial kreditfaktura: the original's row this row credits. What a
+  // row has left to credit is DERIVED from these links (never stored): its
+  // quantity less the rows of active credit notes that point at it
+  // (lib/invoices/partial-credit.ts). Null on every other row.
+  credited_item_id?: string | null
 
   // Periodisering: when set, the revenue entry credits
   // accrual_balance_account instead of the line's revenue account, and an
@@ -2267,6 +2283,9 @@ export interface RecurringInvoiceSchedule {
   status: RecurringInvoiceScheduleStatus
 
   next_run_date: string
+  // Last day a run may create an invoice (inclusive); the run after it
+  // creates nothing and pauses the schedule. null = no end.
+  end_date?: string | null
   last_run_at: string | null
   last_invoice_id: string | null
   last_run_warning: string | null

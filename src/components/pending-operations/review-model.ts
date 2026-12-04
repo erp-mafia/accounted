@@ -357,10 +357,13 @@ export function postedVerifikat(previewData: unknown): Data[][] {
 // payment, the sum of a batch.
 const HEADLINE_KEYS = ['total', 'amount', 'transaction_amount', 'payment_amount', 'total_amount', 'tx_sum'] as const
 
-// Proposals that move no money and whose preview's `total` is a count: a
-// pairing of documents with verifikat states how many files it links, which
-// read as kronor would be a headline of "2 kr" for two files.
-const NO_AMOUNT_TYPES: ReadonlySet<string> = new Set(['link_documents_to_vouchers'])
+// Proposals that move no money, so a figure in their preview is never their
+// headline: a pairing of documents with verifikat states how many files it
+// links (read as kronor, "2 kr" for two files), and removing an inbox item
+// states the amount read off its document to tell one item from another
+// (as a headline it read as something to book). That amount stays a line of
+// the proposal.
+const NO_AMOUNT_TYPES: ReadonlySet<string> = new Set(['link_documents_to_vouchers', 'delete_inbox_item'])
 
 /**
  * The headline number of a proposal: the amount its preview states, else the

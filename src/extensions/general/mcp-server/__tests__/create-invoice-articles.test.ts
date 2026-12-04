@@ -246,6 +246,25 @@ describe('gnubok_create_invoice: article_id on items', () => {
     ).rejects.toThrow(/deactivated/)
   })
 
+  it('refuses amount_only on a row whose article is a vara: goods print their quantity', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: CUSTOMER, error: null })
+    enqueue({ data: [{ ...ARTICLE, type: 'vara' }], error: null })
+
+    await expect(
+      createInvoice.execute(
+        { customer_id: CUSTOMER.id, items: [{ article_id: ARTICLE_ID, quantity: 1, amount_only: true }] },
+        'company-1',
+        'user-1',
+        supabase as never,
+      ),
+    ).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      message: expect.stringContaining('vara'),
+      issues: [expect.objectContaining({ field: 'items.0.amount_only' })],
+    })
+  })
+
   it('refuses a price prefill when the article is priced in another currency', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: CUSTOMER, error: null })

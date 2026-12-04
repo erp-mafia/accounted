@@ -440,7 +440,13 @@ export class TICAPIError extends Error {
   constructor(
     message: string,
     public statusCode?: number,
-    public code?: string
+    public code?: string,
+    /**
+     * Set when our own call budget refused the call (lib/tic-budget), never
+     * on TIC's own 429: which cap was spent, so a caller can say when it
+     * frees again.
+     */
+    public budgetScope?: 'total' | 'purpose' | 'subject'
   ) {
     super(message)
     this.name = 'TICAPIError'

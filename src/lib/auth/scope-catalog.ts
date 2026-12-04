@@ -551,6 +551,8 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   gnubok_delete_payslip_line: 'payroll:write',
   gnubok_correct_salary_run: 'payroll:write',
   gnubok_mark_salary_run_paid: 'payroll:write',
+  // The review step's adjustment of skatt and avgifter (lib/operations/salary-run-adjustment.ts).
+  gnubok_set_payslip_adjustment: 'payroll:write',
   // A salary run's net pay as draft bank payments (lib/operations/salary-run-bank-payment.ts).
   gnubok_prepare_salary_payments: 'payroll:write',
   gnubok_list_salary_payment_files: 'payroll:read',
@@ -610,6 +612,7 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   gnubok_book_dividend: 'bookkeeping:write',
   gnubok_pay_dividend: 'bookkeeping:write',
   gnubok_cancel_dividend: 'bookkeeping:write',
+  gnubok_record_ledger_dividend: 'companies:write',
   gnubok_create_shareholder_contribution: 'bookkeeping:write',
   gnubok_create_capital_change: 'companies:write',
   gnubok_book_capital_change: 'bookkeeping:write',

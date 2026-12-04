@@ -55,6 +55,8 @@ export const POST = withRouteContext('invoice.preview_pdf', async (request, {
 
   try {
     const { buffer, paymentQr, pageCount } = await renderInvoicePdfBuffer({
+      supabase,
+      companyId,
       invoice: draft.invoice,
       customer: draft.customer,
       items: draft.items,

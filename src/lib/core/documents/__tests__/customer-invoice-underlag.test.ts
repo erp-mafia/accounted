@@ -188,6 +188,37 @@ describe('anchorCustomerInvoiceDocument', () => {
     expect(supabase.from).toHaveBeenCalledTimes(1)
   })
 
+  // "Mejla fakturan": a render emailed after the invoice was marked sent by
+  // hand is a copy, never anchored as the invoice's underlag.
+  it('never anchors a copy emailed after the invoice was marked sent by hand', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: { id: 'inv-1', journal_entry_id: 'je-reg' } },
+      {
+        data: [
+          {
+            id: 'del-copy',
+            status: 'sent',
+            document_attachment_id: 'doc-copy',
+            sent_at: '2026-11-27T10:00:00Z',
+            created_at: '2026-11-27T09:59:58Z',
+          },
+          {
+            id: 'del-mark',
+            status: 'marked_sent',
+            document_attachment_id: null,
+            sent_at: '2026-11-26T09:00:00Z',
+            created_at: '2026-11-26T09:00:00Z',
+          },
+        ],
+      },
+    ])
+
+    expect(await anchorCustomerInvoiceDocument(sb(supabase), 'company-1', 'inv-1', 'user-1')).toBeNull()
+    // Neither the copy's row nor any verifikat was read.
+    expect(supabase.from).toHaveBeenCalledTimes(1)
+  })
+
   it('does nothing for an invoice outside the company', async () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     enqueueMany([{ data: null }])
