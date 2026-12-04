@@ -12,6 +12,7 @@ import JournalEntryList from '@/components/bookkeeping/JournalEntryList'
 import { refreshVoucherSeriesLine, useVoucherSeriesLine } from '@/components/bookkeeping/use-voucher-series-line'
 import { StartCard } from '@/components/dashboard/StartCard'
 import { type FormLine } from '@/components/bookkeeping/JournalEntryForm'
+import { copyEntryLines } from '@/components/bookkeeping/copy-entry-lines'
 import type { CopyPrefill, SkvLinkPrefill } from '@/components/bookkeeping/NewJournalEntryDialog'
 import {
   buildSkvPrefillLines,
@@ -30,7 +31,6 @@ import { PlusIcon, RectangleGroupIcon, SparklesIcon } from '@/components/icons'
 import { PageHeader } from '@/components/ui/page-header'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import type { JournalEntry, JournalEntryLine } from '@/types'
-import { formatAmountInput } from '@/lib/money'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 
 const NewJournalEntryDialog = dynamic(
@@ -132,19 +132,7 @@ export default function BookkeepingPage() {
           })
           return
         }
-        const sourceLines = ((data.lines || []) as JournalEntryLine[])
-          .slice()
-          .sort((a, b) => a.sort_order - b.sort_order)
-        const lines: FormLine[] = sourceLines.map((l) => {
-          const debit = Number(l.debit_amount) || 0
-          const credit = Number(l.credit_amount) || 0
-          return {
-            account_number: l.account_number,
-            debit_amount: debit > 0 ? formatAmountInput(debit, '.') : '',
-            credit_amount: credit > 0 ? formatAmountInput(credit, '.') : '',
-            line_description: l.line_description || '',
-          }
-        })
+        const lines = copyEntryLines((data.lines || []) as JournalEntryLine[])
         setCopyPrefill({
           sourceId: copyFromId,
           sourceVoucherLabel: formatVoucher(data),
