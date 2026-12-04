@@ -14,6 +14,7 @@ import {
 import { payingCompanySubscription, readCompanyStripeRef } from '@/lib/stripe/company-subscription'
 import { guardSandbox, sandboxBlockedResponse } from '@/lib/sandbox/guard'
 import { readByraPayRequest } from '@/lib/byra-billing/actions'
+import { byraClientPrice } from '@/lib/byra-billing/client-price'
 import { byraBillingConfigured } from '@/lib/byra-billing/config'
 import { STRIPE_MIN_DEFER_MS } from '@/lib/byra-billing/defer'
 import { resolveRequestAppOrigin } from '@/lib/domains/trusted-app-origin'
@@ -52,7 +53,24 @@ export const POST = withRouteContext('billing.checkout', async (request, ctx) =>
   if (!validation.success) return validation.response
   const { plan } = validation.data
 
-  const priceId = priceIdForPlan(plan)
+  const service = createServiceClient()
+  // A company inside a byrå pays the byrå price per company, whatever plan
+  // was picked (lib/byra-billing/client-price.ts). A failed read throws (500).
+  const byraPrice = await byraClientPrice(service, getStripe, companyId)
+  if (byraPrice === 'unreadable') {
+    log.warn('billing.checkout: refused, the byrå price could not be read')
+    return NextResponse.json(
+      {
+        error: {
+          code: 'PRICE_LOOKUP_FAILED',
+          message: 'Kunde inte läsa priset. Försök igen om en stund.',
+          message_en: 'Could not read the price. Try again shortly.',
+        },
+      },
+      { status: 502 },
+    )
+  }
+  const priceId = byraPrice === 'list' ? priceIdForPlan(plan) : byraPrice.priceId
   if (!priceId) {
     return NextResponse.json(
       {
@@ -67,7 +85,6 @@ export const POST = withRouteContext('billing.checkout', async (request, ctx) =>
   }
 
   const stripe = getStripe()
-  const service = createServiceClient()
 
   // Reuse the company's Stripe customer if we already created one, and read
   // the trial expiry for the deferred-first-charge decision below. Independent

@@ -5,19 +5,21 @@ import { parseNewEditorParams } from '@/lib/invoices/editor/new-editor-params'
  * Ny faktura (and offert, proforma, följesedel, självfaktura, copy): the
  * one-screen editor, a full-bleed page (MainContainer) with a URL, a working
  * back button and reload safety. ?type= preselects the document type,
- * ?copy=<id> copies an invoice (lib/invoices/editor/new-editor-params.ts).
+ * ?copy=<id> copies an invoice, ?type=self_billed&inbox=<id> registers a
+ * självfaktura from an Inkorg document (lib/invoices/editor/new-editor-params.ts).
  */
 export default async function NewInvoicePage({
   searchParams,
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>
 }) {
-  const { documentType, selfBilled, copyFromId } = parseNewEditorParams(await searchParams)
+  const { documentType, selfBilled, copyFromId, inboxItemId } = parseNewEditorParams(await searchParams)
   return (
     <NewInvoiceEditor
-      key={`${copyFromId ?? ''}:${documentType ?? ''}:${selfBilled ? 'self' : ''}`}
+      key={`${copyFromId ?? ''}:${documentType ?? ''}:${selfBilled ? 'self' : ''}:${inboxItemId ?? ''}`}
       copyFromId={copyFromId}
       selfBilled={selfBilled}
+      inboxItemId={inboxItemId}
       documentType={documentType}
     />
   )

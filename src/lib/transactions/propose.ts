@@ -29,6 +29,8 @@ import { isBookingPrecedentEnabled } from '@/lib/env/booking-precedent-switch'
 import { loadBookingPrecedents, precedentProposal, type PrecedentBooking } from './booking-precedent'
 import { markUnconfirmedReverseChargeBoxes } from './reverse-charge-box-evidence'
 import { isManagedPaymentsRow } from './managed-payments'
+import { memoryAccountsFor, memoryProposal, type MemoryAccount, type MemoryFact } from './memory-account'
+import { SAVED_FACTS } from '@/lib/composition/saved-facts'
 import { readSkattekontoInBooksOrDefault } from '@/lib/company/skattekonto-in-books'
 import type { Transaction, EntityType, CategorizationTemplate, MappingRule } from '@/types'
 
@@ -39,11 +41,14 @@ import type { Transaction, EntityType, CategorizationTemplate, MappingRule } fro
  * the same recommendation with the same evidence.
  *
  * Order per row: the company's learned counterpart first, then a mapping
- * rule that matched, the assistant's stored read when at least likely, the
- * catalog's keyword and MCC matches, an unsure assistant read, and last
- * templates a rule merely points at (picker only). A weak counterpart match
- * the stored read booked differently keeps its place but is marked
- * contested, which takes it off the row (contestCounterpart below). A
+ * rule that matched, the account the company's saved memory names for the
+ * counterparty (./memory-account.ts) unless one of those already books it,
+ * the assistant's stored read when at least likely, the catalog's keyword
+ * and MCC matches, an unsure assistant read, and last templates a rule
+ * merely points at (picker only). A weak counterpart match the stored read
+ * booked differently keeps its place but is marked contested, which takes it
+ * off the row (contestCounterpart below), unless the saved memory names its
+ * account: the company has said where it goes, and the read never saw that. A
  * proposal the read puts in another reverse-charge box keeps its place and
  * carries the read's box, which sends it to a review (disputeReverseChargeBox).
  * So does a learned pair whose reverse-charge box nothing confirms
@@ -85,7 +90,7 @@ import type { Transaction, EntityType, CategorizationTemplate, MappingRule } fro
  * same row changes on purpose: a source added or dropped, the order, the
  * contest or box-dispute rules.
  */
-export const BANK_PROPOSAL_RULES_REVISION = 'bank-proposals.7'
+export const BANK_PROPOSAL_RULES_REVISION = 'bank-proposals.8'
 
 /**
  * The revision the proposals of this company come from: the common one, or
@@ -128,7 +133,7 @@ export async function proposeForTransactions(
   // in one round; the proposals are then put together in the same order as
   // before. The suggestions in Transaktioner wait on this.
   const precedentOn = isBookingPrecedentEnabled(companyId)
-  const [companyRules, globalRules, direct_booking, settingsRead, counterpartyMatches, storedReads, clearings, blockRules, switchedOffRules, switchedOffByName] = await Promise.all([
+  const [companyRules, globalRules, direct_booking, settingsRead, counterpartyMatches, storedReads, clearings, blockRules, switchedOffRules, switchedOffByName, memoryFacts] = await Promise.all([
     supabase
       .from('mapping_rules')
       .select('*')
@@ -183,6 +188,15 @@ export async function proposeForTransactions(
           return new Map<string, SwitchedOffCounterpartyRule[]>()
         })
       : Promise.resolve(new Map<string, SwitchedOffCounterpartyRule[]>()),
+    // The facts the company's agents are given. Best effort, like the reads:
+    // a failed read leaves the list as the other sources make it.
+    SAVED_FACTS.load(supabase, companyId).catch((err: unknown) => {
+      log.warn('saved facts read failed; the list stands without them', {
+        companyId,
+        error: err instanceof Error ? err.message : String(err),
+      })
+      return [] as MemoryFact[]
+    }),
   ])
   const storedRules = [
     ...((companyRules.data ?? []) as MappingRule[]),
@@ -197,6 +211,19 @@ export async function proposeForTransactions(
 
   const entityType = (settingsRead.data?.entity_type as EntityType) || undefined
   const vatRegistered = (settingsRead.data as { vat_registered?: boolean | null } | null)?.vat_registered
+
+  // The one account the saved facts name for a row (./memory-account.ts).
+  // Best effort: a failed read of the chart names none.
+  const memoryAccounts =
+    memoryFacts.length > 0
+      ? await memoryAccountsFor(supabase, companyId, transactions, memoryFacts).catch((err: unknown) => {
+          log.warn('saved facts could not be read against the chart; the list stands without them', {
+            companyId,
+            error: err instanceof Error ? err.message : String(err),
+          })
+          return new Map<string, MemoryAccount>()
+        })
+      : new Map<string, MemoryAccount>()
 
   // The rows an auto-learned rule that is no longer read would have proposed
   // for: the assistant's read may take the row there, but only into a review
@@ -351,9 +378,17 @@ export async function proposeForTransactions(
         )
       }
       const cpMatch = counterpartyMatches.get(tx.id)
-      if (cpMatch) proposals[tx.id] = contestCounterpart(proposals[tx.id] ?? [], cpMatch, read)
+      if (cpMatch) proposals[tx.id] = contestCounterpart(proposals[tx.id] ?? [], cpMatch, read, memoryAccounts.get(tx.id)?.account)
       proposals[tx.id] = disputeReverseChargeBox(proposals[tx.id] ?? [], read)
     }
+  }
+
+  // The account the company's saved facts name: ahead of the assistant and
+  // the catalog, unless a rule, a learned counterpart or a precedent of the
+  // company's own already books it.
+  for (const tx of transactions) {
+    const memory = memoryAccounts.get(tx.id)
+    if (memory) proposals[tx.id] = leadWithMemory(proposals[tx.id] ?? [], memory, () => memoryProposal(tx, memory, entityType))
   }
 
   for (const tx of transactions) {
@@ -389,6 +424,31 @@ export async function proposeForTransactions(
  */
 export function leadWithClearing(list: BookingProposal[], clearing: BookingProposal): BookingProposal[] {
   return [clearing, ...list.filter((p) => p.template_id !== clearing.template_id)]
+}
+
+/** The company's own sources: they lead the row, and the saved memory goes after them. */
+function isCompanyOwn(p: BookingProposal): boolean {
+  return p.source === 'rule' || p.source === 'counterparty' || p.source === 'precedent' || p.source === 'clearing'
+}
+
+/**
+ * Where the account the company's saved facts name goes among the row's
+ * proposals (./memory-account.ts): after the company's own rule, learned
+ * counterpart or precedent, ahead of the assistant and the catalog's guess.
+ * One of the company's own that already books the account leads as it is,
+ * and nothing is added. The catalog's own entry of the template the memory
+ * proposal books through is taken off: it is the same booking.
+ */
+export function leadWithMemory(
+  list: BookingProposal[],
+  memory: Pick<MemoryAccount, 'account'>,
+  proposal: () => BookingProposal,
+): BookingProposal[] {
+  if (list.some((p) => isCompanyOwn(p) && !p.contested && slateAccount(p) === memory.account)) return list
+  const lead = proposal()
+  const rest = list.filter((p) => !(p.source === 'catalog' && p.template_id === lead.template_id))
+  const at = rest.findIndex((p) => !isCompanyOwn(p))
+  return at === -1 ? [...rest, lead] : [...rest.slice(0, at), lead, ...rest.slice(at)]
 }
 
 /**
@@ -467,17 +527,21 @@ function isWeakCounterpartMatch(match: Pick<CounterpartyTemplateMatch, 'matchMet
  * recommendation: the match is marked contested, which rowProposal and
  * booksWithoutReview honour, and stays in the list for the picker, the
  * review and an agent. A read that found nothing, or never saw the
- * counterpart, contests nothing.
+ * counterpart, contests nothing. Nor is a match contested whose account the
+ * company's saved memory names for the row (memoryAccount,
+ * ./memory-account.ts): the company has said where it goes.
  */
 export function contestCounterpart(
   list: BookingProposal[],
   match: Pick<CounterpartyTemplateMatch, 'matchMethod' | 'template'>,
   read: Pick<AssistantRead, 'account' | 'candidates'>,
+  memoryAccount?: string | null,
 ): BookingProposal[] {
   if (!read.account || !isWeakCounterpartMatch(match)) return list
   return list.map((p) => {
     if (p.source !== 'counterparty') return p
     const account = slateAccount(p)
+    if (memoryAccount && account === memoryAccount) return p
     const sawIt = read.candidates.some((c) => c.source === 'counterparty_template' && c.account === account)
     return sawIt && read.account !== account ? { ...p, contested: true } : p
   })

@@ -23,6 +23,7 @@ import { getResponseErrorMessage } from '@/lib/errors/get-error-message'
 import { notifySessionExpired } from '@/lib/auth/session-timeout-shared'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { useCompanySettings } from '@/lib/reference-data/hooks'
+import { newEditorHref } from '@/lib/invoices/editor/new-editor-params'
 import { cn, formatCurrency } from '@/lib/utils'
 import { shortDate } from '@/lib/inkorg/dates'
 import { removalPutsBack, type DecisionAction, type DecisionEvidence, type FocusDecision as Decision } from '@/lib/inkorg/decision'
@@ -520,6 +521,13 @@ export function FocusDecision({
             <Link href={`/bookkeeping/${item.matched_transaction_journal_entry_id}`}>{t('action_open_entry')}</Link>
           </Button>
         ) : null
+      case 'register_self_billed':
+        // The self-billing form, filled in from this document's reading (PH 325).
+        return (
+          <Button key={action} asChild variant={variant} className={width}>
+            <Link href={newEditorHref({ type: 'self_billed', inboxItemId: item.id })}>{t('action_register_self_billed')}</Link>
+          </Button>
+        )
       case 'open_supplier_invoice':
         return item.created_supplier_invoice_id ? (
           <Button key={action} asChild variant={variant} className={width}>

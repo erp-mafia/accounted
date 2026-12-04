@@ -1308,9 +1308,12 @@ export default function JournalEntryList({
 
   // Compact rows take the same 7px off every cell's top and bottom padding
   // (and the copy button's tap padding, below), so a row goes from 49px to
-  // 31px and the cells keep their alignment.
-  const cellPad = compact ? 'py-1' : undefined
-  const controlCellPad = compact ? 'py-[2px]' : 'py-[9px]'
+  // 31px and the cells keep their alignment. h-auto lifts the list cell's
+  // h-11, which a table cell takes as its minimum height: without it a
+  // compact row stays 44px and the space taken from above the text sits
+  // empty below it.
+  const cellPad = compact ? 'h-auto py-1' : undefined
+  const controlCellPad = compact ? 'h-auto py-[2px]' : 'py-[9px]'
 
   return (
     <div className="space-y-4">

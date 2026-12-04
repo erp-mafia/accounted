@@ -544,8 +544,9 @@ export default function TemplatePicker({
   const resolvedSuggestions = useMemo(() => {
     if (!suggestedTemplates) return []
     // A clearing proposal is no template, and neither is the company's own
-    // earlier booking: the row and its review carry them.
-    return suggestedTemplates.filter(s => !isCounterpartyTemplateId(s.template_id) && s.source !== 'assistant' && s.source !== 'clearing' && s.source !== 'precedent')
+    // earlier booking, nor a saved fact's account that books through no
+    // template: the row and its review carry them.
+    return suggestedTemplates.filter(s => !isCounterpartyTemplateId(s.template_id) && s.source !== 'assistant' && s.source !== 'clearing' && s.source !== 'precedent' && !(s.source === 'memory' && s.booking.kind !== 'template'))
   }, [suggestedTemplates])
   const hasCounterparty = counterpartySuggestions.length > 0 && !!onSelectCounterparty
   const hasSuggestions = resolvedSuggestions.length > 0

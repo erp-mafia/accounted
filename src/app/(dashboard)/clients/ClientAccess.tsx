@@ -7,9 +7,8 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useToast } from '@/components/ui/use-toast'
-import { PLAN_PRICES } from '@/components/settings/billing-plans'
 import type { ClientAccessState } from '@/lib/byra-billing/access-state'
-import type { ByraPriceView, ClientsAccessView } from '@/lib/byra-billing/view'
+import type { ClientsAccessView } from '@/lib/byra-billing/view'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { useFormat } from '@/lib/hooks/use-format'
 import { cn, formatKronor } from '@/lib/utils'
@@ -154,7 +153,8 @@ function AccessChoice({
 
   const price = access.price
   const testEnd = access.licence.kind === 'test' ? access.licence.endsAt : null
-  const per = (p: ByraPriceView, ore: number) => (p.interval === 'year' ? t('per_year', { amount: kronor(ore) }) : t('per_month', { amount: kronor(ore) }))
+  const per = (interval: 'month' | 'year', ore: number) =>
+    interval === 'year' ? t('per_year', { amount: kronor(ore) }) : t('per_month', { amount: kronor(ore) })
 
   async function submit() {
     if (pending) return
@@ -221,20 +221,14 @@ function AccessChoice({
   ) : (
     <>
       {access.subscriptionLive
-        ? t('access_option_byra_live', { total: per(price, price.totalNextOre), count: access.paidCount + 1 })
+        ? t('access_option_byra_live', { total: per(price.interval, price.totalNextOre), count: access.paidCount + 1 })
         : t('access_option_byra_first')}
       {!price.flat && <> {t('access_option_byra_tiered', { amount: kronor(price.unitOre), count: access.paidCount + 1 })}.</>}
       {testEnd && <> {t('access_first_charge', { date: formatDateLong(testEnd) })}</>}
     </>
   )
-  const companyHelp = companyPossible ? (
-    <>
-      {t('access_option_company_help')}{' '}
-      {t('access_option_company_yearly', { amount: formatKronor(PLAN_PRICES.yearly.perMonthEquivalent) })}.
-    </>
-  ) : (
-    t('access_option_company_none')
-  )
+  const companyHelp = companyPossible ? t('access_option_company_help') : t('access_option_company_none')
+  const companyPrice = access.companyPrice
 
   const cta =
     payer === 'byra'
@@ -256,8 +250,8 @@ function AccessChoice({
           {t('access_who_pays')}
         </p>
         <div role="radiogroup" aria-labelledby="access-who-pays" className="space-y-2">
-          {option('byra', t('access_option_byra'), price ? per(price, price.flat ? price.unitOre : price.totalNextOre) : null, byraHelp, byraPossible)}
-          {option('company', t('access_option_company'), t('per_month', { amount: formatKronor(PLAN_PRICES.monthly.exVat) }), companyHelp, companyPossible)}
+          {option('byra', t('access_option_byra'), price ? per(price.interval, price.flat ? price.unitOre : price.totalNextOre) : null, byraHelp, byraPossible)}
+          {option('company', t('access_option_company'), companyPrice ? per(companyPrice.interval, companyPrice.amountOre) : null, companyHelp, companyPossible)}
         </div>
         <p className="pt-1 text-xs text-muted-foreground">{t('access_terms')}</p>
       </div>

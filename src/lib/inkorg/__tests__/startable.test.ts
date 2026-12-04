@@ -28,7 +28,7 @@ describe('inkorgCompany', () => {
 
   it('the sole-trader profile has Leverantörsfakturor and Utlägg off; the owner\'s money is 2018 Egna insättningar', () => {
     const company = inkorgCompany(capabilities({ entityType: 'enskild_firma', profile: { id: 'sole-trader', version: 1 } }), EF)
-    expect(company.startable).toEqual({ supplierInvoices: false, expenses: false, soleTrader: true, cashMethod: true })
+    expect(company.startable).toEqual({ supplierInvoices: false, customerInvoices: true, expenses: false, soleTrader: true, cashMethod: true })
     expect(company.ownerAccount).toBe('2018')
   })
 
@@ -56,7 +56,12 @@ describe('inkorgCompany', () => {
   })
 
   it('counts every package on when the capabilities could not be read, as the start gate does', () => {
-    expect(inkorgCompany(null, EF).startable).toEqual({ supplierInvoices: true, expenses: true, soleTrader: true, cashMethod: true })
+    expect(inkorgCompany(null, EF).startable).toEqual({ supplierInvoices: true, customerInvoices: true, expenses: true, soleTrader: true, cashMethod: true })
+  })
+
+  it('Kundfakturor switched off starts no självfaktura (PH 325)', () => {
+    expect(inkorgCompany(capabilities({ packageChoices: { 'customer-invoices': false } }), AB).startable.customerInvoices).toBe(false)
+    expect(inkorgCompany(capabilities(), AB).startable.customerInvoices).toBe(true)
   })
 
   it('reads the legal form from its profile and never guesses one', () => {

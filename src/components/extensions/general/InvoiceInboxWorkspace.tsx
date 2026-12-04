@@ -84,6 +84,7 @@ import {
   isOwnIssuedInvoice,
   resolveInboxKind,
 } from '@/lib/documents/inbox-kind'
+import { newEditorHref } from '@/lib/invoices/editor/new-editor-params'
 import BookDirectlyDialog from '@/components/extensions/general/BookDirectlyDialog'
 import RegisterExpenseDialog, { type ExpensePayer } from '@/components/extensions/general/RegisterExpenseDialog'
 import { PayerChoiceSelect, type PayerChoice } from '@/components/expenses/PayerChoiceSelect'
@@ -3488,6 +3489,15 @@ function FieldsRail({
                 answer keeps BFL 5 kap 6-7 § intact (the underlag is booked
                 as a verifikat, never forced into a supplier invoice), and the
                 verifikat editor stays reachable below as the escape hatch. */}
+            {/* The company's own invoice may be a självfaktura its customer
+                issued in its name (PH 325): registered as the sale, the
+                document on its verifikat. Faktureringsmetoden only, where
+                the registration posts one. */}
+            {isOwnIssuedInvoice(data) && accountingMethod === 'accrual' && (
+              <Button asChild variant="outline" className="w-full">
+                <Link href={newEditorHref({ type: 'self_billed', inboxItemId: item.id })}>{t('register_self_billed')}</Link>
+              </Button>
+            )}
             <PayerChoiceSelect value={payer} onChange={setPayer} accountingMethod={accountingMethod} />
             {payer === 'company' ? (
               <Button variant="default" className="w-full" onClick={onMatchTransaction}>
