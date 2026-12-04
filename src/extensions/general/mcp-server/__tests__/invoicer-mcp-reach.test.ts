@@ -7,7 +7,10 @@
  *   - a tool that stages may stage, as #4426 found for paid_at_issue: what
  *     it stages is approved by someone the role is not, since every tool that
  *     approves needs a scope the role is refused. That a staging tool
- *     commits nothing is staging-behaviour.test.ts's to prove.
+ *     commits nothing is staging-behaviour.test.ts's to prove;
+ *   - except one whose preview shows what the role reads nowhere (a
+ *     verifikat's text, an archived file's name): its dry run reads it on
+ *     the call, so it is refused like a read (INVOICER_MCP_PREVIEW_ROUTES).
  * Every tool of the role's scopes that runs on the call is classified below.
  * The data resources (the books, the bank, the archive, the company's
  * state) are refused to the role on both of their URIs.
@@ -53,6 +56,7 @@ import { ALL_SCOPES, validateApiKey, TOOL_SCOPE_MAP, type ApiKeyScope } from '@/
 import {
   INVOICER_API_OPERATION_ROUTES,
   INVOICER_API_SCOPES,
+  INVOICER_MCP_PREVIEW_ROUTES,
   INVOICER_MCP_TOOL_ROUTES,
   INVOICER_ROUTE_REFUSAL,
   roleAllowsMcpTool,
@@ -141,7 +145,10 @@ describe('the MCP tools of the operations an invoicing-role key is refused on v1
         // A generated write stages unless it is a direct write (operation-tools.ts).
         expect(op.mcp?.stage, operation).toBeDefined()
         expect(DIRECT_WRITE_SCOPES, operation).not.toContain(op.scope)
-        expect(roleAllowsMcpTool('invoicer', reach), operation).toBe(true)
+        // One whose preview shows what the role reads nowhere is refused like a read.
+        const refused = Object.hasOwn(INVOICER_MCP_PREVIEW_ROUTES, op.mcp.name)
+        expect(roleAllowsMcpTool('invoicer', reach), operation).toBe(!refused)
+        if (refused) expect(mcpCompanyWriteRefusal(invoicer, op.scope, reach), operation).toBe(INVOICER_ROUTE_REFUSAL.code)
       } else {
         expect(reach.stages, operation).toBe(false)
         expect(roleAllowsMcpTool('invoicer', reach), operation).toBe(false)
@@ -228,6 +235,56 @@ describe('the MCP dispatcher', () => {
 
     expect(result.protocolError).toBeNull()
     expect(result.isError, result.text).toBe(false)
+    expect(tablesRead()).toContain('invoices')
+  })
+
+  it.each([
+    ['gnubok_link_invoice_to_voucher', [{ invoice_id: COMPANY_ID, journal_entry_id: COMPANY_ID }]],
+    [
+      'gnubok_attach_invoice_underlag',
+      [
+        { invoice_id: COMPANY_ID, document_ids: [COMPANY_ID] },
+        { invoice_id: COMPANY_ID, document_ids: [COMPANY_ID], dry_run: true },
+      ],
+    ],
+    [
+      'gnubok_detach_invoice_underlag',
+      [
+        { invoice_id: COMPANY_ID, document_id: COMPANY_ID },
+        { invoice_id: COMPANY_ID, document_id: COMPANY_ID, dry_run: true },
+      ],
+    ],
+  ] as const)('refuses an invoicer key the staging of %s, whose preview shows a verifikat or a file, before it reads it', async (name, calls) => {
+    for (const args of calls) {
+      const result = await callTool(name, { ...args })
+
+      expect(result.protocolError).toBeNull()
+      expect(result.isError).toBe(true)
+      expect(result.text).toContain(INVOICER_ROUTE_REFUSAL.code)
+    }
+    expect(tablesRead().filter((table) => table !== 'company_members')).toEqual([])
+  })
+
+  it('refuses it through the stage bridge too', async () => {
+    const result = await callTool('gnubok_stage_tool', {
+      tool: 'gnubok_attach_invoice_underlag',
+      arguments: { invoice_id: COMPANY_ID, document_ids: [COMPANY_ID] },
+    })
+
+    expect(result.protocolError).toBeNull()
+    expect(result.isError).toBe(true)
+    expect(result.text).toContain(INVOICER_ROUTE_REFUSAL.code)
+    expect(tablesRead().filter((table) => table !== 'company_members')).toEqual([])
+  })
+
+  it('lets a key of the owner role stage them past the role rule', async () => {
+    membership.role = 'owner'
+
+    // This company has no such invoice: refused for that, past the role rule.
+    const result = await callTool('gnubok_link_invoice_to_voucher', { invoice_id: COMPANY_ID, journal_entry_id: COMPANY_ID })
+
+    expect(result.protocolError).toBeNull()
+    expect(result.text).not.toContain(INVOICER_ROUTE_REFUSAL.code)
     expect(tablesRead()).toContain('invoices')
   })
 

@@ -14,6 +14,7 @@ import {
   invoicerPageRedirect,
   isInvoicerPagePath,
   INVOICER_API_INPUT_ROUTES,
+  INVOICER_MCP_PREVIEW_ROUTES,
   INVOICER_MCP_TOOL_ROUTES,
   roleAllowsApiInput,
   roleAllowsApiOperation,
@@ -352,6 +353,11 @@ describe('the doors the role is refused inside its scopes', () => {
       gnubok_generate_rot_rut_file: 'POST /api/rot-rut/payout-file',
       gnubok_import_rot_rut_beslut: 'POST /api/rot-rut/beslut/import',
     })
+    expect(INVOICER_MCP_PREVIEW_ROUTES).toEqual({
+      gnubok_link_invoice_to_voucher: 'POST /api/invoices/[id]/link-to-voucher',
+      gnubok_attach_invoice_underlag: 'POST /api/invoices/[id]/underlag',
+      gnubok_detach_invoice_underlag: 'DELETE /api/invoices/[id]/underlag/[documentId]',
+    })
   })
 
   it('names dashboard routes that exist, go through withRouteContext and refuse the role', () => {
@@ -359,6 +365,7 @@ describe('the doors the role is refused inside its scopes', () => {
       ...Object.values(INVOICER_API_OPERATION_ROUTES),
       ...Object.values(INVOICER_API_INPUT_ROUTES).map((rule) => rule.route),
       ...Object.values(INVOICER_MCP_TOOL_ROUTES),
+      ...Object.values(INVOICER_MCP_PREVIEW_ROUTES),
     ]
     for (const route of routes) {
       const [method, path] = route.split(' ')
@@ -456,6 +463,21 @@ describe('roleAllowsMcpTool', () => {
     // A generated tool is its operation's.
     expect(roleAllowsMcpTool('invoicer', { name: 'gnubok_list_invoice_underlag', operation: 'invoices.underlag.list', stages: false })).toBe(false)
     expect(roleAllowsMcpTool('member', { name: 'gnubok_list_invoice_underlag', operation: 'invoices.underlag.list', stages: false })).toBe(true)
+  })
+
+  it('refuses the invoicer a staging tool whose preview shows a verifikat or an archived file, and no other role', () => {
+    const preview = [
+      { name: 'gnubok_link_invoice_to_voucher', stages: true },
+      { name: 'gnubok_attach_invoice_underlag', operation: 'invoices.underlag.attach', stages: true },
+      { name: 'gnubok_detach_invoice_underlag', operation: 'invoices.underlag.detach', stages: true },
+    ]
+    expect(preview.map((tool) => tool.name).sort()).toEqual(Object.keys(INVOICER_MCP_PREVIEW_ROUTES).sort())
+    for (const tool of preview) {
+      expect(roleAllowsMcpTool('invoicer', tool), tool.name).toBe(false)
+      for (const role of ['owner', 'admin', 'member', 'viewer', null, undefined]) {
+        expect(roleAllowsMcpTool(role, tool), `${role} ${tool.name}`).toBe(true)
+      }
+    }
   })
 
   it('leaves the invoicer a tool that stages, and one inside its routes', () => {
