@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { createQueuedMockSupabase, parseJsonResponse } from '@/tests/helpers'
+import { createQueuedMockSupabase, createTableMockSupabase, parseJsonResponse } from '@/tests/helpers'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 import type { ExtensionContext } from '@/lib/extensions/types'
 
 vi.mock('../lib/submission-service', async (importOriginal) => {
@@ -359,5 +360,23 @@ describe('POST /submissions: notifieringEpostadresser', () => {
     )
     expect((res as Response).status).toBe(200)
     expect(vi.mocked(submitArsredovisning).mock.calls[0][1].notifieringEpost).toEqual(['rita@revisor.se'])
+  })
+})
+
+describe('the reads that name the company to Bolagsverket, for a company without an organisationsnummer', () => {
+  // getOrgnr threw a bare Error, which these routes answered 500 INTERNAL_ERROR.
+  it.each(['/grunduppgifter', '/arendestatus'])('GET %s answers 400 SKV_ORG_NUMBER_MISSING, saying where the number is filled in', async (path) => {
+    const { supabase } = createTableMockSupabase({
+      extension_data: { data: null, error: null },
+      company_settings: { data: { org_number: null }, error: null },
+      companies: { data: { org_number: null }, error: null },
+    })
+
+    const res = await route('GET', path).handler(new Request(`http://localhost/api/extensions/ext/bolagsverket${path}`), makeCtx(supabase))
+    const { status, body } = await parseJsonResponse<ErrorEnvelope>(res as Response)
+
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('SKV_ORG_NUMBER_MISSING')
+    expect(body.error.message).toBe(getErrorEntry('SKV_ORG_NUMBER_MISSING')!.message_sv)
   })
 })

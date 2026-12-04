@@ -15,6 +15,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { eventBus } from '@/lib/events/bus'
 import { companyOrgNumber } from '@/lib/company/org-number'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { uploadDocument } from '@/lib/core/documents/document-service'
 import { generateIxbrlDocument, embedKontrollsumma } from '@/lib/bokslut/ixbrl/document/generate'
@@ -191,10 +192,17 @@ async function markSubmissionError(
   }
 }
 
-/** The 10-digit orgnr the API expects (no dash, no century). */
+/**
+ * The 10-digit orgnr the API expects (no dash, no century). A company without
+ * one is refused with SKV_ORG_NUMBER_MISSING before Bolagsverket is called:
+ * its sentences name only the number and where it is filled in, and no
+ * Bolagsverket code names a missing number.
+ */
 export async function getOrgnr(supabase: SupabaseClient, companyId: string): Promise<string> {
   const orgNumber = await companyOrgNumber(supabase, companyId)
-  if (!orgNumber) throw new Error('Organisationsnummer saknas i företagsinställningarna.')
+  if (!orgNumber) {
+    throw new BolagsverketSubmissionError('SKV_ORG_NUMBER_MISSING', getErrorEntry('SKV_ORG_NUMBER_MISSING')!.message_en)
+  }
   return orgNumber
 }
 

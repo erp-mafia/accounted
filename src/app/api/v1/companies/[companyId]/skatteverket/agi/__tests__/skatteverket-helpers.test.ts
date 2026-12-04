@@ -36,6 +36,8 @@ const registryGet = vi.fn()
 vi.mock('@/lib/extensions/registry', () => ({ extensionRegistry: { get: (...args: unknown[]) => registryGet(...args) } }))
 
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
+import { codedRefusal } from '@/lib/errors/refusal'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { POST as validateHu } from '../validate-huvuduppgift/route'
 import { POST as validateIu } from '../validate-individuppgift/route'
 import { POST as syncSkattekonto } from '../../../skattekonto/sync/route'
@@ -255,6 +257,19 @@ describe('POST /skattekonto/sync', () => {
       saldo_skatteverket: -1240,
       saldo_kronofogden: 0,
       synced_at: '2026-09-26T08:00:00.000Z',
+    })
+  })
+
+  it('400 SKV_ORG_NUMBER_MISSING for a company without an organisationsnummer, as the sync refuses it', async () => {
+    // What the real sync throws (resolveRedovisare), passed on by runSkattekontoSync.
+    services.syncSkattekontoNow.mockRejectedValue(
+      codedRefusal('SKV_ORG_NUMBER_MISSING', getErrorEntry('SKV_ORG_NUMBER_MISSING')!.message_en),
+    )
+    const res = await post()
+    expect(res.status).toBe(400)
+    expect((await res.json()).error).toMatchObject({
+      code: 'SKV_ORG_NUMBER_MISSING',
+      message: getErrorEntry('SKV_ORG_NUMBER_MISSING')!.message_sv,
     })
   })
 

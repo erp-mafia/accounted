@@ -239,7 +239,12 @@ describe('getOrgnr / hashPnr', () => {
     }).supabase as never
     expect(await getOrgnr(stored('556677-8899'), 'c')).toBe('5566778899')
     expect(await getOrgnr(stored('165566778899'), 'c')).toBe('5566778899')
-    await expect(getOrgnr(stored(`83${'5566778899'}`), 'c')).rejects.toThrow(/saknas/)
+    // A refusal with the code that says where the number is filled in, never a bare Error.
+    await expect(getOrgnr(stored(`83${'5566778899'}`), 'c')).rejects.toMatchObject({
+      name: 'BolagsverketSubmissionError',
+      code: 'SKV_ORG_NUMBER_MISSING',
+    })
+    await expect(getOrgnr(stored(null), 'c')).rejects.toMatchObject({ code: 'SKV_ORG_NUMBER_MISSING' })
   })
 
   it('hashes personnummer with company salt: never the raw value', () => {
