@@ -1,0 +1,208 @@
+/**
+ * What an invoicing-role key reaches over MCP (lib/auth/invoicer-role.ts
+ * roleAllowsMcpTool), held to the dashboard's routes as on v1:
+ *   - a tool that runs on the call (a read, or a direct write such as the
+ *     ROT/RUT file) is refused where it does what a dashboard route the role
+ *     does not reach does, with the dashboard's answer;
+ *   - a tool that stages may stage, as #4426 found for paid_at_issue: what
+ *     it stages is approved by someone the role is not, since every tool that
+ *     approves needs a scope the role is refused. That a staging tool
+ *     commits nothing is staging-behaviour.test.ts's to prove.
+ * Every tool of the role's scopes that runs on the call is classified below.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { eventBus } from '@/lib/events/bus'
+
+vi.mock('@/lib/supabase/server', () => ({
+  createClient: vi.fn(),
+  createServiceClient: vi.fn(),
+}))
+
+const COMPANY_ID = '11111111-1111-4111-8111-111111111111'
+const membership = vi.hoisted(() => ({ role: 'invoicer' }))
+
+vi.mock('@/lib/auth/api-keys', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/auth/api-keys')>()
+  return {
+    ...actual,
+    extractBearerToken: vi.fn().mockReturnValue('test-token'),
+    validateApiKey: vi.fn(),
+    createServiceClientNoCookies: vi.fn(() => ({
+      from: vi.fn((table: string) => {
+        const chain: Record<string, ReturnType<typeof vi.fn>> = {}
+        for (const method of ['select', 'eq', 'is', 'not', 'in', 'gte', 'lte', 'neq', 'or', 'limit']) chain[method] = vi.fn(() => chain)
+        if (table === 'company_members') {
+          chain.maybeSingle = vi.fn().mockResolvedValue({ data: { company_id: COMPANY_ID, role: membership.role }, error: null })
+          return chain
+        }
+        chain.order = vi.fn().mockResolvedValue({ data: [], error: null })
+        chain.range = vi.fn().mockResolvedValue({ data: [], error: null })
+        chain.maybeSingle = vi.fn().mockResolvedValue({ data: null, error: null })
+        chain.single = vi.fn().mockResolvedValue({ data: null, error: null })
+        return chain
+      }),
+      rpc: vi.fn().mockResolvedValue({ data: null, error: null }),
+    })),
+  }
+})
+
+import { validateApiKey, TOOL_SCOPE_MAP, type ApiKeyScope } from '@/lib/auth/api-keys'
+import {
+  INVOICER_API_OPERATION_ROUTES,
+  INVOICER_API_SCOPES,
+  INVOICER_MCP_TOOL_ROUTES,
+  INVOICER_ROUTE_REFUSAL,
+  roleAllowsMcpTool,
+} from '@/lib/auth/invoicer-role'
+import { DIRECT_WRITE_SCOPES } from '@/lib/auth/scope-catalog'
+import { ALL_OPERATIONS } from '@/lib/operations/registry'
+import { mcpCompanyWriteRefusal, type McpCompanyContext } from '../company-routing'
+import { handleMcpRequest, isStagingTool, tools } from '../server'
+
+const OPERATIONS = new Map(ALL_OPERATIONS.map((op) => [op.id, op]))
+const OPERATION_BY_TOOL = new Map(ALL_OPERATIONS.flatMap((op) => (op.mcp ? [[op.mcp.name, op] as const] : [])))
+const TOOLS = new Map(tools.map((tool) => [tool.name, tool]))
+
+function useKey(scopes: readonly ApiKeyScope[]) {
+  vi.mocked(validateApiKey).mockResolvedValue({
+    userId: 'user-1',
+    companyId: COMPANY_ID,
+    scopes: [...scopes],
+    apiKeyId: 'key-1',
+    apiKeyName: 'Test Key',
+  } as Awaited<ReturnType<typeof validateApiKey>>)
+}
+
+async function callTool(name: string, args: Record<string, unknown>) {
+  const response = await handleMcpRequest(
+    new Request('http://localhost:3000/api/extensions/ext/mcp-server/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test-token' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+    }),
+  )
+  const body = (await response.json()) as { result?: { isError?: boolean; content?: Array<{ text: string }> } }
+  return { isError: body.result?.isError === true, text: body.result?.content?.[0]?.text ?? '' }
+}
+
+/** A tool of the role's scopes as the rule reads it: its operation, and whether it stages. */
+function reachOf(name: string) {
+  const tool = TOOLS.get(name)
+  const op = OPERATION_BY_TOOL.get(name)
+  const stages = tool ? isStagingTool(tool) : op?.kind === 'write' && op.mcp?.stage !== undefined
+  return { name, operation: op?.id, stages }
+}
+
+const invoicer: McpCompanyContext = {
+  companyId: COMPANY_ID,
+  companyName: 'Test AB',
+  role: 'invoicer',
+  isDefault: true,
+  keyAccess: 'write',
+}
+
+describe('the MCP tools of the operations an invoicing-role key is refused on v1', () => {
+  it('refuses the ones that run on the call and lets the writes stage', () => {
+    for (const operation of Object.keys(INVOICER_API_OPERATION_ROUTES)) {
+      const op = OPERATIONS.get(operation)
+      if (!op) {
+        // mark-paid's tool is hand-written: it stages.
+        expect(operation).toBe('invoices.mark-paid')
+        expect(isStagingTool(TOOLS.get('gnubok_mark_invoice_as_paid')!)).toBe(true)
+        continue
+      }
+      // v1 only: no MCP door to hold.
+      if (!op.mcp) continue
+      const reach = reachOf(op.mcp.name)
+      if (op.kind === 'write') {
+        // A generated write stages unless it is a direct write (operation-tools.ts).
+        expect(op.mcp?.stage, operation).toBeDefined()
+        expect(DIRECT_WRITE_SCOPES, operation).not.toContain(op.scope)
+        expect(roleAllowsMcpTool('invoicer', reach), operation).toBe(true)
+      } else {
+        expect(reach.stages, operation).toBe(false)
+        expect(roleAllowsMcpTool('invoicer', reach), operation).toBe(false)
+        expect(mcpCompanyWriteRefusal(invoicer, op.scope, reach), operation).toBe(INVOICER_ROUTE_REFUSAL.code)
+      }
+    }
+  })
+
+  it('leave the approval outside the role: every tool that approves needs a scope the role is refused', () => {
+    const approving = Object.entries(TOOL_SCOPE_MAP)
+      .filter(([, scope]) => scope === 'pending_operations:approve')
+      .map(([name]) => name)
+    expect(approving).toEqual(expect.arrayContaining(['gnubok_approve_pending_operation', 'gnubok_approve_from_view']))
+    for (const name of approving) {
+      expect(mcpCompanyWriteRefusal(invoicer, TOOL_SCOPE_MAP[name]), name).toBe('ROLE_SCOPE_LIMITED')
+    }
+  })
+})
+
+describe("the MCP tools of the role's scopes that run on the call", () => {
+  // The guard: a tool that runs on the call joins the role's reach only by
+  // an edit of this list (or of INVOICER_MCP_TOOL_ROUTES or
+  // INVOICER_API_OPERATION_ROUTES to refuse it).
+  it('leave exactly these to the role, each what its dashboard routes do', () => {
+    const direct = Object.entries(TOOL_SCOPE_MAP)
+      .filter(([, scope]) => (INVOICER_API_SCOPES as readonly string[]).includes(scope))
+      .map(([name]) => reachOf(name))
+      .filter((reach) => !reach.stages)
+    const left = direct.filter((reach) => roleAllowsMcpTool('invoicer', reach)).map((reach) => reach.name).sort()
+    expect(left).toEqual([
+      'gnubok_get_customer',
+      'gnubok_get_invoice',
+      'gnubok_get_invoice_deliveries',
+      'gnubok_get_invoice_pdf',
+      'gnubok_get_sales_order',
+      'gnubok_list_articles',
+      'gnubok_list_customers',
+      'gnubok_list_invoices',
+      'gnubok_list_sales_orders',
+      'gnubok_set_quote_status',
+    ])
+    // Every hand-written tool the role is refused is one of the role's scopes, so the rule is reached.
+    for (const name of Object.keys(INVOICER_MCP_TOOL_ROUTES)) {
+      expect(direct.some((reach) => reach.name === name), name).toBe(true)
+    }
+  })
+})
+
+describe('the MCP dispatcher', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    eventBus.clear()
+    membership.role = 'invoicer'
+    useKey(INVOICER_API_SCOPES)
+  })
+
+  it.each([
+    ['gnubok_generate_rot_rut_file', { deduction_type: 'rot', list_only: true }],
+    ['gnubok_import_rot_rut_beslut', { file_content: '{}' }],
+    ['gnubok_list_rot_rut_payout_requests', {}],
+    ['gnubok_list_invoice_underlag', { invoice_id: COMPANY_ID }],
+  ])('refuses an invoicer key %s with the dashboard answer before it runs', async (name, args) => {
+    const result = await callTool(name, args)
+
+    expect(result.isError).toBe(true)
+    expect(result.text).toContain('FORBIDDEN')
+    expect(result.text).toContain(INVOICER_ROUTE_REFUSAL.code)
+  })
+
+  it('lets a key of the owner role past the role rule on the same tool', async () => {
+    membership.role = 'owner'
+
+    const result = await callTool('gnubok_generate_rot_rut_file', { deduction_type: 'rot', list_only: true })
+
+    expect(result.text).not.toContain(INVOICER_ROUTE_REFUSAL.code)
+  })
+
+  it('leaves an invoicer key the tools of its routes and the staging of the rest', async () => {
+    for (const [name, args] of [
+      ['gnubok_list_invoices', {}],
+      ['gnubok_book_invoice', { invoice_id: COMPANY_ID }],
+    ] as const) {
+      const result = await callTool(name, args)
+      expect(result.text, name).not.toContain(INVOICER_ROUTE_REFUSAL.code)
+    }
+  })
+})

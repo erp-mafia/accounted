@@ -32765,7 +32765,11 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
             allowedCompanyIds,
             readOnlyCompanyIds,
           })
-          assertMcpCompanyWriteAccess(companyContext, requiredScope, shadow?.gate(companyContext))
+          assertMcpCompanyWriteAccess(companyContext, requiredScope, shadow?.gate(companyContext), {
+            name: toolName,
+            operation: OPERATION_BY_TOOL.get(toolName)?.id,
+            stages: isStagingTool(tool),
+          })
           effectiveCompanyId = companyContext.companyId
           companyEcho = companyEchoFromContext(companyContext)
           if (companySelection === 'none') {

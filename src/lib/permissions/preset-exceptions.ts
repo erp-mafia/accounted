@@ -11,16 +11,15 @@
  *
  * Route keys are '<METHOD> <path>' with path parameters written as :name.
  */
-import { roleAllowsApiOperation } from '@/lib/auth/invoicer-role'
+import { INVOICER_ROUTE_REFUSAL, isInvoicerRole } from '@/lib/auth/invoicer-role'
 import type { CompanyRole } from '@/types'
 
 /**
  * The invoicer role is a route allowlist (INVOICER_ROUTES), narrower than
  * the invoicing permission its preset holds: these invoicing routes are
  * refused to it today and stay refused by the allowlist, which
- * withRouteContext keeps applying beside the permission. withApiV1 refuses
- * the v1 operations that do what some of them do the same way
- * (INVOICER_API_OPERATION_ROUTES, apiPresetExceptionFor).
+ * withRouteContext keeps applying beside the permission. The API doors
+ * refuse what does the same the same way (agentPresetExceptionFor).
  */
 export const INVOICER_OUTSIDE_ALLOWLIST: readonly string[] = [
   'DELETE /api/invoices/:id/attachments/:documentId',
@@ -181,14 +180,13 @@ export function presetExceptionFor(method: string, pathname: string, role: strin
 }
 
 /**
- * The documented exception an agent's call at a door falls under for the
- * role, or null: a v1 operation an invoicer's key is refused although its
- * scopes reach it, because the dashboard route it mirrors is outside the
- * role's allowlist (lib/auth/invoicer-role.ts roleAllowsApiOperation), which
- * withApiV1 keeps applying beside the permission as withRouteContext does.
+ * The documented exception an agent's refused call falls under for the role,
+ * or null: the invoicing role's allowlist refusing a door its scopes reach
+ * (INVOICER_ROUTE_REFUSAL: a v1 operation, or an MCP tool that runs on the
+ * call, that does what a dashboard route the role does not reach does).
+ * withApiV1 and the MCP gate keep applying the allowlist beside the
+ * permission, as withRouteContext does.
  */
-export function apiPresetExceptionFor(door: string, role: string): PresetException | null {
-  const V1_DOOR = 'v1:'
-  if (!door.startsWith(V1_DOOR)) return null
-  return roleAllowsApiOperation(role, door.slice(V1_DOOR.length)) ? null : 'INVOICER_OUTSIDE_ALLOWLIST'
+export function agentPresetExceptionFor(refusalCode: string | null | undefined, role: string): PresetException | null {
+  return isInvoicerRole(role) && refusalCode === INVOICER_ROUTE_REFUSAL.code ? 'INVOICER_OUTSIDE_ALLOWLIST' : null
 }

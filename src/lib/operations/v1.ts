@@ -52,7 +52,8 @@ import { created, ok } from '@/lib/api/v1/response'
 import { dryRunPreview } from '@/lib/api/v1/dry-run'
 import { registerEndpoint, dataEnvelope } from '@/lib/api/v1/registry'
 import { withApiV1, type ApiV1Context } from '@/lib/api/v1/with-api-v1'
-import { v1ErrorResponse, v1ErrorResponseFromCode, v1ValidationError } from '@/lib/api/v1/errors'
+import { v1ErrorResponse, v1ErrorResponseFromCode, v1InvoicerRouteRefusal, v1ValidationError } from '@/lib/api/v1/errors'
+import { roleAllowsApiInput } from '@/lib/auth/invoicer-role'
 import { addHandles, STAGED_PENDING_OPERATION_HANDLES } from '@/lib/api/v1/handles'
 import { moduleForOperationId } from '@/lib/modules/resolve'
 import { requiresWebApproval, WEB_ONLY_APPROVAL_TYPES } from '@/lib/pending-operations/risk-tiers'
@@ -178,6 +179,10 @@ export function v1OperationHandler(op: AnyOperation) {
         ...(ctx.apiKeyId ? { apiKeyId: ctx.apiKeyId } : {}),
       }
       const input = parsed.data as Record<string, unknown>
+      // An input that does what a dashboard route the invoicing role does
+      // not reach does (lib/auth/invoicer-role.ts INVOICER_API_INPUT_ROUTES):
+      // refused before the operation runs, staging and dry run included.
+      if (!roleAllowsApiInput(ctx.companyRole, op.id, input)) return v1InvoicerRouteRefusal(ctx.log, ctx.requestId)
       if (ctx.stage) return v1StageResponse(op, opCtx, input, ctx, agentReason)
       // A Preview-Token commit is a commit too: only the dry run passes.
       if (!ctx.dryRun && needsPersonApproval(op, input)) {

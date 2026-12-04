@@ -125,7 +125,7 @@ import { startPackageForV1Endpoint } from '@/lib/modules/package-doors'
 import { packageStartRefusal } from '@/lib/modules/package-gate'
 import { createLogger, type Logger } from '@/lib/logger'
 import { isPreviewToken, MALFORMED_PREVIEW_TOKEN_MESSAGE, PREVIEW_TOKEN_HEADER } from '@/lib/operations/preview-token'
-import { v1ErrorResponse, v1ErrorResponseFromCode } from './errors'
+import { v1ErrorResponse, v1ErrorResponseFromCode, v1InvoicerRouteRefusal } from './errors'
 import { handleDeclarationFor, malformedPathIds, normalizeV1Handles, withResponseHandles } from './handles'
 import { WRAPPED_RESPONSE_HEADERS } from './security-headers'
 import { API_V1_VERSION, API_V1_VERSION_HEADER } from './version'
@@ -706,12 +706,10 @@ async function checkCompanyAccessGate(
       operation,
       ...forensic,
     })
-    return refuse(await v1ErrorResponseFromCode('FORBIDDEN', log, {
-      requestId,
-      messageSv: INVOICER_ROUTE_REFUSAL.messageSv,
-      messageEn: INVOICER_ROUTE_REFUSAL.messageEn,
-      details: { code: INVOICER_ROUTE_REFUSAL.code },
-    }), { role: membershipRole, permissionRefusal: INVOICER_ROUTE_REFUSAL.code })
+    return refuse(await v1InvoicerRouteRefusal(log, requestId), {
+      role: membershipRole,
+      permissionRefusal: INVOICER_ROUTE_REFUSAL.code,
+    })
   }
 
   const isWrite =

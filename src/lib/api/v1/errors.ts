@@ -30,6 +30,7 @@ import {
   type StructuredErrorRemediation,
 } from '@/lib/errors/get-structured-error'
 import type { Logger } from '@/lib/logger'
+import { INVOICER_ROUTE_REFUSAL } from '@/lib/auth/invoicer-role'
 import { docsUrlFor } from './error-docs'
 import { API_V1_VERSION, API_V1_VERSION_HEADER } from './version'
 
@@ -178,6 +179,21 @@ export async function v1ErrorResponseFromCode(
     ...(ctx.remediation ? { remediation: ctx.remediation } : {}),
   })
   return rewriteEnvelope(legacy, ctx)
+}
+
+/**
+ * The answer to the invoicing role at a door its dashboard routes do not
+ * give it (lib/auth/invoicer-role.ts): the dashboard's 403, in the v1
+ * envelope. The company gate and the input checks of an operation and of a
+ * hand-written route all answer with it.
+ */
+export function v1InvoicerRouteRefusal(log: Logger, requestId: string): Promise<NextResponse> {
+  return v1ErrorResponseFromCode('FORBIDDEN', log, {
+    requestId,
+    messageSv: INVOICER_ROUTE_REFUSAL.messageSv,
+    messageEn: INVOICER_ROUTE_REFUSAL.messageEn,
+    details: { code: INVOICER_ROUTE_REFUSAL.code },
+  })
 }
 
 /** Minimal slice of the v1 route context the validation helpers need. */
