@@ -124,10 +124,26 @@ export async function listSpendConnections(
   }
 }
 
+/**
+ * The providers Connect offers this company. A Connect without the spend
+ * family (an older or self-hosted deploy) answers the path with the site's
+ * own not-found page, a 404 without Connect's envelope (HTTP_404): it offers
+ * no provider, which is an answer, not a failure. Connect states its own
+ * refusals in an envelope, so a 404 that carries one, and every other
+ * failure, still throws.
+ */
+async function offeredSpendProviders(companyId: string): Promise<SpendProvider[]> {
+  try {
+    return (await listSpendProviders(companyId, connectDeps)).providers
+  } catch (err) {
+    if (err instanceof SpendConnectError && err.code === 'HTTP_404') return []
+    throw err
+  }
+}
+
 export async function listAvailableSpendProviders(ctx: OperationContext): Promise<OperationOutcome<{ providers: SpendProvider[] }>> {
   try {
-    const answer = await listSpendProviders(ctx.companyId, connectDeps)
-    return { ok: true, data: { providers: answer.providers } }
+    return { ok: true, data: { providers: await offeredSpendProviders(ctx.companyId) } }
   } catch (err) {
     return connectFailure(err)
   }
@@ -169,7 +185,7 @@ export async function startSpendConnect(
 
   let provider: SpendProvider | undefined
   try {
-    provider = (await listSpendProviders(ctx.companyId, connectDeps)).providers.find((p) => p.ref === input.provider)
+    provider = (await offeredSpendProviders(ctx.companyId)).find((p) => p.ref === input.provider)
   } catch (err) {
     return connectFailure(err)
   }
