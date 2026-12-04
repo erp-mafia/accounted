@@ -11,11 +11,16 @@
  * categorisation and the Inkorg's one click read it with (./seller-country.ts
  * sellerCountry: VAT number, IBAN, organisationsnummer, address); an unknown
  * seller, or one read as Swedish, is never warned about, and nothing is
- * guessed from a description or a currency. A service bought from another EU
- * country is declared in ruta 21, one from outside the EU in ruta 22, both
- * with the fiktiv moms in ruta 30-32 (swedish-vat skill 2.2; ML 2023:200
- * 6 kap. 33 §, 16 kap. 9 §). Ruta 20 holds goods from another EU country only
- * (2.3), and goods from outside the EU are an import (2.5).
+ * guessed from a description or a currency. The boxes follow the
+ * momsdeklaration (swedish-vat skill 7, Section C, and 2.2-2.5; ML 2023:200
+ * 6 kap. 33 §, 16 kap. 9 §), the same split as the categorisation's
+ * reverseChargeBoxFor (./reverse-charge-box.ts):
+ *
+ *   - a seller in another EU country: a service in ruta 21, goods in ruta 20
+ *     (unionsinternt förvärv), both with the fiktiv moms in ruta 30-32 and
+ *     the same amount of ingående moms in ruta 48;
+ *   - a seller outside the EU: a service in ruta 22 with ruta 30-32 and 48;
+ *     goods are an import, declared on the tullvärde in ruta 50 and 60-62.
  *
  *   - no_reverse_charge: a cost line (class 4-6) and no line in the boxes of
  *     a reverse charge or an import, on an underlag that shows no VAT from
@@ -23,11 +28,13 @@
  *     the one click leaves it to the editor (sellerChargedVat): foreign VAT
  *     can be lawful (a hotel abroad) or charged in error.
  *   - wrong_box: a seller in another EU country with the purchase in ruta 22,
- *     or a seller outside the EU with it in ruta 20.
+ *     or a seller outside the EU with it in ruta 20 or 21: those boxes hold
+ *     purchases from another EU country only.
  *
- * A warning, never a refusal: a service taxed where it is performed (a hotel
- * or a journey abroad), goods, or a purchase the person knows better about
- * all book lawfully without one. A verifikat without a foreign underlag costs
+ * A warning, never a refusal: a service taxed where it is performed (a hotel,
+ * a journey or a restaurant abroad, skill 2.2's exceptions), goods from
+ * outside the EU (an import), or a purchase the person knows better about all
+ * book lawfully without a reverse charge. A verifikat without a foreign underlag costs
  * no query, and a failed read answers no warning: it never stops a booking.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -85,15 +92,25 @@ export function foreignSellerOfUnderlag(readings: readonly unknown[]): ForeignSe
   return found
 }
 
+/** A box of the momsdeklaration a region's purchase is never declared in. */
+export type ImpossibleBox = '20' | '21' | '22'
+
 export type ForeignSellerVatFinding =
   | { kind: 'no_reverse_charge'; seller: ForeignSeller; costAccounts: string[] }
-  | { kind: 'wrong_box'; seller: ForeignSeller; box: '20' | '22'; accounts: string[] }
+  | { kind: 'wrong_box'; seller: ForeignSeller; box: ImpossibleBox; accounts: string[] }
 
 /** The boxes a reverse charge or an import declares: the basis (20-24, 50) and the fiktiv moms (30-32, 60-62). */
 const FOREIGN_PURCHASE_BOXES = new Set(['20', '21', '22', '23', '24', '30', '31', '32', '50', '60', '61', '62'])
 
-/** The box a region's purchase can never be declared in. */
-const IMPOSSIBLE_BOX: Record<ForeignSeller['region'], '20' | '22'> = { eu: '22', non_eu: '20' }
+/**
+ * The boxes a region's purchase is never declared in (skill 7, Section C):
+ * ruta 22 holds services from outside the EU, rutor 20 and 21 goods and
+ * services from another EU country.
+ */
+const IMPOSSIBLE_BOXES: Record<ForeignSeller['region'], readonly ImpossibleBox[]> = {
+  eu: ['22'],
+  non_eu: ['20', '21'],
+}
 
 /** A cost account, BAS classes 4-6 (goods, premises and other external costs). */
 function isCostAccount(account: string): boolean {
@@ -115,18 +132,22 @@ export function foreignSellerVatFinding(
   seller: ForeignSeller,
   boxOf: (account: string) => string | null,
 ): ForeignSellerVatFinding | null {
-  const impossible = IMPOSSIBLE_BOX[seller.region]
+  const impossible: readonly string[] = IMPOSSIBLE_BOXES[seller.region]
   const inImpossibleBox = new Set<string>()
+  let reportedBox: ImpossibleBox | null = null
   const costAccounts = new Set<string>()
   let declaresForeignPurchase = false
   for (const line of lines) {
     const box = boxOf(line.account_number)
     if (box && FOREIGN_PURCHASE_BOXES.has(box)) declaresForeignPurchase = true
-    if (box === impossible && debitNet(line) > 0) inImpossibleBox.add(line.account_number)
+    if (box && impossible.includes(box) && debitNet(line) > 0) {
+      inImpossibleBox.add(line.account_number)
+      if (!reportedBox || box < reportedBox) reportedBox = box as ImpossibleBox
+    }
     if (!box && isCostAccount(line.account_number) && debitNet(line) > 0) costAccounts.add(line.account_number)
   }
-  if (inImpossibleBox.size > 0) {
-    return { kind: 'wrong_box', seller, box: impossible, accounts: [...inImpossibleBox].sort() }
+  if (reportedBox) {
+    return { kind: 'wrong_box', seller, box: reportedBox, accounts: [...inImpossibleBox].sort() }
   }
   if (!declaresForeignPurchase && costAccounts.size > 0 && seller.chargedVat === 0) {
     return { kind: 'no_reverse_charge', seller, costAccounts: [...costAccounts].sort() }
@@ -139,47 +160,77 @@ function accountsText(accounts: readonly string[], sv: boolean): string {
   return `${sv ? (several ? 'kontona' : 'konto') : several ? 'accounts' : 'account'} ${accounts.join(', ')}`
 }
 
+/** What each box holds, in the words of the momsdeklaration (skill 7, Section C). */
+const BOX_HOLDS: Record<ImpossibleBox, { sv: string; en: string }> = {
+  '20': { sv: 'varor från ett annat EU-land', en: 'goods from another EU country' },
+  '21': { sv: 'tjänster från ett annat EU-land', en: 'services from another EU country' },
+  '22': { sv: 'tjänster från länder utanför EU', en: 'services from outside the EU' },
+}
+
+/** Where a region's purchase is declared, by service and by goods (skill 2.2, 2.3, 2.5). */
+const REGION_BOXES: Record<ForeignSeller['region'], { sv: string; en: string }> = {
+  eu: {
+    sv: 'En tjänst från ett annat EU-land redovisas med omvänd moms i ruta 21 och varor från ett annat EU-land i ruta 20, båda med den beräknade momsen i ruta 30-32 och lika stor ingående moms i ruta 48.',
+    en: 'A service from another EU country is declared with reverse charge in ruta 21 and goods from another EU country in ruta 20, both with the calculated VAT in ruta 30-32 and the same amount of input VAT in ruta 48.',
+  },
+  non_eu: {
+    sv: 'En tjänst från ett land utanför EU redovisas med omvänd moms i ruta 22, med den beräknade momsen i ruta 30-32 och lika stor ingående moms i ruta 48. Varor från ett land utanför EU är import: momsen redovisas på tullvärdet i ruta 50 och 60-62.',
+    en: 'A service from outside the EU is declared with reverse charge in ruta 22, with the calculated VAT in ruta 30-32 and the same amount of input VAT in ruta 48. Goods from outside the EU are an import: the VAT is declared on the customs value in ruta 50 and 60-62.',
+  },
+}
+
+/** What may lawfully book without a reverse charge, by region: the exceptions the person confirms. */
+const NO_REVERSE_CHARGE_EXAMPLES: Record<ForeignSeller['region'], { sv: string; en: string }> = {
+  eu: {
+    sv: 'till exempel hotell, resor eller restaurang som beskattas i landet där de utförs',
+    en: 'for example a hotel, travel or a restaurant taxed where it takes place',
+  },
+  non_eu: {
+    sv: 'till exempel varor som är import, eller hotell, resor eller restaurang som beskattas i landet där de utförs',
+    en: 'for example goods that are an import, or a hotel, travel or a restaurant taxed where it takes place',
+  },
+}
+
 /** The warning for what foreignSellerVatFinding found. */
 export function foreignSellerVatWarning(finding: ForeignSellerVatFinding): VoucherWarning {
   const { seller } = finding
   const countrySv = getCountryName(seller.country, 'sv') || seller.country
   const countryEn = getCountryName(seller.country, 'en') || seller.country
+  const regionSv = seller.region === 'eu' ? 'ett EU-land' : 'utanför EU'
+  const regionEn = seller.region === 'eu' ? 'an EU country' : 'outside the EU'
+  const boxes = REGION_BOXES[seller.region]
   const details = { reason: finding.kind, seller_country: seller.country, seller_region: seller.region }
   if (finding.kind === 'wrong_box') {
-    const eu = seller.region === 'eu'
+    const holds = BOX_HOLDS[finding.box]
     return {
       code: 'FOREIGN_SELLER_REVERSE_CHARGE',
-      message_sv: eu
-        ? `Underlaget är från en säljare i ${countrySv}, ett EU-land, men verifikationen redovisar köpet i ruta 22 (${accountsText(finding.accounts, true)}), ` +
-          'som gäller tjänster från länder utanför EU. En tjänst från ett annat EU-land redovisas i ruta 21 och varor i ruta 20. ' +
-          'Byt momskod på kostnadsraden, eller bekräfta om rutan stämmer.'
-        : `Underlaget är från en säljare i ${countrySv}, utanför EU, men verifikationen redovisar köpet i ruta 20 (${accountsText(finding.accounts, true)}), ` +
-          'som gäller varor från ett annat EU-land. En tjänst från ett land utanför EU redovisas i ruta 22, och varor därifrån är import (ruta 50). ' +
-          'Byt momskod på kostnadsraden, eller bekräfta om rutan stämmer.',
-      message_en: eu
-        ? `The underlag is from a seller in ${countryEn}, an EU country, but the voucher declares the purchase in ruta 22 (${accountsText(finding.accounts, false)}), ` +
-          'which is for services from outside the EU. A service from another EU country goes in ruta 21 and goods in ruta 20. ' +
-          'Change the momskod on the cost line, or confirm if the box is right.'
-        : `The underlag is from a seller in ${countryEn}, outside the EU, but the voucher declares the purchase in ruta 20 (${accountsText(finding.accounts, false)}), ` +
-          'which is for goods from another EU country. A service from outside the EU goes in ruta 22, and goods from there are an import (ruta 50). ' +
-          'Change the momskod on the cost line, or confirm if the box is right.',
+      message_sv:
+        `Underlaget är från en säljare i ${countrySv}, ${regionSv}, men verifikationen redovisar köpet i ruta ${finding.box} ` +
+        `(${accountsText(finding.accounts, true)}), som gäller ${holds.sv}. ${boxes.sv} ` +
+        'Byt momskod på kostnadsraden, eller bekräfta om rutan stämmer.',
+      message_en:
+        `The underlag is from a seller in ${countryEn}, ${regionEn}, but the voucher declares the purchase in ruta ${finding.box} ` +
+        `(${accountsText(finding.accounts, false)}), which is for ${holds.en}. ${boxes.en} ` +
+        'Change the momskod on the cost line, or confirm if the box is right.',
       details: { ...details, reported_box: finding.box, accounts: finding.accounts },
     }
   }
-  const box = seller.region === 'eu' ? '21' : '22'
-  const whereSv = seller.region === 'eu' ? 'ett annat EU-land' : 'ett land utanför EU'
-  const whereEn = seller.region === 'eu' ? 'another EU country' : 'outside the EU'
+  const examples = NO_REVERSE_CHARGE_EXAMPLES[seller.region]
   return {
     code: 'FOREIGN_SELLER_REVERSE_CHARGE',
     message_sv:
-      `Underlaget är från en säljare i ${countrySv}, men verifikationen har ingen omvänd moms på ${accountsText(finding.costAccounts, true)}. ` +
-      `En tjänst från ${whereSv} redovisas med omvänd moms: köpet i ruta ${box} och den beräknade momsen i ruta 30-32, med lika stor ingående moms. ` +
-      'Sätt momskod på kostnadsraden, eller bekräfta om köpet inte ska ha omvänd moms, till exempel hotell eller resor som beskattas i landet där de utförs, eller varor.',
+      `Underlaget är från en säljare i ${countrySv}, ${regionSv}, men verifikationen har ingen omvänd moms på ${accountsText(finding.costAccounts, true)}. ` +
+      `${boxes.sv} Sätt momskod på kostnadsraden, eller bekräfta om köpet inte ska ha omvänd moms, ${examples.sv}.`,
     message_en:
-      `The underlag is from a seller in ${countryEn}, but the voucher has no reverse charge on ${accountsText(finding.costAccounts, false)}. ` +
-      `A service from ${whereEn} is booked with reverse charge: the purchase in ruta ${box} and the calculated VAT in ruta 30-32, with the same amount of input VAT. ` +
-      'Set a momskod on the cost line, or confirm if the purchase takes no reverse charge, for example a hotel or travel taxed where it takes place, or goods.',
-    details: { ...details, expected_box: box, cost_accounts: finding.costAccounts },
+      `The underlag is from a seller in ${countryEn}, ${regionEn}, but the voucher has no reverse charge on ${accountsText(finding.costAccounts, false)}. ` +
+      `${boxes.en} Set a momskod on the cost line, or confirm if the purchase takes no reverse charge, ${examples.en}.`,
+    // expected_box for a service, expected_box_goods for goods (ruta 50: an import's basis).
+    details: {
+      ...details,
+      expected_box: seller.region === 'eu' ? '21' : '22',
+      expected_box_goods: seller.region === 'eu' ? '20' : '50',
+      cost_accounts: finding.costAccounts,
+    },
   }
 }
 

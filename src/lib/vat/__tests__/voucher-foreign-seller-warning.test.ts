@@ -94,8 +94,13 @@ describe('foreignSellerVatFinding', () => {
     expect(foreignSellerVatFinding(reverseCharged('4515'), NON_EU, basBox)?.kind).toBe('wrong_box')
   })
 
-  it('leaves a seller outside the EU in ruta 21 alone', () => {
-    expect(foreignSellerVatFinding(reverseCharged('4535'), NON_EU, basBox)).toBeNull()
+  it('finds a seller outside the EU declared in ruta 21, the box of services from another EU country', () => {
+    expect(foreignSellerVatFinding(reverseCharged('4535'), NON_EU, basBox)).toEqual({
+      kind: 'wrong_box',
+      seller: NON_EU,
+      box: '21',
+      accounts: ['4535'],
+    })
   })
 
   it('leaves an underlag that shows the seller\'s VAT to the person (a hotel abroad, VAT charged in error)', () => {
@@ -133,12 +138,38 @@ describe('foreignSellerVoucherWarnings', () => {
     expect(fetchDynamicVatAccounts).not.toHaveBeenCalled()
   })
 
-  it('warns about a German SaaS receipt booked without reverse charge, naming the country and the box', async () => {
+  it('warns about a German SaaS receipt booked without reverse charge, naming the country and both EU boxes', async () => {
     const [warning] = await foreignSellerVoucherWarnings(supabase, 'company-1', [line('5420', 1000), line('1930', 0, 1000)], [GERMAN_SELLER], log)
     expect(warning.code).toBe('FOREIGN_SELLER_REVERSE_CHARGE')
     expect(warning.message_sv).toContain('Tyskland')
-    expect(warning.message_sv).toContain('ruta 21')
-    expect(warning.details).toMatchObject({ reason: 'no_reverse_charge', seller_country: 'DE', expected_box: '21', cost_accounts: ['5420'] })
+    // Goods from another EU country are a reverse charge too (ruta 20), never an exception to confirm.
+    expect(warning.message_sv).toContain('tjänst från ett annat EU-land redovisas med omvänd moms i ruta 21 och varor från ett annat EU-land i ruta 20')
+    expect(warning.message_sv).not.toMatch(/varor som är import|eller varor/)
+    expect(warning.message_en).toContain('ruta 20')
+    expect(warning.details).toMatchObject({
+      reason: 'no_reverse_charge',
+      seller_country: 'DE',
+      expected_box: '21',
+      expected_box_goods: '20',
+      cost_accounts: ['5420'],
+    })
+  })
+
+  it('warns about a receipt from outside the EU with ruta 22 for a service and import for goods', async () => {
+    const [warning] = await foreignSellerVoucherWarnings(supabase, 'company-1', [line('5420', 1000), line('1930', 0, 1000)], [US_SELLER], log)
+    expect(warning.message_sv).toContain('ruta 22')
+    expect(warning.message_sv).toContain('Varor från ett land utanför EU är import')
+    expect(warning.message_sv).toContain('varor som är import')
+    expect(warning.message_sv).not.toContain('ruta 21')
+    expect(warning.message_en).toContain('an import')
+    expect(warning.details).toMatchObject({ seller_region: 'non_eu', expected_box: '22', expected_box_goods: '50' })
+  })
+
+  it('warns about a seller outside the EU declared in ruta 21', async () => {
+    const [warning] = await foreignSellerVoucherWarnings(supabase, 'company-1', reverseCharged('4535'), [US_SELLER], log)
+    expect(warning.details).toMatchObject({ reason: 'wrong_box', reported_box: '21', accounts: ['4535'] })
+    expect(warning.message_sv).toContain('som gäller tjänster från ett annat EU-land')
+    expect(warning.message_sv).toContain('ruta 22')
   })
 
   it('warns about an EU seller declared in ruta 22', async () => {
