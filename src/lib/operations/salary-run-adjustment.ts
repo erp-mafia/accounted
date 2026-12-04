@@ -22,6 +22,7 @@
 import { z } from 'zod'
 import { SalaryEmployeeOverrideSchema } from '@/lib/api/schemas'
 import { roundOre } from '@/lib/money'
+import { joinTitleValues, stagedTitle, type StagedTitle } from '@/lib/pending-operations/staged-title'
 import { setPayslipAdjustment } from '@/lib/salary/payslip-adjustment'
 import { defineOperation } from './types'
 
@@ -39,22 +40,32 @@ const RunTotals = z.object({
 })
 
 /** The staged title: what the approver reads before anything else. Only the fields sent change. */
-function adjustmentTitle(input: Record<string, unknown>, preview?: Record<string, unknown>): string {
+function adjustmentTitle(input: Record<string, unknown>, preview?: Record<string, unknown>): StagedTitle {
   const name = typeof preview?.employee_name === 'string' && preview.employee_name ? preview.employee_name : null
-  const forName = name ? ` för ${name}` : ''
   const tax = input.tax_withheld_override
   const avgifter = input.avgifter_amount_override
   const basis = input.avgifter_basis_override
-  const parts: string[] = []
-  if (typeof tax === 'number') parts.push(`skatteavdrag ${roundOre(tax)} kr`)
-  else if (tax === null) parts.push('beräknat skatteavdrag')
-  if (basis === 0) parts.push('inte underlag för arbetsgivaravgifter')
-  else if (typeof avgifter === 'number') parts.push(`arbetsgivaravgifter ${roundOre(avgifter)} kr`)
-  else if (avgifter === null || basis === null) parts.push('beräknade arbetsgivaravgifter')
-  if (parts.length === 0) return `Ändra anledning till justeringen av skatt och avgifter${forName}`
+  const parts: StagedTitle[] = []
+  if (typeof tax === 'number') parts.push(stagedTitle('payslip_adjustment_tax')`skatteavdrag ${roundOre(tax)} kr`)
+  else if (tax === null) parts.push(stagedTitle('payslip_adjustment_tax_calculated')`beräknat skatteavdrag`)
+  if (basis === 0) parts.push(stagedTitle('payslip_adjustment_no_avgifter_basis')`inte underlag för arbetsgivaravgifter`)
+  else if (typeof avgifter === 'number') parts.push(stagedTitle('payslip_adjustment_avgifter')`arbetsgivaravgifter ${roundOre(avgifter)} kr`)
+  else if (avgifter === null || basis === null) parts.push(stagedTitle('payslip_adjustment_avgifter_calculated')`beräknade arbetsgivaravgifter`)
+  if (parts.length === 0) {
+    return name
+      ? stagedTitle('set_payslip_adjustment_reason_for')`Ändra anledning till justeringen av skatt och avgifter för ${name}`
+      : stagedTitle('set_payslip_adjustment_reason')`Ändra anledning till justeringen av skatt och avgifter`
+  }
   const clears = [tax, avgifter, basis].every((value) => value === null)
-  if (clears) return `Rensa justering av skatt och avgifter${forName}`
-  return `Justera skatt och avgifter${forName}: ${parts.join(', ')}`
+  if (clears) {
+    return name
+      ? stagedTitle('clear_payslip_adjustment_for')`Rensa justering av skatt och avgifter för ${name}`
+      : stagedTitle('clear_payslip_adjustment')`Rensa justering av skatt och avgifter`
+  }
+  const list = joinTitleValues(parts)
+  return name
+    ? stagedTitle('set_payslip_adjustment_for')`Justera skatt och avgifter för ${name}: ${list}`
+    : stagedTitle('set_payslip_adjustment')`Justera skatt och avgifter: ${list}`
 }
 
 const ExpectedPayslip = z

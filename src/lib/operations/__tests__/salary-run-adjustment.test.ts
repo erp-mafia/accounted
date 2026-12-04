@@ -93,24 +93,24 @@ describe('salary-runs.employees.adjust: contract', () => {
 
   it('titles the proposal with the employee and the figures, never an id', () => {
     const title = op.mcp!.stage!.title
-    expect(title(INPUT, { employee_name: 'Anna Svensson' })).toBe(
+    expect(title(INPUT, { employee_name: 'Anna Svensson' })?.text).toBe(
       'Justera skatt och avgifter för Anna Svensson: skatteavdrag 6200 kr, beräknade arbetsgivaravgifter',
     )
     expect(
-      title({ ...INPUT, tax_withheld_override: null, avgifter_amount_override: 0, avgifter_basis_override: 0 }, { employee_name: 'Anna Svensson' }),
+      title({ ...INPUT, tax_withheld_override: null, avgifter_amount_override: 0, avgifter_basis_override: 0 }, { employee_name: 'Anna Svensson' })?.text,
     ).toBe('Justera skatt och avgifter för Anna Svensson: beräknat skatteavdrag, inte underlag för arbetsgivaravgifter')
     expect(
-      title({ ...INPUT, tax_withheld_override: null, reason: null }, {}),
+      title({ ...INPUT, tax_withheld_override: null, reason: null }, {})?.text,
     ).toBe('Rensa justering av skatt och avgifter')
-    expect(title(INPUT, {})).not.toContain(EMP_ID.slice(0, 8))
+    expect(title(INPUT, {})?.text).not.toContain(EMP_ID.slice(0, 8))
     // Only the fields sent are named: the rest stay as they are.
-    expect(title({ salary_run_id: RUN_ID, employee_id: EMP_ID, tax_withheld_override: 6200, reason: 'Jämkning' }, { employee_name: 'Anna Svensson' })).toBe(
+    expect(title({ salary_run_id: RUN_ID, employee_id: EMP_ID, tax_withheld_override: 6200, reason: 'Jämkning' }, { employee_name: 'Anna Svensson' })?.text).toBe(
       'Justera skatt och avgifter för Anna Svensson: skatteavdrag 6200 kr',
     )
-    expect(title({ salary_run_id: RUN_ID, employee_id: EMP_ID, tax_withheld_override: null }, {})).toBe(
+    expect(title({ salary_run_id: RUN_ID, employee_id: EMP_ID, tax_withheld_override: null }, {})?.text).toBe(
       'Justera skatt och avgifter: beräknat skatteavdrag',
     )
-    expect(title({ salary_run_id: RUN_ID, employee_id: EMP_ID, reason: 'Jämkning, nytt beslut' }, {})).toBe(
+    expect(title({ salary_run_id: RUN_ID, employee_id: EMP_ID, reason: 'Jämkning, nytt beslut' }, {})?.text).toBe(
       'Ändra anledning till justeringen av skatt och avgifter',
     )
   })
