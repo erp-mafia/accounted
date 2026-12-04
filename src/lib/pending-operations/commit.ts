@@ -3035,11 +3035,11 @@ async function commitSendInvoice(
     try {
       await renderInvoicePdfBuffer({
         supabase,
-        companyId,
         invoice: { ...(invoice as Invoice), invoice_number: 'F-PREVIEW' },
         customer,
         items,
         company: company as CompanySettings,
+        companyId,
         paymentAccountRequired,
       })
     } catch (err) {
