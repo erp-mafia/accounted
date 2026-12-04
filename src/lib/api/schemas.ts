@@ -140,6 +140,7 @@ import {
 } from '@/lib/invoices/recurring-placeholders'
 import { stockholmYearMonth, todayIsoStockholm } from '@/lib/dates/iso'
 import { lineQuantityIssue, LINE_QUANTITY_MESSAGES } from '@/lib/invoices/line-quantity'
+import { amountOnlyLineIssue, AMOUNT_ONLY_LINE_MESSAGES } from '@/lib/invoices/amount-only-line'
 import { SEND_ORDER_WAYS } from '@/lib/invoices/send-order'
 import { CUSTOMER_PEPPOL_ID_MESSAGES, parseCustomerPeppolId } from '@/lib/invoices/peppol-identifiers'
 import { VoucherWhoFilterSchema } from '@/lib/bookkeeping/voucher-actor'
@@ -647,6 +648,13 @@ export const CreateInvoiceItemSchema = z
     // line_total and vat_amount are computed NET of this server-side
     // (lib/bookkeeping/invoice-line-amounts.ts); the client never sends a total.
     discount_percent: z.number().min(0).max(100).nullable().optional(),
+    // The invoice prints the row's description and amount only, without
+    // quantity, unit and unit price: quantity 1, no discount
+    // (lib/invoices/amount-only-line.ts). Booking and e-invoice unchanged.
+    amount_only: z
+      .boolean()
+      .optional()
+      .describe('true: the invoice prints only the description and the amount (a fixed price), without quantity, unit and unit price. Needs quantity 1 and no discount; booking and the e-invoice are unchanged.'),
     vat_rate: z.number().min(0).max(100).optional(),
     // Article linkage. `article_id` ties the line to a catalog article (text
     // rows omit it). `revenue_account` is the legacy wire name for the optional
@@ -721,6 +729,14 @@ export const CreateInvoiceItemSchema = z
     }
     if (item.unit.length === 0) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['unit'], message: 'Unit is required' })
+    }
+    const amountOnlyIssue = amountOnlyLineIssue(item)
+    if (amountOnlyIssue) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [amountOnlyIssue === 'no_discount' ? 'discount_percent' : 'quantity'],
+        message: AMOUNT_ONLY_LINE_MESSAGES[amountOnlyIssue],
+      })
     }
   })
 
@@ -1029,6 +1045,9 @@ const PreviewInvoiceItemSchema = z.object({
   unit: z.string().max(64).nullish().transform((v) => v ?? ''),
   unit_price: z.number().nullish().transform((v) => v ?? 0),
   discount_percent: z.number().min(0).max(100).nullish(),
+  // Printed by the PDF's own rule (printsAmountOnly), so a row being typed
+  // that does not qualify yet previews with every column.
+  amount_only: z.boolean().nullish(),
   vat_rate: z.number().min(0).max(100).nullish(),
   // The article link, for the article number column (crm#1084): the
   // preview reads the number from the company's own article, as the write

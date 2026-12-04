@@ -473,6 +473,7 @@ async function buildDraftPreview(params: {
       unit: item.unit,
       unit_price: item.unit_price,
       discount_percent: discountPercent,
+      amount_only: item.amount_only === true,
       article_id: item.article_id ?? null,
       article_number: item.article_id ? (articleNumbers.get(item.article_id) ?? null) : null,
       line_total: roundOre(lineNet),

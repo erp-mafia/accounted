@@ -20,6 +20,7 @@ function makeItem(overrides: Partial<InvoiceWriteItemRow> = {}): InvoiceWriteIte
     unit: 'tim',
     unit_price: 1000,
     discount_percent: 0,
+    amount_only: false,
     line_total: 1000,
     vat_rate: 25,
     vat_amount: 250,

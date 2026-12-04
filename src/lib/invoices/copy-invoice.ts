@@ -25,6 +25,7 @@ export interface InvoiceCopyItem {
   unit: string
   unit_price: number
   discount_percent: number
+  amount_only: boolean
   vat_rate: number
   article_id: null
   revenue_account: string | null
@@ -106,6 +107,8 @@ export function buildInvoiceCopyInitial(source: InvoiceCopySource): InvoiceCopyI
         unit_price: item.unit_price,
         // Agreed price reduction is reusable commercial content, like the price.
         discount_percent: item.discount_percent ?? 0,
+        // How the row prints (description and amount only) is part of it too.
+        amount_only: item.amount_only === true,
         vat_rate: item.vat_rate ?? 25,
         // A copied line keeps the frozen description and price, but is not
         // linked to a possibly changed or archived article preset.

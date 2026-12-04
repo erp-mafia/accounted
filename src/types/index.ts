@@ -2150,6 +2150,12 @@ export interface InvoiceItem {
   // TS for pre-migration fixtures; treat undefined the same as 0.
   discount_percent?: number
 
+  // The row prints its description and amount only, without quantity, unit
+  // and unit price (a fixed price). Accepted at quantity 1 without a
+  // discount (lib/invoices/amount-only-line.ts). Optional in TS for rows
+  // read before the column existed; treat undefined as false.
+  amount_only?: boolean
+
   // Calculated (net of discount_percent)
   line_total: number
 

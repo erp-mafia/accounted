@@ -510,6 +510,9 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
         .max(100, t('validation_discount_range'))
         .nullable()
         .optional(),
+      // The invoice prints the row's description and amount only (⋮ menu);
+      // the row keeps quantity 1 and no discount while it is on.
+      amount_only: z.boolean().optional(),
       vat_rate: z.number().min(0).max(25),
       // Article linkage (artikelregister). Optional: free-text lines omit them.
       article_id: z.string().nullable().optional(),
@@ -999,6 +1002,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
             unit: item.unit,
             unit_price: item.unit_price,
             discount_percent: hasLineDiscount(item.discount_percent) ? item.discount_percent : null,
+            amount_only: item.amount_only === true,
             vat_rate: item.vat_rate ?? 25,
             article_id: item.article_id ?? null,
             sales_order_item_id: item.sales_order_item_id ?? null,
@@ -2439,6 +2443,25 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       setDiscountRows((prev) => new Set(prev).add(index))
       window.setTimeout(() => setFocus(`items.${index}.discount_percent`), 0)
     }
+  }
+
+  // "Visa bara belopp" (⋮ menu): the invoice prints the row's description
+  // and amount only. The row is one unit at its price without a discount
+  // while it is on (lib/invoices/amount-only-line.ts), so the price field is
+  // the amount.
+  function toggleAmountOnly(index: number) {
+    if (watchItems[index]?.amount_only === true) {
+      setValue(`items.${index}.amount_only`, false, { shouldDirty: true })
+      return
+    }
+    setValue(`items.${index}.quantity`, 1, { shouldDirty: true, shouldValidate: true })
+    setValue(`items.${index}.discount_percent`, null, { shouldDirty: true, shouldValidate: true })
+    setDiscountRows((prev) => {
+      const next = new Set(prev)
+      next.delete(index)
+      return next
+    })
+    setValue(`items.${index}.amount_only`, true, { shouldDirty: true })
   }
 
   // Open/close the optional per-item dimensions override (⋮ menu). Closing
@@ -4872,6 +4895,11 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                                   under "Annan enhet": any unit the API stores
                                   (an article imported as "pkt") stays
                                   pickable and renders as itself. */}
+                              {item?.amount_only === true ? (
+                                <div className="flex items-center justify-end px-2 text-[13px] text-muted-foreground">
+                                  {t('amount_only_cell')}
+                                </div>
+                              ) : (
                               <div
                                 className={cn(
                                   QTY_UNIT_CELL_CLASS,
@@ -4914,6 +4942,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                                   )}
                                 />
                               </div>
+                              )}
                               <input
                                 type="number"
                                 step="any"
@@ -5027,11 +5056,21 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                                     {!isSelfBilled && (
                                       <>
                                         <DropdownMenuSeparator />
-                                        <DropdownMenuItem onSelect={() => toggleDiscount(index)} className="py-2">
-                                          <PercentBadgeIcon className="h-4 w-4" />
-                                          {discountRows.has(index) || hasLineDiscount(item?.discount_percent)
-                                            ? t('row_menu_remove_discount')
-                                            : t('row_menu_add_discount')}
+                                        {/* A row that prints its amount only
+                                            has no discount: the amount is
+                                            then its unit price. */}
+                                        {item?.amount_only !== true && (
+                                          <DropdownMenuItem onSelect={() => toggleDiscount(index)} className="py-2">
+                                            <PercentBadgeIcon className="h-4 w-4" />
+                                            {discountRows.has(index) || hasLineDiscount(item?.discount_percent)
+                                              ? t('row_menu_remove_discount')
+                                              : t('row_menu_add_discount')}
+                                          </DropdownMenuItem>
+                                        )}
+                                        <DropdownMenuItem onSelect={() => toggleAmountOnly(index)} className="py-2">
+                                          {item?.amount_only === true
+                                            ? t('row_menu_amount_only_off')
+                                            : t('row_menu_amount_only_on')}
                                         </DropdownMenuItem>
                                       </>
                                     )}
