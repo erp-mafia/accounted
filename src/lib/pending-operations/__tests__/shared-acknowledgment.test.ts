@@ -92,9 +92,86 @@ describe('sharedAcknowledgmentGroup: webshop orders (I12)', () => {
     expect(sharedAcknowledgmentGroup(webshopOrder({ journal_entry: { entry_date: '2026-10-14', lines: [] } }))).toBeNull()
   })
 
-  it('groups neither the day booking nor a non-high webshop order', () => {
-    expect(sharedAcknowledgmentGroup({ ...webshopOrder(), operation_type: 'book_webshop_day' })).toBeNull()
+  it('groups no non-high webshop order, and no order-shaped preview as a day', () => {
     expect(sharedAcknowledgmentGroup({ ...webshopOrder(), risk_level: 'medium' })).toBeNull()
+    // A day booking previews the orders it books; an order's preview has none.
+    expect(sharedAcknowledgmentGroup({ ...webshopOrder(), operation_type: 'book_webshop_day' })).toBeNull()
+  })
+})
+
+const SHA = 'a'.repeat(64)
+
+/** A staged day booking as gnubok_book_webshop_day leaves it: params pinned to the previewed orders and lines. */
+function webshopDay(preview: Record<string, unknown> = {}, params: Record<string, unknown> = {}): Op {
+  return {
+    operation_type: 'book_webshop_day',
+    risk_level: 'high',
+    params: {
+      platform: 'shopify',
+      store_scope: 'exempel.myshopify.com',
+      date: '2026-10-14',
+      payment_method: 'shopify_payments',
+      expected_order_ids: ['o1', 'o2', 'r1'],
+      expected_lines_sha256: SHA,
+      ...params,
+    },
+    preview_data: {
+      date: '2026-10-14',
+      order_ids: ['o1', 'o2', 'r1'],
+      lines_sha256: SHA,
+      booked: [
+        { webshop_order_id: 'o1', order_number: '#1042', row_type: 'order', total_sek: 1250 },
+        { webshop_order_id: 'o2', order_number: '#1043', row_type: 'order', total_sek: 499 },
+        { webshop_order_id: 'r1', order_number: '#1040', row_type: 'refund', total_sek: -250 },
+      ],
+      skipped: [],
+      warnings: [],
+      journal_entry: {
+        entry_date: '2026-10-14',
+        balanced: true,
+        lines: [
+          { account_number: '1686', debit_amount: 1749, credit_amount: 250 },
+          { account_number: '3001', debit_amount: 200, credit_amount: 1399.2 },
+          { account_number: '2611', debit_amount: 50, credit_amount: 349.8 },
+        ],
+      },
+      ...preview,
+    },
+  }
+}
+
+describe('sharedAcknowledgmentGroup: webshop days', () => {
+  it('groups a day booking that left no order out', () => {
+    expect(sharedAcknowledgmentGroup(webshopDay())).toBe('webshop_day_book')
+  })
+
+  it('keeps a day that left orders out individual: they stay to be booked one by one', () => {
+    expect(
+      sharedAcknowledgmentGroup(
+        webshopDay({
+          warnings: ['WEBSHOP_DAY_ORDERS_SKIPPED'],
+          skipped: [{ webshop_order_id: 'o3', order_number: '#1044', row_type: 'order', code: 'X', message_sv: 'x', message_en: 'x' }],
+        }),
+      ),
+    ).toBeNull()
+    expect(sharedAcknowledgmentGroup(webshopDay({ compliance_warning: 'Underlag saknas' }))).toBeNull()
+  })
+
+  it('keeps a day individual when its preview cannot show what it posts', () => {
+    expect(sharedAcknowledgmentGroup(webshopDay({ warnings: undefined }))).toBeNull()
+    expect(sharedAcknowledgmentGroup(webshopDay({ booked: [] }))).toBeNull()
+    expect(sharedAcknowledgmentGroup(webshopDay({ journal_entry: undefined }))).toBeNull()
+    expect(sharedAcknowledgmentGroup(webshopDay({ journal_entry: { entry_date: '2026-10-14', lines: [] } }))).toBeNull()
+  })
+
+  it('keeps a day individual unless its orders and lines are pinned to the preview', () => {
+    expect(sharedAcknowledgmentGroup(webshopDay({}, { expected_order_ids: undefined }))).toBeNull()
+    expect(sharedAcknowledgmentGroup(webshopDay({}, { expected_order_ids: [] }))).toBeNull()
+    expect(sharedAcknowledgmentGroup(webshopDay({}, { expected_lines_sha256: undefined }))).toBeNull()
+  })
+
+  it('groups no non-high day booking', () => {
+    expect(sharedAcknowledgmentGroup({ ...webshopDay(), risk_level: 'medium' })).toBeNull()
   })
 })
 
@@ -123,6 +200,32 @@ describe('summarizeSharedAcknowledgment', () => {
       { account_number: '1686', account_name: null, debit: 250, credit: 50.1 },
       { account_number: '2611', account_name: null, debit: 10.02, credit: 50 },
       { account_number: '3001', account_name: null, debit: 40.08, credit: 200 },
+    ])
+  })
+
+  it('sums webshop days from each booked order and the previewed verifikat', () => {
+    const later = webshopDay({
+      booked: [{ webshop_order_id: 'o9', order_number: '#1050', row_type: 'order', total_sek: 100.1 }],
+      journal_entry: {
+        entry_date: '2026-10-15',
+        lines: [
+          { account_number: '1686', debit_amount: 100.1, credit_amount: 0 },
+          { account_number: '3001', debit_amount: 0, credit_amount: 80.08 },
+          { account_number: '2611', debit_amount: 0, credit_amount: 20.02 },
+        ],
+      },
+    })
+    const summary = summarizeSharedAcknowledgment([webshopDay(), later])
+
+    expect(summary.count).toBe(2)
+    expect(summary.date_from).toBe('2026-10-14')
+    expect(summary.date_to).toBe('2026-10-15')
+    expect(summary.incoming).toBe(1849.1)
+    expect(summary.outgoing).toBe(250)
+    expect(summary.accounts).toEqual([
+      { account_number: '1686', account_name: null, debit: 1849.1, credit: 250 },
+      { account_number: '2611', account_name: null, debit: 50, credit: 369.82 },
+      { account_number: '3001', account_name: null, debit: 200, credit: 1479.28 },
     ])
   })
 

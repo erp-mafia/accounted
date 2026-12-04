@@ -292,12 +292,20 @@ function isBulkSelectable(op: PendingOperation): boolean {
 }
 
 // The shared acknowledgment's title and amount labels per what it covers:
-// bank samlingsverifikat (crm#1489), webshop orders (I12), or both.
+// bank samlingsverifikat (crm#1489), webshop orders (I12), webshop days, or
+// more than one of them.
 const SHARED_ACK_LABEL_KEYS = {
   bank: { title: 'shared_ack_title', incoming: 'shared_ack_incoming', outgoing: 'shared_ack_outgoing' },
   webshop: { title: 'shared_ack_title_webshop', incoming: 'shared_ack_orders', outgoing: 'shared_ack_refunds' },
+  webshop_day: { title: 'shared_ack_title_webshop_day', incoming: 'shared_ack_orders', outgoing: 'shared_ack_refunds' },
   mixed: { title: 'shared_ack_title_mixed', incoming: 'shared_ack_amount_in', outgoing: 'shared_ack_amount_out' },
 } as const
+
+const SHARED_ACK_LABEL_KIND: Record<SharedAcknowledgmentGroup, keyof typeof SHARED_ACK_LABEL_KEYS> = {
+  bulk_book_create_new: 'bank',
+  webshop_order_book: 'webshop',
+  webshop_day_book: 'webshop_day',
+}
 
 // The outcome line of a bulk approval, in this order.
 const BULK_SUMMARY_KEYS: ReadonlyArray<[BulkCommitItemStatus, string]> = [
@@ -1509,9 +1517,10 @@ export default function PendingOperationsPage() {
   const selectedOps = bulkEligible.filter((op) => selectedIds.has(op.id))
   const selectedGroupOps = selectedOps.filter((op) => op.risk_level === 'high')
   const groupSummary = summarizeSharedAcknowledgment(selectedGroupOps)
-  // What the acknowledgment names: bank samlingsverifikat, webshop orders, or both.
-  const ackGroups = new Set(selectedGroupOps.map(sharedAcknowledgmentGroup))
-  const groupKind: keyof typeof SHARED_ACK_LABEL_KEYS = ackGroups.size !== 1 ? 'mixed' : ackGroups.has('webshop_order_book') ? 'webshop' : 'bank'
+  // What the acknowledgment names: bank samlingsverifikat, webshop orders, webshop days, or a mix.
+  const ackGroups = [...new Set(selectedGroupOps.map(sharedAcknowledgmentGroup))]
+  const onlyGroup = ackGroups.length === 1 ? ackGroups[0] : null
+  const groupKind: keyof typeof SHARED_ACK_LABEL_KEYS = onlyGroup ? SHARED_ACK_LABEL_KIND[onlyGroup] : 'mixed'
   const bulkConfirmCount = selectedCount - (groupAcknowledged ? 0 : selectedGroupOps.length)
 
   const selectedBreakdown = countByActionKey(selectedOps.filter((op) => op.risk_level !== 'high'))
