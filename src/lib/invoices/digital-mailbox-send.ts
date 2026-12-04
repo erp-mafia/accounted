@@ -358,6 +358,7 @@ export async function sendInvoiceToDigitalMailbox(
   try {
     ;({ buffer: pdf } = await renderInvoicePdfBuffer({
       supabase: ctx.supabase,
+      companyId: ctx.companyId,
       invoice: { ...invoice, status: invoice.status === 'draft' ? 'sent' : invoice.status },
       customer,
       items,

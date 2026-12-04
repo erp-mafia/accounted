@@ -139,6 +139,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       pdfBuffer = (
         await renderInvoicePdfBuffer({
           supabase,
+          companyId,
           invoice: invoice as Invoice,
           customer,
           items,

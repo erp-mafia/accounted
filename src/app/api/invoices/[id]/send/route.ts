@@ -303,6 +303,7 @@ export const POST = withRouteContext(
       try {
         await renderInvoicePdfBuffer({
           supabase,
+          companyId,
           invoice: { ...(invoice as Invoice), invoice_number: 'F-PREVIEW' },
           customer,
           items,
@@ -378,6 +379,7 @@ export const POST = withRouteContext(
     const renderableInvoice = { ...(invoice as Invoice), status: 'sent' as const }
     const { buffer: pdfBuffer } = await renderInvoicePdfBuffer({
       supabase,
+      companyId,
       invoice: renderableInvoice,
       customer,
       items,

@@ -43,6 +43,11 @@ export interface RenderInvoicePdfInput {
    * passes: the project's name from the dimension register.
    */
   supabase: SupabaseClient
+  /**
+   * The invoice's company, for the same reads. Passed explicitly: the v1
+   * column lists leave invoices.company_id out of the row.
+   */
+  companyId: string
   invoice: InvoicePdfInvoice
   customer: Customer
   items: InvoiceItem[]
@@ -148,7 +153,7 @@ export async function renderInvoicePdfBuffer(input: RenderInvoicePdfInput): Prom
   // The template's own language rule, so the code's reference matches the page.
   const lang = input.language ?? customer?.language ?? 'sv'
   const paymentQr = resolveInvoicePaymentQr({ invoice, company, customer, lang })
-  const project = await resolveInvoicePdfProject(input.supabase, invoice, company)
+  const project = await resolveInvoicePdfProject(input.supabase, input.companyId, invoice, company)
   const { buffer } = await renderInvoiceDocument({
     invoice,
     customer,

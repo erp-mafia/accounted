@@ -24,7 +24,7 @@ beforeEach(() => {
 })
 
 const invoice = (dims: Record<string, string> | undefined) =>
-  ({ company_id: 'company-1', default_dimensions: dims })
+  ({ default_dimensions: dims })
 
 describe('invoiceProjectCode', () => {
   it('reads dimension 6 of the invoice, trimmed', () => {
@@ -52,7 +52,7 @@ describe('resolveInvoicePdfProject', () => {
   it('reads the name of the company\'s project value from the register', async () => {
     queued.enqueue({ data: { id: 'dim-6' } })
     queued.enqueue({ data: { name: 'Villa Ekbacken' } })
-    expect(await resolveInvoicePdfProject(db, invoice({ '6': 'P-100' }), on)).toEqual({ code: 'P-100', name: 'Villa Ekbacken' })
+    expect(await resolveInvoicePdfProject(db, 'company-1', invoice({ '6': 'P-100' }), on)).toEqual({ code: 'P-100', name: 'Villa Ekbacken' })
     expect(queued.findCalls('dimensions', 'eq')).toEqual([['company_id', 'company-1'], ['sie_dim_no', 6]])
     expect(queued.findCalls('dimension_values', 'eq')).toEqual([
       ['company_id', 'company-1'],
@@ -64,17 +64,17 @@ describe('resolveInvoicePdfProject', () => {
   it('prints the code alone when the register does not know it or cannot be read', async () => {
     queued.enqueue({ data: { id: 'dim-6' } })
     queued.enqueue({ data: null })
-    expect(await resolveInvoicePdfProject(db, invoice({ '6': 'P-100' }), on)).toEqual({ code: 'P-100', name: null })
+    expect(await resolveInvoicePdfProject(db, 'company-1', invoice({ '6': 'P-100' }), on)).toEqual({ code: 'P-100', name: null })
 
     queued.enqueue({ data: null, error: { message: 'boom' } })
-    expect(await resolveInvoicePdfProject(db, invoice({ '6': 'P-100' }), on)).toEqual({ code: 'P-100', name: null })
+    expect(await resolveInvoicePdfProject(db, 'company-1', invoice({ '6': 'P-100' }), on)).toEqual({ code: 'P-100', name: null })
   })
 
   it('reads nothing and prints no row while the setting is off or the invoice has no project', async () => {
-    expect(await resolveInvoicePdfProject(db, invoice({ '6': 'P-100' }), { invoice_show_project: false })).toBeNull()
-    expect(await resolveInvoicePdfProject(db, invoice({ '6': 'P-100' }), {})).toBeNull()
-    expect(await resolveInvoicePdfProject(db, invoice({ '1': 'KS1' }), on)).toBeNull()
-    expect(await resolveInvoicePdfProject(db, invoice(undefined), on)).toBeNull()
+    expect(await resolveInvoicePdfProject(db, 'company-1', invoice({ '6': 'P-100' }), { invoice_show_project: false })).toBeNull()
+    expect(await resolveInvoicePdfProject(db, 'company-1', invoice({ '6': 'P-100' }), {})).toBeNull()
+    expect(await resolveInvoicePdfProject(db, 'company-1', invoice({ '1': 'KS1' }), on)).toBeNull()
+    expect(await resolveInvoicePdfProject(db, 'company-1', invoice(undefined), on)).toBeNull()
     expect(queued.supabase.from).not.toHaveBeenCalled()
   })
 })

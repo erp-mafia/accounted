@@ -155,7 +155,7 @@ describe('an uploaded invoice font across documents', { timeout: 30_000 }, () =>
       total: 5123.75,
       ore_rounding: true,
     })
-    const { buffer, paymentQr } = await renderInvoicePdfBuffer({ supabase: db, invoice, customer: makeCustomer(), items: [item], company })
+    const { buffer, paymentQr } = await renderInvoicePdfBuffer({ supabase: db, companyId: 'company-1', invoice, customer: makeCustomer(), items: [item], company })
 
     expect(paymentQr.kind).toBe('bank_app')
     const qr = JSON.parse(paymentQr.kind === 'bank_app' ? paymentQr.payload : '{}') as { due: number; iref: string }

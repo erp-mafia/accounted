@@ -36,17 +36,18 @@ export function invoicePdfProjectText(project: InvoicePdfProject): string {
  */
 export async function resolveInvoicePdfProject(
   supabase: SupabaseClient,
-  invoice: Pick<Invoice, 'company_id' | 'default_dimensions'>,
+  companyId: string,
+  invoice: Pick<Invoice, 'default_dimensions'>,
   company: Pick<CompanySettings, 'invoice_show_project'>,
 ): Promise<InvoicePdfProject | null> {
   if (company.invoice_show_project !== true) return null
   const code = invoiceProjectCode(invoice)
-  if (!code || !invoice.company_id) return null
+  if (!code) return null
 
   const { data: dimension, error: dimensionError } = await supabase
     .from('dimensions')
     .select('id')
-    .eq('company_id', invoice.company_id)
+    .eq('company_id', companyId)
     .eq('sie_dim_no', Number(DIM_PROJECT))
     .maybeSingle()
   if (dimensionError || !dimension) return { code, name: null }
@@ -54,7 +55,7 @@ export async function resolveInvoicePdfProject(
   const { data: value, error: valueError } = await supabase
     .from('dimension_values')
     .select('name')
-    .eq('company_id', invoice.company_id)
+    .eq('company_id', companyId)
     .eq('dimension_id', (dimension as { id: string }).id)
     .eq('code', code)
     .maybeSingle()

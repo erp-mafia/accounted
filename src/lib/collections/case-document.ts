@@ -114,6 +114,7 @@ async function renderAndArchive(
   // as every other surface that prints this invoice.
   const { buffer } = await renderInvoicePdfBuffer({
     supabase: db,
+    companyId,
     invoice: renderable,
     customer: inv.customer,
     items,

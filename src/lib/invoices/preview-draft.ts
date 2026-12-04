@@ -322,7 +322,6 @@ async function buildCreditNotePreview(params: {
     ...fields,
     id: 'preview',
     user_id: params.userId,
-    company_id: companyId,
     invoice_number: creditNoteNumber(originalReference),
     status: 'draft',
     document_type: 'invoice',
@@ -543,7 +542,6 @@ async function buildDraftPreview(params: {
   const invoice = {
     id: 'preview',
     user_id: params.userId,
-    company_id: companyId,
     customer_id: customer.id,
     invoice_number: optionalTrimmed(input.invoice_number),
     invoice_date: invoiceDate,

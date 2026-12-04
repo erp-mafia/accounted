@@ -2864,6 +2864,7 @@ async function commitSendCreditNote(
   const originalInvoiceNumber = original.invoice_number ?? original.external_invoice_number ?? undefined
   const { buffer: pdfBuffer } = await renderInvoicePdfBuffer({
     supabase,
+    companyId,
     invoice: creditNote,
     customer,
     items,
@@ -3034,6 +3035,7 @@ async function commitSendInvoice(
     try {
       await renderInvoicePdfBuffer({
         supabase,
+        companyId,
         invoice: { ...(invoice as Invoice), invoice_number: 'F-PREVIEW' },
         customer,
         items,
@@ -3121,6 +3123,7 @@ async function commitSendInvoice(
   const renderableInvoice = { ...(invoice as Invoice), status: 'sent' as const }
   const { buffer: pdfBuffer } = await renderInvoicePdfBuffer({
     supabase,
+    companyId,
     invoice: renderableInvoice,
     customer,
     items,

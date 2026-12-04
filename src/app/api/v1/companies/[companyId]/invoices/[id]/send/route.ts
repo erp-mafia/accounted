@@ -460,6 +460,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       try {
         await renderInvoicePdfBuffer({
           supabase: ctx.supabase,
+          companyId: ctx.companyId!,
           invoice: { ...(typed as Invoice), invoice_number: 'F-PREVIEW' },
           customer,
           items,
@@ -614,6 +615,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       pdfBuffer = (
         await renderInvoicePdfBuffer({
           supabase: ctx.supabase,
+          companyId: ctx.companyId!,
           invoice: renderableInvoice,
           customer,
           items,
