@@ -92,6 +92,8 @@ export interface ReminderInvoiceFacts {
   remaining: number
   /** A credit note against it that is not cancelled. */
   credited: boolean
+  /** A credit note is issued against it and it is still owed: credited in part. */
+  partlyCredited?: boolean
   delivery: DeliveryEvidence
   /** Came from another system (migration_source_records). */
   imported: boolean
@@ -121,6 +123,7 @@ export interface ReminderDecisionInput {
 export const REMINDER_SKIP_REASONS = [
   'not_invoice',
   'credited',
+  'partly_credited',
   'not_sent',
   'paid',
   'not_overdue',
@@ -168,7 +171,9 @@ export function decideReminder(input: ReminderDecisionInput): ReminderDecision {
 
   // Owed, issued and overdue.
   if (invoice.kind !== 'invoice') return skip('not_invoice')
-  if (invoice.credited) return skip('credited')
+  // A partly credited invoice: the reminder's amount (the printed amount less
+  // what was paid) would not count the credit, so none is sent yet.
+  if (invoice.credited) return skip(invoice.partlyCredited ? 'partly_credited' : 'credited')
   if (!isOwedInvoiceStatus(invoice.status)) return skip(invoice.status === 'paid' ? 'paid' : 'not_sent')
   if (invoice.remaining <= 0) return skip('paid')
   if (!isPastDue(invoice.dueDate, today)) return skip('not_overdue')

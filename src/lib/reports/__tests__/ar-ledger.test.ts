@@ -824,6 +824,71 @@ describe('generateARLedger: migrated credit notes', () => {
   })
 })
 
+describe('generateARLedger: partial credit notes', () => {
+  // paid_amount is money only: a credit note of some rows lowers what is open
+  // on its original, which stays in its payment status until its credit
+  // notes cover it.
+  const base = {
+    customer_id: 'cust-a',
+    customer: { id: 'cust-a', name: 'Kundbolaget AB' },
+    invoice_date: '2026-04-01',
+    due_date: '2026-12-31',
+    currency: 'SEK',
+  }
+  const partialCreditNote = (id: string, total: number, credited_invoice_id: string, status = 'sent') => ({
+    ...base,
+    id,
+    invoice_number: id,
+    total,
+    paid_amount: 0,
+    status,
+    credited_invoice_id,
+  })
+
+  it('nets an unpaid original with its partial credit note: the rest is owed', async () => {
+    tables = {
+      invoices: [
+        { ...base, id: 'orig', invoice_number: '102', total: 1000, paid_amount: 0, status: 'sent' },
+        partialCreditNote('KR-102-1', -250, 'orig'),
+      ],
+    }
+
+    const report = await generateARLedger(supabase, 'company-1')
+
+    expect(report.total_outstanding).toBe(750)
+  })
+
+  it('nets a paid original with its open partial credit note to nothing', async () => {
+    // 1 250, 400 credited, the 850 left paid: nothing owed either way.
+    tables = {
+      invoices: [
+        { ...base, id: 'orig', invoice_number: '101', total: 1250, paid_amount: 850, status: 'paid' },
+        partialCreditNote('KR-101-1', -400, 'orig'),
+        { ...base, id: 'other', invoice_number: '103', total: 500, paid_amount: 0, status: 'sent' },
+      ],
+    }
+
+    const report = await generateARLedger(supabase, 'company-1')
+
+    expect(report.total_outstanding).toBe(500)
+    expect(report.entries[0].invoices.map((inv) => inv.invoice_id)).toEqual(['other'])
+  })
+
+  it('leaves a paid original out when its credit note was cancelled', async () => {
+    tables = {
+      invoices: [
+        { ...base, id: 'orig', invoice_number: '104', total: 500, paid_amount: 500, status: 'paid' },
+        partialCreditNote('KR-104-1', -100, 'orig', 'cancelled'),
+      ],
+    }
+
+    const report = await generateARLedger(supabase, 'company-1')
+
+    expect(report.entries).toEqual([])
+    expect(report.total_outstanding).toBe(0)
+  })
+})
+
 describe('generateARLedger: a credit note set off against a new invoice (crm#1059)', () => {
   // F-1 was paid, then credited in full by KR-F-1: the customer has a credit
   // of 40 000 on 1510. The new invoice F-2 (50 000) is settled against that

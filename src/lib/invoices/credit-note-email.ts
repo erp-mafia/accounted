@@ -3,8 +3,9 @@
  * may email a kreditfaktura to the customer.
  *
  * It emails one that is issued (status sent), linked to its original and
- * finished: the original credited and, where the credit books, the credit's
- * own verifikat linked. That is a credit note the dashboard's send route
+ * finished: the original showing its credit notes (credited, or after a
+ * partial credit its open amount, settledByCredits) and, where the credit
+ * books, the credit's own verifikat linked. That is a credit note the dashboard's send route
  * delivers as it stands (its delivery of a credit note already sent), after
  * that route first completes an unfinished issue, which books. An agent's
  * send books nothing, so it refuses an unfinished one instead and the person
@@ -18,6 +19,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { creditNoteNeedsJournalEntry } from '@/lib/bookkeeping/booking-mode'
+import { settledByCredits, type CreditNoteAgainstInvoice } from '@/lib/bookkeeping/invoice-open-amount'
 import { isAccountingMethod } from '@/lib/company/accounting-method'
 import { dbError } from '@/lib/errors/db-error'
 import type { Invoice } from '@/types'
@@ -40,6 +42,11 @@ export interface CreditNoteEmailOriginal {
   paid_at: string | null
   paid_amount: number | null
   total: number | null
+  remaining_amount?: number | null
+  deduction_total?: number | null
+  deduction_reclaimed_total?: number | null
+  /** Its credit notes, for a partial credit's settledByCredits. */
+  credit_notes?: CreditNoteAgainstInvoice[] | null
 }
 
 type CreditNoteRow = Pick<Invoice, 'status' | 'credited_invoice_id' | 'journal_entry_id'>
@@ -47,7 +54,10 @@ type CreditNoteRow = Pick<Invoice, 'status' | 'credited_invoice_id' | 'journal_e
 /** The code that says why the credit note is not emailed, or null when it is. Pure. */
 export function creditNoteEmailRefusal(
   creditNote: CreditNoteRow,
-  original: Pick<CreditNoteEmailOriginal, 'status' | 'journal_entry_id' | 'paid_at' | 'paid_amount'> | null,
+  original:
+    | (Pick<CreditNoteEmailOriginal, 'status' | 'journal_entry_id' | 'paid_at' | 'paid_amount'> &
+        Partial<Pick<CreditNoteEmailOriginal, 'total' | 'remaining_amount' | 'deduction_total' | 'deduction_reclaimed_total' | 'credit_notes'>>)
+    | null,
   accountingMethod: string | null | undefined,
 ): CreditNoteEmailRefusalCode | null {
   if (creditNote.status === 'cancelled') return 'INVOICE_SEND_CANCELLED'
@@ -61,7 +71,16 @@ export function creditNoteEmailRefusal(
   // does: the stricter answer.
   const needsEntry =
     !isAccountingMethod(accountingMethod) || creditNoteNeedsJournalEntry(accountingMethod, original)
-  const finished = original.status === 'credited' && (!needsEntry || !!creditNote.journal_entry_id)
+  const settled = settledByCredits({
+    status: original.status,
+    total: Number(original.total ?? 0),
+    deduction_total: original.deduction_total ?? null,
+    deduction_reclaimed_total: original.deduction_reclaimed_total ?? null,
+    paid_amount: original.paid_amount,
+    remaining_amount: original.remaining_amount ?? null,
+    credit_notes: original.credit_notes ?? null,
+  })
+  const finished = settled && (!needsEntry || !!creditNote.journal_entry_id)
   return finished ? null : 'INVOICE_SEND_CREDIT_NOTE_INCOMPLETE'
 }
 
@@ -78,7 +97,9 @@ export async function readCreditNoteEmailOriginal(
   if (creditNote.status !== 'sent' || !originalId) return null
   const { data, error } = await supabase
     .from('invoices')
-    .select('id, invoice_number, external_invoice_number, status, journal_entry_id, paid_at, paid_amount, total')
+    .select(
+      'id, invoice_number, external_invoice_number, status, journal_entry_id, paid_at, paid_amount, total, remaining_amount, deduction_total, deduction_reclaimed_total, credit_notes:invoices!credited_invoice_id(status, creation_complete, total, deduction_total)',
+    )
     .eq('id', originalId)
     .eq('company_id', companyId)
     .maybeSingle()

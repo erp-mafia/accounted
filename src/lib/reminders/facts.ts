@@ -1,4 +1,5 @@
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
+import { isOwedInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { CompanySettings, Customer, Invoice, InvoiceDeliveryProviderStatus } from '@/types'
 import { collectionClaim } from '@/lib/collections/eligibility'
@@ -122,6 +123,7 @@ export async function loadReminderContext(
     dueDate: invoice.due_date,
     remaining,
     credited: invoiceFacts.creditNotes.length > 0,
+    partlyCredited: isOwedInvoiceStatus(invoice.status) && invoiceFacts.creditNotes.some((c) => c.status !== 'draft'),
     delivery: invoiceFacts.delivery,
     imported: invoiceFacts.imported,
     autogiro: !!raw.autogiro_payer_number,

@@ -2181,6 +2181,12 @@ export interface InvoiceItem {
   // every write path round-trips it.
   sales_order_item_id?: string | null
 
+  // On a partial kreditfaktura: the original's row this row credits. What a
+  // row has left to credit is DERIVED from these links (never stored): its
+  // quantity less the rows of active credit notes that point at it
+  // (lib/invoices/partial-credit.ts). Null on every other row.
+  credited_item_id?: string | null
+
   // Periodisering: when set, the revenue entry credits
   // accrual_balance_account instead of the line's revenue account, and an
   // accrual_schedules row dissolves the net amount monthly over the period:

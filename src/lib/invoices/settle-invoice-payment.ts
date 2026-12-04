@@ -609,6 +609,12 @@ export async function settleInvoicePayment(
     .eq('id', invoice.id)
     .eq('company_id', companyId)
     .in('status', [...MATCHABLE_INVOICE_STATUSES])
+  // The plan took its remainder from the remaining_amount read above: a
+  // partial credit (or another payment) that moved it in between loses this
+  // write rather than being overwritten with a stale remainder.
+  if (typeof invoice.remaining_amount === 'number') {
+    casUpdate = casUpdate.eq('remaining_amount', invoice.remaining_amount)
+  }
   if (isRealInvoice && useCashEntry && proRataEnabled) {
     // Every kontantmetoden entry here is computed from the paid_amount read
     // above: an installment takes its share from it, and the whole-payment
