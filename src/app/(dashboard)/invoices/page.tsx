@@ -42,7 +42,7 @@ import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { ACTIVE_COMPANY_CHANGED, noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
 import { legacyListEditorHref, newEditorHref } from '@/lib/invoices/editor/new-editor-params'
-import { formatDate, formatRowAmount } from '@/lib/utils'
+import { formatDate, formatRowAmount, listMixesCurrencies } from '@/lib/utils'
 import { cn } from '@/lib/utils'
 import { invoiceDisplayNumber } from '@/lib/invoices/display'
 import { getDisplayTotal } from '@/lib/bookkeeping/invoice-rounding'
@@ -779,6 +779,11 @@ export default function InvoicesPage() {
   const sortedInvoices = useMemo(
     () => (sort ? sortInvoiceList(filteredInvoices, sort, oreRounding) : filteredInvoices),
     [filteredInvoices, oreRounding, sort],
+  )
+  // Krona rows say "kr" only while the list also shows another currency.
+  const mixesCurrencies = useMemo(
+    () => listMixesCurrencies(filteredInvoices.map((invoice) => invoice.currency)),
+    [filteredInvoices],
   )
   // Grouping: bucket the sorted rows through the shared helper, then flatten
   // back to one list so paging, range selection and the detail pager walk the
@@ -1737,11 +1742,11 @@ export default function InvoicesPage() {
                       )}
                       title={
                         invoice.currency !== 'SEK' && invoice.total_sek
-                          ? formatRowAmount(Number(invoice.total_sek))
+                          ? formatRowAmount(Number(invoice.total_sek), 'SEK', { listMixesCurrencies: mixesCurrencies })
                           : undefined
                       }
                     >
-                      {formatRowAmount(displayedTotal, invoice.currency)}
+                      {formatRowAmount(displayedTotal, invoice.currency, { listMixesCurrencies: mixesCurrencies })}
                     </td>
                     {showRotRut && (
                       <td className={cn(TD_CLASS, 'whitespace-nowrap')}>
