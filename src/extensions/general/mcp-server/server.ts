@@ -629,7 +629,11 @@ import {
 import { decryptPersonnummer, maskEmployeeForResponse, maskPersonnummer } from '@/lib/salary/personnummer'
 import { daysOffPerYear } from '@/lib/salary/vacation-net-days'
 import { effectiveRow, effectiveRunTotals, type EffectiveFiguresInput } from '@/lib/salary/effective-figures'
-import { validateRunForApproval, type ApprovalRosterRow } from '@/lib/salary/approve-run'
+import {
+  negativeNetPayees,
+  validateRunForApproval,
+  type ApprovalRosterRow,
+} from '@/lib/salary/approve-run'
 import { paymentDateAheadRefusal } from '@/lib/salary/payout-date'
 import {
   deriveAgiFilingState,
@@ -22448,6 +22452,28 @@ export const tools: McpTool[] = [
       if (rosterError) throw dbError(rosterError)
       const rosterRows = (roster ?? []) as unknown as Array<EffectiveFiguresInput & ApprovalRosterRow>
       const verdict = validateRunForApproval(rosterRows, run as { status: string; calculation_params?: unknown })
+      // A negative net pay is refused here, before the person approves, and
+      // not by an unbalanced verifikat after it: every status, as the
+      // executor refuses it.
+      const negativeNet = verdict.uncalculated.length === 0 ? negativeNetPayees(rosterRows) : []
+      if (negativeNet.length > 0) {
+        const who = negativeNet.map((p) => `${p.name} (${p.net_salary} kr)`).join(', ')
+        throw codedRefusal(
+          'SALARY_RUN_NEGATIVE_NET_PAY',
+          `Salary run ${id} cannot be booked: the net pay is negative for ${who}, because the deductions exceed the pay. A negative net pay cannot be booked or paid out: lower the nettolöneavdrag (or the manual tax) until the net pay is at least 0 on a draft run, recalculate, then stage the booking again.`,
+          run.status === 'review'
+            ? {
+                description:
+                  'Send the run back to draft with gnubok_revert_salary_run, lower or remove the nettolöneavdrag line (gnubok_update_payslip_line, gnubok_delete_payslip_line), run gnubok_calculate_salary_run, then stage gnubok_book_salary_run again.',
+                tool: 'gnubok_revert_salary_run',
+                args: { salary_run_id: id },
+              }
+            : {
+                description:
+                  'On a draft run, lower or remove the nettolöneavdrag line (gnubok_update_payslip_line, gnubok_delete_payslip_line); an approved run goes back with gnubok_unapprove_salary_run and gnubok_revert_salary_run first. Then run gnubok_calculate_salary_run and stage gnubok_book_salary_run again.',
+              },
+        )
+      }
       if (verdict.blocking.length > 0) {
         const what =
           verdict.uncalculated.length > 0

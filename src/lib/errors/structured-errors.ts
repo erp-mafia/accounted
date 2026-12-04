@@ -8726,6 +8726,19 @@ const SALARY: Record<string, StructuredErrorEntry> = {
         'Calculate the run: gnubok_calculate_salary_run or POST /salary-runs/{id}/calculate. Only a draft calculates, so a run in review goes back first: gnubok_revert_salary_run or POST /salary-runs/{id}/revert.',
     },
   },
+  // An employee's net payout is below zero (lib/salary/approve-run.ts
+  // negativeNetPayees): the nettolöneavdrag or a manual tax exceed the pay.
+  // The salary verifikat credits the net to the bank, so it would not
+  // balance, and the payment file has no line for it.
+  SALARY_RUN_NEGATIVE_NET_PAY: {
+    httpStatus: 400,
+    message_sv: 'Lönekörningen kan inte bokföras: en anställd får negativ nettolön.',
+    message_en: 'The salary run cannot be booked: an employee\'s net pay is negative.',
+    remediation: {
+      description:
+        'Lower the nettolöneavdrag (or the manual tax) until the net pay is at least 0. A run in review goes back to draft first (gnubok_revert_salary_run or POST /salary-runs/{id}/revert); change the line (gnubok_update_payslip_line or gnubok_delete_payslip_line), recalculate, then book again.',
+    },
+  },
   SALARY_RUN_CREATE_FAILED: {
     httpStatus: 500,
     message_sv: 'Lönekörningen kunde inte skapas.',

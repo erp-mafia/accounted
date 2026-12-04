@@ -65,7 +65,12 @@ import { loadMonthAvgifterContext, type MonthContextRun } from '@/lib/salary/ext
 import { snapshotRunVacationBalances } from '@/lib/salary/payslips/vacation-balance-snapshot'
 import { runRemeasuresVacationLiability } from '@/lib/salary/vacation-liability-method'
 import { refreshRunYtd } from '@/lib/salary/ytd'
-import { validateRunForApproval, type ApprovalRosterRow } from '@/lib/salary/approve-run'
+import {
+  negativeNetPayees,
+  negativeNetSentence,
+  validateRunForApproval,
+  type ApprovalRosterRow,
+} from '@/lib/salary/approve-run'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { paymentDateAheadRefusal } from '@/lib/salary/payout-date'
 import { eventBus } from '@/lib/events'
@@ -705,6 +710,8 @@ export interface AdvanceAndBookData extends BookedRunData {
  *   - missing or invalid bank details (for a positive net payout), missing
  *     email and F-skatt not verified are warnings, not blockers (dashboard
  *     force-approve semantics)
+ *   - a negative net pay is refused at every status (negativeNetPayees), as
+ *     the staging refused it: its verifikat would not balance
  * A payment date in a locked period, or one still ahead without
  * confirmPaymentDateAhead, is refused before any status moves.
  */
@@ -739,6 +746,19 @@ export async function advanceAndBookSalaryRun(
   const roster = rosterResult.data
 
   const warnings: string[] = []
+
+  // A negative net pay, whatever the status the run starts from (an approved
+  // or paid run reaches here without the review rules below): the verifikat
+  // credits the net to the bank and would not balance. Refused before any
+  // status moves, naming each employee.
+  const negativeNet = negativeNetPayees(roster as unknown as ApprovalRosterRow[])
+  if (negativeNet.length > 0) {
+    return {
+      ok: false,
+      code: 'SALARY_RUN_NEGATIVE_NET_PAY',
+      details: { reason: negativeNet.map(negativeNetSentence).join(' '), negative_net: negativeNet },
+    }
+  }
 
   if (status === 'draft' || status === 'review') {
     // The approval rules every door shares (lib/salary/approve-run.ts). A
