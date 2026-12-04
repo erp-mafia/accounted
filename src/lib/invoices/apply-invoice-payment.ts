@@ -176,8 +176,10 @@ export function deriveCustomerSettlementAmount(
   if (!foreignCurrency) return settled
   // Every 3960 credit, not the net: a 3960 debit in the same rows is already
   // in totalDebit, so the whole credit is what the bank paid beyond the invoice.
-  const fxGain = roundOre(
-    lines.filter((l) => l.account_number === FX_GAIN_ACCOUNT).reduce((s, l) => s + l.credit_amount, 0),
+  // Each credit as journal_entry_lines stores it (storedLineAmount), so the gain
+  // is the one the verifikat books.
+  const fxGain = sumOre(
+    lines.filter((l) => l.account_number === FX_GAIN_ACCOUNT).map((l) => storedLineAmount(l.credit_amount)),
   )
   if (fxGain === 0) return settled
   const cleared = roundOre(settled - fxGain)

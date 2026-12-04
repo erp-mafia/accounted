@@ -587,6 +587,16 @@ describe('deriveCustomerSettlementAmount', () => {
       expect(deriveCustomerSettlementAmount(lines, 0, true)).toBe(11500)
     })
 
+    it('takes the gain the verifikat stores: each 3960 credit to the öre before they are summed', () => {
+      const lines = [
+        { account_number: '1930', debit_amount: 1050, credit_amount: 0 },
+        { account_number: '1510', debit_amount: 0, credit_amount: 1000 },
+        { account_number: '3960', debit_amount: 0, credit_amount: 25.004 },
+        { account_number: '3960', debit_amount: 0, credit_amount: 25.004 },
+      ]
+      expect(deriveCustomerSettlementAmount(lines, 0, true)).toBe(1000)
+    })
+
     it('leaves a kursförlust alone: the 7960 debit already counts toward the settlement', () => {
       const lines = [
         { account_number: '1930', debit_amount: 11000, credit_amount: 0 },
