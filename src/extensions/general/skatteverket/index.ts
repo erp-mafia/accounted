@@ -41,6 +41,7 @@ import { skvRequest, SkatteverketAuthError, getSkatteverketEnvironment, isApigwC
 import { skvAuthCodeToStructured } from './lib/error-map'
 import {
   buildMomsuppgift,
+  orgNumberMissingRefusal,
   resolveRedovisare,
   type VatDeclarationPrep,
 } from './lib/declaration-prep'
@@ -1365,12 +1366,9 @@ export const skatteverketExtension: Extension = {
           .select('org_number, entity_type')
           .eq('company_id', ctx.companyId)
           .single()
-        if (!settings?.org_number) {
-          return NextResponse.json(
-            { error: 'Organisationsnummer saknas. Ange det under Inställningar först.' },
-            { status: 400 }
-          )
-        }
+        // No number: the refusal every Skatteverket door gives for it, with
+        // where it is filled in (SKV_ORG_NUMBER_MISSING).
+        if (!settings?.org_number) return handleSkvError(orgNumberMissingRefusal())
         try {
           const orgNumber = formatRedovisare(
             settings.org_number as string,
@@ -1425,12 +1423,9 @@ export const skatteverketExtension: Extension = {
           .select('org_number, entity_type')
           .eq('company_id', ctx.companyId)
           .single()
-        if (!settings?.org_number) {
-          return NextResponse.json(
-            { error: 'Organisationsnummer saknas. Ange det under Inställningar först.' },
-            { status: 400 }
-          )
-        }
+        // No number: the refusal every Skatteverket door gives for it, with
+        // where it is filled in (SKV_ORG_NUMBER_MISSING).
+        if (!settings?.org_number) return handleSkvError(orgNumberMissingRefusal())
         try {
           const orgNumber = formatRedovisare(
             settings.org_number as string,

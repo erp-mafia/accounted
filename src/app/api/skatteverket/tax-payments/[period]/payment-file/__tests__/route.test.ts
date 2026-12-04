@@ -77,6 +77,8 @@ vi.mock('@/lib/deadlines/agi-payable-declaration', () => ({
 import { GET } from '../route'
 import { resolveSkattekontoOcr } from '@/lib/skatteverket/skattekonto-ocr'
 import { FilingIdentityError } from '@/lib/invariants/org-number'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
+import { getErrorMessage } from '@/lib/errors/get-error-message'
 
 describe('GET /api/skatteverket/tax-payments/[period]/payment-file', () => {
   const mockUser = { id: 'user-1', email: 'test@test.se' }
@@ -230,7 +232,7 @@ describe('GET /api/skatteverket/tax-payments/[period]/payment-file', () => {
     expect(response.status).toBe(200)
   })
 
-  it('answers 400 when neither stored copy holds a number', async () => {
+  it('answers 400 SKV_ORG_NUMBER_MISSING when neither stored copy holds a number: where it is filled in, in either language; no file, nothing stamped', async () => {
     enqueue({ data: { id: 'agi-1', total_tax: 1000, total_avgifter: 500 } }) // agi
     enqueue({ data: { name: 'Test AB', org_number: null, entity_type: 'aktiebolag' } }) // companies
     enqueue({ data: { org_number: null } }) // company_settings
@@ -242,6 +244,14 @@ describe('GET /api/skatteverket/tax-payments/[period]/payment-file', () => {
     )
 
     expect(response.status).toBe(400)
+    const body = await response.json()
+    const entry = getErrorEntry('SKV_ORG_NUMBER_MISSING')!
+    expect(body.error).toMatchObject({ code: 'SKV_ORG_NUMBER_MISSING', message: entry.message_sv, message_en: entry.message_en })
+    // The panel's download words it through getErrorMessage, in the viewer's language.
+    expect(getErrorMessage(body, { locale: 'sv' })).toBe(entry.message_sv)
+    expect(getErrorMessage(body, { locale: 'en' })).toBe(entry.message_en)
+    expect(resolveSkattekontoOcr).not.toHaveBeenCalled()
+    expect(findCalls('agi_declarations', 'update')).toHaveLength(0)
   })
 
   it('pays the declared whole-krona totals as-is for new-era declarations', async () => {
