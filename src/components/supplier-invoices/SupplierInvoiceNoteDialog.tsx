@@ -6,8 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
-import { useToast } from '@/components/ui/use-toast'
-import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { useHeaderFieldSave, type HeaderFieldDialogProps } from './use-header-field-save'
 
 /** As long as the agent's tools take a note. */
 const NOTE_MAX_LENGTH = 2000
@@ -21,46 +20,14 @@ const NOTE_MAX_LENGTH = 2000
  * gnubok_update_supplier_invoice. Mounted per opening, so the field starts
  * from the stored value each time.
  */
-export function SupplierInvoiceNoteDialog({
-  invoiceId,
-  current,
-  onOpenChange,
-  onSaved,
-}: {
-  invoiceId: string
-  current: string | null
-  onOpenChange: (open: boolean) => void
-  onSaved: () => void
-}) {
+export function SupplierInvoiceNoteDialog(props: HeaderFieldDialogProps) {
+  const { current, onOpenChange } = props
   const t = useTranslations('supplier_invoice_detail')
   const tCommon = useTranslations('common')
-  const { toast } = useToast()
   const [value, setValue] = useState(current ?? '')
-  const [saving, setSaving] = useState(false)
+  const { saving, save } = useHeaderFieldSave(props, t('notes_save_failed'))
   const note = value.trim()
   const unchanged = note === (current ?? '').trim()
-
-  async function save() {
-    setSaving(true)
-    try {
-      const res = await fetch(`/api/supplier-invoices/${invoiceId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ notes: note }),
-      })
-      const body = await res.json().catch(() => null)
-      if (!res.ok) {
-        toast({ title: t('notes_save_failed'), description: getErrorMessage(body, { context: 'supplier_invoice' }), variant: 'destructive' })
-        return
-      }
-      onSaved()
-      onOpenChange(false)
-    } catch (err) {
-      toast({ title: t('notes_save_failed'), description: getErrorMessage(err, { context: 'supplier_invoice' }), variant: 'destructive' })
-    } finally {
-      setSaving(false)
-    }
-  }
 
   return (
     <Dialog open onOpenChange={(open) => (saving ? undefined : onOpenChange(open))}>
@@ -85,7 +52,7 @@ export function SupplierInvoiceNoteDialog({
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={saving}>
             {tCommon('cancel')}
           </Button>
-          <Button onClick={() => void save()} loading={saving} disabled={unchanged}>
+          <Button onClick={() => void save({ notes: note })} loading={saving} disabled={unchanged}>
             {tCommon('save')}
           </Button>
         </DialogFooter>
