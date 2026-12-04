@@ -70,12 +70,8 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { postDocumentForm, uploadViaSignedUrl } from '@/lib/documents/direct-upload'
 import { expenseClaimantKey, outstandingByClaimant as groupOutstandingByClaimant } from '@/lib/expenses/expense-payout-candidates'
 import { lastOwnerClaimantName } from '@/lib/expenses/payer'
-import {
-  primaryCostAccount,
-  receiptCostRows,
-  receiptRowsByRate,
-  type ReceiptReading,
-} from '@/lib/expenses/receipt-rows'
+import { primaryCostAccount, receiptCostRows } from '@/lib/expenses/receipt-rows'
+import { readingRowsPerRate, type PartialReading } from '@/lib/supplier-invoices/reading-rate-rows'
 import {
   PLAIN_DOCUMENT_UPLOAD_URL,
   documentIdFromPlainUpload,
@@ -126,8 +122,8 @@ interface PayoutBatch {
   journal_entry_id: string | null
 }
 
-/** The inbox's reading of a receipt: what step 1 prefills, and its rows per moms sats (lib/expenses/receipt-rows.ts). */
-interface ExtractedReceipt extends ReceiptReading {
+/** The inbox's reading of a receipt: what step 1 prefills, and its rows per moms sats (readingRowsPerRate). */
+interface ExtractedReceipt extends PartialReading {
   invoice?: { invoiceDate?: string | null; currency?: string | null } | null
   supplier?: { name?: string | null } | null
 }
@@ -415,13 +411,13 @@ export default function ExpenseClaimsPage() {
   }, [upload, inboxChoice, inboxOptions])
   // A receipt with goods at several moms satser opens with a cost row per
   // sats, each on the account picked for it, while its rows still fit
-  // Belopp and Varav moms (lib/expenses/receipt-rows.ts). Otherwise one cost
-  // row, as before. The moms stays one 2641 row with Varav moms.
+  // Belopp and Varav moms (readingRowsPerRate, receiptCostRows). Otherwise one
+  // cost row, as before. The moms stays one 2641 row with Varav moms.
   const vatRegistered = companySettings?.vat_registered === true
   const receiptRates = useMemo(
     () =>
       sellerCountry === 'se'
-        ? receiptRowsByRate(receiptReading, { amount: parsedAmount, vat: parsedVat, currency }, { vatRegistered })
+        ? readingRowsPerRate(receiptReading, { amount: parsedAmount, vat: parsedVat, currency }, { vatRegistered })
         : null,
     [sellerCountry, receiptReading, parsedAmount, parsedVat, currency, vatRegistered],
   )
