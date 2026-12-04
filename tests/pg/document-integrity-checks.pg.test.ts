@@ -455,7 +455,7 @@ describe('next_documents_for_integrity_check reads its batch from an index (2026
     // The table itself is read for the batch only, by primary key.
     expect(documentScans.filter((n) => n !== queueWalk).map((n) => n['Index Name'])).toEqual(['document_attachments_pkey'])
     // The batch was full, so the least-recently-checked step never ran.
-    expect(plans.some((p) => p['Query Text'].includes('DISTINCT ON'))).toBe(false)
+    expect(plans.some((p) => p['Query Text'].includes('CROSS JOIN LATERAL'))).toBe(false)
   })
 
   it("is the queue's alone: a company's newest current documents are never read through it", async () => {

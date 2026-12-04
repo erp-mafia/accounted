@@ -20,14 +20,15 @@
 -- 1. The never-checked documents, walked in created_at order on
 --    idx_document_attachments_integrity_queue (20261204070000) with a probe
 --    for a check row per document, stopping at the batch. The walk reads that
---    index alone (it holds id), and only the batch is read from the table, by
---    primary key. It passes the documents already checked at the head of the
---    order (the queue drains oldest first) and then reads one batch, so it
---    grows with the checks made, not with the documents stored.
--- 2. The least recently checked documents: each checked document's newest
---    check, read from document_integrity_checks and its
---    (document_id, checked_at DESC) index. That set grows by one batch a
---    night.
+--    index alone (it holds id and created_at), and only the batch is read from
+--    the table, by primary key. It passes the documents already checked at the
+--    head of the order (the queue drains oldest first) and then reads one
+--    batch, so it grows with the checks made, not with the documents stored.
+-- 2. The least recently checked documents, as the shipped body read them:
+--    each current document's newest check, one probe of
+--    document_integrity_checks (document_id, checked_at DESC) per document.
+--    That reads every current document, but only once the never-checked ones
+--    no longer fill a batch, and it does not grow with the check history.
 --
 -- PL/pgSQL so the second step runs only when the first came up short, and so
 -- the two steps answer in that order.
@@ -89,12 +90,14 @@ BEGIN
   -- 2. The rest of the batch: least recently checked first.
   RETURN QUERY
     SELECT d.id, d.user_id, d.company_id, d.storage_path, d.sha256_hash, d.file_name, last_check.checked_at
-    FROM (
-      SELECT DISTINCT ON (c.document_id) c.document_id, c.checked_at
+    FROM public.document_attachments d
+    CROSS JOIN LATERAL (
+      SELECT c.checked_at
       FROM public.document_integrity_checks c
-      ORDER BY c.document_id, c.checked_at DESC
+      WHERE c.document_id = d.id
+      ORDER BY c.checked_at DESC
+      LIMIT 1
     ) last_check
-    JOIN public.document_attachments d ON d.id = last_check.document_id
     WHERE d.is_current_version = true
     ORDER BY last_check.checked_at ASC, d.created_at ASC
     LIMIT v_limit - v_found;
