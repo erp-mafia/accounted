@@ -1,9 +1,10 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { SpinnerIcon } from '@/components/icons'
+import { AttnLine } from '@/components/ui/attn-line'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -19,8 +20,12 @@ import type { TakeInCandidate } from '@/lib/clients/take-in'
  * byrå person owns themselves has nobody else to ask: its row moves it in
  * after one confirm in the row. Rendered only for byrå owner/admin; the route
  * enforces the same gate.
+ *
+ * With `notice`, the trigger is the client list's attention line about the
+ * companies outside it (the page counts them) instead of the toolbar button;
+ * the dialog is the same.
  */
-export default function TakeInCompanyButton() {
+export default function TakeInCompanyButton({ notice }: { notice?: { text: string; action: string } } = {}) {
   const t = useTranslations('clients')
   const router = useRouter()
   const locale = useLocale() as ErrorLocale
@@ -31,6 +36,24 @@ export default function TakeInCompanyButton() {
   const [askingId, setAskingId] = useState<string | null>(null)
   // The owned company whose move waits on its one confirm.
   const [confirmingId, setConfirmingId] = useState<string | null>(null)
+  // An ask or a move landed while the dialog was open: the page reads again when it closes.
+  const changed = useRef(false)
+
+  function openDialog() {
+    setOpen(true)
+    void load()
+  }
+
+  function onOpenChange(next: boolean) {
+    setOpen(next)
+    if (!next && changed.current) {
+      changed.current = false
+      // The client list now holds a company moved in, and the notice above it
+      // no longer counts one asked about or moved in. On close, not at once:
+      // the notice that opened this dialog may leave the page with it.
+      router.refresh()
+    }
+  }
 
   async function load() {
     setConfirmingId(null)
@@ -71,12 +94,11 @@ export default function TakeInCompanyButton() {
       })
       return
     }
+    changed.current = true
     if (body.data.moved) {
       const name = companies?.find((c) => c.companyId === companyId)?.name ?? ''
       setCompanies((rows) => rows?.filter((c) => c.companyId !== companyId) ?? rows)
       toast({ title: t('take_in_moved', { company: name }) })
-      // The client list behind the dialog now holds the company.
-      router.refresh()
       return
     }
     setCompanies((rows) => rows?.map((c) => (c.companyId === companyId ? { ...c, pending: true } : c)) ?? rows)
@@ -85,18 +107,14 @@ export default function TakeInCompanyButton() {
 
   return (
     <>
-      <Button
-        size="toolbar"
-        variant="ghost"
-        className="text-muted-foreground"
-        onClick={() => {
-          setOpen(true)
-          void load()
-        }}
-      >
-        {t('take_in_button')}
-      </Button>
-      <Dialog open={open} onOpenChange={setOpen}>
+      {notice ? (
+        <AttnLine action={{ label: notice.action, onClick: openDialog }}>{notice.text}</AttnLine>
+      ) : (
+        <Button size="toolbar" variant="ghost" className="text-muted-foreground" onClick={openDialog}>
+          {t('take_in_button')}
+        </Button>
+      )}
+      <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{t('take_in_title')}</DialogTitle>
