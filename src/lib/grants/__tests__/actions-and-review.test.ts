@@ -178,7 +178,7 @@ describe('stageGrantRevocation', () => {
         companyId: COMPANY,
         userId: USER,
         operationType: 'revoke_grant',
-        title: 'Återkalla regel för automatisk bokföring: Spotify AB',
+        title: expect.objectContaining({ text: 'Återkalla regel för automatisk bokföring: Spotify AB' }),
         params: { grant_id: GRANT, counterparty_label: 'Spotify AB' },
         previewData: { counterparty: 'Spotify AB', version: 2, amount_limit_sek: 200 },
         actor: { type: 'user', label: 'anna@example.se' },

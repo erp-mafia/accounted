@@ -12,6 +12,7 @@
 import { z } from 'zod'
 import { decideSupplierPayee } from '@/lib/payments/payee-alerts'
 import { defineOperation } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 export const supplierPayeesConfirm = defineOperation({
   id: 'supplier-payees.confirm',
@@ -77,7 +78,10 @@ export const supplierPayeesConfirm = defineOperation({
       title: (_input, preview) => {
         const supplier = typeof preview?.supplier_name === 'string' && preview.supplier_name ? preview.supplier_name : null
         const account = typeof preview?.invoice_account === 'string' ? preview.invoice_account : null
-        return `Godkänn nya bankuppgifter${supplier ? ` hos ${supplier}` : ''}${account ? `: ${account}` : ''}`
+        const tail = account ? `: ${account}` : ''
+        return supplier
+          ? stagedTitle('confirm_supplier_payee')`Godkänn nya bankuppgifter hos ${supplier}${tail}`
+          : stagedTitle('confirm_supplier_payee_unnamed')`Godkänn nya bankuppgifter${tail}`
       },
     },
   },

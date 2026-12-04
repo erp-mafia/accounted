@@ -30,6 +30,7 @@ vi.mock('@/lib/operations/packages', async (importOriginal) => {
 import { stageOperation } from '@/lib/operations/stage'
 import { packagesDisable, packagesEnable } from '@/lib/operations/packages'
 import { POST } from '../route'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const params = (packageId: string) => ({ params: Promise.resolve({ packageId }) })
 
@@ -92,7 +93,7 @@ describe('POST /api/packages/:packageId', () => {
     vi.mocked(stageOperation).mockResolvedValue({
       ok: true,
       dryRun: false,
-      plan: { pendingType: 'enable_package', title: 'Slå på Lön', params: { package_id: 'payroll' }, preview: { package: 'Lön', change: 'Slå på' }, extras: {} },
+      plan: { pendingType: 'enable_package', title: stagedTitle('enable_package')`Slå på Lön`, params: { package_id: 'payroll' }, preview: { package: 'Lön', change: 'Slå på' }, extras: {} },
       row: { id: 'op-1' } as never,
       previewToken: 'tok',
     })

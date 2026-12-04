@@ -811,18 +811,20 @@ export const invoiceInboxExtension: Extension = {
         const id = url.searchParams.get('_id')
         if (!id) return NextResponse.json({ error: 'Missing id' }, { status: 400 })
 
+        // maybeSingle: an id that names no item of the company reads as no
+        // row, where .single() made it an error answered as a 500.
         const { data: stored, error } = await ctx.supabase
           .from('invoice_inbox_items')
           .select(`*, ${INBOX_ITEM_DOCUMENT_HOLD}`)
           .eq('id', id)
           .eq('company_id', ctx.companyId)
-          .single()
+          .maybeSingle()
 
         if (error) {
           ctx.log.error('inbox item read failed', toError(error))
           return NextResponse.json({ error: error.message }, { status: 500 })
         }
-        if (!stored) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+        if (!stored) return sessionFailureResponse({ ok: false, code: 'INBOX_ITEM_NOT_FOUND' }, extensionLog, ctx.requestId ?? '')
         const data = withDocumentHold(stored as unknown as DocumentHoldRow) as Record<string, unknown>
 
         // Same enrichment as the list: the detail rail must not offer to

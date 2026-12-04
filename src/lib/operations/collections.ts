@@ -42,6 +42,7 @@ import { createServiceClient } from '@/lib/supabase/server'
 import { COLLECTIONS_BOOKING_OPERATION_LIST } from './collections-booking'
 import type { OperationContext, OperationOutcome } from './types'
 import { defineOperation } from './types'
+import { stagedTitle, type StagedTitle } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -409,7 +410,7 @@ export const collectionsCasesOpen = defineOperation({
     keywords: ['inkasso', 'skicka till inkasso', 'påminnelse', 'inkassokrav', 'obetald faktura', 'kravhantering'],
     stage: {
       pendingType: 'open_collection_case',
-      title: () => 'Skicka faktura till inkasso',
+      title: () => stagedTitle('open_collection_case')`Skicka faktura till inkasso`,
     },
   },
   run: async (ctx, input, { dryRun }) => {
@@ -441,18 +442,18 @@ export const collectionsCasesOpen = defineOperation({
 // ---------------------------------------------------------------------------
 
 /** The staged operation's title per action (pending operations are listed in Swedish). */
-const ACTION_TITLES_SV: Record<CollectionsAction, string> = {
-  start: 'Inkassoärende: starta påminnelser',
-  approve_step: 'Inkassoärende: godkänn nästa steg',
-  pause: 'Inkassoärende: pausa',
-  resume: 'Inkassoärende: återuppta',
-  withdraw: 'Inkassoärende: återkalla',
-  dispute: 'Inkassoärende: markera som bestridd',
-  contest_dispute: 'Inkassoärende: driv vidare trots bestridandet',
-  already_paid: 'Inkassoärende: registrera betalningen',
-  confirm_not_paid: 'Inkassoärende: fakturan är inte betald',
-  approve_legal_action: 'Inkassoärende: godkänn Kronofogden',
-  decline_legal_action: 'Inkassoärende: avstå från Kronofogden',
+const ACTION_TITLES: Record<CollectionsAction, StagedTitle> = {
+  start: stagedTitle('collection_case_start')`Inkassoärende: starta påminnelser`,
+  approve_step: stagedTitle('collection_case_approve_step')`Inkassoärende: godkänn nästa steg`,
+  pause: stagedTitle('collection_case_pause')`Inkassoärende: pausa`,
+  resume: stagedTitle('collection_case_resume')`Inkassoärende: återuppta`,
+  withdraw: stagedTitle('collection_case_withdraw')`Inkassoärende: återkalla`,
+  dispute: stagedTitle('collection_case_dispute')`Inkassoärende: markera som bestridd`,
+  contest_dispute: stagedTitle('collection_case_contest_dispute')`Inkassoärende: driv vidare trots bestridandet`,
+  already_paid: stagedTitle('collection_case_already_paid')`Inkassoärende: registrera betalningen`,
+  confirm_not_paid: stagedTitle('collection_case_confirm_not_paid')`Inkassoärende: fakturan är inte betald`,
+  approve_legal_action: stagedTitle('collection_case_approve_legal_action')`Inkassoärende: godkänn Kronofogden`,
+  decline_legal_action: stagedTitle('collection_case_decline_legal_action')`Inkassoärende: avstå från Kronofogden`,
 }
 
 export const collectionsCasesAction = defineOperation({
@@ -534,7 +535,8 @@ export const collectionsCasesAction = defineOperation({
     keywords: ['inkasso', 'pausa inkasso', 'återkalla inkasso', 'bestridd', 'kronofogden', 'godkänn inkassokrav'],
     stage: {
       pendingType: 'collection_case_action',
-      title: (input) => ACTION_TITLES_SV[input.action as CollectionsAction] ?? 'Åtgärd i inkassoärende',
+      title: (input) =>
+        ACTION_TITLES[input.action as CollectionsAction] ?? stagedTitle('collection_case_action')`Åtgärd i inkassoärende`,
     },
   },
   run: async (ctx, input, { dryRun }) => {

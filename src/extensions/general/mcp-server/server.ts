@@ -404,6 +404,7 @@ import { RetagLineDimensionsParamsSchema, RETAG_MAX_LINES } from '@/lib/pending-
 import {
   describeRetagFailureGroup,
   dimensionsLabel,
+  dimensionsTitle,
   groupRetagFailures,
   requiredDimensionRemovedMessage,
   requiredDimensionsRemoved,
@@ -925,6 +926,8 @@ import { loadInvoiceTerms } from '@/lib/invoices/due-date'
 import { lineQuantityIssue, LINE_QUANTITY_MESSAGES } from '@/lib/invoices/line-quantity'
 import { SEND_ORDER_WAYS } from '@/lib/invoices/send-order'
 import { bookDirectDocumentCurrency, bookDirectFxRefusal } from '@/lib/bookkeeping/book-direct-prefill'
+import { stagedTitle, mapTitleText, joinTitleValues, type StagedTitle } from '@/lib/pending-operations/staged-title'
+import { titleI18nColumn, writeWithTitleMessage } from '@/lib/pending-operations/staged-title-column'
 
 // ── Actor context ────────────────────────────────────────────
 
@@ -2802,7 +2805,7 @@ async function stagePendingOperation(
   companyId: string,
   userId: string,
   operationType: string,
-  title: string,
+  title: StagedTitle,
   params: Record<string, unknown>,
   previewData: Record<string, unknown>,
   actor: ActorContext = { type: 'user' },
@@ -2976,14 +2979,16 @@ async function stagePendingOperation(
   const agentMetadata = await loadSkillProvenance(supabase, companyId, userId, actor)
   // The tool call's `reason`, split off before the tool ran (request-local,
   // like the batch id).
-  const { data, error } = await writeWithTraceId((traceId) => writeWithAgentReason(currentAgentReason(), (agentReason) =>
+  const { data, error } = await writeWithTraceId((traceId) => writeWithAgentReason(currentAgentReason(), (agentReason) => writeWithTitleMessage(title.message, (titleMessage) =>
     supabase
       .from('pending_operations')
       .insert({
         company_id: companyId,
         user_id: userId,
         operation_type: operationType,
-        title,
+        title: title.text,
+        // The title in the approver's language (lib/pending-operations/staged-title.ts).
+        ...titleI18nColumn(titleMessage),
         params,
         preview_data: previewData,
         // A service account's key stages as the service account (its label is
@@ -3002,7 +3007,7 @@ async function stagePendingOperation(
       })
       .select('*')
       .single(),
-  ))
+  )))
 
   if (error) throw new Error(`Failed to stage operation: ${error.message}`)
 
@@ -3062,6 +3067,32 @@ async function stagePendingOperation(
   }
   return response
 }
+/**
+ * supplierInvoiceReference in a staged title: the invoice's own number as it
+ * is, the arrival number in the approver's language.
+ */
+function supplierInvoiceTitleReference(
+  invoiceNumber: string | null | undefined,
+  arrivalNumber: number | null | undefined,
+): string | StagedTitle {
+  const reference = supplierInvoiceReference(invoiceNumber, arrivalNumber)
+  return invoiceNumber?.trim() || arrivalNumber == null
+    ? reference
+    : stagedTitle('supplier_invoice_arrival_number')`ankomstnr ${arrivalNumber}`
+}
+
+/**
+ * The title of a staged edit of an invoice draft or a quote: what it is and
+ * whose it is (the customer, else the number), the first alone when neither
+ * is known.
+ */
+function updateInvoiceTitle(isQuote: boolean, name: string | null | undefined): StagedTitle {
+  if (!name) return isQuote ? stagedTitle('update_quote_unnamed')`Uppdatera offert` : stagedTitle('update_invoice_draft_unnamed')`Uppdatera fakturautkast`
+  return isQuote
+    ? stagedTitle('update_quote')`Uppdatera offert: ${name}`
+    : stagedTitle('update_invoice_draft')`Uppdatera fakturautkast: ${name}`
+}
+
 /** What stage() takes: stagePendingOperation's arguments, named. */
 interface StageRequest extends StageOptions {
   supabase: SupabaseClient
@@ -3069,7 +3100,8 @@ interface StageRequest extends StageOptions {
   userId: string
   /** The pending_operations.operation_type. */
   type: string
-  title: string
+  /** The approver's title, written with the stagedTitle tag (lib/pending-operations/staged-title.ts). */
+  title: StagedTitle
   params: Record<string, unknown>
   preview: Record<string, unknown>
   actor?: ActorContext
@@ -3160,7 +3192,7 @@ async function stagedAccountLabel(
   companyId: string,
   accountKey: string,
   args: Record<string, unknown>,
-): Promise<string> {
+): Promise<string | StagedTitle> {
   return args.dry_run === true ? '' : accountKeyLabel(supabase, companyId, accountKey)
 }
 
@@ -3470,7 +3502,7 @@ async function stageSkattekontoRowIgnore(input: {
     companyId,
     userId,
     type: 'ignore_transaction',
-    title: restore ? `Återställ ignorerad skattekontohändelse: ${label}` : `Ignorera skattekontohändelse: ${label}`,
+    title: restore ? stagedTitle('restore_skattekonto_row')`Återställ ignorerad skattekontohändelse: ${label}` : stagedTitle('ignore_skattekonto_row')`Ignorera skattekontohändelse: ${label}`,
     params: { skattekonto_transaction_id: row.id, ignored: !restore },
     preview: {
       skattekonto_transaction_id: row.id,
@@ -5134,14 +5166,14 @@ async function stageInvoiceMailboxSend(request: {
   const providerName = provider === 'kivra' ? 'Kivra' : 'Billo'
   const sendLabel = invoice.invoice_number
     ? invoice.invoice_number
-    : `${describeUnnumberedInvoice(invoice, customer.name || '')}${expectedNumberSuffix(invoice, issue)}`
+    : stagedTitle('unnumbered_invoice')`${describeUnnumberedInvoice(invoice, customer.name || '')}${expectedNumberSuffix(invoice, issue)}`
 
   return stage({
     supabase,
     companyId,
     userId,
     type: 'send_invoice',
-    title: `Skicka till ${providerName}: ${sendLabel}`,
+    title: stagedTitle('send_invoice_provider')`Skicka till ${providerName}: ${sendLabel}`,
     params: { invoice_id: invoiceId, channel: provider },
     preview: {
       invoice_number: invoice.invoice_number,
@@ -8560,7 +8592,7 @@ export const tools: McpTool[] = [
           companyId,
           userId,
           'remember_fact',
-          `Minne: ${content.length > 80 ? `${content.slice(0, 79)}…` : content}`,
+          stagedTitle('remember_fact')`Minne: ${content.length > 80 ? `${content.slice(0, 79)}…` : content}`,
           { fact_id: pending.id, replaces, answers_question_id: answersQuestionId, client: actor?.client ?? null },
           { memory: content, ...(replaced ? { replaces_memory: replaced.content } : {}) },
           actor,
@@ -9490,7 +9522,7 @@ export const tools: McpTool[] = [
         throw badArgument('transactions', 'transactions exceeds the per-call limit of 10. Split into multiple calls.')
       }
 
-      const staging: Array<{ title: string; params: Record<string, unknown>; date: string }> = []
+      const staging: Array<{ title: StagedTitle; params: Record<string, unknown>; date: string }> = []
       for (let i = 0; i < items.length; i++) {
         const item = items[i]
         const date = item.date as string
@@ -9532,7 +9564,7 @@ export const tools: McpTool[] = [
         // written like the other staged titles ("8 625,00 SEK"). The external
         // id stays in params only.
         const sign = amount > 0 ? '+' : ''
-        staging.push({ title: `Ny transaktion: ${description}, ${sign}${formatAmount(amount)} ${currency}`, params, date })
+        staging.push({ title: stagedTitle('create_transaction')`Ny transaktion: ${description}, ${sign}${formatAmount(amount)} ${currency}`, params, date })
       }
 
       // The approval stores each row through ingestTransactions (one row, its
@@ -10310,7 +10342,7 @@ export const tools: McpTool[] = [
         underlag: preview.underlag,
       }
 
-      const txDesc = `${tx.merchant_name || tx.description || 'Transaktion'} ${tx.amount} ${tx.currency}`
+      const txName = tx.merchant_name || tx.description || stagedTitle('transaction')`Transaktion`
       // A reverse charge booked on the caller's word that the underlag's VAT
       // is foreign: the approver reads what that means, and the warning when
       // the document cannot tell the charge from Swedish VAT.
@@ -10347,7 +10379,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'categorize_transaction',
-        title: `Kategorisera: ${txDesc}`,
+        title: stagedTitle('categorize_transaction')`Kategorisera: ${txName} ${tx.amount} ${tx.currency}`,
         params: {
           transaction_id: args.transaction_id,
           category,
@@ -10673,7 +10705,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'create_customer',
-        title: `Ny kund: ${parsed.data.name}`,
+        title: stagedTitle('create_customer')`Ny kund: ${parsed.data.name}`,
         params,
         preview: stagedPreview,
         actor,
@@ -10798,7 +10830,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'update_customer',
-        title: `Uppdatera kund: ${String(current.name ?? '')}`.trim(),
+        title: mapTitleText(stagedTitle('update_customer')`Uppdatera kund: ${String(current.name ?? '')}`, (text) => text.trim()),
         params: { customer_id: customerId, changes: stagedChanges },
         preview: {
           current: currentPreview,
@@ -10925,7 +10957,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'create_article',
-        title: `Ny artikel: ${name}`,
+        title: stagedTitle('create_article')`Ny artikel: ${name}`,
         params,
         preview: preview.preview,
         actor,
@@ -10990,7 +11022,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'update_article',
-        title: `Uppdatera artikel ${parsed.data.name || (preview.preview.name as string | undefined) || ''}`.trim(),
+        title: mapTitleText(stagedTitle('update_article')`Uppdatera artikel ${parsed.data.name || (preview.preview.name as string | undefined) || ''}`, (text) => text.trim()),
         params,
         preview: preview.preview,
         actor,
@@ -11713,7 +11745,9 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'create_invoice',
-        title: `${isQuote ? 'Ny offert' : 'Ny faktura'}: ${customer.name}, ${formatAmount(roundOre(invoiceFields.total))} ${currency}`,
+        title: isQuote
+          ? stagedTitle('create_quote')`Ny offert: ${customer.name}, ${formatAmount(roundOre(invoiceFields.total))} ${currency}`
+          : stagedTitle('create_invoice')`Ny faktura: ${customer.name}, ${formatAmount(roundOre(invoiceFields.total))} ${currency}`,
         params: stagedParams,
         preview: {
           customer_name: customer.name,
@@ -12064,7 +12098,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'create_sales_order',
-        title: `Ny kundorder: ${customer.name}, ${formatAmount(Number(lines.totals.total))} ${currency}`,
+        title: stagedTitle('create_sales_order')`Ny kundorder: ${customer.name}, ${formatAmount(Number(lines.totals.total))} ${currency}`,
         params: params as unknown as Record<string, unknown>,
         preview: {
           customer_name: customer.name,
@@ -12152,14 +12186,18 @@ export const tools: McpTool[] = [
       }
 
       const label = order.order_number ?? order.id
-      const titleVerb = action === 'confirm' ? 'Bekräfta' : action === 'cancel' ? 'Makulera' : 'Återöppna'
       const customerName = (order.customer as { name?: string } | null | undefined)?.name ?? null
       return stage({
         supabase,
         companyId,
         userId,
         type: 'transition_sales_order',
-        title: `${titleVerb} kundorder ${label}`,
+        title:
+          action === 'confirm'
+            ? stagedTitle('confirm_sales_order')`Bekräfta kundorder ${label}`
+            : action === 'cancel'
+              ? stagedTitle('cancel_sales_order')`Makulera kundorder ${label}`
+              : stagedTitle('reopen_sales_order')`Återöppna kundorder ${label}`,
         params: { sales_order_id: order.id, action },
         preview: {
           sales_order_id: order.id,
@@ -12274,7 +12312,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'register_sales_order_delivery',
-        title: `Leverans kundorder ${label}`,
+        title: stagedTitle('register_sales_order_delivery')`Leverans kundorder ${label}`,
         params: { sales_order_id: order.id, delivery_date: deliveryDate, lines: input.lines },
         preview: {
           sales_order_id: order.id,
@@ -12396,7 +12434,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'create_invoice_from_sales_order',
-        title: `Faktura från kundorder ${label}: ${customer?.name ? `${customer.name}, ` : ''}${formatAmount(Number(total))} ${order.currency}`.replace(/\s+/g, ' '),
+        title: mapTitleText(stagedTitle('create_invoice_from_sales_order')`Faktura från kundorder ${label}: ${customer?.name ? `${customer.name}, ` : ''}${formatAmount(Number(total))} ${order.currency}`, (text) => text.replace(/\s+/g, ' ')),
         params: {
           sales_order_id: order.id,
           ...(input.mode ? { mode: input.mode } : {}),
@@ -12849,7 +12887,7 @@ export const tools: McpTool[] = [
           companyId,
           userId,
           type: 'mark_invoice_paid',
-          title: `Återbetalning: ${invoice.invoice_number} ${invoice.customer?.name ? `${invoice.customer.name}, ` : ''}${formatAmount(Number(refund.amount))} ${invoice.currency}`,
+          title: stagedTitle('refund_invoice')`Återbetalning: ${invoice.invoice_number} ${invoice.customer?.name ? `${invoice.customer.name}, ` : ''}${formatAmount(Number(refund.amount))} ${invoice.currency}`,
           params: stagedParams,
           preview: {
             invoice_number: invoice.invoice_number,
@@ -12945,7 +12983,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'mark_invoice_paid',
-        title: `Betald: ${invoice.invoice_number} ${invoice.customer?.name ? `${invoice.customer.name}, ` : ''}${formatAmount(Number(invoice.total))} ${invoice.currency}`,
+        title: stagedTitle('mark_invoice_paid')`Betald: ${invoice.invoice_number} ${invoice.customer?.name ? `${invoice.customer.name}, ` : ''}${formatAmount(Number(invoice.total))} ${invoice.currency}`,
         params: stagedParams,
         preview: {
           invoice_number: invoice.invoice_number,
@@ -13074,14 +13112,14 @@ export const tools: McpTool[] = [
 
       const sendLabel = invoice.invoice_number
         ? invoice.invoice_number
-        : `${describeUnnumberedInvoice(invoice, customer.name || '')}${expectedNumberSuffix(invoice, issue)}`
+        : stagedTitle('unnumbered_invoice')`${describeUnnumberedInvoice(invoice, customer.name || '')}${expectedNumberSuffix(invoice, issue)}`
 
       return stage({
         supabase,
         companyId,
         userId,
         type: 'send_invoice',
-        title: `Skicka: ${sendLabel} till ${customer.email}`,
+        title: stagedTitle('send_invoice')`Skicka: ${sendLabel} till ${customer.email}`,
         params: {
           invoice_id: invoiceId,
           ...(requestedAttachments.length > 0 ? { attachment_document_ids: requestedAttachments } : {}),
@@ -13222,14 +13260,19 @@ export const tools: McpTool[] = [
         .maybeSingle()
       const willPost = booksInvoicesOnIssue(settings as Parameters<typeof booksInvoicesOnIssue>[0])
       const count = invoiceIds.length
-      const what = count === 1 ? '1 kundfaktura' : `${count} kundfakturor`
+      const what =
+        count === 1
+          ? stagedTitle('customer_invoice_count_one')`${count} kundfaktura`
+          : stagedTitle('customer_invoice_count')`${count} kundfakturor`
 
       return stage({
         supabase,
         companyId,
         userId,
         type: 'bulk_send_invoices',
-        title: `${willPost ? 'Bokför och skicka' : 'Skicka'} ${what} med e-post`,
+        title: willPost
+          ? stagedTitle('bulk_post_and_send_invoices')`Bokför och skicka ${what} med e-post`
+          : stagedTitle('bulk_send_invoices')`Skicka ${what} med e-post`,
         params: { invoice_ids: invoiceIds },
         preview: {
           invoice_count: count,
@@ -13639,7 +13682,7 @@ export const tools: McpTool[] = [
       const issue = await buildIssuePreview(supabase, companyId, invoice)
       const sentLabel = invoice.invoice_number
         ? `${invoice.invoice_number} ${invoice.customer?.name || ''}`
-        : `${describeUnnumberedInvoice(invoice, invoice.customer?.name || '')}${expectedNumberSuffix(invoice, issue)}`
+        : stagedTitle('unnumbered_invoice')`${describeUnnumberedInvoice(invoice, invoice.customer?.name || '')}${expectedNumberSuffix(invoice, issue)}`
 
       if (paidAtIssue && paid) {
         return stage({
@@ -13647,7 +13690,7 @@ export const tools: McpTool[] = [
           companyId,
           userId,
           type: 'mark_invoice_sent',
-          title: `Utfärda betald (${paidAtIssue.account_number}): ${sentLabel}`,
+          title: stagedTitle('mark_invoice_sent_paid')`Utfärda betald (${paidAtIssue.account_number}): ${sentLabel}`,
           params: { invoice_id: invoiceId, paid_at_issue: paidAtIssue },
           preview: {
             invoice_number: invoice.invoice_number,
@@ -13674,7 +13717,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'mark_invoice_sent',
-        title: `Markera skickad: ${sentLabel}`,
+        title: stagedTitle('mark_invoice_sent')`Markera skickad: ${sentLabel}`,
         params: { invoice_id: invoiceId },
         preview: {
           invoice_number: invoice.invoice_number,
@@ -13955,7 +13998,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'create_supplier',
-        title: `Ny leverantör: ${params.name}`,
+        title: stagedTitle('create_supplier')`Ny leverantör: ${params.name}`,
         params,
         preview: preview.preview,
         actor,
@@ -15145,7 +15188,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'create_dimension_value',
-        title: `Nytt värde i ${dimension.name}: ${params.code} - ${params.name}`,
+        title: stagedTitle('create_dimension_value')`Nytt värde i ${dimension.name}: ${params.code} - ${params.name}`,
         params,
         preview: {
           sie_dim_no: dimension.sie_dim_no,
@@ -15476,7 +15519,7 @@ export const tools: McpTool[] = [
       if (onlyUntagged) summaryParts.push('endast otaggade rader')
       const filterSummary = summaryParts.join(', ').slice(0, 500)
 
-      const bagLabel = dimensionsLabel(resolvedBag)
+      const bagLabel = dimensionsTitle(resolvedBag)
 
       // Which matched lines the approval can tag at all: the lock check the
       // commit runs (lib/dimensions/retag-lock.ts), asked now. A line in a
@@ -15557,7 +15600,8 @@ export const tools: McpTool[] = [
         filter_summary: filterSummary,
       })
 
-      const lineCount = blockedLines.length > 0 ? `${taggableLines} av ${rows.length}` : `${rows.length}`
+      const lineCount =
+        blockedLines.length > 0 ? stagedTitle('count_of_total')`${taggableLines} av ${rows.length}` : `${rows.length}`
       const tagged = blockedLines.length > 0 ? `the ${taggableLines} matched POSTED lines that can be tagged` : 'every matched POSTED line'
       const left =
         blockedLines.length > 0
@@ -15573,8 +15617,8 @@ export const tools: McpTool[] = [
         userId,
         type: 'retag_line_dimensions',
         title: mode === 'merge'
-          ? `Tagga om ${lineCount} verifikationsrader: ${bagLabel}`
-          : `Ersätt dimensionerna på ${lineCount} verifikationsrader: ${bagLabel}`,
+          ? stagedTitle('retag_line_dimensions_merge')`Tagga om ${lineCount} verifikationsrader: ${bagLabel}`
+          : stagedTitle('retag_line_dimensions')`Ersätt dimensionerna på ${lineCount} verifikationsrader: ${bagLabel}`,
         params: params as unknown as Record<string, unknown>,
         preview: {
           matched_lines: rows.length,
@@ -16713,7 +16757,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'match_transaction_invoice',
-        title: `Matcha: ${txDesc} → ${invoice.invoice_number}`,
+        title: stagedTitle('match_transaction_invoice')`Matcha: ${txDesc} → ${invoice.invoice_number}`,
         params: {
           transaction_id: transactionId,
           invoice_id: invoiceId,
@@ -16885,7 +16929,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'bulk_book_inbox_items',
-        title: `Bulkbokför ${bookable.length} underlag`,
+        title: stagedTitle('bulk_book_inbox_items')`Bulkbokför ${bookable.length} underlag`,
         params: {
           // Stage only the bookable items: the executor re-checks each and
           // skips any that changed state between staging and approval.
@@ -17068,14 +17112,15 @@ export const tools: McpTool[] = [
         : journalEntryId.slice(0, 8)
       // A stated share is named in the title: the approver is settling part
       // of a verifikat, not the whole of it.
-      const shareNote = amount != null ? ` (${validation.paymentAmount} ${invoice.currency} av verifikatet)` : ''
+      const shareNote =
+        amount != null ? stagedTitle('voucher_share')` (${validation.paymentAmount} ${invoice.currency} av verifikatet)` : ''
 
       return stage({
         supabase,
         companyId,
         userId,
         type: 'link_invoice_voucher',
-        title: `Länka verifikat ${voucherLabel} → faktura ${invoice.invoice_number ?? 'utan nummer'}${shareNote}`,
+        title: stagedTitle('link_invoice_voucher')`Länka verifikat ${voucherLabel} → faktura ${invoice.invoice_number ?? stagedTitle('no_number')`utan nummer`}${shareNote}`,
         params: amount != null
           ? { invoice_id: invoiceId, journal_entry_id: journalEntryId, notes, amount }
           : { invoice_id: invoiceId, journal_entry_id: journalEntryId, notes },
@@ -17155,11 +17200,14 @@ export const tools: McpTool[] = [
       const planned = await planBookedInvoiceRegistration(supabase, companyId, params)
       if (!planned.ok) throw codedRefusal(planned.code, planned.message)
       const { plan } = planned
-      const remainingNote = plan.status === 'partially_paid' ? `, kvar ${formatAmount(Number(plan.remainingAmount))} per ${plan.paidAsOf}` : ''
+      const remainingNote =
+        plan.status === 'partially_paid'
+          ? stagedTitle('remaining_as_of')`, kvar ${formatAmount(Number(plan.remainingAmount))} per ${plan.paidAsOf}`
+          : ''
       // crm#1302: the number is in the register already, without its verifikat.
       const title = plan.linksInvoiceId
-        ? `Koppla faktura ${params.invoice_number} i kundreskontran till verifikat ${plan.voucher.label}: ${plan.customerName}, ${formatAmount(Number(plan.total))} ${plan.currency}`
-        : `Registrera bokförd faktura ${params.invoice_number}: ${plan.customerName}, ${formatAmount(Number(plan.total))} ${plan.currency}${remainingNote} (verifikat ${plan.voucher.label})`
+        ? stagedTitle('link_registered_invoice_voucher')`Koppla faktura ${params.invoice_number} i kundreskontran till verifikat ${plan.voucher.label}: ${plan.customerName}, ${formatAmount(Number(plan.total))} ${plan.currency}`
+        : stagedTitle('register_booked_invoice')`Registrera bokförd faktura ${params.invoice_number}: ${plan.customerName}, ${formatAmount(Number(plan.total))} ${plan.currency}${remainingNote} (verifikat ${plan.voucher.label})`
 
       return stage({
         supabase,
@@ -17264,14 +17312,17 @@ export const tools: McpTool[] = [
       const planned = await planBookedSupplierInvoiceRegistration(supabase, companyId, params)
       if (!planned.ok) throw codedRefusal(planned.code, planned.message)
       const { plan } = planned
-      const remainingNote = plan.status === 'partially_paid' ? `, kvar ${formatAmount(Number(plan.remainingAmount))} per ${plan.paidAsOf}` : ''
+      const remainingNote =
+        plan.status === 'partially_paid'
+          ? stagedTitle('remaining_as_of')`, kvar ${formatAmount(Number(plan.remainingAmount))} per ${plan.paidAsOf}`
+          : ''
 
       return stage({
         supabase,
         companyId,
         userId,
         type: 'create_supplier_invoice_from_inbox',
-        title: `Registrera bokförd leverantörsfaktura ${params.supplier_invoice_number}: ${plan.supplierName}, ${formatAmount(Number(plan.total))} SEK${remainingNote} (verifikat ${plan.voucher.label})`,
+        title: stagedTitle('register_booked_supplier_invoice')`Registrera bokförd leverantörsfaktura ${params.supplier_invoice_number}: ${plan.supplierName}, ${formatAmount(Number(plan.total))} SEK${remainingNote} (verifikat ${plan.voucher.label})`,
         params,
         preview: {
           // The approval card's own preview reads the marker, as for create_invoice.
@@ -17459,14 +17510,15 @@ export const tools: McpTool[] = [
         : journalEntryId.slice(0, 8)
       // A stated share is named in the title: the approver is settling part
       // of a verifikat, not the whole of it.
-      const shareNote = amount != null ? ` (${validation.paymentAmount} ${invoice.currency} av verifikatet)` : ''
+      const shareNote =
+        amount != null ? stagedTitle('voucher_share')` (${validation.paymentAmount} ${invoice.currency} av verifikatet)` : ''
 
       return stage({
         supabase,
         companyId,
         userId,
         type: 'link_supplier_invoice_voucher',
-        title: `Länka verifikat ${voucherLabel} → leverantörsfaktura ${invoice.supplier_invoice_number ?? 'utan nummer'}${shareNote}`,
+        title: stagedTitle('link_supplier_invoice_voucher')`Länka verifikat ${voucherLabel} → leverantörsfaktura ${invoice.supplier_invoice_number ?? stagedTitle('no_number')`utan nummer`}${shareNote}`,
         params: amount != null
           ? { supplier_invoice_id: supplierInvoiceId, journal_entry_id: journalEntryId, notes, amount }
           : { supplier_invoice_id: supplierInvoiceId, journal_entry_id: journalEntryId, notes },
@@ -17735,7 +17787,7 @@ export const tools: McpTool[] = [
             companyId,
             userId,
             type: 'match_transaction_invoice',
-            title: `Matcha: ${p.transaction_description || 'Transaktion'} → ${p.invoice_number}`,
+            title: stagedTitle('match_transaction_invoice')`Matcha: ${p.transaction_description || stagedTitle('transaction')`Transaktion`} → ${p.invoice_number}`,
             params: { transaction_id: p.transaction_id, invoice_id: p.invoice_id },
             preview: {
               transaction_description: p.transaction_description,
@@ -18570,7 +18622,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'book_skattekonto_row',
-        title: `Bokför skattekontohändelse: ${tx.transaktionstext}`,
+        title: stagedTitle('book_skattekonto_row')`Bokför skattekontohändelse: ${tx.transaktionstext}`,
         // The override is stored only for the twins or the cover the
         // reviewer is warned about below; with none found the commit keeps
         // the guard on.
@@ -18860,7 +18912,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'book_skattekonto_rows',
-        title: `Bokför ${bookableIds.length} skattekontohändelser`,
+        title: stagedTitle('book_skattekonto_rows')`Bokför ${bookableIds.length} skattekontohändelser`,
         params: {
           ids: bookableIds,
           ...(voucherSeries ? { voucher_series: voucherSeries } : {}),
@@ -20714,7 +20766,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'create_supplier_invoice_from_inbox',
-        title: `Leverantörsfaktura: ${supplierInvoiceNumber} (${(supplierExt?.name as string) ?? 'okänd'})`,
+        title: stagedTitle('create_supplier_invoice_from_inbox')`Leverantörsfaktura: ${supplierInvoiceNumber} (${(supplierExt?.name as string) ?? stagedTitle('unknown')`okänd`})`,
         params,
         preview: previewData,
         actor,
@@ -21196,7 +21248,9 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'link_document_to_voucher',
-        title: `${copy ? 'Koppla kopia av bilaga' : 'Koppla bilaga'}: ${doc.file_name} → verifikat ${voucherLabel}`,
+        title: copy
+          ? stagedTitle('link_document_copy_to_voucher')`Koppla kopia av bilaga: ${doc.file_name} → verifikat ${voucherLabel}`
+          : stagedTitle('link_document_to_voucher')`Koppla bilaga: ${doc.file_name} → verifikat ${voucherLabel}`,
         params: {
           document_id: documentId,
           journal_entry_id: journalEntryId,
@@ -21630,17 +21684,17 @@ export const tools: McpTool[] = [
       // approver sees how many before approving (crm#1207).
       const copyCount = matchedLinks.filter((m) => m.copy).length
       const titleNotes = [
-        ...(copyCount > 0 ? [`${copyCount} som kopia`] : []),
-        ...(lockedCount > 0 ? [`${lockedCount} i låst period`] : []),
-        ...(missedCount - lockedCount > 0 ? [`${missedCount - lockedCount} utan träff`] : []),
+        ...(copyCount > 0 ? [stagedTitle('documents_as_copy')`${copyCount} som kopia`] : []),
+        ...(lockedCount > 0 ? [stagedTitle('documents_in_locked_period')`${lockedCount} i låst period`] : []),
+        ...(missedCount - lockedCount > 0 ? [stagedTitle('documents_unmatched')`${missedCount - lockedCount} utan träff`] : []),
       ]
-      const titleCount = missedCount > 0 ? `${matchedCount} av ${rawLinks.length}` : `${matchedCount}`
+      const titleCount = missedCount > 0 ? stagedTitle('count_of_total')`${matchedCount} av ${rawLinks.length}` : `${matchedCount}`
       return stage({
         supabase,
         companyId,
         userId,
         type: 'link_documents_to_vouchers',
-        title: `Koppla ${titleCount} bilagor till verifikat${voucherRange}${titleNotes.length > 0 ? ` (${titleNotes.join(', ')})` : ''}`,
+        title: stagedTitle('link_documents_to_vouchers')`Koppla ${titleCount} bilagor till verifikat${voucherRange}${titleNotes.length > 0 ? stagedTitle('parenthetical')` (${joinTitleValues(titleNotes)})` : ''}`,
         params: { links: matchedLinks },
         preview: {
           total: rawLinks.length,
@@ -21786,7 +21840,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'log_mileage_trip',
-        title: `Körjournal: ${args.from_location} till ${args.to_location} ${tripDate} (${distanceKm} km)`,
+        title: stagedTitle('log_mileage_trip')`Körjournal: ${args.from_location} till ${args.to_location} ${tripDate} (${distanceKm} km)`,
         params: {
           trip_date: tripDate,
           vehicle_type: vehicleType,
@@ -21885,7 +21939,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'book_mileage_period',
-        title: `Bokför milersättning ${from} till ${to}: ${totalAmount} kr (${trips.length} resor)`,
+        title: stagedTitle('book_mileage_period')`Bokför milersättning ${from} till ${to}: ${totalAmount} kr (${trips.length} resor)`,
         params: {
           from, to,
           entry_date: entryDate,
@@ -22240,8 +22294,8 @@ export const tools: McpTool[] = [
         userId,
         type: 'create_salary_run',
         title: extraRun
-          ? `Skapa extra löneutbetalning: ${period}, utbetalning ${payment_date} (${employeeCount ?? 0} anställda)`
-          : `Skapa löneutbetalning: ${period} (${employeeCount ?? 0} anställda)`,
+          ? stagedTitle('create_salary_run_extra')`Skapa extra löneutbetalning: ${period}, utbetalning ${payment_date} (${employeeCount ?? 0} anställda)`
+          : stagedTitle('create_salary_run')`Skapa löneutbetalning: ${period} (${employeeCount ?? 0} anställda)`,
         params: {
           period_year,
           period_month,
@@ -22431,7 +22485,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'book_salary_run',
-        title: `Bokför lönekörning ${period}: ${rosterRows.length} anställda, netto ${effective.total_net} kr`,
+        title: stagedTitle('book_salary_run')`Bokför lönekörning ${period}: ${rosterRows.length} anställda, netto ${effective.total_net} kr`,
         params: { salary_run_id: id, ...(confirmPaymentDateAhead ? { confirm_payment_date_ahead: true } : {}) },
         preview: {
           salary_run_id: id,
@@ -22527,7 +22581,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'generate_agi',
-        title: `Generera AGI: ${period}`,
+        title: stagedTitle('generate_agi')`Generera AGI: ${period}`,
         params: { salary_run_id: id },
         preview: {
           period,
@@ -22712,7 +22766,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'submit_vat_declaration',
-        title: `Lämna momsdeklaration: ${prepared.redovisningsperiod}`,
+        title: stagedTitle('submit_vat_declaration')`Lämna momsdeklaration: ${prepared.redovisningsperiod}`,
         params: { period_type: periodType, year, period },
         preview: {
           redovisningsperiod: prepared.redovisningsperiod,
@@ -22839,7 +22893,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'submit_agi',
-        title: `Lämna AGI: ${period}`,
+        title: stagedTitle('submit_agi')`Lämna AGI: ${period}`,
         params: { salary_run_id: salaryRunId },
         preview: {
           period,
@@ -23314,7 +23368,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'update_payslip_line',
-        title: `Uppdatera lönebeskedsrad: ${merged.description}`,
+        title: stagedTitle('update_payslip_line')`Uppdatera lönebeskedsrad: ${merged.description}`,
         params: { salary_run_id, salary_line_item_id, patch },
         preview: {
           salary_run_id,
@@ -23408,8 +23462,8 @@ export const tools: McpTool[] = [
       const employeeName = emp ? `${emp.first_name} ${emp.last_name}` : employee_id
 
       const title = hasHours
-        ? `Sätt månadens timmar: ${employeeName} ${preflight.data.previous_hours_worked ?? 0} h → ${preflight.data.hours_worked ?? 0} h`
-        : `Sätt månadens lön: ${employeeName} ${preflight.data.previous_monthly_salary} kr → ${preflight.data.monthly_salary} kr`
+        ? stagedTitle('set_run_hours')`Sätt månadens timmar: ${employeeName} ${preflight.data.previous_hours_worked ?? 0} h → ${preflight.data.hours_worked ?? 0} h`
+        : stagedTitle('set_run_salary')`Sätt månadens lön: ${employeeName} ${preflight.data.previous_monthly_salary} kr → ${preflight.data.monthly_salary} kr`
       return stage({
         supabase,
         companyId,
@@ -23496,15 +23550,15 @@ export const tools: McpTool[] = [
       }
       const d = preflight.data
 
-      const changeParts: string[] = []
+      const changeParts: StagedTitle[] = []
       if (d.changes.payment_date !== undefined) {
-        changeParts.push(`utbetalningsdag ${d.previous.payment_date} → ${d.payment_date}`)
+        changeParts.push(stagedTitle('salary_run_payment_date_change')`utbetalningsdag ${d.previous.payment_date} → ${d.payment_date}`)
       }
       if (d.changes.voucher_series !== undefined) {
-        changeParts.push(`serie ${d.previous.voucher_series} → ${d.voucher_series}`)
+        changeParts.push(stagedTitle('salary_run_series_change')`serie ${d.previous.voucher_series} → ${d.voucher_series}`)
       }
       if (d.changes.notes !== undefined) {
-        changeParts.push('anteckning uppdaterad')
+        changeParts.push(stagedTitle('salary_run_note_change')`anteckning uppdaterad`)
       }
       const periodLabel = `${d.period_year}-${String(d.period_month).padStart(2, '0')}`
 
@@ -23513,7 +23567,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'update_salary_run',
-        title: `Uppdatera lönekörning ${periodLabel}: ${changeParts.join(', ')}`,
+        title: stagedTitle('update_salary_run')`Uppdatera lönekörning ${periodLabel}: ${joinTitleValues(changeParts)}`,
         params: { salary_run_id, patch },
         preview: {
           salary_run_id,
@@ -23626,7 +23680,10 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'register_absence',
-        title: `Registrera frånvaro: ${employeeName}, ${absence_type} ${from}${to !== from ? ` till ${to}` : ''}`,
+        title:
+          to !== from
+            ? stagedTitle('register_absence_range')`Registrera frånvaro: ${employeeName}, ${absence_type} ${from} till ${to}`
+            : stagedTitle('register_absence')`Registrera frånvaro: ${employeeName}, ${absence_type} ${from}`,
         params: {
           employee_id,
           from,
@@ -23740,7 +23797,10 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'delete_absence',
-        title: `Ta bort frånvaro: ${employeeName}, ${absence_type ?? 'alla typer'} ${from}${to !== from ? ` till ${to}` : ''}`,
+        title:
+          to !== from
+            ? stagedTitle('delete_absence_range')`Ta bort frånvaro: ${employeeName}, ${absence_type ?? stagedTitle('all_absence_types')`alla typer`} ${from} till ${to}`
+            : stagedTitle('delete_absence')`Ta bort frånvaro: ${employeeName}, ${absence_type ?? stagedTitle('all_absence_types')`alla typer`} ${from}`,
         params: { employee_id, from, to, absence_type: absence_type ?? null },
         preview: {
           employee_id,
@@ -23858,7 +23918,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'create_employee',
-        title: `Skapa anställd: ${body.first_name} ${body.last_name}`,
+        title: stagedTitle('create_employee')`Skapa anställd: ${body.first_name} ${body.last_name}`,
         params,
         preview: {
           first_name: body.first_name,
@@ -24011,7 +24071,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'update_employee',
-        title: `Uppdatera anställd: ${existing.first_name} ${existing.last_name}`,
+        title: stagedTitle('update_employee')`Uppdatera anställd: ${existing.first_name} ${existing.last_name}`,
         params: { employee_id, patch },
         preview: {
           employee_id,
@@ -24214,7 +24274,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'set_employee_opening_balances',
-        title: `Ingående lönesaldon: ${parsed.data.items.length} anställd(a)`,
+        title: stagedTitle('set_employee_opening_balances')`Ingående lönesaldon: ${parsed.data.items.length} anställd(a)`,
         params: { items: parsed.data.items },
         preview: {
           employee_count: parsed.data.items.length,
@@ -24341,7 +24401,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'vacation_year_close',
-        title: `Semesterårsavslut ${yearStart.slice(0, 4)} (${report.rows.length} anställda)`,
+        title: stagedTitle('vacation_year_close')`Semesterårsavslut ${yearStart.slice(0, 4)} (${report.rows.length} anställda)`,
         params: { vacation_year_start: yearStart, book_adjustment: bookAdjustment },
         preview: {
           vacation_year_start: yearStart,
@@ -24407,7 +24467,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'close_period',
-        title: `Stäng period: ${period.name} (${period.period_start} till ${period.period_end})`,
+        title: stagedTitle('close_period')`Stäng period: ${period.name} (${period.period_start} till ${period.period_end})`,
         params: { fiscal_period_id: fiscalPeriodId },
         preview: {
           period_name: period.name,
@@ -24505,7 +24565,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'lock_period',
-        title: `Lås period: ${period.name} (${period.period_start} till ${period.period_end})`,
+        title: stagedTitle('lock_period')`Lås period: ${period.name} (${period.period_start} till ${period.period_end})`,
         params: { fiscal_period_id: fiscalPeriodId },
         preview: {
           period_name: period.name,
@@ -24571,7 +24631,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'uncategorize_transaction',
-        title: `Återta kategorisering: ${tx.merchant_name || tx.description || 'Transaktion'}`,
+        title: stagedTitle('uncategorize_transaction')`Återta kategorisering: ${tx.merchant_name || tx.description || stagedTitle('transaction')`Transaktion`}`,
         params: { transaction_id: transactionId, journal_entry_id: tx.journal_entry_id },
         preview: {
           transaction_description: tx.merchant_name || tx.description,
@@ -24655,7 +24715,9 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'ignore_transaction',
-        title: restore ? `Återställ ignorerad transaktion: ${label}` : `Ignorera transaktion: ${label}`,
+        title: restore
+          ? stagedTitle('restore_transaction')`Återställ ignorerad transaktion: ${tx.merchant_name || tx.description || stagedTitle('transaction')`Transaktion`}`
+          : stagedTitle('ignore_transaction')`Ignorera transaktion: ${tx.merchant_name || tx.description || stagedTitle('transaction')`Transaktion`}`,
         params: { transaction_id: transactionId, ignored: !restore },
         preview: {
           transaction_id: transactionId,
@@ -24752,15 +24814,15 @@ export const tools: McpTool[] = [
       }
 
       const bankAccount = [account.ledger_account, account.name].filter(Boolean).join(' ')
-      const range = `${found.first_date} t.o.m. ${found.last_date}`
+      const range = stagedTitle('date_range_through')`${found.first_date} t.o.m. ${found.last_date}`
       return stage({
         supabase,
         companyId,
         userId,
         type: 'ignore_transaction',
         title: restore
-          ? `Återställ ${found.ids.length} ignorerade bankrader före ${beforeDate} (${range})`
-          : `Ignorera ${found.ids.length} obokförda bankrader före ${beforeDate} (${range})`,
+          ? stagedTitle('restore_bank_rows_before')`Återställ ${found.ids.length} ignorerade bankrader före ${beforeDate} (${range})`
+          : stagedTitle('ignore_bank_rows_before')`Ignorera ${found.ids.length} obokförda bankrader före ${beforeDate} (${range})`,
         params: { transaction_ids: found.ids, cash_account_id: cashAccountId, before_date: beforeDate, ignored: !restore },
         preview: {
           row_count: found.ids.length,
@@ -25340,7 +25402,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'settle_rot_rut_payout',
-        title: `ROT/RUT-utbetalning: ${txDesc} → ${ordered.map((r) => r.name).join(', ')}`,
+        title: stagedTitle('settle_rot_rut_payout')`ROT/RUT-utbetalning: ${txDesc} → ${ordered.map((r) => r.name).join(', ')}`,
         params: { transaction_id: transactionId, request_ids: ordered.map((r) => r.id) },
         preview: {
           transaction_description: txDesc,
@@ -25446,7 +25508,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'link_rot_rut_payout_voucher',
-        title: `ROT/RUT-utbetalning: koppla ${voucherLabel} till ${requests.map((r) => r.name).join(', ')}`,
+        title: stagedTitle('link_rot_rut_payout_voucher')`ROT/RUT-utbetalning: koppla ${voucherLabel} till ${requests.map((r) => r.name).join(', ')}`,
         params: { journal_entry_id: journalEntryId, request_ids: requestIds },
         preview: {
           journal_entry_id: journalEntryId,
@@ -26224,7 +26286,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'post_kontantmetod_cutoff',
-        title: `Kontantmetodens bokslutsavgränsning: ${period.name}`,
+        title: stagedTitle('post_kontantmetod_cutoff')`Kontantmetodens bokslutsavgränsning: ${period.name}`,
         params: {
           fiscal_period_id: fiscalPeriodId,
           period_end: period.period_end,
@@ -26374,7 +26436,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'run_year_end',
-        title: `Bokslut: ${period.name}`,
+        title: stagedTitle('run_year_end')`Bokslut: ${period.name}`,
         params: { fiscal_period_id: fiscalPeriodId },
         preview: {
           period_name: period.name,
@@ -26437,7 +26499,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'set_opening_balances',
-        title: `Ingående balans: ${closedLabel} → ${nextLabel}`,
+        title: stagedTitle('set_opening_balances')`Ingående balans: ${closedLabel} → ${nextLabel}`,
         params: { closed_period_id: closedId, next_period_id: nextId },
         preview: {
           closed_period_id: closedId,
@@ -26486,7 +26548,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'run_currency_revaluation',
-        title: `Valutaomvärdering ${closingDate}`,
+        title: stagedTitle('run_currency_revaluation')`Valutaomvärdering ${closingDate}`,
         params: { fiscal_period_id: fiscalPeriodId, closing_date: closingDate },
         preview: {
           fiscal_period_id: fiscalPeriodId,
@@ -26627,7 +26689,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'explain_voucher_gap',
-        title: `Förklara verifikationslucka ${gap.voucher_series}:${gap.gap_start}-${gap.gap_end}`,
+        title: stagedTitle('explain_voucher_gap')`Förklara verifikationslucka ${gap.voucher_series}:${gap.gap_start}-${gap.gap_end}`,
         params: {
           fiscal_period_id: gap.fiscal_period_id,
           voucher_series: gap.voucher_series,
@@ -26685,7 +26747,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'approve_supplier_invoice',
-        title: `Godkänn leverantörsfaktura ${supplierInvoiceReference(inv.supplier_invoice_number, inv.arrival_number)}`,
+        title: stagedTitle('approve_supplier_invoice')`Godkänn leverantörsfaktura ${supplierInvoiceTitleReference(inv.supplier_invoice_number, inv.arrival_number)}`,
         params: { supplier_invoice_id: id },
         preview: {
           supplier_invoice_number: inv.supplier_invoice_number,
@@ -26769,7 +26831,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'credit_supplier_invoice',
-        title: `Kreditera leverantörsfaktura ${supplierInvoiceReference(p.original_supplier_invoice_number, p.original_arrival_number)}`,
+        title: stagedTitle('credit_supplier_invoice')`Kreditera leverantörsfaktura ${supplierInvoiceTitleReference(p.original_supplier_invoice_number, p.original_arrival_number)}`,
         params: { supplier_invoice_id: id, ...parsed.data },
         preview: {
           supplier_invoice_number: p.original_supplier_invoice_number,
@@ -26901,21 +26963,21 @@ export const tools: McpTool[] = [
         }
       }
 
-      const customerName = (inv.customer as { name?: string } | null)?.name ?? 'okänd kund'
+      const customerName = (inv.customer as { name?: string } | null)?.name ?? stagedTitle('unknown_customer')`okänd kund`
       const amount = `${roundOre(Number(inv.total))} ${inv.currency}`
-      const sourceLabel = isQuote ? 'offert' : 'proforma'
-      const targetLabel = toOrder ? 'kundorder' : 'faktura'
+      const sourceLabel = isQuote ? stagedTitle('quote_noun')`offert` : stagedTitle('proforma_noun')`proforma`
+      const targetLabel = toOrder ? stagedTitle('sales_order_noun')`kundorder` : stagedTitle('invoice_noun')`faktura`
       const sourceUpdate = isQuote ? 'mark the quote accepted (the quote stays)' : 'cancel proforma'
       const partTitle =
         quotePart?.ok && !(quotePart.rest && quotePart.progress.invoiceCount === 0)
-          ? ` (del: ${roundOre(quotePart.amount)} ${inv.currency} exkl. moms)`
+          ? stagedTitle('quote_part')` (del: ${roundOre(quotePart.amount)} ${inv.currency} exkl. moms)`
           : ''
       return stage({
         supabase,
         companyId,
         userId,
         type: 'convert_invoice',
-        title: `Konvertera ${sourceLabel} → ${targetLabel}: ${isQuote ? inv.invoice_number ?? '' : ''} ${customerName} ${amount}${partTitle}`.replace(/\s+/g, ' '),
+        title: mapTitleText(stagedTitle('convert_invoice')`Konvertera ${sourceLabel} → ${targetLabel}: ${isQuote ? inv.invoice_number ?? '' : ''} ${customerName} ${amount}${partTitle}`, (text) => text.replace(/\s+/g, ' ')),
         params: toOrder
           ? { invoice_id: id, target: 'order' }
           : { invoice_id: id, ...(part?.percent !== undefined ? { percent: part.percent } : {}), ...(part?.amount !== undefined ? { amount: part.amount } : {}) },
@@ -27140,7 +27202,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'credit_invoice',
-        title: `Kreditera faktura ${originalReference}`,
+        title: stagedTitle('credit_invoice')`Kreditera faktura ${originalReference}`,
         params: { invoice_id: id, reason },
         preview: {
           invoice_number: originalReference,
@@ -27556,7 +27618,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'update_invoice',
-        title: [isQuote ? 'Uppdatera offert' : 'Uppdatera fakturautkast', customerName ?? invoice.invoice_number].filter(Boolean).join(': '),
+        title: updateInvoiceTitle(isQuote, customerName ?? invoice.invoice_number),
         params: parsed.data,
         preview: {
           invoice_id: invoice.id,
@@ -27669,8 +27731,8 @@ export const tools: McpTool[] = [
         userId,
         type: 'delete_draft_invoice',
         title: willHardDelete
-          ? 'Ta bort fakturautkast (onumrerat)'
-          : `Makulera fakturautkast ${inv.invoice_number}`,
+          ? stagedTitle('delete_draft_invoice_unnumbered')`Ta bort fakturautkast (onumrerat)`
+          : stagedTitle('delete_draft_invoice')`Makulera fakturautkast ${inv.invoice_number}`,
         // expected_invoice_number pins the APPROVED outcome: if the draft is
         // finalized (gains a number) between staging and approval, the
         // executor refuses instead of silently makulera what the approver saw
@@ -28280,7 +28342,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'import_sie',
-        title: `SIE-import: ${filename}`,
+        title: stagedTitle('import_sie')`SIE-import: ${filename}`,
         params: {
           file_content: fileContent,
           filename,
@@ -28745,7 +28807,9 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'create_voucher',
-        title: `${isOpeningBalance ? 'Ingående balans' : 'Manuell verifikation'}: ${description}`,
+        title: isOpeningBalance
+          ? stagedTitle('create_opening_balance_voucher')`Ingående balans: ${description}`
+          : stagedTitle('create_voucher')`Manuell verifikation: ${description}`,
         params: {
           entry_date: entryDate,
           description,
@@ -29050,7 +29114,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'correct_entry',
-        title: `Rättelse: V${formatVoucher(original)} - ${original.description}`,
+        title: stagedTitle('correct_entry')`Rättelse: V${formatVoucher(original)} - ${original.description}`,
         params: {
           entry_id: entryId,
           lines,
@@ -29270,7 +29334,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'reverse_entry',
-        title: `Makulering: V${formatVoucher(original)} - ${original.description}`,
+        title: stagedTitle('reverse_entry')`Makulering: V${formatVoucher(original)} - ${original.description}`,
         params: {
           entry_id: entryId,
           reversal_date: reversalDate,
@@ -29497,7 +29561,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'post_annual_depreciation',
-        title: `Planenlig avskrivning: ${period.name}, ${pending.length} tillgång(ar), ${formatAmount(totalAmount)} SEK`,
+        title: stagedTitle('post_annual_depreciation')`Planenlig avskrivning: ${period.name}, ${pending.length} tillgång(ar), ${formatAmount(totalAmount)} SEK`,
         params: { fiscal_period_id: fiscalPeriodId, asset_ids: assetIds },
         preview: {
           period_name: period.name,
@@ -29648,7 +29712,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'create_asset',
-        title: `Ny anläggningstillgång: ${body.name}, ${formatAmount(Number(cost))} SEK`,
+        title: stagedTitle('create_asset')`Ny anläggningstillgång: ${body.name}, ${formatAmount(Number(cost))} SEK`,
         params: params as Record<string, unknown>,
         preview: {
           name: body.name,
@@ -29723,7 +29787,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'update_asset',
-        title: `Ändra anläggningstillgång: ${existing.name} (${Object.keys(changes).join(', ')})`,
+        title: stagedTitle('update_asset')`Ändra anläggningstillgång: ${existing.name} (${Object.keys(changes).join(', ')})`,
         params: { asset_id: assetId, changes },
         preview: {
           asset_id: assetId,
@@ -29770,7 +29834,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'delete_asset',
-        title: `Ta bort anläggningstillgång: ${existing.name}`,
+        title: stagedTitle('delete_asset')`Ta bort anläggningstillgång: ${existing.name}`,
         params: { asset_id: assetId },
         preview: {
           asset_id: assetId,
@@ -29839,7 +29903,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'dispose_asset',
-        title: `Avyttring: ${preview.asset.name} (${body.disposal_type}), ${formatAmount(Number(view.proceeds_gross))} SEK`,
+        title: stagedTitle('dispose_asset')`Avyttring: ${preview.asset.name} (${body.disposal_type}), ${formatAmount(Number(view.proceeds_gross))} SEK`,
         params: { asset_id: assetId, ...body },
         preview: {
           asset_id: assetId,
@@ -30984,7 +31048,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'revoke_service_account',
-        title: `Återkalla tjänstekontot ${account.name}`,
+        title: stagedTitle('revoke_service_account')`Återkalla tjänstekontot ${account.name}`,
         params: { service_account_id: account.id },
         preview: {
           service_account_id: account.id,

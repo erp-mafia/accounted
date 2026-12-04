@@ -67,13 +67,13 @@ describe('deadlines.complete: contract', () => {
   it('titles the approval by direction and by the deadline the preview names', () => {
     const title = deadlinesComplete.mcp!.stage!.title
     const preview = { title: 'Skicka underlag till revisorn' }
-    expect(title({ deadline_id: DEADLINE_ID, is_completed: true }, preview)).toBe(
+    expect(title({ deadline_id: DEADLINE_ID, is_completed: true }, preview).text).toBe(
       'Bocka av deadline: Skicka underlag till revisorn',
     )
-    expect(title({ deadline_id: DEADLINE_ID, is_completed: false }, preview)).toBe(
+    expect(title({ deadline_id: DEADLINE_ID, is_completed: false }, preview).text).toBe(
       'Sätt tillbaka deadline: Skicka underlag till revisorn',
     )
-    expect(title({ deadline_id: DEADLINE_ID, is_completed: true })).toBe('Bocka av deadline')
+    expect(title({ deadline_id: DEADLINE_ID, is_completed: true }).text).toBe('Bocka av deadline')
   })
 
   it('needs a uuid and an explicit boolean state, and no other field (validation, 400)', () => {
@@ -208,10 +208,10 @@ describe('deadlines.delete: contract', () => {
 
   it('titles the approval by the deadline the preview names', () => {
     const title = deadlinesDelete.mcp!.stage!.title
-    expect(title({ deadline_id: DEADLINE_ID }, { title: 'Betala preliminärskatt december 2026' })).toBe(
+    expect(title({ deadline_id: DEADLINE_ID }, { title: 'Betala preliminärskatt december 2026' }).text).toBe(
       'Ta bort deadline: Betala preliminärskatt december 2026',
     )
-    expect(title({ deadline_id: DEADLINE_ID })).toBe('Ta bort deadline')
+    expect(title({ deadline_id: DEADLINE_ID }).text).toBe('Ta bort deadline')
   })
 
   it('needs a uuid and no other field (validation, 400)', () => {

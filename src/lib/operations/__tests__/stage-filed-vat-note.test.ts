@@ -20,6 +20,7 @@ vi.mock('@/lib/pending-operations/filed-vat-note', () => ({
 }))
 
 import { stageOperation } from '../stage'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const NOTE =
   'Momsdeklarationen för 2026-Q3 är redan inlämnad (2026-11-11), och rättelsen ändrar underlaget för den. ' +
@@ -50,7 +51,7 @@ const strikeLines = defineOperation({
     title: 'Test',
     stage: {
       pendingType: 'correct_entry_lines_inline',
-      title: () => 'Rättelse av rader i verifikat',
+      title: () => stagedTitle('correct_entry_lines_inline')`Rättelse av rader i verifikat`,
       extras: () => ({ complianceNote: 'Verifikatet är kopplat till en banktransaktion.' }),
     },
   },

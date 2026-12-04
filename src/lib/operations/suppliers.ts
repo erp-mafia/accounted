@@ -28,6 +28,7 @@ import { archiveSupplier } from '@/lib/suppliers/archive-supplier'
 import { createSupplier } from '@/lib/suppliers/create-supplier'
 import { SupplierRecordSchema, updateSupplier } from '@/lib/suppliers/update-supplier'
 import { defineOperation } from './types'
+import { stagedTitle, mapTitleText } from '@/lib/pending-operations/staged-title'
 
 const SUPPLIER_EXAMPLE = {
   id: '0e9c…',
@@ -173,7 +174,7 @@ export const suppliersUpdate = defineOperation({
       title: (input, preview) => {
         const changes = (preview?.changes ?? {}) as Record<string, { from?: unknown }>
         const name = changes.name?.from ?? preview?.name ?? input.name ?? ''
-        return `Uppdatera leverantör: ${String(name)}`.trim()
+        return mapTitleText(stagedTitle('update_supplier')`Uppdatera leverantör: ${String(name)}`, (text) => text.trim())
       },
     },
   },
@@ -232,7 +233,7 @@ export const suppliersArchive = defineOperation({
     ],
     stage: {
       pendingType: 'archive_supplier',
-      title: (_input, preview) => `Arkivera leverantör: ${String(preview?.name ?? '')}`.trim(),
+      title: (_input, preview) => mapTitleText(stagedTitle('archive_supplier')`Arkivera leverantör: ${String(preview?.name ?? '')}`, (text) => text.trim()),
     },
   },
   // The timestamp is taken when the call runs, at the dry run and again at

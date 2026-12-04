@@ -10,8 +10,9 @@
  * an integrator who needs other lines posts an ordinary verifikat.
  */
 import { z } from 'zod'
-import { formatPeriodLabel } from '@/lib/reports/period-dates'
+import { periodTitle } from '@/lib/pending-operations/period-title'
 import { defineOperation } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 // Loaded on first use: the proposal builder pulls in the VAT declaration
 // graph, which the operation registry's importers (MCP server, commit path)
@@ -248,7 +249,7 @@ export const vatBookSettlement = defineOperation({
     stage: {
       pendingType: 'book_vat_settlement',
       title: (input) =>
-        `Bokför momsredovisning ${formatPeriodLabel(input.period_type as 'monthly' | 'quarterly' | 'yearly', Number(input.year), Number(input.period))}`,
+        stagedTitle('book_vat_settlement')`Bokför momsredovisning ${periodTitle(input.period_type as 'monthly' | 'quarterly' | 'yearly', Number(input.year), Number(input.period))}`,
       // The approver saw these lines: the commit must book the same ones.
       pinParams: (input, preview) =>
         typeof preview.fingerprint === 'string' ? { ...input, expected_fingerprint: preview.fingerprint } : input,

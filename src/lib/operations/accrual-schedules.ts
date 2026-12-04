@@ -14,6 +14,7 @@ import { replanRemainingInstallments } from '@/lib/bookkeeping/accruals/service'
 import { cancelManualSchedule, createManualAccrualSchedule } from '@/lib/bookkeeping/accruals/manual'
 import type { AccrualSchedule } from '@/types'
 import { defineOperation } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const META_EXAMPLE = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -123,7 +124,7 @@ export const accrualSchedulesReplan = defineOperation({
     description:
       'Stage a re-plan of a periodisering\'s months not yet posted: a new period end and/or the day each month books on. Posted months stay; the rest is split equally. Deferrals only. Schedule ids: gnubok_list_accrual_schedules.',
     keywords: ['periodisering', 'ändra periodisering', 'periodiseringsplan', 'förutbetald kostnad', 'förutbetald intäkt', 'bokföringsdag', 'upplösning'],
-    stage: { pendingType: 'replan_accrual_schedule', title: () => 'Ändra periodisering' },
+    stage: { pendingType: 'replan_accrual_schedule', title: () => stagedTitle('replan_accrual_schedule')`Ändra periodisering` },
   },
   run: async (ctx, { accrual_schedule_id, period_end, release_day }, { dryRun }) =>
     replanRemainingInstallments(
@@ -254,7 +255,7 @@ export const accrualSchedulesCreate = defineOperation({
     description:
       'Stage a periodisering for an amount on 17xx/29xx no invoice line carries. For a deferral give what REMAINS on the account and the first month not yet dissolved; the dry run answers available_sek. Elapsed months post at approval.',
     keywords: ['periodisering', 'ny periodisering', 'förutbetald kostnad', 'upplupen kostnad', 'förutbetald intäkt', 'migrerad periodisering'],
-    stage: { pendingType: 'create_accrual_schedule', title: (input) => `Ny periodisering: ${String(input.description)}` },
+    stage: { pendingType: 'create_accrual_schedule', title: (input) => stagedTitle('create_accrual_schedule')`Ny periodisering: ${String(input.description)}` },
   },
   run: async (ctx, input, { dryRun }) => {
     const outcome = await createManualAccrualSchedule(ctx, input, { dryRun })
@@ -314,7 +315,7 @@ export const accrualSchedulesCancel = defineOperation({
     description:
       'Stage the undo of a periodisering set up by hand: its months not yet posted are cancelled and its posted months stornoed, so the amount is back on the balance account. Not for an invoice\'s plan (credit the invoice).',
     keywords: ['periodisering', 'ångra periodisering', 'ta bort periodisering', 'makulera periodisering'],
-    stage: { pendingType: 'cancel_accrual_schedule', title: () => 'Ångra periodisering' },
+    stage: { pendingType: 'cancel_accrual_schedule', title: () => stagedTitle('cancel_accrual_schedule')`Ångra periodisering` },
   },
   run: async (ctx, { accrual_schedule_id }, { dryRun }) => cancelManualSchedule(ctx, accrual_schedule_id, { dryRun }),
 })

@@ -153,8 +153,8 @@ describe('webshop-orders: contract', () => {
       order_number: '#1042',
       journal_entry: { entry_date: '2026-10-14', fiscal_period_id: 'fp-1', description: 'Order #1042' },
     }
-    expect(stage.title({}, preview)).toBe('Bokför order #1042')
-    expect(stage.title({}, undefined)).toBe('Bokför webshoporder')
+    expect(stage.title({}, preview).text).toBe('Bokför order #1042')
+    expect(stage.title({}, undefined).text).toBe('Bokför webshoporder')
     expect(stage.pinParams!({ webshop_order_id: 'o', lines: [] }, preview)).toEqual({
       webshop_order_id: 'o',
       lines: [],

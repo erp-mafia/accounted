@@ -33,6 +33,7 @@ import { getBankSwitchProgress } from '@/lib/bank-feed/switch-campaign'
 import { createServiceClient } from '@/lib/supabase/server'
 import { requireCompanyAdmin } from './access'
 import { defineOperation } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const V1 = '/api/v1/companies/:companyId/bank-feed'
 
@@ -512,7 +513,7 @@ export const bankFeedInvite = defineOperation({
       pendingType: 'bank_feed_invite',
       title: (input) => {
         const recipient = typeof input.recipient_email === 'string' && input.recipient_email.trim() ? input.recipient_email.trim() : null
-        return recipient ? `Länk till firmatecknaren: koppla banken (${recipient})` : 'Länk till firmatecknaren: koppla banken'
+        return recipient ? stagedTitle('bank_feed_invite_recipient')`Länk till firmatecknaren: koppla banken (${recipient})` : stagedTitle('bank_feed_invite')`Länk till firmatecknaren: koppla banken`
       },
       extras: () => ({
         next: {

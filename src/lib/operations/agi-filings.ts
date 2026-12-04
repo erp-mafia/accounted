@@ -19,6 +19,7 @@ import { saneIsoDateSchema } from '@/lib/invariants/zod'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { defineOperation } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const AGI_DEADLINE_TYPE = 'arbetsgivardeklaration'
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
@@ -91,7 +92,7 @@ export const agiFilingsMark = defineOperation({
     stage: {
       pendingType: 'mark_agi_period_filed',
       title: (input) =>
-        `Markera arbetsgivardeklaration ${agiTaxPeriod(Number(input.year), Number(input.month))} som inlämnad`,
+        stagedTitle('mark_agi_period_filed')`Markera arbetsgivardeklaration ${agiTaxPeriod(Number(input.year), Number(input.month))} som inlämnad`,
     },
   },
   run: async (ctx, { year, month, filed_on }, { dryRun }) => {

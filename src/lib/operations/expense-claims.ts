@@ -18,6 +18,7 @@ import {
   toPublicClaim,
 } from '@/lib/expenses/expense-claim-actions'
 import { defineOperation } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -211,7 +212,7 @@ export const expenseClaimsCreate = defineOperation({
     keywords: ['utlägg', 'registrera utlägg', 'privat betalt', 'betalade privat', 'eget kort', 'kvitto privat', 'vem betalade'],
     stage: {
       pendingType: 'create_expense_claim',
-      title: (input) => `Utlägg: ${String(input.description)}`,
+      title: (input) => stagedTitle('create_expense_claim')`Utlägg: ${String(input.description)}`,
     },
   },
   run: async (ctx, input, { dryRun }) => {
@@ -273,7 +274,7 @@ export const expenseClaimsDelete = defineOperation({
     description:
       'Stage deleting an unpaid utlägg. Approval reverses its verifikat with a storno (never deletes it) and removes the claim. Refused for a paid claim or one on a payslip past draft.',
     keywords: ['ta bort utlägg', 'radera utlägg', 'fel utlägg', 'makulera utlägg'],
-    stage: { pendingType: 'delete_expense_claim', title: () => 'Ta bort utlägg' },
+    stage: { pendingType: 'delete_expense_claim', title: () => stagedTitle('delete_expense_claim')`Ta bort utlägg` },
   },
   run: (ctx, { expense_claim_id }, { dryRun }) => removeExpenseClaim(ctx, expense_claim_id, { dryRun }),
 })
@@ -336,7 +337,7 @@ export const expenseClaimsRecordPayout = defineOperation({
     stage: {
       pendingType: 'record_expense_payout',
       title: (input) =>
-        `Utbetalning av ${Array.isArray(input.claim_ids) ? input.claim_ids.length : 0} utlägg`,
+        stagedTitle('record_expense_payout')`Utbetalning av ${Array.isArray(input.claim_ids) ? input.claim_ids.length : 0} utlägg`,
     },
   },
   run: (ctx, input, { dryRun }) => recordExpensePayout(ctx, input, { dryRun }),
@@ -403,7 +404,7 @@ export const transactionsMatchExpensePayout = defineOperation({
     description:
       'Stage booking an outgoing bank transaction as the repayment of one person\'s utlägg (claim_ids from gnubok_list_expense_claims). The claims must sum to the outflow exactly; approval books and links the row.',
     keywords: ['matcha utlägg', 'utbetalning utlägg', 'återbetalning utlägg', 'överföring till ägare', 'överföring till anställd'],
-    stage: { pendingType: 'match_expense_payout', title: () => 'Matcha transaktion mot utlägg' },
+    stage: { pendingType: 'match_expense_payout', title: () => stagedTitle('match_expense_payout')`Matcha transaktion mot utlägg` },
   },
   run: (ctx, input, { dryRun }) => matchExpensePayout(ctx, input, { dryRun }),
 })

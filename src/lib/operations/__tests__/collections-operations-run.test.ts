@@ -122,9 +122,9 @@ describe('collections.cases.action', () => {
 
   it('titles the staged operation in Swedish per action', () => {
     const title = collectionsCasesAction.mcp?.stage?.title
-    expect(title?.({ invoice_id: INVOICE_ID, action: 'approve_step' } as never)).toBe('Inkassoärende: godkänn nästa steg')
-    expect(title?.({ invoice_id: INVOICE_ID, action: 'pause' } as never)).toBe('Inkassoärende: pausa')
-    expect(title?.({ invoice_id: INVOICE_ID, action: 'nonsense' } as never)).toBe('Åtgärd i inkassoärende')
+    expect(title?.({ invoice_id: INVOICE_ID, action: 'approve_step' } as never)?.text).toBe('Inkassoärende: godkänn nästa steg')
+    expect(title?.({ invoice_id: INVOICE_ID, action: 'pause' } as never)?.text).toBe('Inkassoärende: pausa')
+    expect(title?.({ invoice_id: INVOICE_ID, action: 'nonsense' } as never)?.text).toBe('Åtgärd i inkassoärende')
   })
 })
 

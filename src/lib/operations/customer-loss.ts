@@ -21,13 +21,14 @@ import { buildCustomerLossView } from '@/lib/customer-loss/view'
 import { accountNumberSchema } from '@/lib/invariants/zod'
 import { defineOperation } from './types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
-const KIND_TITLES_SV = {
-  doubtful: 'Bokför befarad kundförlust',
-  confirmed: 'Bokför konstaterad kundförlust',
-  recovered: 'Bokför återvunnen kundförlust',
+const KIND_TITLES = {
+  doubtful: stagedTitle('record_customer_loss_doubtful')`Bokför befarad kundförlust`,
+  confirmed: stagedTitle('record_customer_loss_confirmed')`Bokför konstaterad kundförlust`,
+  recovered: stagedTitle('record_customer_loss_recovered')`Bokför återvunnen kundförlust`,
 } as const
 
 export const invoicesRecordCustomerLoss = defineOperation({
@@ -97,7 +98,8 @@ export const invoicesRecordCustomerLoss = defineOperation({
     keywords: ['kundförlust', 'befarad kundförlust', 'konstaterad kundförlust', 'osäker fordran', 'avskriven fordran', 'återvunnen kundförlust', 'konkurs kund'],
     stage: {
       pendingType: 'record_customer_loss',
-      title: (input) => KIND_TITLES_SV[input.kind as keyof typeof KIND_TITLES_SV] ?? 'Bokför kundförlust',
+      title: (input) =>
+        KIND_TITLES[input.kind as keyof typeof KIND_TITLES] ?? stagedTitle('record_customer_loss')`Bokför kundförlust`,
     },
   },
   run: async (ctx, input, { dryRun }) => {

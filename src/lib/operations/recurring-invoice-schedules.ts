@@ -31,6 +31,7 @@ import {
   updateRecurringSchedule,
 } from '@/lib/invoices/recurring-schedule-actions'
 import { defineOperation } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -296,7 +297,7 @@ export const recurringInvoiceSchedulesCreate = defineOperation({
     hints: { idempotent: true },
     stage: {
       pendingType: 'create_recurring_schedule',
-      title: (input) => `Nytt återkommande fakturaschema: ${String(input.name ?? '')}`,
+      title: (input) => stagedTitle('create_recurring_schedule')`Nytt återkommande fakturaschema: ${String(input.name ?? '')}`,
       extras: () => ({
         next: {
           description: 'Once approved, verify the schedule with gnubok_list_recurring_schedules; the hourly cron creates invoices from next_run_date.',
@@ -359,7 +360,7 @@ export const recurringInvoiceSchedulesUpdate = defineOperation({
     stage: {
       pendingType: 'update_recurring_schedule',
       title: (_input, preview) =>
-        `Uppdatera återkommande fakturaschema: ${String((preview?.current as { name?: unknown } | undefined)?.name ?? '')}`,
+        stagedTitle('update_recurring_schedule')`Uppdatera återkommande fakturaschema: ${String((preview?.current as { name?: unknown } | undefined)?.name ?? '')}`,
       // A proposal staged before this operation carries its fields under
       // `changes` ({ schedule_id, changes: {...} }). Remove this upgrade 30
       // days after the switch reached production, once no pending row of

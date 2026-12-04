@@ -21,6 +21,7 @@ import {
   updateAccountDimensionRule,
 } from '@/lib/dimensions/rules-service'
 import { defineOperation } from './types'
+import { stagedTitle, type StagedTitle } from '@/lib/pending-operations/staged-title'
 
 const Rule = z.object({
   account_dimension_rule_id: z.string().uuid(),
@@ -53,7 +54,11 @@ const META = { request_id: 'req_…', api_version: '2026-05-12' }
 const RULES_PATH = '/api/v1/companies/:companyId/dimensions/rules'
 const RULE_PATH = '/api/v1/companies/:companyId/dimensions/rules/:id'
 
-const RULE_TYPE_SV: Record<string, string> = { required: 'obligatorisk', default: 'förval', fixed: 'låst' }
+const RULE_TYPE_TITLES: Record<string, StagedTitle> = {
+  required: stagedTitle('dimension_rule_required')`obligatorisk`,
+  default: stagedTitle('dimension_rule_default')`förval`,
+  fixed: stagedTitle('dimension_rule_fixed')`låst`,
+}
 
 export const dimensionRulesList = defineOperation({
   id: 'dimension-rules.list',
@@ -130,7 +135,7 @@ export const dimensionRulesCreate = defineOperation({
     stage: {
       pendingType: 'create_dimension_rule',
       title: (input) =>
-        `Dimensionsregel för konto ${String(input.account_number)}: ${RULE_TYPE_SV[String(input.rule_type)] ?? String(input.rule_type)}`,
+        stagedTitle('create_dimension_rule')`Dimensionsregel för konto ${String(input.account_number)}: ${RULE_TYPE_TITLES[String(input.rule_type)] ?? String(input.rule_type)}`,
     },
   },
   run: (ctx, input, { dryRun }) => createAccountDimensionRule(ctx, input, { dryRun }),
@@ -171,7 +176,7 @@ export const dimensionRulesUpdate = defineOperation({
     description:
       'Stage a change to an account dimension rule: its type, its value, or pausing it (is_active=false). Get the id from gnubok_list_dimension_rules.',
     keywords: ['ändra dimensionsregel', 'pausa dimensionsregel'],
-    stage: { pendingType: 'update_dimension_rule', title: () => 'Ändra dimensionsregel' },
+    stage: { pendingType: 'update_dimension_rule', title: () => stagedTitle('update_dimension_rule')`Ändra dimensionsregel` },
   },
   run: (ctx, { account_dimension_rule_id, ...changes }, { dryRun }) =>
     updateAccountDimensionRule(ctx, account_dimension_rule_id, changes, { dryRun }),
@@ -202,7 +207,7 @@ export const dimensionRulesDelete = defineOperation({
     description:
       'Stage deleting an account dimension rule: the account stops requiring or filling in that dimension. Nothing booked changes. Pause it instead with gnubok_update_dimension_rule (is_active=false).',
     keywords: ['ta bort dimensionsregel'],
-    stage: { pendingType: 'delete_dimension_rule', title: () => 'Ta bort dimensionsregel' },
+    stage: { pendingType: 'delete_dimension_rule', title: () => stagedTitle('delete_dimension_rule')`Ta bort dimensionsregel` },
   },
   run: (ctx, { account_dimension_rule_id }, { dryRun }) =>
     deleteAccountDimensionRule(ctx, account_dimension_rule_id, { dryRun }),

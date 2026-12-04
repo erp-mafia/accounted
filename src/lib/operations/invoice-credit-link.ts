@@ -16,6 +16,7 @@ import { z } from 'zod'
 import { dbError } from '@/lib/errors/db-error'
 import { linkCreditNoteToInvoice } from '@/lib/invoices/link-credit-note'
 import { defineOperation } from './types'
+import { stagedTitle, type StagedTitle } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -42,9 +43,9 @@ const numberOf = (row: Record<string, unknown>): string | null =>
   typeof row.invoice_number === 'string' && row.invoice_number.trim() ? row.invoice_number.trim() : null
 
 /** What the approver sees: "Koppla kreditfaktura 208 till faktura 207". Parts the preview lacks are left out. */
-export function linkCreditNoteTitle(preview?: Record<string, unknown>): string {
+export function linkCreditNoteTitle(preview?: Record<string, unknown>): StagedTitle {
   const part = (value: unknown) => (typeof value === 'string' && value.trim() ? ` ${value.trim()}` : '')
-  return `Koppla kreditfaktura${part(preview?.credit_note_number)} till faktura${part(preview?.invoice_number)}`
+  return stagedTitle('link_credit_note_to_invoice')`Koppla kreditfaktura${part(preview?.credit_note_number)} till faktura${part(preview?.invoice_number)}`
 }
 
 export const invoicesLinkCreditNote = defineOperation({

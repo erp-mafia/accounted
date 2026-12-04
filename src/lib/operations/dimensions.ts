@@ -11,6 +11,7 @@ import {
   updateDimension,
 } from '@/lib/dimensions/registry-service'
 import { defineOperation } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const DimensionValue = z.object({
   id: z.string().uuid(),
@@ -138,7 +139,7 @@ export const dimensionsCreate = defineOperation({
     description:
       'Stage a new custom dimension (SIE #DIM) beside kostnadsställe (1) and projekt (6), e.g. Avdelning. Omit sie_dim_no for the next free number from 20. Add values with gnubok_create_dimension_value after approval.',
     keywords: ['ny dimension', 'skapa dimension', 'avdelning', 'underdimension', 'resultatenhet'],
-    stage: { pendingType: 'create_dimension', title: (input) => `Ny dimension: ${String(input.name)}` },
+    stage: { pendingType: 'create_dimension', title: (input) => stagedTitle('create_dimension')`Ny dimension: ${String(input.name)}` },
   },
   run: (ctx, input, { dryRun }) => createDimension(ctx, input, { dryRun }),
 })
@@ -199,7 +200,7 @@ export const dimensionsUpdate = defineOperation({
     description:
       'Stage a rename, archive (is_active=false) or reorder of a dimension. System dimensions 1 and 6 cannot be renamed.',
     keywords: ['byt namn dimension', 'arkivera dimension', 'dölj dimension'],
-    stage: { pendingType: 'update_dimension', title: () => 'Ändra dimension' },
+    stage: { pendingType: 'update_dimension', title: () => stagedTitle('update_dimension')`Ändra dimension` },
   },
   run: (ctx, { dimension_id, ...changes }, { dryRun }) => updateDimension(ctx, dimension_id, changes, { dryRun }),
 })
@@ -241,7 +242,7 @@ export const dimensionsDelete = defineOperation({
     description:
       'Stage deleting a custom dimension that nothing is booked on. Refused for dims 1 and 6 and for any dimension tagged on a posted line: archive it with gnubok_update_dimension instead.',
     keywords: ['ta bort dimension', 'radera dimension'],
-    stage: { pendingType: 'delete_dimension', title: () => 'Ta bort dimension' },
+    stage: { pendingType: 'delete_dimension', title: () => stagedTitle('delete_dimension')`Ta bort dimension` },
   },
   run: (ctx, { dimension_id }, { dryRun }) => deleteDimension(ctx, dimension_id, { dryRun }),
 })

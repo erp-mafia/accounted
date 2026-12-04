@@ -38,6 +38,7 @@ import {
   type AlreadyExplainedDetails,
 } from '@/lib/invoices/already-explained-guard'
 import { defineOperation } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -329,9 +330,9 @@ export const transactionsLinkJournalEntry = defineOperation({
       pendingType: 'link_transaction_journal_entry',
       title: (input, preview) => {
         const tx = (preview?.transaction_description as string | null) || String(input.transaction_id).slice(0, 8)
-        const link = `Länka ${tx} → verifikat ${String(preview?.voucher_label ?? '')}`
-        if (!input.invoice_id) return link
-        return `${link} + faktura ${(preview?.invoice_number as string | null) ?? String(input.invoice_id).slice(0, 8)}`
+        const voucher = String(preview?.voucher_label ?? '')
+        if (!input.invoice_id) return stagedTitle('link_transaction_journal_entry')`Länka ${tx} → verifikat ${voucher}`
+        return stagedTitle('link_transaction_journal_entry_invoice')`Länka ${tx} → verifikat ${voucher} + faktura ${(preview?.invoice_number as string | null) ?? String(input.invoice_id).slice(0, 8)}`
       },
       // Staged before the operation existed with invoice_id: null when none.
       upgradeParams: (params) => {
@@ -577,11 +578,16 @@ export const transactionsMatchBatch = defineOperation({
     stage: {
       pendingType: 'match_batch_allocate',
       title: (input, preview) => {
-        const allocations = (input.allocations as unknown[]) ?? []
-        // Swedish plurals: kundfaktura → kundfakturor, leverantörsfaktura → leverantörsfakturor.
-        const noun = preview?.allocations_kind === 'supplier_invoice' ? 'leverantörsfaktura' : 'kundfaktura'
-        const summary = `${allocations.length} ${allocations.length === 1 ? noun : `${noun.slice(0, -1)}or`}`
-        return `Fördela: ${(preview?.transaction_description as string | null) || String(input.transaction_id)} → ${summary}`
+        const count = ((input.allocations as unknown[]) ?? []).length
+        const summary =
+          preview?.allocations_kind === 'supplier_invoice'
+            ? count === 1
+              ? stagedTitle('supplier_invoice_count_one')`${count} leverantörsfaktura`
+              : stagedTitle('supplier_invoice_count')`${count} leverantörsfakturor`
+            : count === 1
+              ? stagedTitle('customer_invoice_count_one')`${count} kundfaktura`
+              : stagedTitle('customer_invoice_count')`${count} kundfakturor`
+        return stagedTitle('match_batch_allocate')`Fördela: ${(preview?.transaction_description as string | null) || String(input.transaction_id)} → ${summary}`
       },
       // GDPR Art.25: the row's text identifies it for the approver; the
       // invoice ids stay in params (the audit trail), and the lines carry
@@ -870,11 +876,13 @@ export const transactionsBulkBook = defineOperation({
           `${formatAmount(Math.abs(sum))} ` +
           `${String(p?.currency ?? 'SEK')}`
         const lead = String(p?.lead_description ?? '')
-        const rest = count > 1 ? ` (+${count - 1} till)` : ''
-        const dates = p?.tx_date_to ? `${String(p?.tx_date ?? '')} t.o.m. ${String(p.tx_date_to)}` : String(p?.tx_date ?? '')
+        const rest = count > 1 ? stagedTitle('more_rows')` (+${count - 1} till)` : ''
+        const dates = p?.tx_date_to
+          ? stagedTitle('date_range_through')`${String(p?.tx_date ?? '')} t.o.m. ${String(p.tx_date_to)}`
+          : String(p?.tx_date ?? '')
         return input.existing_journal_entry_id
-          ? `Länka ${count} transaktioner ${amount} ${dates} till verifikat: ${lead}${rest}`
-          : `Samlingsverifikation ${amount} ${String(p?.tx_date ?? '')}: ${lead}${rest}`
+          ? stagedTitle('bulk_link_transactions')`Länka ${count} transaktioner ${amount} ${dates} till verifikat: ${lead}${rest}`
+          : stagedTitle('bulk_book_transactions')`Samlingsverifikation ${amount} ${String(p?.tx_date ?? '')}: ${lead}${rest}`
       },
       // Staged before the operation existed: new_entry {description, lines}
       // for a new verifikat and allow_duplicate for the reviewed override.

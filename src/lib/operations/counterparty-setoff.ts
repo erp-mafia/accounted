@@ -15,6 +15,7 @@ import { bookCounterpartySetoff } from '@/lib/invoices/counterparty-setoff/book'
 import { loadCounterpartyBalance } from '@/lib/invoices/counterparty-setoff/open-items'
 import { counterpartySetoffEnabled } from '@/lib/env/counterparty-setoff-switch'
 import { defineOperation } from './types'
+import { stagedTitle, mapTitleText } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 const V1 = '/api/v1/companies/:companyId/setoffs'
@@ -232,8 +233,15 @@ export const invoicesSetoffBook = defineOperation({
       title: (_input, preview) => {
         const invoice = (preview?.invoice ?? {}) as { number?: string | null }
         const supplierInvoice = (preview?.supplier_invoice ?? {}) as { number?: string | null; arrival_number?: number | null }
-        const supplierLabel = supplierInvoice.number ?? (supplierInvoice.arrival_number != null ? `ankomstnr ${supplierInvoice.arrival_number}` : '')
-        return `Kvitta kundfaktura ${invoice.number ?? ''} mot leverantörsfaktura ${supplierLabel}`.replace(/\s+/g, ' ').trim()
+        const supplierLabel =
+          supplierInvoice.number ??
+          (supplierInvoice.arrival_number != null
+            ? stagedTitle('supplier_invoice_arrival_number')`ankomstnr ${supplierInvoice.arrival_number}`
+            : '')
+        return mapTitleText(
+          stagedTitle('book_counterparty_setoff')`Kvitta kundfaktura ${invoice.number ?? ''} mot leverantörsfaktura ${supplierLabel}`,
+          (text) => text.replace(/\s+/g, ' ').trim(),
+        )
       },
       // The approver approves the amount, date and counterparty the preview
       // showed: a commit after the invoices changed is refused instead of

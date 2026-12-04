@@ -91,7 +91,7 @@ describe('invoices.setoff.book', () => {
       setoff_date: '2026-10-21',
       party_id: PARTY,
     })
-    expect(stage.title({}, preview)).toBe('Kvitta kundfaktura 2631 mot leverantörsfaktura ankomstnr 41')
+    expect(stage.title({}, preview).text).toBe('Kvitta kundfaktura 2631 mot leverantörsfaktura ankomstnr 41')
     expect(stage.extras!({}, preview).periodDate).toBe('2026-10-21')
   })
 })

@@ -145,7 +145,7 @@ describe('packages.disable', () => {
     if (!staged.ok || staged.dryRun) throw new Error('expected a staged row')
     expect(staged.plan).toMatchObject({
       pendingType: 'disable_package',
-      title: 'Stäng av Kundfakturor',
+      title: expect.objectContaining({ text: 'Stäng av Kundfakturor' }),
       params: { package_id: 'customer-invoices' },
       preview: { package: 'Kundfakturor', change: 'Stäng av', open_obligations: 'obetalda kundfakturor' },
     })

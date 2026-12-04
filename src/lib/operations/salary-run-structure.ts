@@ -35,6 +35,7 @@ import { createPayslipLine, deletePayslipLine, type SalaryLineItemRow } from '@/
 import { isTextRow, normalizeTextRow, TEXT_ROW_MAX_LENGTH } from '@/lib/salary/text-rows'
 import { addEmployeeToRun, removeEmployeeFromRun } from '@/lib/salary/run-employees'
 import { defineOperation, type OperationOutcome } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const SALARY_RUN_ID = z.string().uuid().describe('The salary run (salary_run_id from gnubok_list_salary_runs).')
 const EMPLOYEE_ID = z
@@ -248,7 +249,7 @@ export const salaryRunsEmployeesAdd = defineOperation({
     keywords: ['lägg till anställd', 'anställd i lönekörning', 'ny anställd lönekörning', 'saknas i lönekörningen', 'timlön timmar'],
     stage: {
       pendingType: 'add_salary_run_employee',
-      title: () => 'Lägg till anställd i lönekörningen',
+      title: () => stagedTitle('add_salary_run_employee')`Lägg till anställd i lönekörningen`,
     },
   },
   run: async (ctx, { salary_run_id, employee_id, hours_worked }, { dryRun }) => {
@@ -335,7 +336,7 @@ export const salaryRunsEmployeesRemove = defineOperation({
     keywords: ['ta bort anställd', 'ta bort från lönekörning', 'ingen lön denna månad', 'tjänstledig hela månaden'],
     stage: {
       pendingType: 'remove_salary_run_employee',
-      title: () => 'Ta bort anställd från lönekörningen',
+      title: () => stagedTitle('remove_salary_run_employee')`Ta bort anställd från lönekörningen`,
     },
   },
   run: async (ctx, { salary_run_id, employee_id }, { dryRun }) => {
@@ -548,14 +549,16 @@ export const salaryRunsLinesCreate = defineOperation({
       pendingType: 'add_payslip_line',
       // A text row has no amount: name its words instead, never "NaN kr".
       title: (input) => {
-        if (isTextRow(input)) return `Lägg till lönebeskedsrad: Textrad "${normalizeTextRow(String(input.description ?? ''))}"`
+        if (isTextRow(input)) {
+          return stagedTitle('add_payslip_text_row')`Lägg till lönebeskedsrad: Textrad "${normalizeTextRow(String(input.description ?? ''))}"`
+        }
         const amount = Number(input.amount)
         // The approver confirms the kollektivavtal with this approval: say so.
         const label =
           input.settles_variable_vacation_pay === true
-            ? `Lägg till lönebeskedsrad: ${String(input.description)}, semesterlön rörliga lönedelar enligt centralt kollektivavtal`
-            : `Lägg till lönebeskedsrad: ${String(input.description)}`
-        return Number.isFinite(amount) ? `${label} (${roundOre(amount)} kr)` : label
+            ? stagedTitle('add_payslip_line_variable_vacation_pay')`Lägg till lönebeskedsrad: ${String(input.description)}, semesterlön rörliga lönedelar enligt centralt kollektivavtal`
+            : stagedTitle('add_payslip_line')`Lägg till lönebeskedsrad: ${String(input.description)}`
+        return Number.isFinite(amount) ? stagedTitle('add_payslip_line_amount')`${label} (${roundOre(amount)} kr)` : label
       },
     },
   },
@@ -637,7 +640,7 @@ export const salaryRunsLinesDelete = defineOperation({
     keywords: ['ta bort lönerad', 'radera lönebeskedsrad', 'ta bort bonus', 'ta bort avdrag', 'fel lönerad'],
     stage: {
       pendingType: 'delete_payslip_line',
-      title: () => 'Ta bort lönebeskedsrad',
+      title: () => stagedTitle('delete_payslip_line')`Ta bort lönebeskedsrad`,
     },
   },
   run: async (ctx, { salary_run_id, salary_line_item_id }, { dryRun }) => {
@@ -820,7 +823,7 @@ export const salaryRunsCorrect = defineOperation({
     ],
     stage: {
       pendingType: 'correct_salary_run',
-      title: () => 'Rätta bokförd lönekörning (storno och ny korrigeringskörning)',
+      title: () => stagedTitle('correct_salary_run')`Rätta bokförd lönekörning (storno och ny korrigeringskörning)`,
     },
   },
   run: async (ctx, { salary_run_id }, { dryRun }) => {
@@ -930,7 +933,7 @@ export const salaryRunsMarkPaid = defineOperation({
     keywords: ['markera utbetald', 'lön utbetald', 'lönen betald', 'betald lönekörning', 'utbetalning genomförd'],
     stage: {
       pendingType: 'mark_salary_run_paid',
-      title: () => 'Markera lönekörningen som utbetald',
+      title: () => stagedTitle('mark_salary_run_paid')`Markera lönekörningen som utbetald`,
     },
   },
   run: async (ctx, { salary_run_id, confirm_payment_date_ahead }, { dryRun }) => {

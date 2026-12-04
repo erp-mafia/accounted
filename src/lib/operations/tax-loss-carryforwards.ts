@@ -19,6 +19,7 @@ import {
   SaveLossCarryforwardSchema,
 } from '@/lib/bokslut/loss-carryforward/schemas'
 import { defineOperation } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -225,8 +226,8 @@ export const taxLossCarryforwardsSave = defineOperation({
     stage: {
       pendingType: 'save_tax_loss_carryforward',
       title: (input, preview) => {
-        const name = (preview?.fiscal_period as { name?: string } | undefined)?.name ?? 'räkenskapsåret'
-        return `Underskottsregistret ${name}: ${kronor(input.brought_forward)} kr från föregående år`
+        const name = (preview?.fiscal_period as { name?: string } | undefined)?.name ?? stagedTitle('the_fiscal_year')`räkenskapsåret`
+        return stagedTitle('save_tax_loss_carryforward')`Underskottsregistret ${name}: ${kronor(input.brought_forward)} kr från föregående år`
       },
       preview: (_input, preview) => ({
         fiscal_year: preview.fiscal_year,

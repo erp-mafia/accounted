@@ -56,9 +56,9 @@ describe('corporate meeting operations', () => {
   })
 
   it('stages every write with a Swedish title and finds it again by pending type', () => {
-    expect(corporateMeetingsCreate.mcp?.stage?.title({ kind: 'arsstamma', meeting_date: '2027-05-10' })).toBe('Årsstämma 2027-05-10')
-    expect(corporateMeetingsDecisionsRecord.mcp?.stage?.title({ kind: 'utdelning' })).toBe('Beslut: utdelning')
-    expect(corporateMeetingsHold.mcp?.stage?.title({})).toBe('Markera mötet som hållet')
+    expect(corporateMeetingsCreate.mcp?.stage?.title({ kind: 'arsstamma', meeting_date: '2027-05-10' })?.text).toBe('Årsstämma 2027-05-10')
+    expect(corporateMeetingsDecisionsRecord.mcp?.stage?.title({ kind: 'utdelning' })?.text).toBe('Beslut: utdelning')
+    expect(corporateMeetingsHold.mcp?.stage?.title({})?.text).toBe('Markera mötet som hållet')
     for (const op of CORPORATE_MEETING_OPERATIONS.filter((o) => o.kind === 'write')) {
       expect(operationForPendingType(op.mcp!.stage!.pendingType)).toBe(op)
     }

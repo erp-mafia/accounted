@@ -49,7 +49,7 @@ describe('tax-loss-carryforwards operations', () => {
       warnings: [{ code: 'amount_block_manual_differs', message_sv: 'Angiven reduktion', message_en: 'Stated reduction' }],
     }
     expect(stage.pendingType).toBe('save_tax_loss_carryforward')
-    expect(stage.title({ brought_forward: 1_000_000 }, preview)).toBe(
+    expect(stage.title({ brought_forward: 1_000_000 }, preview).text).toBe(
       'Underskottsregistret 2026: 1 000 000 kr från föregående år',
     )
     expect(stage.preview!({}, preview)).toEqual({
