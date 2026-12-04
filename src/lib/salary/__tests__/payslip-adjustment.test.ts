@@ -1,0 +1,239 @@
+/**
+ * The review step's adjustment of skatt and avgifter
+ * (lib/salary/payslip-adjustment.ts), the one service behind the app's
+ * Avancerat läge and the agent's gnubok_set_payslip_adjustment: the schema's
+ * rules, the review gate, the dry run's before and after, and the write.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { createQueuedMockSupabase } from '@/tests/helpers'
+import { setPayslipAdjustment, type PayslipAdjustmentFields } from '@/lib/salary/payslip-adjustment'
+
+const COMPANY_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+const RUN_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+const EMPLOYEE_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+
+const log = { warn: vi.fn(), error: vi.fn() }
+
+const TAX_ADJUSTMENT = {
+  tax_withheld_override: 6200,
+  avgifter_amount_override: null,
+  avgifter_basis_override: null,
+  reason: 'Jämkning enligt beslut',
+}
+
+/** A calculated payslip: 30 000 kr gross, 7 000 kr tax, 23 000 kr net. */
+const PAYSLIP = {
+  id: 'sre-1',
+  gross_salary: 30000,
+  tax_withheld: 7000,
+  extra_tax_withheld: 0,
+  tax_withheld_override: null,
+  net_salary: 23000,
+  avgifter_amount: 9426,
+  avgifter_amount_override: null,
+  avgifter_basis: 30000,
+  avgifter_basis_override: null,
+  override_reason: null,
+  vacation_accrual: 3600,
+  vacation_accrual_avgifter: 1131.12,
+  employee: { first_name: 'Anna', last_name: 'Svensson', f_skatt_status: 'a_skatt' },
+}
+
+let mock: ReturnType<typeof createQueuedMockSupabase>
+let supabase: SupabaseClient
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  mock = createQueuedMockSupabase()
+  supabase = mock.supabase as unknown as SupabaseClient
+})
+
+const adjust = (fields: Record<string, unknown>, dryRun?: boolean) =>
+  setPayslipAdjustment(supabase, {
+    companyId: COMPANY_ID,
+    salaryRunId: RUN_ID,
+    employeeId: EMPLOYEE_ID,
+    fields: fields as PayslipAdjustmentFields,
+    dryRun,
+    log,
+  })
+
+describe('setPayslipAdjustment: the rules', () => {
+  it('refuses an adjustment without a reason, before any read', async () => {
+    const result = await adjust({ ...TAX_ADJUSTMENT, reason: null })
+    expect(result).toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { field: 'reason' } })
+    expect(mock.findCalls('salary_runs', 'select')).toHaveLength(0)
+  })
+
+  it('refuses öre in the skatteavdrag, a partial avgiftsunderlag and an underlag of 0 with an avgift', async () => {
+    for (const fields of [
+      { ...TAX_ADJUSTMENT, tax_withheld_override: 6200.5 },
+      { ...TAX_ADJUSTMENT, avgifter_basis_override: 15000 },
+      { ...TAX_ADJUSTMENT, avgifter_basis_override: 0, avgifter_amount_override: 141.39 },
+    ]) {
+      const result = await adjust(fields)
+      expect(result, JSON.stringify(fields)).toMatchObject({ ok: false, code: 'VALIDATION_ERROR' })
+    }
+    expect(mock.findCalls('salary_run_employees', 'update')).toHaveLength(0)
+  })
+
+  it('refuses an empty adjustment', async () => {
+    expect(await adjust({})).toMatchObject({ ok: false, code: 'VALIDATION_ERROR' })
+  })
+
+  it('answers SALARY_RUN_NOT_FOUND for a run the company does not have', async () => {
+    mock.enqueue({ data: null, error: null })
+    expect(await adjust(TAX_ADJUSTMENT, true)).toEqual({ ok: false, code: 'SALARY_RUN_NOT_FOUND' })
+    const eqs = mock.findCalls('salary_runs', 'eq').map((args) => args.join('='))
+    expect(eqs).toEqual(expect.arrayContaining([`id=${RUN_ID}`, `company_id=${COMPANY_ID}`]))
+  })
+
+  it('adjusts only a run in review, on a dry run and on the write alike', async () => {
+    for (const status of ['draft', 'approved', 'booked']) {
+      for (const dryRun of [true, false]) {
+        mock.enqueue({ data: { id: RUN_ID, status }, error: null })
+        const result = await adjust(TAX_ADJUSTMENT, dryRun)
+        expect(result).toEqual({ ok: false, code: 'SALARY_RUN_ADJUSTMENT_NOT_REVIEW', details: { current_status: status } })
+      }
+    }
+    expect(mock.findCalls('salary_run_employees', 'update')).toHaveLength(0)
+  })
+})
+
+describe('setPayslipAdjustment: the dry run', () => {
+  it('shows the figures before and after, and writes nothing', async () => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'review' }, error: null })
+    mock.enqueue({ data: PAYSLIP, error: null })
+
+    const result = await adjust(TAX_ADJUSTMENT, true)
+
+    if (!result.ok || !result.data.dryRun) throw new Error('expected a preview')
+    expect(result.data.preview).toEqual({
+      employee_name: 'Anna Svensson',
+      current: { tax_withheld_override: null, avgifter_amount_override: null, avgifter_basis_override: null, override_reason: null },
+      adjusted: {
+        tax_withheld_override: 6200,
+        avgifter_amount_override: null,
+        avgifter_basis_override: null,
+        override_reason: 'Jämkning enligt beslut',
+      },
+      before: { tax_withheld: 7000, net_salary: 23000, avgifter_amount: 9426, employer_cost: 44157.12 },
+      after: { tax_withheld: 6200, net_salary: 23800, avgifter_amount: 9426, employer_cost: 44157.12 },
+      warnings: [],
+    })
+    expect(mock.findCalls('salary_run_employees', 'update')).toHaveLength(0)
+    expect(mock.findCalls('salary_runs', 'update')).toHaveLength(0)
+  })
+
+  it('keeps an adjustment that is not sent, and clears one sent as null', async () => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'review' }, error: null })
+    mock.enqueue({
+      data: { ...PAYSLIP, avgifter_amount_override: 0, avgifter_basis_override: 0, override_reason: 'Under 1 000 kr i år' },
+      error: null,
+    })
+
+    const result = await adjust({ tax_withheld_override: null, reason: 'Skatten enligt tabell' }, true)
+
+    if (!result.ok || !result.data.dryRun) throw new Error('expected a preview')
+    expect(result.data.preview.adjusted).toEqual({
+      tax_withheld_override: null,
+      avgifter_amount_override: 0,
+      avgifter_basis_override: 0,
+      override_reason: 'Skatten enligt tabell',
+    })
+    expect(result.data.preview.after.avgifter_amount).toBe(0)
+  })
+
+  it('warns in the approval rules\' words when the tax turns the net pay negative', async () => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'review' }, error: null })
+    mock.enqueue({ data: PAYSLIP, error: null })
+
+    const result = await adjust({ ...TAX_ADJUSTMENT, tax_withheld_override: 31000 }, true)
+
+    if (!result.ok || !result.data.dryRun) throw new Error('expected a preview')
+    expect(result.data.preview.after.net_salary).toBe(-1000)
+    expect(result.data.preview.warnings).toHaveLength(1)
+    expect(result.data.preview.warnings[0]).toMatch(/^Anna Svensson: Nettolönen blir negativ/)
+  })
+
+  it('answers SALARY_RUN_EMPLOYEE_NOT_FOUND for an employee not on the run', async () => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'review' }, error: null })
+    mock.enqueue({ data: null, error: null })
+    expect(await adjust(TAX_ADJUSTMENT, true)).toEqual({ ok: false, code: 'SALARY_RUN_EMPLOYEE_NOT_FOUND' })
+  })
+})
+
+describe('setPayslipAdjustment: the write', () => {
+  const SAVED = {
+    id: 'sre-1',
+    tax_withheld: 7000,
+    tax_withheld_override: 6200,
+    avgifter_amount: 9426,
+    avgifter_amount_override: null,
+    avgifter_basis: 30000,
+    avgifter_basis_override: null,
+    override_reason: 'Jämkning enligt beslut',
+  }
+
+  it('writes the fields sent, on the employee\'s row of the company\'s run, and refreshes the run totals', async () => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'review' }, error: null })
+    mock.enqueue({ data: SAVED, error: null }) // the adjustment
+    mock.enqueue({ data: [PAYSLIP], error: null }) // refreshRunTotals: roster read
+    mock.enqueue({ data: [{ id: RUN_ID }], error: null }) // refreshRunTotals: totals write
+
+    const result = await adjust(TAX_ADJUSTMENT)
+
+    expect(result).toEqual({
+      ok: true,
+      data: {
+        dryRun: false,
+        row: SAVED,
+        run_totals: { total_tax: 7000, total_net: 23000, total_avgifter: 9426, total_employer_cost: 44157.12 },
+      },
+    })
+    const updates = mock.findCalls('salary_run_employees', 'update')
+    expect(updates).toHaveLength(1)
+    expect(updates[0][0]).toEqual({
+      tax_withheld_override: 6200,
+      avgifter_amount_override: null,
+      avgifter_basis_override: null,
+      override_reason: 'Jämkning enligt beslut',
+    })
+    const eqs = mock.findCalls('salary_run_employees', 'eq').map((args) => args.join('='))
+    expect(eqs).toEqual(
+      expect.arrayContaining([`salary_run_id=${RUN_ID}`, `employee_id=${EMPLOYEE_ID}`, `company_id=${COMPANY_ID}`]),
+    )
+  })
+
+  it('leaves out the fields not sent, so another adjustment on the row stays', async () => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'review' }, error: null })
+    mock.enqueue({ data: SAVED, error: null })
+    mock.enqueue({ data: [], error: null })
+    mock.enqueue({ data: [{ id: RUN_ID }], error: null })
+
+    await adjust({ tax_withheld_override: 6200, reason: 'Jämkning enligt beslut' })
+
+    expect(mock.findCalls('salary_run_employees', 'update')[0][0]).toEqual({
+      tax_withheld_override: 6200,
+      override_reason: 'Jämkning enligt beslut',
+    })
+  })
+
+  it('keeps the saved adjustment when the totals refresh fails, and logs it', async () => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'review' }, error: null })
+    mock.enqueue({ data: SAVED, error: null })
+    mock.enqueue({ data: null, error: { message: 'statement timeout', code: '57014' } })
+
+    const result = await adjust(TAX_ADJUSTMENT)
+
+    expect(result).toMatchObject({ ok: true, data: { dryRun: false, row: SAVED, run_totals: null } })
+    expect(log.error).toHaveBeenCalledTimes(1)
+  })
+
+  it('answers SALARY_RUN_EMPLOYEE_NOT_FOUND when no row of the run matched', async () => {
+    mock.enqueue({ data: { id: RUN_ID, status: 'review' }, error: null })
+    mock.enqueue({ data: null, error: null })
+    expect(await adjust(TAX_ADJUSTMENT)).toEqual({ ok: false, code: 'SALARY_RUN_EMPLOYEE_NOT_FOUND' })
+  })
+})

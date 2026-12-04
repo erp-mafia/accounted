@@ -9066,6 +9066,15 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     message_sv: 'Lönekörningen måste vara i granskningsstatus för att återställas till utkast.',
     message_en: 'The salary run must be in review status to revert it to draft.',
   },
+  SALARY_RUN_ADJUSTMENT_NOT_REVIEW: {
+    httpStatus: 400,
+    message_sv: 'Skatt och arbetsgivaravgifter kan bara justeras medan lönekörningen granskas.',
+    message_en: 'Tax and employer contributions can only be adjusted while the salary run is in review.',
+    remediation: {
+      description:
+        'A draft is calculated first (gnubok_calculate_salary_run) and then in review. An approved run goes back to review with gnubok_unapprove_salary_run; a paid or booked run is changed with a correction run (gnubok_correct_salary_run).',
+    },
+  },
   SALARY_RUN_UNAPPROVE_NOT_APPROVED: {
     httpStatus: 400,
     message_sv:

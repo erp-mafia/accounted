@@ -70,6 +70,7 @@ import {
   salaryRunsList,
   salaryRunsMarkPaid,
 } from './salary-run-structure'
+import { salaryRunsEmployeesAdjust } from './salary-run-adjustment'
 import {
   employeesBenefitsCreate,
   employeesBenefitsDelete,
@@ -360,6 +361,8 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   salaryRunsLinesDelete,
   salaryRunsCorrect,
   salaryRunsMarkPaid,
+  // salary-run-adjustment (MCP only: the app's review-step adjustment, on the same service)
+  salaryRunsEmployeesAdjust,
   // salary-payment-files (MCP only, metadata only: no door builds or hands over a file)
   salaryRunsPaymentFilesList,
   // salary-run-bank-payment (MCP only, staged: the run page has its own route over the same service)
