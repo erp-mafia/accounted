@@ -1880,6 +1880,7 @@
     "shared_ack_incoming": "Insättningar",
     "shared_ack_outgoing": "Uttag",
     "shared_ack_title_webshop": "{count, plural, one {En webshoporder att bokföra, hög risk} other {# webshopordrar att bokföra, hög risk}}",
+    "shared_ack_title_webshop_day": "{count, plural, one {En dagsverifikation för webshoppen, hög risk} other {# dagsverifikationer för webshoppen, hög risk}}",
     "shared_ack_title_mixed": "{count, plural, one {En ny verifikation, hög risk} other {# nya verifikationer, hög risk}}",
     "shared_ack_orders": "Ordrar",
     "shared_ack_refunds": "Återbetalningar",

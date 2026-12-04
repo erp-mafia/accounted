@@ -1880,6 +1880,7 @@
     "shared_ack_incoming": "Incoming",
     "shared_ack_outgoing": "Outgoing",
     "shared_ack_title_webshop": "{count, plural, one {One webshop order to book, high risk} other {# webshop orders to book, high risk}}",
+    "shared_ack_title_webshop_day": "{count, plural, one {One webshop day voucher, high risk} other {# webshop day vouchers, high risk}}",
     "shared_ack_title_mixed": "{count, plural, one {One new voucher, high risk} other {# new vouchers, high risk}}",
     "shared_ack_orders": "Orders",
     "shared_ack_refunds": "Refunds",
