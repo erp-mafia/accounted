@@ -165,6 +165,19 @@ describe('headlineAmount', () => {
     }
     expect(headlineAmount(op({ operation_type: 'link_documents_to_vouchers', preview_data: preview }))).toBeNull()
   })
+
+  it('is null for removing an inbox item: the amount read off its document is not something to book', () => {
+    const preview = {
+      inbox_item_deleted: true,
+      document_kept: true,
+      can_be_put_back: true,
+      file_name: 'register.pdf',
+      supplier_name: null,
+      amount: 0.04,
+      currency: 'SEK',
+    }
+    expect(headlineAmount(op({ operation_type: 'delete_inbox_item', preview_data: preview }))).toBeNull()
+  })
 })
 
 describe('underlagOf', () => {
