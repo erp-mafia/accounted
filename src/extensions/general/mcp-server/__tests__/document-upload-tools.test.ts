@@ -51,6 +51,8 @@ vi.mock('@/lib/documents/inbox-extraction/extract-invoice-fields', async (import
 
 import { tools } from '../server'
 import { uploadCompanyNote } from '../tool-reach'
+import { toToolError } from '../tool-result'
+import { DOC_TYPES, UNDERLAG_DOC_TYPES, isDocType } from '@/lib/documents/classify/taxonomy'
 
 const companyId = '11111111-1111-4111-8111-111111111111'
 const userId = '22222222-2222-4222-8222-222222222222'
@@ -908,6 +910,84 @@ describe('MCP model-free document upload tools', () => {
         expect(mocks.completePendingDocumentUpload).not.toHaveBeenCalled()
       },
     )
+
+    /** The refusal as the agent reads it (the dispatcher's toToolError). */
+    const refusalOf = async (call: Promise<unknown>) => {
+      const thrown = await call.then(
+        () => {
+          throw new Error('expected a refusal')
+        },
+        (err: unknown) => err,
+      )
+      return toToolError(thrown).error
+    }
+    /** The types a refusal says doc_type takes. */
+    const typesNamedIn = (message: string) => /must be one of (.+?) \(got /.exec(message)?.[1].split(', ')
+    const archiveOnlyTypes = DOC_TYPES.filter((type) => !UNDERLAG_DOC_TYPES.includes(type))
+    const leaveOut = 'Leave doc_type out for receipt, supplier_invoice, credit_note'
+
+    it.each(['receipt', 'supplier_invoice', 'credit_note'])(
+      'refuses %s with archive_only naming the types archive_only takes, and to leave doc_type out for the three',
+      async (docType) => {
+        const error = await refusalOf(completeArchiveOnly(vi.fn(), { doc_type: docType }))
+
+        expect(error).toMatchObject({ code: 'VALIDATION_ERROR', retryable: false })
+        expect(typesNamedIn(error.message_en)).toEqual(archiveOnlyTypes)
+        expect(error.message_en).toContain(`(got "${docType}")`)
+        expect(error.message_en).toContain(leaveOut)
+        expect(error.message_en).toContain('Bokförda underlag')
+        expect(error.message_sv).toBe('doc_type: Typen lägger dokumentet i Underlag och kan inte anges med archive_only: utelämna doc_type.')
+      },
+    )
+
+    it('with archive_only an unknown type gets the same answer: the types archive_only takes and the three to leave out', async () => {
+      const error = await refusalOf(completeArchiveOnly(vi.fn(), { doc_type: 'agreement' }))
+
+      expect(error).toMatchObject({ code: 'VALIDATION_ERROR', retryable: false, message_sv: 'doc_type: Ogiltigt värde.' })
+      expect(typesNamedIn(error.message_en)).toEqual(archiveOnlyTypes)
+      expect(error.message_en).toContain(leaveOut)
+      expect(mocks.completePendingDocumentUpload).not.toHaveBeenCalled()
+    })
+
+    it('without archive_only an unknown type is refused naming every type, and nothing about archive_only', async () => {
+      const calls = [
+        findTool('gnubok_complete_document_upload').execute({ upload_id: uploadId, doc_type: 'invoice.customer' }, companyId, userId, {} as never),
+        findTool('gnubok_upload_document').execute(
+          { file_name: 'a.pdf', file_content_base64: 'JVBERi0=', doc_type: 'contract' },
+          companyId,
+          userId,
+          {} as never,
+        ),
+      ]
+
+      for (const call of calls) {
+        const error = await refusalOf(call)
+        expect(error).toMatchObject({ code: 'VALIDATION_ERROR', message_sv: 'doc_type: Ogiltigt värde.' })
+        expect(typesNamedIn(error.message_en)).toEqual([...DOC_TYPES])
+        expect(error.message_en).not.toContain('archive_only')
+      }
+    })
+
+    it('lists doc_type with one real type and, where archive_only exists, the types it leaves out: the whole list is the refusal\'s', () => {
+      const docTypeOf = (name: string) => (findTool(name).inputSchema.properties as Record<string, { description: string }>).doc_type
+      const complete = docTypeOf('gnubok_complete_document_upload')
+      const inline = docTypeOf('gnubok_upload_document')
+
+      expect(complete.description).toContain('archive_only')
+      for (const type of UNDERLAG_DOC_TYPES) expect(complete.description).toContain(type)
+      // The inline upload has no archive_only.
+      expect(inline.description).not.toContain('archive_only')
+      for (const { description } of [complete, inline]) {
+        const example = /e\.g\. ([a-z_.]+[a-z])/.exec(description)?.[1]
+        expect(isDocType(example), `${example} is a type the upload takes`).toBe(true)
+        expect(UNDERLAG_DOC_TYPES, 'the example holds with archive_only too').not.toContain(example)
+      }
+      // What the two texts cost tools/list, which is frozen: every listed tool
+      // is paid for there. The 24 types as an enum would cost about 120 tokens
+      // a tool (480 characters).
+      expect(JSON.stringify(complete).length).toBeLessThanOrEqual(140)
+      expect(JSON.stringify(inline).length).toBeLessThanOrEqual(70)
+    })
 
     it('never replaces the type of a document the bytes already are: it says so and names the tool that changes it', async () => {
       const archivedId = '44444444-4444-4444-8444-444444444444'
