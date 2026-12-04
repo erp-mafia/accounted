@@ -341,11 +341,14 @@ async function computeVatReportWithRutor(
   const warnings: string[] = []
   const totalReverseChargeOutput = ruta30 + ruta31 + ruta32
   const totalReverseChargeInput = calculatedInput2645 + calculatedInput2647
-  if (totalReverseChargeOutput > 0 && totalReverseChargeInput === 0) {
+  // Not when a purchase of the period states a deduction share: then the
+  // missing input moms is the company's own statement (rcDeductionShareStated).
+  if (totalReverseChargeOutput > 0 && totalReverseChargeInput === 0 && declaration.rcDeductionShareStated !== true) {
     warnings.push(
       'Omvänd betalningsskyldighet: utgående moms har bokförts (rutor 30/31/32) men ingen ' +
       'beräknad ingående moms (varken 2645 EU eller 2647 inhemsk). Kontrollera att den ' +
-      'motsvarande ingående bokningen finns: båda sidor krävs enligt ML 2023:200.'
+      'ingående bokningen finns: den moms du själv beräknat får dras av helt eller delvis ' +
+      'efter avdragsrätten (ML 2023:200 13 kap.).'
     )
   }
   // Class 3 balances the declaration puts in no ruta (#3387): the same
@@ -1527,10 +1530,12 @@ export async function computeVatCloseCheck(
   } = await vatFilingVerdictWithReviews(supabase, companyId, declaration)
 
   // Zero deductible input VAT against self-assessed utgående moms is
-  // unambiguous: rutor 30-32 (omvänd skattskyldighet, 2614/2624/2634) and
-  // rutor 60-62 (import since 2015, 2615/2625/2635) each require the matching
-  // ingående moms on 2645/2647 (ML 2023:200); with ruta 48 at zero there is no
-  // partial-deduction story that explains it.
+  // unambiguous unless the period states a limited deduction: rutor 30-32
+  // (omvänd skattskyldighet, 2614/2624/2634) and rutor 60-62 (import since
+  // 2015, 2615/2625/2635) carry the matching ingående moms on 2645/2647 at
+  // full avdragsrätt (ML 2023:200), and with ruta 48 at zero there is no
+  // partial-deduction story, except a reverse-charge purchase of the period
+  // that states a deduction share (declaration.rcDeductionShareStated).
   //
   // The shared RC_INPUT_VAT_MISMATCH now isolates the RC share exactly (it reads
   // the declaration's 2645/2647 pair, rcInputAccountTotals) and still stays a WARNING,
@@ -1545,12 +1550,13 @@ export async function computeVatCloseCheck(
   const eps = 0.5
   const rcOutput = declarationRutor.ruta30 + declarationRutor.ruta31 + declarationRutor.ruta32
   const noInputVatAtAll = selfAssessedVatWithoutAnyInputVat(declarationRutor)
+  const rcShareStated = declaration.rcDeductionShareStated === true
 
   for (const check of declarationChecks) {
     if (check.review) continue
     const escalated =
       check.status === 'ERROR' ||
-      (check.code === 'RC_INPUT_VAT_MISMATCH' && noInputVatAtAll) ||
+      (check.code === 'RC_INPUT_VAT_MISMATCH' && noInputVatAtAll && !rcShareStated) ||
       // Kontantmetoden's year-end cut-off not booked (or not checkable):
       // filed now, the moms on invoices unpaid at balansdagen is missing from
       // this period. A WARNING to the filing gate (product decision

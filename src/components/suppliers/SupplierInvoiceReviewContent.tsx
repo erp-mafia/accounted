@@ -48,6 +48,9 @@ interface ReviewLineItem {
   accrual_period_start?: string | null
   accrual_period_end?: string | null
   accrual_balance_account?: string | null
+  // Under reverse charge: the share of the row's self-assessed moms deducted
+  // (the editor's panel), as the payload sends it.
+  vat_deduction_share?: number
 }
 
 const accrualMonth = (date: string): string => date.slice(0, 7)
@@ -105,6 +108,9 @@ function bookingItems(
     vat_rate: reverseCharge ? 0 : item.vat_rate,
     vat_amount: reverseCharge ? 0 : itemTotals[index].vatAmount,
     reverse_charge_rate: reverseCharge ? reverseChargeRateOf(item) : null,
+    // The registration reads a share only where it books one
+    // (groupReverseChargeByRate), the rows the payload sends it on.
+    reverse_charge_deduction_share: reverseCharge ? (item.vat_deduction_share ?? null) : null,
     accrual_period_start: itemHasAccrual(item) ? item.accrual_period_start : null,
     accrual_period_end: itemHasAccrual(item) ? item.accrual_period_end : null,
     accrual_balance_account: itemHasAccrual(item) ? (item.accrual_balance_account ?? null) : null,

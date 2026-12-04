@@ -38,6 +38,7 @@ import {
   inputVatLines,
   isSupplierInvoiceReverseCharge,
   itemsHaveVat,
+  reverseChargeNonDeductibleVat,
   slpBaseSek,
   supplierInvoiceRegistrationLines,
   supplierInvoiceRowLines,
@@ -563,11 +564,25 @@ export function buildSupplierInvoiceCashLines(
   // can be folded into the largest one (öresavrundning step below).
   const expenseLines: CreateJournalEntryLineInput[] = []
 
+  const isReverseCharge = (supplierType === 'eu_business' || supplierType === 'non_eu_business' || supplierType === 'swedish_business') && invoice.reverse_charge
+  // No answer without the chart (costAccountRcBasisRate): read as "no
+  // momskod", it would put a basis pair beside an account that reports
+  // ruta 20-24 itself (crm#1096).
+  if (isReverseCharge && !chartVatTreatments) {
+    throw new Error('buildSupplierInvoiceCashLines: a reverse-charge invoice needs the company momskoder (fetchChartVatTreatments)')
+  }
+  // Read before the cost lines: a row that deducts only part of its fiktiv
+  // moms books the rest on its own cost line, as the registration does.
+  const rcByRate = isReverseCharge && chartVatTreatments
+    ? groupReverseChargeByRate(items, chartVatTreatments, (item) => item.account_number, invoice.currency, effectiveRate)
+    : null
+  const rcNonDeductible = rcByRate ? reverseChargeNonDeductibleVat(rcByRate) : null
+
   // Aggregate expense amounts by (account, dimensions) and convert to SEK
   const expenseBuckets = groupExpenseBuckets(
     items,
     (item) => item.account_number,
-    (item) => toSekOrThrow(item.line_total, invoice.currency, effectiveRate),
+    (item) => toSekOrThrow(item.line_total, invoice.currency, effectiveRate) + (rcNonDeductible?.byItem.get(item) ?? 0),
     defaultDimensions
   )
 
@@ -584,9 +599,7 @@ export function buildSupplierInvoiceCashLines(
     expenseLines.push(line)
   }
 
-  const isReverseCharge = (supplierType === 'eu_business' || supplierType === 'non_eu_business' || supplierType === 'swedish_business') && invoice.reverse_charge
-
-  if (isReverseCharge) {
+  if (rcByRate) {
     // Reverse charge: fiktiv moms entries per rate group
     // Domestic (byggtjänster etc.): 2647/26x4, EU/non-EU: 2645/26x4
     //
@@ -599,16 +612,9 @@ export function buildSupplierInvoiceCashLines(
     // Drive iteration off the basis (line_total per rate): fiktiv moms is
     // always statutory base × rate; manual vat_amount overrides don't apply.
     // effectiveRate (payment-date rate under kontantmetoden) keeps the fiktiv
-    // moms base consistent with the expense lines above.
-    // No answer without the chart (costAccountRcBasisRate): read as "no
-    // momskod", it would put a basis pair beside an account that reports
-    // ruta 20-24 itself (crm#1096).
-    if (!chartVatTreatments) {
-      throw new Error('buildSupplierInvoiceCashLines: a reverse-charge invoice needs the company momskoder (fetchChartVatTreatments)')
-    }
-    const rcByRate = groupReverseChargeByRate(
-      items, chartVatTreatments, (item) => item.account_number, invoice.currency, effectiveRate,
-    )
+    // moms base consistent with the expense lines above. Under bokslutsmetoden
+    // the deduction is made in the period the output moms is reported
+    // (Skatteverket), so a limited one is booked here, at payment, too.
     const rcSupplierType = supplierType as 'eu_business' | 'non_eu_business' | 'swedish_business'
     for (const [rate, { base, basisBase }] of rcByRate) {
       if (rate > 0 && base > 0) {
@@ -617,6 +623,7 @@ export function buildSupplierInvoiceCashLines(
           rate,
           kind: supplierInvoiceReverseChargeKind(rcSupplierType, invoice.reverse_charge_kind),
           basisBase,
+          nonDeductibleVat: rcNonDeductible?.byRate.get(rate) ?? 0,
         })
         lines.push(...rcLines.map((l) => ({ ...l, dimensions: defaultDimensions })))
       }
@@ -812,13 +819,28 @@ export function buildSupplierInvoicePrivatelyPaidLines(
   // tagging rides the same merge rules as the registration entry.
   const defaultDimensions = coerceDimensionsBag(invoice.default_dimensions)
 
+  // Omvänd skattskyldighet: the seller charged no moms, so there is no 2641;
+  // the buyer self-assesses per rate group exactly as the registration
+  // verifikat does (supplierInvoiceRowLines). Rate 1 keeps the amounts in
+  // the invoice currency, as the cost lines below. Read first: a row that
+  // deducts only part of its fiktiv moms books the rest on its cost line.
+  const reverseCharge = isSupplierInvoiceReverseCharge(invoice, options.supplierType)
+  const chart = options.chartVatTreatments
+  if (reverseCharge && !chart) {
+    throw new Error('buildSupplierInvoicePrivatelyPaidLines: a reverse-charge invoice needs the company momskoder (fetchChartVatTreatments)')
+  }
+  const rcByRate = reverseCharge && chart
+    ? groupReverseChargeByRate(items, chart, (item) => item.account_number, invoice.currency, 1)
+    : null
+  const rcNonDeductible = rcByRate ? reverseChargeNonDeductibleVat(rcByRate) : null
+
   // Debit: expense accounts, aggregated per (account, dimensions). A bucket
   // that nets below zero (discount rows) becomes a credit so every line keeps
   // exactly one side; an empty bucket is dropped.
   const expenseBuckets = groupExpenseBuckets(
     items,
     (item) => item.account_number,
-    (item) => item.line_total ?? 0,
+    (item) => (item.line_total ?? 0) + (rcNonDeductible?.byItem.get(item) ?? 0),
     defaultDimensions
   )
   for (const bucket of expenseBuckets) {
@@ -832,23 +854,15 @@ export function buildSupplierInvoicePrivatelyPaidLines(
     })
   }
 
-  if (isSupplierInvoiceReverseCharge(invoice, options.supplierType)) {
-    // Omvänd skattskyldighet: the seller charged no moms, so there is no 2641;
-    // the buyer self-assesses per rate group exactly as the registration
-    // verifikat does (supplierInvoiceRowLines). Rate 1 keeps the amounts in
-    // the invoice currency, as the cost lines above.
-    const chart = options.chartVatTreatments
-    if (!chart) {
-      throw new Error('buildSupplierInvoicePrivatelyPaidLines: a reverse-charge invoice needs the company momskoder (fetchChartVatTreatments)')
-    }
-    const rcByRate = groupReverseChargeByRate(items, chart, (item) => item.account_number, invoice.currency, 1)
+  if (rcByRate) {
     const kind = supplierInvoiceReverseChargeKind(
       options.supplierType as 'eu_business' | 'non_eu_business' | 'swedish_business',
       invoice.reverse_charge_kind,
     )
     for (const [rate, { base, basisBase }] of rcByRate) {
       if (rate > 0 && base > 0) {
-        for (const l of generateReverseChargePurchaseLines({ base, rate, kind, basisBase })) {
+        const nonDeductibleVat = rcNonDeductible?.byRate.get(rate) ?? 0
+        for (const l of generateReverseChargePurchaseLines({ base, rate, kind, basisBase, nonDeductibleVat })) {
           lines.push({
             account_number: l.account_number,
             debit_amount: l.debit_amount,

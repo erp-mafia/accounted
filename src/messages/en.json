@@ -9545,6 +9545,7 @@
     "deductible_vat_of": "of {vat}. {cost} is booked as a cost on the row's account.",
     "deductible_vat_remove": "Deduct all of the VAT",
     "deductible_vat_hint": "Leasing or hiring a passenger car: half the VAT. Entertainment: the VAT on at most SEK 300 excluding VAT per person and occasion.",
+    "deductible_vat_hint_reverse_charge": "Reverse charge: the output VAT is always reported in full. Deduct only the part that belongs to business that gives the right to deduct, for example in a mixed business.",
     "row_input_vat_hint": "This row is booked as input VAT but does not count as the invoice's VAT. Set the VAT rate on the cost row and remove this row.",
     "non_deductible_vat_label": "of which non-deductible VAT (cost)",
     "duplicate_warning_line": "{number} is already registered for this supplier.",

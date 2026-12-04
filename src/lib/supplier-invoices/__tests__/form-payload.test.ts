@@ -504,3 +504,44 @@ describe('the invoice moms as vat_breakdown', () => {
     expect(payload.items.at(-1)).toMatchObject({ account_number: '3740', amount: 0.43 })
   })
 })
+
+// Begränsat avdrag under omvänd skattskyldighet: the editor's deduction panel
+// keeps the row's share; under reverse charge the row stays the supplier's net
+// and the share travels as reverse_charge_deduction_share.
+describe('buildSupplierInvoicePayload: a deduction share under reverse charge', () => {
+  const rcData = (items: SupplierInvoiceLineItem[]) =>
+    makeFormData({ supplier_id: '550e8400-e29b-41d4-a716-446655440000', reverse_charge: true, reverse_charge_kind: 'eu_services', items })
+
+  it('sends the share beside the row\'s net, and nothing for a row that deducts all of it', () => {
+    const payload = buildSupplierInvoicePayload(
+      rcData([
+        makeItem({ amount: 10000, account_number: '6540', vat_deduction_share: 0.4 }),
+        makeItem({ amount: 2000, account_number: '6550' }),
+        makeItem({ amount: 500, account_number: '6560', vat_deduction_share: 1 }),
+      ]),
+      makeOpts({ euSupplier: true, oreRounding: false }),
+    )
+    expect(payload.items[0]).toMatchObject({ amount: 10000, vat_rate: 0, reverse_charge_rate: 0.25, reverse_charge_deduction_share: 0.4 })
+    expect(payload.items[0]).not.toHaveProperty('vat_amount')
+    expect(payload.items[1]).not.toHaveProperty('reverse_charge_deduction_share')
+    expect(payload.items[2]).not.toHaveProperty('reverse_charge_deduction_share')
+    expect(CreateSupplierInvoiceSchema.safeParse(payload).success).toBe(true)
+  })
+
+  it('leaves the share out on a row whose account reports ruta 20-24 itself, given the momskoder', () => {
+    const payload = buildSupplierInvoicePayload(
+      rcData([makeItem({ amount: 1000, account_number: '4535', vat_deduction_share: 0.5 })]),
+      makeOpts({ euSupplier: true, oreRounding: false, chartVatTreatments: new Map() }),
+    )
+    expect(payload.items[0]).not.toHaveProperty('reverse_charge_deduction_share')
+  })
+
+  it('without reverse charge the same panel books the domestic way and sends no share', () => {
+    const payload = buildSupplierInvoicePayload(
+      makeFormData({ items: [makeItem({ amount: 1000, account_number: '5615', vat_deduction_share: 0.5 })] }),
+      makeOpts({ oreRounding: false }),
+    )
+    expect(payload.items[0]).not.toHaveProperty('reverse_charge_deduction_share')
+    expect(payload.items[0]).toMatchObject({ amount: 1125, vat_amount: 125 })
+  })
+})

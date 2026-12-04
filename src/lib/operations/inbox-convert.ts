@@ -67,7 +67,7 @@ import {
 } from '@/lib/currency/supplier-invoice-rate'
 import { defaultVatRateForTreatment, normalizeVatRateToDecimal, treatmentDeductsInputVat } from '@/lib/vat/supplier-invoice-line-checks'
 import { allocateDocumentVat } from '@/lib/vat/document-vat'
-import { rateForStoredRowVat } from '@/lib/bookkeeping/supplier-invoice-registration-lines'
+import { rateForStoredRowVat, reverseChargeDeductionShareOf } from '@/lib/bookkeeping/supplier-invoice-registration-lines'
 import { suggestExpenseBalanceAccount } from '@/lib/bookkeeping/accruals/account-suggestions'
 import { netVat } from '@/lib/bookkeeping/gross-split'
 import { roundOre } from '@/lib/money'
@@ -93,6 +93,7 @@ import {
   resolveSupplierInvoiceReverseCharge,
   resolveSupplierInvoiceReverseChargeKind,
   reverseChargeAccountRefusal,
+  reverseChargeDeductionRefusal,
   reverseChargeLineRateRefusal,
   supplierInvoicePayableTotal,
   type ComputedSupplierInvoiceItem,
@@ -206,6 +207,9 @@ export function stagedConversion(params: Record<string, unknown>): StagedConvers
     const quantity = finite(item.quantity) ?? 1
     const unitPrice = finite(item.unit_price) ?? 0
     const reverseChargeRate = Number(item.reverse_charge_rate)
+    // Begränsat avdrag under omvänd skattskyldighet, as staged: the share of
+    // the line's self-assessed moms deducted (shareStagedReverseChargeLines).
+    const deductionShare = finite(item.reverse_charge_deduction_share)
     return {
       description: String(item.description || `Position ${index + 1}`),
       ...(roundOre(quantity * unitPrice) === roundOre(lineTotal)
@@ -217,6 +221,9 @@ export function stagedConversion(params: Record<string, unknown>): StagedConvers
       vat_rate: noSellerVat || typeof item.vat_rate !== 'number' ? 0 : normalizeVatRateToDecimal(item.vat_rate),
       vat_amount: noSellerVat ? 0 : (finite(item.vat_amount) ?? 0),
       ...(reverseCharge && [0.06, 0.12, 0.25].includes(reverseChargeRate) ? { reverse_charge_rate: reverseChargeRate } : {}),
+      ...(reverseCharge && deductionShare !== null && deductionShare >= 0 && deductionShare < 1
+        ? { reverse_charge_deduction_share: deductionShare }
+        : {}),
       apply_slp: item.apply_slp === true,
       dimensions: item.dimensions,
     }
@@ -414,6 +421,9 @@ export async function convertInboxItemToSupplierInvoice(
       vat_amount: vatAmount,
       // Self-assessed RC rate or null: the engine defaults to 25 % huvudregeln.
       reverse_charge_rate: reverseCharge ? (line.reverse_charge_rate ?? null) : null,
+      // As sent until reverseChargeDeductionRefusal has read it; then the
+      // share below 1 or null (all of it deducted).
+      reverse_charge_deduction_share: line.reverse_charge_deduction_share ?? null,
       // Periodisering frozen onto the line; an omitted balance account takes
       // the form's suggestion (suggestExpenseBalanceAccount, accounted#113).
       accrual_period_start: accrues ? (line.accrual_period_start ?? null) : null,
@@ -431,10 +441,15 @@ export async function convertInboxItemToSupplierInvoice(
   if (reverseChargeRefusal) return reverseChargeRefusal
   // Nor may a line sit on an account that declares the purchase in a box of
   // its own: the basis pair would declare it twice.
-  const accountRefusal = reverseChargeAccountRefusal(
-    reverseCharge, pricedItems, reverseCharge ? await fetchChartVatTreatments(supabase, companyId) : null,
-  )
+  const reverseChargeChart = reverseCharge ? await fetchChartVatTreatments(supabase, companyId) : null
+  const accountRefusal = reverseChargeAccountRefusal(reverseCharge, pricedItems, reverseChargeChart)
   if (accountRefusal) return accountRefusal
+  // A share of the self-assessed moms only where the registration books it.
+  const deductionRefusal = reverseChargeDeductionRefusal(reverseCharge, pricedItems, reverseChargeChart, body.currency ?? 'SEK')
+  if (deductionRefusal) return deductionRefusal
+  for (const item of pricedItems) {
+    item.reverse_charge_deduction_share = reverseCharge ? reverseChargeDeductionShareOf(item) : null
+  }
 
   // VAT per rate as the document has it, the same rule as createSupplierInvoice:
   // the VAT on the summed base or the stated vat_breakdown, spread onto the
@@ -706,7 +721,12 @@ export async function convertInboxItemToSupplierInvoice(
     if (error) log.error('inbox convert: invoice left behind after a failed registration', error, { supplierInvoiceId: invoice.id })
   }
 
-  const itemInserts = items.map((line) => ({ supplier_invoice_id: invoice.id, ...line }))
+  // A share is named only when one is stored (create.ts says why).
+  const itemInserts = items.map(({ reverse_charge_deduction_share: share, ...line }) => ({
+    supplier_invoice_id: invoice.id,
+    ...line,
+    ...(share != null ? { reverse_charge_deduction_share: share } : {}),
+  }))
   const { data: insertedItems, error: itemsError } = await supabase
     .from('supplier_invoice_items')
     .insert(itemInserts)

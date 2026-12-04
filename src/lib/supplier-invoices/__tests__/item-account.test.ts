@@ -443,6 +443,50 @@ describe('moveSupplierInvoiceItemAccount on a reverse-charge invoice', () => {
     })
   })
 
+  // Begränsat avdrag under omvänd skattskyldighet: the row's cost line also
+  // carries the fiktiv moms it does not deduct, so the move takes that along.
+  const sharedItem = { ...rcItem, vat_rate: 0, reverse_charge_rate: 0.25, reverse_charge_deduction_share: 0.5 }
+
+  it('moves a row that deducts half its moms with the half it books as cost', async () => {
+    strikeLines.mockResolvedValue({ ok: true, dryRun: true, preview: {} })
+    const { supabase } = createTableMockSupabase({
+      supplier_invoices: { data: rcInvoice },
+      supplier_invoice_items: [{ data: sharedItem }, { data: [sharedItem] }],
+      chart_of_accounts: { data: [] },
+      journal_entry_lines: {
+        data: [
+          { id: 'l1', account_number: '6540', debit_amount: 1125, credit_amount: 0, line_description: 'LF', dimensions: {} },
+          { id: 'l2', account_number: '2645', debit_amount: 125, credit_amount: 0, line_description: 'Fiktiv', dimensions: {} },
+        ],
+      },
+    })
+
+    const result = await moveSupplierInvoiceItemAccount(ctx(supabase), 'inv-1', 'a', '6550', { dryRun: true })
+
+    expect(result).toMatchObject({ ok: true, dryRun: true, preview: { amount_sek: 1125, corrects_verifikat: true } })
+    expect(strikeLines.mock.calls[0]?.[2]).toMatchObject({
+      strike_line_ids: ['l1'],
+      lines: [expect.objectContaining({ account_number: '6550', debit_amount: 1125 })],
+    })
+  })
+
+  it('refuses to move a row that deducts part of its moms to an account that reports ruta 20-24 itself', async () => {
+    const { supabase, calls } = createTableMockSupabase({
+      supplier_invoices: { data: rcInvoice },
+      supplier_invoice_items: [{ data: sharedItem }, { data: [sharedItem] }],
+      chart_of_accounts: { data: [] },
+    })
+
+    const result = await moveSupplierInvoiceItemAccount(ctx(supabase), 'inv-1', 'a', '4535')
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'SI_CREATE_INVALID_INPUT',
+      details: { reason: 'reverse_charge_deduction_share_row', why: 'box_account', account_number: '4535' },
+    })
+    expect(calls.filter((c) => ['insert', 'update', 'upsert', 'delete'].includes(c.method))).toEqual([])
+  })
+
   it('leaves an invoice without reverse charge alone: 4545 is then only an account', async () => {
     const { supabase } = createTableMockSupabase({
       supplier_invoices: { data: { ...rcInvoice, reverse_charge: false, registration_journal_entry_id: null } },
