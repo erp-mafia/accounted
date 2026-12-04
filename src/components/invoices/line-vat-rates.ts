@@ -1,11 +1,14 @@
 import {
   getAvailableVatRates,
   getPermittedVatRates,
+  lineLeavesServicesAbroad,
   resolveInvoiceVatRules,
   type InvoiceVatOverride,
+  type LineSupplyFacts,
   type VatRateOption,
 } from '@/lib/invoices/vat-rules'
-import type { CustomerType } from '@/types'
+import { lineMayBeSuppliedAbroad, servicesSuppliedAbroadApply } from '@/lib/vat/services-supplied-abroad'
+import type { ArticleType, CustomerType } from '@/types'
 
 /**
  * The invoice editor's per-line Moms picker derives FOUR different behaviours
@@ -44,7 +47,7 @@ export interface VatRateCustomer {
 }
 
 /** One invoice line as the editor's form holds it. */
-export interface VatRateLine {
+export interface VatRateLine extends LineSupplyFacts {
   vat_rate?: number | null
   line_type?: 'product' | 'text' | null
 }
@@ -60,6 +63,18 @@ export interface LineVatRatePlan {
   hasSingleDefault: boolean
   /** True only when there is genuinely nothing to choose between. */
   isPickerLocked: boolean
+  /**
+   * True when the 0 % default is services supplied abroad (ML 6 kap. 58-59
+   * §§): a goods article's line or a ROT/RUT line follows the customer's
+   * domestic plan instead (resolveLineVatRatesFor).
+   */
+  servicesAbroad: boolean
+  /**
+   * The rate a goods article's line or a ROT/RUT line starts on under this
+   * plan: the domestic default when servicesAbroad, else defaultRate
+   * (lineDefaultRate).
+   */
+  nonServiceDefaultRate: number
 }
 
 /**
@@ -87,18 +102,23 @@ export function resolveLineVatRates(
       defaultRate: FALLBACK_VAT_RATE,
       hasSingleDefault: false,
       isPickerLocked: false,
+      servicesAbroad: false,
+      nonServiceDefaultRate: FALLBACK_VAT_RATE,
     }
   }
   if (override) {
     const resolved = resolveInvoiceVatRules(customer, override)
     if (resolved.ok && !resolved.explainFromCustomer) {
       const stated = resolved.permittedRates
+      const statedDefault = stated[0]?.rate ?? FALLBACK_VAT_RATE
       return {
         options: stated,
         defaultRates: stated,
-        defaultRate: stated[0]?.rate ?? FALLBACK_VAT_RATE,
+        defaultRate: statedDefault,
         hasSingleDefault: stated.length === 1,
         isPickerLocked: stated.length === 1,
+        servicesAbroad: false,
+        nonServiceDefaultRate: statedDefault,
       }
     }
   }
@@ -106,13 +126,130 @@ export function resolveLineVatRates(
   const abroad = customer.services_supplied_abroad
   const defaultRates = getAvailableVatRates(customer.customer_type, validated, customer.country, abroad)
   const options = getPermittedVatRates(customer.customer_type, validated, customer.country, abroad)
+  const defaultRate = defaultRates[0]?.rate ?? FALLBACK_VAT_RATE
+  const servicesAbroad = servicesSuppliedAbroadApply(customer.customer_type, customer.country, abroad)
   return {
     options,
     defaultRates,
-    defaultRate: defaultRates[0]?.rate ?? FALLBACK_VAT_RATE,
+    defaultRate,
     hasSingleDefault: defaultRates.length === 1,
     isPickerLocked: options.length === 1,
+    servicesAbroad,
+    nonServiceDefaultRate: servicesAbroad
+      ? (getAvailableVatRates(customer.customer_type, validated, customer.country, false)[0]?.rate ?? FALLBACK_VAT_RATE)
+      : defaultRate,
   }
+}
+
+/**
+ * The plan one line follows. To a customer whose services are supplied
+ * abroad (ML 6 kap. 58-59 §§) a goods article's line or a ROT/RUT line is not
+ * such a service (lineMayBeSuppliedAbroad): it follows the customer's
+ * domestic plan, so it starts on 25 % and adopts its article's rate. Every
+ * other line, and every line to any other customer, follows
+ * resolveLineVatRates.
+ */
+export function resolveLineVatRatesFor(
+  customer: VatRateCustomer | null | undefined,
+  override: InvoiceVatOverride | null | undefined,
+  line: LineSupplyFacts,
+): LineVatRatePlan {
+  if (customer && lineLeavesServicesAbroad(customer, line)) {
+    return resolveLineVatRates({ ...customer, services_supplied_abroad: false }, override)
+  }
+  return resolveLineVatRates(customer, override)
+}
+
+/**
+ * A line's article type for the rate plans, from the articles a form holds.
+ * An article the list does not hold (inactive, or not loaded yet) counts as
+ * goods, so its line follows the goods default rather than the 0 % of
+ * services supplied abroad (lineMayBeSuppliedAbroad): that errs towards
+ * Swedish VAT. A line without an article has no type.
+ */
+export function lineArticleType(
+  articleId: string | null | undefined,
+  articles: ReadonlyArray<{ id: string; type: ArticleType }>,
+): ArticleType | null {
+  if (!articleId) return null
+  return articles.find((article) => article.id === articleId)?.type ?? 'vara'
+}
+
+/** A plan's two defaults: a service line's and a goods or ROT/RUT line's. */
+export type LineDefaults = Pick<LineVatRatePlan, 'defaultRate' | 'nonServiceDefaultRate'>
+
+/** The rate one line starts on under a plan (lineMayBeSuppliedAbroad picks which default). */
+export function lineDefaultRate(plan: LineDefaults, line: LineSupplyFacts): number {
+  return lineMayBeSuppliedAbroad(line) ? plan.defaultRate : plan.nonServiceDefaultRate
+}
+
+/**
+ * The rate a new line of this article starts on, by the line's own plan
+ * (resolveLineVatRatesFor): the article's rate when the plan offers it among
+ * its defaults, else the plan's default. To a customer whose services are
+ * supplied abroad that is the article's own rate for a goods article and 0 %
+ * for a service article.
+ */
+export function articleLineRate(
+  customer: VatRateCustomer | null | undefined,
+  override: InvoiceVatOverride | null | undefined,
+  article: LineSupplyFacts & { vat_rate?: number | null },
+): number {
+  const plan = resolveLineVatRatesFor(customer, override, article)
+  return article.vat_rate != null && !plan.hasSingleDefault && plan.defaultRates.some((rate) => rate.rate === article.vat_rate)
+    ? article.vat_rate
+    : plan.defaultRate
+}
+
+/**
+ * The rate a line takes when an article is picked onto it, or null to leave
+ * the line's rate. The article's own rate when the line's plan (by the
+ * article's type and deduction, resolveLineVatRatesFor) offers it among its
+ * defaults; else, when the line still sits on the default of what it was
+ * before the pick (`before`: the replaced article's type and deduction, and
+ * the line's rate), the default of what it becomes: a goods line on 25 %
+ * swapped to a service goes to the 0 % of services supplied abroad, and back.
+ * A rate the user chose stays.
+ */
+export function rateForArticlePick(params: {
+  customer: VatRateCustomer | null | undefined
+  override: InvoiceVatOverride | null | undefined
+  before: LineSupplyFacts & { vat_rate?: number | null }
+  article: LineSupplyFacts & { vat_rate?: number | null }
+}): number | null {
+  const { customer, override, before, article } = params
+  const linePlan = resolveLineVatRatesFor(customer, override, article)
+  if (
+    article.vat_rate != null &&
+    !linePlan.hasSingleDefault &&
+    linePlan.defaultRates.some((rate) => rate.rate === article.vat_rate)
+  ) {
+    return article.vat_rate
+  }
+  return rateForLineFactsChange({ customer, override, before, after: article })
+}
+
+/**
+ * The rate a line takes when what it is changes (its article or its ROT/RUT
+ * deduction), or null to leave its rate: when the line still sits on the
+ * default of what it was (`before`, with the line's rate), the default of
+ * what it becomes (`after`). To a customer whose services are supplied
+ * abroad a service line on 0 % that gets a ROT/RUT deduction goes to 25 %,
+ * and back to 0 % when the deduction is removed; a rate the user chose
+ * stays. To any other customer the two defaults are the same and nothing
+ * moves.
+ */
+export function rateForLineFactsChange(params: {
+  customer: VatRateCustomer | null | undefined
+  override: InvoiceVatOverride | null | undefined
+  before: LineSupplyFacts & { vat_rate?: number | null }
+  after: LineSupplyFacts
+}): number | null {
+  const { customer, override, before, after } = params
+  const previousPlan = resolveLineVatRatesFor(customer, override, before)
+  const nextPlan = resolveLineVatRatesFor(customer, override, after)
+  const inherited = (before.vat_rate ?? previousPlan.defaultRate) === previousPlan.defaultRate
+  return inherited && nextPlan.defaultRate !== previousPlan.defaultRate ? nextPlan.defaultRate : null
 }
 
 /**
@@ -138,18 +275,31 @@ export function planCustomerSwitchVatSnap(params: {
   items: VatRateLine[]
   previousDefaultRate: number
   nextDefaultRate: number
+  /**
+   * The two plans' defaults per kind of line (lineDefaultRate), when either
+   * is services supplied abroad: a goods or ROT/RUT line is judged on its
+   * own default, so it moves from 0 % to 25 % on a switch from a business
+   * outside the EU to a private customer abroad, though the service default
+   * stays 0 %. Absent: every line has the plan's one default.
+   */
+  previous?: LineDefaults
+  next?: LineDefaults
 }): Array<{ index: number; rate: number }> {
   const { items, previousDefaultRate, nextDefaultRate } = params
-  if (previousDefaultRate === nextDefaultRate) return []
+  const previous = params.previous ?? { defaultRate: previousDefaultRate, nonServiceDefaultRate: previousDefaultRate }
+  const next = params.next ?? { defaultRate: nextDefaultRate, nonServiceDefaultRate: nextDefaultRate }
 
   const snaps: Array<{ index: number; rate: number }> = []
   items.forEach((item, index) => {
     if (item?.line_type === 'text') return
+    const from = lineDefaultRate(previous, item ?? {})
+    const to = lineDefaultRate(next, item ?? {})
+    if (from === to) return
     // An absent rate falls back to the old default, exactly like the server
     // does (item.vat_rate ?? getVatRules().rate), so such a line still follows.
-    const current = item?.vat_rate ?? previousDefaultRate
-    if (current !== previousDefaultRate) return
-    snaps.push({ index, rate: nextDefaultRate })
+    const current = item?.vat_rate ?? from
+    if (current !== from) return
+    snaps.push({ index, rate: to })
   })
   return snaps
 }
@@ -165,11 +315,13 @@ export function planCustomerSwitchVatSnap(params: {
 export function planVatPlanSnap(params: {
   items: VatRateLine[]
   previousDefaultRate: number
+  /** The previous plan's defaults per kind of line; absent, previousDefaultRate for every line. */
+  previous?: LineDefaults
   next: LineVatRatePlan
 }): Array<{ index: number; rate: number }> {
-  const { items, previousDefaultRate, next } = params
+  const { items, previousDefaultRate, previous, next } = params
   if (!next.isPickerLocked) {
-    return planCustomerSwitchVatSnap({ items, previousDefaultRate, nextDefaultRate: next.defaultRate })
+    return planCustomerSwitchVatSnap({ items, previousDefaultRate, nextDefaultRate: next.defaultRate, previous, next })
   }
   const snaps: Array<{ index: number; rate: number }> = []
   items.forEach((item, index) => {

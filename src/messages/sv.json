@@ -3738,7 +3738,7 @@
     "peppol_id_label": "Peppol-id",
     "peppol_id_hint": "Används i stället för organisationsnumret, t.ex. 0088:7300010000001",
     "services_abroad_label": "Tjänster utan svensk moms (ML 6 kap. 58-59 §§)",
-    "services_abroad_hint": "För tjänster i 6 kap. 59 § mervärdesskattelagen, till exempel rådgivning, konsult-, jurist- och revisionstjänster, reklam, licenser och databehandling, till en privatperson som bor utanför EU. Fakturan får 0 % moms och försäljningen hamnar i ruta 40. Gäller inte en tjänst som används i Sverige.",
+    "services_abroad_hint": "För tjänster i 6 kap. 59 § mervärdesskattelagen, till exempel rådgivning, konsult-, jurist- och revisionstjänster, reklam, licenser och databehandling, till en privatperson som bor utanför EU. Tjänsterna på fakturan får 0 % moms och försäljningen hamnar i ruta 40. Gäller inte en tjänst som används i Sverige.",
     "notes_label": "Anteckningar",
     "notes_placeholder": "Interna anteckningar om kunden...",
     "submit_save": "Spara kund",

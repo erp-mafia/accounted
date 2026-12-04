@@ -46,8 +46,8 @@ describe('CreateCustomerSchema', () => {
     expect(CreateCustomerSchema.parse({ ...privateAbroad, services_supplied_abroad: true }).services_supplied_abroad).toBe(true)
   })
 
-  it('refuses it for an individual in Sweden, in the EU or on the Isle of Man', () => {
-    for (const country of ['SE', 'DE', 'IM']) {
+  it('refuses it for an individual in Sweden, in the EU or in Monaco', () => {
+    for (const country of ['SE', 'DE', 'MC']) {
       const parsed = CreateCustomerSchema.safeParse({ ...privateAbroad, country, services_supplied_abroad: true })
       expect(parsed.success, country).toBe(false)
       expect(parsed.error?.issues.map((issue) => issue.path.join('.'))).toContain('services_supplied_abroad')

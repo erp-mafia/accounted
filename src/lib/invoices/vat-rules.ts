@@ -1,4 +1,4 @@
-import type { CustomerType, VatTreatment } from '@/types'
+import type { ArticleType, CustomerType, VatTreatment } from '@/types'
 import type { InvoiceVatOverride, InvoiceVatTreatmentOverride } from '@/lib/invoices/invoice-vat-override'
 import {
   countryPermitsReverseCharge,
@@ -9,7 +9,7 @@ import {
   vatNumberCountryPrefix,
 } from '@/lib/vat/country-codes'
 import { isValidSwedishVatNumber, normalizeVatNumber } from '@/lib/vat/vat-number'
-import { servicesSuppliedAbroadApply } from '@/lib/vat/services-supplied-abroad'
+import { lineMayBeSuppliedAbroad, servicesSuppliedAbroadApply } from '@/lib/vat/services-supplied-abroad'
 import { isZeroRatedInvoiceTreatment } from '@/lib/bookkeeping/invoice-line-vat-treatment'
 import { isBasInterestIncomeAccount } from '@/lib/bookkeeping/result-account-ranges'
 
@@ -115,6 +115,57 @@ export function getArticleVatRateAdoptionSet(
 ): ReadonlySet<number> {
   const offered = getAvailableVatRates(customerType, vatNumberValidated, country, servicesSuppliedAbroad)
   return new Set(offered.length > 1 ? offered.map((r) => r.rate) : [])
+}
+
+/** What one line falls back to when it states no rate of its own. */
+export interface LineVatDefaults {
+  /** The rate of a line that states none (getVatRules().rate). */
+  defaultRate: number
+  /** The rates an article's stored rate may be taken from (getArticleVatRateAdoptionSet). */
+  adoptableRates: ReadonlySet<number>
+}
+
+/** The line facts that decide whether it can be a service supplied abroad (lineMayBeSuppliedAbroad). */
+export interface LineSupplyFacts {
+  /** The type of the line's article, vara or tjanst; null or absent for a line without one. */
+  article_type?: ArticleType | string | null
+  /** ROT, RUT or grön teknik on the line. */
+  deduction_type?: string | null
+}
+
+/**
+ * The rate defaults of one line to this customer. Services supplied abroad
+ * (ML 6 kap. 58-59 §§) cover the services 59 § lists: a line of a goods
+ * article or a ROT/RUT line (lineMayBeSuppliedAbroad) gets the customer's
+ * domestic defaults, a service line the customer's own. Every other customer
+ * gets the same defaults on every line.
+ */
+export function lineVatDefaults(
+  customer: Pick<VatTreatmentCustomer, 'customer_type' | 'vat_number_validated' | 'country' | 'services_supplied_abroad'>,
+  line: LineSupplyFacts,
+): LineVatDefaults {
+  const validated = customer.vat_number_validated ?? false
+  const abroad = customer.services_supplied_abroad === true && lineMayBeSuppliedAbroad(line)
+  return {
+    defaultRate: getVatRules(customer.customer_type, validated, customer.country, abroad).rate,
+    adoptableRates: getArticleVatRateAdoptionSet(customer.customer_type, validated, customer.country, abroad),
+  }
+}
+
+/**
+ * True when the customer's services are supplied abroad but this line cannot
+ * be (a goods article's line, a ROT/RUT line): the door that defaults the
+ * line's rate states lineVatDefaults().defaultRate on it, since the
+ * invoice-level default (0 %) is the services' one.
+ */
+export function lineLeavesServicesAbroad(
+  customer: Pick<VatTreatmentCustomer, 'customer_type' | 'country' | 'services_supplied_abroad'>,
+  line: LineSupplyFacts,
+): boolean {
+  return (
+    servicesSuppliedAbroadApply(customer.customer_type, customer.country, customer.services_supplied_abroad) &&
+    !lineMayBeSuppliedAbroad(line)
+  )
 }
 
 /**

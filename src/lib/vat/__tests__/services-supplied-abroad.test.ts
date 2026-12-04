@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest'
 import {
   SERVICES_SUPPLIED_ABROAD_NOT_ALLOWED_MESSAGES,
   canHoldServicesSuppliedAbroad,
+  lineMayBeSuppliedAbroad,
   livesOutsideEu,
   servicesSuppliedAbroadApply,
 } from '../services-supplied-abroad'
@@ -30,9 +31,12 @@ describe('livesOutsideEu (ML 2 kap. 21-22 §§)', () => {
     }
   })
 
-  it('is false for Monaco and the Isle of Man, which 21 § equates with the EU', () => {
+  it('is false for Monaco, treated as France (2 kap. 23 § 1 p.)', () => {
     expect(livesOutsideEu('MC')).toBe(false)
-    expect(livesOutsideEu('IM')).toBe(false)
+  })
+
+  it('is true for the Isle of Man, treated as the United Kingdom (2 kap. 23 § 2 p.)', () => {
+    expect(livesOutsideEu('IM')).toBe(true)
   })
 
   it('is false when the country is unknown, so the rule falls back to Swedish VAT', () => {
@@ -66,8 +70,23 @@ describe('servicesSuppliedAbroadApply', () => {
 
   it('does not apply on a card that states it but cannot hold it', () => {
     expect(servicesSuppliedAbroadApply('individual', 'DE', true)).toBe(false)
-    expect(servicesSuppliedAbroadApply('individual', 'IM', true)).toBe(false)
+    expect(servicesSuppliedAbroadApply('individual', 'MC', true)).toBe(false)
     expect(servicesSuppliedAbroadApply('non_eu_business', 'US', true)).toBe(false)
+  })
+})
+
+describe('lineMayBeSuppliedAbroad', () => {
+  it('holds for a service line: no article, or a tjänst article', () => {
+    expect(lineMayBeSuppliedAbroad({})).toBe(true)
+    expect(lineMayBeSuppliedAbroad({ article_type: null, deduction_type: null })).toBe(true)
+    expect(lineMayBeSuppliedAbroad({ article_type: 'tjanst' })).toBe(true)
+  })
+
+  it('never holds for goods (10 kap. 64 § is the goods rule) or ROT/RUT work (6 kap. 38 §)', () => {
+    expect(lineMayBeSuppliedAbroad({ article_type: 'vara' })).toBe(false)
+    for (const deduction of ['rot', 'rut', 'gron_teknik']) {
+      expect(lineMayBeSuppliedAbroad({ article_type: 'tjanst', deduction_type: deduction }), deduction).toBe(false)
+    }
   })
 })
 

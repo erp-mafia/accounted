@@ -249,7 +249,8 @@ import {
   explainVatTreatment,
   getVatRules,
   getPermittedVatRates,
-  getArticleVatRateAdoptionSet,
+  lineLeavesServicesAbroad,
+  lineVatDefaults,
   type InvoiceVatWarning,
 } from '@/lib/invoices/vat-rules'
 import { DEDUCTION_INVOICE_ONLY_ERROR, DEDUCTION_TYPES, isDeductionType, validateDeductionLines, GRON_TEKNIK_SERVICE_URL, type DeductionType } from '@/lib/bookkeeping/rot-rut-rules'
@@ -1034,6 +1035,9 @@ const CREATE_INVOICE_ITEM_KEYS: ReadonlySet<string> = new Set([
   'amount_only',
 ])
 
+/** The customer fields an invoice line's rate defaults read (lineVatDefaults). */
+type LineRateCustomer = Parameters<typeof lineVatDefaults>[0]
+
 type ResolvedInvoiceLine = StagedInvoiceLineInput & {
   description: string
   unit: string
@@ -1058,16 +1062,19 @@ type InvoiceLineArticle = {
  * Article prefill for one staged invoice line (web line picker parity,
  * InvoiceEditor's applyArticle): the line's own values win and the article
  * fills whatever the agent left out. The article's VAT rate is adopted ONLY
- * when it is in the customer's DEFAULT rate set (adoptableVatRates, empty for
- * a customer locked to a single rate): an article's stored rate is its
- * domestic rate, and adopting it against the wider permitted set would
- * silently put Swedish VAT on a reverse-charge or export invoice.
+ * when it is in the line's DEFAULT rate set (lineVatDefaults().adoptableRates,
+ * empty for a customer locked to a single rate): an article's stored rate is
+ * its domestic rate, and adopting it against the wider permitted set would
+ * silently put Swedish VAT on a reverse-charge or export invoice. To a
+ * customer whose services are supplied abroad (ML 6 kap. 58-59 §§), a goods
+ * article's line or a ROT/RUT line is not a service supplied abroad: it
+ * takes the article's rate or the domestic default, stated on the line.
  */
 function resolveInvoiceLineFromArticle(
   item: StagedInvoiceLineInput,
   article: InvoiceLineArticle | undefined,
   currency: string,
-  adoptableVatRates: ReadonlySet<number>,
+  rateCustomer: LineRateCustomer,
   index: number,
   language: DocumentLanguage,
 ): ResolvedInvoiceLine {
@@ -1159,14 +1166,22 @@ function resolveInvoiceLineFromArticle(
     unitPrice = article.price_excl_vat
   }
   if (unitPrice == null) throw badArgument(`items.${index}.unit_price`, `Item ${lineNo}: unit_price is required (or set article_id)`)
+  const supply = { article_type: article?.type ?? null, deduction_type: item.deduction_type ?? null }
+  const lineDefaults = lineVatDefaults(rateCustomer, supply)
+  const vatRate =
+    item.vat_rate != null
+      ? undefined
+      : article?.vat_rate != null && lineDefaults.adoptableRates.has(article.vat_rate)
+        ? article.vat_rate
+        : lineLeavesServicesAbroad(rateCustomer, supply)
+          ? lineDefaults.defaultRate
+          : undefined
   return {
     ...item,
     description,
     unit,
     unit_price: unitPrice,
-    ...(item.vat_rate == null && article?.vat_rate != null && adoptableVatRates.has(article.vat_rate)
-      ? { vat_rate: article.vat_rate }
-      : {}),
+    ...(vatRate !== undefined ? { vat_rate: vatRate } : {}),
     ...(item.revenue_account == null && article?.revenue_account ? { revenue_account: article.revenue_account } : {}),
   }
 }
@@ -11691,7 +11706,7 @@ export const tools: McpTool[] = [
       // customer locked to a single rate (foreign business 0%) adopts nothing.
       // The builder below gates on the PERMITTED set: adoption and validation
       // are deliberately different sets.
-      const adoptableVatRates = getArticleVatRateAdoptionSet(customer.customer_type, customer.vat_number_validated, customer.country, customer.services_supplied_abroad)
+      // Per line: lineVatDefaults inside resolveInvoiceLineFromArticle.
 
       // Article prefill (web line picker parity): the line's own values win,
       // the referenced article fills whatever the agent left out.
@@ -11712,7 +11727,7 @@ export const tools: McpTool[] = [
           item,
           item.article_id ? articlesById.get(item.article_id) : undefined,
           currency,
-          adoptableVatRates,
+          customer,
           i,
           documentLanguageOf(customer),
         ),
@@ -12084,13 +12099,12 @@ export const tools: McpTool[] = [
       // Article prefill with the same rules as gnubok_create_invoice: the
       // line's own values win, the article fills the rest, and its VAT rate
       // is adopted only inside the customer's default rate set.
-      const adoptableVatRates = getArticleVatRateAdoptionSet(customer.customer_type, customer.vat_number_validated, customer.country, customer.services_supplied_abroad)
       const articleIds = Array.from(new Set(rawItems.map((i) => i.article_id).filter((a): a is string => !!a)))
       const articlesById = new Map<string, InvoiceLineArticle>()
       if (articleIds.length > 0) {
         const { data: articleRows, error: articleError } = await supabase
           .from('articles')
-          .select('id, name, name_en, unit, price_excl_vat, vat_rate, revenue_account, currency, active')
+          .select('id, name, name_en, unit, price_excl_vat, vat_rate, revenue_account, currency, active, type')
           .eq('company_id', companyId)
           .in('id', articleIds)
         if (articleError) throw dbError(articleError)
@@ -12101,7 +12115,7 @@ export const tools: McpTool[] = [
           item,
           item.article_id ? articlesById.get(item.article_id) : undefined,
           currency,
-          adoptableVatRates,
+          customer,
           i,
           documentLanguageOf(customer),
         ),
@@ -27572,8 +27586,6 @@ export const tools: McpTool[] = [
 
         const vatRules = getVatRules(customer.customer_type, customer.vat_number_validated, customer.country, customer.services_supplied_abroad)
         defaultVatRate = vatRules.rate
-        const adoptableVatRates = getArticleVatRateAdoptionSet(customer.customer_type, customer.vat_number_validated, customer.country, customer.services_supplied_abroad)
-
         const articleIds = Array.from(new Set(rawItems.map((i) => i.article_id).filter((a): a is string => !!a)))
         const articlesById = new Map<string, InvoiceLineArticle>()
         if (articleIds.length > 0) {
@@ -27591,7 +27603,7 @@ export const tools: McpTool[] = [
             item,
             item.article_id ? articlesById.get(item.article_id) : undefined,
             currency,
-            adoptableVatRates,
+            customer,
             i,
             documentLanguageOf(customer),
           ),

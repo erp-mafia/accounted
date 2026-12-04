@@ -3738,7 +3738,7 @@
     "peppol_id_label": "Peppol id",
     "peppol_id_hint": "Used instead of the organisation number, e.g. 0088:7300010000001",
     "services_abroad_label": "Services without Swedish VAT (ML 6 kap. 58-59 §§)",
-    "services_abroad_hint": "For the services in ML 6 kap. 59 §, such as advice, consulting, legal and audit work, advertising, licences and data processing, sold to a private person living outside the EU. The invoice gets 0 % VAT and the sale goes in box 40. Not for a service used in Sweden.",
+    "services_abroad_hint": "For the services in ML 6 kap. 59 §, such as advice, consulting, legal and audit work, advertising, licences and data processing, sold to a private person living outside the EU. The services on the invoice get 0 % VAT and the sale goes in box 40. Not for a service used in Sweden.",
     "notes_label": "Notes",
     "notes_placeholder": "Internal notes about the customer...",
     "submit_save": "Save customer",

@@ -166,7 +166,7 @@ Creates a new customer for the company. Requires Idempotency-Key (UUID). Support
 - An individual has no org number: an org_number on customer_type=individual that is not a personnummer is a 400. Leave it empty, or use customer_type=swedish_business for a business.
 - If default_payment_terms is omitted, it defaults to the company setting invoice_default_days, falling back to 30.
 - VIES validation runs only on commit. Dry-run skips the external call and leaves vat_number_validated=false in the preview.
-- services_supplied_abroad (ML 6 kap. 58-59 §§) is accepted only on customer_type=individual with a country outside the EU (Monaco and the Isle of Man count as the EU); anything else is a 400. Set it only for services ML 6 kap. 59 § lists that are not used in Sweden: invoices to the customer then default to 0 % without Swedish VAT (ruta 40).
+- services_supplied_abroad (ML 6 kap. 58-59 §§) is accepted only on customer_type=individual with a country outside the EU (Monaco counts as the EU; the Isle of Man, treated as the United Kingdom, does not); anything else is a 400. Set it only for services ML 6 kap. 59 § lists that are not used in Sweden: invoices to the customer then default service lines to 0 % without Swedish VAT (ruta 40), while a goods article line or a ROT/RUT line takes the domestic rate.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|

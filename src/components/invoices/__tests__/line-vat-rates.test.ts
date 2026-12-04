@@ -12,9 +12,14 @@
 import { describe, it, expect } from 'vitest'
 import {
   FALLBACK_VAT_RATE,
+  articleLineRate,
+  lineArticleType,
   planCustomerSwitchVatSnap,
   planVatPlanSnap,
+  rateForArticlePick,
+  rateForLineFactsChange,
   resolveLineVatRates,
+  resolveLineVatRatesFor,
 } from '@/components/invoices/line-vat-rates'
 
 const swedish = { customer_type: 'swedish_business' as const, vat_number_validated: false }
@@ -247,3 +252,141 @@ describe('planVatPlanSnap', () => {
 
 // The "Swedish VAT to a foreign business" sentence moved to
 // explainVatTreatment() (lib/invoices/__tests__/vat-rules.test.ts).
+
+describe('services supplied abroad (ML 6 kap. 58-59 §§): goods and ROT/RUT lines keep the domestic plan', () => {
+  const abroad = {
+    customer_type: 'individual' as const,
+    vat_number_validated: false,
+    country: 'US',
+    services_supplied_abroad: true,
+  }
+
+  it('marks the customer plan as the services one, 0 % by default', () => {
+    const plan = resolveLineVatRates(abroad)
+    expect(plan.servicesAbroad).toBe(true)
+    expect(plan.defaultRate).toBe(0)
+    expect(resolveLineVatRates(swedish).servicesAbroad).toBe(false)
+  })
+
+  it('gives a service line the customer plan and a goods or ROT/RUT line the domestic one', () => {
+    expect(resolveLineVatRatesFor(abroad, null, {}).defaultRate).toBe(0)
+    expect(resolveLineVatRatesFor(abroad, null, { article_type: 'tjanst' }).defaultRate).toBe(0)
+    const goods = resolveLineVatRatesFor(abroad, null, { article_type: 'vara' })
+    expect(goods.defaultRate).toBe(25)
+    expect(goods.hasSingleDefault).toBe(false)
+    expect(goods.defaultRates.map((r) => r.rate)).toEqual([25, 12, 6, 0])
+    expect(resolveLineVatRatesFor(abroad, null, { deduction_type: 'rut' }).defaultRate).toBe(25)
+    // Any other customer: the same plan on every line.
+    expect(resolveLineVatRatesFor(swedish, null, { article_type: 'vara' })).toEqual(resolveLineVatRates(swedish))
+  })
+
+  it('leaves goods and ROT/RUT lines on their rate when the switch goes to such a customer', () => {
+    const snaps = planVatPlanSnap({
+      items: [
+        { vat_rate: 25 },
+        { vat_rate: 25, article_type: 'vara' },
+        { vat_rate: 25, deduction_type: 'rot' },
+        { vat_rate: 25, article_type: 'tjanst' },
+      ],
+      previousDefaultRate: 25,
+      next: resolveLineVatRates(abroad),
+    })
+    expect(snaps).toEqual([
+      { index: 0, rate: 0 },
+      { index: 3, rate: 0 },
+    ])
+  })
+
+  it('moves every line still on the services default back when the switch leaves', () => {
+    const snaps = planVatPlanSnap({
+      items: [{ vat_rate: 0 }, { vat_rate: 25, article_type: 'vara' }],
+      previousDefaultRate: 0,
+      previous: resolveLineVatRates(abroad),
+      next: resolveLineVatRates(swedish),
+    })
+    expect(snaps).toEqual([{ index: 0, rate: 25 }])
+  })
+
+  it('moves a goods or ROT/RUT line from 0 % to 25 % on a switch from a business outside the EU', () => {
+    const exportBusiness = { customer_type: 'non_eu_business' as const, vat_number_validated: false, country: 'US' }
+    const snaps = planVatPlanSnap({
+      items: [
+        { vat_rate: 0 },
+        { vat_rate: 0, article_type: 'vara' },
+        { vat_rate: 0, deduction_type: 'rut' },
+        { vat_rate: 12, article_type: 'vara' },
+      ],
+      previousDefaultRate: 0,
+      previous: resolveLineVatRates(exportBusiness),
+      next: resolveLineVatRates(abroad),
+    })
+    // The service stays on 0 %, a rate the user chose stays too.
+    expect(snaps).toEqual([
+      { index: 1, rate: 25 },
+      { index: 2, rate: 25 },
+    ])
+  })
+
+  it('picks an article onto a line by the line plan, both ways', () => {
+    const pick = (before: object, article: object) =>
+      rateForArticlePick({ customer: abroad, override: null, before, article })
+    // A service line on 0 % gets a goods article: the article's own rate.
+    expect(pick({ vat_rate: 0 }, { article_type: 'vara', vat_rate: 12 })).toBe(12)
+    // A goods article without a usable rate: the domestic default.
+    expect(pick({ vat_rate: 0 }, { article_type: 'vara', vat_rate: null })).toBe(25)
+    // A goods line on 25 % swapped to a service article: back to 0 %.
+    expect(pick({ article_type: 'vara', vat_rate: 25 }, { article_type: 'tjanst', vat_rate: 25 })).toBe(0)
+    // A goods line on its article's 12 % is not on the default: the rate stays.
+    expect(pick({ article_type: 'vara', vat_rate: 12 }, { article_type: 'tjanst', vat_rate: 25 })).toBeNull()
+    // A service swapped to another service: nothing to change.
+    expect(pick({ vat_rate: 0 }, { article_type: 'tjanst', vat_rate: 25 })).toBeNull()
+    // Any other customer: the article's rate when it is a default, as before.
+    expect(rateForArticlePick({ customer: swedish, override: null, before: { vat_rate: 25 }, article: { article_type: 'vara', vat_rate: 6 } })).toBe(6)
+    expect(rateForArticlePick({ customer: swedish, override: null, before: { vat_rate: 25 }, article: { article_type: 'tjanst', vat_rate: null } })).toBeNull()
+  })
+
+  it('counts a line whose article the list does not hold as goods, so a switch moves it off 0 %', () => {
+    const held = [{ id: 'service', type: 'tjanst' as const }]
+    expect(lineArticleType(null, held)).toBeNull()
+    expect(lineArticleType('service', held)).toBe('tjanst')
+    // An inactive article is not in the list the forms load.
+    expect(lineArticleType('inactive-goods', held)).toBe('vara')
+
+    const exportBusiness = { customer_type: 'non_eu_business' as const, vat_number_validated: false, country: 'US' }
+    const snaps = planCustomerSwitchVatSnap({
+      items: [
+        { vat_rate: 0, article_type: lineArticleType('service', held) },
+        { vat_rate: 0, article_type: lineArticleType('inactive-goods', held) },
+      ],
+      previousDefaultRate: 0,
+      nextDefaultRate: 0,
+      previous: resolveLineVatRates(exportBusiness),
+      next: resolveLineVatRates(abroad),
+    })
+    expect(snaps).toEqual([{ index: 1, rate: 25 }])
+  })
+
+  it('moves a service line with a ROT/RUT deduction to 25 % and back when the deduction is removed', () => {
+    const change = (before: object, after: object, customer: Parameters<typeof resolveLineVatRates>[0] = abroad) =>
+      rateForLineFactsChange({ customer, override: null, before, after })
+    // Adding RUT to a service line on 0 %: the domestic default.
+    expect(change({ vat_rate: 0 }, { deduction_type: 'rut' })).toBe(25)
+    // Removing it again: back to the services' 0 %.
+    expect(change({ deduction_type: 'rut', vat_rate: 25 }, { deduction_type: null })).toBe(0)
+    // A rate the user chose stays, both ways.
+    expect(change({ deduction_type: 'rut', vat_rate: 12 }, { deduction_type: null })).toBeNull()
+    expect(change({ vat_rate: 12 }, { deduction_type: 'rot' })).toBeNull()
+    // ROT to RUT, or a goods line: the same default, nothing moves.
+    expect(change({ deduction_type: 'rot', vat_rate: 25 }, { deduction_type: 'rut' })).toBeNull()
+    expect(change({ article_type: 'vara', vat_rate: 25 }, { article_type: 'vara', deduction_type: 'rot' })).toBeNull()
+    // Any other customer: one default, nothing moves.
+    expect(change({ deduction_type: 'rut', vat_rate: 25 }, { deduction_type: null }, swedish)).toBeNull()
+  })
+
+  it("starts a new article line on the line plan's rate", () => {
+    expect(articleLineRate(abroad, null, { article_type: 'vara', vat_rate: 12 })).toBe(12)
+    expect(articleLineRate(abroad, null, { article_type: 'tjanst', vat_rate: 25 })).toBe(0)
+    expect(articleLineRate(abroad, null, { article_type: 'vara', vat_rate: null })).toBe(25)
+    expect(articleLineRate(swedish, null, { article_type: 'tjanst', vat_rate: 12 })).toBe(12)
+  })
+})

@@ -1713,7 +1713,7 @@ const CustomerServicesSuppliedAbroadSchema = z
   .boolean()
   .optional()
   .describe(
-    'Services supplied abroad (ML 6 kap. 58-59 §§): true when this individual customer lives outside the EU and buys services listed in ML 6 kap. 59 § (advice and consulting, legal and audit work, engineering, advertising, licences, data processing and information, staffing, hire of movable goods other than vehicles) that are not used in Sweden. Its invoices then default to 0 % without Swedish VAT (treatment export, ruta 40) and print the ML 6 kap. 58-59 §§ notice; a line can still carry a Swedish rate for a service the paragraph does not list. Only for customer_type individual with a country outside the EU, else 400. Default false.',
+    'Services supplied abroad (ML 6 kap. 58-59 §§): true when this individual customer lives outside the EU and buys services listed in ML 6 kap. 59 § (advice and consulting, legal and audit work, engineering, advertising, licences, data processing and information, staffing, hire of movable goods other than any kind of means of transport) that are not used in Sweden. Its invoices then default service lines to 0 % without Swedish VAT (treatment export, ruta 40) and print the ML 6 kap. 58-59 §§ notice; a line of a goods article (type vara) and a ROT, RUT or grön teknik line take the domestic rate, and any line can still state a Swedish rate for a service the paragraph does not list. Only for customer_type individual with a country outside the EU, else 400. Default false.',
   )
 
 export const CreateCustomerSchema = z.object({
