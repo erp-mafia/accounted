@@ -211,6 +211,16 @@ describe('PUT /api/supplier-invoices/[id]', () => {
     expect(updatePayloads[0]).toEqual({ notes: 'Betalas via autogiro' })
   })
 
+  it('clears the note with an empty one, as the note field on the invoice page sends it', async () => {
+    singleResults.push(existingRow({ status: 'registered', due_date: FUTURE, notes: 'Påminnelse' }))
+    singleResults.push({ data: { id: 'si-1', status: 'registered', notes: '' }, error: null })
+
+    const response = await putRequest({ notes: '' })
+
+    expect(response.status).toBe(200)
+    expect(updatePayloads[0]).toEqual({ notes: '' })
+  })
+
   it('keeps a still-past-due invoice on overdue when only metadata changes', async () => {
     singleResults.push(existingRow({ status: 'overdue', due_date: PAST }))
     singleResults.push({ data: { id: 'si-1', status: 'overdue' }, error: null })

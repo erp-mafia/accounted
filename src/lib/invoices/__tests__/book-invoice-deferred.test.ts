@@ -222,6 +222,32 @@ describe('bookInvoiceDeferred', () => {
     expect(mockLinkToJournalEntry).not.toHaveBeenCalled()
   })
 
+  // "Mejla fakturan": a render emailed after the invoice was marked sent by
+  // hand is a copy, never the issued file the verifikat takes.
+  it('links no copy emailed after the invoice was marked sent by hand', async () => {
+    const invoice = makeSentInvoice()
+    mockCreateInvoiceJournalEntry.mockResolvedValue({ id: 'je-1' })
+    enqueue({ data: { ...invoice, journal_entry_id: 'je-1' }, error: null }) // CAS link
+    enqueue({
+      data: [
+        { ...sentDelivery('fresh-render', '2026-11-27T10:00:00+00:00'), created_at: '2026-11-27T09:59:58+00:00' },
+        {
+          id: 'delivery-mark',
+          status: 'marked_sent',
+          document_attachment_id: null,
+          sent_at: '2026-11-26T09:00:00+00:00',
+          created_at: '2026-11-26T09:00:00+00:00',
+        },
+      ],
+      error: null,
+    })
+
+    const result = await book(invoice)
+
+    expect(result).toEqual(expect.objectContaining({ ok: true, warnings: [] }))
+    expect(mockLinkToJournalEntry).not.toHaveBeenCalled()
+  })
+
   it('returns INVOICE_BOOK_NO_FISCAL_PERIOD when no period covers the date', async () => {
     mockCreateInvoiceJournalEntry.mockResolvedValue(null)
 

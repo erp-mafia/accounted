@@ -41,6 +41,7 @@ import {
   firstRunDateOnOrAfter,
   parseIsoDate,
   projectRunDates,
+  runDateAfterEnd,
   runDateMatchesDayOfMonth,
 } from '@/lib/invoices/recurring-run-date'
 import {
@@ -228,6 +229,8 @@ function NewRecurringScheduleForm({
         notes: z.string().optional(),
         // '' = no period (the date input's empty value).
         period_start: z.union([z.literal(''), z.string().regex(ISO_DATE_RE)]),
+        // '' = no end. The last day a run may create an invoice.
+        end_date: z.union([z.literal(''), z.string().regex(ISO_DATE_RE)]),
         items: z.array(itemSchema).min(1, t('validation_min_one_row')),
       })
       .superRefine((data, ctx) => {
@@ -249,6 +252,16 @@ function NewRecurringScheduleForm({
           })
         }
         if (!ISO_DATE_RE.test(data.run_date)) return
+        // Mirrors the API: an active schedule may not end before its next
+        // run, a new one not before its first (a paused one may keep a past
+        // end date: it is not running).
+        if ((!schedule || schedule.status === 'active') && runDateAfterEnd(data.run_date, data.end_date)) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['end_date'],
+            message: t('validation_end_date_before_run'),
+          })
+        }
         // Mirrors the API: the date must sit on the schedule grid for the
         // chosen day (the field syncs with day_of_month, so this only fires
         // on a hand-typed mismatch), and it may not be in the past. An edit
@@ -311,6 +324,7 @@ function NewRecurringScheduleForm({
           our_reference: schedule.our_reference ?? undefined,
           notes: schedule.notes ?? undefined,
           period_start: schedule.period_start ?? '',
+          end_date: schedule.end_date ?? '',
           items:
             schedule.items && schedule.items.length > 0
               ? [...schedule.items]
@@ -340,6 +354,7 @@ function NewRecurringScheduleForm({
           currency: 'SEK',
           auto_send: false,
           period_start: '',
+          end_date: '',
           items: [{ line_type: 'product' as const, description: '', quantity: 1, unit: 'st', unit_price: 0, vat_rate: null }],
         },
   })
@@ -349,10 +364,15 @@ function NewRecurringScheduleForm({
   async function onSubmit(data: FormData) {
     setIsSubmitting(true)
     try {
-      const { run_date, period_start, ...restFields } = data
+      const { run_date, period_start, end_date, ...restFields } = data
       // default_dimensions replaces the stored bag, so it is always sent (the
       // state starts from the stored one, making an untouched save a no-op).
-      const rest = { ...restFields, period_start: period_start || null, default_dimensions: defaultDims }
+      const rest = {
+        ...restFields,
+        period_start: period_start || null,
+        end_date: end_date || null,
+        default_dimensions: defaultDims,
+      }
       // Create: the chosen date is the first run. Edit: only send it when the
       // user re-phased the schedule (a different month/year than the stored
       // date aligned to the chosen day), so an unrelated edit, a day-only
@@ -410,6 +430,7 @@ function NewRecurringScheduleForm({
   const watchDay = watch('day_of_month')
   const watchInterval = watch('interval_months')
   const watchRunDate = watch('run_date')
+  const watchEndDate = watch('end_date')
   // The month (yyyy-mm) last picked in the date field. Create mode derives
   // the date from it rather than from the current date value, so typing
   // "25" one digit at a time cannot ratchet the month forward via day 2.
@@ -441,7 +462,9 @@ function NewRecurringScheduleForm({
   }, [watchDay, setValue])
   const upcomingRuns =
     Number.isInteger(watchDay) && watchInterval >= 1
-      ? projectRunDates(watchRunDate, watchDay, watchInterval, 4).slice(1)
+      ? projectRunDates(watchRunDate, watchDay, watchInterval, 4)
+          .slice(1)
+          .filter((run) => !runDateAfterEnd(run, watchEndDate))
       : []
   // Automatic sending requires a customer email; without one the cron would
   // just produce a monthly draft + warning. Block it at the source.
@@ -668,6 +691,21 @@ function NewRecurringScheduleForm({
                     ? t('upcoming_runs', { dates: upcomingRuns.map((d) => formatDate(d)).join(', ') })
                     : t('run_date_hint')}
                 </p>
+              )}
+            </div>
+            <div>
+              <Label htmlFor="end_date">{t('end_date_label')}</Label>
+              <Input
+                id="end_date"
+                type="date"
+                className="tabular-nums"
+                min={!schedule || schedule.status === 'active' ? watchRunDate || undefined : undefined}
+                {...register('end_date')}
+              />
+              {errors.end_date ? (
+                <p className="text-sm text-destructive mt-1">{errors.end_date.message}</p>
+              ) : (
+                <p className="text-xs text-muted-foreground mt-1">{t('end_date_hint')}</p>
               )}
             </div>
             <div>

@@ -10,8 +10,10 @@ import { CAPABILITY } from '@/lib/entitlements/keys'
 /**
  * POST /api/invoices/[id]/resend (crm#1339)
  *
- * "Skicka igen": emails an issued, unpaid invoice to the customer again with
- * the exact PDF they were first sent, marked as a copy. Not a reminder and
+ * "Skicka igen": emails an issued, unpaid invoice to the customer again,
+ * marked as a copy: with the exact PDF they were first sent, or, for an
+ * invoice never emailed from here (marked sent by hand), with the PDF the
+ * download gives, rendered now (pdf_source says which). Not a reminder and
  * not a new issue: the invoice, its verifikat and its status are untouched,
  * and the send is recorded in the delivery history. The rules live in
  * resendInvoiceEmail (lib/invoices/resend-invoice.ts).
@@ -56,6 +58,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
         data: {
           delivery_id: result.deliveryId,
           recipient_counts: result.recipientCounts,
+          pdf_source: result.pdfSource,
           ...(result.trackingWarning ? { tracking_warning: result.trackingWarning } : {}),
         },
       },

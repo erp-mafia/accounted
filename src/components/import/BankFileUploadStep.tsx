@@ -37,6 +37,7 @@ const FORMAT_NAMES: Record<string, string> = {
   wise: 'Wise',
   mynt: 'Mynt',
   paypal: 'PayPal',
+  pleo: 'Pleo',
   generic_csv: 'CSV (manuell mappning)',
   camt053: 'ISO 20022 camt.053',
 }
@@ -57,6 +58,7 @@ const EXPORT_PATH_KEYS: Partial<Record<BankFileFormatId, string>> = {
   northmill: 'bank_export_northmill',
   mynt: 'bank_export_mynt',
   paypal: 'bank_export_paypal',
+  pleo: 'bank_export_pleo',
 }
 
 interface BankFileUploadStepProps {
@@ -147,6 +149,7 @@ export default function BankFileUploadStep({
                   <SelectItem value="wise_statement">{t('bank_format_wise_statement')}</SelectItem>
                   <SelectItem value="mynt">Mynt</SelectItem>
                   <SelectItem value="paypal">PayPal</SelectItem>
+                  <SelectItem value="pleo">Pleo</SelectItem>
                   <SelectItem value="camt053">ISO 20022 camt.053 (XML)</SelectItem>
                   <SelectItem value="generic_csv">{t('bank_format_generic_csv')}</SelectItem>
                 </SelectContent>

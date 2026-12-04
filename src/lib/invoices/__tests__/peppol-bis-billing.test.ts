@@ -171,6 +171,20 @@ describe('generatePeppolBisBillingInvoice', () => {
     expect(result.xml).toContain('<cbc:InvoicedQuantity unitCode="HUR">2</cbc:InvoicedQuantity>')
   })
 
+  // amount_only changes what the PDF prints, nothing else: the e-invoice
+  // still carries the row as one unit at its price.
+  it('sends a row that prints its amount only exactly as the same row without the mark', () => {
+    const plain = generatePeppolBisBillingInvoice(makeValidInput())
+    const input = makeValidInput()
+    input.items[1] = { ...input.items[1]!, amount_only: true }
+    const marked = generatePeppolBisBillingInvoice(input)
+
+    expect(plain.ok && marked.ok).toBe(true)
+    if (!plain.ok || !marked.ok) return
+    expect(marked.xml).toBe(plain.xml)
+    expect(marked.xml).toContain('<cbc:InvoicedQuantity unitCode="EA">1</cbc:InvoicedQuantity>')
+  })
+
   it('carries a deduction as a negative quantity and an information row as 0 x 0 (#3553)', () => {
     const input = makeValidInput()
     input.items = [

@@ -13,10 +13,13 @@
  *      that same company (so the code pays to the account the page prints);
  *   3. the QR image: a PNG data URL for Swish and the payment link, a vector
  *      path for the bank-app code, each with a quiet zone of 4 modules;
- *   4. renderToBuffer(InvoicePDF(...)), and once more when a long fine
+ *   4. the invoice's project row (lib/invoices/pdf-project.ts), when the
+ *      company prints it;
+ *   5. renderToBuffer(InvoicePDF(...)), and once more when a long fine
  *      print pushed the payment area off the page the summary ends on (see
  *      renderInvoiceDocument).
  */
+import type { SupabaseClient } from '@supabase/supabase-js'
 import type { InvoicePDFProps, InvoicePdfInvoice, InvoicePdfPlacement } from '@/lib/invoices/pdf-template'
 import {
   resolveInvoicePaymentQr,
@@ -25,6 +28,7 @@ import {
 } from '@/lib/invoices/payment-qr'
 import { BANK_PAYMENT_QR_QUIET_ZONE, bankPaymentQrSymbol } from '@/lib/invoices/bank-payment-qr'
 import { invoiceRequiresPaymentAccount } from '@/lib/cash-accounts/invoice-payment-accounts'
+import { resolveInvoicePdfProject } from '@/lib/invoices/pdf-project'
 import { createLogger } from '@/lib/logger'
 import type { CompanySettings, Customer, InvoiceItem, InvoicePaymentAccount } from '@/types'
 
@@ -34,6 +38,16 @@ const log = createLogger('invoice.payment-qr')
 const PAYMENT_QR_PNG_WIDTH_PX = 300
 
 export interface RenderInvoicePdfInput {
+  /**
+   * The caller's client, for the reads the page needs beyond the rows it
+   * passes: the project's name from the dimension register.
+   */
+  supabase: SupabaseClient
+  /**
+   * The invoice's company, for the same reads. Passed explicitly: the v1
+   * column lists leave invoices.company_id out of the row.
+   */
+  companyId: string
   invoice: InvoicePdfInvoice
   customer: Customer
   items: InvoiceItem[]
@@ -139,6 +153,7 @@ export async function renderInvoicePdfBuffer(input: RenderInvoicePdfInput): Prom
   // The template's own language rule, so the code's reference matches the page.
   const lang = input.language ?? customer?.language ?? 'sv'
   const paymentQr = resolveInvoicePaymentQr({ invoice, company, customer, lang })
+  const project = await resolveInvoicePdfProject(input.supabase, input.companyId, invoice, company)
   const { buffer } = await renderInvoiceDocument({
     invoice,
     customer,
@@ -149,6 +164,7 @@ export async function renderInvoicePdfBuffer(input: RenderInvoicePdfInput): Prom
     language: input.language,
     branding,
     paymentQr: await buildInvoicePaymentQrImage(paymentQr),
+    project,
   })
   return { buffer, paymentQr, pageCount: countPdfPages(buffer) }
 }

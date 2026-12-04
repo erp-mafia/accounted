@@ -213,6 +213,30 @@ describe('PATCH /api/invoices/recurring/[id] reactivation', () => {
     expect(status).toBe(404)
   })
 
+  it('refuses reactivating a schedule whose next run would fall after its end date', async () => {
+    scheduleRow = { next_run_date: '2026-07-05', day_of_month: 5, status: 'paused', end_date: '2026-07-31' }
+
+    const res = await PATCH(patchReq({ status: 'active' }), params)
+    const { status, body } = await parseJsonResponse<{ type: string; error: string }>(res)
+    expect(status).toBe(400)
+    expect(body.type).toBe('validation_error')
+    expect(body.error).toMatch(/end_date/)
+    expect(updatePayloads).toHaveLength(0)
+  })
+
+  it('refuses an end date before the next run of an active schedule, and saves one on the run date itself', async () => {
+    // The end-date-only change reads the stored row through maybeSingle.
+    customerRow = { status: 'active', next_run_date: '2026-08-06', end_date: null }
+
+    const refused = await PATCH(patchReq({ end_date: '2026-08-05' }), params)
+    expect(refused.status).toBe(400)
+    expect(updatePayloads).toHaveLength(0)
+
+    const saved = await PATCH(patchReq({ end_date: '2026-08-06' }), params)
+    expect(saved.status).toBe(200)
+    expect(updatePayloads).toEqual([{ end_date: '2026-08-06' }])
+  })
+
   it('does not touch next_run_date or warning when pausing', async () => {
     scheduleRow = { next_run_date: '2026-07-05', day_of_month: 5 }
 

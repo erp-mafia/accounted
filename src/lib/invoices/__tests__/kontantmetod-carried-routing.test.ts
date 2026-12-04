@@ -15,7 +15,7 @@ vi.mock('@/lib/invoices/payment-date', () => ({ futurePaymentDateRefusal: () => 
 // Whether a credit note is active: mocked so it takes no slot in the Supabase
 // mock; the read is pinned by lib/invoices/__tests__/active-credit-note.test.ts.
 const { mockHasActiveCreditNote } = vi.hoisted(() => ({ mockHasActiveCreditNote: vi.fn(async (..._args: unknown[]) => false) }))
-vi.mock('@/lib/invoices/active-credit-note', () => ({ invoiceHasActiveCreditNote: mockHasActiveCreditNote }))
+vi.mock('@/lib/invoices/active-credit-note', () => ({ invoiceCreditedInFull: mockHasActiveCreditNote }))
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Invoice } from '@/types'
 import { createQueuedMockSupabase, makeInvoice } from '@/tests/helpers'

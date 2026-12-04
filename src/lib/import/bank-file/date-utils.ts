@@ -77,3 +77,26 @@ export function normalizeDate(raw: string | undefined | null, hint?: string): st
   const dd = String(day).padStart(2, '0')
   return `${year}-${mm}-${dd}`
 }
+
+const SLASH_DATE = /^(\d{1,2})\/(\d{1,2})\/\d{4}$/
+
+/**
+ * Whether a file's slash dates put the month first. The dates decide when one
+ * has a part above 12; otherwise the order the format writes by default.
+ * `ambiguous`: undecided, and some date reads as two different days.
+ */
+export function slashDateOrder(cells: string[], dayFirstByDefault: boolean): { monthFirst: boolean; ambiguous: boolean } {
+  let dayFirst = false
+  let monthFirst = false
+  let twoWays = false
+  for (const cell of cells) {
+    const match = SLASH_DATE.exec(cell)
+    if (!match) continue
+    const [first, second] = [Number(match[1]), Number(match[2])]
+    if (first > 12) dayFirst = true
+    if (second > 12) monthFirst = true
+    if (first <= 12 && second <= 12 && first !== second) twoWays = true
+  }
+  if (monthFirst !== dayFirst) return { monthFirst, ambiguous: false }
+  return { monthFirst: !dayFirstByDefault, ambiguous: twoWays }
+}

@@ -154,12 +154,17 @@ export const INVOICER_ROUTES: Readonly<Record<string, InvoicerRouteAccess>> = {
   'GET /api/invoices/[id]/pdf': 'scoped',
   'POST /api/invoices/preview-pdf': 'scoped',
   'POST /api/invoices/preview-email': 'scoped',
+  // The send dialog's subject and message of a saved document.
+  'GET /api/invoices/[id]/preview-email': 'scoped',
   'GET /api/invoices/next-number': 'scoped',
   'GET /api/customers': 'session',
   'POST /api/customers': 'scoped',
   'GET /api/customers/[id]': 'session',
   'PATCH /api/customers/[id]': 'scoped',
   'DELETE /api/customers/[id]': 'scoped',
+  // Arkivera and Återställ on the customer card, as the role edits and deletes it.
+  'POST /api/customers/[id]/archive': 'scoped',
+  'DELETE /api/customers/[id]/archive': 'scoped',
   'GET /api/articles': 'session',
   'POST /api/articles': 'scoped',
   'GET /api/articles/[id]': 'session',
@@ -219,6 +224,10 @@ export const INVOICER_API_OPERATION_ROUTES: Readonly<Record<string, string>> = {
   'invoices.underlag.list': 'GET /api/invoices/[id]/underlag',
   'invoices.underlag.attach': 'POST /api/invoices/[id]/underlag',
   'invoices.underlag.detach': 'DELETE /api/invoices/[id]/underlag/[documentId]',
+  // The files emailed with a draft invoice (the invoice page's attachments).
+  'invoices.attachments.list': 'GET /api/invoices/[id]/attachments',
+  'invoices.attachments.attach': 'POST /api/invoices/[id]/attachments',
+  'invoices.attachments.detach': 'DELETE /api/invoices/[id]/attachments/[documentId]',
   // Makulerar a quote or a proforma invoice.
   'invoices.cancel': 'POST /api/invoices/[id]/cancel',
   // Peppol: the invoice's readiness, its deliveries and sending it there.

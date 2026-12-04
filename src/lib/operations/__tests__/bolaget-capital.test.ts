@@ -3,14 +3,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('@/lib/bolaget/gate', () => ({ bolagetGate: vi.fn() }))
 vi.mock('@/lib/bolaget/capital/view', () => ({ loadCapitalView: vi.fn() }))
 vi.mock('@/lib/bolaget/capital/ku31', () => ({ loadKu31Status: vi.fn() }))
-vi.mock('@/lib/bolaget/capital/dividends', () => ({ createDividend: vi.fn(), bookDividend: vi.fn(), payDividend: vi.fn() }))
+vi.mock('@/lib/bolaget/capital/dividends', () => ({ createDividend: vi.fn(), bookDividend: vi.fn(), payDividend: vi.fn(), recordLedgerPayout: vi.fn() }))
 vi.mock('@/lib/bolaget/capital/contributions', () => ({ createShareholderContribution: vi.fn() }))
 vi.mock('@/lib/bolaget/capital/capital-changes', () => ({ createCapitalChange: vi.fn(), bookCapitalChange: vi.fn() }))
 
 import { bolagetGate } from '@/lib/bolaget/gate'
 import { loadCapitalView } from '@/lib/bolaget/capital/view'
 import { loadKu31Status } from '@/lib/bolaget/capital/ku31'
-import { bookDividend, createDividend } from '@/lib/bolaget/capital/dividends'
+import { bookDividend, createDividend, recordLedgerPayout } from '@/lib/bolaget/capital/dividends'
 import { createShareholderContribution } from '@/lib/bolaget/capital/contributions'
 import { operationForPendingType } from '../registry'
 import {
@@ -21,6 +21,7 @@ import {
   dividendsBook,
   dividendsCreate,
   dividendsPay,
+  dividendsRecordFromLedger,
   ku31StatusGet,
   shareholderContributionsCreate,
 } from '../bolaget-capital'
@@ -103,6 +104,64 @@ describe('Bolaget capital operations', () => {
     vi.mocked(createShareholderContribution).mockResolvedValueOnce({ ok: true, dryRun: true, preview: {} })
     await shareholderContributionsCreate.run(ctx, { holder_name: 'Anna Ek', promised_on: '2026-03-01', amount: 500 }, { dryRun: true })
     expect(vi.mocked(createShareholderContribution).mock.calls[0]![1]).toMatchObject({ holder: { party_id: null, name: 'Anna Ek', kind: null, org_number: null }, amount: 500 })
+  })
+
+  describe('who received a dividend already booked (dividends.record-from-ledger)', () => {
+    const PAYOUT = '33333333-3333-4333-8333-333333333333'
+    const ANNA = '44444444-4444-4444-8444-444444444444'
+    const preview = {
+      decided_on: '2026-04-30',
+      paid_on: '2026-04-30',
+      payout_entry_id: PAYOUT,
+      total_amount: 50_000,
+      voucher: 'A7',
+      decided_by: 'extra_stamma',
+      recipients: [
+        { party_id: ANNA, name: 'Anna Ek', kind: null, org_number: null, share_count: 600, amount: 30_000 },
+        { party_id: null, name: 'Bo Ek', kind: 'person', org_number: null, share_count: null, amount: 20_000 },
+      ],
+      warnings: [],
+    }
+
+    it('takes recipients by party or name only, never a personnummer, and needs the stämma', () => {
+      const input = dividendsRecordFromLedger.input
+      expect(input.safeParse({ payout_entry_id: PAYOUT, decided_by: 'extra_stamma' }).success).toBe(true)
+      expect(input.safeParse({ payout_entry_id: PAYOUT }).success).toBe(false)
+      expect(input.safeParse({ payout_entry_id: PAYOUT, decided_by: 'styrelse' }).success).toBe(false)
+      expect(input.safeParse({ payout_entry_id: PAYOUT, decided_by: 'arsstamma', recipients: [{ name: 'Bo', amount: 1, personnummer: '198001011234' }] }).success).toBe(false)
+      expect(input.safeParse({ payout_entry_id: PAYOUT, decided_by: 'arsstamma', recipients: [] }).success).toBe(false)
+    })
+
+    it('runs the ledger step behind the Bolaget gate', async () => {
+      vi.mocked(recordLedgerPayout).mockResolvedValueOnce({ ok: true, dryRun: true, preview })
+      const input = { payout_entry_id: PAYOUT, decided_by: 'extra_stamma' as const }
+      expect(await dividendsRecordFromLedger.run(ctx, input, { dryRun: true })).toEqual({ ok: true, dryRun: true, preview })
+      expect(recordLedgerPayout).toHaveBeenCalledWith(ctx, input, { dryRun: true })
+
+      vi.mocked(bolagetGate).mockResolvedValueOnce('BOLAGET_NOT_FOR_LEGAL_FORM')
+      expect(await dividendsRecordFromLedger.run(ctx, input, { dryRun: true })).toEqual({ ok: false, code: 'BOLAGET_NOT_FOR_LEGAL_FORM' })
+      expect(recordLedgerPayout).toHaveBeenCalledTimes(1)
+    })
+
+    it('stages a medium-risk proposal that names the voucher and each recipient, and pins what the card showed', () => {
+      const stage = dividendsRecordFromLedger.mcp!.stage!
+      expect(dividendsRecordFromLedger.risk).toBe('medium')
+      expect(stage.pendingType).toBe('record_ledger_dividend')
+      expect(operationForPendingType('record_ledger_dividend')).toBe(dividendsRecordFromLedger)
+      const input = { payout_entry_id: PAYOUT, decided_by: 'extra_stamma' }
+      expect(stage.title(input, preview)?.text).toBe('Utdelning som redan är bokförd, A7')
+      expect(stage.title(input)?.text).toBe('Utdelning som redan är bokförd')
+
+      const card = stage.preview!(input, preview)
+      expect(card).toMatchObject({ voucher: 'A7', decided_on: '2026-04-30', paid_on: '2026-04-30', total_amount: 50_000 })
+      expect(card.recipients).toHaveLength(2)
+      expect((card.recipients as string[])[0]).toMatch(/^Anna Ek: 30\s000\skr$/)
+
+      // The approval records the recipients the card showed, a valid input on its own.
+      const pinned = stage.pinParams!(input, preview)
+      expect(pinned).toMatchObject({ decided_on: '2026-04-30', paid_on: '2026-04-30', recipients: preview.recipients })
+      expect(dividendsRecordFromLedger.input.safeParse(pinned).success).toBe(true)
+    })
   })
 
   it('has no door for the KU31 file: no operation answers personnummer', () => {

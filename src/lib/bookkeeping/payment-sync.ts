@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
-import { invoiceCustomerOutstanding } from '@/lib/bookkeeping/customer-share'
+import { invoiceOpenAmount, type CreditNoteAgainstInvoice } from '@/lib/bookkeeping/invoice-open-amount'
 import type { JournalEntry } from '@/types'
 import { scheduleCollectionForwardDrain } from '@/lib/collections/forward-hook'
 import { isPastDue, todayIsoStockholm } from '@/lib/dates/iso'
@@ -252,7 +252,9 @@ export async function syncInvoiceStatusFromPaymentEntry(
   } else {
     const { data: customerInvoice, error: customerInvoiceError } = await supabase
       .from('invoices')
-      .select('paid_amount, total, due_date, deduction_total, deduction_reclaimed_total, credited_invoice_id')
+      .select(
+        'paid_amount, total, due_date, deduction_total, deduction_reclaimed_total, credited_invoice_id, credit_notes:invoices!credited_invoice_id(status, creation_complete, total, deduction_total)',
+      )
       .eq('id', entry.source_id)
       .eq('company_id', companyId)
       .single()
@@ -322,30 +324,47 @@ export async function syncInvoiceStatusFromPaymentEntry(
       // the customer is the customer's again: without this term a storno of
       // any payment on a reopened invoice wrote a remaining short by the
       // reclaimed share and no path could settle it (skeptic #2397 R1).
-      const { deduction_total: deductionTotal = 0, deduction_reclaimed_total: reclaimedTotal = 0 } =
-        customerInvoice as { deduction_total?: number | null; deduction_reclaimed_total?: number | null }
+      // A partial credit stays out of it: the open amount nets the active
+      // credit notes (invoice-open-amount.ts), so a storno of a payment on a
+      // partly credited invoice reopens what was paid, not the credited part.
+      const {
+        deduction_total: deductionTotal = 0,
+        deduction_reclaimed_total: reclaimedTotal = 0,
+        credit_notes: creditNotes = null,
+      } = customerInvoice as {
+        deduction_total?: number | null
+        deduction_reclaimed_total?: number | null
+        credit_notes?: CreditNoteAgainstInvoice[] | null
+      }
       const newRemaining = Math.max(
         0,
-        invoiceCustomerOutstanding(
+        invoiceOpenAmount(
           {
             total: customerInvoice.total,
             deduction_total: deductionTotal ?? 0,
             deduction_reclaimed_total: reclaimedTotal ?? 0,
           },
           safePaidAmount,
+          creditNotes,
         ),
       )
-      const revertStatus = newPaidAmount > 0
-        ? 'partially_paid'
-        : customerInvoice.due_date && isPastDue(customerInvoice.due_date, todayIsoStockholm())
-          ? 'overdue'
-          : 'sent'
+      // What is open decides, not what is paid alone: the payments left and
+      // the credit notes can still settle the invoice together (a credit
+      // issued after it was paid), and then it stays paid, paid_at kept.
+      const stillSettled = safePaidAmount > 0 && newRemaining <= 0
+      const revertStatus = stillSettled
+        ? 'paid'
+        : newPaidAmount > 0
+          ? 'partially_paid'
+          : customerInvoice.due_date && isPastDue(customerInvoice.due_date, todayIsoStockholm())
+            ? 'overdue'
+            : 'sent'
 
       const { error: customerUpdateError } = await supabase
         .from('invoices')
         .update({
           status: revertStatus,
-          paid_at: null,
+          ...(stillSettled ? {} : { paid_at: null }),
           paid_amount: safePaidAmount,
           remaining_amount: newRemaining,
         })

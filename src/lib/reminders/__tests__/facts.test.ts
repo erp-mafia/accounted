@@ -103,6 +103,7 @@ describe('loadReminderContext', () => {
       dueDate: '2026-12-02',
       remaining: 1250,
       credited: false,
+      partlyCredited: false,
       delivery: 'delivered',
       imported: false,
       autogiro: false,
@@ -124,6 +125,9 @@ describe('loadReminderContext', () => {
     expect((await load({ invoice: invoiceRow({ total: -500 }) })).facts.kind).toBe('other')
     expect((await load({ invoice: invoiceRow({ document_type: 'quote' }) })).facts.kind).toBe('other')
     expect((await load({ invoice: invoiceRow(), creditNotes: [{ status: 'draft' }] })).facts.credited).toBe(true)
+    expect((await load({ invoice: invoiceRow(), creditNotes: [{ status: 'draft' }] })).facts.partlyCredited).toBe(false)
+    // Issued against an invoice still owed: credited in part.
+    expect((await load({ invoice: invoiceRow(), creditNotes: [{ status: 'sent' }] })).facts.partlyCredited).toBe(true)
   })
 
   it('reads imported, undelivered, autogiro, excluded and addressless invoices', async () => {

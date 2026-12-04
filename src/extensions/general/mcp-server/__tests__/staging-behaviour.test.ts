@@ -755,6 +755,16 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   // (the generic trial balance would read as zero fritt eget kapital and refuse).
   gnubok_book_dividend: { args: { source_account: '2098' }, rows: { ...CAPITAL_ROWS, dividends: CAPITAL_DIVIDEND }, empty: ['fiscal_periods'] },
   gnubok_pay_dividend: { rows: { ...CAPITAL_ROWS, dividends: { ...CAPITAL_DIVIDEND, status: 'booked', source_account: '2098' } } },
+  // A payout already booked on 2898 that no dividend in the register names:
+  // the recipients start as the aktiebok's split (Anna, all 1 000 shares).
+  gnubok_record_ledger_dividend: {
+    rows: {
+      ...CAPITAL_ROWS,
+      journal_entries: { entry_date: '2026-05-15', voucher_series: 'A', voucher_number: 7, description: 'Utdelning', status: 'posted' },
+      journal_entry_lines: { journal_entry_id: SOME_UUID, account_number: '2898', debit_amount: 100_000, credit_amount: 0 },
+    },
+    empty: ['dividends'],
+  },
   gnubok_create_shareholder_contribution: {
     args: { holder_name: 'Anna Ek', promised_on: '2026-03-01', amount: 50_000, conditional: true },
     rows: CAPITAL_ROWS,
@@ -1780,6 +1790,11 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
     rows: { salary_runs: { status: 'booked', period_year: 2026, period_month: 5, payment_date: '2026-05-25', salary_entry_id: SOME_UUID } },
   },
   gnubok_mark_salary_run_paid: { rows: { salary_runs: { status: 'approved' } } },
+  // The review step's adjustment: a run in review, a tax adjustment with its reason.
+  gnubok_set_payslip_adjustment: {
+    rows: { salary_runs: { status: 'review' } },
+    args: { tax_withheld_override: 6200, avgifter_amount_override: null, avgifter_basis_override: null, reason: 'Jämkning' },
+  },
   // Payroll over MCP, employee setup: valid hours, a car förmån with its
   // monthly value, a union fee deduction (recurring lines are deductions and
   // carry a negative amount), and one field to patch on each update.
