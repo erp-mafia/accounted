@@ -31,11 +31,7 @@ export interface PartialReading {
 export interface ReadingRateRow {
   /** The moms sats as a fraction: 0.25, 0.12 or 0.06. */
   vat_rate: number
-  /**
-   * The goods at this sats, excl. moms, in kronor. The largest row also
-   * carries the document's 0 % part (cost without moms), which may make it
-   * smaller than its goods.
-   */
+  /** The goods at this sats, excl. moms, in kronor. Negative for a refund at the sats. */
   net: number
 }
 
@@ -96,8 +92,10 @@ function asExtraction(
  * - the person changed the amount or the moms so that the rows no longer fit.
  *
  * A 0 % part (öresavrundning read as a line, dricks, pant back) is no sats of
- * its own: it is cost without moms, folded into the largest row, so a receipt
- * with one sats and an öresavrundning line stays one row.
+ * its own, so a receipt with one sats and an öresavrundning line stays one
+ * row. It counts toward the amount, and it is cost without moms that the
+ * door books with what else the rows leave of the amount (the utlägg: on its
+ * largest booked row, receiptCostSplit).
  *
  * "Add up" allows what a document itself does: a moms within the rounding a
  * seller may do line by line (statedVatTolerance, the rule a supplier
@@ -135,7 +133,5 @@ export function readingRowsPerRate(
   const exact = roundOre(sumOre([...charged.map((row) => row.net), withoutVat]) + vat)
   const left = Math.abs(roundOre(amount - exact))
   if (left !== 0 && left > tolerance && !isWholeKronaRoundingOf(exact, amount, currency)) return null
-
-  const largest = charged.reduce((best, row, index) => (Math.abs(row.net) > Math.abs(charged[best].net) ? index : best), 0)
-  return charged.map((row, index) => (index === largest ? { ...row, net: sumOre([row.net, withoutVat]) } : row))
+  return charged
 }

@@ -66,7 +66,7 @@ describe('readingRowsPerRate: a receipt with goods at several satser', () => {
     expect(readingRowsPerRate(rounded, sek(100, 19.92), REGISTERED)).toBeNull()
   })
 
-  it('folds a 0 % line (dricks) into the largest sats as cost without moms', () => {
+  it('counts a 0 % line (dricks) toward the amount, as no sats of its own', () => {
     // Food 100,00 at 12 % (12,00), wine 80,00 at 25 % (20,00) and 30,00 dricks: 242,00.
     const withTip = receipt(
       [
@@ -77,12 +77,12 @@ describe('readingRowsPerRate: a receipt with goods at several satser', () => {
       { vat: 32, total: 242 },
     )
     expect(readingRowsPerRate(withTip, sek(242, 32), REGISTERED)).toEqual([
-      { vat_rate: 0.12, net: 130 },
+      { vat_rate: 0.12, net: 100 },
       { vat_rate: 0.25, net: 80 },
     ])
   })
 
-  it('folds a refund at 0 % (pant back) into the largest sats', () => {
+  it('counts a refund at 0 % (pant back) toward the amount, as no sats of its own', () => {
     const pant = receipt(
       [
         ['Läsk', 100, 6],
@@ -92,7 +92,7 @@ describe('readingRowsPerRate: a receipt with goods at several satser', () => {
       { vat: 16, total: 154 },
     )
     expect(readingRowsPerRate(pant, sek(154, 16), REGISTERED)).toEqual([
-      { vat_rate: 0.06, net: 98 },
+      { vat_rate: 0.06, net: 100 },
       { vat_rate: 0.25, net: 40 },
     ])
   })

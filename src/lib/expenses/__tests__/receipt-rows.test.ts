@@ -59,6 +59,21 @@ describe('receiptCostSplit: the claim cost rows from the receipt rows per sats',
     expect(split.rates.map((rate) => rate.amount)).toEqual([60.2, 60, 80])
   })
 
+  it('puts a 0 % part (dricks) with the öresavrundning on the largest row as booked', () => {
+    // 60 at 6 % and 60 at 12 % on 5410 (120), 80 at 25 % on 5460, moms 30,80, and 30,00 dricks: 260,80.
+    const rates = [
+      { vat_rate: 0.06, net: 60 },
+      { vat_rate: 0.12, net: 60 },
+      { vat_rate: 0.25, net: 80 },
+    ]
+    const split = receiptCostSplit(rates, (rate) => (rate === 0.25 ? '5460' : '5410'), { amount: 260.8, vat: 30.8 })
+    expect(split.rows).toEqual([
+      { account: '5410', amount: 150 },
+      { account: '5460', amount: 80 },
+    ])
+    expect(split.rates.map((rate) => rate.amount)).toEqual([90, 60, 80])
+  })
+
   it('books a negative sats as a credit on its account, or nets it on a shared one', () => {
     const rates = [
       { vat_rate: 0.25, net: 100 },
