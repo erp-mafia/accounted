@@ -197,22 +197,51 @@ describe('POST /api/settings/peppol/access', () => {
     expect(planRuleMock).not.toHaveBeenCalled()
   })
 
-  it('refuses a sole trader identified by personnummer: nothing recorded, nobody mailed', async () => {
+  it('refuses a sole trader without its own GLN: nothing recorded, nobody mailed', async () => {
     enqueue({ data: { is_sandbox: false }, error: null })                         // sandbox check
-    enqueue({ data: { company_name: 'Firma', org_number: '800101-1234', entity_type: 'enskild_firma' }, error: null })
+    enqueue({ data: { company_name: 'Firma', org_number: '800101-1231', entity_type: 'enskild_firma' }, error: null })
 
     const response = await post({ wants_receiving: true })
     expect(response.status).toBe(422)
-    expect((await response.json()).error.code).toBe('PEPPOL_REGISTRATION_PERSONAL_NUMBER')
+    expect((await response.json()).error.code).toBe('PEPPOL_SENDER_GLN_REQUIRED')
     expect(service.calls.some((c) => c.method === 'upsert')).toBe(false)
     expect(sendEmailMock).not.toHaveBeenCalled()
   })
 
   it('refuses an enskild firma by its legal form even when the stored number is not personnummer-shaped', async () => {
     enqueue({ data: { is_sandbox: false }, error: null })
-    enqueue({ data: { company_name: 'Firma', org_number: '198001011234', entity_type: 'enskild_firma' }, error: null })
+    enqueue({ data: { company_name: 'Firma', org_number: '198001011231', entity_type: 'enskild_firma' }, error: null })
 
     const response = await post()
+    expect(response.status).toBe(422)
+    expect((await response.json()).error.code).toBe('PEPPOL_SENDER_GLN_REQUIRED')
+    expect(service.calls.some((c) => c.method === 'upsert')).toBe(false)
+  })
+
+  it('switches sending on for a sole trader with its own GLN', async () => {
+    enqueue({ data: { is_sandbox: false }, error: null })
+    enqueue({ data: { company_name: 'Firma', org_number: '800101-1231', entity_type: 'enskild_firma', peppol_gln: '7300010000001' }, error: null })
+    service.enqueue({ data: null, error: null })                                  // no access row
+    service.enqueue({ data: requestedRow, error: null })                          // upsert
+    service.enqueue({ data: enabledRow({ receive_enabled: false }), error: null }) // summary read
+    service.enqueue({ data: null, error: null, count: 0 })                        // sends this month
+    service.enqueue({ data: null, error: null, count: 0 })
+    planRuleMock.mockResolvedValue({ enabled: ['company-1'], paused: [], failed: [] })
+
+    const response = await post()
+    const body = await response.json()
+
+    expect(response.status).toBe(201)
+    expect(body.data.access).toMatchObject({ status: 'enabled', send_enabled: true, receive_enabled: false })
+    const upsert = service.calls.find((c) => c.method === 'upsert')?.args[0] as Record<string, unknown>
+    expect(upsert).toMatchObject({ receive_enabled: false })
+  })
+
+  it('refuses receiving for a sole trader with a GLN: it cannot register, so nothing is recorded', async () => {
+    enqueue({ data: { is_sandbox: false }, error: null })
+    enqueue({ data: { company_name: 'Firma', org_number: '800101-1231', entity_type: 'enskild_firma', peppol_gln: '7300010000001' }, error: null })
+
+    const response = await post({ wants_receiving: true })
     expect(response.status).toBe(422)
     expect((await response.json()).error.code).toBe('PEPPOL_REGISTRATION_PERSONAL_NUMBER')
     expect(service.calls.some((c) => c.method === 'upsert')).toBe(false)

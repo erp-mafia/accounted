@@ -149,6 +149,8 @@ function InkorgRow({
   const pill =
     status.kind === 'looks_paid' ? (
       <Badge variant="warning">{t('q_already_paid')}</Badge>
+    ) : status.kind === 'maybe_paid' ? (
+      <Badge variant="secondary">{t('status_maybe_paid')}</Badge>
     ) : status.kind === 'paid_by_receipt' ? (
       <Badge variant="secondary">{t('status_paid_by_receipt')}</Badge>
     ) : status.kind === 'to_pay' ? (

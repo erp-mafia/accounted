@@ -136,7 +136,7 @@ describe('applyPeppolPlanRule', () => {
     expect(updates(calls)).toEqual([])
   })
 
-  it('never switches on a company that cannot be a participant, or the demo company, even when it pays', async () => {
+  it('never switches on a company that cannot send, or the demo company, even when it pays', async () => {
     paidMock.mockResolvedValue(new Set(['sole-trader', 'sandbox']))
     const { supabase, calls } = mock(
       [request('sole-trader'), request('sandbox')],
@@ -147,6 +147,20 @@ describe('applyPeppolPlanRule', () => {
 
     expect(result.enabled).toEqual([])
     expect(updates(calls)).toEqual([])
+  })
+
+  it('switches on a paying sole trader with its own GLN for sending only, whatever its note asked', async () => {
+    paidMock.mockResolvedValue(new Set(['gln-firm']))
+    const { supabase, calls } = mock(
+      [request('gln-firm', { request_note: '[vill ta emot e-fakturor]' })],
+      [ab('gln-firm', { entity_type: 'enskild_firma', org_number: '800101-1231', peppol_gln: '7300010000001' })],
+    )
+
+    const result = await applyPeppolPlanRule({ service: supabase as unknown as SupabaseClient, now: NOW })
+
+    expect(result.enabled).toEqual(['gln-firm'])
+    expect(updates(calls)[0]).toMatchObject({ status: 'enabled', receive_enabled: false, max_sends: PEPPOL_MONTHLY_SENDS })
+    expect(calls.find((c) => c.table === 'company_settings' && c.method === 'select')?.args[0]).toContain('peppol_gln')
   })
 
   it('pauses a company whose plan ended: back to requested with the pause stamped, nothing else changed', async () => {

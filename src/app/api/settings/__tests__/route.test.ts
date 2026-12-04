@@ -1068,6 +1068,25 @@ describe('PUT /api/settings', () => {
     expect(findCall('company_settings', 'update')).toBeUndefined()
   })
 
+  // A sole trader's own GLN is its identity on the Peppol network: support
+  // sets it once it has checked the GLN is the firm's (lib/invoices/peppol-gln.ts).
+  it('never writes the GLN from a settings save', async () => {
+    enqueueMany([
+      { data: { entity_type: 'enskild_firma', onboarding_complete: true } }, // fetch oldSettings
+      { data: { id: 's1', company_name: 'Firma' } },                          // update ... returning
+      { data: null, count: 5 },                                               // deadlines count
+    ])
+    const response = await PUT(createMockRequest('/api/settings', {
+      method: 'PUT',
+      body: { company_name: 'Firma', peppol_gln: '7300010000001' },
+    }), { params: Promise.resolve({}) })
+
+    expect((await parseJsonResponse(response)).status).toBe(200)
+    const update = findCall('company_settings', 'update')?.[0] as Record<string, unknown>
+    expect(update).toMatchObject({ company_name: 'Firma' })
+    expect(update.peppol_gln).toBeUndefined()
+  })
+
   it('rejects invalid invoice recipients with otherwise valid payment accounts', async () => {
     enqueue({ data: { entity_type: 'aktiebolag', onboarding_complete: true } })
 

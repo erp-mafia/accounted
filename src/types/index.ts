@@ -563,6 +563,11 @@ export interface CompanySettings {
   entity_type: EntityType
   company_name: string | null
   org_number: string | null
+  // The company's own GLN (Peppol scheme 0088). A company whose org number
+  // is the owner's personnummer sends its e-invoices with it as sender id
+  // (peppolSenderParticipant). Optional in TS: a row read before the column's
+  // migration has it absent, which reads as no GLN.
+  peppol_gln?: string | null
 
   // Address
   address_line1: string | null
@@ -3696,9 +3701,11 @@ export interface InvoiceInboxItem {
   // already paid by, a proposal and never a link (lib/documents/inbox-bank-match.ts).
   bank_match_transaction_id?: string | null
   bank_match_basis?: 'rule_ocr_reference' | 'rule_counterparty' | 'rule_amount_date' | null
-  bank_match_evidence_level?: 'exakt' | 'stark' | 'trolig' | null
+  bank_match_evidence_level?: 'exakt' | 'stark' | 'trolig' | 'mojlig' | null
   bank_match_checked_at?: string | null
   bank_match_source_key?: string | null
+  // Why the last check proposed nothing (migration 20261204143000).
+  bank_match_no_match_reason?: 'not_searchable' | 'no_bank_row' | 'several_bank_rows' | 'other_underlag' | 'no_agreement' | null
 
   created_at: string
   updated_at: string

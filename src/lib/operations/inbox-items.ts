@@ -31,7 +31,7 @@ import { InboxPurchaseCategorySchema } from '@/lib/categories/inbox-purchase-cat
 import { DocumentReadingSchema } from '@/lib/documents/reading/schema'
 import { loadDocumentReading } from '@/lib/documents/reading/load'
 import { peppolReader } from '@/lib/invoices/peppol-reading'
-import { BankMatchSchema } from '@/lib/documents/inbox-bank-match'
+import { BankMatchNoMatchReasonSchema, BankMatchSchema } from '@/lib/documents/inbox-bank-match'
 import { proposeBankMatchForInboxItem } from './inbox-bank-match'
 import { defineOperation } from './types'
 import { stagedTitle, titleWithin, type StagedTitle } from '@/lib/pending-operations/staged-title'
@@ -159,7 +159,7 @@ export const inboxItemsGet = defineOperation({
   docs: {
     summary: 'Read one inbox item with its full reading and e-mail text.',
     description:
-      'Returns the item\'s summary plus the complete extracted_data (supplier, invoice, totals, line items, VAT breakdown), the e-mail body text and the document\'s file name. When the item has no reading of its own, the document\'s reading stands in. include=reading adds the one reading: each field under its EN 16931 name with its source (xml, vision, text, door, person) and evidence (exakt, stark, trolig, ditt_val). bank_match is the bank transaction the item looks already paid by (match on arrival), or null: a proposal, never a booking or a link.',
+      'Returns the item\'s summary plus the complete extracted_data (supplier, invoice, totals, line items, VAT breakdown), the e-mail body text and the document\'s file name. When the item has no reading of its own, the document\'s reading stands in. include=reading adds the one reading: each field under its EN 16931 name with its source (xml, vision, text, door, person) and evidence (exakt, stark, trolig, ditt_val). bank_match is the bank transaction the item looks already paid by (match on arrival), or null: a proposal, never a booking or a link. bank_match_no_match_reason says why the last check found none.',
     useWhen: 'You are about to correct the reading, convert the item to a supplier invoice or match it, and need every field.',
     doNotUseFor: 'Scanning the queue (GET /inbox-items) or downloading the file (GET /documents/{id}/download).',
     pitfalls: [
@@ -169,6 +169,7 @@ export const inboxItemsGet = defineOperation({
       'An id from another company answers 404 INBOX_ITEM_NOT_FOUND.',
       'reading.fields holds only fields something read; evidence is never the model\'s own confidence, and a value a person cleared is null with source person.',
       'bank_match is only a proposal, re-checked on every read (the bank transaction still unbooked and claimed by nothing else). To accept it for a receipt, pair it (POST /inbox-items/{id}/match-transaction) and book the transaction; for a supplier invoice, convert it (POST /inbox-items/{id}/convert), then POST /transactions/{bank_match.transaction_id}/match-supplier-invoice.',
+      'An evidence_level of mojlig rests on the amount alone: nothing on the bank transaction names the seller. Show it to the person and pair it only once they have confirmed it is the payment.',
     ],
     example: {
       response: {
@@ -190,6 +191,7 @@ export const inboxItemsGet = defineOperation({
             basis: 'rule_amount_date',
             evidence_level: 'trolig',
           },
+          bank_match_no_match_reason: null,
         },
         meta: META,
       },
@@ -217,8 +219,9 @@ export const inboxItemsGet = defineOperation({
       ),
     reading: DocumentReadingSchema.optional().describe('Only with include=reading.'),
     bank_match: BankMatchSchema.nullable().describe(
-      'Match on arrival: the bank transaction the item looks already paid by, or null. evidence_level is exakt (OCR and amount), stark (amount and the payee\'s giro) or trolig (amount, date and name), never a score.',
+      'Match on arrival: the bank transaction the item looks already paid by, or null. evidence_level is exakt (OCR and amount), stark (amount and the payee\'s giro), trolig (amount, date and name) or mojlig (the amount alone, for a pair that is the only one both ways), never a score.',
     ),
+    bank_match_no_match_reason: BankMatchNoMatchReasonSchema.nullable(),
   }),
   errorCodes: ['INBOX_ITEM_NOT_FOUND'],
   http: {

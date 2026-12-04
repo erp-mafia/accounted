@@ -33,6 +33,7 @@ import { applyPeppolPlanRule, peppolCompanyPays } from '@/lib/invoices/peppol-pl
 import {
   countLivePeppolRegistrations,
   describePeppolParticipantEligibility,
+  describePeppolReceivingEligibility,
   getPeppolReceivingCap,
   getPeppolRegistration,
   isStalePeppolPending,
@@ -48,13 +49,35 @@ import {
   type PeppolTransport,
   type PeppolTransportAvailability,
 } from '@/lib/invoices/peppol-transport'
+import { sendsPeppolAsGln } from '@/lib/invoices/peppol-identifiers'
 import { requireCompanyAdmin } from '@/lib/operations/access'
+import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { resolveMemberEmail } from '@/lib/notifications/member-email'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
 import type { CompanySettings } from '@/types'
 
-type ParticipantSettings = Pick<CompanySettings, 'org_number' | 'company_name' | 'vat_number' | 'city' | 'country' | 'entity_type'>
+type ParticipantSettings = Pick<CompanySettings, 'org_number' | 'company_name' | 'vat_number' | 'city' | 'country' | 'entity_type' | 'peppol_gln'>
+
+/**
+ * The company settings the Peppol rules read: the registration's columns
+ * (preparePeppolParticipant) and the sole trader's GLN (peppolSenderParticipant). The code is live a few
+ * minutes before the migration that adds peppol_gln runs: without the column
+ * the company has no GLN, and the read is answered without it.
+ */
+async function readParticipantSettings(supabase: SupabaseClient, companyId: string) {
+  const read = await supabase
+    .from('company_settings')
+    .select('org_number, company_name, vat_number, city, country, entity_type, peppol_gln')
+    .eq('company_id', companyId)
+    .maybeSingle()
+  if (!isMissingColumnError(read.error)) return read
+  return supabase
+    .from('company_settings')
+    .select('org_number, company_name, vat_number, city, country, entity_type')
+    .eq('company_id', companyId)
+    .maybeSingle()
+}
 
 /** See PeppolDoorOptions in peppol-send-service.ts: the dashboard passes a service-role client. */
 interface DoorOptions {
@@ -82,7 +105,16 @@ export interface PeppolRegistrationStatus {
    * is one (lib/invoices/peppol-plan-rule.ts).
    */
   plan_required: boolean
+  /** Whether the company can use Peppol at all: send, which is what access opens. */
   participant: PeppolParticipantEligibility
+  /** Whether it can also register to receive (a legal person only). */
+  receiving_participant: PeppolParticipantEligibility
+  /**
+   * The company's own GLN, its Peppol id when it sends. `applicable` when its
+   * org number is the owner's personnummer (sendsPeppolAsGln): only then is
+   * the GLN used, and the settings page offers the field.
+   */
+  sender_gln: { applicable: boolean; value: string | null }
   registration: PeppolRegistrationRow | null
 }
 
@@ -106,19 +138,14 @@ export async function getPeppolRegistrationStatus(
       ? await getPeppolRegistration({ supabase, companyId, provider: resolved.provider })
       : null
     // Eligibility is answered up front so a company that cannot be a
-    // participant (personnummer, missing org number) sees why instead of
-    // an access request it could never use.
-    const { data: settings, error: settingsError } = await supabase
-      .from('company_settings')
-      .select('org_number, company_name, vat_number, city, country, entity_type')
-      .eq('company_id', companyId)
-      .maybeSingle()
+    // participant (missing org number, a sole trader without a GLN) sees
+    // why instead of an access request it could never use.
+    const { data, error: settingsError } = await readParticipantSettings(supabase, companyId)
     // A failed read is a server error, never "no organisation number":
     // that verdict would hide the receiving offer from an eligible company.
     if (settingsError) throw new Error(`Failed to read company settings: ${settingsError.message}`)
-    const participant: PeppolParticipantEligibility = settings
-      ? describePeppolParticipantEligibility(settings as unknown as ParticipantSettings)
-      : { ok: false, code: 'PEPPOL_REGISTRATION_ORG_NUMBER_REQUIRED' }
+    const settings = data as unknown as ParticipantSettings | null
+    const missing: PeppolParticipantEligibility = { ok: false, code: 'PEPPOL_REGISTRATION_ORG_NUMBER_REQUIRED' }
     const access = await getPeppolAccessSummary({ supabase, service, companyId })
     return {
       ok: true,
@@ -127,7 +154,12 @@ export async function getPeppolRegistrationStatus(
         receiving_supported: !!resolved?.transport.registerRecipient,
         access,
         plan_required: await planRequired(service, companyId, access),
-        participant,
+        participant: settings ? describePeppolParticipantEligibility(settings) : missing,
+        receiving_participant: settings ? describePeppolReceivingEligibility(settings) : missing,
+        sender_gln: {
+          applicable: settings ? sendsPeppolAsGln(settings) : false,
+          value: settings?.peppol_gln ?? null,
+        },
         registration,
       },
     }
@@ -287,10 +319,10 @@ export interface PeppolAccessRequestResult {
  * plan is needed, and the person who asked is mailed the same. Nobody at
  * Accounted is mailed: the daily Peppol report lists what happened.
  *
- * Sending and receiving both identify the company by its 0007 participant
- * id, so a company that cannot be one (a personnummer, no org number, no
- * name) is refused with the eligibility code instead of a request nobody
- * could grant.
+ * A company that cannot send (no org number, a sole trader without its own
+ * GLN, no name) is refused with the eligibility code instead of a request
+ * nobody could grant, and receiving is asked for only by a company that can
+ * register (a legal person).
  */
 export async function requestPeppolAccessForCompany(
   ctx: OperationContext,
@@ -316,17 +348,20 @@ export async function requestPeppolAccessForCompany(
   if (await isSandboxCompany(supabase, companyId)) return { ok: false, code: 'PEPPOL_SANDBOX_NOT_ALLOWED' }
 
   try {
-    const { data: settings, error: settingsError } = await supabase
-      .from('company_settings')
-      .select('org_number, company_name, vat_number, city, country, entity_type')
-      .eq('company_id', companyId)
-      .maybeSingle()
+    const { data: settings, error: settingsError } = await readParticipantSettings(supabase, companyId)
     // A failed read is a server error, never "no organisation number".
     if (settingsError) throw new Error(`Failed to read company settings: ${settingsError.message}`)
     if (!settings) return { ok: false, code: 'PEPPOL_REGISTRATION_ORG_NUMBER_REQUIRED' }
     const company = settings as unknown as ParticipantSettings
     const eligibility = describePeppolParticipantEligibility(company)
     if (!eligibility.ok) return { ok: false, code: eligibility.code }
+    // A sole trader sends as its GLN but never registers to receive: asked
+    // for, receiving is refused with its reason rather than recorded as a
+    // choice the registration would refuse every day.
+    if (wantsReceiving) {
+      const receiving = describePeppolReceivingEligibility(company)
+      if (!receiving.ok) return { ok: false, code: receiving.code }
+    }
 
     if (options.dryRun) {
       const existing = await getPeppolAccess(service, companyId)

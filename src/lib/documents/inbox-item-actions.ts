@@ -53,7 +53,7 @@ import { resolveInboxPurchaseCategories, type InboxPurchaseCategory } from '@/li
 import type { DocumentReadingLoader } from '@/lib/documents/reading/load'
 import type { ReadingItemRow } from '@/lib/documents/reading/resolve'
 import type { DocumentReading } from '@/lib/documents/reading/types'
-import { readInboxBankMatch, type BankMatch, type BankMatchItemRow } from '@/lib/documents/inbox-bank-match'
+import { readInboxBankMatch, storedNoMatchReason, type BankMatch, type BankMatchItemRow, type BankMatchNoMatchReason } from '@/lib/documents/inbox-bank-match'
 
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
 
@@ -277,6 +277,7 @@ interface InboxItemDetailRow extends InboxItemSummaryRow {
   bank_match_basis: string | null
   bank_match_evidence_level: string | null
   bank_match_source_key: string | null
+  bank_match_no_match_reason: string | null
 }
 
 export interface InboxItemDetail extends InboxItemSummary {
@@ -293,6 +294,8 @@ export interface InboxItemDetail extends InboxItemSummary {
   reading?: DocumentReading
   /** Match on arrival: the bank row it looks already paid by, a proposal (lib/documents/inbox-bank-match.ts). */
   bank_match: BankMatch | null
+  /** Why the last check proposed nothing, while that still holds (storedNoMatchReason); null otherwise. */
+  bank_match_no_match_reason: BankMatchNoMatchReason | null
 }
 
 /**
@@ -309,7 +312,7 @@ export async function getInboxItem(
   if (!UUID_RE.test(inboxItemId)) return NOT_FOUND
   const { data, error } = await ctx.supabase
     .from('invoice_inbox_items')
-    .select(`id, status, source, created_at, updated_at, document_id, extracted_data, extraction_skipped, matched_supplier_id, matched_transaction_id, created_supplier_invoice_id, created_journal_entry_id, email_from, email_subject, email_received_at, email_body_text, error_message, kind_hint, channel_context, routed_to_arkiv_at, bank_match_transaction_id, bank_match_basis, bank_match_evidence_level, bank_match_source_key, ${INBOX_ITEM_DOCUMENT_HOLD}`)
+    .select(`id, status, source, created_at, updated_at, document_id, extracted_data, extraction_skipped, matched_supplier_id, matched_transaction_id, created_supplier_invoice_id, created_journal_entry_id, email_from, email_subject, email_received_at, email_body_text, error_message, kind_hint, channel_context, routed_to_arkiv_at, bank_match_transaction_id, bank_match_basis, bank_match_evidence_level, bank_match_source_key, bank_match_no_match_reason, ${INBOX_ITEM_DOCUMENT_HOLD}`)
     .eq('id', inboxItemId)
     .eq('company_id', ctx.companyId)
     .maybeSingle()
@@ -325,6 +328,10 @@ export async function getInboxItem(
   } catch (err) {
     ctx.log.warn('inbox item bank match read failed', { inboxItemId, reason: err instanceof Error ? err.message : String(err) })
   }
+  // Why the last check found none, while that still holds, as stored too. A
+  // proposal read away now (its row booked since) leaves no reason: the next
+  // check writes one.
+  const noMatchReason = bankMatch ? null : storedNoMatchReason({ ...row } as BankMatchItemRow)
 
   let fileName: string | null = null
   let uploadSource: string | null = null
@@ -374,6 +381,7 @@ export async function getInboxItem(
       }),
       ...(reading ? { reading } : {}),
       bank_match: bankMatch,
+      bank_match_no_match_reason: noMatchReason,
     },
   }
 }

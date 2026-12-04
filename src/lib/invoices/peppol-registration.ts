@@ -11,6 +11,7 @@ import { isEntityType, usesPersonnummerAsOrgNumber } from '@/lib/company/entity-
 import { isLegalPersonOrgNumber, orgNumberKey } from '@/lib/invariants/org-number'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { peppolRefusalCode } from './peppol-refusal-code'
+import { peppolSenderParticipant, type PeppolSenderResult } from './peppol-identifiers'
 import {
   PEPPOL_BIS_BILLING_INVOICE_DOCUMENT_TYPE_ID,
   PEPPOL_BIS_BILLING_PROFILE_ID,
@@ -75,16 +76,17 @@ export type PeppolParticipantPreparation =
 type ParticipantSettings = Pick<
   CompanySettings,
   'org_number' | 'company_name' | 'vat_number' | 'city' | 'country'
-> & Partial<Pick<CompanySettings, 'entity_type'>>
+> & Partial<Pick<CompanySettings, 'entity_type' | 'peppol_gln'>>
 
 /**
- * Derive the participant (scheme 0007 + organisation number) and the Peppol
- * Directory business card from the company settings. Personnummer-based
- * identifiers are refused: publishing one would put personal identity data in
- * a public directory; they need a separately configured 0088 GLN. A form
- * whose org number is the owner's personnummer is refused whatever the stored
- * number looks like, the same rule the BIS Billing sender gate applies; an
- * unknown or missing form falls through to the number-shape check.
+ * Derive the receiving participant (scheme 0007 + organisation number) and
+ * the Peppol Directory business card from the company settings. Only a legal
+ * person registers to receive: the registration publishes the participant id
+ * and a card with the org and VAT number in a public directory, and a sole
+ * trader's are the owner's personnummer. Such a company sends as its own GLN
+ * (peppolSenderParticipant) and does not receive. A form whose org number is
+ * the owner's personnummer is refused whatever the stored number looks like;
+ * an unknown or missing form falls through to the number-shape check.
  */
 export function preparePeppolParticipant(settings: ParticipantSettings): PeppolParticipantPreparation {
   if (isEntityType(settings.entity_type) && usesPersonnummerAsOrgNumber(settings.entity_type)) {
@@ -112,15 +114,31 @@ export function preparePeppolParticipant(settings: ParticipantSettings): PeppolP
 
 export type PeppolParticipantEligibility =
   | { ok: true; code: null }
-  | { ok: false; code: Extract<PeppolParticipantPreparation, { ok: false }>['code'] }
+  | {
+      ok: false
+      code: Extract<PeppolParticipantPreparation, { ok: false }>['code'] | Extract<PeppolSenderResult, { ok: false }>['code']
+    }
 
 /**
- * Read-side view of preparePeppolParticipant: can this company be a Peppol
- * participant at all, and if not, why. Sending and receiving both identify
- * the company by this participant id, so the access request refuses a company
- * that is not eligible and the settings page says why before offering it.
+ * Can this company use Peppol at all, and if not, why. Access opens sending,
+ * so this is the sender's rule (peppolSenderParticipant: an organisationsnummer,
+ * or a sole trader's own GLN) plus the name every e-invoice carries. The
+ * access request refuses a company that is not eligible and the settings page
+ * says why before offering it. Receiving has its own, stricter rule
+ * (describePeppolReceivingEligibility).
  */
 export function describePeppolParticipantEligibility(settings: ParticipantSettings): PeppolParticipantEligibility {
+  const sender = peppolSenderParticipant(settings)
+  if (!sender.ok) return { ok: false, code: sender.code }
+  if (!settings.company_name?.trim()) return { ok: false, code: 'PEPPOL_REGISTRATION_COMPANY_NAME_REQUIRED' }
+  return { ok: true, code: null }
+}
+
+/**
+ * Read-side view of preparePeppolParticipant: can this company register to
+ * receive, and if not, why. The settings page offers receiving only then.
+ */
+export function describePeppolReceivingEligibility(settings: ParticipantSettings): PeppolParticipantEligibility {
   const prepared = preparePeppolParticipant(settings)
   return prepared.ok ? { ok: true, code: null } : { ok: false, code: prepared.code }
 }

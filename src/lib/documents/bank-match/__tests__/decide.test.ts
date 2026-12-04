@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { findSupplierInvoiceMatch } from '@/lib/invoices/supplier-invoice-matching'
 import { counterpartyGiroDigits, giroKey } from '@/lib/transactions/giro-counterparty'
 import type { ProposableBankRow } from '@/lib/documents/inbox-bank-match'
-import { bankRowClaims, decideBankMatch, type BankMatchRules } from '../decide'
+import { amountAloneRows, answerBankMatch, bankRowClaims, decideBankMatch, possibleBankMatch, type BankMatchRules } from '../decide'
 import type { BankMatchFacts } from '../facts'
 
 /** The rules the callers bind (lib/operations/inbox-bank-match.ts), real, not mocked. */
@@ -531,5 +531,119 @@ describe('decideBankMatch: the card the document says paid it', () => {
   it('an OCR match stays exakt whatever card the row names', () => {
     const decision = decideBankMatch({ ...invoice(), cardLast4: '1234' }, [row({ reference: '4711000123', description: 'Betalning K9999' })], RULES, 1250)
     expect(decision?.evidenceLevel).toBe('exakt')
+  })
+})
+
+describe('answerBankMatch: why the claims gave nothing', () => {
+  const giroRow = (overrides: Partial<ProposableBankRow> = {}) => row({ counterparty_account: '999-0003', ...overrides })
+
+  it('the decision when there is one, as decideBankMatch gives it', () => {
+    expect(answerBankMatch(invoice(), [row({ reference: '4711000123' })], RULES, 1250)).toEqual({ transactionId: 'tx-1', basis: 'rule_ocr_reference', evidenceLevel: 'exakt' })
+  })
+
+  it('a tie the date cannot break: several_bank_rows', () => {
+    const rows = [row({ id: 'a', date: '2026-09-10', merchant_name: 'Kontorsbolaget' }), row({ id: 'b', date: '2026-09-20', merchant_name: 'Kontorsbolaget' })]
+    expect(answerBankMatch(invoice({ reference: null, bankgiro: null }), rows, RULES, 1250)).toEqual({ reason: 'several_bank_rows' })
+  })
+
+  it('a late claim another open item holds better: other_underlag', () => {
+    const september = invoice({ reference: null, issueDate: '2026-09-01', dueDate: '2026-09-30' })
+    const october = invoice({ reference: null, issueDate: '2026-10-01', dueDate: '2026-10-31', arrivedOn: '2026-10-02' })
+    expect(answerBankMatch(september, [giroRow({ date: '2026-10-25' })], RULES, 1250, [{ facts: october, amountSek: 1250 }])).toEqual({ reason: 'other_underlag' })
+  })
+
+  it('no claim on any row: null, so the amount alone is looked at', () => {
+    expect(answerBankMatch(invoice({ reference: null, bankgiro: null }), [row({ merchant_name: 'IKEA' })], RULES, 1250)).toBeNull()
+    expect(answerBankMatch(invoice(), [], RULES, 1250)).toBeNull()
+  })
+})
+
+describe('amountAloneRows: the rows the amount alone points at', () => {
+  // A subscription whose receipt names the legal seller and whose bank row the brand.
+  const receipt = invoice({ kind: 'receipt', reference: null, bankgiro: null, issueDate: '2026-03-27', dueDate: null, names: ['Nordkort Bank A/S'], amount: 149 })
+  const plan = (overrides: Partial<ProposableBankRow> = {}) => row({ date: '2026-03-27', amount: -149, description: 'Nordkort Plan Bas', original_description: 'Nordkort Plan Bas', ...overrides })
+
+  it('the same amount to the öre in one currency, money out, inside the payment window', () => {
+    expect(amountAloneRows(receipt, [plan()], RULES).map((r) => r.id)).toEqual(['tx-1'])
+    // A receipt's window: five days before its date to ten after.
+    expect(amountAloneRows(receipt, [plan({ date: '2026-03-22' })], RULES)).toHaveLength(1)
+    expect(amountAloneRows(receipt, [plan({ date: '2026-04-06' })], RULES)).toHaveLength(1)
+    expect(amountAloneRows(receipt, [plan({ date: '2026-03-21' })], RULES)).toEqual([])
+    expect(amountAloneRows(receipt, [plan({ date: '2026-04-07' })], RULES)).toEqual([])
+  })
+
+  it('never another amount, another currency or money coming in', () => {
+    expect(amountAloneRows(receipt, [plan({ amount: -149.5 })], RULES)).toEqual([])
+    expect(amountAloneRows(receipt, [plan({ currency: 'EUR', amount: -149 })], RULES)).toEqual([])
+    expect(amountAloneRows(receipt, [plan({ amount: 149 })], RULES)).toEqual([])
+    expect(amountAloneRows({ ...receipt, direction: 'in' }, [plan({ amount: 149 })], RULES)).toEqual([])
+  })
+
+  it('never a row naming another card or another payee\'s giro', () => {
+    expect(amountAloneRows({ ...receipt, cardLast4: '5821' }, [plan({ description: 'Nordkort Plan Bas K1234' })], RULES)).toEqual([])
+    expect(amountAloneRows({ ...receipt, cardLast4: '5821' }, [plan({ description: 'Nordkort Plan Bas K5821' })], RULES)).toHaveLength(1)
+    const withGiro = invoice({ reference: null, bankgiro: '999-0003', names: ['Kontorsbolaget AB'] })
+    expect(amountAloneRows(withGiro, [row({ counterparty_account: '5050-1055' })], RULES)).toEqual([])
+  })
+
+  it('never without a date to anchor the window (only the OCR pairs such an invoice)', () => {
+    expect(amountAloneRows(invoice({ reference: null, bankgiro: null, issueDate: null, dueDate: null }), [row()], RULES)).toEqual([])
+  })
+
+  it('never late: an invoice paid after its window has nothing but the amount', () => {
+    const due = invoice({ reference: null, bankgiro: null, names: ['Någon annan AB'] })
+    expect(amountAloneRows(due, [row({ date: '2026-10-05' })], RULES)).toHaveLength(1)
+    expect(amountAloneRows(due, [row({ date: '2026-10-06' })], RULES)).toEqual([])
+  })
+})
+
+describe('possibleBankMatch: mojlig, the pair that is the only one both ways', () => {
+  const receipt = invoice({ kind: 'receipt', reference: null, bankgiro: null, issueDate: '2026-03-27', dueDate: null, names: ['Nordkort Bank A/S'], amount: 149 })
+  const plan = (overrides: Partial<ProposableBankRow> = {}) => row({ date: '2026-03-27', amount: -149, description: 'Nordkort Plan Bas', original_description: 'Nordkort Plan Bas', ...overrides })
+  const rival = (facts: BankMatchFacts) => ({ facts, amountSek: facts.amount })
+
+  it('the legal seller and the bank\'s brand share no name: decideBankMatch has nothing, the pair is mojlig', () => {
+    expect(decideBankMatch(receipt, [plan()], RULES, 149)).toBeNull()
+    expect(possibleBankMatch(receipt, [plan()], RULES, 1, [])).toEqual({ transactionId: 'tx-1', basis: 'rule_amount_date', evidenceLevel: 'mojlig' })
+  })
+
+  it('a payment provider\'s descriptor on a card row: mojlig', () => {
+    const provider = invoice({ kind: 'receipt', reference: null, bankgiro: null, issueDate: '2026-08-14', dueDate: null, names: ['Paymarket.com Ltd'], amount: 640 })
+    const cardRow = row({ date: '2026-08-14', amount: -640, description: 'Card transaction of 640.00 SEK issued by Paymkt.net* Postlada Lisboa', original_description: null })
+    expect(decideBankMatch(provider, [cardRow], RULES, 640)).toBeNull()
+    expect(possibleBankMatch(provider, [cardRow], RULES, 1, [])).toMatchObject({ evidenceLevel: 'mojlig' })
+  })
+
+  it('every month of the same subscription keeps its own row: another month\'s receipt is no rival', () => {
+    const april = { ...receipt, issueDate: '2026-04-27' }
+    const may = { ...receipt, issueDate: '2026-05-27' }
+    expect(possibleBankMatch(receipt, [plan()], RULES, 1, [rival(april), rival(may)])).toMatchObject({ evidenceLevel: 'mojlig' })
+  })
+
+  it('a second open document the row could pay, by the amount alone or at any level: other_underlag', () => {
+    const twin = { ...receipt, issueDate: '2026-03-28', names: ['Någon annan'] }
+    expect(possibleBankMatch(receipt, [plan()], RULES, 1, [rival(twin)])).toEqual({ reason: 'other_underlag' })
+    const named = { ...receipt, issueDate: '2026-04-01', names: ['Nordkort Plan Bas'] }
+    expect(possibleBankMatch(receipt, [plan()], RULES, 1, [rival(named)])).toEqual({ reason: 'other_underlag' })
+  })
+
+  it('rivals that could not all be read: other_underlag, never a guess', () => {
+    expect(possibleBankMatch(receipt, [plan()], RULES, 1, null)).toEqual({ reason: 'other_underlag' })
+  })
+
+  it('another bank row with the amount near the date, booked or claimed already: several_bank_rows, since it may be this payment', () => {
+    expect(possibleBankMatch(receipt, [plan()], RULES, 2, [])).toEqual({ reason: 'several_bank_rows' })
+    expect(possibleBankMatch(receipt, [plan()], RULES, null, [])).toEqual({ reason: 'several_bank_rows' })
+  })
+
+  it('two rows with the amount near the date: several_bank_rows', () => {
+    expect(possibleBankMatch(receipt, [plan({ id: 'a' }), plan({ id: 'b', date: '2026-03-30' })], RULES, 1, [])).toEqual({ reason: 'several_bank_rows' })
+  })
+
+  it('no row at all: no_bank_row; rows the amount alone may not pair: no_agreement', () => {
+    expect(possibleBankMatch(receipt, [], RULES, 1, [])).toEqual({ reason: 'no_bank_row' })
+    expect(possibleBankMatch(receipt, [plan({ date: '2026-05-01' })], RULES, 1, [])).toEqual({ reason: 'no_agreement' })
+    expect(possibleBankMatch(receipt, [plan({ currency: 'EUR', amount: -10.5 })], RULES, 1, [])).toEqual({ reason: 'no_agreement' })
+    expect(possibleBankMatch({ ...receipt, direction: 'in' }, [plan({ amount: 149 })], RULES, 1, [])).toEqual({ reason: 'no_agreement' })
   })
 })
