@@ -29,6 +29,7 @@ import {
   payeeOf,
 } from '@/lib/payments/batch-operations'
 import { formatPayeeLabel } from '@/lib/payments/supplier-payee'
+import { maskIban } from '@/lib/payments/account-mask'
 import type { SupplierPaymentBatch } from '@/types'
 import { defineOperation } from './types'
 
@@ -155,13 +156,6 @@ const EXAMPLE_SUMMARY = {
 // ─────────────────────────────────────────────────────────────────
 // preview
 // ─────────────────────────────────────────────────────────────────
-
-/** Country and check digits plus the last four: enough to recognise the account. */
-export function maskIban(iban: string): string {
-  const compact = iban.replace(/\s/g, '')
-  if (compact.length < 8) return compact ? '****' : ''
-  return `${compact.slice(0, 4)} **** ${compact.slice(-4)}`
-}
 
 export const supplierPaymentBatchesPreview = defineOperation({
   id: 'supplier-payment-batches.preview',

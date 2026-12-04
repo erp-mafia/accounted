@@ -2139,26 +2139,44 @@ async function archiveOnlyResult(document: { id: string; extraction_model?: stri
   }
 }
 
+/** What doc_type takes with archive_only: every type but the ones that queue the document in Underlag. */
+const ARCHIVE_ONLY_DOC_TYPES = DOC_TYPES.filter((type) => !UNDERLAG_DOC_TYPES.includes(type))
+
+/**
+ * doc_type as the two upload tools list it. The whole list is the refusal's:
+ * as an enum it would cost the frozen tools/list about 120 tokens a tool. The
+ * property names one type, and on the tool that takes archive_only the types
+ * it leaves out, from the same list readUploadDocType refuses them by.
+ */
+const UPLOAD_DOC_TYPE_PROPERTY = { type: 'string', description: 'Dokument type, e.g. agreement.lease' } as const
+const COMPLETE_UPLOAD_DOC_TYPE_PROPERTY = {
+  type: 'string',
+  description: `${UPLOAD_DOC_TYPE_PROPERTY.description}. Omit for ${UNDERLAG_DOC_TYPES.join(', ')} with archive_only.`,
+} as const
+
 /**
  * doc_type on an upload (crm#2016): what the caller says the document is,
  * from the same list Dokument types with. Refused, before anything is
  * archived, outside that list, and as a receipt, supplier invoice or credit
  * note with archive_only: a person's type of those puts the document in
  * Underlag to be booked (invoice-inbox route-from-arkiv.ts), which is what
- * archive_only leaves out.
+ * archive_only leaves out. With archive_only both refusals are one answer:
+ * the types it takes, and to leave doc_type out for the other three.
  */
 function readUploadDocType(value: unknown, archiveOnly: boolean): DocType | null {
   if (value === undefined || value === null) return null
-  if (!isDocType(value)) {
+  if (!archiveOnly) {
+    if (isDocType(value)) return value
     throw badArgument('doc_type', `doc_type must be one of ${DOC_TYPES.join(', ')} (got ${JSON.stringify(value)}).`)
   }
-  if (archiveOnly && UNDERLAG_DOC_TYPES.includes(value)) {
-    throw badArgument(
-      'doc_type',
-      `doc_type ${value} with archive_only: that type puts the document in Underlag to be booked. Leave doc_type out; linked to its verifikat it files under Bokförda underlag.`,
-    )
-  }
-  return value
+  if (isDocType(value) && !UNDERLAG_DOC_TYPES.includes(value)) return value
+  throw badArgument(
+    'doc_type',
+    `doc_type with archive_only must be one of ${ARCHIVE_ONLY_DOC_TYPES.join(', ')} (got ${JSON.stringify(value)}). ` +
+      `Leave doc_type out for ${UNDERLAG_DOC_TYPES.join(', ')}: those types put the document in Underlag to be booked, which archive_only leaves out. ` +
+      'Linked to its verifikat, the document files under Bokförda underlag.',
+    isDocType(value) ? 'Typen lägger dokumentet i Underlag och kan inte anges med archive_only: utelämna doc_type.' : 'Ogiltigt värde.',
+  )
 }
 
 /**
@@ -12510,11 +12528,7 @@ export const tools: McpTool[] = [
       type: 'object',
       additionalProperties: false,
       properties: {
-        period_type: {
-          type: 'string',
-          enum: ['monthly', 'quarterly', 'yearly'],
-          description: 'Period type',
-        },
+        period_type: { type: 'string', enum: ['monthly', 'quarterly', 'yearly'] },
         year: { type: 'number', description: 'Year (e.g. 2025)' },
         period: { type: 'number', description: '1-12 for monthly, 1-4 for quarterly, 1 for yearly' },
         render_ui: {
@@ -12543,7 +12557,7 @@ export const tools: McpTool[] = [
       type: 'object',
       additionalProperties: false,
       properties: {
-        period_type: { type: 'string', enum: ['monthly', 'quarterly', 'yearly'], description: 'Period type' },
+        period_type: { type: 'string', enum: ['monthly', 'quarterly', 'yearly'] },
         year: { type: 'number', description: 'Year (e.g. 2025)' },
         period: { type: 'number', description: '1-12 for monthly, 1-4 for quarterly, 1 for yearly' },
       },
@@ -12566,7 +12580,7 @@ export const tools: McpTool[] = [
       type: 'object',
       additionalProperties: false,
       properties: {
-        period_type: { type: 'string', enum: ['monthly', 'quarterly', 'yearly'], description: 'Period type' },
+        period_type: { type: 'string', enum: ['monthly', 'quarterly', 'yearly'] },
         year: { type: 'number', description: 'Year; for yearly, the year the räkenskapsår ends' },
         period: { type: 'number', description: '1-12 monthly, 1-4 quarterly, 1 yearly' },
       },
@@ -18967,7 +18981,7 @@ export const tools: McpTool[] = [
         mime_type: {
           type: 'string',
           enum: [...MCP_DOCUMENT_MIME_TYPES],
-          description: 'Optional: inferred from the file extension.',
+          description: 'Inferred from the file extension.',
         },
       },
       required: ['file_name'],
@@ -19024,7 +19038,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_complete_document_upload',
     keywords: ['ladda upp', 'underlag', 'dokument'],
     title: 'Complete Document Upload',
-    description: 'Archive the bytes PUT to the URL from gnubok_create_document_upload, run AI extraction if entitled and create the inbox item (archive_only=true: neither). doc_type (e.g. minutes.board) types it in Dokument. Idempotent: retry with the same upload_id.',
+    description: 'Archive the bytes PUT to the URL from gnubok_create_document_upload, run AI extraction if entitled and create the inbox item (archive_only=true: neither). Idempotent: retry with the same upload_id.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -19043,13 +19057,13 @@ export const tools: McpTool[] = [
         mime_type: {
           type: 'string',
           enum: [...MCP_DOCUMENT_MIME_TYPES],
-          description: 'Optional: inferred from the file extension.',
+          description: 'Inferred from the file extension.',
         },
         archive_only: {
           type: 'boolean',
           description: 'Underlag of a posted verifikat: no inbox item, no AI reading. Link document_id next.',
         },
-        doc_type: { type: 'string' },
+        doc_type: COMPLETE_UPLOAD_DOC_TYPE_PROPERTY,
       },
       required: ['upload_id'],
       // Step 2 of 2: the upload_id gnubok_create_document_upload returned;
@@ -19146,8 +19160,8 @@ export const tools: McpTool[] = [
       properties: {
         file_name: { type: 'string', description: 'File name with extension' },
         file_content_base64: { type: 'string', description: 'Base64 bytes' },
-        mime_type: { type: 'string', description: 'Optional: inferred from extension' },
-        doc_type: { type: 'string' },
+        mime_type: { type: 'string', description: 'Inferred from extension' },
+        doc_type: UPLOAD_DOC_TYPE_PROPERTY,
       },
       required: ['file_name', 'file_content_base64'],
     },
@@ -22508,7 +22522,7 @@ export const tools: McpTool[] = [
       type: 'object',
       additionalProperties: false,
       properties: {
-        period_type: { type: 'string', enum: ['monthly', 'quarterly', 'yearly'], description: 'Period type' },
+        period_type: { type: 'string', enum: ['monthly', 'quarterly', 'yearly'] },
         year: { type: 'number', description: 'Year (e.g. 2026)' },
         period: { type: 'number', description: '1-12 for monthly, 1-4 for quarterly, 1 for yearly' },
       },
@@ -22587,7 +22601,7 @@ export const tools: McpTool[] = [
       type: 'object',
       additionalProperties: false,
       properties: {
-        period_type: { type: 'string', enum: ['monthly', 'quarterly', 'yearly'], description: 'Period type' },
+        period_type: { type: 'string', enum: ['monthly', 'quarterly', 'yearly'] },
         year: { type: 'number', description: 'Year (e.g. 2026)' },
         period: { type: 'number', description: '1-12 for monthly, 1-4 for quarterly, 1 for yearly' },
       },
@@ -22694,7 +22708,7 @@ export const tools: McpTool[] = [
       type: 'object',
       additionalProperties: false,
       properties: {
-        period_type: { type: 'string', enum: ['monthly', 'quarterly', 'yearly'], description: 'Period type' },
+        period_type: { type: 'string', enum: ['monthly', 'quarterly', 'yearly'] },
         year: { type: 'number', description: 'Year; for yearly, the year the räkenskapsår ends' },
         period: { type: 'number', description: '1-12 monthly, 1-4 quarterly, 1 yearly' },
         state: { type: 'string', enum: ['submitted', 'decided', 'both'], description: "Which view to fetch. Default 'both'." },

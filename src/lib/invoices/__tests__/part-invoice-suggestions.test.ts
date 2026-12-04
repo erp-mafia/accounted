@@ -150,6 +150,62 @@ describe('suggestPartInvoices: a deposit split per payer', () => {
   })
 })
 
+// Two open invoices a part names equally: a reference that is one invoice's
+// printed OCR and another's bare number (invoice 100 prints 1008), or two
+// invoices the payer listed. When the amount fits both alike, which of them
+// the part paid is the person's call, as for a single bank row
+// (offeredInvoiceMatch): the first named in pool order was suggested, as often
+// another customer's invoice as the right one.
+describe('suggestPartInvoices: a part that fits two named invoices equally', () => {
+  const invoice100 = { ...makeInvoice({ id: 'inv-100', invoice_number: '100', status: 'sent', total: 500, remaining_amount: 500, customer_id: kundAb.id }), customer: kundAb }
+  const invoice1008 = { ...makeInvoice({ id: 'inv-1008', invoice_number: '1008', status: 'sent', total: 500, remaining_amount: 500, customer_id: bolaget.id }), customer: bolaget }
+  const unsuggested = { seq: 1, suggested_invoice_id: null, suggested_supplier_invoice_id: null, suggestion_reason: null }
+
+  it('suggests neither of two invoices one reference names when the amount settles both, in either pool order', () => {
+    for (const customerInvoices of [[invoice100, invoice1008], [invoice1008, invoice100]]) {
+      expect(suggestPartInvoices(deposit([part({ amount: 500, reference: '1008' })], { customerInvoices }))).toEqual([unsuggested])
+    }
+  })
+
+  it('suggests neither when the amount pays part of both', () => {
+    const [only] = suggestPartInvoices(deposit([part({ amount: 200, reference: '1008' })], { customerInvoices: [invoice100, invoice1008] }))
+    expect(only).toEqual(unsuggested)
+  })
+
+  it('suggests neither of two invoices the payer listed when the amount settles both, or pays part of both', () => {
+    const twin = { ...makeInvoice({ id: 'inv-1004', invoice_number: '1004', status: 'sent', total: 500, remaining_amount: 500, customer_id: bolaget.id }), customer: bolaget }
+    const suggestions = suggestPartInvoices(deposit(
+      [part({ amount: 500, invoice_numbers: ['1001', '1004'] }), part({ amount: 100, invoice_numbers: ['1004', '1001'] })],
+      { customerInvoices: [invoice1001, twin] },
+    ))
+    expect(suggestions.map((s) => s.suggested_invoice_id)).toEqual([null, null])
+  })
+
+  it('leaves the tie to the person, not to a weaker reading of the same part', () => {
+    // The amount-only reading would offer Kund AB's one open invoice of 500,
+    // but the reference names Bolaget's invoice 1008 as well. A single bank
+    // row whose reference names two invoices is not read on any further either.
+    const [only] = suggestPartInvoices(deposit(
+      [part({ amount: 500, reference: '1008', counterparty_name: 'Kund AB' })],
+      { customerInvoices: [invoice1008, invoice100] },
+    ))
+    expect(only).toEqual(unsuggested)
+  })
+
+  it('still suggests the one named invoice the amount settles over one it pays part of, and a tie leaves both to the next part', () => {
+    const larger1008 = { ...invoice1008, total: 800, remaining_amount: 800 }
+    const [settles] = suggestPartInvoices(deposit([part({ amount: 500, reference: '1008' })], { customerInvoices: [larger1008, invoice100] }))
+    expect(settles).toMatchObject({ suggested_invoice_id: 'inv-100', suggestion_reason: 'ocr_exact' })
+    const [tie, next] = suggestPartInvoices(deposit(
+      [part({ amount: 500, reference: '1008' }), part({ amount: 500, reference: '10082' })],
+      { customerInvoices: [invoice100, invoice1008] },
+    ))
+    expect(tie.suggested_invoice_id).toBeNull()
+    // 10082 is invoice 1008's own printed OCR: it names that invoice alone.
+    expect(next).toMatchObject({ suggested_invoice_id: 'inv-1008', suggestion_reason: 'ocr_exact' })
+  })
+})
+
 describe('suggestPartInvoices: a payout split per payee', () => {
   const tele = makeSupplier({ id: 'sup-tele', name: 'Tele2 Sverige AB', org_number: '5562673733', bankgiro: '5020-3103', plusgiro: null })
   const el = makeSupplier({ id: 'sup-el', name: 'Elbolaget AB', org_number: '5590000001', bankgiro: null, plusgiro: '12 34 56-7' })
@@ -202,6 +258,21 @@ describe('suggestPartInvoices: a payout split per payee', () => {
     expect(partial).toMatchObject({ suggested_supplier_invoice_id: 'si-tele', suggestion_reason: 'ocr_exact' })
     expect(byAmountOnly.suggested_supplier_invoice_id).toBeNull()
     expect(nothing.suggested_supplier_invoice_id).toBeNull()
+  })
+
+  it("suggests neither of two suppliers' invoices that carry the part's payment reference or invoice number and fit its amount alike", () => {
+    // OCR numbers are unique per payee, so two suppliers can print the same
+    // one; their own invoice numbers can be the same too.
+    const cleaner = makeSupplier({ id: 'sup-clean', name: 'Fönsterputsarna AB', org_number: '5590000002', bankgiro: '555-1239', plusgiro: null })
+    const sameOcr = makeSupplierInvoice({ id: 'si-clean-ocr', supplier_id: cleaner.id, supplier_invoice_number: 'F-1', payment_reference: '4711000000009', total: 1200, remaining_amount: 1200, supplier: cleaner })
+    const sameNumber = makeSupplierInvoice({ id: 'si-clean-nr', supplier_id: cleaner.id, supplier_invoice_number: '88012', payment_reference: null, total: 800, remaining_amount: 800, supplier: cleaner })
+    for (const supplierInvoices of [[teleInvoice, elInvoice, sameOcr, sameNumber], [sameNumber, sameOcr, elInvoice, teleInvoice]]) {
+      const suggestions = suggestPartInvoices(payout(
+        [part({ amount: -1200, reference: '4711000000009' }), part({ amount: -500, invoice_numbers: ['88012'] })],
+        { supplierInvoices },
+      ))
+      expect(suggestions.map((s) => s.suggested_supplier_invoice_id)).toEqual([null, null])
+    }
   })
 })
 
