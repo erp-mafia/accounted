@@ -212,8 +212,12 @@ export async function readStagedPairsLinked(
     any ||= rowsLinked > 0
     if (rowsLinked < pair.external_ids.length) return false
     if (!settles(pair)) return true
+    // The split's settlement holds its other verifikat, and the primary too
+    // when the primary keeps a remainder, which it always does beside a
+    // single other verifikat: then one verifikat alone proves nothing.
     const primary = linkedEntry(pair.external_ids[0])
-    return oneSettlement(pair.journal_entry_ids.filter((id) => id !== primary))
+    const others = pair.journal_entry_ids.filter((id) => id !== primary)
+    return oneSettlement(others.length === 1 ? pair.journal_entry_ids : others)
   })
   return { linked, any }
 }

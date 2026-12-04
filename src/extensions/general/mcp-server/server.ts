@@ -30595,9 +30595,10 @@ export const tools: McpTool[] = [
           outcome.status === 'rejected'
             ? 'Operation already rejected.'
             : outcome.status === 'failed_partial'
-              ? 'Operation already resolved as failed_partial: it failed after posting an ' +
-                'irreversible voucher. See result_data.posted_ids for what was posted and ' +
-                'correct it with a storno if needed.'
+              ? 'Operation already resolved as failed_partial: it stopped after part of it was done. ' +
+                'result_data says what was done: posted_ids names a voucher it posted (correct it ' +
+                'with a storno if needed), recovery the links of a reconciliation batch that stand ' +
+                'and the pairs that do not.'
               : outcome.status === 'unknown'
                 ? 'Operation already resolved as unknown: an approval was interrupted and its outcome ' +
                   'is unclear, so it may or may not have posted. It was not replayed and can no longer ' +

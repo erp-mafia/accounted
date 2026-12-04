@@ -1842,7 +1842,7 @@
     "badge_unknown": "Utfall oklart",
     "unknown_detail": "Godkännandet avbröts och utfallet kunde inte bekräftas. Kontrollera de berörda posterna innan du skapar ett nytt förslag. Inget kördes om automatiskt.",
     "failed_partial_detail": "Åtgärden avbröts efter att en oåterkallelig bokföring redan hade skett. Det som bokfördes står kvar och kan behöva rättas manuellt.",
-    "failed_partial_links_detail": "Godkännandet avbröts innan det var klart: {linked} av {total} par är kopplade och står kvar. Resten kopplades inte, och de raderna är fortfarande öppna i avstämningen. Inget bokfördes.",
+    "failed_partial_links_detail": "Godkännandet avbröts innan det var klart: {linked} av {total} par är kopplade och står kvar. Resten blev inte färdigkopplat, och avstämningen visar vilka rader som fortfarande är öppna. Inget bokfördes.",
     "bulkbar_selected": "{count, plural, one {markerad} other {markerade}}",
     "bulk_excluded_note": "{count, plural, one {1 kräver enskild granskning} other {# kräver enskild granskning}}",
     "bulk_waiting_apart": "{count, plural, one {Ett förslag väntar kvar och granskas för sig} other {# förslag väntar kvar och granskas ett i taget}}",

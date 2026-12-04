@@ -158,25 +158,42 @@ describe('readStagedPairsLinked', () => {
         { id: id(1), journal_entry_id: id(100_001) },
         { id: id(2), journal_entry_id: id(201) },
         { id: id(7), journal_entry_id: id(700) },
+        { id: id(8), journal_entry_id: id(800) },
+        { id: id(9), journal_entry_id: id(900) },
         { id: id(3), journal_entry_id: null },
       ],
     })
-    // The first split's other verifikat is settled; the second split's row
-    // was put on its primary and the request stopped before the settlement.
-    queue.enqueue({ data: [{ settlement_id: id(60), journal_entry_id: id(200), account_number: '1630' }] })
+    queue.enqueue({
+      data: [
+        // Row 2's split: the primary keeps a remainder, so its settlement
+        // holds both verifikat.
+        { settlement_id: id(60), journal_entry_id: id(200), account_number: '1630' },
+        { settlement_id: id(60), journal_entry_id: id(201), account_number: '1630' },
+        // Row 8's other verifikat is in some settlement, but not with its
+        // primary: one verifikat alone proves nothing.
+        { settlement_id: id(61), journal_entry_id: id(801), account_number: '1930' },
+        // Row 9's split over three: the primary's remainder is nil, the
+        // settlement holds the other two.
+        { settlement_id: id(62), journal_entry_id: id(901), account_number: '1630' },
+        { settlement_id: id(62), journal_entry_id: id(902), account_number: '1630' },
+      ],
+    })
 
     const result = await readStagedPairsLinked(queue.supabase as never, COMPANY, 'skattekonto', [
       oneToOne(1),
       { external_ids: [id(2)], journal_entry_ids: [id(200), id(201)] },
+      // Put on its primary, and the request stopped before the settlement.
       { external_ids: [id(7)], journal_entry_ids: [id(700), id(701)] },
+      { external_ids: [id(8)], journal_entry_ids: [id(800), id(801)] },
+      { external_ids: [id(9)], journal_entry_ids: [id(900), id(901), id(902)] },
       oneToOne(3),
     ])
 
-    expect(result).toEqual({ linked: [true, true, false, false], any: true })
-    expect(queue.findCall('skattekonto_transactions', 'in')).toEqual(['id', [id(1), id(2), id(7), id(3)]])
+    expect(result).toEqual({ linked: [true, true, false, false, true, false], any: true })
+    expect(queue.findCall('skattekonto_transactions', 'in')).toEqual(['id', [id(1), id(2), id(7), id(8), id(9), id(3)]])
     expect(queue.findCall('account_reconciliation_settlements', 'in')).toEqual([
       'journal_entry_id',
-      [id(200), id(201), id(700), id(701)],
+      [id(200), id(201), id(700), id(701), id(800), id(801), id(900), id(901), id(902)],
     ])
     expect(queue.findCall('account_reconciliation_settlements', 'eq')).toEqual(['company_id', COMPANY])
     expect(queue.findCall('transaction_voucher_links', 'select')).toBeUndefined()
