@@ -171,12 +171,13 @@ export function VoucherLinesTable({
                   )}
                 </>
               ) : null
+            // translate="no": a translated page would keep a figure's old value once React updates it.
             return (
               <tr key={line.key ?? i} className={line.struck ? 'text-muted-foreground' : undefined}>
                 <td className={cn(VTD_CLASS, strike)}>
                   {accountNames ? (
                     <>
-                      <span className="font-mono text-sm">{line.account_number}</span>
+                      <span translate="no" className="font-mono text-sm">{line.account_number}</span>
                       {givenName && <span className="ml-1">{givenName}</span>}
                     </>
                   ) : (
@@ -189,8 +190,8 @@ export function VoucherLinesTable({
                     {line.extra && <span className={cn(showText && 'ml-2')}>{line.extra}</span>}
                   </td>
                 )}
-                <td className={cn(VTD_CLASS, 'text-right tabular-nums whitespace-nowrap')}>{amountCell(debit)}</td>
-                <td className={cn(VTD_CLASS, 'pr-0 text-right tabular-nums whitespace-nowrap')}>{amountCell(credit)}</td>
+                <td translate="no" className={cn(VTD_CLASS, 'text-right tabular-nums whitespace-nowrap')}>{amountCell(debit)}</td>
+                <td translate="no" className={cn(VTD_CLASS, 'pr-0 text-right tabular-nums whitespace-nowrap')}>{amountCell(credit)}</td>
               </tr>
             )
           })}
@@ -204,8 +205,8 @@ export function VoucherLinesTable({
           {showTotals && (
             <tr>
               <td colSpan={showTextColumn ? 2 : 1} className={TOTAL_TD_CLASS}>{totalLabel ?? head('total')}</td>
-              <td className={cn(TOTAL_TD_CLASS, 'text-right whitespace-nowrap')}>{money(totals.debit)}</td>
-              <td className={cn(TOTAL_TD_CLASS, 'pr-0 text-right whitespace-nowrap')}>{money(totals.credit)}</td>
+              <td translate="no" className={cn(TOTAL_TD_CLASS, 'text-right whitespace-nowrap')}>{money(totals.debit)}</td>
+              <td translate="no" className={cn(TOTAL_TD_CLASS, 'pr-0 text-right whitespace-nowrap')}>{money(totals.credit)}</td>
             </tr>
           )}
         </tbody>

@@ -1995,12 +1995,13 @@ export default function JournalEntryForm({
               return <Skeleton className="ml-auto h-4 w-20" />
             }
             // No "kr" in rows, and no wrap: a long saldo never makes its row
-            // taller than two short lines.
+            // taller than two short lines. translate="no": a translated page
+            // would keep a figure's old value once React updates it.
             const delta = draftDeltas[accountNumber]
-            if (!delta) return <span className="whitespace-nowrap">{formatAmount(bal)}</span>
+            if (!delta) return <span translate="no" className="whitespace-nowrap">{formatAmount(bal)}</span>
             const after = roundOre(bal + delta)
             return (
-              <span className="inline-flex flex-col items-end whitespace-nowrap leading-tight">
+              <span translate="no" className="inline-flex flex-col items-end whitespace-nowrap leading-tight">
                 <span className="text-xs">{formatAmount(bal)}</span>
                 <span className="text-foreground">→ {formatAmount(after)}</span>
               </span>

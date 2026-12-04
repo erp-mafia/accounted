@@ -208,10 +208,11 @@ function ExpansionContent({
               <td className="py-1.5 truncate max-w-md" title={line.description}>
                 {line.description}
               </td>
-              <td className="py-1.5 text-right tabular-nums">
+              {/* translate="no": a translated page would keep a figure's old value once React updates it. */}
+              <td translate="no" className="py-1.5 text-right tabular-nums">
                 {line.debit > 0 ? formatAmount(line.debit) : ''}
               </td>
-              <td className="py-1.5 text-right tabular-nums">
+              <td translate="no" className="py-1.5 text-right tabular-nums">
                 {line.credit > 0 ? formatAmount(line.credit) : ''}
               </td>
             </tr>
