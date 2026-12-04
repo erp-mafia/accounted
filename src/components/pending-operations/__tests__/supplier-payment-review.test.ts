@@ -15,7 +15,10 @@ import { createElement } from 'react'
 import { looksSwedish } from '@/scripts/checks/swedish-ui-literal.mjs'
 import { renderInLocale, visibleText } from '@/tests/i18n-render'
 import { formatCurrency } from '@/lib/utils'
+import type { PendingOperation } from '@/types'
 import { OperationPreview } from '../OperationPreview'
+import { ReviewAmount } from '../ProposalReview'
+import { headlineAmount } from '../review-model'
 import { SupplierPayeeList, stagedSupplierPayees } from '@/components/payments/SupplierPayeeList'
 
 /** One line of the dry run of lib/payments/orders/prepare.ts, as staging stores it. */
@@ -149,5 +152,47 @@ describe("an agent's staged supplier payments, as the person reviews them", () =
     expect(stagedSupplierPayees({ ...PREVIEW, lines: [] })).toBeNull()
     expect(stagedSupplierPayees({ ...PREVIEW, total_amount: undefined })).toBeNull()
     expect(stagedSupplierPayees(null)).toBeNull()
+  })
+})
+
+// The amount above the review (ReviewAmount, in the drawer and the full-page
+// review) and in the proposal's row on /pending: both read headlineAmount.
+// The preview's total_amount adds every line whatever its currency, so a
+// payment abroad beside kronor ones read as one sum in kronor.
+describe("the amount at the head of the review and on the proposal's row", () => {
+  const proposal = (preview: Record<string, unknown>) =>
+    ({ id: 'op-1', operation_type: 'prepare_payment_orders', preview_data: preview, risk_level: 'high' }) as unknown as PendingOperation
+  const head = (preview: Record<string, unknown>, locale: 'sv' | 'en') =>
+    visibleText(renderInLocale(createElement(ReviewAmount, { op: proposal(preview) }), locale)).join(' | ')
+
+  const abroad = (lines: Array<ReturnType<typeof line>>, total: number, currency: string) => ({
+    ...PREVIEW,
+    lines,
+    total_amount: total,
+    currency,
+  })
+  const TAILSPIN = line('33333333-3333-4333-8333-333333333334', 'Tailspin GmbH', 1200, { type: 'iban', label: 'DE00 1234 5678 9012 3456 78 (TESTDEFFXXX)', source: 'supplier' }, 'EUR')
+  const WINGTIP = line('33333333-3333-4333-8333-333333333335', 'Wingtip AG', 800, { type: 'iban', label: 'DE00 9876 5432 1098 7654 32 (TESTDEFFXXX)', source: 'supplier' }, 'EUR')
+
+  it('is the total when every payment is in kronor', () => {
+    expect(headlineAmount(proposal(PREVIEW))).toEqual({ value: 16819.5, currency: 'SEK' })
+    for (const locale of ['sv', 'en'] as const) expect(head(PREVIEW, locale)).toBe(money(16819.5))
+  })
+
+  it('is left out when a payment abroad sits beside kronor ones, as the list leaves out its total', () => {
+    // 12 500 kr and 1 200 EUR: total_amount 13 700 adds euro to kronor.
+    const mixed = abroad([PREVIEW.lines[0], TAILSPIN], 13700, 'SEK')
+    expect(headlineAmount(proposal(mixed))).toBeNull()
+    for (const locale of ['sv', 'en'] as const) expect(head(mixed, locale)).toBe('')
+    expect(stagedSupplierPayees(mixed)?.total).toBeNull()
+    // The same when the euro payment is the batch's first line, whose currency the preview names.
+    expect(headlineAmount(proposal(abroad([TAILSPIN, PREVIEW.lines[0]], 13700, 'EUR')))).toBeNull()
+  })
+
+  it('is the total in its currency when every payment is abroad in one currency', () => {
+    const euro = abroad([TAILSPIN, WINGTIP], 2000, 'EUR')
+    expect(headlineAmount(proposal(euro))).toEqual({ value: 2000, currency: 'EUR' })
+    expect(head(euro, 'sv')).toBe(money(2000, 'EUR'))
+    expect(stagedSupplierPayees(euro)?.total).toEqual({ amount: 2000, currency: 'EUR' })
   })
 })

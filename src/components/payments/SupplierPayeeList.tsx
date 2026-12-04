@@ -2,6 +2,7 @@
 
 import { useTranslations } from 'next-intl'
 import { maskIban, maskPayeeAccount } from '@/lib/payments/account-mask'
+import { batchInOneCurrency } from '@/components/pending-operations/review-model'
 import { PayeeList, type PayeeListRow } from './PayeeList'
 
 /** The payments a staged supplier payment proposal states, as its review lists them. */
@@ -91,6 +92,6 @@ export function stagedSupplierPayees(data: Record<string, unknown> | null | unde
     payees.push(payee)
   }
   // total_amount adds the amounts whatever their currency: a total only
-  // where they share the one the preview names.
-  return { payees, total: payees.every((payee) => payee.currency === currency) ? { amount: total, currency } : null }
+  // where they share the one the preview names, as the review's head.
+  return { payees, total: batchInOneCurrency(data) ? { amount: total, currency } : null }
 }
