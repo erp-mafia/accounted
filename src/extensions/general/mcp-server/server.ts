@@ -5805,6 +5805,9 @@ const KEY_SCOPE_TOOLS: ReadonlySet<string> = new Set([
   // A verifikat's lines and correction history only for a key with
   // reports:read (RECORD_KIND_DETAIL_SCOPES).
   'gnubok_get_record',
+  // Names a bank row holding the document by its date, amount and text only
+  // for a key with transactions:read.
+  'gnubok_link_document_to_voucher',
 ])
 
 /** Whether the dispatcher hands the tool the caller's key scopes (__keyScopes). */
@@ -21361,7 +21364,15 @@ export const tools: McpTool[] = [
       // A copy claims nothing, so the shared-document warning (only one
       // verifikat can hold it) does not apply to it; a receipt or an invoice
       // copied onto a second verifikat gets the double-booking note instead.
-      const note = copy ? copyDoubleBookingNote(doc.doc_type) : await sharedDocumentWarningFor(supabase, companyId, claims, { journal_entry_id: journalEntryId })
+      // The tool needs bookkeeping:write, not transactions:read, so a bank
+      // row holding the document is named by its date, amount and text only
+      // for a key that may read bank rows; otherwise by id prefix. The in-app
+      // chat passes no __keyScopes: it runs as the signed-in member.
+      const keyScopes = Array.isArray(args.__keyScopes) ? (args.__keyScopes as ApiKeyScope[]) : null
+      const bankRows = keyScopes === null || hasScope(keyScopes, 'transactions:read')
+      const note = copy
+        ? copyDoubleBookingNote(doc.doc_type)
+        : await sharedDocumentWarningFor(supabase, companyId, claims, { journal_entry_id: journalEntryId }, { bankRows })
 
       return stage({
         supabase,

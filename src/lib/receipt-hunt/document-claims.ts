@@ -150,10 +150,19 @@ function bankRowName(row: BankRow): string {
     .join(', ')
 }
 
-/** The numbers and bank rows the claims name, read in one round trip each. */
-export async function loadClaimNames(supabase: SupabaseClient, companyId: string, claims: DocumentClaim[]): Promise<ClaimNames> {
+/**
+ * The numbers and bank rows the claims name, read in one round trip each.
+ * bankRows: false reads no bank row, so each keeps its id prefix: for a
+ * caller that may not read bank rows (an API key without transactions:read).
+ */
+export async function loadClaimNames(
+  supabase: SupabaseClient,
+  companyId: string,
+  claims: DocumentClaim[],
+  { bankRows: nameBankRows = true }: { bankRows?: boolean } = {},
+): Promise<ClaimNames> {
   const operationIds = [...new Set(claims.flatMap((c) => (c.operation_id ? [c.operation_id] : [])))]
-  const rowIds = [...new Set(claims.flatMap((c) => (c.operation_id === null && c.transaction_id ? [c.transaction_id] : [])))]
+  const rowIds = nameBankRows ? [...new Set(claims.flatMap((c) => (c.operation_id === null && c.transaction_id ? [c.transaction_id] : [])))] : []
   // Read without operation_number while the column is not there yet: the
   // proposals then keep their id prefix.
   const readNumbers = () => readWithOperationNumber((withOperationNumber) => {
@@ -237,8 +246,9 @@ export async function sharedDocumentWarningFor(
   companyId: string,
   claims: DocumentClaim[],
   target: { transaction_id?: string; journal_entry_id?: string },
+  options: { bankRows?: boolean } = {},
 ): Promise<string | null> {
   const others = otherClaims(claims, target)
   if (others.length === 0) return null
-  return sharedDocumentWarning(others, target, await loadClaimNames(supabase, companyId, others))
+  return sharedDocumentWarning(others, target, await loadClaimNames(supabase, companyId, others, options))
 }
