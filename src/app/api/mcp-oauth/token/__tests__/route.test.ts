@@ -320,6 +320,59 @@ describe('POST /api/mcp-oauth/token', () => {
       })
     })
 
+    describe('a partner client with a per-minute limit for byrå users', () => {
+      const redirectUri = 'https://partner.example.com/oauth/callback'
+      const partnerExchange = (afterKey: { data?: unknown; error?: unknown }[]) => {
+        vi.mocked(decryptAuthCode).mockReturnValue({ userId: 'user-1', codeChallenge: 'challenge', redirectUri, exp: Date.now() + 60_000 })
+        vi.mocked(verifyPkce).mockReturnValue(true)
+        const q = createQueuedMockSupabase()
+        mocks.supabaseFactory.mockReturnValue(q.supabase)
+        const results = exchangeResults()
+        results.splice(
+          3,
+          0,
+          { data: [{ id: 'p-1', slug: 'acme', name: 'Acme', host: 'partner.example.com', path: '/oauth/callback', match: 'exact', created_at: '2026-11-19T12:00:00Z' }], error: null },
+          { data: 'public', error: null }, // oauth_client_authentication: no secret
+        )
+        q.enqueueMany([...results, ...afterKey])
+        return q
+      }
+      const byraMember = { data: [{ team_id: 't-1', role: 'member', teams: { id: 't-1', name: 'Byrå', kind: 'byra', created_at: '2026-10-01T00:00:00Z' } }], error: null }
+
+      it("sets the partner's limit on the new key of a user who works in a byrå team", async () => {
+        const { findCall, findCalls } = partnerExchange([
+          { data: [{ byra_rate_limit_rpm: 600 }], error: null }, // the partner row's limit
+          byraMember, // team_members: a byrå team
+          { data: null, error: null }, // api_keys update
+        ])
+        const res = await POST(formRequest({ ...codeExchange, redirect_uri: redirectUri }))
+        expect(res.status).toBe(200)
+        expect(findCalls('oauth_partner_clients', 'eq')).toContainEqual(['slug', 'acme'])
+        expect(findCall('api_keys', 'update')).toEqual([{ rate_limit_rpm: 600 }])
+        expect(findCall('api_keys', 'eq')?.[0]).toBe('key_hash')
+      })
+
+      it('keeps the default for a user in no byrå team, and for a partner without a limit', async () => {
+        const noTeam = partnerExchange([{ data: [{ byra_rate_limit_rpm: 600 }], error: null }, { data: [], error: null }])
+        expect((await POST(formRequest({ ...codeExchange, redirect_uri: redirectUri }))).status).toBe(200)
+        expect(noTeam.findCall('api_keys', 'update')).toBeUndefined()
+
+        const noLimit = partnerExchange([{ data: [{ byra_rate_limit_rpm: null }], error: null }])
+        expect((await POST(formRequest({ ...codeExchange, redirect_uri: redirectUri }))).status).toBe(200)
+        expect(noLimit.findCall('api_keys', 'update')).toBeUndefined()
+      })
+
+      it('never sets more than the ceiling, and a failed read sets nothing', async () => {
+        const high = partnerExchange([{ data: [{ byra_rate_limit_rpm: 5000 }], error: null }, byraMember, { data: null, error: null }])
+        expect((await POST(formRequest({ ...codeExchange, redirect_uri: redirectUri }))).status).toBe(200)
+        expect(high.findCall('api_keys', 'update')).toEqual([{ rate_limit_rpm: 1000 }])
+
+        const failed = partnerExchange([{ data: null, error: { code: '42501', message: 'denied' } }])
+        expect((await POST(formRequest({ ...codeExchange, redirect_uri: redirectUri }))).status).toBe(200)
+        expect(failed.findCall('api_keys', 'update')).toBeUndefined()
+      })
+    })
+
     it('rejects an already-used auth code (replay)', async () => {
       vi.mocked(decryptAuthCode).mockReturnValue({
         userId: 'user-1',
@@ -1119,7 +1172,7 @@ describe('POST /api/mcp-oauth/token', () => {
     describe('authorization_code grant', () => {
       it('exchanges the code for a client that authenticates with HTTP Basic (client_secret_basic)', async () => {
         partnerCode()
-        const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+        const { supabase, enqueueMany, findCall, findCalls } = createQueuedMockSupabase()
         mocks.supabaseFactory.mockReturnValue(supabase)
         enqueueMany(boundExchange({ data: 'authenticated', error: null }))
 
@@ -1131,9 +1184,9 @@ describe('POST /api/mcp-oauth/token', () => {
           p_client_secret_hash: SECRET_HASH,
         })
         // The key belongs to the client the code was bound to; the redirect
-        // URI is not looked up again.
+        // URI is not looked up again (the partner row is read by slug only, for its limit).
         expect(createKeyArgs(supabase).p_client).toBe('partner:acme')
-        expect(findCall('oauth_partner_clients', 'select')).toBeUndefined()
+        expect(findCalls('oauth_partner_clients', 'eq').filter((c) => c[0] === 'host')).toEqual([])
         expect(findCall('oauth_client_registrations', 'select')).toBeUndefined()
       })
 
