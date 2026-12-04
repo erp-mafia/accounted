@@ -136,6 +136,7 @@ export const SINGLE_ACTION_WARNING_KEYS: Readonly<Record<string, string>> = {
   delete_payslip_line: 'warning_delete_payslip_line',
   mark_salary_run_paid: 'warning_mark_salary_run_paid',
   correct_salary_run: 'warning_correct_salary_run',
+  set_payslip_adjustment: 'warning_set_payslip_adjustment',
   set_worked_days: 'warning_set_worked_days',
   delete_worked_days: 'warning_delete_worked_days',
   add_employee_benefit: 'warning_add_employee_benefit',

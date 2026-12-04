@@ -1780,6 +1780,11 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
     rows: { salary_runs: { status: 'booked', period_year: 2026, period_month: 5, payment_date: '2026-05-25', salary_entry_id: SOME_UUID } },
   },
   gnubok_mark_salary_run_paid: { rows: { salary_runs: { status: 'approved' } } },
+  // The review step's adjustment: a run in review, a tax adjustment with its reason.
+  gnubok_set_payslip_adjustment: {
+    rows: { salary_runs: { status: 'review' } },
+    args: { tax_withheld_override: 6200, avgifter_amount_override: null, avgifter_basis_override: null, reason: 'Jämkning' },
+  },
   // Payroll over MCP, employee setup: valid hours, a car förmån with its
   // monthly value, a union fee deduction (recurring lines are deductions and
   // carry a negative amount), and one field to patch on each update.

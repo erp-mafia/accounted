@@ -16,7 +16,12 @@ vi.mock('@/lib/salary/payslips/vacation-balance-snapshot', () => ({
   snapshotRunVacationBalances: vi.fn().mockResolvedValue({ ok: true, updated: 0 }),
 }))
 
-import { approveReviewedSalaryRun, validateRunForApproval, type ApprovalRosterRow } from '../approve-run'
+import {
+  approveReviewedSalaryRun,
+  negativeNetPayees,
+  validateRunForApproval,
+  type ApprovalRosterRow,
+} from '../approve-run'
 import { eventBus } from '@/lib/events'
 import { refreshRunYtd } from '@/lib/salary/ytd'
 import { snapshotRunVacationBalances } from '@/lib/salary/payslips/vacation-balance-snapshot'
@@ -108,6 +113,31 @@ describe('validateRunForApproval', () => {
   it('leaves a run past draft to the row rule', () => {
     expect(validateRunForApproval([], { status: 'review', calculation_params: null }).blocking).toEqual([])
   })
+
+  // A nettolöneavdrag larger than the cash pay left a negative net that the
+  // booking refused only after the approval, as an unbalanced verifikat.
+  it('blocks a negative net pay, naming the employee and the amount', () => {
+    const verdict = validateRunForApproval([
+      row({ net_salary: -1200, tax_withheld: 0 }),
+      row({ employee_id: 'e2' }, { first_name: 'Nils', last_name: 'Nilsson' }),
+    ])
+    expect(verdict.blocking).toHaveLength(1)
+    expect(verdict.blocking[0]).toMatch(/^Anna Svensson: Nettolönen blir negativ \(.1.200,00 kr\)/)
+    expect(verdict.blocking[0]).toContain('minska nettolöneavdragen eller skatten')
+    // No payout, so no bank details are asked for it.
+    expect(verdict.bankDetails).toEqual([])
+  })
+
+  it('counts a tax override into the net it judges', () => {
+    // Net 0 as calculated, 300 kr more tax withheld by override: -300 kr.
+    const negative = negativeNetPayees([row({ net_salary: 0, tax_withheld: 0, tax_withheld_override: 300 })])
+    expect(negative).toEqual([{ employee_id: 'e1', name: 'Anna Svensson', net_salary: -300 }])
+  })
+
+  it('passes a net pay of exactly 0 and judges no uncalculated row', () => {
+    expect(negativeNetPayees([row({ net_salary: 0, tax_withheld: 0 })])).toEqual([])
+    expect(negativeNetPayees([row({ calculation_breakdown: null, net_salary: -50 })])).toEqual([])
+  })
 })
 
 describe('approveReviewedSalaryRun', () => {
@@ -143,6 +173,20 @@ describe('approveReviewedSalaryRun', () => {
     if (!result.ok) {
       expect(result.code).toBe('SALARY_APPROVE_BLOCKED')
       expect(result.verdict?.blocking).toEqual(['Anna Svensson: Beräkning saknas, kör beräkning först'])
+    }
+    expect(findCall('salary_runs', 'update')).toBeUndefined()
+  })
+
+  it('refuses a negative net pay even when forced, and writes nothing', async () => {
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    enqueueMany([{ data: { id: 'run-1', status: 'review' } }, { data: [row({ net_salary: -500, tax_withheld: 0 })] }])
+
+    const result = await approveReviewedSalaryRun(supabase as never, ARGS, { force: true })
+
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.code).toBe('SALARY_APPROVE_BLOCKED')
+      expect(result.verdict?.blocking[0]).toMatch(/^Anna Svensson: Nettolönen blir negativ/)
     }
     expect(findCall('salary_runs', 'update')).toBeUndefined()
   })

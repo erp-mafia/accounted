@@ -515,6 +515,7 @@ import { VAT_ROUNDING_ACCOUNT } from '@/lib/reports/vat-settlement'
 import { previewVoucherVatDeclaration } from '@/lib/vat/voucher-vat-impact'
 import { FOREIGN_SELLER_VAT_NOTE, FOREIGN_SELLER_VAT_RATE_WARNING, swedishVatNumberAbroadNote } from '@/lib/vat/reverse-charge-box'
 import { runVoucherWarningsGuard } from '@/lib/bookkeeping/voucher-warnings-guard'
+import { foreignSellerVoucherWarnings } from '@/lib/vat/voucher-foreign-seller-warning'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import {
   AGENT_AMOUNT_FORMAT,
@@ -630,7 +631,11 @@ import {
 import { decryptPersonnummer, maskEmployeeForResponse, maskPersonnummer } from '@/lib/salary/personnummer'
 import { daysOffPerYear } from '@/lib/salary/vacation-net-days'
 import { effectiveRow, effectiveRunTotals, type EffectiveFiguresInput } from '@/lib/salary/effective-figures'
-import { validateRunForApproval, type ApprovalRosterRow } from '@/lib/salary/approve-run'
+import {
+  negativeNetPayees,
+  validateRunForApproval,
+  type ApprovalRosterRow,
+} from '@/lib/salary/approve-run'
 import { paymentDateAheadRefusal } from '@/lib/salary/payout-date'
 import {
   deriveAgiFilingState,
@@ -22460,6 +22465,28 @@ export const tools: McpTool[] = [
       if (rosterError) throw dbError(rosterError)
       const rosterRows = (roster ?? []) as unknown as Array<EffectiveFiguresInput & ApprovalRosterRow>
       const verdict = validateRunForApproval(rosterRows, run as { status: string; calculation_params?: unknown })
+      // A negative net pay is refused here, before the person approves, and
+      // not by an unbalanced verifikat after it: every status, as the
+      // executor refuses it.
+      const negativeNet = verdict.uncalculated.length === 0 ? negativeNetPayees(rosterRows) : []
+      if (negativeNet.length > 0) {
+        const who = negativeNet.map((p) => `${p.name} (${p.net_salary} kr)`).join(', ')
+        throw codedRefusal(
+          'SALARY_RUN_NEGATIVE_NET_PAY',
+          `Salary run ${id} cannot be booked: the net pay is negative for ${who}, because the deductions exceed the pay. A negative net pay cannot be booked or paid out: lower the nettolöneavdrag (or the manual tax) until the net pay is at least 0 on a draft run, recalculate, then stage the booking again.`,
+          run.status === 'review'
+            ? {
+                description:
+                  'Send the run back to draft with gnubok_revert_salary_run, lower or remove the nettolöneavdrag line (gnubok_update_payslip_line, gnubok_delete_payslip_line), run gnubok_calculate_salary_run, then stage gnubok_book_salary_run again.',
+                tool: 'gnubok_revert_salary_run',
+                args: { salary_run_id: id },
+              }
+            : {
+                description:
+                  'On a draft run, lower or remove the nettolöneavdrag line (gnubok_update_payslip_line, gnubok_delete_payslip_line); an approved run goes back with gnubok_unapprove_salary_run and gnubok_revert_salary_run first. Then run gnubok_calculate_salary_run and stage gnubok_book_salary_run again.',
+              },
+        )
+      }
       if (verdict.blocking.length > 0) {
         const what =
           verdict.uncalculated.length > 0
@@ -28737,6 +28764,8 @@ export const tools: McpTool[] = [
       // may back one verifikat).
       const inboxItemId = (args.inbox_item_id as string | undefined) ?? null
       let inboxDocumentId: string | null = null
+      // The underlag's reading, for the warnings that judge the lines against it.
+      let inboxReading: unknown = null
       if (inboxItemId) {
         const { data: inbox, error: inboxErr } = await supabase
           .from('invoice_inbox_items')
@@ -28776,6 +28805,7 @@ export const tools: McpTool[] = [
           )
         }
         inboxDocumentId = (inbox.document_id as string | null) ?? null
+        inboxReading = (inbox as { extracted_data?: unknown }).extracted_data ?? null
       }
 
       // NOTE: source_type is intentionally NOT included in the staged params.
@@ -28803,10 +28833,16 @@ export const tools: McpTool[] = [
       // seen them, then staged with the confirmed codes, which the approver
       // sees and the commit checks again (lib/bookkeeping/voucher-warnings-guard.ts).
       // A migrated IB moves balances only and is never asked.
+      // A receipt from a seller abroad booked without its reverse charge, or
+      // in a box the seller's region cannot have: asked with the rest.
+      const foreignSeller = isOpeningBalance || !inboxReading
+        ? []
+        : await foreignSellerVoucherWarnings(supabase, companyId, bookedLines, [inboxReading], log)
       const voucherGuard = isOpeningBalance
         ? null
         : await runVoucherWarningsGuard(supabase, companyId, { entry_date: entryDate, description, lines: bookedLines }, log, {
             acknowledged: acknowledgedWarningCodes(args),
+            ...(foreignSeller.length > 0 ? { extra: foreignSeller } : {}),
           })
       if (voucherGuard && !voucherGuard.ok) {
         throw Object.assign(

@@ -159,6 +159,7 @@ import { linkDocumentCopyToVoucher, linkDocumentToVoucher, type LinkDocumentRefu
 import { getErrorEntry, siCreateInvalidInputMessages } from '@/lib/errors/structured-errors'
 import { registerRefusalMessageSv } from '@/lib/salary/register-locks'
 import { recordVoucherWarningsAcknowledged, runVoucherWarningsGuard } from '@/lib/bookkeeping/voucher-warnings-guard'
+import { foreignSellerVoucherWarnings } from '@/lib/vat/voucher-foreign-seller-warning'
 import { linkOpenBankRowsToCorrectedVoucher, linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
 import { classifyError, isPeriodLockRefusal } from '@/lib/errors/get-structured-error'
 import { requiresWebApproval, webOnlyRefusalCode } from '@/lib/pending-operations/risk-tiers'
@@ -5161,6 +5162,8 @@ async function commitCreateVoucher(
   // value); before, such an approval posted a verifikat with no underlag.
   const inboxItemId = params.inbox_item_id as string | undefined
   let replacesEntryId: string | null = null
+  // The underlag's reading, for the warnings that judge the lines against it.
+  let inboxReading: unknown = null
   if (inboxItemId) {
     const booking = await readInboxItemBookingState(supabase, companyId, inboxItemId)
     if (booking.state === 'error') {
@@ -5181,6 +5184,7 @@ async function commitCreateVoucher(
       }
     }
     replacesEntryId = booking.replaces
+    inboxReading = booking.extracted_data ?? null
     // A foreign underlag booked with its own total as a kronor line posts
     // 100 EUR as 100 kr (crm#1146): the book-direct route and its dialog
     // refuse it, and so does this door, at staging and again here.
@@ -5201,9 +5205,15 @@ async function commitCreateVoucher(
   // The booking-time warnings again at approval, against the books as they
   // are now: a duplicate posted since the staging is refused until it too is
   // confirmed (lib/bookkeeping/voucher-warnings-guard.ts). An IB is never asked.
+  // The receipt's seller abroad against the lines, as at staging.
+  const foreignSeller =
+    sourceType === 'manual' && inboxReading
+      ? await foreignSellerVoucherWarnings(supabase, companyId, lines, [inboxReading], log)
+      : []
   const voucherGuard =
     sourceType === 'manual'
       ? await runVoucherWarningsGuard(supabase, companyId, { entry_date: entryDate, description, lines }, log, {
+          ...(foreignSeller.length > 0 ? { extra: foreignSeller } : {}),
           // What the agent's user confirmed at staging, and what the approver
           // confirmed in the app after this approval was refused once.
           acknowledged: [

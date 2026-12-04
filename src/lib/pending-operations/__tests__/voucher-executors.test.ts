@@ -801,6 +801,38 @@ describe('commitPendingOperation: create_voucher', () => {
     expect(createJournalEntry).not.toHaveBeenCalled()
   })
 
+  it('inbox-direct: asks the guard again about a receipt from a seller abroad booked without reverse charge', async () => {
+    mockVoucherGuard.mockResolvedValueOnce({ ok: false, code: 'VOUCHER_NEEDS_CONFIRMATION', details: { warnings: [] } })
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({
+      data: { ...UNBOOKED_ITEM, extracted_data: { supplier: { vatNumber: 'DE123456789', address: 'Hauptstr. 1, 10117 Berlin' } } },
+      error: null,
+    }) // inbox item read before posting
+    enqueue({ data: [], error: null }) // chart_of_accounts: the company's own momskoder
+    enqueue({ data: null, error: null }) // dispatcher's failure update
+
+    const op = makePendingOp({
+      params: {
+        entry_date: '2026-05-12',
+        description: 'Programvara',
+        fiscal_period_id: 'fp-1',
+        inbox_item_id: 'inbox-1',
+        document_id: 'doc-1',
+        lines: [
+          { account_number: '5420', debit_amount: 1000, credit_amount: 0 },
+          { account_number: '1930', debit_amount: 0, credit_amount: 1000 },
+        ],
+      },
+    })
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
+
+    expect(result.status).not.toBe('committed')
+    const options = mockVoucherGuard.mock.calls[0][4] as { extra?: Array<{ code: string }> }
+    expect(options.extra?.map((w) => w.code)).toEqual(['FOREIGN_SELLER_REVERSE_CHARGE'])
+    expect(createJournalEntry).not.toHaveBeenCalled()
+  })
+
   it('inbox-direct without document_id: links the inbox row but does not attempt document attach', async () => {
     vi.mocked(createJournalEntry).mockResolvedValueOnce(
       makeJournalEntry({ id: 'je-no-doc', voucher_number: 18 })
