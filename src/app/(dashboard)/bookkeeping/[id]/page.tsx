@@ -37,7 +37,7 @@ import {
   DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
-import { formatCurrency, formatDate } from '@/lib/utils'
+import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { DetailSection, DefRow, DefEmpty } from '@/components/ui/detail-section'
 import { AttnLine } from '@/components/ui/attn-line'
@@ -79,6 +79,7 @@ import { useReverseJournalEntry } from '@/components/bookkeeping/use-reverse-jou
 import type { SieDeleteBlock } from '@/lib/core/bookkeeping/voucher-delete-guard'
 import { correctionPaths } from '@/lib/core/bookkeeping/correction-paths'
 import { DetailPageSkeleton } from '@/components/common/DetailPageSkeleton'
+import { DOCUMENT_SPLIT_GRID, DocumentSplitDivider, useDocumentSplit } from '@/components/bookkeeping/DocumentSplit'
 
 // Snapshot of a struck line, as stored in journal_entry_rattelse_log.
 type StruckLineSnapshot = {
@@ -191,6 +192,9 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
   const [attachmentCount, setAttachmentCount] = useState(0)
   const [attachmentsRead, setAttachmentsRead] = useState(false)
   const onAttachmentsRead = useCallback(() => setAttachmentsRead(true), [])
+  // The width the underlag panel takes beside the verifikat: the person's, as
+  // on the booking screen (DocumentSplit).
+  const documentSplit = useDocumentSplit()
   const [references, setReferences] = useState<UnderlagReference[]>([])
   // The object the verifikat books (an invoice, a periodisering, ...), from
   // the references GET: Vänd and Rätta lead with its own action first.
@@ -849,357 +853,384 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
         </>}
       />
 
-      {/* Facts on the left, the internal note on the right. */}
-      <div className="grid gap-x-12 gap-y-8 lg:grid-cols-2">
-        <DetailSection kicker={t('details_title')}>
-          <DefRow label={t('field_voucher')}>
-            {entry.status === 'draft' ? <DefEmpty /> : <span className="tabular-nums">{formatVoucher(entry)}</span>}
-          </DefRow>
-          <DefRow label={t('field_date')}>
-            <span className="tabular-nums">{formatDate(entry.entry_date)}</span>
-          </DefRow>
-          <DefRow label={t('field_type')}>{sourceTypeLabels[entry.source_type] || entry.source_type}</DefRow>
-          {/* The object the verifikat books, unless Underlag already links it. */}
-          {owner && !references.some((ref) => ref.id === owner.owner_id) && (
-            <DefRow label={t('owned_by_field')}>
-              <Link href={owner.href} className="hover:underline">
-                {`${t(`owner_name_${owner.kind}`)} ${owner.label ?? ''}`.trim()}
-              </Link>
-            </DefRow>
-          )}
-          {/* The bank / skattekonto händelse behind the entry, when there is
-              one: followable in the other direction from "Visa verifikat". */}
-          <JournalEntryTransactionLinks journalEntryId={entry.id} variant="detail" />
-          {entry.source_voucher_series && entry.source_voucher_number != null && (
-            <DefRow label={t('field_source_voucher')}>
-              <span className="tabular-nums">
-                {formatVoucher({ voucher_series: entry.source_voucher_series, voucher_number: entry.source_voucher_number })}
-              </span>
-            </DefRow>
-          )}
-          {entry.committed_at && (
-            <DefRow label={t('field_posted_at')}>
-              <span className="tabular-nums">{formatDate(entry.committed_at)}</span>
-            </DefRow>
-          )}
-          {entry.committed_at && entry.committed_actor_type && (
-            <DefRow label={t('field_committed_by')}>
-              <span className="inline-flex items-center gap-1">
-                {entry.committed_actor_type !== 'user' && <CpuChipIcon className="h-4 w-4 shrink-0 text-muted-foreground" />}
-                {/* Who relayed the commit (committed_actor_*; commit_method
-                    records how), named with the person it acted for:
-                    committed_by, or the entry's user before it was stamped. */}
-                {attribute({
-                  actorType: entry.committed_actor_type,
-                  actorLabel: entry.committed_actor_label,
-                  userId: entry.committed_by ?? entry.user_id,
-                })}
-              </span>
-            </DefRow>
-          )}
-          {/* Foreign-currency conversion audit: rate and original amount from
-              the settlement line, as plain facts beside the other details. */}
-          {hasForeignCurrency && foreignCurrency && (
-            <>
-              <DefRow label={t('currency_rate')}>
-                <span className="tabular-nums">
-                  {foreignExchangeRate
-                    ? `1 ${foreignCurrency} = ${foreignExchangeRate.toLocaleString('sv-SE', { minimumFractionDigits: 4, maximumFractionDigits: 4 })} SEK`
-                    : '-'}
-                </span>
-              </DefRow>
-              <DefRow label={t('currency_original_amount')}>
-                <span className="tabular-nums">{fmtAmount(foreignTotal)} {foreignCurrency}</span>
-              </DefRow>
-            </>
-          )}
-        </DetailSection>
-
-        {/* Notes: internal metadata, not BFL verifikation content; editable
-            while the entry's period is open (a closed or locked period is
-            read-only, the note included). */}
-        <DetailSection
-          kicker={t('field_note')}
-          aside={
-            !editingNotes && canWrite && !noteLock && entry.notes ? (
-              <button
-                type="button"
-                onClick={() => { setNotesValue(entry.notes || ''); setEditingNotes(true) }}
-                aria-label={t('edit_note_aria')}
-                className="text-xs text-muted-foreground transition-colors hover:text-foreground hover:underline"
-              >
-                {tCommon('edit')}
-              </button>
-            ) : undefined
-          }
+      {/* The underlag in a fixed panel: beside the verifikat once
+          the page is 960px wide, on the left as on the booking screen, sticky
+          while the facts and lines scroll, its width the person's. Narrower
+          it stacks under the lines, the underlag shown at once, never folded.
+          The DOM order is the stacked one: facts and lines, underlag, the
+          rest; the grid places them side by side. */}
+      <div className="@container">
+        <div
+          {...documentSplit.gridProps}
+          className={cn('grid grid-cols-1 gap-8', DOCUMENT_SPLIT_GRID.container, '@min-[960px]:grid-rows-[auto_1fr]')}
         >
-          {editingNotes ? (
-            <div className="space-y-2">
-              <Textarea
-                value={notesValue}
-                onChange={(e) => setNotesValue(e.target.value)}
-                placeholder={t('note_placeholder')}
-                className="resize-none text-sm"
-                rows={3}
-                maxLength={2000}
-                autoFocus
-              />
-              <div className="flex justify-end gap-2">
-                <Button
-                  variant="ghost"
-                  onClick={() => setEditingNotes(false)}
-                  disabled={savingNotes}
-                >
-                  {tCommon('cancel')}
-                </Button>
-                <Button
-                  onClick={() => saveNotes(notesValue)}
-                  loading={savingNotes}
-                >
-                  {tCommon('save')}
-                </Button>
-              </div>
-            </div>
-          ) : entry.notes ? (
-            // break-words: a pasted link or reference has no break point and
-            // ran past a phone's edge.
-            <p className="py-2 text-sm whitespace-pre-wrap break-words">{entry.notes}</p>
-          ) : canWrite && !noteLock ? (
-            // An empty, editable note is an action, not a muted "Ingen
-            // anteckning" next to a quiet Ändra (accounted#183).
-            <div className="py-2">
-              <Button variant="outline" onClick={() => { setNotesValue(''); setEditingNotes(true) }}>
-                <ChatBubbleLeftIcon className="mr-2 h-4 w-4" />
-                {t('add_note')}
-              </Button>
-            </div>
-          ) : (
-            <p className="py-2 text-sm text-muted-foreground">{t('no_note')}</p>
-          )}
-          {noteLock && !editingNotes && (
-            <p className="text-xs text-muted-foreground">
-              {t(noteLock === 'closed' ? 'note_period_closed' : 'note_period_locked')}
-            </p>
-          )}
-        </DetailSection>
-      </div>
-
-      {/* Lines: the list-page table idiom straight on the panel. */}
-      <DetailSection
-        kicker={t('lines_title')}
-        aside={
-          <span className="text-xs tabular-nums text-muted-foreground">
-            {t('lines_count', { count: lines.length })}
-          </span>
-        }
-      >
-        <VoucherLinesTable
-          swedish
-          showTotals
-          className="text-[13px]"
-          lines={displayRows.map((row): VoucherTableLine => {
-            if (row.kind === 'struck') {
-              const s = row.line
-              return {
-                ...voucherLineView(s),
-                key: `struck-${s.id}`,
-                struck: true,
-                extra: <span data-ph-mask="" className="text-xs">{struckMarker(s)}</span>,
-              }
-            }
-            const line = row.line
-            return {
-              ...voucherLineView(line),
-              extra: (
-                <>
-                  {accrualButton(line)}
-                  {retagButton(line)}
-                  {renderDimensions(line)}
-                </>
-              ),
-            }
-          })}
-        />
-      </DetailSection>
-
-      {/* Underlag: linked invoices and lönekörningar as rows, then the
-          document list. Each row is the followable half of a link the app
-          already stores (BFL 5 kap 7 §, hänvisning till underlag). */}
-      <DetailSection
-        kicker={t('attachments_title')}
-        aside={underlagAside}
-        // What stands under it is shown once the list has its length: a
-        // verifikat with no underlag, one or five cannot be reserved for.
-        className={attachmentsRead ? undefined : '[&~*]:invisible'}
-      >
-        {references.length > 0 && (
-          <DefRow label={t('references_title')} className="items-baseline">
-            <ul className="divide-y divide-border">
-              {references.map((ref) => {
-                const href =
-                  ref.type === 'invoice'
-                    ? `/invoices/${ref.id}`
-                    : ref.type === 'supplier_invoice'
-                      ? `/supplier-invoices/${ref.id}`
-                      : `/salary/runs/${ref.id}`
-                // A supplier invoice without the supplier's number (NULL)
-                // reads as plain "Leverantörsfaktura" and still links to it.
-                const number = ref.number ?? ''
-                const label =
-                  ref.type === 'invoice'
-                    ? t('reference_invoice', { number })
-                    : ref.type === 'supplier_invoice'
-                      ? t('reference_supplier_invoice', { number })
-                      : t('reference_salary_run', { number })
-                const Icon = ref.type === 'salary_run' ? UsersIcon : DocumentTextIcon
-                return (
-                  <li key={`${ref.type}-${ref.id}`} className="py-1 first:pt-0 last:pb-0">
-                    <Link href={href} className="inline-flex items-center gap-2 hover:underline">
-                      <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
-                      <span className="truncate">{label}</span>
+          <div className="@container min-w-0 space-y-8 @min-[960px]:col-start-2 @min-[960px]:row-start-1">
+            {/* Facts on the left, the internal note on the right, where the column has room for both. */}
+            <div className="grid gap-x-12 gap-y-8 @min-[720px]:grid-cols-2">
+              <DetailSection kicker={t('details_title')}>
+                <DefRow label={t('field_voucher')}>
+                  {entry.status === 'draft' ? <DefEmpty /> : <span className="tabular-nums">{formatVoucher(entry)}</span>}
+                </DefRow>
+                <DefRow label={t('field_date')}>
+                  <span className="tabular-nums">{formatDate(entry.entry_date)}</span>
+                </DefRow>
+                <DefRow label={t('field_type')}>{sourceTypeLabels[entry.source_type] || entry.source_type}</DefRow>
+                {/* The object the verifikat books, unless Underlag already links it. */}
+                {owner && !references.some((ref) => ref.id === owner.owner_id) && (
+                  <DefRow label={t('owned_by_field')}>
+                    <Link href={owner.href} className="hover:underline">
+                      {`${t(`owner_name_${owner.kind}`)} ${owner.label ?? ''}`.trim()}
                     </Link>
-                  </li>
-                )
-              })}
-            </ul>
-          </DefRow>
-        )}
-        <JournalEntryAttachments
-          journalEntryId={entry.id}
-          onCountChange={setAttachmentCount}
-          onRead={onAttachmentsRead}
-          variant="section"
-        />
-      </DetailSection>
+                  </DefRow>
+                )}
+                {/* The bank / skattekonto händelse behind the entry, when there is
+                    one: followable in the other direction from "Visa verifikat". */}
+                <JournalEntryTransactionLinks journalEntryId={entry.id} variant="detail" />
+                {entry.source_voucher_series && entry.source_voucher_number != null && (
+                  <DefRow label={t('field_source_voucher')}>
+                    <span className="tabular-nums">
+                      {formatVoucher({ voucher_series: entry.source_voucher_series, voucher_number: entry.source_voucher_number })}
+                    </span>
+                  </DefRow>
+                )}
+                {entry.committed_at && (
+                  <DefRow label={t('field_posted_at')}>
+                    <span className="tabular-nums">{formatDate(entry.committed_at)}</span>
+                  </DefRow>
+                )}
+                {entry.committed_at && entry.committed_actor_type && (
+                  <DefRow label={t('field_committed_by')}>
+                    <span className="inline-flex items-center gap-1">
+                      {entry.committed_actor_type !== 'user' && <CpuChipIcon className="h-4 w-4 shrink-0 text-muted-foreground" />}
+                      {/* Who relayed the commit (committed_actor_*; commit_method
+                          records how), named with the person it acted for:
+                          committed_by, or the entry's user before it was stamped. */}
+                      {attribute({
+                        actorType: entry.committed_actor_type,
+                        actorLabel: entry.committed_actor_label,
+                        userId: entry.committed_by ?? entry.user_id,
+                      })}
+                    </span>
+                  </DefRow>
+                )}
+                {/* Foreign-currency conversion audit: rate and original amount from
+                    the settlement line, as plain facts beside the other details. */}
+                {hasForeignCurrency && foreignCurrency && (
+                  <>
+                    <DefRow label={t('currency_rate')}>
+                      <span className="tabular-nums">
+                        {foreignExchangeRate
+                          ? `1 ${foreignCurrency} = ${foreignExchangeRate.toLocaleString('sv-SE', { minimumFractionDigits: 4, maximumFractionDigits: 4 })} SEK`
+                          : '-'}
+                      </span>
+                    </DefRow>
+                    <DefRow label={t('currency_original_amount')}>
+                      <span className="tabular-nums">{fmtAmount(foreignTotal)} {foreignCurrency}</span>
+                    </DefRow>
+                  </>
+                )}
+              </DetailSection>
 
-      {/* Därför bokades den så: who booked it, how and when, from the
-          recorded decision receipts; the detail starts collapsed. Booked
-          entries only: a draft has not been decided yet. */}
-      {(entry.status === 'posted' || entry.status === 'reversed') && <BookingWhy journalEntryId={entry.id} />}
-
-      {/* Correction chain (storno/rättelse pairs). The explanatory copy sits
-          behind the kicker's "?" instead of an always-visible info box. */}
-      {chain.length > 0 && (
-        <DetailSection
-          kicker={t('history_title')}
-          help={
-            <HelpPopover>
-              <p>{tCorrection('info')}</p>
-            </HelpPopover>
-          }
-        >
-          <CorrectionChain currentEntryId={id} chain={fullChain} />
-        </DetailSection>
-      )}
-
-      {/* Rättelsehistorik (BFL 5 kap 5 § / 9 §): the immutable who/when trail
-          behind inline rättelser. Stays Swedish (voucher detail surface). */}
-      {rattelseLog.length > 0 && (
-        <DetailSection kicker={t('rattelse_history_title')}>
-          <ul className="divide-y divide-border text-sm">
-            {rattelseLog.map((row) => (
-              <li key={row.id} className="py-2">
-                <div className="flex items-center justify-between gap-3">
-                  {/* data-ph-mask: the actor label is a person's e-mail or name */}
-                  <span data-ph-mask="" className="text-muted-foreground">
-                    <span className="tabular-nums">{formatDate(row.created_at)}</span>
-                    {row.source === 'sie_import'
-                      ? row.external_signature
-                        ? ` · ${t('rattelse_imported_signature', { actor: row.external_signature })}`
-                        : ''
-                      : row.actor_label
-                        ? ` · ${row.actor_label}`
-                        : ''}
-                  </span>
-                  <span className="text-xs text-muted-foreground">
-                    {row.source === 'sie_import'
-                      ? t('rattelse_kind_imported')
-                      : row.rattelse_type === 'metadata'
-                        ? t('rattelse_kind_metadata')
-                        : t('rattelse_kind_lines')}
-                  </span>
-                </div>
-                {row.rattelse_type === 'metadata' ? (
-                  <div className="space-y-1">
-                    {row.old_description !== row.new_description && (
-                      <p>
-                        <span className="text-muted-foreground line-through">{row.old_description}</span>
-                        {' → '}
-                        <span>{row.new_description}</span>
-                      </p>
-                    )}
-                    {row.old_entry_date !== row.new_entry_date && (
-                      <p className="tabular-nums">
-                        <span className="text-muted-foreground line-through">{formatDate(row.old_entry_date || '')}</span>
-                        {' → '}
-                        <span>{formatDate(row.new_entry_date || '')}</span>
-                      </p>
-                    )}
+              {/* Notes: internal metadata, not BFL verifikation content; editable
+                  while the entry's period is open (a closed or locked period is
+                  read-only, the note included). */}
+              <DetailSection
+                kicker={t('field_note')}
+                aside={
+                  !editingNotes && canWrite && !noteLock && entry.notes ? (
+                    <button
+                      type="button"
+                      onClick={() => { setNotesValue(entry.notes || ''); setEditingNotes(true) }}
+                      aria-label={t('edit_note_aria')}
+                      className="text-xs text-muted-foreground transition-colors hover:text-foreground hover:underline"
+                    >
+                      {tCommon('edit')}
+                    </button>
+                  ) : undefined
+                }
+              >
+                {editingNotes ? (
+                  <div className="space-y-2">
+                    <Textarea
+                      value={notesValue}
+                      onChange={(e) => setNotesValue(e.target.value)}
+                      placeholder={t('note_placeholder')}
+                      className="resize-none text-sm"
+                      rows={3}
+                      maxLength={2000}
+                      autoFocus
+                    />
+                    <div className="flex justify-end gap-2">
+                      <Button
+                        variant="ghost"
+                        onClick={() => setEditingNotes(false)}
+                        disabled={savingNotes}
+                      >
+                        {tCommon('cancel')}
+                      </Button>
+                      <Button
+                        onClick={() => saveNotes(notesValue)}
+                        loading={savingNotes}
+                      >
+                        {tCommon('save')}
+                      </Button>
+                    </div>
+                  </div>
+                ) : entry.notes ? (
+                  // break-words: a pasted link or reference has no break point and
+                  // ran past a phone's edge.
+                  <p className="py-2 text-sm whitespace-pre-wrap break-words">{entry.notes}</p>
+                ) : canWrite && !noteLock ? (
+                  // An empty, editable note is an action, not a muted "Ingen
+                  // anteckning" next to a quiet Ändra (accounted#183).
+                  <div className="py-2">
+                    <Button variant="outline" onClick={() => { setNotesValue(''); setEditingNotes(true) }}>
+                      <ChatBubbleLeftIcon className="mr-2 h-4 w-4" />
+                      {t('add_note')}
+                    </Button>
                   </div>
                 ) : (
-                  <div className="space-y-1">
-                    {(row.struck_lines ?? []).map((s) => (
-                      <p key={s.id} className="tabular-nums text-muted-foreground">
-                        <span className="line-through decoration-foreground/25">
-                          {s.account_number}
-                          {' '}
-                          {Number(s.debit_amount) > 0
-                            ? `${fmtAmount(s.debit_amount)} D`
-                            : `${fmtAmount(s.credit_amount)} K`}
-                        </span>
-                      </p>
-                    ))}
-                    {(row.added_lines ?? []).map((a) => (
-                      <p key={a.id} className="tabular-nums">
-                        {a.account_number}
-                        {' '}
-                        {Number(a.debit_amount) > 0
-                          ? `${fmtAmount(a.debit_amount)} D`
-                          : `${fmtAmount(a.credit_amount)} K`}
-                      </p>
-                    ))}
-                  </div>
+                  <p className="py-2 text-sm text-muted-foreground">{t('no_note')}</p>
                 )}
-              </li>
-            ))}
-          </ul>
-        </DetailSection>
-      )}
-
-      {/* Dimension retag history (dimensions plan PR6): the immutable
-          before/after trail. Stays Swedish (voucher detail surface). Each
-          side shows the dimension's registry name and the code as logged:
-          codes are what the trail recorded, names can change later. */}
-      {dimensionsEnabled && retagLog.length > 0 && (
-        <DetailSection kicker="Ändringshistorik för dimensioner">
-          <ul className="divide-y divide-border text-sm">
-            {retagLog.map((row) => {
-              const lineForRow = lines.find((l) => l.id === row.line_id)
-              const fmt = (dims: Record<string, string>) => {
-                const entries = Object.entries(dims ?? {}).sort(([a], [b]) => Number(a) - Number(b))
-                return entries.length > 0
-                  ? entries.map(([no, code]) => `${dimensionDisplayName(registryDims, no)}: ${code}`).join(', ')
-                  : '-'
-              }
-              return (
-                <li key={row.id} className="py-2">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="tabular-nums text-muted-foreground">{formatDate(row.created_at)}</span>
-                    {lineForRow && <AccountNumber number={lineForRow.account_number} />}
-                  </div>
-                  {/* data-ph-mask: dimension names and codes are user data */}
-                  <p data-ph-mask="" className="tabular-nums">
-                    <span className="text-muted-foreground line-through">{fmt(row.old_dimensions)}</span>
-                    {' → '}
-                    <span>{fmt(row.new_dimensions)}</span>
+                {noteLock && !editingNotes && (
+                  <p className="text-xs text-muted-foreground">
+                    {t(noteLock === 'closed' ? 'note_period_closed' : 'note_period_locked')}
                   </p>
-                  <p className="text-xs text-muted-foreground">{row.reason}</p>
-                </li>
-              )
-            })}
-          </ul>
-        </DetailSection>
-      )}
+                )}
+              </DetailSection>
+            </div>
+
+            {/* Lines: the list-page table idiom straight on the panel. */}
+            <DetailSection
+              kicker={t('lines_title')}
+              aside={
+                <span className="text-xs tabular-nums text-muted-foreground">
+                  {t('lines_count', { count: lines.length })}
+                </span>
+              }
+            >
+              <VoucherLinesTable
+                swedish
+                showTotals
+                className="text-[13px]"
+                lines={displayRows.map((row): VoucherTableLine => {
+                  if (row.kind === 'struck') {
+                    const s = row.line
+                    return {
+                      ...voucherLineView(s),
+                      key: `struck-${s.id}`,
+                      struck: true,
+                      extra: <span data-ph-mask="" className="text-xs">{struckMarker(s)}</span>,
+                    }
+                  }
+                  const line = row.line
+                  return {
+                    ...voucherLineView(line),
+                    extra: (
+                      <>
+                        {accrualButton(line)}
+                        {retagButton(line)}
+                        {renderDimensions(line)}
+                      </>
+                    ),
+                  }
+                })}
+              />
+            </DetailSection>
+          </div>
+
+          {/* Underlag: linked invoices and lönekörningar as rows, then the
+              document list and the underlag itself. Each row is the followable
+              half of a link the app already stores (BFL 5 kap 7 §, hänvisning
+              till underlag). */}
+          <div
+            className={cn(
+              'relative flex min-w-0 flex-col @min-[960px]:sticky @min-[960px]:top-16 @min-[960px]:col-start-1 @min-[960px]:row-span-2 @min-[960px]:row-start-1 @min-[960px]:h-[calc(100dvh-11rem)] @min-[960px]:self-start',
+              // What stands under it is shown once the list has its length: a
+              // verifikat with no underlag, one or five cannot be reserved for.
+              attachmentsRead ? undefined : '[&~*]:invisible',
+            )}
+          >
+            <DetailSection
+              kicker={t('attachments_title')}
+              aside={underlagAside}
+              className="flex min-h-0 flex-1 flex-col"
+              bodyClassName="flex min-h-0 flex-1 flex-col"
+            >
+              {references.length > 0 && (
+                <DefRow label={t('references_title')} className="items-baseline">
+                  <ul className="divide-y divide-border">
+                    {references.map((ref) => {
+                      const href =
+                        ref.type === 'invoice'
+                          ? `/invoices/${ref.id}`
+                          : ref.type === 'supplier_invoice'
+                            ? `/supplier-invoices/${ref.id}`
+                            : `/salary/runs/${ref.id}`
+                      // A supplier invoice without the supplier's number (NULL)
+                      // reads as plain "Leverantörsfaktura" and still links to it.
+                      const number = ref.number ?? ''
+                      const label =
+                        ref.type === 'invoice'
+                          ? t('reference_invoice', { number })
+                          : ref.type === 'supplier_invoice'
+                            ? t('reference_supplier_invoice', { number })
+                            : t('reference_salary_run', { number })
+                      const Icon = ref.type === 'salary_run' ? UsersIcon : DocumentTextIcon
+                      return (
+                        <li key={`${ref.type}-${ref.id}`} className="py-1 first:pt-0 last:pb-0">
+                          <Link href={href} className="inline-flex items-center gap-2 hover:underline">
+                            <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
+                            <span className="truncate">{label}</span>
+                          </Link>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                </DefRow>
+              )}
+              <JournalEntryAttachments
+                journalEntryId={entry.id}
+                onCountChange={setAttachmentCount}
+                onRead={onAttachmentsRead}
+                variant="panel"
+              />
+            </DetailSection>
+            <DocumentSplitDivider split={documentSplit} from="container" gap={8} />
+          </div>
+
+          <div className="min-w-0 space-y-8 @min-[960px]:col-start-2 @min-[960px]:row-start-2">
+            {/* Därför bokades den så: who booked it, how and when, from the
+                recorded decision receipts; the detail starts collapsed. Booked
+                entries only: a draft has not been decided yet. */}
+            {(entry.status === 'posted' || entry.status === 'reversed') && <BookingWhy journalEntryId={entry.id} />}
+
+            {/* Correction chain (storno/rättelse pairs). The explanatory copy sits
+                behind the kicker's "?" instead of an always-visible info box. */}
+            {chain.length > 0 && (
+              <DetailSection
+                kicker={t('history_title')}
+                help={
+                  <HelpPopover>
+                    <p>{tCorrection('info')}</p>
+                  </HelpPopover>
+                }
+              >
+                <CorrectionChain currentEntryId={id} chain={fullChain} />
+              </DetailSection>
+            )}
+
+            {/* Rättelsehistorik (BFL 5 kap 5 § / 9 §): the immutable who/when trail
+                behind inline rättelser. Stays Swedish (voucher detail surface). */}
+            {rattelseLog.length > 0 && (
+              <DetailSection kicker={t('rattelse_history_title')}>
+                <ul className="divide-y divide-border text-sm">
+                  {rattelseLog.map((row) => (
+                    <li key={row.id} className="py-2">
+                      <div className="flex items-center justify-between gap-3">
+                        {/* data-ph-mask: the actor label is a person's e-mail or name */}
+                        <span data-ph-mask="" className="text-muted-foreground">
+                          <span className="tabular-nums">{formatDate(row.created_at)}</span>
+                          {row.source === 'sie_import'
+                            ? row.external_signature
+                              ? ` · ${t('rattelse_imported_signature', { actor: row.external_signature })}`
+                              : ''
+                            : row.actor_label
+                              ? ` · ${row.actor_label}`
+                              : ''}
+                        </span>
+                        <span className="text-xs text-muted-foreground">
+                          {row.source === 'sie_import'
+                            ? t('rattelse_kind_imported')
+                            : row.rattelse_type === 'metadata'
+                              ? t('rattelse_kind_metadata')
+                              : t('rattelse_kind_lines')}
+                        </span>
+                      </div>
+                      {row.rattelse_type === 'metadata' ? (
+                        <div className="space-y-1">
+                          {row.old_description !== row.new_description && (
+                            <p>
+                              <span className="text-muted-foreground line-through">{row.old_description}</span>
+                              {' → '}
+                              <span>{row.new_description}</span>
+                            </p>
+                          )}
+                          {row.old_entry_date !== row.new_entry_date && (
+                            <p className="tabular-nums">
+                              <span className="text-muted-foreground line-through">{formatDate(row.old_entry_date || '')}</span>
+                              {' → '}
+                              <span>{formatDate(row.new_entry_date || '')}</span>
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="space-y-1">
+                          {(row.struck_lines ?? []).map((s) => (
+                            <p key={s.id} className="tabular-nums text-muted-foreground">
+                              <span className="line-through decoration-foreground/25">
+                                {s.account_number}
+                                {' '}
+                                {Number(s.debit_amount) > 0
+                                  ? `${fmtAmount(s.debit_amount)} D`
+                                  : `${fmtAmount(s.credit_amount)} K`}
+                              </span>
+                            </p>
+                          ))}
+                          {(row.added_lines ?? []).map((a) => (
+                            <p key={a.id} className="tabular-nums">
+                              {a.account_number}
+                              {' '}
+                              {Number(a.debit_amount) > 0
+                                ? `${fmtAmount(a.debit_amount)} D`
+                                : `${fmtAmount(a.credit_amount)} K`}
+                            </p>
+                          ))}
+                        </div>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </DetailSection>
+            )}
+
+            {/* Dimension retag history (dimensions plan PR6): the immutable
+                before/after trail. Stays Swedish (voucher detail surface). Each
+                side shows the dimension's registry name and the code as logged:
+                codes are what the trail recorded, names can change later. */}
+            {dimensionsEnabled && retagLog.length > 0 && (
+              <DetailSection kicker="Ändringshistorik för dimensioner">
+                <ul className="divide-y divide-border text-sm">
+                  {retagLog.map((row) => {
+                    const lineForRow = lines.find((l) => l.id === row.line_id)
+                    const fmt = (dims: Record<string, string>) => {
+                      const entries = Object.entries(dims ?? {}).sort(([a], [b]) => Number(a) - Number(b))
+                      return entries.length > 0
+                        ? entries.map(([no, code]) => `${dimensionDisplayName(registryDims, no)}: ${code}`).join(', ')
+                        : '-'
+                    }
+                    return (
+                      <li key={row.id} className="py-2">
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="tabular-nums text-muted-foreground">{formatDate(row.created_at)}</span>
+                          {lineForRow && <AccountNumber number={lineForRow.account_number} />}
+                        </div>
+                        {/* data-ph-mask: dimension names and codes are user data */}
+                        <p data-ph-mask="" className="tabular-nums">
+                          <span className="text-muted-foreground line-through">{fmt(row.old_dimensions)}</span>
+                          {' → '}
+                          <span>{fmt(row.new_dimensions)}</span>
+                        </p>
+                        <p className="text-xs text-muted-foreground">{row.reason}</p>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </DetailSection>
+            )}
+          </div>
+        </div>
+      </div>
 
       {/* Retag dialog (Tier-2 retro-tagging) */}
       <RetagLineDialog

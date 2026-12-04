@@ -299,6 +299,52 @@ describe('ingestTransactions', () => {
     expect((txInserts[0] as { cash_account_id?: string | null }).cash_account_id).toBe('ca-1931')
   })
 
+  // The Stripe balance can move to another number between the feed's read of
+  // its account and this read: the number then names another account, or none.
+  it('refuses the batch, storing nothing, when the settlement number no longer names the account read for it', async () => {
+    for (const [rows, label] of [[cashAccountRows('ca-other', '1686'), 'another account'], [[], 'no account']] as const) {
+      const { supabase, enqueue, inserts } = createQueueMockSupabase()
+      const raw = makeRaw({ amount: 500 })
+
+      enqueue({ data: [], error: null }) // booked map
+      enqueue({ data: [], error: null }) // unbooked map
+      enqueue({ data: [], error: null }) // supplier invoices
+      enqueue({ data: [], error: null }) // external_id dedup
+      enqueue({ data: rows, error: null }) // cash_accounts lookup
+
+      await expect(
+        ingestTransactions(supabase as never, COMPANY_ID, USER_ID, [raw], {
+          settlementAccount: '1686',
+          settlementCashAccountId: 'ca-stripe',
+        }),
+        label,
+      ).rejects.toThrow('Ingest settlement account changed')
+      expect(inserts['transactions'] ?? [], label).toEqual([])
+    }
+  })
+
+  it('binds as before when the settlement number still names the account read for it', async () => {
+    const { supabase, enqueue, inserts } = createQueueMockSupabase()
+    const raw = makeRaw({ amount: 500 })
+    const inserted = makeTransaction({ id: 'tx-1', external_id: raw.external_id })
+
+    enqueue({ data: [], error: null }) // booked map
+    enqueue({ data: [], error: null }) // unbooked map
+    enqueue({ data: [], error: null }) // supplier invoices
+    enqueue({ data: [], error: null }) // external_id dedup
+    enqueue({ data: cashAccountRows('ca-stripe', '1943'), error: null }) // cash_accounts lookup
+    enqueue({ data: inserted, error: null }) // insert
+    mockEvaluateMappingRules.mockResolvedValue(makeMappingResult({ confidence: 0.5 }))
+
+    const result = await ingestTransactions(supabase as never, COMPANY_ID, USER_ID, [raw], {
+      settlementAccount: '1943',
+      settlementCashAccountId: 'ca-stripe',
+    })
+
+    expect(result.imported).toBe(1)
+    expect((inserts['transactions']?.[0] as { cash_account_id?: string | null }).cash_account_id).toBe('ca-stripe')
+  })
+
   // desk crm#59: the v1 ingest endpoint binds by ledger without running
   // ensureManualCashAccount, so the re-enable lives at this chokepoint too.
   it("stores a sale's billing address country and card country as two columns", async () => {

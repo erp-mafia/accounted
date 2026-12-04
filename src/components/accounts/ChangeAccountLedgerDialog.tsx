@@ -23,6 +23,13 @@ interface ChangeAccountLedgerDialogProps {
   onClose: () => void
   /** The list reads again: after the change, and after the rows were linked. */
   onChanged: () => unknown
+  /**
+   * The numbers the account may book on, and the line under the field that
+   * says so. Default: a bank account, 1920-1999.
+   */
+  range?: { allows: (ledger: string) => boolean; hint: string }
+  /** The door that previews and makes the change. Default: the account's own (PATCH /api/cash-accounts/[id]/ledger). */
+  change?: (ledger: string, options: { dryRun: boolean }) => Promise<CashAccountLedgerMove[]>
 }
 
 /**
@@ -32,14 +39,18 @@ interface ChangeAccountLedgerDialogProps {
  * number is whole the server's dry run says what would move, or why not, and
  * only then can it be confirmed.
  */
-export default function ChangeAccountLedgerDialog({ account, onClose, onChanged }: ChangeAccountLedgerDialogProps) {
+export default function ChangeAccountLedgerDialog(props: ChangeAccountLedgerDialogProps) {
+  const { account } = props
   if (!account) return null
   // Keyed by the account: each opening starts blank.
-  return <ChangeAccountLedgerBody key={account.id} account={account} onClose={onClose} onChanged={onChanged} />
+  return <ChangeAccountLedgerBody key={account.id} {...props} account={account} />
 }
 
-function ChangeAccountLedgerBody({ account, onClose, onChanged }: ChangeAccountLedgerDialogProps & { account: LedgerChangeAccountRow }) {
+function ChangeAccountLedgerBody({ account, onClose, onChanged, range, change }: ChangeAccountLedgerDialogProps & { account: LedgerChangeAccountRow }) {
   const t = useTranslations('bank_ledger_change')
+  const allows = range?.allows ?? ((value: string) => isBankCashAccount({ ledger_account: value }))
+  const rangeHint = range?.hint ?? t('ledger_range')
+  const send = change ?? ((value: string, options: { dryRun: boolean }) => changeAccountLedger(account.id, value, options))
   const tCommon = useTranslations('common')
   const ledgerChangeDone = useLedgerChangeDone()
   const [ledger, setLedger] = useState('')
@@ -57,12 +68,12 @@ function ChangeAccountLedgerBody({ account, onClose, onChanged }: ChangeAccountL
     setMove(null)
     setError(null)
     if (value.length < 4 || value === account.ledger) return
-    if (!isBankCashAccount({ ledger_account: value })) {
-      setError(t('ledger_range'))
+    if (!allows(value)) {
+      setError(rangeHint)
       return
     }
     try {
-      const moves = await changeAccountLedger(account.id, value, { dryRun: true })
+      const moves = await send(value, { dryRun: true })
       if (ask === asked.current) setMove(moves[0] ?? null)
     } catch (err) {
       if (ask === asked.current) setError(reason(err))
@@ -73,7 +84,7 @@ function ChangeAccountLedgerBody({ account, onClose, onChanged }: ChangeAccountL
     setSaving(true)
     let moves: CashAccountLedgerMove[]
     try {
-      moves = await changeAccountLedger(account.id, ledger, { dryRun: false })
+      moves = await send(ledger, { dryRun: false })
     } catch (err) {
       // Something changed since the preview: say why instead of the old outcome.
       setMove(null)
@@ -107,7 +118,7 @@ function ChangeAccountLedgerBody({ account, onClose, onChanged }: ChangeAccountL
             onChange={(e) => void pick(e.target.value.replace(/\D/g, ''))}
           />
           <div id="change-account-ledger-hint" className="text-xs text-muted-foreground" aria-live="polite">
-            {error ? <span className="text-destructive">{error}</span> : t('ledger_range')}
+            {error ? <span className="text-destructive">{error}</span> : rangeHint}
           </div>
         </div>
         {move && <LedgerChangeFacts move={move} toLedger={move.to_ledger} />}

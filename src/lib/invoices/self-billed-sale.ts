@@ -72,6 +72,8 @@ interface SelfBilledCustomer {
   vat_number_validated: boolean | null
   /** ISO 3166-1 alpha-2; gates reverse charge together with the two above. */
   country?: string | null
+  /** ML 6 kap. 58-59 §§ (customers.services_supplied_abroad). */
+  services_supplied_abroad?: boolean | null
 }
 
 export interface SelfBilledSaleComputedItem {
@@ -117,7 +119,7 @@ export async function resolveSelfBilledSaleDraft(
   // the fields used (data minimisation).
   const { data: customer, error: customerError } = await supabase
     .from('customers')
-    .select('id, name, customer_type, vat_number_validated, country')
+    .select('id, name, customer_type, vat_number_validated, country, services_supplied_abroad')
     .eq('id', input.customer_id)
     .eq('company_id', companyId)
     .maybeSingle()
@@ -133,6 +135,7 @@ export async function resolveSelfBilledSaleDraft(
     c.customer_type as Parameters<typeof getVatRules>[0],
     c.vat_number_validated ?? undefined,
     c.country,
+    c.services_supplied_abroad,
   )
   // Gate on the PERMITTED set, not the picker default, exactly like
   // buildInvoiceWriteData: the ML 6 kap. supplies taxed where they are performed
@@ -145,6 +148,7 @@ export async function resolveSelfBilledSaleDraft(
     c.customer_type as Parameters<typeof getPermittedVatRates>[0],
     c.vat_number_validated ?? undefined,
     c.country,
+    c.services_supplied_abroad,
   )
   const allowedRates = new Set(permittedRates.map((r) => r.rate))
 

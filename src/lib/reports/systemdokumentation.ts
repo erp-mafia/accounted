@@ -19,6 +19,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { AccountingFramework, AccountingMethod, CompanyRole, EntityType, JournalEntrySourceType, MomsPeriod } from '@/types'
 import { createLogger } from '@/lib/logger'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { providerBalanceLedger } from '@/lib/cash-accounts/provider-balance-read'
 import { getBranding } from '@/lib/branding/service'
 import { flagEnabled, isSelfHosted } from '@/lib/env/public-flags'
 import { STANDARD_VOUCHER_SERIES_MAP, resolveDefaultSeriesForSource, voucherSeriesLabel, type VoucherSeriesMap } from '@/lib/bookkeeping/voucher-series-resolver'
@@ -155,6 +156,8 @@ export interface SystemdokumentationFacts {
   accounts: SystemdokumentationAccount[]
   sequences: { voucher_series: string; last_number: number }[]
   cashAccounts: { name: string | null; ledger_account: string; voucher_series: string | null; source: string | null; enabled: boolean }[]
+  /** The account the Stripe balance books on: 1686 unless the company chose another (lib/cash-accounts/provider-balance.ts). */
+  stripeBalanceLedger: string
   members: { user_id: string; role: CompanyRole; joined_at: string }[]
   apiKeys: SystemdokumentationApiKeyRow[]
   dimensions: { name: string }[]
@@ -270,7 +273,7 @@ export function buildSystemdokumentation(facts: SystemdokumentationFacts): Syste
     { key: 'loner', label: 'Löner', description: 'Lönekörningar, lönespecifikationer och arbetsgivardeklaration (AGI)', kontering: 'Debet 7xxx och 7510, kredit 2710, 2731 och 1930; semesterlöneskuld 2920 och 2940', active: paysSalaries },
     { key: 'anlaggningar', label: 'Anläggningstillgångar', description: 'Anläggningsregister med årliga avskrivningar', kontering: 'Debet 78xx, kredit ackumulerade avskrivningar (t.ex. 1219, 1229)', active: true },
     { key: 'periodiseringar', label: 'Periodiseringar', description: 'Periodiseringsscheman vars delposter bokförs på förfallodagen', kontering: 'Debet/kredit 17xx respektive 29xx', active: true },
-    { key: 'stripe', label: 'Kortbetalningar (Stripe)', description: 'Stripe-saldot som eget konto: betalningar, återbetalningar, utbetalningar och Stripes avgifter hämtas dagligen till transaktionsinkorgen och bokförs när användaren godkänner dem. Avgiftsraderna bokförs antingen var för sig eller kopplas till en samlad verifikation för Stripes månadsfaktura, aldrig båda; betallänkar på kundfakturor', kontering: 'Betalning: debet 1686, kredit 30xx och 26xx, eller 1510 mot kundfaktura. Avgifter: debet 6570 för kortavgift, övriga Stripe-tjänster med omvänd skattskyldighet (2645/2614), kredit 1686. Utbetalning: debet 1930, kredit 1686', active: c.stripe },
+    { key: 'stripe', label: 'Kortbetalningar (Stripe)', description: 'Stripe-saldot som eget konto: betalningar, återbetalningar, utbetalningar och Stripes avgifter hämtas dagligen till transaktionsinkorgen och bokförs när användaren godkänner dem. Avgiftsraderna bokförs antingen var för sig eller kopplas till en samlad verifikation för Stripes månadsfaktura, aldrig båda; betallänkar på kundfakturor', kontering: `Betalning: debet ${facts.stripeBalanceLedger}, kredit 30xx och 26xx, eller 1510 mot kundfaktura. Avgifter: debet 6570 för kortavgift, övriga Stripe-tjänster med omvänd skattskyldighet (2645/2614), kredit ${facts.stripeBalanceLedger}. Utbetalning: debet 1930, kredit ${facts.stripeBalanceLedger}`, active: c.stripe },
     { key: 'webbutik', label: 'Webbutiker (Shopify, WooCommerce, Zettle)', description: 'Order och återbetalningar hämtas som underlag och bokförs när användaren godkänner dem', kontering: 'Vid bokföring av ordern', active: c.shopify || c.woocommerce || c.zettle },
     { key: 'moms', label: 'Momsredovisning', description: 'Momsdeklaration per period från bokförda belopp, redovisning av momsskulden', kontering: 'Debet 26xx, kredit 2650 (eller omvänt)', active: s?.vat_registered === true },
     { key: 'dimensioner', label: 'Dimensioner', description: facts.dimensions.length ? `Konteringsrader märks med ${facts.dimensions.map((d) => d.name).join(', ')}; påverkar inte huvudbokföringens saldon` : 'Kostnadsställen och projekt på konteringsrader; påverkar inte huvudbokföringens saldon', kontering: 'Ingen egen kontering', active: s?.dimensions_enabled === true },
@@ -547,6 +550,10 @@ export async function loadSystemdokumentationFacts(
     optional<{ id: string }>(companyId, 'whatsapp_phone_links', supabase.from('whatsapp_phone_links').select('id').eq('last_company_id', companyId).is('revoked_at', null).limit(1)),
   ])
 
+  // Where the Stripe balance books: a behandlingsregel the document states,
+  // so it follows the company's choice of account. Read like the bank accounts.
+  const stripeBalanceLedger = await providerBalanceLedger(supabase, companyId, 'stripe')
+
   // The live collections connection, if any. A failed read is reported and
   // left out, like the other side tables.
   const collectionsRows = await optional<SystemdokumentationCollections>(
@@ -621,6 +628,7 @@ export async function loadSystemdokumentationFacts(
     accounts,
     sequences,
     cashAccounts,
+    stripeBalanceLedger,
     members,
     apiKeys,
     dimensions,

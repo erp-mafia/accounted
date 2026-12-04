@@ -107,6 +107,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/legal/accept': uiOnly(CONSENT),
   'PATCH /api/settings/data-sharing': uiOnly(CONSENT),
   'PATCH /api/settings/agent-memory': uiOnly('whether what agents learn waits for a person is decided by an owner or admin in person; an agent never switches off its own review'),
+  'PATCH /api/settings/agent-questions': uiOnly(CONSENT),
   'POST /api/notices/dismiss': uiOnly(PREFS),
   'PUT /api/kpi/preferences': uiOnly(PREFS),
   'PATCH /api/onboarding/state': uiOnly('onboarding wizard UI state'),
@@ -1113,6 +1114,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/extensions/ext/stripe/sync': gap('P3', EXT_SYNC),
   'POST /api/extensions/ext/stripe/backfill': covered(['gnubok_backfill_feed']),
   'POST /api/extensions/ext/stripe/transaction-sync': gap('P3', EXT_SYNC_SWITCH),
+  'PATCH /api/extensions/ext/stripe/balance-account': covered([`POST ${V}/cash-accounts/change-ledgers`, 'gnubok_change_bank_ledgers'], 'the Stripe balance named by its cash account; this door also takes the choice before the first sync has created that account'),
 
   // whatsapp-inbox
   'POST /api/extensions/ext/whatsapp-inbox/webhook': machine(WEBHOOK),

@@ -331,6 +331,7 @@ import {
 import { obligationsPhraseSv } from '@/lib/modules/obligations'
 import { listOpenSuggestions } from '@/lib/suggestions/list'
 import { listOpenQuestionsForBriefing } from '@/lib/questions/list'
+import { briefAgentQuestions } from '@/lib/questions/consent'
 import { loadGrantReview } from '@/lib/grants/review'
 import { grantsEnabled } from '@/lib/grants/flag'
 import { applyGrantDoor } from './grant-door'
@@ -848,6 +849,7 @@ import { documentUploadLimits } from './document-upload-limits'
 import { SIE_LIMITS } from '@/lib/import/sie-job-contract'
 import { apiKeyArrivalActor, readInboxItemArrivals, recordDocumentArrival, type ArrivalActor } from '@/lib/intake/arrivals'
 import { DOCUMENT_DETAIL_PARTS, parseDocumentDetailParts, readDocumentDetail } from '@/lib/documents/read/document-detail'
+import { NOT_STRUCTURED_MIME_FILTER } from '@/lib/documents/read/types'
 import { readTransactionWithVouchers } from '@/lib/transactions/read-with-vouchers'
 import { createArkivTools } from './arkiv-tools'
 import { createFormationTools } from './formation-tools'
@@ -9050,7 +9052,8 @@ export const tools: McpTool[] = [
           // (ARKIV_NOT_ENABLED), so a company without it is handed none.
           const brain = isArkivBrainEnabled(companyId)
           const [documents, agreements, facts, anchors] = await Promise.all([
-            supabase.from('document_attachments').select('id', { count: 'exact', head: true }).eq('company_id', companyId).eq('admission_state', 'admitted'),
+            // What Accounted://arkiv/map counts: archived bank responses and other structured files are not documents.
+            supabase.from('document_attachments').select('id', { count: 'exact', head: true }).eq('company_id', companyId).eq('admission_state', 'admitted').or(NOT_STRUCTURED_MIME_FILTER),
             supabase.from('agreements').select('id', { count: 'exact', head: true }).eq('company_id', companyId),
             supabase.from('company_facts').select('id', { count: 'exact', head: true }).eq('company_id', companyId).is('sys_to', null).neq('rank', 'deprecated').eq('status', 'confirmed'),
             brain
@@ -9102,6 +9105,11 @@ export const tools: McpTool[] = [
       const openSuggestionsRead = listOpenSuggestions(supabase, companyId)
       // Nothing unless the question list is switched on for the company; a failed read is no questions.
       const openQuestionsRead = listOpenQuestionsForBriefing(supabase, companyId)
+      // The company's answer whether Accounted's question agent may ask it
+      // (lib/questions/consent.ts), which that agent reads before it files a
+      // question: only where the question list is switched on, a failed read
+      // is no. Undeclared in outputSchema (catalog ceiling), like the questions.
+      const agentQuestionsRead = briefAgentQuestions(supabase, companyId)
 
       // Rules for automatic booking (lib/grants) and the postings they let
       // through since the user's last review: the same records Att göra lists
@@ -9209,6 +9217,7 @@ export const tools: McpTool[] = [
       const settingsRow = settingsRes.data as
         | { accounting_method: string | null; dimensions_enabled?: boolean | null; company_name?: string | null }
         | null
+      const agentQuestions = await agentQuestionsRead
       const company = {
         id: companyId,
         company_id: companyId,
@@ -9225,6 +9234,7 @@ export const tools: McpTool[] = [
           log.warn('agent briefing: regelverk read failed', { companyId, error: error instanceof Error ? error.message : String(error) })
           return null
         }),
+        ...(agentQuestions ? { agent_questions: agentQuestions } : {}),
       }
 
       // Dimensions block: skipped entirely when the registry is empty so an
@@ -11677,7 +11687,7 @@ export const tools: McpTool[] = [
       // customer locked to a single rate (foreign business 0%) adopts nothing.
       // The builder below gates on the PERMITTED set: adoption and validation
       // are deliberately different sets.
-      const adoptableVatRates = getArticleVatRateAdoptionSet(customer.customer_type, customer.vat_number_validated, customer.country)
+      const adoptableVatRates = getArticleVatRateAdoptionSet(customer.customer_type, customer.vat_number_validated, customer.country, customer.services_supplied_abroad)
 
       // Article prefill (web line picker parity): the line's own values win,
       // the referenced article fills whatever the agent left out.
@@ -12070,7 +12080,7 @@ export const tools: McpTool[] = [
       // Article prefill with the same rules as gnubok_create_invoice: the
       // line's own values win, the article fills the rest, and its VAT rate
       // is adopted only inside the customer's default rate set.
-      const adoptableVatRates = getArticleVatRateAdoptionSet(customer.customer_type, customer.vat_number_validated, customer.country)
+      const adoptableVatRates = getArticleVatRateAdoptionSet(customer.customer_type, customer.vat_number_validated, customer.country, customer.services_supplied_abroad)
       const articleIds = Array.from(new Set(rawItems.map((i) => i.article_id).filter((a): a is string => !!a)))
       const articlesById = new Map<string, InvoiceLineArticle>()
       if (articleIds.length > 0) {
@@ -14756,6 +14766,8 @@ export const tools: McpTool[] = [
               books_without_review: !reviewRequired(p, direct_booking),
               ...(p.contested ? { contested: true } : {}),
               ...(p.direction_mismatch ? { direction_mismatch: true } : {}),
+              // A saved fact's account names the facts, as the briefing lists them.
+              ...(p.memory_fact_ids ? { memory_fact_ids: p.memory_fact_ids } : {}),
               ...(box
                 ? {
                     reverse_charge_box: {
@@ -27489,7 +27501,7 @@ export const tools: McpTool[] = [
         // for individuals); never decrypted, staged, or returned here.
         const { data: customer, error: custError } = await supabase
           .from('customers')
-          .select('id, customer_type, vat_number, vat_number_validated, country, personal_number, language')
+          .select('id, customer_type, vat_number, vat_number_validated, country, personal_number, services_supplied_abroad, language')
           .eq('id', invoice.customer_id)
           .eq('company_id', companyId)
           .single()
@@ -27498,9 +27510,9 @@ export const tools: McpTool[] = [
         }
         updateCustomer = customer
 
-        const vatRules = getVatRules(customer.customer_type, customer.vat_number_validated, customer.country)
+        const vatRules = getVatRules(customer.customer_type, customer.vat_number_validated, customer.country, customer.services_supplied_abroad)
         defaultVatRate = vatRules.rate
-        const adoptableVatRates = getArticleVatRateAdoptionSet(customer.customer_type, customer.vat_number_validated, customer.country)
+        const adoptableVatRates = getArticleVatRateAdoptionSet(customer.customer_type, customer.vat_number_validated, customer.country, customer.services_supplied_abroad)
 
         const articleIds = Array.from(new Set(rawItems.map((i) => i.article_id).filter((a): a is string => !!a)))
         const articlesById = new Map<string, InvoiceLineArticle>()
@@ -27529,7 +27541,7 @@ export const tools: McpTool[] = [
         // carry Swedish VAT even to a foreign business); the default stays
         // vatRules.rate, so a Swedish rate only lands here when set on the
         // line or adopted from an article within the default set.
-        const permittedRates = getPermittedVatRates(customer.customer_type, customer.vat_number_validated, customer.country)
+        const permittedRates = getPermittedVatRates(customer.customer_type, customer.vat_number_validated, customer.country, customer.services_supplied_abroad)
         const allowedRates = new Set(permittedRates.map((r) => r.rate))
         for (const item of items) {
           // Text rows carry no amounts and never book: exclude them from the

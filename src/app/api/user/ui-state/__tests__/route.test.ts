@@ -282,6 +282,38 @@ describe('POST /api/user/ui-state', () => {
     })
   })
 
+  it('merges agent_questions_not_now per company, and leaves the rest of the bag as it was', async () => {
+    enqueue({
+      data: {
+        ui_state: {
+          agent_questions_not_now: { '11111111-1111-4111-8111-111111111111': '2026-12-01T10:00:00.000Z' },
+          first_thing_closed: { '11111111-1111-4111-8111-111111111111': '2026-11-20T10:00:00.000Z' },
+        },
+      },
+    })
+    enqueue({ data: null })
+
+    const { status, body } = await parseJsonResponse<{
+      data: { ui_state: { agent_questions_not_now: Record<string, string>; first_thing_closed: Record<string, string> } }
+    }>(
+      await POST(
+        request({ agent_questions_not_now: { '22222222-2222-4222-8222-222222222222': '2026-12-04T09:00:00.000Z' } }),
+      ),
+    )
+
+    expect(status).toBe(200)
+    expect(body.data.ui_state.agent_questions_not_now).toEqual({
+      '11111111-1111-4111-8111-111111111111': '2026-12-01T10:00:00.000Z',
+      '22222222-2222-4222-8222-222222222222': '2026-12-04T09:00:00.000Z',
+    })
+    expect(body.data.ui_state.first_thing_closed).toEqual({ '11111111-1111-4111-8111-111111111111': '2026-11-20T10:00:00.000Z' })
+  })
+
+  it('returns 400 when agent_questions_not_now has a key that is not a company UUID, or a value that is not a timestamp', async () => {
+    expect((await POST(request({ agent_questions_not_now: { 'not-a-uuid': '2026-12-04T09:00:00.000Z' } }))).status).toBe(400)
+    expect((await POST(request({ agent_questions_not_now: { '11111111-1111-4111-8111-111111111111': true } }))).status).toBe(400)
+  })
+
   it('returns 400 when hem_questions_passed has a key that is not a company UUID', async () => {
     const res = await POST(request({ hem_questions_passed: { 'not-a-uuid': '2026-11-25T09:00:00.000Z' } }))
     expect(res.status).toBe(400)

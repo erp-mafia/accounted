@@ -1439,6 +1439,9 @@ export async function ingestTransactions(
     throw new Error(`Bank ingest account read failed: ${batchAccount.error.message}`)
   }
   const { cashAccountId, physicalKeyById } = batchAccount
+  if (options?.settlementCashAccountId && cashAccountId !== options.settlementCashAccountId) {
+    throw new Error('Ingest settlement account changed; read it again')
+  }
   if (options?.settlementAccount) {
     // Every ingest caller binds here, including the ones that never run
     // ensureManualCashAccount (the v1 ingest endpoint). An account the company

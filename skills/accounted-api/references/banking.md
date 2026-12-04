@@ -865,14 +865,15 @@ Example response `200`:
 **Change which 19xx ledger account bank accounts book on from now on.**
 `scope:companies:write · risk:medium · idempotent · dry-run · reversible`
 
-Moves one or more accounts that one bank connection syncs (Enable Banking or Open Payments) to other 19xx ledger accounts, as the dashboard does under Inställningar > Kopplingar, or one account no connection holds (a payment service, a currency account, statement files) to another 1920-1999 account, as the dashboard does under Konton. Unbooked bank rows follow the account; posted verifikat stay on the old ledger account (move a balance with a voucher if needed). Another account of the connection on a requested ledger account swaps to the mover's old one. Owner/admin only. Dry-run first: the preview lists each move with booked and unbooked row counts.
+Moves one or more accounts that one bank connection syncs (Enable Banking or Open Payments) to other 19xx ledger accounts, as the dashboard does under Inställningar > Kopplingar, or one account no connection holds (a payment service, a currency account, statement files) to another 1920-1999 account, as the dashboard does under Konton. The Stripe balance (the cash account the Stripe feed binds its rows to) may also move between 1686 and 1920-1999, as under Import och flytt > Stripe, and the feed follows it. Unbooked bank rows follow the account; posted verifikat stay on the old ledger account (move a balance with a voucher if needed). Another account of the connection on a requested ledger account swaps to the mover's old one. Owner/admin only. Dry-run first: the preview lists each move with booked and unbooked row counts.
 
-**Use when:** A company books a bank account, a PayPal balance or a currency account on another 19xx account than the one it got.
-**Do not use for:** Clearing accounts, tills and company cards (outside 1920-1999), or rebooking posted verifikat (accounted_correct_entry).
+**Use when:** A company books a bank account, a PayPal balance, a currency account or its Stripe balance on another account than the one it got.
+**Do not use for:** Clearing accounts other than the Stripe balance, tills and company cards (outside 1920-1999), or rebooking posted verifikat (accounted_correct_entry).
 
 **Pitfalls:**
 - Accounts named together must be synced by one active bank connection: 400 VALIDATION_ERROR with details.reason several_connections or not_bank_connected; a connection not active answers BANK_LEDGER_CHANGE_NOT_ACTIVE.
 - An account no bank connection holds is named alone (details.reason unconnected_account_alone) and answers connection_id null; a ledger account another row holds returns CASH_ACCOUNT_LEDGER_TAKEN.
+- The Stripe balance outside 1686 and 1920-1999 returns VALIDATION_ERROR with details.reason not_a_provider_balance_account; any other account outside 1920-1999 details.reason not_a_bank_account.
 - A ledger account another bank account holds is refused with a sentence naming it; two moves to the same ledger account return BANK_SELECTION_LEDGER_CONFLICT.
 - Owner or admin only: a member key gets 403 FORBIDDEN.
 

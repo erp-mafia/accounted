@@ -278,6 +278,10 @@ export interface UserUiState {
   // When this user last went through Hem's question walk, keyed per company
   // (companyId -> ISO timestamp); only questions filed later are walked again.
   hem_questions_passed?: Record<string, string>
+  // When this user put off Hem's ask whether the agent may ask the company,
+  // keyed per company (companyId -> ISO timestamp, lib/questions/consent).
+  // Hides the ask for this person only; the company's answer is not touched.
+  agent_questions_not_now?: Record<string, string>
   // One-time Discord invite card (components/community/DiscordInviteCard):
   // ISO timestamp of when the user closed it or clicked through. Per user,
   // not per company: it is one community.
@@ -837,6 +841,12 @@ export interface CompanySettings {
   dimensions_enabled: boolean
   /** What agents learn waits for a person's approval (gnubok_remember_fact stages it). Owner or admin, in the app only. */
   agent_memory_requires_approval?: boolean
+  /** Whether Accounted's question agent may ask the company, in the app and on WhatsApp (lib/questions/consent.ts). Owner or admin, in the app only. */
+  agent_questions_allowed?: boolean
+  /** When that was last answered, yes or no; null until someone has. */
+  agent_questions_decided_at?: string | null
+  /** Who last answered it. */
+  agent_questions_decided_by?: string | null
 
   // Körjournal (mileage log): UI-visibility toggle only, never load-bearing
   // for correctness. The nav row also shows when mileage_trips rows exist.
@@ -1333,6 +1343,18 @@ export interface Customer {
    * before the column's migration has it absent.
    */
   peppol_id?: string | null
+
+  /**
+   * Tjänster utomlands (ML 6 kap. 58-59 §§): the seller's statement that this
+   * private customer lives outside the EU and buys services 6 kap. 59 § lists
+   * that are not used in Sweden, so they are supplied abroad and invoiced at
+   * 0 % without Swedish VAT (lib/vat/services-supplied-abroad.ts). Only an
+   * individual can hold it. Required in TS, unlike the newer optional
+   * columns: the invoice builder reads it to decide the VAT treatment, and a
+   * narrow select that left it out should fail to compile rather than invoice
+   * the customer with Swedish VAT. Every reader tests it with === true.
+   */
+  services_supplied_abroad: boolean
 
   // Notes
   notes: string | null
@@ -2352,6 +2374,8 @@ export interface CreateCustomerInput {
   invoice_send_way?: string | null
   /** The customer's own Peppol ID (scheme:identifier); null addresses e-invoices to the org number. */
   peppol_id?: string | null
+  /** Tjänster utomlands (ML 6 kap. 58-59 §§): only for an individual living outside the EU. */
+  services_supplied_abroad?: boolean
   notes?: string
 }
 
@@ -4863,6 +4887,14 @@ export interface IngestOptions {
   /** Override the default settlement account (1930) for bank transactions.
    * Used when importing to a secondary bank account (e.g., 1931). */
   settlementAccount?: string
+  /**
+   * The cash account the caller read `settlementAccount` from. When the number
+   * no longer names that account (it was moved to another number since the
+   * read), the batch is refused before a row is stored, instead of binding
+   * the rows to no account; the caller reads the account again and retries.
+   * The Stripe feed, whose balance can be moved between its reads.
+   */
+  settlementCashAccountId?: string
   /** Only INSERT transactions + dedup. Skip reconciliation, invoice matching,
    * supplier matching, and auto-categorization. For viewer imports. */
   rawInsertOnly?: boolean

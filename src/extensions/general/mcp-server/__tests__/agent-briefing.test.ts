@@ -16,6 +16,7 @@ import { isDefaultCatalogTool } from '../tool-reach'
 import { ALL_SCOPES, DEFAULT_OAUTH_SCOPES, TOOL_SCOPE_MAP } from '@/lib/auth/scope-catalog'
 import { companyMembersChain, createPagedMockSupabase, manyRows } from '@/tests/helpers'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
+import { NOT_STRUCTURED_MIME_FILTER, STRUCTURED_MIME_TYPES } from '@/lib/documents/read/types'
 
 vi.mock('@/lib/supabase/server', () => ({
   createClient: vi.fn(),
@@ -95,6 +96,8 @@ function mockSupabase(opts: {
   accountingMethod?: string | null
   // company_settings.company_name: the name edited in Inställningar.
   settingsCompanyName?: string | null
+  // The company's answer to the agent's questions (lib/questions/consent.ts). undefined → not on the row.
+  agentQuestions?: { allowed: boolean; decided_at: string | null }
   // Dimension registry (dimensions PR3). Default: empty → block omitted.
   dimensionRows?: Array<{ id: string; sie_dim_no: number; name: string }>
   dimensionValueRows?: Array<{ dimension_id: string; code: string; name: string }>
@@ -113,6 +116,8 @@ function mockSupabase(opts: {
   inboxLocalPart?: string
   /** The company's active agreements; set, the Arkiv digest's tables answer (unset, they stay unexpected). */
   arkivAgreements?: Array<{ id: string; title: string }>
+  /** The company's admitted document_attachments rows; the mock honours the MIME filter Arkiv lists with. */
+  arkivDocuments?: Array<{ mime_type: string | null }>
   errors?: { profile?: string; memory?: string; atoms?: string; dimensionValues?: string }
 }) {
   const profile = opts.profile === undefined ? null : opts.profile
@@ -212,12 +217,20 @@ function mockSupabase(opts: {
                 data:
                   opts.accountingMethod === undefined &&
                   opts.dimensionsEnabled === undefined &&
-                  opts.settingsCompanyName === undefined
+                  opts.settingsCompanyName === undefined &&
+                  opts.agentQuestions === undefined
                     ? null
                     : {
                         accounting_method: opts.accountingMethod ?? null,
                         dimensions_enabled: opts.dimensionsEnabled ?? false,
                         company_name: opts.settingsCompanyName ?? null,
+                        ...(opts.agentQuestions
+                          ? {
+                              agent_questions_allowed: opts.agentQuestions.allowed,
+                              agent_questions_decided_at: opts.agentQuestions.decided_at,
+                              agent_questions_decided_by: opts.agentQuestions.decided_at ? 'user-1' : null,
+                            }
+                          : {}),
                       },
                 error: null,
               }),
@@ -264,11 +277,23 @@ function mockSupabase(opts: {
         })
         return chain
       }
-      if (opts.arkivAgreements && ['document_attachments', 'agreements', 'company_facts'].includes(table)) {
-        const rows = table === 'agreements' ? opts.arkivAgreements : []
+      if ((opts.arkivAgreements || opts.arkivDocuments) && ['document_attachments', 'agreements', 'company_facts'].includes(table)) {
+        let notStructured = false
         const chain: Record<string, unknown> = {}
         for (const m of ['select', 'eq', 'is', 'neq', 'order', 'limit']) chain[m] = vi.fn(() => chain)
-        chain.then = (resolve: (v: unknown) => void) => resolve({ data: rows, count: rows.length, error: null })
+        chain.or = vi.fn((filter: string) => {
+          if (filter === NOT_STRUCTURED_MIME_FILTER) notStructured = true
+          return chain
+        })
+        chain.then = (resolve: (v: unknown) => void) => {
+          const rows =
+            table === 'agreements'
+              ? (opts.arkivAgreements ?? [])
+              : table === 'document_attachments'
+                ? (opts.arkivDocuments ?? []).filter((d) => !notStructured || !(STRUCTURED_MIME_TYPES as readonly string[]).includes(d.mime_type ?? ''))
+                : []
+          return resolve({ data: rows, count: rows.length, error: null })
+        }
         return chain
       }
       throw new Error(`Unexpected table in test mock: ${table}`)
@@ -304,6 +329,15 @@ describe('gnubok_get_agent_briefing tool', () => {
       const getRecord = tools.find((t) => t.name === 'gnubok_get_record')!
       await expect(getRecord.execute({ record_ref: `agreement:${AGREEMENT.id}` }, 'company-1', 'user-1', {} as never, { type: 'api_key' }))
         .rejects.toMatchObject({ code: 'ARKIV_NOT_ENABLED' })
+    })
+
+    it('counts as documents only what gnubok_list_records lists, never the archived bank responses', async () => {
+      // A company whose archive holds only bank data files: gnubok_list_records returns none of them, so a
+      // briefing that counted them sent the agent looking for documents that no Arkiv tool shows.
+      const tool = tools.find((t) => t.name === 'gnubok_get_agent_briefing')!
+      const supabase = mockSupabase({ profile: null, arkivDocuments: [{ mime_type: 'application/json' }, { mime_type: 'application/json' }, { mime_type: 'application/pdf' }, { mime_type: null }] })
+      const result = (await tool.execute({}, 'company-1', 'user-1', supabase as never, { type: 'api_key' })) as { arkiv?: { documents: number } }
+      expect(result.arkiv?.documents).toBe(2)
     })
 
     it('hands a company with the brain its subject and its active agreements', async () => {
@@ -408,6 +442,43 @@ describe('gnubok_get_agent_briefing tool', () => {
     expect(result.company.accounting_framework).toBeNull()
     const schema = tool.outputSchema as { properties: { company: { properties: Record<string, unknown> } } }
     expect(schema.properties.company.properties.accounting_framework).toBeDefined()
+  })
+
+  describe("the company's answer to the agent's questions (company.agent_questions)", () => {
+    afterEach(() => {
+      vi.unstubAllEnvs()
+    })
+
+    type WithAnswer = { company: { agent_questions?: { allowed: boolean; decided_at: string | null } } }
+    const brief = async (opts: Parameters<typeof mockSupabase>[0]) => {
+      const tool = tools.find((t) => t.name === 'gnubok_get_agent_briefing')!
+      return (await tool.execute({}, 'company-1', 'user-1', mockSupabase(opts) as never, { type: 'api_key' })) as WithAnswer
+    }
+
+    it('reports a yes with when it was given, where the question list is switched on', async () => {
+      vi.stubEnv('COMPANY_QUESTIONS_COMPANY_IDS', 'company-1')
+      const result = await brief({ profile: null, agentQuestions: { allowed: true, decided_at: '2026-12-04T09:00:00.000Z' } })
+      expect(result.company.agent_questions).toEqual({ allowed: true, decided_at: '2026-12-04T09:00:00.000Z' })
+    })
+
+    it('reports no, with no date, for a company that has not answered', async () => {
+      vi.stubEnv('COMPANY_QUESTIONS_COMPANY_IDS', 'company-1')
+      const result = await brief({ profile: null, agentQuestions: { allowed: false, decided_at: null } })
+      expect(result.company.agent_questions).toEqual({ allowed: false, decided_at: null })
+    })
+
+    it('leaves the key out where the question list is switched off, whatever the row says', async () => {
+      vi.stubEnv('COMPANY_QUESTIONS_COMPANY_IDS', '')
+      const result = await brief({ profile: null, agentQuestions: { allowed: true, decided_at: '2026-12-04T09:00:00.000Z' } })
+      expect(result.company).not.toHaveProperty('agent_questions')
+    })
+
+    it('keeps the key out of the outputSchema and out of required: the tools/list budget holds', () => {
+      const tool = tools.find((t) => t.name === 'gnubok_get_agent_briefing')!
+      const schema = tool.outputSchema as { required: string[]; properties: { company: { properties: Record<string, unknown>; required: string[] } } }
+      expect(schema.properties.company.properties).not.toHaveProperty('agent_questions')
+      expect(schema.properties.company.required).not.toContain('agent_questions')
+    })
   })
 
   it('names the company as Inställningar does after a rename: feedback seq 580571, 670221', async () => {

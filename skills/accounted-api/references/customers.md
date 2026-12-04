@@ -166,6 +166,7 @@ Creates a new customer for the company. Requires Idempotency-Key (UUID). Support
 - An individual has no org number: an org_number on customer_type=individual that is not a personnummer is a 400. Leave it empty, or use customer_type=swedish_business for a business.
 - If default_payment_terms is omitted, it defaults to the company setting invoice_default_days, falling back to 30.
 - VIES validation runs only on commit. Dry-run skips the external call and leaves vat_number_validated=false in the preview.
+- services_supplied_abroad (ML 6 kap. 58-59 §§) is accepted only on customer_type=individual with a country outside the EU (Monaco and the Isle of Man count as the EU); anything else is a 400. Set it only for services ML 6 kap. 59 § lists that are not used in Sweden: invoices to the customer then default to 0 % without Swedish VAT (ruta 40).
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -198,6 +199,7 @@ Request body:
   invoice_marking?: string | null,
   invoice_send_way?: "peppol" | "kivra" | "billo" | "email" | null,
   peppol_id?: string | null,
+  services_supplied_abroad?: boolean,
   notes?: string
 }
 ```
@@ -243,6 +245,7 @@ Response `200`:
     invoice_marking: string | null,
     invoice_send_way: "peppol" | "kivra" | "billo" | "email" | null,
     peppol_id: string | null,
+    services_supplied_abroad: boolean,
     notes: string | null,
     party_id: string | null,
     archived_at: string | null,
@@ -336,6 +339,7 @@ Response `200`:
     invoice_marking: string | null,
     invoice_send_way: "peppol" | "kivra" | "billo" | "email" | null,
     peppol_id: string | null,
+    services_supplied_abroad: boolean,
     notes: string | null,
     party_id: string | null,
     archived_at: string | null,
@@ -399,6 +403,7 @@ Patches the customer with the supplied fields. All fields optional. Idempotent (
 - personal_number: a plaintext value is stored encrypted (individual customers only); the masked form a read returned (********-1234) means "leave unchanged" and is never stored; null clears it. Changing customer_type away from individual clears any stored personal_number.
 - An org_number shaped like a Swedish personnummer is accepted on customer_type=swedish_business: an enskild firma has no separate org number, so it is the firm's identifier, and the list endpoint masks it. It is rejected for eu_business and non_eu_business (400 CUSTOMER_ORG_NUMBER_IS_PERSONAL). On an individual it is the personnummer in the wrong field: it is stored encrypted as personal_number and org_number is cleared; next to a different personal_number in the same body it is 400 CUSTOMER_PERSONAL_NUMBER_CONFLICT.
 - An individual has no org number: any other non-empty org_number on customer_type=individual, including one the row would keep through a type change, is 400 CUSTOMER_ORG_NUMBER_ON_INDIVIDUAL. Send org_number "" with the type change to clear it.
+- services_supplied_abroad: true on a row that will not be an individual with a country outside the EU is 400 CUSTOMER_SERVICES_ABROAD_NOT_ALLOWED. A change of customer_type or country that takes a customer holding it out of that case clears it (false), as a type change clears the personnummer.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -432,6 +437,7 @@ Request body:
   invoice_marking?: string | null,
   invoice_send_way?: "peppol" | "kivra" | "billo" | "email" | null,
   peppol_id?: string | null,
+  services_supplied_abroad?: boolean,
   notes?: string
 }
 ```
@@ -474,6 +480,7 @@ Response `200`:
     invoice_marking: string | null,
     invoice_send_way: "peppol" | "kivra" | "billo" | "email" | null,
     peppol_id: string | null,
+    services_supplied_abroad: boolean,
     notes: string | null,
     party_id: string | null,
     archived_at: string | null,
@@ -561,7 +568,7 @@ Bulk-create endpoint mirroring /invoices/bulk-create. Each customer is validated
 Request body:
 ```ts
 {
-  customers: { name: string, customer_type: "individual" | "swedish_business" | "eu_business" | "non_eu_business", customer_number?: string | null, contact_person?: string | null, email?: string, phone?: string, invoice_email_cc_addresses?: string[] | null, invoice_email_bcc_addresses?: string[] | null, address_line1?: string, address_line2?: string, postal_code?: string, city?: string, address_state?: string, country?: string, org_number?: string, vat_number?: string, personal_number?: string | null, language?: "sv" | "en", default_payment_terms?: number, invoice_reference?: string | null, invoice_marking?: string | null, invoice_send_way?: "peppol" | "kivra" | "billo" | "email" | null, peppol_id?: string | null, notes?: string }[],
+  customers: { name: string, customer_type: "individual" | "swedish_business" | "eu_business" | "non_eu_business", customer_number?: string | null, contact_person?: string | null, email?: string, phone?: string, invoice_email_cc_addresses?: string[] | null, invoice_email_bcc_addresses?: string[] | null, address_line1?: string, address_line2?: string, postal_code?: string, city?: string, address_state?: string, country?: string, org_number?: string, vat_number?: string, personal_number?: string | null, language?: "sv" | "en", default_payment_terms?: number, invoice_reference?: string | null, invoice_marking?: string | null, invoice_send_way?: "peppol" | "kivra" | "billo" | "email" | null, peppol_id?: string | null, services_supplied_abroad?: boolean, notes?: string }[],
   all_or_nothing?: boolean
 }
 ```

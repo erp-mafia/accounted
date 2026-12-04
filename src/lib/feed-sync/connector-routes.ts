@@ -75,11 +75,13 @@ export interface FeedConnectorSpec<C extends FeedConnectionRow, S extends FeedSy
    */
   backfillCursor?: (day: string) => string
   /**
-   * The ledger account(s) the connector's money settles on (1686 for every
-   * feed today). A hand-entered voucher on one of them says the books already
-   * hold that day, and a backfill starts after it (crm#1386).
+   * The ledger account(s) the connector's money settles on: 1686 for the
+   * shops, the Stripe balance's own account for Stripe (the company may choose
+   * it, so it is read per company). A hand-entered voucher on one of them says
+   * the books already hold that day, and a backfill starts after it
+   * (crm#1386).
    */
-  settlementAccounts: readonly string[]
+  settlementAccounts: readonly string[] | ((supabase: SupabaseClient, companyId: string) => Promise<readonly string[]>)
   /** 404 copy when the company has no active connection (Swedish). */
   notConnectedMessage: string
   /** Columns safe to hand to the browser: never the encrypted credentials. */
@@ -357,7 +359,10 @@ export async function runFeedBackfill<C extends FeedConnectionRow, S extends Fee
   let bookedThrough: string | null = null
   if (input.includeBooked !== true) {
     try {
-      bookedThrough = await ledgerCoveredThrough(serviceClient, companyId, spec.settlementAccounts, requestedDay)
+      const settlementAccounts = typeof spec.settlementAccounts === 'function'
+        ? await spec.settlementAccounts(serviceClient, companyId)
+        : spec.settlementAccounts
+      bookedThrough = await ledgerCoveredThrough(serviceClient, companyId, settlementAccounts, requestedDay)
     } catch (error) {
       log.error(`[${spec.extensionId}] Could not read the books before a backfill`, {
         message: error instanceof Error ? error.message : String(error),

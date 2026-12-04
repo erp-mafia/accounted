@@ -9,7 +9,7 @@ import {
 describe('parseNewEditorParams', () => {
   it('reads the document type', () => {
     for (const type of ['invoice', 'proforma', 'quote', 'delivery_note'] as const) {
-      expect(parseNewEditorParams({ type })).toEqual({ documentType: type, selfBilled: false, copyFromId: null })
+      expect(parseNewEditorParams({ type })).toEqual({ documentType: type, selfBilled: false, copyFromId: null, inboxItemId: null })
     }
   })
 
@@ -18,7 +18,17 @@ describe('parseNewEditorParams', () => {
       documentType: null,
       selfBilled: true,
       copyFromId: null,
+      inboxItemId: null,
     })
+  })
+
+  it('reads the Inkorg document a självfaktura is registered from, and nothing else as one', () => {
+    const id = '0f8c2b6e-5a1d-4c3b-9e7f-1a2b3c4d5e6f'
+    expect(parseNewEditorParams({ type: 'self_billed', inbox: id }).inboxItemId).toBe(id)
+    // Only for a självfaktura, and only an id.
+    expect(parseNewEditorParams({ type: 'invoice', inbox: id }).inboxItemId).toBeNull()
+    expect(parseNewEditorParams({ copy: 'inv-1', inbox: id }).inboxItemId).toBeNull()
+    expect(parseNewEditorParams({ type: 'self_billed', inbox: '../x' }).inboxItemId).toBeNull()
   })
 
   it('keeps the legacy list flags working', () => {
@@ -32,6 +42,7 @@ describe('parseNewEditorParams', () => {
       documentType: null,
       selfBilled: false,
       copyFromId: 'inv-1',
+      inboxItemId: null,
     })
   })
 
@@ -48,6 +59,8 @@ describe('newEditorHref', () => {
     expect(newEditorHref({ type: 'quote' })).toBe('/invoices/new?type=quote')
     expect(newEditorHref({ type: 'self_billed' })).toBe('/invoices/new?type=self_billed')
     expect(newEditorHref({ copyFromId: 'inv-1' })).toBe('/invoices/new?copy=inv-1')
+    expect(newEditorHref({ type: 'self_billed', inboxItemId: 'item-1' })).toBe('/invoices/new?type=self_billed&inbox=item-1')
+    expect(newEditorHref({ type: 'quote', inboxItemId: 'item-1' })).toBe('/invoices/new?type=quote')
   })
 })
 

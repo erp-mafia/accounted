@@ -458,7 +458,16 @@ export function rowProposal(list: SuggestedTemplate[] | undefined): SuggestedTem
 
 /** The catalog template that books to this account in this direction, if one does. */
 function templateForAccount(account: string, direction: 'expense' | 'income', entityType?: EntityType): BookingTemplate | undefined {
-  return BOOKING_TEMPLATES.find(
+  return templatesForAccount(account, direction, entityType)[0]
+}
+
+/**
+ * Every catalog template that books to this account in this direction, in
+ * catalog order. Several can, with other moms: 5420 is a Swedish software
+ * subscription at 25 % and a SaaS bought from abroad with reverse charge.
+ */
+export function templatesForAccount(account: string, direction: 'expense' | 'income', entityType?: EntityType): BookingTemplate[] {
+  return BOOKING_TEMPLATES.filter(
     (t) =>
       (t.direction === direction || t.direction === 'transfer') &&
       (direction === 'expense' ? t.debit_account : t.credit_account) === account &&

@@ -38,6 +38,7 @@ function facts(): SystemdokumentationFacts {
       { voucher_series: 'A', last_number: 412 },
       { voucher_series: 'B', last_number: 88 },
     ],
+    stripeBalanceLedger: '1686',
     cashAccounts: [{ name: 'Företagskonto', ledger_account: '1930', voucher_series: 'F', source: 'enable_banking', enabled: true }],
     members: [
       { user_id: 'u1', role: 'owner', joined_at: '2025-07-01T00:00:00Z' },

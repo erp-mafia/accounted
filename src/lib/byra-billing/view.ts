@@ -1,5 +1,5 @@
 import type { ClientAccessState, TeamLicence } from './access-state'
-import { byraPriceIsFlat, byraTotalOre, byraUnitOreAt, type ByraPrice } from './price'
+import { byraPriceIsFlat, byraTotalOre, byraUnitOreAt, companyOwnOre, type ByraPrice } from './price'
 
 /**
  * The byrå's access choices as the server hands them to the client list
@@ -26,8 +26,20 @@ export interface ClientsAccessView {
   subscriptionLive: boolean
   /** Null when Stripe could not be asked for the price: nothing is sold on a guess. */
   price: ByraPriceView | null
+  /** What a client company pays when it pays itself (client-price.ts); null when Stripe could not say. */
+  companyPrice: CompanyOwnPriceView | null
   /** The byrå's owners and admins choose; members only see the column. */
   canManage: boolean
+}
+
+export interface CompanyOwnPriceView {
+  interval: 'month' | 'year'
+  /** Öre exkl. moms per interval. */
+  amountOre: number
+}
+
+export function companyOwnPriceView(price: ByraPrice | null): CompanyOwnPriceView | null {
+  return price ? { interval: price.interval, amountOre: companyOwnOre(price) } : null
 }
 
 export function byraPriceView(price: ByraPrice | null, paidCount: number): ByraPriceView | null {

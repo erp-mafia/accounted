@@ -37,8 +37,9 @@ export function GET(request: Request) {
       // Seed the balance-transaction cursor with the connection moment. The
       // first sync adds only what was still on the Stripe balance then (money
       // Stripe already paid out is booked from the bank side, #2631), or
-      // starts at the connection day when 1686 already carries the balance
-      // (crm#1344, planFetch in transaction-sync). Reaching further back is an
+      // starts at the connection day when the balance's account (1686, or
+      // the company's own) already carries the balance (crm#1344, planFetch
+      // in transaction-sync). Reaching further back is an
       // explicit choice: POST /api/extensions/ext/stripe/backfill with a date.
       const connectedAt = new Date().toISOString()
       return {
