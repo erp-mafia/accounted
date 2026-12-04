@@ -52,7 +52,7 @@ const OTHER_REASONS = new Map<string, string>([
   // The archived company's answer (COMPANY_ARCHIVED_ANSWER in lib/auth/api-keys.ts).
   [
     'SERVICE_ACCOUNT_SUSPENDED',
-    'Also answered while the company is archived, with a message that says so: no key of the account works while the company is archived, and restoring the sponsor\'s role does not lift it.',
+    'Also answered while the company is archived, whatever the sponsor\'s role: no key of the account works while the company is archived, and restoring the role does not lift it.',
   ],
 ])
 

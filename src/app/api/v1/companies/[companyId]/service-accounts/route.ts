@@ -44,7 +44,7 @@ registerEndpoint({
     'Listing the API keys of people (not exposed over the API). Reading a key\'s secret: it is returned once, when the key is minted.',
   pitfalls: [
     'Needs a person\'s key with service_accounts:manage, held by an owner or admin of the company. A service account\'s own key is refused (403 SERVICE_ACCOUNT_KEY_NOT_PERMITTED).',
-    'status suspended means the sponsor is no longer an owner or admin, or the company is archived: the account\'s keys answer 403 SERVICE_ACCOUNT_SUSPENDED until that changes. Restoring the sponsor\'s role lifts only the first; the error\'s message says which holds.',
+    'status suspended means the sponsor is no longer an owner or admin, or the company is archived: the account\'s keys answer 403 SERVICE_ACCOUNT_SUSPENDED until that changes. Restoring the sponsor\'s role lifts only the first.',
   ],
   example: {
     response: {
