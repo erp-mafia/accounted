@@ -151,9 +151,11 @@ function bankRowName(row: BankRow): string {
 }
 
 /**
- * The numbers and bank rows the claims name, read in one round trip each.
- * bankRows: false reads no bank row, so each keeps its id prefix: for a
- * caller that may not read bank rows (an API key without transactions:read).
+ * The numbers and bank rows the claims name, in slices of ID_READ_CHUNK:
+ * the ids travel in the GET query string, and a document pinned on many
+ * booked rows can name hundreds. bankRows: false reads no bank row, so each
+ * keeps its id prefix: for a caller that may not read bank rows (an API key
+ * without transactions:read).
  */
 export async function loadClaimNames(
   supabase: SupabaseClient,
@@ -165,28 +167,42 @@ export async function loadClaimNames(
   const rowIds = nameBankRows ? [...new Set(claims.flatMap((c) => (c.operation_id === null && c.transaction_id ? [c.transaction_id] : [])))] : []
   // Read without operation_number while the column is not there yet: the
   // proposals then keep their id prefix.
-  const readNumbers = () => readWithOperationNumber((withOperationNumber) => {
-    const numbered = () => supabase.from('pending_operations').select('id, operation_number')
-    const query = withOperationNumber
-      ? numbered()
-      : (supabase.from('pending_operations').select('id') as unknown as ReturnType<typeof numbered>)
-    return query.eq('company_id', companyId).in('id', operationIds)
-  })
-  const readRows = () =>
-    supabase.from('transactions').select('id, date, amount, currency, description, merchant_name').eq('company_id', companyId).in('id', rowIds)
-  const [numbers, rows] = await Promise.all([
-    operationIds.length === 0 ? null : readNumbers(),
-    rowIds.length === 0 ? null : readRows(),
-  ])
-  if (numbers?.error) throw new Error(`Failed to read proposal numbers: ${numbers.error.message}`)
-  if (rows?.error) throw new Error(`Failed to read bank transactions: ${rows.error.message}`)
+  const readNumbers = async () => {
+    const found: { id: string; operation_number?: unknown }[] = []
+    for (const ids of chunk(operationIds, ID_READ_CHUNK)) {
+      const { data, error } = await readWithOperationNumber((withOperationNumber) => {
+        const numbered = () => supabase.from('pending_operations').select('id, operation_number')
+        const query = withOperationNumber
+          ? numbered()
+          : (supabase.from('pending_operations').select('id') as unknown as ReturnType<typeof numbered>)
+        return query.eq('company_id', companyId).in('id', ids)
+      })
+      if (error) throw new Error(`Failed to read proposal numbers: ${error.message}`)
+      found.push(...((data ?? []) as { id: string; operation_number?: unknown }[]))
+    }
+    return found
+  }
+  const readRows = async () => {
+    const found: BankRow[] = []
+    for (const ids of chunk(rowIds, ID_READ_CHUNK)) {
+      const { data, error } = await supabase
+        .from('transactions')
+        .select('id, date, amount, currency, description, merchant_name')
+        .eq('company_id', companyId)
+        .in('id', ids)
+      if (error) throw new Error(`Failed to read bank transactions: ${error.message}`)
+      found.push(...((data ?? []) as BankRow[]))
+    }
+    return found
+  }
+  const [numbers, rows] = await Promise.all([readNumbers(), readRows()])
   const proposals = new Map<string, number>()
-  for (const row of (numbers?.data ?? []) as { id: string; operation_number?: unknown }[]) {
+  for (const row of numbers) {
     const number = operationNumberOf(row)
     if (number !== null) proposals.set(row.id, number)
   }
   const bankRows = new Map<string, string>()
-  for (const row of (rows?.data ?? []) as BankRow[]) {
+  for (const row of rows) {
     const name = bankRowName(row)
     if (name) bankRows.set(row.id, name)
   }
