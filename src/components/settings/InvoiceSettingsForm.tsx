@@ -12,6 +12,7 @@ import {
   SettingsTextarea,
 } from '@/components/settings/SettingsRows'
 import { useFormat } from '@/lib/hooks/use-format'
+import { isInvoiceTypeEnabled } from '@/lib/invoices/invoice-type-toggles'
 import type { CompanySettings } from '@/types'
 
 interface InvoiceSettingsFormProps {
@@ -48,6 +49,25 @@ export function InvoiceSettingsForm({ settings, afterInvoiceSettings }: InvoiceS
             className="max-w-32 flex-none tabular-nums"
           />
         </SettingsRow>
+        {/* Offerter number from their own OF- series; shown while the
+            company has quotes switched on. */}
+        {isInvoiceTypeEnabled(settings, 'quotes_enabled') ? (
+          <SettingsRow
+            label={t('next_quote_number_label')}
+            htmlFor="next_quote_number"
+            help={t('next_quote_number_help')}
+            align="baseline"
+          >
+            <SettingsInput
+              id="next_quote_number"
+              name="next_quote_number"
+              type="number"
+              min="1"
+              defaultValue={settings.next_quote_number || 1}
+              className="max-w-32 flex-none tabular-nums"
+            />
+          </SettingsRow>
+        ) : null}
         <SettingsRow
           label={t('default_days_label')}
           htmlFor="invoice_default_days"

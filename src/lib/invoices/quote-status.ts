@@ -91,9 +91,7 @@ export function quoteHasLiveFollowUp(quote: {
 }
 
 /** Quote numbers are allocated at insert; this mirrors generate_quote_number's format for previews. */
-export function formatQuoteNumber(n: number): string {
-  return `OF-${String(n).padStart(3, '0')}`
-}
+export { formatQuoteNumber } from '@/lib/company/quote-number-format'
 
 /**
  * A quote that has not reached the customer: still status 'draft'. A quote
