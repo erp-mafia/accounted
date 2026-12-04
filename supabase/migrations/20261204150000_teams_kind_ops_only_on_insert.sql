@@ -11,6 +11,13 @@
 -- the UPDATE guard: auth.uid() IS NULL is a trusted ops path.
 --
 -- A new function and trigger: the UPDATE guard is left as it is.
+--
+-- RLS reads teams on most requests: wait at most 5 s for the table rather
+-- than hold the reads queued behind the trigger's lock. CREATE OR REPLACE
+-- TRIGGER keeps the migration safe to run again without the ACCESS
+-- EXCLUSIVE lock a DROP TRIGGER takes.
+
+SELECT set_config('lock_timeout', '5s', true);
 
 CREATE OR REPLACE FUNCTION public.enforce_team_kind_ops_only_on_insert()
 RETURNS trigger
@@ -28,9 +35,7 @@ BEGIN
 END;
 $$;
 
-DROP TRIGGER IF EXISTS enforce_team_kind_ops_only_on_insert ON public.teams;
-
-CREATE TRIGGER enforce_team_kind_ops_only_on_insert
+CREATE OR REPLACE TRIGGER enforce_team_kind_ops_only_on_insert
   BEFORE INSERT ON public.teams
   FOR EACH ROW
   EXECUTE FUNCTION public.enforce_team_kind_ops_only_on_insert();
