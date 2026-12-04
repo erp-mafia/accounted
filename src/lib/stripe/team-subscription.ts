@@ -433,7 +433,14 @@ export async function handleTeamCheckoutCompleted(
   // Handled: the company is on its way no more (firstCompanyPending). Thrown
   // on failure, so Stripe delivers the completion again and every step after
   // runs again, as the steps before already allow.
-  if (sub.metadata?.[FIRST_COMPANY_KEY]) await stripe.subscriptions.update(sub.id, { metadata: { [FIRST_COMPANY_KEY]: '' } })
+  if (sub.metadata?.[FIRST_COMPANY_KEY]) {
+    await stripe.subscriptions.update(sub.id, { metadata: { [FIRST_COMPANY_KEY]: '' } }).catch(async (err) => {
+      // Ended meanwhile (a sweep beside it): the name keeps nothing alive
+      // there, since an ended subscription is never kept (syncTeamQuantity).
+      const now = await stripe.subscriptions.retrieve(sub.id)
+      if (!ENDED_STATUSES.has(now.status)) throw err
+    })
+  }
 
   // The card entered at this checkout is the byrå's newest: it becomes the
   // customer's default, over a card an ended subscription left there.

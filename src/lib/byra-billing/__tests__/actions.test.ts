@@ -156,6 +156,17 @@ describe('activateByraPays', () => {
     expect(new Set(granted.map((g) => g.company_id))).toEqual(new Set([A, B]))
   })
 
+  it('asks to try again when the subscription ended between its read and the hold, writing nothing', async () => {
+    const { db, writes } = world({
+      teamSubscription: { team_id: TEAM, stripe_customer_id: 'cus_team', stripe_subscription_id: 'sub_team', status: 'active' },
+    })
+    const { stripe, retrieve, update } = stripeMock(subscription('active', 1))
+    retrieve.mockResolvedValueOnce(subscription('active', 1)).mockResolvedValueOnce(subscription('canceled', 1))
+    expect(await activateByraPays(db, stripe, ACTIVATE)).toEqual({ ok: false, reason: 'busy' })
+    expect(update).not.toHaveBeenCalled()
+    expect(writes.some((w) => w.table === 'byra_company_payers')).toBe(false)
+  })
+
   it('takes the choice back when Stripe refuses the new count, only while it is still the one written', async () => {
     const { db, writes, mock } = world({
       teamSubscription: { team_id: TEAM, stripe_customer_id: 'cus_team', stripe_subscription_id: 'sub_team', status: 'active' },

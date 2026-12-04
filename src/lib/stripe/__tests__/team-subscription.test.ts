@@ -371,6 +371,24 @@ describe('handleTeamCheckoutCompleted', () => {
     expect(update).toHaveBeenCalledWith('sub_team', { metadata: { activate_company_id: '' } })
   })
 
+  it('goes on when the name cannot be taken off a subscription that has ended meanwhile', async () => {
+    const { db } = world([])
+    const { stripe, retrieve, update } = stripeMock()
+    retrieve
+      .mockResolvedValueOnce(subscription({ metadata: { team_id: TEAM, activate_company_id: A } }, 1))
+      .mockResolvedValue(subscription({ status: 'canceled' }, 1))
+    update.mockRejectedValueOnce(new Error('canceled subscriptions cannot be updated'))
+    await expect(handleTeamCheckoutCompleted(db, stripe, session({ team_id: TEAM, activate_company_id: A }))).resolves.toBeUndefined()
+  })
+
+  it('fails, to be delivered again, when the name cannot be taken off a live subscription', async () => {
+    const { db } = world([])
+    const { stripe, retrieve, update } = stripeMock()
+    retrieve.mockResolvedValue(subscription({ metadata: { team_id: TEAM, activate_company_id: A } }, 1))
+    update.mockRejectedValueOnce(new Error('stripe down'))
+    await expect(handleTeamCheckoutCompleted(db, stripe, session({ team_id: TEAM, activate_company_id: A }))).rejects.toThrow('stripe down')
+  })
+
   it('reads the subscription again rather than apply a copy that predates its end', async () => {
     const { db, writes } = world([])
     const { stripe, retrieve } = stripeMock()

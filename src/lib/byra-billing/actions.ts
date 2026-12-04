@@ -47,8 +47,13 @@ type PayerWrite = Omit<PayerRow, 'updated_at'>
 
 const PAYER_COLUMNS = 'company_id, team_id, payer, chosen_by, chosen_at, requested_at, updated_at'
 
-/** How long a manager's change may hold the byrå's subscription: far past the few seconds it takes. */
-const TEAM_LOCK_MS = 30_000
+/**
+ * How long a manager's change may hold the byrå's subscription: past the
+ * Stripe client's own 80 s timeout on each of the change's two calls, so a
+ * slow answer never lets a second change in beside it. One that dies
+ * holding it blocks the next for at most this long.
+ */
+const TEAM_LOCK_MS = 180_000
 
 /**
  * Runs `change` while it alone holds the byrå's subscription
@@ -213,6 +218,9 @@ export type ActivateResult =
   | { ok: true; kind: 'checkout'; url: string }
   | { ok: false; reason: 'not_client' | 'payment_due' | 'not_configured' | 'agreement' | 'company_pays' | 'busy' }
 
+/** The subscription changed between its read and the hold: the byrå is asked to try again, which then reads it as it is. */
+const CHANGED_MEANWHILE = 'busy' as const
+
 export interface ActivateInput {
   teamId: string
   teamName: string
@@ -248,6 +256,10 @@ export async function activateByraPays(service: SupabaseClient, stripe: Stripe, 
 
   if (live && (live.status === 'active' || live.status === 'trialing')) {
     const outcome = await withTeamLock(service, teamId, async () => {
+      // As Stripe holds it now: one ended since it was read (a webhook, a
+      // sweep, Stripe after failed payments) is never written back as live.
+      const current = await stripe.subscriptions.retrieve(live.id)
+      if (current.status !== 'active' && current.status !== 'trialing') return CHANGED_MEANWHILE
       const previous = await readPayer(service, companyId)
       const writtenAt = await writePayer(service, {
         company_id: companyId,
@@ -259,7 +271,7 @@ export async function activateByraPays(service: SupabaseClient, stripe: Stripe, 
       })
       let settled: Stripe.Subscription
       try {
-        settled = await syncTeamQuantity(service, stripe, teamId, live, { strict: true })
+        settled = await syncTeamQuantity(service, stripe, teamId, current, { strict: true })
       } catch (err) {
         // Stripe did not take the new count: the company is not paid for, so
         // the choice goes back to what it was and the byrå can try again.

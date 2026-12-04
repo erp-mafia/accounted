@@ -8,6 +8,7 @@ import { switchCampaign, switchDaysLeft } from '@/lib/bank-feed/switch-campaign'
 import { hasFullAccess } from '@/lib/byra-billing/access-state'
 import { byraBillingConfigured, byraPaymentsPossible } from '@/lib/byra-billing/config'
 import { byraPriceIdFor, loadByraAccess, teamSubscriptionOpen } from '@/lib/byra-billing/load-access'
+import { readTeamSubscription } from '@/lib/stripe/team-subscription'
 import { loadByraPrice } from '@/lib/byra-billing/price'
 import { byraPriceView, type ClientsAccessView } from '@/lib/byra-billing/view'
 import { fetchClientOverview } from '@/lib/clients/fetch-client-overview'
@@ -68,22 +69,27 @@ export default async function ClientsPage({
   let subscriptionOpen = false
   if (byraPaymentsPossible()) {
     try {
-      const overviewAccess = await loadByraAccess(
-        createServiceClient(),
-        overview.team.id,
-        overview.clients.map((c) => c.companyId),
-      )
-      // An open-ended agreement has nothing to choose: no column, no price to ask Stripe for.
-      const priceId = byraPriceIdFor(overviewAccess.subscriptionRow)
-      const price = overviewAccess.licence.kind === 'agreement' || !priceId ? null : await loadByraPrice(getStripe(), priceId)
-      subscriptionOpen = teamSubscriptionOpen(overviewAccess.subscriptionRow)
-      access = {
-        licence: overviewAccess.licence,
-        companies: Object.fromEntries(overviewAccess.companies),
-        paidCount: overviewAccess.paidCount,
-        subscriptionLive: overviewAccess.subscription?.row.status === 'active' || overviewAccess.subscription?.row.status === 'trialing',
-        price: byraPriceView(price, overviewAccess.paidCount),
-        canManage: canCreate,
+      const service = createServiceClient()
+      // While byrå billing is off, one read of the mirror decides: no
+      // subscription to reach, nothing more is read.
+      const reachable = byraBillingConfigured() || teamSubscriptionOpen(await readTeamSubscription(service, overview.team.id))
+      const overviewAccess = reachable
+        ? await loadByraAccess(service, overview.team.id, overview.clients.map((c) => c.companyId))
+        : null
+      if (overviewAccess) {
+        // An open-ended agreement has nothing to choose: no column, no price to ask Stripe for.
+        const priceId = byraPriceIdFor(overviewAccess.subscriptionRow)
+        const price = overviewAccess.licence.kind === 'agreement' || !priceId ? null : await loadByraPrice(getStripe(), priceId)
+        subscriptionOpen = teamSubscriptionOpen(overviewAccess.subscriptionRow)
+        access = {
+          licence: overviewAccess.licence,
+          companies: Object.fromEntries(overviewAccess.companies),
+          paidCount: overviewAccess.paidCount,
+          subscriptionLive:
+            overviewAccess.subscription?.row.status === 'active' || overviewAccess.subscription?.row.status === 'trialing',
+          price: byraPriceView(price, overviewAccess.paidCount),
+          canManage: canCreate,
+        }
       }
     } catch (error) {
       log.warn('client access read failed: the access column is left out', { error: error instanceof Error ? error.message : String(error) })
