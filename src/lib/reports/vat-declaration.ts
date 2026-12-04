@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type {
+  HelarsmomsDecisions,
   VatDeclaration,
   VatDeclarationRutor,
   VatPeriodType,
@@ -20,8 +21,10 @@ import {
 import { createLogger } from '@/lib/logger'
 import { codedRefusal } from '@/lib/errors/refusal'
 import { calculatePeriodDates, fiscalPeriodForVatYear } from './period-dates'
+import { buildFiledAmounts } from './vat-manual-filing'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { isInterimBalanceAccount } from '@/lib/bookkeeping/accruals/account-suggestions'
+import { readVatDecisions, redovisningsperiodOf, yearAfterDecidedPeriods } from './vat-skatteverket-decisions'
 
 const log = createLogger('reports/vat-declaration')
 
@@ -125,10 +128,24 @@ export const RC_INPUT_VAT_ACCOUNTS = ['2645', '2647'] as const
  * year: it has no verifikat (each one belongs to a fiscal period), so the
  * figures are zero whatever the range.
  *
+ * A helårsmoms period starts later than its räkenskapsår when Skatteverket's
+ * decisions show the year was declared in shorter periods up to a switch
+ * (placeYearByDecisions below): every reader of the period, the declaration
+ * and the momsredovisning first, then gets the same months.
+ *
  * `source` names the branch that answered, so a caller that puts the range on
  * the wire can tell a resolved räkenskapsår from that calendar year.
  */
 export type VatPeriodSource = 'fiscal_period' | 'calendar' | 'calendar_fallback'
+
+/** A VAT period's dates, which branch produced them, and for helårsmoms how decisions placed them. */
+export interface ResolvedVatPeriod {
+  start: string
+  end: string
+  source: VatPeriodSource
+  /** Set when Skatteverket decided an earlier period of the räkenskapsår on its own (HelarsmomsDecisions). */
+  helarsmomsDecisions?: HelarsmomsDecisions
+}
 
 /** The refusal for a helårsmoms year no recorded räkenskapsår ends in. */
 function noFiscalYearEndsIn(
@@ -158,7 +175,7 @@ export async function resolvePeriodDates(
   year: number,
   period: number,
   fiscalPeriodId?: string
-): Promise<{ start: string; end: string; source: VatPeriodSource }> {
+): Promise<ResolvedVatPeriod> {
   if (periodType === 'yearly') {
     if (fiscalPeriodId) {
       const { data: fp } = await supabase
@@ -168,7 +185,7 @@ export async function resolvePeriodDates(
         .eq('company_id', companyId)
         .maybeSingle()
       if (fp?.period_start && fp?.period_end) {
-        return { start: fp.period_start, end: fp.period_end, source: 'fiscal_period' }
+        return placeYearByDecisions(supabase, companyId, fp)
       }
     }
     // No fiscal period given (or not one of the company's): the räkenskapsår
@@ -190,7 +207,7 @@ export async function resolvePeriodDates(
       .sort((a, b) => (a.period_end < b.period_end ? 1 : a.period_end > b.period_end ? -1 : 0))
     const fp = fiscalPeriodForVatYear(candidates, year, todayIsoStockholm()) ?? candidates[0]
     if (fp?.period_start && fp?.period_end) {
-      return { start: fp.period_start, end: fp.period_end, source: 'fiscal_period' }
+      return placeYearByDecisions(supabase, companyId, fp)
     }
     if (recorded.length > 0) throw noFiscalYearEndsIn(year, recorded)
   }
@@ -199,6 +216,51 @@ export async function resolvePeriodDates(
     // Monthly and quarterly ARE calendar periods by law; only the yearly
     // branch landing here means the company has no räkenskapsår recorded.
     source: periodType === 'yearly' ? 'calendar_fallback' : 'calendar',
+  }
+}
+
+/**
+ * A helårsmoms period over its räkenskapsår, or over the months after the
+ * last period Skatteverket decided on its own inside it.
+ *
+ * A change of redovisningsperiod to a beskattningsår applies after the end of
+ * the beskattningsår in which Skatteverket was told (SFL 26 kap. 16 §), so a
+ * company that moves from kvartalsmoms to helårsmoms declares that
+ * räkenskapsår in quarters and the period ending with it covers only the
+ * months after the last one. The books cannot tell that year from a
+ * helårsmoms year; the decisions the Skatteverket connection stored can
+ * (lib/reports/vat-skatteverket-decisions.ts). Over the whole räkenskapsår the
+ * period counted the quarters already declared a second time.
+ *
+ * The period starts after the last separately decided period only when
+ * Skatteverket's decision for the period ending with the räkenskapsår equals
+ * the books' net as filed for the months after it: that amount is what shows
+ * the decision covered those months and not the year. Otherwise, or with no
+ * such decision stored, the period stays the whole räkenskapsår and
+ * `helarsmomsDecisions` says why, for the Moms page and the agent report. A
+ * year without a separately decided period is untouched.
+ */
+async function placeYearByDecisions(
+  supabase: SupabaseClient,
+  companyId: string,
+  year: { period_start: string; period_end: string },
+): Promise<ResolvedVatPeriod> {
+  const whole: ResolvedVatPeriod = { start: year.period_start, end: year.period_end, source: 'fiscal_period' }
+  const decisions = await readVatDecisions(
+    supabase, companyId, redovisningsperiodOf(year.period_start), redovisningsperiodOf(year.period_end),
+  )
+  const placed = yearAfterDecidedPeriods(year, decisions)
+  if (!placed) return whole
+  let remainderNet: number | null = null
+  if (placed.yearEndDecidedNet !== null) {
+    const ledger = await loadVatDeclarationLedger(supabase, companyId, placed.remainderStart, year.period_end)
+    remainderNet = buildFiledAmounts(ledger.rutor).net
+  }
+  const applied = remainderNet !== null && remainderNet === placed.yearEndDecidedNet
+  return {
+    ...whole,
+    start: applied ? placed.remainderStart : year.period_start,
+    helarsmomsDecisions: { applied, fiscalYearStart: year.period_start, ...placed, remainderNet },
   }
 }
 
@@ -1038,8 +1100,9 @@ export async function computeVatDeclaration(
   options: { fiscalPeriodId?: string } = {}
 ): Promise<ComputedVatDeclaration> {
   // For yearly VAT this resolves to the räkenskapsår bounds (when a fiscal
-  // period is supplied), not the calendar year: see resolvePeriodDates.
-  const { start, end, source: periodSource } = await resolvePeriodDates(
+  // period is supplied), not the calendar year, or to its months after the
+  // periods Skatteverket decided on their own: see resolvePeriodDates.
+  const { start, end, source: periodSource, helarsmomsDecisions } = await resolvePeriodDates(
     supabase, companyId, periodType, year, period, options.fiscalPeriodId
   )
 
@@ -1126,6 +1189,9 @@ export async function computeVatDeclaration(
     // Moms accounts whose balance reaches no ruta, for VAT_ACCOUNT_WITHOUT_RUTA:
     // see VatDeclaration.vatAccountsWithoutRuta.
     vatAccountsWithoutRuta: vatAccountsWithoutRuta(totals, dynamicVatAccounts),
+    // Where Skatteverket's decisions placed a helårsmoms period, and why: see
+    // VatDeclaration.helarsmomsDecisions.
+    ...(helarsmomsDecisions ? { helarsmomsDecisions } : {}),
     invoiceCount,
     transactionCount,
     breakdown: {

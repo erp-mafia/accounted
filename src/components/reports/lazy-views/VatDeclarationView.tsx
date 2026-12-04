@@ -38,6 +38,7 @@ import { ReportExportMenu } from '@/components/reports/ReportExportMenu'
 import { useReportRowExpansion } from '@/components/reports/ReportRowExpansion'
 import { VatFilingStatusCard } from '@/components/reports/VatFilingStatusCard'
 import { VatFiledChangesLine } from '@/components/reports/VatFiledChangesLine'
+import { VatHelarsmomsDecisionsLine } from '@/components/reports/VatHelarsmomsDecisionsLine'
 import { VatMarkEarlierFiledDialog, useEarlierVatPeriods } from '@/components/reports/VatMarkEarlierFiledDialog'
 import { PayDeclarationViaBankButton } from '@/components/payments/PayDeclarationViaBankButton'
 import { VatChecksCard } from '@/components/reports/VatChecksCard'
@@ -1075,6 +1076,16 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
     setChosenStep(null)
   }, [periodType, year, period, fiscalPeriodId])
 
+  // Skatteverket has the declaration on file, or a beslut was read: the filing
+  // record moves, and a beslut can move where a helårsmoms period starts
+  // (VatDeclaration.helarsmomsDecisions), so the declaration and the
+  // momsredovisning are read again.
+  const onSkatteverketAnswer = () => {
+    setFilingsRefreshKey((k) => k + 1)
+    setRetryKey((k) => k + 1)
+    setSettlementRefreshKey((k) => k + 1)
+  }
+
   useEffect(() => {
     if (!fetchKey || periodType === null) return
     const params = new URLSearchParams({
@@ -1520,6 +1531,12 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
         />
       )}
 
+      {/* A helårsmoms period Skatteverket's decisions placed: where it
+          starts and why (resolvePeriodDates). */}
+      {data?.helarsmomsDecisions && !awaitingFiscalPeriod && (
+        <VatHelarsmomsDecisionsLine decisions={data.helarsmomsDecisions} periodEnd={data.period.end} />
+      )}
+
       {!error && (awaitingFiscalPeriod || (loading && !data)) && (
         <>
           <ReportBodyLoading />
@@ -1872,7 +1889,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
                 }
                 hasData={data !== null}
                 localBlocked={checksBlocked}
-                onFilingConfirmed={() => setFilingsRefreshKey((k) => k + 1)}
+                onFilingConfirmed={onSkatteverketAnswer}
                 actions={
                   <>
                     <VatFilingDownloadMenu
@@ -1968,7 +1985,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
             }
             hasData={data !== null}
             localBlocked={checksBlocked}
-            onFilingConfirmed={() => setFilingsRefreshKey((k) => k + 1)}
+            onFilingConfirmed={onSkatteverketAnswer}
           />
         </section>
       )}

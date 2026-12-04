@@ -1,6 +1,6 @@
 export default {
   rule: 'helarsmoms-period-of-year',
-  says: 'Helårsmoms period `year` is the recorded räkenskapsår that ends in that year, resolved by resolvePeriodDates; when the company has räkenskapsår and none ends in it there is no such period and it is refused, never computed as January to December.',
+  says: 'Helårsmoms period `year` is the recorded räkenskapsår that ends in that year (or its months after the periods Skatteverket decided on their own: helarsmoms-after-decided-periods), resolved by resolvePeriodDates; when the company has räkenskapsår and none ends in it there is no such period and it is refused, never computed as January to December.',
   home: 'src/lib/reports/vat-declaration.ts: resolvePeriodDates (the pick among years ending in `year`: src/lib/reports/period-dates.ts: fiscalPeriodForVatYear)',
   why: 'An extended first räkenskapsår starting mid-year got a helårsmoms period for the calendar year it started in, which the report, the close check and the momsredovisning computed, filed and settled, and the next year counted again.',
   match: [
