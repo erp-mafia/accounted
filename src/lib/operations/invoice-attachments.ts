@@ -13,11 +13,11 @@
 import { z } from 'zod'
 import { LinkInvoiceAttachmentsSchema } from '@/lib/api/schemas'
 import {
-  MAX_INVOICE_ATTACHMENTS,
   linkInvoiceAttachments,
   listInvoiceAttachments,
   unlinkInvoiceAttachment,
 } from '@/lib/invoices/invoice-attachments'
+import { MAX_INVOICE_ATTACHMENTS } from '@/lib/invoices/invoice-attachment-limits'
 import { defineOperation } from './types'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
