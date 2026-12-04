@@ -27,6 +27,16 @@
  * The worker acts as the member whose tab drove the run's latest slice (the
  * row's user_id, kept by every write here): it continues what that member
  * asked for, and stops once they can no longer write in the company.
+ *
+ * It also starts a run nobody started. The first slice used to come only
+ * from the tab on the register job's result step, after the member pressed
+ * "Hämta underlag": a member who closed the tab while the job ran, or never
+ * pressed, got no underlag and no copy of an imported customer invoice. Once
+ * a register job has finished (and the stall mark has passed, so a tab still
+ * on the result step goes first), a company with an accepted connection of
+ * the job, a ledger import in place and no run since the job began gets a
+ * queued run (queuedDocumentImportRun) as the member who started the job,
+ * and this worker drives it like any other.
  */
 
 import { randomUUID } from 'node:crypto'
@@ -42,19 +52,23 @@ import {
 } from './import-documents'
 import {
   DOCUMENT_IMPORT_RUN_KEY,
+  DOCUMENT_IMPORT_RUN_STALL_MS,
   DOCUMENT_IMPORT_SERVER_MAX_FAILURES,
   DOCUMENT_IMPORT_SERVER_WINDOW_MS,
   documentImportRunFacts,
   documentImportRunStillCurrent,
   documentImportServerMayClaim,
+  documentImportServerMayStart,
   foldDocumentImportSlice,
   markDocumentImportNeedsReconnect,
   parseDocumentImportRun,
+  queuedDocumentImportRun,
   withoutServerHold,
   type DocumentImportRunFacts,
   type DocumentImportRunSummary,
 } from './document-import-run'
 import { whereSieImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
+import { UNDERLAG_IMPORT_PROVIDERS } from '@/lib/providers/underlag-import'
 
 const log = createLogger('extensions/arcim-migration/document-import-continuation')
 
@@ -82,6 +96,12 @@ const RETRY_BACKOFF_MS: readonly number[] = [5, 10, 20, 40].map((minutes) => min
 
 const CANDIDATE_LIMIT = 50
 
+/** Finished register jobs read per invocation when looking for companies with no run. */
+const START_JOB_LIMIT = 500
+
+/** Companies per kept-run read: PostgREST puts `.in()` lists in the URL. */
+const START_COMPANY_CHUNK = 100
+
 /** The failure counts the server still tries again at (0 to MAX - 1), as stored text. */
 const STILL_TRYING = Array.from({ length: DOCUMENT_IMPORT_SERVER_MAX_FAILURES }, (_, n) => String(n))
 
@@ -93,9 +113,20 @@ interface RunRow {
   updated_at: string
 }
 
+/** A finished register job, as the start reads it. */
+interface FinishedJob {
+  company_id: string
+  user_id: string | null
+  consent_id: string | null
+  provider: string
+  created_at: string
+}
+
 export interface DocumentImportContinuationResult {
   /** Unfinished runs the server could take now. */
   eligible: number
+  /** Runs the server started itself, for a register job no run followed. */
+  started: number
   claimed: number
   slices: number
   completed: number
@@ -125,10 +156,12 @@ async function compareAndSet(
   rowId: string,
   version: string,
   value: DocumentImportRunSummary,
+  /** A new driver: the member the run now acts as. */
+  userId?: string,
 ): Promise<string | null> {
   const { data, error } = await supabase
     .from('extension_data')
-    .update({ value })
+    .update(userId ? { value, user_id: userId } : { value })
     .eq('id', rowId)
     .eq('updated_at', version)
     .select('updated_at')
@@ -140,7 +173,7 @@ async function compareAndSet(
 /** Who the worker acts as and which connection it reads, or why it may not continue. */
 async function driverContext(
   supabase: SupabaseClient,
-  row: RunRow,
+  row: Pick<RunRow, 'company_id' | 'user_id'>,
   run: DocumentImportRunSummary,
 ): Promise<DriverContext> {
   const [company, member, consents, ledger] = await Promise.all([
@@ -233,7 +266,7 @@ export async function runDocumentImportContinuation(
     now: options.now ?? Date.now,
     importDocuments: options.importDocuments ?? importProviderDocuments,
     id: options.workerId ?? randomUUID(),
-    outcome: { eligible: 0, claimed: 0, slices: 0, completed: 0, reconnect: 0, failed: 0, interrupted: 0, released: 0 },
+    outcome: { eligible: 0, started: 0, claimed: 0, slices: 0, completed: 0, reconnect: 0, failed: 0, interrupted: 0, released: 0 },
   }
   const { supabase, deadline, now, outcome } = worker
 
@@ -270,7 +303,118 @@ export async function runDocumentImportContinuation(
     }
   }
 
+  if (deadline - now() >= MIN_SLICE_START_MS) {
+    // A read the database refused here leaves the starts to the next cron
+    // run; what the continuation did above still answers.
+    await startQueuedRuns(worker).catch((startError: unknown) =>
+      log.error('underlag runs could not be started on the server', startError as Error),
+    )
+  }
+
   return outcome
+}
+
+/**
+ * Start a run for each company whose latest register job finished with no
+ * run after it, newest job first, until the deadline. The queued run is
+ * written only where none was kept (or over the finished one read), so two
+ * workers, or a tab that started meanwhile, never get two.
+ */
+async function startQueuedRuns(worker: Worker): Promise<void> {
+  const { supabase, deadline, now } = worker
+  const { data, error } = await supabase
+    .from('migration_jobs')
+    .select('company_id, user_id, consent_id, provider, created_at')
+    .eq('phase', 'completed')
+    .in('provider', [...UNDERLAG_IMPORT_PROVIDERS])
+    .gte('updated_at', iso(now() - DOCUMENT_IMPORT_SERVER_WINDOW_MS))
+    .lte('updated_at', iso(now() - DOCUMENT_IMPORT_RUN_STALL_MS))
+    .order('updated_at', { ascending: false })
+    .limit(START_JOB_LIMIT)
+  if (error) throw new Error(`finished register jobs could not be listed: ${error.message}`)
+
+  // The latest finished job per company: an earlier one asks for nothing more.
+  const latest = new Map<string, FinishedJob>()
+  for (const job of (data ?? []) as FinishedJob[]) {
+    if (!latest.has(job.company_id)) latest.set(job.company_id, job)
+  }
+  if (latest.size === 0) return
+
+  const companyIds = [...latest.keys()]
+  const kept = new Map<string, RunRow>()
+  for (let index = 0; index < companyIds.length; index += START_COMPANY_CHUNK) {
+    const { data: rows, error: keptError } = await supabase
+      .from('extension_data')
+      .select('id, company_id, user_id, value, updated_at')
+      .eq('extension_id', EXTENSION_ID)
+      .eq('key', DOCUMENT_IMPORT_RUN_KEY)
+      .in('company_id', companyIds.slice(index, index + START_COMPANY_CHUNK))
+    if (keptError) throw new Error(`kept underlag runs could not be read: ${keptError.message}`)
+    for (const row of (rows ?? []) as RunRow[]) kept.set(row.company_id, row)
+  }
+
+  for (const job of latest.values()) {
+    if (deadline - now() < MIN_SLICE_START_MS) break
+    const keptRow = kept.get(job.company_id) ?? null
+    const keptRun = keptRow ? parseDocumentImportRun(keptRow.value) : null
+    // A value that is no summary is left as it is, like the continuation does.
+    if (keptRow && !keptRun) continue
+    if (!job.user_id || !job.consent_id || !documentImportServerMayStart(keptRun, job)) continue
+    try {
+      await startRun(worker, job as FinishedJob & { user_id: string; consent_id: string }, keptRow)
+    } catch (startError) {
+      log.error('underlag run could not be started on the server', startError as Error, {
+        companyId: job.company_id,
+      })
+    }
+  }
+}
+
+async function startRun(
+  worker: Worker,
+  job: FinishedJob & { user_id: string; consent_id: string },
+  keptRow: RunRow | null,
+): Promise<void> {
+  const { supabase, now, outcome } = worker
+  const queued = queuedDocumentImportRun(job.provider, job.consent_id, iso(now()))
+  // The member who started the job must still write in the company, its
+  // connection be accepted, and a ledger import be in place: the files link
+  // to the imported verifikat, so without one every file is left unmatched.
+  // Nothing is written otherwise; the next run looks again.
+  const context = await driverContext(supabase, { company_id: job.company_id, user_id: job.user_id }, queued)
+  if (!context.ok || context.facts.ledgerImportedAt === null) return
+
+  let row: RunRow | null
+  if (keptRow) {
+    const version = await compareAndSet(supabase, keptRow.id, keptRow.updated_at, queued, job.user_id)
+    row = version ? { ...keptRow, user_id: job.user_id, value: queued, updated_at: version } : null
+  } else {
+    const { data, error } = await supabase
+      .from('extension_data')
+      .upsert(
+        {
+          company_id: job.company_id,
+          user_id: job.user_id,
+          extension_id: EXTENSION_ID,
+          key: DOCUMENT_IMPORT_RUN_KEY,
+          value: queued,
+        },
+        { onConflict: 'company_id,extension_id,key', ignoreDuplicates: true },
+      )
+      .select('id, company_id, user_id, value, updated_at')
+    if (error) throw new Error(`underlag run could not be queued: ${error.message}`)
+    row = ((data ?? []) as RunRow[])[0] ?? null
+  }
+  // Someone else wrote first: a worker that queued it, or a tab that started.
+  if (!row) return
+
+  outcome.started++
+  log.info('underlag run started on the server after a register job', {
+    companyId: job.company_id,
+    provider: job.provider,
+    replacesFinishedRun: keptRow !== null,
+  })
+  await continueRun(worker, row, queued)
 }
 
 async function continueRun(worker: Worker, row: RunRow, run: DocumentImportRunSummary): Promise<void> {
