@@ -38,9 +38,14 @@ export function seriesNumberOf(
   return Number.isSafeInteger(n) && n > 0 && n <= MAX_SERIES_NUMBER ? n : null
 }
 
-/** A series value as generate_invoice_number prints it: the prefix, then at least three digits. */
-export function formatSeriesNumber(prefix: string, value: number): string {
-  return `${prefix}${String(value).padStart(3, '0')}`
+/**
+ * A series value as generate_invoice_number prints it: the prefix, then the
+ * value padded with zeros to the series' width. The width is the database's
+ * (invoice_number_series_status, migration 20261204001700): the digits of the
+ * series' highest number as written, three while the series has none.
+ */
+export function formatSeriesNumber(prefix: string, value: number, width = 3): string {
+  return `${prefix}${String(value).padStart(width, '0')}`
 }
 
 /** Where a series stands (invoice_number_series_status). */
@@ -57,6 +62,8 @@ export interface InvoiceSeriesState {
   behind: boolean
   /** The lowest next number that continues the series. */
   first_allowed: number
+  /** The digits the series writes a number with; absent before migration 20261204001700. */
+  width?: number
 }
 
 /**
@@ -84,6 +91,8 @@ export interface InvoiceSeriesBehind {
   prefix: string
   highest_number: number
   first_allowed: number
+  /** The digits the series writes a number with (three when unknown). */
+  width?: number
 }
 
 /**
@@ -92,7 +101,7 @@ export interface InvoiceSeriesBehind {
  * settings check, in both languages.
  */
 export function invoiceSeriesBehindMessages(series: InvoiceSeriesBehind): { sv: string; en: string } {
-  const highest = formatSeriesNumber(series.prefix, series.highest_number)
+  const highest = formatSeriesNumber(series.prefix, series.highest_number, series.width)
   return {
     sv:
       `Det finns redan fakturor med nummer upp till ${highest} i nummerserien. ` +

@@ -734,9 +734,28 @@ export function ReviewRejectChips({
 /* ------------------------------------------------------------------ drawer */
 
 /**
- * The template inside the Rutin drawer: one column. The proposal comes
- * before the underlag here (the file is tall, and what posts must be read
- * without scrolling past it); the full page sets them side by side.
+ * Whether the drawer sets the proposal's underlag beside it: the
+ * proposal rests on one (a file, the bank row it acts on, the rows of a
+ * batch). The page that holds the drawer widens it for these
+ * (REVIEW_DRAWER_WIDE_CLASS), and the body lays them out as the full page
+ * does once it is wide enough.
+ */
+export function drawerSetsUnderlagBeside(op: PendingOperation): boolean {
+  return underlagOf(op) !== null
+}
+
+/** The drawer's width: 640px, wide enough for the underlag beside the proposal where it has one. */
+export const REVIEW_DRAWER_CLASS = 'w-[640px]'
+export const REVIEW_DRAWER_WIDE_CLASS = 'w-[1120px]'
+
+/**
+ * The template inside the Rutin drawer. A proposal that rests on an underlag
+ * has it in a fixed column beside the proposal, on the left and sticky while
+ * the proposal scrolls, as on the full page; the slot then keeps its place
+ * and says when there is none. Where the drawer is narrow (a phone), and for
+ * a proposal with no underlag, one column: the proposal comes before the
+ * underlag (the file is tall, and what posts must be read without scrolling
+ * past it).
  */
 export function ProposalReviewDrawerBody({
   op,
@@ -756,8 +775,9 @@ export function ProposalReviewDrawerBody({
   historyTrailing?: ReactNode
 }) {
   const amount = headlineAmount(op)
+  const history = <ReviewHistory op={op} origin={origin} retrieved={retrieved} trailing={historyTrailing} />
   return (
-    <div className="space-y-5">
+    <div className="@container space-y-5">
       {banner}
       {(amount || op.risk_level !== 'low') && (
         <div className="flex items-center gap-3">
@@ -766,10 +786,25 @@ export function ProposalReviewDrawerBody({
         </div>
       )}
       <ReviewAttention op={op} />
-      <ReviewProposal op={op} />
-      <ReviewUnderlag op={op} viewerClassName="h-[56vh]" />
-      {outcome}
-      <ReviewHistory op={op} origin={origin} retrieved={retrieved} trailing={historyTrailing} />
+      {drawerSetsUnderlagBeside(op) ? (
+        <div className={WALK_COLUMNS_CLASS}>
+          <div className="order-last min-w-0 @[700px]:sticky @[700px]:top-0 @[700px]:order-none">
+            <ReviewUnderlag op={op} viewerClassName="h-[56vh] @[700px]:h-[min(62vh,640px)]" slot />
+          </div>
+          <div className="min-w-0 space-y-5">
+            <ReviewProposal op={op} />
+            {outcome}
+            {history}
+          </div>
+        </div>
+      ) : (
+        <>
+          <ReviewProposal op={op} />
+          <ReviewUnderlag op={op} viewerClassName="h-[56vh]" />
+          {outcome}
+          {history}
+        </>
+      )}
     </div>
   )
 }

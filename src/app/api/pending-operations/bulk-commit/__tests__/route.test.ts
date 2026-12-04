@@ -413,6 +413,45 @@ describe('POST /api/pending-operations/bulk-commit', () => {
       expect(mockCommit).not.toHaveBeenCalled()
     })
 
+    it('approves a webshop day under its own acknowledgment, never under the order one', async () => {
+      const day = (id: string) =>
+        makeOp({
+          id,
+          operation_type: 'book_webshop_day',
+          risk_level: 'high',
+          params: { date: '2026-10-14', payment_method: 'shopify_payments', expected_order_ids: ['o-1'], expected_lines_sha256: 'a'.repeat(64) },
+          preview_data: {
+            booked: [{ webshop_order_id: 'o-1', order_number: '#1', row_type: 'order', total_sek: 125 }],
+            warnings: [],
+            journal_entry: { entry_date: '2026-10-14', lines: [{ account_number: '1686', debit_amount: 125, credit_amount: 0 }] },
+          },
+        })
+      enqueue({ data: [day(VALID_ID_1)] })
+      const orderAck = createMockRequest('/api/pending-operations/bulk-commit', {
+        method: 'POST',
+        body: { ids: [VALID_ID_1], acknowledged_groups: ['webshop_order_book'] },
+      })
+      const skipped = await parseJsonResponse<{ data: { results: Array<{ id: string; status: string }> } }>(
+        await POST(orderAck, emptyParams),
+      )
+      expect(skipped.body.data.results.map((r) => r.status)).toEqual(['skipped'])
+      expect(mockCommit).not.toHaveBeenCalled()
+
+      enqueue({ data: [day(VALID_ID_1)] })
+      mockCommit.mockResolvedValue({ status: 'committed', data: {} })
+      const dayAck = createMockRequest('/api/pending-operations/bulk-commit', {
+        method: 'POST',
+        body: { ids: [VALID_ID_1], acknowledged_groups: ['webshop_day_book'] },
+      })
+      const committed = await parseJsonResponse<{ data: { results: Array<{ id: string; status: string }> } }>(
+        await POST(dayAck, emptyParams),
+      )
+      expect(committed.body.data.results.map((r) => r.status)).toEqual(['committed'])
+      expect(mockRecordAppApproval).toHaveBeenCalledWith(
+        expect.objectContaining({ sharedAcknowledgment: 'webshop_day_book' }),
+      )
+    })
+
     it('answers 400 for a group name it does not know', async () => {
       const request = createMockRequest('/api/pending-operations/bulk-commit', {
         method: 'POST',

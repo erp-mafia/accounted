@@ -100,6 +100,7 @@ export type EligibilityBlockCode =
   | 'elig_credit_note'
   | 'elig_credit_draft'
   | 'elig_credited'
+  | 'elig_partly_credited'
   | 'elig_not_sent'
   | 'elig_paid'
   | 'elig_not_overdue'
@@ -225,7 +226,9 @@ export function evaluateEligibility(facts: EligibilityFacts): Eligibility {
   if (isCreditNote) block('elig_credit_note')
   else if ((invoice.document_type ?? 'invoice') !== 'invoice' || invoice.is_self_billed) block('elig_not_invoice')
   if (facts.creditNotes.some((c) => c.status === 'draft')) block('elig_credit_draft')
-  else if (facts.creditNotes.length > 0) block('elig_credited')
+  // Still owed with an issued credit note: credited in part. The claim
+  // (collectionClaim) does not count the credit, so it is not handed over yet.
+  else if (facts.creditNotes.length > 0) block(isOwedInvoiceStatus(invoice.status) ? 'elig_partly_credited' : 'elig_credited')
 
   // 2. Issued and still owed.
   const claim = collectionClaim(invoice, facts.companyOreRounding)

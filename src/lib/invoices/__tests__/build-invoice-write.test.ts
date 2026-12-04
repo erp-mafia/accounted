@@ -61,6 +61,28 @@ describe('buildInvoiceWriteData', () => {
     })
   })
 
+  it('stores amount_only on a product row, false when omitted and on a text row', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { vat_registered: true }, error: null }) // company_settings.vat_registered
+
+    const customer = makeCustomer({ customer_type: 'swedish_business' })
+    const result = await call(enqueue, supabase as unknown as SupabaseClient, customer, {
+      ...baseHeader,
+      items: [
+        { description: 'Fast pris', quantity: 1, unit: 'st', unit_price: 30000, vat_rate: 25, amount_only: true },
+        { description: 'Konsult', quantity: 2, unit: 'tim', unit_price: 1000, vat_rate: 25 },
+        { line_type: 'text', description: 'Enligt bilaga', quantity: 0, unit: '', unit_price: 0, amount_only: true },
+      ],
+    })
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.items.map((item) => item.amount_only)).toEqual([true, false, false])
+    // Stored as one unit at its price: totals and VAT as for any row.
+    expect(result.items[0]).toMatchObject({ quantity: 1, unit_price: 30000, line_total: 30000, vat_amount: 7500 })
+    expect(result.invoiceFields.subtotal).toBe(32000)
+  })
+
   it('maps payment_link_url to a concrete trimmed value, null when absent', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { vat_registered: true }, error: null })

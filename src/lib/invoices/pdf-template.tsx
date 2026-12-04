@@ -14,9 +14,11 @@ import {
 import type { ReactNode } from 'react'
 import type { Invoice, InvoiceItem, Customer, CompanySettings, InvoiceDocumentType } from '@/types'
 import type { InvoicePdfPaymentQr } from '@/lib/invoices/payment-qr'
+import { invoicePdfProjectText, type InvoicePdfProject } from '@/lib/invoices/pdf-project'
 import { getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
 import { computeLineVat } from '@/lib/bookkeeping/invoice-line-amounts'
 import { isTextLikeLine } from '@/lib/invoices/display'
+import { printsAmountOnly } from '@/lib/invoices/amount-only-line'
 import { maskedDeductionPersonnummer } from '@/lib/invoices/deduction-personnummer'
 import { GRON_TEKNIK_WORK_TYPES, workTypeLabel } from '@/lib/bookkeeping/rot-rut-rules'
 import { getCountryName } from '@/lib/vat/country-codes'
@@ -301,6 +303,13 @@ export interface InvoicePDFProps {
   paymentAreaPage?: number
   /** Filled in while react-pdf lays the document out: where the summary and the payment area landed. */
   placement?: InvoicePdfPlacement
+  /**
+   * The invoice's project, printed as its own row under Vår referens.
+   * Resolved by the render entry point (lib/invoices/pdf-project.ts): null
+   * or omitted when the company's invoice_show_project is off or the invoice
+   * has no project.
+   */
+  project?: InvoicePdfProject | null
 }
 
 /**
@@ -324,7 +333,7 @@ export interface InvoicePdfPlacement {
  * breaks depend only on the rows and the note, never on the status, the
  * payment settings or the QR code.
  */
-export function InvoicePDF({ invoice, customer, items, company, originalInvoiceNumber, isPreview, language, branding, paymentQr, paymentAreaPage, placement }: InvoicePDFProps) {
+export function InvoicePDF({ invoice, customer, items, company, originalInvoiceNumber, isPreview, language, branding, paymentQr, paymentAreaPage, placement, project }: InvoicePDFProps) {
   const lang: PdfLang = language ?? customer.language ?? 'sv'
   const L = LABELS[lang]
   // Build the stylesheet per-render so each invoice picks up its company's
@@ -752,6 +761,13 @@ export function InvoicePDF({ invoice, customer, items, company, originalInvoiceN
           <Text style={styles.metaMuted}>{L.ourReference}</Text> {invoice.our_reference}
         </Text>
       )}
+      {/* The invoice's project, directly under Vår referens (or where it
+          would be): the company's own marking, never the buyer's. */}
+      {project && (
+        <Text style={invoice.our_reference ? styles.metaLine : styles.metaReference} hyphenationCallback={wrapDescriptionWords}>
+          <Text style={styles.metaMuted}>{L.project}</Text> {invoicePdfProjectText(project)}
+        </Text>
+      )}
     </View>
   )
   // Buyer
@@ -959,9 +975,22 @@ export function InvoicePDF({ invoice, customer, items, company, originalInvoiceN
                     <Text style={styles.rowSubline} hyphenationCallback={wrapDescriptionWords}>{L.discountLine(item.discount_percent ?? 0)}</Text>
                   )}
                 </View>
-                <Text style={styles.colQty}>{formatPdfQuantity(item.quantity, lang)} {unitLabel(item.unit, lang, item.quantity)}</Text>
+                {/* A fixed-price row (amount_only) prints its description and
+                    amount only: at one unit without a discount the amount
+                    is the unit price (ML 17 kap 24 § p.9). A följesedel
+                    keeps the delivered quantity. The cells stay so the
+                    columns line up. */}
+                <Text style={styles.colQty}>
+                  {printsAmountOnly(item, docType) ? (
+                    ' '
+                  ) : (
+                    <>
+                      {formatPdfQuantity(item.quantity, lang)} {unitLabel(item.unit, lang, item.quantity)}
+                    </>
+                  )}
+                </Text>
                 {!isDeliveryNote && (
-                  <Text style={styles.colPrice}>{formatPdfAmount(item.unit_price, lang)}</Text>
+                  <Text style={styles.colPrice}>{printsAmountOnly(item, docType) ? ' ' : formatPdfAmount(item.unit_price, lang)}</Text>
                 )}
                 {!isDeliveryNote && showVatColumn && (
                   <Text style={styles.colVat}>{item.vat_rate ?? 0}%</Text>
@@ -972,7 +1001,7 @@ export function InvoicePDF({ invoice, customer, items, company, originalInvoiceN
                 {/* The row's own figures with its VAT; the totals below are
                     the stored ones, never a sum of these. */}
                 {showInclVatColumns && (
-                  <Text style={styles.colPrice}>{formatPdfAmount(unitPriceInclVat(item), lang)}</Text>
+                  <Text style={styles.colPrice}>{printsAmountOnly(item, docType) ? ' ' : formatPdfAmount(unitPriceInclVat(item), lang)}</Text>
                 )}
                 {showInclVatColumns && (
                   <Text style={styles.colTotal}>{formatPdfAmount(lineInclVat(item), lang)}</Text>

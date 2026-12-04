@@ -70,6 +70,7 @@ import {
   salaryRunsList,
   salaryRunsMarkPaid,
 } from './salary-run-structure'
+import { salaryRunsEmployeesAdjust } from './salary-run-adjustment'
 import {
   employeesBenefitsCreate,
   employeesBenefitsDelete,
@@ -96,6 +97,7 @@ import {
 import { invoicesCancel } from './invoice-cancel'
 import { invoicesLinkCreditNote } from './invoice-credit-link'
 import { invoicesUnderlagAttach, invoicesUnderlagDetach, invoicesUnderlagList } from './invoice-underlag'
+import { invoicesAttachmentsAttach, invoicesAttachmentsDetach, invoicesAttachmentsList } from './invoice-attachments'
 import { invoicesLatePaymentInterestGet } from './late-payment-interest'
 import {
   recurringInvoiceSchedulesCreate,
@@ -360,6 +362,8 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   salaryRunsLinesDelete,
   salaryRunsCorrect,
   salaryRunsMarkPaid,
+  // salary-run-adjustment (MCP only: the app's review-step adjustment, on the same service)
+  salaryRunsEmployeesAdjust,
   // salary-payment-files (MCP only, metadata only: no door builds or hands over a file)
   salaryRunsPaymentFilesList,
   // salary-run-bank-payment (MCP only, staged: the run page has its own route over the same service)
@@ -395,6 +399,10 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   invoicesUnderlagList,
   invoicesUnderlagAttach,
   invoicesUnderlagDetach,
+  // files emailed with an invoice (its Bilagor): changed on a draft only, under invoices:draft
+  invoicesAttachmentsList,
+  invoicesAttachmentsAttach,
+  invoicesAttachmentsDetach,
   // recurring-invoice-schedules (återkommande fakturor: v1 and MCP; the dashboard routes enforce the same rules)
   recurringInvoiceSchedulesList,
   recurringInvoiceSchedulesCreate,

@@ -42,7 +42,7 @@ import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { ACTIVE_COMPANY_CHANGED, noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
 import { legacyListEditorHref, newEditorHref } from '@/lib/invoices/editor/new-editor-params'
-import { formatDate, formatRowAmount } from '@/lib/utils'
+import { formatDate, formatRowAmount, listMixesCurrencies } from '@/lib/utils'
 import { cn } from '@/lib/utils'
 import { invoiceDisplayNumber } from '@/lib/invoices/display'
 import { getDisplayTotal } from '@/lib/bookkeeping/invoice-rounding'
@@ -814,6 +814,8 @@ export default function InvoicesPage() {
   }, [groupMode, sortedInvoices])
 
   const visibleRows = flatRows.slice(0, visibleCount)
+  // Krona rows say "kr" only while the rows on screen also show another currency.
+  const mixesCurrencies = listMixesCurrencies(visibleRows.map(({ row }) => row.currency))
   // Status sections only earn headers when there is more than one of them;
   // customer/month grouping is an explicit ask, so headers always show.
   const showGroupHeaders = groupMode !== 'none' && (groupMode !== 'status' || groupMeta.size > 1)
@@ -1737,11 +1739,12 @@ export default function InvoicesPage() {
                       )}
                       title={
                         invoice.currency !== 'SEK' && invoice.total_sek
-                          ? formatRowAmount(Number(invoice.total_sek))
+                          ? // The krona figure of a foreign-currency row: always "kr".
+                            formatRowAmount(Number(invoice.total_sek), 'SEK', { listMixesCurrencies: true })
                           : undefined
                       }
                     >
-                      {formatRowAmount(displayedTotal, invoice.currency)}
+                      {formatRowAmount(displayedTotal, invoice.currency, { listMixesCurrencies: mixesCurrencies })}
                     </td>
                     {showRotRut && (
                       <td className={cn(TD_CLASS, 'whitespace-nowrap')}>

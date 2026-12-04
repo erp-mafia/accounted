@@ -97,7 +97,14 @@ describe('evaluateEligibility', () => {
 
   it('refuses an invoice with a draft credit note, or one already credited', () => {
     expect(codes(facts({ creditNotes: [{ status: 'draft' }] }))).toContain('elig_credit_draft')
-    expect(codes(facts({ creditNotes: [{ status: 'sent' }] }))).toContain('elig_credited')
+    const credited = facts({ creditNotes: [{ status: 'sent' }] })
+    expect(codes({ ...credited, invoice: { ...credited.invoice, status: 'credited' } })).toContain('elig_credited')
+  })
+
+  it('refuses a partly credited invoice, saying so: the claim does not count the credit yet', () => {
+    const blocked = codes(facts({ creditNotes: [{ status: 'sent' }] }))
+    expect(blocked).toContain('elig_partly_credited')
+    expect(blocked).not.toContain('elig_credited')
   })
 
   it('refuses drafts and paid invoices', () => {

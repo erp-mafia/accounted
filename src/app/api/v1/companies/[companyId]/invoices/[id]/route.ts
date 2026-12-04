@@ -441,7 +441,7 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
         const { data: itemRows, error: itemsFetchErr } = await ctx.supabase
           .from('invoice_items')
           .select(
-            'line_type, description, quantity, unit, unit_price, discount_percent, vat_rate, article_id, revenue_account, sales_order_item_id, deduction_type, labor_hours, work_type, housing_designation, apartment_number, brf_org_number, accrual_period_start, accrual_period_end, accrual_balance_account, dimensions',
+            'line_type, description, quantity, unit, unit_price, discount_percent, amount_only, vat_rate, article_id, revenue_account, sales_order_item_id, deduction_type, labor_hours, work_type, housing_designation, apartment_number, brf_org_number, accrual_period_start, accrual_period_end, accrual_balance_account, dimensions',
           )
           .eq('invoice_id', invoiceId)
           .order('sort_order', { ascending: true })
@@ -490,7 +490,7 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
       // `country` went missing (#2783).
       const { data: customer, error: customerErr } = await ctx.supabase
         .from('customers')
-        .select('id, customer_type, vat_number, vat_number_validated, country, personal_number')
+        .select('id, customer_type, vat_number, vat_number_validated, country, personal_number, services_supplied_abroad')
         .eq('company_id', ctx.companyId!)
         .eq('id', cur.customer_id as string)
         .maybeSingle()

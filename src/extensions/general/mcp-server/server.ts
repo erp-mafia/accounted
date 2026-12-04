@@ -88,6 +88,7 @@ import {
 import { CompanySetupSchema, planCompanySetup } from '@/lib/company/onboarding-input'
 import { lookupCompanyByOrgNumber } from '@/extensions/general/tic/lib/lookup'
 import { TICAPIError } from '@/extensions/general/tic/lib/tic-types'
+import { ticBudgetCaps, ticCapFreesOn } from '@/lib/tic-budget/budget'
 import { normalizeOrgNumber } from '@/lib/company-lookup/normalize-org-number'
 import { mapSetupEntityType } from '@/lib/company-lookup/entity-type-map'
 import { deriveFirstYearDefaults, parseStartMonthDay } from '@/lib/company/first-year-defaults'
@@ -187,6 +188,7 @@ import { isUuid } from '@/lib/invariants/uuid'
 import { isSaneDateString } from '@/lib/invariants/iso-date'
 import {
   buildIssuePreview,
+  priorEmailSendsStaging,
   recipientDomainNote,
   simplifiedInvoiceNote,
   stagedInvoiceParties,
@@ -514,6 +516,7 @@ import { VAT_ROUNDING_ACCOUNT } from '@/lib/reports/vat-settlement'
 import { previewVoucherVatDeclaration } from '@/lib/vat/voucher-vat-impact'
 import { FOREIGN_SELLER_VAT_NOTE, FOREIGN_SELLER_VAT_RATE_WARNING, swedishVatNumberAbroadNote } from '@/lib/vat/reverse-charge-box'
 import { runVoucherWarningsGuard } from '@/lib/bookkeeping/voucher-warnings-guard'
+import { foreignSellerVoucherWarnings } from '@/lib/vat/voucher-foreign-seller-warning'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import {
   AGENT_AMOUNT_FORMAT,
@@ -630,7 +633,11 @@ import {
 import { decryptPersonnummer, maskEmployeeForResponse, maskPersonnummer } from '@/lib/salary/personnummer'
 import { daysOffPerYear } from '@/lib/salary/vacation-net-days'
 import { effectiveRow, effectiveRunTotals, type EffectiveFiguresInput } from '@/lib/salary/effective-figures'
-import { validateRunForApproval, type ApprovalRosterRow } from '@/lib/salary/approve-run'
+import {
+  negativeNetPayees,
+  validateRunForApproval,
+  type ApprovalRosterRow,
+} from '@/lib/salary/approve-run'
 import { paymentDateAheadRefusal } from '@/lib/salary/payout-date'
 import {
   deriveAgiFilingState,
@@ -842,6 +849,7 @@ import { documentUploadLimits } from './document-upload-limits'
 import { SIE_LIMITS } from '@/lib/import/sie-job-contract'
 import { apiKeyArrivalActor, readInboxItemArrivals, recordDocumentArrival, type ArrivalActor } from '@/lib/intake/arrivals'
 import { DOCUMENT_DETAIL_PARTS, parseDocumentDetailParts, readDocumentDetail } from '@/lib/documents/read/document-detail'
+import { NOT_STRUCTURED_MIME_FILTER } from '@/lib/documents/read/types'
 import { readTransactionWithVouchers } from '@/lib/transactions/read-with-vouchers'
 import { createArkivTools } from './arkiv-tools'
 import { createFormationTools } from './formation-tools'
@@ -920,12 +928,13 @@ import { getUserCompanies } from '@/lib/company/context'
 import { CURRENCIES, INVOICE_QR_MODES, SUPPLIER_INVOICE_REVERSE_CHARGE_KINDS } from '@/types'
 import { InvoiceDeliveryAddressSchema, type InvoiceDeliveryAddress } from '@/lib/invoices/delivery-address'
 import type { Transaction, TransactionCategory, EntityType, VatTreatment, MappingRule, Invoice, InvoiceQrMode, Currency, Customer, PendingOperation, YearEndBlockerCode, SalesOrder, SalesOrderItem, SalesOrderStatus } from '@/types'
-import type { InvoiceExtractionResult, SupplierInvoiceReverseChargeKind } from '@/types'
+import type { ArticleType, InvoiceExtractionResult, SupplierInvoiceReverseChargeKind } from '@/types'
 import { isMatchableInvoiceStatus, isMatchableSupplierInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import { creditNoteRefusal } from '@/lib/invoices/credit-invoice'
 import { noteCompletionLog } from '@/lib/extensions/completion-log'
 import { loadInvoiceTerms } from '@/lib/invoices/due-date'
 import { lineQuantityIssue, LINE_QUANTITY_MESSAGES } from '@/lib/invoices/line-quantity'
+import { amountOnlyIssueField, amountOnlyLineIssue, AMOUNT_ONLY_LINE_MESSAGES, AMOUNT_ONLY_LINE_MESSAGES_SV } from '@/lib/invoices/amount-only-line'
 import { SEND_ORDER_WAYS } from '@/lib/invoices/send-order'
 import { bookDirectDocumentCurrency, bookDirectFxRefusal } from '@/lib/bookkeeping/book-direct-prefill'
 import { stagedTitle, mapTitleText, joinTitleValues, type StagedTitle } from '@/lib/pending-operations/staged-title'
@@ -941,6 +950,8 @@ type StagedInvoiceLineInput = {
   unit_price?: number
   /** Line discount 0-100 (rabatt i procent); totals are computed net of it. */
   discount_percent?: number
+  /** Print description and amount only (lib/invoices/amount-only-line.ts). */
+  amount_only?: boolean
   vat_rate?: number
   article_id?: string
   revenue_account?: string | null
@@ -1018,6 +1029,8 @@ const CREATE_INVOICE_ITEM_KEYS: ReadonlySet<string> = new Set([
   'accrual_period_start',
   'accrual_period_end',
   'accrual_balance_account',
+  // The row prints its description and amount only.
+  'amount_only',
 ])
 
 type ResolvedInvoiceLine = StagedInvoiceLineInput & {
@@ -1036,6 +1049,8 @@ type InvoiceLineArticle = {
   revenue_account: string | null
   currency: string | null
   active: boolean
+  /** vara or tjanst; read by the invoice tools (a vara never prints amount only). */
+  type?: ArticleType | null
 }
 
 /**
@@ -1093,6 +1108,17 @@ function resolveInvoiceLineFromArticle(
       !(item.discount_percent >= 0 && item.discount_percent <= 100))
   ) {
     throw badArgument(`items.${index}.discount_percent`, `Item ${lineNo}: discount_percent must be a number between 0 and 100`)
+  }
+  if (item.amount_only != null && typeof item.amount_only !== 'boolean') {
+    throw badArgument(`items.${index}.amount_only`, `Item ${lineNo}: amount_only must be true or false`)
+  }
+  const amountOnlyIssue = amountOnlyLineIssue(item, article?.type)
+  if (amountOnlyIssue) {
+    throw badArgument(
+      `items.${index}.${amountOnlyIssueField(amountOnlyIssue)}`,
+      `Item ${lineNo}: ${AMOUNT_ONLY_LINE_MESSAGES[amountOnlyIssue]}`,
+      AMOUNT_ONLY_LINE_MESSAGES_SV[amountOnlyIssue],
+    )
   }
   if (item.article_id && !article) {
     throw codedRefusal(
@@ -1405,7 +1431,7 @@ function emailSendRefusalError(refusal: IssueRefusal, invoiceId: string): Error 
     `gnubok_send_invoice only emails and issues a draft, and this invoice is ${String(refusal.details?.currentStatus)}: nothing was staged.`,
     {
       description:
-        'gnubok_get_invoice_deliveries lists its email attempts only, not Kivra, Billo or Peppol sends, so an empty list does not prove it never reached the customer: ask the user before sending it again. gnubok_get_invoice_pdf gives its PDF for the user to send. An unpaid faktura (sent or overdue, not a quote or proforma) can also go to the customer\'s Kivra or Billo mailbox with this tool\'s channel, and one Accounted emailed can be emailed again as a copy from its page in the app (Skicka igen).',
+        'gnubok_get_invoice_deliveries lists its email attempts only, not Kivra, Billo or Peppol sends, so an empty list does not prove it never reached the customer: ask the user before sending it again. gnubok_get_invoice_pdf gives its PDF for the user to send. An unpaid faktura (sent or overdue, not a quote or proforma) can also go to the customer\'s Kivra or Billo mailbox with this tool\'s channel, and an unpaid faktura can be emailed again as a copy from its page in the app (Skicka igen: the file Accounted emailed, or the PDF gnubok_get_invoice_pdf gives when it was marked sent by hand).',
       tool: 'gnubok_get_invoice_deliveries',
       args: { invoice_id: invoiceId },
     },
@@ -5162,7 +5188,11 @@ async function stageInvoiceMailboxSend(request: {
   const parties = await stagedInvoiceParties(supabase, companyId, invoice)
   if (parties === 'seller_missing') throw registryError('INVOICE_SEND_SELLER_ADDRESS_MISSING')
   if (parties === 'buyer_missing') throw registryError('INVOICE_SEND_BUYER_ADDRESS_MISSING')
-  const partiesNote = simplifiedInvoiceNote(parties)
+  // A document already emailed is said, not refused.
+  const priorSends = await priorEmailSendsStaging(supabase, companyId, userId, invoiceId)
+  const complianceNote = [simplifiedInvoiceNote(parties), priorSends?.note ?? null]
+    .filter((note): note is string => note !== null)
+    .join(' ')
   const issue = await buildIssuePreview(supabase, companyId, invoice)
 
   const providerName = provider === 'kivra' ? 'Kivra' : 'Billo'
@@ -5186,9 +5216,10 @@ async function stageInvoiceMailboxSend(request: {
       currency: invoice.currency,
       document_kind: sentDocumentKind(invoice),
       ...issue,
+      ...priorSends?.preview,
     },
     actor,
-    ...(partiesNote ? { complianceNote: partiesNote } : {}),
+    ...(complianceNote ? { complianceNote } : {}),
     next: {
       description: 'After the customer pays, mark the invoice paid via gnubok_mark_invoice_as_paid (or match it to the inbound bank transaction with gnubok_match_transaction_to_invoice).',
       tool: 'gnubok_mark_invoice_as_paid',
@@ -7342,8 +7373,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_lookup_company',
     keywords: ['organisationsnummer', 'företag', 'bolag'],
     title: 'Look Up Company',
-    description:
-      'Look up a Swedish company by organisationsnummer in the public registry (name, address, F-skatt, VAT, legal form, fiscal year). Call FIRST in onboarding: the user confirms facts instead of answering questions. Feeds gnubok_create_company; works before any company exists.',
+    description: `Look up a Swedish company by organisationsnummer in the public registry (name, address, F-skatt, VAT, legal form, fiscal year). Call FIRST in onboarding, even before any company exists; feeds gnubok_create_company. Max ${ticBudgetCaps().mcpLookupPerKeyDaily} lookups per key a day, reset 00:00 Swedish time.`,
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -7399,11 +7429,29 @@ export const tools: McpTool[] = [
         })
       } catch (error) {
         if (error instanceof TICAPIError) {
+          const unavailable = { status: 'unavailable', company: null, suggested_create_company_input: null, still_to_ask: askEverything }
+          const fallBack = 'ask the user each question in still_to_ask, then call gnubok_create_company (preview first, then confirm=true).'
+          // Our own budget refused (lib/tic-budget): the answer names the cap
+          // and when it frees, so an agent stops retrying until then.
+          if (error.budgetScope === 'subject') {
+            const cap = ticBudgetCaps().mcpLookupPerKeyDaily
+            const freesOn = ticCapFreesOn('subject')
+            return {
+              ...unavailable,
+              warnings: [`Daily lookup limit reached: this API key has used its ${cap} registry lookups for today. The limit resets at 00:00 Swedish time (Europe/Stockholm) on ${freesOn}.`],
+              instructions: `Do not retry before ${freesOn} 00:00 Swedish time: a new lookup with this key answers unavailable until then. Tell the user the daily limit of ${cap} lookups is reached; for onboarding, ${fallBack}`,
+            }
+          }
+          if (error.budgetScope) {
+            const freesOn = ticCapFreesOn(error.budgetScope)
+            return {
+              ...unavailable,
+              warnings: [`Registry lookups are used up for this period; they open again on ${freesOn}.`],
+              instructions: `Do not retry before ${freesOn}: a new lookup answers unavailable until then. Tell the user; for onboarding, ${fallBack}`,
+            }
+          }
           return {
-            status: 'unavailable',
-            company: null,
-            suggested_create_company_input: null,
-            still_to_ask: askEverything,
+            ...unavailable,
             warnings: [`Registry lookup unavailable (${error.code}).`],
             instructions:
               'The registry lookup is unavailable right now. Fall back to asking the user each question in still_to_ask, then call gnubok_create_company (preview first, then confirm=true).',
@@ -9004,7 +9052,8 @@ export const tools: McpTool[] = [
           // (ARKIV_NOT_ENABLED), so a company without it is handed none.
           const brain = isArkivBrainEnabled(companyId)
           const [documents, agreements, facts, anchors] = await Promise.all([
-            supabase.from('document_attachments').select('id', { count: 'exact', head: true }).eq('company_id', companyId).eq('admission_state', 'admitted'),
+            // What Accounted://arkiv/map counts: archived bank responses and other structured files are not documents.
+            supabase.from('document_attachments').select('id', { count: 'exact', head: true }).eq('company_id', companyId).eq('admission_state', 'admitted').or(NOT_STRUCTURED_MIME_FILTER),
             supabase.from('agreements').select('id', { count: 'exact', head: true }).eq('company_id', companyId),
             supabase.from('company_facts').select('id', { count: 'exact', head: true }).eq('company_id', companyId).is('sys_to', null).neq('rank', 'deprecated').eq('status', 'confirmed'),
             brain
@@ -11280,6 +11329,7 @@ export const tools: McpTool[] = [
               unit: { type: 'string' },
               unit_price: { type: 'number' },
               discount_percent: { type: 'number', description: 'Line discount 0-100; line_total is net of it' },
+              amount_only: { type: 'boolean' },
               line_total: { type: 'number' },
               vat_rate: { type: 'number' },
               vat_amount: { type: 'number' },
@@ -11318,7 +11368,7 @@ export const tools: McpTool[] = [
       const { data: invoice, error } = await supabase
         .from('invoices')
         .select(
-          'id, invoice_number, external_invoice_number, status, document_type, valid_until, quote_status, converted_from_id, customer_id, invoice_date, due_date, delivery_date, currency, subtotal, vat_amount, total, ore_rounding, deduction_total, paid_amount, remaining_amount, your_reference, our_reference, invoice_marking, notes, default_dimensions, journal_entry_id, is_self_billed, credited_invoice_id, customer:customers(name), items:invoice_items(id, sort_order, line_type, description, quantity, unit, unit_price, discount_percent, line_total, vat_rate, vat_amount, article_id, revenue_account, sales_order_item_id, deduction_type, labor_hours, work_type, housing_designation, apartment_number, brf_org_number, accrual_period_start, accrual_period_end, accrual_balance_account, dimensions)',
+          'id, invoice_number, external_invoice_number, status, document_type, valid_until, quote_status, converted_from_id, customer_id, invoice_date, due_date, delivery_date, currency, subtotal, vat_amount, total, ore_rounding, deduction_total, paid_amount, remaining_amount, your_reference, our_reference, invoice_marking, notes, default_dimensions, journal_entry_id, is_self_billed, credited_invoice_id, customer:customers(name), items:invoice_items(id, sort_order, line_type, description, quantity, unit, unit_price, discount_percent, amount_only, line_total, vat_rate, vat_amount, article_id, revenue_account, sales_order_item_id, deduction_type, labor_hours, work_type, housing_designation, apartment_number, brf_org_number, accrual_period_start, accrual_period_end, accrual_balance_account, dimensions)',
         )
         .eq('id', invoiceId)
         .eq('company_id', companyId)
@@ -11336,6 +11386,7 @@ export const tools: McpTool[] = [
         unit: string
         unit_price: number
         discount_percent: number | null
+        amount_only: boolean | null
         line_total: number
         vat_rate: number
         vat_amount: number | null
@@ -11365,6 +11416,7 @@ export const tools: McpTool[] = [
         unit: row.unit,
         unit_price: row.unit_price,
         discount_percent: row.discount_percent ?? 0,
+        amount_only: row.amount_only === true,
         line_total: row.line_total,
         vat_rate: row.vat_rate,
         vat_amount: row.vat_amount ?? 0,
@@ -11628,7 +11680,7 @@ export const tools: McpTool[] = [
       // customer locked to a single rate (foreign business 0%) adopts nothing.
       // The builder below gates on the PERMITTED set: adoption and validation
       // are deliberately different sets.
-      const adoptableVatRates = getArticleVatRateAdoptionSet(customer.customer_type, customer.vat_number_validated, customer.country)
+      const adoptableVatRates = getArticleVatRateAdoptionSet(customer.customer_type, customer.vat_number_validated, customer.country, customer.services_supplied_abroad)
 
       // Article prefill (web line picker parity): the line's own values win,
       // the referenced article fills whatever the agent left out.
@@ -11637,7 +11689,7 @@ export const tools: McpTool[] = [
       if (articleIds.length > 0) {
         const { data: articleRows, error: articleError } = await supabase
           .from('articles')
-          .select('id, name, name_en, unit, price_excl_vat, vat_rate, revenue_account, currency, active')
+          .select('id, name, name_en, unit, price_excl_vat, vat_rate, revenue_account, currency, active, type')
           .eq('company_id', companyId)
           .in('id', articleIds)
         if (articleError) throw new Error(`Failed to load articles: ${articleError.message}`)
@@ -12021,7 +12073,7 @@ export const tools: McpTool[] = [
       // Article prefill with the same rules as gnubok_create_invoice: the
       // line's own values win, the article fills the rest, and its VAT rate
       // is adopted only inside the customer's default rate set.
-      const adoptableVatRates = getArticleVatRateAdoptionSet(customer.customer_type, customer.vat_number_validated, customer.country)
+      const adoptableVatRates = getArticleVatRateAdoptionSet(customer.customer_type, customer.vat_number_validated, customer.country, customer.services_supplied_abroad)
       const articleIds = Array.from(new Set(rawItems.map((i) => i.article_id).filter((a): a is string => !!a)))
       const articlesById = new Map<string, InvoiceLineArticle>()
       if (articleIds.length > 0) {
@@ -13087,10 +13139,15 @@ export const tools: McpTool[] = [
       const parties = await stagedInvoiceParties(supabase, companyId, invoice)
       if (parties === 'seller_missing') throw registryError('INVOICE_SEND_SELLER_ADDRESS_MISSING')
       if (parties === 'buyer_missing') throw registryError('INVOICE_SEND_BUYER_ADDRESS_MISSING')
-      // With a note: a förenklad faktura without a party's address, and an
-      // address the email goes to whose domain takes no mail (a warning, not
-      // a refusal).
-      const complianceNote = [simplifiedInvoiceNote(parties), await recipientDomainNote(supabase, companyId, customer)]
+      // With a note: a förenklad faktura without a party's address, an
+      // address the email goes to whose domain takes no mail, and a document
+      // already emailed (a warning, not a refusal).
+      const priorSends = await priorEmailSendsStaging(supabase, companyId, userId, invoiceId)
+      const complianceNote = [
+        simplifiedInvoiceNote(parties),
+        await recipientDomainNote(supabase, companyId, customer),
+        priorSends?.note ?? null,
+      ]
         .filter((note): note is string => note !== null)
         .join(' ')
 
@@ -13137,6 +13194,7 @@ export const tools: McpTool[] = [
             ? { attachments: attachments.value.map((a) => a.file_name) }
             : {}),
           ...issue,
+          ...priorSends?.preview,
         },
         actor,
         ...(complianceNote ? { complianceNote } : {}),
@@ -14139,7 +14197,9 @@ export const tools: McpTool[] = [
       const listColumns =
         // is_self_billed: a självfaktura the company issued in the
         // supplier's name, numbered from its own series (crm#1367).
-        'id, supplier_id, supplier_invoice_number, invoice_date, due_date, status, approved_at, bank_entered_at, auto_debit, total, total_sek, currency, vat_treatment, remaining_amount, is_credit_note, is_self_billed, self_billing_number, default_dimensions, ' +
+        // notes: the free note a person or an agent wrote on the invoice
+        // ("this is a payment reminder"), read here so it is seen in the list.
+        'id, supplier_id, supplier_invoice_number, invoice_date, due_date, status, approved_at, bank_entered_at, auto_debit, total, total_sek, currency, vat_treatment, remaining_amount, is_credit_note, is_self_billed, self_billing_number, default_dimensions, notes, ' +
         `${STATED_PAYEE_COLUMNS}, supplier:suppliers(id, name, ${CARD_PAYEE_COLUMNS})`
       const listQuery = () => {
         let query = supabase
@@ -14699,6 +14759,8 @@ export const tools: McpTool[] = [
               books_without_review: !reviewRequired(p, direct_booking),
               ...(p.contested ? { contested: true } : {}),
               ...(p.direction_mismatch ? { direction_mismatch: true } : {}),
+              // A saved fact's account names the facts, as the briefing lists them.
+              ...(p.memory_fact_ids ? { memory_fact_ids: p.memory_fact_ids } : {}),
               ...(box
                 ? {
                     reverse_charge_box: {
@@ -16666,7 +16728,7 @@ export const tools: McpTool[] = [
       // rate under kontantmetoden, as the approval does.
       const { data: invoice, error: invError } = await supabase
         .from('invoices')
-        .select('*, customer:customers(*), credit_notes:invoices!credited_invoice_id(id, status, creation_complete), items:invoice_items(*)')
+        .select('*, customer:customers(*), credit_notes:invoices!credited_invoice_id(id, status, creation_complete, total), items:invoice_items(*)')
         .eq('id', invoiceId)
         .eq('company_id', companyId)
         .single()
@@ -22494,6 +22556,28 @@ export const tools: McpTool[] = [
       if (rosterError) throw dbError(rosterError)
       const rosterRows = (roster ?? []) as unknown as Array<EffectiveFiguresInput & ApprovalRosterRow>
       const verdict = validateRunForApproval(rosterRows, run as { status: string; calculation_params?: unknown })
+      // A negative net pay is refused here, before the person approves, and
+      // not by an unbalanced verifikat after it: every status, as the
+      // executor refuses it.
+      const negativeNet = verdict.uncalculated.length === 0 ? negativeNetPayees(rosterRows) : []
+      if (negativeNet.length > 0) {
+        const who = negativeNet.map((p) => `${p.name} (${p.net_salary} kr)`).join(', ')
+        throw codedRefusal(
+          'SALARY_RUN_NEGATIVE_NET_PAY',
+          `Salary run ${id} cannot be booked: the net pay is negative for ${who}, because the deductions exceed the pay. A negative net pay cannot be booked or paid out: lower the nettolöneavdrag (or the manual tax) until the net pay is at least 0 on a draft run, recalculate, then stage the booking again.`,
+          run.status === 'review'
+            ? {
+                description:
+                  'Send the run back to draft with gnubok_revert_salary_run, lower or remove the nettolöneavdrag line (gnubok_update_payslip_line, gnubok_delete_payslip_line), run gnubok_calculate_salary_run, then stage gnubok_book_salary_run again.',
+                tool: 'gnubok_revert_salary_run',
+                args: { salary_run_id: id },
+              }
+            : {
+                description:
+                  'On a draft run, lower or remove the nettolöneavdrag line (gnubok_update_payslip_line, gnubok_delete_payslip_line); an approved run goes back with gnubok_unapprove_salary_run and gnubok_revert_salary_run first. Then run gnubok_calculate_salary_run and stage gnubok_book_salary_run again.',
+              },
+        )
+      }
       if (verdict.blocking.length > 0) {
         const what =
           verdict.uncalculated.length > 0
@@ -27209,7 +27293,7 @@ export const tools: McpTool[] = [
       const [{ data: inv }, settingsRead] = await Promise.all([
         supabase
           .from('invoices')
-          .select('id, invoice_number, external_invoice_number, document_type, status, invoice_date, total, currency, credited_invoice_id, deduction_reclaimed_total, journal_entry_id, paid_at, paid_amount, customer:customers(name)')
+          .select('id, invoice_number, external_invoice_number, document_type, status, invoice_date, total, currency, credited_invoice_id, deduction_reclaimed_total, journal_entry_id, paid_at, paid_amount, customer:customers(name), credit_notes:invoices!credited_invoice_id(id, status, creation_complete, total, deduction_total)')
           .eq('id', id).eq('company_id', companyId).single(),
         supabase
           .from('company_settings')
@@ -27312,15 +27396,16 @@ export const tools: McpTool[] = [
               unit: { type: 'string', description: 'st, tim, dag, mån' },
               unit_price: { type: 'number', description: 'Price per unit excl. VAT' },
               discount_percent: { type: 'number', description: 'Line discount 0-100; pass back to keep it.' },
+              amount_only: { type: 'boolean', description: 'Print amount, not qty/price; qty 1, no discount' },
               vat_rate: { type: 'number', description: 'VAT rate 0-100 (optional override)' },
               article_id: {
                 type: 'string',
-                description: 'Article UUID (gnubok_list_articles). Prefills description, unit, price, revenue account and (VAT rules permitting) vat_rate; line values win. Pass back to keep.',
+                description: 'Article UUID (gnubok_list_articles); fills what the line omits, vat_rate if VAT rules allow. Pass back to keep.',
               },
               line_type: {
                 type: 'string',
                 enum: ['product', 'text'],
-                description: 'text = free-text row: no amounts, never books, quantity/price rules skipped.',
+                description: 'text = free-text row: no amounts, never books.',
               },
               revenue_account: {
                 type: ['string', 'null'],
@@ -27454,7 +27539,7 @@ export const tools: McpTool[] = [
         // for individuals); never decrypted, staged, or returned here.
         const { data: customer, error: custError } = await supabase
           .from('customers')
-          .select('id, customer_type, vat_number, vat_number_validated, country, personal_number, language')
+          .select('id, customer_type, vat_number, vat_number_validated, country, personal_number, services_supplied_abroad, language')
           .eq('id', invoice.customer_id)
           .eq('company_id', companyId)
           .single()
@@ -27463,16 +27548,16 @@ export const tools: McpTool[] = [
         }
         updateCustomer = customer
 
-        const vatRules = getVatRules(customer.customer_type, customer.vat_number_validated, customer.country)
+        const vatRules = getVatRules(customer.customer_type, customer.vat_number_validated, customer.country, customer.services_supplied_abroad)
         defaultVatRate = vatRules.rate
-        const adoptableVatRates = getArticleVatRateAdoptionSet(customer.customer_type, customer.vat_number_validated, customer.country)
+        const adoptableVatRates = getArticleVatRateAdoptionSet(customer.customer_type, customer.vat_number_validated, customer.country, customer.services_supplied_abroad)
 
         const articleIds = Array.from(new Set(rawItems.map((i) => i.article_id).filter((a): a is string => !!a)))
         const articlesById = new Map<string, InvoiceLineArticle>()
         if (articleIds.length > 0) {
           const { data: articleRows, error: articleError } = await supabase
             .from('articles')
-            .select('id, name, name_en, unit, price_excl_vat, vat_rate, revenue_account, currency, active')
+            .select('id, name, name_en, unit, price_excl_vat, vat_rate, revenue_account, currency, active, type')
             .eq('company_id', companyId)
             .in('id', articleIds)
           if (articleError) throw new Error(`Failed to load articles: ${articleError.message}`)
@@ -27494,7 +27579,7 @@ export const tools: McpTool[] = [
         // carry Swedish VAT even to a foreign business); the default stays
         // vatRules.rate, so a Swedish rate only lands here when set on the
         // line or adopted from an article within the default set.
-        const permittedRates = getPermittedVatRates(customer.customer_type, customer.vat_number_validated, customer.country)
+        const permittedRates = getPermittedVatRates(customer.customer_type, customer.vat_number_validated, customer.country, customer.services_supplied_abroad)
         const allowedRates = new Set(permittedRates.map((r) => r.rate))
         for (const item of items) {
           // Text rows carry no amounts and never book: exclude them from the
@@ -28771,6 +28856,8 @@ export const tools: McpTool[] = [
       // may back one verifikat).
       const inboxItemId = (args.inbox_item_id as string | undefined) ?? null
       let inboxDocumentId: string | null = null
+      // The underlag's reading, for the warnings that judge the lines against it.
+      let inboxReading: unknown = null
       if (inboxItemId) {
         const { data: inbox, error: inboxErr } = await supabase
           .from('invoice_inbox_items')
@@ -28810,6 +28897,7 @@ export const tools: McpTool[] = [
           )
         }
         inboxDocumentId = (inbox.document_id as string | null) ?? null
+        inboxReading = (inbox as { extracted_data?: unknown }).extracted_data ?? null
       }
 
       // NOTE: source_type is intentionally NOT included in the staged params.
@@ -28837,10 +28925,16 @@ export const tools: McpTool[] = [
       // seen them, then staged with the confirmed codes, which the approver
       // sees and the commit checks again (lib/bookkeeping/voucher-warnings-guard.ts).
       // A migrated IB moves balances only and is never asked.
+      // A receipt from a seller abroad booked without its reverse charge, or
+      // in a box the seller's region cannot have: asked with the rest.
+      const foreignSeller = isOpeningBalance || !inboxReading
+        ? []
+        : await foreignSellerVoucherWarnings(supabase, companyId, bookedLines, [inboxReading], log)
       const voucherGuard = isOpeningBalance
         ? null
         : await runVoucherWarningsGuard(supabase, companyId, { entry_date: entryDate, description, lines: bookedLines }, log, {
             acknowledged: acknowledgedWarningCodes(args),
+            ...(foreignSeller.length > 0 ? { extra: foreignSeller } : {}),
           })
       if (voucherGuard && !voucherGuard.ok) {
         throw Object.assign(

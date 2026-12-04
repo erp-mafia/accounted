@@ -1455,9 +1455,11 @@ describe('calculateVatDeclaration: annual VAT spans the räkenskapsår', () => {
     // Förlängt räkenskapsår (extended first year, 18 months): annual VAT
     // (helårsmoms) must cover the whole period, not the calendar year that
     // period_start falls in. The first queued result feeds the fiscal_periods
-    // lookup; seedLedger then queues the RPC payload.
+    // lookup, the second Skatteverket's stored decisions (none: the year is
+    // not placed by them); seedLedger then queues the RPC payload.
     results = [
       { data: { period_start: '2025-07-03', period_end: '2026-12-31' }, error: null },
+      { data: [], error: null },
     ]
     seedLedger([
       { account_number: '3001', debit_amount: 0, credit_amount: 21600 },
@@ -1498,6 +1500,7 @@ describe('calculateVatDeclaration: annual VAT spans the räkenskapsår', () => {
     // (SFL 26 kap 10-11 §§).
     results = [
       { data: [{ period_start: '2025-07-01', period_end: '2026-06-30' }], error: null },
+      { data: [], error: null }, // Skatteverket's stored decisions: none
     ]
     seedLedger([])
 

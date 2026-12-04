@@ -4,6 +4,7 @@ import {
   EXPORT_SERVICES_NOTICE_SV,
   LEGACY_EXPORT_NOTICE_SV,
   OUTSIDE_SCOPE_NOTICE_SV,
+  PRIVATE_SERVICES_ABROAD_NOTICE_SV,
   SMALL_BUSINESS_EXEMPTION_NOTICE_SV,
 } from '@/lib/invoices/vat-rules'
 import type { PdfLang } from '@/lib/invoices/pdf/format'
@@ -50,6 +51,7 @@ export const PDF_LABELS = {
     deliveryDate: 'Leveransdatum:',
     yourReference: 'Er referens:',
     ourReference: 'Vår referens:',
+    project: 'Projekt:',
     invoiceMarking: 'Märkning:',
     deliveryAddress: 'Leveransadress:',
     custNo: 'Kundnr:',
@@ -104,6 +106,7 @@ export const PDF_LABELS = {
     quoteNotice: 'Detta är en offert och utgör ingen faktura eller betalningsanmodan.',
     exemptNotice: 'Undantag från skatteplikt, ML 10 kap.',
     exportServicesNotice: EXPORT_SERVICES_NOTICE_SV,
+    privateServicesAbroadNotice: PRIVATE_SERVICES_ABROAD_NOTICE_SV,
     exportGoodsNotice: EXPORT_GOODS_NOTICE_SV,
     legacyExportNotice: LEGACY_EXPORT_NOTICE_SV,
     domesticReverseChargeNotice: DOMESTIC_REVERSE_CHARGE_NOTICE,
@@ -146,6 +149,7 @@ export const PDF_LABELS = {
     deliveryDate: 'Delivery date:',
     yourReference: 'Your reference:',
     ourReference: 'Our reference:',
+    project: 'Project:',
     invoiceMarking: 'Buyer reference:',
     deliveryAddress: 'Delivery address:',
     custNo: 'Customer no.:',
@@ -188,6 +192,7 @@ export const PDF_LABELS = {
     quoteNotice: 'This is a quote and is not an invoice or a request for payment.',
     exemptNotice: 'Exempt from VAT (ML 10 kap., Swedish VAT Act).',
     exportServicesNotice: 'Service supplied outside Sweden, not subject to Swedish VAT (ML 6 kap. 33 §, Swedish VAT Act).',
+    privateServicesAbroadNotice: 'Service supplied outside Sweden, not subject to Swedish VAT (ML 6 kap. 58-59 §§, Swedish VAT Act).',
     exportGoodsNotice: 'Export outside the EU, exempt from Swedish VAT (ML 10 kap. 64 §, Swedish VAT Act).',
     legacyExportNotice: 'Sale outside the EU, exempt from Swedish VAT (ML 10 kap., Swedish VAT Act).',
     // Skatteverket accepts "Reverse charge" as the English notation (dnr 8-724682).
@@ -221,6 +226,7 @@ export const PDF_LABELS = {
  */
 export function localizeVatNotice(text: string, lang: PdfLang): string {
   if (text === EXPORT_SERVICES_NOTICE_SV) return PDF_LABELS[lang].exportServicesNotice
+  if (text === PRIVATE_SERVICES_ABROAD_NOTICE_SV) return PDF_LABELS[lang].privateServicesAbroadNotice
   if (text === EXPORT_GOODS_NOTICE_SV) return PDF_LABELS[lang].exportGoodsNotice
   if (text === LEGACY_EXPORT_NOTICE_SV) return PDF_LABELS[lang].legacyExportNotice
   if (text === DOMESTIC_REVERSE_CHARGE_NOTICE) return PDF_LABELS[lang].domesticReverseChargeNotice

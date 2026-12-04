@@ -32,6 +32,8 @@
  *     company's and the customer's fixed copies): a domain DNS says takes no
  *     mail (lib/email/recipient-domain.ts) is staged with a note, never
  *     refused.
+ *   - send, the emails the document already got (priorEmailSends): their
+ *     count and the latest day, with a note, never a refusal.
  */
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -53,6 +55,7 @@ import {
   type InvoicePartiesVerdict,
 } from '@/lib/invoices/invoice-parties'
 import { paidAtIssueBlockReason, type PaidAtIssueBlockReason } from '@/lib/invoices/paid-at-issue'
+import { priorEmailSends, type PriorEmailSendRow } from '@/lib/invoices/prior-email-sends'
 import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { formatAmount } from '@/lib/utils'
@@ -552,6 +555,38 @@ export async function recipientDomainNote(
   return found.length === 1
     ? `RECIPIENT_DOMAIN_NO_MAIL: the domain ${found[0]} of an address this invoice is emailed to receives no email (DNS has no mail server for it), so the invoice would not arrive there. ${fix}`
     : `RECIPIENT_DOMAIN_NO_MAIL: the domains ${found.join(', ')} of addresses this invoice is emailed to receive no email (DNS has no mail server for them), so the invoice would not arrive there. ${fix}`
+}
+
+/**
+ * What a send's staging says about the emails the document already got
+ * (priorEmailSends): the count and the day of the latest in the preview, so
+ * the approver sees them under their own labels, and a note for the agent.
+ * Null when it was never emailed. A warning, never a refusal: a history
+ * that cannot be read is logged and leaves the preview as it was.
+ */
+export async function priorEmailSendsStaging(
+  supabase: SupabaseClient,
+  companyId: string,
+  userId: string,
+  invoiceId: string,
+): Promise<{ preview: { prior_email_sends: number; last_emailed_on: string | null }; note: string } | null> {
+  const { data, error } = await supabase.rpc('list_invoice_delivery_summaries_for_service', {
+    p_company_id: companyId,
+    p_user_id: userId,
+    p_invoice_id: invoiceId,
+  })
+  if (error) {
+    log.warn('prior email sends: delivery history not readable', { invoiceId, reason: error.message })
+    return null
+  }
+  const sends = priorEmailSends((data ?? []) as PriorEmailSendRow[])
+  if (sends.count === 0) return null
+  const times = sends.count === 1 ? 'once' : `${sends.count} times`
+  const last = sends.lastSentOn ? `, last on ${sends.lastSentOn}` : ''
+  return {
+    preview: { prior_email_sends: sends.count, last_emailed_on: sends.lastSentOn },
+    note: `ALREADY_EMAILED: this document was already emailed ${times}${last} (gnubok_get_invoice_deliveries lists each send). Approving sends it again: check with the user that the customer needs another copy.`,
+  }
 }
 
 /** " (förväntat nr F-103)" for a title, or "" when the number is unknown or already set. */

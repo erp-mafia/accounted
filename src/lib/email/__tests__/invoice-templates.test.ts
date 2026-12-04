@@ -7,6 +7,7 @@ import {
   generatePaymentConfirmationEmailSubject,
   generatePaymentConfirmationEmailText,
   invoiceEmailEditableTexts,
+  invoiceEmailMessage,
 } from '../invoice-templates'
 import { makeCustomer, makeInvoice, makeCompanySettings } from '@/tests/helpers'
 
@@ -478,6 +479,32 @@ describe('invoice email templates', () => {
       const texts = invoiceEmailEditableTexts({ invoice: quote, customer: svCustomer, company })
       expect(texts.subject).toBe('Offert {fakturanummer} från {företag}')
       expect(texts.body).toContain('Offerten är giltig till 2026-10-02')
+    })
+  })
+
+  // What the send dialog shows under the subject: the message as the
+  // customer reads it.
+  describe('invoiceEmailMessage', () => {
+    const svCustomer = makeCustomer({ name: 'Erik Andersson', customer_type: 'individual', email: 'erik@example.se', language: 'sv' })
+
+    it('is the stock message for a faktura', () => {
+      expect(invoiceEmailMessage({ invoice, customer: svCustomer, company })).toBe(
+        'Tack för ditt förtroende! Bifogat hittar du din faktura.',
+      )
+    })
+
+    it('fills the placeholders of the company text and of this send\'s own text', () => {
+      const companyTexts = makeCompanySettings({
+        company_name: 'Acme AB',
+        invoice_email_texts: { sv: { body: 'Hej {förnamn}, här är faktura {fakturanummer}.' } },
+      })
+      const numbered = { ...invoice, invoice_number: 'F-2026-7' }
+      expect(invoiceEmailMessage({ invoice: numbered, customer: svCustomer, company: companyTexts })).toBe(
+        'Hej Erik, här är faktura F-2026-7.',
+      )
+      expect(
+        invoiceEmailMessage({ invoice: numbered, customer: svCustomer, company, overrides: { body: 'Faktura {fakturanummer} bifogad.' } }),
+      ).toBe('Faktura F-2026-7 bifogad.')
     })
   })
 

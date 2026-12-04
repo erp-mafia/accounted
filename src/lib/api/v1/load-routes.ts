@@ -81,6 +81,9 @@ import '@/app/api/v1/companies/[companyId]/invoices/[id]/pdf/route'
 // Underlag behind an invoice (accounted#42, lib/operations/invoice-underlag.ts).
 import '@/app/api/v1/companies/[companyId]/invoices/[id]/underlag/route'
 import '@/app/api/v1/companies/[companyId]/invoices/[id]/underlag/[documentId]/route'
+// Files emailed with a draft invoice (lib/operations/invoice-attachments.ts).
+import '@/app/api/v1/companies/[companyId]/invoices/[id]/attachments/route'
+import '@/app/api/v1/companies/[companyId]/invoices/[id]/attachments/[documentId]/route'
 // Dröjsmålsränta per invoice: lib/operations/late-payment-interest.ts
 import '@/app/api/v1/companies/[companyId]/invoices/late-payment-interest/route'
 import '@/app/api/v1/companies/[companyId]/customers/bulk-create/route'

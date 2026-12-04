@@ -38,6 +38,7 @@ import {
 import { bookDirectDocumentCurrency, bookDirectFxRefusal } from '@/lib/bookkeeping/book-direct-prefill'
 import { refuseImportVatWithoutBase } from '@/lib/bookkeeping/import-vat-base'
 import { recordVoucherWarningsAcknowledged, runVoucherWarningsGuard } from '@/lib/bookkeeping/voucher-warnings-guard'
+import { foreignSellerVoucherWarnings } from '@/lib/vat/voucher-foreign-seller-warning'
 import { reverseOrphanedJournalEntry } from '@/lib/bookkeeping/cancel-orphaned-entry'
 import { isCashAccountBusy, retryWhileCashAccountBusy } from '@/lib/bookkeeping/cash-account-busy'
 import { bookkeepingErrorResponse } from '@/lib/bookkeeping/errors'
@@ -204,9 +205,15 @@ export async function bookInboxItemDirectly(
 
   // The person's own lines: the booking-time VAT, revenue and duplicate
   // warnings apply, confirmed through acknowledged_warnings
-  // (lib/bookkeeping/voucher-warnings-guard.ts).
+  // (lib/bookkeeping/voucher-warnings-guard.ts), and so does the item's
+  // seller abroad against the lines (no reverse charge, or the wrong box).
+  const reading = (item as { extracted_data?: unknown }).extracted_data ?? null
+  const foreignSeller = reading
+    ? await foreignSellerVoucherWarnings(ctx.supabase, ctx.companyId, body.lines, [reading], ctx.log)
+    : []
   const voucherGuard = await runVoucherWarningsGuard(ctx.supabase, ctx.companyId, body, ctx.log, {
     acknowledged: body.acknowledged_warnings,
+    ...(foreignSeller.length > 0 ? { extra: foreignSeller } : {}),
   })
   if (!voucherGuard.ok) {
     return refused(errorResponseFromCode(voucherGuard.code, ctx.log, { requestId: ctx.requestId, details: voucherGuard.details }))

@@ -20,6 +20,10 @@ import { syncDraftVatHeadersForCustomer } from '@/lib/invoices/sync-draft-vat-he
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { validateVatNumber, vatValidationColumns } from '@/lib/vat/vies-client'
 import { COUNTRY_CONSISTENCY_MESSAGES, checkCountryConsistency } from '@/lib/vat/country-codes'
+import {
+  SERVICES_SUPPLIED_ABROAD_NOT_ALLOWED_MESSAGES,
+  canHoldServicesSuppliedAbroad,
+} from '@/lib/vat/services-supplied-abroad'
 import type { Customer } from '@/types'
 import { resolveDefaultPaymentTerms } from './default-payment-terms'
 import { isMaskedPersonalNumber, maskCustomerPersonalNumber } from './mask-personal-number'
@@ -68,6 +72,17 @@ function refuse(code: string, field: string): Refusal {
 
 /** A duplicate org number. Never echoes the value: for a sole trader it is the personnummer. */
 const DUPLICATE_ORG_NUMBER: Refusal = refuse('CUSTOMER_DUPLICATE_ORG_NUMBER', 'org_number')
+
+/**
+ * Services supplied abroad (ML 6 kap. 58-59 §§) on a card that cannot carry
+ * them: a business, or a private person whose country is not outside the EU.
+ */
+const SERVICES_ABROAD_NOT_ALLOWED: Refusal = {
+  ok: false,
+  code: 'CUSTOMER_SERVICES_ABROAD_NOT_ALLOWED',
+  messageSv: SERVICES_SUPPLIED_ABROAD_NOT_ALLOWED_MESSAGES.sv,
+  details: { field: 'services_supplied_abroad' },
+}
 
 function countryMismatch(issue: keyof typeof COUNTRY_CONSISTENCY_MESSAGES): Refusal {
   const messages = COUNTRY_CONSISTENCY_MESSAGES[issue]
@@ -124,6 +139,10 @@ export async function createCustomer(
   if ((ciphertext || plaintext) && input.customer_type !== 'individual') {
     return refuse('CUSTOMER_PERSONAL_NUMBER_NOT_ALLOWED', 'personal_number')
   }
+  // The schema refuses it too; an approval's staged params get the same rule.
+  if (input.services_supplied_abroad === true && !canHoldServicesSuppliedAbroad(input.customer_type, input.country)) {
+    return SERVICES_ABROAD_NOT_ALLOWED
+  }
 
   // Unset payment terms follow the company's own default, not a hardcoded 30.
   const defaultPaymentTerms = await resolveDefaultPaymentTerms(supabase, companyId, input.default_payment_terms)
@@ -157,6 +176,8 @@ export async function createCustomer(
     invoice_send_way: input.invoice_send_way ?? null,
     // Normalised by the schema (parseCustomerPeppolId); null = the org number.
     peppol_id: input.peppol_id ?? null,
+    // ML 6 kap. 58-59 §§; checked above, false unless stated.
+    services_supplied_abroad: input.services_supplied_abroad === true,
     notes: input.notes ?? null,
   }
 
@@ -211,8 +232,8 @@ export async function createCustomer(
 const UPDATE_FIELDS = [
   'name', 'customer_type', 'contact_person', 'email', 'phone', 'invoice_email_cc_addresses',
   'invoice_email_bcc_addresses', 'address_line1', 'address_line2', 'postal_code', 'city', 'country',
-  'org_number', 'vat_number', 'language', 'default_payment_terms', 'invoice_send_way', 'peppol_id', 'notes',
-  'archived_at',
+  'org_number', 'vat_number', 'language', 'default_payment_terms', 'invoice_send_way', 'peppol_id',
+  'services_supplied_abroad', 'notes', 'archived_at',
 ] as const
 
 /**
@@ -313,6 +334,16 @@ export async function updateCustomer(
     if (issue) return countryMismatch(issue)
   }
 
+  // Services supplied abroad (ML 6 kap. 58-59 §§) hold only for a private
+  // person living outside the EU. Stated on a row that will not be one: a
+  // refusal. Kept on a row a type or country change takes out of that case:
+  // cleared, as a type change clears the personnummer, so the card never
+  // states what it cannot carry (the invoice rules would ignore it anyway).
+  const abroadHoldable = canHoldServicesSuppliedAbroad(effectiveType, input.country ?? existing.country)
+  if (input.services_supplied_abroad === true && !abroadHoldable) return SERVICES_ABROAD_NOT_ALLOWED
+  const clearsServicesAbroad =
+    input.services_supplied_abroad === undefined && existing.services_supplied_abroad === true && !abroadHoldable
+
   const updateData: Record<string, unknown> = {}
   for (const key of UPDATE_FIELDS) {
     if (input[key] !== undefined) updateData[key] = input[key]
@@ -322,6 +353,7 @@ export async function updateCustomer(
   if (input.invoice_reference !== undefined) updateData.invoice_reference = input.invoice_reference || null
   if (input.invoice_marking !== undefined) updateData.invoice_marking = input.invoice_marking || null
   if (input.address_state !== undefined) updateData.address_state = input.address_state || null
+  if (clearsServicesAbroad) updateData.services_supplied_abroad = false
   if (rerouted) updateData.org_number = null
   if (rerouted && !personalNumberValue) {
     updateData.personal_number = encryptCustomerPersonalNumber(rerouted)

@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Skeleton } from '@/components/ui/skeleton'
 import { SlideOver, SlideOverBody, SlideOverContent, SlideOverFooter, SlideOverHeader } from '@/components/ui/slide-over'
 import type { ExtractionView } from '@/app/api/documents/[id]/extraction/route'
-import { DOC_TYPES, type DocType } from '@/lib/documents/classify/taxonomy'
+import { CORPORATE_DOC_TYPES, DOC_TYPES, type DocType } from '@/lib/documents/classify/taxonomy'
 import { primaryFields, schemaForType } from '@/lib/documents/extract/schemas'
 import { formatDateLong } from '@/lib/utils'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
@@ -45,7 +45,7 @@ const GROUPS: string[][] = [
   ['receipt', 'supplier_invoice', 'credit_note', 'customer_invoice'],
   ['bank_statement', 'tax_account_statement'],
   ['registration.bolagsverket', 'filing.bolagsverket', 'decision.skatteverket'],
-  ['minutes.board', 'minutes.agm', 'share_subscription_list', 'annual_report'],
+  [...CORPORATE_DOC_TYPES],
 ]
 
 /** The types a person is most likely to pick instead: the rest of the group, or the closest three otherwise. */

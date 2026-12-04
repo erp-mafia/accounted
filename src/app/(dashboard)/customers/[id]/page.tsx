@@ -22,7 +22,7 @@ import { EditCustomerDialog } from '@/components/customers/EditCustomerDialog'
 import { CustomerMergeDialog } from '@/components/customers/CustomerMergeDialog'
 import type { CustomerMergeResult } from '@/lib/customers/merge-customers'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
-import { EyeIcon, EyeSlashIcon, TrashIcon } from '@/components/icons'
+import { ArchiveBoxIcon, ArrowUturnLeftIcon, EyeIcon, EyeSlashIcon, TrashIcon } from '@/components/icons'
 import { useLocale } from 'next-intl'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { getErrorMessage, getResponseErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
@@ -83,6 +83,8 @@ interface RelatedInvoice {
 
 interface CustomerWithRelations extends Customer {
   invoices: RelatedInvoice[]
+  /** Set while the card is archived: out of the customer list and the pickers. */
+  archived_at?: string | null
 }
 
 export default function CustomerDetailPage({
@@ -128,6 +130,7 @@ export default function CustomerDetailPage({
   const [notFound, setNotFound] = useState(false)
   const [isEditOpen, setIsEditOpen] = useState(false)
   const [isMergeOpen, setIsMergeOpen] = useState(false)
+  const [isArchiving, setIsArchiving] = useState(false)
   // Full personnummer, fetched on demand and held only for this view. Cleared
   // whenever the customer is refetched so it can never outlive the row it
   // belongs to.
@@ -232,6 +235,45 @@ export default function CustomerDetailPage({
     else fetchCustomer()
   }
 
+  // Arkivera / Återställ (POST and DELETE /api/customers/[id]/archive): the
+  // card stays open, with Ångra in the toast and Återställ in the bar.
+  async function setArchived(archived: boolean, { undo = false } = {}) {
+    if (!customer) return
+    setIsArchiving(true)
+    try {
+      const response = await fetch(`/api/customers/${id}/archive`, { method: archived ? 'POST' : 'DELETE' })
+      if (!response.ok) {
+        toast({
+          title: archived ? t('archive_failed_title') : t('restore_failed_title'),
+          description: await getResponseErrorMessage(response, 'customer', errorLocale),
+          variant: 'destructive',
+        })
+        return
+      }
+      void invalidateReferenceData('ref:customers')
+      if (!undo) {
+        toast({
+          title: archived ? t('archived_title') : t('restored_title'),
+          description: archived ? t('archived_description') : customer.name,
+          action: archived ? (
+            <ToastAction altText={tCommon('undo')} onClick={() => void setArchived(false, { undo: true })}>
+              {tCommon('undo')}
+            </ToastAction>
+          ) : undefined,
+        })
+      }
+      await fetchCustomer()
+    } catch {
+      toast({
+        title: archived ? t('archive_failed_title') : t('restore_failed_title'),
+        description: t('retry'),
+        variant: 'destructive',
+      })
+    } finally {
+      setIsArchiving(false)
+    }
+  }
+
   async function handleDelete() {
     if (!customer) return
     const ok = await confirmAction({
@@ -301,10 +343,19 @@ export default function CustomerDetailPage({
         <RecordHeader
           parent={{ label: tCustomers('title'), href: '/customers' }}
           title={customer.name}
-          facts={t(CUSTOMER_TYPE_KEY[customer.customer_type])}
+          facts={
+            customer.archived_at
+              ? `${t(CUSTOMER_TYPE_KEY[customer.customer_type])} · ${t('archived_fact', { date: formatDate(customer.archived_at) })}`
+              : t(CUSTOMER_TYPE_KEY[customer.customer_type])
+          }
           actions={<>
             <RecordAction canWrite={canWrite} lockedTitle={t('viewer_disabled_tooltip')} onClick={() => setIsEditOpen(true)}>{t('edit')}</RecordAction>
             <RecordAction canWrite={canWrite} lockedTitle={t('viewer_disabled_tooltip')} onClick={() => setIsMergeOpen(true)} title={t('merge_tooltip')}>{t('merge')}</RecordAction>
+            {customer.archived_at ? (
+              <RecordAction canWrite={canWrite} lockedTitle={t('viewer_disabled_tooltip')} onClick={() => void setArchived(false)} loading={isArchiving} title={t('restore_tooltip')} icon={<ArrowUturnLeftIcon className="h-4 w-4" />}>{t('restore')}</RecordAction>
+            ) : (
+              <RecordAction canWrite={canWrite} lockedTitle={t('viewer_disabled_tooltip')} onClick={() => void setArchived(true)} loading={isArchiving} title={t('archive_tooltip')} icon={<ArchiveBoxIcon className="h-4 w-4" />}>{t('archive')}</RecordAction>
+            )}
             <RecordAction canWrite={canWrite} lockedTitle={t('viewer_disabled_tooltip')} onClick={handleDelete} destructive icon={<TrashIcon className="h-4 w-4" />}>{t('delete')}</RecordAction>
           </>}
         />
@@ -426,6 +477,9 @@ export default function CustomerDetailPage({
               )}
             </span>
           </DefRow>
+        )}
+        {customer.services_supplied_abroad && (
+          <DefRow label={t('def_services_abroad')}>{t('services_abroad_value')}</DefRow>
         )}
         <DefRow label={t('def_payment_terms')}>
           {t('payment_terms_value', { days: customer.default_payment_terms ?? 30 })}

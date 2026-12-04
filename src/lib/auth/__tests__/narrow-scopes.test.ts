@@ -73,12 +73,14 @@ describe('scope inclusion', () => {
 })
 
 describe('invoices:draft opens only the draft doors', () => {
-  it('v1: create, bulk-create and the draft PATCH', () => {
+  it('v1: create, bulk-create, the draft PATCH and the draft\'s attachments', () => {
     expect(endpointsOn('invoices:draft')).toEqual(
       [
         `PATCH ${V1}/invoices/:id`,
         `POST ${V1}/invoices`,
         `POST ${V1}/invoices/bulk-create`,
+        `POST ${V1}/invoices/:id/attachments`,
+        `DELETE ${V1}/invoices/:id/attachments/:documentId`,
       ].sort(),
     )
   })

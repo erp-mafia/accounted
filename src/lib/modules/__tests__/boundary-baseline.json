@@ -58,7 +58,8 @@
       "lib/transactions/ingest.ts -> lib/composition/open-invoices",
       "lib/transactions/parts-apply.ts -> lib/composition/open-invoices",
       "lib/transactions/propose.ts -> lib/composition/assistant-reads",
-      "lib/transactions/propose.ts -> lib/composition/clearing-proposals"
+      "lib/transactions/propose.ts -> lib/composition/clearing-proposals",
+      "lib/transactions/propose.ts -> lib/composition/saved-facts"
     ],
     "imports": [
       "lib/composition/assistant-reads.ts -> lib/agent/categorize/bank-reads",
@@ -110,6 +111,7 @@
       "lib/composition/reversal-hooks.ts -> lib/invoices/rot-rut-reclaim-reversal",
       "lib/composition/reversal-hooks.ts -> lib/salary/run-verifikat-reversal",
       "lib/composition/reversal-hooks.ts -> lib/supplier-invoices/registration-reversal",
+      "lib/composition/saved-facts.ts -> lib/agent-context/remembered-facts",
       "lib/composition/unbooked-bank-lines.ts -> lib/transactions/unbooked",
       "lib/composition/voucher-block-warnings.ts -> lib/invoices/voucher-open-invoice-warning",
       "lib/composition/voucher-block-warnings.ts -> lib/vat/voucher-filed-period-warning",

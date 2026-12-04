@@ -28,6 +28,7 @@ import { computeVatDeclaration, isMomsAccount, type MomsredovisningDetection, rc
 import { revenueAccountWithoutRutaFinding, vatAccountWithoutRutaFinding, runVatDeclarationChecks, selfAssessedVatWithoutAnyInputVat, type VatCheckReviewMark, type VatDeclarationCheck, type VatDeclarationCheckStatus } from '@/lib/reports/vat-declaration-checks'
 import { listVatCheckReviews } from '@/lib/vat/check-review-store'
 import { fetchKontantmetodCutoffVatFacts } from '@/lib/vat/kontantmetod-cutoff-vat-facts'
+import { helarsmomsDecisionsNote } from '@/lib/reports/vat-skatteverket-decisions'
 import { applyVatCheckReviews, isReviewableVatCheck, type VatCheckReview, type VatCheckReviewInputs } from '@/lib/vat/check-reviews'
 import { isFilingBlocked, type RcBasisGapScan, withRcBasisGapFindings } from '@/lib/reports/vat-filing-gate'
 import { buildFiledAmounts } from '@/lib/reports/vat-manual-filing'
@@ -367,6 +368,11 @@ async function computeVatReportWithRutor(
       'Siffrorna gäller bara de datumen.'
     : null
   if (notDeclarationPeriod) warnings.push(notDeclarationPeriod)
+  // A helårsmoms period of a räkenskapsår Skatteverket decided in shorter
+  // periods up to a switch: where it starts and why, as the Moms page says it.
+  if (declaration.helarsmomsDecisions) {
+    warnings.push(helarsmomsDecisionsNote(declaration.helarsmomsDecisions, endDate))
+  }
 
   const report: VatReportResult = {
     period: { type: periodType, year, period, start: startDate, end: endDate },

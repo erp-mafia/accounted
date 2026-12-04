@@ -27,7 +27,10 @@
  *   - open_entry, open_supplier_invoice, open_matched_entry: links;
  *   - the company's own sales invoice (isOwnIssuedInvoice) is no purchase:
  *     match_purchase picks the payment it is the underlag of, not_underlag
- *     drops it, and nothing else is offered;
+ *     drops it, and register_self_billed opens the self-billing form
+ *     (/invoices/new?type=self_billed) filled in from the reading, for a
+ *     självfaktura the customer issued in the company's name (PH 325);
+ *     nothing else is offered;
  *   - attach_to_booking: the half of a purchase whose other half is booked
  *     already (./pairs.ts pairWithBookedHalves) is added to that booking's
  *     verifikat as one more underlag (POST /api/inkorg/items/:id/companion),
@@ -101,6 +104,7 @@ export type DecisionAction =
   | 'turn_on_expenses'
   | 'attach_to_booking'
   | 'open_booked_entry'
+  | 'register_self_billed'
 
 export type DecisionQuestion =
   | 'already_paid'
@@ -199,6 +203,8 @@ export function removalPutsBack(item: InkorgItem, decision: Pick<FocusDecision, 
 export interface InkorgStartable {
   /** Leverantörsfakturor och betalningar is on: a supplier invoice can be registered. */
   supplierInvoices: boolean
+  /** Kundfakturor is on: a received självfaktura can be registered (POST /api/invoices/self-billed). */
+  customerInvoices: boolean
   /** Utlägg is on: an expense claim can be started. */
   expenses: boolean
   /** An enskild firma: a cost paid with the owner's own money is an egen insättning. */
@@ -210,6 +216,7 @@ export interface InkorgStartable {
 /** Every package on: the Inkorg as it was before packages could be switched off. */
 export const ALL_STARTABLE: InkorgStartable = Object.freeze({
   supplierInvoices: true,
+  customerInvoices: true,
   expenses: true,
   soleTrader: false,
   cashMethod: false,
@@ -400,8 +407,23 @@ export function focusDecision(
   // has no place here. A reading that got the seller wrong is put right in
   // the fields (a seller named on it makes it a purchase again), which is
   // why the editor stays one link away.
+  //
+  // A självfaktura the customer issued in the company's name reads the same
+  // way, the company being the seller on it (PH 325): it is registered as
+  // the sale it is, through the self-billing form filled in from the
+  // reading, with the document put on the registration's verifikat. Only
+  // under faktureringsmetoden, where registering it posts that verifikat;
+  // under kontantmetoden the sale is booked with its payment, and the
+  // document goes with the payment as before.
   if (isOwnIssuedInvoice(item.extracted_data)) {
-    return { question: 'own_invoice', evidence: { kind: 'own_invoice' }, actions: ['match_purchase', 'not_underlag'], quietActions: [], editorEscape: true }
+    const selfBilled = startable.customerInvoices && !startable.cashMethod
+    return {
+      question: 'own_invoice',
+      evidence: { kind: 'own_invoice' },
+      actions: selfBilled ? ['match_purchase', 'register_self_billed', 'not_underlag'] : ['match_purchase', 'not_underlag'],
+      quietActions: [],
+      editorEscape: true,
+    }
   }
 
   // Waiting for the first decision.

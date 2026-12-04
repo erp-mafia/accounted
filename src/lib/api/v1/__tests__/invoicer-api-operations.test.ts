@@ -47,6 +47,8 @@ import { POST as book } from '@/app/api/v1/companies/[companyId]/invoices/[id]/b
 import { POST as bulkBook } from '@/app/api/v1/companies/[companyId]/invoices/bulk-book/route'
 import { GET as listUnderlag, POST as attachUnderlag } from '@/app/api/v1/companies/[companyId]/invoices/[id]/underlag/route'
 import { DELETE as detachUnderlag } from '@/app/api/v1/companies/[companyId]/invoices/[id]/underlag/[documentId]/route'
+import { GET as listAttachments, POST as attachAttachments } from '@/app/api/v1/companies/[companyId]/invoices/[id]/attachments/route'
+import { DELETE as detachAttachment } from '@/app/api/v1/companies/[companyId]/invoices/[id]/attachments/[documentId]/route'
 import { POST as cancel } from '@/app/api/v1/companies/[companyId]/invoices/[id]/cancel/route'
 import { GET as peppolReadiness } from '@/app/api/v1/companies/[companyId]/invoices/[id]/peppol/route'
 import { GET as peppolDeliveries } from '@/app/api/v1/companies/[companyId]/invoices/[id]/peppol/deliveries/route'
@@ -90,6 +92,9 @@ const HANDLERS: Record<string, Handler> = {
   'invoices.underlag.list': listUnderlag as Handler,
   'invoices.underlag.attach': attachUnderlag as Handler,
   'invoices.underlag.detach': detachUnderlag as Handler,
+  'invoices.attachments.list': listAttachments as Handler,
+  'invoices.attachments.attach': attachAttachments as Handler,
+  'invoices.attachments.detach': detachAttachment as Handler,
   'invoices.cancel': cancel as Handler,
   'invoices.peppol-readiness': peppolReadiness as Handler,
   'invoices.peppol-deliveries': peppolDeliveries as Handler,

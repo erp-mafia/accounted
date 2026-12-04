@@ -863,6 +863,8 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     'DELETE /api/extensions/ext/mail/connections': READER_HOUSE,
     '/api/extensions/ext/shopify': BOOK_HOUSE,
     '/api/extensions/ext/stripe': BOOK_HOUSE,
+    // Where the Stripe balance books: requireAdmin, as the ledger change of any account is owner/admin.
+    'PATCH /api/extensions/ext/stripe/balance-account': SETTINGS_LEDGER,
     '/api/extensions/ext/woocommerce': BOOK_HOUSE,
     '/api/extensions/ext/zettle': BOOK_HOUSE,
     '/api/extensions/ext/skatteverket': TAX,

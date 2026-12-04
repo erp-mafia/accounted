@@ -727,7 +727,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
     // so dropping a column from this string no longer compiles.
     const { data: customer, error: customerErr } = await ctx.supabase
       .from('customers')
-      .select('id, customer_type, vat_number, vat_number_validated, country, personal_number, invoice_reference, invoice_marking')
+      .select('id, customer_type, vat_number, vat_number_validated, country, personal_number, services_supplied_abroad, invoice_reference, invoice_marking')
       .eq('company_id', ctx.companyId!)
       .eq('id', input.customer_id)
       .maybeSingle()

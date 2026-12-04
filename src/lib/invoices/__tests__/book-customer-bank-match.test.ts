@@ -195,6 +195,15 @@ describe('bookCustomerBankMatch: a match that stops after the verifikat posted',
     expect(cancelOrphanedEntry).toHaveBeenCalledTimes(1)
   })
 
+  it('writes the invoice only while its remaining_amount is the one the plan read: a partial credit in between wins', async () => {
+    const { supabase, calls } = world()
+
+    expect(await book(supabase)).toMatchObject({ ok: true })
+
+    const casFilters = calls.filter((c) => c.table === 'invoices' && c.method === 'eq').map((c) => c.args)
+    expect(casFilters).toContainEqual(['remaining_amount', 1500])
+  })
+
   it('on a 23505 payment row undoes the invoice and the claim and cancels the verifikat', async () => {
     const { supabase, calls } = world({ paymentInsert: { error: { code: '23505', message: 'duplicate' } } })
 

@@ -3,6 +3,7 @@ import { documentDate, documentTitle } from '@/lib/arkiv/documents/title'
 import { predicateDef } from '@/lib/arkiv/facts/predicates'
 import type { Payload } from '@/lib/documents/extract/fields'
 import { NOT_STRUCTURED_MIME_FILTER } from '@/lib/documents/read/types'
+import { CORPORATE_DOC_TYPES } from '@/lib/documents/classify/taxonomy'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 
 /**
@@ -83,7 +84,7 @@ const magnitude = (value: unknown): number => {
   return Number.isFinite(n) ? n : 0
 }
 const AUTHORITY = new Set(['registration.bolagsverket', 'filing.bolagsverket', 'decision.skatteverket'])
-const CORPORATE = new Set(['minutes.board', 'minutes.agm', 'share_subscription_list', 'annual_report'])
+const CORPORATE = new Set<string>(CORPORATE_DOC_TYPES)
 const RECEIPTS = new Set(['receipt', 'supplier_invoice', 'credit_note', 'customer_invoice'])
 const STATEMENTS = new Set(['bank_statement', 'tax_account_statement'])
 

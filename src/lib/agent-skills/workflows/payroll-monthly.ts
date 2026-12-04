@@ -91,6 +91,8 @@ After any approved change (salary, absence, payslip line, payment date) calculat
 
 Present per employee: gross, skatteavdrag, net, arbetsgivaravgifter; then run totals. Point out what a consultant would notice: a net much higher than usual without a reason, tax of 0 on a normal salary, a reduced avgift rate, 0 gross that is not a planned nollkörning, a sick deduction that looks too large or too small.
 
+When the user has a fact the calculation cannot know (a jämkning decision for this month that is not on the employee, FoU-avdrag on the avgifter, pay that is no underlag for arbetsgivaravgifter), \`gnubok_set_payslip_adjustment\` (search-only) stages the review step's adjustment of skatteavdrag and arbetsgivaravgifter with the user's reason, on the run in review. The figures come from the user, never from your own estimate.
+
 ### Step 6: Questions before booking
 
 Ask one explicit question: "Stämmer beloppen? När jag bokför skapas ett verifikat som inte kan ändras, bara rättas." Also confirm the payment date and that the net amounts will actually be paid then. Book only on a clear yes.

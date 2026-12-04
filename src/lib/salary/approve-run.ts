@@ -15,6 +15,12 @@
  *     and, for a run still in draft (the MCP walk skips the review step), a
  *     run that was never calculated. Never overridable: the verifikat would
  *     carry figures nobody calculated.
+ *   - blocking: an employee whose net payout (effectiveNetPayout) is below
+ *     zero, which arises when the nettolöneavdrag (or a manual tax) exceed
+ *     the pay. The salary verifikat credits the net to the bank and the
+ *     payment file has no line for it, so the run cannot be booked or paid:
+ *     before this rule the booking failed on an unbalanced verifikat after
+ *     the approval. Never overridable (negativeNetPayees).
  *   - bank details: an employee with a payout (effectiveNetPayout > 0) whose
  *     clearing and account number name no payable account. A zero payout
  *     (nollkörning, or a net fully used by a nettolöneavdrag) produces no
@@ -34,6 +40,8 @@ import { employeeBankDetailsRemark } from '@/lib/payments/bank-account'
 import { runCalculationState, type RunCalculationSource } from '@/lib/salary/calculation-state'
 import { refreshRunYtd } from '@/lib/salary/ytd'
 import { snapshotRunVacationBalances } from '@/lib/salary/payslips/vacation-balance-snapshot'
+import { roundOre } from '@/lib/money'
+import { formatAmount } from '@/lib/utils'
 
 /** The roster columns validateRunForApproval reads. */
 export const APPROVAL_ROSTER_SELECT =
@@ -69,6 +77,38 @@ const NOT_CALCULATED_SV = 'Lönekörningen är inte beräknad: beräkna den för
 function employeeName(row: ApprovalRosterRow): string {
   const emp = row.employee
   return (emp ? `${emp.first_name ?? ''} ${emp.last_name ?? ''}`.trim() : '') || row.employee_id
+}
+
+/** An employee on the run whose net payout is below zero. */
+export interface NegativeNetPayee {
+  employee_id: string
+  /** The employee's name (employee id when nameless). */
+  name: string
+  /** The effective net payout, below zero, in kronor. */
+  net_salary: number
+}
+
+/**
+ * The calculated roster rows whose net payout (effectiveNetPayout, the tax
+ * override applied) is below zero. One rule for the approval and the
+ * booking: such a run is refused before anything is approved or posted.
+ */
+export function negativeNetPayees(roster: readonly ApprovalRosterRow[]): NegativeNetPayee[] {
+  const found: NegativeNetPayee[] = []
+  for (const row of roster) {
+    if (row.calculation_breakdown == null) continue
+    const net = roundOre(effectiveNetPayout(row))
+    if (net < 0) found.push({ employee_id: row.employee_id, name: employeeName(row), net_salary: net })
+  }
+  return found
+}
+
+/** The Swedish sentence that names the employee and the way out. */
+export function negativeNetSentence(payee: NegativeNetPayee): string {
+  return (
+    `${payee.name}: Nettolönen blir negativ (${formatAmount(payee.net_salary)} kr), avdragen är större än lönen. ` +
+    'En negativ nettolön kan inte bokföras eller betalas ut: minska nettolöneavdragen eller skatten så att nettolönen blir minst 0 kr.'
+  )
 }
 
 /**
@@ -109,6 +149,7 @@ export function validateRunForApproval(
       verdict.warnings.push(`${name}: E-post saknas, lönebesked kan inte skickas`)
     }
   }
+  for (const payee of negativeNetPayees(roster)) verdict.blocking.push(negativeNetSentence(payee))
   return verdict
 }
 

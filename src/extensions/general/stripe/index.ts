@@ -16,10 +16,11 @@ import {
   handleInvoicePaid,
 } from './lib/payment-links'
 import {
-  STRIPE_LEDGER_ACCOUNT,
+  stripeBalanceLedger,
   syncStripeBalanceTransactions,
   type StripeTransactionSyncSummary,
 } from './lib/transaction-sync'
+import { balanceAccountRoutes } from './lib/balance-account-routes'
 import { feedConnectorRoutes, type FeedConnectorSpec } from '@/lib/feed-sync/connector-routes'
 import { MAX_BACKFILL_YEARS } from './types'
 import { stockholmWallTimeToUtc } from '@/lib/dates/iso'
@@ -54,7 +55,8 @@ export const stripeFeed: FeedConnectorSpec<StripeConnection, StripeTransactionSy
   // Rows are dated on the Swedish day (transaction-sync isoDate), so the
   // chosen day starts at Swedish midnight (crm#1344).
   backfillCursor: (day) => stockholmWallTimeToUtc(day, '00:00').toISOString(),
-  settlementAccounts: [STRIPE_LEDGER_ACCOUNT],
+  // The account the company chose for the balance, else 1686.
+  settlementAccounts: async (supabase, companyId) => [await stripeBalanceLedger(supabase, companyId)],
   notConnectedMessage: 'Inget anslutet Stripe-konto.',
   statusColumns:
     'id, status, stripe_account_id, livemode, display_name, error_message, connected_at, last_event_created_at, transaction_sync_enabled, last_balance_txn_synced_at',
@@ -81,8 +83,9 @@ export const stripeFeed: FeedConnectorSpec<StripeConnection, StripeTransactionSy
  * Connects a company's Stripe account via Connect OAuth (Standard accounts).
  * Auto-creates a Stripe Payment Link when an invoice is sent, and imports the
  * account's balance transactions into the transactions inbox as a bank feed
- * for the Stripe balance (1686). Feed-only by decision 2026-07-24: nothing is
- * auto-booked.
+ * for the Stripe balance (1686, or the account the company chose for it:
+ * lib/balance-account-routes.ts). Feed-only by decision 2026-07-24: nothing
+ * is auto-booked.
  *
  * Required environment variables:
  * - STRIPE_SECRET_KEY (the platform account key, shared with billing)
@@ -108,6 +111,7 @@ export const stripeExtension: Extension = {
 
   apiRoutes: [
     ...feedConnectorRoutes(stripeFeed),
+    ...balanceAccountRoutes,
     {
       method: 'POST',
       path: '/connect',

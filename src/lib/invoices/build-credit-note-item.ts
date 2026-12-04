@@ -22,6 +22,8 @@ export function buildCreditNoteItem(invoiceId: string, item: InvoiceItem) {
     // (antal x a-pris - rabatt = summa) and the PDF shows the same Rabatt
     // column the original did (ML 17 kap 24 §: prisnedsattningen ska framga).
     discount_percent: item.discount_percent ?? 0,
+    // The kreditfaktura prints a fixed-price row as its original did.
+    amount_only: item.amount_only === true,
     line_total: creditedAmount(item.line_total),
     vat_rate: item.vat_rate ?? 0,
     vat_amount: creditedAmount(item.vat_amount),

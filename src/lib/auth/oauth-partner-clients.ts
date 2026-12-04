@@ -1,4 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { createLogger } from '@/lib/logger'
+
+const partnerLog = createLogger('oauth-partner-clients')
 
 /**
  * Partner OAuth clients: rows in oauth_partner_clients (migration
@@ -123,4 +126,22 @@ export async function partnerClientNames(client: SupabaseClient, slugs: readonly
     if (!names.has(row.slug) && typeof row.name === 'string' && row.name.trim()) names.set(row.slug, row.name.trim())
   }
   return names
+}
+
+/** Highest per-minute limit a partner client may give a key; the column check holds the same bound. */
+export const PARTNER_RATE_LIMIT_MAX = 1000
+
+/**
+ * The per-minute limit (api_keys.rate_limit_rpm) a partner client gives the keys it mints for users who
+ * work in a byrå team, capped at PARTNER_RATE_LIMIT_MAX, or null: not a partner client, no limit on its
+ * row, or a failed read. The caller checks the byrå membership; null keeps the column default.
+ */
+export async function partnerByraRateLimit(client: SupabaseClient, storedClient: string | null): Promise<number | null> {
+  const slug = partnerSlugOf(storedClient)
+  if (!slug) return null
+  const { data, error } = await client.from('oauth_partner_clients').select('byra_rate_limit_rpm').eq('slug', slug).is('revoked_at', null)
+  if (error) partnerLog.warn('partner limit read failed, default kept', { slug, code: error.code })
+  if (error || !data?.length) return null
+  const rpm = Math.max(0, ...(data as { byra_rate_limit_rpm: number | null }[]).map((r) => r.byra_rate_limit_rpm ?? 0))
+  return rpm > 0 ? Math.min(rpm, PARTNER_RATE_LIMIT_MAX) : null
 }

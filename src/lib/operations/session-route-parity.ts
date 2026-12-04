@@ -360,8 +360,9 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/bolaget/capital/dividends/:id/book': covered([`POST ${V}/dividends/:id/book`, 'gnubok_book_dividend']),
   'POST /api/bolaget/capital/dividends/:id/pay': covered([`POST ${V}/dividends/:id/pay`, 'gnubok_pay_dividend']),
   'POST /api/bolaget/capital/dividends/:id/cancel': covered([`POST ${V}/dividends/:id/cancel`, 'gnubok_cancel_dividend']),
-  'POST /api/bolaget/capital/dividends/ledger': uiOnly(
-    'the one-time "who received" step for a dividend booked before the aktiebok existed: the recipients are people whose personnummer is collected in the app only',
+  'POST /api/bolaget/capital/dividends/ledger': covered(
+    ['gnubok_record_ledger_dividend'],
+    'staged; the recipients by party or name, never a personnummer (added in the app); no v1 endpoint',
   ),
   'PUT /api/bolaget/capital/ku31/:year': uiOnly(
     'the fåmansföretag answer (KU31 field 061 or 062) a person confirms for the year, and the KU31 contact person',
@@ -521,6 +522,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/customers/merge': covered([`POST ${V}/customers/merge`, 'gnubok_merge_customers']),
   'POST /api/customers/merge/undo': covered([`POST ${V}/customers/merges/:mergeId/undo`]),
   'DELETE /api/customers/:id': covered([`DELETE ${V}/customers/:id`]),
+  'POST /api/customers/:id/archive': covered([`DELETE ${V}/customers/:id`], 'the v1 DELETE archives'),
+  'DELETE /api/customers/:id/archive': covered([`PATCH ${V}/customers/:id`], 'archived_at: null restores'),
   'PATCH /api/customers/:id/collections-exclusion': gap(
     'P3',
     '"Skicka aldrig till inkasso" on a customer; served only while collections is offered, joins PATCH /api/v1/customers/:id when collections leaves the dark launch',
@@ -548,10 +551,10 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/invoices/bulk-book': covered([`POST ${V}/invoices/bulk-book`, 'gnubok_bulk_book_invoices']),
   'POST /api/invoices/:id/send': covered([`POST ${V}/invoices/:id/send`, 'gnubok_send_invoice']),
   'POST /api/invoices/:id/attachments': covered(
-    [`POST ${V}/invoices/:id/send`, 'gnubok_send_invoice'],
-    'attachment_document_ids attaches at send time',
+    [`POST ${V}/invoices/:id/attachments`, `POST ${V}/invoices/:id/send`, 'gnubok_send_invoice'],
+    'attachment_document_ids also attaches at send time',
   ),
-  'DELETE /api/invoices/:id/attachments/:documentId': gap('P3', 'take a file off a draft before it is sent'),
+  'DELETE /api/invoices/:id/attachments/:documentId': covered([`DELETE ${V}/invoices/:id/attachments/:documentId`]),
   'POST /api/invoices/:id/underlag': covered([`POST ${V}/invoices/:id/underlag`, 'gnubok_attach_invoice_underlag']),
   'DELETE /api/invoices/:id/underlag/:documentId': covered([
     `DELETE ${V}/invoices/:id/underlag/:documentId`,
@@ -886,7 +889,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   ),
   'POST /api/salary/runs/:id/payslips/send': covered([`POST ${V}/salary-runs/:id/send-payslips`, 'gnubok_send_payslips']),
   'POST /api/salary/runs/:id/employees': covered([`POST ${V}/salary-runs/:id/employees`, 'gnubok_add_salary_run_employee']),
-  'PATCH /api/salary/runs/:id/employees/:employeeId': covered([`PATCH ${V}/salary-runs/:id/employees/:employeeId`, 'gnubok_set_run_salary']),
+  'PATCH /api/salary/runs/:id/employees/:employeeId': covered([`PATCH ${V}/salary-runs/:id/employees/:employeeId`, 'gnubok_set_run_salary', 'gnubok_set_payslip_adjustment']),
   'DELETE /api/salary/runs/:id/employees/:employeeId': covered([`DELETE ${V}/salary-runs/:id/employees/:employeeId`, 'gnubok_remove_salary_run_employee']),
   'POST /api/salary/runs/:id/employees/:employeeId/expense-claims': covered([`POST ${V}/salary-runs/:id/employees/:employeeId/expense-claims`, 'gnubok_attach_salary_expense_claims']),
   'POST /api/salary/runs/:id/lines': covered([`POST ${V}/salary-runs/:id/employees/:employeeId/lines`, 'gnubok_add_payslip_line']),
@@ -1110,6 +1113,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/extensions/ext/stripe/sync': gap('P3', EXT_SYNC),
   'POST /api/extensions/ext/stripe/backfill': covered(['gnubok_backfill_feed']),
   'POST /api/extensions/ext/stripe/transaction-sync': gap('P3', EXT_SYNC_SWITCH),
+  'PATCH /api/extensions/ext/stripe/balance-account': covered([`POST ${V}/cash-accounts/change-ledgers`, 'gnubok_change_bank_ledgers'], 'the Stripe balance named by its cash account; this door also takes the choice before the first sync has created that account'),
 
   // whatsapp-inbox
   'POST /api/extensions/ext/whatsapp-inbox/webhook': machine(WEBHOOK),
@@ -1250,5 +1254,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * and the staged gnubok_strike_document_link.
  * 163 -> 162 (#4099): preparing a salary run's net pay as bank payments,
  * through the staged gnubok_prepare_salary_payments.
+ * 162 -> 161: taking a file off a draft before it is sent, through
+ * DELETE /api/v1/companies/:companyId/invoices/:id/attachments/:documentId.
  */
-export const GAP_CEILING = 162
+export const GAP_CEILING = 161
