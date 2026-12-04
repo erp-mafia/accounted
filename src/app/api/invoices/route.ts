@@ -346,7 +346,7 @@ async function createCreditNote(
 ) {
   const { data: originalInvoice, error: originalError } = await supabase
     .from('invoices')
-    .select('*, items:invoice_items(*)')
+    .select('*, items:invoice_items(*), credit_notes:invoices!credited_invoice_id(id, status, creation_complete, total, deduction_total)')
     .eq('id', input.credited_invoice_id)
     .eq('company_id', companyId)
     .single()

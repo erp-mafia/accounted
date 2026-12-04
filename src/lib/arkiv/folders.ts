@@ -7,7 +7,7 @@
  * and nothing types them in the background), with the documents nobody
  * has typed yet last, where their question is visible.
  */
-import { DOC_TYPES } from '@/lib/documents/classify/taxonomy'
+import { CORPORATE_DOC_TYPES, DOC_TYPES } from '@/lib/documents/classify/taxonomy'
 
 export type FolderKey =
   | 'agreements'
@@ -42,7 +42,7 @@ export function folderFor(docType: string | null | undefined, booked = false): F
   if (!docType) return booked ? 'booked' : 'untyped'
   if (docType.startsWith('agreement.')) return 'agreements'
   if (docType.startsWith('registration.') || docType.startsWith('filing.') || docType.startsWith('decision.')) return 'authority'
-  if (docType.startsWith('minutes.') || docType === 'share_subscription_list' || docType === 'annual_report') return 'corporate'
+  if (docType.startsWith('minutes.') || (CORPORATE_DOC_TYPES as readonly string[]).includes(docType)) return 'corporate'
   if (docType === 'receipt') return 'receipts'
   if (docType === 'supplier_invoice' || docType === 'credit_note') return 'supplier_invoices'
   if (docType === 'customer_invoice') return 'customer_invoices'

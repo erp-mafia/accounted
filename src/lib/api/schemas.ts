@@ -35,6 +35,7 @@ import {
   fiscalYearSchema,
 } from '@/lib/invariants/zod'
 import { ISO_DATE_RE, ISO_DATE_MESSAGE_SV } from '@/lib/invariants/iso-date'
+import { INVOICE_EMAIL_BODY_MAX_LENGTH, INVOICE_EMAIL_SUBJECT_MAX_LENGTH } from '@/lib/invoices/invoice-email-limits'
 import { orgNumberKey } from '@/lib/invariants/org-number'
 import { isUuid } from '@/lib/invariants/uuid'
 import { validateBankgiroNumber } from '@/lib/bankgiro/luhn'
@@ -140,6 +141,7 @@ import {
 } from '@/lib/invoices/recurring-placeholders'
 import { stockholmYearMonth, todayIsoStockholm } from '@/lib/dates/iso'
 import { lineQuantityIssue, LINE_QUANTITY_MESSAGES } from '@/lib/invoices/line-quantity'
+import { amountOnlyIssueField, amountOnlyLineIssue, AMOUNT_ONLY_LINE_MESSAGES } from '@/lib/invoices/amount-only-line'
 import { SEND_ORDER_WAYS } from '@/lib/invoices/send-order'
 import { CUSTOMER_PEPPOL_ID_MESSAGES, parseCustomerPeppolId } from '@/lib/invoices/peppol-identifiers'
 import { VoucherWhoFilterSchema } from '@/lib/bookkeeping/voucher-actor'
@@ -647,6 +649,13 @@ export const CreateInvoiceItemSchema = z
     // line_total and vat_amount are computed NET of this server-side
     // (lib/bookkeeping/invoice-line-amounts.ts); the client never sends a total.
     discount_percent: z.number().min(0).max(100).nullable().optional(),
+    // The invoice prints the row's description and amount only, without
+    // quantity, unit and unit price: quantity 1, no discount, not goods
+    // (lib/invoices/amount-only-line.ts). Booking and e-invoice unchanged.
+    amount_only: z
+      .boolean()
+      .optional()
+      .describe('true: the invoice prints only the description and the amount (a fixed price for a service), without quantity, unit and unit price. Needs quantity 1 and no discount. Not stored on a row whose article is a vara (goods), which prints its quantity. Booking and the e-invoice are unchanged.'),
     vat_rate: z.number().min(0).max(100).optional(),
     // Article linkage. `article_id` ties the line to a catalog article (text
     // rows omit it). `revenue_account` is the legacy wire name for the optional
@@ -721,6 +730,14 @@ export const CreateInvoiceItemSchema = z
     }
     if (item.unit.length === 0) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['unit'], message: 'Unit is required' })
+    }
+    const amountOnlyIssue = amountOnlyLineIssue(item)
+    if (amountOnlyIssue) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [amountOnlyIssueField(amountOnlyIssue)],
+        message: AMOUNT_ONLY_LINE_MESSAGES[amountOnlyIssue],
+      })
     }
   })
 
@@ -1029,6 +1046,9 @@ const PreviewInvoiceItemSchema = z.object({
   unit: z.string().max(64).nullish().transform((v) => v ?? ''),
   unit_price: z.number().nullish().transform((v) => v ?? 0),
   discount_percent: z.number().min(0).max(100).nullish(),
+  // Printed by the PDF's own rule (printsAmountOnly), so a row being typed
+  // that does not qualify yet previews with every column.
+  amount_only: z.boolean().nullish(),
   vat_rate: z.number().min(0).max(100).nullish(),
   // The article link, for the article number column (crm#1084): the
   // preview reads the number from the company's own article, as the write
@@ -1094,6 +1114,9 @@ export const InvoicePreviewSchema = z.object({
   deduction_housing_designation: z.string().max(128).nullish(),
   deduction_apartment_number: z.string().max(25).nullish(),
   deduction_brf_org_number: z.string().max(32).nullish(),
+  // The invoice's project (dimension 6) prints under Vår referens when the
+  // company's invoice_show_project is on.
+  default_dimensions: DimensionsBagSchema.optional(),
   items: z.array(PreviewInvoiceItemSchema).max(1000).optional().transform((v) => v ?? []),
 })
 
@@ -1351,6 +1374,10 @@ export const CreateRecurringScheduleObjectSchema = z.object({
   // Unlocks {periodstart}/{periodslut}/{nästa periodstart} in notes and line
   // descriptions; advanced by interval_months after every run.
   period_start: isoDate.nullable().optional(),
+  // Last day a run may create an invoice (inclusive); the run after it
+  // creates nothing and pauses the schedule (runDateAfterEnd). Omitted or
+  // null: no end. Refused before the first run date.
+  end_date: isoDate.nullable().optional(),
   items: z.array(RecurringScheduleItemSchema).min(1, 'At least one item is required'),
 })
 
@@ -1398,6 +1425,9 @@ export const UpdateRecurringScheduleObjectSchema = z.object({
   default_dimensions: DimensionsBagSchema.optional(),
   // null clears the period (the period placeholders then must not be used).
   period_start: isoDate.nullable().optional(),
+  // Last day a run may create an invoice (inclusive); null removes the end.
+  // An active schedule may not end before its next run.
+  end_date: isoDate.nullable().optional(),
   // Replace all items if provided. Omit to keep existing items unchanged.
   items: z.array(RecurringScheduleItemSchema).min(1).optional(),
 })
@@ -1497,8 +1527,7 @@ export const InvoicesBulkBookSchema = z.object({
   ids: z.array(z.string().uuid()).min(1).max(200),
 })
 
-export const INVOICE_EMAIL_SUBJECT_MAX_LENGTH = 200
-export const INVOICE_EMAIL_BODY_MAX_LENGTH = 5000
+export { INVOICE_EMAIL_BODY_MAX_LENGTH, INVOICE_EMAIL_SUBJECT_MAX_LENGTH }
 
 /**
  * This send's own email subject and message, in place of the company's
@@ -4299,6 +4328,9 @@ export const UpdateSettingsSchema = z.object({
   fx_revaluation_monthly: z.boolean().optional(),
   invoice_prefix: z.string().nullable().optional(),
   next_invoice_number: z.number().int().positive().optional(),
+  // The next offert number (OF-nnn). The save refuses one the series already
+  // has or one under its highest number (SETTINGS_QUOTE_NUMBER_IN_SERIES).
+  next_quote_number: z.number().int().min(1).max(999_999_999).optional(),
   next_arrival_number: z.number().int().positive().optional(),
   invoice_default_days: z.number().int().positive().optional(),
   invoice_default_notes: z.string().nullable().optional(),
@@ -4369,6 +4401,12 @@ export const UpdateSettingsSchema = z.object({
   // An article number column on the invoice PDF and the seller's item
   // identifier in the e-invoice (crm#1084). Default off.
   invoice_show_article_number: z.boolean().optional(),
+  // The invoice's project as its own row under Vår referens on the PDF
+  // (migration 20261203230000, lib/invoices/pdf-project.ts). Default off.
+  invoice_show_project: z
+    .boolean()
+    .optional()
+    .describe("true: the invoice PDF prints the invoice's project (dimension 6 in default_dimensions, its code and name) as its own row under Vår referens. Default false."),
   // Superseded by the fixed invoice layout (company name in Från and the
   // footer on every invoice): still accepted and stored so existing callers
   // keep working, but no settings UI writes them any more. The describe
@@ -6781,6 +6819,7 @@ export const BANK_FILE_FORMAT_IDS = [
   'wise_statement',
   'mynt',
   'paypal',
+  'pleo',
   'generic_csv',
   'camt053',
 ] as const satisfies readonly BankFileFormatId[]

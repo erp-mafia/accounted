@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
+import { cn } from '@/lib/utils'
+import { TD_CLASS } from '@/components/ui/dry-table-classes'
 
 const SRC = fs.readFileSync(
   path.resolve(__dirname, '../JournalEntryList.tsx'),
@@ -63,6 +65,19 @@ describe('JournalEntryList compact rows', () => {
     expect(SRC).toContain('createOrderedSave<')
     expect(SRC).toContain('saveUiState({ journal_density })')
     expect(SRC).not.toContain('persistUiState(')
+  })
+
+  it('lets a compact row shrink below the list cell height', () => {
+    // The list cell carries h-11, which a table cell takes as its minimum
+    // height: with only the padding changed, a compact row stayed 44px and
+    // the space taken from above the text sat empty below it.
+    for (const name of ['cellPad', 'controlCellPad']) {
+      const compactClasses = SRC.match(new RegExp(`const ${name} = compact \\? '([^']+)'`))?.[1]
+      expect(compactClasses, name).toBeDefined()
+      const classes = cn(TD_CLASS, compactClasses).split(' ')
+      expect(classes, name).not.toContain('h-11')
+      expect(classes, name).toContain('h-auto')
+    }
   })
 
   it('has the label in both locales', () => {

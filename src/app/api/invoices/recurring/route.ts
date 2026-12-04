@@ -13,7 +13,7 @@ import {
   computeInitialRunDate,
   getStockholmDateHour,
 } from '@/lib/invoices/recurring-schedule-service'
-import { runDateMatchesDayOfMonth } from '@/lib/invoices/recurring-run-date'
+import { runDateAfterEnd, runDateMatchesDayOfMonth } from '@/lib/invoices/recurring-run-date'
 
 export const GET = withRouteContext(
   'recurring_invoice.list',
@@ -140,6 +140,15 @@ export const POST = withRouteContext(
       input.day_of_month,
       input.start_date,
     )
+
+    // A schedule that ends before its first run would never create an
+    // invoice (end_date is the last day a run may create one).
+    if (runDateAfterEnd(nextRunDate, input.end_date)) {
+      return NextResponse.json(
+        { error: 'end_date cannot be before the first run date', type: 'validation_error' },
+        { status: 400 },
+      )
+    }
 
     const { data: schedule, error: insertError } = await supabase
       .from('recurring_invoice_schedules')

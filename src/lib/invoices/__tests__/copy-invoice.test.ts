@@ -112,6 +112,17 @@ describe('buildInvoiceCopyInitial', () => {
     expect(copy.domestic_reverse_charge).toBe(false)
   })
 
+  it('keeps how a row prints: a fixed-price row stays amount only', () => {
+    const copy = buildInvoiceCopyInitial({
+      ...makeInvoice({ status: 'sent' }),
+      items: [
+        makeItem({ quantity: 1, unit_price: 30000, line_total: 30000, amount_only: true }),
+        makeItem({ id: 'item-2', sort_order: 1 }),
+      ],
+    })
+    expect(copy.items.map((item) => item.amount_only)).toEqual([true, false])
+  })
+
   it('keeps a stated domestic reverse charge for construction services, and only that statement (crm#1007)', () => {
     const items = [makeItem({ vat_rate: 0 })]
     const construction = buildInvoiceCopyInitial({

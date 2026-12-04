@@ -125,6 +125,7 @@ export const BLOCK_SENTENCES: ReadonlySet<string> = new Set<EligibilityBlockCode
   'elig_credit_note',
   'elig_credit_draft',
   'elig_credited',
+  'elig_partly_credited',
   'elig_not_sent',
   'elig_paid',
   'elig_not_overdue',

@@ -474,7 +474,7 @@ Request body:
   payment_cash_account_id?: string | "" | null,
   vat_treatment?: "standard" | "export" | "reverse_charge" | "reverse_charge_domestic" | "outside_scope" | null,
   delivery_country?: string | null,
-  items: { line_type?: "product" | "text", description: string, quantity: number, unit: string, unit_price: number, discount_percent?: number | null, vat_rate?: number, article_id?: string | null, revenue_account?: string | null, sales_order_item_id?: string | null, deduction_type?: "rot" | "rut" | "gron_teknik" | null, labor_hours?: number | null, work_type?: string | null, housing_designation?: string | null, apartment_number?: string | null, brf_org_number?: string | "" | null, accrual_period_start?: string | null, accrual_period_end?: string | null, accrual_balance_account?: string | null, dimensions?: Record<string, string> }[]
+  items: { line_type?: "product" | "text", description: string, quantity: number, unit: string, unit_price: number, discount_percent?: number | null, amount_only?: boolean, vat_rate?: number, article_id?: string | null, revenue_account?: string | null, sales_order_item_id?: string | null, deduction_type?: "rot" | "rut" | "gron_teknik" | null, labor_hours?: number | null, work_type?: string | null, housing_designation?: string | null, apartment_number?: string | null, brf_org_number?: string | "" | null, accrual_period_start?: string | null, accrual_period_end?: string | null, accrual_balance_account?: string | null, dimensions?: Record<string, string> }[]
 }
 ```
 
@@ -702,7 +702,7 @@ Request body:
   qr_mode?: "auto" | "bank_app" | "swish" | "payment_link" | "none" | null,
   vat_treatment?: "standard" | "export" | "reverse_charge" | "reverse_charge_domestic" | "outside_scope" | null,
   delivery_country?: string | null,
-  items?: { line_type?: "product" | "text", description: string, quantity: number, unit: string, unit_price: number, discount_percent?: number | null, vat_rate?: number, article_id?: string | null, revenue_account?: string | null, sales_order_item_id?: string | null, deduction_type?: "rot" | "rut" | "gron_teknik" | null, labor_hours?: number | null, work_type?: string | null, housing_designation?: string | null, apartment_number?: string | null, brf_org_number?: string | "" | null, accrual_period_start?: string | null, accrual_period_end?: string | null, accrual_balance_account?: string | null, dimensions?: Record<string, string> }[]
+  items?: { line_type?: "product" | "text", description: string, quantity: number, unit: string, unit_price: number, discount_percent?: number | null, amount_only?: boolean, vat_rate?: number, article_id?: string | null, revenue_account?: string | null, sales_order_item_id?: string | null, deduction_type?: "rot" | "rut" | "gron_teknik" | null, labor_hours?: number | null, work_type?: string | null, housing_designation?: string | null, apartment_number?: string | null, brf_org_number?: string | "" | null, accrual_period_start?: string | null, accrual_period_end?: string | null, accrual_balance_account?: string | null, dimensions?: Record<string, string> }[]
 }
 ```
 
@@ -816,6 +816,199 @@ Example response `200`:
   "data": {
     "cancelled": true,
     "invoice_number": "2026-0042"
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `GET /api/v1/companies/{companyId}/invoices/{id}/attachments`
+
+**List the files emailed with a customer invoice after its PDF (its attachments), in the order they are sent.**
+`scope:invoices:read · risk:low · idempotent`
+
+Every email delivery of the invoice carries these files; an e-faktura over Peppol embeds them too. Works in every state of the invoice, so a draft can be checked before it is sent.
+
+**Use when:** You want to check which files go out with an invoice before sending it, or which went out with it.
+**Do not use for:** The internal documents an invoice rests on, never sent (GET /invoices/{id}/underlag).
+
+**Pitfalls:**
+- A Kivra or Billo mailbox and the PDF download do not carry the attachments.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `id` | path | `string` | yes |  |
+
+Response `200`:
+```ts
+{
+  data: {
+    invoice_id: string,
+    attachments: { document_id: string, file_name: string, mime_type: string | null, file_size_bytes: number | null, created_at: string }[]
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "invoice_id": "1d2e…",
+    "attachments": [
+      {
+        "document_id": "4f1c…",
+        "file_name": "tidrapport-oktober.pdf",
+        "mime_type": "application/pdf",
+        "file_size_bytes": 48210,
+        "created_at": "2026-11-06T13:05:10Z"
+      }
+    ]
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `POST /api/v1/companies/{companyId}/invoices/{id}/attachments`
+
+**Attach archived documents to a draft customer invoice, to be emailed with it after its PDF.**
+`scope:invoices:draft · risk:low · idempotent · dry-run · reversible`
+
+Attaches each document in the order given; a document already attached stays once, so a repeat is harmless. Sends nothing: the invoice stays a draft to be checked and sent later. Answers the invoice's whole attachment list. Only a draft that has never been emailed takes changes: on any other invoice the call is 409 INVOICE_ATTACHMENTS_FIXED and nothing changes. Dry-runnable.
+
+**Use when:** A draft invoice should go out with a time report, a specification or a copy of a receipt invoiced onward. Upload a new file first (POST /documents) and attach its id.
+**Do not use for:** Documents the invoice rests on that the customer should not get (POST /invoices/{id}/underlag). Sending the invoice (POST /invoices/{id}/send, which also takes attachment_document_ids).
+
+**Pitfalls:**
+- Only a draft that has never been emailed takes changes: on any other invoice the call is 409 INVOICE_ATTACHMENTS_FIXED and nothing changes.
+- Every document must be a current version in the same company: anything else is 404 INVOICE_ATTACHMENT_DOCUMENT_NOT_FOUND and nothing is attached.
+- At most 10 files per invoice (400 INVOICE_ATTACHMENTS_TOO_MANY) and 25 MB together (400 INVOICE_ATTACHMENTS_TOO_LARGE).
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `id` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+
+Request body:
+```ts
+{ document_ids: string[] }
+```
+
+Example request:
+```json
+{
+  "document_ids": [
+    "4f1c…"
+  ]
+}
+```
+
+Response `200`:
+```ts
+{
+  data: {
+    invoice_id: string,
+    attachments: { document_id: string, file_name: string, mime_type: string | null, file_size_bytes: number | null, created_at: string }[]
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "invoice_id": "1d2e…",
+    "attachments": [
+      {
+        "document_id": "4f1c…",
+        "file_name": "tidrapport-oktober.pdf",
+        "mime_type": "application/pdf",
+        "file_size_bytes": 48210,
+        "created_at": "2026-11-06T13:05:10Z"
+      }
+    ]
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `DELETE /api/v1/companies/{companyId}/invoices/{id}/attachments/{documentId}`
+
+**Take one attached file off a draft customer invoice before it is sent.**
+`scope:invoices:draft · risk:low · idempotent · dry-run · reversible`
+
+Removes only the attachment: the document stays in the archive like any other upload. Only a draft that has never been emailed takes changes: on any other invoice the call is 409 INVOICE_ATTACHMENTS_FIXED and nothing changes. Dry-runnable.
+
+**Use when:** A wrong file was attached to a draft.
+**Do not use for:** Deleting the document (DELETE /documents/{id}) or removing underlag (DELETE /invoices/{id}/underlag/{documentId}).
+
+**Pitfalls:**
+- Only a draft that has never been emailed takes changes: on any other invoice the call is 409 INVOICE_ATTACHMENTS_FIXED and nothing changes.
+- A document that is not attached to the invoice is 404 INVOICE_ATTACHMENT_NOT_FOUND.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `id` | path | `string` | yes |  |
+| `documentId` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+
+Response `200`:
+```ts
+{
+  data: { invoice_id: string, document_id: string, removed: true },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "invoice_id": "1d2e…",
+    "document_id": "4f1c…",
+    "removed": true
   },
   "meta": {
     "request_id": "req_…",
@@ -1202,16 +1395,17 @@ Example response `200`:
 **Issue a credit note (kreditfaktura) against an invoice.**
 `scope:invoices:write · risk:high · idempotent · dry-run`
 
-Creates and issues a credit note referencing the original invoice. The credit note mirrors the original line for line with reversed-sign amounts (the same VAT, revenue accounts, ROT/RUT and periodisering fields, and payee) and gets invoice_number=KR-<original> (a self-billed original: KR-<its external number>). Posts a reversing journal entry (Debit revenue + Debit output VAT / Credit AR 1510; on ROT/RUT Credit 1513 for Skatteverket's share and 1510 for the customer's; Debit 29xx where revenue is still deferred, and the accrual schedule stops) whenever the original sale reached the ledger: always under faktureringsmetoden, and under kontantmetoden once the original was paid or otherwise booked (status paid, a linked verifikat, a payment date, or a non-zero paid amount). Only a kontantmetod invoice carrying none of those signals is credited without an entry, because nothing has been recognised yet. Under deferred booking (defer_invoice_booking) an original that was never booked is booked first on its own invoice date, exactly as POST /invoices/{id}/book does (original_journal_entry_id), then credited; when that booking is refused the credit is refused before anything is written (400 INVOICE_CREDIT_ORIGINAL_PERIOD_LOCKED or INVOICE_CREDIT_ORIGINAL_BOOK_FAILED). The original transitions to status=credited once the entry exists. The credit note keeps the credited invoice's öresavrundning choice (ore_rounding), so its amount_to_pay and ore_rounding_amount mirror the original's with the opposite sign whatever the company setting is today. The credit note is dated today (Europe/Stockholm); a locked or closed period, or no fiscal period for today, returns 400 INVOICE_CREDIT_PERIOD_LOCKED before anything is written. Idempotent and dry-runnable. Emits credit_note.created. It delivers nothing and records no delivery: every response carries warning CREDIT_NOTE_NOT_DELIVERED, so fetch GET /invoices/{id}/pdf and send it to the customer yourself.
+Creates and issues a credit note referencing the original invoice. The credit note mirrors the original line for line with reversed-sign amounts (the same VAT, revenue accounts, ROT/RUT and periodisering fields, and payee) and gets invoice_number=KR-<original> (a self-billed original: KR-<its external number>). Posts a reversing journal entry (Debit revenue + Debit output VAT / Credit AR 1510; on ROT/RUT Credit 1513 for Skatteverket's share and 1510 for the customer's; Debit 29xx where revenue is still deferred, and the accrual schedule stops) whenever the original sale reached the ledger: always under faktureringsmetoden, and under kontantmetoden once the original was paid or otherwise booked (status paid, a linked verifikat, a payment date, or a non-zero paid amount). Only a kontantmetod invoice carrying none of those signals is credited without an entry, because nothing has been recognised yet. Under deferred booking (defer_invoice_booking) an original that was never booked is booked first on its own invoice date, exactly as POST /invoices/{id}/book does (original_journal_entry_id), then credited; when that booking is refused the credit is refused before anything is written (400 INVOICE_CREDIT_ORIGINAL_PERIOD_LOCKED or INVOICE_CREDIT_ORIGINAL_BOOK_FAILED). The original transitions to status=credited once the entry exists. Partial credit: send lines=[{line_id, quantity}] (line_id is a row id of the original: items[].id from GET /invoices/{id}?expand=items) to credit only those rows for those quantities. Each credited row keeps the original row's price, discount, VAT rate and revenue account; its net and VAT are computed for the credited quantity by the same rules as any invoice row, and a quantity that takes all that is left of a row credits exactly what is left of it. The credit note is numbered KR-<original>-<n> (n counts the original's credit notes) and books its own reversing entry from its own rows. The original keeps its payment status and its remaining_amount drops to total - paid - every active credit note; payments and matching then take that open amount. The credit that makes the credit notes cover the whole total moves the original to status=credited. A quantity above what earlier credits left of a row returns 400 INVOICE_CREDIT_QUANTITY_EXCEEDS_REMAINING; a full credit (no lines) of a partly credited invoice returns 400 INVOICE_CREDIT_PARTIALLY_CREDITED. This first version refuses partial credit (400 INVOICE_CREDIT_PARTIAL_NOT_SUPPORTED, details.reason) of a foreign-currency invoice (foreign_currency), a ROT/RUT invoice (rot_rut), one with periodisering (accrual), an unpaid invoice under kontantmetoden (cash_method_unpaid), one whose issue entry booked an öresavrundning (ore_rounding_booked), one whose rows do not add up to its totals (lines_not_header), one with a negative row such as a rabatt (negative_rows) and one already carrying a full or unlinked credit note (unlinked_credit_note): credit those in full. A retry of a partial credit whose issue stopped (500 INVOICE_CREDIT_ISSUE_INCOMPLETE or INVOICE_CREDIT_REPAIR_REQUIRED) with the same lines finishes that same credit note; any other partial credit of the invoice meanwhile returns 409 INVOICE_CREDIT_PARTIAL_UNFINISHED naming it. Two partial credits of the same rows at the same moment cannot both be kept: the one that no longer fits returns 409 INVOICE_CREDIT_PARTIAL_CONCURRENT and keeps nothing. The credit note keeps the credited invoice's öresavrundning choice (ore_rounding), so its amount_to_pay and ore_rounding_amount mirror the original's with the opposite sign whatever the company setting is today. The credit note is dated today (Europe/Stockholm); a locked or closed period, or no fiscal period for today, returns 400 INVOICE_CREDIT_PERIOD_LOCKED before anything is written. Idempotent and dry-runnable. Emits credit_note.created. It delivers nothing and records no delivery: every response carries warning CREDIT_NOTE_NOT_DELIVERED, so fetch GET /invoices/{id}/pdf and send it to the customer yourself.
 
 **Use when:** You need to legally cancel an issued invoice (ML 17 kap 22-23§). The original invoice cannot be edited once issued: credit it and reissue corrected.
-**Do not use for:** Cancelling a draft (DELETE the draft instead). Refunding a partial payment without invalidating the whole invoice (book the refund manually via the journal-entries API in a future PR).
+**Do not use for:** Cancelling a draft (DELETE the draft instead). Crediting an amount that is not a row of the invoice (a discount after the fact): not supported yet. Refunding a payment without crediting a sale (book the refund via the journal-entries API).
 
 **Pitfalls:**
 - Idempotency-Key is mandatory. Retried credits with the same key replay the cached response: no duplicate credit note is created.
 - The original invoice must be in sent / paid / overdue status. Drafts, cancelled invoices, and already-credited invoices are rejected with specific error codes. A credit note cannot itself be credited (400 INVOICE_CREDIT_NOT_INVOICE).
 - Fails closed: when the reversing entry cannot be posted the request fails (500 INVOICE_CREDIT_ISSUE_INCOMPLETE with details.failure_steps), the credit note stays a draft and the original is untouched; retry once the cause is fixed and the same credit note is issued. 500 INVOICE_CREDIT_REPAIR_REQUIRED means the entry posted but a later step did not finish: retrying completes it.
-- Credit-note items mirror the original's lines with negated values. To credit only part of an invoice (line-level), credit the full invoice first then reissue with the corrected lines.
+- Without lines the credit-note items mirror the original's lines with negated values. With lines, only those rows are credited, for the quantities given; read the row ids from GET /invoices/{id}?expand=items (items[].id). A partial credit leaves the original in its payment status with a lower remaining_amount, and only the credit that covers the rest moves it to credited.
+- A partial credit note has ore_rounding=false: it prints and books its exact amounts.
 - Under kontantmetoden a journal entry is posted only when the original carries a booking signal (status paid, a linked verifikat, a payment date, or a non-zero paid amount): crediting an invoice with none of those creates the row without an entry (the deferral is correct, not a failure). Use the dry run to read `would_create_journal_entry` before committing.
 
 | Parameter | In | Type | Required | Notes |
@@ -1222,7 +1416,7 @@ Creates and issues a credit note referencing the original invoice. The credit no
 
 Request body:
 ```ts
-{ reason?: string }
+{ reason?: string, lines?: { line_id: string, quantity: number }[] }
 ```
 
 Example request:
@@ -2366,7 +2560,7 @@ Bulk-creation endpoint. Each invoice in the request array is validated and inser
 Request body:
 ```ts
 {
-  invoices: { customer_id: string, invoice_date: string, due_date: string, delivery_date?: string | "", currency: "SEK" | "EUR" | "USD" | "GBP" | "NOK" | "DKK" | "CHF" | "CAD", document_type?: "invoice" | "proforma" | "delivery_note" | "quote", valid_until?: string | "", your_reference?: string, our_reference?: string, invoice_marking?: string, delivery_address?: { name?: string | null, address_line1?: string | null, address_line2?: string | null, postal_code?: string | null, city?: string | null, country?: string | "" | null } | null, notes?: string, payment_link_url?: string | "", payment_link_auto?: boolean, qr_mode?: "auto" | "bank_app" | "swish" | "payment_link" | "none" | null, deduction_personnummer?: string, deduction_housing_designation?: string, deduction_apartment_number?: string, deduction_brf_org_number?: string | "", save_as_draft?: boolean, ore_rounding?: boolean, default_dimensions?: Record<string, string>, is_self_billed?: boolean, external_invoice_number?: string | "", self_billing_agreement_ref?: string, received_date?: string | "", vat_breakdown?: { vat_rate: 0 | 6 | 12 | 25, vat_amount: number }[], payment_cash_account_id?: string | "" | null, vat_treatment?: "standard" | "export" | "reverse_charge" | "reverse_charge_domestic" | "outside_scope" | null, delivery_country?: string | null, items: { line_type?: "product" | "text", description: string, quantity: number, unit: string, unit_price: number, discount_percent?: number | null, vat_rate?: number, article_id?: string | null, revenue_account?: string | null, sales_order_item_id?: string | null, deduction_type?: "rot" | "rut" | "gron_teknik" | null, labor_hours?: number | null, work_type?: string | null, housing_designation?: string | null, apartment_number?: string | null, brf_org_number?: string | "" | null, accrual_period_start?: string | null, accrual_period_end?: string | null, accrual_balance_account?: string | null, dimensions?: Record<string, string> }[] }[],
+  invoices: { customer_id: string, invoice_date: string, due_date: string, delivery_date?: string | "", currency: "SEK" | "EUR" | "USD" | "GBP" | "NOK" | "DKK" | "CHF" | "CAD", document_type?: "invoice" | "proforma" | "delivery_note" | "quote", valid_until?: string | "", your_reference?: string, our_reference?: string, invoice_marking?: string, delivery_address?: { name?: string | null, address_line1?: string | null, address_line2?: string | null, postal_code?: string | null, city?: string | null, country?: string | "" | null } | null, notes?: string, payment_link_url?: string | "", payment_link_auto?: boolean, qr_mode?: "auto" | "bank_app" | "swish" | "payment_link" | "none" | null, deduction_personnummer?: string, deduction_housing_designation?: string, deduction_apartment_number?: string, deduction_brf_org_number?: string | "", save_as_draft?: boolean, ore_rounding?: boolean, default_dimensions?: Record<string, string>, is_self_billed?: boolean, external_invoice_number?: string | "", self_billing_agreement_ref?: string, received_date?: string | "", vat_breakdown?: { vat_rate: 0 | 6 | 12 | 25, vat_amount: number }[], payment_cash_account_id?: string | "" | null, vat_treatment?: "standard" | "export" | "reverse_charge" | "reverse_charge_domestic" | "outside_scope" | null, delivery_country?: string | null, items: { line_type?: "product" | "text", description: string, quantity: number, unit: string, unit_price: number, discount_percent?: number | null, amount_only?: boolean, vat_rate?: number, article_id?: string | null, revenue_account?: string | null, sales_order_item_id?: string | null, deduction_type?: "rot" | "rut" | "gron_teknik" | null, labor_hours?: number | null, work_type?: string | null, housing_designation?: string | null, apartment_number?: string | null, brf_org_number?: string | "" | null, accrual_period_start?: string | null, accrual_period_end?: string | null, accrual_balance_account?: string | null, dimensions?: Record<string, string> }[] }[],
   all_or_nothing?: boolean
 }
 ```
@@ -2533,7 +2727,7 @@ Example response `200`:
 **List the company's recurring invoice schedules, newest first.**
 `scope:invoices:read · risk:low · idempotent`
 
-Each schedule creates a customer invoice on day_of_month (clamped to the last day in shorter months) every interval_months months at send_hour, Europe/Stockholm, from its template lines. Answers status, auto_send, next_run_date, the last run and its invoice, the lines in their order and what one run bills excl. VAT. Filter by status. Paged with limit and offset: total_count, has_more and next_offset say what is left.
+Each schedule creates a customer invoice on day_of_month (clamped to the last day in shorter months) every interval_months months at send_hour, Europe/Stockholm, from its template lines. Answers status, auto_send, next_run_date, end_date, the last run and its invoice, the lines in their order and what one run bills excl. VAT. Filter by status. Paged with limit and offset: total_count, has_more and next_offset say what is left.
 
 **Use when:** Before changing a schedule (its recurring_schedule_id and lines), or to see what will be invoiced and when.
 **Do not use for:** The invoices a schedule created (GET /invoices), or a schedule's run history in detail.
@@ -2553,7 +2747,7 @@ Response `200`:
 ```ts
 {
   data: {
-    schedules: { recurring_schedule_id: string, name: string, status: "active" | "paused", customer_id: string, customer_name: string | null, day_of_month: number, interval_months: number, send_hour: number, payment_terms_days: number, currency: string, auto_send: boolean, next_run_date: string, period_start: string | null, last_run_at: string | null, last_invoice_id: string | null, last_run_warning: string | null, generated_count: number, monthly_total_excl_vat: number, default_dimensions: Record<string, string>, items: { line_type: string, description: string, quantity: number, unit: string, unit_price: number, vat_rate: number | null, dimensions: Record<string, string>, article_id: string | null }[] }[],
+    schedules: { recurring_schedule_id: string, name: string, status: "active" | "paused", customer_id: string, customer_name: string | null, day_of_month: number, interval_months: number, send_hour: number, payment_terms_days: number, currency: string, auto_send: boolean, next_run_date: string, end_date: string | null, period_start: string | null, last_run_at: string | null, last_invoice_id: string | null, last_run_warning: string | null, generated_count: number, monthly_total_excl_vat: number, default_dimensions: Record<string, string>, items: { line_type: string, description: string, quantity: number, unit: string, unit_price: number, vat_rate: number | null, dimensions: Record<string, string>, article_id: string | null }[] }[],
     count: number,
     total_count: number,
     has_more: boolean,
@@ -2589,6 +2783,7 @@ Example response `200`:
         "currency": "SEK",
         "auto_send": false,
         "next_run_date": "2026-12-25",
+        "end_date": null,
         "period_start": null,
         "last_run_at": "2026-11-25T07:00:12Z",
         "last_invoice_id": "9e8f…",
@@ -2628,7 +2823,7 @@ Example response `200`:
 **Create a recurring invoice schedule: a customer invoice from the same lines every interval_months months.**
 `scope:invoices:write · risk:medium · idempotent · dry-run · reversible`
 
-The schedule creates a customer invoice on day_of_month (29-31 clamp to the last day in shorter months) every interval_months months at send_hour, Europe/Stockholm, from its template lines, first on start_date or the next occurrence of day_of_month. With auto_send false (the default) each invoice is a draft for a person to send; with auto_send true each one is numbered, issued and emailed to the customer with no further approval. ?stage=true proposes the schedule for a person to approve instead of creating it. Dry-runnable: the preview names the first run and what one run bills.
+The schedule creates a customer invoice on day_of_month (29-31 clamp to the last day in shorter months) every interval_months months at send_hour, Europe/Stockholm, from its template lines, first on start_date or the next occurrence of day_of_month, last on or before end_date when one is given (the schedule then pauses itself). With auto_send false (the default) each invoice is a draft for a person to send; with auto_send true each one is numbered, issued and emailed to the customer with no further approval. ?stage=true proposes the schedule for a person to approve instead of creating it. Dry-runnable: the preview names the first run and what one run bills.
 
 **Use when:** The customer is invoiced the same thing on a fixed rhythm: a subscription, a retainer, rent or a support agreement.
 **Do not use for:** A single invoice (POST /invoices), or changing a schedule that exists (PATCH /recurring-invoice-schedules/{id}).
@@ -2637,6 +2832,7 @@ The schedule creates a customer invoice on day_of_month (29-31 clamp to the last
 - auto_send true needs a customer with an email address, else 400 VALIDATION_ERROR (details.field auto_send). Its proposal is high risk: approving it lets every run email an invoice.
 - start_date off the grid (not on day_of_month, clamped) or in the past answers 400 VALIDATION_ERROR (details.field start_date).
 - A line's article_id must be one of the company's articles (400, details.field items); {periodstart}, {periodslut} and {nästa periodstart} need period_start.
+- An end_date before the first run answers 400 VALIDATION_ERROR (details.field end_date).
 - Over MCP the schedule is always staged: nothing exists until a person approves it.
 
 | Parameter | In | Type | Required | Notes |
@@ -2662,6 +2858,7 @@ Request body:
   default_dimensions?: Record<string, string>,
   start_date?: string,
   period_start?: string | null,
+  end_date?: string | null,
   items: { line_type?: "product" | "text", description: string, quantity: number, unit?: string, unit_price: number, vat_rate?: 0 | 6 | 12 | 25 | null, dimensions?: Record<string, string>, article_id?: string | null }[]
 }
 ```
@@ -2697,6 +2894,7 @@ Response `200`:
     auto_send: boolean,
     status: "active",
     next_run_date: string,
+    end_date: string | null,
     item_count: number
   },
   meta: {
@@ -2725,6 +2923,7 @@ Example response `200`:
     "auto_send": false,
     "status": "active",
     "next_run_date": "2026-12-25",
+    "end_date": null,
     "item_count": 1
   },
   "meta": {
@@ -2751,6 +2950,7 @@ Changes only the fields given; items replaces every line. status paused stops th
 - next_run_date off the grid of the day_of_month in effect, or not after today, answers 400 VALIDATION_ERROR (details.field next_run_date). A proposal approved after its next_run_date passed rolls it forward on the same grid.
 - Turning auto_send on, or moving an auto-sending schedule to another customer, needs that customer's email address (400, details.field auto_send). Only a proposal that sets auto_send true is high risk; a customer move alone stays medium.
 - items replaces every line: send the ones to keep too, each with its article_id.
+- An active schedule whose next run would fall after end_date answers 400 VALIDATION_ERROR (details.field end_date): move end_date later, set it to null, or pause the schedule.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -2777,6 +2977,7 @@ Request body:
   next_run_date?: string,
   default_dimensions?: Record<string, string>,
   period_start?: string | null,
+  end_date?: string | null,
   items?: { line_type?: "product" | "text", description: string, quantity: number, unit?: string, unit_price: number, vat_rate?: 0 | 6 | 12 | 25 | null, dimensions?: Record<string, string>, article_id?: string | null }[]
 }
 ```

@@ -3,8 +3,27 @@ import {
   alignRunDateToDay,
   firstRunDateOnOrAfter,
   projectRunDates,
+  runDateAfterEnd,
   runDateMatchesDayOfMonth,
 } from '../recurring-run-date'
+
+describe('runDateAfterEnd', () => {
+  it('bills on the end date itself: the end date is the last day a run may create an invoice', () => {
+    expect(runDateAfterEnd('2027-06-30', '2027-06-30')).toBe(false)
+    expect(runDateAfterEnd('2027-06-25', '2027-06-30')).toBe(false)
+  })
+
+  it('is past the end from the day after it', () => {
+    expect(runDateAfterEnd('2027-07-01', '2027-06-30')).toBe(true)
+    expect(runDateAfterEnd('2028-01-25', '2027-06-30')).toBe(true)
+  })
+
+  it('never ends without an end date', () => {
+    expect(runDateAfterEnd('2999-12-31', null)).toBe(false)
+    expect(runDateAfterEnd('2999-12-31', undefined)).toBe(false)
+    expect(runDateAfterEnd('2999-12-31', '')).toBe(false)
+  })
+})
 
 describe('runDateMatchesDayOfMonth', () => {
   it('accepts a date on the exact day', () => {

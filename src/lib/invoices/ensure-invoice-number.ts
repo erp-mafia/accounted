@@ -39,10 +39,14 @@ function seriesBehindFrom(error: { code?: string; message?: string; details?: st
     const highest = Number(raw.highest_number)
     const firstAllowed = Number(raw.first_allowed)
     if (!Number.isSafeInteger(highest) || !Number.isSafeInteger(firstAllowed)) return null
+    // The series' width (migration 20261204001700), so the sentence prints
+    // the highest number the way the series writes it.
+    const width = typeof raw.width === 'number' && Number.isSafeInteger(raw.width) && raw.width > 0 ? raw.width : null
     return {
       prefix: typeof raw.prefix === 'string' ? raw.prefix : '',
       highest_number: highest,
       first_allowed: firstAllowed,
+      ...(width !== null ? { width } : {}),
     }
   } catch {
     return null

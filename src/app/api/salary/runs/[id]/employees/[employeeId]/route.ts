@@ -4,7 +4,7 @@ import { validateBody } from '@/lib/api/validate'
 import { SalaryEmployeeOverrideSchema } from '@/lib/api/schemas'
 import { maskEmployeeForResponse } from '@/lib/salary/personnummer'
 import { removeEmployeeFromRun, setRunEmployeeSalary } from '@/lib/salary/run-employees'
-import { refreshRunTotals, type OverrideAffectedTotals } from '@/lib/salary/refresh-run-totals'
+import { setPayslipAdjustment } from '@/lib/salary/payslip-adjustment'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 
@@ -154,73 +154,43 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string; employeeId
       })
     }
 
-    const { data: run } = await supabase
-      .from('salary_runs')
-      .select('id, status')
-      .eq('id', id)
-      .eq('company_id', companyId)
-      .single()
+    // ── Review-stage adjustment of tax/avgifter ──
+    // The shared service (lib/salary/payslip-adjustment.ts) owns the rules,
+    // the review gate, the write and the run totals refresh, as it does for
+    // the agent's staged gnubok_set_payslip_adjustment.
+    const result = await setPayslipAdjustment(supabase, {
+      companyId,
+      salaryRunId: id,
+      employeeId,
+      fields: {
+        tax_withheld_override: parsed.data.tax_withheld_override,
+        avgifter_amount_override: parsed.data.avgifter_amount_override,
+        avgifter_basis_override: parsed.data.avgifter_basis_override,
+        reason: parsed.data.reason,
+      },
+      log: ctx.log,
+    })
 
-    if (!run) return NextResponse.json({ error: 'Lönekörning hittades inte' }, { status: 404 })
-
-    // ── Review-stage override of tax/avgifter ──
-    if (run.status !== 'review') {
-      return NextResponse.json(
-        { error: 'Justering av skatt/avgifter är bara tillåten i granskningsläge (review).' },
-        { status: 400 },
-      )
-    }
-
-    // Build patch: only include fields that were explicitly provided so
-    // unrelated overrides are not nulled.
-    const patch: Record<string, number | string | null> = {}
-    if ('tax_withheld_override' in parsed.data) {
-      patch.tax_withheld_override = parsed.data.tax_withheld_override ?? null
-    }
-    if ('avgifter_amount_override' in parsed.data) {
-      patch.avgifter_amount_override = parsed.data.avgifter_amount_override ?? null
-    }
-    if ('avgifter_basis_override' in parsed.data) {
-      patch.avgifter_basis_override = parsed.data.avgifter_basis_override ?? null
-    }
-    if ('reason' in parsed.data) {
-      patch.override_reason = parsed.data.reason ?? null
-    }
-
-    const { data, error } = await supabase
-      .from('salary_run_employees')
-      .update(patch)
-      .eq('salary_run_id', id)
-      .eq('employee_id', employeeId)
-      .eq('company_id', companyId)
-      .select('id, tax_withheld, tax_withheld_override, avgifter_amount, avgifter_amount_override, avgifter_basis, avgifter_basis_override, override_reason')
-      .maybeSingle()
-
-    if (error) {
-      return NextResponse.json({ error: getUserErrorMessage(error) }, { status: 400 })
-    }
-    if (!data) {
-      return NextResponse.json({ error: 'Anställd hittades inte i lönekörningen' }, { status: 404 })
-    }
-
-    // The stored run totals were written at calculation time; an override
-    // moves tax, net, avgifter and employer cost, so re-derive them now or
-    // every reader of salary_runs.total_* disagrees with the booking.
-    // The override above is already saved, so a failed refresh must not
-    // turn the request into a 500: it is logged and run_totals comes back
-    // null. Every surface that shows figures (run page, MCP reads, booking
-    // preview, the booking itself) recomputes them from the rows anyway.
-    let runTotals: OverrideAffectedTotals | null = null
-    try {
-      runTotals = await refreshRunTotals(supabase, companyId, id)
-      if (!runTotals) {
-        ctx.log.warn('run totals not refreshed: run left review before the write', { salaryRunId: id })
+    if (!result.ok) {
+      if (result.code === 'SALARY_RUN_NOT_FOUND') {
+        return NextResponse.json({ error: 'Lönekörning hittades inte' }, { status: 404 })
       }
-    } catch (err) {
-      ctx.log.error('run totals refresh failed after an override was saved', err, { salaryRunId: id })
+      if (result.code === 'SALARY_RUN_ADJUSTMENT_NOT_REVIEW') {
+        return NextResponse.json(
+          { error: 'Justering av skatt/avgifter är bara tillåten i granskningsläge (review).' },
+          { status: 400 },
+        )
+      }
+      if (result.code === 'SALARY_RUN_EMPLOYEE_NOT_FOUND') {
+        return NextResponse.json({ error: 'Anställd hittades inte i lönekörningen' }, { status: 404 })
+      }
+      if (result.code === 'VALIDATION_ERROR') {
+        return NextResponse.json({ error: String(result.details?.message ?? 'Ogiltig justering') }, { status: 400 })
+      }
+      return NextResponse.json({ error: getUserErrorMessage(result.details) }, { status: 400 })
     }
 
-    return NextResponse.json({ data: { ...data, run_totals: runTotals } })
+    return NextResponse.json({ data: { ...result.data.row, run_totals: result.data.run_totals } })
   },
   { requireWrite: true, uuidParams: { id: 'SALARY_RUN_NOT_FOUND', employeeId: 'SALARY_RUN_EMPLOYEE_NOT_FOUND' } },
 )

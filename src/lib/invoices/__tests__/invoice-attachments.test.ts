@@ -147,10 +147,23 @@ describe('linkInvoiceAttachments', () => {
     mock.enqueue({ data: { id: INVOICE, status: 'draft' } })
     mock.enqueue({ data: [] })
     mock.enqueue({ data: [documentRow(DOC_A, 2000)] })
+    mock.enqueue({ data: [] }) // no delivery went out
 
     const result = await linkInvoiceAttachments(supabase, COMPANY, INVOICE, [DOC_A], { dryRun: true })
 
     expect(result.ok && result.value.map((a) => a.file_name)).toEqual([`${DOC_A}.pdf`])
+    expect(mock.findCall('invoice_attachments', 'insert')).toBeUndefined()
+  })
+
+  it('answers a dry run on a draft that was already emailed as the write would: fixed', async () => {
+    mock.enqueue({ data: { id: INVOICE, status: 'draft' } })
+    mock.enqueue({ data: [] })
+    mock.enqueue({ data: [documentRow(DOC_A, 2000)] })
+    mock.enqueue({ data: [{ id: 'delivery-1' }] }) // an email of it went out
+
+    const result = await linkInvoiceAttachments(supabase, COMPANY, INVOICE, [DOC_A], { dryRun: true })
+
+    expect(result).toEqual({ ok: false, code: 'INVOICE_ATTACHMENTS_FIXED' })
     expect(mock.findCall('invoice_attachments', 'insert')).toBeUndefined()
   })
 
@@ -214,6 +227,26 @@ describe('unlinkInvoiceAttachment', () => {
     const result = await unlinkInvoiceAttachment(supabase, COMPANY, INVOICE, DOC_A)
 
     expect(result).toEqual({ ok: false, code: 'INVOICE_ATTACHMENTS_FIXED' })
+  })
+
+  it('answers a dry run on a draft that was already emailed as the removal would: fixed', async () => {
+    mock.enqueue({ data: { id: INVOICE, status: 'draft' } })
+    mock.enqueue({ data: [{ id: 'delivery-1' }] }) // an email of it went out
+
+    const result = await unlinkInvoiceAttachment(supabase, COMPANY, INVOICE, DOC_A, { dryRun: true })
+
+    expect(result).toEqual({ ok: false, code: 'INVOICE_ATTACHMENTS_FIXED' })
+  })
+
+  it('checks a removal without writing on a dry run', async () => {
+    mock.enqueue({ data: { id: INVOICE, status: 'draft' } })
+    mock.enqueue({ data: [] }) // no delivery went out
+    mock.enqueue({ data: [attachmentRow(DOC_A, 'a.pdf', 1000)] })
+
+    const result = await unlinkInvoiceAttachment(supabase, COMPANY, INVOICE, DOC_A, { dryRun: true })
+
+    expect(result).toEqual({ ok: true, value: null })
+    expect(mock.findCall('invoice_attachments', 'delete')).toBeUndefined()
   })
 
   it('answers 404 for a file that is not attached', async () => {

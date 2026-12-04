@@ -21,6 +21,12 @@ function item(overrides: Partial<InvoiceItem> = {}): InvoiceItem {
 }
 
 describe('buildCreditNoteItem', () => {
+  it('credits a row that prints its amount only as minus one unit that prints the same way', () => {
+    const result = buildCreditNoteItem('credit-1', item({ quantity: 1, unit_price: 30000, line_total: 30000, vat_amount: 7500, amount_only: true }))
+    expect(result).toMatchObject({ quantity: -1, line_total: -30000, amount_only: true })
+    expect(buildCreditNoteItem('credit-1', item()).amount_only).toBe(false)
+  })
+
   it('negates amounts, keeps the deduction magnitude positive, and preserves ROT/RUT, account, accrual, and dimension metadata', () => {
     const result = buildCreditNoteItem('credit-1', item({
       deduction_type: 'rot',

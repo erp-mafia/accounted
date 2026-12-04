@@ -19,7 +19,7 @@ const NAMING_FORMATS = getAllFormats().flatMap((format) => {
 
 describe('the columns a refusal names as needed', () => {
   it('are named by every bank format that refuses a file it cannot read', () => {
-    expect(NAMING_FORMATS.map(({ id }) => id).sort()).toEqual(['handelsbanken', 'lansforsakringar', 'mynt', 'paypal'])
+    expect(NAMING_FORMATS.map(({ id }) => id).sort()).toEqual(['handelsbanken', 'lansforsakringar', 'mynt', 'paypal', 'pleo'])
   })
 
   it.each(NAMING_FORMATS)('$id: are enough for the format to know its file', ({ format, expected }) => {

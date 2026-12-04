@@ -164,12 +164,35 @@ export function formatAmount(amount: number): string {
  * number, with formatCurrency's digits; any other currency keeps its code, so a EUR
  * invoice in a krona list is never read as kronor. A NULL currency is the
  * legacy SEK default, as in `formatCurrency`.
+ *
+ * In a list that mixes currencies (`listMixesCurrencies`) a krona amount
+ * keeps its "kr" too: a bare number beside "2 250 US$" does not say it is
+ * kronor.
  */
-export function formatRowAmount(amount: number, currency?: string | null): string {
-  if (!isLedgerCurrency(currency)) return formatCurrency(amount, currency)
+export function formatRowAmount(
+  amount: number,
+  currency?: string | null,
+  options?: { listMixesCurrencies?: boolean },
+): string {
+  if (!isLedgerCurrency(currency) || options?.listMixesCurrencies) return formatCurrency(amount, currency)
   // The same digits as formatCurrency (decimals only when there are öre),
   // without the unit: dropping "kr" must not change how a number reads.
   return new Intl.NumberFormat('sv-SE', currencyFractionDigits()).format(amount)
+}
+
+/**
+ * Whether a list's rows are in more than one currency, the case where
+ * `formatRowAmount` writes "kr" on the krona rows. A NULL currency counts as
+ * SEK, as in `formatCurrency`.
+ */
+export function listMixesCurrencies(currencies: Iterable<string | null | undefined>): boolean {
+  let first: string | null = null
+  for (const currency of currencies) {
+    const code = isLedgerCurrency(currency) ? 'SEK' : String(currency)
+    if (first === null) first = code
+    else if (code !== first) return true
+  }
+  return false
 }
 
 /**

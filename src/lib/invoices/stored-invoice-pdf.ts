@@ -26,10 +26,12 @@ import type { CompanySettings, Customer, Invoice, InvoiceItem } from '@/types'
 // The ciphertext is fetched here, for the render only: the template derives
 // the masked personnummer (YYYYMMDD-XXXX) in the deduction box from it. It is
 // deliberately not part of INVOICE_PDF_COLUMNS, which pins what the API
-// projects; nothing that calls this echoes the row.
+// projects; nothing that calls this echoes the row. default_dimensions
+// carries the project the PDF prints when the company turned that on.
 const PDF_FETCH_SELECT = `
   ${INVOICE_PDF_COLUMNS},
   deduction_personnummer_encrypted,
+  default_dimensions,
   customer:customers(*),
   items:invoice_items(*)
 `
@@ -118,6 +120,8 @@ export async function renderStoredInvoicePdf(
     // the sent file.
     buffer = (
       await renderInvoicePdfBuffer({
+        supabase,
+        companyId,
         invoice: typed as Invoice,
         customer: typed.customer as Customer,
         items,

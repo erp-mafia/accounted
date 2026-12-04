@@ -109,6 +109,7 @@ describe('decideReminder: stops', () => {
   it.each([
     [{ kind: 'other' as const }, 'not_invoice'],
     [{ credited: true }, 'credited'],
+    [{ credited: true, partlyCredited: true }, 'partly_credited'],
     [{ status: 'paid' }, 'paid'],
     [{ status: 'draft' }, 'not_sent'],
     [{ status: 'cancelled' }, 'not_sent'],

@@ -1166,6 +1166,34 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/send', () => {
     expect(finalRenderArgs.invoice.invoice_number).toBe('2026-0043')
   })
 
+  it('prints the invoice\'s project on the emailed PDF although the v1 row carries no company_id', async () => {
+    const tables = createTableMockSupabase({
+      company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+      invoices: [
+        { data: { ...DRAFT_INVOICE, default_dimensions: { '6': 'P-100' } }, error: null },
+        { data: { invoice_number: '2026-0044' }, error: null },
+      ],
+      company_settings: { data: { ...COMPANY_SETTINGS, invoice_show_project: true }, error: null },
+      dimensions: { data: { id: 'dim-6' }, error: null },
+      dimension_values: { data: { name: 'Villa Ekbacken' }, error: null },
+    })
+    mockServiceClient.mockReturnValue(tables.supabase)
+
+    const res = await sendInvoice(
+      makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/invoices/${INVOICE_ID}/send`),
+      detailParams(COMPANY_ID, INVOICE_ID),
+    )
+    expect(res.status).toBe(200)
+
+    const calls = vi.mocked(InvoicePDF).mock.calls
+    expect(calls[calls.length - 1][0].project).toEqual({ code: 'P-100', name: 'Villa Ekbacken' })
+    const registerReads = tables.calls.filter(
+      (call) => (call.table === 'dimensions' || call.table === 'dimension_values') && call.method === 'eq' && call.args[0] === 'company_id',
+    )
+    expect(registerReads.length).toBeGreaterThan(0)
+    expect(registerReads.every((call) => call.args[1] === COMPANY_ID)).toBe(true)
+  })
+
   it('fetches customer_number in the customer join so the emailed PDF matches the downloaded one', async () => {
     // The pdf route selects customers(*); this route uses an explicit
     // projection. If customer_number is dropped here, the emailed PDF

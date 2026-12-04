@@ -4,6 +4,7 @@ import { useTranslations } from 'next-intl'
 import { PercentBadgeIcon } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/info-tooltip'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -23,6 +24,7 @@ import {
   type VoucherLineVatCode,
   type VoucherLineVatCodeRule,
 } from '@/lib/bookkeeping/voucher-line-vat-code'
+import { cn } from '@/lib/utils'
 
 type TakesVatCode = Exclude<VoucherLineVatCodeRule, { mode: 'none' }>
 
@@ -53,6 +55,12 @@ interface LineVatCodeMenuProps {
   code: VoucherLineVatCode | null
   /** A code; null switches an account's own code off; undefined is no choice. */
   onChange: (code: VoucherLineVatCode | null | undefined) => void
+  /**
+   * The row also shows another action (the dimension button): the button is
+   * the % symbol alone, since the row actions column holds three icons.
+   * Otherwise it says "Moms" in the room of two.
+   */
+  compact?: boolean
 }
 
 /**
@@ -61,25 +69,38 @@ interface LineVatCodeMenuProps {
  * account that reports its own ruta 20-24, box and rate are the account's, so
  * the code is only on or off. The lines it generates render under the row;
  * this menu only sets the code.
+ *
+ * The button says what it is: the word "Moms" where the row has
+ * room, and the app's own tooltip on every hover, which the browser's title
+ * did not show reliably. A % symbol alone beside the bin read as a remove
+ * button.
  */
-export function LineVatCodeMenu({ rule, code, onChange }: LineVatCodeMenuProps) {
+export function LineVatCodeMenu({ rule, code, onChange, compact = false }: LineVatCodeMenuProps) {
   const t = useTranslations('journal_form')
   const text = useVatCodeText()
   const label = code ? t('vat_code_current', { code: text(rule, code) }) : t('vat_code_aria')
+  const tone = code ? 'text-foreground' : 'text-muted-foreground'
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label={label}
-          title={label}
-          className={code ? 'text-foreground' : 'text-muted-foreground'}
-        >
-          <PercentBadgeIcon className="h-4 w-4" />
-        </Button>
-      </DropdownMenuTrigger>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <DropdownMenuTrigger asChild>
+            {compact ? (
+              <Button variant="ghost" size="icon" aria-label={label} className={tone}>
+                <PercentBadgeIcon className="h-4 w-4" />
+              </Button>
+            ) : (
+              <Button variant="ghost" aria-label={label} className={cn('px-1.5 text-xs', tone)}>
+                {t('vat_code_button')}
+              </Button>
+            )}
+          </DropdownMenuTrigger>
+        </TooltipTrigger>
+        <TooltipContent side="top" className="max-w-[280px]">
+          {code ? label : t('vat_code_tooltip')}
+        </TooltipContent>
+      </Tooltip>
       <DropdownMenuContent align="end" className="w-72">
         <DropdownMenuLabel>{t('vat_code_label')}</DropdownMenuLabel>
         {rule.mode === 'fixed' ? (

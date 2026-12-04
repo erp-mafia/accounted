@@ -6,9 +6,8 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { useToast } from '@/components/ui/use-toast'
 import { validateOcrReference } from '@/lib/bankgiro/luhn'
-import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { useHeaderFieldSave, type HeaderFieldDialogProps } from './use-header-field-save'
 
 /**
  * The OCR number of a supplier invoice not yet paid, added or corrected after
@@ -18,48 +17,18 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
  * unsettled invoice without touching the verifikat. Mounted per opening, so
  * the field starts from the stored value each time.
  */
-export function PaymentReferenceDialog({
-  invoiceId,
-  current,
-  onOpenChange,
-  onSaved,
-}: {
-  invoiceId: string
-  current: string | null
-  onOpenChange: (open: boolean) => void
-  onSaved: () => void
-}) {
+export function PaymentReferenceDialog(props: HeaderFieldDialogProps) {
+  const { current, onOpenChange } = props
   const t = useTranslations('supplier_invoice_detail')
   const tCommon = useTranslations('common')
-  const { toast } = useToast()
   const [value, setValue] = useState(current ?? '')
-  const [saving, setSaving] = useState(false)
+  const { saving, save: saveFields } = useHeaderFieldSave(props, t('ocr_save_failed'))
   const reference = value.trim()
   // A reference that fails the check digit is still kept, but the payment
   // carries the invoice number instead (resolvePaymentReference): say so.
   const notOcr = reference !== '' && !validateOcrReference(reference.replace(/[\s-]/g, ''))
 
-  async function save() {
-    setSaving(true)
-    try {
-      const res = await fetch(`/api/supplier-invoices/${invoiceId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ payment_reference: reference }),
-      })
-      const body = await res.json().catch(() => null)
-      if (!res.ok) {
-        toast({ title: t('ocr_save_failed'), description: getErrorMessage(body, { context: 'supplier_invoice' }), variant: 'destructive' })
-        return
-      }
-      onSaved()
-      onOpenChange(false)
-    } catch (err) {
-      toast({ title: t('ocr_save_failed'), description: getErrorMessage(err, { context: 'supplier_invoice' }), variant: 'destructive' })
-    } finally {
-      setSaving(false)
-    }
-  }
+  const save = () => saveFields({ payment_reference: reference })
 
   return (
     <Dialog open onOpenChange={(open) => (saving ? undefined : onOpenChange(open))}>

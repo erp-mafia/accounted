@@ -325,7 +325,22 @@ const KNOWN_STALE_ON_CONFLICT: Record<string, string> = {}
 // ones, and SPEND_ITEM_SUMMARY_COLUMNS is the list row every expense read
 // returns. One definition keeps a read from naming a withheld column; the
 // writes are object literals and stay checked.
-const UNRESOLVED_CEILING = 457
+// 462 (2026-12-04): +5 (six sites, one inside the old headroom), from the
+// invoice and payroll changes merged together that day:
+// - lib/invoices/recurring-schedule-run.ts: the run that bills a schedule's
+//   last date before its end date pauses it in the same update that moves
+//   next_run_date, a conditional spread of status.
+// - lib/invoices/partial-credit.ts: a partial credit note's rows are inserted
+//   in one request built from the plan (partialCreditNoteItems), so a failed
+//   insert leaves no half credit note; its header spreads the copied fields.
+// - lib/invoices/issue-credit-note.ts and lib/bookkeeping/payment-sync.ts:
+//   the original's status after a credit or a payment storno writes paid_at
+//   only when the invoice is or stays settled, a conditional spread.
+// - lib/salary/payslip-adjustment.ts: the manual tax and avgifter adjustment
+//   moved here from the employee route (its update(patch) moved with it) and
+//   reads the payslip through one column list shared by the preview and the
+//   approval's staleness check.
+const UNRESOLVED_CEILING = 462
 
 /**
  * Floor on statically resolved column references. Guards the guard: if a change
