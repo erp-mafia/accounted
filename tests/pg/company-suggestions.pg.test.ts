@@ -12,7 +12,9 @@ import { seedCompany, setActiveCompany } from './fixtures'
  * interrupted approval the sweep closed as unknown (20261109170400) snoozes
  * the key for 30 days. An operation type the database does not know yet raises
  * check_violation and writes nothing (the deploy-order safety the caller
- * relies on).
+ * relies on). Since 20261204052000 it also stores the title's message
+ * (p_title_i18n) beside the same Swedish title, so the approval queue says it
+ * in the viewer's language.
  */
 
 const KEY = 'enable_package:payroll'
@@ -97,6 +99,54 @@ describe('stage_company_suggestion and the decision trigger', () => {
     })
     expect(rows[0].params).toEqual({ package_id: 'payroll', source: 'suggestion', suggestion_key: KEY })
     expect(await suggestion(companyId)).toMatchObject({ state: 'open', rank: 30, pending_operation_id: result.pending_operation_id })
+  })
+
+  it('stores the title\'s message beside the same Swedish title', async () => {
+    const message = { key: 'suggest_enable_package', values: [{ sv: 'Lön', en: 'Payroll' }] }
+    const result = await runAsServiceRole(async (client) => {
+      const { rows } = await client.query<{ result: StageResult }>(
+        `SELECT public.stage_company_suggestion($1, $2, $3, 'first-employee', 30, 'enable_package', 'Slå på Lön?',
+                                                $4::jsonb, '{}'::jsonb, 'low', $5::jsonb) AS result`,
+        [companyId, userId, KEY, JSON.stringify({ package_id: 'payroll', source: 'suggestion' }), JSON.stringify(message)],
+      )
+      return rows[0].result
+    })
+    expect(result.staged).toBe(true)
+    const { rows } = await getPool().query(`SELECT title, title_i18n FROM public.pending_operations WHERE id = $1`, [
+      result.pending_operation_id,
+    ])
+    expect(rows[0]).toEqual({ title: 'Slå på Lön?', title_i18n: message })
+  })
+
+  it('stages as before for a caller that passes no message: the stored title, no title_i18n', async () => {
+    const result = await stage(companyId, userId)
+    const { rows } = await getPool().query(`SELECT title, title_i18n FROM public.pending_operations WHERE id = $1`, [
+      result.pending_operation_id,
+    ])
+    expect(rows[0]).toEqual({ title: 'Slå på Lön?', title_i18n: null })
+  })
+
+  it('has one signature, SECURITY DEFINER on its search_path, executable by service_role alone', async () => {
+    const { rows } = await getPool().query(
+      `SELECT pg_get_function_identity_arguments(p.oid) AS args, p.prosecdef, p.proconfig,
+              has_function_privilege('anon', p.oid, 'EXECUTE') AS anon,
+              has_function_privilege('authenticated', p.oid, 'EXECUTE') AS authenticated,
+              has_function_privilege('service_role', p.oid, 'EXECUTE') AS service_role
+         FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = 'public' AND p.proname = 'stage_company_suggestion'`,
+    )
+    expect(rows).toEqual([
+      {
+        args:
+          'p_company_id uuid, p_user_id uuid, p_suggestion_key text, p_detector text, p_rank integer, p_operation_type text, ' +
+          'p_title text, p_params jsonb, p_preview_data jsonb, p_risk_level text, p_title_i18n jsonb',
+        prosecdef: true,
+        proconfig: ['search_path=public'],
+        anon: false,
+        authenticated: false,
+        service_role: true,
+      },
+    ])
   })
 
   it('never stages the same suggestion twice while it is open', async () => {

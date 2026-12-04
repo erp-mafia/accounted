@@ -33,6 +33,17 @@ describe('attachStagedOperations', () => {
     expect(bare!.staged![0]!.operation_number).toBeUndefined()
   })
 
+  it('carries the stored title and its message, so the card says the title in the viewer\'s language', () => {
+    const messages = [{ role: 'assistant' as const, text: 'Klart att godkänna.' }]
+    const titleI18n = { key: 'categorize_transaction', values: ['Circle K', '689', 'SEK'] }
+
+    const [withMessage] = attachStagedOperations(messages, [op({ title_i18n: titleI18n })])
+    expect(withMessage!.staged![0]).toMatchObject({ title: 'Kontering: Circle K, 689 kr', title_i18n: titleI18n })
+
+    const [before] = attachStagedOperations(messages, [op()])
+    expect(before!.staged![0]).toMatchObject({ title: 'Kontering: Circle K, 689 kr', title_i18n: undefined })
+  })
+
   it('returns the thread untouched when nothing is pending', () => {
     const messages = [
       { role: 'user' as const, text: 'boka om' },

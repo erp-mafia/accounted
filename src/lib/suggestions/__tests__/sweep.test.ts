@@ -7,6 +7,7 @@ vi.mock('@/lib/modules/capabilities', () => ({
 }))
 
 import { createLogger } from '@/lib/logger'
+import { StagedTitle } from '@/lib/pending-operations/staged-title'
 import { runScheduledSuggestions, weekdayBucket } from '../sweep'
 import type { Detector } from '../types'
 
@@ -49,7 +50,7 @@ describe('runScheduledSuggestions', () => {
       trigger: { kind: 'schedule', cadence: 'daily' },
       subjects: () => [{ n: 1 }, { n: 2 }],
       condition: async () => true,
-      propose: (s) => ({ key: `disable_package:p${s.n}`, operationType: 'disable_package', params: { package_id: 'assets' }, title: 't', reason: 'r', rank: 10 }),
+      propose: (s) => ({ key: `disable_package:p${s.n}`, operationType: 'disable_package', params: { package_id: 'assets' }, title: new StagedTitle('t', null), reason: 'r', rank: 10 }),
     }
     const summary = await runScheduledSuggestions(mock.supabase as never, createLogger('test'), {
       now: NOW,

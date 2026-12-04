@@ -33,6 +33,7 @@ interface OperationRow {
   id: string
   operation_type: string
   title: string
+  title_i18n: unknown
   preview_data: Record<string, unknown> | null
   params: Record<string, unknown> | null
 }
@@ -61,7 +62,7 @@ export async function listOpenSuggestions(
 
     const { data: ops, error: opsError } = await supabase
       .from('pending_operations')
-      .select('id, operation_type, title, preview_data, params')
+      .select('id, operation_type, title, title_i18n, preview_data, params')
       .eq('company_id', companyId)
       .eq('status', 'pending')
       .in('operation_type', [...SUGGESTION_OPERATION_TYPES])
@@ -86,6 +87,7 @@ export async function listOpenSuggestions(
         operation_type: op.operation_type,
         package_id: typeof packageId === 'string' ? packageId : null,
         title: op.title,
+        title_i18n: op.title_i18n ?? null,
         reason: typeof reason === 'string' ? reason : null,
         created_at: s.created_at,
       })

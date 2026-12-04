@@ -112,7 +112,10 @@ describe('the proposal', () => {
     expect(proposal).toMatchObject({
       key: grantSuggestionKey('spotify'),
       operationType: 'create_grant',
-      title: 'Godkänn Spotify AB automatiskt nästa gång, upp till 200 kr?',
+      title: expect.objectContaining({
+        text: 'Godkänn Spotify AB automatiskt nästa gång, upp till 200 kr?',
+        message: { key: 'suggest_grant', values: ['Spotify AB', '200 kr'] },
+      }),
       reason: expect.stringMatching(/^Samma motpart bokad på samma sätt 5 gånger \(konto 5420, moms 25 %\)\. /),
       rank: 15,
     })
@@ -207,7 +210,10 @@ describe('the supplier-invoice suggestion (slice 2)', () => {
     expect(proposal).toMatchObject({
       key: `create_grant:supplier-${SUPPLIER}`,
       operationType: 'create_grant',
-      title: 'Godkänn Telia Sverige AB automatiskt nästa gång, upp till 1\u00a0500 kr?',
+      title: expect.objectContaining({
+        text: 'Godkänn Telia Sverige AB automatiskt nästa gång, upp till 1\u00a0500 kr?',
+        message: { key: 'suggest_grant', values: ['Telia Sverige AB', '1\u00a0500 kr'] },
+      }),
       reason: expect.stringMatching(/^Samma leverantör bokförd på samma sätt 5 gånger \(konto 6212, moms 25 %\)\. .*inklusive moms/),
       rank: 15,
     })

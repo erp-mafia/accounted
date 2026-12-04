@@ -24,6 +24,7 @@ import { OperationPreview, AccountNamesContext } from '@/components/pending-oper
 import { useAccountNamesSource } from '@/components/pending-operations/use-account-names'
 import { REJECTION_CATEGORY_LABELS } from '@/components/pending-operations/vocabulary'
 import { proposalNumberLabel } from '@/components/pending-operations/ProposalNumber'
+import { useProposalTitle } from '@/components/pending-operations/proposal-title'
 import { operationTypeFromToolName } from '@/lib/pending-operations/tool-name'
 
 // Inline approval card for an agent-staged pending_operation.
@@ -61,6 +62,11 @@ interface Props {
   operationNumber?: number | null
   riskLevel: 'low' | 'medium' | 'high'
   message: string
+  // The proposal's stored title and its message (pending_operations.title,
+  // title_i18n): the card's description, in the viewer's language. Without
+  // a title the description is `message`.
+  title?: string | null
+  titleI18n?: unknown
   toolName?: string
   // The stored pending_operations.operation_type. Preferred over deriving it
   // from toolName: hydrated cards pass it straight from the DB row, so every
@@ -100,6 +106,8 @@ export default function ApprovalCard({
   operationNumber,
   riskLevel,
   message,
+  title,
+  titleI18n,
   toolName,
   operationType,
   params,
@@ -115,6 +123,10 @@ export default function ApprovalCard({
   // Approving and rejecting are ledger writes: locked for a read-only member.
   const { canWrite, lockedTitle } = useViewerLock()
   const t = useTranslations('pending')
+  const proposalTitle = useProposalTitle()
+  // What the card is, for screen readers: the proposal's title in the
+  // viewer's language, as the approval queue shows it.
+  const description = title ? proposalTitle({ title, title_i18n: titleI18n }) : message
   // Chart names for the preview lines (same source as /pending).
   const accountNames = useAccountNamesSource()
   const [state, setState] = useState<State>('pending')
@@ -297,13 +309,14 @@ export default function ApprovalCard({
     // The server's `message` field (e.g. "Operation staged for review …
     // Open the Accounted web app to approve or reject it.") was written for
     // MCP clients without an inline approval surface. Inside the in-app
-    // chat it's redundant noise: the agent already narrated the why
-    // above the card. We keep it accessible via aria-description for
-    // screen readers but don't render it.
+    // chat it's redundant noise: the agent already narrated the why above
+    // the card. The card's description for screen readers is the
+    // proposal's title instead, and that message only when the title could
+    // not be read; neither is rendered.
     return (
       <div
         className="bg-success/9 rounded-lg px-4 py-3 text-sm"
-        aria-description={message}
+        aria-description={description}
       >
         <div className="flex items-center gap-2 font-medium">
           <CheckIcon className="h-4 w-4" /> Godkänt
@@ -331,7 +344,7 @@ export default function ApprovalCard({
     return (
       <div
         className="rounded-lg px-4 py-3 text-sm text-muted-foreground bg-control shadow-raised"
-        aria-description={message}
+        aria-description={description}
       >
         <div className="flex items-center gap-2">
           <XMarkIcon className="h-4 w-4" /> Avslaget

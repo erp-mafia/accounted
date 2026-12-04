@@ -54,6 +54,8 @@ describe('GET /api/agent/conversations/[id]', () => {
     expect(status).toBe(200)
     expect(body.data.staged_operations).toEqual([{ ...OPEN, operation_number: 128 }])
     expect(String(findCalls('pending_operations', 'select')[0]?.[0])).toContain('operation_number')
+    // The title's message, which the card says in the viewer's language.
+    expect(String(findCalls('pending_operations', 'select')[0]?.[0])).toContain('title_i18n')
   })
 
   it('returns them without a number while the column is not there yet', async () => {

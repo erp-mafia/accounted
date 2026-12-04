@@ -19,11 +19,20 @@
  * seed handler itself is one long Supabase-bound function.
  */
 
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 import {
   SANDBOX_REPRESENTATION_ACCOUNT,
   SANDBOX_REPRESENTATION_LINE,
   SANDBOX_STAGED_REPRESENTATION_NOTES,
 } from './representation'
+
+/**
+ * The demo proposals' titles: the stored Swedish text and, in title_i18n, the
+ * message the approval queue says in the viewer's language
+ * (lib/pending-operations/staged-title.ts), as every staging path writes it.
+ */
+const SUPPLIER_INVOICE_TITLE = stagedTitle('sandbox_supplier_invoice')`Registrera leverantörsfaktura, Demokafé (representation)`
+const DEPOSIT_TITLE = stagedTitle('sandbox_bank_deposit')`Bokför insättning, bankgiro`
 
 export interface SandboxPendingOperationsInput {
   userId: string
@@ -61,7 +70,8 @@ export function buildSandboxPendingOperations({
       // operation creates a NEW supplier_invoices row instead of colliding
       // with the Demokafé '88245' already booked by the seed (BFL 5 kap: each
       // affärshändelse must be recorded exactly once).
-      title: 'Registrera leverantörsfaktura, Demokafé (representation)',
+      title: SUPPLIER_INVOICE_TITLE.text,
+      title_i18n: SUPPLIER_INVOICE_TITLE.message,
       // Mirrors what gnubok_create_supplier_invoice_from_inbox would stage:
       // every field commitCreateSupplierInvoiceFromInbox requires
       // (inbox_item_id, supplier_id, supplier_invoice_number, invoice_date,
@@ -142,7 +152,8 @@ export function buildSandboxPendingOperations({
       status: 'pending',
       actor_type: 'agent_chat',
       risk_level: 'low',
-      title: 'Bokför insättning, bankgiro',
+      title: DEPOSIT_TITLE.text,
+      title_i18n: DEPOSIT_TITLE.message,
       // commitCategorizeTransaction needs a real uncategorized transaction_id
       // + a category that resolves to an account mapping. income_services →
       // 3001 (Försäljning tjänster 25%), matching the 1930 / 2611 / 3001 split

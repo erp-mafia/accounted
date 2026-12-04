@@ -54,12 +54,12 @@ export default async function ChatConversationPage({ params }: PageProps) {
       const numbered = () =>
         supabase
           .from('pending_operations')
-          .select('id, operation_number, operation_type, title, risk_level, preview_data, params, created_at')
+          .select('id, operation_number, operation_type, title, title_i18n, risk_level, preview_data, params, created_at')
       const query = withOperationNumber
         ? numbered()
         : (supabase
             .from('pending_operations')
-            .select('id, operation_type, title, risk_level, preview_data, params, created_at') as unknown as ReturnType<typeof numbered>)
+            .select('id, operation_type, title, title_i18n, risk_level, preview_data, params, created_at') as unknown as ReturnType<typeof numbered>)
       return query
         .eq('company_id', companyId)
         .eq('status', 'pending')

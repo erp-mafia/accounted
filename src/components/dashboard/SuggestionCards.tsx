@@ -9,16 +9,18 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/info-tooltip'
 import { useToast } from '@/components/ui/use-toast'
+import { useProposalTitle } from '@/components/pending-operations/proposal-title'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import type { OpenSuggestion } from '@/lib/suggestions/types'
 
 /**
  * The Förslag cards in Att göra: one per open suggestion (at most three,
  * ranked; lib/suggestions/list.ts), the same records the customer's agent
- * finds in its briefing. The question and the reason are the record's own
- * plain Swedish, as every staged operation's title is; the chrome around
- * them is translated. Each card is one line: the question with the reason
- * as its hover hint, Ja, and a menu with the two ways to say no.
+ * finds in its briefing. The question is the record's title in the viewer's
+ * language (useProposalTitle), as the approval queue shows every staged
+ * operation's; the reason is the record's own plain Swedish, and the chrome
+ * around them is translated. Each card is one line: the question with the
+ * reason as its hover hint, Ja, and a menu with the two ways to say no.
  *
  * The three answers go through the doors every staged operation has, so an
  * answer here and an answer in chat are the same decision:
@@ -52,6 +54,7 @@ export function SuggestionCards({
 }) {
   const t = useTranslations('dashboard')
   const tCommon = useTranslations('common')
+  const proposalTitle = useProposalTitle()
   const router = useRouter()
   const { toast } = useToast()
   const [busy, setBusy] = useState<{ id: string; answer: Answer } | null>(null)
@@ -122,7 +125,7 @@ export function SuggestionCards({
                       tabIndex={0}
                       className="rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
                     >
-                      {s.title}
+                      {proposalTitle(s)}
                     </span>
                   </TooltipTrigger>
                   <TooltipContent side="bottom" align="start" className="max-w-sm" data-ph-mask="">
@@ -130,7 +133,7 @@ export function SuggestionCards({
                   </TooltipContent>
                 </Tooltip>
               ) : (
-                s.title
+                proposalTitle(s)
               )}
             </p>
             <Button
@@ -167,7 +170,7 @@ export function SuggestionCards({
         title={t('suggestion_grant_confirm_title')}
         description={
           confirming
-            ? `${confirming.title} ${t(
+            ? `${proposalTitle(confirming)} ${t(
                 // A rule for a supplier's invoices (create_grant:supplier-<id>) says what it books.
                 confirming.suggestion_key.startsWith('create_grant:supplier-')
                   ? 'suggestion_grant_confirm_description_supplier'
