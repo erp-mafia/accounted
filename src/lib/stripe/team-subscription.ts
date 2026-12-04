@@ -121,26 +121,28 @@ function endCredited(stripe: Stripe, subscriptionId: string): Promise<Stripe.Sub
   return stripe.subscriptions.cancel(subscriptionId, { prorate: true, invoice_now: true })
 }
 
+/** The subscription metadata naming the company a checkout was for, until its completion has added it. */
+export const FIRST_COMPANY_KEY = 'activate_company_id'
+
 /**
- * Whether the company the subscription was bought for is still on its way:
- * the checkout names it on the subscription (metadata activate_company_id),
- * and until its completion adds it, it is a client of the byrå without the
- * byrå's choice. Stripe may deliver that completion late and out of order, so
- * this is read from the data, never from the time. A company that has left
- * the byrå, been deleted, or started to pay itself is on its way no more.
+ * Whether the company the subscription was bought for is still on its way.
+ * The checkout names it on the subscription (FIRST_COMPANY_KEY), and the
+ * completion takes the name off once it has handled it, so the name stands
+ * exactly while the completion is still to come. Stripe may deliver that
+ * late and out of order, so this is read from the data, never from the time.
+ * A company that has left the byrå, been deleted, or started to pay itself
+ * is on its way no more.
  */
 async function firstCompanyPending(db: SupabaseClient, teamId: string, sub: Stripe.Subscription): Promise<boolean> {
-  const companyId = sub.metadata?.activate_company_id
+  const companyId = sub.metadata?.[FIRST_COMPANY_KEY]
   if (!companyId || !isUuid(companyId)) return false
-  const [company, payer, own] = await Promise.all([
+  const [company, own] = await Promise.all([
     db.from('companies').select('id').eq('id', companyId).eq('team_id', teamId).is('archived_at', null).maybeSingle(),
-    db.from('byra_company_payers').select('company_id').eq('company_id', companyId).maybeSingle(),
     db.from('company_subscriptions').select('status').eq('company_id', companyId).maybeSingle(),
   ])
   if (company.error) throw new Error(`companies read failed: ${company.error.message}`)
-  if (payer.error) throw new Error(`byra_company_payers read failed: ${payer.error.message}`)
   if (own.error) throw new Error(`company_subscriptions read failed: ${own.error.message}`)
-  return company.data !== null && payer.data === null && !statusGrantsAccess((own.data as { status: string | null } | null)?.status)
+  return company.data !== null && !statusGrantsAccess((own.data as { status: string | null } | null)?.status)
 }
 
 /**
@@ -428,11 +430,18 @@ export async function handleTeamCheckoutCompleted(
     }
   }
 
+  // Handled: the company is on its way no more (firstCompanyPending). Thrown
+  // on failure, so Stripe delivers the completion again and every step after
+  // runs again, as the steps before already allow.
+  if (sub.metadata?.[FIRST_COMPANY_KEY]) await stripe.subscriptions.update(sub.id, { metadata: { [FIRST_COMPANY_KEY]: '' } })
+
   // The card entered at this checkout is the byrå's newest: it becomes the
   // customer's default, over a card an ended subscription left there.
   await moveCardToCustomer(stripe, sub, { newest: true })
   const customerId = idOf(sub.customer as Stripe.Customer | string)
-  const kept = (customerId && (await sweepDuplicates(db, stripe, teamId, customerId))) || sub
+  // Read again when nothing live is listed: the copy fetched above may
+  // predate an end since, and must not be applied as live.
+  const kept = (customerId && (await sweepDuplicates(db, stripe, teamId, customerId))) || (await stripe.subscriptions.retrieve(sub.id))
   if (kept.id !== sub.id) await moveCardToCustomer(stripe, kept)
   // The completion is when the first company joins: a subscription still
   // without one (the company left the byrå or started to pay itself while

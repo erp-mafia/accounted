@@ -3,6 +3,7 @@ import type Stripe from 'stripe'
 import { createLogger, type Logger } from '@/lib/logger'
 import { endPaidGrants, statusGrantsAccess, throwOnWriteError } from '@/lib/stripe/paid-grants'
 import {
+  FIRST_COMPANY_KEY,
   applyTeamSubscription,
   readTeamSubscription,
   syncTeamQuantity,
@@ -62,8 +63,14 @@ async function companyPaysItself(service: SupabaseClient, companyId: string): Pr
 
 async function readPayer(service: SupabaseClient, companyId: string): Promise<PayerRow | null> {
   const { data, error } = await service.from('byra_company_payers').select(PAYER_COLUMNS).eq('company_id', companyId).maybeSingle()
-  if (error) throw new Error(`byra_company_payers read failed: ${error.message}`)
+  if (error) throw Object.assign(new Error(`byra_company_payers read failed: ${error.message}`), { code: error.code })
   return (data as PayerRow | null) ?? null
+}
+
+/** The table is not there (a deploy ahead of its migration): nothing can have been chosen yet. */
+function tableMissing(err: unknown): boolean {
+  const code = (err as { code?: string } | null)?.code
+  return code === 'PGRST205' || code === '42P01'
 }
 
 /** Writes the byrå's choice for a company; answers the row's updated_at as stored, for restorePayer. Throws on a failed write. */
@@ -130,14 +137,25 @@ async function claimByraCustomer(
   stripe: Stripe,
   input: { teamId: string; teamName: string; email: string | null },
 ): Promise<string> {
-  const customer = await stripe.customers.create(
-    { name: input.teamName, metadata: { team_id: input.teamId } },
-    { idempotencyKey: `byra-customer-${input.teamId}` },
-  )
-  if (input.email && !customer.email) {
-    // Where Stripe sends the receipts until Checkout asks; a failure only leaves it for Checkout.
-    await stripe.customers.update(customer.id, { email: input.email }).catch((err) => {
-      log.warn('byrå customer email not set', { teamId: input.teamId, error: err instanceof Error ? err.message : String(err) })
+  // Only what never changes for the team goes into the keyed create: a
+  // renamed byrå or another admin asks with the same parameters. A second
+  // create sent while the first is still in flight is answered 409, and
+  // asked once more.
+  const create = () =>
+    stripe.customers.create({ metadata: { team_id: input.teamId } }, { idempotencyKey: `byra-customer-${input.teamId}` })
+  const customer = await create().catch(async (err) => {
+    if ((err as { statusCode?: number } | null)?.statusCode !== 409) throw err
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+    return create()
+  })
+  const update: Stripe.CustomerUpdateParams = {
+    ...(customer.name ? {} : { name: input.teamName }),
+    ...(input.email && !customer.email ? { email: input.email } : {}),
+  }
+  if (Object.keys(update).length > 0) {
+    // The name and where Stripe sends receipts until Checkout asks; a failure only leaves them to Checkout.
+    await stripe.customers.update(customer.id, update).catch((err) => {
+      log.warn('byrå customer name or email not set', { teamId: input.teamId, error: err instanceof Error ? err.message : String(err) })
     })
   }
   throwOnWriteError(
@@ -232,11 +250,11 @@ export async function activateByraPays(service: SupabaseClient, stripe: Stripe, 
     // team_id routes the completion to the byrå (subscription-sync.ts);
     // never company_id, which would read as a company's own subscription.
     metadata: { team_id: teamId, activate_company_id: companyId, chosen_by: userId },
-    // activate_company_id on the subscription too: until that company is
-    // added, its first company is on its way (team-subscription.ts), however
+    // The company on the subscription too: until the completion has added
+    // it, its first company is on its way (team-subscription.ts), however
     // late Stripe delivers the completion.
     subscription_data: {
-      metadata: { team_id: teamId, activate_company_id: companyId },
+      metadata: { team_id: teamId, [FIRST_COMPANY_KEY]: companyId },
       ...(trialEnd ? { trial_end: trialEnd } : {}),
     },
     locale: input.locale,
@@ -383,7 +401,14 @@ export async function readByraPayRequest(
  * does when the company's own subscription cannot be ended.
  */
 export async function releaseByraPaidCompany(service: SupabaseClient, stripe: () => Stripe, companyId: string): Promise<void> {
-  const payer = await readPayer(service, companyId)
+  let payer: PayerRow | null
+  try {
+    payer = await readPayer(service, companyId)
+  } catch (err) {
+    // A company delete never waits for byrå billing's migration.
+    if (tableMissing(err)) return
+    throw err
+  }
   if (!payer) return
   // Stripe only for a company the byrå pays for: an installation without a
   // Stripe key deletes every other company as before.

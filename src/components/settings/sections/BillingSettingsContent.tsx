@@ -330,7 +330,9 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
               : trialEndsAt
             : (byraRequest?.chargeFrom ?? trialEndsAt)
         const msToCharge = chargeFrom ? new Date(chargeFrom).getTime() - Date.now() : null
-        const chargeDeferred = msToCharge !== null && msToCharge > DEFER_THRESHOLD_MS
+        // The byrå's date is one checkout already waits for (Stripe's floor
+        // applied on the server): deferred, however near it reads here.
+        const chargeDeferred = Boolean(byraRequest?.chargeFrom) || (msToCharge !== null && msToCharge > DEFER_THRESHOLD_MS)
         const firstChargeAt = typeof d.firstChargeAt === 'string' ? d.firstChargeAt : null
         const renewsAt = typeof d.renewsAt === 'string' ? d.renewsAt : null
         // Set by the checkout success redirect. Provisioning happens via the

@@ -160,6 +160,23 @@ describe('syncTeamQuantity', () => {
     expect(cancel).toHaveBeenCalledWith('sub_team', { prorate: true, invoice_now: true })
   })
 
+  it('waits for the first company even when the byrå had asked it to pay itself before', async () => {
+    // The row says 'company' until the completion makes it 'byra'.
+    const { db } = world([{ company_id: A, team_id: TEAM, payer: 'company' }])
+    const { stripe, cancel } = stripeMock()
+    const sub = subscription({ metadata: { team_id: TEAM, activate_company_id: A } }, 1)
+    expect(await syncTeamQuantity(db, stripe, TEAM, sub)).toBe(sub)
+    expect(cancel).not.toHaveBeenCalled()
+  })
+
+  it('ends a subscription whose completion was handled and whose companies are all gone', async () => {
+    const { db } = world([])
+    const { stripe, cancel } = stripeMock()
+    // No company named: the completion took the name off.
+    await syncTeamQuantity(db, stripe, TEAM, subscription({ metadata: { team_id: TEAM } }, 1))
+    expect(cancel).toHaveBeenCalledWith('sub_team', { prorate: true, invoice_now: true })
+  })
+
   it('leaves a subscription with no company yet alone otherwise: its first company may still be on its way', async () => {
     const { db } = world([])
     const { stripe, update, cancel } = stripeMock()
@@ -344,6 +361,25 @@ describe('handleTeamCheckoutCompleted', () => {
     await expect(
       handleTeamCheckoutCompleted(db, stripe, { mode: 'subscription', subscription: 'sub_first', metadata: { team_id: TEAM, activate_company_id: A } } as unknown as Stripe.Checkout.Session),
     ).resolves.toBeUndefined()
+  })
+
+  it("takes the first company's name off the subscription once the completion has handled it", async () => {
+    const { db } = world([])
+    const { stripe, retrieve, update } = stripeMock()
+    retrieve.mockResolvedValue(subscription({ metadata: { team_id: TEAM, activate_company_id: A } }, 1))
+    await handleTeamCheckoutCompleted(db, stripe, session({ team_id: TEAM, activate_company_id: A }))
+    expect(update).toHaveBeenCalledWith('sub_team', { metadata: { activate_company_id: '' } })
+  })
+
+  it('reads the subscription again rather than apply a copy that predates its end', async () => {
+    const { db, writes } = world([])
+    const { stripe, retrieve } = stripeMock()
+    retrieve
+      .mockResolvedValueOnce(subscription({ metadata: { team_id: TEAM, activate_company_id: A } }, 1))
+      .mockResolvedValueOnce(subscription({ status: 'canceled' }, 1))
+    await handleTeamCheckoutCompleted(db, stripe, session({ team_id: TEAM, activate_company_id: A }))
+    expect(retrieve).toHaveBeenCalledTimes(2)
+    expect(writes.find((w) => w.table === 'team_subscriptions')?.row).toMatchObject({ status: 'canceled' })
   })
 
   it('makes the card entered at a new checkout the default, over the card an ended subscription left', async () => {

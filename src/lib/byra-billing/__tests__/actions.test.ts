@@ -157,8 +157,8 @@ describe('activateByraPays', () => {
     const { db, writes } = world()
     const { stripe, customersCreate, sessionsCreate } = stripeMock(null)
     expect(await activateByraPays(db, stripe, ACTIVATE)).toEqual({ ok: true, kind: 'checkout', url: 'https://checkout.stripe.test/s' })
-    // The team's alone, so two admins at once get the one customer; the person's email after.
-    expect(customersCreate).toHaveBeenCalledWith({ name: 'Byrån AB', metadata: { team_id: TEAM } }, { idempotencyKey: `byra-customer-${TEAM}` })
+    // The team's alone, so two admins at once and a renamed byrå get the one customer; name and email after.
+    expect(customersCreate).toHaveBeenCalledWith({ metadata: { team_id: TEAM } }, { idempotencyKey: `byra-customer-${TEAM}` })
     expect(writes).toContainEqual(expect.objectContaining({ table: 'team_subscriptions', row: { team_id: TEAM, stripe_customer_id: 'cus_new' } }))
     const params = (sessionsCreate.mock.calls[0] as unknown[])[0] as Record<string, unknown> & { metadata: Record<string, string>; subscription_data: Record<string, unknown> }
     expect(params).toMatchObject({
@@ -203,6 +203,14 @@ describe('activateByraPays', () => {
     expect(sessionsCreate).not.toHaveBeenCalled()
     expect(mailMock).not.toHaveBeenCalled()
     expect(writes).toEqual([])
+  })
+
+  it('asks once more when a second first activation meets the first one in flight', async () => {
+    const { db } = world()
+    const { stripe, customersCreate } = stripeMock(null)
+    customersCreate.mockRejectedValueOnce(Object.assign(new Error('idempotent request in progress'), { statusCode: 409 }))
+    expect(await activateByraPays(db, stripe, ACTIVATE)).toMatchObject({ ok: true, kind: 'checkout' })
+    expect(customersCreate).toHaveBeenCalledTimes(2)
   })
 
   it('makes the one Stripe customer of a first activation sent twice', async () => {
@@ -397,5 +405,21 @@ describe('releaseByraPaidCompany', () => {
     await releaseByraPaidCompany(db, () => mock.stripe, B)
     expect(writes).toContainEqual(expect.objectContaining({ table: 'byra_company_payers', method: 'delete' }))
     expect(mock.update).toHaveBeenCalledWith('sub_team', { items: [{ id: 'si_byra', quantity: 1 }], proration_behavior: 'create_prorations' })
+  })
+})
+
+describe('releaseByraPaidCompany before the migration', () => {
+  it('deletes the company as before when the table is not there yet', async () => {
+    const { createTableMockSupabase } = await import('@/tests/helpers')
+    const db = createTableMockSupabase({ byra_company_payers: { data: null, error: { code: 'PGRST205', message: 'not in the schema cache' } } })
+    const stripeFactory = vi.fn()
+    await expect(releaseByraPaidCompany(db.supabase as unknown as SupabaseClient, stripeFactory, A)).resolves.toBeUndefined()
+    expect(stripeFactory).not.toHaveBeenCalled()
+  })
+
+  it('stops the delete on any other read failure', async () => {
+    const { createTableMockSupabase } = await import('@/tests/helpers')
+    const db = createTableMockSupabase({ byra_company_payers: { data: null, error: { code: '57014', message: 'statement timeout' } } })
+    await expect(releaseByraPaidCompany(db.supabase as unknown as SupabaseClient, vi.fn(), A)).rejects.toThrow(/byra_company_payers read failed/)
   })
 })
