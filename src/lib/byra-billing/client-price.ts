@@ -22,8 +22,11 @@ export interface ByraClientPrice {
 }
 
 /**
- * Whether the company's team is a byrå. Throws on a failed read: a checkout
- * never falls back to the list price because a read failed.
+ * Whether the company's team is a byrå. Only Accounted makes one: a user
+ * session can neither create a team of kind 'byra' nor change a team's kind
+ * (enforce_team_kind_ops_only_on_insert, enforce_team_kind_ops_only). Throws
+ * on a failed read: a checkout never falls back to the list price because a
+ * read failed.
  */
 async function isByraClient(service: SupabaseClient, companyId: string): Promise<boolean> {
   const { data: company, error } = await service.from('companies').select('team_id').eq('id', companyId).maybeSingle()
