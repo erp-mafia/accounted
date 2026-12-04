@@ -24,6 +24,12 @@
  *    operation_type and only exists where the op's params identify a target
  *    row whose posted state is observable (see findPostedEvidence).
  *
+ *  - A batch of independent links cut off part way (reconciliation_match:
+ *    the executor links its pairs one after another in one request) with
+ *    some pairs linked and some not goes to terminal 'failed_partial', with
+ *    how many are linked and the pairs that are not. Calling it 'unknown'
+ *    said nothing posted while most of the batch had.
+ *
  *  - Rows with no detectable evidence go to terminal 'unknown'. NEVER back to
  *    'pending': re-executing could duplicate side-effects that posted without
  *    leaving a detectable trace (sent emails, journal entries not referenced
@@ -41,7 +47,9 @@
  * needs no action (side-effects verified present): a warning.
  * outcome='unknown' means side-effects could not be verified: check the
  * entities named in params and do not re-stage until that check is complete.
- * That one needs a person, so it is an error (once: the row is terminal).
+ * outcome='failed_partial' names in result_data what is done and what is
+ * not; the rest is staged again. Both need a person, so they are errors
+ * (once: the row is terminal).
  *
  * Callers: the attest mail cron every 5 minutes, so a stuck row (which is in
  * none of the Godkänn / Avvisa tabs) is resolved within about 20 minutes
@@ -53,6 +61,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger, type Logger } from '@/lib/logger'
+import { readStagedPairsLinked, stagedMatchPairs } from '@/lib/reconciliation/approval-batch'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 
 /**
@@ -79,10 +88,24 @@ export type PostedEvidence =
   | 'transaction_booked'
   | 'transaction_linked_to_target_entry'
   | 'invoice_payment_recorded'
+  | 'reconciliation_pairs_linked'
+
+/**
+ * Some of an operation's side-effects observed, some not: the row goes to
+ * 'failed_partial' with `message` (what the approval did and what is left)
+ * and `detail` beside the evidence in result_data.recovery.
+ */
+export interface PartialEvidence {
+  evidence: 'reconciliation_pairs_partly_linked'
+  message: string
+  detail: Record<string, unknown>
+}
 
 export interface RecoverySummary {
   scanned: number
   committed: number
+  /** Rows finalized as 'failed_partial': some side-effects present, some not. */
+  partial: number
   unknown: number
   /** Probe errors + lost CAS races: rows left for the next run. */
   skipped: number
@@ -110,6 +133,9 @@ export interface RecoverySummary {
  *  - match_transaction_invoice: an invoice_payments row exists for the exact
  *    (transaction, invoice) pair from params (unique index guarantees the
  *    pair is only ever written by a match).
+ *  - reconciliation_match: every staged pair stands linked as staged
+ *    (readStagedPairsLinked). Some of them, and the batch was cut off part
+ *    way: PartialEvidence naming the pairs that are not. None: null.
  *
  * Everything else returns null by design: create_* ops don't know the id of
  * the row they would have created, and state-flag types (period locks,
@@ -120,7 +146,7 @@ export interface RecoverySummary {
 export async function findPostedEvidence(
   supabase: SupabaseClient,
   row: StuckCommittingRow,
-): Promise<PostedEvidence | null> {
+): Promise<PostedEvidence | PartialEvidence | null> {
   const params = row.params ?? {}
 
   switch (row.operation_type) {
@@ -178,26 +204,69 @@ export async function findPostedEvidence(
       return data ? 'invoice_payment_recorded' : null
     }
 
+    case 'reconciliation_match': {
+      const accountKey = params.account_key
+      const pairs = stagedMatchPairs(params.pairs)
+      if (typeof accountKey !== 'string' || !pairs) return null
+      const read = await readStagedPairsLinked(supabase, row.company_id, accountKey, pairs)
+      if (!read) return null
+      const open = pairs.filter((_, index) => !read.linked[index])
+      if (open.length === 0) return 'reconciliation_pairs_linked'
+      if (!read.any) return null
+      const linkedCount = pairs.length - open.length
+      return {
+        evidence: 'reconciliation_pairs_partly_linked',
+        message:
+          `The approval was cut off part way: ${linkedCount} of the ${pairs.length} pairs stand linked. ` +
+          `The other ${open.length} are not linked as staged (recovery.open_pairs): stage what is still open again, ` +
+          'gnubok_reconcile_match with use_proposals: true proposes it.',
+        detail: {
+          account_key: accountKey,
+          pair_count: pairs.length,
+          linked_pair_count: linkedCount,
+          open_pairs: open,
+        },
+      }
+    }
+
     default:
       return null
   }
 }
 
+/** The evidence as result_data and the log line name it. */
+function evidenceLabel(evidence: PostedEvidence | PartialEvidence | null): string | null {
+  return evidence !== null && typeof evidence === 'object' ? evidence.evidence : evidence
+}
+
 /** Pure builder for the terminal update payload, pinned by unit and pg tests. */
 export function buildRecoveryUpdate(
   row: StuckCommittingRow,
-  evidence: PostedEvidence | null,
+  evidence: PostedEvidence | PartialEvidence | null,
   sweptAtIso: string,
 ): {
-  status: 'committed' | 'unknown'
+  status: 'committed' | 'failed_partial' | 'unknown'
   resolved_at: string
   result_data: Record<string, unknown>
 } {
   const recovery = {
     reason: 'stuck_committing',
-    evidence,
+    evidence: evidenceLabel(evidence),
     stuck_since: row.updated_at,
     swept_at: sweptAtIso,
+  }
+  if (evidence !== null && typeof evidence === 'object') {
+    // The dispatcher's failed_partial shape: `error` is what an approval
+    // answers for the row (MCP, v1), the rest is the sweep's record.
+    return {
+      status: 'failed_partial',
+      resolved_at: sweptAtIso,
+      result_data: {
+        error: evidence.message,
+        reason: 'stuck_committing',
+        recovery: { ...recovery, ...evidence.detail },
+      },
+    }
   }
   if (evidence) {
     return {
@@ -258,6 +327,7 @@ export async function recoverStuckCommittingOperations(
   const summary: RecoverySummary = {
     scanned: stuck.length,
     committed: 0,
+    partial: 0,
     unknown: 0,
     skipped: 0,
   }
@@ -271,7 +341,7 @@ export async function recoverStuckCommittingOperations(
       ageMinutes: Math.round((now.getTime() - new Date(row.updated_at).getTime()) / 60_000),
     }
 
-    let evidence: PostedEvidence | null
+    let evidence: PostedEvidence | PartialEvidence | null
     try {
       evidence = await findPostedEvidence(supabase, row)
     } catch (err) {
@@ -308,11 +378,12 @@ export async function recoverStuckCommittingOperations(
     }
 
     if (update.status === 'committed') summary.committed++
+    else if (update.status === 'failed_partial') summary.partial++
     else summary.unknown++
 
-    const line = { ...baseCtx, outcome: update.status, evidence }
-    if (update.status === 'unknown') log.error('pending_op_recovery', line)
-    else log.warn('pending_op_recovery', line)
+    const line = { ...baseCtx, outcome: update.status, evidence: evidenceLabel(evidence) }
+    if (update.status === 'committed') log.warn('pending_op_recovery', line)
+    else log.error('pending_op_recovery', line)
   }
 
   return summary

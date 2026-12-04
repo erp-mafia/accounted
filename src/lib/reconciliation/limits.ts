@@ -53,6 +53,16 @@ export const MAX_BATCH_ROT_RUT_PAYOUTS = 10
 export const MAX_BATCH_ROT_RUT_PAYOUT_LINES = 200
 
 /**
+ * Most pairs one links request names (the dashboard, v1 and MCP doors), and
+ * most links one staged reconciliation_match built from the proposals holds
+ * (lib/reconciliation/approval-batch.ts). An approval links its pairs one
+ * after another inside one request, which the platform stops at the route's
+ * maxDuration: an approval cut off there linked the first pairs and left the
+ * rest, so a batch must be one the approval finishes.
+ */
+export const MAX_LINK_REQUEST_PAIRS = 200
+
+/**
  * Most verifikat ids one links request may name across all its pairs: the
  * bound that 200 pairs of at most 50 verifikat gave before the split cap
  * rose, kept so a larger split does not make the whole request, and the
