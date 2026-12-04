@@ -6,6 +6,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { Switch } from '@/components/ui/switch'
 import { useToast } from '@/components/ui/use-toast'
 import { SettingsLoadError } from '@/components/settings/SettingsLoadError'
+import { AgentQuestionsRow, type AgentQuestionsAnswer } from '@/components/settings/AgentQuestionsRow'
 import { SettingsGroup, SettingsRow, SettingsSectionHeader } from '@/components/settings/SettingsRows'
 import { useCompany } from '@/contexts/CompanyContext'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
@@ -15,9 +16,17 @@ import { DATA_CHOICES, type CompanyDataChoices, type DataChoice } from '@/lib/le
  * Kopplingar → Datadelning och AI: three company switches, each saved
  * the moment it moves (PATCH /api/settings/data-sharing), each change a dated
  * line in behandlingshistorik. Owners and admins switch; everyone else sees
- * the same states read-only.
+ * the same states read-only. Where the question list is switched on, a
+ * fourth row: whether the agent may ask the company (AgentQuestionsRow).
  */
-export function DataSharingSettingsContent({ initialChoices }: { initialChoices: CompanyDataChoices | null }) {
+export function DataSharingSettingsContent({
+  initialChoices,
+  agentQuestions = null,
+}: {
+  initialChoices: CompanyDataChoices | null
+  /** The company's answer to the agent's questions; null leaves the row out. */
+  agentQuestions?: AgentQuestionsAnswer | null
+}) {
   const t = useTranslations('settings_data_sharing')
   const locale = useLocale() as ErrorLocale
   const router = useRouter()
@@ -77,6 +86,7 @@ export function DataSharingSettingsContent({ initialChoices }: { initialChoices:
             />
           </SettingsRow>
         ))}
+        {agentQuestions && <AgentQuestionsRow initial={agentQuestions} canSwitch={canSwitch} />}
       </SettingsGroup>
     </div>
   )

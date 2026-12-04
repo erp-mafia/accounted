@@ -166,11 +166,12 @@ describe('GET /link', () => {
       vi.mocked(createServiceClient).mockReturnValue(serviceMock.supabase as never)
     }
 
-    it('says the questions are off, and that the list reaches the person through a company they keep the books of', async () => {
+    it('says the questions are off, and that the list reaches the person through a company they keep the books of that said yes', async () => {
       vi.stubEnv('COMPANY_QUESTIONS_COMPANY_IDS', LIST_COMPANY)
       const userMock = createQueuedMockSupabase()
       userMock.enqueue({ data: linkRow('2026-11-19T00:00:00Z') })
       userMock.enqueue({ data: [{ company_id: LIST_COMPANY, role: 'owner', companies: { name: 'A AB' } }] }) // memberships
+      userMock.enqueue({ data: [{ company_id: LIST_COMPANY }] }) // the company said yes to the agent's questions
       serviceReads()
 
       const response = await route.handler(request('/link', 'GET'), makeCtx(userMock.supabase))
@@ -181,6 +182,21 @@ describe('GET /link', () => {
       expect(userMock.findCall('whatsapp_phone_links', 'select')?.[0]).toContain('questions_off_at')
       // The memberships read is the caller's own, through the user-scoped client.
       expect(userMock.findCalls('company_members', 'eq')).toContainEqual(['user_id', 'user-1'])
+    })
+
+    it('says the list does not reach the person through a company that has not said yes to the agent\'s questions', async () => {
+      vi.stubEnv('COMPANY_QUESTIONS_COMPANY_IDS', LIST_COMPANY)
+      const userMock = createQueuedMockSupabase()
+      userMock.enqueue({ data: linkRow(null) })
+      userMock.enqueue({ data: [{ company_id: LIST_COMPANY, role: 'owner', companies: { name: 'A AB' } }] }) // memberships
+      userMock.enqueue({ data: [] }) // no yes
+      serviceReads()
+
+      const response = await route.handler(request('/link', 'GET'), makeCtx(userMock.supabase))
+      const { data } = (await response.json()) as { data: { questionListOn: boolean } }
+
+      expect(data.questionListOn).toBe(false)
+      expect(userMock.findCalls('company_settings', 'eq')).toContainEqual(['agent_questions_allowed', true])
     })
 
     it('says the list does not reach the person, without reading the memberships, while it is on for nobody', async () => {

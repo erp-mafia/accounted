@@ -21607,7 +21607,13 @@
     "pooling_off_toast": "Företaget delar inte längre anonyma mönster",
     "contribution_on_toast": "Tack, företaget bidrar med innehåll",
     "contribution_off_toast": "Företaget bidrar inte längre med innehåll",
-    "save_failed": "Det gick inte att spara valet"
+    "save_failed": "Det gick inte att spara valet",
+    "agent_questions_label": "Frågor från agenten",
+    "agent_questions_help": "Agenten läser bokföringen och frågar i appen och på WhatsApp när något är oklart. Svaren sparas på bolaget.",
+    "agent_questions_yes_by": "Ja av {name}, {date}",
+    "agent_questions_no_by": "Nej av {name}, {date}",
+    "agent_questions_yes_on": "Ja, {date}",
+    "agent_questions_no_on": "Nej, {date}"
   },
   "signing_page": {
     "meta_title": "Signera dokument",
@@ -23528,6 +23534,11 @@
     "when_now": "Nu",
     "rutin_title": "Att godkänna",
     "rutin_show_all": "Granska förslagen",
+    "agent_questions_title": "Ska agenten fråga när något är oklart?",
+    "agent_questions_why": "Den läser bokföringen och frågar här och på WhatsApp. Svaren sparas på bolaget.",
+    "agent_questions_yes": "Ja, fråga",
+    "agent_questions_not_now": "Inte nu",
+    "agent_questions_not_now_failed": "Det gick inte att spara. Försök igen.",
     "foot_label": "Mer i Att göra",
     "foot_done": "Gjort",
     "start_with": "Börja med {name}",

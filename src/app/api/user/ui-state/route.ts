@@ -90,6 +90,12 @@ const BodySchema = z
     hem_questions_passed: z
       .record(z.string().uuid(), z.string().datetime())
       .optional(),
+    // Hem's ask whether the agent may ask the company, put off by this
+    // person ("Inte nu"), per company: companyId -> ISO timestamp. Merged per
+    // key like first_thing_closed. The company's answer is not touched.
+    agent_questions_not_now: z
+      .record(z.string().uuid(), z.string().datetime())
+      .optional(),
     // One-time Discord invite card: when it was closed or used. Plain
     // top-level value, so the default spread below replaces it.
     discord_invite_dismissed_at: z.string().datetime().optional(),
@@ -182,6 +188,9 @@ export async function POST(request: Request) {
       : {}),
     ...(patch.hem_questions_passed
       ? { hem_questions_passed: { ...current.hem_questions_passed, ...patch.hem_questions_passed } }
+      : {}),
+    ...(patch.agent_questions_not_now
+      ? { agent_questions_not_now: { ...current.agent_questions_not_now, ...patch.agent_questions_not_now } }
       : {}),
     ...(patch.setup_skipped
       ? { setup_skipped: { ...current.setup_skipped, ...patch.setup_skipped } }
