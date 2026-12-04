@@ -31,6 +31,7 @@ import {
   readCustomerRecord,
 } from '@/lib/customers/customer-record'
 import { updateCustomer } from '@/lib/customers/customer-commands'
+import { archiveCustomer } from '@/lib/customers/archive'
 import { maskCustomerRow } from '@/lib/customers/protect-personal-number'
 import { effectiveInvoiceStatus, filterOwedInvoices, type OverdueInvoiceInput } from '@/lib/invoices/overdue'
 import { v1OutcomeResponse } from '@/lib/operations/v1'
@@ -324,6 +325,7 @@ registerEndpoint({
   pitfalls: [
     'Idempotency-Key is mandatory.',
     'A customer who still owes on an invoice (sent / partially_paid / overdue with an amount remaining) cannot be archived: returns 409 CUSTOMER_HAS_INVOICES. Credit notes and fully credited invoices do not count. Issue a kreditfaktura first if you need to close the relationship cleanly. This protects ML 17 kap 24§: the customer record is the canonical source of buyer name/address for invoice reissuance.',
+    'A customer still billed on its own cannot be archived either: an active recurring invoice schedule returns 409 CUSTOMER_HAS_ACTIVE_RECURRING_INVOICES (pause it first), an active autogiro mandate 409 CUSTOMER_HAS_ACTIVE_AUTOGIRO_MANDATE (cancel it first).',
     '204 No Content is returned on success: there is no response body to parse.',
   ],
   example: {
@@ -351,32 +353,43 @@ export const DELETE = withApiV1<{ params: Promise<{ companyId: string; id: strin
     }
     const customerId = idParse.data
 
-    // Pre-flight: check for open invoices BEFORE archiving. Preserves the
-    // canonical buyer record per ML 17 kap 24§: an open invoice points at
-    // this customer for its statutory name/address fields. Open is what the
-    // customer still owes (filterOwedInvoices), the same rows ?expand=invoices
-    // lists: an issued credit note keeps status 'sent' but owes nothing, and
-    // the original it fully credits is 'credited' (PH 226).
-    const { count: openInvoiceCount, error: openErr } = await filterOwedInvoices(
-      ctx.supabase
-        .from('invoices')
-        .select('id', { count: 'exact', head: true })
-        .eq('company_id', ctx.companyId!)
-        .eq('customer_id', customerId),
-    )
-
-    if (openErr) {
-      return v1ErrorResponse(openErr, ctx.log, { requestId: ctx.requestId })
-    }
-    if ((openInvoiceCount ?? 0) > 0) {
-      return v1ErrorResponseFromCode('CUSTOMER_HAS_INVOICES', ctx.log, {
+    // One rule with Arkivera on the customer card (lib/customers/archive.ts):
+    // a customer who still owes on an invoice is not archived (ML 17 kap
+    // 24§: an open invoice points at this customer for its buyer fields).
+    // Owed is filterOwedInvoices: an issued credit note keeps status 'sent'
+    // but owes nothing, and the original it fully credits is 'credited'.
+    const outcome = await archiveCustomer(ctx.supabase, ctx.companyId!, customerId, { dryRun: ctx.dryRun })
+    if (!outcome.ok) {
+      if (outcome.code === 'DB_ERROR') {
+        return v1ErrorResponse(outcome.error, ctx.log, { requestId: ctx.requestId })
+      }
+      if (outcome.code === 'CUSTOMER_HAS_INVOICES') {
+        return v1ErrorResponseFromCode('CUSTOMER_HAS_INVOICES', ctx.log, {
+          requestId: ctx.requestId,
+          details: { open_invoice_count: outcome.openInvoiceCount },
+        })
+      }
+      if (outcome.code === 'CUSTOMER_HAS_ACTIVE_RECURRING_INVOICES') {
+        return v1ErrorResponseFromCode(outcome.code, ctx.log, {
+          requestId: ctx.requestId,
+          details: { active_recurring_schedule_count: outcome.activeScheduleCount },
+        })
+      }
+      if (outcome.code === 'CUSTOMER_HAS_ACTIVE_AUTOGIRO_MANDATE') {
+        return v1ErrorResponseFromCode(outcome.code, ctx.log, {
+          requestId: ctx.requestId,
+          details: { active_mandate_count: outcome.activeMandateCount },
+        })
+      }
+      ctx.log.warn('customers.delete: not found', { customerId, companyId: ctx.companyId })
+      return v1ErrorResponseFromCode('NOT_FOUND', ctx.log, {
         requestId: ctx.requestId,
-        details: { open_invoice_count: openInvoiceCount },
+        details: { resource: 'customer' },
       })
     }
 
     // Dry-run: confirm the customer exists. No state change.
-    if (ctx.dryRun) {
+    if (outcome.dryRun) {
       const { data: current, error: fetchErr } = await ctx.supabase
         .from('customers')
         .select(CUSTOMER_DETAIL_COLUMNS)
@@ -399,25 +412,6 @@ export const DELETE = withApiV1<{ params: Promise<{ companyId: string; id: strin
         maskCustomerRow({ ...(current as Record<string, unknown> & { personal_number?: string | null }), archived_at: new Date().toISOString() }),
         { requestId: ctx.requestId, log: ctx.log },
       )
-    }
-
-    const { data, error } = await ctx.supabase
-      .from('customers')
-      .update({ archived_at: new Date().toISOString() })
-      .eq('company_id', ctx.companyId!)
-      .eq('id', customerId)
-      .select('id')
-      .maybeSingle()
-
-    if (error) {
-      return v1ErrorResponse(error, ctx.log, { requestId: ctx.requestId })
-    }
-    if (!data) {
-      ctx.log.warn('customers.delete: not found', { customerId, companyId: ctx.companyId })
-      return v1ErrorResponseFromCode('NOT_FOUND', ctx.log, {
-        requestId: ctx.requestId,
-        details: { resource: 'customer' },
-      })
     }
 
     return noContent({ requestId: ctx.requestId })

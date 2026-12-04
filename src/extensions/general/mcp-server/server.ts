@@ -14194,7 +14194,9 @@ export const tools: McpTool[] = [
       const listColumns =
         // is_self_billed: a självfaktura the company issued in the
         // supplier's name, numbered from its own series (crm#1367).
-        'id, supplier_id, supplier_invoice_number, invoice_date, due_date, status, approved_at, bank_entered_at, auto_debit, total, total_sek, currency, vat_treatment, remaining_amount, is_credit_note, is_self_billed, self_billing_number, default_dimensions, ' +
+        // notes: the free note a person or an agent wrote on the invoice
+        // ("this is a payment reminder"), read here so it is seen in the list.
+        'id, supplier_id, supplier_invoice_number, invoice_date, due_date, status, approved_at, bank_entered_at, auto_debit, total, total_sek, currency, vat_treatment, remaining_amount, is_credit_note, is_self_billed, self_billing_number, default_dimensions, notes, ' +
         `${STATED_PAYEE_COLUMNS}, supplier:suppliers(id, name, ${CARD_PAYEE_COLUMNS})`
       const listQuery = () => {
         let query = supabase

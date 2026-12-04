@@ -162,6 +162,9 @@ export const INVOICER_ROUTES: Readonly<Record<string, InvoicerRouteAccess>> = {
   'GET /api/customers/[id]': 'session',
   'PATCH /api/customers/[id]': 'scoped',
   'DELETE /api/customers/[id]': 'scoped',
+  // Arkivera and Återställ on the customer card, as the role edits and deletes it.
+  'POST /api/customers/[id]/archive': 'scoped',
+  'DELETE /api/customers/[id]/archive': 'scoped',
   'GET /api/articles': 'session',
   'POST /api/articles': 'scoped',
   'GET /api/articles/[id]': 'session',

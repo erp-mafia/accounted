@@ -83,6 +83,8 @@ export function documentTitle(input: { docType: string | null; fileName: string;
       return ['Styrelseprotokoll', settled(p, 'meeting_date')].filter(Boolean).join(' ')
     case 'minutes.agm':
       return [settled(p, 'meeting_kind') === 'extra' ? 'Extra bolagsstämma' : 'Bolagsstämma', settled(p, 'meeting_date')].filter(Boolean).join(' ')
+    case 'share_register':
+      return 'Aktiebok'
     case 'share_subscription_list':
       return ['Teckningslista', settled(p, 'decision_date')].filter(Boolean).join(' ')
     case 'annual_report': {
@@ -149,6 +151,7 @@ export function documentDate(docType: string | null, payload: Payload | null): s
     'decision.skatteverket': ['decision_date'],
     'minutes.board': ['meeting_date'],
     'minutes.agm': ['meeting_date'],
+    share_register: ['as_of_date'],
     share_subscription_list: ['decision_date'],
     annual_report: ['signed_on', 'fiscal_year_end'],
   }

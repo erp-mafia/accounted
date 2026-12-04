@@ -314,6 +314,20 @@ export const SCHEMAS: Record<string, ExtractionSchemaDef> = {
       { name: 'signed_on', kind: 'date', description: 'Date the minutes were signed, YYYY-MM-DD.' },
     ],
   },
+  share_register: {
+    schemaType: 'share_register',
+    version: 1,
+    subject: 'a share register (aktiebok) or an extract of one',
+    keywords: ['aktiebok', 'aktieägare', 'aktienummer', 'antal aktier', 'aktieslag', 'förbehåll', 'aktiebrev', 'avstämningsbolag'],
+    fields: [
+      ...party('company', 'company whose shares the register lists'),
+      { name: 'as_of_date', kind: 'date', description: 'Date the register or extract states the holdings at, YYYY-MM-DD.', required: true },
+      { name: 'total_shares', kind: 'int', description: 'Total number of shares in the company, if stated.' },
+      { name: 'share_classes', kind: 'prose', description: 'Share classes with their number of shares and votes per share, when there is more than one class.' },
+      { name: 'holders', kind: 'prose', description: 'Each shareholder with the number of shares and the share numbers held, separated by semicolons.', required: true },
+      { name: 'reservations', kind: 'prose', description: 'Förbehåll noted in the register (hembud, förköp, samtycke), if any.' },
+    ],
+  },
   share_subscription_list: {
     schemaType: 'share_subscription_list',
     version: 1,
