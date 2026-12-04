@@ -28,10 +28,11 @@
  *     user's session also redirects first (redirectInvoicerOffPage in the
  *     dashboard's request-context.ts).
  *   - API keys and MCP: only INVOICER_API_SCOPES (with-api-v1 company gate,
- *     MCP company routing, the portfolio scope). Inside those scopes the
- *     v1 gate also refuses the operations of INVOICER_API_OPERATION_ROUTES,
- *     whose dashboard routes are outside INVOICER_ROUTES
- *     (roleAllowsApiOperation).
+ *     MCP company routing, the portfolio scope). Inside those scopes a door
+ *     that does what a route outside INVOICER_ROUTES does is refused too:
+ *     the v1 operations of INVOICER_API_OPERATION_ROUTES, the inputs of
+ *     INVOICER_API_INPUT_ROUTES and the MCP tools that run on the call
+ *     (roleAllowsMcpTool).
  *
  * Pure data and matchers, no server imports: the menu bundles it.
  * __tests__/invoicer-role.test.ts pins every list, so a route or page joins
@@ -205,9 +206,8 @@ export function roleReachesRoute(role: string | null | undefined, route: string)
 /**
  * v1 operations inside INVOICER_API_SCOPES that do what a dashboard route
  * does, each with that route. INVOICER_ROUTES holds none of them, so the
- * role does none of this in the app: registering a payment, booking, the
- * underlag around the invoice, makulering of a quote or proforma, a
- * collected payment and a set-off.
+ * role does none of this in the app. A generated MCP tool is its
+ * operation's: refused where it runs on the call (a read), staged otherwise.
  */
 export const INVOICER_API_OPERATION_ROUTES: Readonly<Record<string, string>> = {
   // Debit the bank, credit 1510 (or the sale itself, kontantmetoden).
@@ -215,11 +215,28 @@ export const INVOICER_API_OPERATION_ROUTES: Readonly<Record<string, string>> = {
   // The deferred Bokför step of an invoice sent without its verifikat.
   'invoices.book': 'POST /api/invoices/[id]/book',
   'invoices.bulk-book': 'POST /api/invoices/bulk-book',
+  // The document archive around the invoice.
+  'invoices.underlag.list': 'GET /api/invoices/[id]/underlag',
   'invoices.underlag.attach': 'POST /api/invoices/[id]/underlag',
   'invoices.underlag.detach': 'DELETE /api/invoices/[id]/underlag/[documentId]',
   // Makulerar a quote or a proforma invoice.
   'invoices.cancel': 'POST /api/invoices/[id]/cancel',
-  // A payment the collection agency took in for the invoice.
+  // Peppol: the invoice's readiness, its deliveries and sending it there.
+  'invoices.peppol-readiness': 'GET /api/invoices/[id]/peppol',
+  'invoices.peppol-deliveries': 'GET /api/invoices/[id]/peppol/deliveries',
+  'invoices.send-peppol': 'POST /api/invoices/[id]/peppol/send',
+  'invoices.late-payment-interest.get': 'GET /api/invoices/late-payment-interest',
+  'recurring-invoice-schedules.list': 'GET /api/invoices/recurring',
+  'recurring-invoice-schedules.create': 'POST /api/invoices/recurring',
+  'recurring-invoice-schedules.update': 'PATCH /api/invoices/recurring/[id]',
+  'customers.merge': 'POST /api/customers/merge',
+  'customers.merge.undo': 'POST /api/customers/merge/undo',
+  // Inkasso: the cases, their actions and what the agency took in.
+  'collections.candidates.list': 'GET /api/collections/candidates',
+  'collections.cases.get': 'GET /api/invoices/[id]/collection',
+  'collections.cases.open': 'POST /api/invoices/[id]/collection',
+  'collections.cases.action': 'POST /api/invoices/[id]/collection/actions',
+  'collections.settlements.list': 'GET /api/collections/settlements',
   'collections.payments.book': 'POST /api/collections/payments/[id]/book',
   // Settles the invoice against a supplier invoice of the same party.
   'invoices.setoff.book': 'POST /api/parties/[id]/setoffs',
@@ -241,11 +258,81 @@ export function roleAllowsApiOperation(role: string | null | undefined, operatio
 }
 
 /**
- * The dashboard route that registers a self-billing invoice the company
- * received (mottagen självfaktura, booked at once): what v1 invoices.create
- * does with is_self_billed, which asks roleReachesRoute for it.
+ * Inputs of v1 operations the role keeps that do what a dashboard route the
+ * role does not reach does: the operation stays the role's, a call carrying
+ * the input (set, not null or false) is that route's.
  */
-export const SELF_BILLED_SALE_ROUTE = 'POST /api/invoices/self-billed'
+export const INVOICER_API_INPUT_ROUTES: Readonly<Record<string, { input: string; route: string }>> = {
+  // A received självfaktura, booked at once.
+  'invoices.create': { input: 'is_self_billed', route: 'POST /api/invoices/self-billed' },
+  // An existing verifikat as the credit note's refund: the payment row
+  // link-to-voucher records for an invoice.
+  'invoices.link-credit-note': { input: 'journal_entry_id', route: 'POST /api/invoices/[id]/link-to-voucher' },
+  // Archived documents linked to the invoice and mailed with it.
+  'invoices.send': { input: 'attachment_document_ids', route: 'POST /api/invoices/[id]/attachments' },
+}
+
+/**
+ * May a membership with this role make this call with these inputs
+ * (INVOICER_API_INPUT_ROUTES)? An input counts once it is set: not missing,
+ * null, false or an empty list.
+ */
+export function roleAllowsApiInput(
+  role: string | null | undefined,
+  operation: string,
+  input: Readonly<Record<string, unknown>>,
+): boolean {
+  if (!Object.hasOwn(INVOICER_API_INPUT_ROUTES, operation)) return true
+  const { input: field, route } = INVOICER_API_INPUT_ROUTES[operation]
+  const value = input[field]
+  if (value === undefined || value === null || value === false) return true
+  if (Array.isArray(value) && value.length === 0) return true
+  return roleReachesRoute(role, route)
+}
+
+/**
+ * Hand-written MCP tools inside INVOICER_API_SCOPES that run on the call
+ * and do what a dashboard route does, each with that route. A generated
+ * tool is its operation's (INVOICER_API_OPERATION_ROUTES).
+ */
+export const INVOICER_MCP_TOOL_ROUTES: Readonly<Record<string, string>> = {
+  // The party behind a customer or supplier, with what the ledger has seen.
+  gnubok_get_party: 'GET /api/parties/[id]',
+  // Posted verifikat that could be the invoice's payment.
+  gnubok_find_voucher_candidates_for_invoice: 'GET /api/invoices/[id]/voucher-candidates',
+  // ROT/RUT begäran om utbetalning and Skatteverket's beslut.
+  gnubok_list_rot_rut_payout_requests: 'GET /api/rot-rut/payout-requests',
+  gnubok_generate_rot_rut_file: 'POST /api/rot-rut/payout-file',
+  gnubok_import_rot_rut_beslut: 'POST /api/rot-rut/beslut/import',
+}
+
+/**
+ * May a membership with this role call this MCP tool? A tool that stages
+ * may: what it stages is approved by someone the invoicing role is not (no
+ * approval route, no pending_operations scope). One that runs on the call
+ * is the role's only where it reaches the tool's dashboard route: its
+ * operation's (roleAllowsApiOperation) or its own (INVOICER_MCP_TOOL_ROUTES).
+ */
+export function roleAllowsMcpTool(
+  role: string | null | undefined,
+  tool: { name: string; operation?: string; stages: boolean },
+): boolean {
+  if (tool.stages) return true
+  if (tool.operation !== undefined && !roleAllowsApiOperation(role, tool.operation)) return false
+  if (!Object.hasOwn(INVOICER_MCP_TOOL_ROUTES, tool.name)) return true
+  return roleReachesRoute(role, INVOICER_MCP_TOOL_ROUTES[tool.name])
+}
+
+/**
+ * May a membership with this role read the MCP data resources
+ * (Accounted://recent-activity, ledger/context, attention, arkiv/*, the
+ * company context, ...)? They read the books, the bank, the archive and the
+ * company's state, which no route of INVOICER_ROUTES serves, so an invoicer
+ * reads none of them.
+ */
+export function roleReadsMcpResources(role: string | null | undefined): boolean {
+  return !isInvoicerRole(role)
+}
 
 /** Where an invoicer lands, and where a page outside INVOICER_PAGES sends them. */
 export const INVOICER_HOME = '/invoices'

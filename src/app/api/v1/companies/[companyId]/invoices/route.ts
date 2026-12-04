@@ -26,11 +26,11 @@ import {
 import { parseExpand, expandQueryShape } from '@/lib/api/v1/expand'
 import { registerEndpoint, listEnvelope, dataEnvelope } from '@/lib/api/v1/registry'
 import { withApiV1, type ApiV1Context } from '@/lib/api/v1/with-api-v1'
-import { v1ErrorResponse, v1ErrorResponseFromCode, v1ValidationError } from '@/lib/api/v1/errors'
+import { v1ErrorResponse, v1ErrorResponseFromCode, v1InvoicerRouteRefusal, v1ValidationError } from '@/lib/api/v1/errors'
 import { readV1JsonBody } from '@/lib/api/v1/body'
 import { CreateInvoiceSchema } from '@/lib/api/schemas'
 import { scopeSatisfied } from '@/lib/auth/scope-catalog'
-import { INVOICER_ROUTE_REFUSAL, SELF_BILLED_SALE_ROUTE, roleReachesRoute } from '@/lib/auth/invoicer-role'
+import { roleAllowsApiInput } from '@/lib/auth/invoicer-role'
 import { INVOICE_FULL_COLUMNS, INVOICE_ITEM_FULL_COLUMNS } from '@/lib/api/v1/invoice-columns'
 import { buildInvoiceWriteData } from '@/lib/invoices/build-invoice-write'
 import { yourReferenceForNewInvoice } from '@/lib/customers/invoice-reference'
@@ -629,15 +629,11 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
         })
       }
       // The dashboard registers one at POST /api/invoices/self-billed, a
-      // route the invoicing role does not reach (lib/auth/invoicer-role.ts):
-      // refused with its answer before anything is read, dry run included.
-      if (!roleReachesRoute(ctx.companyRole, SELF_BILLED_SALE_ROUTE)) {
-        return v1ErrorResponseFromCode('FORBIDDEN', ctx.log, {
-          requestId: ctx.requestId,
-          messageSv: INVOICER_ROUTE_REFUSAL.messageSv,
-          messageEn: INVOICER_ROUTE_REFUSAL.messageEn,
-          details: { code: INVOICER_ROUTE_REFUSAL.code },
-        })
+      // route the invoicing role does not reach (lib/auth/invoicer-role.ts
+      // INVOICER_API_INPUT_ROUTES): refused with its answer before anything
+      // is read, dry run included.
+      if (!roleAllowsApiInput(ctx.companyRole, 'invoices.create', input)) {
+        return v1InvoicerRouteRefusal(ctx.log, ctx.requestId)
       }
       if (!input.external_invoice_number || !input.received_date) {
         return v1ErrorResponseFromCode('VALIDATION_ERROR', ctx.log, {

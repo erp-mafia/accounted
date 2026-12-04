@@ -13,11 +13,15 @@ import {
   isBookkeepingWriterRole,
   invoicerPageRedirect,
   isInvoicerPagePath,
+  INVOICER_API_INPUT_ROUTES,
+  INVOICER_MCP_TOOL_ROUTES,
+  roleAllowsApiInput,
   roleAllowsApiOperation,
+  roleAllowsMcpTool,
   roleAllowsScope,
   roleMayIssueInvoicePaid,
   roleReachesRoute,
-  SELF_BILLED_SALE_ROUTE,
+  roleReadsMcpResources,
 } from '../invoicer-role'
 
 const ID = '7f3c2a10-1b2c-4d5e-8f90-123456789abc'
@@ -304,24 +308,59 @@ describe('roleMayIssueInvoicePaid', () => {
   })
 })
 
-describe('the v1 operations the role is refused inside its scopes', () => {
-  // The guard, as for INVOICER_ROUTES: an operation leaves or joins this
-  // list only by editing this test.
-  it('is exactly this list, each with the dashboard route that does the same', () => {
+describe('the doors the role is refused inside its scopes', () => {
+  // The guard, as for INVOICER_ROUTES: a door leaves or joins these lists
+  // only by editing this test.
+  it('is exactly these v1 operations, each with the dashboard route that does the same', () => {
     expect(INVOICER_API_OPERATION_ROUTES).toEqual({
       'invoices.mark-paid': 'POST /api/invoices/[id]/mark-paid',
       'invoices.book': 'POST /api/invoices/[id]/book',
       'invoices.bulk-book': 'POST /api/invoices/bulk-book',
+      'invoices.underlag.list': 'GET /api/invoices/[id]/underlag',
       'invoices.underlag.attach': 'POST /api/invoices/[id]/underlag',
       'invoices.underlag.detach': 'DELETE /api/invoices/[id]/underlag/[documentId]',
       'invoices.cancel': 'POST /api/invoices/[id]/cancel',
+      'invoices.peppol-readiness': 'GET /api/invoices/[id]/peppol',
+      'invoices.peppol-deliveries': 'GET /api/invoices/[id]/peppol/deliveries',
+      'invoices.send-peppol': 'POST /api/invoices/[id]/peppol/send',
+      'invoices.late-payment-interest.get': 'GET /api/invoices/late-payment-interest',
+      'recurring-invoice-schedules.list': 'GET /api/invoices/recurring',
+      'recurring-invoice-schedules.create': 'POST /api/invoices/recurring',
+      'recurring-invoice-schedules.update': 'PATCH /api/invoices/recurring/[id]',
+      'customers.merge': 'POST /api/customers/merge',
+      'customers.merge.undo': 'POST /api/customers/merge/undo',
+      'collections.candidates.list': 'GET /api/collections/candidates',
+      'collections.cases.get': 'GET /api/invoices/[id]/collection',
+      'collections.cases.open': 'POST /api/invoices/[id]/collection',
+      'collections.cases.action': 'POST /api/invoices/[id]/collection/actions',
+      'collections.settlements.list': 'GET /api/collections/settlements',
       'collections.payments.book': 'POST /api/collections/payments/[id]/book',
       'invoices.setoff.book': 'POST /api/parties/[id]/setoffs',
     })
   })
 
+  it('is exactly these inputs and MCP tools', () => {
+    expect(INVOICER_API_INPUT_ROUTES).toEqual({
+      'invoices.create': { input: 'is_self_billed', route: 'POST /api/invoices/self-billed' },
+      'invoices.link-credit-note': { input: 'journal_entry_id', route: 'POST /api/invoices/[id]/link-to-voucher' },
+      'invoices.send': { input: 'attachment_document_ids', route: 'POST /api/invoices/[id]/attachments' },
+    })
+    expect(INVOICER_MCP_TOOL_ROUTES).toEqual({
+      gnubok_get_party: 'GET /api/parties/[id]',
+      gnubok_find_voucher_candidates_for_invoice: 'GET /api/invoices/[id]/voucher-candidates',
+      gnubok_list_rot_rut_payout_requests: 'GET /api/rot-rut/payout-requests',
+      gnubok_generate_rot_rut_file: 'POST /api/rot-rut/payout-file',
+      gnubok_import_rot_rut_beslut: 'POST /api/rot-rut/beslut/import',
+    })
+  })
+
   it('names dashboard routes that exist, go through withRouteContext and refuse the role', () => {
-    for (const route of [...Object.values(INVOICER_API_OPERATION_ROUTES), SELF_BILLED_SALE_ROUTE]) {
+    const routes = [
+      ...Object.values(INVOICER_API_OPERATION_ROUTES),
+      ...Object.values(INVOICER_API_INPUT_ROUTES).map((rule) => rule.route),
+      ...Object.values(INVOICER_MCP_TOOL_ROUTES),
+    ]
+    for (const route of routes) {
       const [method, path] = route.split(' ')
       const file = join(ROOT, 'src/app', path, 'route.ts')
       expect(existsSync(file), route).toBe(true)
@@ -337,11 +376,11 @@ describe('roleReachesRoute', () => {
   it('answers for the invoicer as the allowlist does, and lets every other role through', () => {
     expect(roleReachesRoute('invoicer', 'POST /api/invoices/[id]/send')).toBe(true)
     expect(roleReachesRoute('invoicer', 'GET /api/customers/[id]')).toBe(true)
-    expect(roleReachesRoute('invoicer', SELF_BILLED_SALE_ROUTE)).toBe(false)
+    expect(roleReachesRoute('invoicer', 'POST /api/invoices/self-billed')).toBe(false)
     expect(roleReachesRoute('invoicer', 'POST /api/invoices/[id]/mark-paid')).toBe(false)
     expect(roleReachesRoute('invoicer', 'DELETE /api/invoices/[id]/underlag/[documentId]')).toBe(false)
     for (const role of ['owner', 'admin', 'member', 'viewer', null, undefined]) {
-      expect(roleReachesRoute(role, SELF_BILLED_SALE_ROUTE), String(role)).toBe(true)
+      expect(roleReachesRoute(role, 'POST /api/invoices/self-billed'), String(role)).toBe(true)
     }
   })
 })
@@ -368,5 +407,61 @@ describe('roleAllowsApiOperation', () => {
       messageSv: 'Rollen Fakturering når bara kunder, fakturor, offerter, order och artiklar.',
       messageEn: 'The Invoicing role reaches only customers, invoices, quotes, orders and articles.',
     })
+  })
+})
+
+describe('roleAllowsApiInput', () => {
+  const JE = '9a0b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d'
+
+  it('refuses the invoicer a call that carries one of the inputs, and no other role', () => {
+    expect(roleAllowsApiInput('invoicer', 'invoices.create', { is_self_billed: true })).toBe(false)
+    expect(roleAllowsApiInput('invoicer', 'invoices.link-credit-note', { credit_note_id: ID, journal_entry_id: JE })).toBe(false)
+    expect(roleAllowsApiInput('invoicer', 'invoices.send', { attachment_document_ids: [ID] })).toBe(false)
+    for (const role of ['owner', 'admin', 'member', 'viewer', null, undefined]) {
+      expect(roleAllowsApiInput(role, 'invoices.link-credit-note', { journal_entry_id: JE }), String(role)).toBe(true)
+    }
+  })
+
+  it('leaves the invoicer the same operation without the input', () => {
+    expect(roleAllowsApiInput('invoicer', 'invoices.create', {})).toBe(true)
+    expect(roleAllowsApiInput('invoicer', 'invoices.create', { is_self_billed: false })).toBe(true)
+    expect(roleAllowsApiInput('invoicer', 'invoices.link-credit-note', { credit_note_id: ID })).toBe(true)
+    expect(roleAllowsApiInput('invoicer', 'invoices.link-credit-note', { journal_entry_id: null })).toBe(true)
+    expect(roleAllowsApiInput('invoicer', 'invoices.update', { is_self_billed: true })).toBe(true)
+    // An empty list attaches nothing.
+    expect(roleAllowsApiInput('invoicer', 'invoices.send', { attachment_document_ids: [] })).toBe(true)
+    expect(roleAllowsApiInput('invoicer', 'invoices.send', { additional_bcc: ['x@example.com'] })).toBe(true)
+  })
+})
+
+describe('roleReadsMcpResources', () => {
+  it('keeps the invoicer out of the data resources, and no other role', () => {
+    expect(['owner', 'admin', 'member', 'viewer', 'invoicer', null, undefined].filter(roleReadsMcpResources)).toEqual([
+      'owner',
+      'admin',
+      'member',
+      'viewer',
+      null,
+      undefined,
+    ])
+  })
+})
+
+describe('roleAllowsMcpTool', () => {
+  it('refuses the invoicer a tool that runs on the call where its route is outside the role', () => {
+    for (const name of Object.keys(INVOICER_MCP_TOOL_ROUTES)) {
+      expect(roleAllowsMcpTool('invoicer', { name, stages: false }), name).toBe(false)
+      expect(roleAllowsMcpTool('owner', { name, stages: false }), name).toBe(true)
+    }
+    // A generated tool is its operation's.
+    expect(roleAllowsMcpTool('invoicer', { name: 'gnubok_list_invoice_underlag', operation: 'invoices.underlag.list', stages: false })).toBe(false)
+    expect(roleAllowsMcpTool('member', { name: 'gnubok_list_invoice_underlag', operation: 'invoices.underlag.list', stages: false })).toBe(true)
+  })
+
+  it('leaves the invoicer a tool that stages, and one inside its routes', () => {
+    expect(roleAllowsMcpTool('invoicer', { name: 'gnubok_book_invoice', operation: 'invoices.book', stages: true })).toBe(true)
+    expect(roleAllowsMcpTool('invoicer', { name: 'gnubok_mark_invoice_as_paid', stages: true })).toBe(true)
+    expect(roleAllowsMcpTool('invoicer', { name: 'gnubok_get_invoice', stages: false })).toBe(true)
+    expect(roleAllowsMcpTool('invoicer', { name: 'gnubok_set_quote_status', stages: false })).toBe(true)
   })
 })
