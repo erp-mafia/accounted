@@ -1461,6 +1461,79 @@ describe('POST /api/invoices/[id]/mark-paid', () => {
     })
   })
 
+  describe('a kursdifferens on the rows of a foreign invoice', () => {
+    // 1 000 EUR at 11,4967 is 11 496,70 kr. The bank paid out more or less
+    // than that: the rows clear the invoice at its own figure and book the gap
+    // as kursvinst (3960) or kursförlust (7960), the shape every bank-match
+    // door books. Neither row is the customer paying more or less euro.
+    async function payWith(method: 'accrual' | 'cash', lines: { account_number: string; debit_amount: number; credit_amount: number }[]) {
+      const invoice = makeInvoice({
+        id: 'inv-1',
+        status: 'sent',
+        currency: 'EUR',
+        exchange_rate: 11.4967,
+        total: 1000,
+        remaining_amount: 1000,
+      })
+      enqueue({ data: invoice, error: null })
+      enqueue({
+        data: method === 'accrual' ? { ok: true, sek: 11496.7 } : { ok: false, reason: 'no_registration_voucher' },
+        error: null,
+      })
+      enqueue({ data: { accounting_method: method, entity_type: 'enskild_firma' }, error: null })
+      enqueue({ data: { id: 'ip-1' }, error: null }) // invoice_payments insert
+      enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS update
+      mockFindFiscalPeriod.mockResolvedValue('fp-1')
+      mockCreateJournalEntry.mockResolvedValue({ id: 'je-fx' })
+
+      const request = createMockRequest('/api/invoices/inv-1/mark-paid', {
+        method: 'POST',
+        body: { payment_date: '2026-12-04', lines },
+      })
+      const response = await POST(request, createMockRouteParams({ id: 'inv-1' }))
+      return parseJsonResponse<{ status: string; paid_amount: number; remaining_amount: number; error?: { code: string } }>(response)
+    }
+
+    it('settles in full when the bank paid more and the rows book the gain on 3960 (faktureringsmetoden)', async () => {
+      const { status, body } = await payWith('accrual', [
+        { account_number: '1930', debit_amount: 12000, credit_amount: 0 },
+        { account_number: '1510', debit_amount: 0, credit_amount: 11496.7 },
+        { account_number: '3960', debit_amount: 0, credit_amount: 503.3 },
+      ])
+      expect(status).toBe(200)
+      expect(body).toMatchObject({ status: 'paid', paid_amount: 1000, remaining_amount: 0 })
+    })
+
+    it('settles in full when the bank paid more and the rows book the gain on 3960 (kontantmetoden)', async () => {
+      const { status, body } = await payWith('cash', [
+        { account_number: '1930', debit_amount: 12000, credit_amount: 0 },
+        { account_number: '3308', debit_amount: 0, credit_amount: 11496.7 },
+        { account_number: '3960', debit_amount: 0, credit_amount: 503.3 },
+      ])
+      expect(status).toBe(200)
+      expect(body).toMatchObject({ status: 'paid', paid_amount: 1000, remaining_amount: 0 })
+    })
+
+    it('settles in full when the bank paid less and the rows book the loss on 7960 (kontantmetoden)', async () => {
+      const { status, body } = await payWith('cash', [
+        { account_number: '1930', debit_amount: 11000, credit_amount: 0 },
+        { account_number: '7960', debit_amount: 496.7, credit_amount: 0 },
+        { account_number: '3308', debit_amount: 0, credit_amount: 11496.7 },
+      ])
+      expect(status).toBe(200)
+      expect(body).toMatchObject({ status: 'paid', paid_amount: 1000, remaining_amount: 0 })
+    })
+
+    it('still refuses rows that pay more than the invoice at its own figure, with no kursvinst on them', async () => {
+      const { status, body } = await payWith('accrual', [
+        { account_number: '1930', debit_amount: 12000, credit_amount: 0 },
+        { account_number: '1510', debit_amount: 0, credit_amount: 12000 },
+      ])
+      expect(status).toBe(400)
+      expect(body.error?.code).toBe('MATCH_AMOUNT_EXCEEDS_REMAINING')
+    })
+  })
+
   it('still runs the duplicate guard when the converted SEK lines settle a EUR invoice in full', async () => {
     // The complement of the test above: 11 496,70 kr at 11,4967 is exactly the
     // 1 000 EUR remaining, so this IS a full settlement and the advisory must

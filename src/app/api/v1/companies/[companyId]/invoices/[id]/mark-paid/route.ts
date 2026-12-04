@@ -406,7 +406,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
         : deductionTotal
     const remainingAmount = typed.remaining_amount ?? typed.total - (typed.paid_amount ?? 0)
     const paymentAmount = customLines
-      ? deriveCustomerSettlementAmount(customLines, deductionCapSek)
+      ? deriveCustomerSettlementAmount(customLines, deductionCapSek, needsFxConversion)
       : remainingAmount
     const paymentAmountInInvoiceCurrency = needsFxConversion
       ? paidOfClearedSek({
