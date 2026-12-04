@@ -54,7 +54,7 @@ export const POST = withRouteContext<{ params: Promise<{ packageId: string }> }>
       data: {
         pending_operation_id: staged.row.id,
         operation_type: staged.plan.pendingType,
-        title: staged.plan.title,
+        title: staged.plan.title.text,
         preview: staged.plan.preview,
       },
     })

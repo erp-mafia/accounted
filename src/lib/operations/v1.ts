@@ -310,7 +310,7 @@ async function v1StageResponse(
       {
         staged: false,
         operation_type: staged.plan.pendingType,
-        title: staged.plan.title,
+        title: staged.plan.title.text,
         risk_level: staged.riskLevel,
         preview: staged.plan.preview,
         ...(staged.wouldSupersedeOperationIds ? { would_supersede_operation_ids: staged.wouldSupersedeOperationIds } : {}),

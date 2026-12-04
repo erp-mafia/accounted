@@ -57,13 +57,13 @@ describe('/pending approve', () => {
     const okAt = sendApproval.indexOf('const signingUrl = signingUrlOf(json.data)')
     const success = sendApproval.slice(okAt, sendApproval.indexOf('} catch (err) {'))
     expect(success).not.toContain('toast(')
-    expect(success).toContain('setSigningPrompt({ title: op.title, url: signingUrl })')
+    expect(success).toContain('setSigningPrompt({ title: proposalTitle(op), url: signingUrl })')
     expect(success).toContain('dropFromList(op.id)')
     expect(sendApproval).not.toContain("'Godkänd'")
     // A failure still says so, and names the proposal.
     const failure = sendApproval.slice(sendApproval.indexOf('} catch (err) {'))
     expect(failure).toContain("variant: 'destructive'")
-    expect(failure).toContain("t('approve_failed', { title: op.title })")
+    expect(failure).toContain("t('approve_failed', { title: proposalTitle(op) })")
   })
 
   it('hides the row on the click and sends approvals one at a time', () => {
