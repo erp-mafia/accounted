@@ -21,6 +21,7 @@ import { useToast } from '@/components/ui/use-toast'
 import ArticleCombobox from '@/components/invoices/ArticleCombobox'
 import {
   articleLineRate,
+  lineArticleType,
   resolveLineVatRates,
   planCustomerSwitchVatSnap,
   FALLBACK_VAT_RATE,
@@ -301,14 +302,16 @@ export default function SalesOrderForm({ mode, initial, formId, onSubmittingChan
     const nextPlan = resolveLineVatRates(nextCustomer)
     // Only lines still on the previous default follow the customer switch;
     // an explicitly chosen rate is left alone (same rule as the invoice
-    // editor, planCustomerSwitchVatSnap), and a goods article's line stays on
-    // its rate when the new customer's services are supplied abroad.
+    // editor, planCustomerSwitchVatSnap), and each line is judged on the
+    // default for its kind: to a customer whose services are supplied
+    // abroad, a goods article's line has the domestic default. An article
+    // the list does not hold counts as goods (lineArticleType).
     setLines((prev) => {
       const snaps = planCustomerSwitchVatSnap({
         items: prev.map((l) => ({
           vat_rate: l.vat_rate,
           line_type: l.line_type,
-          article_type: articles.find((a) => a.id === l.article_id)?.type ?? null,
+          article_type: lineArticleType(l.article_id, articles),
         })),
         previousDefaultRate: previousDefault,
         nextDefaultRate: nextPlan.defaultRate,

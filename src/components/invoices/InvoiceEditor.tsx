@@ -36,6 +36,7 @@ import {
 } from '@/lib/invoices/vat-rules'
 import { buildSummaryVatLines } from '@/lib/invoices/editor/summary-vat'
 import {
+  lineArticleType,
   rateForArticlePick,
   resolveLineVatRates,
   resolveLineVatRatesFor,
@@ -875,17 +876,12 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   useEffect(() => {
     articlesRef.current = articles
   }, [articles])
-  // A line's article type (vara or tjänst) for the rate plans. An article the
-  // list does not hold (inactive, or not loaded yet) counts as goods, so its
-  // line keeps its rate rather than drop to the 0 % of services supplied
-  // abroad (lineMayBeSuppliedAbroad).
-  const articleTypeOf = (articleId: string | null | undefined): 'vara' | 'tjanst' | null => {
-    if (!articleId) return null
-    return articlesRef.current.find((article) => article.id === articleId)?.type ?? 'vara'
-  }
+  // A line's article type (vara or tjänst) for the rate plans; an article the
+  // list does not hold counts as goods (lineArticleType).
+  const articleTypeOf = (articleId: string | null | undefined) => lineArticleType(articleId, articlesRef.current)
   // The lines as the rate plans read them: each with its article's type beside
-  // its deduction, so a snap to a customer whose services are supplied abroad
-  // leaves goods and ROT/RUT lines on their rate.
+  // its deduction, so a snap judges goods and ROT/RUT lines on their own
+  // default (lineDefaultRate).
   const withArticleTypes = <T extends { article_id?: string | null }>(items: T[] | undefined) =>
     (items ?? []).map((item) => ({ ...item, article_type: articleTypeOf(item?.article_id) }))
   const [savingArticleIndex, setSavingArticleIndex] = useState<number | null>(null)

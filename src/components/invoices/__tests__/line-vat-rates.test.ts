@@ -13,6 +13,7 @@ import { describe, it, expect } from 'vitest'
 import {
   FALLBACK_VAT_RATE,
   articleLineRate,
+  lineArticleType,
   planCustomerSwitchVatSnap,
   planVatPlanSnap,
   rateForArticlePick,
@@ -341,6 +342,27 @@ describe('services supplied abroad (ML 6 kap. 58-59 §§): goods and ROT/RUT lin
     // Any other customer: the article's rate when it is a default, as before.
     expect(rateForArticlePick({ customer: swedish, override: null, before: { vat_rate: 25 }, article: { article_type: 'vara', vat_rate: 6 } })).toBe(6)
     expect(rateForArticlePick({ customer: swedish, override: null, before: { vat_rate: 25 }, article: { article_type: 'tjanst', vat_rate: null } })).toBeNull()
+  })
+
+  it('counts a line whose article the list does not hold as goods, so a switch moves it off 0 %', () => {
+    const held = [{ id: 'service', type: 'tjanst' as const }]
+    expect(lineArticleType(null, held)).toBeNull()
+    expect(lineArticleType('service', held)).toBe('tjanst')
+    // An inactive article is not in the list the forms load.
+    expect(lineArticleType('inactive-goods', held)).toBe('vara')
+
+    const exportBusiness = { customer_type: 'non_eu_business' as const, vat_number_validated: false, country: 'US' }
+    const snaps = planCustomerSwitchVatSnap({
+      items: [
+        { vat_rate: 0, article_type: lineArticleType('service', held) },
+        { vat_rate: 0, article_type: lineArticleType('inactive-goods', held) },
+      ],
+      previousDefaultRate: 0,
+      nextDefaultRate: 0,
+      previous: resolveLineVatRates(exportBusiness),
+      next: resolveLineVatRates(abroad),
+    })
+    expect(snaps).toEqual([{ index: 1, rate: 25 }])
   })
 
   it("starts a new article line on the line plan's rate", () => {

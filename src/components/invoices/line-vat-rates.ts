@@ -8,7 +8,7 @@ import {
   type VatRateOption,
 } from '@/lib/invoices/vat-rules'
 import { lineMayBeSuppliedAbroad, servicesSuppliedAbroadApply } from '@/lib/vat/services-supplied-abroad'
-import type { CustomerType } from '@/types'
+import type { ArticleType, CustomerType } from '@/types'
 
 /**
  * The invoice editor's per-line Moms picker derives FOUR different behaviours
@@ -158,6 +158,21 @@ export function resolveLineVatRatesFor(
     return resolveLineVatRates({ ...customer, services_supplied_abroad: false }, override)
   }
   return resolveLineVatRates(customer, override)
+}
+
+/**
+ * A line's article type for the rate plans, from the articles a form holds.
+ * An article the list does not hold (inactive, or not loaded yet) counts as
+ * goods, so its line follows the goods default rather than the 0 % of
+ * services supplied abroad (lineMayBeSuppliedAbroad): that errs towards
+ * Swedish VAT. A line without an article has no type.
+ */
+export function lineArticleType(
+  articleId: string | null | undefined,
+  articles: ReadonlyArray<{ id: string; type: ArticleType }>,
+): ArticleType | null {
+  if (!articleId) return null
+  return articles.find((article) => article.id === articleId)?.type ?? 'vara'
 }
 
 /** A plan's two defaults: a service line's and a goods or ROT/RUT line's. */
