@@ -357,11 +357,20 @@ describe('under reverse charge', () => {
     expect(result.lines[2]).toEqual(lines[2])
   })
 
-  it('shareStagedReverseChargeLines: names a line the invoice does not have, or one that buys nothing', () => {
+  it('shareStagedReverseChargeLines: names a line the invoice does not have, or one of 0 kr; a rabatt line takes a share', () => {
     const lines = [
       { line_number: 1, line_total: 1000 },
       { line_number: 2, line_total: -100 },
+      { line_number: 3, line_total: 0 },
     ]
-    expect(shareStagedReverseChargeLines(lines, new Map([[2, 0], [4, 0.5]])).invalidLines).toEqual([2, 4])
+    const result = shareStagedReverseChargeLines(lines, new Map([[2, 0.6], [3, 0], [4, 0.5]]))
+    expect(result.invalidLines).toEqual([3, 4])
+    expect(result.lines[1]).toEqual({ line_number: 2, line_total: -100, reverse_charge_deduction_share: 0.6 })
+  })
+
+  it('deductibleRowVat holds a negative moms between it and 0', () => {
+    expect(deductibleRowVat(reverseChargeDeductionRow({ amount: -100, reverse_charge_rate: 0.25 }), 0.6)).toBe(-15)
+    expect(deductibleRowVat(reverseChargeDeductionRow({ amount: -100, reverse_charge_rate: 0.25 }), 1)).toBe(-25)
+    expect(deductibleRowVat(reverseChargeDeductionRow({ amount: -100, reverse_charge_rate: 0.25 }), 0)).toBe(0)
   })
 })

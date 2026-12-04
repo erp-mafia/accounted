@@ -1196,7 +1196,7 @@ Request body:
   notes?: string,
   default_dimensions?: Record<string, string>,
   vat_breakdown?: { vat_rate: 0 | 0.06 | 0.12 | 0.25, vat_amount: number }[],
-  items: { description: string, amount?: number, quantity?: number, unit?: string, unit_price?: number, account_number: string, vat_rate?: 0 | 0.06 | 0.12 | 0.25, vat_amount?: number, vat_code?: string, reverse_charge_rate?: number, apply_slp?: boolean, accrual_period_start?: string | null, accrual_period_end?: string | null, accrual_balance_account?: string | null, dimensions?: Record<string, string> }[]
+  items: { description: string, amount?: number, quantity?: number, unit?: string, unit_price?: number, account_number: string, vat_rate?: 0 | 0.06 | 0.12 | 0.25, vat_amount?: number, vat_code?: string, reverse_charge_rate?: number, reverse_charge_deduction_share?: number, apply_slp?: boolean, accrual_period_start?: string | null, accrual_period_end?: string | null, accrual_balance_account?: string | null, dimensions?: Record<string, string> }[]
 }
 ```
 

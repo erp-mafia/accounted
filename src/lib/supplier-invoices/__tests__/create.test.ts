@@ -767,7 +767,7 @@ describe('createSupplierInvoice: a deduction share under reverse charge', () => 
     expectNothingWritten()
   })
 
-  it('refuses a share on a row whose account reports ruta 20-24 itself, or a rabatt row, and writes nothing', async () => {
+  it('refuses a share on a row whose account reports ruta 20-24 itself, or a row of 0 kr, and writes nothing', async () => {
     expect(await createSupplierInvoice(ctx(), rc([
       { description: 'Tjänst', amount: 1000, account_number: '4535', vat_rate: 0, reverse_charge_deduction_share: 0.5 },
     ]))).toEqual({
@@ -782,7 +782,7 @@ describe('createSupplierInvoice: a deduction share under reverse charge', () => 
     })
     expect(await createSupplierInvoice(ctx(), rc([
       { description: 'Tjänst', amount: 1000, account_number: '6540', vat_rate: 0 },
-      { description: 'Rabatt', amount: -100, account_number: '6540', vat_rate: 0, reverse_charge_deduction_share: 0 },
+      { description: 'Gratis', amount: 0, account_number: '6540', vat_rate: 0, reverse_charge_deduction_share: 0 },
     ]))).toMatchObject({
       code: 'SI_CREATE_INVALID_INPUT',
       details: { reason: 'reverse_charge_deduction_share_row', why: 'not_a_purchase', field: 'items[1].reverse_charge_deduction_share' },

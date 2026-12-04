@@ -103,6 +103,11 @@ describe('isReviewableVatCheck', () => {
     const none = declaration({}, 0)
     expect(isReviewableVatCheck(finding(none, [], 'RC_INPUT_VAT_MISMATCH'), inputsFor(none, []))).toBe(false)
   })
+
+  it('accepts no input VAT at all when a reverse-charge purchase of the period states a deduction share', () => {
+    const none = { ...declaration({}, 0), rcDeductionShareStated: true }
+    expect(isReviewableVatCheck(finding(none, [], 'RC_INPUT_VAT_MISMATCH'), inputsFor(none, []))).toBe(true)
+  })
 })
 
 describe('vatCheckFingerprint', () => {

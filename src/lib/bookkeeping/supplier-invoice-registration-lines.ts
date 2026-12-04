@@ -275,8 +275,9 @@ export interface ReverseChargeRateGroup<T> {
   basisBase: number
   /**
    * The group's rows with their SEK base, and the share of their fiktiv moms
-   * each deducts: a number below 1 on a purchase row that deducts only part
-   * of it, null on a row that deducts all of it (a rabatt row among them).
+   * each deducts: a number below 1 on a row that deducts only part of it (a
+   * rabatt row's share splits its moms reduction the same way), null on a
+   * row that deducts all of it.
    */
   rows: Array<{ item: T; baseSek: number; share: number | null }>
 }
@@ -304,8 +305,8 @@ export interface ReverseChargeRateGroup<T> {
  *
  * Each row is listed in its group's `rows` with its SEK base and its
  * deduction share (reverseChargeDeductionShareOf), read only where it can be
- * booked: on a purchase (base above 0) on a cost account that takes the
- * basis pair.
+ * booked: on a row with an amount (a rabatt row too, whose moms reduction
+ * then splits the same way) on a cost account that takes the basis pair.
  * A row on an account that reports ruta 20-24 itself has no cost account
  * beside it for the moms it does not deduct (that account's box would read
  * it as purchase), so every door refuses the share there
@@ -326,7 +327,7 @@ export function groupReverseChargeByRate<T extends SupplierInvoiceBookingItem>(
     const group = byRate.get(rate) ?? { base: 0, basisBase: 0, rows: [] }
     group.base += baseSek
     if (basisPair) group.basisBase += baseSek
-    group.rows.push({ item, baseSek, share: basisPair && baseSek > 0 ? reverseChargeDeductionShareOf(item) : null })
+    group.rows.push({ item, baseSek, share: basisPair && baseSek !== 0 ? reverseChargeDeductionShareOf(item) : null })
     byRate.set(rate, group)
   }
   return byRate
@@ -350,7 +351,7 @@ export function reverseChargeDeductionShareOf(
 
 /** Why a reverse-charge row cannot deduct only part of its fiktiv moms. */
 export type ReverseChargeDeductionRowConflict =
-  /** A rabatt row, a zero row or the öresavrundning: nothing bought, no moms of its own to split. */
+  /** A row of 0 kr or the öresavrundning: no moms of its own to split. */
   | 'not_a_purchase'
   /** The row's account reports ruta 20-24 itself: the moms not deducted has no cost account beside it. */
   | 'box_account'
@@ -367,7 +368,7 @@ export function reverseChargeDeductionRowConflict(
   currency: string,
 ): ReverseChargeDeductionRowConflict | null {
   const amount = Number(item.line_total)
-  if (!(amount > 0) || isSupplierInvoiceRoundingItem({ account_number: item.account_number, vat_rate: Number(item.vat_rate ?? 0) }, amount, currency)) {
+  if (!Number.isFinite(amount) || amount === 0 || isSupplierInvoiceRoundingItem({ account_number: item.account_number, vat_rate: Number(item.vat_rate ?? 0) }, amount, currency)) {
     return 'not_a_purchase'
   }
   return reverseChargeOnAccount(item.account_number, 0.25, chart).basisPair ? null : 'box_account'
@@ -393,10 +394,11 @@ export interface ReverseChargeNonDeductibleVat<T> {
  * and the rest is its non-deductible moms: rows that all deduct nothing leave
  * nothing on the input leg, and rows without a share leave it as before.
  *
- * A rabatt row in the group lowers its moms without a row to carry it: when
- * the rows' non-deductible moms adds up to more than the group's moms, the
- * largest gives the difference back, so the input leg never goes below 0 and
- * the verifikat balances to the öre. A group whose base is not above 0 books
+ * A rabatt row with the same share takes its moms reduction off both legs
+ * in the same proportion (ML 13 kap. 29 §: the deduction follows the part
+ * of the ersättning that is deductible). The rows' non-deductible moms is
+ * held between 0 and the group's moms, so the input leg never goes below 0
+ * nor above the output, and the verifikat balances to the öre. A group whose base is not above 0 books
  * no reverse-charge lines at all (supplierInvoiceRowLines), and so nothing
  * here.
  */
@@ -409,14 +411,19 @@ export function reverseChargeNonDeductibleVat<T>(
   for (const [rate, group] of groups) {
     if (!(rate > 0) || !(group.base > 0) || !group.rows.some((row) => row.share !== null)) continue
     const groupVatOre = toOre(netVat(group.base, rate))
-    const rows = group.rows.map((row) => ({ ...row, vatOre: toOre(netVat(row.baseSek, rate)) }))
+    // One order for every öre decision, whatever order the rows were read
+    // in, so the registration and its credit note split alike: the larger
+    // row first, then the row's place on the invoice.
+    const rows = group.rows
+      .map((row, index) => ({ ...row, vatOre: toOre(netVat(row.baseSek, rate)), place: rowPlace(row.item, index) }))
+      .sort((a, b) => b.baseSek - a.baseSek || comparePlace(a.place, b.place))
     // The öre rounding row by row leaves between the rows' moms and the
-    // group's, to the largest purchase rows first, one at a time and never
+    // group's, to the purchase rows in that order, one at a time and never
     // below 0.
     let gapOre = groupVatOre - rows.reduce((sum, row) => sum + row.vatOre, 0)
-    const largestFirst = rows.filter((row) => row.baseSek > 0).sort((a, b) => b.baseSek - a.baseSek)
-    while (gapOre !== 0 && largestFirst.some((row) => gapOre > 0 || row.vatOre > 0)) {
-      for (const row of largestFirst) {
+    const purchases = rows.filter((row) => row.baseSek > 0)
+    while (gapOre !== 0 && purchases.some((row) => gapOre > 0 || row.vatOre > 0)) {
+      for (const row of purchases) {
         if (gapOre === 0) break
         if (gapOre > 0) {
           row.vatOre += 1
@@ -427,17 +434,31 @@ export function reverseChargeNonDeductibleVat<T>(
         }
       }
     }
+    // Each row deducts its moms times its share, to the öre and never past
+    // its moms on either side (a rabatt row's moms is negative).
     const limited = rows.flatMap((row) => {
       if (row.share === null) return []
-      const deductedOre = Math.min(Math.max(Math.round(roundOre((row.vatOre / 100) * row.share) * 100), 0), row.vatOre)
+      const shareOre = Math.round(roundOre((row.vatOre / 100) * row.share) * 100)
+      const deductedOre = row.vatOre >= 0
+        ? Math.min(Math.max(shareOre, 0), row.vatOre)
+        : Math.max(Math.min(shareOre, 0), row.vatOre)
       return [{ item: row.item, nonDeductibleOre: row.vatOre - deductedOre }]
     })
+    // Held between 0 and the group's moms, so the input leg is neither
+    // negative nor above the output: the largest amounts give way first.
     let excessOre = limited.reduce((sum, row) => sum + row.nonDeductibleOre, 0) - groupVatOre
-    for (const row of [...limited].sort((a, b) => b.nonDeductibleOre - a.nonDeductibleOre)) {
+    for (const row of limited.filter((r) => r.nonDeductibleOre > 0).sort((a, b) => b.nonDeductibleOre - a.nonDeductibleOre)) {
       if (excessOre <= 0) break
       const giveBackOre = Math.min(excessOre, row.nonDeductibleOre)
       row.nonDeductibleOre -= giveBackOre
       excessOre -= giveBackOre
+    }
+    let shortOre = -limited.reduce((sum, row) => sum + row.nonDeductibleOre, 0)
+    for (const row of limited.filter((r) => r.nonDeductibleOre < 0).sort((a, b) => a.nonDeductibleOre - b.nonDeductibleOre)) {
+      if (shortOre <= 0) break
+      const takeBackOre = Math.min(shortOre, -row.nonDeductibleOre)
+      row.nonDeductibleOre += takeBackOre
+      shortOre -= takeBackOre
     }
     let totalOre = 0
     for (const row of limited) {
@@ -448,6 +469,17 @@ export function reverseChargeNonDeductibleVat<T>(
     if (totalOre !== 0) byRate.set(rate, totalOre / 100)
   }
   return { byItem, byRate }
+}
+
+/** A row's place on its invoice: its sort_order and id when stored, else where it was given. */
+function rowPlace(item: unknown, index: number): [number, string] {
+  const row = (item ?? {}) as { sort_order?: unknown; id?: unknown }
+  const sortOrder = Number(row.sort_order)
+  return [Number.isFinite(sortOrder) ? sortOrder : index, typeof row.id === 'string' ? row.id : '']
+}
+
+function comparePlace(a: [number, string], b: [number, string]): number {
+  return a[0] - b[0] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0)
 }
 
 /**

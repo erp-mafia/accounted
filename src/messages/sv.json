@@ -9538,7 +9538,7 @@
     "deductible_vat_of": "av {vat}. {cost} bokförs som kostnad på radens konto.",
     "deductible_vat_remove": "Dra av hela momsen",
     "deductible_vat_hint": "Leasing eller hyra av personbil: halva momsen. Representation: momsen på högst 300 kr exklusive moms per person och tillfälle.",
-    "deductible_vat_hint_reverse_charge": "Omvänd skattskyldighet: den utgående momsen redovisas alltid i sin helhet. Dra bara av den del som hör till momspliktig verksamhet, till exempel vid blandad verksamhet.",
+    "deductible_vat_hint_reverse_charge": "Omvänd skattskyldighet: den utgående momsen redovisas alltid i sin helhet. Dra bara av den del som hör till verksamhet som ger avdragsrätt, till exempel vid blandad verksamhet.",
     "row_input_vat_hint": "Raden bokförs som ingående moms men räknas inte som fakturans moms. Sätt momssatsen på kostnadsraden och ta bort den här raden.",
     "non_deductible_vat_label": "varav ej avdragsgill moms (kostnad)",
     "duplicate_warning_line": "{number} är redan registrerad för den här leverantören.",

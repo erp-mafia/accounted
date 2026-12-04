@@ -52,7 +52,7 @@ export interface VatCheckGapInput {
  */
 export interface VatCheckReviewInputs {
   declaration: Pick<VatDeclaration, 'rutor'> &
-    Partial<Pick<VatDeclaration, 'rcInputAccountTotals' | 'rcBasisByRate' | 'revenueAccountsWithoutRuta' | 'vatAccountsWithoutRuta'>>
+    Partial<Pick<VatDeclaration, 'rcInputAccountTotals' | 'rcBasisByRate' | 'revenueAccountsWithoutRuta' | 'vatAccountsWithoutRuta' | 'rcDeductionShareStated'>>
   gaps: ReadonlyArray<VatCheckGapInput> | null
 }
 
@@ -66,7 +66,13 @@ export interface VatCheckReview extends VatCheckReviewMark {
 export function isReviewableVatCheck(check: VatDeclarationCheck, inputs: VatCheckReviewInputs): boolean {
   if (check.status !== 'WARNING') return false
   if (check.code === 'RC_BASIS_MISSING' && inputs.gaps === null) return false
-  if (check.code === 'RC_INPUT_VAT_MISMATCH' && selfAssessedVatWithoutAnyInputVat(inputs.declaration.rutor)) {
+  // Ruta 48 at zero against self-assessed moms is no partial deduction,
+  // unless a purchase of the period states one (rcDeductionShareStated).
+  if (
+    check.code === 'RC_INPUT_VAT_MISMATCH' &&
+    selfAssessedVatWithoutAnyInputVat(inputs.declaration.rutor) &&
+    inputs.declaration.rcDeductionShareStated !== true
+  ) {
     return false
   }
   return true

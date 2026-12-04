@@ -64,7 +64,11 @@ export function invoicedRowVat(row: Pick<LimitedDeductionRow, 'amount' | 'vat_ra
 /** The moms deducted on a row at a share of its moms, in whole öre. */
 export function deductibleRowVat(row: Pick<LimitedDeductionRow, 'amount' | 'vat_rate' | 'invoiced_vat'>, share: number): number {
   const full = invoicedRowVat(row)
-  return Math.min(Math.max(roundOre(full * share), 0), full)
+  const deducted = roundOre(full * share)
+  // Between 0 and the row's moms on either side: a reverse-charge rabatt
+  // row's moms is negative (reverseChargeDeductionRow).
+  const held = full >= 0 ? Math.min(Math.max(deducted, 0), full) : Math.max(Math.min(deducted, 0), full)
+  return held === 0 ? 0 : held
 }
 
 /**
@@ -247,7 +251,7 @@ export interface StagedReverseChargeDeduction<T> {
   lines: Array<T & { reverse_charge_deduction_share?: number }>
   /** Per line given a share below 1: the share the registration books it at. */
   shared: Array<{ line_number: number; share: number }>
-  /** Line numbers given a share that the invoice does not have or that buy nothing (an amount of 0 or below). */
+  /** Line numbers given a share that the invoice does not have or whose amount is 0. */
   invalidLines: number[]
 }
 
@@ -256,20 +260,21 @@ export interface StagedReverseChargeDeduction<T> {
  * staged lines, by line number. The line keeps its net (the fiktiv moms is
  * computed on it) and carries the share; the registration books the rest of
  * the fiktiv moms as cost on the line's account (reverseChargeNonDeductibleVat),
- * as it does for a share from the web editor. A share of 1 is all of it, so
- * nothing is staged for it.
+ * as it does for a share from the web editor. A rabatt line takes a share
+ * too, so its moms reduction splits the same way. A share of 1 is all of
+ * it, so nothing is staged for it.
  */
 export function shareStagedReverseChargeLines<T extends { line_number: number; line_total: number }>(
   lines: readonly T[],
   shares: ReadonlyMap<number, number>,
 ): StagedReverseChargeDeduction<T> {
   const invalidLines = [...shares.keys()].filter(
-    (lineNumber) => !((lines.find((line) => line.line_number === lineNumber)?.line_total ?? 0) > 0),
+    (lineNumber) => (lines.find((line) => line.line_number === lineNumber)?.line_total ?? 0) === 0,
   )
   const shared: StagedReverseChargeDeduction<T>['shared'] = []
   const staged = lines.map((line) => {
     const share = shares.get(line.line_number)
-    if (share === undefined || share >= 1 || !(line.line_total > 0)) return line
+    if (share === undefined || share >= 1 || line.line_total === 0) return line
     shared.push({ line_number: line.line_number, share })
     return { ...line, reverse_charge_deduction_share: share }
   })

@@ -1221,7 +1221,7 @@ export default function NewSupplierInvoiceForm({
     if (!item) return false
     if (watchedReverseCharge) {
       return (
-        invoicedRowVat(reverseChargeDeductionRow(item)) > 0 &&
+        invoicedRowVat(reverseChargeDeductionRow(item)) !== 0 &&
         reverseChargeDeductionRowConflict(
           { account_number: item.account_number, line_total: item.amount, vat_rate: 0 },
           chartVatTreatments,

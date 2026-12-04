@@ -2697,7 +2697,7 @@ describe('gnubok_create_supplier_invoice_from_inbox: begränsat momsavdrag per l
     await expect(stage(
       [...accounts, { line_number: 4, vat_deduction_share: 0.5 }],
       { vat_treatment_override: 'reverse_charge' },
-    )).rejects.toThrow(/line 4: the invoice has no such line or it buys nothing/)
+    )).rejects.toThrow(/line 4: the invoice has no such line or its amount is 0/)
   })
 
   it('refuses a share on an export invoice, where no seller moms is deductible', async () => {

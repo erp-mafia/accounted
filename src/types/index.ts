@@ -4010,6 +4010,16 @@ export interface VatDeclaration {
    */
   rcInputAccountTotals?: Record<string, { debit: number; credit: number }>
   /**
+   * True when a reverse-charge purchase of the period states a deduction
+   * share (supplier_invoice_items.reverse_charge_deduction_share): the input
+   * moms on 2645/2647 is then below the output moms in rutor 30-32 by the
+   * company's own statement (ML 2023:200 13 kap. 29 §), ruta 48 at zero
+   * included. RC_INPUT_VAT_MISMATCH stays a warning a person can review
+   * instead of blocking the close. Absent means no share was stated (or an
+   * older deploy), and the checks judge as before.
+   */
+  rcDeductionShareStated?: boolean
+  /**
    * Net debit balance of the reverse-charge BASIS accounts (44xx/45xx),
    * grouped per momssats: r25/r12/r6. Carried so a caller that reads the
    * declaration over HTTP can hand `withRcBasisGapFindings` its downgrade

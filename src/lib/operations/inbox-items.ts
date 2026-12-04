@@ -516,6 +516,7 @@ const ConvertItem = z.strictObject({
   ),
   vat_code: itemShape.vat_code,
   reverse_charge_rate: itemShape.reverse_charge_rate,
+  reverse_charge_deduction_share: itemShape.reverse_charge_deduction_share,
   apply_slp: itemShape.apply_slp,
   accrual_period_start: itemShape.accrual_period_start,
   accrual_period_end: itemShape.accrual_period_end,

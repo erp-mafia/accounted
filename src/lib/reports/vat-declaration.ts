@@ -947,6 +947,45 @@ function isMissingTable(error: { code?: string } | null | undefined): boolean {
  * table yet (the deployment ran ahead of its migration) holds no decisions:
  * no rows, with a warning; any other failure throws.
  */
+/**
+ * Whether a reverse-charge supplier invoice of the period (dated in it, or
+ * paid in it under kontantmetoden) has a row that deducts only part of its
+ * self-assessed moms (reverse_charge_deduction_share, ML 2023:200 13 kap.
+ * 29 §). Then the output moms in rutor 30-32 is above the input moms on
+ * 2645/2647 by design, and the checks do not read that as moms forgotten
+ * (VatDeclaration.rcDeductionShareStated). One indexed read, at most one row.
+ * A failed read answers false: the checks then judge the period as they did
+ * before shares existed.
+ */
+export async function fetchRcDeductionShareStated(
+  supabase: SupabaseClient,
+  companyId: string,
+  start: string,
+  end: string,
+): Promise<boolean> {
+  try {
+    const { data, error } = await supabase
+      .from('supplier_invoices')
+      .select('id, supplier_invoice_items!inner(id)')
+      .eq('company_id', companyId)
+      .eq('reverse_charge', true)
+      .not('supplier_invoice_items.reverse_charge_deduction_share', 'is', null)
+      .or(`and(invoice_date.gte.${start},invoice_date.lte.${end}),and(paid_at.gte.${start},paid_at.lte.${end}T23:59:59.999Z)`)
+      .limit(1)
+    if (error) {
+      log.warn('reverse-charge deduction share read failed; the checks judge the period without it', { companyId, error: error.message })
+      return false
+    }
+    return (data ?? []).length > 0
+  } catch (err) {
+    log.warn('reverse-charge deduction share read failed; the checks judge the period without it', {
+      companyId,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return false
+  }
+}
+
 export async function fetchCustomerLossVatAdjustment(
   supabase: SupabaseClient,
   companyId: string,
@@ -1115,6 +1154,13 @@ export async function computeVatDeclaration(
   // Kundförlust: rutorna 05 to 08 follow the output VAT a write-off or a
   // recovery moved (see customerLossVatAdjustment).
   const customerLoss = await fetchCustomerLossVatAdjustment(supabase, companyId, start, end)
+  // Whether a reverse-charge purchase of the period states a deduction
+  // share: read only when the output moms in rutor 30-32 is above the input
+  // moms on 2645/2647, the one case it can explain.
+  const rcInputBalance = Object.values(rcInputTotals(totals)).reduce((sum, t) => sum + t.debit - t.credit, 0)
+  const rcDeductionShareStated = rutor.ruta30 + rutor.ruta31 + rutor.ruta32 > rcInputBalance + 0.5
+    ? await fetchRcDeductionShareStated(supabase, companyId, start, end)
+    : false
   applyCustomerLossVatAdjustment(rutor, customerLoss)
 
   // Compute per-rate base amounts from individual revenue accounts. The
@@ -1180,6 +1226,9 @@ export async function computeVatDeclaration(
     // the sharp RC_INPUT_VAT_MISMATCH comparison instead of the ruta 48
     // fallback: see VatDeclaration.rcInputAccountTotals.
     rcInputAccountTotals: rcInputTotals(totals),
+    // A stated limited deduction on a reverse-charge purchase of the period:
+    // see VatDeclaration.rcDeductionShareStated.
+    ...(rcDeductionShareStated ? { rcDeductionShareStated: true } : {}),
     // Per-momssats RC basis balances (44xx/45xx), the downgrade evidence for
     // the per-voucher gap tiering: see VatDeclaration.rcBasisByRate.
     rcBasisByRate: rcBasisTotalsByRate(totals, dynamicVatAccounts),

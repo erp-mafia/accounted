@@ -8003,9 +8003,9 @@ export const SI_CREATE_INVALID_INPUT_REASONS = {
   },
   reverse_charge_deduction_share_row: {
     message_sv:
-      'Avdragsandelen kan bara anges på en inköpsrad med ett belopp över noll, på ett kostnadskonto som inte själv redovisar köpet i ruta 20-24. Bokför raden på ett vanligt kostnadskonto och försök igen.',
+      'Avdragsandelen kan bara anges på en rad med ett belopp, på ett kostnadskonto som inte själv redovisar köpet i ruta 20-24. Bokför raden på ett vanligt kostnadskonto och försök igen.',
     message_en:
-      'reverse_charge_deduction_share needs a purchase line (amount above 0) on a cost account that does not itself report the purchase in box 20-24 (details.why: not_a_purchase or box_account): book the line on an ordinary cost account.',
+      'reverse_charge_deduction_share needs a line with an amount (not 0, not the öresavrundning) on a cost account that does not itself report the purchase in box 20-24 (details.why: not_a_purchase or box_account): book the line on an ordinary cost account.',
   },
   limited_deduction_line_without_vat: {
     message_sv: 'Begränsat momsavdrag kan bara anges på en fakturarad med svensk moms. Kontrollera radnumret och radens momssats.',

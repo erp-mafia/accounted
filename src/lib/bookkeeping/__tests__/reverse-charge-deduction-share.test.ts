@@ -158,6 +158,29 @@ describe('registration under reverse charge with a deduction share', () => {
     expect(balances(lines)).toBe(true)
   })
 
+  it('a rabatt row with the same share takes its moms off both legs alike: 900 kr at 0,6 deducts 135', () => {
+    const rows = [
+      item({ id: 'a', sort_order: 0, line_total: 1000, account_number: '6540', reverse_charge_deduction_share: 0.6 }),
+      item({ id: 'b', sort_order: 1, line_total: -100, account_number: '6540', reverse_charge_deduction_share: 0.6 }),
+    ]
+    const lines = supplierInvoiceRegistrationLines(rcInvoice({ total: 900 }), rows, 'eu_business', DESC, NO_MOMSKODER)
+    expect(net(lines)).toMatchObject({ '2614': -225, '2645': 135, '6540': 990, '2440': -900 })
+    expect(balances(lines)).toBe(true)
+  })
+
+  it('splits the same whatever order the rows are read in, so registration and credit net to zero', () => {
+    const a = item({ id: 'a', sort_order: 0, line_total: 100.1, unit_price: 100.1, account_number: '6540', reverse_charge_deduction_share: 0 })
+    const b = item({ id: 'b', sort_order: 1, line_total: 100.1, unit_price: 100.1, account_number: '6550' })
+    const invoice = rcInvoice({ total: 200.2 })
+    for (const [registered, credited] of [[[a, b], [b, a]], [[b, a], [a, b]]]) {
+      const registration = net(supplierInvoiceRowLines(invoice, registered, 'eu_business', DESC, NO_MOMSKODER))
+      const credit = net(supplierInvoiceRowLines(invoice, credited, 'eu_business', DESC, NO_MOMSKODER))
+      for (const account of Object.keys(registration)) {
+        expect(roundOre(registration[account] - (credit[account] ?? 0)), account).toBe(0)
+      }
+    }
+  })
+
   it('applies each row\'s share within its own rate, at 25 % and 12 %', () => {
     const rows = [
       item({ id: 'a', line_total: 1000, account_number: '6540', reverse_charge_rate: 0.25, reverse_charge_deduction_share: 0.5 }),
@@ -195,14 +218,24 @@ describe('registration under reverse charge with a deduction share', () => {
     expect(balances(lines)).toBe(true)
   })
 
-  it('does not read a share on a row whose account reports ruta 20-24 itself, nor on a rabatt row', () => {
+  it('does not read a share on a row whose account reports ruta 20-24 itself', () => {
     const rows = [
       item({ id: 'a', line_total: 1000, account_number: '4535', reverse_charge_deduction_share: 0.5 }),
       item({ id: 'b', line_total: 2000, account_number: '6540' }),
-      item({ id: 'c', line_total: -200, account_number: '6540', reverse_charge_deduction_share: 0 }),
     ]
-    const lines = supplierInvoiceRegistrationLines(rcInvoice({ total: 2800 }), rows, 'eu_business', DESC, NO_MOMSKODER)
+    const lines = supplierInvoiceRegistrationLines(rcInvoice({ total: 3000 }), rows, 'eu_business', DESC, NO_MOMSKODER)
     expect(net(lines)['2645']).toBe(net(lines)['2614'] * -1)
+    expect(balances(lines)).toBe(true)
+  })
+
+  it('keeps the input leg at or below the output when only a rabatt row deducts in part', () => {
+    const rows = [
+      item({ id: 'a', sort_order: 0, line_total: 1000, account_number: '6540' }),
+      item({ id: 'b', sort_order: 1, line_total: -100, account_number: '6540', reverse_charge_deduction_share: 0.6 }),
+    ]
+    const lines = supplierInvoiceRegistrationLines(rcInvoice({ total: 900 }), rows, 'eu_business', DESC, NO_MOMSKODER)
+    expect(net(lines)['2645']).toBe(225)
+    expect(net(lines)['2614']).toBe(-225)
     expect(balances(lines)).toBe(true)
   })
 
@@ -250,7 +283,7 @@ describe('the deduction share\'s rules', () => {
     expect(reverseChargeDeductionRowConflict({ account_number: '4535', line_total: 100, vat_rate: 0 }, chart, 'SEK')).toBe('box_account')
     expect(reverseChargeDeductionRowConflict({ account_number: '6541', line_total: 100, vat_rate: 0 }, chart, 'SEK')).toBe('box_account')
     expect(reverseChargeDeductionRowConflict({ account_number: '6540', line_total: 0, vat_rate: 0 }, chart, 'SEK')).toBe('not_a_purchase')
-    expect(reverseChargeDeductionRowConflict({ account_number: '6540', line_total: -50, vat_rate: 0 }, chart, 'SEK')).toBe('not_a_purchase')
+    expect(reverseChargeDeductionRowConflict({ account_number: '6540', line_total: -50, vat_rate: 0 }, chart, 'SEK')).toBeNull()
     expect(reverseChargeDeductionRowConflict({ account_number: '3740', line_total: 0.4, vat_rate: 0 }, chart, 'SEK')).toBe('not_a_purchase')
   })
 

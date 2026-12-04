@@ -20540,7 +20540,7 @@ export const tools: McpTool[] = [
         throw Object.assign(
           codedRefusal(
             'SI_CREATE_INVALID_INPUT',
-            `line_overrides vat_deduction_share on line ${reverseChargeDeduction.invalidLines.join(', ')}: the invoice has no such line or it buys nothing (an amount of 0 or below), so it has no self-assessed moms to deduct in part. Lines are numbered as in items_preview.`,
+            `line_overrides vat_deduction_share on line ${reverseChargeDeduction.invalidLines.join(', ')}: the invoice has no such line or its amount is 0, so it has no self-assessed moms to deduct in part. Lines are numbered as in items_preview.`,
           ),
           { reason: 'reverse_charge_deduction_share_row' },
         )
