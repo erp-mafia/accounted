@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { isUuid } from '@/lib/invariants/uuid'
+import { toError } from '@/lib/errors/to-error'
 
 /**
  * GET /api/bookkeeping/journal-entries/[id]/retag-log
@@ -25,6 +26,7 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
       .order('created_at', { ascending: false })
 
     if (error) {
+      log.error('retag log read failed', toError(error))
       return NextResponse.json({ error: 'Kunde inte hämta ändringshistorik' }, { status: 500 })
     }
 

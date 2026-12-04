@@ -15,6 +15,7 @@ import { payingCompanySubscription, readCompanyStripeRef } from '@/lib/stripe/co
 import { guardSandbox, sandboxBlockedResponse } from '@/lib/sandbox/guard'
 import { resolveRequestAppOrigin } from '@/lib/domains/trusted-app-origin'
 import { localeFromCookieHeader } from '@/i18n/config'
+import { toError } from '@/lib/errors/to-error'
 
 const CheckoutSchema = z.object({
   plan: z.enum(['monthly', 'yearly']).default('monthly'),
@@ -85,6 +86,7 @@ export const POST = withRouteContext('billing.checkout', async (request, ctx) =>
   // Fail closed on an uncertain trial state: proceeding on a lookup error
   // would silently charge immediately after the UI promised "0 kr idag".
   if (trialGrantError) {
+    log.error('trial grant read failed', toError(trialGrantError))
     return NextResponse.json(
       {
         error: {

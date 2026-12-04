@@ -6,6 +6,10 @@ import { requireByraBrandAccess } from '@/lib/byra/brand-access'
 import { clearBrandCache } from '@/lib/branding/resolve'
 import { validateBody } from '@/lib/api/validate'
 import { ByraBrandUpdateSchema } from '@/lib/api/schemas'
+import { toError } from '@/lib/errors/to-error'
+import { createLogger } from '@/lib/logger'
+
+const log = createLogger('byra/brand')
 
 /**
  * GET /api/byra/brand
@@ -36,6 +40,7 @@ export async function GET() {
     .maybeSingle()
 
   if (brandError) {
+    log.error('brand read failed', toError(brandError))
     return NextResponse.json({ error: 'Kunde inte hämta varumärket.' }, { status: 500 })
   }
 
@@ -88,6 +93,7 @@ export async function PATCH(request: Request) {
     .update({ app_name: validation.data.appName })
     .eq('team_id', teamId)
   if (updateError) {
+    log.error('brand name save failed', toError(updateError))
     return NextResponse.json({ error: 'Kunde inte uppdatera varumärket.' }, { status: 500 })
   }
 

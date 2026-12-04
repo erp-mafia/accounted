@@ -6,6 +6,10 @@ import { sessionTimeoutClearCookieOptions } from '@/lib/auth/session-timeout'
 import { SESSION_TIMEOUT_COOKIE } from '@/lib/auth/session-timeout-shared'
 import type { UserUiState } from '@/types'
 import { storedStartPages } from '@/lib/company/start-page'
+import { toError } from '@/lib/errors/to-error'
+import { createLogger } from '@/lib/logger'
+
+const log = createLogger('user/preferences')
 
 // User-level UI preferences (not company-scoped), stored on user_preferences.
 // Mirrors the /api/user/locale pattern: requireAuth directly because these
@@ -88,6 +92,7 @@ export async function PATCH(request: Request) {
   }
 
   if (upsertError) {
+    log.error('preferences save failed', toError(upsertError))
     return NextResponse.json(
       {
         error: getErrorMessage(upsertError, {

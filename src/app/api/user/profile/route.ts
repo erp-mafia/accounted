@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { requireAuth } from '@/lib/auth/require-auth'
 import { createServiceClient } from '@/lib/supabase/server'
 import { createLogger } from '@/lib/logger'
+import { toError } from '@/lib/errors/to-error'
 
 const log = createLogger('user/profile')
 
@@ -44,6 +45,7 @@ export async function POST(request: Request) {
     .eq('id', user.id)
 
   if (updateError) {
+    log.error('profile name save failed', toError(updateError))
     return NextResponse.json({ error: 'Could not save name' }, { status: 500 })
   }
 

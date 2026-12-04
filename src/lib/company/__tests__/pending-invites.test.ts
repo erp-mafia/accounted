@@ -17,6 +17,7 @@ import {
   hasPendingInviteForEmail,
   redeemCompanyInvitation,
 } from '../pending-invites'
+import { registerObservabilitySink, resetObservabilitySink } from '@/lib/observability/sink'
 
 const user = { id: 'user-1', email: 'invitee@test.se' }
 
@@ -109,6 +110,28 @@ describe('redeemCompanyInvitation', () => {
 
     // Not claimed by this request, so there is no claim of its own to undo.
     expect(writes()).toEqual(['company_invitations.update'])
+  })
+
+  it('logs the failure behind an unredeemed invitation as an Error: message and code, never row values', async () => {
+    const reported: Array<{ error: { message?: string; code?: unknown }; context: Record<string, unknown> }> = []
+    registerObservabilitySink({
+      name: 'fake',
+      captureException: (error, context) => void reported.push({ error: error as { message?: string; code?: unknown }, context }),
+      captureMessage: () => {},
+      flush: async () => true,
+    })
+    try {
+      enqueue({ error: { code: '23514', message: 'new row violates check constraint', details: 'Failing row contains (invitee@test.se).' } })
+
+      await expect(redeemCompanyInvitation(serviceSupabase as never, 'user-1', invite)).resolves.toBe('error')
+
+      expect(reported).toHaveLength(1)
+      expect(reported[0].error).toMatchObject({ message: 'new row violates check constraint', code: '23514' })
+      expect(reported[0].context).toMatchObject({ logMessage: 'invitation claim failed', table: 'company_invitations', invitationId: 'inv-1' })
+      expect(JSON.stringify(reported)).not.toContain('invitee@test.se')
+    } finally {
+      resetObservabilitySink()
+    }
   })
 
   it('gives the claim back when the membership insert fails', async () => {

@@ -4,6 +4,7 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateBody } from '@/lib/api/validate'
 import { CompanyRoleChangeSchema } from '@/lib/company/member-roles'
 import { COMPANY_ADMIN_ROLES } from '@/lib/operations/access'
+import { toError } from '@/lib/errors/to-error'
 
 interface CompanyMemberRow {
   id: string
@@ -139,6 +140,7 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string }> }>(
         .eq('company_id', companyId)
         .in('role', [...COMPANY_ADMIN_ROLES])
       if (countError || count === null) {
+        log.error('admin count read failed', toError(countError ?? 'no count returned'))
         return NextResponse.json({ error: 'Kunde inte ändra rollen.' }, { status: 500 })
       }
       if (count <= 1) {
@@ -156,6 +158,7 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string }> }>(
       .eq('company_id', companyId)
 
     if (error) {
+      log.error('member role update failed', toError(error))
       return NextResponse.json({ error: 'Kunde inte ändra rollen.' }, { status: 500 })
     }
 
@@ -203,6 +206,7 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
     .eq('company_id', companyId)
 
   if (error) {
+    ctx.log.error('member delete failed', toError(error))
     return NextResponse.json({ error: 'Kunde inte ta bort medlem.' }, { status: 500 })
   }
 
