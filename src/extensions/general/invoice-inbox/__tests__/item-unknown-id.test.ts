@@ -10,7 +10,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import { createGatewaySupabase } from '@/tests/gateway-supabase'
-import { createMockRequest, parseJsonResponse, testRoutes } from '@/tests/helpers'
+import { createMockRequest, createQueuedMockSupabase, parseJsonResponse, testRoutes } from '@/tests/helpers'
 import type { ExtensionContext } from '@/lib/extensions/types'
 import { invoiceInboxExtension } from '@/extensions/general/invoice-inbox'
 
@@ -60,6 +60,20 @@ describe('GET /items/:id: an id that names no item', () => {
 
     expect(status).toBe(404)
     expect(body.error.code).toBe('INBOX_ITEM_NOT_FOUND')
+  })
+
+  it('answers 404 INBOX_ITEM_NOT_FOUND for an id that is not a UUID, which Postgres refuses (22P02)', async () => {
+    // The gateway does not type ids: this is the answer PostgREST gives
+    // (tests/tool-pg/inbox-item-malformed-id.tool.test.ts asks a real one).
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null, error: { code: '22P02', message: 'invalid input syntax for type uuid: "not-a-uuid"' } })
+    const { ctx, log } = buildCtx(supabase)
+
+    const { status, body } = await parseJsonResponse<ErrorBody>(await route.handler(get('not-a-uuid'), ctx))
+
+    expect(status).toBe(404)
+    expect(body.error.code).toBe('INBOX_ITEM_NOT_FOUND')
+    expect(log.error).not.toHaveBeenCalled()
   })
 
   it('keeps a failed read a 500, logged with its cause', async () => {
