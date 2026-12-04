@@ -2533,7 +2533,7 @@ Example response `200`:
 **List the company's recurring invoice schedules, newest first.**
 `scope:invoices:read · risk:low · idempotent`
 
-Each schedule creates a customer invoice on day_of_month (clamped to the last day in shorter months) every interval_months months at send_hour, Europe/Stockholm, from its template lines. Answers status, auto_send, next_run_date, the last run and its invoice, the lines in their order and what one run bills excl. VAT. Filter by status. Paged with limit and offset: total_count, has_more and next_offset say what is left.
+Each schedule creates a customer invoice on day_of_month (clamped to the last day in shorter months) every interval_months months at send_hour, Europe/Stockholm, from its template lines. Answers status, auto_send, next_run_date, end_date, the last run and its invoice, the lines in their order and what one run bills excl. VAT. Filter by status. Paged with limit and offset: total_count, has_more and next_offset say what is left.
 
 **Use when:** Before changing a schedule (its recurring_schedule_id and lines), or to see what will be invoiced and when.
 **Do not use for:** The invoices a schedule created (GET /invoices), or a schedule's run history in detail.
@@ -2553,7 +2553,7 @@ Response `200`:
 ```ts
 {
   data: {
-    schedules: { recurring_schedule_id: string, name: string, status: "active" | "paused", customer_id: string, customer_name: string | null, day_of_month: number, interval_months: number, send_hour: number, payment_terms_days: number, currency: string, auto_send: boolean, next_run_date: string, period_start: string | null, last_run_at: string | null, last_invoice_id: string | null, last_run_warning: string | null, generated_count: number, monthly_total_excl_vat: number, default_dimensions: Record<string, string>, items: { line_type: string, description: string, quantity: number, unit: string, unit_price: number, vat_rate: number | null, dimensions: Record<string, string>, article_id: string | null }[] }[],
+    schedules: { recurring_schedule_id: string, name: string, status: "active" | "paused", customer_id: string, customer_name: string | null, day_of_month: number, interval_months: number, send_hour: number, payment_terms_days: number, currency: string, auto_send: boolean, next_run_date: string, end_date: string | null, period_start: string | null, last_run_at: string | null, last_invoice_id: string | null, last_run_warning: string | null, generated_count: number, monthly_total_excl_vat: number, default_dimensions: Record<string, string>, items: { line_type: string, description: string, quantity: number, unit: string, unit_price: number, vat_rate: number | null, dimensions: Record<string, string>, article_id: string | null }[] }[],
     count: number,
     total_count: number,
     has_more: boolean,
@@ -2589,6 +2589,7 @@ Example response `200`:
         "currency": "SEK",
         "auto_send": false,
         "next_run_date": "2026-12-25",
+        "end_date": null,
         "period_start": null,
         "last_run_at": "2026-11-25T07:00:12Z",
         "last_invoice_id": "9e8f…",
@@ -2628,7 +2629,7 @@ Example response `200`:
 **Create a recurring invoice schedule: a customer invoice from the same lines every interval_months months.**
 `scope:invoices:write · risk:medium · idempotent · dry-run · reversible`
 
-The schedule creates a customer invoice on day_of_month (29-31 clamp to the last day in shorter months) every interval_months months at send_hour, Europe/Stockholm, from its template lines, first on start_date or the next occurrence of day_of_month. With auto_send false (the default) each invoice is a draft for a person to send; with auto_send true each one is numbered, issued and emailed to the customer with no further approval. ?stage=true proposes the schedule for a person to approve instead of creating it. Dry-runnable: the preview names the first run and what one run bills.
+The schedule creates a customer invoice on day_of_month (29-31 clamp to the last day in shorter months) every interval_months months at send_hour, Europe/Stockholm, from its template lines, first on start_date or the next occurrence of day_of_month, last on or before end_date when one is given (the schedule then pauses itself). With auto_send false (the default) each invoice is a draft for a person to send; with auto_send true each one is numbered, issued and emailed to the customer with no further approval. ?stage=true proposes the schedule for a person to approve instead of creating it. Dry-runnable: the preview names the first run and what one run bills.
 
 **Use when:** The customer is invoiced the same thing on a fixed rhythm: a subscription, a retainer, rent or a support agreement.
 **Do not use for:** A single invoice (POST /invoices), or changing a schedule that exists (PATCH /recurring-invoice-schedules/{id}).
@@ -2637,6 +2638,7 @@ The schedule creates a customer invoice on day_of_month (29-31 clamp to the last
 - auto_send true needs a customer with an email address, else 400 VALIDATION_ERROR (details.field auto_send). Its proposal is high risk: approving it lets every run email an invoice.
 - start_date off the grid (not on day_of_month, clamped) or in the past answers 400 VALIDATION_ERROR (details.field start_date).
 - A line's article_id must be one of the company's articles (400, details.field items); {periodstart}, {periodslut} and {nästa periodstart} need period_start.
+- An end_date before the first run answers 400 VALIDATION_ERROR (details.field end_date).
 - Over MCP the schedule is always staged: nothing exists until a person approves it.
 
 | Parameter | In | Type | Required | Notes |
@@ -2662,6 +2664,7 @@ Request body:
   default_dimensions?: Record<string, string>,
   start_date?: string,
   period_start?: string | null,
+  end_date?: string | null,
   items: { line_type?: "product" | "text", description: string, quantity: number, unit?: string, unit_price: number, vat_rate?: 0 | 6 | 12 | 25 | null, dimensions?: Record<string, string>, article_id?: string | null }[]
 }
 ```
@@ -2697,6 +2700,7 @@ Response `200`:
     auto_send: boolean,
     status: "active",
     next_run_date: string,
+    end_date: string | null,
     item_count: number
   },
   meta: {
@@ -2725,6 +2729,7 @@ Example response `200`:
     "auto_send": false,
     "status": "active",
     "next_run_date": "2026-12-25",
+    "end_date": null,
     "item_count": 1
   },
   "meta": {
@@ -2751,6 +2756,7 @@ Changes only the fields given; items replaces every line. status paused stops th
 - next_run_date off the grid of the day_of_month in effect, or not after today, answers 400 VALIDATION_ERROR (details.field next_run_date). A proposal approved after its next_run_date passed rolls it forward on the same grid.
 - Turning auto_send on, or moving an auto-sending schedule to another customer, needs that customer's email address (400, details.field auto_send). Only a proposal that sets auto_send true is high risk; a customer move alone stays medium.
 - items replaces every line: send the ones to keep too, each with its article_id.
+- An active schedule whose next run would fall after end_date answers 400 VALIDATION_ERROR (details.field end_date): move end_date later, set it to null, or pause the schedule.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -2777,6 +2783,7 @@ Request body:
   next_run_date?: string,
   default_dimensions?: Record<string, string>,
   period_start?: string | null,
+  end_date?: string | null,
   items?: { line_type?: "product" | "text", description: string, quantity: number, unit?: string, unit_price: number, vat_rate?: 0 | 6 | 12 | 25 | null, dimensions?: Record<string, string>, article_id?: string | null }[]
 }
 ```
