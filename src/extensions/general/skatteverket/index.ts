@@ -3208,6 +3208,13 @@ function handleSkvError(err: unknown): NextResponse {
     return NextResponse.json({ error: err.message, code: err.code }, { status: 422 })
   }
 
+  // The company has no organisationsnummer (resolveRedovisare): a refusal the
+  // person resolves in the settings, in the { error, code } shape the panels read.
+  if ((err as { code?: unknown } | null)?.code === 'SKV_ORG_NUMBER_MISSING') {
+    const entry = getErrorEntry('SKV_ORG_NUMBER_MISSING')!
+    return NextResponse.json({ error: entry.message_sv, code: 'SKV_ORG_NUMBER_MISSING' }, { status: entry.httpStatus })
+  }
+
   if (err instanceof RedovisareNotCompanyError) {
     return errorResponseFromCode(err.code, log)
   }

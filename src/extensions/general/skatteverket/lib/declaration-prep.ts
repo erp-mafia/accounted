@@ -52,13 +52,18 @@ export interface AgiUnderlagPrep {
  * A company's 12-digit "redovisare" string. Shared by the VAT paths and by the
  * status tools that only need the identifier (no momsuppgift / XML compute);
  * the AGI paths read the same identifier through resolveArbetsgivare.
+ *
+ * A company without an organisationsnummer is refused with
+ * SKV_ORG_NUMBER_MISSING, which says where the number is filled in. As a bare
+ * Error it reached an agent validating or staging a momsdeklaration as
+ * UNKNOWN_ERROR, and the momsdeklaration page as a 500.
  */
 export async function resolveRedovisare(
   supabase: SupabaseClient,
   companyId: string,
 ): Promise<string> {
   const redovisare = await companyRedovisare(supabase, companyId)
-  if (!redovisare) throw new Error('Organisationsnummer saknas i företagsinställningar')
+  if (!redovisare) throw codedRefusal('SKV_ORG_NUMBER_MISSING', getErrorEntry('SKV_ORG_NUMBER_MISSING')!.message_en)
   return redovisare
 }
 
@@ -68,7 +73,7 @@ export async function resolveRedovisare(
  * gives for the same gap (AGI_INCOMPLETE_DATA naming organisationsnummer),
  * which every door words as what is missing and where it is filled in
  * (lib/salary/agi/missing-company-data.ts). The bare Error resolveRedovisare
- * throws reached an agent asking gnubok_agi_status as UNKNOWN_ERROR.
+ * threw reached an agent asking gnubok_agi_status as UNKNOWN_ERROR.
  */
 export async function resolveArbetsgivare(
   supabase: SupabaseClient,

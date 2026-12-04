@@ -11135,6 +11135,15 @@ const SKATTEVERKET: Record<string, StructuredErrorEntry> = {
     message_en:
       'The organisation number does not belong to the company you are working in. Reload the page and try again.',
   },
+  // The company has no organisationsnummer, so no momsdeklaration can be
+  // checked or filed under it (resolveRedovisare in the skatteverket
+  // extension's lib/declaration-prep.ts). Worded as the AGI refusal for the
+  // same gap (lib/salary/agi/missing-company-data.ts).
+  SKV_ORG_NUMBER_MISSING: {
+    httpStatus: 400,
+    message_sv: 'Organisationsnummer saknas. Organisationsnumret fylls i under Inställningar → Företagsuppgifter.',
+    message_en: 'The organisation number is missing. The organisation number is filled in under Settings → Company details.',
+  },
   SKATTEVERKET_RATE_LIMITED: {
     httpStatus: 429,
     message_sv: 'För många förfrågningar mot Skatteverket. Vänta en stund och försök igen.',
