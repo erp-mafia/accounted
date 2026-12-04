@@ -46,6 +46,7 @@ import {
 import { isUnsettledSupplierInvoiceStatus } from '@/lib/supplier-invoices/lifecycle'
 import { reverseChargeAccountRefusal } from '@/lib/supplier-invoices/create'
 import { fetchChartVatTreatments } from '@/lib/bookkeeping/chart-vat-treatments'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import {
   groupReverseChargeByRate,
   reverseChargeDeductionRowConflict,
@@ -267,8 +268,10 @@ export async function moveSupplierInvoiceItemAccount(
   // it along, and an account that reports ruta 20-24 itself cannot carry it,
   // the same refusal as at registration (reverseChargeDeductionRefusal).
   const invoiceItems = chart ? await reverseChargeInvoiceItems(ctx, supplierInvoiceId) : null
-  if (chart && !invoiceItems) return { ok: false, code: 'SI_ITEM_ACCOUNT_UPDATE_FAILED' }
   const deducting = invoiceItems?.find((item) => item.id === itemId)
+  // The row read above must be among them: a move that cannot see its own
+  // row's share would move the net alone and leave the rest behind.
+  if (chart && (!invoiceItems || !deducting)) return { ok: false, code: 'SI_ITEM_ACCOUNT_UPDATE_FAILED' }
   if (
     chart &&
     deducting &&
@@ -408,26 +411,29 @@ export async function moveSupplierInvoiceItemAccount(
 /**
  * Every row of a reverse-charge invoice, as the registration booked them:
  * the share of one row's fiktiv moms it does not deduct is computed with its
- * rate group (reverseChargeNonDeductibleVat). Read whole, so a release whose
- * migration is still on its way reads what the table has. Null when the read
- * fails: the caller then refuses rather than move a line short.
+ * rate group (reverseChargeNonDeductibleVat). Read whole (all columns, past
+ * PostgREST's row cap), so a release whose migration is still on its way
+ * reads what the table has. Null when the read fails: the caller then
+ * refuses rather than move a line short.
  */
 async function reverseChargeInvoiceItems(
   ctx: OperationContext,
   supplierInvoiceId: string,
 ): Promise<SupplierInvoiceItem[] | null> {
-  const { data, error } = await ctx.supabase
-    .from('supplier_invoice_items')
-    .select('*')
-    .eq('supplier_invoice_id', supplierInvoiceId)
-    .order('sort_order', { ascending: true })
-  if (error) {
-    ctx.log.error('supplier invoice item move: reading the invoice rows failed', new Error(error.message), {
-      supplierInvoiceId,
-    })
+  try {
+    return await fetchAllRows<SupplierInvoiceItem>(({ from, to }) =>
+      ctx.supabase
+        .from('supplier_invoice_items')
+        .select('*')
+        .eq('supplier_invoice_id', supplierInvoiceId)
+        .order('sort_order', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, to),
+    )
+  } catch (error) {
+    ctx.log.error('supplier invoice item move: reading the invoice rows failed', error as Error, { supplierInvoiceId })
     return null
   }
-  return (data ?? []) as SupplierInvoiceItem[]
 }
 
 async function planForEntry(

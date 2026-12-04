@@ -273,8 +273,12 @@ export interface ReverseChargeRateGroup<T> {
   base: number
   /** The part of `base` that takes the basis pair. */
   basisBase: number
-  /** The rows that deduct only part of their fiktiv moms, with their SEK base and share. */
-  limited: Array<{ item: T; baseSek: number; share: number }>
+  /**
+   * The group's rows with their SEK base, and the share of their fiktiv moms
+   * each deducts: a number below 1 on a purchase row that deducts only part
+   * of it, null on a row that deducts all of it (a rabatt row among them).
+   */
+  rows: Array<{ item: T; baseSek: number; share: number | null }>
 }
 
 /**
@@ -298,12 +302,13 @@ export interface ReverseChargeRateGroup<T> {
  * reverse_charge_rate. Without this a 0%-rate RC line would key on rate 0 and
  * the `rate > 0` guard of the callers would skip its VAT lines.
  *
- * A row with a deduction share (reverseChargeDeductionShareOf) is listed in
- * its group's `limited`, with its SEK base, when it can carry one: a purchase
- * (base above 0) on a cost account that takes the basis pair. A row on an
- * account that reports ruta 20-24 itself has no cost account beside it for
- * the moms it does not deduct (that account's box would read it as
- * purchase), so every door refuses the share there
+ * Each row is listed in its group's `rows` with its SEK base and its
+ * deduction share (reverseChargeDeductionShareOf), read only where it can be
+ * booked: on a purchase (base above 0) on a cost account that takes the
+ * basis pair.
+ * A row on an account that reports ruta 20-24 itself has no cost account
+ * beside it for the moms it does not deduct (that account's box would read
+ * it as purchase), so every door refuses the share there
  * (reverseChargeDeductionRefusal) and it is not read here either.
  */
 export function groupReverseChargeByRate<T extends SupplierInvoiceBookingItem>(
@@ -318,11 +323,10 @@ export function groupReverseChargeByRate<T extends SupplierInvoiceBookingItem>(
     if (isSupplierInvoiceRoundingItem(item, item.line_total, currency)) continue
     const { rate, basisPair } = reverseChargeOnAccount(bookedAccount(item), resolveReverseChargeRate(item), chart)
     const baseSek = toSekOrThrow(item.line_total, currency, exchangeRate)
-    const group = byRate.get(rate) ?? { base: 0, basisBase: 0, limited: [] }
+    const group = byRate.get(rate) ?? { base: 0, basisBase: 0, rows: [] }
     group.base += baseSek
     if (basisPair) group.basisBase += baseSek
-    const share = reverseChargeDeductionShareOf(item)
-    if (share !== null && basisPair && baseSek > 0) group.limited.push({ item, baseSek, share })
+    group.rows.push({ item, baseSek, share: basisPair && baseSek > 0 ? reverseChargeDeductionShareOf(item) : null })
     byRate.set(rate, group)
   }
   return byRate
@@ -380,46 +384,68 @@ export interface ReverseChargeNonDeductibleVat<T> {
 /**
  * Begränsat avdrag under omvänd skattskyldighet (ML 2023:200 13 kap. 29 §;
  * Skatteverket: the self-assessed moms is deducted "helt eller delvis" in
- * ruta 48, the output moms is reported whole in ruta 30-32). Per row the
- * fiktiv moms is the row's base at the group's rate (netVat), the deducted
- * part that moms times the share to the öre (as deductibleRowVat books a
- * domestic row), and the rest is the row's non-deductible moms.
+ * ruta 48, the output moms is reported whole in ruta 30-32). The group's
+ * fiktiv moms (netVat on its summed base, the moms 26x4 books) is first laid
+ * out over its rows: each row its own base at the group's rate, and the öre
+ * that rounding row by row leaves over or short given to the largest
+ * purchase rows, so the rows carry exactly the group's moms. A row then deducts its
+ * moms times its share to the öre (as deductibleRowVat books a domestic row)
+ * and the rest is its non-deductible moms: rows that all deduct nothing leave
+ * nothing on the input leg, and rows without a share leave it as before.
  *
- * The group's fiktiv moms is computed on its summed base and the rows' on
- * their own, so they can differ by an öre: when the rows' non-deductible
- * moms adds up to more than the group's moms (everything non-deductible,
- * each row rounded up), the largest row gives the difference back, so the
- * input leg never goes below 0 and the verifikat balances to the öre. A
- * group whose base is not above 0 books no reverse-charge lines at all
- * (supplierInvoiceRowLines), and so nothing here.
+ * A rabatt row in the group lowers its moms without a row to carry it: when
+ * the rows' non-deductible moms adds up to more than the group's moms, the
+ * largest gives the difference back, so the input leg never goes below 0 and
+ * the verifikat balances to the öre. A group whose base is not above 0 books
+ * no reverse-charge lines at all (supplierInvoiceRowLines), and so nothing
+ * here.
  */
 export function reverseChargeNonDeductibleVat<T>(
   groups: ReadonlyMap<number, ReverseChargeRateGroup<T>>,
 ): ReverseChargeNonDeductibleVat<T> {
   const byItem = new Map<T, number>()
   const byRate = new Map<number, number>()
+  const toOre = (kronor: number) => Math.round(roundOre(kronor) * 100)
   for (const [rate, group] of groups) {
-    if (!(rate > 0) || !(group.base > 0) || group.limited.length === 0) continue
-    const groupVat = netVat(group.base, rate)
-    const rows = group.limited.map(({ item, baseSek, share }) => {
-      const rowVat = netVat(baseSek, rate)
-      const deducted = Math.min(Math.max(roundOre(rowVat * share), 0), rowVat)
-      return { item, nonDeductible: roundOre(rowVat - deducted) }
+    if (!(rate > 0) || !(group.base > 0) || !group.rows.some((row) => row.share !== null)) continue
+    const groupVatOre = toOre(netVat(group.base, rate))
+    const rows = group.rows.map((row) => ({ ...row, vatOre: toOre(netVat(row.baseSek, rate)) }))
+    // The öre rounding row by row leaves between the rows' moms and the
+    // group's, to the largest purchase rows first, one at a time and never
+    // below 0.
+    let gapOre = groupVatOre - rows.reduce((sum, row) => sum + row.vatOre, 0)
+    const largestFirst = rows.filter((row) => row.baseSek > 0).sort((a, b) => b.baseSek - a.baseSek)
+    while (gapOre !== 0 && largestFirst.some((row) => gapOre > 0 || row.vatOre > 0)) {
+      for (const row of largestFirst) {
+        if (gapOre === 0) break
+        if (gapOre > 0) {
+          row.vatOre += 1
+          gapOre -= 1
+        } else if (row.vatOre > 0) {
+          row.vatOre -= 1
+          gapOre += 1
+        }
+      }
+    }
+    const limited = rows.flatMap((row) => {
+      if (row.share === null) return []
+      const deductedOre = Math.min(Math.max(Math.round(roundOre((row.vatOre / 100) * row.share) * 100), 0), row.vatOre)
+      return [{ item: row.item, nonDeductibleOre: row.vatOre - deductedOre }]
     })
-    let excess = roundOre(rows.reduce((sum, row) => sum + row.nonDeductible, 0) - groupVat)
-    for (const row of [...rows].sort((a, b) => b.nonDeductible - a.nonDeductible)) {
-      if (excess <= 0) break
-      const giveBack = Math.min(excess, row.nonDeductible)
-      row.nonDeductible = roundOre(row.nonDeductible - giveBack)
-      excess = roundOre(excess - giveBack)
+    let excessOre = limited.reduce((sum, row) => sum + row.nonDeductibleOre, 0) - groupVatOre
+    for (const row of [...limited].sort((a, b) => b.nonDeductibleOre - a.nonDeductibleOre)) {
+      if (excessOre <= 0) break
+      const giveBackOre = Math.min(excessOre, row.nonDeductibleOre)
+      row.nonDeductibleOre -= giveBackOre
+      excessOre -= giveBackOre
     }
-    let total = 0
-    for (const row of rows) {
-      if (row.nonDeductible === 0) continue
-      byItem.set(row.item, roundOre((byItem.get(row.item) ?? 0) + row.nonDeductible))
-      total = roundOre(total + row.nonDeductible)
+    let totalOre = 0
+    for (const row of limited) {
+      if (row.nonDeductibleOre === 0) continue
+      byItem.set(row.item, roundOre((byItem.get(row.item) ?? 0) + row.nonDeductibleOre / 100))
+      totalOre += row.nonDeductibleOre
     }
-    if (total !== 0) byRate.set(rate, total)
+    if (totalOre !== 0) byRate.set(rate, totalOre / 100)
   }
   return { byItem, byRate }
 }

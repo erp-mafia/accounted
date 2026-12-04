@@ -132,6 +132,31 @@ describe('registration under reverse charge with a deduction share', () => {
     expect(balances(lines)).toBe(true)
   })
 
+  it('rows that deduct nothing leave nothing on 2645 when the group\'s moms rounds up past theirs', () => {
+    // Two rows of 0,01 kr at 25 %: no moms each, 0,01 kr on their 0,02 kr together.
+    const rows = [
+      item({ id: 'a', line_total: 0.01, unit_price: 0.01, account_number: '6540', reverse_charge_deduction_share: 0 }),
+      item({ id: 'b', line_total: 0.01, unit_price: 0.01, account_number: '6550', reverse_charge_deduction_share: 0 }),
+    ]
+    const lines = supplierInvoiceRegistrationLines(rcInvoice({ total: 0.02 }), rows, 'eu_business', DESC, NO_MOMSKODER)
+    const byAccount = net(lines)
+    expect(byAccount['2614']).toBe(-0.01)
+    expect(byAccount['2645'] ?? 0).toBe(0)
+    expect(Math.round(((byAccount['6540'] ?? 0) + (byAccount['6550'] ?? 0)) * 100) / 100).toBe(0.03)
+    expect(balances(lines)).toBe(true)
+  })
+
+  it('a rabatt row in the group lowers the moms the rows that deduct nothing put on cost', () => {
+    const rows = [
+      item({ id: 'a', line_total: 1000, account_number: '6540', reverse_charge_deduction_share: 0 }),
+      item({ id: 'b', line_total: -200, account_number: '6540' }),
+    ]
+    const lines = supplierInvoiceRegistrationLines(rcInvoice({ total: 800 }), rows, 'eu_business', DESC, NO_MOMSKODER)
+    expect(net(lines)).toMatchObject({ '2614': -200, '6540': 1000, '2440': -800 })
+    expect(net(lines)['2645'] ?? 0).toBe(0)
+    expect(balances(lines)).toBe(true)
+  })
+
   it('applies each row\'s share within its own rate, at 25 % and 12 %', () => {
     const rows = [
       item({ id: 'a', line_total: 1000, account_number: '6540', reverse_charge_rate: 0.25, reverse_charge_deduction_share: 0.5 }),
