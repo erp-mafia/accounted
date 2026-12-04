@@ -848,6 +848,7 @@ import { documentUploadLimits } from './document-upload-limits'
 import { SIE_LIMITS } from '@/lib/import/sie-job-contract'
 import { apiKeyArrivalActor, readInboxItemArrivals, recordDocumentArrival, type ArrivalActor } from '@/lib/intake/arrivals'
 import { DOCUMENT_DETAIL_PARTS, parseDocumentDetailParts, readDocumentDetail } from '@/lib/documents/read/document-detail'
+import { NOT_STRUCTURED_MIME_FILTER } from '@/lib/documents/read/types'
 import { readTransactionWithVouchers } from '@/lib/transactions/read-with-vouchers'
 import { createArkivTools } from './arkiv-tools'
 import { createFormationTools } from './formation-tools'
@@ -9050,7 +9051,8 @@ export const tools: McpTool[] = [
           // (ARKIV_NOT_ENABLED), so a company without it is handed none.
           const brain = isArkivBrainEnabled(companyId)
           const [documents, agreements, facts, anchors] = await Promise.all([
-            supabase.from('document_attachments').select('id', { count: 'exact', head: true }).eq('company_id', companyId).eq('admission_state', 'admitted'),
+            // What Accounted://arkiv/map counts: archived bank responses and other structured files are not documents.
+            supabase.from('document_attachments').select('id', { count: 'exact', head: true }).eq('company_id', companyId).eq('admission_state', 'admitted').or(NOT_STRUCTURED_MIME_FILTER),
             supabase.from('agreements').select('id', { count: 'exact', head: true }).eq('company_id', companyId),
             supabase.from('company_facts').select('id', { count: 'exact', head: true }).eq('company_id', companyId).is('sys_to', null).neq('rank', 'deprecated').eq('status', 'confirmed'),
             brain
