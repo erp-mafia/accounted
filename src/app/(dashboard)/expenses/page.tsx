@@ -60,7 +60,7 @@ import { isGeneratedVatAccount, isReverseChargeBasisLeg } from '@/lib/bookkeepin
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import { useCapability, useCompanyOptional } from '@/contexts/CompanyContext'
 import { CAPABILITY } from '@/lib/entitlements/keys'
-import { formatAmountInput } from '@/lib/money'
+import { formatAmountInput, roundOre } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants'
 import { useToast } from '@/components/ui/use-toast'
@@ -971,10 +971,18 @@ export default function ExpenseClaimsPage() {
         amount: parsedAmount,
         vat_amount: parsedVat,
         currency,
-        // With a cost row per sats, the claim is stored under its largest
-        // row's account: the one the next receipt from this seller opens with.
-        expense_account:
-          bookingRows === null && receiptCost ? primaryCostAccount(receiptCost, expenseAccount) : expenseAccount,
+        // The claim is stored under the largest cost row it books (the moms
+        // legs and a reverse-charge basis pair are no cost of the purchase),
+        // the account the next receipt from this seller opens with.
+        expense_account: primaryCostAccount(
+          editorRows
+            .filter((row) => !isGeneratedVatAccount(row.account) && !isReverseChargeBasisLeg(row.account))
+            .map((row) => ({
+              account: row.account,
+              amount: roundOre((parseFloat(row.debit) || 0) - (parseFloat(row.credit) || 0)),
+            })),
+          expenseAccount,
+        ),
       }
       if (claimant === OWNER_VALUE) body.claimant_name = ownerName || t('owner_fallback_name')
       else body.employee_id = claimant
@@ -1765,7 +1773,8 @@ export default function ExpenseClaimsPage() {
                             const account = rateAccounts[rateKey(row.vat_rate)] || expenseAccount
                             return (
                               <div key={rateKey(row.vat_rate)} className="space-y-2">
-                                <Label htmlFor={`ec_rate_account_${rateKey(row.vat_rate)}`}>
+                                {/* The receipt's own amount: masked in session replay. */}
+                                <Label htmlFor={`ec_rate_account_${rateKey(row.vat_rate)}`} data-ph-mask="">
                                   {t('form_expense_account_rate', {
                                     rate: Math.round(row.vat_rate * 100),
                                     amount: `${formatAmount(row.net)} ${currency}`,

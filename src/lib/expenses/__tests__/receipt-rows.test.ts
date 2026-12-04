@@ -51,6 +51,21 @@ describe('receiptCostRows: the claim cost rows from the receipt rows per sats', 
     expect(lineBalance(verifikat(cost, 21.12, 120)).difference).toBe(0)
   })
 
+  it('puts the öresavrundning on the largest row as booked, after satser on one account are summed', () => {
+    // 60 at 6 % and 60 at 12 % on 5410 (120), 80 at 25 % on 5460: moms 30,80, 230,80 paid as 231.
+    const rates = [
+      { vat_rate: 0.06, net: 60 },
+      { vat_rate: 0.12, net: 60 },
+      { vat_rate: 0.25, net: 80 },
+    ]
+    const cost = receiptCostRows(rates, (rate) => (rate === 0.25 ? '5460' : '5410'), { amount: 231, vat: 30.8 })
+    expect(cost).toEqual([
+      { account: '5410', amount: 120.2 },
+      { account: '5460', amount: 80 },
+    ])
+    expect(lineBalance(verifikat(cost, 30.8, 231)).difference).toBe(0)
+  })
+
   it('books a negative sats as a credit on its account, or nets it on a shared one', () => {
     const rates = [
       { vat_rate: 0.06, net: 100 },
