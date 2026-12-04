@@ -14,6 +14,8 @@ import { linkBasisColumns } from '@/lib/links/stamp'
 import type { Logger } from '@/lib/logger'
 import type { OperationOutcome } from '@/lib/operations/types'
 import type { AccountingMethod, CreditNote, EntityType } from '@/types'
+import { equalOre, roundOre } from '@/lib/money'
+import { creditsCoverInvoice, invoiceOpenAmount, type CreditNoteAgainstInvoice } from '@/lib/bookkeeping/invoice-open-amount'
 
 export interface CreditNoteOriginalInvoice {
   id: string
@@ -258,9 +260,11 @@ async function findExistingCreditJournalEntry(
  * statuses (changed since it was read).
  *
  * The same write settles what the customer still owed on it (crm#1886):
- * both doors credit the whole invoice (the credit note mirrors every line,
- * and the link refuses a credit below the open amount), so nothing is left
- * to pay. Without it `remaining_amount` kept the amount from before the
+ * both doors move the original here only once its credit notes cover it in
+ * full (a full credit mirrors every line, the link refuses a credit below the
+ * open amount, and the last of several partial credits takes the rest), so
+ * nothing is left to pay. A partial credit short of that goes through
+ * settleOriginalAfterPartialCredit instead. Without it `remaining_amount` kept the amount from before the
  * credit, and a reader that asks "does the customer still owe money" by
  * that column alone was told yes. The supplier side has always done this
  * (lib/supplier-invoices/credit.ts). The kundreskontra is unaffected: it
@@ -279,6 +283,82 @@ export async function markOriginalInvoiceCredited(
     .in('status', ['sent', 'paid', 'overdue'])
     .select('id')
   return { moved: !error && !!data && data.length > 0, error: error ?? null }
+}
+
+/**
+ * Whether the active credit notes of `originalInvoiceId`, `creditNote`
+ * among them, credit it in full. A credit note that mirrors the whole
+ * original (every full credit) answers without a read; a partial one reads
+ * its siblings (creditsCoverInvoice). Throws on a failed read.
+ */
+export async function creditCoversOriginal(
+  supabase: SupabaseClient,
+  companyId: string,
+  original: { id: string; total?: number | string | null },
+  creditNote: { total?: number | string | null },
+): Promise<boolean> {
+  if (original.total == null || equalOre(-(Number(creditNote.total) || 0), Number(original.total) || 0)) return true
+  const { data, error } = await supabase
+    .from('invoices')
+    .select('status, creation_complete, total')
+    .eq('company_id', companyId)
+    .eq('credited_invoice_id', original.id)
+  if (error) throw new Error(`credit notes of the original could not be read: ${error.message}`)
+  return creditsCoverInvoice(original, (data ?? []) as CreditNoteAgainstInvoice[])
+}
+
+/**
+ * After a partial credit: the original keeps its payment state and its
+ * remaining_amount becomes its open amount (invoice-open-amount.ts): what is
+ * left once paid and every active credit note are counted, floored at zero.
+ * A compare-and-set on paid_amount, so a payment recorded meanwhile is not
+ * overwritten (the call then fails and a retry reads it). `changed` is false
+ * when the stored remaining already was the open amount (a repair).
+ */
+export async function settleOriginalAfterPartialCredit(
+  supabase: SupabaseClient,
+  companyId: string,
+  originalInvoiceId: string,
+): Promise<{ moved: boolean; changed: boolean; error: { message: string; code?: string } | null }> {
+  const { data: original, error: readError } = await supabase
+    .from('invoices')
+    .select(
+      'id, status, total, paid_amount, remaining_amount, deduction_total, deduction_reclaimed_total, credit_notes:invoices!credited_invoice_id(status, creation_complete, total, deduction_total)',
+    )
+    .eq('id', originalInvoiceId)
+    .eq('company_id', companyId)
+    .maybeSingle()
+  if (readError || !original) {
+    return { moved: false, changed: false, error: readError ?? { message: 'original invoice not found' } }
+  }
+  const row = original as {
+    status: string
+    total: number
+    paid_amount: number | null
+    remaining_amount: number | null
+    deduction_total: number | null
+    deduction_reclaimed_total: number | null
+    credit_notes: CreditNoteAgainstInvoice[] | null
+  }
+  const paid = Number(row.paid_amount ?? 0)
+  const open = Math.max(
+    0,
+    invoiceOpenAmount(
+      { total: Number(row.total), deduction_total: row.deduction_total, deduction_reclaimed_total: row.deduction_reclaimed_total },
+      paid,
+      row.credit_notes,
+    ),
+  )
+  const changed = !equalOre(Number(row.remaining_amount ?? 0), open)
+  const { data, error } = await supabase
+    .from('invoices')
+    .update({ remaining_amount: roundOre(open) })
+    .eq('id', originalInvoiceId)
+    .eq('company_id', companyId)
+    .eq('paid_amount', row.paid_amount ?? 0)
+    .in('status', ['sent', 'paid', 'overdue'])
+    .select('id')
+  return { moved: !error && !!data && data.length > 0, changed, error: error ?? null }
 }
 
 /**
@@ -316,6 +396,19 @@ export async function issueCreditNote(input: IssueCreditNoteInput): Promise<Issu
   const withOriginal = (result: IssueCreditNoteResult): IssueCreditNoteResult =>
     bookedOriginalJournalEntryId ? { ...result, originalJournalEntryId: bookedOriginalJournalEntryId } : result
   const issuedCreditNote = { ...creditNote, status: 'sent' as const }
+  // Whether this credit, with the original's other active credit notes,
+  // covers the original: read before anything is posted, and only for a
+  // credit note that does not mirror the whole original (creditCoversOriginal).
+  let coversOriginal = true
+  // Set when this call posted the credit's verifikat: the first issue, not a repair.
+  let creditEntryPosted = false
+  try {
+    coversOriginal = await creditCoversOriginal(supabase, companyId, originalInvoice, creditNote)
+  } catch (error) {
+    log.error('failed to read the credit notes of the original before issue', error, { creditNoteId: creditNote.id })
+    failures.push({ step: 'original_status', reason: failureReason(error) })
+    return { complete: false, journalEntryId: null, journalEntryRequired, repairRequired: false, failures }
+  }
 
   if (journalEntryRequired) {
     try {
@@ -394,6 +487,7 @@ export async function issueCreditNote(input: IssueCreditNoteInput): Promise<Issu
           { deductionBookedSek },
         )
         journalEntryId = journalEntry?.id ?? null
+        creditEntryPosted = !!journalEntryId
       }
     } catch (error) {
       // A concurrent issuer may have won the unique posted-source guard after
@@ -455,7 +549,10 @@ export async function issueCreditNote(input: IssueCreditNoteInput): Promise<Issu
       }
     }
 
-    if (accountingMethod === 'accrual') {
+    // A partial credit (a kreditfaktura of some rows) leaves the original's
+    // periodiseringar running: the partial door refuses an original that
+    // has any, so only a credit that covers the original stops them.
+    if (accountingMethod === 'accrual' && coversOriginal) {
       try {
         const cancelResult = await cancelSchedulesForSource(
           supabase,
@@ -484,7 +581,36 @@ export async function issueCreditNote(input: IssueCreditNoteInput): Promise<Issu
   }
 
   let originalStatusChanged = false
-  if (originalInvoice.status !== 'credited') {
+  let partialCreditSettled = false
+  if (originalInvoice.status !== 'credited' && !coversOriginal) {
+    // A partial credit: the original stays in its payment state and what is
+    // left on it becomes its remaining amount (invoice-open-amount.ts).
+    const { moved, changed, error: settleError } = await settleOriginalAfterPartialCredit(
+      supabase,
+      companyId,
+      originalInvoice.id,
+    )
+    if (!moved) {
+      log.error('failed to lower the open amount of a partly credited invoice', settleError ?? undefined, {
+        originalInvoiceId: originalInvoice.id,
+        creditNoteId: creditNote.id,
+      })
+      failures.push({
+        step: 'original_status',
+        reason: 'Originalfakturans återstående belopp kunde inte uppdateras efter delkrediteringen.',
+      })
+      return withOriginal({
+        complete: false,
+        journalEntryId,
+        journalEntryRequired,
+        repairRequired: journalEntryRequired && !!journalEntryId,
+        failures,
+      })
+    }
+    // The first issue of this credit note: its verifikat posted now, or the
+    // open amount moved (a repair finds both done).
+    partialCreditSettled = creditEntryPosted || changed
+  } else if (originalInvoice.status !== 'credited') {
     const { moved, error: originalStatusError } = await markOriginalInvoiceCredited(
       supabase,
       companyId,
@@ -519,7 +645,7 @@ export async function issueCreditNote(input: IssueCreditNoteInput): Promise<Issu
     trigger: 'credit_note',
   })
 
-  if (originalStatusChanged) {
+  if (originalStatusChanged || partialCreditSettled) {
     try {
       await eventBus.emit({
         type: 'credit_note.created',

@@ -2633,6 +2633,46 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'Fakturan har redan krediterats.',
     message_en: 'Invoice has already been credited.',
   },
+  INVOICE_CREDIT_PARTIAL_NOT_SUPPORTED: {
+    httpStatus: 400,
+    message_sv:
+      'Fakturan kan inte delkrediteras: delkreditering fungerar ännu inte för fakturor i utländsk valuta, med ROT/RUT, med periodisering, obetalda fakturor under kontantmetoden, fakturor där öresavrundning bokförts, fakturor vars rader inte summerar till totalen eller fakturor som redan har en hel kreditfaktura. Kreditera hela fakturan i stället.',
+    message_en:
+      'The invoice cannot be partly credited: partial credit does not yet cover foreign-currency invoices, ROT/RUT, periodisering, unpaid invoices under kontantmetoden, invoices whose issue booked an öresavrundning, invoices whose rows do not add up to their totals, or invoices that already carry a full credit note. Credit the whole invoice instead.',
+    remediation: {
+      description:
+        'details.reason: foreign_currency, rot_rut, accrual, cash_method_unpaid, ore_rounding_booked, lines_not_header or unlinked_credit_note. Send the credit without lines to credit the whole invoice, then issue a new invoice for what should still be charged.',
+    },
+  },
+  INVOICE_CREDIT_LINES_INVALID: {
+    httpStatus: 400,
+    message_sv: 'Raderna att kreditera stämmer inte med fakturans rader.',
+    message_en: 'The lines to credit do not match the rows of the invoice.',
+    remediation: {
+      description:
+        'details.reason: unknown_line (line_id is not a row of this invoice), duplicate_line (the same row twice), text_line (a text row carries no amount), line_not_creditable (a row with a quantity of zero or below), quantity_not_positive, or credit_not_positive (the rows chosen credit nothing, for example only a rabatt row). details.line_id names the row. Read the rows from GET /invoices/{id}?expand=items.',
+    },
+  },
+  INVOICE_CREDIT_QUANTITY_EXCEEDS_REMAINING: {
+    httpStatus: 400,
+    message_sv: 'Antalet att kreditera är större än det som återstår att kreditera på raden.',
+    message_en: 'The quantity to credit is more than is left to credit on the row.',
+    remediation: {
+      description:
+        'details.remaining is what earlier active credit notes left of the row (details.line_id); details.requested is what was asked. Credit at most the remaining quantity. details.reason credit_exceeds_invoice: another credit of the same invoice was issued at the same time; read the invoice again.',
+    },
+  },
+  INVOICE_CREDIT_PARTIALLY_CREDITED: {
+    httpStatus: 400,
+    message_sv:
+      'Fakturan är redan delvis krediterad. Kreditera resten genom att ange raderna och antalen som återstår.',
+    message_en:
+      'The invoice is already partly credited. Credit the rest by naming the rows and the quantities that are left.',
+    remediation: {
+      description:
+        'A credit without lines mirrors the whole invoice, and part of it is already credited (details.credited_amount). Send lines with the rows and quantities still open to credit the rest.',
+    },
+  },
   INVOICE_CREDIT_ROT_RUT_RECLAIMED: {
     httpStatus: 400,
     message_sv:

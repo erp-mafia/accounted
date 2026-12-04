@@ -16603,7 +16603,7 @@ export const tools: McpTool[] = [
       // rate under kontantmetoden, as the approval does.
       const { data: invoice, error: invError } = await supabase
         .from('invoices')
-        .select('*, customer:customers(*), credit_notes:invoices!credited_invoice_id(id, status, creation_complete), items:invoice_items(*)')
+        .select('*, customer:customers(*), credit_notes:invoices!credited_invoice_id(id, status, creation_complete, total), items:invoice_items(*)')
         .eq('id', invoiceId)
         .eq('company_id', companyId)
         .single()
@@ -27050,7 +27050,7 @@ export const tools: McpTool[] = [
       const [{ data: inv }, settingsRead] = await Promise.all([
         supabase
           .from('invoices')
-          .select('id, invoice_number, external_invoice_number, document_type, status, invoice_date, total, currency, credited_invoice_id, deduction_reclaimed_total, journal_entry_id, paid_at, paid_amount, customer:customers(name)')
+          .select('id, invoice_number, external_invoice_number, document_type, status, invoice_date, total, currency, credited_invoice_id, deduction_reclaimed_total, journal_entry_id, paid_at, paid_amount, customer:customers(name), credit_notes:invoices!credited_invoice_id(id, status, creation_complete, total, deduction_total)')
           .eq('id', id).eq('company_id', companyId).single(),
         supabase
           .from('company_settings')

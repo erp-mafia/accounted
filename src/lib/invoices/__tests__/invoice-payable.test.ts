@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 const { mockHasActiveCreditNote } = vi.hoisted(() => ({ mockHasActiveCreditNote: vi.fn(async (..._args: unknown[]) => false) }))
-vi.mock('@/lib/invoices/active-credit-note', () => ({ invoiceHasActiveCreditNote: mockHasActiveCreditNote }))
+vi.mock('@/lib/invoices/active-credit-note', () => ({ invoiceCreditedInFull: mockHasActiveCreditNote }))
 
 import { invoicePayableRefusal } from '../invoice-payable'
 
@@ -59,10 +59,10 @@ describe('invoicePayableRefusal', () => {
     expect(await ask({}, '2099-01-01')).toMatchObject({ code: 'PAYMENT_DATE_IN_FUTURE' })
   })
 
-  it('refuses an invoice with an active credit note, and reads for it only when the rest holds', async () => {
+  it('refuses an invoice its credit notes cover in full, and reads for them only when the rest holds', async () => {
     mockHasActiveCreditNote.mockResolvedValue(true)
-    expect(await ask({})).toEqual({ code: 'INVOICE_PAID_NOT_PAYABLE', details: { reason: 'active_credit_note' } })
-    expect(mockHasActiveCreditNote).toHaveBeenCalledWith(supabase, 'company-1', 'inv-1')
+    expect(await ask({ total: 1250 })).toEqual({ code: 'INVOICE_PAID_NOT_PAYABLE', details: { reason: 'active_credit_note' } })
+    expect(mockHasActiveCreditNote).toHaveBeenCalledWith(supabase, 'company-1', expect.objectContaining({ id: 'inv-1', total: 1250 }))
 
     mockHasActiveCreditNote.mockClear()
     await ask({ status: 'paid' })

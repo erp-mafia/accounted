@@ -368,7 +368,7 @@ export async function loadInvoiceMatchPool(
       excludeCreditNotes(
         supabase
           .from('invoices')
-          .select('*, customer:customers(*), credit_notes:invoices!credited_invoice_id(id, status, creation_complete)')
+          .select('*, customer:customers(*), credit_notes:invoices!credited_invoice_id(id, status, creation_complete, total)')
           .eq('company_id', companyId)
           .eq('document_type', 'invoice')
           .in('status', [...MATCHABLE_INVOICE_STATUSES]),

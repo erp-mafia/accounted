@@ -244,7 +244,7 @@ export async function bookCustomerBankMatch(
 
   const { data: invoiceRow, error: fetchInvError } = await supabase
     .from('invoices')
-    .select('*, customer:customers(*), items:invoice_items(*), credit_notes:invoices!credited_invoice_id(id, status, creation_complete)')
+    .select('*, customer:customers(*), items:invoice_items(*), credit_notes:invoices!credited_invoice_id(id, status, creation_complete, total)')
     .eq('id', invoiceId)
     .eq('company_id', companyId)
     .single()

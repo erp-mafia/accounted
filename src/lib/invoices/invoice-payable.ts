@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { isMatchableInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
-import { invoiceHasActiveCreditNote } from '@/lib/invoices/active-credit-note'
+import { invoiceCreditedInFull } from '@/lib/invoices/active-credit-note'
 import { futurePaymentDateRefusal, type FuturePaymentDateRefusal } from '@/lib/invoices/payment-date'
 
 export type InvoicePayableRefusal =
@@ -22,7 +22,8 @@ export type InvoicePayableRefusal =
  *   - only a sent, overdue or part-paid document is open. A proforma stays
  *     payable: a prepayment record with no verifikat;
  *   - a payment is dated the day the money moved (lib/invoices/payment-date.ts);
- *   - an active credit note, a draft included, takes the invoice out of payment.
+ *   - active credit notes, a draft included, that cover the invoice in full
+ *     take it out of payment; a partial credit leaves the rest payable.
  */
 export async function invoicePayableRefusal(
   supabase: SupabaseClient,
@@ -46,7 +47,7 @@ export async function invoicePayableRefusal(
   }
   const futureDate = futurePaymentDateRefusal(paymentDate)
   if (futureDate) return futureDate
-  if (await invoiceHasActiveCreditNote(supabase, companyId, invoice.id)) {
+  if (await invoiceCreditedInFull(supabase, companyId, invoice)) {
     return { code: 'INVOICE_PAID_NOT_PAYABLE', details: { reason: 'active_credit_note' } }
   }
   return null

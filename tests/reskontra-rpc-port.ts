@@ -93,6 +93,17 @@ function postedOrReversed(e: Row): boolean {
 }
 
 /** get_ar_ledger_invoices, without the early drop and in table order. */
+/** A credit note against the invoice that is still open (20261204001500). */
+function hasOpenCreditNote(invoices: Row[], companyId: unknown, invoiceId: unknown): boolean {
+  return invoices.some(
+    (c) =>
+      ofCompany(c, companyId) &&
+      c.credited_invoice_id === invoiceId &&
+      (c.document_type ?? 'invoice') === 'invoice' &&
+      ['sent', 'overdue', 'partially_paid'].includes(c.status as string),
+  )
+}
+
 export function portArLedgerInvoices(tables: ReskontraTables, args: Row): Row[] {
   const companyId = args.p_company_id
   const asOf = (args.p_as_of_date as string | null | undefined) ?? null
@@ -109,7 +120,12 @@ export function portArLedgerInvoices(tables: ReskontraTables, args: Row): Row[] 
       if (customerId && i.customer_id !== customerId) return false
       const status = i.status as string
       if (asOf === null) {
-        if (!AR_LIVE.includes(status) && !(status === 'paid' && Number(i.deduction_total) > 0)) return false
+        if (
+          !AR_LIVE.includes(status) &&
+          !(status === 'paid' && (Number(i.deduction_total) > 0 || hasOpenCreditNote(invoices, companyId, i.id)))
+        ) {
+          return false
+        }
       } else if (!AR_HISTORICAL.includes(status) || String(i.invoice_date) > asOf) {
         return false
       }
