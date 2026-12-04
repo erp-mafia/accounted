@@ -2582,6 +2582,17 @@ function keywordMatches(searchText: string, paddedWords: string, keyword: string
 }
 
 /**
+ * Whether a word is in a text by the rule above (keywordMatches), for a text
+ * that is no bank line: a fact the company saved
+ * (lib/transactions/memory-account.ts). Both are compared in lower case.
+ */
+export function keywordMatcher(text: string): (keyword: string) => boolean {
+  const searchText = text.toLowerCase()
+  const paddedWords = paddedWordsOf(searchText)
+  return (keyword) => keywordMatches(searchText, paddedWords, keyword.toLowerCase())
+}
+
+/**
  * Multi-signal matching against a transaction.
  * Returns top matches sorted by confidence descending.
  */

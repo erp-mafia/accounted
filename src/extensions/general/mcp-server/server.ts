@@ -14756,6 +14756,8 @@ export const tools: McpTool[] = [
               books_without_review: !reviewRequired(p, direct_booking),
               ...(p.contested ? { contested: true } : {}),
               ...(p.direction_mismatch ? { direction_mismatch: true } : {}),
+              // A saved fact's account names the facts, as the briefing lists them.
+              ...(p.memory_fact_ids ? { memory_fact_ids: p.memory_fact_ids } : {}),
               ...(box
                 ? {
                     reverse_charge_box: {

@@ -25,7 +25,7 @@ import type { EntityType, LinePatternEntry, VatTreatment } from '@/types'
 
 export type DecisionOutcome = 'accepted' | 'changed' | 'manual' | 'dismissed'
 
-export type SuggestionLogSource = 'assistant' | 'rule' | 'catalog' | 'counterparty_template' | 'recent' | 'clearing' | 'precedent'
+export type SuggestionLogSource = 'assistant' | 'rule' | 'catalog' | 'counterparty_template' | 'recent' | 'clearing' | 'precedent' | 'memory'
 
 export interface LoggedSuggestion {
   source: SuggestionLogSource
@@ -114,6 +114,7 @@ const SOURCE: Record<ProposalSource, SuggestionLogSource | null> = {
   manual: null,
   clearing: 'clearing',
   precedent: 'precedent',
+  memory: 'memory',
 }
 
 function sameBooking(a: ProposalBooking, b: ProposalBooking): boolean {
