@@ -9,6 +9,8 @@ import {
   filterTeamClientCompanyIds,
   MANAGERS_HAVE_ALL_COMPANIES_MESSAGE,
 } from '@/lib/company/member-company-access'
+import { toError } from '@/lib/errors/to-error'
+import type { Logger } from '@/lib/logger'
 
 /**
  * Kept verbatim from the pre-unfreeze hardcoded 403: personal teams remain
@@ -106,6 +108,7 @@ async function updateCompanyAccess(
   serviceClient: ReturnType<typeof createServiceClient>,
   target: TargetRow,
   companyIds: string[] | null,
+  log: Logger,
 ): Promise<NextResponse> {
   if (companyIds !== null) {
     if (target.role !== 'member') {
@@ -122,6 +125,7 @@ async function updateCompanyAccess(
     p_company_ids: companyIds,
   })
   if (error) {
+    log.error('team member company access update failed', toError(error))
     return NextResponse.json({ error: 'Kunde inte ändra tillgången.' }, { status: 500 })
   }
 
@@ -175,7 +179,7 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string }> }>(
     const { target, callerRole } = resolved
 
     if ('companyIds' in body) {
-      return updateCompanyAccess(serviceClient, target, body.companyIds)
+      return updateCompanyAccess(serviceClient, target, body.companyIds, ctx.log)
     }
     const { role: newRole } = body
 
@@ -220,6 +224,7 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string }> }>(
       .eq('id', target.id)
 
     if (error) {
+      ctx.log.error('team member role update failed', toError(error))
       return NextResponse.json({ error: 'Kunde inte ändra rollen.' }, { status: 500 })
     }
 
@@ -276,6 +281,7 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
       .eq('id', target.id)
 
     if (error) {
+      ctx.log.error('team member delete failed', toError(error))
       return NextResponse.json({ error: 'Kunde inte ta bort medlemmen.' }, { status: 500 })
     }
 

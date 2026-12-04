@@ -169,14 +169,15 @@ export function ReportSectionTable({
                   <td className={cell}>
                     {drilldown ? <Link href={drilldown.href(row.account_number)} className="block">{row.account_name}</Link> : row.account_name}
                   </td>
-                  <td className={cn(cell, 'w-32 text-right tabular-nums whitespace-nowrap')}>{fmt(row.amount, negate)}</td>
+                  {/* translate="no": a translated page would keep a figure's old value once React updates it. */}
+                  <td translate="no" className={cn(cell, 'w-32 text-right tabular-nums whitespace-nowrap')}>{fmt(row.amount, negate)}</td>
                 </tr>
               ))}
               {/* A one-account group gets no Summa row: it would repeat the line. */}
               {section.rows.length > 1 && (
                 <tr>
                   <td colSpan={2} className={cn(cell, 'text-right text-muted-foreground')}>Summa</td>
-                  <td className={cn(cell, 'text-right font-medium text-strong tabular-nums whitespace-nowrap')}>
+                  <td translate="no" className={cn(cell, 'text-right font-medium text-strong tabular-nums whitespace-nowrap')}>
                     {fmt(section.subtotal, negate)} kr
                   </td>
                 </tr>
@@ -189,6 +190,7 @@ export function ReportSectionTable({
             <tr>
               <td colSpan={2} className="px-2 pb-2 pt-5 align-baseline text-[13px] font-medium text-strong">{footer.label}</td>
               <td
+                translate="no"
                 className={cn(
                   'px-2 pb-2 pt-5 text-right align-baseline text-strong tabular-nums whitespace-nowrap',
                   footer.headline ? 'font-display text-3xl' : 'text-[13px] font-medium',

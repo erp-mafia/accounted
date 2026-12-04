@@ -8,6 +8,7 @@ import { sendCompanyInviteMail } from '@/lib/email/send-company-invite'
 import { resolveRequestAppOrigin } from '@/lib/domains/trusted-app-origin'
 import { validateBody } from '@/lib/api/validate'
 import { CompanyRoleChangeSchema } from '@/lib/company/member-roles'
+import { toError } from '@/lib/errors/to-error'
 
 interface CompanyInviteRow {
   id: string
@@ -123,6 +124,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       .eq('company_id', companyId)
 
     if (updateError) {
+      log.error('invitation resend failed', toError(updateError))
       return NextResponse.json({ error: 'Kunde inte skicka om inbjudan.' }, { status: 500 })
     }
 
@@ -196,6 +198,7 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string }> }>(
       .select('id')
 
     if (error) {
+      log.error('invitation role update failed', toError(error))
       return NextResponse.json({ error: 'Kunde inte ändra rollen.' }, { status: 500 })
     }
     if (!updated || updated.length === 0) return inactive()
@@ -238,6 +241,7 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
       .eq('company_id', companyId)
 
     if (error) {
+      ctx.log.error('invitation revoke failed', toError(error))
       return NextResponse.json({ error: 'Kunde inte återkalla inbjudan.' }, { status: 500 })
     }
 

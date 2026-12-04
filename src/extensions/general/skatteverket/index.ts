@@ -65,6 +65,7 @@ import {
   recordProbeResult,
 } from './lib/connection-store'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
+import { toError } from '@/lib/errors/to-error'
 import { userFacingFailure } from '@/lib/errors/get-error-message'
 import { currentSkvEnvironment, hasOmbudReadAccess, isSystemReadActive, resolveReadAuth } from './lib/resolve-auth'
 import { probeCompanyGrants } from './lib/grant-probe'
@@ -403,7 +404,10 @@ async function resolveConnectCompany(
     .eq('company_id', requested)
     .eq('user_id', ctx.userId)
     .maybeSingle()
-  if (error) return { ok: false, status: 500, message: 'Behörighetskontroll misslyckades.' }
+  if (error) {
+    log.error('connect company membership read failed', toError(error))
+    return { ok: false, status: 500, message: 'Behörighetskontroll misslyckades.' }
+  }
   const role = (data as { role?: string | null } | null)?.role ?? null
   if (!role || isInvoicerRole(role) || !(await isMembershipActive(ctx.supabase, requested, role))) {
     return { ok: false, status: 403, message: CONNECT_COMPANY_REFUSED_MESSAGE }
@@ -601,6 +605,7 @@ async function requireSkvWriteRole(ctx: ExtensionContext): Promise<NextResponse 
     .maybeSingle()
 
   if (error) {
+    log.error('write role read failed', toError(error))
     return NextResponse.json(
       { error: 'Behörighetskontroll misslyckades.' },
       { status: 500 },
@@ -2468,6 +2473,7 @@ export const skatteverketExtension: Extension = {
             return query.range(rangeFrom, rangeTo)
           })
         } catch (error) {
+          log.error('skattekonto transactions read failed', toError(error))
           return NextResponse.json({ error: error instanceof Error ? error.message : String(error) }, { status: 500 })
         }
 
@@ -2492,6 +2498,7 @@ export const skatteverketExtension: Extension = {
         try {
           skattekontoAccount = await resolveSkattekontoAccount(ctx.supabase, ctx.companyId)
         } catch (error) {
+          log.error('skattekonto account read failed', toError(error))
           return NextResponse.json({ error: error instanceof Error ? error.message : String(error) }, { status: 500 })
         }
 

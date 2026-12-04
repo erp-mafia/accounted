@@ -3,6 +3,7 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import { proposeForTransactions } from '@/lib/transactions/propose'
 import { findSalaryRunPayouts, type SalaryRunPayout } from '@/lib/transactions/salary-run-payouts'
 import type { Transaction } from '@/types'
+import { toError } from '@/lib/errors/to-error'
 
 /**
  * POST /api/transactions/suggest-categories
@@ -36,6 +37,7 @@ export const POST = withRouteContext(
       .in('id', ids)
 
     if (txError || !transactions) {
+      log.error('transactions read failed', toError(txError ?? 'no rows returned'))
       return NextResponse.json({ error: 'Failed to fetch transactions' }, { status: 500 })
     }
 

@@ -54,7 +54,13 @@ export function GET(request: Request) {
       }
     },
     activatedColumns: 'id, company_id, user_id, stripe_account_id, livemode',
-    conflictMessage: 'Stripe-kontot är redan anslutet till ett företag.',
+    // The Stripe account is active on another company (one account, one
+    // company: stripe_connections_account_active_uniq). Not this company:
+    // /connect refuses a company that already has an active connection and
+    // a second pending attempt. The way out is named, as the panel's toast
+    // (settings_payments.error_account_already_connected) names it.
+    conflictMessage:
+      'Stripe-kontot är redan anslutet till ett annat företag i Accounted. Ett Stripe-konto kan bara vara anslutet till ett företag åt gången, så koppla från det i det andra företaget först och anslut det sedan här.',
     connectedEvent: (row) => ({
       type: 'stripe.connected',
       payload: {

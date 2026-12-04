@@ -8,6 +8,10 @@ import { START_PAGE_IDS } from '@/lib/company/start-page'
 import { DOCUMENT_SPLIT_MAX, DOCUMENT_SPLIT_MIN } from '@/lib/documents/viewer/split'
 import { BOOKS_MOVE_STEPS } from '@/lib/onboarding-books/move-stop'
 import { MIGRATION_PROVIDER_IDS } from '@/lib/providers/catalog'
+import { toError } from '@/lib/errors/to-error'
+import { createLogger } from '@/lib/logger'
+
+const log = createLogger('user/ui-state')
 
 // Partial update: the client sends only the keys it changed. Strict schemas
 // so typos fail loudly instead of accumulating junk in the jsonb bag.
@@ -192,6 +196,7 @@ export async function POST(request: Request) {
     .upsert({ user_id: user.id, ui_state: next }, { onConflict: 'user_id' })
 
   if (upsertError) {
+    log.error('ui state save failed', toError(upsertError))
     return NextResponse.json({ error: 'Could not save UI preferences' }, { status: 500 })
   }
 

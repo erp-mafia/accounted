@@ -67,6 +67,15 @@ function ctx(companyId = COMPANY) {
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 const providers = () => json({ providers: [PROVIDER], serverTime: '2026-10-17T10:00:00Z' })
+/**
+ * What a Connect deployed without the spend family answers on its paths: the
+ * site's own not-found page, HTML without Connect's error envelope.
+ */
+const noSpendFamily = () =>
+  new Response('<!DOCTYPE html><html><head><title>404: This page could not be found.</title></head><body></body></html>', {
+    status: 404,
+    headers: { 'content-type': 'text/html; charset=utf-8' },
+  })
 
 type Handler = (body: Record<string, unknown>, headers: Record<string, string>) => Response
 
@@ -283,6 +292,39 @@ describe('providers', () => {
     expect(await listAvailableSpendProviders(ctx())).toEqual({ ok: false, code: 'SPEND_CONNECT_UNCONFIGURED' })
     expect(await listSpendConnections(ctx())).toMatchObject({ ok: true, data: { connections: [], available: false } })
   })
+
+  it('offers no provider, without a failure, while the Connect it talks to has no spend family', async () => {
+    const fetchImpl = connectFetch({ '/providers': noSpendFamily })
+    expect(await listAvailableSpendProviders(ctx())).toEqual({ ok: true, data: { providers: [] } })
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps every other answer a failure: a 404 Connect states itself, a gateway page, a refused key, a wrong shape, no answer', async () => {
+    const failures: Array<[Handler, string, boolean]> = [
+      [() => json({ error: 'not yours', code: 'CONNECTOR_NOT_OWNED', retryable: false }, 404), 'CONNECTOR_NOT_OWNED', false],
+      [() => new Response('<html><body>502 Bad Gateway</body></html>', { status: 502 }), 'HTTP_502', true],
+      [() => json({ error: 'invalid key', code: 'CONNECTOR_KEY_INVALID', retryable: false }, 401), 'CONNECTOR_KEY_INVALID', false],
+      [() => json({ providers: 'none' }), 'SPEND_CONNECT_PROTOCOL_ERROR', false],
+    ]
+    for (const [answer, connectCode, retryable] of failures) {
+      connectFetch({ '/providers': answer })
+      expect(await listAvailableSpendProviders(ctx())).toEqual({
+        ok: false,
+        code: 'SPEND_CONNECT_FAILED',
+        details: { connect_code: connectCode, retryable },
+      })
+    }
+    connectFetch({
+      '/providers': () => {
+        throw new TypeError('fetch failed')
+      },
+    })
+    expect(await listAvailableSpendProviders(ctx())).toEqual({
+      ok: false,
+      code: 'SPEND_CONNECT_FAILED',
+      details: { connect_code: 'SPEND_CONNECT_UNREACHABLE', retryable: true },
+    })
+  })
 })
 
 describe('starting a connection through the consent page', () => {
@@ -310,6 +352,17 @@ describe('starting a connection through the consent page', () => {
       code: 'SPEND_MODE_UNSUPPORTED',
       details: { mode: 'oauth' },
     })
+    expect(h.db.tables.spend_connections).toEqual([])
+  })
+
+  it('refuses every provider as not offered while the Connect it talks to has no spend family', async () => {
+    const fetchImpl = connectFetch({ '/providers': noSpendFamily })
+    expect(await startSpendConnect(ctx(), { provider: 'pleo' })).toEqual({
+      ok: false,
+      code: 'SPEND_PROVIDER_UNKNOWN',
+      details: { provider: 'pleo' },
+    })
+    expect(pathsOf(fetchImpl)).toEqual(['/api/connect/spend/providers'])
     expect(h.db.tables.spend_connections).toEqual([])
   })
 

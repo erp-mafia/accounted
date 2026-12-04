@@ -6,6 +6,10 @@ import { requireByraBrandAccess } from '@/lib/byra/brand-access'
 import { clearBrandCache } from '@/lib/branding/resolve'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { LOGO_UPLOAD_MAX_BYTES, LOGO_UPLOAD_MAX_MB } from '@/lib/invoices/branding-constants'
+import { toError } from '@/lib/errors/to-error'
+import { createLogger } from '@/lib/logger'
+
+const log = createLogger('byra/brand/logo')
 
 /**
  * POST/DELETE /api/byra/brand/logo
@@ -105,6 +109,7 @@ export async function POST(request: Request) {
     .from('logos')
     .upload(storagePath, buffer, { contentType: detectedType, upsert: true })
   if (uploadError) {
+    log.error('logo upload failed', toError(uploadError))
     return NextResponse.json(
       { error: `Uppladdning misslyckades: ${getUserErrorMessage(uploadError)}` },
       { status: 500 },
@@ -118,6 +123,7 @@ export async function POST(request: Request) {
     .update({ logo_url: urlData.publicUrl })
     .eq('team_id', teamId)
   if (updateError) {
+    log.error('brand logo save failed', toError(updateError))
     return NextResponse.json({ error: 'Kunde inte uppdatera varumärket.' }, { status: 500 })
   }
 
@@ -148,6 +154,7 @@ export async function DELETE() {
     .update({ logo_url: null })
     .eq('team_id', teamId)
   if (updateError) {
+    log.error('brand logo removal failed', toError(updateError))
     return NextResponse.json({ error: 'Kunde inte uppdatera varumärket.' }, { status: 500 })
   }
 

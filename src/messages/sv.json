@@ -1020,7 +1020,7 @@
     "invoice_links_save_failed": "Kunde inte spara inställningen",
     "disconnected_toast_title": "Stripe frånkopplat",
     "error_generic": "Något gick fel. Försök igen.",
-    "error_account_already_connected": "Stripe-kontot är redan anslutet till ett företag.",
+    "error_account_already_connected": "Stripe-kontot är redan anslutet till ett annat företag i Accounted. Ett Stripe-konto kan bara vara anslutet till ett företag åt gången, så koppla från det i det andra företaget först och anslut det sedan här.",
     "error_access_denied": "Anslutningen avbröts hos Stripe.",
     "sync_done_feed": "{fetched} transaktion(er) hämtade: {imported} nya i inkorgen.",
     "sync_done_empty": "Stripe returnerade inga transaktioner för perioden. Kontrollera att rätt konto är anslutet om du väntade dig transaktioner.",

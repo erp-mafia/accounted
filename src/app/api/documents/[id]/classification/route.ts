@@ -5,6 +5,7 @@ import { validateBody } from '@/lib/api/validate'
 import { createServiceClient } from '@/lib/supabase/server'
 import { setDocumentTypeByPerson } from '@/lib/documents/classify/set-type'
 import { DOC_TYPES } from '@/lib/documents/classify/taxonomy'
+import { toError } from '@/lib/errors/to-error'
 
 /**
  * POST /api/documents/[id]/classification  { doc_type }
@@ -26,7 +27,10 @@ export const POST = withRouteContext('document.classification', async (request, 
     docType: parsed.data.doc_type,
   })
   if (out.status === 'not_found') return NextResponse.json({ error: 'Not found' }, { status: 404 })
-  if (out.status === 'error') return NextResponse.json({ error: out.reason }, { status: 500 })
+  if (out.status === 'error') {
+    ctx.log.error('document type save failed', toError(out.reason))
+    return NextResponse.json({ error: out.reason }, { status: 500 })
+  }
   ctx.log.info('document type set by person', { doc: id, type: parsed.data.doc_type, withdrawn: out.withdrawnAgreementId })
   return NextResponse.json({ data: { document_id: id, doc_type: parsed.data.doc_type } })
 }, { requireWrite: true })

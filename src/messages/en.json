@@ -1020,7 +1020,7 @@
     "invoice_links_save_failed": "Could not save the setting",
     "disconnected_toast_title": "Stripe disconnected",
     "error_generic": "Something went wrong. Please try again.",
-    "error_account_already_connected": "This Stripe account is already connected to a company.",
+    "error_account_already_connected": "This Stripe account is already connected to another company in Accounted. A Stripe account can be connected to one company at a time, so disconnect it in the other company first and then connect it here.",
     "error_access_denied": "The connection was cancelled at Stripe.",
     "sync_done_feed": "{fetched} transaction(s) fetched: {imported} new in the inbox.",
     "sync_done_empty": "Stripe returned no transactions for the period. If you expected transactions, check that the right account is connected.",

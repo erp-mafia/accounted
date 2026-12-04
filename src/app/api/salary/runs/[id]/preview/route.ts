@@ -15,6 +15,7 @@ import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { loadPostedSalaryRunEntries, PostedSalaryEntriesReadError } from '@/lib/salary/posted-run-entries'
 import { loadMonthAvgifterContext, type MonthContextRun } from '@/lib/salary/extra-runs'
 import type { CreateJournalEntryLineInput } from '@/types'
+import { toError } from '@/lib/errors/to-error'
 
 /**
  * Preview the journal entries that would be created when booking this salary run.
@@ -51,6 +52,8 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
       } catch (err) {
         // A failed lookup must not masquerade as "booked run with no vouchers".
         if (err instanceof PostedSalaryEntriesReadError) {
+          // The read's own failure is the cause; the wrapper's message names it only.
+          ctx.log.error('posted salary entries read failed', toError(err.cause ?? err))
           return NextResponse.json(
             { error: 'Kunde inte läsa lönekörningens bokförda verifikat' },
             { status: 500 },

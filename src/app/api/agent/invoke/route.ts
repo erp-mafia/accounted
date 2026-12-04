@@ -17,6 +17,7 @@ import { assistantChatEnabledFor, assistantChatOffForEveryone } from '@/lib/env/
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { createLogger } from '@/lib/logger'
 import { localeFromCookieHeader } from '@/i18n/config'
+import { toError } from '@/lib/errors/to-error'
 
 const log = createLogger('api.agent.invoke')
 
@@ -219,6 +220,7 @@ export async function POST(request: Request) {
       .select('id')
       .single()
     if (convErr || !newConv) {
+      log.error('conversation create failed', toError(convErr ?? 'no row returned'))
       return NextResponse.json(
         { error: getUserErrorMessage(convErr) ?? 'Failed to create conversation' },
         { status: 500 },
@@ -261,6 +263,7 @@ export async function POST(request: Request) {
       preloadedProfileSummary = profileSummary
       userMessageHidden = true
     } catch (err) {
+      log.error('capture failed', toError(err))
       return NextResponse.json(
         {
           error:

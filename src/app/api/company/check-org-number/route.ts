@@ -5,6 +5,10 @@ import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-m
 import { validateBody } from '@/lib/api/validate'
 import { CheckOrgNumberBodySchema } from '@/lib/api/schemas'
 import { orderCompanyCopies } from '@/lib/company/company-copies'
+import { toError } from '@/lib/errors/to-error'
+import { createLogger } from '@/lib/logger'
+
+const log = createLogger('company/check-org-number')
 
 type EmbeddedCompany = {
   id: string
@@ -78,6 +82,7 @@ export async function POST(request: Request) {
     .is('companies.archived_at', null)
 
   if (error) {
+    log.error('org number membership read failed', toError(error))
     return NextResponse.json({ error: getUserErrorMessage(error) }, { status: 500 })
   }
 

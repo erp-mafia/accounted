@@ -25,7 +25,7 @@ interface BrandRow {
 }
 
 let brandRow: BrandRow | null = null
-let brandReadError: { message: string } | null = null
+let brandReadError: { message: string; code?: string; details?: string } | null = null
 let updateError: { message: string } | null = null
 
 const updateEqMock = vi.fn(async () => ({ error: updateError }))
@@ -45,6 +45,7 @@ vi.mock('@/lib/supabase/server', () => ({
 }))
 
 import { GET, PATCH } from '../route'
+import { registerObservabilitySink, resetObservabilitySink } from '@/lib/observability/sink'
 
 function patchRequest(body: unknown): Request {
   return new Request('http://localhost/api/byra/brand', {
@@ -121,6 +122,34 @@ describe('GET /api/byra/brand', () => {
     brandReadError = { message: 'boom' }
     const res = await GET()
     expect(res.status).toBe(500)
+  })
+
+  it('logs the database error behind the 500 at error level: message and code, never row values', async () => {
+    const reported: Array<{ error: { message?: string; code?: unknown }; context: Record<string, unknown> }> = []
+    registerObservabilitySink({
+      name: 'fake',
+      captureException: (error, context) => void reported.push({ error: error as { message?: string; code?: unknown }, context }),
+      captureMessage: () => {},
+      flush: async () => true,
+    })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      authed()
+      getByraMembershipMock.mockResolvedValue({ teamId: 'team-1', teamName: 'Siffra', role: 'admin' })
+      brandReadError = { message: 'permission denied for table brands', code: '42501', details: 'Failing row contains (anna@example.se).' }
+
+      const res = await GET()
+
+      expect(res.status).toBe(500)
+      expect(await res.json()).toEqual({ error: 'Kunde inte hämta varumärket.' })
+      expect(reported).toHaveLength(1)
+      expect(reported[0].error).toMatchObject({ message: 'permission denied for table brands', code: '42501' })
+      expect(reported[0].context).toMatchObject({ logMessage: 'brand read failed' })
+      expect(JSON.stringify(reported)).not.toContain('example.se')
+    } finally {
+      resetObservabilitySink()
+      vi.mocked(console.error).mockRestore()
+    }
   })
 })
 

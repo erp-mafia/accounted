@@ -45,6 +45,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { z } from 'zod'
 import { createServiceClient } from '@/lib/supabase/server'
 import { createLogger } from '@/lib/logger'
+import { toError } from '@/lib/errors/to-error'
 import type { WhatsAppConversation, WhatsAppPhoneLink } from '@/types'
 import { verifyMetaSignature, verifyChallengeToken } from './lib/webhook-verify'
 import { parseWebhookEnvelope, type ParsedInboundMessage } from './lib/webhook-parse'
@@ -1256,6 +1257,7 @@ export const whatsappInboxExtension: Extension = {
           .is('revoked_at', null)
           .select('id')
         if (error) {
+          log.error('questions choice save failed', toError(error))
           return NextResponse.json({ error: 'Kunde inte spara valet för frågor.' }, { status: 500 })
         }
         if (!Array.isArray(data) || data.length === 0) {
@@ -1311,6 +1313,7 @@ export const whatsappInboxExtension: Extension = {
             .limit(1)
             .maybeSingle()
           if (membershipError) {
+            log.error('default company membership read failed', toError(membershipError))
             return NextResponse.json(
               { error: 'Kunde inte kontrollera medlemskapet. Försök igen om en stund.' },
               { status: 500 },
@@ -1330,6 +1333,7 @@ export const whatsappInboxExtension: Extension = {
           .eq('user_id', ctx.userId)
           .is('revoked_at', null)
         if (error) {
+          log.error('default company save failed', toError(error))
           return NextResponse.json(
             { error: 'Kunde inte spara standardföretaget.' },
             { status: 500 },

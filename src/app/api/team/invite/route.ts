@@ -11,6 +11,10 @@ import {
   filterTeamClientCompanyIds,
   MANAGERS_HAVE_ALL_COMPANIES_MESSAGE,
 } from '@/lib/company/member-company-access'
+import { toError } from '@/lib/errors/to-error'
+import { createLogger } from '@/lib/logger'
+
+const log = createLogger('team/invite')
 
 /**
  * Kept verbatim from the pre-unfreeze hardcoded 403: personal teams remain
@@ -180,6 +184,7 @@ export async function POST(request: NextRequest) {
       .select('id')
       .single()
     if (updateError || !updated) {
+      log.error('team invitation reissue failed', toError(updateError ?? 'no row returned'))
       return NextResponse.json({ error: 'Kunde inte skapa inbjudan.' }, { status: 500 })
     }
     invitationId = (updated as { id: string }).id
@@ -199,6 +204,7 @@ export async function POST(request: NextRequest) {
       .select('id')
       .single()
     if (insertError || !inserted) {
+      log.error('team invitation insert failed', toError(insertError ?? 'no row returned'))
       return NextResponse.json({ error: 'Kunde inte skapa inbjudan.' }, { status: 500 })
     }
     invitationId = (inserted as { id: string }).id

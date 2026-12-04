@@ -363,6 +363,23 @@ describe('gnubok_agi_status', () => {
 
     expect(error.code).toBe('SALARY_RUN_NOT_FOUND')
   })
+
+  // A company without an organisationsnummer answered UNKNOWN_ERROR with a
+  // bare "Organisationsnummer saknas i företagsinställningar".
+  it('answers AGI_INCOMPLETE_DATA naming the missing organisation number and where it is filled in', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'run-1', period_year: 2026, period_month: 11, payment_date: '2026-11-25', agi_generated_at: null, agi_submitted_at: null } })
+    enqueue({ data: { org_number: null, entity_type: 'aktiebolag' } }) // company_settings
+    enqueue({ data: { org_number: null, entity_type: 'aktiebolag' } }) // companies
+
+    const error = await refusal('gnubok_agi_status', { salary_run_id: 'run-1' }, supabase)
+
+    expect(error.code).toBe('AGI_INCOMPLETE_DATA')
+    expect(error.retryable).toBe(false)
+    expect(error.message_sv).toBe('Organisationsnummer saknas. Organisationsnumret fylls i under Inställningar → Företagsuppgifter.')
+    expect(error.message_en).toBe('The organisation number is missing. The organisation number is filled in under Settings → Company details.')
+    expect(error.details).toMatchObject({ missing_fields: ['organisationsnummer'], reason: 'company_data_missing' })
+  })
 })
 
 describe('gnubok_generate_agi', () => {

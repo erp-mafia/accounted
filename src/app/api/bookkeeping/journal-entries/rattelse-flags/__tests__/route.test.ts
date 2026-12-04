@@ -25,6 +25,7 @@ vi.mock('@/lib/company/context', () => ({
 vi.mock('@/lib/init', () => ({ ensureInitialized: vi.fn() }))
 
 import { GET } from '../route'
+import { registerObservabilitySink, resetObservabilitySink } from '@/lib/observability/sink'
 
 const makeGet = (ids: string) =>
   createMockRequest(`/api/bookkeeping/journal-entries/rattelse-flags?ids=${ids}`, { method: 'GET' })
@@ -79,5 +80,33 @@ describe('GET /api/bookkeeping/journal-entries/rattelse-flags', () => {
 
     const response = await GET(makeGet('entry-1'), undefined as never)
     expect(response.status).toBe(500)
+  })
+
+  it('logs the database error behind the 500 at error level: message and code, never row values', async () => {
+    const reported: Array<{ error: { message?: string; code?: unknown }; context: Record<string, unknown> }> = []
+    registerObservabilitySink({
+      name: 'fake',
+      captureException: (error, context) => void reported.push({ error: error as { message?: string; code?: unknown }, context }),
+      captureMessage: () => {},
+      flush: async () => true,
+    })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      enqueue({
+        data: null,
+        error: { message: 'canceling statement due to statement timeout', code: '57014', details: 'Failing row contains (Anna Andersson).', hint: null },
+      })
+
+      const response = await GET(makeGet('entry-1'), undefined as never)
+
+      expect(response.status).toBe(500)
+      expect(reported).toHaveLength(1)
+      expect(reported[0].error).toMatchObject({ message: 'canceling statement due to statement timeout', code: '57014' })
+      expect(reported[0].context).toMatchObject({ logMessage: 'rattelse flags read failed', companyId: 'company-1' })
+      expect(JSON.stringify(reported)).not.toContain('Anna')
+    } finally {
+      resetObservabilitySink()
+      vi.mocked(console.error).mockRestore()
+    }
   })
 })

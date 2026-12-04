@@ -10,6 +10,10 @@ import {
   BrandAllowlistRemoveSchema,
   BrandSignupModeSchema,
 } from '@/lib/api/schemas'
+import { toError } from '@/lib/errors/to-error'
+import { createLogger } from '@/lib/logger'
+
+const log = createLogger('clients/signup-access')
 
 /**
  * /api/clients/signup-access: the byrå cockpit's management surface for
@@ -109,6 +113,7 @@ export async function GET() {
     .order('created_at', { ascending: false })
 
   if (error) {
+    log.error('signup allowlist read failed', toError(error))
     return NextResponse.json(
       { error: { code: 'INTERNAL', message: 'Kunde inte hämta listan.', message_en: 'Could not load the list.' } },
       { status: 500 },
@@ -142,6 +147,7 @@ export async function PATCH(request: Request) {
     .eq('id', access.brand.id)
 
   if (error) {
+    log.error('signup mode save failed', toError(error))
     return NextResponse.json(
       { error: { code: 'INTERNAL', message: 'Kunde inte spara.', message_en: 'Could not save.' } },
       { status: 500 },
@@ -187,6 +193,7 @@ export async function POST(request: Request) {
         { status: 409 },
       )
     }
+    log.error('signup allowlist add failed', toError(error))
     return NextResponse.json(
       { error: { code: 'INTERNAL', message: 'Kunde inte lägga till.', message_en: 'Could not add the email.' } },
       { status: 500 },
@@ -210,6 +217,7 @@ export async function DELETE(request: Request) {
     .eq('brand_id', access.brand.id)
 
   if (error) {
+    log.error('signup allowlist remove failed', toError(error))
     return NextResponse.json(
       { error: { code: 'INTERNAL', message: 'Kunde inte ta bort.', message_en: 'Could not remove the email.' } },
       { status: 500 },
