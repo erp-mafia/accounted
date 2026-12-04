@@ -360,8 +360,9 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/bolaget/capital/dividends/:id/book': covered([`POST ${V}/dividends/:id/book`, 'gnubok_book_dividend']),
   'POST /api/bolaget/capital/dividends/:id/pay': covered([`POST ${V}/dividends/:id/pay`, 'gnubok_pay_dividend']),
   'POST /api/bolaget/capital/dividends/:id/cancel': covered([`POST ${V}/dividends/:id/cancel`, 'gnubok_cancel_dividend']),
-  'POST /api/bolaget/capital/dividends/ledger': uiOnly(
-    'the one-time "who received" step for a dividend booked before the aktiebok existed: the recipients are people whose personnummer is collected in the app only',
+  'POST /api/bolaget/capital/dividends/ledger': covered(
+    ['gnubok_record_ledger_dividend'],
+    'staged; the recipients by party or name, never a personnummer (added in the app); no v1 endpoint',
   ),
   'PUT /api/bolaget/capital/ku31/:year': uiOnly(
     'the fåmansföretag answer (KU31 field 061 or 062) a person confirms for the year, and the KU31 contact person',

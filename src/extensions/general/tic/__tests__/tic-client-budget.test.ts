@@ -87,6 +87,7 @@ describe('ticApiFetch budget and shared cache', () => {
       name: 'TICAPIError',
       statusCode: 429,
       code: 'RATE_LIMIT_EXCEEDED',
+      budgetScope: 'purpose',
     })
     expect(fetch).not.toHaveBeenCalled()
   })
@@ -102,7 +103,8 @@ describe('ticApiFetch budget and shared cache', () => {
     vi.mocked(fetch).mockResolvedValueOnce(new Response('no', { status: 404 }))
     await expect(ticApiFetch('/a')).resolves.toBeNull()
     vi.mocked(fetch).mockResolvedValueOnce(new Response('slow down', { status: 429 }))
-    await expect(ticApiFetch('/b')).rejects.toMatchObject({ code: 'RATE_LIMIT_EXCEEDED' })
+    // TIC's own 429 is not our budget: no scope to name.
+    await expect(ticApiFetch('/b')).rejects.toMatchObject({ code: 'RATE_LIMIT_EXCEEDED', budgetScope: undefined })
     vi.mocked(fetch).mockResolvedValueOnce(new Response('boom', { status: 500, statusText: 'Server Error' }))
     await expect(ticApiFetch('/c')).rejects.toMatchObject({ statusCode: 500 })
     expect(budget.writeTicResponseCache).not.toHaveBeenCalled()

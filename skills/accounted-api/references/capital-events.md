@@ -586,7 +586,7 @@ The dividends with a betalningsdag in the year (booked or paid), each recipient 
 - KU31_PERSONNUMMER_MISSING: the person's personnummer is added in Accounted (Aktiebok), never through the API.
 - A recipient with reason foreign_resident is taxed by kupongskatt and left out of the file without blocking it.
 - KU31_UNBOOKED_DIVIDEND: a dividend with a betalningsdag in the year is only decided; book or cancel it first.
-- KU31_LEDGER_PAYOUT: a payout on 2898 in the year (ledger_payouts) has no recipients; who received it is recorded in Accounted (Bolaget, Kapital), where the aktiebok's split is offered as the start.
+- KU31_LEDGER_PAYOUT: a payout on 2898 in the year (ledger_payouts) has no recipients; accounted_record_ledger_dividend stages who received it, starting from the aktiebok's split (or Bolaget, Kapital in Accounted).
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
