@@ -151,9 +151,11 @@ export const ROT_RUT_RECEIVABLE_ACCOUNT = '1513'
  * figure as kursvinst (credit 3960) or kursförlust (debit 7960), the shape the
  * bank-match doors book. A kursförlust is a debit and already counts toward
  * the settlement; a kursvinst is part of the bank debit but pays nothing of
- * the invoice, so its credit comes off. Only while the gap is one a rate
- * can explain (fxDeviationTooLarge): a larger one is the customer paying too
- * much, and the rows read as they stand so the overpayment guard refuses them.
+ * the invoice, so its credit comes off, on a full payment and a part payment
+ * alike. Only while the gap is one a rate can explain (fxDeviationTooLarge, the
+ * limit of the doors that have no payment-day rate, as this one has none): past
+ * it the rows read as they stand, as before this rule, so more than the
+ * remaining is refused by the overpayment guard.
  */
 export function deriveCustomerSettlementAmount(
   lines: Array<{ account_number: string; debit_amount: number; credit_amount: number }>,

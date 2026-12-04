@@ -557,6 +557,26 @@ describe('deriveCustomerSettlementAmount', () => {
       expect(deriveCustomerSettlementAmount(lines, 0, true)).toBe(14000)
     })
 
+    it('takes the gain off up to the 10 % one document can move at another rate, and not past it', () => {
+      // 1 000 kr cleared: a gain of exactly 100 kr is inside the limit, 100,01 kr is not.
+      const rows = (gain: number) => [
+        { account_number: '1930', debit_amount: 1000 + gain, credit_amount: 0 },
+        { account_number: '1510', debit_amount: 0, credit_amount: 1000 },
+        { account_number: '3960', debit_amount: 0, credit_amount: gain },
+      ]
+      expect(deriveCustomerSettlementAmount(rows(100), 0, true)).toBe(1000)
+      expect(deriveCustomerSettlementAmount(rows(100.01), 0, true)).toBe(1100.01)
+    })
+
+    it('takes the gain off a part payment too: the part is what 1510 clears', () => {
+      const lines = [
+        { account_number: '1930', debit_amount: 6000, credit_amount: 0 },
+        { account_number: '1510', debit_amount: 0, credit_amount: 5748.35 },
+        { account_number: '3960', debit_amount: 0, credit_amount: 251.65 },
+      ]
+      expect(deriveCustomerSettlementAmount(lines, 0, true)).toBe(5748.35)
+    })
+
     it('counts a 3960 debit in the same rows once: the settlement is what 1510 clears', () => {
       const lines = [
         { account_number: '1930', debit_amount: 12000, credit_amount: 0 },

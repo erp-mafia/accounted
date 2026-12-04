@@ -1275,19 +1275,18 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/mark-paid', () => {
   it('settles a EUR invoice in full when the bank paid more and the lines book the gain on 3960', async () => {
     // 1 000 EUR booked at 11 496,70 kr; 12 000 kr arrived. The 3960 credit is
     // part of the bank debit but pays nothing of the invoice.
-    mockServiceClient.mockReturnValue(
-      createTableMockSupabase({
-        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
-        invoices: [
-          { data: EUR_INVOICE, error: null },
-          { data: { ...EUR_INVOICE, status: 'paid', remaining_amount: 0, paid_amount: 1000 }, error: null },
-        ],
-        company_settings: { data: { accounting_method: 'accrual', entity_type: 'enskild_firma' }, error: null },
-        invoice_payments: { data: { id: 'ip-1' }, error: null },
-        transactions: { data: [], error: null },
-        'rpc:document_carried_sek': { data: { ok: true, sek: 11496.7 }, error: null },
-      }).supabase,
-    )
+    const { supabase, calls } = createTableMockSupabase({
+      company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+      invoices: [
+        { data: EUR_INVOICE, error: null },
+        { data: { ...EUR_INVOICE, status: 'paid', remaining_amount: 0, paid_amount: 1000 }, error: null },
+      ],
+      company_settings: { data: { accounting_method: 'accrual', entity_type: 'enskild_firma' }, error: null },
+      invoice_payments: { data: { id: 'ip-1' }, error: null },
+      transactions: { data: [], error: null },
+      'rpc:document_carried_sek': { data: { ok: true, sek: 11496.7 }, error: null },
+    })
+    mockServiceClient.mockReturnValue(supabase)
 
     const res = await markPaid(
       makeRequest(
@@ -1305,8 +1304,9 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/mark-paid', () => {
     )
 
     expect(res.status).toBe(200)
-    const body = await res.json()
-    expect(body.data).toMatchObject({ status: 'paid', remaining_amount: 0 })
+    // What the door wrote, not the mocked re-read: paid in full, in EUR.
+    const update = calls.find((c) => c.table === 'invoices' && c.method === 'update')
+    expect(update!.args[0]).toMatchObject({ status: 'paid', paid_amount: 1000, remaining_amount: 0 })
   })
 
   it('still runs the duplicate guard when the converted SEK lines settle a EUR invoice in full', async () => {
