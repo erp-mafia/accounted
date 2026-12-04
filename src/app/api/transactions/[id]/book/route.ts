@@ -17,6 +17,8 @@ import { detectKonteringBookingDuplicate } from '@/lib/transactions/skattekonto-
 import { assertTransactionBookable } from '@/lib/transactions/is-booked'
 import { propagateUnderlagForBookedTransaction } from '@/lib/transactions/inbox-underlag'
 import { linkOtherAccountRows } from '@/lib/reconciliation/voucher-bank-link'
+import { clearingBookingFor, releaseClearingAfterOrphan, settleClearing, typedLinesBookClearing } from '@/lib/transactions/clearing-booking-steps'
+import type { ClearingBooking } from '@/lib/transactions/clearing-proposals'
 import { finalFromLines, linesOf, recordDecisions, snapshotSuggestions } from '@/lib/suggestion-log/record'
 import { duplicateCheck, passed, type DecisionCheck, type DuplicateVerdict } from '@/lib/suggestion-log/checks'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
@@ -35,7 +37,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
 
     const validation = await validateBody(request, BookTransactionSchema)
     if (!validation.success) return validation.response
-    const { fiscal_period_id, entry_date, description, lines, force, expected_duplicate_transaction_id, expected_duplicate_journal_entry_id, acknowledged_warnings } = validation.data
+    const { fiscal_period_id, entry_date, description, lines, force, expected_duplicate_transaction_id, expected_duplicate_journal_entry_id, acknowledged_warnings, clearing_ref } = validation.data
 
     // Fetch transaction (validates ownership)
     const { data: transaction, error: fetchError } = await supabase
@@ -64,6 +66,42 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
         },
       })
     }
+    // A clearing proposal's lines filled in on the booking screen or in the
+    // dialog (a payout: bank net, fees, clearing account gross): the lines
+    // post as the person typed them, and the record itself is claimed and
+    // settled as categorize does, so the payout counts as booked and its
+    // specification is filed. Refused before anything is written when the
+    // record does not fit this row or another booking holds it.
+    let clearingBooking: ClearingBooking | null = null
+    if (clearing_ref) {
+      const proposed = clearingBookingFor(clearing_ref)
+      if (!proposed || !(transaction.amount > 0)) {
+        return errorResponseFromCode('VALIDATION_ERROR', log, {
+          requestId,
+          details: { field: 'clearing_ref', message: 'clearing_ref names no clearing booking, or the row is not money in.' },
+        })
+      }
+      const { data: settings } = await supabase
+        .from('company_settings')
+        .select('vat_registered')
+        .eq('company_id', companyId)
+        .maybeSingle()
+      const fits = await proposed.lines(
+        supabase,
+        companyId,
+        { id, date: transaction.date, amount: transaction.amount, currency: transaction.currency ?? null },
+        clearing_ref.ref,
+        // An unknown registration counts as registered, as categorize does.
+        { vatRegistered: (settings as { vat_registered?: boolean | null } | null)?.vat_registered !== false },
+      )
+      if (!fits.ok) return errorResponseFromCode(fits.code, log, { requestId, details: fits.details })
+      // Lines that no longer clear the record (the clearing line replaced by
+      // a template or by hand) book something else: they post as typed and
+      // the record stays open.
+      if (typedLinesBookClearing(fits.lines, lines)) clearingBooking = proposed
+      else log.info('clearing record left open: the typed lines do not clear it', { proposer: clearing_ref.proposer })
+    }
+
     // The guards this booking runs, in order, for its decision record.
     const checks: DecisionCheck[] = [passed('already_booked')]
     let duplicateVerdict: DuplicateVerdict = { kind: 'clear' }
@@ -292,6 +330,20 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     // it), dated the day, while POSTING_EVENTS is on.
     const stornoEvent = () => bankLineStornoBusinessEvent(id, todayIsoStockholm(), linkBasisColumns('system_derived'))
 
+    // The record is claimed for this row before its verifikat is written, so
+    // two rows cannot both book one payout; a booking that writes no
+    // verifikat lets go of it below.
+    if (clearingBooking && clearing_ref) {
+      let claimed: boolean
+      try {
+        claimed = await clearingBooking.claim(supabase, companyId, clearing_ref.ref, id)
+      } catch (err) {
+        log.warn('clearing claim failed', { error: err instanceof Error ? err.message : String(err) })
+        return errorResponseFromCode('INTERNAL_ERROR', log, { requestId })
+      }
+      if (!claimed) return errorResponseFromCode('CLEARING_RECORD_TAKEN', log, { requestId, details: { clearing_ref } })
+    }
+
     // Create the journal entry through the posting port (step 2e): it hands
     // the input to the engine unchanged and, while POSTING_EVENTS is shadow
     // or strict, records bank.categorized of the bank line first, linked to
@@ -318,6 +370,13 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
         rubricVersion: suggestionSnapshot.ruleVersion,
       })
     } catch (err) {
+      if (clearingBooking && clearing_ref) {
+        await clearingBooking.release(supabase, companyId, clearing_ref.ref, id).catch((releaseErr: unknown) =>
+          log.warn('failed to release the clearing record (it stays claimed)', {
+            error: releaseErr instanceof Error ? releaseErr.message : String(releaseErr),
+          }),
+        )
+      }
       const typed = bookkeepingErrorResponse(err)
       if (typed) return typed
       // Untyped errors map to Swedish via getErrorMessage: the raw message is
@@ -378,6 +437,9 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
         'Bokföringsverifikation utan transaktionskoppling; automatisk storno misslyckades. Manuell avstämning krävs.',
         stornoEvent,
       )
+      if (clearingBooking && clearing_ref) {
+        await releaseClearingAfterOrphan(supabase, companyId, clearingBooking, clearing_ref, id, journalEntry.id, log)
+      }
       return errorResponse(updateError, log, { requestId })
     }
 
@@ -393,6 +455,9 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
         'Bokföringsverifikation utan transaktionskoppling; automatisk storno misslyckades. Manuell avstämning krävs.',
         stornoEvent,
       )
+      if (clearingBooking && clearing_ref) {
+        await releaseClearingAfterOrphan(supabase, companyId, clearingBooking, clearing_ref, id, journalEntry.id, log)
+      }
       return errorResponseFromCode('TX_CATEGORIZE_RACE', log, { requestId })
     }
 
@@ -408,6 +473,12 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     }], user.id)
 
     await propagateUnderlagForBookedTransaction(supabase, companyId, id, journalEntry.id)
+
+    // The record now points at this verifikat, which also gets its underlag
+    // (a payout's specification). Never fails the booking.
+    if (clearingBooking && clearing_ref) {
+      await settleClearing(supabase, companyId, user.id, clearingBooking, clearing_ref, id, journalEntry.id, log)
+    }
 
     // A typed line on another bank-fed account (a transfer to the savings
     // account) meets that account's open row. Best-effort.

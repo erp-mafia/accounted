@@ -99,9 +99,8 @@ import {
 } from '@/lib/transactions/skattekonto-tax-double'
 import { assertTransactionBookable } from '@/lib/transactions/is-booked'
 import { OPEN_INVOICES } from '@/lib/composition/open-invoices'
-import { CLEARING_PROPOSERS } from '@/lib/composition/clearing-proposals'
-import type { ClearingBooking, ClearingRef } from '@/lib/transactions/clearing-proposals'
-import { uploadDocument } from '@/lib/core/documents/document-service'
+import type { ClearingRef } from '@/lib/transactions/clearing-proposals'
+import { clearingBookingFor, releaseClearingAfterOrphan, settleClearing } from '@/lib/transactions/clearing-booking-steps'
 import { invoiceMatchSide } from '@/lib/transactions/invoice-match-side'
 import { propagateUnderlagForBookedTransaction } from '@/lib/transactions/inbox-underlag'
 import { linkOtherAccountRows } from '@/lib/reconciliation/voucher-bank-link'
@@ -212,12 +211,6 @@ export interface CategorizeInput {
    * claimed and settled with the booking (ClearingBooking).
    */
   clearing_ref?: ClearingRef
-}
-
-/** The proposer that books a clearing proposal's record, when one does. */
-function clearingBookingFor(ref: ClearingRef | undefined): ClearingBooking | null {
-  if (!ref) return null
-  return CLEARING_PROPOSERS.find((p) => p.id === ref.proposer)?.booking ?? null
 }
 
 export interface CategorizeOptions {
@@ -1646,18 +1639,8 @@ export async function categorizeTransaction(
   )
   if (updateError || !updated || updated.length === 0) {
     await reverseOrphanedJournalEntry(supabase, companyId, userId, bookedEntry.id, ORPHAN_REVERSAL_NOTE)
-    // The clearing record is free for the next booking only once the orphan
-    // is known reversed; a storno that failed leaves it posted, and the
-    // record stays claimed by this row (whose next booking takes it again).
-    if (clearingBooking) {
-      const { data: orphan, error: orphanError } = await supabase
-        .from('journal_entries')
-        .select('status')
-        .eq('id', bookedEntry.id)
-        .eq('company_id', companyId)
-        .maybeSingle()
-      if (!orphanError && orphan && (orphan as { status: string }).status !== 'posted') await releaseClearing()
-      else txLog.error('clearing record kept claimed: the orphaned verifikat may still be posted', orphanError ?? undefined, { journalEntryId: bookedEntry.id })
+    if (clearingBooking && input.clearing_ref) {
+      await releaseClearingAfterOrphan(supabase, companyId, clearingBooking, input.clearing_ref, txId, bookedEntry.id, txLog)
     }
     if (updateError) {
       // Still busy after the retries: the retryable 409 the person can act
@@ -1699,27 +1682,7 @@ export async function categorizeTransaction(
   // The clearing record (a payout) now points at its verifikat, which also
   // gets the record's underlag. Never fails the booking: the verifikat stands.
   if (clearingBooking && input.clearing_ref) {
-    const underlag = await clearingBooking.settle(supabase, companyId, userId, input.clearing_ref.ref, txId, bookedEntry.id)
-    if (underlag) {
-      try {
-        await uploadDocument(
-          supabase,
-          userId,
-          companyId,
-          { name: underlag.name, buffer: underlag.bytes.buffer, type: underlag.type },
-          {
-            upload_source: 'system',
-            journal_entry_id: bookedEntry.id,
-            linkBasis: linkBasisColumns('system_derived'),
-            idempotency_key: underlag.idempotencyKey,
-            extractionOwner: 'none',
-          },
-        )
-      } catch (err) {
-        // A missing specification shows as missing underlag on the verifikat.
-        txLog.error('failed to file the clearing record\'s underlag', err as Error, { journalEntryId: bookedEntry.id })
-      }
-    }
+    await settleClearing(supabase, companyId, userId, clearingBooking, input.clearing_ref, txId, bookedEntry.id, txLog)
   }
 
   // A counter line on another bank-fed account (a transfer to the savings

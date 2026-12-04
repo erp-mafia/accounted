@@ -2929,6 +2929,9 @@ export const CreateTransactionSchema = z.object({
   notes: z.string().max(2000).optional(),
 })
 
+/** A clearing proposal's record as the proposal names it (lib/transactions/clearing-proposals.ts ClearingRef). */
+const ClearingRefSchema = z.object({ proposer: z.string().min(1).max(64), ref: uuid }).strict()
+
 export const CategorizeTransactionSchema = z
   .object({
     is_business: z.boolean(),
@@ -2980,10 +2983,7 @@ export const CategorizeTransactionSchema = z
     // proposer states every line beside the bank leg, and the booking claims
     // and settles the record (lib/transactions/clearing-proposals.ts). Sent
     // back as the proposal names it.
-    clearing_ref: z
-      .object({ proposer: z.string().min(1).max(64), ref: uuid })
-      .strict()
-      .optional(),
+    clearing_ref: ClearingRefSchema.optional(),
   })
   .refine((v) => !v.force || !!v.expected_duplicate_transaction_id || !!v.expected_duplicate_journal_entry_id, {
     message: 'expected_duplicate_transaction_id or expected_duplicate_journal_entry_id is required when force=true',
@@ -3062,6 +3062,10 @@ export const BookTransactionSchema = z
     expected_duplicate_journal_entry_id: uuid.optional(),
     // Booking-time warnings on the typed lines (AcknowledgedWarningsSchema).
     acknowledged_warnings: AcknowledgedWarningsSchema,
+    // The record of a clearing proposal whose lines were filled in (a payout
+    // on the booking screen or in the dialog): the lines post as typed, and
+    // the record is claimed and settled with them, as on categorize.
+    clearing_ref: ClearingRefSchema.optional(),
   })
   .refine((v) => !v.force || !!v.expected_duplicate_transaction_id || !!v.expected_duplicate_journal_entry_id, {
     message: 'expected_duplicate_transaction_id or expected_duplicate_journal_entry_id is required when force=true',
