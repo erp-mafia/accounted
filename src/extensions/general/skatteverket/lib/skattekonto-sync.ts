@@ -3,7 +3,6 @@ import type { ExtensionContext } from '@/lib/extensions/types'
 import { eventBus } from '@/lib/events/bus'
 import { createLogger } from '@/lib/logger'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
-import { companyRedovisare } from '@/lib/company/org-number'
 import { computeDedupKey, contentSignature } from '@/lib/skatteverket/skattekonto-dedup'
 import { getEarliestFiscalPeriodStart } from '@/lib/core/bookkeeping/period-service'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
@@ -20,6 +19,7 @@ import {
 import { getSaldo, getTransaktioner, isSkattekontoMissing } from './skattekonto-client'
 import { SkatteverketAuthError, type SkvAuth } from './api-client'
 import { auditUserIdFor } from './audit'
+import { resolveRedovisare } from './declaration-prep'
 import type {
   SkatteverketBookedTransaction,
   SkatteverketUpcomingTransaction,
@@ -215,20 +215,6 @@ function skippedRowKey(status: 'booked' | 'upcoming', row: IncomingTransaction):
 export { computeDedupKey }
 
 /**
- * Resolve the org/personnummer to send to Skatteverket as `omfragad`.
- * Reads from company_settings: same source the existing momsdeklaration
- * flow uses.
- */
-async function resolveOmfragad(
-  supabase: SupabaseClient,
-  companyId: string,
-): Promise<string> {
-  const redovisare = await companyRedovisare(supabase, companyId)
-  if (!redovisare) throw new Error('Organisationsnummer saknas i företagsinställningar')
-  return redovisare
-}
-
-/**
  * Build the row to insert/upsert into skattekonto_transactions.
  */
 // file_import_id is excluded from the upsert payload on purpose: when the
@@ -368,7 +354,10 @@ export async function syncSkattekonto(
   // on system credentials passes their own id.
   auditUserId: string | null = auditUserIdFor(auth),
 ): Promise<SkattekontoSyncResult> {
-  const omfragad = await resolveOmfragad(ctx.supabase, ctx.companyId)
+  // The number asked about (omfragad) is the momsdeklaration's own: a company
+  // without one is refused with SKV_ORG_NUMBER_MISSING, which says where it is
+  // filled in, before Skatteverket is called.
+  const omfragad = await resolveRedovisare(ctx.supabase, ctx.companyId)
 
   // Lower-bound the transaction fetch at the company's bookkeeping start.
   // Without datumFrom, SKV defaults to ~555 days back, which for an enskild
