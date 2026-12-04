@@ -12,6 +12,30 @@ export interface DeliveredFileRow {
   status: string
   document_attachment_id: string | null
   sent_at: string | null
+  /** When the row was recorded: orders a send against a manual mark. */
+  created_at?: string | null
+}
+
+/**
+ * Whether a delivery is a copy sent after the invoice was issued by hand:
+ * recorded after its first manual mark ('marked_sent'). The mark issued the
+ * invoice outside Accounted, so a later email ("Mejla fakturan",
+ * lib/invoices/resend-invoice.ts) carries a render made afterwards, never the
+ * issued document. Ordered by `created_at`, when each row was recorded: a
+ * mark's `sent_at` can name an earlier day. A row without a readable time is
+ * not judged a copy.
+ */
+export function isCopyAfterManualIssue(
+  delivery: DeliveredFileRow,
+  deliveries: readonly DeliveredFileRow[],
+): boolean {
+  const recordedAt = Date.parse(delivery.created_at ?? '')
+  if (Number.isNaN(recordedAt)) return false
+  return deliveries.some((other) => {
+    if (other.status !== 'marked_sent') return false
+    const markedAt = Date.parse(other.created_at ?? '')
+    return !Number.isNaN(markedAt) && markedAt < recordedAt
+  })
 }
 
 /**
@@ -21,12 +45,15 @@ export interface DeliveredFileRow {
  * findArchivedInvoiceDelivery (lib/invoices/invoice-pdf-source.ts), a later
  * manual mark does not hide it (a mark keeps no file), so an emailed invoice
  * always gets its emailed copy, as `latest_sent_invoice_delivery_document`
- * chose it. Reads `sent_at`, not list order.
+ * chose it. Reads `sent_at`, not list order. A copy emailed after a manual
+ * mark is never the issued file (isCopyAfterManualIssue): an invoice issued
+ * by hand gets none.
  */
 export function latestSentDeliveryDocumentId(deliveries: readonly DeliveredFileRow[]): string | null {
   let newest: { documentId: string; sentAt: number } | null = null
   for (const delivery of deliveries) {
     if (delivery.status !== 'sent' || !delivery.document_attachment_id || !delivery.sent_at) continue
+    if (isCopyAfterManualIssue(delivery, deliveries)) continue
     const sentAt = Date.parse(delivery.sent_at)
     if (!newest || sentAt > newest.sentAt) newest = { documentId: delivery.document_attachment_id, sentAt }
   }

@@ -72,7 +72,8 @@ import {
   type InvoicePdfSource,
 } from '@/lib/invoices/invoice-pdf-source'
 import { isPaymentConfirmationEligible } from '@/lib/invoices/payment-confirmation'
-import { isInvoiceResendEligible } from '@/lib/invoices/resend-eligibility'
+import { isFreshCopyEligible, isInvoiceResendEligible } from '@/lib/invoices/resend-eligibility'
+import { hasOwnInvoicePdf } from '@/lib/invoices/own-invoice-pdf'
 import { downloadFile, RENDERED_DOWNLOAD_TIMEOUT_MS } from '@/lib/browser/download-file'
 import { hasRequiredInvoicePaymentAccount } from '@/lib/cash-accounts/invoice-payment-accounts'
 import { InvoicePaymentDetailsPanel } from '@/components/invoices/InvoicePaymentDetailsPanel'
@@ -1407,14 +1408,16 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
 
   /**
    * Email the invoice to the customer again (crm#1339): the archived PDF they
-   * were first sent, marked as a copy. Confirmed up front; the new send then
-   * shows in the delivery history.
+   * were first sent, or for one never emailed from here the PDF the download
+   * gives, marked as a copy. Confirmed up front; the new send then shows in
+   * the delivery history.
    */
   async function resendInvoice() {
     if (!invoice) return
     try {
       const response = await fetch(`/api/invoices/${invoice.id}/resend`, { method: 'POST' })
       const body = await response.json().catch(() => null) as {
+        data?: { pdf_source?: string }
         error?: { code?: string; message?: string; message_en?: string }
       } | null
       if (!response.ok) {
@@ -1422,7 +1425,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
       }
 
       toast({
-        title: t('resend_sent_title'),
+        title: t(body?.data?.pdf_source === 'rendered' ? 'resend_fresh_sent_title' : 'resend_sent_title'),
         description: t('resend_sent_description', { email: invoice.customer?.email ?? '' }),
       })
       await retryLoadDeliveries()
@@ -1989,9 +1992,13 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // #1693: only a fully paid faktura has a betalningsbekräftelse to offer.
   const canSendPaymentConfirmation = isPaymentConfirmationEligible(invoice)
   // crm#1339: only an unpaid invoice whose emailed file is in the archive can
-  // be sent again; the route reads the same two rules.
+  // be sent again as it was, and an unpaid faktura never emailed from here
+  // (marked sent by hand) with the PDF the download gives; both marked as a
+  // copy. The route reads the same rules; an unreadable history offers neither.
   const resendDelivery = deliveriesUnreadable ? null : findArchivedInvoiceDelivery(deliveries)
-  const canResend = isInvoiceResendEligible(invoice) && resendDelivery !== null
+  const resendFresh =
+    !deliveriesUnreadable && resendDelivery === null && isFreshCopyEligible(invoice, invoice.items, deliveries)
+  const canResend = isInvoiceResendEligible(invoice) && (resendDelivery !== null || resendFresh)
   // Paid header but no payment row (#2213): the row must state where the
   // payment lives instead of implying none happened. When vouchers settled
   // the invoice here without a row, they stand in for the rows.
@@ -2074,7 +2081,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // Our own render is the invoice only for a document issued here. A
   // self-billed invoice is the counterparty's document and a registration is
   // the previous system's, so neither is offered as a generated PDF.
-  const offersOwnPdf = !isSelfBilled && !registeredFromBooks
+  const offersOwnPdf = hasOwnInvoicePdf(invoice, invoice.items)
   // A draft (no committed verifikat, not sent, not self-billed) can be edited
   // in place (header + lines) via /invoices/{id}/edit. Sent/paid invoices are
   // immutable (BFL); they are corrected with a credit note instead.
@@ -2653,7 +2660,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
                           <Link href="/settings/billing">
                             <EnvelopeIcon className="mt-0.5 h-4 w-4" />
                             <span className="min-w-0">
-                              <span className="block">{t('resend_action')}</span>
+                              <span className="block">{t(resendFresh ? 'resend_fresh_action' : 'resend_action')}</span>
                               <span className="block text-xs leading-snug text-muted-foreground">
                                 {tShell('email_block_no_email_plan')} {t('email_plan_link')}
                               </span>
@@ -2668,9 +2675,11 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
                         >
                           <EnvelopeIcon className="mt-0.5 h-4 w-4" />
                           <span className="min-w-0">
-                            <span className="block">{t('resend_action')}</span>
+                            <span className="block">{t(resendFresh ? 'resend_fresh_action' : 'resend_action')}</span>
                             <span className="block text-xs leading-snug text-muted-foreground">
-                              {customerHasEmail ? t('resend_hint') : t('resend_no_email')}
+                              {customerHasEmail
+                                ? t(resendFresh ? 'resend_fresh_hint' : 'resend_hint')
+                                : t('resend_no_email')}
                             </span>
                           </span>
                         </DropdownMenuItem>
@@ -4269,6 +4278,21 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
             date: resendDelivery.sent_at ? formatDate(resendDelivery.sent_at) : '',
           })}
           confirmLabel={t('resend_confirm_action')}
+          onConfirm={resendInvoice}
+        />
+      )}
+      {/* Never emailed from here: the PDF is made now, so the dialog says it
+          may differ from the one issued if anything changed since. */}
+      {resendFresh && (
+        <ConfirmDialog
+          open={showResendDialog}
+          onOpenChange={setShowResendDialog}
+          title={t('resend_fresh_confirm_title')}
+          description={t('resend_fresh_confirm_description', {
+            number: invoiceDisplayNumber(invoice as Invoice),
+            email: invoice.customer?.email ?? '',
+          })}
+          confirmLabel={t('resend_fresh_confirm_action')}
           onConfirm={resendInvoice}
         />
       )}

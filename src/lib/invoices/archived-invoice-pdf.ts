@@ -29,7 +29,13 @@ export interface ArchivedInvoicePdf {
 
 export type ArchivedInvoicePdfResult =
   | { ok: true; value: ArchivedInvoicePdf }
-  | { ok: false; code: 'INVOICE_RESEND_NO_ARCHIVED_COPY' | 'INVOICE_RESEND_ARCHIVE_UNAVAILABLE' }
+  /**
+   * No archived copy. `history` is the delivery history that says so, read
+   * without error: "Skicka igen" reads it again to decide whether a fresh
+   * render may go instead (isFreshCopyEligible).
+   */
+  | { ok: false; code: 'INVOICE_RESEND_NO_ARCHIVED_COPY'; history: readonly InvoicePdfDelivery[] }
+  | { ok: false; code: 'INVOICE_RESEND_ARCHIVE_UNAVAILABLE' }
 
 export interface ArchivedInvoicePdfOptions {
   /**
@@ -79,7 +85,7 @@ export async function loadArchivedInvoicePdf(
       ? { ...named, document_attachment_id: named.document_attachment_id }
       : null
     : findArchivedInvoiceDelivery(history)
-  if (!archived) return { ok: false, code: 'INVOICE_RESEND_NO_ARCHIVED_COPY' }
+  if (!archived) return { ok: false, code: 'INVOICE_RESEND_NO_ARCHIVED_COPY', history }
 
   const { data: document, error: documentError } = await supabase
     .from('document_attachments')

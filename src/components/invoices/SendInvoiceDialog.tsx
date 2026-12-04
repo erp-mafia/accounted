@@ -47,6 +47,7 @@ import { VatTreatmentNotice } from '@/components/invoices/VatTreatmentNotice'
 import { InvoicePartiesNotice } from '@/components/invoices/InvoicePartiesNotice'
 import { invoicePartiesVerdict } from '@/lib/invoices/invoice-parties'
 import { InvoiceAttachmentsSection } from '@/components/invoices/InvoiceAttachmentsSection'
+import { EmailTextRows, type EmailTextOverride } from '@/components/invoices/editor/EmailTextRows'
 import { useNoMailDomains } from '@/components/invoices/use-no-mail-domains'
 import { offersInvoiceAttachments } from '@/lib/invoices/invoice-attachment-limits'
 import { ChevronDownIcon } from '@/components/icons'
@@ -63,6 +64,23 @@ import {
   parseInvoiceRecipientText,
   resolveInvoiceEmailRecipients,
 } from '@/lib/invoices/email-recipients'
+
+/** GET /api/invoices/[id]/preview-email: what the send mails, and what editing starts from. */
+interface SavedEmailText {
+  subject: string
+  message: string
+  editable: EmailTextOverride
+}
+
+function isSavedEmailText(value: unknown): value is SavedEmailText {
+  const text = value as Partial<SavedEmailText> | null | undefined
+  return (
+    typeof text?.subject === 'string' &&
+    typeof text.message === 'string' &&
+    typeof text.editable?.subject === 'string' &&
+    typeof text.editable?.body === 'string'
+  )
+}
 
 interface SendInvoiceDialogProps {
   open: boolean
@@ -198,6 +216,11 @@ export default function SendInvoiceDialog({
   const [fixedBcc, setFixedBcc] = useState<string[]>([])
   const [additionalCcText, setAdditionalCcText] = useState('')
   const [additionalBccText, setAdditionalBccText] = useState('')
+  // The email's subject and message, as on the editor's Mejl tab: read from
+  // the saved document (null while loading), editable for this send only.
+  const [emailText, setEmailText] = useState<SavedEmailText | null>(null)
+  const [emailTextFailed, setEmailTextFailed] = useState(false)
+  const [emailOverride, setEmailOverride] = useState<EmailTextOverride | null>(null)
   const accountNameByNumber = useMemo(() => {
     const names = new Map(catalog.map((account) => [account.account_number, account.account_name]))
     for (const account of accounts) names.set(account.account_number, account.account_name)
@@ -365,6 +388,31 @@ export default function SendInvoiceDialog({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, invoice.id, invoice.invoice_date, company?.id, canCustomizeRecipients, settingsLoading, periodsLoading, settingsError, periodsError, initAttempt])
 
+  // What the email says, from the rows the send reads. A failed read leaves
+  // the send as it is: it goes with the document's usual texts.
+  useEffect(() => {
+    if (!open || mode !== 'email') {
+      setEmailText(null)
+      setEmailTextFailed(false)
+      setEmailOverride(null)
+      return
+    }
+    let cancelled = false
+    fetch(`/api/invoices/${invoice.id}/preview-email`)
+      .then(async (response) => {
+        const body = (await response.json().catch(() => null)) as { data?: unknown } | null
+        if (cancelled) return
+        if (response.ok && isSavedEmailText(body?.data)) setEmailText(body.data)
+        else setEmailTextFailed(true)
+      })
+      .catch(() => {
+        if (!cancelled) setEmailTextFailed(true)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open, mode, invoice.id])
+
   const proposedLines = useMemo(() => {
     if (!isInitialized || !shouldBookOnIssue) return []
 
@@ -519,6 +567,10 @@ export default function SendInvoiceDialog({
           : {}),
         ...(mode === 'email' && canCustomizeRecipients && additionalBcc.length > 0
           ? { additional_bcc: additionalBcc }
+          : {}),
+        // This send's own subject and message; not stored on the invoice.
+        ...(mode === 'email' && emailOverride
+          ? { email_subject: emailOverride.subject, email_body: emailOverride.body }
           : {}),
       }
       const hasPayload = Object.keys(payload).length > 0
@@ -688,6 +740,7 @@ export default function SendInvoiceDialog({
 
   const labelClass = 'text-[12px] font-medium leading-4 text-muted-foreground'
   const recipientRowClass = 'grid min-h-9 grid-cols-[7rem_minmax(0,1fr)_auto] items-center gap-x-4 border-b-hairline py-1.5'
+  const emailTextRowClass = 'grid min-h-9 grid-cols-[7rem_minmax(0,1fr)] items-baseline gap-x-4 border-b-hairline py-2'
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -786,35 +839,57 @@ export default function SendInvoiceDialog({
 
             {/* Who gets it: the customer, then the fixed copies from the
                 settings and the customer card. Convention 7: why they are
-                fixed lives behind the "?". */}
+                fixed lives behind the "?". Under them what the email says,
+                editable for this send as on the editor's Mejl tab. */}
             {mode === 'email' && (
-              <dl className="border-t-hairline text-[13px]" data-ph-mask="">
-                <div className={recipientRowClass}>
-                  <dt className="text-muted-foreground">{t('recipient_to_label')}</dt>
-                  {/* break-all, not truncate: the whole address shows before the send. */}
-                  <dd className="min-w-0 break-all">{customerEmail}</dd>
-                  <dd>
-                    <HelpPopover>
-                      <p>{t('recipient_help_fixed')}</p>
-                      {canCustomizeRecipients && <p className="mt-2">{t('recipient_help_additional')}</p>}
-                    </HelpPopover>
-                  </dd>
-                </div>
-                <div className={recipientRowClass}>
-                  <dt className="text-muted-foreground">{t('recipient_fixed_cc_label')}</dt>
-                  <dd className="col-span-2 min-w-0">
-                    {fixedRecipients.cc.length > 0 ? fixedRecipients.cc.join(', ') : t('recipient_none')}
-                  </dd>
-                </div>
-                {canCustomizeRecipients && (
+              <div className="text-[13px]" data-ph-mask="">
+                <dl className="border-t-hairline">
                   <div className={recipientRowClass}>
-                    <dt className="text-muted-foreground">{t('recipient_fixed_bcc_label')}</dt>
-                    <dd className="col-span-2 min-w-0">
-                      {fixedRecipients.bcc.length > 0 ? fixedRecipients.bcc.join(', ') : t('recipient_none')}
+                    <dt className="text-muted-foreground">{t('recipient_to_label')}</dt>
+                    {/* break-all, not truncate: the whole address shows before the send. */}
+                    <dd className="min-w-0 break-all">{customerEmail}</dd>
+                    <dd>
+                      <HelpPopover>
+                        <p>{t('recipient_help_fixed')}</p>
+                        {canCustomizeRecipients && <p className="mt-2">{t('recipient_help_additional')}</p>}
+                      </HelpPopover>
                     </dd>
                   </div>
+                  <div className={recipientRowClass}>
+                    <dt className="text-muted-foreground">{t('recipient_fixed_cc_label')}</dt>
+                    <dd className="col-span-2 min-w-0">
+                      {fixedRecipients.cc.length > 0 ? fixedRecipients.cc.join(', ') : t('recipient_none')}
+                    </dd>
+                  </div>
+                  {canCustomizeRecipients && (
+                    <div className={recipientRowClass}>
+                      <dt className="text-muted-foreground">{t('recipient_fixed_bcc_label')}</dt>
+                      <dd className="col-span-2 min-w-0">
+                        {fixedRecipients.bcc.length > 0 ? fixedRecipients.bcc.join(', ') : t('recipient_none')}
+                      </dd>
+                    </div>
+                  )}
+                </dl>
+                {emailText ? (
+                  <EmailTextRows
+                    subject={emailText.subject}
+                    message={emailText.message}
+                    editable={emailText.editable}
+                    override={emailOverride}
+                    onOverrideChange={setEmailOverride}
+                    rowClassName={emailTextRowClass}
+                    labelClassName="text-muted-foreground"
+                    disabled={isSubmitting}
+                  />
+                ) : emailTextFailed ? (
+                  <p className="pt-2 text-[12px] leading-4 text-muted-foreground">{t('email_text_failed')}</p>
+                ) : (
+                  <div className={emailTextRowClass} aria-busy="true">
+                    <Skeleton className="h-4 w-12" />
+                    <Skeleton className="h-4 w-2/3" />
+                  </div>
                 )}
-              </dl>
+              </div>
             )}
 
             {/* A recipient domain that takes no mail (DNS): said here, under
