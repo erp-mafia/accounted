@@ -240,7 +240,7 @@ export const POST = withRouteContext(
         ? sekOfForeign(deductionTotal, fxRate!)
         : deductionTotal
     const paymentAmount = customLines
-      ? deriveCustomerSettlementAmount(customLines, deductionCapSek)
+      ? deriveCustomerSettlementAmount(customLines, deductionCapSek, needsFxConversion)
       : remainingAmount
     const paymentAmountInInvoiceCurrency = needsFxConversion
       ? paidOfClearedSek({

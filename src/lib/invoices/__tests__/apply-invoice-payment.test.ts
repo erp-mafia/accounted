@@ -530,4 +530,50 @@ describe('deriveCustomerSettlementAmount', () => {
     ]
     expect(deriveCustomerSettlementAmount(lines, 37200)).toBe(86800.5)
   })
+
+  describe('a kursvinst on the rows of a foreign invoice', () => {
+    // 1 000 EUR booked at 11 496,70 kr; the bank paid out 12 000 kr.
+    const GAIN_LINES = [
+      { account_number: '1930', debit_amount: 12000, credit_amount: 0 },
+      { account_number: '1510', debit_amount: 0, credit_amount: 11496.7 },
+      { account_number: '3960', debit_amount: 0, credit_amount: 503.3 },
+    ]
+
+    it('takes the gain off: it is in the bank debit but pays nothing of the invoice', () => {
+      expect(deriveCustomerSettlementAmount(GAIN_LINES, 0, true)).toBe(11496.7)
+    })
+
+    it('leaves a SEK invoice as the plain debit sum', () => {
+      expect(deriveCustomerSettlementAmount(GAIN_LINES, 0, false)).toBe(12000)
+    })
+
+    it('reads a gain no rate explains as it stands, so the overpayment guard still refuses it', () => {
+      // 2 503,30 kr on 11 496,70 is more than the 10 % a rate can move one document.
+      const lines = [
+        { account_number: '1930', debit_amount: 14000, credit_amount: 0 },
+        { account_number: '1510', debit_amount: 0, credit_amount: 11496.7 },
+        { account_number: '3960', debit_amount: 0, credit_amount: 2503.3 },
+      ]
+      expect(deriveCustomerSettlementAmount(lines, 0, true)).toBe(14000)
+    })
+
+    it('counts a 3960 debit in the same rows once: the settlement is what 1510 clears', () => {
+      const lines = [
+        { account_number: '1930', debit_amount: 12000, credit_amount: 0 },
+        { account_number: '3960', debit_amount: 3.3, credit_amount: 0 },
+        { account_number: '1510', debit_amount: 0, credit_amount: 11500 },
+        { account_number: '3960', debit_amount: 0, credit_amount: 503.3 },
+      ]
+      expect(deriveCustomerSettlementAmount(lines, 0, true)).toBe(11500)
+    })
+
+    it('leaves a kursförlust alone: the 7960 debit already counts toward the settlement', () => {
+      const lines = [
+        { account_number: '1930', debit_amount: 11000, credit_amount: 0 },
+        { account_number: '7960', debit_amount: 496.7, credit_amount: 0 },
+        { account_number: '1510', debit_amount: 0, credit_amount: 11496.7 },
+      ]
+      expect(deriveCustomerSettlementAmount(lines, 0, true)).toBe(11496.7)
+    })
+  })
 })

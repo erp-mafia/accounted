@@ -23,7 +23,8 @@
  * except on exact-half-öre amounts, where `roundOre` rounds correctly.
  */
 import { roundOre, sumOre, equalOre, isZeroOre, ORE_TOLERANCE, ORE_ROUNDING_ACCOUNT, ORE_ROUNDING_SETTLEMENT_MAX } from '@/lib/money'
-import { bookedOreRounding, oreSettlementResidual } from '@/lib/bookkeeping/ore-rounding'
+import { FX_GAIN_ACCOUNT, bookedOreRounding, oreSettlementResidual } from '@/lib/bookkeeping/ore-rounding'
+import { fxDeviationTooLarge } from '@/lib/bookkeeping/fx-settlement'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { isCustomerReceivableAccount } from '@/lib/bookkeeping/customer-receivable-lines'
 import { storedLineAmount } from '@/lib/bookkeeping/line-balance'
@@ -144,20 +145,41 @@ export const ROT_RUT_RECEIVABLE_ACCOUNT = '1513'
  *
  * `deductionCapSek` must be in SEK (the lines' currency); the caller owns
  * converting a foreign-currency invoice's deduction_total.
+ *
+ * `foreignCurrency`: on an invoice in another currency the bank pays out at
+ * its own rate, and rows that settle it in full book the gap to the invoice's
+ * figure as kursvinst (credit 3960) or kursförlust (debit 7960), the shape the
+ * bank-match doors book. A kursförlust is a debit and already counts toward
+ * the settlement; a kursvinst is part of the bank debit but pays nothing of
+ * the invoice, so its credit comes off. Only while the gap is one a rate
+ * can explain (fxDeviationTooLarge): a larger one is the customer paying too
+ * much, and the rows read as they stand so the overpayment guard refuses them.
  */
 export function deriveCustomerSettlementAmount(
   lines: Array<{ account_number: string; debit_amount: number; credit_amount: number }>,
   deductionCapSek: number,
+  foreignCurrency = false,
 ): number {
   const totalDebit = lines.reduce((s, l) => s + l.debit_amount, 0)
-  if (deductionCapSek <= 0) return totalDebit
-  const net1513 = roundOre(
-    lines
-      .filter((l) => l.account_number === ROT_RUT_RECEIVABLE_ACCOUNT)
-      .reduce((s, l) => s + l.debit_amount - l.credit_amount, 0),
+  let settled = totalDebit
+  if (deductionCapSek > 0) {
+    const net1513 = roundOre(
+      lines
+        .filter((l) => l.account_number === ROT_RUT_RECEIVABLE_ACCOUNT)
+        .reduce((s, l) => s + l.debit_amount - l.credit_amount, 0),
+    )
+    const excluded = Math.min(Math.max(net1513, 0), deductionCapSek)
+    settled = roundOre(totalDebit - excluded)
+  }
+  if (!foreignCurrency) return settled
+  // Every 3960 credit, not the net: a 3960 debit in the same rows is already
+  // in totalDebit, so the whole credit is what the bank paid beyond the invoice.
+  const fxGain = roundOre(
+    lines.filter((l) => l.account_number === FX_GAIN_ACCOUNT).reduce((s, l) => s + l.credit_amount, 0),
   )
-  const excluded = Math.min(Math.max(net1513, 0), deductionCapSek)
-  return roundOre(totalDebit - excluded)
+  if (fxGain === 0) return settled
+  const cleared = roundOre(settled - fxGain)
+  return cleared > 0 && !fxDeviationTooLarge(settled, cleared) ? cleared : settled
 }
 
 /**

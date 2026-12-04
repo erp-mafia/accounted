@@ -1272,6 +1272,43 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/mark-paid', () => {
     expect(body.data).toMatchObject({ status: 'paid', remaining_amount: 0 })
   })
 
+  it('settles a EUR invoice in full when the bank paid more and the lines book the gain on 3960', async () => {
+    // 1 000 EUR booked at 11 496,70 kr; 12 000 kr arrived. The 3960 credit is
+    // part of the bank debit but pays nothing of the invoice.
+    mockServiceClient.mockReturnValue(
+      createTableMockSupabase({
+        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+        invoices: [
+          { data: EUR_INVOICE, error: null },
+          { data: { ...EUR_INVOICE, status: 'paid', remaining_amount: 0, paid_amount: 1000 }, error: null },
+        ],
+        company_settings: { data: { accounting_method: 'accrual', entity_type: 'enskild_firma' }, error: null },
+        invoice_payments: { data: { id: 'ip-1' }, error: null },
+        transactions: { data: [], error: null },
+        'rpc:document_carried_sek': { data: { ok: true, sek: 11496.7 }, error: null },
+      }).supabase,
+    )
+
+    const res = await markPaid(
+      makeRequest(
+        `https://x.test/api/v1/companies/${COMPANY_ID}/invoices/${INVOICE_ID}/mark-paid`,
+        {
+          payment_date: '2026-05-12',
+          lines: [
+            { account_number: '1930', debit_amount: 12000, credit_amount: 0 },
+            { account_number: '1510', debit_amount: 0, credit_amount: 11496.7 },
+            { account_number: '3960', debit_amount: 0, credit_amount: 503.3 },
+          ],
+        },
+      ),
+      detailParams(COMPANY_ID, INVOICE_ID),
+    )
+
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(body.data).toMatchObject({ status: 'paid', remaining_amount: 0 })
+  })
+
   it('still runs the duplicate guard when the converted SEK lines settle a EUR invoice in full', async () => {
     // The complement of the test above: 11 496,70 kr at 11,4967 is exactly the
     // 1 000 EUR remaining, so this IS a full settlement and the advisory must
