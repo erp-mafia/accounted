@@ -149,6 +149,8 @@ export async function readCompanyPays(db: SupabaseClient, companyId: string): Pr
 /**
  * The companies among `companyIds` covered by a byrå team's agreement, with
  * the byrå's name: the monthly statements' batch read of getTeamAgreement.
+ * A company its byrå pays for on the byrå's own subscription (a live
+ * source='byra' grant on the company) is covered by its byrå the same way.
  * Throws on a failed read (the close then stops rather than bill a byrå
  * client to nobody).
  */
@@ -182,9 +184,25 @@ export async function readByraAgreements(service: SupabaseClient, companyIds: st
       if (grant.expires_at === null || new Date(grant.expires_at).getTime() > now) covered.add(grant.team_id)
     }
   }
+  // Companies the byrå pays for, one by one.
+  const paidByByra = new Set<string>()
+  const clientIds = companies.filter((c) => c.team_id && byraTeams.has(c.team_id)).map((c) => c.id)
+  for (let i = 0; i < clientIds.length; i += 50) {
+    const { data, error } = await service
+      .from('capability_grants')
+      .select('company_id, expires_at')
+      .in('company_id', clientIds.slice(i, i + 50))
+      .eq('source', 'byra')
+      .neq('capability_key', 'multi_user')
+    if (error) throw new Error(`capability_grants read failed: ${error.message}`)
+    for (const grant of (data ?? []) as Array<{ company_id: string; expires_at: string | null }>) {
+      if (grant.expires_at === null || new Date(grant.expires_at).getTime() > now) paidByByra.add(grant.company_id)
+    }
+  }
+
   for (const company of companies) {
     const teamId = company.team_id
-    if (!teamId || !covered.has(teamId)) continue
+    if (!teamId || (!covered.has(teamId) && !paidByByra.has(company.id))) continue
     const teamName = byraTeams.get(teamId)
     if (teamName !== undefined) out.set(company.id, { teamId, teamName })
   }

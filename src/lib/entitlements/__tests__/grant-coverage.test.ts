@@ -18,6 +18,11 @@ describe('grantCoverage', () => {
     expect(grantCoverage({ capability_key: 'ai', source: 'manual', team_id: 't1' })).toBe('team')
   })
 
+  it('reads a byrå grant on the company as the byrå\'s, never as an agreement of its own', () => {
+    expect(grantCoverage({ capability_key: 'ai', source: 'byra', team_id: null })).toBe('team')
+    expect(coveredByAgreement([{ capability_key: 'ai', source: 'byra', team_id: null, expires_at: null }], NOW)).toBe(false)
+  })
+
   it('reads any other company grant given by hand as an agreement', () => {
     for (const source of ['manual', 'comp', 'connector']) expect(grantCoverage({ capability_key: 'ai', source, team_id: null })).toBe('agreement')
     expect(grantCoverage({ capability_key: 'ai', source: 'comp' })).toBe('agreement')

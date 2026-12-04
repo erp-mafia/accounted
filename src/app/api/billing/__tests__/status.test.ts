@@ -8,7 +8,7 @@
  * The route relays getCompanyEntitlements (the one definition of "paid"), so
  * these run the real resolver over mocked rows rather than mocking it.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { parseJsonResponse } from '@/tests/helpers'
 
 type TableResult = { data: unknown; error?: unknown }
@@ -75,6 +75,7 @@ interface StatusBody {
   trialEndsAt: string | null
   isDemo: boolean
   teamAgreement?: { teamName: string }
+  byraRequest?: { teamName: string; testEndsAt: string | null; chargeFrom: string | null }
   entitlementState: string
   coverage: { kind: string; coveredUntil: string | null } | null
 }
@@ -329,6 +330,14 @@ describe('GET /api/billing/status renewal date', () => {
 
 // WL-10 billing honesty: a non-paying company under a byrå team with an
 // active team-scoped manual grant gets the additive teamAgreement field.
+// Byrå billing (lib/byra-billing) is on only where its price is set.
+function byraBillingOn() {
+  vi.stubEnv('STRIPE_SECRET_KEY', 'sk_test_x')
+  vi.stubEnv('STRIPE_PRICE_MONTHLY', 'price_m')
+  vi.stubEnv('STRIPE_PRICE_BYRA_COMPANY', 'price_byra')
+}
+afterEach(() => vi.unstubAllEnvs())
+
 describe('GET /api/billing/status team agreement', () => {
   it('returns teamAgreement for a byrå-covered non-paying company', async () => {
     authAs({
@@ -344,6 +353,63 @@ describe('GET /api/billing/status team agreement', () => {
     const { status, body } = await parseJsonResponse<StatusBody>(await GET())
     expect(status).toBe(200)
     expect(body.isPaying).toBe(false)
+    expect(body.teamAgreement).toEqual({ teamName: 'Siffran AB' })
+  })
+
+  it("offers the plan to a client its byrå asked to pay itself, with the byrå's test end", async () => {
+    byraBillingOn()
+    authAs({
+      company_subscriptions: { data: null },
+      capability_grants: { data: TRIAL_LAPSED },
+    })
+    serviceByTable = {
+      byra_company_payers: {
+        data: { company_id: '11111111-1111-4111-8111-111111111111', team_id: 'team-1', payer: 'company', chosen_by: null, chosen_at: '2026-12-01T00:00:00Z', requested_at: '2026-12-01T00:00:00Z' },
+      },
+      companies: { data: { team_id: 'team-1' } },
+      teams: { data: { name: 'Siffran AB', kind: 'byra' } },
+      capability_grants: { data: [{ capability_key: 'ai', expires_at: '2099-01-01T00:00:00.000Z' }] },
+    }
+
+    const { status, body } = await parseJsonResponse<StatusBody>(await GET())
+    expect(status).toBe(200)
+    expect(body.byraRequest).toEqual({ teamName: 'Siffran AB', testEndsAt: '2099-01-01T00:00:00.000Z', chargeFrom: '2099-01-01T00:00:00.000Z' })
+    expect(body.teamAgreement).toBeUndefined()
+  })
+
+  it('reads no ask where byrå billing is off: the agreement shows as before', async () => {
+    authAs({
+      company_subscriptions: { data: null },
+      capability_grants: { data: TRIAL_LAPSED },
+    })
+    serviceByTable = {
+      byra_company_payers: { data: { company_id: '11111111-1111-4111-8111-111111111111', team_id: 'team-1', payer: 'company', chosen_at: '2026-12-01T00:00:00Z' } },
+      companies: { data: { team_id: 'team-1' } },
+      teams: { data: { name: 'Siffran AB', kind: 'byra' } },
+      capability_grants: { data: [{ capability_key: 'ai', expires_at: '2099-01-01T00:00:00.000Z' }] },
+    }
+
+    const { body } = await parseJsonResponse<StatusBody>(await GET())
+    expect(body.byraRequest).toBeUndefined()
+    expect(body.teamAgreement).toEqual({ teamName: 'Siffran AB' })
+  })
+
+  it('shows the company as before when the ask cannot be read', async () => {
+    byraBillingOn()
+    authAs({
+      company_subscriptions: { data: null },
+      capability_grants: { data: TRIAL_LAPSED },
+    })
+    serviceByTable = {
+      byra_company_payers: { data: null, error: { message: 'relation does not exist' } },
+      companies: { data: { team_id: 'team-1' } },
+      teams: { data: { name: 'Siffran AB', kind: 'byra' } },
+      capability_grants: { data: [{ expires_at: null }] },
+    }
+
+    const { status, body } = await parseJsonResponse<StatusBody>(await GET())
+    expect(status).toBe(200)
+    expect(body.byraRequest).toBeUndefined()
     expect(body.teamAgreement).toEqual({ teamName: 'Siffran AB' })
   })
 

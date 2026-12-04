@@ -1,6 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type Stripe from 'stripe'
-import { CAPABILITY, PAID_CAPABILITIES } from '@/lib/entitlements/keys'
 import { createLogger } from '@/lib/logger'
 import {
   billingInvoiceSkipReason,
@@ -12,6 +11,10 @@ import {
 import { paymentPackPriceId, type BillingPlan } from './client'
 import { syncCompanyStripeIdentity } from './customer-identity'
 import { paymentPacksOn, periodEndOf, planItemOf } from './subscription-items'
+import { endPaidGrants, paidGrantExpiry, statusGrantsAccess, throwOnWriteError, writePaidGrants } from './paid-grants'
+import { handleTeamCheckoutCompleted, handleTeamSubscriptionEvent, isTeamCheckout, isTeamSubscription } from './team-subscription'
+
+export { statusGrantsAccess } from './paid-grants'
 
 const log = createLogger('stripe/subscription-sync')
 
@@ -22,15 +25,6 @@ const log = createLogger('stripe/subscription-sync')
  * (freeze-and-retain: only the stripe grants are touched, never bank tokens or
  * AI data).
  */
-
-// Statuses that should keep paid access on. past_due stays on as a grace window
-// (Stripe's dunning retries the charge); access is revoked only once the
-// subscription is genuinely canceled/unpaid.
-const ACCESS_STATUSES = new Set(['active', 'trialing', 'past_due'])
-
-export function statusGrantsAccess(status: string | null | undefined): boolean {
-  return !!status && ACCESS_STATUSES.has(status)
-}
 
 export interface SubscriptionState {
   companyId: string
@@ -97,15 +91,6 @@ export async function applyPaymentPacks(supabase: SupabaseClient, companyId: str
 }
 
 /**
- * A failed write throws, so the webhook answers 500 and Stripe delivers the
- * event again. Ignored, a failed grants write left a subscription row that
- * says paying beside no capability grants, and nothing retried it (crm#1736).
- */
-function throwOnWriteError(table: string, result: { error: { message: string } | null }): void {
-  if (result.error) throw new Error(`${table} write failed: ${result.error.message}`)
-}
-
-/**
  * Reconcile a company's subscription state into the DB: upsert
  * company_subscriptions, then either grant or remove the stripe capability
  * grants, then mirror the bank payment packs. Idempotent: safe to run on
@@ -133,56 +118,9 @@ export async function applySubscriptionState(
   )
 
   if (statusGrantsAccess(state.status)) {
-    // Grant a few days past the period end so a brief renewal-webhook delay
-    // never flips a paying customer to blocked.
-    const expiresAt = state.currentPeriodEnd
-      ? new Date(new Date(state.currentPeriodEnd).getTime() + 3 * 24 * 3600 * 1000).toISOString()
-      : null
-    // Every PAID key, the paid-plan-only ones included (none since
-    // 2026-10-22, when collections joined the trial).
-    const rows = PAID_CAPABILITIES.map((key) => ({
-      company_id: state.companyId,
-      capability_key: key,
-      source: 'stripe',
-      expires_at: expiresAt,
-    }))
-    throwOnWriteError(
-      'capability_grants',
-      await supabase
-        .from('capability_grants')
-        .upsert(rows, { onConflict: 'company_id,team_id,capability_key,source' }),
-    )
+    await writePaidGrants(supabase, [state.companyId], 'stripe', paidGrantExpiry(state.currentPeriodEnd))
   } else {
-    // Freeze-and-retain: drop only the stripe grants. Trial/comp grants (if any)
-    // are untouched; data and tokens are never deleted.
-    //
-    // multi_user is the one exception to the delete: its 20-day grace window
-    // hangs on "the newest grant EXPIRED less than 20 days ago"
-    // (lib/entitlements/multi-user-state.ts), so a deleted row would freeze a
-    // churned payer's non-owner members instantly, with no countdown banner
-    // and no owner mail. Expiring the row NOW anchors the grace exactly at
-    // the cancellation, and the grace cron's start-mail window picks it up.
-    // Only a still-active row is expired: a re-delivered cancel event days
-    // later must not slide the grace anchor (and the mail window) forward.
-    throwOnWriteError(
-      'capability_grants',
-      await supabase
-        .from('capability_grants')
-        .delete()
-        .eq('company_id', state.companyId)
-        .eq('source', 'stripe')
-        .neq('capability_key', CAPABILITY.multi_user),
-    )
-    throwOnWriteError(
-      'capability_grants',
-      await supabase
-        .from('capability_grants')
-        .update({ expires_at: new Date().toISOString() })
-        .eq('company_id', state.companyId)
-        .eq('source', 'stripe')
-        .eq('capability_key', CAPABILITY.multi_user)
-        .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`),
-    )
+    await endPaidGrants(supabase, state.companyId, 'stripe')
   }
 
   // A lapsed plan takes its packs with it: the cap falls back to the base
@@ -291,6 +229,12 @@ export async function handleStripeEvent(
     case 'checkout.session.completed': {
       const session = event.data.object as Stripe.Checkout.Session
       if (session.mode !== 'subscription' || !session.subscription) return
+      // A byrå's checkout for its client companies is the byrå's own
+      // subscription, never a company's: routed before any company id is read.
+      if (isTeamCheckout(session)) {
+        await handleTeamCheckoutCompleted(supabase, stripe, session)
+        return
+      }
       const sub = await stripe.subscriptions.retrieve(session.subscription as string)
       const companyId =
         session.metadata?.company_id ??
@@ -304,6 +248,10 @@ export async function handleStripeEvent(
     case 'customer.subscription.updated':
     case 'customer.subscription.deleted': {
       const sub = await currentSubscription(stripe, event.data.object as Stripe.Subscription)
+      if (isTeamSubscription(sub)) {
+        await handleTeamSubscriptionEvent(supabase, stripe, sub)
+        return
+      }
       const companyId = await companyIdForSubscription(supabase, sub)
       if (!companyId) return
       const state = subscriptionToState(sub, companyId)

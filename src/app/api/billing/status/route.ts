@@ -6,6 +6,8 @@ import { getStripe, isStripeConfigured } from '@/lib/stripe/client'
 import { isCancelling, planItemOf, sekAmountOf } from '@/lib/stripe/subscription-items'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
 import { getTeamAgreement, type TeamAgreement } from '@/lib/entitlements/team-agreement'
+import { readByraPayRequest } from '@/lib/byra-billing/actions'
+import { byraBillingConfigured } from '@/lib/byra-billing/config'
 import {
   getCompanyEntitlements,
   type EntitlementCoverage,
@@ -92,6 +94,9 @@ export async function GET() {
   let entitlementState: EntitlementState = 'none'
   let coverage: EntitlementCoverage | null = null
   let teamAgreement: TeamAgreement | null = null
+  // The company's byrå asked it to pay its own subscription. Additive field:
+  // absent for everyone else.
+  let byraRequest: { teamName: string; testEndsAt: string | null; chargeFrom: string | null } | null = null
   // The paying company's interval, so the plan card shows the price it pays.
   let subscriptionPlan: 'monthly' | 'yearly' | null = null
   // A subscription started during the product trial stays Stripe 'trialing'
@@ -127,7 +132,19 @@ export async function GET() {
     // not members of the byrå team, so RLS hides the team and its grants
     // from the user's session.
     if (!isPaying) {
-      teamAgreement = await getTeamAgreement(createServiceClient(), companyId)
+      const service = createServiceClient()
+      // The byrå asked the company to start its own subscription
+      // (lib/byra-billing): the plan is offered even while the byrå's test
+      // still covers the company, its first charge waiting for the test's end.
+      // Only where byrå billing is on, and never at the cost of the page: a
+      // failed read shows the company as before.
+      if (byraBillingConfigured()) {
+        byraRequest = await readByraPayRequest(service, companyId).catch((err) => {
+          log.warn('pay request read failed', err as Error, { companyId })
+          return null
+        })
+      }
+      teamAgreement = byraRequest ? null : await getTeamAgreement(service, companyId)
     } else {
       // The user's own client: company members read their company's
       // subscription row (the entitlement check above does the same).
@@ -165,6 +182,7 @@ export async function GET() {
     entitlementState,
     coverage,
     ...(teamAgreement ? { teamAgreement } : {}),
+    ...(byraRequest ? { byraRequest } : {}),
     ...(subscriptionPlan ? { subscriptionPlan } : {}),
     ...(firstChargeAt ? { firstChargeAt } : {}),
     ...(renewsAt ? { renewsAt } : {}),

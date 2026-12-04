@@ -94,6 +94,17 @@ interface BillingView {
    */
   agreement: { until: string | null } | null
   /**
+   * The company's byrå asked it to pay its own subscription (lib/byra-billing):
+   * the sell view shows even while the byrå's test covers the company.
+   */
+  byraRequest: { teamName: string; testEndsAt: string | null } | null
+  /**
+   * The date the first charge waits for: the end of the trial, or of the
+   * byrå's test for a company its byrå asked to pay itself. Null when the
+   * charge comes at checkout.
+   */
+  chargeFrom: string | null
+  /**
    * Paying card: what the company's own subscription costs per interval, SEK
    * exkl. moms. A subscription started before the 2026-10-22 price change
    * keeps its old Stripe price, so the card shows this and never the list
@@ -288,6 +299,7 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
           renewsAt?: unknown
           isDemo?: unknown
           teamAgreement?: unknown
+          byraRequest?: unknown
           coverage?: unknown
           subscriptionPlan?: unknown
           subscriptionAmountExVat?: unknown
@@ -299,10 +311,32 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
           return
         }
         const trialEndsAt = typeof d.trialEndsAt === 'string' ? d.trialEndsAt : null
+        const rawRequest = d.byraRequest as { teamName?: unknown; testEndsAt?: unknown; chargeFrom?: unknown } | null | undefined
+        const byraRequest =
+          rawRequest && typeof rawRequest.teamName === 'string' && rawRequest.teamName.length > 0
+            ? {
+                teamName: rawRequest.teamName,
+                testEndsAt: typeof rawRequest.testEndsAt === 'string' ? rawRequest.testEndsAt : null,
+                chargeFrom: typeof rawRequest.chargeFrom === 'string' ? rawRequest.chargeFrom : null,
+              }
+            : null
         // Compute time-derived state here (effect), not during render, to keep render pure.
-        const msLeft = trialEndsAt ? new Date(trialEndsAt).getTime() - Date.now() : null
+        // The trial notes are the trial's own: a company its byrå asked to pay
+        // itself is told about the byrå instead, so it counts no trial days.
+        const msLeft = trialEndsAt && !byraRequest ? new Date(trialEndsAt).getTime() - Date.now() : null
         const daysLeft = msLeft !== null ? Math.max(0, Math.ceil(msLeft / 86_400_000)) : null
-        const chargeDeferred = msLeft !== null && msLeft > DEFER_THRESHOLD_MS
+        // The byrå's test defers the first charge as a trial does, and
+        // checkout waits for the later of the two (billing/checkout).
+        const chargeFrom =
+          byraRequest?.chargeFrom && trialEndsAt
+            ? new Date(byraRequest.chargeFrom).getTime() > new Date(trialEndsAt).getTime()
+              ? byraRequest.chargeFrom
+              : trialEndsAt
+            : (byraRequest?.chargeFrom ?? trialEndsAt)
+        const msToCharge = chargeFrom ? new Date(chargeFrom).getTime() - Date.now() : null
+        // The byrå's date is one checkout already waits for (Stripe's floor
+        // applied on the server): deferred, however near it reads here.
+        const chargeDeferred = Boolean(byraRequest?.chargeFrom) || (msToCharge !== null && msToCharge > DEFER_THRESHOLD_MS)
         const firstChargeAt = typeof d.firstChargeAt === 'string' ? d.firstChargeAt : null
         const renewsAt = typeof d.renewsAt === 'string' ? d.renewsAt : null
         // Set by the checkout success redirect. Provisioning happens via the
@@ -312,12 +346,14 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
         // read-only agreement state: anything else falls back to the normal view.
         const rawAgreement = d.teamAgreement as { teamName?: unknown } | null | undefined
         const teamAgreement =
-          rawAgreement && typeof rawAgreement.teamName === 'string' && rawAgreement.teamName.length > 0
+          !byraRequest && rawAgreement && typeof rawAgreement.teamName === 'string' && rawAgreement.teamName.length > 0
             ? { teamName: rawAgreement.teamName }
             : null
         const rawCoverage = d.coverage as { kind?: unknown; coveredUntil?: unknown } | null | undefined
+        // Asked by its byrå to pay itself, the company's cover through the
+        // byrå's test is no reason to hide the plan.
         const agreement =
-          rawCoverage && (rawCoverage.kind === 'agreement' || rawCoverage.kind === 'team')
+          rawCoverage && (rawCoverage.kind === 'agreement' || (rawCoverage.kind === 'team' && !byraRequest))
             ? { until: typeof rawCoverage.coveredUntil === 'string' ? rawCoverage.coveredUntil : null }
             : null
         // A paying company's card shows the interval it actually pays.
@@ -336,6 +372,8 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
           isDemo: d.isDemo === true,
           teamAgreement,
           agreement,
+          byraRequest: byraRequest ? { teamName: byraRequest.teamName, testEndsAt: byraRequest.testEndsAt } : null,
+          chargeFrom,
           subscriptionAmountExVat:
             typeof d.subscriptionAmountExVat === 'number' &&
             Number.isFinite(d.subscriptionAmountExVat) &&
@@ -403,7 +441,7 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
     !view.isDemo &&
     (view.isPaying || view.paidJustNow || view.teamAgreement !== null || view.agreement !== null)
   const selling = !view.isDemo && !covered
-  const { trialEndsAt, daysLeft, chargeDeferred } = view
+  const { daysLeft, chargeDeferred, chargeFrom } = view
   // Two prices, never mixed. A company that is not paying sees the list
   // price, written like the website's price page: the monthly figure large
   // and how it is billed underneath. A paying company sees what its own
@@ -473,8 +511,8 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
           className="sm:w-full"
         />
         <p className="text-center text-xs text-muted-foreground">
-          {chargeDeferred && trialEndsAt
-            ? t('first_charge_on', { date: formatDateLong(trialEndsAt) })
+          {chargeDeferred && chargeFrom
+            ? t('first_charge_on', { date: formatDateLong(chargeFrom) })
             : t('terms_now')}
         </p>
       </div>
@@ -605,6 +643,19 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
 
       {/* An expired trial is consequential: one attn-tone sentence. The
           running countdown lives in the subscription card's footer. */}
+      {/* The company's byrå asked it to pay itself: say who asked, and while
+          the byrå's test runs, until when the byrå covers it. */}
+      {selling && view.byraRequest && (
+        <p className="mt-3 text-[13px] text-muted-foreground">
+          {view.byraRequest.testEndsAt && chargeFrom
+            ? t('byra_request_note_until', {
+                teamName: view.byraRequest.teamName,
+                until: formatDateLong(view.byraRequest.testEndsAt),
+                date: formatDateLong(chargeFrom),
+              })
+            : t('byra_request_note', { teamName: view.byraRequest.teamName })}
+        </p>
+      )}
       {selling && daysLeft === 0 && <AttnLine className="mt-3">{t('trial_ended')}</AttnLine>}
       {/* A running trial: say plainly what happens when it ends (crm#1502).
           The trial is a capability grant, not a Stripe subscription, so

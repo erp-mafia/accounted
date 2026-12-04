@@ -19,6 +19,10 @@ export interface TeamAgreement {
  * setting expires_at, after which this returns null and the company falls
  * back to the standard non-paying behavior.
  *
+ * A company its byrå pays for on the byrå's own subscription is covered the
+ * same way: its source='byra' grants (lib/stripe/team-subscription.ts) sit on
+ * the company itself, and the byrå is the payer.
+ *
  * MUST be called with the SERVICE client: end clients are never members of
  * the byrå team (WL-08), so RLS hides both the team row and the team-scoped
  * grant rows from their session. The caller is responsible for having
@@ -46,19 +50,27 @@ export async function getTeamAgreement(
   const teamRow = team as { name: string; kind: string } | null
   if (!teamRow || teamRow.kind !== 'byra') return null
 
-  const { data: grants, error: grantsError } = await serviceClient
-    .from('capability_grants')
-    .select('expires_at')
-    .eq('team_id', teamId)
-    .eq('source', 'manual')
-    // A seat grant alone is not an agreement (same rule as getCompanyEntitlements).
-    .neq('capability_key', 'multi_user')
+  const [{ data: grants, error: grantsError }, { data: paid, error: paidError }] = await Promise.all([
+    serviceClient
+      .from('capability_grants')
+      .select('expires_at')
+      .eq('team_id', teamId)
+      .eq('source', 'manual')
+      // A seat grant alone is not an agreement (same rule as getCompanyEntitlements).
+      .neq('capability_key', 'multi_user'),
+    serviceClient
+      .from('capability_grants')
+      .select('expires_at')
+      .eq('company_id', companyId)
+      .eq('source', 'byra')
+      .neq('capability_key', 'multi_user'),
+  ])
 
   // Fail-closed on a read error: no fabricated agreement state.
-  if (grantsError) return null
+  if (grantsError || paidError) return null
 
   const now = Date.now()
-  const active = ((grants ?? []) as { expires_at: string | null }[]).some(
+  const active = ([...(grants ?? []), ...(paid ?? [])] as { expires_at: string | null }[]).some(
     (g) => g.expires_at === null || new Date(g.expires_at).getTime() > now,
   )
 

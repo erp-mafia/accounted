@@ -156,6 +156,9 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'PATCH /api/clients/signup-access': uiOnly('byrå signup mode (access control)'),
   'DELETE /api/clients/signup-access': uiOnly('byrå signup allowlist (access control)'),
   'POST /api/clients/take-in': uiOnly('a byrå asks the owner of an existing company to move it into the client list; the owner answers in the app'),
+  'POST /api/clients/:companyId/access': uiOnly("a byrå chooses who pays for a client's full access: its own card through Stripe Checkout, or a mail asking the client to pay"),
+  'DELETE /api/clients/:companyId/access': uiOnly("a byrå stops paying for a client's full access on its own subscription"),
+  'POST /api/clients/billing/portal': uiOnly("opens Stripe's card change for the byrå's own subscription, a browser redirect"),
 
   // ── Company and byrå ───────────────────────────────────────────────
   'PATCH /api/company/current': uiOnly('switches the browser session\'s active company; the API addresses companies per request'),

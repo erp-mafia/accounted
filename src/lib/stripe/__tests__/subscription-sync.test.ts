@@ -23,6 +23,16 @@ vi.mock('../billing-invoice-inbox', async (importOriginal) => ({
   deliverBillingInvoiceToInbox: (...args: unknown[]) => deliverMock(...args),
 }))
 
+// A byrå's own subscription is its own unit (team-subscription.ts); here only
+// that the webhook routes it there and never into a company's state.
+const teamCheckoutMock = vi.hoisted(() => vi.fn())
+const teamEventMock = vi.hoisted(() => vi.fn())
+vi.mock('../team-subscription', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../team-subscription')>()),
+  handleTeamCheckoutCompleted: (...args: unknown[]) => teamCheckoutMock(...args),
+  handleTeamSubscriptionEvent: (...args: unknown[]) => teamEventMock(...args),
+}))
+
 afterEach(() => vi.unstubAllEnvs())
 
 // Recording mock: captures the from()/upsert()/delete()/eq() operations so we
@@ -601,5 +611,50 @@ describe('handleStripeEvent: a paid invoice goes to the paying company\'s Inkorg
     await handleStripeEvent(supabase, stripe, paid())
 
     expect(calls.some((c) => c.op === 'upsert' || c.op === 'delete' || c.op === 'update')).toBe(false)
+  })
+})
+
+describe('handleStripeEvent: a byrå subscription is never a company one', () => {
+  afterEach(() => {
+    teamCheckoutMock.mockReset()
+    teamEventMock.mockReset()
+  })
+
+  it('routes a byrå checkout to the byrå, before any company id is read', async () => {
+    const { supabase, calls } = recordingSupabase()
+    const { stripe, retrieve } = stripeHolding(fakeSub())
+    const session = {
+      mode: 'subscription',
+      subscription: 'sub_123',
+      client_reference_id: 'team-1',
+      metadata: { team_id: 'team-1', activate_company_id: 'co_1' },
+    }
+    await handleStripeEvent(supabase, stripe, { id: 'evt_1', type: 'checkout.session.completed', data: { object: session } } as unknown as Stripe.Event)
+
+    expect(teamCheckoutMock).toHaveBeenCalledWith(supabase, stripe, session)
+    expect(retrieve).not.toHaveBeenCalled()
+    expect(calls.filter((c) => c.table === 'company_subscriptions' || c.table === 'capability_grants')).toEqual([])
+  })
+
+  it('routes the byrå subscription events to the byrå', async () => {
+    const teamSub = { ...fakeSub(), metadata: { team_id: 'team-1' } } as unknown as Stripe.Subscription
+    const { supabase, calls } = recordingSupabase()
+    const { stripe } = stripeHolding(teamSub)
+    for (const type of ['customer.subscription.created', 'customer.subscription.updated', 'customer.subscription.deleted']) {
+      await handleStripeEvent(supabase, stripe, { id: 'evt_1', type, data: { object: teamSub } } as unknown as Stripe.Event)
+    }
+    expect(teamEventMock).toHaveBeenCalledTimes(3)
+    expect(teamEventMock).toHaveBeenCalledWith(supabase, stripe, teamSub)
+    expect(calls.filter((c) => c.table === 'company_subscriptions' || c.table === 'capability_grants')).toEqual([])
+  })
+
+  it('keeps a company checkout on the company path', async () => {
+    const { supabase, calls } = recordingSupabase()
+    const { stripe } = stripeHolding(fakeSub())
+    syncIdentityMock.mockResolvedValue(null)
+    const session = { mode: 'subscription', subscription: 'sub_123', metadata: { company_id: 'co_1' } }
+    await handleStripeEvent(supabase, stripe, { id: 'evt_1', type: 'checkout.session.completed', data: { object: session } } as unknown as Stripe.Event)
+    expect(teamCheckoutMock).not.toHaveBeenCalled()
+    expect(calls.find((c) => c.table === 'company_subscriptions' && c.op === 'upsert')?.payload).toMatchObject({ company_id: 'co_1' })
   })
 })
