@@ -218,8 +218,8 @@ export async function findPostedEvidence(
         evidence: 'reconciliation_pairs_partly_linked',
         message:
           `The approval was cut off part way: ${linkedCount} of the ${pairs.length} pairs stand linked. ` +
-          `The other ${open.length} are not linked as staged (recovery.open_pairs): stage what is still open again, ` +
-          'gnubok_reconcile_match with use_proposals: true proposes it.',
+          `The other ${open.length} are not linked as staged; recovery.open_pairs holds them as staged. ` +
+          'Stage what is still open again with gnubok_reconcile_match: those pairs, or use_proposals: true for the rows the matcher proposes.',
         detail: {
           account_key: accountKey,
           pair_count: pairs.length,

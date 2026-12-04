@@ -56,7 +56,33 @@ describe('oneApprovalBatch', () => {
   it('takes the first pair even when it alone is over the cap, so every call moves forward', () => {
     const big = { external_ids: rows(0, 5), journal_entry_ids: [id(100_000)] }
 
-    expect(oneApprovalBatch([big, oneToOne(9)], 3)).toEqual({ batch: [big], left: [oneToOne(9)] })
+    expect(oneApprovalBatch([big, oneToOne(9)], { maxLinks: 3 })).toEqual({ batch: [big], left: [oneToOne(9)] })
+  })
+
+  it('never leaves out a pair the caller named: its links count first and the proposals fill the rest', () => {
+    // The caller's own split and settlement come after the proposals' 1:1
+    // pairs in the staged order, and must not be the pairs that fall out.
+    const split = { external_ids: [id(9001)], journal_entry_ids: [id(9002), id(9003)] }
+    const settlement = { external_ids: [], journal_entry_ids: [id(9004), id(9005)] }
+    const proposals = Array.from({ length: MAX_LINK_REQUEST_PAIRS + 50 }, (_, i) => oneToOne(i))
+    const named = (p: { external_ids: readonly string[] }) => p === split || p === settlement
+
+    const { batch, left } = oneApprovalBatch([...proposals, split, settlement], { named })
+
+    expect(batch.slice(-2)).toEqual([split, settlement])
+    expect(batch).toHaveLength(MAX_LINK_REQUEST_PAIRS)
+    expect(batch.slice(0, -2)).toEqual(proposals.slice(0, MAX_LINK_REQUEST_PAIRS - 2))
+    expect(left).toEqual(proposals.slice(MAX_LINK_REQUEST_PAIRS - 2))
+  })
+
+  it('stages no proposal beside named pairs that already take the cap', () => {
+    const namedPairs = Array.from({ length: 5 }, (_, p) => ({ external_ids: rows(p * 50, 50), journal_entry_ids: [id(100_000 + p)] }))
+    const proposal = oneToOne(99_999)
+
+    const { batch, left } = oneApprovalBatch([proposal, ...namedPairs], { named: (p) => namedPairs.includes(p as never) })
+
+    expect(batch).toEqual(namedPairs)
+    expect(left).toEqual([proposal])
   })
 
   it('keeps a batch under the cap whole', () => {
@@ -66,10 +92,16 @@ describe('oneApprovalBatch', () => {
 })
 
 describe('stagedMatchPairs', () => {
-  it('reads the pairs the tool stages, a pair of verifikat without rows included', () => {
-    expect(stagedMatchPairs([oneToOne(1), { journal_entry_ids: [id(2), id(3)] }])).toEqual([
+  it('reads the pairs the tool stages as staged, a pair of verifikat without rows included', () => {
+    const split = {
+      external_ids: [id(4)],
+      journal_entry_ids: [id(5), id(6)],
+      allocations: [{ journal_entry_id: id(5), amount: 100 }, { journal_entry_id: id(6), amount: 50 }],
+    }
+    expect(stagedMatchPairs([oneToOne(1), { journal_entry_ids: [id(2), id(3)] }, split])).toEqual([
       oneToOne(1),
       { external_ids: [], journal_entry_ids: [id(2), id(3)] },
+      split,
     ])
   })
 
@@ -119,35 +151,52 @@ describe('readStagedPairsLinked', () => {
     expect(queue.findCall('account_reconciliation_settlements', 'select')).toBeUndefined()
   })
 
-  it('skattekonto: the row\'s pointer to one of the pair\'s verifikat, a 1:N split by its primary', async () => {
+  it('skattekonto: the row\'s pointer to one of the pair\'s verifikat; a 1:N split also needs the settlement of its other verifikat', async () => {
     const queue = createQueuedMockSupabase()
     queue.enqueue({
       data: [
         { id: id(1), journal_entry_id: id(100_001) },
         { id: id(2), journal_entry_id: id(201) },
+        { id: id(7), journal_entry_id: id(700) },
         { id: id(3), journal_entry_id: null },
       ],
     })
+    // The first split's other verifikat is settled; the second split's row
+    // was put on its primary and the request stopped before the settlement.
+    queue.enqueue({ data: [{ settlement_id: id(60), journal_entry_id: id(200), account_number: '1630' }] })
 
     const result = await readStagedPairsLinked(queue.supabase as never, COMPANY, 'skattekonto', [
       oneToOne(1),
       { external_ids: [id(2)], journal_entry_ids: [id(200), id(201)] },
+      { external_ids: [id(7)], journal_entry_ids: [id(700), id(701)] },
       oneToOne(3),
     ])
 
-    expect(result).toEqual({ linked: [true, true, false], any: true })
-    expect(queue.findCall('skattekonto_transactions', 'in')).toEqual(['id', [id(1), id(2), id(3)]])
+    expect(result).toEqual({ linked: [true, true, false, false], any: true })
+    expect(queue.findCall('skattekonto_transactions', 'in')).toEqual(['id', [id(1), id(2), id(7), id(3)]])
+    expect(queue.findCall('account_reconciliation_settlements', 'in')).toEqual([
+      'journal_entry_id',
+      [id(200), id(201), id(700), id(701)],
+    ])
+    expect(queue.findCall('account_reconciliation_settlements', 'eq')).toEqual(['company_id', COMPANY])
     expect(queue.findCall('transaction_voucher_links', 'select')).toBeUndefined()
   })
 
-  it('verifikat settled against each other stand linked when one live settlement holds them all', async () => {
+  it('verifikat settled against each other stand linked when one live settlement on the bank\'s own account holds them all', async () => {
     const queue = createQueuedMockSupabase()
-    // No outside row in the batch: the settlements are the only read.
+    // No outside row in the batch: the bank's ledger account and the
+    // settlements are the only reads.
+    queue.enqueue({ data: { ledger_account: '1930' } })
     queue.enqueue({
       data: [
-        { settlement_id: id(50), journal_entry_id: id(1) },
-        { settlement_id: id(50), journal_entry_id: id(2) },
-        { settlement_id: id(51), journal_entry_id: id(3) },
+        // id(1) is settled on two accounts (a transfer): the one on 1930
+        // holds the pair, whichever row comes last.
+        { settlement_id: id(50), journal_entry_id: id(1), account_number: '1930' },
+        { settlement_id: id(50), journal_entry_id: id(2), account_number: '1930' },
+        { settlement_id: id(70), journal_entry_id: id(1), account_number: '1931' },
+        // Settled together, but on another account: not this bank's settlement.
+        { settlement_id: id(71), journal_entry_id: id(3), account_number: '1931' },
+        { settlement_id: id(71), journal_entry_id: id(4), account_number: '1931' },
       ],
     })
 
@@ -157,7 +206,23 @@ describe('readStagedPairsLinked', () => {
     ])
 
     expect(result).toEqual({ linked: [true, false], any: true })
+    expect(queue.findCalls('cash_accounts', 'eq')).toEqual([
+      ['company_id', COMPANY],
+      ['id', id(999_999)],
+    ])
     expect(queue.findCall('account_reconciliation_settlements', 'is')).toEqual(['undone_at', null])
+  })
+
+  it('a bank account that is gone settles nothing, without a settlement read', async () => {
+    const queue = createQueuedMockSupabase()
+    queue.enqueue({ data: null })
+
+    const result = await readStagedPairsLinked(queue.supabase as never, COMPANY, BANK, [
+      { external_ids: [], journal_entry_ids: [id(1), id(2)] },
+    ])
+
+    expect(result).toEqual({ linked: [false], any: false })
+    expect(queue.findCall('account_reconciliation_settlements', 'select')).toBeUndefined()
   })
 
   it('nothing linked: no pair stands and nothing posted', async () => {

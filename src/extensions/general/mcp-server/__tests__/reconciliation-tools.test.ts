@@ -375,6 +375,62 @@ describe('reconciliation MCP tools', () => {
       expect(out.next).toMatchObject({ tool: 'gnubok_get_reconciliation_status' })
     })
 
+    it('named pairs beside use_proposals always stay: a split and a settlement the caller named are never the pairs left out', async () => {
+      // The staged order puts every split and settlement after the 1:1
+      // pairs, so a cut of the whole list would drop the caller's own.
+      const { supabase } = createQueuedMockSupabase()
+      const splitRow = row(9000)
+      const settlement = {
+        settlement_id: null,
+        account_number: '1930',
+        entries: [
+          { journal_entry_id: entry(9003), voucher_series: 'A', voucher_number: 12, entry_date: '2026-03-18', amount: -1250 },
+          { journal_entry_id: entry(9004), voucher_series: 'A', voucher_number: 31, entry_date: '2026-04-21', amount: 1250 },
+        ],
+      }
+      const linkable = proposals(MAX_LINK_REQUEST_PAIRS + 50)
+      matchMock.mockResolvedValue({
+        ...linkable,
+        applied: [
+          { external_id: splitRow, journal_entry_id: entry(9001), allocated_amount: 100 },
+          { external_id: splitRow, journal_entry_id: entry(9002), allocated_amount: 50 },
+          ...linkable.applied,
+        ],
+        settled: [settlement],
+      })
+
+      const out = (await tool('gnubok_reconcile_match').execute(
+        {
+          account_key: CASH_KEY,
+          use_proposals: true,
+          pairs: [
+            { external_ids: [splitRow], journal_entry_ids: [entry(9001), entry(9002)] },
+            { journal_entry_ids: [entry(9003), entry(9004)] },
+          ],
+          dry_run: true,
+        },
+        COMPANY,
+        USER,
+        supabase as never,
+      )) as Record<string, unknown>
+
+      const preview = out.preview as { pairs: Array<{ external_ids: string[] }>; pairs_left?: number; settled?: unknown[] }
+      expect(preview.pairs).toContainEqual({
+        external_ids: [splitRow],
+        journal_entry_ids: [entry(9001), entry(9002)],
+        allocations: [
+          { journal_entry_id: entry(9001), amount: 100 },
+          { journal_entry_id: entry(9002), amount: 50 },
+        ],
+      })
+      expect(preview.pairs).toContainEqual({ external_ids: [], journal_entry_ids: [entry(9003), entry(9004)] })
+      expect(preview.settled).toEqual([settlement])
+      // The named pairs take two links of the cap; the proposals the rest.
+      expect(preview.pairs).toHaveLength(MAX_LINK_REQUEST_PAIRS)
+      expect(preview.pairs_left).toBe(52)
+      expect(out.next).toMatchObject({ tool: 'gnubok_reconcile_match', args: { use_proposals: true, dry_run: true } })
+    })
+
     it('explicit pairs keep their own cap: the batch is what the caller named', async () => {
       // Five verifikat of 50 rows each: 250 rows the caller chose.
       const { supabase } = createQueuedMockSupabase()

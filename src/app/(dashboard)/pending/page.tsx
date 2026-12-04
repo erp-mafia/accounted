@@ -362,6 +362,21 @@ function failedPartialPostedIds(op: PendingOperation): string | null {
   return entries.map(([key, value]) => `${key}: ${value}`).join(', ')
 }
 
+/**
+ * What a failed_partial row says. A batch of reconciliation links that the
+ * stuck-approval sweep closed part way (lib/pending-operations/
+ * recover-stuck-committing.ts) booked nothing: it says how many of its pairs
+ * stand linked, not that a posting was made.
+ */
+function failedPartialText(op: PendingOperation, t: (key: string, values?: Record<string, number>) => string): string {
+  const recovery = (op.result_data as { recovery?: Record<string, unknown> } | null)?.recovery
+  const linked = recovery?.linked_pair_count
+  const total = recovery?.pair_count
+  return recovery?.evidence === 'reconciliation_pairs_partly_linked' && typeof linked === 'number' && typeof total === 'number'
+    ? t('failed_partial_links_detail', { linked, total })
+    : t('failed_partial_detail')
+}
+
 function formatRelativeTime(dateStr: string, t: (key: string, values?: Record<string, number>) => string): string {
   const now = new Date()
   const date = new Date(dateStr)
@@ -2089,7 +2104,7 @@ export default function PendingOperationsPage() {
                       </div>
                       {op.status === 'failed_partial' && (
                         <p className="mt-1 text-xs text-muted-foreground">
-                          {t('failed_partial_detail')}
+                          {failedPartialText(op, t)}
                           {failedPartialPostedIds(op) && (
                             <span className="font-mono"> ({failedPartialPostedIds(op)})</span>
                           )}
@@ -2391,7 +2406,7 @@ export default function PendingOperationsPage() {
                         )}
                         {detailOp.status === 'failed_partial' && (
                           <p className="text-muted-foreground">
-                            {t('failed_partial_detail')}
+                            {failedPartialText(detailOp, t)}
                             {failedPartialPostedIds(detailOp) && (
                               <span className="font-mono"> ({failedPartialPostedIds(detailOp)})</span>
                             )}

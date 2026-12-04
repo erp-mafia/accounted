@@ -98,6 +98,23 @@ describe('a reconciliation_match approval cut off part way (pg-real)', () => {
     }
   }
 
+  /** Two verifikat without a bank row that take each other out on the bank account. */
+  async function settledAgainstEachOther(amount: number): Promise<Pair> {
+    const wrong = await deposit(amount)
+    const correction = await insertPostedJournalEntry({
+      userId,
+      companyId,
+      fiscalPeriodId,
+      entryDate: DATE,
+      description: `Rättelse ${amount}`,
+      lines: [
+        { accountNumber: '1930', debitAmount: 0, creditAmount: amount },
+        { accountNumber: '3001', debitAmount: amount, creditAmount: 0 },
+      ],
+    })
+    return { external_ids: [], journal_entry_ids: [wrong, correction] }
+  }
+
   /** A staged batch whose approval claimed it 20 minutes ago and never finished. */
   async function stuckBatch(pairs: Pair[]): Promise<string> {
     const id = randomUUID()
@@ -121,19 +138,21 @@ describe('a reconciliation_match approval cut off part way (pg-real)', () => {
     ;({ userId, companyId, fiscalPeriodId } = await seedCompany())
     cash = await insertCashAccount({ companyId, ledgerAccount: '1930', isPrimary: true })
     accountKey = `bank:${cash}`
-    // Two rows one verifikat each, one row split over two verifikat, and the
-    // pair the request never reached.
+    // Two rows one verifikat each, one row split over two verifikat, two
+    // verifikat settled against each other, and the pair the request never
+    // reached.
     fourth = await oneToOne(700)
-    batch = [await oneToOne(1000), await oneToOne(2000), await split(1000, 500), fourth]
+    batch = [await oneToOne(1000), await oneToOne(2000), await split(1000, 500), await settledAgainstEachOther(300), fourth]
   })
 
   it('closes the batch as failed_partial with what stands linked and the pairs that are not, never "no trace"', async () => {
     const id = await stuckBatch(batch)
     // The request the platform stopped: the executor's engine linked the
-    // first three pairs and never reached the fourth.
-    const linked = await matchPairs(supabase, companyId, userId, accountKey, { pairs: batch.slice(0, 3) }, { dryRun: false })
+    // first four pairs and never reached the last.
+    const linked = await matchPairs(supabase, companyId, userId, accountKey, { pairs: batch.slice(0, 4) }, { dryRun: false })
     expect(linked?.skipped).toEqual([])
     expect(linked?.applied).toHaveLength(4) // two rows, and the split's two slices
+    expect(linked?.settled).toHaveLength(1)
 
     await recoverStuckCommittingOperations(supabase, { log: silent })
 
@@ -145,12 +164,12 @@ describe('a reconciliation_match approval cut off part way (pg-real)', () => {
       recovery: {
         evidence: 'reconciliation_pairs_partly_linked',
         account_key: accountKey,
-        pair_count: 4,
-        linked_pair_count: 3,
+        pair_count: 5,
+        linked_pair_count: 4,
         open_pairs: [{ external_ids: fourth.external_ids, journal_entry_ids: fourth.journal_entry_ids }],
       },
     })
-    expect(op.result_data.error).toMatch(/3 of the 4 pairs stand linked/)
+    expect(op.result_data.error).toMatch(/4 of the 5 pairs stand linked/)
     expect(op.result_data.outcome_unknown).toBeUndefined()
 
     // Terminal: never replayed, never deleted.

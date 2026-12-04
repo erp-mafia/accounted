@@ -18114,13 +18114,16 @@ export const tools: McpTool[] = [
 
       // The proposals, applied at once, were one batch however many there
       // were, and an approval larger than its request could finish was cut
-      // off by the route's time limit, part linked and part not. A batch
-      // holds what one approval links in time, the cap explicit pairs have
-      // (approval-batch.ts); the rest is the next call's, once this batch is
-      // approved.
-      const { batch: stagedPairs, left: pairsLeft } = useProposals
-        ? oneApprovalBatch(resolvedPairs)
-        : { batch: resolvedPairs, left: [] }
+      // off by the route's time limit, part linked and part not. The
+      // proposals in a batch take what one approval links in time, the cap
+      // explicit pairs have (approval-batch.ts); the rest is the next call's,
+      // once this batch is approved. A pair holding a row the caller named
+      // always stays, and so does a pair of verifikat settled against each
+      // other: only named pairs make one.
+      const namedRows = new Set(pairs.flatMap((p) => p.external_ids))
+      const { batch: stagedPairs, left: pairsLeft } = oneApprovalBatch(resolvedPairs, {
+        named: (p) => p.external_ids.length === 0 || p.external_ids.some((id) => namedRows.has(id)),
+      })
       const stagedEntries = new Set(stagedPairs.flatMap((p) => p.journal_entry_ids))
       const remainders = Array.from(remainderByEntry, ([journal_entry_id, remainder_amount]) => ({
         journal_entry_id,
@@ -18190,7 +18193,7 @@ export const tools: McpTool[] = [
             ? {
                 // The next batch: a dry run, so a call before this batch is
                 // approved stages nothing (it would offer the same pairs).
-                description: `This batch holds ${stagedPairs.length} of the ${resolvedPairs.length} linkable pairs: one approval links at most ${MAX_LINK_REQUEST_PAIRS} rows in time. Once it is approved, call gnubok_reconcile_match with use_proposals: true again for the other ${pairsLeft.length}. A wrong link is undone with gnubok_reconcile_unmatch.`,
+                description: `This batch holds ${stagedPairs.length} of the ${resolvedPairs.length} linkable pairs: the proposals in one approval take at most ${MAX_LINK_REQUEST_PAIRS} rows, what it links in time. Once it is approved, call gnubok_reconcile_match with use_proposals: true again for the other ${pairsLeft.length} proposals. A wrong link is undone with gnubok_reconcile_unmatch.`,
                 tool: 'gnubok_reconcile_match',
                 args: {
                   account_key: accountKey,

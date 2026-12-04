@@ -1842,6 +1842,7 @@
     "badge_unknown": "Outcome unknown",
     "unknown_detail": "The approval was interrupted and its outcome could not be verified. Check the affected records before staging again. Nothing was replayed automatically.",
     "failed_partial_detail": "The action was interrupted after an irreversible posting had already been made. What was posted remains and may need manual correction.",
+    "failed_partial_links_detail": "The approval was cut off before it finished: {linked} of {total} pairs are linked and stay linked. The rest were not linked, and those rows are still open in the reconciliation. Nothing was booked.",
     "bulkbar_selected": "selected",
     "bulk_excluded_note": "{count, plural, one {1 needs individual review} other {# need individual review}}",
     "bulk_waiting_apart": "{count, plural, one {One proposal still waits and is reviewed on its own} other {# proposals still wait and are reviewed one at a time}}",
