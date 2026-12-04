@@ -6,6 +6,7 @@ import { DocumentTextIcon } from '@/components/icons'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { DocumentPreview } from '@/components/bookkeeping/DocumentPreview'
+import { EInvoicePreview } from '@/components/inkorg/EInvoicePreview'
 import { documentPreviewKind } from '@/lib/documents/preview-kind'
 import { fetchWithTimeout } from '@/lib/http/fetch-with-timeout'
 import { cn } from '@/lib/utils'
@@ -16,6 +17,8 @@ const DOCUMENT_FETCH_TIMEOUT_MS = 15_000
 export interface DocumentMeta {
   url: string
   mime: string | null
+  /** The document's id, for a reading of it beside the file (a received e-invoice's XML). */
+  documentId?: string
 }
 
 type MetaState = { key: string; meta: DocumentMeta | null; failed: boolean }
@@ -46,7 +49,7 @@ export function useDocumentMeta(documentId: string | null, generation = 0): {
         if (!res.ok) throw new Error(String(res.status))
         const json = (await res.json()) as { data?: { mime_type?: string | null } }
         if (!cancelled) {
-          setAnswer({ key, meta: { url: `/api/documents/${documentId}/inline`, mime: json.data?.mime_type ?? null }, failed: false })
+          setAnswer({ key, meta: { url: `/api/documents/${documentId}/inline`, mime: json.data?.mime_type ?? null, documentId }, failed: false })
         }
       } catch {
         if (!cancelled) setAnswer({ key, meta: null, failed: true })
@@ -117,15 +120,30 @@ export function FocusDocumentPreview({
       {t('open_in_new_tab')}
     </a>
   )
-  return kind === 'image' ? (
-    <div className={cn(sheet, 'items-start justify-center')}>
-      <DocumentPreview src={meta.url} kind={kind} label={tInk('document_label')} fallback={fallback} imageClassName="block h-auto max-h-full w-auto max-w-full object-contain" />
-    </div>
-  ) : (
+  const file = (
     <div className={sheet}>
       {/* The page as a sheet: Chrome's viewer drops its toolbar and thumbnails
           and fits the page's width; "Öppna i full storlek" keeps the full viewer. */}
       <DocumentPreview src={kind === 'pdf' ? `${meta.url}#toolbar=0&navpanes=0&view=FitH` : meta.url} kind={kind} label={tInk('document_label')} fallback={fallback} className="h-full w-full border-0" />
     </div>
+  )
+  // A received e-invoice with no PDF: its XML drawn as an invoice, on the
+  // theme's own card (not white paper), from the reading taken at receipt.
+  if ((meta.mime === 'application/xml' || meta.mime === 'text/xml') && meta.documentId) {
+    return (
+      <EInvoicePreview
+        documentId={meta.documentId}
+        fileUrl={meta.url}
+        fallback={file}
+        className={cn(frame, 'block overflow-y-auto', paper && 'shadow-[var(--shadow-lg)]')}
+      />
+    )
+  }
+  return kind === 'image' ? (
+    <div className={cn(sheet, 'items-start justify-center')}>
+      <DocumentPreview src={meta.url} kind={kind} label={tInk('document_label')} fallback={fallback} imageClassName="block h-auto max-h-full w-auto max-w-full object-contain" />
+    </div>
+  ) : (
+    file
   )
 }

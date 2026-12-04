@@ -481,6 +481,12 @@ describe('recurring invoices', () => {
     ])
     expect(r.caveats.map((c) => c.code)).toEqual(['FOREIGN_CURRENCY_SCHEDULES_LEFT_OUT'])
   })
+
+  it('expects no run after the schedule\'s end date: a run on the end date still bills', () => {
+    const r = recurringFlows([schedule({ end_date: '2026-11-01' })], true, WINDOW)
+    expect(r.flows.map((f) => f.date)).toEqual(['2026-12-01'])
+    expect(recurringFlows([schedule({ end_date: '2026-10-31' })], true, WINDOW).flows).toEqual([])
+  })
 })
 
 describe('forecast rows', () => {

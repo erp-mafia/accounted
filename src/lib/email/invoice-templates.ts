@@ -304,6 +304,16 @@ export function invoiceEmailEditableTexts(data: InvoiceEmailData): { subject: st
   }
 }
 
+/**
+ * The message this email carries, as the customer reads it: the text
+ * invoiceEmailEditableTexts gives for editing, with its placeholders filled
+ * in. The send dialog shows it under the subject before the send.
+ */
+export function invoiceEmailMessage(data: InvoiceEmailData): string {
+  const lang = resolveLang(data.customer)
+  return applyPlaceholders(invoiceEmailEditableTexts(data).body, buildPlaceholderValues(data, lang))
+}
+
 // Minimal hex validator: guards against branding values that bypass the
 // settings UI and could inject CSS via crafted strings. Anything malformed
 // falls back to the legacy default.

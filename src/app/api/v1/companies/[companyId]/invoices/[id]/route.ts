@@ -441,7 +441,7 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
         const { data: itemRows, error: itemsFetchErr } = await ctx.supabase
           .from('invoice_items')
           .select(
-            'line_type, description, quantity, unit, unit_price, discount_percent, vat_rate, article_id, revenue_account, sales_order_item_id, deduction_type, labor_hours, work_type, housing_designation, apartment_number, brf_org_number, accrual_period_start, accrual_period_end, accrual_balance_account, dimensions',
+            'line_type, description, quantity, unit, unit_price, discount_percent, amount_only, vat_rate, article_id, revenue_account, sales_order_item_id, deduction_type, labor_hours, work_type, housing_designation, apartment_number, brf_org_number, accrual_period_start, accrual_period_end, accrual_balance_account, dimensions',
           )
           .eq('invoice_id', invoiceId)
           .order('sort_order', { ascending: true })

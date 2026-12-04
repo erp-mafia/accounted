@@ -804,6 +804,11 @@ describe('tools/list payload size guard', () => {
     //     vat_box on create_account and update_account, on_existing_year on
     //     import_sie), which a connector directory review requires: +29.
     //     Measured 66 882 (main 67 575 with `effect`). Ceiling unchanged.
+    //   * 2026-12-04: amount_only on gnubok_update_invoice's lines (the row
+    //     prints its description and amount only), paid for on the same
+    //     tool's lines: shorter article_id and line_type descriptions.
+    //     gnubok_create_invoice accepts the field without listing it, like
+    //     its deduction and accrual fields. Ceiling unchanged.
     expect(approxTokens).toBeLessThan(FULL_CATALOG_CEILING)
   })
 

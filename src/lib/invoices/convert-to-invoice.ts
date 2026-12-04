@@ -339,6 +339,8 @@ export async function convertToInvoice(params: {
     // converted invoice fail the Peppol line check and lose the rebate on
     // the next builder pass.
     discount_percent: item.discount_percent ?? 0,
+    // A fixed-price row prints as on the source; a part line never is one.
+    amount_only: 'amount_only' in item && item.amount_only === true,
     line_total: item.line_total,
     // Per-line VAT and any article / revenue-account override travel too, so
     // the invoice books exactly as the source showed (mixed rates and

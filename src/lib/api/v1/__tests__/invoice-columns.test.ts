@@ -54,6 +54,12 @@ describe('v1 invoice projections feed the render amount path', () => {
     expect(parse(INVOICE_ITEM_FULL_COLUMNS)).toContain('article_number')
   })
 
+  // Same for a row that prints its description and amount only: without
+  // the column the v1 send would print its quantity and unit price.
+  it('INVOICE_ITEM_FULL_COLUMNS carries amount_only', () => {
+    expect(parse(INVOICE_ITEM_FULL_COLUMNS)).toContain('amount_only')
+  })
+
   // A received self-billed sale has invoice_number null by design: the
   // customer's number is its only identifier on the API (crm#1367).
   it.each(['external_invoice_number', 'is_self_billed'])('INVOICE_FULL_COLUMNS carries %s (crm#1367)', (column) => {

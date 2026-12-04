@@ -73,6 +73,18 @@ export function firstRunDateOnOrAfter(fromIso: string, dayOfMonth: number): stri
 }
 
 /**
+ * Whether a run dated `runDate` falls after the schedule's end date.
+ * end_date is the last day a run may create an invoice (inclusive), so a
+ * schedule ending 2027-06-30 still bills on 2027-06-30 and never on
+ * 2027-07-01; null or empty is no end. The one comparison the dialog, the
+ * save doors, the hourly run and the cash forecast make: a run after the end
+ * creates nothing and pauses the schedule.
+ */
+export function runDateAfterEnd(runDate: string, endDate: string | null | undefined): boolean {
+  return typeof endDate === 'string' && endDate !== '' && runDate > endDate
+}
+
+/**
  * Same year-month as `iso`, day moved onto the schedule grid for
  * day_of_month. Used by the edit dialog to keep the date field in step when
  * the user edits the day (the stored month is the schedule's phase; the

@@ -161,9 +161,15 @@ export async function findRegisterPersonByName(
   companyId: string,
   name: string,
 ): Promise<{ party_id: string; name: string } | null> {
+  const match = matchRegisterPerson(await loadRegisterPeople(supabase, companyId), name)
+  return match ? { party_id: match.id, name: match.display_name } : null
+}
+
+/** Every register person (origin 'bolaget', not merged) a name is matched against: findRegisterPersonByName's list. */
+export async function loadRegisterPeople(supabase: SupabaseClient, companyId: string): Promise<Array<{ id: string; display_name: string }>> {
   // Every register person, read in pages: a name is compared against all of
   // them, and a read cut at one page would call a person in the rest new.
-  const people = await fetchAllRows<{ id: string; display_name: string }>(
+  return fetchAllRows<{ id: string; display_name: string }>(
     ({ from, to }) =>
       supabase
         .from('parties')
@@ -176,8 +182,6 @@ export async function findRegisterPersonByName(
         .range(from, to),
     { dedupeBy: (row) => row.id },
   )
-  const match = matchRegisterPerson(people, name)
-  return match ? { party_id: match.id, name: match.display_name } : null
 }
 
 /**

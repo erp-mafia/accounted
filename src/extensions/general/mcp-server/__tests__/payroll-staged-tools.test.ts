@@ -690,6 +690,33 @@ describe('gnubok_book_salary_run', () => {
     ).rejects.toThrow(/already booked/)
   })
 
+  it('refuses a negative net pay with SALARY_RUN_NEGATIVE_NET_PAY before anything is staged, naming the employee', async () => {
+    const { supabase, enqueue, findCall } = createQueuedMockSupabase()
+    enqueue({ data: RUN_ROW })
+    enqueue({
+      data: [
+        {
+          ...ROSTER_ROW,
+          employee_id: 'e1',
+          gross_salary: 1000,
+          tax_withheld: 0,
+          net_salary: -1500,
+          employee: { first_name: 'Anna', last_name: 'Svensson', f_skatt_status: 'a_skatt' },
+        },
+      ],
+    })
+
+    const error = (await bookSalaryRun
+      .execute({ salary_run_id: 'run-1' }, 'company-1', 'user-1', supabase as never, { type: 'user' })
+      .catch((err: unknown) => err)) as Error & { code?: string; remediation?: { tool?: string } }
+
+    expect(error.code).toBe('SALARY_RUN_NEGATIVE_NET_PAY')
+    expect(error.message).toContain('Anna Svensson (-1500 kr)')
+    // The run is in review: the way out starts by sending it back to draft.
+    expect(error.remediation).toMatchObject({ tool: 'gnubok_revert_salary_run', args: { salary_run_id: 'run-1' } })
+    expect(findCall('pending_operations', 'insert')).toBeUndefined()
+  })
+
   it('throws when the roster has uncalculated employees', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: RUN_ROW })

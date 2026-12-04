@@ -49,6 +49,7 @@ import {
   deriveArticleTypeRevenueAccount,
   usableArticleTypeAccounts,
 } from '@/lib/invoices/article-type-revenue-account'
+import { amountOnlyLineIssue } from '@/lib/invoices/amount-only-line'
 
 /**
  * Shared invoice write-builder.
@@ -120,6 +121,8 @@ export interface InvoiceWriteItemInput {
   /** Percentage discount on the line (0-100). Omitted/null = 0; line_total
    *  and vat_amount are computed NET of it (lib/bookkeeping/invoice-line-amounts.ts). */
   discount_percent?: number | null
+  /** Print the row's description and amount only (lib/invoices/amount-only-line.ts). Omitted = false. */
+  amount_only?: boolean | null
   vat_rate?: number
   article_id?: string | null
   revenue_account?: string | null
@@ -241,6 +244,7 @@ export type InvoiceWriteItemRow = {
   unit: string
   unit_price: number
   discount_percent: number
+  amount_only: boolean
   line_total: number
   vat_rate: number
   vat_amount: number
@@ -959,6 +963,7 @@ export async function buildInvoiceWriteData(params: {
         unit: '',
         unit_price: 0,
         discount_percent: 0,
+        amount_only: false,
         line_total: 0,
         vat_rate: 0,
         vat_amount: 0,
@@ -998,6 +1003,9 @@ export async function buildInvoiceWriteData(params: {
       unit: item.unit,
       unit_price: item.unit_price,
       discount_percent: discountPercent,
+      // Stored only on a row that may print amount only: not on goods, whose
+      // article type is read above (lib/invoices/amount-only-line.ts).
+      amount_only: item.amount_only === true && amountOnlyLineIssue(item, lineArticle(item)?.type) === null,
       line_total: lineTotal,
       vat_rate: itemRate,
       vat_amount: itemVat,

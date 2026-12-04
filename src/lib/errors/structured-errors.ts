@@ -2633,6 +2633,66 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'Fakturan har redan krediterats.',
     message_en: 'Invoice has already been credited.',
   },
+  INVOICE_CREDIT_PARTIAL_NOT_SUPPORTED: {
+    httpStatus: 400,
+    message_sv:
+      'Fakturan kan inte delkrediteras: delkreditering fungerar ännu inte för fakturor i utländsk valuta, med ROT/RUT, med periodisering, obetalda fakturor under kontantmetoden, fakturor där öresavrundning bokförts, fakturor vars rader inte summerar till totalen, fakturor med negativa rader (rabatt eller avdrag) eller fakturor som redan har en hel kreditfaktura. Kreditera hela fakturan i stället.',
+    message_en:
+      'The invoice cannot be partly credited: partial credit does not yet cover foreign-currency invoices, ROT/RUT, periodisering, unpaid invoices under kontantmetoden, invoices whose issue booked an öresavrundning, invoices whose rows do not add up to their totals, invoices with negative rows (a rabatt or deduction), or invoices that already carry a full credit note. Credit the whole invoice instead.',
+    remediation: {
+      description:
+        'details.reason: foreign_currency, rot_rut, accrual, cash_method_unpaid, ore_rounding_booked, lines_not_header, negative_rows or unlinked_credit_note. Send the credit without lines to credit the whole invoice, then issue a new invoice for what should still be charged.',
+    },
+  },
+  INVOICE_CREDIT_LINES_INVALID: {
+    httpStatus: 400,
+    message_sv: 'Raderna att kreditera stämmer inte med fakturans rader.',
+    message_en: 'The lines to credit do not match the rows of the invoice.',
+    remediation: {
+      description:
+        'details.reason: unknown_line (line_id is not a row of this invoice), duplicate_line (the same row twice), text_line (a text row carries no amount), line_not_creditable (a row with a quantity of zero or below), quantity_not_positive, or credit_not_positive (the rows chosen credit nothing, for example only a rabatt row). details.line_id names the row. Read the rows from GET /invoices/{id}?expand=items.',
+    },
+  },
+  INVOICE_CREDIT_QUANTITY_EXCEEDS_REMAINING: {
+    httpStatus: 400,
+    message_sv: 'Antalet att kreditera är större än det som återstår att kreditera på raden.',
+    message_en: 'The quantity to credit is more than is left to credit on the row.',
+    remediation: {
+      description:
+        'details.remaining is what earlier active credit notes left of the row (details.line_id); details.requested is what was asked. Credit at most the remaining quantity. details.reason credit_exceeds_invoice: another credit of the same invoice was issued at the same time; read the invoice again.',
+    },
+  },
+  INVOICE_CREDIT_PARTIAL_UNFINISHED: {
+    httpStatus: 409,
+    message_sv:
+      'En tidigare delkreditering av fakturan är inte slutförd. Skicka samma rader och antal igen för att slutföra den innan du krediterar mer.',
+    message_en:
+      'An earlier partial credit of the invoice is not finished. Send the same rows and quantities again to finish it before crediting more.',
+    remediation: {
+      description:
+        'details.credit_note_id and details.credit_note_number name the credit note whose issue stopped; details.lines are its rows and quantities. Retry with exactly those lines: the same credit note is issued, never a second one. Then credit the rest.',
+    },
+  },
+  INVOICE_CREDIT_PARTIAL_CONCURRENT: {
+    httpStatus: 409,
+    message_sv: 'En annan kreditering av samma fakturarader gjordes samtidigt. Läs fakturan igen och försök på nytt.',
+    message_en: 'Another credit of the same invoice rows was made at the same time. Read the invoice again and retry.',
+    remediation: {
+      description:
+        'Nothing was kept from this request: its credit note no longer fitted once the concurrent one was counted. Read the invoice and its credit notes again, then retry with what is left of the rows.',
+    },
+  },
+  INVOICE_CREDIT_PARTIALLY_CREDITED: {
+    httpStatus: 400,
+    message_sv:
+      'Fakturan är redan delvis krediterad. Kreditera resten genom att ange raderna och antalen som återstår.',
+    message_en:
+      'The invoice is already partly credited. Credit the rest by naming the rows and the quantities that are left.',
+    remediation: {
+      description:
+        'A credit without lines mirrors the whole invoice, and part of it is already credited (details.credited_amount). Send lines with the rows and quantities still open to credit the rest.',
+    },
+  },
   INVOICE_CREDIT_ROT_RUT_RECLAIMED: {
     httpStatus: 400,
     message_sv:
@@ -3412,7 +3472,8 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     },
   },
   // POST /api/invoices/[id]/resend (crm#1339): emails the archived invoice
-  // again as a copy, so only an unpaid, issued faktura or kreditfaktura.
+  // again as a copy (or, for a faktura never emailed from here, a fresh
+  // render), so only an unpaid, issued faktura or kreditfaktura.
   INVOICE_RESEND_NOT_ELIGIBLE: {
     httpStatus: 409,
     message_sv:
@@ -7562,6 +7623,26 @@ const CUSTOMER: Record<string, StructuredErrorEntry> = {
     message_sv: 'Kunden har fakturor och kan inte tas bort.',
     message_en: 'Customer cannot be deleted while invoices reference it.',
   },
+  // Archiving refused (lib/customers/archive.ts): something still bills the
+  // customer on its own, and an archived card is missing from the list.
+  CUSTOMER_HAS_ACTIVE_RECURRING_INVOICES: {
+    httpStatus: 409,
+    message_sv: 'Kunden har en aktiv återkommande faktura. Pausa den först, sedan kan kunden arkiveras.',
+    message_en: 'The customer has an active recurring invoice. Pause it first, then archive the customer.',
+    remediation: {
+      description:
+        'An active recurring invoice schedule keeps creating (and, when set, sending) invoices to this customer. Pause it first (PATCH /api/v1/companies/{companyId}/recurring-invoice-schedules/{id} with status paused), then retry. details.active_recurring_schedule_count says how many.',
+    },
+  },
+  CUSTOMER_HAS_ACTIVE_AUTOGIRO_MANDATE: {
+    httpStatus: 409,
+    message_sv: 'Kunden har ett aktivt autogiromedgivande. Avsluta medgivandet först, sedan kan kunden arkiveras.',
+    message_en: 'The customer has an active autogiro mandate. Cancel the mandate first, then archive the customer.',
+    remediation: {
+      description:
+        "An active autogiro mandate is still debited for this customer's invoices. Cancel it under the customer's autogiro section first, then retry.",
+    },
+  },
   // A hard delete refused because rows still point at the customer and the
   // database would silently null them (ON DELETE SET NULL), crm#263.
   // lib/customers/delete-guard.ts picks the code; details.dependents has
@@ -8734,6 +8815,19 @@ const SALARY: Record<string, StructuredErrorEntry> = {
         'Calculate the run: gnubok_calculate_salary_run or POST /salary-runs/{id}/calculate. Only a draft calculates, so a run in review goes back first: gnubok_revert_salary_run or POST /salary-runs/{id}/revert.',
     },
   },
+  // An employee's net payout is below zero (lib/salary/approve-run.ts
+  // negativeNetPayees): the nettolöneavdrag or a manual tax exceed the pay.
+  // The salary verifikat credits the net to the bank, so it would not
+  // balance, and the payment file has no line for it.
+  SALARY_RUN_NEGATIVE_NET_PAY: {
+    httpStatus: 400,
+    message_sv: 'Lönekörningen kan inte bokföras: en anställd får negativ nettolön.',
+    message_en: 'The salary run cannot be booked: an employee\'s net pay is negative.',
+    remediation: {
+      description:
+        'Lower the nettolöneavdrag (or the manual tax) until the net pay is at least 0. A run in review goes back to draft first (gnubok_revert_salary_run or POST /salary-runs/{id}/revert); change the line (gnubok_update_payslip_line or gnubok_delete_payslip_line), recalculate, then book again.',
+    },
+  },
   SALARY_RUN_CREATE_FAILED: {
     httpStatus: 500,
     message_sv: 'Lönekörningen kunde inte skapas.',
@@ -9060,6 +9154,26 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     httpStatus: 400,
     message_sv: 'Lönekörningen måste vara i granskningsstatus för att återställas till utkast.',
     message_en: 'The salary run must be in review status to revert it to draft.',
+  },
+  SALARY_RUN_ADJUSTMENT_NOT_REVIEW: {
+    httpStatus: 400,
+    message_sv: 'Skatt och arbetsgivaravgifter kan bara justeras medan lönekörningen granskas.',
+    message_en: 'Tax and employer contributions can only be adjusted while the salary run is in review.',
+    remediation: {
+      description:
+        'A draft is calculated first (gnubok_calculate_salary_run) and then in review. An approved run goes back to review with gnubok_unapprove_salary_run; a paid or booked run is changed with a correction run (gnubok_correct_salary_run).',
+    },
+  },
+  SALARY_RUN_ADJUSTMENT_STALE: {
+    httpStatus: 409,
+    message_sv:
+      'Lönebeskedet har ändrats sedan justeringen föreslogs: lönekörningen har räknats om eller justerats i appen. Justeringen sparades inte. Föreslå den på nytt utifrån de nya beloppen.',
+    message_en:
+      'The payslip has changed since the adjustment was proposed: the run was recalculated or adjusted in the app. The adjustment was not saved. Propose it again from the new figures.',
+    remediation: {
+      description:
+        'details.changed names the figures that moved. Read the payslip again (gnubok_get_payslip), then stage the adjustment again with gnubok_set_payslip_adjustment.',
+    },
   },
   SALARY_RUN_UNAPPROVE_NOT_APPROVED: {
     httpStatus: 400,
@@ -12891,6 +13005,15 @@ const COMPANY_SETTINGS: Record<string, StructuredErrorEntry> = {
       'Nästa fakturanummer finns redan eller ligger under ett nummer som redan finns i nummerserien. Ange ett nummer efter det högsta, eller ett nytt prefix för en ny nummerserie.',
     message_en:
       'next_invoice_number is already used or lies under a number the series already has. Choose a number past the highest one (details.first_allowed), or a new invoice_prefix.',
+    thrown_message_sv: true,
+  },
+  // Same for the offert series: the service names the highest OF- number.
+  SETTINGS_QUOTE_NUMBER_IN_SERIES: {
+    httpStatus: 400,
+    message_sv:
+      'Nästa offertnummer finns redan eller ligger under ett nummer som redan finns i offertserien. Ange ett nummer efter det högsta.',
+    message_en:
+      'next_quote_number is already used or lies under a number the quote series already has. Choose a number past the highest one (details.first_allowed).',
     thrown_message_sv: true,
   },
   SETTINGS_SHARE_CAPITAL_PAIR: {

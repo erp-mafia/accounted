@@ -3,7 +3,8 @@
  * the horizon becomes an invoice with the schedule's payment terms, so its
  * money is expected on run date + terms. A run that already happened
  * created an invoice, which counts as a receivable (./invoices.ts), and moved
- * next_run_date past it, so no run counts twice.
+ * next_run_date past it, so no run counts twice. A run after the schedule's
+ * end_date creates nothing (runDateAfterEnd), so the projection stops there.
  *
  * The amount follows the cron's own rule (recurring-schedule-service.ts): the
  * line nets, VAT at the line's rate when the customer's VAT treatment admits
@@ -14,7 +15,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { computeLineNet, computeLineVat } from '@/lib/bookkeeping/invoice-line-amounts'
 import { isTextLine } from '@/lib/invoices/recurring-schedule-items'
-import { projectRunDates } from '@/lib/invoices/recurring-run-date'
+import { projectRunDates, runDateAfterEnd } from '@/lib/invoices/recurring-run-date'
 import { getArticleVatRateAdoptionSet, getVatRules } from '@/lib/invoices/vat-rules'
 import { roundOre } from '@/lib/money'
 import type { CustomerType } from '@/types'
@@ -29,6 +30,7 @@ export interface RecurringScheduleRow {
   payment_terms_days: number
   currency: string
   next_run_date: string
+  end_date?: string | null
   customer: {
     name: string | null
     customer_type: CustomerType
@@ -78,6 +80,7 @@ export function recurringFlows(
     // A run whose day passed is sent by the next cron tick: it is due from today.
     const runs = projectRunDates(s.next_run_date, s.day_of_month, Math.max(1, s.interval_months), 24)
     for (const run of runs) {
+      if (runDateAfterEnd(run, s.end_date)) break
       const sent = run < window.today ? window.today : run
       const due = invoiceDueDate(sent, s.payment_terms_days)
       if (due > window.end) break
@@ -115,7 +118,7 @@ export async function loadRecurringSchedules(
     supabase
       .from('recurring_invoice_schedules')
       .select(
-        'id, name, day_of_month, interval_months, payment_terms_days, currency, next_run_date, customer:customers(name, customer_type, vat_number_validated, country, services_supplied_abroad), items:recurring_invoice_schedule_items(line_type, quantity, unit_price, vat_rate)',
+        'id, name, day_of_month, interval_months, payment_terms_days, currency, next_run_date, end_date, customer:customers(name, customer_type, vat_number_validated, country, services_supplied_abroad), items:recurring_invoice_schedule_items(line_type, quantity, unit_price, vat_rate)',
       )
       .eq('company_id', companyId)
       .eq('status', 'active'),

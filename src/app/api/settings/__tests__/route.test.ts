@@ -632,6 +632,90 @@ describe('PUT /api/settings', () => {
     expect(supabase.rpc).not.toHaveBeenCalledWith('invoice_number_series_status', expect.anything())
   })
 
+  // The offert series: a next quote number the series already has, or one
+  // under its highest number, gives the next quote a taken number.
+  it('refuses a next quote number the offert series already has, naming the number to use', async () => {
+    enqueueMany([
+      { data: { entity_type: 'aktiebolag', next_quote_number: 13 } }, // oldSettings
+      { data: [{ id: 'q1', invoice_number: 'OF-011' }, { id: 'q2', invoice_number: 'OF-012' }, { id: 'q3', invoice_number: 'OF-12A' }] }, // the OF- numbers
+    ])
+
+    const response = await PUT(createMockRequest('/api/settings', {
+      method: 'PUT',
+      body: { next_quote_number: 5 },
+    }), { params: Promise.resolve({}) })
+    const { status, body } = await parseJsonResponse<{ error: string }>(response)
+
+    expect(status).toBe(400)
+    expect(body.error).toContain('upp till OF-012')
+    expect(body.error).toContain('13 eller högre')
+    expect(findCall('invoices', 'like')).toEqual(['invoice_number', 'OF-%'])
+    expect(findCall('invoices', 'eq')).toEqual(['company_id', 'company-1'])
+    // Refused before the update: no company_settings write ran.
+    expect(findCalls('company_settings', 'update')).toHaveLength(0)
+  })
+
+  it('saves a next quote number past the highest one, to continue a series from another system', async () => {
+    enqueueMany([
+      { data: { entity_type: 'aktiebolag', next_quote_number: 1 } }, // oldSettings
+      { data: [] }, // no OF- numbers yet
+      { data: { id: 's1', next_quote_number: 250 } }, // update ... returning
+      { data: null, count: 5 }, // deadlines count
+    ])
+
+    const response = await PUT(createMockRequest('/api/settings', {
+      method: 'PUT',
+      body: { next_quote_number: 250 },
+    }), { params: Promise.resolve({}) })
+    const { status } = await parseJsonResponse(response)
+
+    expect(status).toBe(200)
+    expect(findCall('company_settings', 'update')?.[0]).toMatchObject({ next_quote_number: 250 })
+  })
+
+  it('leaves the offert series alone when the save keeps the next quote number', async () => {
+    enqueueMany([
+      { data: { entity_type: 'aktiebolag', next_quote_number: 13 } }, // oldSettings
+      { data: { id: 's1', company_name: 'Nytt namn' } }, // update ... returning
+      { data: null, count: 5 }, // deadlines count
+    ])
+
+    const response = await PUT(createMockRequest('/api/settings', {
+      method: 'PUT',
+      body: { company_name: 'Nytt namn', next_quote_number: 13 },
+    }), { params: Promise.resolve({}) })
+    const { status } = await parseJsonResponse(response)
+
+    expect(status).toBe(200)
+    expect(findCalls('invoices', 'like')).toHaveLength(0)
+  })
+
+  it('fails closed when the offert series cannot be read', async () => {
+    enqueueMany([
+      { data: { entity_type: 'aktiebolag', next_quote_number: 13 } }, // oldSettings
+      { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } },
+    ])
+
+    const response = await PUT(createMockRequest('/api/settings', {
+      method: 'PUT',
+      body: { next_quote_number: 40 },
+    }), { params: Promise.resolve({}) })
+    const { status } = await parseJsonResponse(response)
+
+    expect(status).toBeGreaterThanOrEqual(500)
+    expect(findCalls('company_settings', 'update')).toHaveLength(0)
+  })
+
+  it('rejects a next quote number that is not a positive whole number', async () => {
+    const response = await PUT(createMockRequest('/api/settings', {
+      method: 'PUT',
+      body: { next_quote_number: 0 },
+    }), { params: Promise.resolve({}) })
+    const { status } = await parseJsonResponse(response)
+
+    expect(status).toBe(400)
+  })
+
   it('rejects clearing only one half of a stored share-capital pair', async () => {
     enqueue({
       data: {

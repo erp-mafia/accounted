@@ -60,9 +60,9 @@ export const GET = withRouteContext(
         data: {
           preview: null,
           behind: true,
-          highest_number: formatSeriesNumber(series.prefix, series.highest_number),
+          highest_number: formatSeriesNumber(series.prefix, series.highest_number, series.width),
           first_allowed: series.first_allowed,
-          continue_number: formatSeriesNumber(series.prefix, series.first_allowed),
+          continue_number: formatSeriesNumber(series.prefix, series.first_allowed, series.width),
         },
       })
     }

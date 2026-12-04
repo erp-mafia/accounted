@@ -159,6 +159,7 @@ import { linkDocumentCopyToVoucher, linkDocumentToVoucher, type LinkDocumentRefu
 import { getErrorEntry, siCreateInvalidInputMessages } from '@/lib/errors/structured-errors'
 import { registerRefusalMessageSv } from '@/lib/salary/register-locks'
 import { recordVoucherWarningsAcknowledged, runVoucherWarningsGuard } from '@/lib/bookkeeping/voucher-warnings-guard'
+import { foreignSellerVoucherWarnings } from '@/lib/vat/voucher-foreign-seller-warning'
 import { linkOpenBankRowsToCorrectedVoucher, linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
 import { classifyError, isPeriodLockRefusal } from '@/lib/errors/get-structured-error'
 import { requiresWebApproval, webOnlyRefusalCode } from '@/lib/pending-operations/risk-tiers'
@@ -2307,7 +2308,7 @@ async function commitUpdateInvoice(
     const { data: itemRows, error: itemsFetchError } = await supabase
       .from('invoice_items')
       .select(
-        'line_type, description, quantity, unit, unit_price, discount_percent, vat_rate, article_id, revenue_account, sales_order_item_id, deduction_type, labor_hours, work_type, housing_designation, apartment_number, brf_org_number, accrual_period_start, accrual_period_end, accrual_balance_account, dimensions',
+        'line_type, description, quantity, unit, unit_price, discount_percent, amount_only, vat_rate, article_id, revenue_account, sales_order_item_id, deduction_type, labor_hours, work_type, housing_designation, apartment_number, brf_org_number, accrual_period_start, accrual_period_end, accrual_balance_account, dimensions',
       )
       .eq('invoice_id', invoiceId)
       .order('sort_order', { ascending: true })
@@ -2863,6 +2864,8 @@ async function commitSendCreditNote(
   // Self-billed originals carry their number in external_invoice_number.
   const originalInvoiceNumber = original.invoice_number ?? original.external_invoice_number ?? undefined
   const { buffer: pdfBuffer } = await renderInvoicePdfBuffer({
+    supabase,
+    companyId,
     invoice: creditNote,
     customer,
     items,
@@ -3032,10 +3035,12 @@ async function commitSendInvoice(
   if (isFreshAllocation) {
     try {
       await renderInvoicePdfBuffer({
+        supabase,
         invoice: { ...(invoice as Invoice), invoice_number: 'F-PREVIEW' },
         customer,
         items,
         company: company as CompanySettings,
+        companyId,
         paymentAccountRequired,
       })
     } catch (err) {
@@ -3118,6 +3123,8 @@ async function commitSendInvoice(
   // stale 'draft' status would stamp the customer's PDF with "UTKAST".
   const renderableInvoice = { ...(invoice as Invoice), status: 'sent' as const }
   const { buffer: pdfBuffer } = await renderInvoicePdfBuffer({
+    supabase,
+    companyId,
     invoice: renderableInvoice,
     customer,
     items,
@@ -5161,6 +5168,8 @@ async function commitCreateVoucher(
   // value); before, such an approval posted a verifikat with no underlag.
   const inboxItemId = params.inbox_item_id as string | undefined
   let replacesEntryId: string | null = null
+  // The underlag's reading, for the warnings that judge the lines against it.
+  let inboxReading: unknown = null
   if (inboxItemId) {
     const booking = await readInboxItemBookingState(supabase, companyId, inboxItemId)
     if (booking.state === 'error') {
@@ -5181,6 +5190,7 @@ async function commitCreateVoucher(
       }
     }
     replacesEntryId = booking.replaces
+    inboxReading = booking.extracted_data ?? null
     // A foreign underlag booked with its own total as a kronor line posts
     // 100 EUR as 100 kr (crm#1146): the book-direct route and its dialog
     // refuse it, and so does this door, at staging and again here.
@@ -5201,9 +5211,15 @@ async function commitCreateVoucher(
   // The booking-time warnings again at approval, against the books as they
   // are now: a duplicate posted since the staging is refused until it too is
   // confirmed (lib/bookkeeping/voucher-warnings-guard.ts). An IB is never asked.
+  // The receipt's seller abroad against the lines, as at staging.
+  const foreignSeller =
+    sourceType === 'manual' && inboxReading
+      ? await foreignSellerVoucherWarnings(supabase, companyId, lines, [inboxReading], log)
+      : []
   const voucherGuard =
     sourceType === 'manual'
       ? await runVoucherWarningsGuard(supabase, companyId, { entry_date: entryDate, description, lines }, log, {
+          ...(foreignSeller.length > 0 ? { extra: foreignSeller } : {}),
           // What the agent's user confirmed at staging, and what the approver
           // confirmed in the app after this approval was refused once.
           acknowledged: [

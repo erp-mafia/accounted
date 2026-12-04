@@ -46,7 +46,7 @@
 
 import type { BankFileFormat, BankFileParseIssue, BankFileParseResult, ParsedBankTransaction } from '../types'
 import { prepareContent } from '../../shared/encoding'
-import { normalizeDate } from '../date-utils'
+import { normalizeDate, slashDateOrder } from '../date-utils'
 import { emptyParseResult, headerLikeCells, normalizeHeader, parsedFileResult, sniffDelimiter, splitCells, type ExpectedColumns } from '../columns'
 import { splitCsvRecords } from '@/lib/csv-records'
 import { inferDecimalMark, parseSwedishAmount } from '@/lib/money'
@@ -156,30 +156,6 @@ function nonEmptyLines(content: string): string[] {
   return prepareContent(content).split('\n').filter((line) => line.trim() !== '')
 }
 
-const SLASH_DATE = /^(\d{1,2})\/(\d{1,2})\/\d{4}$/
-
-/**
- * Whether the file's slash dates put the month first. The dates decide when
- * one has a part above 12; otherwise PayPal's own order for the language: an
- * English (US) export writes MM/DD/YYYY, a Swedish one the day first.
- * `ambiguous`: undecided, and some date reads as two different days.
- */
-function slashDateOrder(cells: string[], swedish: boolean): { monthFirst: boolean; ambiguous: boolean } {
-  let dayFirst = false
-  let monthFirst = false
-  let twoWays = false
-  for (const cell of cells) {
-    const match = SLASH_DATE.exec(cell)
-    if (!match) continue
-    const [first, second] = [Number(match[1]), Number(match[2])]
-    if (first > 12) dayFirst = true
-    if (second > 12) monthFirst = true
-    if (first <= 12 && second <= 12 && first !== second) twoWays = true
-  }
-  if (monthFirst !== dayFirst) return { monthFirst, ambiguous: false }
-  return { monthFirst: !swedish, ambiguous: twoWays }
-}
-
 /** The date part of a cell: a copy may carry a time after the day. */
 function dateCell(cell: string | undefined): string {
   return (cell ?? '').trim().split(/[ T]/)[0]
@@ -235,6 +211,8 @@ export const paypalFormat: BankFileFormat = {
       inferDecimalMark(dataRows.flatMap((row) => [
         at(row, columns.gross), at(row, columns.fee), at(row, columns.net), at(row, columns.balance),
       ])) ?? (swedish ? ',' : '.')
+    // Undecided by the dates themselves: PayPal's own order for the language,
+    // an English (US) export month first, a Swedish one the day first.
     const dateOrder = slashDateOrder(dataRows.map((row) => dateCell(at(row, columns.date))), swedish)
 
     const transactions: ParsedBankTransaction[] = []

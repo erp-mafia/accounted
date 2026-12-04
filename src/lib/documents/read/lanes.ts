@@ -32,7 +32,7 @@ export function readLaneFor(doc: LaneDocument, now = new Date()): ReadLane {
 }
 
 const ACTING_PREFIXES = ['agreement.', 'registration.', 'filing.', 'decision.', 'minutes.']
-const ACTING_TYPES = new Set(['share_subscription_list', 'annual_report'])
+const ACTING_TYPES = new Set(['share_register', 'share_subscription_list', 'annual_report'])
 
 /** A type the company acts on later: worth every page. A receipt is not. */
 export function isActingType(docType: string | null | undefined): boolean {

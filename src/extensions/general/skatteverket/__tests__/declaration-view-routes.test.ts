@@ -10,10 +10,22 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { testRoutes } from '@/tests/helpers'
 import type { ExtensionContext } from '@/lib/extensions/types'
 
-const { mockRequest, mockResolveReadAuth, mockResolveRedovisare } = vi.hoisted(() => ({
+const { mockRequest, mockResolveReadAuth, mockResolveRedovisare, mockRecordVatDecision, SERVICE_CLIENT } = vi.hoisted(() => ({
   mockRequest: vi.fn(),
   mockResolveReadAuth: vi.fn(),
   mockResolveRedovisare: vi.fn(),
+  mockRecordVatDecision: vi.fn(),
+  SERVICE_CLIENT: { service: true },
+}))
+// A beslut read on the Moms page is kept for the helårsmoms placement
+// (lib/reports/vat-skatteverket-decisions.ts), with the service role.
+vi.mock('@/lib/reports/vat-skatteverket-decisions', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/reports/vat-skatteverket-decisions')>()),
+  recordVatDecision: (...args: unknown[]) => mockRecordVatDecision(...args),
+}))
+vi.mock('@/lib/supabase/server', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/supabase/server')>()),
+  createServiceClient: () => SERVICE_CLIENT,
 }))
 vi.mock('../lib/declaration-prep', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/declaration-prep')>()),
@@ -69,6 +81,12 @@ describe.each([
       `/${view}/165566778899/202609`,
       expect.objectContaining({ endpoint: view, okStatuses: [404], expectJson: true }),
     )
+    // Only a beslut is kept, for its period; the declaration as filed is not.
+    if (view === 'beslutat') {
+      expect(mockRecordVatDecision).toHaveBeenCalledWith(SERVICE_CLIENT, 'company-1', '202609', { ruta05: 1000 })
+    } else {
+      expect(mockRecordVatDecision).not.toHaveBeenCalled()
+    }
   })
 
   it('answers data null when nothing is on file (404)', async () => {
@@ -77,6 +95,7 @@ describe.each([
     const res = await route(path).handler(request(path), ctx)
 
     await expect(res.json()).resolves.toEqual({ data: null })
+    expect(mockRecordVatDecision).not.toHaveBeenCalled()
   })
 
   it("on Accounted's certificate a URL naming another company's number is refused before Skatteverket is asked", async () => {

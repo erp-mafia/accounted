@@ -7,8 +7,9 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import QRCode from 'qrcode'
-import { makeCompanySettings, makeCustomer, makeInvoice } from '@/tests/helpers'
-import type { CompanySettings, Currency, InvoicePaymentAccount } from '@/types'
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { createQueuedMockSupabase, makeCompanySettings, makeCustomer, makeInvoice } from '@/tests/helpers'
+import type { CompanySettings, Currency, Invoice, InvoicePaymentAccount } from '@/types'
 
 const mocks = vi.hoisted(() => ({
   renderToBuffer: vi.fn(),
@@ -49,6 +50,9 @@ vi.mock('@/lib/invoices/pdf-render-helpers', async () => {
 
 import { buildInvoicePaymentQrImage, countPdfPages, renderInvoiceDocument, renderInvoicePdfBuffer } from '@/lib/invoices/render-invoice-pdf'
 
+const queued = createQueuedMockSupabase()
+const db = queued.supabase as unknown as SupabaseClient
+
 const company = (overrides: Partial<CompanySettings> = {}) =>
   makeCompanySettings({
     company_name: 'Testbolaget AB',
@@ -71,6 +75,7 @@ function templateProps(): Record<string, unknown> {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  queued.reset()
   mocks.renderToBuffer.mockResolvedValue(Buffer.from('%PDF-'))
   mocks.InvoicePDF.mockReturnValue('pdf-element')
 })
@@ -82,6 +87,8 @@ afterEach(() => {
 describe('renderInvoicePdfBuffer', () => {
   it('renders through InvoicePDF with the payee-applied company and returns the buffer', async () => {
     const result = await renderInvoicePdfBuffer({
+      supabase: db,
+      companyId: 'company-1',
       invoice: sentInvoice(),
       customer: makeCustomer(),
       items: [],
@@ -97,6 +104,8 @@ describe('renderInvoicePdfBuffer', () => {
 
   it('draws the bank-app code as a vector path with its caption for a business customer', async () => {
     const result = await renderInvoicePdfBuffer({
+      supabase: db,
+      companyId: 'company-1',
       invoice: sentInvoice(),
       customer: makeCustomer({ customer_type: 'swedish_business' }),
       items: [],
@@ -113,6 +122,8 @@ describe('renderInvoicePdfBuffer', () => {
   it('draws Swish for a private customer as a PNG with a 4-module quiet zone', async () => {
     const toDataURL = vi.spyOn(QRCode, 'toDataURL')
     const result = await renderInvoicePdfBuffer({
+      supabase: db,
+      companyId: 'company-1',
       invoice: sentInvoice(),
       customer: makeCustomer({ customer_type: 'individual' }),
       items: [],
@@ -141,6 +152,8 @@ describe('renderInvoicePdfBuffer', () => {
       foreign_account_number: null,
     }
     const result = await renderInvoicePdfBuffer({
+      supabase: db,
+      companyId: 'company-1',
       invoice: sentInvoice({ payment_details: payee }),
       customer: makeCustomer(),
       items: [],
@@ -166,6 +179,8 @@ describe('renderInvoicePdfBuffer', () => {
       foreign_account_number: null,
     }
     const result = await renderInvoicePdfBuffer({
+      supabase: db,
+      companyId: 'company-1',
       invoice: sentInvoice({ payment_details: payee }),
       customer: makeCustomer({ customer_type: 'swedish_business' }),
       items: [],
@@ -178,6 +193,8 @@ describe('renderInvoicePdfBuffer', () => {
 
   it('honours the invoice QR mode', async () => {
     const result = await renderInvoicePdfBuffer({
+      supabase: db,
+      companyId: 'company-1',
       invoice: sentInvoice({ qr_mode: 'none' }),
       customer: makeCustomer(),
       items: [],
@@ -189,6 +206,8 @@ describe('renderInvoicePdfBuffer', () => {
 
   it('passes no pay-again code on a paid re-render (the betalningsbekräftelse)', async () => {
     const result = await renderInvoicePdfBuffer({
+      supabase: db,
+      companyId: 'company-1',
       invoice: sentInvoice({ status: 'paid', paid_amount: 12500, remaining_amount: 0, payment_link_url: 'https://pay.example.test/x' }),
       customer: makeCustomer({ customer_type: 'individual' }),
       items: [],
@@ -199,13 +218,15 @@ describe('renderInvoicePdfBuffer', () => {
   })
 
   it('requires a payee for a real invoice and not for a credit note by default', async () => {
-    await renderInvoicePdfBuffer({ invoice: sentInvoice(), customer: makeCustomer(), items: [], company: company() })
+    await renderInvoicePdfBuffer({ supabase: db, companyId: 'company-1', invoice: sentInvoice(), customer: makeCustomer(), items: [], company: company() })
     expect(mocks.prepare).toHaveBeenLastCalledWith(
       expect.anything(),
       'SEK',
       expect.objectContaining({ paymentAccountRequired: true }),
     )
     await renderInvoicePdfBuffer({
+      supabase: db,
+      companyId: 'company-1',
       invoice: sentInvoice({ credited_invoice_id: 'inv-orig' }),
       customer: makeCustomer(),
       items: [],
@@ -220,6 +241,8 @@ describe('renderInvoicePdfBuffer', () => {
 
   it('forwards preview mode, language and the credit reference to the template', async () => {
     await renderInvoicePdfBuffer({
+      supabase: db,
+      companyId: 'company-1',
       invoice: sentInvoice(),
       customer: makeCustomer({ language: 'sv' }),
       items: [],
@@ -230,6 +253,38 @@ describe('renderInvoicePdfBuffer', () => {
     })
     expect(templateProps()).toMatchObject({ isPreview: true, language: 'en', originalInvoiceNumber: 'F-1001' })
     expect((templateProps().paymentQr as { caption: string }).caption).toBe('Scan with your banking app')
+  })
+
+  it('hands the template the invoice\'s project, its name read from the register, when the company prints it', async () => {
+    queued.enqueue({ data: { id: 'dim-6' } })
+    queued.enqueue({ data: { name: 'Villa Ekbacken' } })
+    // Read through the v1 column lists, which leave company_id out: the
+    // register is read in the company the caller names.
+    const { company_id: _omitted, ...withoutCompany } = sentInvoice({ default_dimensions: { '6': 'P-100' } })
+    await renderInvoicePdfBuffer({
+      supabase: db,
+      companyId: 'company-7',
+      invoice: withoutCompany as Invoice,
+      customer: makeCustomer(),
+      items: [],
+      company: company({ invoice_show_project: true }),
+    })
+    expect(templateProps().project).toEqual({ code: 'P-100', name: 'Villa Ekbacken' })
+    expect(queued.findCall('dimensions', 'eq')).toEqual(['company_id', 'company-7'])
+    expect(queued.findCall('dimension_values', 'eq')).toEqual(['company_id', 'company-7'])
+  })
+
+  it('reads no register and hands no project while the setting is off', async () => {
+    await renderInvoicePdfBuffer({
+      supabase: db,
+      companyId: 'company-1',
+      invoice: sentInvoice({ default_dimensions: { '6': 'P-100' } }),
+      customer: makeCustomer(),
+      items: [],
+      company: company(),
+    })
+    expect(templateProps().project).toBeNull()
+    expect(queued.supabase.from).not.toHaveBeenCalled()
   })
 })
 
@@ -267,6 +322,8 @@ describe('countPdfPages', () => {
   it('is returned with every render, so the editor can show it', async () => {
     mocks.renderToBuffer.mockResolvedValue(Buffer.from('<< /Type /Pages >> << /Type /Page >> << /Type /Page >>', 'latin1'))
     const result = await renderInvoicePdfBuffer({
+      supabase: db,
+      companyId: 'company-1',
       invoice: sentInvoice(),
       customer: makeCustomer(),
       items: [],

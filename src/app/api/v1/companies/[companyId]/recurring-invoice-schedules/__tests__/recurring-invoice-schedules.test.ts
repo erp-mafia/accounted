@@ -262,6 +262,29 @@ describe('POST /api/v1/companies/:companyId/recurring-invoice-schedules', () => 
     expect(lines).toEqual([expect.objectContaining({ schedule_id: SCHEDULE_ID, description: 'Support {månad}', sort_order: 0 })])
   })
 
+  it('400 for an end_date before the first run, naming the field, and nothing written', async () => {
+    const mock = db({ customers: { data: CUSTOMER } })
+    const res = await post({ ...CREATE_BODY, start_date: '2999-03-25', end_date: '2999-03-24' })
+    expect(res.status).toBe(400)
+    const { error } = await res.json()
+    expect(error.code).toBe('VALIDATION_ERROR')
+    expect(error.details.field).toBe('end_date')
+    expect(wroteSchedules(mock)).toBe(false)
+  })
+
+  it('stores an end_date: the schedule may bill on that very day', async () => {
+    const mock = db({
+      customers: { data: CUSTOMER },
+      recurring_invoice_schedules: { data: { id: SCHEDULE_ID } },
+      recurring_invoice_schedule_items: { data: null },
+    })
+    const res = await post({ ...CREATE_BODY, start_date: '2999-03-25', end_date: '2999-03-25' })
+    expect(res.status).toBe(201)
+    expect((await res.json()).data).toMatchObject({ next_run_date: '2999-03-25', end_date: '2999-03-25' })
+    const [header] = mock.payloads('recurring_invoice_schedules', 'insert') as Array<Record<string, unknown>>
+    expect(header).toMatchObject({ end_date: '2999-03-25', status: 'active' })
+  })
+
   it('?stage=true proposes the schedule for a person to approve: 202, nothing created', async () => {
     const mock = db({ customers: { data: CUSTOMER } })
     const res = await post({ ...CREATE_BODY, auto_send: true }, '?stage=true')
@@ -318,6 +341,49 @@ describe('PATCH /api/v1/companies/:companyId/recurring-invoice-schedules/:id', (
       proposed: { status: 'paused', name: 'Månadsavgift' },
     })
     expect(wroteSchedules(mock)).toBe(false)
+  })
+
+  it('400 for an end_date before the next run of an active schedule, naming the field, nothing written', async () => {
+    const mock = db({ recurring_invoice_schedules: { data: storedSchedule() } })
+    const res = await patch({ end_date: '2998-12-31' })
+    expect(res.status).toBe(400)
+    const { error } = await res.json()
+    expect(error.details.field).toBe('end_date')
+    expect(wroteSchedules(mock)).toBe(false)
+  })
+
+  it('400 for resuming a schedule whose next run is past its end date', async () => {
+    const mock = db({
+      recurring_invoice_schedules: { data: storedSchedule({ status: 'paused', end_date: '2998-12-31' }) },
+    })
+    const res = await patch({ status: 'active' })
+    expect(res.status).toBe(400)
+    expect((await res.json()).error.details.field).toBe('end_date')
+    expect(wroteSchedules(mock)).toBe(false)
+  })
+
+  it('sets an end date on or after the next run, and null removes it', async () => {
+    const mock = db({
+      recurring_invoice_schedules: [
+        { data: storedSchedule() },
+        { data: { updated_at: '2026-11-27T10:00:00Z' } },
+        { data: storedSchedule({ end_date: '2999-06-30' }) },
+        { data: { updated_at: '2026-11-27T10:00:00Z' } },
+      ],
+    })
+    expect((await patch({ end_date: '2999-01-25' })).status).toBe(200)
+    expect((await patch({ end_date: null })).status).toBe(200)
+    expect(mock.payloads('recurring_invoice_schedules', 'update')).toEqual([{ end_date: '2999-01-25' }, { end_date: null }])
+  })
+
+  it('pausing keeps a past end date: a paused schedule is not running', async () => {
+    db({
+      recurring_invoice_schedules: [
+        { data: storedSchedule({ status: 'paused', end_date: '2998-12-31' }) },
+        { data: { updated_at: '2026-11-27T10:00:00Z' } },
+      ],
+    })
+    expect((await patch({ name: 'Avslutat avtal' })).status).toBe(200)
   })
 
   it('pauses the schedule in the company, leaving next_run_date alone', async () => {
