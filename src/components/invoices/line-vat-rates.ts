@@ -226,9 +226,30 @@ export function rateForArticlePick(params: {
   ) {
     return article.vat_rate
   }
+  return rateForLineFactsChange({ customer, override, before, after: article })
+}
+
+/**
+ * The rate a line takes when what it is changes (its article or its ROT/RUT
+ * deduction), or null to leave its rate: when the line still sits on the
+ * default of what it was (`before`, with the line's rate), the default of
+ * what it becomes (`after`). To a customer whose services are supplied
+ * abroad a service line on 0 % that gets a ROT/RUT deduction goes to 25 %,
+ * and back to 0 % when the deduction is removed; a rate the user chose
+ * stays. To any other customer the two defaults are the same and nothing
+ * moves.
+ */
+export function rateForLineFactsChange(params: {
+  customer: VatRateCustomer | null | undefined
+  override: InvoiceVatOverride | null | undefined
+  before: LineSupplyFacts & { vat_rate?: number | null }
+  after: LineSupplyFacts
+}): number | null {
+  const { customer, override, before, after } = params
   const previousPlan = resolveLineVatRatesFor(customer, override, before)
+  const nextPlan = resolveLineVatRatesFor(customer, override, after)
   const inherited = (before.vat_rate ?? previousPlan.defaultRate) === previousPlan.defaultRate
-  return inherited && linePlan.defaultRate !== previousPlan.defaultRate ? linePlan.defaultRate : null
+  return inherited && nextPlan.defaultRate !== previousPlan.defaultRate ? nextPlan.defaultRate : null
 }
 
 /**

@@ -38,8 +38,8 @@ import { buildSummaryVatLines } from '@/lib/invoices/editor/summary-vat'
 import {
   lineArticleType,
   rateForArticlePick,
+  rateForLineFactsChange,
   resolveLineVatRates,
-  resolveLineVatRatesFor,
   planCustomerSwitchVatSnap,
   planVatPlanSnap,
   type LineDefaults,
@@ -1435,18 +1435,25 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // periodisering kombineras aldrig på samma rad: avdraget vinner.
   function setRowDeduction(index: number, next: DeductionType | null) {
     const item = getValues(`items.${index}`)
+    // Copied out before the setValue below changes the live row.
+    const before = {
+      article_type: articleTypeOf(item?.article_id),
+      deduction_type: item?.deduction_type ?? null,
+      vat_rate: item?.vat_rate ?? null,
+    }
     setValue(`items.${index}.deduction_type`, next, { shouldDirty: true })
     // A ROT/RUT line is work in a home in Sweden, never a service supplied
-    // abroad (ML 6 kap. 38 §, 58-59 §§): on the services' 0 % it moves to the
-    // domestic default.
-    if (next !== null && item?.vat_rate === vatRatePlan.defaultRate) {
-      const linePlan = resolveLineVatRatesFor(selectedCustomer, vatPlanOverride, {
-        article_type: articleTypeOf(item?.article_id),
-        deduction_type: next,
-      })
-      if (linePlan.defaultRate !== vatRatePlan.defaultRate) {
-        setValue(`items.${index}.vat_rate`, linePlan.defaultRate, { shouldDirty: true })
-      }
+    // abroad (ML 6 kap. 38 §, 58-59 §§): a line on the services' 0 % moves to
+    // the domestic default, and back when the deduction is removed
+    // (rateForLineFactsChange).
+    const movedRate = rateForLineFactsChange({
+      customer: selectedCustomer,
+      override: vatPlanOverride,
+      before,
+      after: { article_type: before.article_type, deduction_type: next },
+    })
+    if (movedRate !== null) {
+      setValue(`items.${index}.vat_rate`, movedRate, { shouldDirty: true })
     }
     if (next !== null && deductionTypeForWorkType(item?.work_type) !== next) {
       // Grön teknik starts on the installation type the invoice already uses.
