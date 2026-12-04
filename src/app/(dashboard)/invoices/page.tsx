@@ -780,11 +780,6 @@ export default function InvoicesPage() {
     () => (sort ? sortInvoiceList(filteredInvoices, sort, oreRounding) : filteredInvoices),
     [filteredInvoices, oreRounding, sort],
   )
-  // Krona rows say "kr" only while the list also shows another currency.
-  const mixesCurrencies = useMemo(
-    () => listMixesCurrencies(filteredInvoices.map((invoice) => invoice.currency)),
-    [filteredInvoices],
-  )
   // Grouping: bucket the sorted rows through the shared helper, then flatten
   // back to one list so paging, range selection and the detail pager walk the
   // exact rendered order. Sorting stays above; the helper only sections.
@@ -819,6 +814,8 @@ export default function InvoicesPage() {
   }, [groupMode, sortedInvoices])
 
   const visibleRows = flatRows.slice(0, visibleCount)
+  // Krona rows say "kr" only while the rows on screen also show another currency.
+  const mixesCurrencies = listMixesCurrencies(visibleRows.map(({ row }) => row.currency))
   // Status sections only earn headers when there is more than one of them;
   // customer/month grouping is an explicit ask, so headers always show.
   const showGroupHeaders = groupMode !== 'none' && (groupMode !== 'status' || groupMeta.size > 1)
@@ -1742,7 +1739,8 @@ export default function InvoicesPage() {
                       )}
                       title={
                         invoice.currency !== 'SEK' && invoice.total_sek
-                          ? formatRowAmount(Number(invoice.total_sek), 'SEK', { listMixesCurrencies: mixesCurrencies })
+                          ? // The krona figure of a foreign-currency row: always "kr".
+                            formatRowAmount(Number(invoice.total_sek), 'SEK', { listMixesCurrencies: true })
                           : undefined
                       }
                     >
