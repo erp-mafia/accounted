@@ -52,6 +52,7 @@ describe('the invoicer allowlist', () => {
       'GET /api/invoices/[id]/pdf': 'scoped',
       'POST /api/invoices/preview-pdf': 'scoped',
       'POST /api/invoices/preview-email': 'scoped',
+      'GET /api/invoices/[id]/preview-email': 'scoped',
       'GET /api/invoices/next-number': 'scoped',
       'GET /api/customers': 'session',
       'POST /api/customers': 'scoped',

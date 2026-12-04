@@ -35,6 +35,7 @@ import {
   fiscalYearSchema,
 } from '@/lib/invariants/zod'
 import { ISO_DATE_RE, ISO_DATE_MESSAGE_SV } from '@/lib/invariants/iso-date'
+import { INVOICE_EMAIL_BODY_MAX_LENGTH, INVOICE_EMAIL_SUBJECT_MAX_LENGTH } from '@/lib/invoices/invoice-email-limits'
 import { orgNumberKey } from '@/lib/invariants/org-number'
 import { isUuid } from '@/lib/invariants/uuid'
 import { validateBankgiroNumber } from '@/lib/bankgiro/luhn'
@@ -1504,8 +1505,7 @@ export const InvoicesBulkBookSchema = z.object({
   ids: z.array(z.string().uuid()).min(1).max(200),
 })
 
-export const INVOICE_EMAIL_SUBJECT_MAX_LENGTH = 200
-export const INVOICE_EMAIL_BODY_MAX_LENGTH = 5000
+export { INVOICE_EMAIL_BODY_MAX_LENGTH, INVOICE_EMAIL_SUBJECT_MAX_LENGTH }
 
 /**
  * This send's own email subject and message, in place of the company's
