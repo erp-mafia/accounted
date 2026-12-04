@@ -61,11 +61,20 @@ function amountFits(partAmount: number, remaining: number, named: boolean): bool
   return named && amountToOre(partAmount) < amountToOre(remaining)
 }
 
-/** Prefer the candidate the amount settles exactly; else the first the payer named. */
-function pickNamed<T>(candidates: T[], partAmount: number, remainingOf: (c: T) => number): T | null {
-  const exact = candidates.find((c) => sameOre(partAmount, remainingOf(c)))
-  if (exact) return exact
-  return candidates.find((c) => amountFits(partAmount, remainingOf(c), true)) ?? null
+/**
+ * The invoice the payer named that the part pays: the one the amount settles
+ * exactly, else the one it pays part of. 'tie' when two named invoices fit
+ * the amount equally (both settled by it, or both paid part of): which of
+ * them the part paid is the person's call, as for a single bank row
+ * (offeredInvoiceMatch in invoice-matching.ts), so the part gets no
+ * suggestion, not even a weaker reading's. The first one named in pool order
+ * was offered instead, whichever of them the part paid.
+ */
+function pickNamed<T>(candidates: T[], partAmount: number, remainingOf: (c: T) => number): T | 'tie' | null {
+  const exact = candidates.filter((c) => sameOre(partAmount, remainingOf(c)))
+  const fits = exact.length > 0 ? exact : candidates.filter((c) => amountFits(partAmount, remainingOf(c), true))
+  if (fits.length > 1) return 'tie'
+  return fits[0] ?? null
 }
 
 /** Exactly one candidate the amount settles; two of them leave the person to pick. */
@@ -99,6 +108,7 @@ function suggestCustomerPart(
   if (reference) {
     const named = namedOpen(reference)
     const pick = pickNamed(named, partAmount, remainingOf)
+    if (pick === 'tie') return null
     if (pick) return { invoice: pick, reason: 'ocr_exact' }
   }
 
@@ -108,6 +118,7 @@ function suggestCustomerPart(
   if (numbers.length > 0) {
     const named = namedOpen(numbers)
     const pick = pickNamed(named, partAmount, remainingOf)
+    if (pick === 'tie') return null
     if (pick) return { invoice: pick, reason: 'invoice_number' }
   }
 
@@ -143,6 +154,7 @@ function suggestSupplierPart(
   if (reference) {
     const named = open.filter((invoice) => digits(invoice.payment_reference) === reference)
     const pick = pickNamed(named, partAmount, remainingOf)
+    if (pick === 'tie') return null
     if (pick) return { invoice: pick, reason: 'ocr_exact' }
   }
 
@@ -154,6 +166,7 @@ function suggestSupplierPart(
       return own.length > 0 && numbers.includes(own)
     })
     const pick = pickNamed(named, partAmount, remainingOf)
+    if (pick === 'tie') return null
     if (pick) return { invoice: pick, reason: 'invoice_number' }
   }
 
@@ -182,7 +195,8 @@ function suggestSupplierPart(
  * resolves against the open customer invoices, a payout (parentAmount < 0)
  * against the open supplier invoices; an invoice is suggested to at most one
  * part of the row, never to a part whose currency differs from its own, and
- * never to a part signed against the row (a deduction).
+ * never to a part signed against the row (a deduction). A part that names two
+ * invoices its amount fits equally gets none (pickNamed).
  */
 export function suggestPartInvoices(input: PartSuggestionInput): PartSuggestion[] {
   const taken = new Set<string>(input.excludeInvoiceIds ?? [])
