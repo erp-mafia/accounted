@@ -144,6 +144,28 @@ async function checkEditableInvoice(
 }
 
 /**
+ * The other half of public.invoice_attachments_fixed (migration
+ * 20261016224500): a draft that a delivery already went out for keeps its
+ * files. A write meets that rule in the trigger; a dry run asks it here, so
+ * it answers what the write would.
+ */
+async function sentDeliveryFixesAttachments(
+  supabase: SupabaseClient,
+  companyId: string,
+  invoiceId: string,
+): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('invoice_deliveries')
+    .select('id')
+    .eq('company_id', companyId)
+    .eq('invoice_id', invoiceId)
+    .eq('status', 'sent')
+    .limit(1)
+  if (error) throw error
+  return (data ?? []).length > 0
+}
+
+/**
  * Attach archived documents to a draft invoice. Documents already attached
  * are left as they are, so repeating a call is harmless. Every document must
  * be a current version in the same company: an id from another company is
@@ -206,6 +228,7 @@ export async function linkInvoiceAttachments(
   if (total > MAX_INVOICE_ATTACHMENTS_TOTAL_BYTES) return fail('INVOICE_ATTACHMENTS_TOO_LARGE')
 
   if (options.dryRun) {
+    if (await sentDeliveryFixesAttachments(supabase, companyId, invoiceId)) return fail('INVOICE_ATTACHMENTS_FIXED')
     return {
       ok: true,
       value: [
@@ -256,6 +279,7 @@ export async function unlinkInvoiceAttachment(
   if (notEditable) return fail(notEditable)
 
   if (options.dryRun) {
+    if (await sentDeliveryFixesAttachments(supabase, companyId, invoiceId)) return fail('INVOICE_ATTACHMENTS_FIXED')
     const existing = await listInvoiceAttachments(supabase, companyId, invoiceId)
     return existing.some((a) => a.document_id === documentId)
       ? { ok: true, value: null }
