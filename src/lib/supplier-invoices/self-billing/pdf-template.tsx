@@ -53,7 +53,23 @@ export interface SelfBillingPdfProps {
   items: SelfBillingPdfItem[]
   snapshot: SelfBillingSnapshot
   branding?: SelfBillingBranding
+  /**
+   * A draft not yet issued (#4105): stamped UTKAST on every page, and the
+   * number, which the series assigns only at issue, reads "Tilldelas vid
+   * utfärdande".
+   */
+  draft?: boolean
 }
+
+/** Where the number goes on a draft: the series assigns it when the invoice is issued. */
+export const SELF_BILLING_DRAFT_NUMBER_TEXT = 'Tilldelas vid utfärdande'
+
+/**
+ * The draft stamp, as on a customer invoice's draft: one bold word,
+ * diagonal and faint, over the whole page and out of the flow, so the draft
+ * prints laid out exactly as the issued invoice will.
+ */
+const DRAFT_STAMP = { word: 'UTKAST', fontSize: 96, opacity: 0.3, color: '#4b5563', rotationDeg: -35 } as const
 
 /** Base and VAT per rate, from the stored lines (what the verifikat booked). */
 export function selfBillingVatSummary(items: SelfBillingPdfItem[]): Array<{ ratePercent: number; base: number; vat: number }> {
@@ -150,6 +166,9 @@ function createSelfBillingStyles(branding?: SelfBillingBranding) {
     },
     footerText: { fontSize: 7, color: '#888', flex: 1, marginRight: 16 },
     footerPage: { fontSize: 7, color: '#888', width: 80, textAlign: 'right' },
+    draftStamp: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
+    draftStampWord: { transform: `rotate(${DRAFT_STAMP.rotationDeg}deg)`, opacity: DRAFT_STAMP.opacity, padding: 24 },
+    draftStampText: { fontSize: DRAFT_STAMP.fontSize, fontFamily: 'Helvetica-Bold', color: DRAFT_STAMP.color, letterSpacing: 6 },
   })
 }
 
@@ -167,7 +186,7 @@ function PartyBlock({ heading, party, styles }: { heading: string; party: SelfBi
   )
 }
 
-export function SelfBillingPDF({ invoice, items, snapshot, branding }: SelfBillingPdfProps) {
+export function SelfBillingPDF({ invoice, items, snapshot, branding, draft = false }: SelfBillingPdfProps) {
   const styles = createSelfBillingStyles(branding)
   const isCredit = invoice.is_credit_note
   // Stored in magnitudes beside is_credit_note: a kreditfaktura prints them negative.
@@ -175,7 +194,7 @@ export function SelfBillingPDF({ invoice, items, snapshot, branding }: SelfBilli
   const sortedItems = [...items].sort((a, b) => a.sort_order - b.sort_order)
   const vatSummary = selfBillingVatSummary(sortedItems)
   const payToLines = selfBillingPayToLines(snapshot.pay_to)
-  const number = invoice.supplier_invoice_number ?? ''
+  const number = draft ? SELF_BILLING_DRAFT_NUMBER_TEXT : (invoice.supplier_invoice_number ?? '')
 
   const meta: Array<[string, string]> = [
     ['Fakturanummer', number],
@@ -189,7 +208,7 @@ export function SelfBillingPDF({ invoice, items, snapshot, branding }: SelfBilli
   ]
 
   return (
-    <Document title={`${isCredit ? 'Kreditfaktura' : 'Faktura'} ${number}`}>
+    <Document title={draft ? 'Utkast självfaktura' : `${isCredit ? 'Kreditfaktura' : 'Faktura'} ${number}`}>
       <Page size="A4" style={styles.page}>
         <View style={styles.header}>
           <View>
@@ -290,6 +309,16 @@ export function SelfBillingPDF({ invoice, items, snapshot, branding }: SelfBilli
           </Text>
           <Text style={styles.footerPage} render={({ pageNumber, totalPages }) => `Sida ${pageNumber} av ${totalPages}`} />
         </View>
+
+        {/* The draft stamp, last: react-pdf paints in document order, so the
+            boxes with a background above would otherwise cover the word. */}
+        {draft ? (
+          <View style={styles.draftStamp} fixed>
+            <View style={styles.draftStampWord}>
+              <Text style={styles.draftStampText}>{DRAFT_STAMP.word}</Text>
+            </View>
+          </View>
+        ) : null}
       </Page>
     </Document>
   )

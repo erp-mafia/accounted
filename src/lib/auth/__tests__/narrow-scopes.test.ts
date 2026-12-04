@@ -138,9 +138,16 @@ describe('invoices:draft opens only the draft doors', () => {
 })
 
 describe('suppliers:register opens only registration and its edit', () => {
-  it('v1: register and the registered-only PATCH; no MCP tool', () => {
+  it('v1: register, the registered-only PATCH, and saving or deleting a self-billing draft; no MCP tool', () => {
+    // A self-billing draft is numbered, posted and archived only when it is
+    // issued (#4105), so saving and deleting one is registration-sized.
     expect(endpointsOn('suppliers:register')).toEqual(
-      [`PATCH ${V1}/supplier-invoices/:id`, `POST ${V1}/supplier-invoices`].sort(),
+      [
+        `PATCH ${V1}/supplier-invoices/:id`,
+        `POST ${V1}/supplier-invoices`,
+        `POST ${V1}/supplier-invoices/self-billing-drafts`,
+        `DELETE ${V1}/supplier-invoices/self-billing-drafts/:id`,
+      ].sort(),
     )
     expect(toolsOn('suppliers:register')).toEqual([])
   })
@@ -153,6 +160,7 @@ describe('suppliers:register opens only registration and its edit', () => {
       `POST ${V1}/supplier-invoices/:id/credit`,
       `POST ${V1}/supplier-invoices/:id/mark-paid`,
       `DELETE ${V1}/supplier-invoices/:id`,
+      `POST ${V1}/supplier-invoices/self-billing-drafts/:id/issue`,
     ]) {
       const scope = byKey.get(door)
       expect(scope, door).toBeDefined()
