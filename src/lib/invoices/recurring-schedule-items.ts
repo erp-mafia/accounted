@@ -88,6 +88,7 @@ export function toRecurringScheduleRow(
     our_reference: input.our_reference ?? null,
     notes: input.notes ?? null,
     period_start: input.period_start ?? null,
+    end_date: input.end_date ?? null,
     auto_send: input.auto_send,
     default_dimensions: input.default_dimensions ?? {},
     next_run_date: nextRunDate,

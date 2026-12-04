@@ -258,6 +258,53 @@ describe('POST /api/invoices/recurring', () => {
     expect(findCall('recurring_invoice_schedules', 'insert')).toBeUndefined()
   })
 
+  it('rejects an end_date before the first run, before any write', async () => {
+    enqueue({ data: { id: '550e8400-e29b-41d4-a716-446655440000' }, error: null })
+
+    const request = createMockRequest('/api/invoices/recurring', {
+      method: 'POST',
+      body: {
+        customer_id: '550e8400-e29b-41d4-a716-446655440000',
+        name: 'Hyra',
+        day_of_month: 15,
+        start_date: '2999-02-15',
+        end_date: '2999-02-14',
+        items: [{ description: 'Hyra', quantity: 1, unit: 'st', unit_price: 12000 }],
+      },
+    })
+    const response = await POST(request, { params: Promise.resolve({}) })
+    const { status, body } = await parseJsonResponse<{ type: string; error: string }>(response)
+    expect(status).toBe(400)
+    expect(body.error).toMatch(/end_date/)
+    expect(findCall('recurring_invoice_schedules', 'insert')).toBeUndefined()
+  })
+
+  it('stores the end_date with the schedule', async () => {
+    const createdSchedule = { id: 's-3', next_run_date: '2999-02-15', end_date: '2999-12-31', status: 'active' }
+    enqueue({ data: { id: '550e8400-e29b-41d4-a716-446655440000' }, error: null })
+    enqueue({ data: createdSchedule, error: null })
+    enqueue({ data: null, error: null })
+    enqueue({ data: { ...createdSchedule, items: [] }, error: null })
+
+    const request = createMockRequest('/api/invoices/recurring', {
+      method: 'POST',
+      body: {
+        customer_id: '550e8400-e29b-41d4-a716-446655440000',
+        name: 'Hyra',
+        day_of_month: 15,
+        start_date: '2999-02-15',
+        end_date: '2999-12-31',
+        items: [{ description: 'Hyra', quantity: 1, unit: 'st', unit_price: 12000 }],
+      },
+    })
+    const response = await POST(request, { params: Promise.resolve({}) })
+    expect(response.status).toBe(201)
+    expect(findCall('recurring_invoice_schedules', 'insert')?.[0]).toMatchObject({
+      next_run_date: '2999-02-15',
+      end_date: '2999-12-31',
+    })
+  })
+
   it('uses an explicit start_date as the first run so a yearly schedule keeps its month', async () => {
     const createdSchedule = {
       id: 's-2',

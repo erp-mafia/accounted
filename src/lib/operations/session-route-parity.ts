@@ -548,10 +548,10 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/invoices/bulk-book': covered([`POST ${V}/invoices/bulk-book`, 'gnubok_bulk_book_invoices']),
   'POST /api/invoices/:id/send': covered([`POST ${V}/invoices/:id/send`, 'gnubok_send_invoice']),
   'POST /api/invoices/:id/attachments': covered(
-    [`POST ${V}/invoices/:id/send`, 'gnubok_send_invoice'],
-    'attachment_document_ids attaches at send time',
+    [`POST ${V}/invoices/:id/attachments`, `POST ${V}/invoices/:id/send`, 'gnubok_send_invoice'],
+    'attachment_document_ids also attaches at send time',
   ),
-  'DELETE /api/invoices/:id/attachments/:documentId': gap('P3', 'take a file off a draft before it is sent'),
+  'DELETE /api/invoices/:id/attachments/:documentId': covered([`DELETE ${V}/invoices/:id/attachments/:documentId`]),
   'POST /api/invoices/:id/underlag': covered([`POST ${V}/invoices/:id/underlag`, 'gnubok_attach_invoice_underlag']),
   'DELETE /api/invoices/:id/underlag/:documentId': covered([
     `DELETE ${V}/invoices/:id/underlag/:documentId`,
@@ -1250,5 +1250,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * and the staged gnubok_strike_document_link.
  * 163 -> 162 (#4099): preparing a salary run's net pay as bank payments,
  * through the staged gnubok_prepare_salary_payments.
+ * 162 -> 161: taking a file off a draft before it is sent, through
+ * DELETE /api/v1/companies/:companyId/invoices/:id/attachments/:documentId.
  */
-export const GAP_CEILING = 162
+export const GAP_CEILING = 161

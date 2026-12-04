@@ -299,6 +299,75 @@ describe('GET /api/invoices/recurring/cron', () => {
     expect(body.results).toEqual([{ scheduleId: 's-1', skipped: true, skipReason: 'claimed_by_concurrent_run' }])
   })
 
+  it('the run that bills the last date before the end date pauses the schedule in its record', async () => {
+    vi.setSystemTime(new Date('2026-07-06T08:30:00Z'))
+    enqueue({ data: [makeSchedule({ end_date: '2026-07-31' })], error: null })
+    // Atomic claim wins.
+    enqueue({ data: [{ id: 's-1' }], error: null })
+    runCreates({ invoiceId: 'inv-1', invoiceNumber: 'F-1', autoSent: false, warning: null })
+
+    const { body } = await parseJsonResponse<CronBody>(await GET(req()))
+    expect(executeRecurringSchedule).toHaveBeenCalledTimes(1)
+    expect(body.results[0].invoiceId).toBe('inv-1')
+    const record = updatePayloads.find(
+      (u) => u.table === 'recurring_invoice_schedules' && u.payload.last_invoice_id === 'inv-1',
+    )
+    expect(record!.payload).toMatchObject({ next_run_date: '2026-08-06', status: 'paused' })
+  })
+
+  it('a run before the end date with more runs left keeps the schedule active', async () => {
+    vi.setSystemTime(new Date('2026-07-06T08:30:00Z'))
+    enqueue({ data: [makeSchedule({ end_date: '2026-08-06' })], error: null })
+    enqueue({ data: [{ id: 's-1' }], error: null })
+    runCreates({ invoiceId: 'inv-1', invoiceNumber: 'F-1', autoSent: false, warning: null })
+
+    await GET(req())
+    const record = updatePayloads.find(
+      (u) => u.table === 'recurring_invoice_schedules' && u.payload.last_invoice_id === 'inv-1',
+    )
+    expect(record!.payload.next_run_date).toBe('2026-08-06')
+    expect(record!.payload).not.toHaveProperty('status')
+  })
+
+  it('a schedule due today but past its end date pauses and creates nothing', async () => {
+    vi.setSystemTime(new Date('2026-07-06T08:30:00Z'))
+    enqueue({ data: [makeSchedule({ end_date: '2026-07-05' })], error: null })
+    enqueue({ data: [{ id: 's-1' }], error: null }) // the pause landed
+
+    const { body } = await parseJsonResponse<CronBody>(await GET(req()))
+    expect(executeRecurringSchedule).not.toHaveBeenCalled()
+    expect(body.results[0]).toMatchObject({ skipped: true, skipReason: 'end_date_reached' })
+    expect(updatePayloads.filter((u) => u.table === 'recurring_invoice_schedules').map((u) => u.payload)).toEqual([
+      { status: 'paused' },
+    ])
+  })
+
+  it('a stale schedule whose roll would pass the end date pauses instead and says the missed run was not billed', async () => {
+    vi.setSystemTime(new Date('2026-07-06T08:30:00Z'))
+    enqueue({ data: [makeSchedule({ next_run_date: '2026-07-05', day_of_month: 5, end_date: '2026-07-31' })], error: null })
+    enqueue({ data: [{ id: 's-1' }], error: null }) // the pause landed
+
+    const { body } = await parseJsonResponse<CronBody>(await GET(req()))
+    expect(executeRecurringSchedule).not.toHaveBeenCalled()
+    expect(body.results[0].skipReason).toBe('end_date_reached')
+    const [pause] = updatePayloads.filter((u) => u.table === 'recurring_invoice_schedules')
+    expect(pause.payload.status).toBe('paused')
+    // The run date stays: "Skapa faktura nu" still bills the missed run.
+    expect(pause.payload).not.toHaveProperty('next_run_date')
+    expect(pause.payload.last_run_warning).toContain('Ingen faktura skapades den 2026-07-05')
+    expect(pause.payload.last_run_warning).toContain('slutdatumet 2026-07-31')
+  })
+
+  it('a stale schedule whose missed run was already past the end date pauses without a warning', async () => {
+    vi.setSystemTime(new Date('2026-07-06T08:30:00Z'))
+    enqueue({ data: [makeSchedule({ next_run_date: '2026-07-05', day_of_month: 5, end_date: '2026-07-01' })], error: null })
+    enqueue({ data: [{ id: 's-1' }], error: null })
+
+    await GET(req())
+    const [pause] = updatePayloads.filter((u) => u.table === 'recurring_invoice_schedules')
+    expect(pause.payload).toEqual({ status: 'paused' })
+  })
+
   it('advances a quarterly schedule one quarter after a successful run', async () => {
     vi.setSystemTime(new Date('2026-07-06T08:30:00Z'))
     enqueue({ data: [makeSchedule({ interval_months: 3 })], error: null })

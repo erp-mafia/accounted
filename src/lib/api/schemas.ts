@@ -1351,6 +1351,10 @@ export const CreateRecurringScheduleObjectSchema = z.object({
   // Unlocks {periodstart}/{periodslut}/{nästa periodstart} in notes and line
   // descriptions; advanced by interval_months after every run.
   period_start: isoDate.nullable().optional(),
+  // Last day a run may create an invoice (inclusive); the run after it
+  // creates nothing and pauses the schedule (runDateAfterEnd). Omitted or
+  // null: no end. Refused before the first run date.
+  end_date: isoDate.nullable().optional(),
   items: z.array(RecurringScheduleItemSchema).min(1, 'At least one item is required'),
 })
 
@@ -1398,6 +1402,9 @@ export const UpdateRecurringScheduleObjectSchema = z.object({
   default_dimensions: DimensionsBagSchema.optional(),
   // null clears the period (the period placeholders then must not be used).
   period_start: isoDate.nullable().optional(),
+  // Last day a run may create an invoice (inclusive); null removes the end.
+  // An active schedule may not end before its next run.
+  end_date: isoDate.nullable().optional(),
   // Replace all items if provided. Omit to keep existing items unchanged.
   items: z.array(RecurringScheduleItemSchema).min(1).optional(),
 })

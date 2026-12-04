@@ -38,6 +38,9 @@ const META = { request_id: 'req_…', api_version: '2026-05-12' }
 const PLACEHOLDERS =
   'Placeholders in notes and line descriptions are filled in when each invoice is created: {månad} {nästa månad} {föregående månad} {år} (month names in the customer\'s language) and, with a period_start, {periodstart} {periodslut} (last day of the period) {nästa periodstart}.'
 
+const END_DATE =
+  'YYYY-MM-DD, the last day a run may create an invoice (inclusive): the run after it creates nothing and the schedule pauses itself. Omitted or null: no end. Not before the first run.'
+
 const DIMENSIONS =
   'Tags {"<sie_dim_no>":"<code>"}, e.g. {"6":"P001"}, codes from GET /dimensions (over MCP a value\'s name resolves to its code). Never created on the fly.'
 
@@ -79,6 +82,7 @@ const CreateInput = CreateRecurringScheduleObjectSchema.extend({
   period_start: C.period_start.describe(
     'YYYY-MM-DD, first day of the billing period the first invoice covers; moves on by interval_months after every run. Needed for {periodstart}, {periodslut} and {nästa periodstart}.',
   ),
+  end_date: C.end_date.describe(END_DATE),
   items: z.array(ScheduleLine).min(1, 'At least one item is required').describe('Template lines copied onto every invoice.'),
 })
   .strict()
@@ -103,6 +107,9 @@ const UpdateInput = UpdateRecurringScheduleObjectSchema.extend({
   notes: U.notes.describe(`null clears it. ${PLACEHOLDERS}`),
   period_start: U.period_start.describe(
     'YYYY-MM-DD, first day of the billing period the NEXT invoice covers; moves on by interval_months after every run. null clears it (the period placeholders may then not be used).',
+  ),
+  end_date: U.end_date.describe(
+    'YYYY-MM-DD, the last day a run may create an invoice (inclusive); the run after it creates nothing and pauses the schedule. null removes the end. An active schedule may not end before its next run.',
   ),
   auto_send: U.auto_send.describe(
     'true emails every invoice with no further approval (the customer needs an email address); false returns to drafts.',
@@ -153,6 +160,7 @@ const ListedSchedule = z.object({
   currency: z.string(),
   auto_send: z.boolean().describe('true: every invoice is emailed with no further approval.'),
   next_run_date: z.string(),
+  end_date: z.string().nullable().describe('Last day a run may create an invoice; the run after it pauses the schedule. null: no end.'),
   period_start: z.string().nullable().describe('First day of the billing period the next invoice covers; null: no period.'),
   last_run_at: z.string().nullable(),
   last_invoice_id: z.string().uuid().nullable().describe('The invoice the last run created.'),
@@ -176,6 +184,7 @@ const EXAMPLE_SCHEDULE = {
   currency: 'SEK',
   auto_send: false,
   next_run_date: '2026-12-25',
+  end_date: null,
   period_start: null,
   last_run_at: '2026-11-25T07:00:12Z',
   last_invoice_id: '9e8f…',
@@ -197,7 +206,7 @@ export const recurringInvoiceSchedulesList = defineOperation({
   docs: {
     summary: 'List the company\'s recurring invoice schedules, newest first.',
     description:
-      'Each schedule creates a customer invoice on day_of_month (clamped to the last day in shorter months) every interval_months months at send_hour, Europe/Stockholm, from its template lines. Answers status, auto_send, next_run_date, the last run and its invoice, the lines in their order and what one run bills excl. VAT. Filter by status. Paged with limit and offset: total_count, has_more and next_offset say what is left.',
+      'Each schedule creates a customer invoice on day_of_month (clamped to the last day in shorter months) every interval_months months at send_hour, Europe/Stockholm, from its template lines. Answers status, auto_send, next_run_date, end_date, the last run and its invoice, the lines in their order and what one run bills excl. VAT. Filter by status. Paged with limit and offset: total_count, has_more and next_offset say what is left.',
     useWhen: 'Before changing a schedule (its recurring_schedule_id and lines), or to see what will be invoiced and when.',
     doNotUseFor: 'The invoices a schedule created (GET /invoices), or a schedule\'s run history in detail.',
     pitfalls: [
@@ -238,13 +247,14 @@ export const recurringInvoiceSchedulesCreate = defineOperation({
   docs: {
     summary: 'Create a recurring invoice schedule: a customer invoice from the same lines every interval_months months.',
     description:
-      'The schedule creates a customer invoice on day_of_month (29-31 clamp to the last day in shorter months) every interval_months months at send_hour, Europe/Stockholm, from its template lines, first on start_date or the next occurrence of day_of_month. With auto_send false (the default) each invoice is a draft for a person to send; with auto_send true each one is numbered, issued and emailed to the customer with no further approval. ?stage=true proposes the schedule for a person to approve instead of creating it. Dry-runnable: the preview names the first run and what one run bills.',
+      'The schedule creates a customer invoice on day_of_month (29-31 clamp to the last day in shorter months) every interval_months months at send_hour, Europe/Stockholm, from its template lines, first on start_date or the next occurrence of day_of_month, last on or before end_date when one is given (the schedule then pauses itself). With auto_send false (the default) each invoice is a draft for a person to send; with auto_send true each one is numbered, issued and emailed to the customer with no further approval. ?stage=true proposes the schedule for a person to approve instead of creating it. Dry-runnable: the preview names the first run and what one run bills.',
     useWhen: 'The customer is invoiced the same thing on a fixed rhythm: a subscription, a retainer, rent or a support agreement.',
     doNotUseFor: 'A single invoice (POST /invoices), or changing a schedule that exists (PATCH /recurring-invoice-schedules/{id}).',
     pitfalls: [
       'auto_send true needs a customer with an email address, else 400 VALIDATION_ERROR (details.field auto_send). Its proposal is high risk: approving it lets every run email an invoice.',
       'start_date off the grid (not on day_of_month, clamped) or in the past answers 400 VALIDATION_ERROR (details.field start_date).',
       'A line\'s article_id must be one of the company\'s articles (400, details.field items); {periodstart}, {periodslut} and {nästa periodstart} need period_start.',
+      'An end_date before the first run answers 400 VALIDATION_ERROR (details.field end_date).',
       'Over MCP the schedule is always staged: nothing exists until a person approves it.',
     ],
     example: {
@@ -266,6 +276,7 @@ export const recurringInvoiceSchedulesCreate = defineOperation({
           auto_send: false,
           status: 'active',
           next_run_date: '2026-12-25',
+          end_date: null,
           item_count: 1,
         },
         meta: META,
@@ -284,6 +295,7 @@ export const recurringInvoiceSchedulesCreate = defineOperation({
     auto_send: z.boolean(),
     status: z.literal('active'),
     next_run_date: z.string().describe('The first run, YYYY-MM-DD.'),
+    end_date: z.string().nullable().describe('The last day a run may create an invoice; null: no end.'),
     item_count: z.number().int(),
   }),
   errorCodes: ['CUSTOMER_NOT_FOUND', 'VALIDATION_ERROR'],
@@ -326,6 +338,7 @@ export const recurringInvoiceSchedulesUpdate = defineOperation({
       'next_run_date off the grid of the day_of_month in effect, or not after today, answers 400 VALIDATION_ERROR (details.field next_run_date). A proposal approved after its next_run_date passed rolls it forward on the same grid.',
       'Turning auto_send on, or moving an auto-sending schedule to another customer, needs that customer\'s email address (400, details.field auto_send). Only a proposal that sets auto_send true is high risk; a customer move alone stays medium.',
       'items replaces every line: send the ones to keep too, each with its article_id.',
+      'An active schedule whose next run would fall after end_date answers 400 VALIDATION_ERROR (details.field end_date): move end_date later, set it to null, or pause the schedule.',
     ],
     example: {
       request: { status: 'paused' },

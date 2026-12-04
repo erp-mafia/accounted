@@ -219,6 +219,10 @@ export const INVOICER_API_OPERATION_ROUTES: Readonly<Record<string, string>> = {
   'invoices.underlag.list': 'GET /api/invoices/[id]/underlag',
   'invoices.underlag.attach': 'POST /api/invoices/[id]/underlag',
   'invoices.underlag.detach': 'DELETE /api/invoices/[id]/underlag/[documentId]',
+  // The files emailed with a draft invoice (the invoice page's attachments).
+  'invoices.attachments.list': 'GET /api/invoices/[id]/attachments',
+  'invoices.attachments.attach': 'POST /api/invoices/[id]/attachments',
+  'invoices.attachments.detach': 'DELETE /api/invoices/[id]/attachments/[documentId]',
   // Makulerar a quote or a proforma invoice.
   'invoices.cancel': 'POST /api/invoices/[id]/cancel',
   // Peppol: the invoice's readiness, its deliveries and sending it there.

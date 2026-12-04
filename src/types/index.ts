@@ -2267,6 +2267,9 @@ export interface RecurringInvoiceSchedule {
   status: RecurringInvoiceScheduleStatus
 
   next_run_date: string
+  // Last day a run may create an invoice (inclusive); the run after it
+  // creates nothing and pauses the schedule. null = no end.
+  end_date?: string | null
   last_run_at: string | null
   last_invoice_id: string | null
   last_run_warning: string | null
