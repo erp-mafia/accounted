@@ -75,7 +75,7 @@ interface StatusBody {
   trialEndsAt: string | null
   isDemo: boolean
   teamAgreement?: { teamName: string }
-  byraRequest?: { teamName: string; chargeFrom: string | null }
+  byraRequest?: { teamName: string; testEndsAt: string | null; chargeFrom: string | null }
   entitlementState: string
   coverage: { kind: string; coveredUntil: string | null } | null
 }
@@ -373,7 +373,7 @@ describe('GET /api/billing/status team agreement', () => {
 
     const { status, body } = await parseJsonResponse<StatusBody>(await GET())
     expect(status).toBe(200)
-    expect(body.byraRequest).toEqual({ teamName: 'Siffran AB', chargeFrom: '2099-01-01T00:00:00.000Z' })
+    expect(body.byraRequest).toEqual({ teamName: 'Siffran AB', testEndsAt: '2099-01-01T00:00:00.000Z', chargeFrom: '2099-01-01T00:00:00.000Z' })
     expect(body.teamAgreement).toBeUndefined()
   })
 

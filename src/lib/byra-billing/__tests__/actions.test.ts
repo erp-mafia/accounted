@@ -29,6 +29,10 @@ function world(opts: {
   companySubscriptions?: Array<Record<string, unknown>>
   /** A payer row a delete removes, as the real table would (the rows mock applies no delete). */
   deletes?: string
+  /** Another change replaced the row a stop or a reminder read: its conditional write finds nothing. */
+  replaced?: boolean
+  /** Another manager's change holds the byrå's subscription. */
+  locked?: boolean
 } = {}) {
   const writes: Write[] = []
   const payers = (opts.payers ?? []).map((row) => ({ ...row }))
@@ -55,10 +59,21 @@ function world(opts: {
     },
     writes,
     {
+      // Conditional writes answer the rows they matched, as PostgREST's .select() does.
       answerWrite: (write) => {
-        if (write.table === 'byra_company_payers' && write.method === 'delete' && opts.deletes) {
-          const at = payers.findIndex((row) => row.company_id === opts.deletes)
-          if (at >= 0) payers.splice(at, 1)
+        if (write.table === 'byra_company_payers' && write.method === 'delete') {
+          if (opts.replaced) return { data: [], error: null }
+          if (opts.deletes) {
+            const at = payers.findIndex((row) => row.company_id === opts.deletes)
+            if (at >= 0) payers.splice(at, 1)
+          }
+          return { data: [{ company_id: opts.deletes ?? 'removed' }], error: null }
+        }
+        if (write.table === 'byra_company_payers' && write.method === 'update') {
+          return { data: opts.replaced ? [] : [{ updated_at: '2026-12-03T12:00:01Z' }], error: null }
+        }
+        if (write.table === 'team_subscriptions' && write.method === 'update') {
+          return { data: opts.locked ? [] : [{ team_id: TEAM }], error: null }
         }
         return undefined
       },
@@ -265,6 +280,32 @@ describe('stopByraPays', () => {
     expect(update).not.toHaveBeenCalled()
   })
 
+  it('leaves alone a choice made since it was read, and touches no Stripe', async () => {
+    const { db } = world({
+      payers: [{ company_id: B, team_id: TEAM, payer: 'byra', chosen_at: '2026-12-01T00:00:00Z' }],
+      teamSubscription: { team_id: TEAM, stripe_customer_id: 'cus_team', stripe_subscription_id: 'sub_team', status: 'active' },
+      replaced: true,
+    })
+    const { stripe, retrieve, update, cancel } = stripeMock(subscription('active', 1))
+    expect(await stopByraPays(db, stripe, { teamId: TEAM, companyId: B })).toEqual({ ok: false, reason: 'not_paid_by_byra' })
+    expect(retrieve).not.toHaveBeenCalled()
+    expect(update).not.toHaveBeenCalled()
+    expect(cancel).not.toHaveBeenCalled()
+  })
+
+  it("waits for another manager's change to the subscription rather than count past it", async () => {
+    const { db } = world({
+      payers: [{ company_id: B, team_id: TEAM, payer: 'byra', chosen_at: '2026-12-01T00:00:00Z' }],
+      teamSubscription: { team_id: TEAM, stripe_customer_id: 'cus_team', stripe_subscription_id: 'sub_team', status: 'active' },
+      locked: true,
+    })
+    const { stripe, cancel } = stripeMock(subscription('active', 1))
+    expect(await stopByraPays(db, stripe, { teamId: TEAM, companyId: B })).toEqual({ ok: false, reason: 'busy' })
+    expect(cancel).not.toHaveBeenCalled()
+    // An activation waits the same way.
+    expect(await activateByraPays(db, stripe, ACTIVATE)).toEqual({ ok: false, reason: 'busy' })
+  })
+
   it('puts the choice back when Stripe cannot be asked, so the byrå can stop it again', async () => {
     const { db, writes } = world({
       payers: [{ company_id: B, team_id: TEAM, payer: 'byra', chosen_by: BYRA_OWNER, chosen_at: '2026-12-01T00:00:00Z', requested_at: null }],
@@ -273,8 +314,14 @@ describe('stopByraPays', () => {
     const { stripe, retrieve } = stripeMock(subscription('active', 1))
     retrieve.mockRejectedValue(new Error('stripe down'))
     await expect(stopByraPays(db, stripe, { teamId: TEAM, companyId: B })).rejects.toThrow('stripe down')
-    expect(writes.filter((w) => w.table === 'byra_company_payers').map((w) => w.method)).toEqual(['delete', 'upsert'])
-    expect(writes[1]!.row).toMatchObject({ company_id: B, payer: 'byra', chosen_by: BYRA_OWNER })
+    const payerWrites = writes.filter((w) => w.table === 'byra_company_payers')
+    expect(payerWrites.map((w) => w.method)).toEqual(['delete', 'upsert'])
+    expect(payerWrites[1]!.row).toMatchObject({ company_id: B, payer: 'byra', chosen_by: BYRA_OWNER })
+    // The hold on the subscription is let go again.
+    expect(writes.filter((w) => w.table === 'team_subscriptions').map((w) => w.row)).toEqual([
+      { locked_until: expect.any(String) },
+      { locked_until: null },
+    ])
   })
 
   it('stops through a failed payment too, ending an unpaid subscription with its last company', async () => {
@@ -304,12 +351,20 @@ describe('requestCompanyPays', () => {
     expect(await requestCompanyPays(db, { ...REQUEST, companyId: A })).toEqual({ ok: true, recipients: 1 })
     expect(mailMock).toHaveBeenCalledWith(
       db,
-      expect.objectContaining({ companyId: A, byraName: 'Byrån AB', recipients: ['agare@bageriet.se'], chargeFrom: '2026-12-31T22:59:59.000Z', reminder: false }),
+      expect.objectContaining({
+        companyId: A,
+        byraName: 'Byrån AB',
+        recipients: ['agare@bageriet.se'],
+        testEndsAt: '2026-12-31T22:59:59.000Z',
+        chargeFrom: '2026-12-31T22:59:59.000Z',
+        reminder: false,
+      }),
     )
+    // A first ask is an insert: of two managers at the same moment, one wins the row.
     expect(writes).toContainEqual(
       expect.objectContaining({
         table: 'byra_company_payers',
-        method: 'upsert',
+        method: 'insert',
         row: expect.objectContaining({ company_id: A, payer: 'company', requested_at: new Date(NOW).toISOString() }),
       }),
     )
@@ -333,7 +388,17 @@ describe('requestCompanyPays', () => {
     const due = world({ payers: [{ company_id: A, team_id: TEAM, payer: 'company', chosen_at: '2026-11-20T00:00:00Z', requested_at: '2026-11-25T00:00:00.000Z' }] })
     expect(await requestCompanyPays(due.db, { ...REQUEST, companyId: A })).toEqual({ ok: true, recipients: 1 })
     expect(mailMock).toHaveBeenCalledWith(due.db, expect.objectContaining({ reminder: true }))
-    expect(due.writes[0]!.row).toMatchObject({ chosen_at: '2026-11-20T00:00:00Z' })
+    // The reminder claims the row it read and keeps the original choice.
+    expect(due.writes[0]).toMatchObject({ method: 'update', row: { requested_at: new Date(NOW).toISOString() } })
+  })
+
+  it('sends one reminder when two managers ask at the same moment', async () => {
+    const { db } = world({
+      payers: [{ company_id: A, team_id: TEAM, payer: 'company', chosen_at: '2026-11-20T00:00:00Z', requested_at: '2026-11-25T00:00:00.000Z' }],
+      replaced: true,
+    })
+    expect(await requestCompanyPays(db, { ...REQUEST, companyId: A })).toMatchObject({ ok: false, reason: 'recently_requested' })
+    expect(mailMock).not.toHaveBeenCalled()
   })
 
   it('asks nothing of a company the byrå pays for', async () => {
@@ -345,21 +410,21 @@ describe('requestCompanyPays', () => {
     mailMock.mockRejectedValue(new Error('profiles read failed'))
     const { db, writes } = world()
     expect(await requestCompanyPays(db, { ...REQUEST, companyId: A })).toEqual({ ok: false, reason: 'mail_failed' })
-    expect(writes.filter((w) => w.table === 'byra_company_payers').map((w) => w.method)).toEqual(['upsert', 'delete'])
+    expect(writes.filter((w) => w.table === 'byra_company_payers').map((w) => w.method)).toEqual(['insert', 'delete'])
   })
 
   it('takes the ask back when the mail did not go', async () => {
     mailMock.mockResolvedValue({ emailSent: false })
     const { db, writes } = world()
     expect(await requestCompanyPays(db, { ...REQUEST, companyId: A })).toEqual({ ok: false, reason: 'mail_failed' })
-    expect(writes.filter((w) => w.table === 'byra_company_payers').map((w) => w.method)).toEqual(['upsert', 'delete'])
+    expect(writes.filter((w) => w.table === 'byra_company_payers').map((w) => w.method)).toEqual(['insert', 'delete'])
   })
 })
 
 describe('readByraPayRequest', () => {
   it("answers the asking byrå's name and its test end", async () => {
     const { db } = world({ payers: [{ company_id: A, team_id: TEAM, payer: 'company', chosen_at: '2026-12-01T00:00:00Z' }] })
-    expect(await readByraPayRequest(db, A)).toEqual({ teamName: 'Byrån AB', chargeFrom: '2026-12-31T22:59:59.000Z' })
+    expect(await readByraPayRequest(db, A)).toEqual({ teamName: 'Byrån AB', testEndsAt: '2026-12-31T22:59:59.000Z', chargeFrom: '2026-12-31T22:59:59.000Z' })
   })
 
   it('answers null once an open-ended agreement covers the company', async () => {

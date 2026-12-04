@@ -39,7 +39,7 @@ const AccessSchema = z.object({
 export async function POST(request: Request, context: RouteContext) {
   const requestId = `req_${crypto.randomUUID()}`
   try {
-    const gate = await requireByraManager(requestId, log)
+    const gate = await requireByraManager(requestId, log, { choose: true })
     if ('response' in gate) return gate.response
     const { companyId } = await context.params
     if (!isUuid(companyId)) return notClient(requestId)
@@ -64,6 +64,7 @@ export async function POST(request: Request, context: RouteContext) {
       if (result.reason === 'not_client') return notClient(requestId)
       if (result.reason === 'agreement') return coveredByAgreement(requestId)
       if (result.reason === 'company_pays') return companyPaysItself(requestId)
+      if (result.reason === 'busy') return busy(requestId)
       if (result.reason === 'payment_due') {
         return errorResponseFromCode('CONFLICT', log, {
           requestId,
@@ -127,12 +128,13 @@ export async function POST(request: Request, context: RouteContext) {
 export async function DELETE(_request: Request, context: RouteContext) {
   const requestId = `req_${crypto.randomUUID()}`
   try {
-    const gate = await requireByraManager(requestId, log)
+    const gate = await requireByraManager(requestId, log, { choose: false })
     if ('response' in gate) return gate.response
     const { companyId } = await context.params
     if (!isUuid(companyId)) return notClient(requestId)
 
     const result = await stopByraPays(createServiceClient(), getStripe(), { teamId: gate.teamId, companyId })
+    if (!result.ok && result.reason === 'busy') return busy(requestId)
     if (!result.ok) {
       return errorResponseFromCode('NOT_FOUND', log, {
         requestId,
@@ -144,6 +146,14 @@ export async function DELETE(_request: Request, context: RouteContext) {
   } catch (error) {
     return errorResponse(error, log, { requestId })
   }
+}
+
+function busy(requestId: string): Response {
+  return errorResponseFromCode('CONFLICT', log, {
+    requestId,
+    messageSv: 'En annan ändring av byråns betalning pågår just nu. Försök igen om en stund.',
+    messageEn: "Another change to the byrå's payment is under way. Try again shortly.",
+  })
 }
 
 function companyPaysItself(requestId: string): Response {

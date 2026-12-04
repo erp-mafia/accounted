@@ -44,6 +44,9 @@ CREATE TABLE public.team_subscriptions (
   status                  text,
   current_period_end      timestamptz,
   quantity                integer CHECK (quantity IS NULL OR quantity >= 0),
+  -- A byrå manager's change to the subscription holds this for its few
+  -- seconds, so two changes never count the companies past each other.
+  locked_until            timestamptz,
   created_at              timestamptz NOT NULL DEFAULT now(),
   updated_at              timestamptz NOT NULL DEFAULT now()
 );

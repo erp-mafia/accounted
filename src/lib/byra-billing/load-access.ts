@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { coveredByAgreement, type CoverageGrantRow } from '@/lib/entitlements/grant-coverage'
+import { coveredByAgreement, grantCoverage, isLiveGrant, type CoverageGrantRow } from '@/lib/entitlements/grant-coverage'
 import { PAID_CAPABILITIES } from '@/lib/entitlements/keys'
 import { statusGrantsAccess } from '@/lib/stripe/paid-grants'
 import { readTeamSubscription, type TeamSubscriptionRow } from '@/lib/stripe/team-subscription'
@@ -118,15 +118,16 @@ export async function loadByraAccess(
   for (const ids of chunk([...companyIds], ID_READ_CHUNK)) {
     const [subscriptions, grants] = await Promise.all([
       service.from('company_subscriptions').select('company_id, status').in('company_id', ids),
-      // Grants given by hand to the companies themselves: the trial and the
-      // two subscription sources are never an agreement (grant-coverage.ts),
-      // so they are not read. Paged: a hand-given grant is one row per key.
+      // The companies' own grants given by hand (an agreement of their own)
+      // and their byrå grants (the access the byrå's subscription gives).
+      // The trial and the company's own subscription are neither, so they
+      // are not read. Paged: a grant is one row per key.
       fetchAllRows<CoverageGrantRow & { company_id: string; id: string }>(({ from, to }) =>
         service
           .from('capability_grants')
           .select('id, company_id, capability_key, source, team_id, expires_at')
           .in('company_id', ids)
-          .in('source', ['manual', 'comp'])
+          .in('source', ['manual', 'comp', 'byra'])
           .in('capability_key', [...PAID_CAPABILITIES])
           .order('id', { ascending: true })
           .range(from, to),
@@ -146,11 +147,14 @@ export async function loadByraAccess(
   let paidCount = 0
   for (const companyId of companyIds) {
     const payer = payers.get(companyId)
+    const companyGrants = grantsByCompany.get(companyId) ?? []
     const state = clientAccessState(licence, subscription, {
       payer: payer?.payer ?? null,
       requestedAt: payer?.requested_at ?? null,
       ownSubscriptionPays: ownPaying.has(companyId),
-      ownAgreement: coveredByAgreement(grantsByCompany.get(companyId) ?? [], now),
+      ownAgreement: coveredByAgreement(companyGrants, now),
+      // Read off the company's own rows, a team's cover is its byrå grant.
+      byraGrantLive: companyGrants.some((row) => isLiveGrant(row, now) && grantCoverage(row) === 'team'),
     })
     if (payer?.payer === 'byra' && subscription?.grantsAccess) paidCount++
     companies.set(companyId, {

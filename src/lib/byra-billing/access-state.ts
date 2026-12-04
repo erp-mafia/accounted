@@ -38,6 +38,13 @@ export interface CompanyAccessFacts {
   ownSubscriptionPays: boolean
   /** A live grant given by hand to the company itself (manual or comp): grant-coverage 'agreement'. */
   ownAgreement: boolean
+  /**
+   * The company holds a live byrå grant (source 'byra'): the access the
+   * byrå's subscription gives it, as every gate reads it. The state says the
+   * byrå pays only while this holds, so the list never shows access a failed
+   * grant write left out.
+   */
+  byraGrantLive: boolean
 }
 
 export interface TeamSubscriptionFacts {
@@ -62,7 +69,7 @@ export function clientAccessState(
 ): ClientAccessState {
   // The company's own subscription wins: it pays whatever the byrå chose.
   if (company.ownSubscriptionPays) return { kind: 'company' }
-  if (company.payer === 'byra' && subscription?.grantsAccess) return { kind: 'byra', from: subscription.firstChargeAt }
+  if (company.payer === 'byra' && company.byraGrantLive) return { kind: 'byra', from: subscription?.firstChargeAt ?? null }
   // An agreement, the byrå's open-ended one or the company's own, covers it
   // whatever the test or an earlier ask says: nothing to choose.
   if (licence.kind === 'agreement' || company.ownAgreement) return { kind: 'agreement' }

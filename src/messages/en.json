@@ -4561,7 +4561,7 @@
     "usage_charge_subscription_starting": "{included, plural, =0 {Costs {price} each and can be requested after your subscription's first charge.} other {Stops at #. More cost {price} each and can be requested after your subscription's first charge.}}",
     "usage_charge_request": "Ask for more",
     "byra_request_note": "{teamName} has asked you to pay for the subscription yourselves.",
-    "byra_request_note_until": "{teamName} has asked you to pay for the subscription yourselves. The byrå covers full access until {date}, and the first charge is then."
+    "byra_request_note_until": "{teamName} has asked you to pay for the subscription yourselves. The byrå covers full access until {until}. If you start before then, the first charge is on {date} at the earliest."
   },
   "settings_invoice_form": {
     "default_our_reference_label": "Default \"Our reference\"",

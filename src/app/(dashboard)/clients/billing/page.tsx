@@ -5,7 +5,7 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { PageHeader } from '@/components/ui/page-header'
 import { LIST_BLEED_CLASS, TD_CLASS, TH_CLASS } from '@/components/ui/dry-table-classes'
 import { loadByraStripeView } from '@/lib/byra-billing/billing-page'
-import { byraBillingConfigured } from '@/lib/byra-billing/config'
+import { byraBillingConfigured, byraPaymentsPossible } from '@/lib/byra-billing/config'
 import { byraPriceIdFor, loadByraAccess, teamSubscriptionOpen } from '@/lib/byra-billing/load-access'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
@@ -31,7 +31,7 @@ export default async function ByraBillingPage() {
   if (!user) redirect('/login')
   const membership = await getByraMembership(supabase, user.id)
   if (!membership) redirect('/')
-  if (membership.role === 'member' || !byraBillingConfigured()) redirect('/clients')
+  if (membership.role === 'member' || !byraPaymentsPossible()) redirect('/clients')
 
   const t = await getTranslations('clients')
   const locale = await getLocale()
@@ -67,6 +67,8 @@ export default async function ByraBillingPage() {
   // behind on a payment included.
   const subscriptionOpen = teamSubscriptionOpen(access.subscriptionRow)
   if (access.licence.kind === 'agreement' && !subscriptionOpen) redirect('/clients')
+  // With the byrå price taken away, only a subscription the byrå already has is shown.
+  if (!byraBillingConfigured() && !subscriptionOpen) redirect('/clients')
   const priceId = byraPriceIdFor(access.subscriptionRow)
   const [price, stripeView] = await Promise.all([
     priceId ? loadByraPrice(getStripe(), priceId) : Promise.resolve(null),

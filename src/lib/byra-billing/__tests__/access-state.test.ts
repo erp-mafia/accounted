@@ -11,7 +11,7 @@ import {
 const NOW = Date.parse('2026-12-03T12:00:00Z')
 const TEST: TeamLicence = { kind: 'test', endsAt: '2026-12-31T22:59:59.000Z' }
 const NONE: TeamLicence = { kind: 'none' }
-const NOTHING: CompanyAccessFacts = { payer: null, requestedAt: null, ownSubscriptionPays: false, ownAgreement: false }
+const NOTHING: CompanyAccessFacts = { payer: null, requestedAt: null, ownSubscriptionPays: false, ownAgreement: false, byraGrantLive: false }
 const LIVE = { grantsAccess: true, firstChargeAt: null }
 
 describe('teamLicenceFrom', () => {
@@ -63,8 +63,8 @@ describe('clientAccessState', () => {
     expect(clientAccessState(NONE, null, NOTHING)).toEqual({ kind: 'free' })
   })
 
-  it('names the byrå as payer while its subscription grants access, with the first charge during the test', () => {
-    const byra = { ...NOTHING, payer: 'byra' as const }
+  it('names the byrå as payer while the company holds the byrå grant, with the first charge during the test', () => {
+    const byra = { ...NOTHING, payer: 'byra' as const, byraGrantLive: true }
     expect(clientAccessState(NONE, LIVE, byra)).toEqual({ kind: 'byra', from: null })
     expect(clientAccessState(TEST, { grantsAccess: true, firstChargeAt: '2026-12-31T22:59:59.000Z' }, byra)).toEqual({
       kind: 'byra',
@@ -72,10 +72,12 @@ describe('clientAccessState', () => {
     })
   })
 
-  it('does not call a company paid for by a byrå subscription that grants nothing', () => {
+  it('does not call a company paid for without the byrå grant that gives the access', () => {
     const byra = { ...NOTHING, payer: 'byra' as const }
     expect(clientAccessState(NONE, { grantsAccess: false, firstChargeAt: null }, byra)).toEqual({ kind: 'free' })
     expect(clientAccessState(NONE, null, byra)).toEqual({ kind: 'free' })
+    // A grant write that failed: the mirror says paying, the company holds nothing yet.
+    expect(clientAccessState(NONE, LIVE, byra)).toEqual({ kind: 'free' })
   })
 
   it('lets the company own subscription win over any choice', () => {

@@ -12,7 +12,8 @@ const mocks = vi.hoisted(() => ({
 }))
 vi.mock('@/lib/auth/require-auth', () => ({ requireAuth: (...a: unknown[]) => mocks.requireAuth(...a) }))
 vi.mock('@/lib/clients/fetch-client-overview', () => ({ getByraMembership: (...a: unknown[]) => mocks.membership(...a) }))
-vi.mock('@/lib/byra-billing/config', () => ({ byraBillingConfigured: () => mocks.configured() }))
+// Choosing needs the byrå price; managing what a byrå pays for needs Stripe only.
+vi.mock('@/lib/byra-billing/config', () => ({ byraBillingConfigured: () => mocks.configured(), byraPaymentsPossible: () => mocks.configured() }))
 vi.mock('@/lib/stripe/team-subscription', () => ({ readTeamSubscription: (...a: unknown[]) => mocks.readTeamSubscription(...a) }))
 vi.mock('@/lib/stripe/portal-session', () => ({ createPortalSession: (...a: unknown[]) => mocks.createPortalSession(...a) }))
 vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => service }))

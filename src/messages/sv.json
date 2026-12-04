@@ -4561,7 +4561,7 @@
     "usage_charge_subscription_starting": "{included, plural, =0 {Kostar {price} st och går att begära efter abonnemangets första dragning.} other {Stannar vid #. Fler kostar {price} st och går att begära efter abonnemangets första dragning.}}",
     "usage_charge_request": "Begär fler",
     "byra_request_note": "{teamName} har bett er att betala abonnemanget själva.",
-    "byra_request_note_until": "{teamName} har bett er att betala abonnemanget själva. Byrån står för full åtkomst till {date}, och första dragningen sker då."
+    "byra_request_note_until": "{teamName} har bett er att betala abonnemanget själva. Byrån står för full åtkomst till {until}. Startar ni före dess sker den första dragningen tidigast {date}."
   },
   "settings_invoice_form": {
     "default_our_reference_label": "Standard för Vår referens",

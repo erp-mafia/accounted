@@ -11,8 +11,14 @@ export interface ByraPayRequestEmailData {
   byraName: string
   /** The person at the byrå who asked. */
   requester: string
-  /** While the byrå's test runs: the long date it ends, when the company's first charge falls. */
-  chargeFromLabel: string | null
+  /** While the byrå's test runs: the long date it ends. */
+  testEndLabel: string | null
+  /**
+   * While the byrå's test runs: the earliest the company's first charge falls
+   * when it starts before the end (lib/byra-billing/defer.ts): the end itself,
+   * or Stripe's earliest allowed moment after it in the test's last two days.
+   */
+  firstChargeLabel: string | null
   /** The company's Abonnemang (Inställningar > Abonnemang), where the plan is started. */
   billingUrl: string
   /** A second ask for the same company. */
@@ -31,8 +37,8 @@ export function generateByraPayRequestEmailSubject(data: ByraPayRequestEmailData
 function paragraphs(data: ByraPayRequestEmailData, appName: string): string[] {
   return [
     `${data.requester} på ${data.byraName} ber ${data.companyName} att betala sitt eget abonnemang i ${appName}.`,
-    data.chargeFromLabel
-      ? `Byråns testperiod slutar ${data.chargeFromLabel}. Starta abonnemanget före dess så behåller bolaget bankkopplingen, Skatteverket och e-postutskicken. Första dragningen sker ${data.chargeFromLabel}.`
+    data.testEndLabel
+      ? `Byråns testperiod slutar ${data.testEndLabel}. Starta abonnemanget före dess så behåller bolaget bankkopplingen, Skatteverket och e-postutskicken.${data.firstChargeLabel ? ` Startar ni före dess sker den första dragningen tidigast ${data.firstChargeLabel}.` : ''}`
       : 'Utan abonnemang ligger bolaget på gratisplanen: bankkopplingen, Skatteverket och e-postutskicken är pausade. Allt annat finns kvar.',
     `Välj ${data.companyName} och starta abonnemanget under Inställningar > Abonnemang. Ingen bindningstid.`,
   ]

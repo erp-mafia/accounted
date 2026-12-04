@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/ui/page-header'
 import { switchCampaign, switchDaysLeft } from '@/lib/bank-feed/switch-campaign'
 import { hasFullAccess } from '@/lib/byra-billing/access-state'
-import { byraBillingConfigured } from '@/lib/byra-billing/config'
+import { byraBillingConfigured, byraPaymentsPossible } from '@/lib/byra-billing/config'
 import { byraPriceIdFor, loadByraAccess, teamSubscriptionOpen } from '@/lib/byra-billing/load-access'
 import { loadByraPrice } from '@/lib/byra-billing/price'
 import { byraPriceView, type ClientsAccessView } from '@/lib/byra-billing/view'
@@ -61,9 +61,12 @@ export default async function ClientsPage({
   // Best-effort, like the bank switch column: a failed read leaves the
   // column out rather than failing the client list.
   const locale = await getLocale()
+  // Read wherever a byrå may already pay (Stripe set up), so a subscription
+  // stays reachable if the byrå price is taken away; the column, which
+  // sells, only where byrå billing is on.
   let access: ClientsAccessView | null = null
   let subscriptionOpen = false
-  if (byraBillingConfigured()) {
+  if (byraPaymentsPossible()) {
     try {
       const overviewAccess = await loadByraAccess(
         createServiceClient(),
@@ -86,7 +89,7 @@ export default async function ClientsPage({
       log.warn('client access read failed: the access column is left out', { error: error instanceof Error ? error.message : String(error) })
     }
   }
-  const showAccess = access !== null && access.licence.kind !== 'agreement'
+  const showAccess = access !== null && byraBillingConfigured() && access.licence.kind !== 'agreement'
   // Under an agreement too, while the byrå still has a subscription of its
   // own to see and stop, behind on a payment included.
   const showBillingLink = canCreate && access !== null && (showAccess || subscriptionOpen)
@@ -146,7 +149,7 @@ export default async function ClientsPage({
         bankSwitchCampaign={bankSwitchCampaign}
         canEditClientNumber={canCreate}
         canCreate={canCreate}
-        access={access}
+        access={showAccess ? access : null}
       />
     </div>
   )

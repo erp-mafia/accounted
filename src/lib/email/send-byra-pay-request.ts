@@ -25,12 +25,15 @@ export async function sendByraPayRequestMail(
     byraName: string
     requesterId: string
     recipients: readonly string[]
+    /** While the byrå's test runs: its end. */
+    testEndsAt: string | null
+    /** The earliest first charge when the company starts before that end (deferredFirstCharge). */
     chargeFrom: string | null
     reminder: boolean
     log: Logger
   },
 ): Promise<{ emailSent: boolean }> {
-  const { companyId, byraName, requesterId, recipients, chargeFrom, reminder, log } = params
+  const { companyId, byraName, requesterId, recipients, testEndsAt, chargeFrom, reminder, log } = params
   if (recipients.length === 0) return { emailSent: false }
 
   const emailService = await getEmailService()
@@ -57,7 +60,8 @@ export async function sendByraPayRequestMail(
     companyName,
     byraName,
     requester,
-    chargeFromLabel: chargeFrom ? formatDateLong(chargeFrom) : null,
+    testEndLabel: testEndsAt ? formatDateLong(testEndsAt) : null,
+    firstChargeLabel: testEndsAt && chargeFrom ? formatDateLong(chargeFrom) : null,
     billingUrl: `${baseUrl}/settings/billing`,
     reminder,
     appName: sender.brand?.appName,

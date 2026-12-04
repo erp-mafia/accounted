@@ -10,7 +10,8 @@ const DATA: ByraPayRequestEmailData = {
   companyName: 'Bageriet <AB>',
   byraName: 'Byrån AB',
   requester: 'Anna Andersson',
-  chargeFromLabel: '31 dec. 2026',
+  testEndLabel: '31 dec. 2026',
+  firstChargeLabel: '31 dec. 2026',
   billingUrl: 'https://byran.accounted.se/settings/billing',
   reminder: false,
   appName: 'Byråportalen',
@@ -21,13 +22,13 @@ describe('byrå pay request mail', () => {
     const text = generateByraPayRequestEmailText(DATA)
     expect(text).toContain('Anna Andersson på Byrån AB ber Bageriet <AB> att betala sitt eget abonnemang i Byråportalen.')
     expect(text).toContain('Byråns testperiod slutar 31 dec. 2026.')
-    expect(text).toContain('Första dragningen sker 31 dec. 2026.')
+    expect(text).toContain('Startar ni före dess sker den första dragningen tidigast 31 dec. 2026.')
     expect(text).toContain('Inställningar > Abonnemang')
     expect(text).toContain('Starta abonnemanget: https://byran.accounted.se/settings/billing')
   })
 
   it('says the company is on the free plan when no test runs', () => {
-    const text = generateByraPayRequestEmailText({ ...DATA, chargeFromLabel: null })
+    const text = generateByraPayRequestEmailText({ ...DATA, testEndLabel: null, firstChargeLabel: null })
     expect(text).toContain('Utan abonnemang ligger bolaget på gratisplanen')
     expect(text).not.toContain('testperiod')
   })

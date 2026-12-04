@@ -96,7 +96,7 @@ export async function GET() {
   let teamAgreement: TeamAgreement | null = null
   // The company's byrå asked it to pay its own subscription. Additive field:
   // absent for everyone else.
-  let byraRequest: { teamName: string; chargeFrom: string | null } | null = null
+  let byraRequest: { teamName: string; testEndsAt: string | null; chargeFrom: string | null } | null = null
   // The paying company's interval, so the plan card shows the price it pays.
   let subscriptionPlan: 'monthly' | 'yearly' | null = null
   // A subscription started during the product trial stays Stripe 'trialing'

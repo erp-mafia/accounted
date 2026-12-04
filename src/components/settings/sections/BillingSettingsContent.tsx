@@ -97,7 +97,7 @@ interface BillingView {
    * The company's byrå asked it to pay its own subscription (lib/byra-billing):
    * the sell view shows even while the byrå's test covers the company.
    */
-  byraRequest: { teamName: string } | null
+  byraRequest: { teamName: string; testEndsAt: string | null } | null
   /**
    * The date the first charge waits for: the end of the trial, or of the
    * byrå's test for a company its byrå asked to pay itself. Null when the
@@ -311,10 +311,14 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
           return
         }
         const trialEndsAt = typeof d.trialEndsAt === 'string' ? d.trialEndsAt : null
-        const rawRequest = d.byraRequest as { teamName?: unknown; chargeFrom?: unknown } | null | undefined
+        const rawRequest = d.byraRequest as { teamName?: unknown; testEndsAt?: unknown; chargeFrom?: unknown } | null | undefined
         const byraRequest =
           rawRequest && typeof rawRequest.teamName === 'string' && rawRequest.teamName.length > 0
-            ? { teamName: rawRequest.teamName, chargeFrom: typeof rawRequest.chargeFrom === 'string' ? rawRequest.chargeFrom : null }
+            ? {
+                teamName: rawRequest.teamName,
+                testEndsAt: typeof rawRequest.testEndsAt === 'string' ? rawRequest.testEndsAt : null,
+                chargeFrom: typeof rawRequest.chargeFrom === 'string' ? rawRequest.chargeFrom : null,
+              }
             : null
         // Compute time-derived state here (effect), not during render, to keep render pure.
         // The trial notes are the trial's own: a company its byrå asked to pay
@@ -368,7 +372,7 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
           isDemo: d.isDemo === true,
           teamAgreement,
           agreement,
-          byraRequest: byraRequest ? { teamName: byraRequest.teamName } : null,
+          byraRequest: byraRequest ? { teamName: byraRequest.teamName, testEndsAt: byraRequest.testEndsAt } : null,
           chargeFrom,
           subscriptionAmountExVat:
             typeof d.subscriptionAmountExVat === 'number' &&
@@ -643,8 +647,12 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
           the byrå's test runs, until when the byrå covers it. */}
       {selling && view.byraRequest && (
         <p className="mt-3 text-[13px] text-muted-foreground">
-          {chargeDeferred && chargeFrom
-            ? t('byra_request_note_until', { teamName: view.byraRequest.teamName, date: formatDateLong(chargeFrom) })
+          {view.byraRequest.testEndsAt && chargeFrom
+            ? t('byra_request_note_until', {
+                teamName: view.byraRequest.teamName,
+                until: formatDateLong(view.byraRequest.testEndsAt),
+                date: formatDateLong(chargeFrom),
+              })
             : t('byra_request_note', { teamName: view.byraRequest.teamName })}
         </p>
       )}

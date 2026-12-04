@@ -2,7 +2,7 @@ import { requireAuth } from '@/lib/auth/require-auth'
 import { getByraMembership } from '@/lib/clients/fetch-client-overview'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import type { Logger } from '@/lib/logger'
-import { byraBillingConfigured } from './config'
+import { byraBillingConfigured, byraPaymentsPossible } from './config'
 
 export interface ByraManager {
   userId: string
@@ -13,15 +13,23 @@ export interface ByraManager {
 
 /**
  * The gate of every byrå billing route: a signed-in owner or admin of a byrå
- * team, on an installation where byrå billing is on. requireAuth() directly
- * (the sanctioned withRouteContext opt-out, MFA still enforced): the byrå
- * cockpit has no active-company context. The same people who create client
- * companies decide who pays for them.
+ * team. requireAuth() directly (the sanctioned withRouteContext opt-out, MFA
+ * still enforced): the byrå cockpit has no active-company context. The same
+ * people who create client companies decide who pays for them.
+ *
+ * Choosing for a company (`choose`) needs byrå billing on: the byrå price
+ * set. Managing what a byrå already pays for (stopping a company, changing
+ * the card) needs Stripe only, so it keeps working if the price is taken
+ * away later.
  */
-export async function requireByraManager(requestId: string, log: Logger): Promise<ByraManager | { response: Response }> {
+export async function requireByraManager(
+  requestId: string,
+  log: Logger,
+  options: { choose: boolean },
+): Promise<ByraManager | { response: Response }> {
   const auth = await requireAuth()
   if (auth.error) return { response: auth.error }
-  if (!byraBillingConfigured()) {
+  if (options.choose ? !byraBillingConfigured() : !byraPaymentsPossible()) {
     return {
       response: errorResponseFromCode('CONFLICT', log, {
         requestId,

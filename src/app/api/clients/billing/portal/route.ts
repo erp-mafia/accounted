@@ -21,7 +21,7 @@ const log = createLogger('api/clients/billing/portal')
 export async function POST(request: Request) {
   const requestId = `req_${crypto.randomUUID()}`
   try {
-    const gate = await requireByraManager(requestId, log)
+    const gate = await requireByraManager(requestId, log, { choose: false })
     if ('response' in gate) return gate.response
 
     const row = await readTeamSubscription(createServiceClient(), gate.teamId)
