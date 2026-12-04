@@ -94,7 +94,12 @@ describe('renderTitleMessage', () => {
   })
 
   it('names a momsperiod as formatPeriodLabel does, in both languages', () => {
-    for (const [type, period] of [['monthly', 10], ['quarterly', 3], ['yearly', 1]] as const) {
+    const periods = [
+      ...Array.from({ length: 12 }, (_, i) => ['monthly', i + 1] as const),
+      ...Array.from({ length: 4 }, (_, i) => ['quarterly', i + 1] as const),
+      ['yearly', 1] as const,
+    ]
+    for (const [type, period] of periods) {
       const title = periodTitle(type, 2026, period)
       expect(title.text).toBe(formatPeriodLabel(type, 2026, period))
       expect(renderTitleMessage(stored(title).title_i18n, translator('sv'), 'sv')).toBe(title.text)
