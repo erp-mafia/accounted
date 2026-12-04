@@ -11,6 +11,7 @@
  * still describe the document as the person has it in the form.
  */
 
+import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { netVat } from '@/lib/bookkeeping/gross-split'
 import { roundOre, sumOre } from '@/lib/money'
 import { statedVatTolerance } from '@/lib/vat/document-vat'
@@ -87,9 +88,9 @@ function asExtraction(
  * - a company that is not momsregistrerad deducts no moms, and nothing is
  *   split from a sats it does not book (rowsFromReading books its rows gross
  *   at 0 %);
- * - the document is not in kronor: Swedish moms on a receipt is in kronor,
- *   and a foreign seller's VAT at the same percentages is never Swedish
- *   ingående moms;
+ * - the document or the form is not in the ledger currency (kronor):
+ *   Swedish moms on a receipt is in kronor, and a foreign seller's VAT at the
+ *   same percentages is never Swedish ingående moms (isLedgerCurrency);
  * - the reading is in another currency than the form, has no lines at
  *   Swedish satser, or charges moms at fewer than two satser;
  * - the person changed the amount or the moms so that the rows no longer fit.
@@ -109,8 +110,10 @@ export function readingRowsPerRate(
   company: { vatRegistered: boolean },
 ): ReadingRateRow[] | null {
   if (!reading || !company.vatRegistered) return null
-  const currency = (reading.invoice?.currency || 'SEK').toUpperCase()
-  if (currency !== 'SEK' || figures.currency.toUpperCase() !== 'SEK') return null
+  if (!isLedgerCurrency(reading.invoice?.currency?.toUpperCase()) || !isLedgerCurrency(figures.currency.toUpperCase())) {
+    return null
+  }
+  const currency = figures.currency.toUpperCase()
   const amount = roundOre(figures.amount)
   const vat = roundOre(figures.vat)
   if (!(amount > 0) || vat < 0) return null
