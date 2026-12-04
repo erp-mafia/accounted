@@ -12329,16 +12329,16 @@ const WEBSHOP_ORDERS: Record<string, StructuredErrorEntry> = {
   WEBSHOP_ORDER_COUNTRY_UNKNOWN: {
     httpStatus: 422,
     message_sv:
-      'Ordern saknar leveransland, och butiken har valt konton för försäljning utanför Sverige, så massbokföringen kan inte avgöra vilka konton som gäller. Bokför ordern enskilt och granska raderna. Saknar alla ordrar land delar butiken inte adresser med appen: kontrollera Shopify-panelen under Inställningar > Kopplingar > Shopify.',
+      'Ordern saknar leveransland, och butiken har valt konton för försäljning utanför Sverige, så massbokföringen kan inte avgöra vilka konton som gäller. Bokför ordern enskilt och granska raderna. En WooCommerce-order som hämtades innan leveranslandet lästes in får det när du hämtar äldre ordrar igen under Inställningar > Kopplingar > WooCommerce. Saknar alla Shopify-ordrar land delar butiken inte adresser med appen: kontrollera Shopify-panelen under Inställningar > Kopplingar > Shopify.',
     message_en:
-      'The order has no destination country and the store has chosen accounts for sales outside Sweden, so bulk booking cannot tell which accounts apply. Book the order individually and review the lines. If every order lacks a country, the store does not share addresses with the app: check the Shopify panel under Settings > Connections > Shopify.',
+      'The order has no destination country and the store has chosen accounts for sales outside Sweden, so bulk booking cannot tell which accounts apply. Book the order individually and review the lines. A WooCommerce order fetched before the destination country was read gets it when you fetch older orders again under Settings > Connections > WooCommerce. If every Shopify order lacks a country, the store does not share addresses with the app: check the Shopify panel under Settings > Connections > Shopify.',
   },
   WEBSHOP_ORDER_COUNTRY_NOT_ROUTED: {
     httpStatus: 422,
     message_sv:
-      'Ordern skickas till ett land utanför Sverige som saknar kontoval för sin momssats, så massbokföringen skulle bokföra den som svensk försäljning. Välj konton för landet under Inställningar > Kopplingar > Shopify, eller bokför ordern enskilt.',
+      'Ordern skickas till ett land utanför Sverige som saknar kontoval för sin momssats, så massbokföringen skulle bokföra den som svensk försäljning. Välj konton för landet hos butiken under Inställningar > Kopplingar, eller bokför ordern enskilt.',
     message_en:
-      'The order ships to a country outside Sweden that has no account choice for its VAT rate, so bulk booking would book it as a Swedish sale. Choose accounts for the country under Settings > Connections > Shopify, or book the order individually.',
+      'The order ships to a country outside Sweden that has no account choice for its VAT rate, so bulk booking would book it as a Swedish sale. Choose accounts for the country on the store under Settings > Connections, or book the order individually.',
   },
   WEBSHOP_COUNTRY_RULES_INVALID: {
     httpStatus: 400,
@@ -12357,9 +12357,9 @@ const WEBSHOP_ORDERS: Record<string, StructuredErrorEntry> = {
   WEBSHOP_ORDER_ZERO_RATE_CONTEXT_MISMATCH: {
     httpStatus: 422,
     message_sv:
-      'Ordern har en momsfri del men faktureringslandet stämmer inte med det valda 0 %-kontot (export- eller EU-konto). Kontrollen bygger på faktureringsadressen, inte leveransadressen: går varorna till ett annat land kan kontot ändå vara rätt. Bokför ordern enskilt och bekräfta kontot för ruta 35-42.',
+      'Ordern har en momsfri del men orderns land stämmer inte med det valda 0 %-kontot (export- eller EU-konto). Landet är leveranslandet, eller faktureringslandet för en order utan frakt och för en WooCommerce-order som hämtades innan leveranslandet lästes in: går varorna till ett annat land kan kontot ändå vara rätt. Bokför ordern enskilt och bekräfta kontot för ruta 35-42.',
     message_en:
-      'The order has a 0 % part but the billing country does not match the chosen 0 % account (export or EU account). The check uses the billing address, not the delivery address: if the goods ship to another country the account may still be right. Book the order individually and confirm the account for the right box (ruta 35-42).',
+      'The order has a 0 % part but the order\'s country does not match the chosen 0 % account (export or EU account). The country is the destination, or the billing country for an order without shipping and for a WooCommerce order fetched before the destination country was read: if the goods ship to another country the account may still be right. Book the order individually and confirm the account for the right box (ruta 35-42).',
   },
   WEBSHOP_ORDER_REVENUE_ACCOUNT_UNKNOWN: {
     httpStatus: 422,

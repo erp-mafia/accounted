@@ -1084,11 +1084,12 @@ describe('POST /api/webshop-orders/bulk-book', () => {
         customer_country: 'SE',
       })
       expect(body.data.results[0].error?.message).toContain('ruta 35-42')
-      // The check keys on the billing country only; the copy must say so and
-      // must not assert that the account is wrong (a Swedish-billed order
-      // shipped outside the EU is a legitimate ruta 36 export).
+      // The check keys on the order's country, which on some rows is the
+      // billing country; the copy must say which and must not assert that
+      // the account is wrong (a Swedish-billed order shipped outside the EU
+      // is a legitimate ruta 36 export).
       expect(body.data.results[0].error?.message).toContain('faktureringslandet')
-      expect(body.data.results[0].error?.message).toContain('leveransadressen')
+      expect(body.data.results[0].error?.message).toContain('leveranslandet')
       expect(body.data.results[0].error?.message).not.toContain('välj rätt konto')
       expect(mockCreateDraftEntry).not.toHaveBeenCalled()
     })
@@ -1359,7 +1360,7 @@ describe('POST /api/webshop-orders/bulk-book', () => {
       expect(body.data.failed_count).toBe(1)
       expect(body.data.results[0].error?.code).toBe('WEBSHOP_ORDER_COUNTRY_NOT_ROUTED')
       expect(body.data.results[0].error?.details).toEqual({ customer_country: 'DK', rates: [25] })
-      expect(body.data.results[0].error?.message).toContain('Inställningar > Kopplingar > Shopify')
+      expect(body.data.results[0].error?.message).toContain('Inställningar > Kopplingar')
       expect(mockCreateDraftEntry).not.toHaveBeenCalled()
     })
 

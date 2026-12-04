@@ -179,6 +179,7 @@ type DerivationRow = Pick<
   | 'payment_method'
   | 'is_paid'
   | 'customer_country'
+  | 'customer_country_taxed'
   | 'ships_nothing'
   | 'status'
   | 'refunded_total'
@@ -199,6 +200,7 @@ function derivationFingerprint(row: DerivationRow): string {
     row.payment_method,
     row.is_paid,
     row.customer_country,
+    row.customer_country_taxed ?? false,
     row.ships_nothing ?? false,
     // The store's cancel is a guard input, not a line input: only whether
     // it refuses the order counts, so a status that moves on does not.
@@ -629,7 +631,7 @@ export async function bookWebshopDay(
   const derivedFrom = new Map(included.map(({ order }) => [order.id, derivationFingerprint(order)]))
   const { data: claimedRows, error: verifyError } = await supabase
     .from('webshop_orders')
-    .select('id, row_type, currency, total, total_tax, total_sek, exchange_rate, vat_breakdown, paid_date, order_date, payment_method, is_paid, customer_country, ships_nothing, status, refunded_total')
+    .select('id, row_type, currency, total, total_tax, total_sek, exchange_rate, vat_breakdown, paid_date, order_date, payment_method, is_paid, customer_country, customer_country_taxed, ships_nothing, status, refunded_total')
     .eq('company_id', companyId)
     .eq('journal_entry_id', draft.id)
   const changed = ((claimedRows ?? []) as unknown as DerivationRow[])

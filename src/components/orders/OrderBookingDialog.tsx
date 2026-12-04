@@ -233,7 +233,7 @@ export default function OrderBookingDialog({
               const warnings = resolveBookingWarnings(order, storeSettings)
               if (warnings.length > 0) {
                 return (
-                  <p className="attn text-xs">{t(`warning_${warnings[0]}`)}</p>
+                  <p className="attn text-xs">{t(`warning_${warnings[0]}`, { platform: order.platform })}</p>
                 )
               }
               if (resolved.invoiceMode && !isRefund) {

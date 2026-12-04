@@ -126,7 +126,7 @@ function orderOut(order: WebshopOrder, released: boolean): z.infer<typeof OrderS
 }
 
 const COUNTRY_PITFALL =
-  'customer_country is ISO 3166-1 alpha-2. Shopify stores the shipping (destination) country, or the billing country when nothing on the order ships (digital products, services); WooCommerce the billing country. It is null for a Shopify local pickup or when the store withholds addresses.'
+  'customer_country is ISO 3166-1 alpha-2, the country the sale is taxed in. Shopify and WooCommerce store the shipping (destination) country, or the billing country when nothing on the order ships (Shopify: digital products, services; WooCommerce: an order without a shipping line). It is null for a local pickup or when a Shopify store withholds addresses. A WooCommerce row synced before the sync read the shipping address holds the billing country until the order is fetched again.'
 
 const EXAMPLE_ORDER = {
   webshop_order_id: '3f2a…',
@@ -209,7 +209,7 @@ export const webshopOrdersList = defineOperation({
     name: 'gnubok_list_webshop_orders',
     title: 'List Webshop Orders (Shopify, WooCommerce)',
     description:
-      'Synced webshop order and refund rows (Shopify, WooCommerce, Zettle): amounts, VAT per rate, country (Shopify: destination), payment method and booking status. Filter by booked/unbooked, platform, date and country.',
+      'Synced webshop order and refund rows (Shopify, WooCommerce, Zettle): amounts, VAT per rate, country (Shopify, WooCommerce: destination), payment method and booking status. Filter by booked/unbooked, platform, date and country.',
     // The words an agent searched for synced shop orders and found nothing
     // (crm#1931) are here too: keywords are matched, never listed.
     keywords: [
@@ -252,7 +252,7 @@ export const webshopOrdersGet = defineOperation({
     doNotUseFor: 'Listing orders (GET /webshop-orders) or booking (POST /webshop-orders/{orderId}/book).',
     pitfalls: [
       COUNTRY_PITFALL,
-      'For a Shopify order shipped outside Sweden the suggested lines use the store\'s accounts for that country and VAT rate when the store has set them (Settings > Connections > Shopify), e.g. 3106/2670 for OSS; an order shipped to Sweden uses the store\'s own sales account for Sweden when it has set one. Otherwise they use Swedish accounts (3001-3004, 2611-2631): for an OSS, export or VOEC sale choose the accounts yourself. The account choice is the caller\'s.',
+      'For a Shopify or WooCommerce order shipped outside Sweden the suggested lines use the store\'s accounts for that country and VAT rate when the store has set them (Settings > Connections, the store\'s panel), e.g. 3106/2670 for OSS; an order shipped to Sweden uses the store\'s own sales account for Sweden when it has set one. Otherwise they use Swedish accounts (3001-3004, 2611-2631): for an OSS, export or VOEC sale choose the accounts yourself. The account choice is the caller\'s.',
       'suggestion.lines is null while a non-SEK order has no exchange rate; booking resolves the rate once more and refuses with WEBSHOP_ORDER_FX_UNRESOLVED if it still cannot.',
     ],
     example: {
@@ -297,7 +297,7 @@ export const webshopOrdersGet = defineOperation({
     name: 'gnubok_get_webshop_order',
     title: 'Get Webshop Order',
     description:
-      'One webshop order: line items, VAT per rate, country (Shopify: destination), and the booking the Orders page would prefill (date, period, lines on Swedish accounts) with warnings, e.g. a country outside Sweden, or vat_breakdown_gap for a gap no single VAT rate fits.',
+      'One webshop order: line items, VAT per rate, country (Shopify, WooCommerce: destination), and the booking the Orders page would prefill (date, period, lines on Swedish accounts) with warnings, e.g. a country outside Sweden, or vat_breakdown_gap for a gap no single VAT rate fits.',
     keywords: [
       'webshop', 'webbshop', 'order', 'orderrader', 'orderdetaljer', 'order details', 'orderunderlag', 'ordernummer',
       'shopify', 'woocommerce', 'kontering order', 'oss', 'voec', 'leveransland',
@@ -616,7 +616,7 @@ export const webshopOrdersOssUnderlag = defineOperation({
   docs: {
     summary: 'Underlag for the OSS declaration (unionsordningen): a quarter\'s sales to consumers in other EU countries, per country and VAT rate, in euro.',
     description:
-      'Adds up what is booked on the OSS accounts (VAT code oss, the OSS output VAT account, accounts a Shopify country rule names for OSS, and 26xx accounts that name an OSS country) in a calendar quarter: per country and VAT rate the sales without VAT and the VAT, in euro at the ECB rate for the last day of the quarter (the next publication day when the ECB published none) and in kronor as booked. A verifikat that books a webshop order takes country and rate from the order. One that books no order takes them from its accounts, when the sales account names a country and a rate (accounts.oss-countries): the VAT follows the sales it is booked with. Refunds of an earlier quarter\'s orders, and stornos and rättelser of an earlier quarter\'s verifikat, are corrections of that quarter (country, quarter, VAT). unaccounted lists the verifikat with neither an order nor a country on their accounts: they count in ledger_vat_sek but in no row or total. accounts lists the OSS accounts that name a country, those a verifikat waits for (blocks_vouchers) and what their names suggest. warnings names what is missing or needs a look. Read-only; nothing is filed.',
+      'Adds up what is booked on the OSS accounts (VAT code oss, the OSS output VAT account, accounts a store\'s country rule names for OSS, and 26xx accounts that name an OSS country) in a calendar quarter: per country and VAT rate the sales without VAT and the VAT, in euro at the ECB rate for the last day of the quarter (the next publication day when the ECB published none) and in kronor as booked. A verifikat that books a webshop order takes country and rate from the order. One that books no order takes them from its accounts, when the sales account names a country and a rate (accounts.oss-countries): the VAT follows the sales it is booked with. Refunds of an earlier quarter\'s orders, and stornos and rättelser of an earlier quarter\'s verifikat, are corrections of that quarter (country, quarter, VAT). unaccounted lists the verifikat with neither an order nor a country on their accounts: they count in ledger_vat_sek but in no row or total. accounts lists the OSS accounts that name a country, those a verifikat waits for (blocks_vouchers) and what their names suggest. warnings names what is missing or needs a look. Read-only; nothing is filed.',
     useWhen: 'Before filing the quarterly OSS declaration in Skatteverket\'s e-tjänst, or to check what the OSS accounts hold per country.',
     doNotUseFor: 'The Swedish momsdeklaration (OSS sales are outside it), EU sales taxed in Sweden below the distance-selling threshold, or invoices (they carry Swedish VAT only).',
     pitfalls: [

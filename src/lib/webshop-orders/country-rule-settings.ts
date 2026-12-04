@@ -8,6 +8,7 @@ import {
   COUNTRY_PRESET_ACCOUNTS,
   OSS_REVENUE_ACCOUNT,
   servicesRevenueAccountOf,
+  takesCountryRules,
 } from './country-routing'
 import {
   countryRuleProblems,
@@ -40,7 +41,8 @@ export type PrepareCountryRulesOutcome =
  *   too, but only when the company has never booked on it
  *   (unusedPresetOssAccount).
  *
- * Shopify only: WooCommerce rows store the billing country.
+ * Shopify and WooCommerce stores only (takesCountryRules): the other
+ * platforms' rows do not carry the country the sale is taxed in.
  */
 export async function prepareCountryRules(
   supabase: SupabaseClient,
@@ -50,7 +52,7 @@ export async function prepareCountryRules(
   rules: readonly WebshopCountryAccountRule[],
   log: Logger,
 ): Promise<PrepareCountryRulesOutcome> {
-  if (rules.length > 0 && platform !== 'shopify') {
+  if (rules.length > 0 && !takesCountryRules(platform)) {
     return {
       ok: false,
       kind: 'invalid',

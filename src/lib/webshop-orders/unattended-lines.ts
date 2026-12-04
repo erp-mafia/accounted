@@ -121,9 +121,10 @@ export async function deriveUnattendedOrderLines(
     }
   }
 
-  // No destination country on a Shopify order whose store has country rules
-  // (withheld addresses, local pickup, rows synced before the country was
-  // stored). The store sells abroad, so the missing country is unknown, not
+  // No known destination on an order whose store has country rules for
+  // abroad (withheld addresses, local pickup, rows synced before the country
+  // was stored, a WooCommerce row synced before the sync read the shipping
+  // address). The store sells abroad, so the missing country is unknown, not
   // Sweden: booking it on 3001/2611 would be a guess.
   if (routing.destinationUnknown) {
     return { ok: false, code: 'WEBSHOP_ORDER_COUNTRY_UNKNOWN' }

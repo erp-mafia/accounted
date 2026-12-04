@@ -7,7 +7,8 @@ import { prepareCountryRules } from '@/lib/webshop-orders/country-rule-settings'
 
 /**
  * Per-store booking settings (webshop_store_settings): the payment-method ->
- * account mapping and, for Shopify, the accounts per destination country.
+ * account mapping and, for Shopify and WooCommerce, the accounts per
+ * destination country.
  * Both only shape the booking prefill and the bulk sweep; nothing here
  * auto-books.
  */
