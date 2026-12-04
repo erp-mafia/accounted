@@ -980,7 +980,13 @@ export function InvoicePDF({ invoice, customer, items, company, originalInvoiceN
                     is the unit price (ML 17 kap 24 § p.9). The cells stay
                     so the columns line up. */}
                 <Text style={styles.colQty}>
-                  {printsAmountOnly(item) ? ' ' : `${formatPdfQuantity(item.quantity, lang)} ${unitLabel(item.unit, lang, item.quantity)}`}
+                  {printsAmountOnly(item) ? (
+                    ' '
+                  ) : (
+                    <>
+                      {formatPdfQuantity(item.quantity, lang)} {unitLabel(item.unit, lang, item.quantity)}
+                    </>
+                  )}
                 </Text>
                 {!isDeliveryNote && (
                   <Text style={styles.colPrice}>{printsAmountOnly(item) ? ' ' : formatPdfAmount(item.unit_price, lang)}</Text>

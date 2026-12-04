@@ -54,6 +54,8 @@ describe('company_settings.invoice_show_project (pg)', () => {
       client.query(`UPDATE public.company_settings SET invoice_show_project = false WHERE company_id = $1`, [companyId]),
     )
     expect(foreign.rowCount).toBe(0)
-    expect(await showProjectOf(companyId)).toBe(true)
+    // withUserContext rolls its transaction back: the member's write above is
+    // proven by its RETURNING, and nothing is left behind.
+    expect(await showProjectOf(companyId)).toBe(false)
   })
 })
