@@ -268,6 +268,8 @@ const CUSTOMER_INVOICES: PackageDoors = {
     'POST /api/customers/merge/undo',
     'DELETE /api/customers/:id',
     'PATCH /api/customers/:id',
+    'POST /api/customers/:id/archive',
+    'DELETE /api/customers/:id/archive',
     'PATCH /api/customers/:id/collections-exclusion',
     'PATCH /api/customers/:id/reminders-exclusion',
     'DELETE /api/invoices/:id',

@@ -5,6 +5,7 @@ import { normalizeCounterpartyName } from '@/lib/bookkeeping/counterparty-templa
 import { isPaymentText, merchantKey, merchantLabel } from './merchant-key'
 import { CLUSTER_LABELS, type ClusterId, type CompanyGraph, type GraphLink, type GraphNode } from './types'
 import { NOT_STRUCTURED_MIME_FILTER } from '@/lib/documents/read/types'
+import { CORPORATE_DOC_TYPES } from '@/lib/documents/classify/taxonomy'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
 
@@ -86,7 +87,7 @@ const AUTHORITY_DOC_TYPES: Record<string, 'bolagsverket' | 'skatteverket'> = {
   'filing.bolagsverket': 'bolagsverket',
   'decision.skatteverket': 'skatteverket',
 }
-const CORPORATE = new Set(['minutes.board', 'minutes.agm', 'share_subscription_list', 'annual_report'])
+const CORPORATE = new Set<string>(CORPORATE_DOC_TYPES)
 const RECEIPTS = new Set(['receipt', 'supplier_invoice', 'credit_note', 'customer_invoice'])
 const STATEMENTS = new Set(['bank_statement', 'tax_account_statement'])
 const GROUP_LABELS: Record<string, string> = {
