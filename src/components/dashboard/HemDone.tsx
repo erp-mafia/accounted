@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/badge'
 import { dayKindOf, mergeLatest } from './need-model'
 import { formatDate } from '@/lib/utils'
 import { ProposalNumber } from '@/components/pending-operations/ProposalNumber'
+import { useProposalTitle } from '@/components/pending-operations/proposal-title'
 import type { PendingOperation } from '@/types'
 
 /**
@@ -46,6 +47,7 @@ const timeOf = (iso: string) => new Date(iso).toLocaleTimeString('sv-SE', { hour
 export function HemDone() {
   const t = useTranslations('hem')
   const tPending = useTranslations('pending')
+  const proposalTitle = useProposalTitle()
   const locale = useLocale()
   const [state, setState] = useState<
     { status: 'loading' } | { status: 'error' } | { status: 'ready'; rows: Row[]; total: number | null; today: string }
@@ -152,7 +154,7 @@ export function HemDone() {
                   <span className="w-12 shrink-0 text-xs tabular-nums text-muted-foreground">{timeOf(whenOf(row))}</span>
                   <ProposalNumber op={row} className="text-xs" />
                   <span className="min-w-0 flex-1 truncate text-[13px] text-strong" data-ph-mask="">
-                    {row.title}
+                    {proposalTitle(row)}
                   </span>
                   {/* Approved is the normal outcome and reads as plain text; anything else is the exception and gets the chip. */}
                   {row.status === 'committed' ? (

@@ -29,8 +29,20 @@ import {
 } from '@/lib/modules/obligations'
 import type { SwitchablePackageId } from '@/lib/modules/profiles'
 import { getModule } from '@/lib/modules/resolve'
+import { getPackage } from '@/lib/modules/packages'
 import { SWITCHABLE_PACKAGE_IDS } from '@/lib/suggestions/package-switch'
 import { defineOperation, type OperationContext, type OperationOutcome } from './types'
+import { stagedTitle, localizedValue } from '@/lib/pending-operations/staged-title'
+
+/**
+ * The package a staged switch names in its title: the Swedish name the dry
+ * run read, with the package's English name beside it for the queue.
+ */
+function packageTitleName(preview: Record<string, unknown> | undefined) {
+  if (typeof preview?.package !== 'string') return stagedTitle('the_package')`paketet`
+  const pkg = typeof preview.package_id === 'string' ? getPackage(preview.package_id) : undefined
+  return pkg && pkg.nameSv === preview.package ? localizedValue(pkg.nameSv, pkg.name) : preview.package
+}
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 const V1_PATH = '/api/v1/companies/:companyId/packages'
@@ -239,7 +251,7 @@ export const packagesEnable = defineOperation({
     keywords: ['slå på', 'aktivera', 'paket', 'anpassa', 'package_off'],
     stage: {
       pendingType: 'enable_package',
-      title: (_input, preview) => `Slå på ${typeof preview?.package === 'string' ? preview.package : 'paketet'}`,
+      title: (_input, preview) => stagedTitle('enable_package')`Slå på ${packageTitleName(preview)}`,
       preview: (_input, preview) => ({ package: preview.package, change: preview.change }),
     },
   },
@@ -309,7 +321,7 @@ export const packagesDisable = defineOperation({
     keywords: ['stäng av', 'dölj', 'avveckla', 'paket', 'anpassa'],
     stage: {
       pendingType: 'disable_package',
-      title: (_input, preview) => `Stäng av ${typeof preview?.package === 'string' ? preview.package : 'paketet'}`,
+      title: (_input, preview) => stagedTitle('disable_package')`Stäng av ${packageTitleName(preview)}`,
       preview: (_input, preview) => ({
         package: preview.package,
         change: preview.change,

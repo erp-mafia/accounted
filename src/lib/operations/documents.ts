@@ -49,6 +49,7 @@ import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { createServiceClient } from '@/lib/supabase/server'
 import { requireCompanyWriter } from './access'
 import { defineOperation } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -403,7 +404,7 @@ export const documentsDelete = defineOperation({
     description:
       'Stage deleting an uploaded document and its file. Refused while a verifikat (BFL 7 kap 2 §), supplier invoice, utlägg, booked inbox item or bank transaction holds it. Use for duplicates or wrong uploads only; cannot be undone.',
     keywords: ['ta bort underlag', 'radera dokument', 'ta bort kvitto', 'dubblett underlag', 'fel uppladdning'],
-    stage: { pendingType: 'delete_document', title: () => 'Ta bort underlag' },
+    stage: { pendingType: 'delete_document', title: () => stagedTitle('delete_document')`Ta bort underlag` },
   },
   run: async (ctx, { document_id }, { dryRun }) => {
     const outcome = await removeDocument(ctx, document_id, { dryRun })
@@ -485,7 +486,7 @@ export const documentsSetType = defineOperation({
     ],
     stage: {
       pendingType: 'set_document_type',
-      title: (_input, preview) => `Ändra dokumenttyp: ${String(preview?.file_name ?? '')} (${String(preview?.new_type ?? '')})`,
+      title: (_input, preview) => stagedTitle('set_document_type')`Ändra dokumenttyp: ${String(preview?.file_name ?? '')} (${String(preview?.new_type ?? '')})`,
     },
   },
   run: async (ctx, { document_id, doc_type }, { dryRun }) => {
@@ -644,7 +645,7 @@ export const transactionsAttachDocument = defineOperation({
     stage: {
       pendingType: 'attach_document_to_transaction',
       title: (input, preview = {}) =>
-        `Koppla bilaga: ${preview.document_file_name} → ${preview.transaction_description || input.transaction_id}`,
+        stagedTitle('attach_document_to_transaction')`Koppla bilaga: ${preview.document_file_name} → ${preview.transaction_description || input.transaction_id}`,
       // AttachDocumentPreview's shape: both sides of the pairing, and what
       // it replaces or joins. A pinned document that is räkenskapsinformation
       // is never replaced: the new one is added beside it on the verifikat
@@ -757,7 +758,7 @@ export const transactionsDetachDocument = defineOperation({
     description:
       'Stage taking the pinned document off an unbooked bank transaction (a wrong receipt). Releases the matched inbox item too. Refused once the document is linked to a verifikat; the document stays in the archive.',
     keywords: ['ta bort underlag från transaktion', 'koppla bort kvitto', 'fel kvitto', 'lossa underlag'],
-    stage: { pendingType: 'detach_document_from_transaction', title: () => 'Koppla bort underlag från transaktion' },
+    stage: { pendingType: 'detach_document_from_transaction', title: () => stagedTitle('detach_document_from_transaction')`Koppla bort underlag från transaktion` },
   },
   run: (ctx, { transaction_id }, { dryRun }) => detachDocumentFromTransaction(ctx, transaction_id, { dryRun }),
 })
@@ -884,8 +885,8 @@ export const documentsStrikeLink = defineOperation({
       pendingType: 'strike_document_link',
       title: (_input, preview) =>
         preview
-          ? `Stryk underlag på ${verifikatName(preview.struck_on)}, kopia till ${verifikatName(preview.copy_to)}`
-          : 'Stryk felkopplat underlag',
+          ? stagedTitle('strike_document_link')`Stryk underlag på ${verifikatName(preview.struck_on)}, kopia till ${verifikatName(preview.copy_to)}`
+          : stagedTitle('strike_document_link_unknown')`Stryk felkopplat underlag`,
       // The approval strikes the link on the verifikat the card named, or
       // nothing: a correction approved meanwhile carries the document on to
       // the correction (relink_documents_to_correction).

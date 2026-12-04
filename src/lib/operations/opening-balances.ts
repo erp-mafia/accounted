@@ -28,6 +28,7 @@ import type { OpeningBalanceLine } from '@/lib/import/opening-balance/execute-he
 import { accountNumberSchema } from '@/lib/invariants/zod'
 import { roundOre } from '@/lib/money'
 import { defineOperation } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -166,7 +167,7 @@ export const openingBalancesSetManual = defineOperation({
     description:
       'Stage the first ingående balanser of a year from explicit lines (class 1-2, balanced), for a company new to Accounted without SIE. Refused if the year already has an IB. For a year closed here use gnubok_set_opening_balances.',
     keywords: ['ingående balans', 'ingående balanser', 'ib', 'öppningsbalans', 'startbalans', 'flytta från annat system', 'balansräkning förra året'],
-    stage: { pendingType: 'set_opening_balances_manual', title: () => 'Bokför ingående balanser' },
+    stage: { pendingType: 'set_opening_balances_manual', title: () => stagedTitle('set_opening_balances_manual')`Bokför ingående balanser` },
   },
   run: (ctx, input, { dryRun }) =>
     setOpeningBalances(
@@ -270,7 +271,7 @@ export const openingBalancesCorrect = defineOperation({
     description:
       'Stage an IB correction by storno: book the complete corrected ingående balanser, reverse the old IB verifikat, relink the year. Optional cascade to later years. Open, unlocked year without bokslut only.',
     keywords: ['rätta ingående balans', 'korrigera ingående balans', 'fel ingående balans', 'ändra ib', 'storno ib'],
-    stage: { pendingType: 'correct_opening_balances', title: () => 'Rätta ingående balanser' },
+    stage: { pendingType: 'correct_opening_balances', title: () => stagedTitle('correct_opening_balances')`Rätta ingående balanser` },
   },
   run: (ctx, input, { dryRun }) =>
     correctOpeningBalances(
@@ -505,7 +506,7 @@ export const openingBalancesSplitPerProject = defineOperation({
     keywords: ['dela upp ingående balans per projekt', 'ib per projekt', 'projektsaldon nytt år', 'föra över projektsaldon'],
     stage: {
       pendingType: 'split_opening_balances_per_project',
-      title: () => 'Dela upp ingående balanser per projekt',
+      title: () => stagedTitle('split_opening_balances_per_project')`Dela upp ingående balanser per projekt`,
       // The approver saw this split: the commit must apply the same one.
       pinParams: (input, preview) =>
         typeof preview.fingerprint === 'string' ? { ...input, expected_fingerprint: preview.fingerprint } : input,

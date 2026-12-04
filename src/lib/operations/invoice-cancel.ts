@@ -14,6 +14,7 @@ import { cancelQuoteOrProforma } from '@/lib/invoices/cancel-quote-or-proforma'
 import { dbError } from '@/lib/errors/db-error'
 import type { Invoice } from '@/types'
 import { defineOperation } from './types'
+import { stagedTitle, type StagedTitle } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -29,12 +30,13 @@ const CancelledDocument = z.object({
 })
 
 /** What the approver sees: "Makulera offert OF-007". Parts the preview lacks are left out. */
-export function cancelQuoteOrProformaTitle(preview?: Record<string, unknown>): string {
-  const noun = preview?.document_type === 'proforma' ? 'proformafaktura' : 'offert'
+export function cancelQuoteOrProformaTitle(preview?: Record<string, unknown>): StagedTitle {
   const number = typeof preview?.invoice_number === 'string' && preview.invoice_number.trim()
     ? ` ${preview.invoice_number.trim()}`
     : ''
-  return `Makulera ${noun}${number}`
+  return preview?.document_type === 'proforma'
+    ? stagedTitle('cancel_proforma')`Makulera proformafaktura${number}`
+    : stagedTitle('cancel_quote')`Makulera offert${number}`
 }
 
 export const invoicesCancel = defineOperation({

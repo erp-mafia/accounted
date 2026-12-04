@@ -19,6 +19,7 @@ import {
 import { isoDateSchema } from '@/lib/invariants/zod'
 import type { FiscalPeriod as FiscalPeriodRow } from '@/types'
 import { defineOperation, type OperationOutcome } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const FiscalPeriod = z.object({
   id: z.string().uuid(),
@@ -134,7 +135,7 @@ export const fiscalPeriodsCreate = defineOperation({
     description:
       'Stage a new räkenskapsår. It must continue the chain: start the day after the latest year ends (or end the day before the earliest when backfilling), max 18 months, month-end end date. An open prior year does not block.',
     keywords: ['räkenskapsår', 'nytt räkenskapsår', 'skapa räkenskapsår', 'bokföringsår', 'nytt år', 'brutet räkenskapsår'],
-    stage: { pendingType: 'create_fiscal_period', title: (input) => `Nytt räkenskapsår: ${String(input.name)}` },
+    stage: { pendingType: 'create_fiscal_period', title: (input) => stagedTitle('create_fiscal_period')`Nytt räkenskapsår: ${String(input.name)}` },
   },
   run: async (ctx, input, { dryRun }) => {
     const outcome = await createFiscalPeriod(ctx, input, { dryRun })
@@ -202,7 +203,7 @@ export const fiscalPeriodsUpdate = defineOperation({
     description:
       'Stage a rename or re-date of an open, unlocked räkenskapsår. Dates may move while every verifikat stays inside them; the name can always change.',
     keywords: ['ändra räkenskapsår', 'byt namn räkenskapsår', 'förläng räkenskapsår', 'förkorta räkenskapsår'],
-    stage: { pendingType: 'update_fiscal_period', title: () => 'Ändra räkenskapsår' },
+    stage: { pendingType: 'update_fiscal_period', title: () => stagedTitle('update_fiscal_period')`Ändra räkenskapsår` },
   },
   run: async (ctx, { fiscal_period_id, ...changes }, { dryRun }) =>
     publicOutcome(await updateFiscalPeriod(ctx, fiscal_period_id, changes, { dryRun })),
@@ -248,7 +249,7 @@ export const fiscalPeriodsUnlock = defineOperation({
     stage: {
       pendingType: 'unlock_period',
       title: (_input, preview = {}) =>
-        `Lås upp period: ${preview.name} (${preview.period_start} till ${preview.period_end})`,
+        stagedTitle('unlock_period')`Lås upp period: ${preview.name} (${preview.period_start} till ${preview.period_end})`,
       preview: (_input, preview) => ({
         period_name: preview.name,
         period_start: preview.period_start,
@@ -328,7 +329,7 @@ export const fiscalPeriodsCloseExternal = defineOperation({
     description:
       'Stage klarmarkera: mark a migrated räkenskapsår as closed in the previous system (closes and locks it, no closing entry here). Only for imported years that have ended; a year bookkept here needs gnubok_run_year_end.',
     keywords: ['klarmarkera', 'avslutat i tidigare program', 'stäng importerat år', 'migrerat räkenskapsår'],
-    stage: { pendingType: 'close_fiscal_period_external', title: () => 'Klarmarkera räkenskapsår' },
+    stage: { pendingType: 'close_fiscal_period_external', title: () => stagedTitle('close_fiscal_period_external')`Klarmarkera räkenskapsår` },
   },
   run: async (ctx, { fiscal_period_id }, { dryRun }) =>
     publicOutcome(await closeFiscalPeriodExternally(ctx, fiscal_period_id, { dryRun })),
@@ -372,7 +373,7 @@ export const fiscalPeriodsReopenExternal = defineOperation({
     description:
       'Stage undoing klarmarkera: reopen and unlock a räkenskapsår that was marked closed in the previous system. Refused for a year closed by a year-end run in Accounted.',
     keywords: ['ångra klarmarkera', 'öppna räkenskapsår', 'återöppna importerat år'],
-    stage: { pendingType: 'reopen_fiscal_period_external', title: () => 'Öppna klarmarkerat räkenskapsår' },
+    stage: { pendingType: 'reopen_fiscal_period_external', title: () => stagedTitle('reopen_fiscal_period_external')`Öppna klarmarkerat räkenskapsår` },
   },
   run: async (ctx, { fiscal_period_id }, { dryRun }) =>
     publicOutcome(await reopenExternallyClosedFiscalPeriod(ctx, fiscal_period_id, { dryRun })),
@@ -415,7 +416,7 @@ export const fiscalPeriodsDelete = defineOperation({
     stage: {
       pendingType: 'delete_fiscal_period',
       title: (_input, preview = {}) =>
-        `Ta bort tomt räkenskapsår: ${preview.name} (${preview.period_start} till ${preview.period_end})`,
+        stagedTitle('delete_fiscal_period')`Ta bort tomt räkenskapsår: ${preview.name} (${preview.period_start} till ${preview.period_end})`,
     },
   },
   run: async (ctx, { fiscal_period_id }, { dryRun }) =>

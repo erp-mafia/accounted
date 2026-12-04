@@ -37,6 +37,7 @@ import type { z } from 'zod'
 import type { ApiKeyScope } from '@/lib/auth/api-keys'
 import type { StructuredErrorRemediation } from '@/lib/errors/structured-errors'
 import type { Logger } from '@/lib/logger'
+import type { StagedTitle } from '@/lib/pending-operations/staged-title'
 import type { PendingOperationType } from '@/types'
 
 export type OperationHttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
@@ -198,11 +199,13 @@ export interface OperationMcpBinding {
   stage?: {
     pendingType: PendingOperationType
     /**
-     * The one-line title the approver sees, in Swedish. `preview` is the dry
-     * run's preview the operation is staged with, for a title that names what
-     * the input only points at (the invoice number behind an id).
+     * The one-line title the approver sees, written in Swedish with the
+     * stagedTitle tag so the queue can say it in the approver's language
+     * (lib/pending-operations/staged-title.ts). `preview` is the dry run's
+     * preview the operation is staged with, for a title that names what the
+     * input only points at (the invoice number behind an id).
      */
-    title: (input: Record<string, unknown>, preview?: Record<string, unknown>) => string
+    title: (input: Record<string, unknown>, preview?: Record<string, unknown>) => StagedTitle
     /**
      * For a pending type that existed before its operation did: rewrites
      * params staged in the old shape into the operation's input, so a row

@@ -51,6 +51,7 @@ import {
 } from './review-model'
 import { useRowsUnderlag } from './use-rows-underlag'
 import { REJECTION_CATEGORY_LABELS, rejectionCategoryLabel } from './vocabulary'
+import { useProposalTitle } from './proposal-title'
 
 const SECTION_TITLE_CLASS = 'text-[15px] font-medium text-strong'
 const SLOT_LABEL_CLASS = 'mb-1 text-xs font-medium text-muted-foreground'
@@ -311,6 +312,7 @@ export function ReviewUnderlag({
  */
 export function ReviewProposal({ op }: { op: PendingOperation }) {
   const t = useTranslations('pending')
+  const proposalTitle = useProposalTitle()
   const posts = stagedPostingLines(op.preview_data).length > 0
   const { reason, note } = reviewReason(op)
   const missing = missingFields(op).map((label) => factLabelText(label, t))
@@ -323,7 +325,7 @@ export function ReviewProposal({ op }: { op: PendingOperation }) {
       <h3 className={SECTION_TITLE_CLASS}>{t(posts ? 'review_posts_heading' : 'review_proposal_heading')}</h3>
       <div className="mt-2">
         <MissingLabelsContext.Provider value={new Set(missing)}>
-          <ReviewTitleContext.Provider value={op.title}>
+          <ReviewTitleContext.Provider value={proposalTitle(op)}>
             <OperationPreview op={op} detail template />
           </ReviewTitleContext.Provider>
         </MissingLabelsContext.Provider>
@@ -929,6 +931,7 @@ export function ReviewWalk({
 }) {
   const t = useTranslations('pending')
   const tHem = useTranslations('hem')
+  const proposalTitle = useProposalTitle()
   const router = useRouter()
   const { canWrite } = useViewerLock()
   const titleRef = useRef<HTMLHeadingElement>(null)
@@ -1028,8 +1031,8 @@ export function ReviewWalk({
       {/* Says which proposal is on screen when it changes (an approval moves on by itself). */}
       <p className="sr-only" role="status" aria-live="polite" data-ph-mask="">
         {number === null
-          ? t('review_live_position', { index: position.index + 1, count: position.count, title: op.title })
-          : t('review_live_position_numbered', { index: position.index + 1, count: position.count, number: String(number), title: op.title })}
+          ? t('review_live_position', { index: position.index + 1, count: position.count, title: proposalTitle(op) })
+          : t('review_live_position_numbered', { index: position.index + 1, count: position.count, number: String(number), title: proposalTitle(op) })}
       </p>
 
       {/* The queue: where you are and what comes next. Beside the step on a
@@ -1057,8 +1060,8 @@ export function ReviewWalk({
                   ref={on ? currentRef : undefined}
                   type="button"
                   aria-current={on ? 'step' : undefined}
-                  aria-label={[proposalNumberLabel(item, t), item.title, mark].filter(Boolean).join(', ')}
-                  title={item.title}
+                  aria-label={[proposalNumberLabel(item, t), proposalTitle(item), mark].filter(Boolean).join(', ')}
+                  title={proposalTitle(item)}
                   onClick={() => onStep(item.id)}
                   className={cn(
                     '-mx-2 flex min-h-[30px] w-[calc(100%+1rem)] items-center gap-2 rounded-md px-2 text-left text-[13px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70',
@@ -1067,7 +1070,7 @@ export function ReviewWalk({
                 >
                   <ProposalNumber op={item} className="text-xs" />
                   <span className="min-w-0 flex-1 truncate" data-ph-mask="">
-                    {queueName(item.title)}
+                    {queueName(proposalTitle(item))}
                   </span>
                   {mark ? (
                     <span className="shrink-0 text-xs font-normal text-attn" data-refused="">
@@ -1094,10 +1097,10 @@ export function ReviewWalk({
                 ref={titleRef}
                 tabIndex={-1}
                 className="break-words text-xl text-strong outline-none md:line-clamp-2"
-                title={op.title}
+                title={proposalTitle(op)}
                 data-ph-mask=""
               >
-                {op.title}
+                {proposalTitle(op)}
               </h2>
               <p className="mt-0.5 break-words text-[13px] text-muted-foreground md:truncate" title={kicker} data-ph-mask="">
                 {kicker}

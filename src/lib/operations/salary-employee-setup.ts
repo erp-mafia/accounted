@@ -61,6 +61,7 @@ import {
   type WorkedDayRow,
 } from '@/lib/salary/worked-days'
 import { defineOperation, type OperationOutcome } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const EMPLOYEE_ID = z.string().uuid().describe('The employee id (employees.id), from gnubok_list_employees.')
 const BENEFIT_ID = z
@@ -166,8 +167,9 @@ const LOCKED_BY_RUN_PITFALL =
 const LATE_DAY_PITFALL =
   'Hours on a date a paid, booked or declared run already read, not registered yet, are a late day (details.reason late_day_needs_later_run): pass carried_to_run_id = the next ordinary run that is neither paid nor declared (details.later_salary_run), a draft with the employee on it, paid the way their own period was. That run pays them on top of its own hours and names the dates on the payslip. Never correct the paid run for this: a correction run never takes late hours. A wrong carried_to_run_id answers SALARY_REGISTER_LATE_DAY_REFUSED with details.reason.'
 
-function dateSpan(from: string, to: string): string {
-  return from === to ? from : `${from} till ${to}`
+/** One date, or a span of dates, as a staged title names it. */
+function dateSpan(from: string, to: string) {
+  return from === to ? from : stagedTitle('date_span')`${from} till ${to}`
 }
 
 export const employeesWorkedDaysList = defineOperation({
@@ -295,8 +297,8 @@ export const employeesWorkedDaysUpsert = defineOperation({
       pendingType: 'set_worked_days',
       title: (input) => {
         const dates = (input.days as Array<{ work_date: string }>).map((day) => day.work_date).sort()
-        const count = dates.length === 1 ? '1 dag' : `${dates.length} dagar`
-        return `Registrera arbetade timmar (${count}, ${dateSpan(dates[0], dates[dates.length - 1])})`
+        const count = dates.length === 1 ? stagedTitle('day_count_one')`1 dag` : stagedTitle('day_count')`${dates.length} dagar`
+        return stagedTitle('set_worked_days')`Registrera arbetade timmar (${count}, ${dateSpan(dates[0], dates[dates.length - 1])})`
       },
     },
   },
@@ -385,7 +387,7 @@ export const employeesWorkedDaysDelete = defineOperation({
     keywords: ['ta bort timmar', 'radera tidrapport', 'arbetade timmar', 'tidrapport', 'timanställd'],
     stage: {
       pendingType: 'delete_worked_days',
-      title: (input) => `Ta bort arbetade timmar ${dateSpan(String(input.from), String(input.to))}`,
+      title: (input) => stagedTitle('delete_worked_days')`Ta bort arbetade timmar ${dateSpan(String(input.from), String(input.to))}`,
     },
   },
   run: async (ctx, { employee_id, from, to }, { dryRun }) => {
@@ -536,7 +538,7 @@ export const employeesBenefitsCreate = defineOperation({
     keywords: ['lägg till förmån', 'ny förmån', 'bilförmån', 'förmånsbil', 'kostförmån', 'cykelförmån', 'bostadsförmån', 'friskvård', 'förmånsvärde'],
     stage: {
       pendingType: 'add_employee_benefit',
-      title: (input) => `Lägg till förmån: ${String(input.description)}`,
+      title: (input) => stagedTitle('add_employee_benefit')`Lägg till förmån: ${String(input.description)}`,
     },
   },
   run: async (ctx, { employee_id, ...input }, { dryRun }) => {
@@ -608,7 +610,7 @@ export const employeesBenefitsUpdate = defineOperation({
     keywords: ['ändra förmån', 'förmånsvärde', 'avsluta förmån', 'pausa förmån', 'bilförmån', 'cykelförmån'],
     stage: {
       pendingType: 'update_employee_benefit',
-      title: () => 'Ändra förmån',
+      title: () => stagedTitle('update_employee_benefit')`Ändra förmån`,
     },
   },
   run: async (ctx, { employee_id, employee_benefit_id, ...patch }, { dryRun }) => {
@@ -670,7 +672,7 @@ export const employeesBenefitsDelete = defineOperation({
     keywords: ['ta bort förmån', 'radera förmån', 'avsluta förmån', 'bilförmån', 'förmån'],
     stage: {
       pendingType: 'delete_employee_benefit',
-      title: () => 'Ta bort förmån',
+      title: () => stagedTitle('delete_employee_benefit')`Ta bort förmån`,
     },
   },
   run: async (ctx, { employee_id, employee_benefit_id }, { dryRun }) => {
@@ -870,7 +872,7 @@ export const employeesRecurringLinesCreate = defineOperation({
     keywords: ['återkommande avdrag', 'återkommande lönerad', 'bruttolöneavdrag', 'nettolöneavdrag', 'fackavgift', 'löneväxling', 'förmånscykel', 'textrad'],
     stage: {
       pendingType: 'add_employee_recurring_line',
-      title: (input) => `Lägg till återkommande lönerad: ${String(input.description)}`,
+      title: (input) => stagedTitle('add_employee_recurring_line')`Lägg till återkommande lönerad: ${String(input.description)}`,
     },
   },
   run: async (ctx, { employee_id, ...input }, { dryRun }) => {
@@ -940,7 +942,7 @@ export const employeesRecurringLinesUpdate = defineOperation({
     keywords: ['ändra löneavdrag', 'ändra återkommande lönerad', 'bruttolöneavdrag', 'fackavgift', 'avsluta avdrag'],
     stage: {
       pendingType: 'update_employee_recurring_line',
-      title: () => 'Ändra återkommande lönerad',
+      title: () => stagedTitle('update_employee_recurring_line')`Ändra återkommande lönerad`,
     },
   },
   run: async (ctx, { employee_id, employee_recurring_line_id, ...patch }, { dryRun }) => {
@@ -1005,7 +1007,7 @@ export const employeesRecurringLinesDelete = defineOperation({
     keywords: ['ta bort löneavdrag', 'ta bort återkommande lönerad', 'avsluta avdrag', 'fackavgift', 'bruttolöneavdrag'],
     stage: {
       pendingType: 'delete_employee_recurring_line',
-      title: () => 'Ta bort återkommande lönerad',
+      title: () => stagedTitle('delete_employee_recurring_line')`Ta bort återkommande lönerad`,
     },
   },
   run: async (ctx, { employee_id, employee_recurring_line_id }, { dryRun }) => {
@@ -1074,7 +1076,7 @@ export const employeesDelete = defineOperation({
     keywords: ['ta bort anställd', 'inaktivera anställd', 'anställd har slutat', 'slutat', 'avregistrera anställd'],
     stage: {
       pendingType: 'delete_employee',
-      title: () => 'Inaktivera anställd',
+      title: () => stagedTitle('delete_employee')`Inaktivera anställd`,
     },
   },
   run: async (ctx, { employee_id }, { dryRun }) => {

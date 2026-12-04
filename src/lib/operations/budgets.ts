@@ -35,6 +35,7 @@ import {
 import { importBudgetFile } from '@/lib/import/budget/import-budget'
 import { BUDGET_EXAMPLE_ACCOUNTS } from '@/lib/bookkeeping/bas-data/result-accounts'
 import { defineOperation, type AnyOperation } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const { sales: SALES, rent: RENT } = BUDGET_EXAMPLE_ACCOUNTS
 
@@ -185,7 +186,7 @@ export const budgetsCreate = defineOperation({
     description:
       'Stage a new named budget for a fiscal year (the first one becomes the year\'s default). Fill it with gnubok_copy_actuals_to_budget, gnubok_spread_budget or gnubok_upsert_budget_lines.',
     keywords: ['skapa budget', 'ny budget', 'budget', 'prognos'],
-    stage: { pendingType: 'create_budget', title: (input) => `Ny budget: ${String(input.name)}` },
+    stage: { pendingType: 'create_budget', title: (input) => stagedTitle('create_budget')`Ny budget: ${String(input.name)}` },
   },
   run: (ctx, input, { dryRun }) => createBudget(ctx, input, { dryRun }),
 })
@@ -220,7 +221,7 @@ export const budgetsUpdate = defineOperation({
     title: 'Update Budget',
     description: 'Stage a rename of a budget, making it the year\'s default, or archiving or restoring it.',
     keywords: ['ändra budget', 'standardbudget', 'arkivera budget'],
-    stage: { pendingType: 'update_budget', title: () => 'Ändra budget' },
+    stage: { pendingType: 'update_budget', title: () => stagedTitle('update_budget')`Ändra budget` },
   },
   run: (ctx, input, { dryRun }) => updateBudget(ctx, input, { dryRun }),
 })
@@ -250,7 +251,7 @@ export const budgetsDelete = defineOperation({
     description: 'Stage deleting a budget and all its amounts. Archive it instead with gnubok_update_budget (archived=true) to keep it.',
     keywords: ['ta bort budget', 'radera budget'],
     hints: { destructive: true },
-    stage: { pendingType: 'delete_budget', title: (_input, preview) => `Ta bort budget${preview?.name ? `: ${String(preview.name)}` : ''}` },
+    stage: { pendingType: 'delete_budget', title: (_input, preview) => stagedTitle('delete_budget')`Ta bort budget${preview?.name ? `: ${String(preview.name)}` : ''}` },
   },
   run: (ctx, { budget_id }, { dryRun }) => deleteBudget(ctx, budget_id, { dryRun }),
 })
@@ -293,7 +294,7 @@ export const budgetsLinesUpsert = defineOperation({
       pendingType: 'upsert_budget_lines',
       title: (input) => {
         const n = Array.isArray(input.lines) ? input.lines.length : 0
-        return `Spara ${n} budgetbelopp`
+        return stagedTitle('upsert_budget_lines')`Spara ${n} budgetbelopp`
       },
     },
   },
@@ -338,8 +339,8 @@ export const budgetsCopyActuals = defineOperation({
       pendingType: 'copy_budget_actuals',
       title: (input) =>
         typeof input.percent_change === 'number' && input.percent_change !== 0
-          ? `Budget från förra årets utfall ${input.percent_change > 0 ? '+' : ''}${input.percent_change} %`
-          : 'Budget från förra årets utfall',
+          ? stagedTitle('copy_budget_actuals_change')`Budget från förra årets utfall ${input.percent_change > 0 ? '+' : ''}${input.percent_change} %`
+          : stagedTitle('copy_budget_actuals')`Budget från förra årets utfall`,
     },
   },
   run: (ctx, input, { dryRun }) => copyActualsToBudget(ctx, input, { dryRun }),
@@ -392,7 +393,7 @@ export const budgetsSpread = defineOperation({
     description:
       'Stage spreading one account\'s yearly budget over the months, evenly or by last year\'s months (method last_year). SIE sign: revenue negative. The months add up exactly.',
     keywords: ['fördela budget', 'periodisera budget', 'årsbelopp', 'säsong'],
-    stage: { pendingType: 'spread_budget', title: (input) => `Fördela budget på konto ${String(input.account_number)}` },
+    stage: { pendingType: 'spread_budget', title: (input) => stagedTitle('spread_budget')`Fördela budget på konto ${String(input.account_number)}` },
   },
   run: (ctx, input, { dryRun }) => spreadBudget(ctx, input, { dryRun }),
 })

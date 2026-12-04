@@ -94,7 +94,7 @@ describe('Bolaget operations', () => {
   })
 
   it('stages its writes with a Swedish title and commits them through the same run', async () => {
-    expect(shareRegisterEventsCreate.mcp?.stage?.title({ kind: 'overlatelse', event_date: '2026-10-01' })).toBe('Aktiebok: överlåtelse 2026-10-01')
+    expect(shareRegisterEventsCreate.mcp?.stage?.title({ kind: 'overlatelse', event_date: '2026-10-01' })?.text).toBe('Aktiebok: överlåtelse 2026-10-01')
     expect(operationForPendingType('register_share_event')).toBe(shareRegisterEventsCreate)
     vi.mocked(registerShareEvent).mockResolvedValueOnce({ ok: true, dryRun: true, preview: {} })
     await shareRegisterEventsCreate.run({ ...ctx, pendingOperationId: 'po-1' }, { kind: 'anteckning', event_date: '2026-01-01', note: 'x' }, { dryRun: true })

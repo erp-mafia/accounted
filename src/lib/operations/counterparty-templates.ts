@@ -18,6 +18,7 @@ import { formatCounterpartyName } from '@/lib/bookkeeping/counterparty-template-
 import { getRule, renameCounterpartyTemplate, updateRule } from '@/lib/rules/service'
 import { USER_SETTABLE_MODES, type RuleMode } from '@/lib/rules/model'
 import { defineOperation } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const MODES = ['proposed', 'propose', 'auto', 'paused'] as const
 
@@ -126,7 +127,7 @@ export const counterpartyTemplatesRename = defineOperation({
       title: (input, preview) => {
         const from = displayName(input, preview)
         const to = typeof preview?.new_name_display === 'string' ? preview.new_name_display : String(input.counterparty_name)
-        return `Byt namn på regeln ${from} till ${to}`
+        return stagedTitle('rename_counterparty_template')`Byt namn på regeln ${from} till ${to}`
       },
     },
   },
@@ -220,18 +221,20 @@ export const counterpartyTemplatesUpdate = defineOperation({
         const name = displayName(input, preview)
         const modeTitle =
           input.mode === 'paused'
-            ? `Pausa regeln för ${name}`
+            ? stagedTitle('pause_counterparty_template')`Pausa regeln för ${name}`
             : input.mode === 'propose'
-              ? `Låt regeln för ${name} föreslå igen`
+              ? stagedTitle('resume_counterparty_template')`Låt regeln för ${name} föreslå igen`
               : null
         // A request that changes both names both, so the approval shows all it does.
         if (modeTitle && input.always_review !== undefined) {
-          return input.always_review ? `${modeTitle} och kräv alltid granskning` : `${modeTitle} och sluta kräva granskning`
+          return input.always_review
+            ? stagedTitle('update_counterparty_template_always_review')`${modeTitle} och kräv alltid granskning`
+            : stagedTitle('update_counterparty_template_stop_review')`${modeTitle} och sluta kräva granskning`
         }
         if (modeTitle) return modeTitle
         return input.always_review === false
-          ? `Regeln för ${name} behöver inte alltid granskas`
-          : `Regeln för ${name} ska alltid granskas`
+          ? stagedTitle('counterparty_template_stop_review')`Regeln för ${name} behöver inte alltid granskas`
+          : stagedTitle('counterparty_template_always_review')`Regeln för ${name} ska alltid granskas`
       },
     },
   },

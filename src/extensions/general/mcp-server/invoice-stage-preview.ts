@@ -64,6 +64,7 @@ import type {
   JournalEntrySourceType,
   VatTreatment,
 } from '@/types'
+import { stagedTitle, type StagedTitle } from '@/lib/pending-operations/staged-title'
 
 const log = createLogger('mcp-invoice-stage-preview')
 
@@ -554,9 +555,9 @@ export async function recipientDomainNote(
 }
 
 /** " (förväntat nr F-103)" for a title, or "" when the number is unknown or already set. */
-export function expectedNumberSuffix(invoice: StagedInvoiceRow, issue: IssuePreview): string {
+export function expectedNumberSuffix(invoice: StagedInvoiceRow, issue: IssuePreview): StagedTitle | '' {
   if (invoice.invoice_number || !issue.expected_invoice_number) return ''
-  return ` (förväntat nr ${issue.expected_invoice_number})`
+  return stagedTitle('expected_invoice_number')` (förväntat nr ${issue.expected_invoice_number})`
 }
 
 /** The lines a staged kreditfaktura refund shows (lib/invoices/refund-credit-note.ts), with their sums. */

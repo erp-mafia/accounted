@@ -119,11 +119,11 @@ describe('journal-entries.filter-no-document-required: its approval title', () =
   const title = journalEntriesFilterNoDocumentRequired.mcp!.stage!.title
 
   it('names the range, and the imported verifikat when the set takes them', () => {
-    expect(title({ series: 'C', date_from: '2023-01-01', date_to: '2023-12-31' })).toBe(
+    expect(title({ series: 'C', date_from: '2023-01-01', date_to: '2023-12-31' }).text).toBe(
       'Inget underlag krävs för saknade underlag i serie C, 2023-01-01 till 2023-12-31',
     )
-    expect(title({ period_id: 'p1' })).toBe('Inget underlag krävs för saknade underlag i räkenskapsåret')
-    expect(title({ series: 'C', include_imported: true })).toBe(
+    expect(title({ period_id: 'p1' }).text).toBe('Inget underlag krävs för saknade underlag i räkenskapsåret')
+    expect(title({ series: 'C', include_imported: true }).text).toBe(
       'Inget underlag krävs för saknade underlag i serie C, även importerade verifikat',
     )
   })

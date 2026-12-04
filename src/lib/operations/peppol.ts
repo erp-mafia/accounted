@@ -35,6 +35,7 @@ import {
 import type { PeppolAccessSummary } from '@/lib/invoices/peppol-access'
 import { createServiceClient } from '@/lib/supabase/server'
 import { defineOperation } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -315,7 +316,7 @@ export const invoicesSendPeppol = defineOperation({
     keywords: ['peppol', 'skicka e-faktura', 'e-faktura', 'efaktura', 'skicka via peppol', 'offentlig sektor', 'bis billing'],
     stage: {
       pendingType: 'send_invoice_peppol',
-      title: () => 'Skicka kundfaktura via Peppol',
+      title: () => stagedTitle('send_invoice_peppol')`Skicka kundfaktura via Peppol`,
     },
   },
   run: async (ctx, { invoice_id }, { dryRun }) => {
@@ -600,7 +601,7 @@ export const peppolRegister = defineOperation({
     keywords: ['peppol', 'ta emot e-faktura', 'registrera peppol', 'peppol-id', 'mottagning e-faktura'],
     stage: {
       pendingType: 'register_peppol_participant',
-      title: () => 'Registrera bolaget för Peppol-mottagning',
+      title: () => stagedTitle('register_peppol_participant')`Registrera bolaget för Peppol-mottagning`,
     },
   },
   run: async (ctx, _input, { dryRun }) => {
@@ -677,7 +678,7 @@ export const peppolRequestAccess = defineOperation({
     keywords: ['peppol', 'aktivera peppol', 'e-faktura', 'begär åtkomst', 'slå på peppol'],
     stage: {
       pendingType: 'request_peppol_access',
-      title: () => 'Slå på Peppol',
+      title: () => stagedTitle('request_peppol_access')`Slå på Peppol`,
     },
   },
   run: async (ctx, input, { dryRun }) => {

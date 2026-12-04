@@ -19,6 +19,7 @@ import {
   SIGNING_LINK_NOTE_MAX,
 } from '@/lib/payments/orders/signing-links'
 import { defineOperation } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -109,7 +110,9 @@ export const paymentSigningLinksCreate = defineOperation({
       title: (input) => {
         const count = Array.isArray(input.payment_order_ids) ? input.payment_order_ids.length : 0
         const recipient = typeof input.recipient_email === 'string' && input.recipient_email.trim() ? ` (${input.recipient_email.trim()})` : ''
-        return `Be någon annan signera: ${count} ${count === 1 ? 'bankbetalning' : 'bankbetalningar'}${recipient}`
+        return count === 1
+          ? stagedTitle('request_payment_signature_one')`Be någon annan signera: ${count} bankbetalning${recipient}`
+          : stagedTitle('request_payment_signature')`Be någon annan signera: ${count} bankbetalningar${recipient}`
       },
       extras: () => ({
         next: {

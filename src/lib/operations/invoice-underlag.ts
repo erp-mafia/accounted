@@ -18,6 +18,7 @@ import {
   listInvoiceUnderlag,
 } from '@/lib/invoices/invoice-underlag'
 import { defineOperation } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -52,6 +53,13 @@ const EXAMPLE_UNDERLAG = {
 
 const SENT_NOTE =
   'Underlag is internal: it is never sent with the invoice. Files that go out with the invoice are its Bilagor (attachment_document_ids on the send endpoints).'
+
+/** The invoice a staged underlag change names: its number, or the draft it still is. */
+function invoiceTitle(preview: Record<string, unknown>) {
+  return typeof preview.invoice_number === 'string'
+    ? stagedTitle('invoice_numbered')`faktura ${preview.invoice_number}`
+    : stagedTitle('invoice_draft')`fakturautkast`
+}
 
 /** The attach body every door takes (the invoice id comes from the path). */
 export const AttachInvoiceUnderlagBody = z.object({
@@ -136,8 +144,10 @@ export const invoicesUnderlagAttach = defineOperation({
       pendingType: 'attach_invoice_underlag',
       title: (input, preview = {}) => {
         const count = Array.isArray(input.document_ids) ? input.document_ids.length : 0
-        const invoice = typeof preview.invoice_number === 'string' ? `faktura ${preview.invoice_number}` : 'fakturautkast'
-        return `Lägg till ${count === 1 ? 'underlag' : `${count} underlag`} på ${invoice}`
+        const invoice = invoiceTitle(preview)
+        return count === 1
+          ? stagedTitle('attach_invoice_underlag_one')`Lägg till underlag på ${invoice}`
+          : stagedTitle('attach_invoice_underlag')`Lägg till ${count} underlag på ${invoice}`
       },
       extras: (input) => ({
         next: {
@@ -184,8 +194,7 @@ export const invoicesUnderlagDetach = defineOperation({
       pendingType: 'detach_invoice_underlag',
       title: (_input, preview = {}) => {
         const file = typeof preview.file_name === 'string' ? `${preview.file_name} ` : ''
-        const invoice = typeof preview.invoice_number === 'string' ? `faktura ${preview.invoice_number}` : 'fakturautkast'
-        return `Ta bort underlag ${file}från ${invoice}`
+        return stagedTitle('detach_invoice_underlag')`Ta bort underlag ${file}från ${invoiceTitle(preview)}`
       },
     },
   },

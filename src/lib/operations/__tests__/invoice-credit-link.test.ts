@@ -50,10 +50,10 @@ describe('invoices.link-credit-note: contract', () => {
   })
 
   it('titles the approval after the two documents', () => {
-    expect(linkCreditNoteTitle({ credit_note_number: '1043', invoice_number: '1042' })).toBe(
+    expect(linkCreditNoteTitle({ credit_note_number: '1043', invoice_number: '1042' }).text).toBe(
       'Koppla kreditfaktura 1043 till faktura 1042',
     )
-    expect(linkCreditNoteTitle({ credit_note_number: null, invoice_number: ' ' })).toBe('Koppla kreditfaktura till faktura')
-    expect(linkCreditNoteTitle(undefined)).toBe('Koppla kreditfaktura till faktura')
+    expect(linkCreditNoteTitle({ credit_note_number: null, invoice_number: ' ' }).text).toBe('Koppla kreditfaktura till faktura')
+    expect(linkCreditNoteTitle(undefined).text).toBe('Koppla kreditfaktura till faktura')
   })
 })

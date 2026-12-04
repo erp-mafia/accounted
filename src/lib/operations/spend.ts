@@ -16,6 +16,7 @@ import { DEFAULT_SPEND_SETTINGS, spendSettingsPatchSchema } from '@/lib/spend/se
 import type { SpendConnectionView } from '@/lib/spend/service'
 import type { SpendItemSummaryRow } from '@/lib/spend/types'
 import { defineOperation } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 // Loaded on first use: the services pull in the engine, the document store
 // and the Connect transport, which the registry's importers do not need.
@@ -247,7 +248,7 @@ export const spendDisconnect = defineOperation({
     keywords: ['koppla från pleo', 'avsluta kortkoppling', 'företagskort', 'spend'],
     stage: {
       pendingType: 'disconnect_spend_connection',
-      title: () => 'Koppla från utgiftsplattform',
+      title: () => stagedTitle('disconnect_spend_connection')`Koppla från utgiftsplattform`,
     },
   },
   run: async (ctx, input, { dryRun }) => (await service()).disconnectSpendConnection(ctx, input, { dryRun }),
@@ -294,7 +295,7 @@ export const spendUpdateSettings = defineOperation({
     keywords: ['pleo konto', 'kortkonto', 'utläggskonto', EXAMPLE_OUT_OF_POCKET_ACCOUNT, 'företagskort', 'spend'],
     stage: {
       pendingType: 'update_spend_settings',
-      title: () => 'Ändra konton för utgiftsplattformen',
+      title: () => stagedTitle('update_spend_settings')`Ändra konton för utgiftsplattformen`,
     },
   },
   run: async (ctx, input, { dryRun }) => (await service()).updateSpendSettings(ctx, input, { dryRun }),
@@ -486,7 +487,7 @@ export const spendItemBook = defineOperation({
     keywords: ['bokför kortköp', 'bokför pleo', 'bokför utlägg', 'kortköp', 'företagskort', 'kvitto', 'spend'],
     stage: {
       pendingType: 'book_spend_item',
-      title: (input) => `Bokför utgift (${String(input.item_id ?? '').slice(0, 8)})`,
+      title: (input) => stagedTitle('book_spend_item')`Bokför utgift (${String(input.item_id ?? '').slice(0, 8)})`,
       // The approver saw this version of the expense and these lines: the commit must book them.
       pinParams: (input, preview) => ({
         ...input,
@@ -543,7 +544,7 @@ export const spendItemsBook = defineOperation({
     keywords: ['bokför alla kortköp', 'bokför pleo', 'massbokföring', 'kortköp', 'företagskort', 'spend'],
     stage: {
       pendingType: 'book_spend_items',
-      title: (input) => `Bokför ${Array.isArray(input.item_ids) ? input.item_ids.length : 0} utgifter`,
+      title: (input) => stagedTitle('book_spend_items')`Bokför ${Array.isArray(input.item_ids) ? input.item_ids.length : 0} utgifter`,
       // The approver saw these expenses in these versions: the commit books exactly them.
       pinParams: (input, preview) =>
         Array.isArray(preview.entries)

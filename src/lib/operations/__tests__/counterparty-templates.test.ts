@@ -92,19 +92,19 @@ describe('counterparty-templates: contract', () => {
   it('titles the approval by what changes and the rule the preview names, never by an id', () => {
     const update = counterpartyTemplatesUpdate.mcp!.stage!.title
     const preview = { counterparty_name_display: 'Hallon Ab 4471' }
-    expect(update({ counterparty_template_id: TEMPLATE_ID, mode: 'paused' }, preview)).toBe('Pausa regeln för Hallon Ab 4471')
-    expect(update({ counterparty_template_id: TEMPLATE_ID, mode: 'propose' }, preview)).toBe(
+    expect(update({ counterparty_template_id: TEMPLATE_ID, mode: 'paused' }, preview).text).toBe('Pausa regeln för Hallon Ab 4471')
+    expect(update({ counterparty_template_id: TEMPLATE_ID, mode: 'propose' }, preview).text).toBe(
       'Låt regeln för Hallon Ab 4471 föreslå igen',
     )
-    expect(update({ counterparty_template_id: TEMPLATE_ID, always_review: true }, preview)).toBe(
+    expect(update({ counterparty_template_id: TEMPLATE_ID, always_review: true }, preview).text).toBe(
       'Regeln för Hallon Ab 4471 ska alltid granskas',
     )
-    expect(update({ counterparty_template_id: TEMPLATE_ID, mode: 'paused' })).toBe('Pausa regeln för motparten')
+    expect(update({ counterparty_template_id: TEMPLATE_ID, mode: 'paused' }).text).toBe('Pausa regeln för motparten')
     // Both changed: the title names both, never only the mode.
-    expect(update({ counterparty_template_id: TEMPLATE_ID, mode: 'propose', always_review: true }, preview)).toBe(
+    expect(update({ counterparty_template_id: TEMPLATE_ID, mode: 'propose', always_review: true }, preview).text).toBe(
       'Låt regeln för Hallon Ab 4471 föreslå igen och kräv alltid granskning',
     )
-    expect(update({ counterparty_template_id: TEMPLATE_ID, mode: 'paused', always_review: false }, preview)).toBe(
+    expect(update({ counterparty_template_id: TEMPLATE_ID, mode: 'paused', always_review: false }, preview).text).toBe(
       'Pausa regeln för Hallon Ab 4471 och sluta kräva granskning',
     )
     const rename = counterpartyTemplatesRename.mcp!.stage!.title
@@ -112,7 +112,7 @@ describe('counterparty-templates: contract', () => {
       rename(
         { counterparty_template_id: TEMPLATE_ID, counterparty_name: 'hallon' },
         { counterparty_name_display: 'Hallon Ab 4471', new_name_display: 'Hallon' },
-      ),
+      ).text,
     ).toBe('Byt namn på regeln Hallon Ab 4471 till Hallon')
   })
 })

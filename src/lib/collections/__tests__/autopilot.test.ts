@@ -48,8 +48,8 @@ describe('pure rules', () => {
   })
 
   it('titles the staged operation in Swedish', () => {
-    expect(batchTitle('2026-10-06', 1)).toBe('Inkassoomgång 2026-10-06: 1 faktura att granska')
-    expect(batchTitle('2026-10-06', 3)).toBe('Inkassoomgång 2026-10-06: 3 fakturor att granska')
+    expect(batchTitle('2026-10-06', 1).text).toBe('Inkassoomgång 2026-10-06: 1 faktura att granska')
+    expect(batchTitle('2026-10-06', 3).text).toBe('Inkassoomgång 2026-10-06: 3 fakturor att granska')
   })
 })
 

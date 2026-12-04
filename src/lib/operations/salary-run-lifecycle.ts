@@ -19,6 +19,7 @@ import { sendPayslips } from '@/lib/salary/payslips/send'
 import { revertSalaryRunToDraft, unapproveSalaryRun } from '@/lib/salary/run-status-recall'
 import { attachOpenExpenseClaims } from '@/lib/salary/expense-claim-lines'
 import { defineOperation } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const SALARY_RUN_ID = z.string().uuid().describe('The salary run id (from GET /salary-runs).')
 const EMPLOYEE_ID = z.string().uuid().describe('The employee id (employees.id), not the salary_run_employees row id.')
@@ -127,7 +128,7 @@ export const salaryRunsSendPayslips = defineOperation({
     stage: {
       pendingType: 'send_payslips',
       title: (input) =>
-        input.channel === 'kivra' ? 'Skicka lönebesked till Kivra' : input.channel === 'billo' ? 'Skicka lönebesked till Billo' : 'Skicka lönebesked',
+        input.channel === 'kivra' ? stagedTitle('send_payslips_kivra')`Skicka lönebesked till Kivra` : input.channel === 'billo' ? stagedTitle('send_payslips_billo')`Skicka lönebesked till Billo` : stagedTitle('send_payslips')`Skicka lönebesked`,
     },
   },
   run: async (ctx, { salary_run_id, employee_ids, channel }, { dryRun }) => {
@@ -183,7 +184,7 @@ export const salaryRunsRevert = defineOperation({
     description:
       'Stage sending a salary run in review back to draft so its lines, employees and salaries can be edited; recalculate afterwards. Only for review; an approved run needs gnubok_unapprove_salary_run first.',
     keywords: ['återställ lönekörning', 'tillbaka till utkast', 'lås upp lönekörning', 'ändra lönekörning'],
-    stage: { pendingType: 'revert_salary_run', title: () => 'Återställ lönekörning till utkast' },
+    stage: { pendingType: 'revert_salary_run', title: () => stagedTitle('revert_salary_run')`Återställ lönekörning till utkast` },
   },
   run: async (ctx, { salary_run_id }, { dryRun }) => {
     const outcome = await revertSalaryRunToDraft(ctx, salary_run_id, { dryRun })
@@ -252,7 +253,7 @@ export const salaryRunsUnapprove = defineOperation({
     description:
       'Stage recalling an approved salary run to review: clears approval and payment-file tracking and deletes an unfiled AGI draft. Refused once the AGI is filed or the run is paid or booked (use the correction flow).',
     keywords: ['återkalla godkännande', 'lås upp godkänd lönekörning', 'ångra godkännande lön'],
-    stage: { pendingType: 'unapprove_salary_run', title: () => 'Återkalla godkännandet av lönekörningen' },
+    stage: { pendingType: 'unapprove_salary_run', title: () => stagedTitle('unapprove_salary_run')`Återkalla godkännandet av lönekörningen` },
   },
   run: async (ctx, { salary_run_id }, { dryRun }) => {
     const outcome = await unapproveSalaryRun(ctx, salary_run_id, { dryRun })
@@ -351,7 +352,7 @@ export const salaryRunsAttachExpenseClaims = defineOperation({
     description:
       'Stage putting an employee\'s open registered expense claims (utlägg) on their payslip in a draft salary run as tax-free reimbursement lines; amounts come from the claims. Recalculate the run afterwards.',
     keywords: ['utlägg på lön', 'betala ut utlägg via lön', 'utlägg lönebesked', 'kostnadsersättning utlägg'],
-    stage: { pendingType: 'attach_salary_expense_claims', title: () => 'Lägg utlägg på lönebeskedet' },
+    stage: { pendingType: 'attach_salary_expense_claims', title: () => stagedTitle('attach_salary_expense_claims')`Lägg utlägg på lönebeskedet` },
   },
   run: async (ctx, { salary_run_id, employee_id }, { dryRun }) => {
     const outcome = await attachOpenExpenseClaims(ctx, { salaryRunId: salary_run_id, employeeId: employee_id }, { dryRun })

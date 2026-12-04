@@ -34,6 +34,7 @@ import {
   RECORD_DATE_BASES,
 } from '@/lib/bolaget/capital/types'
 import { defineOperation, type OperationContext, type OperationOutcome } from './types'
+import { stagedTitle, mapTitleText } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -301,7 +302,7 @@ export const dividendsCreate = defineOperation({
     keywords: ['utdelning', 'vinstutdelning', 'aktieutdelning', 'besluta utdelning', 'årsstämma utdelning'],
     stage: {
       pendingType: 'create_dividend',
-      title: (input) => `Utdelning beslutad ${typeof input.decided_on === 'string' ? input.decided_on : ''}`.trim(),
+      title: (input) => mapTitleText(stagedTitle('create_dividend')`Utdelning beslutad ${typeof input.decided_on === 'string' ? input.decided_on : ''}`, (text) => text.trim()),
       extras: () => ({ next: { description: 'After approval, book the decision with gnubok_book_dividend (dividend_id from the result).', tool: 'gnubok_book_dividend' } }),
     },
   },
@@ -344,7 +345,7 @@ export const dividendsBook = defineOperation({
     description: 'Stage the booking of a decided dividend: D 2098 or 2091 / K 2898 on the decision day; freezes the split per holder. Refused above fritt eget kapital (ABL 17:3).',
     visibility: 'search',
     keywords: ['bokför utdelning', 'utdelning 2898', 'outtagen vinstutdelning', 'beslutad utdelning'],
-    stage: { pendingType: 'book_dividend', title: () => 'Bokför beslutad utdelning' },
+    stage: { pendingType: 'book_dividend', title: () => stagedTitle('book_dividend')`Bokför beslutad utdelning` },
   },
   run: (ctx, input, { dryRun }) => gated(ctx, () => bookDividend(ctx, input, { dryRun })),
 })
@@ -386,7 +387,7 @@ export const dividendsPay = defineOperation({
     keywords: ['utbetald utdelning', 'betala utdelning', 'utdelning utbetalning', '2898 1930'],
     stage: {
       pendingType: 'pay_dividend',
-      title: (input) => `Utbetald utdelning${typeof input.paid_on === 'string' ? ` ${input.paid_on}` : ''}`,
+      title: (input) => stagedTitle('pay_dividend')`Utbetald utdelning${typeof input.paid_on === 'string' ? ` ${input.paid_on}` : ''}`,
       extras: (input) => (typeof input.paid_on === 'string' ? { periodDate: input.paid_on } : {}),
     },
   },
@@ -428,7 +429,7 @@ export const dividendsCancel = defineOperation({
     description: 'Stage the cancellation of a dividend: a decided one is withdrawn; a booked or paid one is reversed by storno of its decision and payout verifikat and leaves KU31 and K10.',
     visibility: 'search',
     keywords: ['avbryt utdelning', 'makulera utdelning', 'återför utdelning', 'storno utdelning', 'felaktig utdelning'],
-    stage: { pendingType: 'cancel_dividend', title: () => 'Avbryt utdelning' },
+    stage: { pendingType: 'cancel_dividend', title: () => stagedTitle('cancel_dividend')`Avbryt utdelning` },
   },
   run: (ctx, input, { dryRun }) => gated(ctx, () => cancelDividend(ctx, input, { dryRun })),
 })
@@ -487,7 +488,7 @@ export const shareholderContributionsCreate = defineOperation({
     description: 'Stage an aktieägartillskott (villkorat or ovillkorat): booked D bank / K 2093 (K2 15.5); or the repayment of a villkorat one, D 2093 / K bank, on a stämma decision within fritt eget kapital.',
     visibility: 'search',
     keywords: ['aktieägartillskott', 'villkorat aktieägartillskott', 'ovillkorat aktieägartillskott', 'kapitaltillskott', 'återbetalning tillskott'],
-    stage: { pendingType: 'create_shareholder_contribution', title: (input) => (input.kind === 'repayment' ? 'Återbetalning av aktieägartillskott' : 'Aktieägartillskott') },
+    stage: { pendingType: 'create_shareholder_contribution', title: (input) => (input.kind === 'repayment' ? stagedTitle('create_shareholder_contribution_repayment')`Återbetalning av aktieägartillskott` : stagedTitle('create_shareholder_contribution')`Aktieägartillskott`) },
   },
   run: (ctx, input, { dryRun }) =>
     gated(ctx, () =>
@@ -575,7 +576,7 @@ export const capitalChangesCreate = defineOperation({
     description: 'Stage a nyemission (allotment into the aktiebok), fondemission or minskning av aktiekapitalet, with its Bolagsverket deadlines. Book payment and registration with gnubok_book_capital_change.',
     visibility: 'search',
     keywords: ['nyemission', 'fondemission', 'minskning av aktiekapitalet', 'emission', 'teckning', 'aktiekapital'],
-    stage: { pendingType: 'create_capital_change', title: (input) => `Kapitaländring: ${typeof input.kind === 'string' ? input.kind : ''}`.trim() },
+    stage: { pendingType: 'create_capital_change', title: (input) => mapTitleText(stagedTitle('create_capital_change')`Kapitaländring: ${typeof input.kind === 'string' ? input.kind : ''}`, (text) => text.trim()) },
   },
   run: (ctx, input, { dryRun }) => gated(ctx, () => createCapitalChange(ctx, input, { dryRun })),
 })
@@ -612,7 +613,7 @@ export const capitalChangesBook = defineOperation({
     keywords: ['bokför nyemission', 'registrerad nyemission', 'ej registrerat aktiekapital', 'fondemission bokföring', 'minskning bokföring'],
     stage: {
       pendingType: 'book_capital_change',
-      title: (input) => (input.step === 'payment' ? 'Inbetalning av nyemission' : 'Registrerad kapitaländring'),
+      title: (input) => (input.step === 'payment' ? stagedTitle('book_capital_change_payment')`Inbetalning av nyemission` : stagedTitle('book_capital_change')`Registrerad kapitaländring`),
       extras: (input) => (typeof input.date === 'string' ? { periodDate: input.date } : {}),
     },
   },

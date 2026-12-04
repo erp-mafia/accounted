@@ -27,6 +27,7 @@ import {
 } from '@/lib/deadlines/completion'
 import { removeDeadline } from '@/lib/deadlines/removal'
 import { defineOperation } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -160,7 +161,7 @@ export const deadlinesComplete = defineOperation({
       pendingType: 'complete_deadline',
       title: (input, preview) => {
         const name = typeof preview?.title === 'string' ? `: ${preview.title}` : ''
-        return input.is_completed === false ? `Sätt tillbaka deadline${name}` : `Bocka av deadline${name}`
+        return input.is_completed === false ? stagedTitle('reopen_deadline')`Sätt tillbaka deadline${name}` : stagedTitle('complete_deadline')`Bocka av deadline${name}`
       },
     },
   },
@@ -232,7 +233,7 @@ export const deadlinesDelete = defineOperation({
       pendingType: 'delete_deadline',
       title: (_input, preview) => {
         const name = typeof preview?.title === 'string' ? `: ${preview.title}` : ''
-        return `Ta bort deadline${name}`
+        return stagedTitle('delete_deadline')`Ta bort deadline${name}`
       },
     },
   },

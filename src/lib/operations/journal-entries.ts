@@ -46,6 +46,7 @@ import {
 import { linkOpenBankRowsToCorrectedVoucher } from '@/lib/reconciliation/voucher-bank-link'
 import type { JournalEntry } from '@/types'
 import { defineOperation } from './types'
+import { stagedTitle, mapTitleText } from '@/lib/pending-operations/staged-title'
 
 const META_EXAMPLE = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -139,7 +140,7 @@ export const journalEntriesCorrectMetadata = defineOperation({
     description:
       'Stage an inline rättelse of a posted verifikat\'s description and/or date within the same fiscal period, logged with who and when (BFL 5 kap 5 §). Open, unlocked periods only; amounts are untouched. For another year use gnubok_redate_entry.',
     keywords: ['rättelse', 'rätta verifikationstext', 'ändra datum verifikat', 'ändra beskrivning', 'verifikationstext'],
-    stage: { pendingType: 'correct_entry_metadata', title: () => 'Rättelse av verifikationstext/datum' },
+    stage: { pendingType: 'correct_entry_metadata', title: () => stagedTitle('correct_entry_metadata')`Rättelse av verifikationstext/datum` },
   },
   run: async (ctx, { journal_entry_id, description, entry_date }, { dryRun }) => {
     const outcome = await correctJournalEntryMetadata(ctx, journal_entry_id, { description, entry_date }, { dryRun })
@@ -251,7 +252,7 @@ export const journalEntriesStrikeLines = defineOperation({
     description:
       'Stage an inline rättelse: strike lines of a posted verifikat and add balanced replacement lines in the same verifikat, originals kept in the rättelse log (BFL 5 kap 5 §). Open, unlocked periods; kronor amounts, a foreign line adds its currency facts. Locked: gnubok_correct_entry.',
     keywords: ['rättelse', 'stryk rad', 'ändra verifikat', 'fel konto', 'rätta konto', 'radrättelse'],
-    stage: { pendingType: 'correct_entry_lines_inline', title: () => 'Rättelse av rader i verifikat' },
+    stage: { pendingType: 'correct_entry_lines_inline', title: () => stagedTitle('correct_entry_lines_inline')`Rättelse av rader i verifikat` },
   },
   run: async (ctx, { journal_entry_id, strike_line_ids, lines }, { dryRun }) => {
     const outcome = await strikeJournalEntryLines(
@@ -374,7 +375,7 @@ export const journalEntriesRedate = defineOperation({
     keywords: ['flytta verifikat', 'fel datum', 'fel år', 'byt period', 'ändra datum', 'omdatera'],
     stage: {
       pendingType: 'redate_entry',
-      title: (input) => `Flytta verifikat till ${String(input.new_entry_date ?? '')}`,
+      title: (input) => stagedTitle('redate_entry')`Flytta verifikat till ${String(input.new_entry_date ?? '')}`,
     },
   },
   run: async (ctx, { journal_entry_id, new_entry_date, allow_deep_chain }, { dryRun }) => {
@@ -620,7 +621,7 @@ export const journalEntriesCancelDraft = defineOperation({
     keywords: ['utkast', 'makulera utkast', 'ta bort utkast', 'radera utkast', 'draft', 'delete draft', 'discard draft'],
     stage: {
       pendingType: 'cancel_draft_entry',
-      title: () => 'Makulera utkast till verifikat',
+      title: () => stagedTitle('cancel_draft_entry')`Makulera utkast till verifikat`,
     },
   },
   run: async (ctx, { journal_entry_id }, { dryRun }) => {
@@ -642,12 +643,17 @@ export const journalEntriesCancelDraft = defineOperation({
 
 /** "A142", or "utkast" for a draft that holds no voucher number yet. */
 function voucherLabel(preview: Record<string, unknown>): string {
+  return String(voucherTitleLabel(preview))
+}
+
+/** voucherLabel in a staged title: "utkast" in the approver's language. */
+function voucherTitleLabel(preview: Record<string, unknown>) {
   return preview.voucher_number
     ? formatVoucher({
         voucher_series: preview.voucher_series as string | null | undefined,
         voucher_number: preview.voucher_number as number | null | undefined,
       })
-    : 'utkast'
+    : stagedTitle('draft_voucher')`utkast`
 }
 
 export const journalEntriesSetNote = defineOperation({
@@ -703,8 +709,8 @@ export const journalEntriesSetNote = defineOperation({
       pendingType: 'set_voucher_note',
       title: (_input, preview = {}) =>
         preview.new_notes === null
-          ? `Rensa anteckning på verifikat ${voucherLabel(preview)}`
-          : `Anteckning på verifikat ${voucherLabel(preview)}`,
+          ? stagedTitle('clear_voucher_note')`Rensa anteckning på verifikat ${voucherTitleLabel(preview)}`
+          : stagedTitle('set_voucher_note')`Anteckning på verifikat ${voucherTitleLabel(preview)}`,
       preview: (_input, preview) => ({
         journal_entry_id: preview.journal_entry_id,
         voucher: voucherLabel(preview),
@@ -855,7 +861,7 @@ export const journalEntriesBatchNoDocumentRequired = defineOperation({
       pendingType: 'mark_no_document_required',
       title: (input) => {
         const n = new Set(Array.isArray(input.journal_entry_ids) ? input.journal_entry_ids : []).size
-        return n === 1 ? 'Inget underlag krävs för 1 verifikat' : `Inget underlag krävs för ${n} verifikat`
+        return n === 1 ? stagedTitle('mark_no_document_required_one')`Inget underlag krävs för 1 verifikat` : stagedTitle('mark_no_document_required')`Inget underlag krävs för ${n} verifikat`
       },
     },
   },
@@ -919,18 +925,25 @@ export const journalEntriesFilterNoDocumentRequired = defineOperation({
     stage: {
       pendingType: 'mark_no_document_required_by_filter',
       title: (input) => {
-        const scope = [
-          typeof input.series === 'string' ? `serie ${input.series}` : null,
+        const series = typeof input.series === 'string' ? stagedTitle('voucher_series')`serie ${input.series}` : null
+        const range =
           typeof input.date_from === 'string' || typeof input.date_to === 'string'
-            ? `${typeof input.date_from === 'string' ? input.date_from : ''} till ${typeof input.date_to === 'string' ? input.date_to : ''}`.trim()
-            : null,
-        ].filter((part): part is string => !!part)
-        const title = scope.length > 0
-          ? `Inget underlag krävs för saknade underlag i ${scope.join(', ')}`
-          : 'Inget underlag krävs för saknade underlag i räkenskapsåret'
+            ? mapTitleText(
+                stagedTitle('date_range')`${typeof input.date_from === 'string' ? input.date_from : ''} till ${typeof input.date_to === 'string' ? input.date_to : ''}`,
+                (text) => text.trim(),
+              )
+            : null
+        const title =
+          series && range
+            ? stagedTitle('mark_no_document_required_in_both')`Inget underlag krävs för saknade underlag i ${series}, ${range}`
+            : series || range
+              ? stagedTitle('mark_no_document_required_in')`Inget underlag krävs för saknade underlag i ${series ?? range}`
+              : stagedTitle('mark_no_document_required_in_fiscal_year')`Inget underlag krävs för saknade underlag i räkenskapsåret`
         // The approver is told when the set also takes the imported
         // verifikat, whose underlag is in the earlier system.
-        return input.include_imported === true ? `${title}, även importerade verifikat` : title
+        return input.include_imported === true
+          ? stagedTitle('mark_no_document_required_with_imported')`${title}, även importerade verifikat`
+          : title
       },
     },
   },

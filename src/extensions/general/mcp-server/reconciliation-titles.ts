@@ -9,6 +9,10 @@
  * the account the way the Avstämning page lists it (its name and its BAS
  * account), an outside row by its date and text, and a residual by what it
  * is. No key, id or code of ours belongs in a title.
+ *
+ * Every title and every word of ours in it is a stagedTitle
+ * (lib/pending-operations/staged-title.ts), so the queue says it in the
+ * approver's language; names read from the books stay as they are.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { isUuid } from '@/lib/invariants/uuid'
@@ -16,27 +20,31 @@ import { createLogger } from '@/lib/logger'
 import { RESIDUAL_KINDS, type ResidualKind } from '@/lib/reconciliation/residual'
 import { parseAccountKey } from '@/lib/reconciliation/schemas'
 import { resolveSkattekontoAccount } from '@/lib/skatteverket/skattekonto-account'
+import { localizedValue, stagedTitle, type StagedTitle } from '@/lib/pending-operations/staged-title'
 
 const log = createLogger('mcp-server:reconciliation-titles')
 
 /** What the account is called when its name cannot be read: never the key. */
-const UNNAMED: Record<'bank' | 'skattekonto' | 'manual', string> = {
-  bank: 'bankkontot',
-  skattekonto: 'Skattekonto',
-  manual: 'kontot',
+const UNNAMED: Record<'bank' | 'skattekonto' | 'manual', StagedTitle> = {
+  bank: stagedTitle('the_bank_account')`bankkontot`,
+  skattekonto: stagedTitle('skattekonto')`Skattekonto`,
+  manual: stagedTitle('the_account')`kontot`,
 }
+
+/** The label of an account: its name and BAS account as read, or words of ours around the number. */
+export type AccountTitleLabel = string | StagedTitle
 
 /**
  * "Företagskonto (1930)", "Skattekonto (1630)", "Kundfordringar (1510)": the
  * account behind an account_key. A read that fails costs the name, never the
  * staging: the title then says "bankkontot" or the BAS account alone.
  */
-export async function accountKeyLabel(supabase: SupabaseClient, companyId: string, accountKey: string): Promise<string> {
+export async function accountKeyLabel(supabase: SupabaseClient, companyId: string, accountKey: string): Promise<AccountTitleLabel> {
   const parsed = parseAccountKey(accountKey)
   if (!parsed) return UNNAMED.manual
   try {
     if (parsed.kind === 'skattekonto') {
-      return `Skattekonto (${await resolveSkattekontoAccount(supabase, companyId)})`
+      return stagedTitle('skattekonto_account')`Skattekonto (${await resolveSkattekontoAccount(supabase, companyId)})`
     }
     if (parsed.kind === 'bank') {
       const { data } = await supabase
@@ -48,7 +56,7 @@ export async function accountKeyLabel(supabase: SupabaseClient, companyId: strin
       if (!data?.ledger_account) return UNNAMED.bank
       const name = data.name?.trim()
       // The Avstämning list's own fallback for an account without a name.
-      return name ? `${name} (${data.ledger_account})` : `Bankkonto ${data.ledger_account}`
+      return name ? `${name} (${data.ledger_account})` : stagedTitle('bank_account_number')`Bankkonto ${data.ledger_account}`
     }
     const { data } = await supabase
       .from('chart_of_accounts')
@@ -57,14 +65,14 @@ export async function accountKeyLabel(supabase: SupabaseClient, companyId: strin
       .eq('account_number', parsed.accountNumber)
       .maybeSingle<{ account_name: string | null }>()
     const name = data?.account_name?.trim()
-    return name ? `${name} (${parsed.accountNumber})` : `Konto ${parsed.accountNumber}`
+    return name ? `${name} (${parsed.accountNumber})` : stagedTitle('account_number')`Konto ${parsed.accountNumber}`
   } catch (err) {
     log.warn('account label read failed; the title names the account without it', {
       companyId,
       kind: parsed.kind,
       error: err instanceof Error ? err.message : String(err),
     })
-    return parsed.kind === 'manual' ? `Konto ${parsed.accountNumber}` : UNNAMED[parsed.kind]
+    return parsed.kind === 'manual' ? stagedTitle('account_number')`Konto ${parsed.accountNumber}` : UNNAMED[parsed.kind]
   }
 }
 
@@ -108,29 +116,41 @@ export async function outsideRowLabel(
   }
 }
 
-const rowCount = (count: number) => `${count} ${count === 1 ? 'rad' : 'rader'}`
+const rowCount = (count: number) =>
+  count === 1 ? stagedTitle('row_count_one')`${count} rad` : stagedTitle('row_count')`${count} rader`
 
 /** `settledEntryCount`: the verifikat settled against each other when every pair is such a settlement, else null. */
-export function reconciliationMatchTitle(account: string, pairCount: number, settledEntryCount: number | null): string {
+export function reconciliationMatchTitle(
+  account: AccountTitleLabel,
+  pairCount: number,
+  settledEntryCount: number | null,
+): StagedTitle {
   return settledEntryCount !== null
-    ? `Koppla ${settledEntryCount} verifikat mot varandra på ${account}`
-    : `Koppla ${rowCount(pairCount)} på ${account}`
+    ? stagedTitle('reconciliation_match_settled')`Koppla ${settledEntryCount} verifikat mot varandra på ${account}`
+    : stagedTitle('reconciliation_match')`Koppla ${rowCount(pairCount)} på ${account}`
 }
 
 /** `row`: the outside row's label, null when it could not be read; 'settlement' for verifikat settled against each other. */
-export function reconciliationUnmatchTitle(account: string, row: string | null | 'settlement'): string {
-  if (row === 'settlement') return `Koppla bort verifikat som kopplats mot varandra på ${account}`
-  return row ? `Koppla bort rad på ${account}: ${row}` : `Koppla bort en rad på ${account}`
+export function reconciliationUnmatchTitle(account: AccountTitleLabel, row: string | null | 'settlement'): StagedTitle {
+  if (row === 'settlement') {
+    return stagedTitle('reconciliation_unmatch_settled')`Koppla bort verifikat som kopplats mot varandra på ${account}`
+  }
+  return row
+    ? stagedTitle('reconciliation_unmatch_row')`Koppla bort rad på ${account}: ${row}`
+    : stagedTitle('reconciliation_unmatch')`Koppla bort en rad på ${account}`
 }
 
-export function reconciliationSignoffTitle(account: string, throughDate: string): string {
-  return `Markera ${account} som avstämt t.o.m. ${throughDate}`
+export function reconciliationSignoffTitle(account: AccountTitleLabel, throughDate: string): StagedTitle {
+  return stagedTitle('reconciliation_signoff')`Markera ${account} som avstämt t.o.m. ${throughDate}`
 }
 
 export function reconciliationResidualTitle(
-  account: string,
+  account: AccountTitleLabel,
   residual: { amount: number; currency: string; kind: ResidualKind; rows: number },
-): string {
-  const what = RESIDUAL_KINDS[residual.kind]?.label_sv.toLowerCase() ?? 'restpost'
-  return `Bokför restpost ${residual.amount} ${residual.currency} (${what}) på ${account} och koppla ${rowCount(residual.rows)}`
+): StagedTitle {
+  const spec = RESIDUAL_KINDS[residual.kind]
+  const what = spec
+    ? localizedValue(spec.label_sv.toLowerCase(), spec.label_en.toLowerCase())
+    : stagedTitle('residual')`restpost`
+  return stagedTitle('reconciliation_residual')`Bokför restpost ${residual.amount} ${residual.currency} (${what}) på ${account} och koppla ${rowCount(residual.rows)}`
 }

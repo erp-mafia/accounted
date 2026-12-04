@@ -34,6 +34,7 @@ import { peppolReader } from '@/lib/invoices/peppol-reading'
 import { BankMatchSchema } from '@/lib/documents/inbox-bank-match'
 import { proposeBankMatchForInboxItem } from './inbox-bank-match'
 import { defineOperation } from './types'
+import { stagedTitle, titleWithin, type StagedTitle } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -46,9 +47,11 @@ const text = (value: unknown): string | null => (typeof value === 'string' && va
  * (or the e-mail subject when there is no file). Without them every staged
  * delete read the same in Granskning and the owner approved blind (crm#1411).
  */
-export function deleteInboxItemTitle(preview: Record<string, unknown>): string {
+export function deleteInboxItemTitle(preview: Record<string, unknown>): StagedTitle {
   const what = [text(preview.supplier_name), text(preview.file_name) ?? text(preview.email_subject)].filter(Boolean)
-  return (what.length > 0 ? `Ta bort post ur inkorgen: ${what.join(', ')}` : 'Ta bort post ur inkorgen').slice(0, 200)
+  return what.length > 0
+    ? titleWithin(200, what.join(', '), (named) => stagedTitle('delete_inbox_item')`Ta bort post ur inkorgen: ${named}`)
+    : stagedTitle('delete_inbox_item_unnamed')`Ta bort post ur inkorgen`
 }
 
 const UNDERLAG_STATUS = z
@@ -421,7 +424,7 @@ export const inboxItemsUnmatchTransaction = defineOperation({
     description:
       'Stage releasing an inbox item\'s bank transaction match (a wrong pairing). Also clears the transaction\'s document pin while it is still this item\'s document. The item returns to the work queue.',
     keywords: ['avbryt matchning', 'fel transaktion', 'koppla bort transaktion', 'inkorg matchning'],
-    stage: { pendingType: 'unmatch_inbox_item_transaction', title: () => 'Avbryt matchning av inkorgspost' },
+    stage: { pendingType: 'unmatch_inbox_item_transaction', title: () => stagedTitle('unmatch_inbox_item_transaction')`Avbryt matchning av inkorgspost` },
   },
   run: async (ctx, { inbox_item_id }, { dryRun }) => {
     const outcome = await unmatchInboxItemTransaction(ctx, inbox_item_id, { dryRun })

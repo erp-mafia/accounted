@@ -19,6 +19,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Logger } from '@/lib/logger'
 import { insertStagedOperation } from '@/lib/pending-operations/stage'
 import type { RevokeGrantParams } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 export type GrantActionFailure = { ok: false; code: string; status: number }
 
@@ -59,7 +60,7 @@ export async function stageGrantRevocation(
       companyId: input.companyId,
       userId: input.userId,
       operationType: 'revoke_grant',
-      title: `Återkalla regel för automatisk bokföring: ${grant.counterparty_label}`,
+      title: stagedTitle('revoke_grant')`Återkalla regel för automatisk bokföring: ${grant.counterparty_label}`,
       params: params as unknown as Record<string, unknown>,
       previewData: {
         counterparty: grant.counterparty_label,

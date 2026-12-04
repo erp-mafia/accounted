@@ -32,6 +32,7 @@ import { accountNumberSchema, isoDateSchema } from '@/lib/invariants/zod'
 import { createServiceClient } from '@/lib/supabase/server'
 import type { OperationContext, OperationOutcome } from './types'
 import { defineOperation } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -282,7 +283,7 @@ export const collectionsPaymentsBook = defineOperation({
     keywords: ['bokför inbetalning', 'inkasso', 'inbetalning via inkasso', 'avräkning', '1689'],
     stage: {
       pendingType: 'book_collected_payment',
-      title: () => 'Bokför inbetalning via inkasso',
+      title: () => stagedTitle('book_collected_payment')`Bokför inbetalning via inkasso`,
       // The payment day the approver saw; it also gives the staging answer its period status.
       pinParams: (input, preview) => ({ ...input, payment_date: typeof preview.paid_at === 'string' ? preview.paid_at : undefined }),
     },
@@ -460,7 +461,7 @@ export const collectionsSettlementsBook = defineOperation({
     keywords: ['bokför avräkning', 'avräkning', 'inkasso utbetalning', 'provision inkasso', 'moms avgift inkasso'],
     stage: {
       pendingType: 'book_collection_settlement',
-      title: () => 'Bokför avräkning från inkasso',
+      title: () => stagedTitle('book_collection_settlement')`Bokför avräkning från inkasso`,
       pinParams: (input, preview) => ({
         ...input,
         payment_date: typeof preview.payment_date === 'string' ? preview.payment_date : undefined,

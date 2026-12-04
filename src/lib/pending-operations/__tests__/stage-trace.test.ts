@@ -9,6 +9,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createTableMockSupabase, type TableMockResolver } from '@/tests/helpers'
 import { runWithTrace } from '@/lib/observability/trace-context-node'
 import { insertStagedOperation, type StagedOperationInsert } from '../stage'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const COMPANY = '11111111-1111-4111-8111-111111111111'
 const TRACE_ID = '4bf92f3577b34da6a3ce929d0e0e4736'
@@ -24,7 +25,7 @@ const INPUT: StagedOperationInsert = {
   companyId: COMPANY,
   userId: 'user-1',
   operationType: 'create_supplier',
-  title: 'Skapa leverantör',
+  title: stagedTitle('create_supplier')`Skapa leverantör`,
   params: { name: 'Acme AB' },
   previewData: { name: 'Acme AB' },
   actor: { type: 'api_key', id: 'key-1', label: 'Live Key' },

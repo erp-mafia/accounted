@@ -3400,6 +3400,11 @@ export interface PendingOperation {
   // the column exists, null on a proposal decided before it: read it through
   // operationNumberOf (lib/pending-operations/operation-number.ts).
   operation_number?: number | null
+  // The title as a message in the app's catalogues (migration
+  // 20261204002000, lib/pending-operations/staged-title.ts), so the queue
+  // says it in the viewer's language. Absent on a row read before the column
+  // exists, null on one staged without a message: `title` is shown then.
+  title_i18n?: unknown
   created_at: string
   resolved_at: string | null
   updated_at: string

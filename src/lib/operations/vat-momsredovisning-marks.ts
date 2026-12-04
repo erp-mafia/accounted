@@ -22,6 +22,7 @@ import {
   withdrawNotMomsredovisning,
 } from '@/lib/vat/momsredovisning-marks'
 import { defineOperation } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -62,6 +63,11 @@ function stagePreview(preview: Record<string, unknown>, markedWhenDone: boolean)
   }
 }
 
+/** The verifikat a staged mark names: its label, or "verifikatet" when the preview has none. */
+function verifikatTitle(preview: Record<string, unknown> | undefined) {
+  return preview?.verifikat != null ? String(preview.verifikat) : stagedTitle('the_voucher')`verifikatet`
+}
+
 export const vatMomsredovisningMarksMark = defineOperation({
   id: 'vat-momsredovisning-marks.mark',
   kind: 'write',
@@ -99,7 +105,7 @@ export const vatMomsredovisningMarksMark = defineOperation({
     keywords: ['rättelse', 'inte momsredovisning', 'momsredovisning', 'redan bokförd', 'momsdeklaration', 'existing_entries', 'VAT_SETTLEMENT_ALREADY_BOOKED'],
     stage: {
       pendingType: 'mark_not_momsredovisning',
-      title: (_input, preview) => `Räkna ${String(preview?.verifikat ?? 'verifikatet')} som rättelse, inte momsredovisning`,
+      title: (_input, preview) => stagedTitle('mark_not_momsredovisning')`Räkna ${verifikatTitle(preview)} som rättelse, inte momsredovisning`,
       preview: (_input, preview) => stagePreview(preview, true),
     },
   },
@@ -151,7 +157,7 @@ export const vatMomsredovisningMarksWithdraw = defineOperation({
     keywords: ['ångra rättelse', 'ta tillbaka markering', 'momsredovisning', 'momsdeklaration'],
     stage: {
       pendingType: 'withdraw_not_momsredovisning',
-      title: (_input, preview) => `Ta bort markeringen som rättelse på ${String(preview?.verifikat ?? 'verifikatet')}`,
+      title: (_input, preview) => stagedTitle('withdraw_not_momsredovisning')`Ta bort markeringen som rättelse på ${verifikatTitle(preview)}`,
       preview: (_input, preview) => stagePreview(preview, false),
     },
   },

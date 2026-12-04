@@ -33,6 +33,7 @@ import {
   SIGNING_TITLE_MAX,
 } from '@/lib/signing/types'
 import { defineOperation } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -215,8 +216,9 @@ export const signingRequestsCreate = defineOperation({
       pendingType: 'request_signature',
       title: (input) => {
         const count = Array.isArray(input.signers) ? input.signers.length : 0
-        const title = typeof input.title === 'string' && input.title.trim() ? input.title.trim() : 'dokument'
-        return `Skicka för signering: ${title} (${count} undertecknare)`
+        const title =
+          typeof input.title === 'string' && input.title.trim() ? input.title.trim() : stagedTitle('document_noun')`dokument`
+        return stagedTitle('request_signature')`Skicka för signering: ${title} (${count} undertecknare)`
       },
       extras: () => ({
         next: {
@@ -351,7 +353,7 @@ export const signingRequestsRemind = defineOperation({
     description: 'Stage mailing a pending signer of a signing request again (once a day at most; the new mail carries a new link).',
     visibility: 'search',
     keywords: ['påminn undertecknare', 'påminnelse signering', 'skicka signeringslänk igen'],
-    stage: { pendingType: 'remind_signature', title: () => 'Påminn om signering' },
+    stage: { pendingType: 'remind_signature', title: () => stagedTitle('remind_signature')`Påminn om signering` },
   },
   run: (ctx, input, { dryRun }) => remindSigner(ctx, { signingRequestId: input.signing_request_id, signerId: input.signer_id, dryRun }),
 })

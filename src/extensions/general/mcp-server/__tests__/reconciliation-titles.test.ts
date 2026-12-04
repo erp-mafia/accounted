@@ -47,7 +47,7 @@ describe('accountKeyLabel', () => {
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     enqueue({ data: { name: 'Lönekonto', ledger_account: '1935' } })
 
-    await expect(accountKeyLabel(supabase as never, COMPANY, BANK_KEY)).resolves.toBe('Lönekonto (1935)')
+    expect(String(await accountKeyLabel(supabase as never, COMPANY, BANK_KEY))).toBe('Lönekonto (1935)')
     expect(findCalls('cash_accounts', 'eq')).toEqual([
       ['company_id', COMPANY],
       ['id', CASH_ID],
@@ -59,15 +59,15 @@ describe('accountKeyLabel', () => {
     enqueue({ data: { name: '  ', ledger_account: '1930' } })
     enqueue({ data: null })
 
-    await expect(accountKeyLabel(supabase as never, COMPANY, BANK_KEY)).resolves.toBe('Bankkonto 1930')
-    await expect(accountKeyLabel(supabase as never, COMPANY, BANK_KEY)).resolves.toBe('bankkontot')
+    expect(String(await accountKeyLabel(supabase as never, COMPANY, BANK_KEY))).toBe('Bankkonto 1930')
+    expect(String(await accountKeyLabel(supabase as never, COMPANY, BANK_KEY))).toBe('bankkontot')
   })
 
   it("names the skattekonto with the company's own skattekonto account", async () => {
     const { supabase } = createQueuedMockSupabase()
     skattekontoAccountMock.mockResolvedValue('2012')
 
-    await expect(accountKeyLabel(supabase as never, COMPANY, 'skattekonto')).resolves.toBe('Skattekonto (2012)')
+    expect(String(await accountKeyLabel(supabase as never, COMPANY, 'skattekonto'))).toBe('Skattekonto (2012)')
   })
 
   it('names another balance account by its name in the chart', async () => {
@@ -75,19 +75,19 @@ describe('accountKeyLabel', () => {
     enqueue({ data: { account_name: 'Kundfordringar' } })
     enqueue({ data: null })
 
-    await expect(accountKeyLabel(supabase as never, COMPANY, 'manual:1510')).resolves.toBe('Kundfordringar (1510)')
+    expect(String(await accountKeyLabel(supabase as never, COMPANY, 'manual:1510'))).toBe('Kundfordringar (1510)')
     expect(findCalls('chart_of_accounts', 'eq')).toEqual([
       ['company_id', COMPANY],
       ['account_number', '1510'],
     ])
-    await expect(accountKeyLabel(supabase as never, COMPANY, 'manual:2440')).resolves.toBe('Konto 2440')
+    expect(String(await accountKeyLabel(supabase as never, COMPANY, 'manual:2440'))).toBe('Konto 2440')
   })
 
   it('never answers with the key when the read fails', async () => {
     const { supabase } = createQueuedMockSupabase()
     skattekontoAccountMock.mockRejectedValue(new Error('Kunde inte läsa skattekontots konto: timeout'))
 
-    await expect(accountKeyLabel(supabase as never, COMPANY, 'skattekonto')).resolves.toBe('Skattekonto')
+    expect(String(await accountKeyLabel(supabase as never, COMPANY, 'skattekonto'))).toBe('Skattekonto')
   })
 })
 
@@ -128,7 +128,7 @@ describe('the reconciliation titles', () => {
     reconciliationSignoffTitle('Lönekonto (1935)', '2026-10-31'),
     reconciliationResidualTitle('Lönekonto (1935)', { amount: 12.5, currency: 'SEK', kind: 'bank_fee', rows: 1 }),
     reconciliationResidualTitle('Lönekonto (1935)', { amount: 0.4, currency: 'SEK', kind: 'rounding', rows: 2 }),
-  ]
+  ].map((title) => title.text)
 
   it('read as sentences about the account, the row and the residual', () => {
     expect(titles).toEqual([

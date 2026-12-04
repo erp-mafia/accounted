@@ -55,6 +55,7 @@ import {
 } from '@/lib/bokslut/tax-provision/deferred-tax-service'
 import { requireCompanyAdmin } from './access'
 import { defineOperation } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 const V = '/api/v1/companies/:companyId'
@@ -106,7 +107,7 @@ export const assetsValueAdjustmentsCreate = defineOperation({
     keywords: ['nedskrivning', 'återföring av nedskrivning', 'återvinningsvärde', 'värdenedgång', 'impairment'],
     stage: {
       pendingType: 'post_asset_value_adjustment',
-      title: (input) => (input.kind === 'impairment_reversal' ? 'Återför nedskrivning' : 'Bokför nedskrivning'),
+      title: (input) => (input.kind === 'impairment_reversal' ? stagedTitle('post_asset_value_adjustment_impairment_reversal')`Återför nedskrivning` : stagedTitle('post_asset_value_adjustment')`Bokför nedskrivning`),
     },
   },
   run: async (ctx, { asset_id, ...input }, { dryRun }) => {
@@ -159,7 +160,7 @@ export const assetsComponentsReplace = defineOperation({
     description:
       'Stage the replacement of a K3 component (K3 17.5, 17.21A): its depreciation to date, accumulated depreciation and cost off the books, the rest as a loss, and the replacing component registered.',
     keywords: ['komponentbyte', 'utbyte av komponent', 'komponentavskrivning', 'utrangering av komponent'],
-    stage: { pendingType: 'replace_asset_component', title: () => 'Byt ut komponent' },
+    stage: { pendingType: 'replace_asset_component', title: () => stagedTitle('replace_asset_component')`Byt ut komponent` },
   },
   run: async (ctx, { asset_id, component_id, ...input }, { dryRun }) => {
     if (dryRun) {
@@ -229,7 +230,7 @@ export const assetsTaxPlanSet = defineOperation({
     description:
       'Stage a building\'s or markanläggning\'s tax depreciation plan (IL 19-20 kap.): percent a year, start date, primäravdrag. Drives INK2S 4.9 and K3 deferred tax; no verifikat.',
     keywords: ['värdeminskningsavdrag byggnad', 'skattemässig avskrivning', 'primäravdrag', 'markanläggning', 'ink2s 4.9'],
-    stage: { pendingType: 'set_asset_tax_plan', title: () => 'Ange skattemässig avskrivningsplan' },
+    stage: { pendingType: 'set_asset_tax_plan', title: () => stagedTitle('set_asset_tax_plan')`Ange skattemässig avskrivningsplan` },
   },
   run: async (ctx, { asset_id, ...input }, { dryRun }) => {
     const asset = await setAssetTaxPlan(ctx.supabase, ctx.companyId, asset_id, input, { dryRun })
@@ -279,7 +280,7 @@ export const assetsTransitionSplitSet = defineOperation({
     description:
       'Stage the split of an asset on components at the transition to K3 (35.18): each component\'s carrying amount and total useful life. Books nothing; an empty list undoes it. Start the transition first.',
     keywords: ['övergång till k3', 'komponentuppdelning', 'komponentavskrivning', 'ingångsbalansräkning', 'k3 35.18'],
-    stage: { pendingType: 'set_asset_transition_split', title: () => 'Dela upp tillgång vid övergången till K3' },
+    stage: { pendingType: 'set_asset_transition_split', title: () => stagedTitle('set_asset_transition_split')`Dela upp tillgång vid övergången till K3` },
   },
   run: async (ctx, { asset_id, ...request }, { dryRun }) => {
     const plan = await splitAssetAtTransition(ctx.supabase, ctx.companyId, asset_id, request, { dryRun: true })
@@ -333,7 +334,7 @@ export const fiscalPeriodsDeferredTaxSet = defineOperation({
     description:
       'Stage a K3 year\'s uppskjuten skatt inputs: whether the tax loss carried forward is recognised (with the 29.29 reason) and temporary differences entered by hand. Posted with the year-end dispositions.',
     keywords: ['uppskjuten skatt', 'temporär skillnad', 'underskottsavdrag', 'k3 kapitel 29', 'deferred tax'],
-    stage: { pendingType: 'save_deferred_tax_inputs', title: () => 'Spara underlag för uppskjuten skatt' },
+    stage: { pendingType: 'save_deferred_tax_inputs', title: () => stagedTitle('save_deferred_tax_inputs')`Spara underlag för uppskjuten skatt` },
   },
   run: async (ctx, { fiscal_period_id, ...input }, { dryRun }) => {
     const saved = await saveDeferredTaxAssessment(ctx.supabase, ctx.companyId, ctx.userId, fiscal_period_id, input, { dryRun })
@@ -373,7 +374,7 @@ export const companyAccountingPoliciesUpdate = defineOperation({
     description:
       'Stage the K3 18.7 model for own development: expense or capitalise. Capitalise allows 1010/1019 and the fond för utvecklingsutgifter. Owners and admins; K3 only.',
     keywords: ['aktiveringsmodellen', 'kostnadsföringsmodellen', 'egen utveckling', 'fond för utvecklingsutgifter', 'k3 18.7'],
-    stage: { pendingType: 'update_accounting_policies', title: () => 'Ändra redovisningsprincip för egen utveckling' },
+    stage: { pendingType: 'update_accounting_policies', title: () => stagedTitle('update_accounting_policies')`Ändra redovisningsprincip för egen utveckling` },
   },
   run: async (ctx, input, { dryRun }) => {
     const refused = await requireCompanyAdmin(ctx, 'Bara ägare och administratörer kan ändra redovisningsprinciperna.')
@@ -527,7 +528,7 @@ export const k3TransitionStart = defineOperation({
     description:
       'Stage the start of the transition to K3 (kap. 35) on the first K3 fiscal year; its first day is the transition date. Nothing is booked until gnubok_commit_k3_transition.',
     keywords: ['övergång till k3', 'k3 kapitel 35', 'k2 till k3', 'förstagångstillämpare'],
-    stage: { pendingType: 'start_k3_transition', title: () => 'Påbörja övergången till K3' },
+    stage: { pendingType: 'start_k3_transition', title: () => stagedTitle('start_k3_transition')`Påbörja övergången till K3` },
   },
   run: async (ctx, input, { dryRun }) => {
     if (dryRun) {
@@ -567,7 +568,7 @@ export const k3TransitionUpdate = defineOperation({
     description:
       'Stage the K3 transition\'s 35.27 relief choice, the relief rules applied (35.31) and the accounting principles changed (35.33).',
     keywords: ['övergång till k3', 'lättnadsregler', 'k3 35.27', 'ändrade redovisningsprinciper', 'k3 35.33'],
-    stage: { pendingType: 'update_k3_transition', title: () => 'Ändra övergången till K3' },
+    stage: { pendingType: 'update_k3_transition', title: () => stagedTitle('update_k3_transition')`Ändra övergången till K3` },
   },
   run: async (ctx, input, { dryRun }) => {
     if (dryRun) {
@@ -602,7 +603,7 @@ export const k3TransitionDelete = defineOperation({
     title: 'Delete K3 Transition',
     description: 'Stage dropping an uncommitted transition to K3 that has no component splits left.',
     keywords: ['övergång till k3', 'ta bort övergång'],
-    stage: { pendingType: 'delete_k3_transition', title: () => 'Ta bort övergången till K3' },
+    stage: { pendingType: 'delete_k3_transition', title: () => stagedTitle('delete_k3_transition')`Ta bort övergången till K3` },
   },
   run: async (ctx, _input, { dryRun }) => {
     const plan = await checkDeleteK3Transition(ctx.supabase, ctx.companyId)
@@ -650,7 +651,7 @@ export const k3TransitionCommit = defineOperation({
     description:
       'Stage the K3 transition voucher (35.11): opening deferred tax (unless 35.27) and stated balance sheet adjustments against balanserat resultat, dated the first day of the first K3 year.',
     keywords: ['övergång till k3', 'ingångsbalansräkning', 'uppskjuten skatt övergång', 'justering mot eget kapital', 'k3 35.11'],
-    stage: { pendingType: 'commit_k3_transition', title: () => 'Bokför övergången till K3' },
+    stage: { pendingType: 'commit_k3_transition', title: () => stagedTitle('commit_k3_transition')`Bokför övergången till K3` },
   },
   run: async (ctx, input, { dryRun }) => {
     const lines = (preview: Awaited<ReturnType<typeof previewK3Transition>>) =>

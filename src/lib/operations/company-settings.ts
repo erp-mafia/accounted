@@ -45,6 +45,7 @@ import { INVOICE_LAYOUTS, INVOICE_QR_MODES } from '@/types'
 import { maskPersonnummer } from '@/lib/salary/personnummer-format'
 import { vacationYearAgreementWarnings } from '@/lib/salary/vacation-year'
 import { resolveInboxAddress } from '@/lib/documents/inbox-address'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const S = UpdateSettingsSchema.shape
 
@@ -488,7 +489,7 @@ export const settingsUpdate = defineOperation({
     keywords: ['inställningar', 'företagsinställningar', 'bankgiro', 'påminnelser', 'fakturainställningar'],
     stage: {
       pendingType: 'update_company_settings',
-      title: () => 'Uppdatera företagsinställningar',
+      title: () => stagedTitle('update_company_settings')`Uppdatera företagsinställningar`,
       upgradeParams: upgradeLegacyCompanySettingsParams,
     },
   },
@@ -579,7 +580,7 @@ export const settingsUpdateTaxProfile = defineOperation({
     description:
       'Stage a change to the tax profile: VAT registration and moms period, F-skatt, employer registration, fiscal year start, accounting method, share capital. Approval regenerates the tax deadlines. Owner/admin only.',
     keywords: ['momsperiod', 'momsregistrering', 'f-skatt', 'kontantmetoden', 'faktureringsmetoden', 'räkenskapsår', 'arbetsgivarregistrering', 'aktiekapital'],
-    stage: { pendingType: 'update_company_tax_profile', title: () => 'Ändra skatte- och momsuppgifter' },
+    stage: { pendingType: 'update_company_tax_profile', title: () => stagedTitle('update_company_tax_profile')`Ändra skatte- och momsuppgifter` },
   },
   run: async (ctx, input, { dryRun }) => {
     const outcome = await runSettingsWrite(ctx, input, dryRun)
@@ -658,10 +659,10 @@ export const settingsUpdateBookkeepingLock = defineOperation({
       pendingType: 'update_bookkeeping_lock',
       title: (input) =>
         input.bookkeeping_locked_through === null
-          ? 'Ta bort bokföringslåset'
+          ? stagedTitle('remove_bookkeeping_lock')`Ta bort bokföringslåset`
           : typeof input.bookkeeping_locked_through === 'string'
-            ? `Lås bokföringen till och med ${input.bookkeeping_locked_through}`
-            : 'Ändra automatisk låsning',
+            ? stagedTitle('update_bookkeeping_lock')`Lås bokföringen till och med ${input.bookkeeping_locked_through}`
+            : stagedTitle('update_bookkeeping_lock_auto')`Ändra automatisk låsning`,
     },
   },
   run: async (ctx, { acknowledge_filed_vat_periods: acknowledged, ...input }, { dryRun }) => {

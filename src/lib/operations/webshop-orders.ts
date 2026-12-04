@@ -14,6 +14,7 @@ import { buildOrderBookingLines } from '@/lib/webshop-orders/booking-lines'
 import { webshopOrderBookingStatus } from '@/lib/webshop-orders/booking-status'
 import type { WebshopOrder } from '@/types'
 import { defineOperation } from './types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 // Loaded on first use: the booking pulls in the engine and the PDF renderer,
 // which the registry's importers do not otherwise need.
@@ -451,7 +452,7 @@ export const webshopOrdersBook = defineOperation({
     stage: {
       pendingType: 'book_webshop_order',
       title: (_input, preview) =>
-        typeof preview?.order_number === 'string' ? `Bokför order ${preview.order_number}` : 'Bokför webshoporder',
+        typeof preview?.order_number === 'string' ? stagedTitle('book_webshop_order_number')`Bokför order ${preview.order_number}` : stagedTitle('book_webshop_order')`Bokför webshoporder`,
       // The approver saw this date, period and text: the commit books them.
       pinParams: (input, preview) => {
         const entry = preview.journal_entry as { entry_date?: string; fiscal_period_id?: string; description?: string } | undefined
@@ -575,7 +576,7 @@ export const webshopOrdersBookDay = defineOperation({
     keywords: ['bokför dag', 'dagsverifikat', 'samlingsverifikat', 'sammandrag', 'dagsförsäljning', 'shopify', 'woocommerce', 'webshop', 'e-handel', 'paypal'],
     stage: {
       pendingType: 'book_webshop_day',
-      title: (input) => `Bokför webshopdag ${String(input.date ?? '')} (${String(input.payment_method ?? '')})`,
+      title: (input) => stagedTitle('book_webshop_day')`Bokför webshopdag ${String(input.date ?? '')} (${String(input.payment_method ?? '')})`,
       // The approver saw these orders and these lines: the commit books exactly them.
       pinParams: (input, preview) => ({
         ...input,

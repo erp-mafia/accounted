@@ -108,7 +108,7 @@ describe('salary-runs.prepare-bank-payment', () => {
     expect(outcome).toMatchObject({ ok: true, dryRun: true, preview: { period: '2026-11' } })
     expect(prepare).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ salaryRunId: RUN_ID, cashAccountId: ACCOUNT_ID, confirmedUnpaid: false, dryRun: true }))
     const stage = salaryRunsPrepareBankPayment.mcp!.stage!
-    expect(stage.title(INPUT, { period: '2026-11' })).toBe('Förbered bankbetalning av lönerna för 2026-11')
+    expect(stage.title(INPUT, { period: '2026-11' }).text).toBe('Förbered bankbetalning av lönerna för 2026-11')
     // Shown to the person on the proposal, so in Swedish.
     expect(stage.extras!(INPUT, { confirmation_required: { status: 'booked' } }).complianceNote).toMatch(
       /den som godkänner förslaget i Accounted bekräftar.*Ingen API-nyckel kan godkänna det/,

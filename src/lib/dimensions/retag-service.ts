@@ -44,6 +44,7 @@ import { dbError } from '@/lib/errors/db-error'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { fetchRetagLockFacts, retagBlockOf, RETAG_BLOCK_REASONS, type RetagLockFacts } from './retag-lock'
+import { joinTitleValues, stagedTitle, type StagedTitle } from '@/lib/pending-operations/staged-title'
 
 export const RETAG_MODES = ['merge', 'replace'] as const
 export type RetagMode = (typeof RETAG_MODES)[number]
@@ -139,12 +140,18 @@ export function sameDimensions(a: LineDimensions, b: LineDimensions): boolean {
  * requested removal reads "6 tas bort", a bag without pairs "inga dimensioner".
  */
 export function dimensionsLabel(bag: LineDimensions): string {
+  return String(dimensionsTitle(bag))
+}
+
+/** dimensionsLabel in a staged title: the same text, its words in the approver's language. */
+export function dimensionsTitle(bag: LineDimensions): StagedTitle | string {
   const keys = Object.keys(bag)
-  if (keys.length === 0) return 'inga dimensioner'
-  return keys
-    .sort((x, y) => Number(x) - Number(y))
-    .map((key) => (isRemoval(bag[key]) ? `${key} tas bort` : `${key}=${bag[key]}`))
-    .join(', ')
+  if (keys.length === 0) return stagedTitle('no_dimensions')`inga dimensioner`
+  return joinTitleValues(
+    keys
+      .sort((x, y) => Number(x) - Number(y))
+      .map((key) => (isRemoval(bag[key]) ? stagedTitle('dimension_removed')`${key} tas bort` : `${key}=${bag[key]}`)),
+  )
 }
 
 /**

@@ -1,6 +1,7 @@
 import { roundOre } from '@/lib/money'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { isOssAccountCountry, isOssVatRate, ossAccountKind, type OssAccountKind } from './oss-accounts'
+import { stagedTitle, type StagedTitle } from '@/lib/pending-operations/staged-title'
 
 /**
  * The write behind "which EU country is this OSS account for"
@@ -49,10 +50,12 @@ const TITLE_ACCOUNTS = 8
  * few by number and the rest as a count, so a long list never reads as the
  * whole of it.
  */
-export function ossAccountCountriesTitle(accountNumbers: readonly string[]): string {
+export function ossAccountCountriesTitle(accountNumbers: readonly string[]): StagedTitle {
   const named = accountNumbers.slice(0, TITLE_ACCOUNTS).join(', ')
   const rest = accountNumbers.length - TITLE_ACCOUNTS
-  return rest > 0 ? `OSS-land på konton: ${named} och ${rest} till` : `OSS-land på konton: ${named}`
+  return rest > 0
+    ? stagedTitle('set_oss_account_countries_more')`OSS-land på konton: ${named} och ${rest} till`
+    : stagedTitle('set_oss_account_countries')`OSS-land på konton: ${named}`
 }
 
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
