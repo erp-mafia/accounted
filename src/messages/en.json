@@ -1598,6 +1598,8 @@
       "record_customer_loss_doubtful": "Book doubtful customer loss",
       "record_customer_loss_recovered": "Book recovered customer loss",
       "record_expense_payout": "Payout of {0} expense claims",
+      "record_ledger_dividend": "Dividend already booked",
+      "record_ledger_dividend_voucher": "Dividend already booked, {0}",
       "redate_entry": "Move voucher to {0}",
       "refund_invoice": "Refund: {0} {1}{2} {3}",
       "register_absence": "Register absence: {0}, {1} {2}",

@@ -1598,6 +1598,8 @@
       "record_customer_loss_doubtful": "Bokför befarad kundförlust",
       "record_customer_loss_recovered": "Bokför återvunnen kundförlust",
       "record_expense_payout": "Utbetalning av {0} utlägg",
+      "record_ledger_dividend": "Utdelning som redan är bokförd",
+      "record_ledger_dividend_voucher": "Utdelning som redan är bokförd, {0}",
       "redate_entry": "Flytta verifikat till {0}",
       "refund_invoice": "Återbetalning: {0} {1}{2} {3}",
       "register_absence": "Registrera frånvaro: {0}, {1} {2}",

@@ -149,8 +149,8 @@ describe('Bolaget capital operations', () => {
       expect(stage.pendingType).toBe('record_ledger_dividend')
       expect(operationForPendingType('record_ledger_dividend')).toBe(dividendsRecordFromLedger)
       const input = { payout_entry_id: PAYOUT, decided_by: 'extra_stamma' }
-      expect(stage.title(input, preview)).toBe('Utdelning som redan är bokförd, A7')
-      expect(stage.title(input)).toBe('Utdelning som redan är bokförd')
+      expect(stage.title(input, preview)?.text).toBe('Utdelning som redan är bokförd, A7')
+      expect(stage.title(input)?.text).toBe('Utdelning som redan är bokförd')
 
       const card = stage.preview!(input, preview)
       expect(card).toMatchObject({ voucher: 'A7', decided_on: '2026-04-30', paid_on: '2026-04-30', total_amount: 50_000 })

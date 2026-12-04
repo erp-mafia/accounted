@@ -513,8 +513,8 @@ export const dividendsRecordFromLedger = defineOperation({
       pendingType: 'record_ledger_dividend',
       title: (_input, preview) =>
         typeof preview?.voucher === 'string' && preview.voucher !== '-'
-          ? `Utdelning som redan är bokförd, ${preview.voucher}`
-          : 'Utdelning som redan är bokförd',
+          ? stagedTitle('record_ledger_dividend_voucher')`Utdelning som redan är bokförd, ${preview.voucher}`
+          : stagedTitle('record_ledger_dividend')`Utdelning som redan är bokförd`,
       // The approval records the days and the recipients the card showed,
       // not a split the aktiebok gives later.
       pinParams: (input, preview) => ({
