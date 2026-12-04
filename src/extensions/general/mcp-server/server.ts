@@ -88,6 +88,7 @@ import {
 import { CompanySetupSchema, planCompanySetup } from '@/lib/company/onboarding-input'
 import { lookupCompanyByOrgNumber } from '@/extensions/general/tic/lib/lookup'
 import { TICAPIError } from '@/extensions/general/tic/lib/tic-types'
+import { ticBudgetCaps, ticCapFreesOn } from '@/lib/tic-budget/budget'
 import { normalizeOrgNumber } from '@/lib/company-lookup/normalize-org-number'
 import { mapSetupEntityType } from '@/lib/company-lookup/entity-type-map'
 import { deriveFirstYearDefaults, parseStartMonthDay } from '@/lib/company/first-year-defaults'
@@ -7341,8 +7342,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_lookup_company',
     keywords: ['organisationsnummer', 'företag', 'bolag'],
     title: 'Look Up Company',
-    description:
-      'Look up a Swedish company by organisationsnummer in the public registry (name, address, F-skatt, VAT, legal form, fiscal year). Call FIRST in onboarding: the user confirms facts instead of answering questions. Feeds gnubok_create_company; works before any company exists.',
+    description: `Look up a Swedish company by organisationsnummer in the public registry (name, address, F-skatt, VAT, legal form, fiscal year). Call FIRST in onboarding, even before any company exists; feeds gnubok_create_company. Max ${ticBudgetCaps().mcpLookupPerKeyDaily} lookups per key a day, reset 00:00 Swedish time.`,
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -7398,11 +7398,29 @@ export const tools: McpTool[] = [
         })
       } catch (error) {
         if (error instanceof TICAPIError) {
+          const unavailable = { status: 'unavailable', company: null, suggested_create_company_input: null, still_to_ask: askEverything }
+          const fallBack = 'ask the user each question in still_to_ask, then call gnubok_create_company (preview first, then confirm=true).'
+          // Our own budget refused (lib/tic-budget): the answer names the cap
+          // and when it frees, so an agent stops retrying until then.
+          if (error.budgetScope === 'subject') {
+            const cap = ticBudgetCaps().mcpLookupPerKeyDaily
+            const freesOn = ticCapFreesOn('subject')
+            return {
+              ...unavailable,
+              warnings: [`Daily lookup limit reached: this API key has used its ${cap} registry lookups for today. The limit resets at 00:00 Swedish time (Europe/Stockholm) on ${freesOn}.`],
+              instructions: `Do not retry before ${freesOn} 00:00 Swedish time: a new lookup with this key answers unavailable until then. Tell the user the daily limit of ${cap} lookups is reached; for onboarding, ${fallBack}`,
+            }
+          }
+          if (error.budgetScope) {
+            const freesOn = ticCapFreesOn(error.budgetScope)
+            return {
+              ...unavailable,
+              warnings: [`Registry lookups are used up for this period; they open again on ${freesOn}.`],
+              instructions: `Do not retry before ${freesOn}: a new lookup answers unavailable until then. Tell the user; for onboarding, ${fallBack}`,
+            }
+          }
           return {
-            status: 'unavailable',
-            company: null,
-            suggested_create_company_input: null,
-            still_to_ask: askEverything,
+            ...unavailable,
             warnings: [`Registry lookup unavailable (${error.code}).`],
             instructions:
               'The registry lookup is unavailable right now. Fall back to asking the user each question in still_to_ask, then call gnubok_create_company (preview first, then confirm=true).',

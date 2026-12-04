@@ -99,7 +99,8 @@ export async function ticApiFetch<T>(endpoint: string, ctx: TicCallContext = {})
     throw new TICAPIError(
       `TIC call budget exhausted (${reservation.scope})`,
       429,
-      'RATE_LIMIT_EXCEEDED'
+      'RATE_LIMIT_EXCEEDED',
+      reservation.scope
     )
   }
 
