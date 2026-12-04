@@ -30,14 +30,17 @@ async function timeoutAfterHook(path:string,role:'authenticated'|'service_role'=
 }
 
 describe('pre-request statement timeout hook',()=>{
-  it.each(['/rpc/import_sie_chunk','/rpc/reconcile_sie_import','/rpc/rollup_agent_telemetry','/rpc/verifikat_without_documents','/rpc/fill_ledger_entry_sums'])('raises %s to 30s',async(path)=>{
+  it.each(['/rpc/import_sie_chunk','/rpc/reconcile_sie_import','/rpc/rollup_agent_telemetry','/rpc/verifikat_without_documents','/rpc/fill_ledger_entry_sums','/rpc/get_observed_parties'])('raises %s to 30s',async(path)=>{
     expect(await timeoutAfterHook(path)).toBe('30s')
   })
-  // The MCP server calls the missing-underlag RPC with the service role.
-  it('raises /rpc/verifikat_without_documents to 30s for the service role',async()=>{
-    expect(await timeoutAfterHook('/rpc/verifikat_without_documents','service_role')).toBe('30s')
+  // The MCP server calls the missing-underlag RPC with the service role, and
+  // the party suggestions after an SIE import call get_observed_parties with it.
+  it.each(['/rpc/verifikat_without_documents','/rpc/get_observed_parties'])('raises %s to 30s for the service role',async(path)=>{
+    expect(await timeoutAfterHook(path,'service_role')).toBe('30s')
   })
-  it.each(['/rpc/import_sie_journal_entries','/rpc/replace_sie_import','/rpc/undo_sie_import','/rpc/undo_sie_import_chunk','/rpc/transactions_without_documents','/rpc/list_verifikat_missing_underlag','/journal_entries',''])(
+  // The budget is per RPC: get_ledger_key_evidence, the suggestions' next
+  // call, keeps the default.
+  it.each(['/rpc/import_sie_journal_entries','/rpc/replace_sie_import','/rpc/undo_sie_import','/rpc/undo_sie_import_chunk','/rpc/transactions_without_documents','/rpc/list_verifikat_missing_underlag','/rpc/get_ledger_key_evidence','/journal_entries',''])(
     'leaves the role default for %j',async(path)=>{
       expect(await timeoutAfterHook(path)).toBe('8s')
     })
