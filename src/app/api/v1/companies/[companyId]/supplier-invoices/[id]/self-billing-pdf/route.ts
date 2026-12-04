@@ -11,6 +11,7 @@
 
 import { z } from 'zod'
 import { registerEndpoint } from '@/lib/api/v1/registry'
+import { pdfDownloadSpec } from '@/lib/api/v1/pdf-download'
 import { withApiV1 } from '@/lib/api/v1/with-api-v1'
 import { v1ErrorResponseFromCode } from '@/lib/api/v1/errors'
 import { fileResponse } from '@/lib/api/file-response'
@@ -31,20 +32,7 @@ registerEndpoint({
     'Only for is_self_billed=true; any other supplier invoice answers 404 SI_NOT_FOUND.',
     'Rendered from the parties frozen at issue, so later changes to the supplier card or the company settings do not change it.',
   ],
-  example: {
-    response: {
-      _note: 'Returns application/pdf binary stream.',
-    },
-  },
-  scope: 'suppliers:read',
-  risk: 'low',
-  idempotent: true,
-  reversible: false,
-  dryRunSupported: false,
-  response: {
-    success: z.unknown(), // Marker: binary response, see contentType.
-    contentType: 'application/pdf',
-  },
+  ...pdfDownloadSpec('suppliers:read'),
 })
 
 export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string }> }>(

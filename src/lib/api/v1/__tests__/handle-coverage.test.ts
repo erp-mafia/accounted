@@ -193,6 +193,7 @@ describe('path parameter typing', () => {
       'rules/:id': null,
       'salary-runs/:id': 'salary_run',
       'securities/:id': null,
+      'self-billing-drafts/:id': 'self_billing_draft',
       'sie/:id': null,
       'signatures/:signatureId': null,
       'signers/:signerId': null,

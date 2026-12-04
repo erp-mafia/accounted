@@ -8438,6 +8438,23 @@ const SUPPLIER_INVOICE_WAVE4: Record<string, StructuredErrorEntry> = {
     message_en: 'The self-billing invoice document could not be rendered.',
     retryable: true,
   },
+  // Self-billing drafts (#4105): prepared without a number, issued later.
+  SI_SELF_BILL_DRAFT_NOT_FOUND: {
+    httpStatus: 404,
+    message_sv: 'Utkastet till självfaktura finns inte. Det kan redan vara utfärdat eller borttaget.',
+    message_en: 'The self-billing draft does not exist. It may already be issued or deleted.',
+  },
+  SI_SELF_BILL_DRAFT_BUSY: {
+    httpStatus: 409,
+    message_sv: 'Självfakturan utfärdas just nu. Vänta en stund och ladda om sidan.',
+    message_en: 'The self-billing draft is being issued right now. Wait a moment and reload.',
+    retryable: true,
+  },
+  SI_SELF_BILL_DRAFT_ALREADY_ISSUED: {
+    httpStatus: 409,
+    message_sv: 'Utkastet är redan utfärdat. Självfakturan finns bland leverantörsfakturorna.',
+    message_en: 'The self-billing draft is already issued. The invoice is among the supplier invoices.',
+  },
   SI_DELETE_INVALID_STATUS: {
     httpStatus: 400,
     message_sv: 'Endast obetalda fakturor utan bokföring kan tas bort.',

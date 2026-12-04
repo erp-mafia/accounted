@@ -1191,6 +1191,9 @@ export const MASTER_DATA_DUMP_TABLES: MasterDataTableSpec[] = [
     denormalize: { prefix: 'supplier_invoice_', columns: ['currency', 'exchange_rate'] },
   },
   { name: 'supplier_invoice_payments', file: 'supplier_invoice_payments.json' },
+  // Självfakturor prepared but not issued (#4105): no number, no verifikat,
+  // yet the company's own work, kept with its other supplier invoices.
+  { name: 'self_billing_drafts', file: 'self_billing_drafts.json', orderBy: 'created_at' },
   // The attest trail: who approved or rejected each supplier invoice, when, from where and why.
   { name: 'supplier_invoice_attestations', file: 'supplier_invoice_attestations.json', orderBy: 'decided_at' },
   // Payment batches (betalfil): the immutable instruction snapshots a

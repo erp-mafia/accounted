@@ -91,6 +91,8 @@ export const HANDLE_RESOURCES = [
   // migration), the subject of its ledger.history_import business event.
   // Types no v1 path or field yet: the import routes keep their plain UUIDs.
   { type: 'sie_import', prefix: 'sie', label: 'SIE import', segments: [], fields: [] },
+  // A självfaktura prepared without a number (#4105), until it is issued.
+  { type: 'self_billing_draft', prefix: 'sbd', label: 'self-billing draft', segments: ['self-billing-drafts'], fields: ['self_billing_draft'] },
 ] as const satisfies readonly HandleResource[]
 
 export type HandleType = (typeof HANDLE_RESOURCES)[number]['type']

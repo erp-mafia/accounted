@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Supplier invoices: självfakturor as drafts, numbered when issued (2026-12)
+
+- **New: self-billing drafts** (2026-12-04). \`POST /supplier-invoices/self-billing-drafts\` takes the body \`POST /supplier-invoices\` takes for a självfaktura (\`is_self_billed: true\`) and saves it as a draft: every rule of the registration is checked, but no number is drawn from the self-billing series, no verifikat is posted and no document is archived, so a \`suppliers:register\` key may save one. \`GET /supplier-invoices/self-billing-drafts\` lists the drafts, \`GET .../{id}\` reads one with its \`registration\`, \`GET .../{id}/pdf\` returns its preview stamped UTKAST with "Tilldelas vid utfärdande" where the number goes, and \`DELETE .../{id}\` deletes one without a gap in the series. \`POST .../{id}/issue\` (\`suppliers:write\`) issues it as a direct registration would: the number, the verifikat and the archived document; the draft is then gone. A second issue while one runs answers \`409 SI_SELF_BILL_DRAFT_BUSY\`, and a draft issued already answers its invoice with \`already_issued: true\`. Drafts take the handle prefix \`sbd_\`. Additive; the API version date is unchanged.
+
 ### Settings: where the offert series continues (2026-12)
 
 - **New: \`next_quote_number\` on the settings** (2026-12-04). \`GET /settings\` returns it and \`PATCH /settings\` takes it: the number the next offert gets, printed as \`OF-\` and at least three digits (\`13\` gives \`OF-013\`), so a quote series from another system can continue. A number the series already has, or one under its highest number, is refused with \`400 SETTINGS_QUOTE_NUMBER_IN_SERIES\`; \`details.first_allowed\` is the lowest number that continues it. Additive; the API version date is unchanged.

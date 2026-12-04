@@ -120,6 +120,10 @@ export const V1_HANDLE_COVERAGE: Readonly<Record<string, HandleDeclaration>> = O
   'supplier-invoices.approve': SINV,
   'supplier-invoices.mark-paid': SINV,
   'supplier-invoices.book': { type: 'supplier_invoice', at: 'supplier_invoice' },
+  'supplier-invoices.self-billing-drafts.list': { type: 'self_billing_draft', at: 'drafts' },
+  'supplier-invoices.self-billing-drafts.get': { type: 'self_billing_draft' },
+  'supplier-invoices.self-billing-drafts.create': { type: 'self_billing_draft' },
+  'supplier-invoices.self-billing-drafts.delete': { type: 'self_billing_draft' },
 
   // Bank transactions
   'transactions.list': TXN,
