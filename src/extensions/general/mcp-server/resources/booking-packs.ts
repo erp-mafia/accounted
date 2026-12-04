@@ -36,6 +36,8 @@ export const bookingPacksResource: McpResource = {
   description:
     'Standard Swedish bookkeeping templates: which BAS accounts each posts to, on which side, and how one total amount splits across them, plus the statutory note on when each applies. Read before proposing a manual booking so you name a reviewed template instead of guessing accounts.',
   mimeType: 'application/json',
+  // The global catalogue: no company data.
+  tools: [],
   read: async () => {
     const { packs, errors } = loadPacks()
 

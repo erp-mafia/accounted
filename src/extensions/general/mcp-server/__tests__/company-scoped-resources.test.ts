@@ -85,7 +85,8 @@ vi.mock('@/lib/auth/api-keys', async (importOriginal) => {
     validateApiKey: vi.fn(async () => ({
       userId: mocks.userId,
       companyId: DEFAULT_COMPANY_ID,
-      scopes: ['companies:read', 'reports:read', 'transactions:read'],
+      // Every scope: the scopes a resource needs are resource-scopes.test.ts's.
+      scopes: [...actual.ALL_SCOPES],
       apiKeyId: 'key-1',
       apiKeyName: 'Test Key',
       mode: 'live',

@@ -314,7 +314,7 @@ import {
 } from '@/lib/reports/invoice-register-coverage'
 import { generateMonthlyBreakdown } from '@/lib/reports/monthly-breakdown'
 import { uiWidgets, findUiWidget, WIDGET_MIME_TYPE } from './widgets'
-import { dataResources, findCompanyScopedResource, findResource, parseResourceQuery } from './resources'
+import { assertResourceScopes, dataResources, findCompanyScopedResource, findResource, parseResourceQuery } from './resources'
 import { buildLedgerContext, buildLedgerDigest } from '@/lib/agent-context/ledger-context'
 import { lastSessionSync, loadRememberedFacts } from '@/lib/agent-context/remembered-facts'
 import { MEMORY_PLACE_IN_APP } from '@/lib/agent-context/wiki-views'
@@ -33409,6 +33409,10 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
       if (scoped) {
         try {
           if (isAnonymous) return unauthorized()
+          // The scopes of the tools that read what the resource shows, as
+          // tools/call checks them: before the company, so a refused key
+          // reads nothing.
+          assertResourceScopes(scoped.resource, keyScopes)
           const context = await resolveMcpCompanyContext({
             supabase,
             userId,
@@ -33570,6 +33574,7 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
           // Data resources are company-scoped; an unbound key (no company yet,
           // issue #1814) gets the same NO_COMPANY_YET answer as tools/call.
           if (!companyId) throw noCompanyYetError()
+          assertResourceScopes(dataResource, keyScopes)
           // The default (or pinned) company, resolved like a tool call without
           // company_id, and named in the payload as a tool result is
           // (crm#1637: a multi-company agent took these for its own company).
@@ -33612,11 +33617,14 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
           )
         } catch (err) {
           const message = err instanceof Error ? err.message : 'Resource read failed'
+          // A missing scope is counted by its code, as the company-scoped URI
+          // counts every refusal.
+          const refusalCode = (err as { code?: unknown } | null)?.code
           emitResourceReadTelemetry({
             uri,
             kind: 'data',
             success: false,
-            errorCode: 'RESOURCE_READ_FAILED',
+            errorCode: refusalCode === 'INSUFFICIENT_SCOPE' ? refusalCode : 'RESOURCE_READ_FAILED',
             actor,
             latencyMs: Date.now() - readStartedAt,
             requestId: id ?? null,

@@ -5,6 +5,8 @@ export const recentActivityResource: McpResource = {
   name: 'Recent Activity',
   description: 'Most recent journal entries, invoices, and bank transactions for the current company. Optional ?limit=N (default 20, max 100). Use to orient on the latest state without burning tool calls.',
   mimeType: 'application/json',
+  // Verifikat, invoices and bank rows.
+  tools: ['gnubok_query_journal', 'gnubok_list_invoices', 'gnubok_get_transaction'],
   read: async ({ supabase, companyId, query }) => {
     const limit = Math.min(Math.max(Number(query?.get('limit') ?? 20), 1), 100)
 

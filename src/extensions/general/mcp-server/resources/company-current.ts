@@ -23,6 +23,22 @@ export const companyCurrentResource: McpResource = {
   name: 'Active Company',
   description: 'Working memory for the API key default company: identity, active fiscal period, lock dates, entity counts, voucher series state, recent activity, and filing deadlines. For another company, call gnubok_get_agent_briefing with company_id.',
   mimeType: 'application/json',
+  tools: [
+    // identity, settings, the lock date and the intake address
+    'gnubok_get_company_settings',
+    // the active and open periods
+    'gnubok_list_fiscal_periods',
+    // voucher series state and the last categorization
+    'gnubok_query_journal',
+    'gnubok_list_deadlines',
+    // the counts and the last invoice sent and bank sync
+    'gnubok_list_customers',
+    'gnubok_list_suppliers',
+    'gnubok_list_supplier_invoices',
+    'gnubok_list_invoices',
+    'gnubok_list_uncategorized_transactions',
+    'gnubok_list_feed_connections',
+  ],
   read: async ({ supabase, companyId }) => {
     const today = todayIsoStockholm()
 

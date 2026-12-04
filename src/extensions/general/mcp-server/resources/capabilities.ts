@@ -17,6 +17,10 @@ export const capabilitiesResource: McpResource = {
   name: 'Capabilities',
   description: 'What the current API key can actually do given (a) its granted scopes and (b) the current company state. Surfaces blockers like locked periods so the agent knows ahead of time why an action would fail.',
   mimeType: 'application/json',
+  // The company state behind the blockers: the active period, the lock, the
+  // VAT and payroll settings. Without them a key learns its grant from
+  // gnubok_search_tools or GET /api/v1/api-key.
+  tools: ['gnubok_list_fiscal_periods', 'gnubok_get_company_settings'],
   read: async ({ supabase, companyId, scopes }) => {
     const today = todayIsoStockholm()
 

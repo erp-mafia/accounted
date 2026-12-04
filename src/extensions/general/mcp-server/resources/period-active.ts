@@ -6,6 +6,8 @@ export const periodActiveResource: McpResource = {
   name: 'Active Fiscal Period',
   description: 'The fiscal period that the current date falls within: lock state, opening-balance status, retention deadline. Use to check whether new entries can be posted.',
   mimeType: 'application/json',
+  // The period, and the company-wide lock from the settings.
+  tools: ['gnubok_list_fiscal_periods', 'gnubok_get_company_settings'],
   read: async ({ supabase, companyId }) => {
     const today = todayIsoStockholm()
 

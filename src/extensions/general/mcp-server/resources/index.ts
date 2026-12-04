@@ -1,3 +1,5 @@
+import { TOOL_SCOPE_MAP, hasScope, type ApiKeyScope } from '@/lib/auth/api-keys'
+import { codedRefusal } from '@/lib/errors/refusal'
 import type { McpResource, ResourceContext } from './types'
 import { companyCurrentResource } from './company-current'
 import { chartOfAccountsResource } from './chart-of-accounts'
@@ -28,6 +30,26 @@ export const dataResources: McpResource[] = [
   arkivMissingResource,
   arkivGraphResource,
 ]
+
+/**
+ * Refuses a key that lacks the scope of a tool the resource names
+ * (McpResource.tools), with the check and the answer tools/call gives that
+ * tool: TOOL_SCOPE_MAP through hasScope, INSUFFICIENT_SCOPE. A named tool
+ * with no scope refuses every key, as an unmapped tool is refused. Asked on
+ * both URI forms before the company is resolved, so a refused key reads
+ * nothing.
+ */
+export function assertResourceScopes(resource: McpResource, keyScopes: ApiKeyScope[]): void {
+  for (const tool of resource.tools) {
+    const scope: ApiKeyScope | undefined = Object.hasOwn(TOOL_SCOPE_MAP, tool) ? TOOL_SCOPE_MAP[tool] : undefined
+    if (!scope) {
+      throw codedRefusal('FORBIDDEN', `${resource.uri} reads as ${tool}, which has no scope assigned, so no key may read it until it gets one.`)
+    }
+    if (!hasScope(keyScopes, scope)) {
+      throw codedRefusal('INSUFFICIENT_SCOPE', `Insufficient scope: this API key does not have the "${scope}" scope`)
+    }
+  }
+}
 
 export function findResource(uri: string): McpResource | null {
   // Strip any query string for matching

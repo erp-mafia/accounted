@@ -49,7 +49,7 @@ vi.mock('@/lib/auth/api-keys', async (importOriginal) => {
 /** Every table the calls so far read. */
 const tablesRead = () => membership.clients.flatMap((client) => client.tables())
 
-import { validateApiKey, TOOL_SCOPE_MAP, type ApiKeyScope } from '@/lib/auth/api-keys'
+import { ALL_SCOPES, validateApiKey, TOOL_SCOPE_MAP, type ApiKeyScope } from '@/lib/auth/api-keys'
 import {
   INVOICER_API_OPERATION_ROUTES,
   INVOICER_API_SCOPES,
@@ -247,7 +247,10 @@ describe('the MCP data resources', () => {
     vi.clearAllMocks()
     eventBus.clear()
     membership.clients = []
-    useKey(INVOICER_API_SCOPES)
+    // Every scope, so what refuses is the role rule: a key with the role's
+    // own scopes is refused these resources by their scopes already
+    // (resource-scopes.test.ts).
+    useKey(ALL_SCOPES)
   })
 
   it.each(['Accounted://recent-activity', `Accounted://company/${COMPANY_ID}/recent-activity`, 'Accounted://company/current'])(

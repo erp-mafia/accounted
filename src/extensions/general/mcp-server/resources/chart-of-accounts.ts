@@ -18,6 +18,7 @@ export const chartOfAccountsResource: McpResource = {
   name: 'Chart of Accounts (BAS)',
   description: 'The active BAS chart of accounts for the current company, grouped by account class (1=assets, 2=liabilities/equity, 3=revenue, 4=COGS, 5-7=expenses, 8=financial). Use to look up account numbers before booking entries.',
   mimeType: 'application/json',
+  tools: ['gnubok_list_accounts'],
   read: async ({ supabase, companyId }) => {
     // Paginated (fetchAllRows): PostgREST silently caps un-ranged selects at
     // 1000 rows and a full BAS 2026 chart holds ~1290 accounts. account_number

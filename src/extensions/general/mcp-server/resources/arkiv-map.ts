@@ -14,6 +14,7 @@ export const arkivMapResource: McpResource = {
   description:
     'Orientation before searching the archive: document counts by group, the latest documents and which tool gathers, finds and reads them. Where the company brain is on, also running agreements, registered facts and what waits. Refs, not data.',
   mimeType: 'application/json',
+  tools: ['gnubok_list_records', 'gnubok_get_record'],
   read: async ({ supabase, companyId }) => {
     return buildArkivMap(supabase, companyId, { brain: isArkivBrainEnabled(companyId) })
   },

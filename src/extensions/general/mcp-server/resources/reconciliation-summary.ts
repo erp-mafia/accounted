@@ -18,6 +18,9 @@ export const reconciliationSummaryResource: McpResource = {
   description:
     'Per-account reconciliation state for the active company: bank accounts (bank:<cash_account_id>) and the skattekonto, each with state (reconciled / open / stale / not_configured), unexplained_difference, open counts (proposed, unmatched_external, unmatched_ledger), last outside fetch, and the latest sign-off date. Optional ?date_from=YYYY-MM-DD&date_to=YYYY-MM-DD scope the bank bridges. Read this before gnubok_get_reconciliation_status / gnubok_list_reconciliation_items to pick the account that needs work.',
   mimeType: 'application/json',
+  // The account list with its bridge and open counts: GET
+  // /api/v1/.../reconciliation/accounts reads it under the same scope.
+  tools: ['gnubok_list_reconciliation_items'],
   read: async ({ supabase, companyId, query }) => {
     const dateFrom = query?.get('date_from') ?? undefined
     const dateTo = query?.get('date_to') ?? undefined
