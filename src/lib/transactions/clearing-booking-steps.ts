@@ -12,12 +12,31 @@ import { CLEARING_PROPOSERS } from '@/lib/composition/clearing-proposals'
 import { uploadDocument } from '@/lib/core/documents/document-service'
 import { linkBasisColumns } from '@/lib/links/stamp'
 import type { Logger } from '@/lib/logger'
-import type { ClearingBooking, ClearingRef } from '@/lib/transactions/clearing-proposals'
+import { equalOre, sumOre } from '@/lib/money'
+import type { ClearingBooking, ClearingBookingLine, ClearingRef } from '@/lib/transactions/clearing-proposals'
 
 /** The proposer that books a clearing proposal's record, when one does. */
 export function clearingBookingFor(ref: ClearingRef | null | undefined): ClearingBooking | null {
   if (!ref) return null
   return CLEARING_PROPOSERS.find((p) => p.id === ref.proposer)?.booking ?? null
+}
+
+/**
+ * Whether lines the person typed still book the record: every account the
+ * record's own lines credit (a payout: its clearing account, gross) is
+ * credited by the same amount, net. Fees and their VAT may be booked as the
+ * person sees fit. Lines that replaced the clearing line book something
+ * else, and the record is left alone: not marked booked, and its
+ * specification is not filed on a verifikat that does not book it.
+ */
+export function typedLinesBookClearing(
+  planned: readonly ClearingBookingLine[],
+  typed: readonly { account_number: string; debit_amount?: number | null; credit_amount?: number | null }[],
+): boolean {
+  const netCredit = (lines: typeof typed, account: string) =>
+    sumOre(lines.filter((l) => l.account_number === account).map((l) => Number(l.credit_amount ?? 0) - Number(l.debit_amount ?? 0)))
+  const credited = [...new Set(planned.filter((l) => l.credit_amount > 0).map((l) => l.account_number))]
+  return credited.length > 0 && credited.every((account) => equalOre(netCredit(typed, account), netCredit(planned, account)))
 }
 
 /**

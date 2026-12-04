@@ -1344,7 +1344,15 @@ describe('POST /api/transactions/[id]/book with a payout (clearing_ref)', () => 
     mockReverseOrphanedJournalEntry.mockResolvedValue(undefined)
     mockAssertBookable.mockResolvedValue({ ok: true })
     mockFetchDynamicVatAccounts.mockResolvedValue(noCompanyVatClassification())
-    clearing.booking.lines.mockResolvedValue({ ok: true, lines: [], description: 'Utbetalning' })
+    // The payout's own plan beside the bank leg: the fees and the clearing account gross.
+    clearing.booking.lines.mockResolvedValue({
+      ok: true,
+      lines: [
+        { account_number: '6570', debit_amount: 30, credit_amount: 0, description: 'Avgifter', business_line: true },
+        { account_number: '1686', debit_amount: 0, credit_amount: 1000, description: 'Utbetalning' },
+      ],
+      description: 'Utbetalning',
+    })
     clearing.booking.claim.mockResolvedValue(true)
     clearing.booking.release.mockResolvedValue(undefined)
     clearing.booking.settle.mockResolvedValue({
@@ -1465,6 +1473,80 @@ describe('POST /api/transactions/[id]/book with a payout (clearing_ref)', () => 
 
     expect(status).toBe(409)
     expect(clearing.booking.release).not.toHaveBeenCalled()
+  })
+
+  it('still books the payout when only the fee line was changed', async () => {
+    enqueue({ data: payoutRow(), error: null })
+    enqueue({ data: { vat_registered: true }, error: null })
+    mockCreateJournalEntry.mockResolvedValue(makeJournalEntry({ id: 'je-new' }))
+    enqueue({ data: [{ id: 'tx-1' }], error: null })
+
+    const lines = [
+      { account_number: '1930', debit_amount: 970, credit_amount: 0 },
+      { account_number: '6064', debit_amount: 30, credit_amount: 0 },
+      { account_number: '1686', debit_amount: 0, credit_amount: 1000 },
+    ]
+    const { status } = await parseJsonResponse(await book({ ...payoutBody, lines }))
+
+    expect(status).toBe(200)
+    expect(clearing.booking.claim).toHaveBeenCalled()
+    expect(clearing.booking.settle).toHaveBeenCalledWith(expect.anything(), 'company-1', 'user-1', PAYOUT_ID, 'tx-1', 'je-new')
+  })
+
+  it('leaves the payout alone when the lines no longer clear it, and books them as typed', async () => {
+    enqueue({ data: payoutRow(), error: null })
+    enqueue({ data: { vat_registered: true }, error: null })
+    mockCreateJournalEntry.mockResolvedValue(makeJournalEntry({ id: 'je-new' }))
+    enqueue({ data: [{ id: 'tx-1' }], error: null })
+
+    // The clearing line replaced by hand: the row is booked as something else.
+    const lines = [
+      { account_number: '1930', debit_amount: 970, credit_amount: 0 },
+      { account_number: '2893', debit_amount: 0, credit_amount: 970 },
+    ]
+    const { status } = await parseJsonResponse(await book({ ...payoutBody, lines }))
+
+    expect(status).toBe(200)
+    expect(mockCreateJournalEntry).toHaveBeenCalledWith(
+      expect.anything(), 'company-1', 'user-1', expect.objectContaining({ lines }), undefined, undefined,
+    )
+    expect(clearing.booking.claim).not.toHaveBeenCalled()
+    expect(clearing.booking.settle).not.toHaveBeenCalled()
+    expect(clearing.upload).not.toHaveBeenCalled()
+  })
+
+  it('answers 500 and writes nothing when the claim cannot read its record', async () => {
+    enqueue({ data: payoutRow(), error: null })
+    enqueue({ data: { vat_registered: true }, error: null })
+    clearing.booking.claim.mockRejectedValue(new Error('read failed'))
+
+    const { status } = await parseJsonResponse(await book())
+
+    expect(status).toBe(500)
+    expect(mockCreateJournalEntry).not.toHaveBeenCalled()
+  })
+
+  it('lets go of the payout after a failed link only once the orphan is reversed', async () => {
+    enqueue({ data: payoutRow(), error: null })
+    enqueue({ data: { vat_registered: true }, error: null })
+    mockCreateJournalEntry.mockResolvedValue(makeJournalEntry({ id: 'je-new' }))
+    enqueue({ data: null, error: { message: 'update failed', code: 'XX000' } }) // the link fails
+    enqueue({ data: { status: 'reversed' }, error: null })
+
+    const { status } = await parseJsonResponse(await book())
+
+    expect(status).toBeGreaterThanOrEqual(400)
+    expect(mockReverseOrphanedJournalEntry).toHaveBeenCalled()
+    expect(clearing.booking.release).toHaveBeenCalledWith(expect.anything(), 'company-1', PAYOUT_ID, 'tx-1')
+    expect(clearing.booking.settle).not.toHaveBeenCalled()
+  })
+
+  it('refuses a malformed clearing_ref at validation', async () => {
+    const notUuid = await parseJsonResponse(await book({ ...payoutBody, clearing_ref: { proposer: 'test-payouts', ref: 'nope' } }))
+    expect(notUuid.status).toBe(400)
+    const extraKey = await parseJsonResponse(await book({ ...payoutBody, clearing_ref: { ...clearingRef, amount: 1 } }))
+    expect(extraKey.status).toBe(400)
+    expect(mockCreateJournalEntry).not.toHaveBeenCalled()
   })
 
   it('books without a clearing_ref exactly as before: no payout is touched', async () => {

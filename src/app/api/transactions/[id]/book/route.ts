@@ -17,7 +17,8 @@ import { detectKonteringBookingDuplicate } from '@/lib/transactions/skattekonto-
 import { assertTransactionBookable } from '@/lib/transactions/is-booked'
 import { propagateUnderlagForBookedTransaction } from '@/lib/transactions/inbox-underlag'
 import { linkOtherAccountRows } from '@/lib/reconciliation/voucher-bank-link'
-import { clearingBookingFor, releaseClearingAfterOrphan, settleClearing } from '@/lib/transactions/clearing-booking-steps'
+import { clearingBookingFor, releaseClearingAfterOrphan, settleClearing, typedLinesBookClearing } from '@/lib/transactions/clearing-booking-steps'
+import type { ClearingBooking } from '@/lib/transactions/clearing-proposals'
 import { finalFromLines, linesOf, recordDecisions, snapshotSuggestions } from '@/lib/suggestion-log/record'
 import { duplicateCheck, passed, type DecisionCheck, type DuplicateVerdict } from '@/lib/suggestion-log/checks'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
@@ -71,9 +72,10 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     // settled as categorize does, so the payout counts as booked and its
     // specification is filed. Refused before anything is written when the
     // record does not fit this row or another booking holds it.
-    const clearingBooking = clearingBookingFor(clearing_ref)
+    let clearingBooking: ClearingBooking | null = null
     if (clearing_ref) {
-      if (!clearingBooking || !(transaction.amount > 0)) {
+      const proposed = clearingBookingFor(clearing_ref)
+      if (!proposed || !(transaction.amount > 0)) {
         return errorResponseFromCode('VALIDATION_ERROR', log, {
           requestId,
           details: { field: 'clearing_ref', message: 'clearing_ref names no clearing booking, or the row is not money in.' },
@@ -84,7 +86,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
         .select('vat_registered')
         .eq('company_id', companyId)
         .maybeSingle()
-      const fits = await clearingBooking.lines(
+      const fits = await proposed.lines(
         supabase,
         companyId,
         { id, date: transaction.date, amount: transaction.amount, currency: transaction.currency ?? null },
@@ -93,6 +95,11 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
         { vatRegistered: (settings as { vat_registered?: boolean | null } | null)?.vat_registered !== false },
       )
       if (!fits.ok) return errorResponseFromCode(fits.code, log, { requestId, details: fits.details })
+      // Lines that no longer clear the record (the clearing line replaced by
+      // a template or by hand) book something else: they post as typed and
+      // the record stays open.
+      if (typedLinesBookClearing(fits.lines, lines)) clearingBooking = proposed
+      else log.info('clearing record left open: the typed lines do not clear it', { proposer: clearing_ref.proposer })
     }
 
     // The guards this booking runs, in order, for its decision record.
