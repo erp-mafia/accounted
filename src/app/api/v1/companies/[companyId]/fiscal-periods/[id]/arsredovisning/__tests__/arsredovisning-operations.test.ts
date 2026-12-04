@@ -850,18 +850,32 @@ describe('file routes and the iXBRL pre-flight', () => {
     expect(buildIxbrlInput).toHaveBeenCalledWith(expect.anything(), COMPANY_ID, PERIOD_ID, { proposedDividend: 50000 })
   })
 
-  it('GET ixbrl/validate answers the pre-flight as JSON (issues are not failures)', async () => {
+  it('GET ixbrl/validate answers the pre-flight as JSON under the SIE lease (issues are not failures)', async () => {
     const input = makeInput()
     input.underskrifter.signers = []
     vi.mocked(buildIxbrlInput).mockResolvedValue(input)
-    const client = use({})
+    const client = use(leaseRpcs)
     const res = await validateIxbrl(request(`${BASE}/ixbrl/validate`), periodParams)
     expect(res.status).toBe(200)
     const body = await res.json()
     expect(body.data.ok).toBe(false)
     expect(body.data.issues.map((issue: { code: string }) => issue.code)).toContain('1107')
     expect(body.data.annual_report_version_id).toBeNull()
-    expect(routeRpcCalls(client.rpc)).toEqual([])
+    // It builds the live draft from the books, as the live files do; it writes nothing.
+    expect(client.calls.filter((c) => c.table === 'rpc' && !isIdempotencyClaim(c)).map((c) => c.method)).toEqual([
+      'acquire_sie_period_read',
+      'finish_sie_period_read',
+    ])
+  })
+
+  it('GET ixbrl/validate waits for an unfinished SIE import: 409 SIE_IMPORT_UNFINISHED before the books are read', async () => {
+    vi.mocked(buildIxbrlInput).mockResolvedValue(makeInput())
+    // acquire_sie_period_read's own refusal (migration 20260913200705).
+    use({ 'rpc:acquire_sie_period_read': { data: null, error: { code: '55000', message: 'SIE_IMPORT_HOLD: importen pågår eller är oavslutad: fortsätt eller ångra den' } } })
+    const res = await validateIxbrl(request(`${BASE}/ixbrl/validate`), periodParams)
+    expect(res.status).toBe(409)
+    expect((await res.json()).error.code).toBe('SIE_IMPORT_UNFINISHED')
+    expect(buildIxbrlInput).not.toHaveBeenCalled()
   })
 
   it('GET ixbrl/validate reports what the generator left untagged, once', async () => {
@@ -896,7 +910,7 @@ describe('file routes and the iXBRL pre-flight', () => {
     ]
     input.warnings = [...input.warnings, 'En varning som redan finns i underlaget.']
     vi.mocked(buildIxbrlInput).mockResolvedValue(input)
-    use({})
+    use(leaseRpcs)
     const res = await validateIxbrl(request(`${BASE}/ixbrl/validate`), periodParams)
     expect(res.status).toBe(200)
     const messages = ((await res.json()).data.issues as Array<{ severity: string; message: string }>)
@@ -909,7 +923,7 @@ describe('file routes and the iXBRL pre-flight', () => {
 
   it('GET ixbrl/validate 404 PERIOD_NOT_FOUND for a missing period, 400 for a malformed version id', async () => {
     vi.mocked(buildIxbrlInput).mockRejectedValue(new Error('Fiscal period not found'))
-    use({})
+    use(leaseRpcs)
     const res = await validateIxbrl(request(`${BASE}/ixbrl/validate`), periodParams)
     expect(res.status).toBe(404)
     expect((await res.json()).error.code).toBe('PERIOD_NOT_FOUND')

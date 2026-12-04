@@ -7,6 +7,9 @@ const EXTERNAL_LEDGER_REPORTS = new Set([
   'gnubok_get_ar_ledger','gnubok_get_supplier_ledger','gnubok_get_dimension_pnl','gnubok_get_salary_journal',
   'gnubok_query_journal','gnubok_get_reconciliation_status','gnubok_year_end_readiness',
   'gnubok_preview_arsredovisning','gnubok_validate_arsredovisning',
+  // The iXBRL pre-flight builds the live draft from the same books, over MCP
+  // and v1 alike (lib/operations/arsredovisning.ts); its v1 id is no reports.* one.
+  'gnubok_validate_arsredovisning_ixbrl','arsredovisning.validate-ixbrl',
   'gnubok_vat_declaration_validate',
   // Stages the momsdeklaration from the same books, and its preview shows
   // their figures to the approver; the approval reads them again under the
@@ -18,6 +21,9 @@ const EXTERNAL_LEDGER_REPORTS = new Set([
   'gnubok_get_cash_flow_statement','gnubok_get_bokslutsbilagor','gnubok_get_behandlingshistorik',
   'gnubok_get_vat_settlement_proposal',
   'gnubok_get_forenklat_arsbokslut',
+  // Reports of the registry (filing-reports.ts, budgets.ts) whose v1 doors
+  // hold the lease by their reports.* id: the MCP tools read the same books.
+  'gnubok_get_dimension_cross','gnubok_get_dimension_cross_lines','gnubok_budget_vs_actual',
   // Defined measures (lib/operations/measures.ts) read the same ledger: the
   // MCP tools by name, the v1 doors by operation id. The list reads nothing.
   'gnubok_get_measure','gnubok_explain_measure','measures.get','measures.explain',
