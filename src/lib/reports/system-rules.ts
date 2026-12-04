@@ -65,6 +65,7 @@ export const VOUCHER_SERIES_RULES = {
     'Betalningar av kund- och leverantörsfakturor som matchas mot en banktransaktion använder fakturatypens serie, inte bankkontots',
     'Samlingsverifikat (bokföring av flera banktransaktioner i ett verifikat) använder standardserien för banktransaktioner',
     'Serien för kvitton gäller när verifikatets samtliga underlag är typade som kvitton när verifikatet skapas; ett underlag som ännu inte är avläst, eller kvitto tillsammans med annat underlag, följer verifikattypens serie',
+    'Underlag som inte är kvitton och bokförs direkt från inkorgen mot en banktransaktion använder standardserien för inkorgsverifikat, inte bankkontots egen serie',
   ],
 } as const
 

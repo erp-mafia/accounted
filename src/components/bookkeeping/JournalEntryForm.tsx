@@ -566,15 +566,36 @@ export default function JournalEntryForm({
 
   // Embedded (the bank row's booking): the underlag changed before the person
   // picked a series, so the server is asked again, as when the form opened.
+  // The picker keeps its series, and the submit keeps sending it, until the
+  // answer arrives (and when none does): the series shown is the series posted.
   const askedUnderlagRef = useRef<string | null | undefined>(undefined)
   useEffect(() => {
     if (!embedded) return
     const asked = askedUnderlagRef.current
     askedUnderlagRef.current = receiptUnderlagKey
-    if (asked !== undefined && receiptUnderlagKey !== null && asked !== receiptUnderlagKey) {
-      setSeriesResolved(false)
+    if (asked === undefined || receiptUnderlagKey === null || asked === receiptUnderlagKey) return
+    // Not resolved yet: the first ask, keyed on the underlag, is still to come.
+    if (!seriesResolved) return
+    let cancelled = false
+    const qs = new URLSearchParams()
+    if (sourceType) qs.set('source_type', sourceType)
+    if (cashAccountId) qs.set('cash_account_id', cashAccountId)
+    if (receiptRowId) qs.set('transaction_id', receiptRowId)
+    if (receiptUnderlagKey) qs.set('document_ids', receiptUnderlagKey)
+    fetch(`/api/bookkeeping/voucher-sequences/next?${qs}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((body) => {
+        if (cancelled) return
+        const series = body?.data?.series
+        if (typeof series === 'string' && /^[A-Z]$/.test(series)) setVoucherSeries(series)
+      })
+      .catch(() => {
+        // The series stays as shown, and is what the submit sends.
+      })
+    return () => {
+      cancelled = true
     }
-  }, [embedded, receiptUnderlagKey])
+  }, [embedded, receiptUnderlagKey, seriesResolved, sourceType, cashAccountId, receiptRowId])
 
   // Standalone: the form's own uploads. The picker's default is the receipts
   // series while every upload is a receipt, and goes back to the type's
@@ -1116,6 +1137,8 @@ export default function JournalEntryForm({
   // tracking. Posted entries are immutable, so that mistag is storno-only.
   const handleClearAll = () => {
     setOpenedWith(BLANK_FORM_CONTENT)
+    // A new entry: its underlag moves the series default again.
+    setSeriesPicked(false)
     setDescription('')
     setNotes('')
     setUploadedFiles([])
@@ -1487,6 +1510,8 @@ export default function JournalEntryForm({
       setLastPostedMonth(entryDate.slice(0, 7))
       setShowReview(false)
       setOpenedWith(BLANK_FORM_CONTENT)
+      // A new entry: its underlag moves the series default again.
+      setSeriesPicked(false)
       setDescription('')
       setNotes('')
       setLines([{ ...BLANK_LINE }, { ...BLANK_LINE }])
@@ -1609,6 +1634,8 @@ export default function JournalEntryForm({
         })
       }
       setOpenedWith(BLANK_FORM_CONTENT)
+      // A new entry: its underlag moves the series default again.
+      setSeriesPicked(false)
       setDescription('')
       setNotes('')
       setLines([{ ...BLANK_LINE }, { ...BLANK_LINE }])

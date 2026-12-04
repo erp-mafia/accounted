@@ -511,6 +511,25 @@ describe('createTransactionJournalEntry', () => {
     expect(findCalls('transactions', 'eq')).toContainEqual(['id', 'tx-r'])
   })
 
+  it('counts the inbox item the door books with before it is matched to the row', async () => {
+    const { supabase, enqueue, reset } = createQueuedMockSupabase()
+    reset()
+    enqueue({ data: { voucher_series: null }, error: null }) // the account's own series: none
+    enqueue({ data: { receipt_voucher_series: 'K' }, error: null }) // the receipts series
+    enqueue({ data: { document_id: null }, error: null }) // no pinned document
+    enqueue({ data: [], error: null }) // not matched to the row yet
+    enqueue({ data: [{ id: 'item-1', document_id: 'doc-2', kind_hint: 'receipt', extracted_data: null }], error: null })
+    enqueue({ data: [{ id: 'doc-2', doc_type: null }], error: null })
+    const tx = makeTransaction({ id: 'tx-i', amount: -100, cash_account_id: 'ca-main' })
+
+    await createTransactionJournalEntry(supabase as never, 'company-1', 'user-1', tx, makeMappingResult(), undefined, {
+      businessEvent: { inboxItemId: 'item-1' },
+    })
+
+    const input = mockedCreateEntry.mock.calls[0][3]
+    expect(input.voucher_series).toBe('K')
+  })
+
   it('uses transaction.date as entry_date', async () => {
     const tx = makeTransaction({ date: '2024-09-15', amount: -100 })
     const mapping = makeMappingResult()

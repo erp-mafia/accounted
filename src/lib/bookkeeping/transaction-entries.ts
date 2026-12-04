@@ -496,7 +496,12 @@ export async function createTransactionJournalEntry(
   const voucherSeries = (
     await firstVoucherSeries({
       bankAccount: () => resolveCashAccountVoucherSeries(supabase, companyId, transaction.cash_account_id),
-      receipt: () => resolveReceiptVoucherSeries(supabase, companyId, { transactionId: transaction.id }),
+      // The inbox item the door books with is underlag too, even before it
+      // is matched to the row (categorize matches it after the entry).
+      receipt: () => resolveReceiptVoucherSeries(supabase, companyId, {
+        transactionId: transaction.id,
+        inboxItemIds: [options.businessEvent?.inboxItemId],
+      }),
     })
   )?.series
 
