@@ -48,6 +48,8 @@ export const CustomerRecordSchema = z.object({
   invoice_send_way: z.enum(SEND_ORDER_WAYS).nullable(),
   /** The customer's own Peppol ID (scheme:identifier) e-invoices are addressed to; null addresses them to the org number. */
   peppol_id: z.string().nullable(),
+  /** Tjänster utomlands (ML 6 kap. 58-59 §§): an individual outside the EU whose invoices default to 0 % without Swedish VAT. */
+  services_supplied_abroad: z.boolean(),
   notes: z.string().nullable(),
   /** The party (motpart) behind the customer: one per counterpart, shared with the supplier side and the ledger. Null for private individuals. */
   party_id: z.string().uuid().nullable(),
@@ -65,7 +67,7 @@ export type CustomerRecord = z.infer<typeof CustomerRecordSchema>
  * rows; the test pins it to exactly the schema's fields, in order.
  */
 export const CUSTOMER_RECORD_COLUMNS =
-  'id, name, customer_type, customer_number, contact_person, email, phone, invoice_email_cc_addresses, invoice_email_bcc_addresses, address_line1, address_line2, postal_code, city, address_state, country, org_number, vat_number, vat_number_validated, personal_number, language, default_payment_terms, invoice_reference, invoice_marking, invoice_send_way, peppol_id, notes, party_id, archived_at, created_at, updated_at'
+  'id, name, customer_type, customer_number, contact_person, email, phone, invoice_email_cc_addresses, invoice_email_bcc_addresses, address_line1, address_line2, postal_code, city, address_state, country, org_number, vat_number, vat_number_validated, personal_number, language, default_payment_terms, invoice_reference, invoice_marking, invoice_send_way, peppol_id, services_supplied_abroad, notes, party_id, archived_at, created_at, updated_at'
 
 /**
  * One customer of the company, personnummer masked, or null when no customer

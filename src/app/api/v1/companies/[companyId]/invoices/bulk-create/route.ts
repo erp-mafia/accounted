@@ -244,7 +244,7 @@ async function createOneInvoice(
   // required key, so a column dropped from this literal no longer compiles.
   const { data: customer } = await supabase
     .from('customers')
-    .select('id, customer_type, vat_number, vat_number_validated, country, personal_number, invoice_reference, invoice_marking')
+    .select('id, customer_type, vat_number, vat_number_validated, country, personal_number, services_supplied_abroad, invoice_reference, invoice_marking')
     .eq('company_id', companyId)
     .eq('id', input.customer_id)
     .maybeSingle()

@@ -98,7 +98,11 @@ describe('vat-treatments resource', () => {
       companyId: 'irrelevant',
       userId: 'irrelevant',
       scopes: [],
-    })) as { treatments: string[]; by_customer_type: Record<string, unknown> }
+    })) as {
+      treatments: string[]
+      by_customer_type: Record<string, unknown>
+      individual_services_supplied_abroad: { default_rule: { treatment: string; rate: number; momsRuta: string } }
+    }
 
     expect(result.treatments).toContain('standard_25')
     expect(result.treatments).toContain('reverse_charge')
@@ -108,6 +112,12 @@ describe('vat-treatments resource', () => {
       'eu_business',
       'non_eu_business',
     ])
+    // ML 6 kap. 58-59 §§: a private customer outside the EU whose card states it.
+    expect(result.individual_services_supplied_abroad.default_rule).toMatchObject({
+      treatment: 'export',
+      rate: 0,
+      momsRuta: '40',
+    })
   })
 })
 

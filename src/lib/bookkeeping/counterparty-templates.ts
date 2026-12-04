@@ -313,6 +313,16 @@ function nameTokens(tokens: string[]): string[] {
   return withoutRails(tokens).filter((t) => !GENERIC_TOKENS.has(t) && !/^\d+$/.test(t))
 }
 
+/**
+ * The words of a bank text that name its counterparty: its key
+ * (normalizeCounterpartyName) without the rails' wording, generic words and
+ * bare numbers. For finding the counterparty in a text that is no bank line,
+ * such as a fact the company saved (lib/transactions/memory-account.ts).
+ */
+export function counterpartyNameWords(raw: string): string[] {
+  return nameTokens(normalizeCounterpartyName(raw).split(' ').filter(Boolean))
+}
+
 /** Distinctive = a name word long enough to identify a merchant. */
 function distinctiveTokens(name: string[]): string[] {
   return name.filter((t) => t.length >= 4)

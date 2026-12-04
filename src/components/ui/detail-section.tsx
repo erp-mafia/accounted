@@ -15,6 +15,7 @@ export function DetailSection({
   aside,
   children,
   className,
+  bodyClassName,
 }: {
   kicker: string
   /** Section help behind a "?" right after the kicker (convention 7). Pass a <HelpPopover>. */
@@ -23,6 +24,8 @@ export function DetailSection({
   aside?: React.ReactNode
   children: React.ReactNode
   className?: string
+  /** The body under the kicker: a section that fills a fixed-height column lays it out as a flex column. */
+  bodyClassName?: string
 }) {
   return (
     <section className={className}>
@@ -34,7 +37,7 @@ export function DetailSection({
         </h2>
         {aside}
       </div>
-      <div className="mt-3">{children}</div>
+      <div className={cn('mt-3', bodyClassName)}>{children}</div>
     </section>
   )
 }

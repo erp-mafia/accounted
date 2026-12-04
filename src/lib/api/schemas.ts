@@ -108,6 +108,10 @@ import {
 } from '@/lib/bookkeeping/rot-rut-rules'
 import { NON_IBAN_CURRENCIES } from '@/lib/cash-accounts/invoice-payment-accounts'
 import { PERSONAL_NUMBER_INPUT_RE } from '@/lib/customers/mask-personal-number'
+import {
+  SERVICES_SUPPLIED_ABROAD_NOT_ALLOWED_MESSAGES,
+  canHoldServicesSuppliedAbroad,
+} from '@/lib/vat/services-supplied-abroad'
 import { InvoiceDeliveryAddressSchema } from '@/lib/invoices/delivery-address'
 import {
   COUNTRY_CONSISTENCY_MESSAGES,
@@ -1696,6 +1700,21 @@ const CustomerPeppolIdSchema = z
   .optional()
   .describe("The customer's own Peppol participant ID as scheme:identifier, e.g. 0088:7300010000001 for a GLN. An e-invoice to the customer is addressed to it instead of scheme 0007 and org_number. Schemes: 0007, 0088, 0192, 0184, 0037, 0208, 0204, 9930, 0009, 0211, 0213, 0096. '' or null: none (on update, a clear).")
 
+/**
+ * Tjänster utomlands (ML 6 kap. 58-59 §§): the seller's statement that this
+ * private customer lives outside the EU and buys services 6 kap. 59 § lists,
+ * not used in Sweden (lib/vat/services-supplied-abroad.ts). Its invoices then
+ * default to 0 % without Swedish VAT. Only an individual whose country is
+ * outside the EU can hold it: the create schema refuses anything else, the
+ * update command judges the row as it will end up.
+ */
+const CustomerServicesSuppliedAbroadSchema = z
+  .boolean()
+  .optional()
+  .describe(
+    'Services supplied abroad (ML 6 kap. 58-59 §§): true when this individual customer lives outside the EU and buys services listed in ML 6 kap. 59 § (advice and consulting, legal and audit work, engineering, advertising, licences, data processing and information, staffing, hire of movable goods other than vehicles) that are not used in Sweden. Its invoices then default to 0 % without Swedish VAT (treatment export, ruta 40) and print the ML 6 kap. 58-59 §§ notice; a line can still carry a Swedish rate for a service the paragraph does not list. Only for customer_type individual with a country outside the EU, else 400. Default false.',
+  )
+
 export const CreateCustomerSchema = z.object({
   name: z.string().min(1, 'Customer name is required'),
   customer_type: CustomerTypeSchema,
@@ -1734,6 +1753,7 @@ export const CreateCustomerSchema = z.object({
   invoice_marking: CustomerInvoiceMarkingSchema,
   invoice_send_way: CustomerInvoiceSendWaySchema,
   peppol_id: CustomerPeppolIdSchema,
+  services_supplied_abroad: CustomerServicesSuppliedAbroadSchema,
   notes: z.string().optional(),
 }).superRefine((customer, ctx) => {
   if (customer.personal_number && customer.customer_type !== 'individual') {
@@ -1773,6 +1793,18 @@ export const CreateCustomerSchema = z.object({
         message: COUNTRY_CONSISTENCY_MESSAGES[countryIssue].en,
       })
     }
+  }
+  // Services supplied abroad (ML 6 kap. 58 §) only to a private person
+  // living outside the EU.
+  if (
+    customer.services_supplied_abroad === true
+    && !canHoldServicesSuppliedAbroad(customer.customer_type, effectiveCountry)
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['services_supplied_abroad'],
+      message: SERVICES_SUPPLIED_ABROAD_NOT_ALLOWED_MESSAGES.en,
+    })
   }
   // A Swedish enskild firma's org number IS its owner's personnummer, so
   // swedish_business accepts one and the list surfaces mask it
@@ -1890,6 +1922,7 @@ export const UpdateCustomerSchema = z.object({
   invoice_marking: CustomerInvoiceMarkingSchema,
   invoice_send_way: CustomerInvoiceSendWaySchema,
   peppol_id: CustomerPeppolIdSchema,
+  services_supplied_abroad: CustomerServicesSuppliedAbroadSchema,
   notes: z.string().optional(),
 }).superRefine((customer, ctx) => {
   if (

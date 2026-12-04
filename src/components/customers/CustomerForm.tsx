@@ -10,6 +10,7 @@ import { FormSubmitRow } from '@/components/common/FormSubmitRow'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { AttnLine } from '@/components/ui/attn-line'
 import { useToast } from '@/components/ui/use-toast'
@@ -47,6 +48,7 @@ import { useNoMailDomains } from '@/components/invoices/use-no-mail-domains'
 import { DIGITAL_MAILBOX_PROVIDER_NAMES } from '@/lib/digital-mailboxes/sending-status'
 import { hasOrderToChoose, parseSendWay, type SendOrderWay } from '@/lib/invoices/send-order'
 import { CUSTOMER_PEPPOL_ID_MESSAGES, parseCustomerPeppolId } from '@/lib/invoices/peppol-identifiers'
+import { canHoldServicesSuppliedAbroad } from '@/lib/vat/services-supplied-abroad'
 
 /**
  * What the register may fill on a Swedish company's org number. No VAT
@@ -131,6 +133,7 @@ export default function CustomerForm({
     invoice_marking: z.string().max(200, t('invoice_marking_too_long')).optional(),
     invoice_send_way: z.string().optional(),
     peppol_id: z.string().optional(),
+    services_supplied_abroad: z.boolean().optional(),
     notes: z.string().optional(),
   }).superRefine((customer, ctx) => {
     // Konsumentkreditlagen (2026:1011): an invoice to a private person is
@@ -240,6 +243,7 @@ export default function CustomerForm({
       invoice_marking: initialData?.invoice_marking ?? '',
       invoice_send_way: initialData?.invoice_send_way ?? FOLLOW_COMPANY_ORDER,
       peppol_id: initialData?.peppol_id ?? '',
+      services_supplied_abroad: initialData?.services_supplied_abroad === true,
       notes: initialData?.notes || '',
     },
   })
@@ -311,6 +315,9 @@ export default function CustomerForm({
   // is a business, and always shown while the card holds one.
   const showPeppolId =
     Boolean(initialData?.peppol_id) || (sendWays?.includes('peppol') === true && customerType !== 'individual')
+  // Tjänster utomlands (ML 6 kap. 58-59 §§): asked only of a private person
+  // living outside the EU, the one card that can carry it.
+  const showServicesAbroad = canHoldServicesSuppliedAbroad(customerType, countryValue)
 
   const handleValidateVat = async () => {
     if (!vatNumber) return
@@ -397,6 +404,10 @@ export default function CustomerForm({
       invoice_send_way: parseSendWay(data.invoice_send_way),
       // Blank is none (e-fakturor go to the org number); on an edit, null clears a stored ID.
       peppol_id: data.peppol_id?.trim() || null,
+      // Hidden unless the card can carry it: a choice left ticked on a type
+      // or country that cannot is not sent as one.
+      services_supplied_abroad:
+        canHoldServicesSuppliedAbroad(data.customer_type, data.country) && data.services_supplied_abroad === true,
       // Asked for only in a country that has states; a value left over from
       // one is cleared, like the org number below. Blank is none.
       address_state: addressHasState(data.country) ? data.address_state?.trim() ?? '' : '',
@@ -703,6 +714,25 @@ export default function CustomerForm({
                 {...register('address_state')}
               />
             </div>
+          </div>
+        )}
+        {showServicesAbroad && (
+          <div className="space-y-2">
+            <Controller
+              name="services_supplied_abroad"
+              control={control}
+              render={({ field }) => (
+                <label className="flex items-start gap-2 text-sm">
+                  <Checkbox
+                    className="mt-0.5"
+                    checked={field.value === true}
+                    onCheckedChange={(value) => field.onChange(value === true)}
+                  />
+                  <span>{t('services_abroad_label')}</span>
+                </label>
+              )}
+            />
+            <p className="text-xs text-muted-foreground">{t('services_abroad_hint')}</p>
           </div>
         )}
       </div>

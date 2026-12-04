@@ -216,8 +216,8 @@ describe('focusDecision: what the company has switched off', () => {
     evidence_level: 'exakt' as const,
   }
   // The sole-trader profile: Leverantörsfakturor and Utlägg off, kontantmetoden.
-  const SOLE_TRADER: InkorgStartable = { supplierInvoices: false, expenses: false, soleTrader: true, cashMethod: true }
-  const AB_NO_AP: InkorgStartable = { supplierInvoices: false, expenses: false, soleTrader: false, cashMethod: false }
+  const SOLE_TRADER: InkorgStartable = { supplierInvoices: false, customerInvoices: true, expenses: false, soleTrader: true, cashMethod: true }
+  const AB_NO_AP: InkorgStartable = { supplierInvoices: false, customerInvoices: true, expenses: false, soleTrader: false, cashMethod: false }
   const invoice = () => makeItem({ extracted_data: reading({ documentKind: 'supplier_invoice', invoice: { dueDate: '2026-10-30' } }) })
   const receipt = () => makeItem({ extracted_data: reading({ documentKind: 'receipt' }) })
   const STARTS: DecisionAction[] = ['register_invoice', 'register_and_settle', 'pay_in_bank', 'expense']
@@ -677,15 +677,25 @@ describe("the company's own invoice (crm#1830)", () => {
   const own = () => ({ ...reading({ documentKind: 'other', invoice: { invoiceDate: '2026-10-01', dueDate: '2026-10-30' }, totals: { total: 1250 } }), sellerIsOwnCompany: true })
   const bankMatch = { transaction_id: 'tx-1', date: '2026-10-02', amount: -1250, currency: 'SEK', counterparty: 'X', basis: 'rule_amount_date', evidence_level: 'trolig' } as never
 
-  it('is never asked about as a purchase: it is linked to its payment or dropped, also when mailed to the supplier address', () => {
+  it('is never asked about as a purchase: it is linked to its payment, registered as a självfaktura or dropped, also when mailed to the supplier address', () => {
     for (const kind_hint of [null, 'supplier_invoice', 'receipt']) {
       const d = focusDecision(makeItem({ kind_hint, extracted_data: own() }), { today: '2026-11-20' })
       expect(d.question, String(kind_hint)).toBe('own_invoice')
       expect(d.evidence, String(kind_hint)).toEqual({ kind: 'own_invoice' })
-      expect(d.actions, String(kind_hint)).toEqual(['match_purchase', 'not_underlag'])
+      expect(d.actions, String(kind_hint)).toEqual(['match_purchase', 'register_self_billed', 'not_underlag'])
       expect(d.quietActions, String(kind_hint)).toEqual([])
       expect(d.editorEscape, String(kind_hint)).toBe(true)
     }
+  })
+
+  it('offers the självfaktura only where registering it posts the verifikat its document goes on, and Kundfakturor is on (PH 325)', () => {
+    const item = makeItem({ extracted_data: own() })
+    // Kontantmetoden: the sale is booked with its payment, and the document goes with the payment.
+    expect(focusDecision(item, { startable: { ...ALL_STARTABLE, cashMethod: true } }).actions).toEqual(['match_purchase', 'not_underlag'])
+    // Kundfakturor switched off: the server would refuse the registration.
+    expect(focusDecision(item, { startable: { ...ALL_STARTABLE, customerInvoices: false } }).actions).toEqual(['match_purchase', 'not_underlag'])
+    // An enskild firma on faktureringsmetoden registers it like anyone.
+    expect(focusDecision(item, { startable: { ...ALL_STARTABLE, soleTrader: true } }).actions).toContain('register_self_billed')
   })
 
   it('is not settled against a bank row that looks like a purchase, and its row says neither paid nor overdue', () => {

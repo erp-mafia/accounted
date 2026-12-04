@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Customers: services supplied abroad to a private person outside the EU (2026-12)
+
+- **New: \`services_supplied_abroad\` on customers** (2026-12-04). \`POST /customers\`, \`POST /customers/bulk-create\` and \`PATCH /customers/{id}\` take it and \`GET /customers/{id}\` returns it (default \`false\`): the statement that an individual customer living outside the EU buys services listed in ML 6 kap. 59 § (advice and consulting, legal and audit work, advertising, licences, data processing and the like) that are not used in Sweden. Such services are supplied abroad (ML 6 kap. 58 §), so \`POST /invoices\` and \`PATCH /invoices/{id}\` then default the customer's lines to 0 % with \`vat_treatment\` \`export\`, \`moms_ruta\` \`40\` and the notice "Tjänst tillhandahållen utomlands, ej svensk moms, ML 6 kap. 58-59 §§"; the line books on 3305. A Swedish rate stays allowed on a line, for a service the paragraph does not list. Only \`customer_type\` \`individual\` with a country outside the EU (Monaco and the Isle of Man count as the EU) can hold it: otherwise \`400\` (\`CUSTOMER_SERVICES_ABROAD_NOT_ALLOWED\` on \`PATCH\`), and a \`PATCH\` that changes the type or the country out of that case clears it. Goods are unchanged: an export of goods still states \`delivery_country\`. Additive; the API version date is unchanged.
+
 ### Settings: where the offert series continues (2026-12)
 
 - **New: \`next_quote_number\` on the settings** (2026-12-04). \`GET /settings\` returns it and \`PATCH /settings\` takes it: the number the next offert gets, printed as \`OF-\` and at least three digits (\`13\` gives \`OF-013\`), so a quote series from another system can continue. A number the series already has, or one under its highest number, is refused with \`400 SETTINGS_QUOTE_NUMBER_IN_SERIES\`; \`details.first_allowed\` is the lowest number that continues it. Additive; the API version date is unchanged.
