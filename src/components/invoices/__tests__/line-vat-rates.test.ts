@@ -12,8 +12,10 @@
 import { describe, it, expect } from 'vitest'
 import {
   FALLBACK_VAT_RATE,
+  articleLineRate,
   planCustomerSwitchVatSnap,
   planVatPlanSnap,
+  rateForArticlePick,
   resolveLineVatRates,
   resolveLineVatRatesFor,
 } from '@/components/invoices/line-vat-rates'
@@ -297,8 +299,54 @@ describe('services supplied abroad (ML 6 kap. 58-59 §§): goods and ROT/RUT lin
     const snaps = planVatPlanSnap({
       items: [{ vat_rate: 0 }, { vat_rate: 25, article_type: 'vara' }],
       previousDefaultRate: 0,
+      previous: resolveLineVatRates(abroad),
       next: resolveLineVatRates(swedish),
     })
     expect(snaps).toEqual([{ index: 0, rate: 25 }])
+  })
+
+  it('moves a goods or ROT/RUT line from 0 % to 25 % on a switch from a business outside the EU', () => {
+    const exportBusiness = { customer_type: 'non_eu_business' as const, vat_number_validated: false, country: 'US' }
+    const snaps = planVatPlanSnap({
+      items: [
+        { vat_rate: 0 },
+        { vat_rate: 0, article_type: 'vara' },
+        { vat_rate: 0, deduction_type: 'rut' },
+        { vat_rate: 12, article_type: 'vara' },
+      ],
+      previousDefaultRate: 0,
+      previous: resolveLineVatRates(exportBusiness),
+      next: resolveLineVatRates(abroad),
+    })
+    // The service stays on 0 %, a rate the user chose stays too.
+    expect(snaps).toEqual([
+      { index: 1, rate: 25 },
+      { index: 2, rate: 25 },
+    ])
+  })
+
+  it('picks an article onto a line by the line plan, both ways', () => {
+    const pick = (before: object, article: object) =>
+      rateForArticlePick({ customer: abroad, override: null, before, article })
+    // A service line on 0 % gets a goods article: the article's own rate.
+    expect(pick({ vat_rate: 0 }, { article_type: 'vara', vat_rate: 12 })).toBe(12)
+    // A goods article without a usable rate: the domestic default.
+    expect(pick({ vat_rate: 0 }, { article_type: 'vara', vat_rate: null })).toBe(25)
+    // A goods line on 25 % swapped to a service article: back to 0 %.
+    expect(pick({ article_type: 'vara', vat_rate: 25 }, { article_type: 'tjanst', vat_rate: 25 })).toBe(0)
+    // A goods line on its article's 12 % is not on the default: the rate stays.
+    expect(pick({ article_type: 'vara', vat_rate: 12 }, { article_type: 'tjanst', vat_rate: 25 })).toBeNull()
+    // A service swapped to another service: nothing to change.
+    expect(pick({ vat_rate: 0 }, { article_type: 'tjanst', vat_rate: 25 })).toBeNull()
+    // Any other customer: the article's rate when it is a default, as before.
+    expect(rateForArticlePick({ customer: swedish, override: null, before: { vat_rate: 25 }, article: { article_type: 'vara', vat_rate: 6 } })).toBe(6)
+    expect(rateForArticlePick({ customer: swedish, override: null, before: { vat_rate: 25 }, article: { article_type: 'tjanst', vat_rate: null } })).toBeNull()
+  })
+
+  it("starts a new article line on the line plan's rate", () => {
+    expect(articleLineRate(abroad, null, { article_type: 'vara', vat_rate: 12 })).toBe(12)
+    expect(articleLineRate(abroad, null, { article_type: 'tjanst', vat_rate: 25 })).toBe(0)
+    expect(articleLineRate(abroad, null, { article_type: 'vara', vat_rate: null })).toBe(25)
+    expect(articleLineRate(swedish, null, { article_type: 'tjanst', vat_rate: 12 })).toBe(12)
   })
 })

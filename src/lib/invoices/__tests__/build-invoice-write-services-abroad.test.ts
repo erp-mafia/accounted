@@ -153,34 +153,44 @@ describe('buildInvoiceWriteData: services supplied abroad are services only', ()
   })
 })
 
-describe('the two lines book in their own rutor', () => {
-  const item = (overrides: Partial<InvoiceItem>) =>
-    ({ id: 'i', invoice_id: 'inv-1', sort_order: 0, description: 'x', quantity: 1, unit: 'st', ...overrides }) as InvoiceItem
-  const invoice: InvoiceRegistrationLinesSource = {
-    id: 'inv-1',
-    invoice_number: '1001',
-    currency: 'SEK',
-    exchange_rate: null,
-    vat_treatment: 'export',
-    subtotal: 1600,
-    vat_amount: 150,
-    total: 1750,
-    items: [
-      item({ unit_price: 600, line_total: 600, vat_rate: 25, vat_amount: 150 }),
-      item({ unit_price: 1000, line_total: 1000, vat_rate: 0, vat_amount: 0 }),
-    ],
-    ore_rounding: null,
-  }
+describe("the builder's own output books in its rutor", () => {
   const net = (lines: CreateJournalEntryLineInput[], account: string) =>
     roundOre(lines.filter((l) => l.account_number === account).reduce((s, l) => s + l.debit_amount - l.credit_amount, 0))
 
-  it('the goods line on 3001 with 2611 (ruta 05 and 10), the service line on 3305 (ruta 40)', () => {
-    const lines = buildInvoiceRegistrationLines(invoice, 'aktiebolag')
+  it('the goods line on 3001 with 2611 (ruta 05 and 10), the service line on 3305 (ruta 40)', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { vat_registered: true, fiscal_year_start_month: 1 }, error: null }) // company_settings
+    enqueue({ data: [{ id: VARA, type: 'vara' }], error: null }) // article types
+    enqueue({ data: [{ id: VARA, article_number: '2', type: 'vara', revenue_account: null }], error: null }) // articles
+    enqueue({ data: [], error: null }) // chart_of_accounts
+
+    const built = await call(supabase, abroad, {
+      ...header,
+      items: [
+        { description: 'Bok', quantity: 2, unit: 'st', unit_price: 300, article_id: VARA },
+        { description: 'Rådgivning', quantity: 1, unit: 'tim', unit_price: 1000 },
+      ],
+    })
+    expect(built.ok).toBe(true)
+    if (!built.ok) return
+
+    const fields = built.invoiceFields as unknown as InvoiceRegistrationLinesSource
+    const lines = buildInvoiceRegistrationLines(
+      {
+        ...fields,
+        id: 'inv-1',
+        invoice_number: '1001',
+        items: built.items.map((item, sort_order) => ({ ...item, id: `i-${sort_order}`, invoice_id: 'inv-1' })) as unknown as InvoiceItem[],
+      },
+      'aktiebolag',
+    )
+
     expect(net(lines, '3001')).toBe(-600)
     expect(net(lines, '2611')).toBe(-150)
     expect(net(lines, '3305')).toBe(-1000)
     expect(net(lines, '1510')).toBe(1750)
     expect(getBoxForAccount('3001')).toBe('05')
+    expect(getBoxForAccount('2611')).toBe('10')
     expect(getBoxForAccount('3305')).toBe('40')
   })
 })

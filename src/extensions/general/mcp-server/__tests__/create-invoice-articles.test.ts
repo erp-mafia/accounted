@@ -204,7 +204,8 @@ describe('gnubok_create_invoice: article_id on items', () => {
 
   it('adopts a goods article rate for a customer whose services are supplied abroad', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueueHappyPath(enqueue, ABROAD_CUSTOMER, [{ ...ARTICLE, name: 'Bok', type: 'vara' }])
+    // 12 %, not the 25 % fallback: the article's own rate is what is adopted.
+    enqueueHappyPath(enqueue, ABROAD_CUSTOMER, [{ ...ARTICLE, name: 'Matkasse', type: 'vara', vat_rate: 12 }])
 
     const result = (await createInvoice.execute(
       { customer_id: 'cust-abroad', invoice_date: '2026-12-04', items: [{ article_id: ARTICLE_ID, quantity: 1 }] },
@@ -214,8 +215,8 @@ describe('gnubok_create_invoice: article_id on items', () => {
     )) as { staged: boolean; preview: { items: Array<Record<string, unknown>>; vat_amount?: number; vat_treatment?: string } }
 
     expect(result.staged).toBe(true)
-    expect(result.preview.items[0]).toMatchObject({ vat_rate: 25 })
-    expect(result.preview.vat_amount).toBe(300)
+    expect(result.preview.items[0]).toMatchObject({ vat_rate: 12 })
+    expect(result.preview.vat_amount).toBe(144)
     expect(result.preview.vat_treatment).toBe('standard_25')
   })
 

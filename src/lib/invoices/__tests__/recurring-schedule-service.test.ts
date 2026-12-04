@@ -2089,7 +2089,8 @@ describe('executeRecurringSchedule article links (accounted#52)', () => {
     enqueue({ data: abroadCustomer, error: null })
     enqueue({
       data: [
-        { id: 'art-goods', article_number: null, revenue_account: null, vat_rate: 25, type: 'vara' },
+        // 12 %, not the 25 % fallback: the goods article's own rate is adopted.
+        { id: 'art-goods', article_number: null, revenue_account: null, vat_rate: 12, type: 'vara' },
         { id: 'art-service', article_number: null, revenue_account: null, vat_rate: 25, type: 'tjanst' },
       ],
       error: null,
@@ -2102,7 +2103,7 @@ describe('executeRecurringSchedule article links (accounted#52)', () => {
       today,
     )
 
-    expect(insertedLines().map((line) => line.vat_rate)).toEqual([25, 0, 0])
+    expect(insertedLines().map((line) => line.vat_rate)).toEqual([12, 0, 0])
     const header = findCalls('invoices', 'insert')[0][0] as Record<string, unknown>
     expect(header).toMatchObject({ vat_treatment: 'export', moms_ruta: '40' })
     expect(String(header.reverse_charge_text)).toContain('ML 6 kap. 58-59 §§')
@@ -2110,12 +2111,12 @@ describe('executeRecurringSchedule article links (accounted#52)', () => {
 
   it('heads a goods-only run as a Swedish sale, without the 58-59 §§ notice', async () => {
     enqueue({ data: abroadCustomer, error: null })
-    enqueue({ data: [{ id: 'art-goods', article_number: null, revenue_account: null, vat_rate: 25, type: 'vara' }], error: null })
+    enqueue({ data: [{ id: 'art-goods', article_number: null, revenue_account: null, vat_rate: 6, type: 'vara' }], error: null })
     enqueueTail(abroadCustomer)
 
     await executeRecurringSchedule(client, makeSchedule([{ article_id: 'art-goods' }]), today)
 
-    expect(insertedLines()[0]).toMatchObject({ vat_rate: 25, vat_amount: 250 })
+    expect(insertedLines()[0]).toMatchObject({ vat_rate: 6, vat_amount: 60 })
     expect(findCalls('invoices', 'insert')[0][0]).toMatchObject({
       vat_treatment: 'standard_25',
       moms_ruta: '05',

@@ -36,10 +36,12 @@ import {
 } from '@/lib/invoices/vat-rules'
 import { buildSummaryVatLines } from '@/lib/invoices/editor/summary-vat'
 import {
+  rateForArticlePick,
   resolveLineVatRates,
   resolveLineVatRatesFor,
   planCustomerSwitchVatSnap,
   planVatPlanSnap,
+  type LineDefaults,
   FALLBACK_VAT_RATE,
 } from '@/components/invoices/line-vat-rates'
 import { VatTreatmentNotice } from '@/components/invoices/VatTreatmentNotice'
@@ -971,6 +973,13 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // customer) from a deliberate one (left alone). Starts at the rate an empty
   // form's first line carries, before any customer is picked.
   const previousDefaultRateRef = useRef<number>(FALLBACK_VAT_RATE)
+  // The same plan's two defaults per kind of line (lineDefaultRate): to a
+  // customer whose services are supplied abroad, a goods or ROT/RUT line has
+  // a default of its own, so a switch judges each line on its own default.
+  const previousLineDefaultsRef = useRef<LineDefaults>({
+    defaultRate: FALLBACK_VAT_RATE,
+    nonServiceDefaultRate: FALLBACK_VAT_RATE,
+  })
   // Edit and copy pre-fill the lines from an existing invoice, and the customer
   // that resolves first IS that invoice's customer: its rates are already
   // correct, so the first resolution must only RECORD the baseline, never snap.
@@ -1307,8 +1316,15 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     }
     const a = articles.find((x) => x.id === articleId)
     if (!a) return
-    // The line as it was before this pick, for the rate below.
-    const before = getValues(`items.${index}`)
+    // The line as it was before this pick, for the rate below. Copied out:
+    // getValues hands back the live row, which the setValue calls below
+    // change.
+    const current = getValues(`items.${index}`)
+    const before = {
+      article_type: articleTypeOf(current?.article_id),
+      deduction_type: current?.deduction_type ?? null,
+      vat_rate: current?.vat_rate ?? null,
+    }
     setValue(`items.${index}.article_id`, a.id, { shouldDirty: true })
     // The English benämning on an invoice to an English-language customer.
     setValue(`items.${index}.description`, articleLineName(a, documentLanguageOf(selectedCustomer)), {
@@ -1328,24 +1344,19 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     // a goods article or a ROT/RUT article is not such a service: its line
     // follows the domestic plan (resolveLineVatRatesFor), so it adopts its
     // own rate instead of keeping the services' 0 %.
-    const articleDeduction =
-      isInvoiceDoc && (!selectedCustomer || deductionsAvailable) ? articleDeductionPrefill(a).deductionType : null
-    const linePlan = resolveLineVatRatesFor(selectedCustomer, vatPlanOverride, {
-      article_type: a.type ?? null,
-      deduction_type: articleDeduction,
-    })
     // A line still on the default of what it was (a goods line on 25 %, a
     // service line on the services' 0 %) moves to the default of what it
-    // becomes; a rate the user chose stays.
-    const previousPlan = resolveLineVatRatesFor(selectedCustomer, vatPlanOverride, {
-      article_type: articleTypeOf(before?.article_id),
-      deduction_type: before?.deduction_type ?? null,
+    // becomes; a rate the user chose stays (rateForArticlePick).
+    const articleDeduction =
+      isInvoiceDoc && (!selectedCustomer || deductionsAvailable) ? articleDeductionPrefill(a).deductionType : null
+    const pickedRate = rateForArticlePick({
+      customer: selectedCustomer,
+      override: vatPlanOverride,
+      before,
+      article: { article_type: a.type ?? null, deduction_type: articleDeduction, vat_rate: a.vat_rate },
     })
-    const inheritedRate = (before?.vat_rate ?? previousPlan.defaultRate) === previousPlan.defaultRate
-    if (!linePlan.hasSingleDefault && linePlan.defaultRates.some((r) => r.rate === a.vat_rate)) {
-      setValue(`items.${index}.vat_rate`, a.vat_rate, { shouldValidate: true, shouldDirty: true })
-    } else if (linePlan.defaultRate !== previousPlan.defaultRate && inheritedRate) {
-      setValue(`items.${index}.vat_rate`, linePlan.defaultRate, { shouldValidate: true, shouldDirty: true })
+    if (pickedRate !== null) {
+      setValue(`items.${index}.vat_rate`, pickedRate, { shouldValidate: true, shouldDirty: true })
     }
     // The account override rides along regardless of rate; the engine ignores it
     // for reverse-charge/export and validates it against the chart of accounts.
@@ -1959,6 +1970,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
             for (const snap of planVatPlanSnap({
               items: withArticleTypes(watchItems),
               previousDefaultRate: previousDefaultRateRef.current,
+              previous: previousLineDefaultsRef.current,
               next: nextPlan,
             })) {
               setValue(`items.${snap.index}.vat_rate`, snap.rate)
@@ -1977,6 +1989,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
         }
         previousLanguageRef.current = documentLanguageOf(customer)
         previousDefaultRateRef.current = nextDefaultRate
+        previousLineDefaultsRef.current = nextPlan
         didSeedVatSnapBaseline.current = true
         didInitialCustomerSync.current = true
       }
@@ -2040,11 +2053,14 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       vat_number_validated: true,
       vat_number_validated_at: new Date().toISOString(),
     }
-    const nextDefaultRate = resolveLineVatRates(validatedCustomer).defaultRate
+    const validatedPlan = resolveLineVatRates(validatedCustomer)
+    const nextDefaultRate = validatedPlan.defaultRate
     const snaps = planCustomerSwitchVatSnap({
-      items: watchItems ?? [],
+      items: withArticleTypes(watchItems),
       previousDefaultRate: previousDefaultRateRef.current,
       nextDefaultRate,
+      previous: previousLineDefaultsRef.current,
+      next: validatedPlan,
     })
     for (const snap of snaps) {
       setValue(`items.${snap.index}.vat_rate`, snap.rate, { shouldDirty: true })
@@ -2063,6 +2079,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       )
     }
     previousDefaultRateRef.current = nextDefaultRate
+    previousLineDefaultsRef.current = validatedPlan
     setSelectedCustomer(validatedCustomer)
   }
 
@@ -2177,6 +2194,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       setValue(`items.${snap.index}.vat_rate`, snap.rate, { shouldDirty: true })
     }
     previousDefaultRateRef.current = nextPlan.defaultRate
+    previousLineDefaultsRef.current = nextPlan
   }
 
   // One click from the checkbox's notice: the buyer's Swedish VAT number,
@@ -2207,6 +2225,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
         setValue(`items.${snap.index}.vat_rate`, snap.rate, { shouldDirty: true })
       }
       previousDefaultRateRef.current = nextPlan.defaultRate
+      previousLineDefaultsRef.current = nextPlan
       setSelectedCustomer(updatedCustomer)
       toast({ title: tForm('domestic_reverse_charge_vat_saved', { number: savedVatNumber }) })
     } catch (error) {

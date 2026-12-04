@@ -66,10 +66,15 @@ export interface LineVatRatePlan {
   /**
    * True when the 0 % default is services supplied abroad (ML 6 kap. 58-59
    * §§): a goods article's line or a ROT/RUT line follows the customer's
-   * domestic plan instead (resolveLineVatRatesFor) and keeps its rate on a
-   * snap to this plan.
+   * domestic plan instead (resolveLineVatRatesFor).
    */
   servicesAbroad: boolean
+  /**
+   * The rate a goods article's line or a ROT/RUT line starts on under this
+   * plan: the domestic default when servicesAbroad, else defaultRate
+   * (lineDefaultRate).
+   */
+  nonServiceDefaultRate: number
 }
 
 /**
@@ -98,19 +103,22 @@ export function resolveLineVatRates(
       hasSingleDefault: false,
       isPickerLocked: false,
       servicesAbroad: false,
+      nonServiceDefaultRate: FALLBACK_VAT_RATE,
     }
   }
   if (override) {
     const resolved = resolveInvoiceVatRules(customer, override)
     if (resolved.ok && !resolved.explainFromCustomer) {
       const stated = resolved.permittedRates
+      const statedDefault = stated[0]?.rate ?? FALLBACK_VAT_RATE
       return {
         options: stated,
         defaultRates: stated,
-        defaultRate: stated[0]?.rate ?? FALLBACK_VAT_RATE,
+        defaultRate: statedDefault,
         hasSingleDefault: stated.length === 1,
         isPickerLocked: stated.length === 1,
         servicesAbroad: false,
+        nonServiceDefaultRate: statedDefault,
       }
     }
   }
@@ -118,13 +126,18 @@ export function resolveLineVatRates(
   const abroad = customer.services_supplied_abroad
   const defaultRates = getAvailableVatRates(customer.customer_type, validated, customer.country, abroad)
   const options = getPermittedVatRates(customer.customer_type, validated, customer.country, abroad)
+  const defaultRate = defaultRates[0]?.rate ?? FALLBACK_VAT_RATE
+  const servicesAbroad = servicesSuppliedAbroadApply(customer.customer_type, customer.country, abroad)
   return {
     options,
     defaultRates,
-    defaultRate: defaultRates[0]?.rate ?? FALLBACK_VAT_RATE,
+    defaultRate,
     hasSingleDefault: defaultRates.length === 1,
     isPickerLocked: options.length === 1,
-    servicesAbroad: servicesSuppliedAbroadApply(customer.customer_type, customer.country, abroad),
+    servicesAbroad,
+    nonServiceDefaultRate: servicesAbroad
+      ? (getAvailableVatRates(customer.customer_type, validated, customer.country, false)[0]?.rate ?? FALLBACK_VAT_RATE)
+      : defaultRate,
   }
 }
 
@@ -147,9 +160,60 @@ export function resolveLineVatRatesFor(
   return resolveLineVatRates(customer, override)
 }
 
-/** Whether a snap to `next` may move this line: a goods or ROT/RUT line keeps its rate under services supplied abroad. */
-function snapsTo(next: Pick<LineVatRatePlan, 'servicesAbroad'>, line: VatRateLine): boolean {
-  return !next.servicesAbroad || lineMayBeSuppliedAbroad(line)
+/** A plan's two defaults: a service line's and a goods or ROT/RUT line's. */
+export type LineDefaults = Pick<LineVatRatePlan, 'defaultRate' | 'nonServiceDefaultRate'>
+
+/** The rate one line starts on under a plan (lineMayBeSuppliedAbroad picks which default). */
+export function lineDefaultRate(plan: LineDefaults, line: LineSupplyFacts): number {
+  return lineMayBeSuppliedAbroad(line) ? plan.defaultRate : plan.nonServiceDefaultRate
+}
+
+/**
+ * The rate a new line of this article starts on, by the line's own plan
+ * (resolveLineVatRatesFor): the article's rate when the plan offers it among
+ * its defaults, else the plan's default. To a customer whose services are
+ * supplied abroad that is the article's own rate for a goods article and 0 %
+ * for a service article.
+ */
+export function articleLineRate(
+  customer: VatRateCustomer | null | undefined,
+  override: InvoiceVatOverride | null | undefined,
+  article: LineSupplyFacts & { vat_rate?: number | null },
+): number {
+  const plan = resolveLineVatRatesFor(customer, override, article)
+  return article.vat_rate != null && !plan.hasSingleDefault && plan.defaultRates.some((rate) => rate.rate === article.vat_rate)
+    ? article.vat_rate
+    : plan.defaultRate
+}
+
+/**
+ * The rate a line takes when an article is picked onto it, or null to leave
+ * the line's rate. The article's own rate when the line's plan (by the
+ * article's type and deduction, resolveLineVatRatesFor) offers it among its
+ * defaults; else, when the line still sits on the default of what it was
+ * before the pick (`before`: the replaced article's type and deduction, and
+ * the line's rate), the default of what it becomes: a goods line on 25 %
+ * swapped to a service goes to the 0 % of services supplied abroad, and back.
+ * A rate the user chose stays.
+ */
+export function rateForArticlePick(params: {
+  customer: VatRateCustomer | null | undefined
+  override: InvoiceVatOverride | null | undefined
+  before: LineSupplyFacts & { vat_rate?: number | null }
+  article: LineSupplyFacts & { vat_rate?: number | null }
+}): number | null {
+  const { customer, override, before, article } = params
+  const linePlan = resolveLineVatRatesFor(customer, override, article)
+  if (
+    article.vat_rate != null &&
+    !linePlan.hasSingleDefault &&
+    linePlan.defaultRates.some((rate) => rate.rate === article.vat_rate)
+  ) {
+    return article.vat_rate
+  }
+  const previousPlan = resolveLineVatRatesFor(customer, override, before)
+  const inherited = (before.vat_rate ?? previousPlan.defaultRate) === previousPlan.defaultRate
+  return inherited && linePlan.defaultRate !== previousPlan.defaultRate ? linePlan.defaultRate : null
 }
 
 /**
@@ -175,21 +239,31 @@ export function planCustomerSwitchVatSnap(params: {
   items: VatRateLine[]
   previousDefaultRate: number
   nextDefaultRate: number
-  /** The plan switched to, when its 0 % is services supplied abroad: goods and ROT/RUT lines stay. */
-  next?: Pick<LineVatRatePlan, 'servicesAbroad'>
+  /**
+   * The two plans' defaults per kind of line (lineDefaultRate), when either
+   * is services supplied abroad: a goods or ROT/RUT line is judged on its
+   * own default, so it moves from 0 % to 25 % on a switch from a business
+   * outside the EU to a private customer abroad, though the service default
+   * stays 0 %. Absent: every line has the plan's one default.
+   */
+  previous?: LineDefaults
+  next?: LineDefaults
 }): Array<{ index: number; rate: number }> {
-  const { items, previousDefaultRate, nextDefaultRate, next } = params
-  if (previousDefaultRate === nextDefaultRate) return []
+  const { items, previousDefaultRate, nextDefaultRate } = params
+  const previous = params.previous ?? { defaultRate: previousDefaultRate, nonServiceDefaultRate: previousDefaultRate }
+  const next = params.next ?? { defaultRate: nextDefaultRate, nonServiceDefaultRate: nextDefaultRate }
 
   const snaps: Array<{ index: number; rate: number }> = []
   items.forEach((item, index) => {
     if (item?.line_type === 'text') return
-    if (next && item && !snapsTo(next, item)) return
+    const from = lineDefaultRate(previous, item ?? {})
+    const to = lineDefaultRate(next, item ?? {})
+    if (from === to) return
     // An absent rate falls back to the old default, exactly like the server
     // does (item.vat_rate ?? getVatRules().rate), so such a line still follows.
-    const current = item?.vat_rate ?? previousDefaultRate
-    if (current !== previousDefaultRate) return
-    snaps.push({ index, rate: nextDefaultRate })
+    const current = item?.vat_rate ?? from
+    if (current !== from) return
+    snaps.push({ index, rate: to })
   })
   return snaps
 }
@@ -205,11 +279,13 @@ export function planCustomerSwitchVatSnap(params: {
 export function planVatPlanSnap(params: {
   items: VatRateLine[]
   previousDefaultRate: number
+  /** The previous plan's defaults per kind of line; absent, previousDefaultRate for every line. */
+  previous?: LineDefaults
   next: LineVatRatePlan
 }): Array<{ index: number; rate: number }> {
-  const { items, previousDefaultRate, next } = params
+  const { items, previousDefaultRate, previous, next } = params
   if (!next.isPickerLocked) {
-    return planCustomerSwitchVatSnap({ items, previousDefaultRate, nextDefaultRate: next.defaultRate, next })
+    return planCustomerSwitchVatSnap({ items, previousDefaultRate, nextDefaultRate: next.defaultRate, previous, next })
   }
   const snaps: Array<{ index: number; rate: number }> = []
   items.forEach((item, index) => {
