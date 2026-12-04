@@ -10073,6 +10073,8 @@
     "add_dimensions": "Dimensions",
     "row_dimensions_aria": "Dimensions for this row",
     "vat_code_aria": "VAT code for this row",
+    "vat_code_button": "VAT",
+    "vat_code_tooltip": "VAT code for this row: reverse charge, e.g. on purchases from other EU countries or of construction services",
     "vat_code_current": "VAT code: {code}",
     "vat_code_badge": "Reverse charge {rate}% · box {box}",
     "vat_code_label": "VAT code (reverse charge)",

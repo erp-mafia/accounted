@@ -2013,12 +2013,14 @@ export default function JournalEntryForm({
           return (
             <>
               {/* The momskod menu shows on some rows only: first, so the
-                  dimension button and the bin stay in line on every row. */}
+                  dimension button and the bin stay in line on every row.
+                  It says "Moms" unless the dimension button needs the room. */}
               {vatGroup && vatGroup.rule.mode !== 'none' && (
                 <LineVatCodeMenu
                   rule={vatGroup.rule}
                   code={vatGroup.code}
                   onChange={(code) => updateLineVatCode(index, code)}
+                  compact={dimensionsEnabled}
                 />
               )}
               {dimensionsEnabled && (

@@ -10073,6 +10073,8 @@
     "add_dimensions": "Dimensioner",
     "row_dimensions_aria": "Dimensioner för raden",
     "vat_code_aria": "Momskod för raden",
+    "vat_code_button": "Moms",
+    "vat_code_tooltip": "Momskod för raden: omvänd moms, t.ex. vid köp från andra EU-länder eller av byggtjänster",
     "vat_code_current": "Momskod: {code}",
     "vat_code_badge": "Omvänd moms {rate} % · ruta {box}",
     "vat_code_label": "Momskod (omvänd skattskyldighet)",
