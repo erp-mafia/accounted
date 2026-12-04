@@ -33,7 +33,8 @@
  *                       a colleague's key or the owner-only reset), which
  *                       stays beside decide();
  *   a preset exception  a documented difference between a role's preset and
- *                       today's route gate (./preset-exceptions.ts).
+ *                       today's route gate (./preset-exceptions.ts), for a
+ *                       person's route or an agent's v1 door.
  * Everything else is unexplained (expected = false) and counts.
  */
 import { after } from 'next/server'
@@ -43,7 +44,7 @@ import { PERMISSION_CATALOG, PERMISSIONS, type Permission } from './catalog'
 import { decide, type Decision, type MandateLevel, type Principal } from './decide'
 import { isOutsideDoor, sessionRequestDoor, type DoorClass, type DoorRule } from './doors'
 import { deriveMandate, type AgentKeyKind } from './mandate'
-import { presetExceptionFor } from './preset-exceptions'
+import { apiPresetExceptionFor, presetExceptionFor } from './preset-exceptions'
 import { effectivePersonPermissions } from './presets'
 import { insertShadowRow, type ShadowRow } from './shadow-writer'
 
@@ -147,6 +148,7 @@ function expectedBecause(obs: ShadowObservation, decision: Decision, role: strin
   if (obs.principal.kind === 'person' && obs.request) {
     return presetExceptionFor(obs.request.method, obs.request.pathname, role)
   }
+  if (obs.principal.kind === 'agent') return apiPresetExceptionFor(obs.door, role)
   return null
 }
 

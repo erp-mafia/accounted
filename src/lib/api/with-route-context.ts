@@ -54,7 +54,7 @@ import { traceIdFromRequest } from '@/lib/observability/trace-context'
 import { runRequestInTrace } from '@/lib/observability/trace-context-node'
 import { startPackageForSessionRequest } from '@/lib/modules/package-doors'
 import { packageStartRefusal } from '@/lib/modules/package-gate'
-import { invoicerRouteAccess, isInvoicerRole } from '@/lib/auth/invoicer-role'
+import { INVOICER_ROUTE_REFUSAL, invoicerRouteAccess, isInvoicerRole } from '@/lib/auth/invoicer-role'
 import { createCompanyScopedClient } from '@/lib/auth/company-scoped-client'
 import {
   ACTIVE_COMPANY_HEADER,
@@ -318,12 +318,12 @@ export function withRouteContext<P extends DynamicParams = { params: Promise<Rec
         const access = invoicerRouteAccess(request.method, new URL(request.url).pathname)
         if (!access) {
           userLog.warn('invoicer role refused outside its routes')
-          recordShadow({ outcome: 'deny', code: 'INVOICER_ROUTE_NOT_ALLOWED', by: 'gate' })
+          recordShadow({ outcome: 'deny', code: INVOICER_ROUTE_REFUSAL.code, by: 'gate' })
           return stamp(errorResponseFromCode('FORBIDDEN', userLog.child({ companyId }), {
             requestId,
-            messageSv: 'Rollen Fakturering når bara kunder, fakturor, offerter, order och artiklar.',
-            messageEn: 'The Invoicing role reaches only customers, invoices, quotes, orders and articles.',
-            details: { code: 'INVOICER_ROUTE_NOT_ALLOWED' },
+            messageSv: INVOICER_ROUTE_REFUSAL.messageSv,
+            messageEn: INVOICER_ROUTE_REFUSAL.messageEn,
+            details: { code: INVOICER_ROUTE_REFUSAL.code },
           }))
         }
         if (access === 'scoped') {

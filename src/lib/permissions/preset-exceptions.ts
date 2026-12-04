@@ -11,13 +11,16 @@
  *
  * Route keys are '<METHOD> <path>' with path parameters written as :name.
  */
+import { roleAllowsApiOperation } from '@/lib/auth/invoicer-role'
 import type { CompanyRole } from '@/types'
 
 /**
  * The invoicer role is a route allowlist (INVOICER_ROUTES), narrower than
  * the invoicing permission its preset holds: these invoicing routes are
  * refused to it today and stay refused by the allowlist, which
- * withRouteContext keeps applying beside the permission.
+ * withRouteContext keeps applying beside the permission. withApiV1 refuses
+ * the v1 operations that do what some of them do the same way
+ * (INVOICER_API_OPERATION_ROUTES, apiPresetExceptionFor).
  */
 export const INVOICER_OUTSIDE_ALLOWLIST: readonly string[] = [
   'DELETE /api/invoices/:id/attachments/:documentId',
@@ -175,4 +178,17 @@ export function presetExceptionFor(method: string, pathname: string, role: strin
     if (exception.routes.some((key) => routeKeyMatches(key, upper, segments))) return exception.id
   }
   return null
+}
+
+/**
+ * The documented exception an agent's call at a door falls under for the
+ * role, or null: a v1 operation an invoicer's key is refused although its
+ * scopes reach it, because the dashboard route it mirrors is outside the
+ * role's allowlist (lib/auth/invoicer-role.ts roleAllowsApiOperation), which
+ * withApiV1 keeps applying beside the permission as withRouteContext does.
+ */
+export function apiPresetExceptionFor(door: string, role: string): PresetException | null {
+  const V1_DOOR = 'v1:'
+  if (!door.startsWith(V1_DOOR)) return null
+  return roleAllowsApiOperation(role, door.slice(V1_DOOR.length)) ? null : 'INVOICER_OUTSIDE_ALLOWLIST'
 }
