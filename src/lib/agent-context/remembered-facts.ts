@@ -5,7 +5,8 @@ import { creatorOf, resolveCreators, type Creator } from '@/lib/attribution/pers
 /**
  * Every fact agents were told about a company (agent_memory, written by
  * gnubok_remember_fact), for the two places an agent reads them: the MCP
- * briefing and the bundle a curated workflow starts with.
+ * briefing and the bundle a curated workflow starts with. The bank rows'
+ * proposals read the same facts' words (loadGivenFactTexts below).
  *
  * All of them, newest first, instead of a ranked top few: a company holds a
  * handful (median 4 in seen 2026-10; the largest about 48k characters), so a
@@ -135,6 +136,27 @@ export async function loadRememberedFacts(supabase: SupabaseClient, companyId: s
     created_by: creatorOf(creators, row.created_by_user_id),
   }))
   return { facts, truncated }
+}
+
+/**
+ * The id and text of every fact an agent is given, newest first, for a reader
+ * that needs the words only: the bank rows' proposals, which weigh a fact that
+ * names an account (lib/transactions/memory-account.ts, through
+ * lib/composition/saved-facts.ts). Throws when the read fails.
+ */
+export async function loadGivenFactTexts(
+  supabase: SupabaseClient,
+  companyId: string,
+): Promise<Array<{ id: string; content: string }>> {
+  const { data, error } = await filterGivenFacts(
+    supabase.from('agent_memory').select('id, content').eq('company_id', companyId),
+  )
+    .order('created_at', { ascending: false, nullsFirst: false })
+    .limit(ROW_BOUND)
+  if (error) throw new Error(`Failed to load agent memory: ${error.message}`)
+  return ((data ?? []) as Array<{ id: string; content: string | null }>).flatMap((row) =>
+    typeof row.content === 'string' ? [{ id: row.id, content: row.content }] : [],
+  )
 }
 
 /** When the AI last offered facts from its own memory (origin session_sync), or null. */
