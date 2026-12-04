@@ -4,8 +4,11 @@ import {
   CUSTOMER_PEPPOL_ID_MESSAGES,
   CUSTOMER_PEPPOL_SCHEMES,
   isPeppolScheme,
+  isValidGln,
   normalizePeppolIdentifier,
   parseCustomerPeppolId,
+  peppolSenderParticipant,
+  sendsPeppolAsGln,
 } from '@/lib/invoices/peppol-identifiers'
 
 describe('normalizePeppolIdentifier', () => {
@@ -127,5 +130,72 @@ describe('buyerPeppolParticipant', () => {
 
   it('refuses a stored id it cannot read instead of falling back to the org number', () => {
     expect(buyerPeppolParticipant('9999:123', '5566778899')).toEqual({ ok: false, issue: 'scheme' })
+  })
+})
+
+describe('isValidGln', () => {
+  it('accepts 13 digits whose last is the GS1 check digit', () => {
+    // 7300010000001: 7 + 3*3 + 1*3 = 19, check (10 - 9) % 10 = 1.
+    expect(isValidGln('7300010000001')).toBe(true)
+    // A check digit of 0: 730001000010 sums 7 + 3*3 + 1*3 + 1 = 20.
+    expect(isValidGln('7300010000100')).toBe(true)
+    expect(isValidGln('7350053850019')).toBe(true)
+  })
+
+  it('refuses a wrong check digit, a wrong length and anything but digits', () => {
+    expect(isValidGln('7300010000002')).toBe(false)
+    expect(isValidGln('730001000000')).toBe(false)
+    expect(isValidGln('73000100000011')).toBe(false)
+    expect(isValidGln('730001000000a')).toBe(false)
+    expect(isValidGln('7300010 000001')).toBe(false)
+    expect(isValidGln('')).toBe(false)
+    expect(isValidGln(null)).toBe(false)
+  })
+})
+
+describe('peppolSenderParticipant', () => {
+  const company = { org_number: '559538-6219', entity_type: 'aktiebolag' }
+
+  it('sends a legal person as 0007 and its ten-digit organisationsnummer, a stored GLN or not', () => {
+    expect(peppolSenderParticipant(company)).toEqual({ ok: true, participant: { scheme: '0007', identifier: '5595386219' } })
+    expect(peppolSenderParticipant({ ...company, peppol_gln: '7300010000001' }))
+      .toEqual({ ok: true, participant: { scheme: '0007', identifier: '5595386219' } })
+    expect(sendsPeppolAsGln(company)).toBe(false)
+  })
+
+  it('sends an enskild firma as 0088 and its own GLN, never as the personnummer', () => {
+    const soleTrader = { org_number: '19800101-1231', entity_type: 'enskild_firma', peppol_gln: ' 7300010000001 ' }
+    expect(peppolSenderParticipant(soleTrader)).toEqual({ ok: true, participant: { scheme: '0088', identifier: '7300010000001' } })
+    expect(sendsPeppolAsGln(soleTrader)).toBe(true)
+  })
+
+  it('refuses an enskild firma without a valid GLN, whatever its number looks like', () => {
+    expect(peppolSenderParticipant({ org_number: '800101-1231', entity_type: 'enskild_firma' }))
+      .toEqual({ ok: false, code: 'PEPPOL_SENDER_GLN_REQUIRED' })
+    expect(peppolSenderParticipant({ org_number: '800101-1231', entity_type: 'enskild_firma', peppol_gln: '7300010000002' }))
+      .toEqual({ ok: false, code: 'PEPPOL_SENDER_GLN_REQUIRED' })
+  })
+
+  it('refuses a sole trader without an organisationsnummer even with a GLN: BT-30 needs it', () => {
+    expect(peppolSenderParticipant({ org_number: null, entity_type: 'enskild_firma', peppol_gln: '7300010000001' }))
+      .toEqual({ ok: false, code: 'PEPPOL_REGISTRATION_ORG_NUMBER_REQUIRED' })
+  })
+
+  it('reads a personnummer-shaped number under an unknown form as a sole trader', () => {
+    expect(sendsPeppolAsGln({ org_number: '800101-1231', entity_type: null })).toBe(true)
+    expect(peppolSenderParticipant({ org_number: '800101-1231', entity_type: null, peppol_gln: '7300010000001' }))
+      .toEqual({ ok: true, participant: { scheme: '0088', identifier: '7300010000001' } })
+  })
+
+  it('refuses a legal form without an organisationsnummer', () => {
+    expect(peppolSenderParticipant({ org_number: null, entity_type: 'aktiebolag' }))
+      .toEqual({ ok: false, code: 'PEPPOL_REGISTRATION_ORG_NUMBER_REQUIRED' })
+  })
+
+  it('checks the number as the export does: a wrong Luhn digit is no organisationsnummer, GLN or not', () => {
+    expect(peppolSenderParticipant({ org_number: '559538-6218', entity_type: 'aktiebolag' }))
+      .toEqual({ ok: false, code: 'PEPPOL_REGISTRATION_ORG_NUMBER_REQUIRED' })
+    expect(peppolSenderParticipant({ org_number: '800101-1232', entity_type: 'enskild_firma', peppol_gln: '7300010000001' }))
+      .toEqual({ ok: false, code: 'PEPPOL_REGISTRATION_ORG_NUMBER_REQUIRED' })
   })
 })

@@ -726,9 +726,10 @@ describe('POST /webhook', () => {
     })
 
     it.each([
-      ['names the words for the question list when the list reaches the person', 'c0000000-0000-4000-8000-000000000001', true],
-      ['leaves the words out when the list is on for none of the person\'s companies', 'c0000000-0000-4000-8000-000000000002', false],
-    ])('welcome: %s', async (_name, rollout, named) => {
+      ['names the words for the question list when the list reaches the person', 'c0000000-0000-4000-8000-000000000001', true, true],
+      ['leaves the words out when the list is on for none of the person\'s companies', 'c0000000-0000-4000-8000-000000000002', false, true],
+      ['leaves the words out when the company has not said yes to the agent\'s questions', 'c0000000-0000-4000-8000-000000000001', false, false],
+    ])('welcome: %s', async (_name, rollout, named, saidYes) => {
       process.env.COMPANY_QUESTIONS_COMPANY_IDS = rollout
       const company = 'c0000000-0000-4000-8000-000000000001'
       const { enqueue } = mockSupabase()
@@ -745,6 +746,8 @@ describe('POST /webhook', () => {
       enqueue({ data: null }) // content-free code-message row
       enqueue({ data: [{ company_id: company }] }) // memberships
       enqueue({ data: [{ company_id: company, role: 'owner', companies: { name: 'Bolaget AB' } }] }) // memberships with roles: does the list reach the person
+      // The answers to the agent's questions, read only for a company the list is switched on for.
+      if (rollout === company) enqueue({ data: saidYes ? [{ company_id: company }] : [] })
       enqueue({ data: { name: 'Bolaget AB' } }) // company name
 
       await route.handler(signedRequest(envelope({ messages: [textMessage('ac-7kp4qf')] })))

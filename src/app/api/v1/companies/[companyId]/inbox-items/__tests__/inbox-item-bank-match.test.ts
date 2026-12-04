@@ -205,6 +205,33 @@ describe('GET /inbox-items/:id bank_match', () => {
     expect((await (await get()).json()).data.bank_match).toBeNull()
   })
 
+  it('says why the last check found none, while the item reads the same', async () => {
+    const checked = itemRow({ bank_match_no_match_reason: 'several_bank_rows' })
+    const row = { ...checked, bank_match_source_key: bankMatchSourceKey(checked as BankMatchItemRow) }
+    mockServiceClient.mockReturnValue(makeClient({ company_members: MEMBER, invoice_inbox_items: { data: row, error: null } }))
+    const body = await (await get()).json()
+    expect(body.data.bank_match).toBeNull()
+    expect(body.data.bank_match_no_match_reason).toBe('several_bank_rows')
+
+    // A reading corrected since: the stored reason no longer holds, and none is said.
+    mockServiceClient.mockReturnValue(
+      makeClient({ company_members: MEMBER, invoice_inbox_items: { data: { ...row, extracted_data: { ...READING, totals: { ...READING.totals, total: 999 } } }, error: null } }),
+    )
+    expect((await (await get()).json()).data.bank_match_no_match_reason).toBeNull()
+  })
+
+  it('a proposal on the amount alone is answered as mojlig', async () => {
+    const client = makeClient({
+      company_members: MEMBER,
+      invoice_inbox_items: [{ data: proposedRow({ bank_match_basis: 'rule_amount_date', bank_match_evidence_level: 'mojlig' }), error: null }, { data: [], error: null }],
+      transactions: { data: bankRow({ merchant_name: 'PLAN BAS', reference: null }), error: null },
+    })
+    mockServiceClient.mockReturnValue(client)
+    const body = await (await get()).json()
+    expect(body.data.bank_match).toMatchObject({ basis: 'rule_amount_date', evidence_level: 'mojlig' })
+    expect(body.data.bank_match_no_match_reason).toBeNull()
+  })
+
   it('null, not a failed read, when the bank row cannot be read', async () => {
     mockServiceClient.mockReturnValue(
       makeClient({ company_members: MEMBER, invoice_inbox_items: { data: proposedRow(), error: null }, transactions: { data: null, error: { message: 'statement timeout' } } }),

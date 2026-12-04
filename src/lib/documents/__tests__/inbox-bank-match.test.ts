@@ -11,6 +11,9 @@ import {
   readInboxBankMatches,
   searchProposableBankRows,
   storedBankMatch,
+  storedNoMatchReason,
+  pairsOnBankRow,
+  BankMatchNoMatchReasonSchema,
   type BankMatchItemRow,
   type BankRowSearch,
 } from '../inbox-bank-match'
@@ -94,10 +97,10 @@ describe('bankMatchSourceKey', () => {
 
 describe('bankMatchCheckKey and bankMatchRulesOf', () => {
   it('a check stores the reading\'s fingerprint and the rules in force', () => {
-    expect(BANK_MATCH_RULES_VERSION).toBe(2)
-    expect(bankMatchCheckKey(item())).toBe(`${bankMatchSourceKey(item())}-r2`)
+    expect(BANK_MATCH_RULES_VERSION).toBe(3)
+    expect(bankMatchCheckKey(item())).toBe(`${bankMatchSourceKey(item())}-r3`)
     expect(bankMatchCheckKey(item()).length).toBeLessThanOrEqual(64)
-    expect(bankMatchRulesOf(bankMatchCheckKey(item()))).toBe(2)
+    expect(bankMatchRulesOf(bankMatchCheckKey(item()))).toBe(3)
   })
 
   it('a key from before rules carried a version is rules 1; no key is none', () => {
@@ -136,7 +139,7 @@ describe('storedBankMatch', () => {
     ['with a basis outside the vocabulary', { bank_match_basis: 'user_confirmed' }],
     ['with a level outside the vocabulary', { bank_match_evidence_level: 'ditt_val' }],
     ['whose reading changed since', { bank_match_source_key: 'v1:00000000' }],
-    ['whose reading changed since, under the rules in force', { bank_match_source_key: 'v1:00000000-r2' }],
+    ['whose reading changed since, under the rules in force', { bank_match_source_key: 'v1:00000000-r3' }],
   ])('none for an item %s', (_label, overrides) => {
     expect(storedBankMatch(item(overrides as Partial<BankMatchItemRow>))).toBeNull()
   })
@@ -362,5 +365,42 @@ describe('searchProposableBankRows', () => {
       invoice_inbox_items: { data: [{ id: 'item-1', matched_transaction_id: 'tx-1' }] },
     })
     expect(await searchProposableBankRows(supabase as never, COMPANY, search())).toHaveLength(1)
+  })
+})
+
+describe('the mojlig level', () => {
+  it('is a level every read may answer', () => {
+    expect(BankMatchSchema.parse({ transaction_id: '7d3a8f00-0000-4000-8000-000000000001', date: '2026-03-27', amount: -149, currency: 'SEK', counterparty: 'Nordkort Plan Bas', basis: 'rule_amount_date', evidence_level: 'mojlig' }).evidence_level).toBe('mojlig')
+    expect(storedBankMatch(item({ bank_match_basis: 'rule_amount_date', bank_match_evidence_level: 'mojlig' }))?.evidenceLevel).toBe('mojlig')
+  })
+
+  it('is never held on its bank row in Att bokföra; every other level is', () => {
+    expect(pairsOnBankRow('mojlig')).toBe(false)
+    expect(['exakt', 'stark', 'trolig'].every((level) => pairsOnBankRow(level as 'exakt'))).toBe(true)
+  })
+})
+
+describe('storedNoMatchReason', () => {
+  const checked = (overrides: Partial<BankMatchItemRow> = {}) =>
+    item({ bank_match_transaction_id: null, bank_match_basis: null, bank_match_evidence_level: null, bank_match_no_match_reason: 'no_bank_row', ...overrides })
+
+  it('the reason the last check stored, while the item still reads the same', () => {
+    expect(storedNoMatchReason(checked())).toBe('no_bank_row')
+    expect(storedNoMatchReason(checked({ bank_match_source_key: bankMatchCheckKey(checked()) }))).toBe('no_bank_row')
+  })
+
+  it.each([
+    ['holding a proposal', { bank_match_transaction_id: 'tx-1' }],
+    ['never checked', { bank_match_no_match_reason: null, bank_match_source_key: null }],
+    ['whose reading changed since', { bank_match_source_key: 'v1:00000000-r3' }],
+    ['with a reason outside the vocabulary', { bank_match_no_match_reason: 'nothing' }],
+    ['booked', { created_journal_entry_id: 'je-1' }],
+    ['paired with a bank row', { matched_transaction_id: 'tx-9' }],
+  ])('none for an item %s', (_label, overrides) => {
+    expect(storedNoMatchReason(checked(overrides as Partial<BankMatchItemRow>))).toBeNull()
+  })
+
+  it('the API names every reason the database allows', () => {
+    expect(BankMatchNoMatchReasonSchema.options).toEqual(['not_searchable', 'no_bank_row', 'several_bank_rows', 'other_underlag', 'no_agreement'])
   })
 })

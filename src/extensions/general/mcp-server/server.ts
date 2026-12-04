@@ -331,6 +331,7 @@ import {
 import { obligationsPhraseSv } from '@/lib/modules/obligations'
 import { listOpenSuggestions } from '@/lib/suggestions/list'
 import { listOpenQuestionsForBriefing } from '@/lib/questions/list'
+import { briefAgentQuestions } from '@/lib/questions/consent'
 import { loadGrantReview } from '@/lib/grants/review'
 import { grantsEnabled } from '@/lib/grants/flag'
 import { applyGrantDoor } from './grant-door'
@@ -542,7 +543,7 @@ import { inboxAddressCarriesName, resolveInboxAddress } from '@/lib/documents/in
 import { intakeSourceForInboxItem, type IntakeSourceId } from '@/lib/intake/sources'
 import { loadDocumentReading } from '@/lib/documents/reading/load'
 import { peppolReader } from '@/lib/invoices/peppol-reading'
-import { readInboxBankMatch, type BankMatch, type BankMatchItemRow } from '@/lib/documents/inbox-bank-match'
+import { readInboxBankMatch, storedNoMatchReason, type BankMatch, type BankMatchItemRow } from '@/lib/documents/inbox-bank-match'
 import { proposeBankMatchForInboxItem } from '@/lib/operations/inbox-bank-match'
 import type { ReadingItemRow } from '@/lib/documents/reading/resolve'
 import type { DocumentReading } from '@/lib/documents/reading/types'
@@ -9105,6 +9106,11 @@ export const tools: McpTool[] = [
       const openSuggestionsRead = listOpenSuggestions(supabase, companyId)
       // Nothing unless the question list is switched on for the company; a failed read is no questions.
       const openQuestionsRead = listOpenQuestionsForBriefing(supabase, companyId)
+      // The company's answer whether Accounted's question agent may ask it
+      // (lib/questions/consent.ts), which that agent reads before it files a
+      // question: only where the question list is switched on, a failed read
+      // is no. Undeclared in outputSchema (catalog ceiling), like the questions.
+      const agentQuestionsRead = briefAgentQuestions(supabase, companyId)
 
       // Rules for automatic booking (lib/grants) and the postings they let
       // through since the user's last review: the same records Att göra lists
@@ -9212,6 +9218,7 @@ export const tools: McpTool[] = [
       const settingsRow = settingsRes.data as
         | { accounting_method: string | null; dimensions_enabled?: boolean | null; company_name?: string | null }
         | null
+      const agentQuestions = await agentQuestionsRead
       const company = {
         id: companyId,
         company_id: companyId,
@@ -9228,6 +9235,7 @@ export const tools: McpTool[] = [
           log.warn('agent briefing: regelverk read failed', { companyId, error: error instanceof Error ? error.message : String(error) })
           return null
         }),
+        ...(agentQuestions ? { agent_questions: agentQuestions } : {}),
       }
 
       // Dimensions block: skipped entirely when the registry is empty so an
@@ -19614,7 +19622,10 @@ export const tools: McpTool[] = [
         log.warn('get_inbox_item: bank match failed', { inboxItemId: id, err: err instanceof Error ? err.message : String(err) })
       }
 
-      return { ...data, intake_source: inboxRowIntakeSource(data), arrivals, purchase_category: purchaseCategories.get(data.id) ?? null, reading, bank_match: bankMatch }
+      // Why the last check found none, while that still holds: the stored
+      // column alone may be stale (the reading changed since).
+      const noMatchReason = bankMatch ? null : storedNoMatchReason(data as BankMatchItemRow)
+      return { ...data, intake_source: inboxRowIntakeSource(data), arrivals, purchase_category: purchaseCategories.get(data.id) ?? null, reading, bank_match: bankMatch, bank_match_no_match_reason: noMatchReason }
     },
   },
 

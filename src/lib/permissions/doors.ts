@@ -650,6 +650,8 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     '/api/settings/collections': SETTINGS,
     '/api/settings/data-sharing': SETTINGS,
     '/api/settings/agent-memory': SETTINGS,
+    // Whether Accounted's question agent may ask the company (lib/questions/consent.ts).
+    '/api/settings/agent-questions': SETTINGS,
     '/api/settings/skattekonto-account': SETTINGS,
     'POST /api/settings/skattekonto-account/transfer-draft': PAYMENTS,
     '/api/settings/booking-templates': BOOK_RECORD,

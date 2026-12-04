@@ -10,6 +10,7 @@ import {
   canRetryPeppolRegistration,
   deregisterCompanyFromPeppolReceiving,
   describePeppolParticipantEligibility,
+  describePeppolReceivingEligibility,
   isPublishedElsewhereRetryDue,
   isStalePeppolPending,
   preparePeppolParticipant,
@@ -121,8 +122,34 @@ describe('preparePeppolParticipant', () => {
 
   it('describes eligibility as ok/code for the settings page', () => {
     expect(describePeppolParticipantEligibility(settings)).toEqual({ ok: true, code: null })
-    expect(describePeppolParticipantEligibility({ ...settings, org_number: '8001011234' }))
+    expect(describePeppolParticipantEligibility({ ...settings, org_number: '8001011231' }))
+      .toEqual({ ok: false, code: 'PEPPOL_SENDER_GLN_REQUIRED' })
+    expect(describePeppolParticipantEligibility({ ...settings, org_number: null }))
+      .toEqual({ ok: false, code: 'PEPPOL_REGISTRATION_ORG_NUMBER_REQUIRED' })
+    expect(describePeppolParticipantEligibility({ ...settings, company_name: ' ' }))
+      .toEqual({ ok: false, code: 'PEPPOL_REGISTRATION_COMPANY_NAME_REQUIRED' })
+  })
+
+  it('lets a sole trader with its own GLN use Peppol to send, never to receive', () => {
+    const soleTrader = {
+      ...settings,
+      entity_type: 'enskild_firma' as const,
+      org_number: '800101-1231',
+      vat_number: 'SE800101123101',
+      peppol_gln: '7300010000001',
+    }
+    expect(describePeppolParticipantEligibility(soleTrader)).toEqual({ ok: true, code: null })
+    expect(describePeppolReceivingEligibility(soleTrader))
       .toEqual({ ok: false, code: 'PEPPOL_REGISTRATION_PERSONAL_NUMBER' })
+    // The registration never publishes the GLN or the personnummer.
+    expect(preparePeppolParticipant(soleTrader)).toEqual({ ok: false, code: 'PEPPOL_REGISTRATION_PERSONAL_NUMBER' })
+    expect(describePeppolParticipantEligibility({ ...soleTrader, peppol_gln: '7300010000002' }))
+      .toEqual({ ok: false, code: 'PEPPOL_SENDER_GLN_REQUIRED' })
+  })
+
+  it('answers receiving eligibility for a legal person as the registration does', () => {
+    expect(describePeppolReceivingEligibility(settings)).toEqual({ ok: true, code: null })
+    expect(describePeppolReceivingEligibility({ ...settings, peppol_gln: '7300010000001' })).toEqual({ ok: true, code: null })
   })
 })
 

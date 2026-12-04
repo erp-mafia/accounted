@@ -101,7 +101,7 @@ describe('never-checked items', () => {
 
     it.each([
       ['checked once, nothing found', { bank_match_checked_at: '2026-10-01T00:00:00Z' }],
-      ['checked under the rules in force', { bank_match_checked_at: '2026-10-01T00:00:00Z', bank_match_source_key: 'v1:0000abcd-r2' }],
+      ['checked under the rules in force', { bank_match_checked_at: '2026-10-01T00:00:00Z', bank_match_source_key: 'v1:0000abcd-r3' }],
       ['claimed, its check not written (a failed check is not picked again)', { bank_match_checked_at: '2026-10-01T00:00:00Z', bank_match_source_key: null }],
       ['checked under older rules, but not open', { bank_match_checked_at: '2026-10-01T00:00:00Z', bank_match_source_key: 'v1:0000abcd', created_journal_entry_id: 'je-1' }],
       ['read without the column', { bank_match_checked_at: undefined }],
@@ -140,13 +140,13 @@ describe('never-checked items', () => {
       const older = (id: string, day: number) =>
         open(id, `2026-09-${String(day).padStart(2, '0')}T00:00:00Z`, { bank_match_checked_at: '2026-10-01T00:00:00Z', bank_match_source_key: 'v1:0000abcd' })
       const current = (id: string, day: number) =>
-        open(id, `2026-09-${String(day).padStart(2, '0')}T00:00:00Z`, { bank_match_checked_at: '2026-10-01T00:00:00Z', bank_match_source_key: 'v1:0000abcd-r2' })
+        open(id, `2026-09-${String(day).padStart(2, '0')}T00:00:00Z`, { bank_match_checked_at: '2026-10-01T00:00:00Z', bank_match_source_key: 'v1:0000abcd-r3' })
       const rows = [older('o1', 1), current('c1', 2), older('o2', 3), open('n1', '2026-09-04T00:00:00Z'), current('c2', 5), older('o3', 6), older('o4', 7), older('o5', 8), older('o6', 9)]
       expect(neverCheckedToCheck(rows, NOW)).toEqual(['o6', 'o5', 'o4', 'o3', 'n1'])
       // The cooldown holds for them too.
       const justChecked = open('done', '2026-09-10T00:00:00Z', {
         bank_match_checked_at: new Date(NOW.getTime() - 5_000).toISOString(),
-        bank_match_source_key: 'v1:0000abcd-r2',
+        bank_match_source_key: 'v1:0000abcd-r3',
       })
       expect(neverCheckedToCheck([...rows, justChecked], NOW)).toEqual([])
     })

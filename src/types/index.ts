@@ -278,6 +278,10 @@ export interface UserUiState {
   // When this user last went through Hem's question walk, keyed per company
   // (companyId -> ISO timestamp); only questions filed later are walked again.
   hem_questions_passed?: Record<string, string>
+  // When this user put off Hem's ask whether the agent may ask the company,
+  // keyed per company (companyId -> ISO timestamp, lib/questions/consent).
+  // Hides the ask for this person only; the company's answer is not touched.
+  agent_questions_not_now?: Record<string, string>
   // One-time Discord invite card (components/community/DiscordInviteCard):
   // ISO timestamp of when the user closed it or clicked through. Per user,
   // not per company: it is one community.
@@ -559,6 +563,11 @@ export interface CompanySettings {
   entity_type: EntityType
   company_name: string | null
   org_number: string | null
+  // The company's own GLN (Peppol scheme 0088). A company whose org number
+  // is the owner's personnummer sends its e-invoices with it as sender id
+  // (peppolSenderParticipant). Optional in TS: a row read before the column's
+  // migration has it absent, which reads as no GLN.
+  peppol_gln?: string | null
 
   // Address
   address_line1: string | null
@@ -837,6 +846,12 @@ export interface CompanySettings {
   dimensions_enabled: boolean
   /** What agents learn waits for a person's approval (gnubok_remember_fact stages it). Owner or admin, in the app only. */
   agent_memory_requires_approval?: boolean
+  /** Whether Accounted's question agent may ask the company, in the app and on WhatsApp (lib/questions/consent.ts). Owner or admin, in the app only. */
+  agent_questions_allowed?: boolean
+  /** When that was last answered, yes or no; null until someone has. */
+  agent_questions_decided_at?: string | null
+  /** Who last answered it. */
+  agent_questions_decided_by?: string | null
 
   // Körjournal (mileage log): UI-visibility toggle only, never load-bearing
   // for correctness. The nav row also shows when mileage_trips rows exist.
@@ -3692,9 +3707,11 @@ export interface InvoiceInboxItem {
   // already paid by, a proposal and never a link (lib/documents/inbox-bank-match.ts).
   bank_match_transaction_id?: string | null
   bank_match_basis?: 'rule_ocr_reference' | 'rule_counterparty' | 'rule_amount_date' | null
-  bank_match_evidence_level?: 'exakt' | 'stark' | 'trolig' | null
+  bank_match_evidence_level?: 'exakt' | 'stark' | 'trolig' | 'mojlig' | null
   bank_match_checked_at?: string | null
   bank_match_source_key?: string | null
+  // Why the last check proposed nothing (migration 20261204143000).
+  bank_match_no_match_reason?: 'not_searchable' | 'no_bank_row' | 'several_bank_rows' | 'other_underlag' | 'no_agreement' | null
 
   created_at: string
   updated_at: string

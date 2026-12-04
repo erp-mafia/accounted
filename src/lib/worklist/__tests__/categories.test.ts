@@ -149,6 +149,8 @@ describe('countFoundPairs', () => {
     expect(findCalls('open_bank_rows', 'in')).toEqual([['id', ['tx-1', 'tx-2']]])
     expect(findCalls('open_bank_rows', 'is')).toContainEqual(['document_id', null])
     expect(findCalls('invoice_inbox_items', 'is')).toContainEqual(['matched_transaction_id', null])
+    // A proposal on the amount alone (mojlig) is never shown on its bank row, so it is not counted as one.
+    expect(findCalls('invoice_inbox_items', 'in')).toContainEqual(['bank_match_evidence_level', ['exakt', 'stark', 'trolig']])
   })
 
   it('reads no bank rows when nothing was matched', async () => {
