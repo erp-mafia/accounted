@@ -8,6 +8,7 @@ import { isSandboxCompany } from '@/lib/sandbox/guard'
 import { getTeamAgreement, type TeamAgreement } from '@/lib/entitlements/team-agreement'
 import { readByraPayRequest } from '@/lib/byra-billing/actions'
 import { byraBillingConfigured } from '@/lib/byra-billing/config'
+import { byraClientPrice } from '@/lib/byra-billing/client-price'
 import {
   getCompanyEntitlements,
   type EntitlementCoverage,
@@ -97,6 +98,12 @@ export async function GET() {
   // The company's byrå asked it to pay its own subscription. Additive field:
   // absent for everyone else.
   let byraRequest: { teamName: string; testEndsAt: string | null; chargeFrom: string | null } | null = null
+  // A company inside a byrå is sold the byrå price per company
+  // (lib/byra-billing/client-price.ts): what its sell view shows and its
+  // checkout charges. 'unknown' when the price, or whether the company is a
+  // byrå's client, could not be read: checkout then refuses, so the page
+  // shows no price to buy at. Additive field: absent for everyone else.
+  let byraPrice: { plan: 'monthly' | 'yearly'; amountExVat: number } | 'unknown' | null = null
   // The paying company's interval, so the plan card shows the price it pays.
   let subscriptionPlan: 'monthly' | 'yearly' | null = null
   // A subscription started during the product trial stays Stripe 'trialing'
@@ -145,6 +152,13 @@ export async function GET() {
         })
       }
       teamAgreement = byraRequest ? null : await getTeamAgreement(service, companyId)
+      if (!isDemo) {
+        const own = await byraClientPrice(service, getStripe, companyId).catch((err) => {
+          log.warn('byrå client price read failed', err as Error, { companyId })
+          return 'unreadable' as const
+        })
+        byraPrice = own === 'list' ? null : own === 'unreadable' ? 'unknown' : { plan: own.plan, amountExVat: own.amountExVat }
+      }
     } else {
       // The user's own client: company members read their company's
       // subscription row (the entitlement check above does the same).
@@ -183,6 +197,7 @@ export async function GET() {
     coverage,
     ...(teamAgreement ? { teamAgreement } : {}),
     ...(byraRequest ? { byraRequest } : {}),
+    ...(byraPrice ? { byraClientPrice: byraPrice } : {}),
     ...(subscriptionPlan ? { subscriptionPlan } : {}),
     ...(firstChargeAt ? { firstChargeAt } : {}),
     ...(renewsAt ? { renewsAt } : {}),
