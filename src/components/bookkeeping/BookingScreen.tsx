@@ -644,6 +644,7 @@ function TransactionBooking({
                   sourceId={transaction.id}
                   seriesPicker
                   cashAccountId={transaction.cash_account_id ?? null}
+                  underlagDocumentIds={attachments.documentIds}
                   onEntryCreated={(entryId) => void handleBooked(entryId)}
                   duplicateMatchTransaction={{
                     id: transaction.id,

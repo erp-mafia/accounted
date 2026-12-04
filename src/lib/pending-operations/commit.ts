@@ -60,6 +60,7 @@ import type { AttestDecisionBatch } from '@/lib/supplier-invoices/attest-decisio
 import { CreditSupplierInvoiceInputSchema, creditSupplierInvoice } from '@/lib/supplier-invoices/credit'
 import { claimInboxItemOrReverseEntry, readInboxItemBookingState } from '@/lib/documents/inbox-item-claim'
 import { bookDirectDocumentCurrency, bookDirectFxRefusal } from '@/lib/bookkeeping/book-direct-prefill'
+import { firstVoucherSeries, resolveReceiptVoucherSeries } from '@/lib/bookkeeping/receipt-voucher-series'
 import { coerceDimensionsBag } from '@/lib/bookkeeping/dimension-resolver'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
 import { isReverseChargeKind } from '@/lib/bookkeeping/vat-entries'
@@ -5237,6 +5238,20 @@ async function commitCreateVoucher(
     }
   }
 
+  // Series (receipt-voucher-series.ts): the agent's voucher_series wins; a
+  // voucher booked from an inbox item that is a receipt takes the receipts
+  // series when the company has one; otherwise the engine's per-type default.
+  // An IB never: it has no receipt.
+  const voucherSeries = (
+    await firstVoucherSeries({
+      explicit: params.voucher_series as string | undefined,
+      receipt:
+        inboxItemId && sourceType === 'manual'
+          ? () => resolveReceiptVoucherSeries(supabase, companyId, { inboxItemIds: [inboxItemId] })
+          : undefined,
+    })
+  )?.series
+
   try {
     // Posting port (step 2i): while POSTING_EVENTS is on, the voucher's
     // event (the kind its source type names; agent_proposed_user_approved,
@@ -5258,7 +5273,7 @@ async function commitCreateVoucher(
         entry_date: entryDate,
         description,
         source_type: sourceType,
-        voucher_series: (params.voucher_series as string) || undefined,
+        voucher_series: voucherSeries,
         notes: (params.notes as string) || undefined,
         lines,
       },

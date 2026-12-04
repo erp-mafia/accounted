@@ -24,6 +24,7 @@ import { getBranding } from '@/lib/branding/service'
 import { flagEnabled, isSelfHosted } from '@/lib/env/public-flags'
 import { STANDARD_VOUCHER_SERIES_MAP, resolveDefaultSeriesForSource, voucherSeriesLabel, type VoucherSeriesMap } from '@/lib/bookkeeping/voucher-series-resolver'
 import { cashAccountSeriesOverride } from '@/lib/bookkeeping/cash-account-voucher-series'
+import { readReceiptVoucherSeries } from '@/lib/bookkeeping/receipt-voucher-series'
 import { CASH_PARTIAL_FIRST_DESCRIPTION } from '@/lib/bookkeeping/invoice-lines'
 import { readCollectionsEnv } from '@/lib/collections/flags'
 import { customerLossEnabled } from '@/lib/env/customer-loss-switch'
@@ -156,6 +157,8 @@ export interface SystemdokumentationFacts {
   accounts: SystemdokumentationAccount[]
   sequences: { voucher_series: string; last_number: number }[]
   cashAccounts: { name: string | null; ledger_account: string; voucher_series: string | null; source: string | null; enabled: boolean }[]
+  /** The series for vouchers whose underlag is a receipt (company_settings.receipt_voucher_series); absent or null when blank. */
+  receiptSeries?: string | null
   /** The account the Stripe balance books on: 1686 unless the company chose another (lib/cash-accounts/provider-balance.ts). */
   stripeBalanceLedger: string
   members: { user_id: string; role: CompanyRole; joined_at: string }[]
@@ -302,6 +305,12 @@ export function buildSystemdokumentation(facts: SystemdokumentationFacts): Syste
       return series ? [{ account_name: a.name ?? a.ledger_account, ledger_account: a.ledger_account, series, series_label: seriesLabel(series, labels) }] : []
     })
 
+  // BFNAR 2013:2 p. 9.2-9.15: every series in use is described, the
+  // receipts series with what goes there.
+  const receipts = facts.receiptSeries
+    ? { series: facts.receiptSeries, series_label: seriesLabel(facts.receiptSeries, labels) }
+    : null
+
   const sequences = [...facts.sequences]
     .sort((a, b) => a.voucher_series.localeCompare(b.voucher_series))
     .map((v) => ({ series: v.voucher_series, series_label: seriesLabel(v.voucher_series, labels), last_number: v.last_number }))
@@ -431,6 +440,7 @@ export function buildSystemdokumentation(facts: SystemdokumentationFacts): Syste
     verifikationsserier: {
       per_source_type: perSourceType,
       cash_account_overrides: cashOverrides,
+      receipts,
       sequences,
       ordning: [...VOUCHER_SERIES_RULES.ordning],
       undantag: [...VOUCHER_SERIES_RULES.undantag],
@@ -553,6 +563,9 @@ export async function loadSystemdokumentationFacts(
   // Where the Stripe balance books: a behandlingsregel the document states,
   // so it follows the company's choice of account. Read like the bank accounts.
   const stripeBalanceLedger = await providerBalanceLedger(supabase, companyId, 'stripe')
+  // The receipts series, read on its own so a database without the column
+  // yet still documents everything else.
+  const receiptSeries = await readReceiptVoucherSeries(supabase, companyId)
 
   // The live collections connection, if any. A failed read is reported and
   // left out, like the other side tables.
@@ -628,6 +641,7 @@ export async function loadSystemdokumentationFacts(
     accounts,
     sequences,
     cashAccounts,
+    receiptSeries: receiptSeries ?? null,
     stripeBalanceLedger,
     members,
     apiKeys,

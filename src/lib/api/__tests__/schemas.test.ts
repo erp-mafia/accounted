@@ -2563,6 +2563,25 @@ describe('UpdateSettingsSchema', () => {
     })
   })
 
+  describe('receipt_voucher_series', () => {
+    it('accepts one letter A-Z', () => {
+      expect(UpdateSettingsSchema.parse({ receipt_voucher_series: 'K' }).receipt_voucher_series).toBe('K')
+    })
+
+    it('clears with null or an empty string, stored as null', () => {
+      expect(UpdateSettingsSchema.parse({ receipt_voucher_series: null }).receipt_voucher_series).toBeNull()
+      expect(UpdateSettingsSchema.parse({ receipt_voucher_series: '' }).receipt_voucher_series).toBeNull()
+    })
+
+    it('leaves the setting alone when absent', () => {
+      expect('receipt_voucher_series' in UpdateSettingsSchema.parse({ company_name: 'X' })).toBe(false)
+    })
+
+    it.each(['k', 'KV', '1', ' K'])('rejects %j: a series is one letter A-Z', (value) => {
+      expect(UpdateSettingsSchema.safeParse({ receipt_voucher_series: value }).success).toBe(false)
+    })
+  })
+
   describe('voucher_series_labels', () => {
     it('accepts a map of letters to names and trims the names', () => {
       const result = UpdateSettingsSchema.safeParse({
