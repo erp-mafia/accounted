@@ -71,6 +71,12 @@ import { postDocumentForm, uploadViaSignedUrl } from '@/lib/documents/direct-upl
 import { expenseClaimantKey, outstandingByClaimant as groupOutstandingByClaimant } from '@/lib/expenses/expense-payout-candidates'
 import { lastOwnerClaimantName } from '@/lib/expenses/payer'
 import {
+  primaryCostAccount,
+  receiptCostRows,
+  receiptRowsByRate,
+  type ReceiptReading,
+} from '@/lib/expenses/receipt-rows'
+import {
   PLAIN_DOCUMENT_UPLOAD_URL,
   documentIdFromPlainUpload,
   plainDocumentUploadForm,
@@ -120,11 +126,15 @@ interface PayoutBatch {
   journal_entry_id: string | null
 }
 
-interface ExtractedReceipt {
-  totals?: { total?: number; vatAmount?: number } | null
+/** The inbox's reading of a receipt: what step 1 prefills, and its rows per moms sats (lib/expenses/receipt-rows.ts). */
+interface ExtractedReceipt extends ReceiptReading {
   invoice?: { invoiceDate?: string | null; currency?: string | null } | null
   supplier?: { name?: string | null } | null
-  lineItems?: Array<{ description?: string | null }> | null
+}
+
+/** A moms sats as a key: whole basis points, so 0.06 and a float near it are one sats. */
+function rateKey(rate: number): string {
+  return String(Math.round(rate * 10000))
 }
 
 const OWNER_VALUE = 'owner'
@@ -219,6 +229,9 @@ export default function ExpenseClaimsPage() {
   const [templateSearch, setTemplateSearch] = useState('')
   const [appliedTemplate, setAppliedTemplate] = useState<{ name: string; description: string } | null>(null)
   const [bookingRows, setBookingRows] = useState<BookingRow[] | null>(null)
+  // The account picked per moms sats when the receipt has goods at several
+  // (rateKey → account); a sats not picked follows expenseAccount.
+  const [rateAccounts, setRateAccounts] = useState<Record<string, string>>({})
   const [showRowEditor, setShowRowEditor] = useState(false)
   const [showSaveTemplate, setShowSaveTemplate] = useState(false)
   // Claim-level kostnadsställe/projekt: the service puts it on every cost
@@ -394,13 +407,52 @@ export default function ExpenseClaimsPage() {
         }
       : null,
   )
+  /** The reading of the attached receipt, from the path receiptDoc takes (upload, else the inbox pick). */
+  const receiptReading = useMemo<ExtractedReceipt | null>(() => {
+    if (upload.phase === 'done') return upload.extracted
+    if (upload.phase === 'extracting') return null
+    return inboxOptions.find((i) => i.id === inboxChoice)?.extracted ?? null
+  }, [upload, inboxChoice, inboxOptions])
+  // A receipt with goods at several moms satser opens with a cost row per
+  // sats, each on the account picked for it, while its rows still fit
+  // Belopp and Varav moms (lib/expenses/receipt-rows.ts). Otherwise one cost
+  // row, as before. The moms stays one 2641 row with Varav moms.
+  const vatRegistered = companySettings?.vat_registered === true
+  const receiptRates = useMemo(
+    () =>
+      sellerCountry === 'se'
+        ? receiptRowsByRate(receiptReading, { amount: parsedAmount, vat: parsedVat, currency }, { vatRegistered })
+        : null,
+    [sellerCountry, receiptReading, parsedAmount, parsedVat, currency, vatRegistered],
+  )
+  const receiptCost = useMemo(
+    () =>
+      receiptRates
+        ? receiptCostRows(receiptRates, (rate) => rateAccounts[rateKey(rate)] || expenseAccount, {
+            amount: parsedAmount,
+            vat: parsedVat,
+          })
+        : null,
+    [receiptRates, rateAccounts, expenseAccount, parsedAmount, parsedVat],
+  )
   const generatedRows = useMemo<BookingRow[]>(() => {
     if (sellerCountry === 'se') {
+      const vatRow = (key: number) =>
+        parsedVat > 0 ? [{ key, account: '2641', debit: formatAmountInput(parsedVat, '.'), credit: '' }] : []
+      if (receiptCost) {
+        return [
+          ...receiptCost.map((row, i) => ({
+            key: -(i + 1),
+            account: row.account,
+            debit: row.amount > 0 ? formatAmountInput(row.amount, '.') : '',
+            credit: row.amount < 0 ? formatAmountInput(-row.amount, '.') : '',
+          })),
+          ...vatRow(-(receiptCost.length + 1)),
+        ]
+      }
       return [
         { key: -1, account: expenseAccount, debit: formatAmountInput(netAmount, '.'), credit: '' },
-        ...(parsedVat > 0
-          ? [{ key: -2, account: '2641', debit: formatAmountInput(parsedVat, '.'), credit: '' }]
-          : []),
+        ...vatRow(-2),
       ]
     }
     if (!reverseChargeBooked) {
@@ -420,7 +472,7 @@ export default function ExpenseClaimsPage() {
         debit: line.side === 'debet' ? formatAmountInput(line.amount, '.') : '',
         credit: line.side === 'kredit' ? formatAmountInput(line.amount, '.') : '',
       }))
-  }, [sellerCountry, reverseChargeBooked, reverseChargePreview.lines, expenseAccount, netAmount, parsedAmount, parsedVat])
+  }, [sellerCountry, receiptCost, reverseChargeBooked, reverseChargePreview.lines, expenseAccount, netAmount, parsedAmount, parsedVat])
 
   const editorRows = bookingRows ?? generatedRows
   const { totalDebit, totalCredit, difference: bookingDifference } = lineBalance([
@@ -575,6 +627,8 @@ export default function ExpenseClaimsPage() {
    *  generator; multi-line library templates apply their rows verbatim. */
   const chooseTemplate = (item: ChooserItem) => {
     setAppliedTemplate({ name: item.name, description: item.description })
+    // The template's account is every sats' account until one is picked.
+    setRateAccounts({})
     if (item.staticAccount) {
       setExpenseAccount(item.staticAccount)
       setBookingRows(null)
@@ -603,6 +657,7 @@ export default function ExpenseClaimsPage() {
   const chooseManual = () => {
     setAppliedTemplate(null)
     setBookingRows(null)
+    setRateAccounts({})
     setBookingMode('book')
   }
 
@@ -692,6 +747,7 @@ export default function ExpenseClaimsPage() {
     setTemplateSearch('')
     setAppliedTemplate(null)
     setBookingRows(null)
+    setRateAccounts({})
     setShowRowEditor(false)
     setShowSaveTemplate(false)
     setClaimDims({})
@@ -736,6 +792,8 @@ export default function ExpenseClaimsPage() {
       }
       const suggested = [firstLine, supplier].filter(Boolean).join(', ')
       setDescription((prev) => (suggested && (force || !prev) ? suggested : prev))
+      // Another receipt has other satser: its rows start on the cost account.
+      setRateAccounts({})
     },
     [],
   )
@@ -917,7 +975,10 @@ export default function ExpenseClaimsPage() {
         amount: parsedAmount,
         vat_amount: parsedVat,
         currency,
-        expense_account: expenseAccount,
+        // With a cost row per sats, the claim is stored under its largest
+        // row's account: the one the next receipt from this seller opens with.
+        expense_account:
+          bookingRows === null && receiptCost ? primaryCostAccount(receiptCost, expenseAccount) : expenseAccount,
       }
       if (claimant === OWNER_VALUE) body.claimant_name = ownerName || t('owner_fallback_name')
       else body.employee_id = claimant
@@ -1701,21 +1762,50 @@ export default function ExpenseClaimsPage() {
                           </SelectContent>
                         </Select>
                       </div>
-                      {!appliedTemplate && (
-                        <div className="space-y-2">
-                          <Label>{t('form_expense_account')}</Label>
-                          <AccountCombobox
-                            value={expenseAccount}
-                            accounts={accounts}
-                            selectedName={accountName(expenseAccount)}
-                            onChange={(v) => {
-                              setExpenseAccount(v)
-                              setBookingRows(null)
-                            }}
-                          />
-                        </div>
-                      )}
+                      {receiptRates
+                        ? receiptRates.map((row) => {
+                            // A cost account per moms sats of the receipt, the
+                            // template's or the chosen account until one is picked.
+                            const account = rateAccounts[rateKey(row.vat_rate)] || expenseAccount
+                            return (
+                              <div key={rateKey(row.vat_rate)} className="space-y-2">
+                                <Label htmlFor={`ec_rate_account_${rateKey(row.vat_rate)}`}>
+                                  {t('form_expense_account_rate', {
+                                    rate: Math.round(row.vat_rate * 100),
+                                    amount: `${formatAmount(row.net)} ${currency}`,
+                                  })}
+                                </Label>
+                                <AccountCombobox
+                                  id={`ec_rate_account_${rateKey(row.vat_rate)}`}
+                                  value={account}
+                                  accounts={accounts}
+                                  selectedName={accountName(account)}
+                                  onChange={(v) => {
+                                    setRateAccounts((prev) => ({ ...prev, [rateKey(row.vat_rate)]: v }))
+                                    setBookingRows(null)
+                                  }}
+                                />
+                              </div>
+                            )
+                          })
+                        : !appliedTemplate && (
+                            <div className="space-y-2">
+                              <Label>{t('form_expense_account')}</Label>
+                              <AccountCombobox
+                                value={expenseAccount}
+                                accounts={accounts}
+                                selectedName={accountName(expenseAccount)}
+                                onChange={(v) => {
+                                  setExpenseAccount(v)
+                                  setBookingRows(null)
+                                }}
+                              />
+                            </div>
+                          )}
                     </div>
+                  )}
+                  {bookingRows === null && receiptRates && (
+                    <p className="text-xs text-muted-foreground">{t('receipt_rates_hint')}</p>
                   )}
                   {bookingRows === null && sellerCountry !== 'se' && (
                     <div className="space-y-2">

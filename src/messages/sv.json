@@ -16382,6 +16382,8 @@
     "form_currency": "Valuta",
     "form_fx_hint": "Beloppen anges i vald valuta och räknas om till SEK med Riksbankens kurs för utläggsdatumet.",
     "form_expense_account": "Kostnadskonto",
+    "form_expense_account_rate": "Kostnadskonto, {rate}% moms ({amount} exkl. moms)",
+    "receipt_rates_hint": "Kvittot har varor med olika momssatser. Välj konto för var och en, eller låt dem stå på samma konto.",
     "form_receipt": "Underlag från inkorgen",
     "form_receipt_upload": "Släpp eller välj kvitto",
     "form_receipt_none": "Inget underlag",
