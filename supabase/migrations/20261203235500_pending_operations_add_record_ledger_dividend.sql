@@ -7,9 +7,11 @@
 --
 -- Same expand pattern as 20261128120000, with the list read from the
 -- constraint's current definition, so a type added on another branch is
--- never dropped. The CHECK only grows, so validating it here reads the table
--- once and can fail no row. It is validated, as after every earlier
--- expansion: the pg-real suite asserts convalidated on this constraint.
+-- never dropped. The CHECK only grows, so validating it can fail no row. It
+-- is validated in 20261203235600, in its own transaction, so the scan of the
+-- table runs under SHARE UPDATE EXCLUSIVE and not under this migration's
+-- ACCESS EXCLUSIVE lock: the pg-real suite asserts convalidated on this
+-- constraint.
 --
 -- pg-test: covered-by tests/pg/pending-operations-op-type-audit.pg.test.ts
 
@@ -45,8 +47,5 @@ BEGIN
   );
 END;
 $$;
-
-ALTER TABLE public.pending_operations
-  VALIDATE CONSTRAINT pending_operations_operation_type_check;
 
 NOTIFY pgrst, 'reload schema';
