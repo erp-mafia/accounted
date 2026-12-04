@@ -69,7 +69,7 @@ export const DOC_TYPE_DESCRIPTIONS: Record<DocType, string> = {
   'agreement.loan': 'A loan, credit or convertible loan agreement or promissory note (skuldebrev): lender, principal, interest, repayment, security. A payment notice (avi), interest statement or account statement for a loan is not the agreement: classify it as other.',
   'agreement.rental': 'A rental contract for premises (hyresavtal lokal): landlord, rent, term, notice period, indexation.',
   'agreement.insurance': 'An insurance policy or letter (försäkringsbrev): insurer, cover, premium, period.',
-  'agreement.employment': 'An employment contract: employee, salary, start date, terms.',
+  'agreement.employment': 'An employment contract: employee, salary, start date, terms. A payslip (lönebesked, lönespecifikation) for a pay period is not the agreement, even when it names the employee and the salary: classify it as other.',
   'agreement.shareholder': 'A shareholders agreement or an adherence agreement to one.',
   'agreement.investment': 'An investment or subscription agreement for a share issue, or an adherence agreement to one.',
   'agreement.customer': 'A contract where the company is the seller: the other party buys the company\'s goods or services. A programme, service or membership the company itself pays for is agreement.subscription or agreement.other.',
