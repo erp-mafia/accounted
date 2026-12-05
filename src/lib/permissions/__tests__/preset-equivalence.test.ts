@@ -47,6 +47,11 @@ const HAND_ROLLED_GATES: Readonly<Record<string, Gate>> = {
   // registerParseRoute passes requireWrite from its config: the employee
   // register's parse decrypts the roster's personnummer to match rows.
   'POST /api/import/employees/parse': 'write',
+  // The bank fetch routes come from fetchBankStartRoutes, fetchSessionRoutes and fetchResourceRoutes
+  // (lib/bank-browser/routes.ts), which pass requireWrite to withRouteContext.
+  'POST /api/import/northmill': 'write',
+  'DELETE /api/import/northmill/:id': 'write',
+  'POST /api/import/northmill/:id/:resource': 'write',
   // The assistant: requireAuth and a membership; the handler refuses only the invoicer.
   'POST /api/agent/ask': 'reader',
   'POST /api/agent/invoke': 'reader',

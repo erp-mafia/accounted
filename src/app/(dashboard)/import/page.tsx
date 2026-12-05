@@ -170,7 +170,7 @@ function BankFileImportWizard({ onBack, initialFile, onInitialFileTaken }: {
   const { toast } = useToast()
   const t = useTranslations('import')
   const tTx = useTranslations('transactions')
-  const { company } = useCompany()
+  const { company, isSandbox } = useCompany()
   const wizardSearch = useSearchParams()
 
   // The import's target: the bank (the file names its own account, or the
@@ -568,6 +568,8 @@ function BankFileImportWizard({ onBack, initialFile, onInitialFileTaken }: {
 
       {bankStep === 'upload' && !depositSpecFile && !heldFile && (
         <BankFileUploadStep
+          // A live BankID session reaches the real bank: never from a sandbox company (the start route refuses it too).
+          allowBankFetch={!cardTarget && !isSandbox}
           onFileSelect={handleFileSelect}
           isLoading={bankIsLoading}
           error={bankError}

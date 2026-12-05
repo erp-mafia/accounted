@@ -21,6 +21,7 @@ import {
   ExclamationCircleIcon,
   SpinnerIcon,
 } from '@/components/icons'
+import BankFetch from '@/components/banking/BankFetch'
 import type { BankFileFormatId } from '@/lib/import/bank-file/types'
 
 const FORMAT_NAMES: Record<string, string> = {
@@ -65,6 +66,7 @@ const EXPORT_PATH_KEYS: Partial<Record<BankFileFormatId, string>> = {
 
 interface BankFileUploadStepProps {
   onFileSelect: (file: File, formatOverride?: BankFileFormatId) => void
+  allowBankFetch?: boolean
   isLoading: boolean
   error: string | null
   errorTitle?: string | null
@@ -77,6 +79,7 @@ interface BankFileUploadStepProps {
 export default function BankFileUploadStep({
   onFileSelect,
   isLoading,
+  allowBankFetch = true,
   error,
   errorTitle,
   detectedFormat,
@@ -86,6 +89,8 @@ export default function BankFileUploadStep({
   const t = useTranslations('import')
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [formatOverride, setFormatOverride] = useState<BankFileFormatId | undefined>(undefined)
+  // A fetched statement on its way into the wizard: the file picker waits for it.
+  const [fetchDelivering, setFetchDelivering] = useState(false)
 
   // A BG Max file (Bankgirot's deposit specification, crm#1170) comes as
   // .txt, .bgm, .dat or with no extension at all: the content decides what it is.
@@ -115,6 +120,11 @@ export default function BankFileUploadStep({
 
   return (
     <div className="space-y-6">
+      {allowBankFetch && <BankFetch bank="northmill" disabled={isLoading} onDeliveringChange={setFetchDelivering} onFile={file => {
+        setSelectedFile(file)
+        setFormatOverride('northmill')
+        onFileSelect(file, 'northmill')
+      }} />}
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
@@ -165,7 +175,7 @@ export default function BankFileUploadStep({
           <FileDropzone
             onFile={handleFile}
             accept={acceptedExtensions}
-            disabled={isLoading}
+            disabled={isLoading || fetchDelivering}
             invalid={!!error}
             label="Välj bankfil"
             className="relative p-8 text-center"
