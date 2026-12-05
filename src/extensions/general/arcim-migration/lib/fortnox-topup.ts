@@ -404,15 +404,24 @@ function sourceSelectionYear(year: SIEAppendYear): number {
  */
 async function fetchFortnoxYears(companyId: string, consentId: string, years: number[]): Promise<ProviderSieFile[]> {
   const attempt = async (accessToken: string, providerCompanyId: string | undefined) => {
-    const fetched = await fetchProviderSieFiles('fortnox', accessToken, providerCompanyId, { years })
+    // One request per year: each export stays within one SIE request's byte
+    // limit on its own, so open years that are valid one by one never fail
+    // together night after night (two 40 MiB years exceed the 64 MiB batch).
+    const files: ProviderSieFile[] = []
+    const failedYears: Awaited<ReturnType<typeof fetchProviderSieFiles>>['failedYears'] = []
+    for (const year of years) {
+      const fetched = await fetchProviderSieFiles('fortnox', accessToken, providerCompanyId, { years: [year] })
+      files.push(...fetched.files)
+      failedYears.push(...fetched.failedYears)
+    }
     // A refused token first: it is the failure a new token can cure.
-    const failure = fetched.failedYears.find((year) => year.code === 'PROVIDER_AUTH_EXPIRED') ?? fetched.failedYears[0]
+    const failure = failedYears.find((year) => year.code === 'PROVIDER_AUTH_EXPIRED') ?? failedYears[0]
     if (failure) {
       throw failure.code === 'PROVIDER_SIE_FETCH_FAILED'
         ? new Error(`Fortnox SIE export failed for ${failure.year}: ${failure.error}`)
         : new ProviderCallError(failure.code, 'fortnox', `Fortnox SIE export failed for ${failure.year}: ${failure.error}`)
     }
-    return fetched.files
+    return files
   }
   const connection = await resolveConsent(companyId, consentId)
   if (connection.consent.provider !== 'fortnox') throw new TopupStop(registryReason('PROVIDER_CONSENT_NOT_FOUND'))

@@ -1,3 +1,7 @@
+import { requireWritePermission } from '@/lib/auth/require-write'
+import { checkExecutionBudget, ExecutionBudgetExceeded, ResponseByteLimitExceeded, withExecutionDeadline } from '@/lib/http/execution-budget'
+import { SIE_REQUEST_LIMITS, SieRequestLimitError } from './lib/sie-request-limits'
+import { BokioApiError } from '@/lib/providers/bokio/client'
 import { migrationJobRoutes } from './lib/migration-job-routes'
 import { invoiceCompletionRoutes } from './lib/invoice-completion-routes'
 import { deductionBackfillRoutes } from './lib/deduction-backfill-routes'
@@ -38,11 +42,11 @@ import {
 import {
   providerSupportsSie,
   fetchProviderSieFiles,
-  getAllowedFiscalYears,
   classifySieFetchFailure,
   FiscalYearSelectionError,
   MAX_SELECTED_FISCAL_YEARS,
   type SieFetchFailure,
+
   type SourceFiscalYear,
 } from './lib/sie-fetcher'
 import { mapCompanyInfo } from './lib/entity-mapper'
@@ -344,6 +348,18 @@ function isConsentGone(error: unknown): boolean {
  * only the error itself holds. Without the override the code would fall
  * through entryFor() to INTERNAL_ERROR and answer 500.
  */
+/** Keep SIE permission failures consistent across preview and year selection. */
+function bokioSiePermissionResponse(error: unknown): NextResponse | null {
+  if (!(error instanceof BokioApiError) || error.statusCode !== 403) return null
+  return errorResponseFromCode('PROVIDER_RESOURCE_FORBIDDEN', moduleLog, {
+    status: 403,
+    // The workspace offers the token replacement for this refusal only.
+    details: { provider: 'bokio' },
+    messageSv: 'Bokio nekade SIE-exporten. Kontrollera att integrationstoken har behörigheterna fiscal-years:read och sie:read och att abonnemanget tillåter API-export. Uppdatera token i anslutningen om du skapar en ny.',
+    messageEn: 'Bokio denied the SIE export. Check that the integration token has the fiscal-years:read and sie:read scopes and that your plan allows API export. Update the connection token if you create a new one.',
+  })
+}
+
 function providerFailureResponse(error: unknown, fallbackCode: string): NextResponse {
   if (isConsentGone(error)) return errorResponseFromCode('PROVIDER_CONSENT_NOT_FOUND', moduleLog)
   const classified = classifyProviderError(error)
@@ -1205,7 +1221,9 @@ export const arcimMigrationExtension: Extension = {
     {
       method: 'GET',
       path: '/preview',
-      handler: async (request: Request, ctx: ExtensionContext) => {
+      handler: async (request: Request, ctx: ExtensionContext) => withExecutionDeadline(Date.now() + SIE_REQUEST_LIMITS.durationMs, 'provider-sie-preview', async () => {
+        const permission = await requireWritePermission(ctx.supabase,ctx.userId,{companyId:ctx.companyId})
+        if (!permission.ok) return permission.response
         const log = ctx.log
         const supabase = ctx.supabase
 
@@ -1252,6 +1270,22 @@ export const arcimMigrationExtension: Extension = {
             log.info('Company info fetch failed:', err instanceof Error ? err.message : String(err))
           }
 
+          // Check if the company already has completed SIE imports (from manual upload)
+          // and which fiscal years they hold: a history longer than one run
+          // continues from the oldest year not imported yet (crm#1686). Read
+          // before the SIE exports, which start from those years (skipYears).
+          const { data: completedImports, count: sieImportCount } = await whereSieImportInPlace(
+            supabase
+              .from('sie_imports')
+              .select('fiscal_year_start', { count: 'exact' })
+              .eq('company_id', companyId),
+          )
+          const importedFiscalYears = [...new Set(
+            ((completedImports ?? []) as { fiscal_year_start: string | null }[])
+              .map((row) => (row.fiscal_year_start ? Number(row.fiscal_year_start.slice(0, 4)) : NaN))
+              .filter((year) => Number.isInteger(year)),
+          )].sort((a, b) => a - b)
+
           // Try to fetch SIE data (Fortnox and Briox serve SIE over the API)
           let sieAvailable = false
           let sieStats: ProviderPreviewCounts | null = null
@@ -1259,7 +1293,7 @@ export const arcimMigrationExtension: Extension = {
           // migration job use. A bare sieAvailable: false read as "SIE-import
           // krävs" in the wizard, so a rate limit, an outage or a missing
           // permission asked for a file the provider can serve (crm#1118).
-          // Stays null for Visma and Bokio, which serve no SIE over the API.
+          // Stays null for providers without SIE-over-API support.
           let sieError: SieFetchFailure | null = null
           // Every fiscal year the source has, with the default selection
           // marked: the preview step renders them as the year picker, so the
@@ -1267,6 +1301,11 @@ export const arcimMigrationExtension: Extension = {
           // silently (issues #2211, #2238). The counts below cover only the
           // default years the preview read, and say which (crm#1037).
           let sourceYears: SourceFiscalYear[] = []
+          // The exports passed the request's byte limit or the preview's time:
+          // the years before the one that did not fit are counted and
+          // preselected, the picker still opens, and the wizard says to take
+          // the rest in a later batch.
+          let sieTooLarge = false
 
           if (providerSupportsSie(provider)) {
             try {
@@ -1277,16 +1316,21 @@ export const arcimMigrationExtension: Extension = {
               // "0 verifikationer" and then imported 4153). Costs one SIE
               // export per extra year, the same work /sie-data repeats right
               // after: honest numbers are worth it.
-              const { files, sourceYears: source, failedYears } = await fetchProviderSieFiles(
+              const { files, sourceYears: source, failedYears, byteLimited, timeLimited } = await fetchProviderSieFiles(
                 provider,
                 resolved.accessToken,
                 resolved.providerCompanyId,
+                { stopAtByteLimit: true, skipYears: importedFiscalYears },
               )
               sourceYears = source
+              if (byteLimited || timeLimited) {
+                sieTooLarge = true
+                sieAvailable = true
+              }
               if (files.length > 0) {
                 // One year's parse at a time, as /sie-data builds it (#4545).
                 const dataset = new SIEDatasetTally()
-                for (const file of files) dataset.add(parseSIEFile(file.rawContent))
+                for (const file of files) dataset.add(parseProviderSIE(file.rawContent))
                 const merged = dataset.merged()
                 sieAvailable = true
                 sieStats = {
@@ -1297,6 +1341,7 @@ export const arcimMigrationExtension: Extension = {
                   // wizard shows the counts only while exactly these years
                   // are ticked (previewCountsForSelection, crm#1037).
                   fiscalYears: files.map((f) => f.fiscalYear),
+
                 }
               } else if (failedYears.length > 0) {
                 // The year list came back, but no year's export did: the
@@ -1310,12 +1355,18 @@ export const arcimMigrationExtension: Extension = {
                 )
               }
             } catch (err) {
+              if (err instanceof ExecutionBudgetExceeded || err instanceof ResponseByteLimitExceeded) throw err
               // The year list itself failed. A company card that came back
               // above proves the token answers, so a 403 here is the provider
               // closing the ledger, not a dead grant: the migration
               // orchestrator reads its company step the same way.
+              if (err instanceof SieRequestLimitError) return sieRequestLimitResponse(err)
               sieError = classifySieFetchFailure(err, { grantProven: mapped !== null })
               log.info(`SIE export failed (${sieError.code}):`, err instanceof Error ? err.message : String(err))
+              const denied = bokioSiePermissionResponse(err)
+              if (denied) return denied
+              log.info('SIE export failed:', err instanceof Error ? err.message : String(err))
+
             }
           }
 
@@ -1331,20 +1382,6 @@ export const arcimMigrationExtension: Extension = {
             }
           }
 
-          // Check if the company already has completed SIE imports (from manual upload)
-          // and which fiscal years they hold: a history longer than one run
-          // continues from the oldest year not imported yet (crm#1686).
-          const { data: completedImports, count: sieImportCount } = await whereSieImportInPlace(
-            supabase
-              .from('sie_imports')
-              .select('fiscal_year_start', { count: 'exact' })
-              .eq('company_id', companyId),
-          )
-          const importedFiscalYears = [...new Set(
-            ((completedImports ?? []) as { fiscal_year_start: string | null }[])
-              .map((row) => (row.fiscal_year_start ? Number(row.fiscal_year_start.slice(0, 4)) : NaN))
-              .filter((year) => Number.isInteger(year)),
-          )].sort((a, b) => a - b)
 
           return NextResponse.json({
             consent: {
@@ -1358,17 +1395,22 @@ export const arcimMigrationExtension: Extension = {
             sieStats,
             sieError,
             sourceYears,
+            sieTooLarge,
             // The picker enforces the same cap as /sie-data, read from here
             // rather than duplicated in the client.
             maxSelectedYears: MAX_SELECTED_FISCAL_YEARS,
             // Start years of the completed imports, oldest first: the picker
             // skips them when the source has more years than one run takes.
             importedFiscalYears,
+
             assetStats,
             hasSieData: (sieImportCount ?? 0) > 0,
           })
         } catch (error) {
           logRunFailure(log, 'arcim preview failed', error)
+          if (error instanceof ExecutionBudgetExceeded) return errorResponseFromCode('TRANSIENT_ERROR', moduleLog)
+          if (error instanceof ResponseByteLimitExceeded) return sieRequestLimitResponse(new SieRequestLimitError('bytes', error.limit))
+          if (error instanceof SieRequestLimitError) return sieRequestLimitResponse(error)
           // Consent missing or owned by another company: same 404 either way.
           if (error instanceof ConsentNotFoundError) {
             return errorResponseFromCode('PROVIDER_CONSENT_NOT_FOUND', moduleLog, {
@@ -1379,7 +1421,7 @@ export const arcimMigrationExtension: Extension = {
           // reconnect / retry instead of a generic "preview failed".
           return providerFailureResponse(error, 'PROVIDER_PREVIEW_FAILED')
         }
-      },
+      },{ response: SIE_REQUEST_LIMITS.fileBytes, total: SIE_REQUEST_LIMITS.bytes }),
     },
 
     // ── Fetch + parse SIE data for mapping step ───────────────────
@@ -1391,6 +1433,9 @@ export const arcimMigrationExtension: Extension = {
       // may import only: a viewer is refused here, before any provider call.
       requireWrite: true,
       handler: async (request: Request, ctx: ExtensionContext) => {
+        const permission = await requireWritePermission(ctx.supabase,ctx.userId,{companyId:ctx.companyId})
+        if (!permission.ok) return permission.response
+        return withExecutionDeadline(Date.now() + SIE_REQUEST_LIMITS.durationMs, 'provider-sie-data', async () => {
         const log = ctx.log
         const supabase = ctx.supabase
 
@@ -1464,19 +1509,30 @@ export const arcimMigrationExtension: Extension = {
             }
             throw err
           }
+          checkExecutionBudget()
           const { files: sieFiles, failedYears, omittedYears } = fetched
 
           if (sieFiles.length === 0) {
             // Name the selection: the explicit years when the picker sent
-            // them, else the rolling default window (interpolated so the
-            // text never goes stale).
-            const selection = requestedYears ?? [...getAllowedFiscalYears()].sort((a, b) => a - b)
+            // them, else the default years this request fetched (the fetcher
+            // chose them from the source's own list); a source without years
+            // says so.
+            const fetchedYears = fetched.availableYears ?? []
             const range = requestedYears
               ? requestedYears.join(', ')
-              : `${selection[0]}-${selection[selection.length - 1]}`
+              : fetchedYears.length === 0
+                ? null
+                : fetchedYears.length === 1
+                  ? String(fetchedYears[0])
+                  : `${fetchedYears[0]}-${fetchedYears[fetchedYears.length - 1]}`
+            // Every export refused the token: the connection expired, which
+            // the year list does not say. Other failures keep NO_YEARS.
+            if (failedYears.length > 0 && failedYears.every((f) => f.code === 'PROVIDER_AUTH_EXPIRED')) {
+              return errorResponseFromCode('PROVIDER_AUTH_EXPIRED', moduleLog, { details: { failedYears } })
+            }
             return errorResponseFromCode('PROVIDER_SIE_NO_YEARS', moduleLog, {
-              messageSv: `Inga räkenskapsår ${range} hittades hos leverantören.`,
-              messageEn: `No fiscal years available for ${range}.`,
+              messageSv: range ? `Inga räkenskapsår ${range} hittades hos leverantören.` : 'Leverantören har inga räkenskapsår.',
+              messageEn: range ? `No fiscal years available for ${range}.` : 'The provider has no fiscal years.',
               ...(failedYears.length > 0 ? { details: { failedYears } } : {}),
             })
           }
@@ -1493,7 +1549,7 @@ export const arcimMigrationExtension: Extension = {
           const yearStats: { fiscalYearStart: string | null; fiscalYearEnd: string | null; voucherCount: number }[] = []
           let validation: ReturnType<typeof validateSIEFile> | null = null
           for (const [index, file] of sieFiles.entries()) {
-            const parsed = parseSIEFile(file.rawContent)
+            const parsed = parseProviderSIE(file.rawContent)
             // Validate the most recent file's parse: unchanged behavior, so
             // no previously accepted dataset is newly rejected. Older years
             // get no gate here (they never had one); their problems still
@@ -1543,6 +1599,7 @@ export const arcimMigrationExtension: Extension = {
           // such an account was impossible to map onto. See
           // ./lib/mapping-targets.
           const mappingTargets = await buildMappingTargets(supabase, companyId, moduleLog)
+          checkExecutionBudget()
           // The same decision the file upload makes, over the whole dataset
           // (#3312). A class 9 account with amounts in any selected year goes
           // to 2999; without this a stored 9xxx mapping, the chart's own 9xxx
@@ -1561,6 +1618,7 @@ export const arcimMigrationExtension: Extension = {
           try {
             const sourceAccounts = await fetchAccountingAccountsDirect(provider, resolved.accessToken)
             const codesByAccount = new Map<string, string>()
+            checkExecutionBudget()
             for (const account of sourceAccounts) {
               if (account.vatCode) codesByAccount.set(account.accountNumber, account.vatCode)
             }
@@ -1573,6 +1631,7 @@ export const arcimMigrationExtension: Extension = {
             log.warn(`Account mapping: ${provider} chart fetch failed, VAT codes fall back to label suggestions`, err as Error)
           }
 
+          checkExecutionBudget()
           const mappingStats = getMappingStats(mappings)
 
           log.info(`Account mapping: ${allAccounts.length} unique accounts across ${sieFiles.length} files, ${mappingStats.unmapped} unmapped`)
@@ -1608,6 +1667,7 @@ export const arcimMigrationExtension: Extension = {
             filename: string
             bytes: number
             voucherCount: number
+
             previousImport: {
               id: string
               importedAt: string | null
@@ -1615,6 +1675,7 @@ export const arcimMigrationExtension: Extension = {
               fiscalYearEnd: string | null
             } | null
           }[] = []
+          checkExecutionBudget()
           for (const [index, file] of sieFiles.entries()) {
             const { fiscalYearStart: fyStart, fiscalYearEnd: fyEnd, voucherCount } = yearStats[index]
 
@@ -1639,6 +1700,7 @@ export const arcimMigrationExtension: Extension = {
               priorImport = overlapping[0] ?? null
             }
 
+            checkExecutionBudget()
             fileStatuses.push({
               fiscalYear: file.fiscalYear,
               storagePath: archived[index].path,
@@ -1658,7 +1720,8 @@ export const arcimMigrationExtension: Extension = {
 
           const replacedFileCount = fileStatuses.filter(f => f.previousImport).length
 
-          return NextResponse.json({
+          checkExecutionBudget()
+          const serialized = JSON.stringify({
             // The merged dataset's accounts and its theater, built here: the
             // whole parse (every voucher of every year) is as large as the
             // files and stays on the server with them. The theater must see
@@ -1677,6 +1740,7 @@ export const arcimMigrationExtension: Extension = {
               filename: f.filename,
               bytes: f.bytes,
               voucherCount: f.voucherCount,
+
               previousImport: f.previousImport,
               // Back-compat for older wizard builds: an `alreadyImported`
               // boolean. The new wizard reads `previousImport` directly.
@@ -1694,7 +1758,13 @@ export const arcimMigrationExtension: Extension = {
             omittedYears,
             basAccounts: mappingTargets,
           })
+          checkExecutionBudget()
+          if (Buffer.byteLength(serialized, 'utf8') > SIE_REQUEST_LIMITS.bytes) throw new SieRequestLimitError('bytes', SIE_REQUEST_LIMITS.bytes)
+          return new NextResponse(serialized, { headers: { 'Content-Type': 'application/json' } })
         } catch (error) {
+          if (error instanceof ExecutionBudgetExceeded)return errorResponseFromCode('TRANSIENT_ERROR',moduleLog,{requestId:ctx.requestId})
+          if (error instanceof ResponseByteLimitExceeded) return sieRequestLimitResponse(new SieRequestLimitError('bytes', error.limit))
+          if (error instanceof SieRequestLimitError) return sieRequestLimitResponse(error)
           // A file the archive refuses (over 50 MB) names itself.
           if (error instanceof SIEJobValidationError) return sieJobValidationResponse(error, moduleLog, ctx?.requestId)
           log.error('arcim sie-data fetch failed', error as Error)
@@ -1703,8 +1773,12 @@ export const arcimMigrationExtension: Extension = {
           if (error instanceof SIEArchiveUnavailableError) {
             return errorResponseFromCode('SIE_INTAKE_ARCHIVE_UNAVAILABLE', moduleLog, { requestId: ctx?.requestId })
           }
+          const denied = bokioSiePermissionResponse(error)
+          if (denied) return denied
+
           return providerFailureResponse(error, 'PROVIDER_SIE_FETCH_FAILED')
         }
+        },{ response: SIE_REQUEST_LIMITS.fileBytes, total: SIE_REQUEST_LIMITS.bytes })
       },
     },
 
@@ -1731,8 +1805,10 @@ export const arcimMigrationExtension: Extension = {
             importTransactions: boolean
             voucherSeries?: string
             updateAccountNames?: boolean
+            markImportedNoDocRequired?: boolean
             supersedesImportId?: string
             onlyUsedAccounts?: boolean
+
           }
         } | null
         const { storagePath, filename = 'migration.se', mappings, options } = body ?? {}
@@ -2605,4 +2681,25 @@ export const arcimMigrationExtension: Extension = {
   ],
 
   eventHandlers: [],
+}
+
+/** The picker can split years across requests; refusals never include provider payloads. */
+function sieRequestLimitResponse(error: SieRequestLimitError) {
+  return errorResponseFromCode('VALIDATION_ERROR', moduleLog, {
+    messageSv: error.field === 'years'
+      ? `Välj högst ${error.limit} räkenskapsår per omgång. Importera övriga år i nästa omgång.`
+      : 'SIE-filerna är för stora för en omgång. Välj färre år eller importera filen separat.',
+    messageEn: error.field === 'years'
+      ? `Select at most ${error.limit} fiscal years per batch. Import the remaining years in the next batch.`
+      : 'The SIE exports are too large for one batch. Select fewer years or import the file separately.',
+    details: { field: error.field, limit: error.limit },
+  })
+}
+
+/** Synchronous parsing is bounded by file size; checkpoints cover both sides of that work. */
+function parseProviderSIE(rawContent: string) {
+  checkExecutionBudget()
+  const parsed = parseSIEFile(rawContent)
+  checkExecutionBudget()
+  return parsed
 }

@@ -11644,6 +11644,8 @@
     "ext_arcim_year_select_older": "tar längre tid",
     "ext_arcim_year_select_none": "Välj minst ett räkenskapsår.",
     "ext_arcim_year_select_too_many": "Högst {max} räkenskapsår kan hämtas åt gången. Resten hämtar du i en ny körning, äldst först.",
+    "ext_arcim_year_select_too_large": "SIE-filerna för alla år ryms inte i en omgång. De år som ryms är förvalda; ta resten i nästa omgång.",
+    "ext_arcim_year_select_too_large_none": "Inte ens ett år ryms i en omgång över API:t. Välj ett annat år, eller ladda upp SIE-filen i stället.",
     "ext_arcim_preview_accounts": "{count, plural, one {# konto} other {# konton}}",
     "ext_arcim_preview_vouchers": "{count, plural, one {# verifikation} other {# verifikationer}}",
     "ext_arcim_preview_years": "{count, plural, one {räkenskapsåret {years}} other {# räkenskapsår: {years}}}",
@@ -11652,6 +11654,7 @@
     "ext_arcim_sie_error_title": "Bokföringen kunde inte hämtas från {provider}",
     "ext_arcim_sie_error_reconnect": "Anslutningen till {provider} har gått ut. Återanslut för att hämta bokföringen.",
     "ext_arcim_sie_error_module": "Ert {provider}-abonnemang saknar licensen Bokföring, så {provider} lämnar inte ut bokföringen. Aktivera licensen i {provider} och försök igen.",
+    "ext_arcim_sie_error_permission_bokio": "{provider} nekade SIE-exporten. Kontrollera att integrationstoken har behörigheterna fiscal-years:read och sie:read och att abonnemanget tillåter API-export. Uppdatera token i anslutningen om du skapar en ny.",
     "ext_arcim_sie_error_license": "{provider} lämnar inte ut bokföringen eftersom en licens saknas i abonnemanget. Aktivera licensen i {provider} och försök igen.",
     "ext_arcim_sie_error_rate_limited": "{provider} begränsar antalet anrop just nu. Vänta en stund och försök igen.",
     "ext_arcim_sie_error_unavailable": "{provider} svarade inte som väntat. Det brukar vara tillfälligt, så försök igen om en stund.",
@@ -11797,7 +11800,8 @@
     "ext_zettle_long_description": "Anslut ditt Zettle-konto så hämtas betalda köp och återbetalningar automatiskt varje natt till Ordersidan, med belopp, betalsätt, moms per sats och radunderlag. Inget bokförs automatiskt: du bokför varje köp själv från Ordersidan.",
     "ext_mail_name": "Brevlådor",
     "ext_mail_description": "Låt Kvittojakten leta upp kvitton i era brevlådor",
-    "ext_mail_long_description": "Koppla en eller flera brevlådor, så letar Kvittojakten själv upp kvitton till kortköp som saknar underlag. Åtkomsten är läsbehörighet: agenten kan aldrig skicka, ändra eller radera något i din mejl. Inkorgen kopieras aldrig, utan bara mejl som kan vara ett kvitto till ett visst köp hämtas i stunden och släpps igen. Det som blir underlag arkiveras i ert vanliga sjuåriga arkiv, efter att du godkänt det."
+    "ext_mail_long_description": "Koppla en eller flera brevlådor, så letar Kvittojakten själv upp kvitton till kortköp som saknar underlag. Åtkomsten är läsbehörighet: agenten kan aldrig skicka, ändra eller radera något i din mejl. Inkorgen kopieras aldrig, utan bara mejl som kan vara ett kvitto till ett visst köp hämtas i stunden och släpps igen. Det som blir underlag arkiveras i ert vanliga sjuåriga arkiv, efter att du godkänt det.",
+    "ext_arcim_sie_manual_required": "Visma hämtar endast kunder, leverantörer och fakturor via API:et: importera bokföringsdatan (kontoplan, verifikationer och balanser) via SIE-fil först. Fortnox, Bokio, Briox, Björn Lundén och WINT hämtar bokföringen direkt via API:et."
   },
   "fiscal_year": {
     "label": "Räkenskapsår",
