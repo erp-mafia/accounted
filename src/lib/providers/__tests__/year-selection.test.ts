@@ -49,6 +49,16 @@ function source(count: number) {
 }
 
 describe('defaultFiscalYearSelection (crm#1686)', () => {
+  it('stays inside the years that fit when the preview stopped at a request limit', () => {
+    const years = Array.from({ length: 40 }, (_, i) => ({ year: 1990 + i, inDefaultSelection: i < 4 }))
+    expect(defaultFiscalYearSelection(years, 32, [], true)).toEqual([1990, 1991, 1992, 1993])
+    expect(defaultFiscalYearSelection(years, 32, [1990, 1991], true)).toEqual([1992, 1993])
+    // The fitted years are all held but the source has more: nothing held is ticked again.
+    expect(defaultFiscalYearSelection(years, 32, [1990, 1991, 1992, 1993], true)).toEqual([])
+    // Every source year is held: the fitted years, as without a limit.
+    expect(defaultFiscalYearSelection(years, 32, years.map((y) => y.year), true)).toEqual([1990, 1991, 1992, 1993])
+    expect(defaultFiscalYearSelection(years.map((y) => ({ ...y, inDefaultSelection: false })), 32, [], true)).toEqual([])
+  })
   it('keeps the newest three when the history fits in one run', () => {
     expect(defaultFiscalYearSelection(source(6), 6)).toEqual([2023, 2024, 2025])
     expect(defaultFiscalYearSelection(source(2), 6)).toEqual([2024, 2025])

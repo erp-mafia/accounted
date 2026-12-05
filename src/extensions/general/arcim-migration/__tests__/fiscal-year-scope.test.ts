@@ -1,3 +1,4 @@
+vi.mock('@/lib/auth/require-write',()=>({requireWritePermission:vi.fn().mockResolvedValue({ok:true})}))
 import { describe, it, expect, beforeEach, afterEach, vi, type Mock } from 'vitest'
 import { createMockSupabase, createMockRequest, parseJsonResponse } from '@/tests/helpers'
 import type { ExtensionContext } from '@/lib/extensions/types'
@@ -47,7 +48,7 @@ vi.mock('../lib/sie-fetcher', () => ({
       super(`unknown ${unknownYears.join(', ')}`)
     }
   },
-  MAX_SELECTED_FISCAL_YEARS: 6,
+  MAX_SELECTED_FISCAL_YEARS: 32,
 }))
 
 // The Fortnox asset preview would otherwise go to the network.
@@ -173,8 +174,9 @@ describe('GET /preview: every source year, with the default selection marked (#2
     // "2022-09-01 till 2023-12-31", not as a wrong calendar year, and it is
     // unticked by default rather than absent.
     expect(body.sourceYears).toEqual(SOURCE_YEARS)
-    // The preview never sends a selection: it reads the default years only.
-    expect((fetchProviderSieFiles as Mock).mock.calls[0][3]).toBeUndefined()
+    // The preview never sends a selection: it reads the default years only,
+    // and stops at the byte limit instead of refusing (the picker stays usable).
+    expect((fetchProviderSieFiles as Mock).mock.calls[0][3]).toEqual({ stopAtByteLimit: true, skipYears: [] })
   })
 
   it('counts the read years together and names exactly them (crm#1037)', async () => {
@@ -242,7 +244,7 @@ describe('GET /preview: every source year, with the default selection marked (#2
     const res = await handler('/preview')(request('/preview'), buildCtx())
     const { body } = await parseJsonResponse<{ maxSelectedYears: number }>(res)
 
-    expect(body.maxSelectedYears).toBe(MAX_SELECTED_FISCAL_YEARS)
+    expect(body.maxSelectedYears).toBe(32)
   })
 
   it('still lists the source years when nothing inside the default selection came back', async () => {
