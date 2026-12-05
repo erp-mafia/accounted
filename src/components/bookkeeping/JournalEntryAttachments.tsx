@@ -43,6 +43,7 @@ import { useBranding } from '@/lib/branding/brand-context'
 import { DOCUMENT_UPLOAD_ACCEPT } from '@/lib/documents/upload-types'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { panelDocument } from '@/components/bookkeeping/underlag-panel'
+import type { UnderlagReference } from '@/lib/core/bookkeeping/journal-entry-references'
 
 // "Fel verifikation": a dialog, mounted (and its code loaded) when an
 // underlag's link is first struck.
@@ -87,6 +88,8 @@ interface StrikeRecord {
 
 interface JournalEntryAttachmentsProps {
   journalEntryId: string
+  references?: UnderlagReference[]
+  referencesState?: 'loading' | 'error' | 'ready'
   onCountChange?: (count: number) => void
   /** The underlag are read (or could not be): how tall the list is, is now known. */
   onRead?: () => void
@@ -128,6 +131,8 @@ function formatFileSize(bytes: number): string {
 
 export default function JournalEntryAttachments({
   journalEntryId,
+  references,
+  referencesState = 'ready',
   onCountChange,
   onRead,
   variant = 'default',
@@ -193,9 +198,11 @@ export default function JournalEntryAttachments({
     const seq = ++refreshSeqRef.current
     const latest = () => mountedRef.current && seq === refreshSeqRef.current
     try {
-      const [documentsRes, referencesRes] = await Promise.all([
+      const [documentsRes, referencesData] = await Promise.all([
         fetch(`/api/documents?journal_entry_id=${journalEntryId}&current_only=true`),
-        fetch(`/api/bookkeeping/journal-entries/${journalEntryId}/references`),
+        references !== undefined ? Promise.resolve(references) :
+          fetch(`/api/bookkeeping/journal-entries/${journalEntryId}/references`)
+            .then(async response => response.ok ? (await response.json()).data?.references ?? [] : []),
       ])
       if (!documentsRes.ok) {
         if (latest()) setLoadFailed(true)
@@ -206,10 +213,9 @@ export default function JournalEntryAttachments({
       const directIds = new Set(direct.map((document) => document.id))
 
       let referenced: DocumentRecord[] = []
-      if (referencesRes.ok) {
-        const { data: referenceData } = await referencesRes.json()
+      if (referencesData) {
         const documentIds = Array.from(new Set<string>(
-          (referenceData?.references || [])
+          referencesData
             .map((reference: { document_id?: string }) => reference.document_id)
             .filter((documentId: string | undefined): documentId is string => (
               Boolean(documentId) && !directIds.has(documentId as string)
@@ -264,7 +270,10 @@ export default function JournalEntryAttachments({
       // A read a newer one replaced says nothing about the list on screen.
       if (latest()) onReadRef.current?.()
     }
-  }, [journalEntryId])
+  }, [journalEntryId, references])
+
+  const fetchDocumentsRef = useRef(fetchDocuments)
+  fetchDocumentsRef.current = fetchDocuments
 
   useEffect(() => {
     fetchDocuments()
@@ -344,7 +353,7 @@ export default function JournalEntryAttachments({
           variant: 'destructive',
         })
       } else {
-        await fetchDocuments()
+        await fetchDocumentsRef.current()
         setBlockedDoc(null)
       }
     } catch {
@@ -383,7 +392,7 @@ export default function JournalEntryAttachments({
           variant: 'destructive',
         })
       } else {
-        await fetchDocuments()
+        await fetchDocumentsRef.current()
         setBlockedDoc(null)
       }
     } catch {
@@ -472,6 +481,8 @@ export default function JournalEntryAttachments({
 
       {loadFailed && documents.length === 0 ? (
         <LoadError title={t('load_failed')} onRetry={() => void fetchDocuments()} />
+      ) : documents.length === 0 && referencesState !== 'ready' ? (
+        referencesState === 'loading' ? <LateReveal aria-label={t('loading')}><Skeleton className="h-8 w-full" /></LateReveal> : null
       ) : documents.length === 0 && !showUpload ? (
         !embedded && (
           <p className="text-sm text-muted-foreground py-1">
@@ -532,6 +543,7 @@ export default function JournalEntryAttachments({
                     // on /bookkeeping.
                     <button
                       type="button"
+                      aria-label={t(expandedDoc === doc.id ? 'hide_preview' : 'show_preview')}
                       onClick={() => handlePreviewToggle(doc)}
                       aria-expanded={isExpanded}
                       className="flex min-w-0 flex-1 items-center gap-2 text-left hover:text-primary transition-colors"
