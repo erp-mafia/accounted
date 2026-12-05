@@ -713,7 +713,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/mileage/trips': covered([`POST ${V}/mileage-trips`, 'gnubok_log_mileage_trip']),
   'PATCH /api/mileage/trips/:id': gap('P3'),
   'DELETE /api/mileage/trips/:id': gap('P3'),
-  'POST /api/mileage/book': covered(['gnubok_book_mileage_period']),
+  'POST /api/mileage/book': covered([`POST ${V}/mileage-trips/book`, 'gnubok_book_mileage_period']),
   'POST /api/mileage/salary-push': gap('P2', 'push milersättning to a salary run and claim the trips (monthly payroll). An agent can only type the amount as a payslip line (gnubok_add_payslip_line), which leaves the trips unclaimed, so gnubok_book_mileage_period can book them a second time'),
   'POST /api/webshop-orders/:id/book': covered([`POST ${V}/webshop-orders/:orderId/book`, 'gnubok_book_webshop_order']),
   'POST /api/webshop-orders/:id/create-invoice': gap('P3'),

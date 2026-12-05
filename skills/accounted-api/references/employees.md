@@ -2041,7 +2041,7 @@ Example response `200`:
 Records one business trip with what Skatteverket expects of a körjournal: date, start and destination, distance, purpose (ärende) and who was visited, plus odometer readings and the vehicle. The trip is saved as a draft; nothing is booked. Milersättning is booked later for a whole period at the tax-free schablon rate for the vehicle type. A förmånsbil trip must name the vehicle (vehicle_registration). Idempotent. Dry-runnable: the preview carries the schablon rate and the allowance the trip would add.
 
 **Use when:** A trip was driven in a private car or a förmånsbil for the business and should go into the körjournal.
-**Do not use for:** Fuel or parking receipts (expense claims or supplier invoices), or booking milersättning for a period (not on v1 yet).
+**Do not use for:** Fuel or parking receipts (expense claims or supplier invoices), or booking milersättning for a period (POST /mileage-trips/book).
 
 **Pitfalls:**
 - distance_km is kilometres, not mil; it is stored rounded to one decimal.
@@ -2142,6 +2142,108 @@ Example response `200`:
     "status": "draft",
     "journal_entry_id": null,
     "created_at": "2026-10-14T16:02:00Z"
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `POST /api/v1/companies/{companyId}/mileage-trips/book`
+
+**Book milersättning for a period: every draft körjournal trip in it as one verifikat.**
+`scope:bookkeeping:write · risk:medium · idempotent · dry-run`
+
+Books all draft trips with trip_date in [from, to] as one milersättning verifikat dated entry_date: debit 7331 (skattefria bilersättningar) per vehicle type at the tax-free schablon for the year, credit counter_account. Omitted, counter_account is the legal form's default for these trips (2820 skuld till anställda for an employee; for the owner, 2893 in an aktiebolag or 2018 egen insättning in an enskild firma); 1930 when the money has already been paid out. The trips become status booked and point at the verifikat. Dry-runnable: the preview lists the trips, the amounts and the counter account and carries a preview_token; send it back on the commit and the booking is refused with 409 PREVIEW_STALE if the trip set or any amount moved in between. Requires Idempotency-Key.
+
+**Use when:** A period's trips are logged (POST /mileage-trips) and the milersättning should reach the books, typically once a month or before paying the employee.
+**Do not use for:** Paying milersättning through payroll: that goes as a salary-run line, and the same trips must not be booked here as well. Editing a booked trip: reverse the verifikat (POST /journal-entries/{id}/reverse) instead.
+
+**Pitfalls:**
+- from and to must be in the same calendar year: the schablon is per year. A cross-year range is 400 VALIDATION_ERROR.
+- A period with trips for more than one employee (owner trips count as one) is refused with 400 MILEAGE_MIXED_EMPLOYEES: pass employee_id and book each person separately, so every verifikat names its motpart (BFL 5 kap 7 §).
+- entry_date must fall in an open, unlocked fiscal period, otherwise 400 PERIOD_LOCKED.
+- A counter_account the legal form does not allow for these trips is 400 MILEAGE_COUNTER_ACCOUNT_NOT_ALLOWED with details.allowed.
+- Booked is final: a booked trip cannot be edited or deleted. Correct by reversing the verifikat.
+- Send the dry run's preview_token on the commit so the booking equals what was shown; without it the commit books whatever is draft at that moment.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+
+Request body:
+```ts
+{
+  from: string,
+  to: string,
+  entry_date: string,
+  counter_account?: "1930" | "2018" | "2820" | "2893",
+  employee_id?: string
+}
+```
+
+Example request:
+```json
+{
+  "from": "2026-10-01",
+  "to": "2026-10-31",
+  "entry_date": "2026-10-31"
+}
+```
+
+Response `200`:
+```ts
+{
+  data: {
+    journal_entry_id: string,
+    voucher_series: string | null,
+    voucher_number: number | null,
+    trip_count: number,
+    total_amount: number,
+    counter_account: string,
+    mileage_trip_ids: string[],
+    summaries: { vehicle_type: "own_car" | "company_car_fossil" | "company_car_electric", trip_count: number, total_km: number, total_mil: number, rate_per_mil: number, amount: number }[]
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string } }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "journal_entry_id": "9f1c…",
+    "voucher_series": "A",
+    "voucher_number": 214,
+    "trip_count": 2,
+    "total_amount": 571.25,
+    "counter_account": "2820",
+    "mileage_trip_ids": [
+      "3b7e…",
+      "51d0…"
+    ],
+    "summaries": [
+      {
+        "vehicle_type": "own_car",
+        "trip_count": 2,
+        "total_km": 228.5,
+        "total_mil": 22.85,
+        "rate_per_mil": 25,
+        "amount": 571.25
+      }
+    ]
   },
   "meta": {
     "request_id": "req_…",

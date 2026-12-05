@@ -548,6 +548,7 @@ const EXPENSES: PackageDoors = {
     'PATCH /api/mileage/trips/:id',
     'op:expense-claims.delete',
     'op:expense-claims.record-payout',
+    'op:mileage-trips.book',
     'mcp:gnubok_book_mileage_period',
   ],
 }
