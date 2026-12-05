@@ -43,7 +43,7 @@ describe('surfaces on the shared voucher lines table', () => {
     'components/suppliers/SupplierInvoiceReviewContent.tsx',
     'components/transactions/QuickReviewDialog.tsx',
     'components/bookkeeping/year-end/PreviewStep.tsx',
-    'app/(dashboard)/bookkeeping/[id]/page.tsx',
+    'components/bookkeeping/JournalEntryDetail.tsx',
   ])('%s', (rel) => {
     const src = fs.readFileSync(path.join(root, rel), 'utf8')
     expect(src).toContain('<VoucherLinesTable')
@@ -52,7 +52,7 @@ describe('surfaces on the shared voucher lines table', () => {
   })
 
   it('the verifikat page keeps Swedish heads in both locales', () => {
-    const src = fs.readFileSync(path.join(root, 'app/(dashboard)/bookkeeping/[id]/page.tsx'), 'utf8')
+    const src = fs.readFileSync(path.join(root, 'components/bookkeeping/JournalEntryDetail.tsx'), 'utf8')
     expect(src).toMatch(/<VoucherLinesTable[\s\S]*?\bswedish\b/)
   })
 

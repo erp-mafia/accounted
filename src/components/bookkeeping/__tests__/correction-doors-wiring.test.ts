@@ -10,7 +10,7 @@ import path from 'node:path'
  * the source.
  */
 const read = (rel: string) => fs.readFileSync(path.resolve(__dirname, rel), 'utf8')
-const PAGE = read('../../../app/(dashboard)/bookkeeping/[id]/page.tsx')
+const PAGE = read('../JournalEntryDetail.tsx')
 const LIST = read('../JournalEntryList.tsx')
 const PAIRS = read('../../reconciliation/ReconciliationPairs.tsx')
 const METADATA_DIALOG = read('../CorrectMetadataDialog.tsx')

@@ -68,7 +68,7 @@ describe('JournalEntryAttachments: underlag preview toggle', () => {
 
 describe('JournalEntryAttachments: overlapping refreshes', () => {
   it('publishes only the latest refresh, so an older read cannot show a struck link as live again', () => {
-    const fetchDocuments = slice(ATTACHMENTS, 'const fetchDocuments = useCallback(async () => {', '}, [journalEntryId])')
+    const fetchDocuments = slice(ATTACHMENTS, 'const fetchDocuments = useCallback(async () => {', '}, [journalEntryId, references])')
     // Each refresh takes the next number when it starts.
     expect(fetchDocuments).toContain('const seq = ++refreshSeqRef.current')
     expect(fetchDocuments).toContain('const latest = () => mountedRef.current && seq === refreshSeqRef.current')
