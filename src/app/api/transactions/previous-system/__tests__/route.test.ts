@@ -86,7 +86,7 @@ function seed(open: Row[], { imported = true, importRow = {} }: { imported?: boo
 
 const post = (body?: unknown) =>
   POST(createMockRequest('/api/transactions/previous-system', { method: 'POST', body }), { params: Promise.resolve({}) })
-const get = () => GET(createMockRequest('/api/transactions/previous-system'), { params: Promise.resolve({}) })
+const get = (query = '') => GET(createMockRequest(`/api/transactions/previous-system${query}`), { params: Promise.resolve({}) })
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -106,7 +106,7 @@ describe('GET /api/transactions/previous-system', () => {
 
     const { status, body } = await parseJsonResponse<{ data: unknown }>(await get())
     expect(status).toBe(200)
-    expect(body.data).toEqual({ cutoff: null, count: 0, first_date: null, last_date: null })
+    expect(body.data).toEqual({ cutoff: null, count: 0, first_date: null, last_date: null, accounts: [] })
     expect(db.tables()).not.toContain('open_bank_rows')
   })
 
@@ -120,7 +120,25 @@ describe('GET /api/transactions/previous-system', () => {
 
     const { status, body } = await parseJsonResponse<{ data: unknown }>(await get())
     expect(status).toBe(200)
-    expect(body.data).toEqual({ cutoff: CUTOFF, count: 2, first_date: '2026-05-04', last_date: CUTOFF })
+    expect(body.data).toEqual({ cutoff: CUTOFF, count: 2, first_date: '2026-05-04', last_date: CUTOFF, accounts: [{ cash_account_id: null, count: 2 }] })
+  })
+
+  it('counts only the chosen bank account, and every account for an id that is not a uuid', async () => {
+    const first = '11111111-1111-4111-8111-111111111111'
+    const second = '22222222-2222-4222-8222-222222222222'
+    seed([
+      tx('f1', '2026-05-04', { cash_account_id: first }),
+      tx('s1', '2026-06-04', { cash_account_id: second }),
+      tx('s2', CUTOFF, { cash_account_id: second }),
+    ])
+
+    const scoped = await parseJsonResponse<{ data: unknown }>(await get(`?cash_account_id=${first}`))
+    expect(scoped.status).toBe(200)
+    expect(scoped.body.data).toEqual({ cutoff: CUTOFF, count: 1, first_date: '2026-05-04', last_date: '2026-05-04', accounts: [{ cash_account_id: first, count: 1 }] })
+
+    const fallback = await parseJsonResponse<{ data: { count: number } }>(await get('?cash_account_id=not-a-uuid'))
+    expect(fallback.status).toBe(200)
+    expect(fallback.body.data.count).toBe(3)
   })
 })
 
@@ -192,6 +210,35 @@ describe('POST /api/transactions/previous-system', () => {
     const { status, body } = await parseJsonResponse<{ error: { details: unknown } }>(await post({ cutoff: CUTOFF }))
     expect(status).toBe(409)
     expect(body.error.details).toEqual({ reason: 'no_import', cutoff: null })
+  })
+
+  it('refuses a cash_account_id that is not a uuid and marks nothing', async () => {
+    const rows = [tx('a1', '2026-05-04')]
+    seed(rows)
+
+    const response = await post({ cutoff: CUTOFF, cash_account_id: 'not-a-uuid' })
+    expect(response.status).toBe(400)
+    expect(rows[0].is_ignored).toBe(false)
+  })
+
+  it('marks only the rows of the bank account the page is narrowed to', async () => {
+    const first = '11111111-1111-4111-8111-111111111111'
+    const second = '22222222-2222-4222-8222-222222222222'
+    const rows = [
+      tx('f1', '2026-05-04', { cash_account_id: first }),
+      tx('s1', '2026-06-04', { cash_account_id: second }),
+      tx('s2', CUTOFF, { cash_account_id: second }),
+    ]
+    seed(rows)
+
+    const { status, body } = await parseJsonResponse<{ data: unknown }>(await post({ cutoff: CUTOFF, cash_account_id: first }))
+    expect(status).toBe(200)
+    expect(body.data).toEqual({ cutoff: CUTOFF, transaction_ids: ['f1'] })
+    expect(rows.map((r) => [r.id, r.is_ignored])).toEqual([
+      ['f1', true],
+      ['s1', false],
+      ['s2', false],
+    ])
   })
 
   it('marks the rows on or before the cut-off with the ignore flag and answers their ids', async () => {

@@ -92,6 +92,7 @@ describe('findPreviousSystemRows', () => {
       ids: [],
       first_date: null,
       last_date: null,
+      accounts: [],
     })
     expect(tables()).not.toContain('open_bank_rows')
   })
@@ -143,7 +144,23 @@ describe('findPreviousSystemRows', () => {
       ids: ['a1', 'a2', 'a3'],
       first_date: '2026-05-04',
       last_date: CUTOFF,
+      accounts: [{ cash_account_id: null, count: 3 }],
     })
+  })
+
+  it('narrows to one bank account and tells the accounts apart', async () => {
+    const { client } = seed({
+      rows: [
+        tx('n1', '2026-05-04', { cash_account_id: 'acct-northmill' }),
+        tx('a1', '2026-06-04', { cash_account_id: 'acct-avanza' }),
+        tx('a2', '2026-07-04', { cash_account_id: 'acct-avanza' }),
+      ],
+    })
+    const all = await findPreviousSystemRows(client, COMPANY)
+    expect(all.accounts).toEqual([{ cash_account_id: 'acct-avanza', count: 2 }, { cash_account_id: 'acct-northmill', count: 1 }])
+    const one = await findPreviousSystemRows(client, COMPANY, { cashAccountId: 'acct-northmill' })
+    expect(one.ids).toEqual(['n1'])
+    expect(one.accounts).toEqual([{ cash_account_id: 'acct-northmill', count: 1 }])
   })
 
   it('answers an empty selection when every row before the cut-off is booked', async () => {
@@ -154,6 +171,7 @@ describe('findPreviousSystemRows', () => {
       ids: [],
       first_date: null,
       last_date: null,
+      accounts: [],
     })
   })
 
@@ -185,6 +203,22 @@ describe('markPreviousSystemRows', () => {
     expect(flags).toEqual({ a1: true, a2: true, 'b-after': false, 'b-booked': false, 'b-invoice': false })
     // The write is the ignore flag alone: no pointer, category or verifikat.
     expect(findCalls('transactions', 'update').map(([payload]) => payload)).toEqual([{ is_ignored: true }])
+  })
+
+  it('marks only the chosen bank account\'s rows when the line was narrowed to it', async () => {
+    const rows = [
+      tx('n1', '2026-05-04', { cash_account_id: 'acct-northmill' }),
+      tx('a1', '2026-06-04', { cash_account_id: 'acct-avanza' }),
+      tx('a2', CUTOFF, { cash_account_id: 'acct-avanza' }),
+    ]
+    const { client } = seed({ rows })
+
+    await expect(markPreviousSystemRows(client, COMPANY, CUTOFF, { cashAccountId: 'acct-avanza' })).resolves.toEqual({
+      ok: true,
+      cutoff: CUTOFF,
+      transaction_ids: ['a1', 'a2'],
+    })
+    expect(Object.fromEntries(rows.map((r) => [r.id, r.is_ignored]))).toEqual({ n1: false, a1: true, a2: true })
   })
 
   it('skips a row categorized between the read and the write', async () => {
@@ -250,6 +284,7 @@ describe('while the bank sweep after an import has still to run', () => {
       ids: [],
       first_date: null,
       last_date: null,
+      accounts: [],
       relink_pending: true,
     })
     expect(tables()).not.toContain('open_bank_rows')

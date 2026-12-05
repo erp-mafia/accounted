@@ -25,16 +25,21 @@ import { findPreviousSystemRows, markPreviousSystemRows } from '@/lib/transactio
 const MarkPreviousSystemRowsSchema = z.object({
   /** The cut-off the attention line named: the day the person confirmed. */
   cutoff: isoDateSchema,
+  /** Only this bank account's rows (the account the page is narrowed to). */
+  cash_account_id: z.uuid().optional(),
 })
 
-export const GET = withRouteContext('transaction.previous_system_rows', async (_request, { supabase, companyId }) => {
-  const found = await findPreviousSystemRows(supabase, companyId)
+export const GET = withRouteContext('transaction.previous_system_rows', async (request, { supabase, companyId }) => {
+  const account = new URL(request.url).searchParams.get('cash_account_id')
+  const cashAccountId = account && z.uuid().safeParse(account).success ? account : undefined
+  const found = await findPreviousSystemRows(supabase, companyId, { cashAccountId })
   return NextResponse.json({
     data: {
       cutoff: found.cutoff,
       count: found.ids.length,
       first_date: found.first_date,
       last_date: found.last_date,
+      accounts: found.accounts,
     },
   })
 })
@@ -45,7 +50,9 @@ export const POST = withRouteContext(
     const validation = await validateBody(request, MarkPreviousSystemRowsSchema)
     if (!validation.success) return validation.response
 
-    const outcome = await markPreviousSystemRows(supabase, companyId, validation.data.cutoff)
+    const outcome = await markPreviousSystemRows(supabase, companyId, validation.data.cutoff, {
+      cashAccountId: validation.data.cash_account_id,
+    })
     if (!outcome.ok) {
       return errorResponseFromCode('CONFLICT', log, {
         requestId,

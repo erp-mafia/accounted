@@ -19742,7 +19742,10 @@
     "done_title": "{count, plural, one {# bankrad markerad som bokförd i tidigare system} other {# bankrader markerade som bokförda i tidigare system}}",
     "show_ignored": "Visa ignorerade",
     "show_ignored_alt": "Visa ignorerade transaktioner",
-    "failed": "Raderna kunde inte markeras. Försök igen."
+    "failed": "Raderna kunde inte markeras. Försök igen.",
+    "line_on_accounts": "{count, plural, one {# bankrad} other {# bankrader}} på {accounts} är från tiden före {date}, som redan finns i bokföringen från ditt tidigare system.",
+    "unknown_account": "rader på ett okänt bankkonto",
+    "unassigned_account": "rader utan bankkonto"
   },
   "pos_sales": {
     "title": "Kassarapporter",

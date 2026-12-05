@@ -61,6 +61,8 @@ export interface PreviousSystemRows {
   last_date: string | null
   /** Set while the bank sweep after an import has still to pair rows: none are offered until it has run. */
   relink_pending?: true
+  /** The same rows per bank account (cash_account_id; null for rows without one), most first. */
+  accounts: Array<{ cash_account_id: string | null; count: number }>
 }
 
 interface RowFilter {
@@ -111,13 +113,16 @@ async function selectRows(
   supabase: SupabaseClient,
   companyId: string,
   cutoff: string,
-): Promise<Array<{ id: string; date: string }>> {
-  const open = await fetchAllRows<{ id: string; date: string }>(({ from, to }) =>
-    onOrBeforeCutoffAndUnlinked(supabase.from('open_bank_rows').select('id, date'), companyId, cutoff)
+  cashAccountId?: string,
+): Promise<Array<{ id: string; date: string; cash_account_id: string | null }>> {
+  const open = await fetchAllRows<{ id: string; date: string; cash_account_id: string | null }>(({ from, to }) => {
+    let query = onOrBeforeCutoffAndUnlinked(supabase.from('open_bank_rows').select('id, date, cash_account_id'), companyId, cutoff)
+    if (cashAccountId) query = query.eq('cash_account_id', cashAccountId)
+    return query
       .order('date', { ascending: true })
       .order('id', { ascending: true })
-      .range(from, to),
-  )
+      .range(from, to)
+  })
   if (open.length === 0) return []
   const linked = await linkedIds(
     supabase,
@@ -127,19 +132,32 @@ async function selectRows(
   return open.filter((row) => !linked.has(row.id))
 }
 
-/** The cut-off and the rows on or before it that the previous system booked. Read only; throws on a failed read. */
-export async function findPreviousSystemRows(supabase: SupabaseClient, companyId: string): Promise<PreviousSystemRows> {
+/**
+ * The cut-off and the rows on or before it that the previous system booked, for one bank account
+ * when `cashAccountId` is given. Read only; throws on a failed read.
+ */
+export async function findPreviousSystemRows(
+  supabase: SupabaseClient,
+  companyId: string,
+  options: { cashAccountId?: string } = {},
+): Promise<PreviousSystemRows> {
   const cutoff = await fetchMigrationCoverageEnd(supabase, companyId)
-  if (!cutoff) return { cutoff: null, ids: [], first_date: null, last_date: null }
+  if (!cutoff) return { cutoff: null, ids: [], first_date: null, last_date: null, accounts: [] }
   if (await hasPendingSIEBankSweep(supabase, companyId)) {
-    return { cutoff, ids: [], first_date: null, last_date: null, relink_pending: true }
+    return { cutoff, ids: [], first_date: null, last_date: null, accounts: [], relink_pending: true }
   }
-  const rows = await selectRows(supabase, companyId, cutoff)
+  const rows = await selectRows(supabase, companyId, cutoff, options.cashAccountId)
+  const perAccount = new Map<string | null, number>()
+  for (const row of rows) {
+    const account = row.cash_account_id ?? null
+    perAccount.set(account, (perAccount.get(account) ?? 0) + 1)
+  }
   return {
     cutoff,
     ids: rows.map((row) => row.id),
     first_date: rows[0]?.date ?? null,
     last_date: rows[rows.length - 1]?.date ?? null,
+    accounts: [...perAccount].map(([cash_account_id, count]) => ({ cash_account_id, count })).sort((a, b) => b.count - a.count),
   }
 }
 
@@ -163,8 +181,10 @@ export async function markPreviousSystemRows(
   supabase: SupabaseClient,
   companyId: string,
   seenCutoff: string,
+  options: { cashAccountId?: string } = {},
 ): Promise<MarkPreviousSystemRowsOutcome> {
-  const { cutoff, ids, relink_pending } = await findPreviousSystemRows(supabase, companyId)
+  // The same selection the line showed: one bank account's rows when the page was narrowed to it.
+  const { cutoff, ids, relink_pending } = await findPreviousSystemRows(supabase, companyId, options)
   if (!cutoff) return { ok: false, reason: 'no_import', cutoff: null }
   if (cutoff !== seenCutoff) return { ok: false, reason: 'cutoff_changed', cutoff }
   if (relink_pending) return { ok: false, reason: 'relink_pending', cutoff }
