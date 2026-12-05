@@ -44,6 +44,11 @@ type Gate = 'none' | 'write' | 'admin' | 'owner' | 'reader' | 'all'
 
 /** Routes whose handler checks a role itself, or whose wrapper the parser cannot read. */
 const HAND_ROLLED_GATES: Readonly<Record<string, Gate>> = {
+  // The bank fetch routes come from fetchBankStartRoutes, fetchSessionRoutes and fetchResourceRoutes
+  // (lib/bank-browser/routes.ts), which pass requireWrite to withRouteContext.
+  'POST /api/import/northmill': 'write',
+  'DELETE /api/import/northmill/:id': 'write',
+  'POST /api/import/northmill/:id/:resource': 'write',
   // The assistant: requireAuth and a membership; the handler refuses only the invoicer.
   'POST /api/agent/ask': 'reader',
   'POST /api/agent/invoke': 'reader',
