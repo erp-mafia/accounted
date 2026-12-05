@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, useState, useEffect, useCallback, useMemo, useRef } from 'react'
+import { Fragment, useState, useEffect, useCallback, useMemo } from 'react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { PageHeaderActions } from '@/components/ui/page-header-actions'
 import { BulkSelectionBar } from '@/components/ui/bulk-selection-bar'
 import { useBulkSelection } from '@/lib/hooks/use-bulk-selection'
+import { useAccounts } from '@/lib/reference-data/hooks'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { ToolbarSearch, TOOLBAR_SEARCH_END_CLASS } from '@/components/ui/toolbar-search'
 import { Switch } from '@/components/ui/switch'
@@ -154,12 +155,14 @@ export default function ChartOfAccountsManager() {
   const [usageLoaded, setUsageLoaded] = useState(false)
 
   // Data state
-  const [accounts, setAccounts] = useState<BASAccount[]>([])
+  // The company's chart through the shared reference cache: one entry serves
+  // the active and the all-accounts view, so "Visa inaktiva" filters on the
+  // client instead of refetching, and a change elsewhere refreshes this page
+  // too. A failed read is said in the page with "Försök igen" (Stil v3 states).
+  const { accounts, isLoading: loading, error: accountsError, refresh: fetchAccounts } = useAccounts(!showInactive)
+  const loadFailed = !!accountsError
   const [referenceAccounts, setReferenceAccounts] = useState<ReferenceAccount[]>([])
   const [usageCounts, setUsageCounts] = useState<Map<string, number>>(new Map())
-  const [loading, setLoading] = useState(true)
-  // The user's chart could not load: said in the page with "Försök igen" (Stil v3 states).
-  const [loadFailed, setLoadFailed] = useState(false)
   // The BAS catalog + K2 default are fetched lazily the first time the user
   // opens that tab, so they never block the default "Mina konton" view.
   const [referenceLoaded, setReferenceLoaded] = useState(false)
@@ -183,32 +186,6 @@ export default function ChartOfAccountsManager() {
   // -------------------------------------------
   // Data fetching
   // -------------------------------------------
-
-  // Read through a ref, not the state value: making fetchAccounts depend on
-  // showInactive would put it in the mount effect's dep list and re-run the
-  // whole blocking load on every toggle (the same double-fetch the comment
-  // below warns about for hideK2Excluded).
-  const showInactiveRef = useRef(showInactive)
-  showInactiveRef.current = showInactive
-
-  const fetchAccounts = useCallback(async () => {
-    // `?active=false` disables the filter entirely (active + inactive), it does
-    // not select inactive rows only - see list_company_accounts.
-    try {
-      const res = await fetch(
-        showInactiveRef.current ? '/api/bookkeeping/accounts?active=false' : '/api/bookkeeping/accounts',
-      )
-      if (!res.ok) {
-        setLoadFailed(true)
-        return
-      }
-      const { data } = await res.json()
-      setAccounts(data || [])
-      setLoadFailed(false)
-    } catch {
-      setLoadFailed(true)
-    }
-  }, [])
 
   // The server sends only the company's per-account activation status; the BAS
   // catalog is static and already bundled here, so we merge client-side rather
@@ -280,30 +257,8 @@ export default function ChartOfAccountsManager() {
   // must NOT depend on hideK2Excluded: doing so re-ran the whole load a second
   // time once the K2 default was set, doubling every fetch on each visit.
   useEffect(() => {
-    let cancelled = false
-    async function load() {
-      setLoading(true)
-      await fetchAccounts()
-      if (!cancelled) setLoading(false)
-    }
-    load()
     void fetchUsage()
-    return () => {
-      cancelled = true
-    }
-  }, [fetchAccounts, fetchUsage])
-
-  // Refetch when the inactive filter flips. Skips the first run (the mount
-  // effect above already fetched) and deliberately does not raise `loading`:
-  // swapping a filter should not blank the table back to the skeleton.
-  const showInactiveInitial = useRef(true)
-  useEffect(() => {
-    if (showInactiveInitial.current) {
-      showInactiveInitial.current = false
-      return
-    }
-    void fetchAccounts()
-  }, [showInactive, fetchAccounts])
+  }, [fetchUsage])
 
   // Loads the BAS catalog and the "hide not-for-K2 accounts" default on
   // demand, once, the first time the user opens the "BAS-katalog" tab.
