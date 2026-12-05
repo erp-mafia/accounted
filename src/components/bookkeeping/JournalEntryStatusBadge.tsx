@@ -1,6 +1,7 @@
 'use client'
 
-import { useTranslations } from 'next-intl'
+import { IntlError, IntlErrorCode, useTranslations } from 'next-intl'
+import { reportIntlError } from '@/i18n/report-missing-message'
 import { Badge } from '@/components/ui/badge'
 import type { JournalEntry } from '@/types'
 
@@ -20,7 +21,7 @@ const sourceTypeVariants: Record<string, BadgeVariant> = {
   correction: 'default',
 }
 
-const SOURCE_TYPES = [
+export const SOURCE_TYPES = [
   'manual',
   'bank_transaction',
   'invoice_created',
@@ -39,19 +40,39 @@ const SOURCE_TYPES = [
   'currency_revaluation',
   'reminder_fee',
   'vat_settlement',
+  'accrual',
+  'collection_settlement',
+  'counterparty_setoff',
+  'customer_loss',
+  'expense_claim',
+  'expense_payout',
+  'inbox_item',
+  'invoice_cash_payment',
+  'pos_daily_sales',
+  'result_appropriation',
+  'rot_rut_payout',
+  'rot_rut_reclaim',
+  'rot_rut_reclassification',
+  'stripe_payout',
+  'supplier_credit_note',
+  'supplier_invoice_privately_paid',
+  'tax_account',
+  'webshop_order',
+  'spend_item',
 ] as const
 
 /**
- * Hook returning the translated source-type label map. Use this in client
- * components that need to render the human-readable label for a source_type.
+ * Hook returning a source_type's label. A type without a label shows its raw value and is
+ * reported as a missing message (console and server log), never silently.
  */
-export function useSourceTypeLabels(): Record<string, string> {
+export function useSourceTypeLabel(): (sourceType: string) => string {
   const t = useTranslations('journal_status')
-  const out: Record<string, string> = {}
-  for (const key of SOURCE_TYPES) {
-    out[key] = t(`source_label_${key}`)
+  return (sourceType) => {
+    const key = `source_label_${sourceType}`
+    if (t.has(key)) return t(key)
+    reportIntlError(new IntlError(IntlErrorCode.MISSING_MESSAGE, `Could not resolve \`journal_status.${key}\` in messages.`))
+    return sourceType
   }
-  return out
 }
 
 interface Props {

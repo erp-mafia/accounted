@@ -45,7 +45,9 @@ export async function POST(request: Request) {
     // warn, never error: this is client-supplied telemetry (mostly form
     // validation misses) - client input must not be able to emit error-level
     // lines that land in Vercel's runtime-error clustering.
-    log.warn('client onboarding error', { clientMessage: message, extra })
+    // Missing translations reported by the browser (src/i18n/report-missing-message.ts).
+    if (body?.kind === 'i18n_missing_message') log.warn('client missing message', { clientMessage: message, extra })
+    else log.warn('client onboarding error', { clientMessage: message, extra })
 
     return NextResponse.json({ ok: true })
   } catch {

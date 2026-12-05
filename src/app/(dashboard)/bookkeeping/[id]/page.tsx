@@ -47,7 +47,7 @@ import { HelpPopover } from '@/components/ui/help-popover'
 import JournalEntryAttachments from '@/components/bookkeeping/JournalEntryAttachments'
 import JournalEntryTransactionLinks from '@/components/bookkeeping/JournalEntryTransactionLinks'
 import BookingWhy from '@/components/bookkeeping/BookingWhy'
-import JournalEntryStatusBadge, { useSourceTypeLabels } from '@/components/bookkeeping/JournalEntryStatusBadge'
+import JournalEntryStatusBadge, { useSourceTypeLabel } from '@/components/bookkeeping/JournalEntryStatusBadge'
 import CorrectionEntryDialog from '@/components/bookkeeping/CorrectionEntryDialog'
 import CorrectOpeningBalanceDialog from '@/components/bookkeeping/CorrectOpeningBalanceDialog'
 import SplitOpeningBalanceDialog from '@/components/bookkeeping/SplitOpeningBalanceDialog'
@@ -138,7 +138,7 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
   const tCorrection = useTranslations('journal_correction')
   const tAccruals = useTranslations('accruals')
   const { format: attribute } = useAttribution()
-  const sourceTypeLabels = useSourceTypeLabels()
+  const sourceTypeLabel = useSourceTypeLabel()
   const [entry, setEntry] = useState<JournalEntry | null>(null)
   const [chain, setChain] = useState<JournalEntry[]>([])
   const [isLoading, setIsLoading] = useState(true)
@@ -941,7 +941,7 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
                 <DefRow label={t('field_date')}>
                   <span className="tabular-nums">{formatDate(entry.entry_date)}</span>
                 </DefRow>
-                <DefRow label={t('field_type')}>{sourceTypeLabels[entry.source_type] || entry.source_type}</DefRow>
+                <DefRow label={t('field_type')}>{sourceTypeLabel(entry.source_type)}</DefRow>
                 {/* The object the verifikat books, unless Underlag already links it. */}
                 {owner && !references.some((ref) => ref.id === owner.owner_id) && (
                   <DefRow label={t('owned_by_field')}>
