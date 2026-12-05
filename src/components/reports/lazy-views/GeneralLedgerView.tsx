@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { usePageState } from '@/lib/hooks/use-page-state'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -111,12 +112,23 @@ function nextLedgerRowSort(current: LedgerRowSort, column: LedgerRowSortColumn):
 const EMPTY_DATE_RANGE: DateRangeValue = {}
 
 export default function GeneralLedgerView({ periodId, initialAccountFilter, dimensionFilter = null, dateRange = EMPTY_DATE_RANGE }: { periodId: string; initialAccountFilter: string | null; dimensionFilter?: DimensionFilterValue | null; dateRange?: DateRangeValue }) {
+  const [hideInactive, setHideInactive] = usePageState('ledger-hide-inactive', true)
   const [accountFrom, setAccountFrom] = useState(initialAccountFilter ?? '')
   const [accountTo, setAccountTo] = useState(initialAccountFilter ?? '')
   // The account range the ledger is fetched for: what Filtrera applied. A new
   // period, window, dimension or drill-down applies the drill-down's account
   // when there is one (into the fields too), else what the fields hold.
   const [applied, setApplied] = useState({ from: accountFrom, to: accountTo })
+  const [savedRange, setSavedRange, rangeReady] = usePageState(`ledger-range:${periodId}:${initialAccountFilter ?? ''}`, { from: initialAccountFilter ?? '', to: initialAccountFilter ?? '' })
+  // The saved range arrives once session storage is readable (after hydration): take it into
+  // the fields and the applied filter, as for a scope change below.
+  const [syncedRange, setSyncedRange] = useState<typeof savedRange | null>(null)
+  if (rangeReady && syncedRange !== savedRange) {
+    setSyncedRange(savedRange)
+    setAccountFrom(savedRange.from)
+    setAccountTo(savedRange.to)
+    setApplied(savedRange)
+  }
   const scope = `${reportQuery(periodId, dateRange, dimensionFilter)}|${initialAccountFilter ?? ''}`
   const [appliedScope, setAppliedScope] = useState(scope)
   if (appliedScope !== scope) {
@@ -136,6 +148,7 @@ export default function GeneralLedgerView({ periodId, initialAccountFilter, dime
   // file is asked for with the same parameters, so it holds the accounts the
   // screen shows: a kontoanalys downloads its one account, not the whole ledger.
   const params = new URLSearchParams({ period_id: periodId })
+  if (!hideInactive) params.set('include_inactive', 'true')
   if (applied.from) params.set('account_from', applied.from)
   if (applied.to) params.set('account_to', applied.to)
   if (dateRange.fromDate) params.set('from_date', dateRange.fromDate)
@@ -156,6 +169,7 @@ export default function GeneralLedgerView({ periodId, initialAccountFilter, dime
 
   // Filtrera with an unchanged range fetches again, as it always has.
   const applyAccountRange = () => {
+    setSavedRange({ from: accountFrom, to: accountTo })
     if (applied.from === accountFrom && applied.to === accountTo) refetch()
     else setApplied({ from: accountFrom, to: accountTo })
   }
@@ -174,10 +188,15 @@ export default function GeneralLedgerView({ periodId, initialAccountFilter, dime
   const rangeApplied = applied.from !== '' || applied.to !== ''
   if (!data || (data.accounts.length === 0 && !rangeApplied)) {
     return (
-      <ReportEmptyState
-        title="Inga verifikationer i perioden"
-        description="Det finns inga bokförda verifikationer i den valda perioden."
-      />
+      <div>
+        <Button variant="outline" size="toolbar" aria-pressed={!hideInactive} onClick={() => setHideInactive(!hideInactive)}>
+          {hideInactive ? t('show_inactive_accounts') : t('hide_inactive_accounts')}
+        </Button>
+        <ReportEmptyState
+          title="Inga verifikationer i perioden"
+          description="Det finns inga bokförda verifikationer i den valda perioden."
+        />
+      </div>
     )
   }
 
@@ -220,6 +239,9 @@ export default function GeneralLedgerView({ periodId, initialAccountFilter, dime
       <Button onClick={applyAccountRange} variant="outline" size="toolbar">
         {t('apply_account_range')}
       </Button>
+      <Button variant="outline" size="toolbar" aria-pressed={!hideInactive} onClick={() => setHideInactive(!hideInactive)}>
+        {hideInactive ? t('show_inactive_accounts') : t('hide_inactive_accounts')}
+      </Button>
       {summary && <p className={REPORT_FILTER_FACT_CLASS}>{summary}</p>}
     </>
   )
@@ -260,7 +282,7 @@ export default function GeneralLedgerView({ periodId, initialAccountFilter, dime
 
 function LedgerAccountCard({ account, linesQuery, defaultOpen }: { account: GeneralLedgerAccount; linesQuery: string; defaultOpen: boolean }) {
   const t = useTranslations('general_ledger')
-  const [open, setOpen] = useState(defaultOpen)
+  const [open, setOpen] = usePageState(`ledger-open:${linesQuery}:${account.account_number}`, defaultOpen)
   const [sort, setSort] = useState<LedgerRowSort>(LEDGER_ROW_ORDER)
   // The search box sits behind a magnifier, so a ledger of many accounts is
   // not a column of search boxes. The account the view is about (a
