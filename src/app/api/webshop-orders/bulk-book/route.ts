@@ -277,7 +277,7 @@ export const POST = withRouteContext(
 
     // Rate-0 order-context guard (#1912): VAT amounts are unaffected by the
     // 0% slot, but the momsdeklaration is not. Ruta 36 (varuförsäljning
-    // utanför EU) is wrong for a Swedish or EU billing country, ruta 40
+    // utanför EU) is wrong for a Swedish or EU country, ruta 40
     // (tjänster omsatta utom landet) is wrong for Sweden, and the EU boxes
     // 35/38/39 are wrong for Sweden or a non-EU country. The box comes from
     // the chosen account's configured treatment, else the static BAS map;
@@ -285,17 +285,17 @@ export const POST = withRouteContext(
     // gets no context check. The opposite direction, a DOMESTIC 0% account
     // (3004, ruta 42) receiving a foreign order, stays advisory: the dialog
     // already warns (zero_rate_foreign) and refusing it would regress every
-    // untemplated sweep. Checked per order below, because the billing
-    // country is per order and the doctrine is partial failure per row.
-    // Known limitation: for WooCommerce rows customer_country is the BILLING
-    // country (that sync never stores the shipping address), while the goods
-    // boxes 35/36/38 follow where the goods are transported. A Swedish-billed
-    // order shipped to Norway is a legitimate ruta 36 export that this guard
-    // refuses; the error copy therefore says the check is billing-based and
-    // sends the user to the single dialog to confirm rather than to change
-    // the account. Shopify rows store the SHIPPING (destination) country
-    // instead (crm#1032), so for them the check already keys on where the
-    // goods go. Storing WooCommerce's shipping country is a follow-up.
+    // untemplated sweep. Checked per order below, because the country is
+    // per order and the doctrine is partial failure per row. Shopify and
+    // WooCommerce rows store the country the sale is taxed in (crm#1032,
+    // taxedCountryOf), so the check keys on where the goods go. Known
+    // limitation: a WooCommerce row synced before the sync read the shipping
+    // address holds the BILLING country, while the goods boxes 35/36/38
+    // follow where the goods are transported. A Swedish-billed order shipped
+    // to Norway is then a legitimate ruta 36 export that this guard refuses;
+    // the error copy therefore names the country it compared and sends the
+    // user to the single dialog to confirm rather than to change the
+    // account.
     const zeroRateAccount = revenueAccountByRate[0]
     const zeroRateChartRow = zeroRateAccount
       ? chartRowByAccount.get(zeroRateAccount)

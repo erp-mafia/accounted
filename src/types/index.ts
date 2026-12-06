@@ -5102,13 +5102,31 @@ export interface WebshopOrder {
   /** Best effort; must be user-confirmed before use in legal fields. */
   customer_orgnr: string | null
   /**
-   * Order country, ISO 3166-1 alpha-2; drives the export/EU 0%-sale hint and
-   * the bulk-book rate-0 guard. Per platform: WooCommerce stores the BILLING
-   * country, Shopify the SHIPPING (destination) country, or the billing
-   * country for an order with nothing to ship (digital products, services),
-   * null for a local pickup or when the store withholds addresses.
+   * Order country, ISO 3166-1 alpha-2; drives the country rules, the OSS
+   * underlag, the export/EU 0%-sale hint and the bulk-book rate-0 guard.
+   * Shopify and WooCommerce store the country the sale is taxed in
+   * (taxedCountryOf): the SHIPPING (destination) country, or the billing
+   * country for an order with nothing to ship (Shopify) or without a
+   * shipping line (WooCommerce), null for a local pickup or when the store
+   * withholds addresses. WooCommerce rows synced before the sync read the
+   * shipping address hold the BILLING country (customer_country_taxed false).
    */
   customer_country: string | null
+  /**
+   * WooCommerce: true when customer_country is the country the sale is taxed
+   * in, read with the shipping address. False on rows synced before (their
+   * customer_country is the billing country) until the sync reads the order
+   * again, and on the other platforms' rows. The country rules key on a
+   * WooCommerce row only when true (carriesTaxedCountry); a Shopify row
+   * always holds the taxed country.
+   */
+  customer_country_taxed: boolean
+  /**
+   * The billing address country the store sent, beside the address lines
+   * below (WooCommerce order rows; null on the other platforms' rows, on
+   * refund rows and on rows synced before it was stored).
+   */
+  customer_address_country: string | null
   /**
    * The billing address the store sent with the order, on WooCommerce order
    * rows (null on the other platforms' rows and on refund rows). A customer

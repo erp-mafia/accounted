@@ -9,6 +9,7 @@ import { Label } from '@/components/ui/label'
 import { useToast } from '@/components/ui/use-toast'
 import { failureDescription } from '@/lib/browser/action-failure'
 import type { ErrorLocale } from '@/lib/errors/get-error-message'
+import { CountryAccountRulesForm } from '@/components/orders/CountryAccountRulesForm'
 import { PaymentMethodMappingForm } from '@/components/orders/PaymentMethodMappingForm'
 import { FeedConnectorPanel } from '@/components/extensions/shared/FeedConnectorPanel'
 import {
@@ -163,7 +164,10 @@ export default function WooCommerceSettingsPanel() {
               </div>
             )}
             {c.status === 'active' && c.store_url && (
-              <PaymentMethodMappingForm platform="woocommerce" storeScope={storeScopeOf(c.store_url)} />
+              <>
+                <PaymentMethodMappingForm platform="woocommerce" storeScope={storeScopeOf(c.store_url)} />
+                <CountryAccountRulesForm platform="woocommerce" storeScope={storeScopeOf(c.store_url)} />
+              </>
             )}
           </>
         )

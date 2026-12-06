@@ -12,8 +12,6 @@ type Chain = Array<{ method: string; args: unknown[] }>
 
 const inArg = (chain: Chain, column: string): unknown[] | undefined =>
   chain.find((call) => call.method === 'in' && call.args[0] === column)?.args[1] as unknown[] | undefined
-const eqArg = (chain: Chain, column: string): unknown =>
-  chain.find((call) => call.method === 'eq' && call.args[0] === column)?.args[1]
 const likeArg = (chain: Chain, column: string): unknown =>
   chain.find((call) => call.method === 'like' && call.args[0] === column)?.args[1]
 
@@ -80,6 +78,7 @@ function mockSupabase(
   chart: { sales: unknown[]; class26: unknown[] } = SHARED_CHART,
   linkedEntries: Array<{ id: string; entry_date: string }> = [{ id: 'e0', entry_date: '2026-05-10' }],
   rules: unknown[] = [],
+  quarterRows: unknown[] = [],
 ) {
   const mock = createTableMockSupabase({
     chart_of_accounts: (chain: Chain) =>
@@ -90,7 +89,10 @@ function mockSupabase(
       if (inArg(chain, 'journal_entry_id')) return { data: [ORDER, REFUND] }
       if (inArg(chain, 'manually_booked_journal_entry_id')) return { data: [] }
       if (inArg(chain, 'id')) return { data: [{ id: 'o0', journal_entry_id: 'e0', manually_booked_journal_entry_id: null }] }
-      if (eqArg(chain, 'platform') === 'shopify') return { data: [] }
+      // The quarter's rows to other EU countries: the paid read.
+      if (inArg(chain, 'customer_country') && chain.some((call) => call.method === 'gte' && call.args[0] === 'paid_date')) {
+        return { data: quarterRows }
+      }
       return { data: [] }
     },
     journal_entries: (chain: Chain) => {
@@ -254,7 +256,7 @@ describe('generateOssUnderlag', () => {
     expect(result.corrections).toHaveLength(1)
   })
 
-  it('looks for the quarter\'s unbooked EU orders among Shopify rows to other EU countries', async () => {
+  it('looks for the quarter\'s unbooked EU orders among Shopify and WooCommerce rows to other EU countries', async () => {
     const { supabase, findCalls } = mockSupabase({ data: ENTRIES })
 
     await generateOssUnderlag(supabase as never, 'company-1', 2026, 3)
@@ -262,10 +264,37 @@ describe('generateOssUnderlag', () => {
     const countries = findCalls('webshop_orders', 'in').find((args) => args[0] === 'customer_country')?.[1] as string[]
     expect(countries).toContain('DE')
     expect(countries).not.toContain('SE')
+    const platforms = findCalls('webshop_orders', 'in').find((args) => args[0] === 'platform')?.[1] as string[]
+    expect([...platforms].sort()).toEqual(['shopify', 'woocommerce'])
     // Paid in the quarter, or (unpaid) ordered in it.
     expect(findCalls('webshop_orders', 'gte')).toEqual([['paid_date', '2026-07-01'], ['order_date', '2026-07-01']])
     expect(findCalls('webshop_orders', 'lte')).toEqual([['paid_date', '2026-09-30'], ['order_date', '2026-09-30']])
     expect(findCalls('webshop_orders', 'is')).toEqual([['paid_date', null]])
+  })
+})
+
+describe('generateOssUnderlag: unbooked WooCommerce orders', () => {
+  const unbooked = (overrides: Record<string, unknown>) => ({
+    ...ORDER,
+    journal_entry_id: null,
+    paid_date: '2026-08-20',
+    order_date: '2026-08-20',
+    ...overrides,
+  })
+
+  it('warns about a WooCommerce order shipped to another EU country, never one synced on its billing country', async () => {
+    const { supabase } = mockSupabase({ data: ENTRIES }, SHARED_CHART, undefined, [], [
+      unbooked({ id: 'w1', platform: 'woocommerce', order_number: '#2001', customer_country_taxed: true }),
+      // Synced before the sync read the shipping address: its country is
+      // the billing country, which does not say where the goods went.
+      unbooked({ id: 'w2', platform: 'woocommerce', order_number: '#2002', customer_country_taxed: false }),
+      unbooked({ id: 's1', platform: 'shopify', order_number: '#3001', customer_country_taxed: false }),
+    ])
+
+    const result = await generateOssUnderlag(supabase as never, 'company-1', 2026, 3)
+
+    const warning = result.warnings.find((w) => w.code === 'unbooked_orders')
+    expect(warning?.order_numbers).toEqual(['#2001', '#3001'])
   })
 })
 

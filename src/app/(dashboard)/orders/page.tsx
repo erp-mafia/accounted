@@ -754,8 +754,8 @@ function OrderRow({
         )}
       </td>
       {/* ISO code in the cell, the country name in the native tooltip. For
-          Shopify this is where the goods go, which decides the VAT treatment
-          (crm#1032). */}
+          Shopify and WooCommerce this is where the goods go, which decides
+          the VAT treatment (crm#1032). */}
       <td
         className={cn(TD_CLASS, 'whitespace-nowrap text-muted-foreground')}
         title={order.customer_country ? getCountryName(order.customer_country, locale) : undefined}

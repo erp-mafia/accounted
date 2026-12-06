@@ -236,15 +236,15 @@ export type BookingWarning =
 /**
  * Advisory (never blocking, per the soft-guard rule) compliance hints for
  * the booking dialog:
- * - country_not_routed: a Shopify order shipped outside Sweden with a VAT
+ * - country_not_routed: an order shipped outside Sweden with a VAT
  *   bucket the store's country rules do not cover, so the prefill books it
  *   on the Swedish accounts (crm#1032). First, since it outranks the rest.
- * - country_unknown: a Shopify order without a destination country in a
- *   store that has country rules (isDestinationUnknown), so the prefill uses
- *   the Swedish accounts without knowing where the goods went. The bulk
- *   sweep refuses the same order.
+ * - country_unknown: an order without a known destination country in a
+ *   store that has country rules for abroad (isDestinationUnknown), so the
+ *   prefill uses the Swedish accounts without knowing where the goods went.
+ *   The bulk sweep refuses the same order.
  * - zero_rate_foreign: a 0%-rate amount on an order with a known non-SE
- *   billing country. The prefill's 3004 (ruta 42) is only right for
+ *   country. The prefill's 3004 (ruta 42) is only right for
  *   domestic momsfri sales; export/EU sales belong on 31xx/33xx accounts.
  * - foreign_vat: VAT charged on a non-SEK order. Swedish 2611-series output
  *   VAT may be wrong if the merchant is over the EU distance-selling

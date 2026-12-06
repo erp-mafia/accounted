@@ -587,6 +587,88 @@ describe('upsertWebshopOrders', () => {
     })
   })
 
+  describe('the taxed country a WooCommerce row carries', () => {
+    // The sync now: the destination, with the billing country beside the address.
+    const taxed = { customer_country: 'DE', customer_country_taxed: true, customer_address_country: 'SE' }
+    // Synced before: the billing country, no reading, no address country.
+    const billing = { customer_country: 'SE', customer_country_taxed: false, customer_address_country: null }
+
+    it('stores the reading and the billing country on insert, false and null when not sent', async () => {
+      mock.enqueueMany([
+        { data: [] },
+        { data: [] },
+        {
+          data: [
+            { id: 'new-1', external_id: 'a' },
+            { id: 'new-2', external_id: 'b' },
+          ],
+        },
+      ])
+
+      await upsertWebshopOrders(supabase(), COMPANY, USER, [
+        makeUpsert({ external_id: 'a', ...taxed }),
+        makeUpsert({ external_id: 'b' }),
+      ])
+
+      const payloads = mock.findCall('webshop_orders', 'insert')![0] as Record<string, unknown>[]
+      expect(payloads[0]).toMatchObject(taxed)
+      expect(payloads[1]).toMatchObject({ customer_country_taxed: false, customer_address_country: null })
+    })
+
+    it('replaces the billing country of an unbooked row with the destination', async () => {
+      mock.enqueueMany([{ data: [existingRow(billing)] }, { data: [] }, { data: null }])
+
+      const result = await upsertWebshopOrders(supabase(), COMPANY, USER, [makeUpsert(taxed)])
+
+      expect(result).toMatchObject({ updated: 1, unchanged: 0 })
+      const update = mock.findCall('webshop_orders', 'update')![0] as Record<string, unknown>
+      expect(update).toMatchObject(taxed)
+    })
+
+    it('marks an unbooked row whose goods went to its billing country, though the country is the same', async () => {
+      mock.enqueueMany([{ data: [existingRow(billing)] }, { data: [] }, { data: null }])
+
+      const result = await upsertWebshopOrders(supabase(), COMPANY, USER, [
+        makeUpsert({ customer_country: 'SE', customer_country_taxed: true, customer_address_country: 'SE' }),
+      ])
+
+      expect(result).toMatchObject({ updated: 1, unchanged: 0 })
+      const update = mock.findCall('webshop_orders', 'update')![0] as Record<string, unknown>
+      expect(update).toMatchObject({ customer_country: 'SE', customer_country_taxed: true })
+    })
+
+    it('counts a row synced with the same reading as unchanged', async () => {
+      mock.enqueueMany([{ data: [existingRow(taxed)] }, { data: [] }])
+
+      const result = await upsertWebshopOrders(supabase(), COMPANY, USER, [makeUpsert(taxed)])
+
+      expect(result).toMatchObject({ updated: 0, unchanged: 1 })
+    })
+
+    it('keeps the billing country a booked row was booked with, and says so', async () => {
+      mock.enqueueMany([{ data: [existingRow({ journal_entry_id: 'je-1', ...billing })] }, { data: [] }])
+
+      const result = await upsertWebshopOrders(supabase(), COMPANY, USER, [makeUpsert(taxed)])
+
+      expect(result).toMatchObject({ updated: 0, unchanged: 1 })
+      expect(mock.findCall('webshop_orders', 'update')).toBeUndefined()
+    })
+
+    it('fills in a booked row without a country with the destination and its reading', async () => {
+      mock.enqueueMany([
+        { data: [existingRow({ journal_entry_id: 'je-1', customer_country: null, customer_country_taxed: false })] },
+        { data: [] },
+        { data: null }, // safe-field update
+      ])
+
+      await upsertWebshopOrders(supabase(), COMPANY, USER, [makeUpsert(taxed)])
+
+      const update = mock.findCall('webshop_orders', 'update')![0] as Record<string, unknown>
+      expect(update).toMatchObject({ customer_country: 'DE', customer_country_taxed: true })
+      expect(update).not.toHaveProperty('customer_address_country')
+    })
+  })
+
   it('fills in the country on a booked row that has none (crm#1032)', async () => {
     mock.enqueueMany([
       { data: [existingRow({ journal_entry_id: 'je-1', customer_country: null })] },

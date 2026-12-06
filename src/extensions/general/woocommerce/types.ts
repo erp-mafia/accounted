@@ -147,7 +147,18 @@ export interface WooOrder {
     address_2?: string
     postcode?: string
     city?: string
-    /** ISO 3166-1 alpha-2 (e.g. 'SE'); drives the 0%-sale export/EU hint. */
+    /**
+     * ISO 3166-1 alpha-2 (e.g. 'SE'): the customer's country, and the one
+     * the order is taxed in when it was placed without a shipping line.
+     */
+    country?: string
+  }
+  /**
+   * The shipping address. Empty when the checkout asked for none: an order
+   * placed without a shipping line, or a local pickup.
+   */
+  shipping?: {
+    /** ISO 3166-1 alpha-2: where the goods go, the country the order is taxed in. */
     country?: string
   }
   line_items?: Array<{

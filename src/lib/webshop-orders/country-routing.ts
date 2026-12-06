@@ -1,7 +1,7 @@
 import { isEuMemberCountry } from '@/lib/vat/eu-countries'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import { getRevenueAccount } from '@/lib/bookkeeping/invoice-accounts'
-import type { WebshopCountryAccountRule, WebshopVatBreakdownLine } from '@/types'
+import type { WebshopCountryAccountRule, WebshopPlatform, WebshopVatBreakdownLine } from '@/types'
 
 /**
  * Account rules by destination country for webshop orders
@@ -10,11 +10,12 @@ import type { WebshopCountryAccountRule, WebshopVatBreakdownLine } from '@/types
  * Why this exists: the line builder used to pick accounts from the VAT rate
  * alone, so a Danish or Norwegian order at 25 % booked as Swedish sales on
  * 3001 and Swedish output VAT on 2611 (rutor 05 and 10), and the bulk sweep
- * only stopped rates that are not Swedish. Shopify rows carry the country the
- * sale is taxed in (crm#1032): the destination of a goods order, the billing
- * country of an order with nothing to ship (#98). These rules turn country
- * plus rate into the accounts, and an order with nothing to ship books the
- * services account where a rule names a goods account (servicesRevenueAccountOf).
+ * only stopped rates that are not Swedish. Shopify and WooCommerce rows carry
+ * the country the sale is taxed in (crm#1032, taxedCountryOf): the
+ * destination of a goods order, the billing country of an order with nothing
+ * shipped (#98). These rules turn country plus rate into the accounts, and an
+ * order with nothing to ship books the services account where a rule names a
+ * goods account (servicesRevenueAccountOf).
  *
  * Sweden takes one kind of rule, Swedish VAT on the store's own sales account
  * (crm#1449): a company that keeps its webshop sales apart from its other
@@ -25,8 +26,12 @@ import type { WebshopCountryAccountRule, WebshopVatBreakdownLine } from '@/types
  *
  * One resolver for every door: buildOrderBookingLines() reads it, so the
  * single dialog prefill, the bulk sweep and the MCP/v1 suggestion all book an
- * order the same way. Shopify only: WooCommerce rows store the BILLING
- * country, which does not say where the goods went.
+ * order the same way. Shopify and WooCommerce stores take rules. A
+ * WooCommerce row synced before the sync read the shipping address holds the
+ * BILLING country, which does not say where the goods went: it is never
+ * routed abroad (carriesTaxedCountry), and in a store with rules for abroad
+ * its destination reads as unknown until the sync reads the order again.
+ * Other platforms' rows keep the Swedish booking.
  */
 
 /** Catch-all scope for every EU country without its own rule. */
@@ -226,42 +231,96 @@ export function sameCountryRules(
 export interface RoutableOrder {
   platform?: string | null
   customer_country?: string | null
+  /** webshop_orders.customer_country_taxed: a WooCommerce row's country is the taxed one. */
+  customer_country_taxed?: boolean | null
   /** webshop_orders.ships_nothing: no line of the order needs shipping. */
   ships_nothing?: boolean | null
 }
 
 /**
- * The country the rules key on, or null when they do not apply: a Shopify
- * row (whose column is the destination country of a goods order, the billing
- * country of an order with nothing to ship) in a known country outside
- * Sweden. Orders to Sweden, without a country, or from another platform keep
- * the Swedish booking: the store's Sverige row for a Shopify order, see
- * routeOrderBuckets (an order without a country in a store with rules for
- * abroad is flagged: isDestinationUnknown).
+ * The country a sync stores as webshop_orders.customer_country: the country
+ * the sale is taxed in. A goods order takes its destination, where the
+ * transport ends (ML 6 kap. 7 § for a distance sale to a consumer in another
+ * EU country). An order with nothing shipped has no destination: a service
+ * to a consumer is supplied where the customer lives, and the billing address
+ * is one of the listed items of evidence for that (art. 24f(a),
+ * Implementing Regulation (EU) 282/2011), so it takes the billing country.
+ * Never the billing country of an order whose goods ship to an address:
+ * billing is not where goods go, and goods without a destination (a local
+ * pickup, a withheld address) stay null rather than guessed.
+ *
+ * Which orders ship nothing is the platform's to say (`withoutShipping`):
+ * Shopify flags each line that needs shipping; a WooCommerce order without a
+ * shipping line was placed without any delivery.
+ */
+export function taxedCountryOf(order: {
+  /** ISO code of the shipping address; null when the order has none. */
+  destination: string | null
+  /** ISO code of the billing address. */
+  billing: string | null
+  /** The order was placed without shipping. */
+  withoutShipping: boolean
+}): string | null {
+  if (order.destination) return order.destination
+  return order.withoutShipping ? order.billing : null
+}
+
+/** The platforms whose stores take country rules: their rows carry the taxed country. */
+export const COUNTRY_RULE_PLATFORMS: readonly WebshopPlatform[] = ['shopify', 'woocommerce']
+
+/** Whether a store on this platform takes country rules (country_account_rules). */
+export function takesCountryRules(platform: string | null | undefined): boolean {
+  return COUNTRY_RULE_PLATFORMS.some((ruled) => ruled === platform)
+}
+
+/**
+ * Whether the row's customer_country is the country the sale is taxed in
+ * (taxedCountryOf), which the rules may key on: every Shopify row, and a
+ * WooCommerce row the sync stored with its shipping address read
+ * (customer_country_taxed). A WooCommerce row synced before that holds the
+ * billing country, which does not say where the goods went; the next sync of
+ * the order (Hämta äldre ordrar) stores the taxed one.
+ */
+export function carriesTaxedCountry(order: RoutableOrder): boolean {
+  if (order.platform === 'shopify') return true
+  return order.platform === 'woocommerce' && order.customer_country_taxed === true
+}
+
+/**
+ * The country the rules key on, or null when they do not apply: a row that
+ * carries the taxed country (carriesTaxedCountry: the destination country of
+ * a goods order, the billing country of an order with nothing shipped) in a
+ * known country outside Sweden. Orders to Sweden, without a country, synced
+ * before the country was read, or from another platform keep the Swedish
+ * booking: the store's Sverige row for a store that takes rules, see
+ * routeOrderBuckets (an order without a known destination in a store with
+ * rules for abroad is flagged: isDestinationUnknown).
  */
 export function routedCountryOf(order: RoutableOrder): string | null {
-  if (order.platform !== 'shopify') return null
+  if (!carriesTaxedCountry(order)) return null
   const country = order.customer_country?.trim().toUpperCase()
   if (!country || country === COUNTRY_SWEDEN) return null
   return country
 }
 
 /**
- * Whether a Shopify order has no destination country although its store has
- * saved country rules for abroad. The country is missing when the store
- * withholds addresses from the app (Shopify Basic, or protected customer data
- * not granted), for a local pickup of goods, and on rows synced before the
- * country was stored. A store with rules for abroad has told us it sells
- * abroad, so for it a missing country means unknown, not Sweden: the bulk
- * sweep refuses the order and the single dialog warns. A store without such
- * rules (none, or only a Sverige row) keeps the Swedish booking.
+ * Whether an order has no known destination country although its store has
+ * saved country rules for abroad. The country is missing when a Shopify
+ * store withholds addresses from the app (Shopify Basic, or protected
+ * customer data not granted), for a local pickup of goods, and on rows
+ * synced before the country was stored; a WooCommerce row synced before the
+ * sync read the shipping address holds only the billing country. A store
+ * with rules for abroad has told us it sells abroad, so for it a missing
+ * destination means unknown, not Sweden: the bulk sweep refuses the order
+ * and the single dialog warns. A store without such rules (none, or only a
+ * Sverige row) keeps the Swedish booking.
  */
 export function isDestinationUnknown(
   order: RoutableOrder,
   rules: readonly WebshopCountryAccountRule[] | null | undefined,
 ): boolean {
-  if (order.platform !== 'shopify') return false
-  if (order.customer_country?.trim()) return false
+  if (!takesCountryRules(order.platform)) return false
+  if (carriesTaxedCountry(order) && order.customer_country?.trim()) return false
   return (rules ?? []).some((rule) => rule.country !== COUNTRY_SWEDEN)
 }
 
@@ -316,7 +375,8 @@ export interface OrderRouting {
    */
   unroutedRates: number[]
   /**
-   * isDestinationUnknown(): no country on an order whose store has rules.
+   * isDestinationUnknown(): no known destination on an order whose store
+   * has rules for abroad.
    * Every bucket stays on the Swedish accounts, which the bulk sweep must
    * not book and the single dialog shows only as an editable prefill.
    */
@@ -329,11 +389,11 @@ export interface OrderRouting {
  * rule meeting a bucket with VAT on it), so that bucket stays unrouted
  * rather than losing its VAT line. An order with nothing to ship books a
  * rule's goods account as the services account (servicesRevenueAccountOf).
- * An order the rules do not route abroad is never unrouted: a Shopify order
- * to Sweden or without a country books each bucket the store's Sverige row
- * covers on that row (for an order without a country in a store with rules
- * for abroad, an editable guess the bulk sweep refuses), the rest on the
- * default Swedish accounts.
+ * An order the rules do not route abroad is never unrouted: an order of a
+ * store that takes rules, to Sweden or without a known destination, books
+ * each bucket the store's Sverige row covers on that row (for an order
+ * without a known destination in a store with rules for abroad, an editable
+ * guess the bulk sweep refuses), the rest on the default Swedish accounts.
  */
 export function routeOrderBuckets(
   order: RoutableOrder,
@@ -342,9 +402,9 @@ export function routeOrderBuckets(
 ): OrderRouting {
   const country = routedCountryOf(order)
   if (!country) {
-    const shopify = order.platform === 'shopify'
+    const takesRules = takesCountryRules(order.platform)
     const buckets = breakdown.map((bucket) => {
-      const rule = shopify ? resolveCountryRule(rules ?? [], COUNTRY_SWEDEN, bucket.rate) : null
+      const rule = takesRules ? resolveCountryRule(rules ?? [], COUNTRY_SWEDEN, bucket.rate) : null
       // A sale in Sweden always carries Swedish VAT: only a 'swedish' row books it.
       return { bucket, rule: rule?.mode === 'swedish' ? rule : null }
     })
