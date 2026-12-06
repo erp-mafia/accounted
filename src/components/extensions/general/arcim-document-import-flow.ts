@@ -142,7 +142,8 @@ export interface ArcimDocumentImportResult {
 export type ArcimDocumentScope = 'archive' | 'connectfile' | 'supplierinvoice' | 'invoice'
 
 export interface ArcimUnreachableDocumentSource {
-  source: 'supplier_invoice_files' | 'customer_invoice_files'
+  /** voucher_files: the files on the verifikat, held back while the customer invoice copies came. */
+  source: 'supplier_invoice_files' | 'customer_invoice_files' | 'voucher_files'
   scope: ArcimDocumentScope
   reason: 'license' | 'permission' | 'error'
   providerMessage: string | null
@@ -717,6 +718,11 @@ type WireDocumentImportResult = Omit<
   >
 
 const DOCUMENT_SCOPES: readonly ArcimDocumentScope[] = ['archive', 'connectfile', 'supplierinvoice', 'invoice']
+const UNREACHABLE_SOURCES: readonly ArcimUnreachableDocumentSource['source'][] = [
+  'supplier_invoice_files',
+  'customer_invoice_files',
+  'voucher_files',
+]
 const UNREACHABLE_REASONS: readonly ArcimUnreachableDocumentSource['reason'][] = [
   'license',
   'permission',
@@ -727,7 +733,7 @@ function isUnreachableSource(value: unknown): value is ArcimUnreachableDocumentS
   if (!value || typeof value !== 'object') return false
   const entry = value as Partial<ArcimUnreachableDocumentSource>
   return (
-    (entry.source === 'supplier_invoice_files' || entry.source === 'customer_invoice_files') &&
+    UNREACHABLE_SOURCES.includes(entry.source as ArcimUnreachableDocumentSource['source']) &&
     DOCUMENT_SCOPES.includes(entry.scope as ArcimDocumentScope) &&
     UNREACHABLE_REASONS.includes(entry.reason as ArcimUnreachableDocumentSource['reason'])
   )
@@ -973,8 +979,8 @@ export type DocumentImportRunNote =
       locked: number
       lockedYears: string
       failed: number
-      /** Fortnox held back the files on supplier invoices. */
-      unreachable: boolean
+      /** The sources the provider held back, each named once. */
+      unreachable: ArcimUnreachableDocumentSource['source'][]
     }
   /**
    * running: a slice answered moments ago. resuming: silent, and the server
@@ -1010,6 +1016,6 @@ export function documentImportRunNote(
     locked: run.locked,
     lockedYears: run.lockedPeriods.join(', '),
     failed: run.failed,
-    unreachable: run.unreachableSources.length > 0,
+    unreachable: [...new Set(run.unreachableSources.map((entry) => entry.source))],
   }
 }

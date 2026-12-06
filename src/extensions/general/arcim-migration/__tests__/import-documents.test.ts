@@ -15,6 +15,7 @@ import {
   fetchFortnoxFinancialYears,
   fetchFortnoxInvoiceBookingVoucher,
   fetchFortnoxInvoicePreview,
+  fetchFortnoxSupplierInvoiceFileConnections,
   type FortnoxFileConnection,
   type FortnoxFinancialYear,
 } from '@/lib/providers/fortnox/attachments'
@@ -2166,6 +2167,61 @@ describe('Fortnox customer invoice copies (#165)', () => {
       ])
       expect(result.customerInvoicePdfs).toMatchObject({ scanned: 2, failed: 0 })
       expect(mockUpload).not.toHaveBeenCalled()
+    })
+  })
+
+  // An ordinary Fortnox connect asks for neither Arkiv nor Koppla fil (only
+  // the underlag reconnect does), so Fortnox refuses the voucher files. The
+  // copies need only the invoice scope: they used to wait for that reconnect.
+  describe('a connection without Arkiv and Koppla fil', () => {
+    const scopeRefusal = () =>
+      new FortnoxApiError(
+        'bad request',
+        400,
+        JSON.stringify({ ErrorInformation: { error: 1, message: 'Har inte behörighet för scope.', code: 2000663 } }),
+      )
+
+    it('brings the copies and reports the files on the verifikat it held back', async () => {
+      const { supabase, anchors } = withCustomerInvoices(wireCustomerInvoices(), [PAID])
+      mockFetchFortnoxFileConnections.mockRejectedValue(scopeRefusal())
+
+      const result = await run(supabase)
+
+      expect(result).toMatchObject({ total: 1, scanned: 1, linked: 1, failed: 0, partial: false })
+      expect(result.customerInvoicePdfs).toMatchObject({ scanned: 1, linked: 1 })
+      expect(anchors).toHaveLength(1)
+      expect(result.unreachableSources).toEqual([
+        { source: 'voucher_files', scope: 'connectfile', reason: 'permission', providerMessage: 'Har inte behörighet för scope.' },
+      ])
+      // The supplier-invoice files are Koppla fil too: not asked, not reported twice.
+      expect(vi.mocked(fetchFortnoxSupplierInvoiceFileConnections)).not.toHaveBeenCalled()
+    })
+
+    it('counts the copies in the dry run, with the same note', async () => {
+      const { supabase } = withCustomerInvoices(wireCustomerInvoices(), [PAID])
+      mockFetchFortnoxFileConnections.mockRejectedValue(scopeRefusal())
+
+      const result = await run(supabase, true)
+
+      expect(result).toMatchObject({ dryRun: true, total: 1, scanned: 1 })
+      expect(result.unreachableSources).toEqual([expect.objectContaining({ source: 'voucher_files', reason: 'permission' })])
+      expect(mockUpload).not.toHaveBeenCalled()
+    })
+
+    it('still asks for the reconnect when the migration brought no invoice to copy', async () => {
+      const { supabase } = withCustomerInvoices(wireCustomerInvoices(), [])
+      mockFetchFortnoxFileConnections.mockRejectedValue(scopeRefusal())
+
+      await expect(run(supabase)).rejects.toBeInstanceOf(FortnoxDocumentScopesRequiredError)
+      expect(mockUpload).not.toHaveBeenCalled()
+    })
+
+    it('still stops at a voucher listing that fails for another reason', async () => {
+      const { supabase } = withCustomerInvoices(wireCustomerInvoices(), [PAID])
+      mockFetchFortnoxFileConnections.mockRejectedValue(new FortnoxApiError('unavailable', 503))
+
+      await expect(run(supabase)).rejects.toMatchObject({ statusCode: 503 })
+      expect(mockInvoicePreview).not.toHaveBeenCalled()
     })
   })
 

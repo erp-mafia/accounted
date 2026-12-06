@@ -45,8 +45,10 @@
  *
  * Driven from its own /import-documents route rather than the migration's
  * critical path: provider document APIs are rate-limited and a full sweep can
- * issue hundreds of download calls. Fortnox requires archive and connectfile
- * scopes; existing consents must reconnect before this import can run.
+ * issue hundreds of download calls. Fortnox's voucher and supplier-invoice
+ * files need the archive and connectfile scopes, which only the underlag
+ * reconnect asks for; without them the customer invoice copies (below) still
+ * come, and the files they hold back are reported.
  *
  * Fortnox keeps underlag in two places: on the verifikat (voucher file
  * connections) and on the supplier invoice (supplier-invoice file
@@ -131,6 +133,7 @@ import {
   fetchFortnoxSupplierInvoiceBookingVoucher,
   fetchFortnoxSupplierInvoiceFileConnections,
   type FortnoxBookingVoucher,
+  type FortnoxFileConnection,
   type FortnoxFinancialYear,
 } from '@/lib/providers/fortnox/attachments'
 import { VismaApiError, VismaClient } from '@/lib/providers/visma/client'
@@ -389,8 +392,10 @@ export interface UnreachableAttachmentSource {
   /**
    * supplier_invoice_files: files Fortnox keeps on supplier invoices (not on
    * the verifikat). customer_invoice_files: the customer invoices' own PDFs.
+   * voucher_files: the files on the verifikat themselves; reported only when
+   * the customer invoice copies came without them.
    */
-  source: 'supplier_invoice_files' | 'customer_invoice_files'
+  source: 'supplier_invoice_files' | 'customer_invoice_files' | 'voucher_files'
   /** The scope the refused call needs. */
   scope: FortnoxDocumentScope
   /**
@@ -846,15 +851,24 @@ function fortnoxSource(
     async list() {
       let voucherAttachments: ProviderAttachment[]
       const voucherFileKeys = new Set<string>()
+      // Fortnox's refusal of the voucher files (Koppla fil), kept for the
+      // customer invoice copies below instead of thrown at once.
+      let voucherFilesRefusal: unknown = undefined
       try {
         const financialYears = await fetchFortnoxFinancialYears(client, accessToken())
-        const connections = await fetchFortnoxFileConnections(
-          client,
-          accessToken(),
-          financialYears.map((year) => year.id),
-        )
         financialYearById = new Map(financialYears.map((year) => [year.id, year]))
         cashYearIds = new Set(financialYears.filter((year) => year.accountingMethod === 'CASH').map((year) => year.id))
+        let connections: FortnoxFileConnection[] = []
+        try {
+          connections = await fetchFortnoxFileConnections(
+            client,
+            accessToken(),
+            financialYears.map((year) => year.id),
+          )
+        } catch (error) {
+          if (!isFortnoxPermissionError(error)) throw error
+          voucherFilesRefusal = error
+        }
 
         voucherAttachments = connections.map((connection): ProviderAttachment => {
           voucherFileKeys.add(fortnoxFileVoucherKey(connection.fileId, connection))
@@ -871,6 +885,32 @@ function fortnoxSource(
           throw new FortnoxDocumentScopesRequiredError(error)
         }
         throw error
+      }
+
+      if (voucherFilesRefusal !== undefined) {
+        // The customer invoice copies need only the invoice scope every
+        // connection has, so a connection without Arkiv and Koppla fil (every
+        // ordinary connect: those two are asked for only by the underlag
+        // reconnect) still brings them, and the refusal is reported for the
+        // files it holds back. The supplier-invoice files are not asked:
+        // their register is Koppla fil too and would be refused the same way.
+        // With no copy to bring, the reconnect is the only way on, as before.
+        const customerInvoiceCopies = await customerInvoiceAttachments()
+        if (customerInvoiceCopies.attachments.length === 0) {
+          throw new FortnoxDocumentScopesRequiredError(voucherFilesRefusal)
+        }
+        log.warn('fortnox refused the voucher files: the customer invoice copies come without them', {
+          providerStatus: voucherFilesRefusal instanceof FortnoxApiError ? voucherFilesRefusal.statusCode : undefined,
+          providerCode: fortnoxApiErrorCode(voucherFilesRefusal) ?? null,
+          providerMessage: fortnoxErrorMessage(voucherFilesRefusal),
+        })
+        return {
+          attachments: customerInvoiceCopies.attachments,
+          unreachable: [
+            unreachableFrom('connectfile', voucherFilesRefusal, 'voucher_files'),
+            ...customerInvoiceCopies.unreachable,
+          ],
+        }
       }
 
       const [supplierInvoiceFiles, customerInvoiceCopies] = await Promise.all([
