@@ -1,6 +1,7 @@
 /**
  * pg-real parity for 20261109060100_kontantmetod_bank_debit_requires_sale.sql
- * (#146).
+ * (#146) and 20261206220000_kontantmetod_card_sale_links_invoice.sql (a card
+ * claim paid out in the same verifikat).
  *
  * link_invoice_to_voucher reads invoice_voucher_books_sale() on the bank_debit
  * side; the candidate search and the validator read its TypeScript twin,
@@ -38,6 +39,15 @@ const CASES: ReadonlyArray<[label: string, rows: Row[], lineAccounts: string[], 
   ['a sale next to a withdrawal from the bank', [['2013', 1750, 0], ['3001', 0, 1000], ['2611', 0, 250], ['1930', 0, 500]], [], false],
   ['a sale next to a withdrawal, on the line account', [['2013', 1500, 0], ['1680', 0, 1000], ['1920', 0, 500]], ['1680'], false],
   ['a 2013 debit next to a 19xx debit (no 19xx credit)', [['2013', 500, 0], ['1930', 750, 0], ['3001', 0, 1000], ['2611', 0, 250]], [], true],
+  // The claim on a card acquirer (1686, 1580 in BAS 2025; 20261206220000).
+  ['a card sale on 1686', [['1686', 1250, 0], ['3001', 0, 1000], ['2611', 0, 250]], [], true],
+  ['a card sale on 1580', [['1580', 1250, 0], ['3001', 0, 1000], ['2611', 0, 250]], [], true],
+  ['a card sale with its fee credited to 1686 (no payout)', [['1686', 1250, 0], ['3001', 0, 1000], ['2611', 0, 250], ['6570', 30, 0], ['1686', 0, 30]], [], true],
+  ['the card sale and its payout in one verifikat', [['1686', 1250, 0], ['3001', 0, 1000], ['2611', 0, 250], ['1930', 1220, 0], ['6570', 30, 0], ['1686', 0, 1250]], [], false],
+  ['the same on 1580', [['1580', 1250, 0], ['3001', 0, 1000], ['2611', 0, 250], ['1930', 1220, 0], ['6570', 30, 0], ['1580', 0, 1250]], [], false],
+  ['a sale next to a card payout to the owner', [['2013', 2500, 0], ['3001', 0, 1000], ['2611', 0, 250], ['1686', 0, 1250]], [], false],
+  ['a sale paid to the bank next to a card payout', [['1930', 2500, 0], ['3001', 0, 1000], ['2611', 0, 250], ['1686', 0, 1250]], [], false],
+  ['a card payout alone', [['1930', 1250, 0], ['1686', 0, 1250]], [], false],
   ['a revenue debit only', [['1930', 100, 0], ['3001', 100, 0], ['2018', 0, 200]], [], false],
   ['a zero revenue credit', [['1930', 100, 0], ['3001', 0, 0], ['2018', 0, 100]], [], false],
   ['amounts as strings', [['1930', '1250.00', '0.00'], ['3001', '0.00', '1250.00']], [], true],

@@ -64,3 +64,14 @@ export const SE_BAS_ACCOUNT_ROLES: Readonly<Record<AccountRole, string>> = Objec
   /** 1686 Fordringar för kontokort och kuponger. */
   payment_provider_balance: '1686',
 })
+
+/**
+ * The account a role sat on in BAS 2025 where BAS 2026 moved it. A ledger
+ * kept on the earlier chart, or moved in from another system, still carries
+ * the role there, so a reader that judges booked lines by what they mean
+ * reads this account beside the role's own. Nothing is booked on it.
+ */
+export const SE_BAS_2025_ROLE_ACCOUNTS: Readonly<Partial<Record<AccountRole, string>>> = Object.freeze({
+  /** 1580 Fordringar för kontokort och kuponger: 1686 from BAS 2026. */
+  payment_provider_balance: '1580',
+})

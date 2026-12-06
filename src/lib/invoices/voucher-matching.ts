@@ -15,7 +15,9 @@
  *     class 19: 1910/1920/1930/1940…) IS the payment the user already booked;
  *     linking just marks the invoice paid without a duplicate entry. A
  *     payment the owner received privately is debited to 2013 instead and
- *     settles the same way (settlesOnAccount, crm#1580). That verifikat
+ *     settles the same way (settlesOnAccount, crm#1580), as does a card sale
+ *     booked on the claim on the card acquirer (1686, or 1580 in a BAS 2025
+ *     ledger) when the card was charged. That verifikat
  *     must book the invoice's sale or receivable, never a private withdrawal
  *     or an owner's deposit (voucherBooksSale, #146).
  *

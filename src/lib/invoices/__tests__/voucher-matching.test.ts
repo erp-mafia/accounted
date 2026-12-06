@@ -287,6 +287,79 @@ describe('validateVoucherForInvoiceLink', () => {
     expect(result).toEqual({ ok: false, code: 'LINK_VOUCHER_NO_SALE' })
   })
 
+  it.each(['1686', '1580'])('cash method: accepts a card sale booked on the claim on the card acquirer (Dr %s)', async (account) => {
+    // Under kontantmetoden a card sale is booked when the card is charged,
+    // Dr 1686 (1580 in a BAS 2025 ledger) / Cr 30xx + 26xx: the customer has
+    // paid, so that verifikat is the invoice's payment.
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: BANK_DEBIT_ROW }) // invoice_settlement_side
+    enqueue({ data: bankDebitVoucher() })
+    enqueue({
+      data: [
+        { account_number: account, debit_amount: 1000, credit_amount: 0, currency: 'SEK' },
+        { account_number: '3001', debit_amount: 0, credit_amount: 800, currency: 'SEK' },
+        { account_number: '2611', debit_amount: 0, credit_amount: 200, currency: 'SEK' },
+      ],
+    })
+    enqueue({ data: [] }) // invoice_payments
+    enqueue({ data: [] }) // already-linked lookup
+    const result = await validateVoucherForInvoiceLink(supabase as never, 'company-1', setup() as never, 'je-1')
+    expect(result).toMatchObject({ ok: true, arCreditAmount: 1000, paymentAmount: 1000, isFullyPaid: true })
+    expect(findCalls('invoice_items', 'select')).toEqual([])
+  })
+
+  it('cash method: refuses the card acquirer\'s payout (Dr 1930 / Cr 1686) as the payment', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: BANK_DEBIT_ROW }) // invoice_settlement_side
+    enqueue({ data: bankDebitVoucher() })
+    enqueue({
+      data: [
+        { account_number: '1930', debit_amount: 1000, credit_amount: 0, currency: 'SEK' },
+        { account_number: '1686', debit_amount: 0, credit_amount: 1000, currency: 'SEK' },
+      ],
+    })
+    enqueue({ data: [] }) // invoice_items: no line account
+    const result = await validateVoucherForInvoiceLink(supabase as never, 'company-1', setup() as never, 'je-1')
+    expect(result).toEqual({ ok: false, code: 'LINK_VOUCHER_NO_SALE' })
+  })
+
+  it('cash method: refuses a verifikat that books the card sale and its payout together, even with a stated share', async () => {
+    // Dr 1686 and Dr 1930 are the same money: summed they would read 2 470 and
+    // leave capacity to mark a second invoice paid whose sale was never booked.
+    const lines = [
+      { account_number: '1686', debit_amount: 1250, credit_amount: 0, currency: 'SEK' },
+      { account_number: '3001', debit_amount: 0, credit_amount: 1000, currency: 'SEK' },
+      { account_number: '2611', debit_amount: 0, credit_amount: 250, currency: 'SEK' },
+      { account_number: '1930', debit_amount: 1220, credit_amount: 0, currency: 'SEK' },
+      { account_number: '6570', debit_amount: 30, credit_amount: 0, currency: 'SEK' },
+      { account_number: '1686', debit_amount: 0, credit_amount: 1250, currency: 'SEK' },
+    ]
+    const invoice = makeInvoice({ remaining_amount: 1250, total: 1250, currency: 'SEK' })
+    for (const share of [null, 1250]) {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: BANK_DEBIT_ROW }) // invoice_settlement_side
+      enqueue({ data: bankDebitVoucher() })
+      enqueue({ data: lines })
+      enqueue({ data: [] }) // invoice_items: no line account
+      const result = await validateVoucherForInvoiceLink(supabase as never, 'company-1', invoice as never, 'je-1', share)
+      expect(result).toEqual({ ok: false, code: 'LINK_VOUCHER_NO_SALE' })
+    }
+  })
+
+  it('cash method: refuses a sale debited to another 168x receivable', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: BANK_DEBIT_ROW }) // invoice_settlement_side
+    enqueue({ data: bankDebitVoucher() })
+    enqueue({
+      data: [
+        { account_number: '1685', debit_amount: 1000, credit_amount: 0, currency: 'SEK' },
+        { account_number: '3001', debit_amount: 0, credit_amount: 1000, currency: 'SEK' },
+      ],
+    })
+    const result = await validateVoucherForInvoiceLink(supabase as never, 'company-1', setup() as never, 'je-1')
+    expect(result).toEqual({ ok: false, code: 'LINK_VOUCHER_NO_AR_CREDIT' })
+  })
+
   it('cash method: refuses a sale next to a withdrawal from the bank (the 2013 debit is not the customer\'s)', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: BANK_DEBIT_ROW }) // invoice_settlement_side
@@ -722,6 +795,61 @@ describe('findMatchingVouchersForInvoice', () => {
     const result = await findMatchingVouchersForInvoice(supabase as never, 'company-1', invoice as never)
 
     expect(result.map((c) => c.journal_entry_id)).toEqual(['je-sale'])
+  })
+
+  it('cash method: offers the card sale, never a verifikat that also pays the card claim out', async () => {
+    // The samlingsverifikat books the sale and its payout together: its 1686
+    // and 1930 debits are the same money, so it is no invoice's payment.
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    const invoice = makeInvoice({
+      remaining_amount: 1250,
+      total: 1250,
+      currency: 'SEK',
+      due_date: '2026-05-01',
+      invoice_number: 'F-1',
+    })
+    const voucherRow = (id: string, number: number) => ({
+      id,
+      voucher_series: 'A',
+      voucher_number: number,
+      entry_date: '2026-05-01',
+      description: 'Kortförsäljning',
+      status: 'posted',
+      source_type: 'manual',
+      fiscal_period_id: 'fp-1',
+      company_id: 'company-1',
+    })
+    enqueue({ data: BANK_DEBIT_ROW }) // invoice_settlement_side
+    enqueueVouchers(enqueue, [
+      { ...voucherRow('je-card', 7), journal_entry_lines: [
+        { id: 'l1', account_number: '1686', debit_amount: 1250, credit_amount: 0, currency: 'SEK' },
+      ] },
+      { ...voucherRow('je-both', 8), journal_entry_lines: [
+        { id: 'l2', account_number: '1686', debit_amount: 1250, credit_amount: 0, currency: 'SEK' },
+        { id: 'l2c', account_number: '1930', debit_amount: 1220, credit_amount: 0, currency: 'SEK' },
+      ] },
+    ])
+    // Every line of the candidates (vouchersBookingSale).
+    enqueue({
+      data: [
+        { id: 'l1', journal_entry_id: 'je-card', account_number: '1686', debit_amount: 1250, credit_amount: 0 },
+        { id: 'l1b', journal_entry_id: 'je-card', account_number: '3001', debit_amount: 0, credit_amount: 1000 },
+        { id: 'l1c', journal_entry_id: 'je-card', account_number: '2611', debit_amount: 0, credit_amount: 250 },
+        { id: 'l2', journal_entry_id: 'je-both', account_number: '1686', debit_amount: 1250, credit_amount: 0 },
+        { id: 'l2b', journal_entry_id: 'je-both', account_number: '3001', debit_amount: 0, credit_amount: 1000 },
+        { id: 'l2d', journal_entry_id: 'je-both', account_number: '2611', debit_amount: 0, credit_amount: 250 },
+        { id: 'l2c', journal_entry_id: 'je-both', account_number: '1930', debit_amount: 1220, credit_amount: 0 },
+        { id: 'l2e', journal_entry_id: 'je-both', account_number: '6570', debit_amount: 30, credit_amount: 0 },
+        { id: 'l2f', journal_entry_id: 'je-both', account_number: '1686', debit_amount: 0, credit_amount: 1250 },
+      ],
+    })
+    enqueue({ data: [] }) // invoice_items: no line account
+    enqueue({ data: [] }) // invoice_payments already-linked lookup
+    enqueue({ data: [] }) // fiscal_periods lock lookup
+
+    const result = await findMatchingVouchersForInvoice(supabase as never, 'company-1', invoice as never)
+
+    expect(result.map((c) => c.journal_entry_id)).toEqual(['je-card'])
   })
 
   it('cash method: offers nothing when the sale guard cannot read the lines', async () => {
