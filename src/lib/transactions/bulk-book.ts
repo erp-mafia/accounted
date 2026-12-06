@@ -96,6 +96,7 @@ import {
   detectBookingDuplicate,
   type BookedDuplicateCandidate,
 } from '@/lib/transactions/booking-duplicate-detection'
+import { bookingTargetOf } from '@/lib/transactions/booking-target'
 import { bankLegConsumedMessage } from '@/lib/transactions/voucher-bank-leg'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { getBASReference } from '@/lib/bookkeeping/bas-reference'
@@ -160,6 +161,7 @@ type SelectedTx = Pick<
   | 'bank_connection_id'
   | 'provider_transaction_id'
   | 'bank_file_import_id'
+  | 'balance_after'
 > & { is_ignored?: boolean | null; transaction_voucher_links?: Array<{ journal_entry_id: string }> | null }
 
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
@@ -183,7 +185,7 @@ export async function bulkBookTransactions(
   // the amounts, every branch the currencies.
   const { data: txs, error: txError } = await supabase
     .from('transactions')
-    .select('id, amount, currency, description, merchant_name, original_description, date, amount_sek, exchange_rate, cash_account_id, journal_entry_id, is_ignored, external_id, import_source, bank_connection_id, provider_transaction_id, bank_file_import_id, transaction_voucher_links(journal_entry_id)')
+    .select('id, amount, currency, description, merchant_name, original_description, date, amount_sek, exchange_rate, cash_account_id, journal_entry_id, is_ignored, external_id, import_source, bank_connection_id, provider_transaction_id, bank_file_import_id, balance_after, transaction_voucher_links(journal_entry_id)')
     .in('id', body.tx_ids)
     .eq('company_id', companyId)
 
@@ -1087,7 +1089,7 @@ export type BulkBookDuplicateTx = Pick<
   'id' | 'amount' | 'currency' | 'date' | 'amount_sek' | 'exchange_rate' | 'cash_account_id'
 > &
   /** Provider identity: optional, a row without it is compared on content only. */
-  Partial<Pick<Transaction, 'external_id' | 'import_source' | 'bank_connection_id' | 'provider_transaction_id' | 'bank_file_import_id'>>
+  Partial<Pick<Transaction, 'external_id' | 'import_source' | 'bank_connection_id' | 'provider_transaction_id' | 'bank_file_import_id' | 'balance_after'>>
 
 export type BulkBookDuplicateGuardResult =
   /** verdicts: how the guard let each row through, for its decision's checks (empty on a dry-run force). */
@@ -1133,27 +1135,10 @@ export async function runBulkBookDuplicateGuard(
     excludeJournalEntryIds: opts.existingJournalEntryId ? [opts.existingJournalEntryId] : [],
   }
   const detectForTx = (tx: BulkBookDuplicateTx) =>
-    detectBookingDuplicate(
-      supabase,
-      companyId,
-      {
-        id: tx.id,
-        date: tx.date,
-        amount: tx.amount,
-        currency: tx.currency ?? null,
-        amount_sek: tx.amount_sek ?? null,
-        exchange_rate: tx.exchange_rate ?? null,
-        cash_account_id: tx.cash_account_id ?? null,
-        // Two entries of one feed the ids tell apart are never twins
-        // (crm#1271; crm#1312: a second Swish batch of the same price).
-        external_id: tx.external_id ?? null,
-        import_source: tx.import_source ?? null,
-        bank_connection_id: tx.bank_connection_id ?? null,
-        provider_transaction_id: tx.provider_transaction_id ?? null,
-        bank_file_import_id: tx.bank_file_import_id ?? null,
-      },
-      exclusions,
-    )
+    // Two entries of one feed the ids tell apart, or two rows the bank's
+    // balances after them tell apart, are never twins (crm#1271; crm#1312: a
+    // second Swish batch of the same price).
+    detectBookingDuplicate(supabase, companyId, bookingTargetOf(tx), exclusions)
   const verdicts = new Map<string, DuplicateVerdict>()
   if (!opts.force) {
     for (const txId of opts.txIds) {

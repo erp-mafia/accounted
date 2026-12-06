@@ -864,12 +864,13 @@ describe('POST /api/transactions/bulk-book: duplicate guard', () => {
     )
   })
 
-  it('passes each row\'s provider identity, so two Stripe bookings with different ids never pair (crm#1271)', async () => {
+  it('passes each row\'s provider identity and bank balance, so two Stripe bookings with different ids never pair (crm#1271)', async () => {
     const STRIPE_TXS = SEK_TXS.map((tx, i) => ({
       ...tx,
       external_id: `stripe_acct_A_txn_${i}_fee`,
       import_source: 'stripe',
       bank_connection_id: null,
+      balance_after: 10_000 + i,
     }))
     enqueue({ data: STRIPE_TXS, error: null })
     enqueue({
@@ -895,6 +896,7 @@ describe('POST /api/transactions/bulk-book: duplicate guard', () => {
         external_id: 'stripe_acct_A_txn_1_fee',
         import_source: 'stripe',
         bank_connection_id: null,
+        balance_after: 10_001,
       }),
       expect.anything(),
     )

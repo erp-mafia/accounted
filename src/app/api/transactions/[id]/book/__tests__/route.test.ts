@@ -1225,10 +1225,11 @@ describe('POST /api/transactions/[id]/book', () => {
     expect(mockAppendProcessingHistory).not.toHaveBeenCalled()
   })
 
-  it('hands the row\'s provider identity to the duplicate detector (crm#1271)', async () => {
+  it('hands the row\'s provider identity and bank balance to the duplicate detector (crm#1271)', async () => {
     const tx = makeTransaction({
       id: 'tx-1', amount: -500, journal_entry_id: null,
       external_id: 'stripe_acct_A_txn_1_fee', import_source: 'stripe', bank_connection_id: null,
+      balance_after: 10_000,
     })
     enqueue({ data: tx, error: null }) // fetch
     mockDetectDup.mockResolvedValue({
@@ -1251,6 +1252,7 @@ describe('POST /api/transactions/[id]/book', () => {
         external_id: 'stripe_acct_A_txn_1_fee',
         import_source: 'stripe',
         bank_connection_id: null,
+        balance_after: 10_000,
       }),
       // No same-batch exclusions on a single booking.
       undefined,

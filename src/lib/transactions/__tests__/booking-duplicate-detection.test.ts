@@ -7,6 +7,8 @@
  */
 import { describe, it, expect, beforeEach } from 'vitest'
 import {
+  balancesProveDistinctMovements,
+  type BalanceRow,
   detectBookedDuplicateTransaction,
   detectLedgerDuplicateVoucher,
   detectBookingDuplicate,
@@ -33,6 +35,8 @@ type TxRow = {
   bank_connection_id?: string | null
   provider_transaction_id?: string | null
   bank_file_import_id?: string | null
+  /** The balance the bank reports after the row (absent in most fixtures). */
+  balance_after?: number | string | null
 }
 type JeRow = { voucher_series: string | null; voucher_number: number | null; entry_date: string | null }
 /** What readPhysicalKeys reads to tell two rows of one bank account from two accounts. */
@@ -53,6 +57,8 @@ function txChain(data: TxRow[]) {
   c.neq = () => c
   c.gte = () => c
   c.lte = () => c
+  // The balance check's read of the rows of a day (balancesTellApart).
+  c.in = () => c
   c.order = () => c
   c.limit = () => Promise.resolve({ data, error: null })
   return c
@@ -506,6 +512,7 @@ type LedgerTxLink = {
   import_source?: string | null
   bank_connection_id?: string | null
   provider_transaction_id?: string | null
+  balance_after?: number | string | null
 }
 
 function makeLedgerSupabase(opts: {
@@ -1475,5 +1482,261 @@ describe('a bank-row verifikat whose link has not landed: detectLedgerDuplicateV
     const supabase = makeLedgerSupabase({ ledgerAccount: '1930', lines: [feeVoucher('fee-gone')] })
     const result = await detectLedgerDuplicateVoucher(supabase, COMPANY, feeTarget)
     expect(result?.journal_entry_id).toBe('je-fee-a')
+  })
+})
+
+// ── The bank's balance after each row ────────────────────────────────────────
+// One booking at the bank has one balance after it, whichever channel stored
+// the row. Two rows of one account the ids cannot tell apart (two identical
+// payments of one day in one feed, a row of the old bank provider and one of
+// the new) were called twins on amount and date alone although the bank's
+// balances after them differ. A copy of one booking carries the same balance,
+// or none, and is still flagged.
+
+describe('balancesProveDistinctMovements', () => {
+  const row = (id: string, balance: number | string | null, over: Partial<BalanceRow> = {}): BalanceRow => ({
+    id, date: '2026-11-20', cash_account_id: 'ca-bank', balance_after: balance, ...over,
+  })
+
+  it('is true only when both rows carry a balance after them alone and the two differ', () => {
+    const a = row('a', 10_000)
+    const b = row('b', 10_249)
+    expect(balancesProveDistinctMovements(a, b, [a, b])).toBe(true)
+    expect(balancesProveDistinctMovements(a, row('b', '10000.00'), [])).toBe(false)
+    expect(balancesProveDistinctMovements(a, row('b', 10_000.004), [])).toBe(false)
+    expect(balancesProveDistinctMovements(a, row('b', null), [])).toBe(false)
+    expect(balancesProveDistinctMovements(a, { id: 'b', date: '2026-11-20', cash_account_id: 'ca-bank' }, [])).toBe(false)
+    expect(balancesProveDistinctMovements(a, row('b', 'n/a'), [])).toBe(false)
+  })
+
+  it("never proves anything with a day's closing balance: another row of the day carries the same balance", () => {
+    const feedRow = row('feed', 10_000)
+    const fileRow = row('file', 10_249)
+    // Another booking of the feed's day, reported with the same day balance.
+    const dayMate = row('feed-2', 10_000)
+    expect(balancesProveDistinctMovements(feedRow, fileRow, [feedRow, fileRow, dayMate])).toBe(false)
+    expect(balancesProveDistinctMovements(fileRow, feedRow, [feedRow, fileRow, dayMate])).toBe(false)
+  })
+
+  it('reads the day across channels: the closing balance on the last row of a bank file counts', () => {
+    const feedRow = row('feed', 10_000)
+    const fileRow = row('file', 10_249)
+    const fileLastOfDay = row('file-last', '10000.00')
+    expect(balancesProveDistinctMovements(feedRow, fileRow, [fileLastOfDay])).toBe(false)
+  })
+
+  it('reads only the same account and day: an equal balance elsewhere proves nothing either way', () => {
+    const a = row('a', 10_000)
+    const b = row('b', 10_249)
+    const otherAccount = row('x', 10_000, { cash_account_id: 'ca-other' })
+    const otherDay = row('y', 10_000, { date: '2026-11-19' })
+    expect(balancesProveDistinctMovements(a, b, [otherAccount, otherDay])).toBe(true)
+  })
+
+  it('cannot judge a row without a cash account', () => {
+    expect(balancesProveDistinctMovements(row('a', 10_000, { cash_account_id: null }), row('b', 10_249), [])).toBe(false)
+  })
+})
+
+const BANK_FEED = { import_source: 'enable_banking', bank_connection_id: 'bc-1' }
+const cardTarget = (over: Record<string, unknown> = {}) => ({
+  id: 'self',
+  date: '2026-11-20',
+  amount: -249,
+  currency: 'SEK',
+  cash_account_id: 'ca-bank',
+  // Content-derived ids of one day: the ids alone cannot tell the rows apart.
+  external_id: 'eb_SE00_2026-11-20_-24900_1',
+  balance_after: 10_000,
+  ...BANK_FEED,
+  ...over,
+})
+const bookedCard = (over: Partial<TxRow> = {}): TxRow => ({
+  id: 'sib-card',
+  date: '2026-11-20',
+  amount: -249,
+  description: 'KORTKOP BUTIK',
+  cash_account_id: 'ca-bank',
+  journal_entry_id: 'je-card',
+  external_id: 'eb_SE00_2026-11-20_-24900_0',
+  balance_after: 10_249,
+  ...BANK_FEED,
+  ...over,
+})
+
+describe('bank balance: detectBookedDuplicateTransaction', () => {
+  it('does NOT flag the second of two identical payments of one day: the balances after them differ', async () => {
+    const supabase = makeSupabase([bookedCard()])
+    expect(await detectBookedDuplicateTransaction(supabase, COMPANY, cardTarget())).toBeNull()
+  })
+
+  it('still flags a copy of one booking: same day, same amount, same balance after', async () => {
+    const supabase = makeSupabase([bookedCard({ balance_after: 10_000 })])
+    const result = await detectBookedDuplicateTransaction(supabase, COMPANY, cardTarget())
+    expect(result?.transaction_id).toBe('sib-card')
+  })
+
+  it("does NOT flag the old bank provider's row of another booking days apart (a provider switch)", async () => {
+    const supabase = makeSupabase([bookedCard({ date: '2026-11-18', balance_after: 12_700 })])
+    const result = await detectBookedDuplicateTransaction(
+      supabase,
+      COMPANY,
+      cardTarget({ import_source: 'open_payments', external_id: 'op_row_77' }),
+    )
+    expect(result).toBeNull()
+  })
+
+  it('still flags the same booking from a bank file on top of the feed: same balance, other text', async () => {
+    const supabase = makeSupabase([
+      bookedCard({
+        import_source: 'csv_generic_csv', bank_connection_id: null, external_id: 'generic_csv_aaaa',
+        description: 'Kortköp 2026-11-19 BUTIK', balance_after: '10000.00',
+      }),
+    ])
+    const result = await detectBookedDuplicateTransaction(supabase, COMPANY, cardTarget())
+    expect(result?.transaction_id).toBe('sib-card')
+  })
+
+  it('still flags a twin without a balance (a hand-entered row): content decides as before', async () => {
+    const supabase = makeSupabase([
+      bookedCard({ import_source: 'mcp', bank_connection_id: null, external_id: null, balance_after: null }),
+    ])
+    const result = await detectBookedDuplicateTransaction(supabase, COMPANY, cardTarget())
+    expect(result?.transaction_id).toBe('sib-card')
+  })
+
+  it('still flags when the target carries no balance (a door that omits it)', async () => {
+    const supabase = makeSupabase([bookedCard()])
+    const result = await detectBookedDuplicateTransaction(supabase, COMPANY, cardTarget({ balance_after: undefined }))
+    expect(result?.transaction_id).toBe('sib-card')
+  })
+
+  // A bank feed that reports the day's closing balance on every row of the
+  // day, under a bank file of the same account with a balance per row: one
+  // booking carries two different balances there.
+  const dayBalanceFeed = { import_source: 'open_payments', bank_connection_id: 'bc-2', external_id: 'op_row_77' }
+  const fileCopy = (over: Partial<TxRow> = {}) =>
+    bookedCard({
+      import_source: 'csv_nordea_business', bank_connection_id: null, external_id: 'nordea_x', bank_file_import_id: 'file-1',
+      description: 'Kortköp BUTIK', balance_after: 10_249, ...over,
+    })
+
+  it("still flags the bank file's copy of a feed row that carries the day's closing balance", async () => {
+    // Another booking of the same day in the feed, with the same day balance.
+    const dayMate: TxRow = {
+      id: 'feed-2', date: '2026-11-20', amount: -1_000, description: 'Annan betalning', cash_account_id: 'ca-bank',
+      journal_entry_id: null, is_booked: false, ...dayBalanceFeed, external_id: 'op_row_78', balance_after: 10_000,
+    }
+    const supabase = makeSupabase([fileCopy(), dayMate])
+    const result = await detectBookedDuplicateTransaction(supabase, COMPANY, cardTarget(dayBalanceFeed))
+    expect(result?.transaction_id).toBe('sib-card')
+  })
+
+  it("still flags it when the feed's other rows of the day were dropped as the file's copies", async () => {
+    // The file's last row of the day carries the closing balance the feed row shows.
+    const fileLastOfDay: TxRow = {
+      id: 'file-last', date: '2026-11-20', amount: -1_000, description: 'Annan betalning', cash_account_id: 'ca-bank',
+      journal_entry_id: 'je-other', import_source: 'csv_nordea_business', bank_connection_id: null,
+      external_id: 'nordea_y', bank_file_import_id: 'file-1', balance_after: '10000.00',
+    }
+    const supabase = makeSupabase([fileCopy(), fileLastOfDay])
+    const result = await detectBookedDuplicateTransaction(supabase, COMPANY, cardTarget(dayBalanceFeed))
+    expect(result?.transaction_id).toBe('sib-card')
+  })
+
+  it("still flags a pair when the day's rows cannot be read: content decides as before", async () => {
+    const base = makeSupabase([bookedCard()]) as unknown as { from: (table: string) => Record<string, unknown> }
+    const supabase = {
+      from: (table: string) => {
+        const chain = base.from(table)
+        if (table === 'transactions') chain.in = () => { throw new Error('statement timeout') }
+        return chain
+      },
+    } as never
+    const result = await detectBookedDuplicateTransaction(supabase, COMPANY, cardTarget())
+    expect(result?.transaction_id).toBe('sib-card')
+  })
+})
+
+describe('bank balance: detectLedgerDuplicateVoucher', () => {
+  const cardLeg = () =>
+    jel({
+      account_number: '1930',
+      debit_amount: 0,
+      credit_amount: 249,
+      journal_entry: {
+        id: 'je-card', entry_date: '2026-11-13', description: 'Kortköp',
+        voucher_series: 'A', voucher_number: 810, status: 'posted', source_type: 'bank_transaction',
+      },
+    })
+  const linkedCard = (over: Partial<LedgerTxLink> = {}): LedgerTxLink => ({
+    id: 'sib-card', date: '2026-11-13', amount: -249, currency: 'SEK', cash_account_id: 'ca-bank',
+    journal_entry_id: 'je-card', external_id: 'eb_SE00_2026-11-13_-24900_0', balance_after: 14_310,
+    ...BANK_FEED, ...over,
+  })
+  const switchedTarget = () => cardTarget({ import_source: 'open_payments', external_id: 'op_row_77' })
+
+  it("excludes a verifikat linked to the old provider's row of another booking (reconciled, not a twin)", async () => {
+    const supabase = makeLedgerSupabase({ ledgerAccount: '1930', lines: [cardLeg()], txLinks: [linkedCard()] })
+    expect(await detectLedgerDuplicateVoucher(supabase, COMPANY, switchedTarget())).toBeNull()
+  })
+
+  it('still returns the linked twin when its row carries the same balance after (one booking, two providers)', async () => {
+    const supabase = makeLedgerSupabase({
+      ledgerAccount: '1930', lines: [cardLeg()], txLinks: [linkedCard({ balance_after: 10_000 })],
+    })
+    const result = await detectLedgerDuplicateVoucher(supabase, COMPANY, switchedTarget())
+    expect(result?.journal_entry_id).toBe('je-card')
+    expect(result?.transaction_id).toBe('sib-card')
+  })
+
+  it('still returns the linked twin when the linked row has no balance', async () => {
+    const supabase = makeLedgerSupabase({
+      ledgerAccount: '1930', lines: [cardLeg()], txLinks: [linkedCard({ balance_after: null })],
+    })
+    const result = await detectLedgerDuplicateVoucher(supabase, COMPANY, switchedTarget())
+    expect(result?.transaction_id).toBe('sib-card')
+  })
+
+  it("still returns the linked twin when this row's balance is the day's closing balance", async () => {
+    // The linked row is the bank file's copy with its own balance; the feed's
+    // other row of the day shares this row's balance.
+    const supabase = makeLedgerSupabase({
+      ledgerAccount: '1930', lines: [cardLeg()],
+      txLinks: [
+        linkedCard({ date: '2026-11-20', import_source: 'csv_nordea_business', bank_connection_id: null, external_id: 'nordea_x', balance_after: 10_249 }),
+        { id: 'feed-2', date: '2026-11-20', amount: -1_000, currency: 'SEK', cash_account_id: 'ca-bank', journal_entry_id: 'je-other', balance_after: 10_000 },
+      ],
+    })
+    const result = await detectLedgerDuplicateVoucher(supabase, COMPANY, switchedTarget())
+    expect(result?.journal_entry_id).toBe('je-card')
+    expect(result?.transaction_id).toBe('sib-card')
+  })
+})
+
+describe('bank balance: detectBookingDuplicate (orchestrator)', () => {
+  it('clears the provider-switch shape end to end: neither the sibling nor its verifikat is a twin', async () => {
+    const booked = bookedCard({ date: '2026-11-18', balance_after: 12_700 })
+    const supabase = makeLedgerSupabase({
+      ledgerAccount: '1930',
+      transactionRows: [booked],
+      lines: [jel({
+        account_number: '1930', debit_amount: 0, credit_amount: 249,
+        journal_entry: {
+          id: 'je-card', entry_date: '2026-11-18', description: 'Kortköp',
+          voucher_series: 'A', voucher_number: 811, status: 'posted', source_type: 'bank_transaction', source_id: 'sib-card',
+        },
+      })],
+    })
+    const target = cardTarget({ import_source: 'open_payments', external_id: 'op_row_77' })
+    expect(await detectBookingDuplicate(supabase, COMPANY, target)).toBeNull()
+  })
+
+  it('still flags the same booking stored by both providers: same balance after', async () => {
+    const booked = bookedCard({ date: '2026-11-18', balance_after: 10_000 })
+    const supabase = makeLedgerSupabase({ ledgerAccount: '1930', transactionRows: [booked] })
+    const target = cardTarget({ import_source: 'open_payments', external_id: 'op_row_77' })
+    const result = await detectBookingDuplicate(supabase, COMPANY, target)
+    expect(result?.transaction_id).toBe('sib-card')
   })
 })
