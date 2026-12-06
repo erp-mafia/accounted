@@ -32,6 +32,7 @@ function plan(ids: string, peppolPlanned?: string) {
     createMockRequest('/api/invoices/send-plan', {
       searchParams: { ids, ...(peppolPlanned !== undefined ? { peppol_planned: peppolPlanned } : {}) },
     }),
+    { params: Promise.resolve({}) },
   )
 }
 
