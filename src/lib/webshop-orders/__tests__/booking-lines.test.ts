@@ -4,6 +4,8 @@ import {
   buildOrderBookingLines,
   fallbackVatBreakdown,
   orderBookingDescription,
+  orderDialogVoucherSeries,
+  rememberPaymentAccount,
   resolveBookingWarnings,
   resolvePaymentAccount,
   DEFAULT_PAYMENT_ACCOUNT,
@@ -99,6 +101,63 @@ describe('resolvePaymentAccount', () => {
 
   it('defaults to BAS 1686, the card/PSP receivable, not the 1680 parent', () => {
     expect(DEFAULT_PAYMENT_ACCOUNT).toBe('1686')
+  })
+})
+
+describe('orderDialogVoucherSeries', () => {
+  const withSeries: Pick<WebshopStoreSettings, 'payment_method_account_map'> = {
+    payment_method_account_map: {
+      swish: { mode: 'book', account: '1930', voucher_series: 'S' },
+      kco: { mode: 'book', account: '1515' },
+      bacs: { mode: 'invoice' },
+    },
+  }
+  const order = (payment_method: string | null, journal_entry_id: string | null = null) => ({
+    payment_method,
+    journal_entry_id,
+  })
+
+  it("opens an order never booked on its store's series for the payment method", () => {
+    expect(orderDialogVoucherSeries(order('swish'), withSeries)).toBe('S')
+  })
+
+  it("leaves the company's series when the store names none, the method is Faktureras or unmapped, or there are no settings", () => {
+    expect(orderDialogVoucherSeries(order('kco'), withSeries)).toBeUndefined()
+    expect(orderDialogVoucherSeries(order('bacs'), withSeries)).toBeUndefined()
+    expect(orderDialogVoucherSeries(order('stripe'), withSeries)).toBeUndefined()
+    expect(orderDialogVoucherSeries(order(null), withSeries)).toBeUndefined()
+    expect(orderDialogVoucherSeries(order('swish'), null)).toBeUndefined()
+  })
+
+  it("never names the store's series for an order a storno released: it books again in the reversed verifikat's series", () => {
+    expect(orderDialogVoucherSeries(order('swish', 'je-reversed'), withSeries)).toBeUndefined()
+  })
+})
+
+describe('rememberPaymentAccount', () => {
+  it("keeps the method's series when Kom ihåg konto saves a new account", () => {
+    const map = {
+      swish: { mode: 'book' as const, account: '1930', voucher_series: 'S' },
+      kco: { mode: 'book' as const, account: '1515', voucher_series: 'K' },
+    }
+    expect(rememberPaymentAccount(map, 'swish', '1940')).toEqual({
+      swish: { mode: 'book', account: '1940', voucher_series: 'S' },
+      kco: { mode: 'book', account: '1515', voucher_series: 'K' },
+    })
+    // The map it was given is not changed.
+    expect(map.swish.account).toBe('1930')
+  })
+
+  it('makes a Faktureras or unmapped method a plain book policy, and starts a map when the store has none', () => {
+    expect(rememberPaymentAccount(settings.payment_method_account_map, 'bacs', '1580').bacs).toEqual({
+      mode: 'book',
+      account: '1580',
+    })
+    expect(rememberPaymentAccount(settings.payment_method_account_map, 'stripe', '1686').stripe).toEqual({
+      mode: 'book',
+      account: '1686',
+    })
+    expect(rememberPaymentAccount(undefined, 'swish', '1930')).toEqual({ swish: { mode: 'book', account: '1930' } })
   })
 })
 

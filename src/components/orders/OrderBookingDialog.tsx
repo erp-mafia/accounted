@@ -19,6 +19,8 @@ import { useToast } from '@/components/ui/use-toast'
 import JournalEntryForm, { type FormLine } from '@/components/bookkeeping/JournalEntryForm'
 import {
   buildOrderBooking,
+  orderDialogVoucherSeries,
+  rememberPaymentAccount,
   resolveBookingWarnings,
   resolvePaymentAccount,
 } from '@/lib/webshop-orders/booking-lines'
@@ -65,6 +67,9 @@ export default function OrderBookingDialog({
     () => resolvePaymentAccount(order, storeSettings),
     [order, storeSettings],
   )
+  // The store's series for the payment method, as the bulk sweep, the day
+  // booking and the kontantfaktura take it; undefined keeps the company's.
+  const storeSeries = orderDialogVoucherSeries(order, storeSettings)
   const [paymentAccount, setPaymentAccount] = useState(resolved.account)
   const [remember, setRemember] = useState(false)
   // The verifikat of a booking whose orderunderlag could not be archived.
@@ -108,10 +113,12 @@ export default function OrderBookingDialog({
 
   async function persistMapping() {
     if (!order.payment_method) return
-    const map = {
-      ...(storeSettings?.payment_method_account_map ?? {}),
-      [order.payment_method]: { mode: 'book' as const, account: paymentAccount },
-    }
+    // The method's series stays: the PUT replaces the whole map.
+    const map = rememberPaymentAccount(
+      storeSettings?.payment_method_account_map,
+      order.payment_method,
+      paymentAccount,
+    )
     try {
       const res = await fetch('/api/webshop-orders/settings', {
         method: 'PUT',
@@ -296,6 +303,7 @@ export default function OrderBookingDialog({
                 bare
                 initialLines={initialLines}
                 initialDate={order.paid_date ?? order.order_date}
+                initialVoucherSeries={storeSeries}
                 initialDescription={
                   isRefund
                     ? `Återbetalning order ${order.order_number}`

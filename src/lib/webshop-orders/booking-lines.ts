@@ -5,6 +5,7 @@ import { roundOre as round } from '@/lib/money'
 import type {
   CreateJournalEntryLineInput,
   WebshopOrder,
+  WebshopPaymentMethodPolicy,
   WebshopStoreSettings,
   WebshopVatBreakdownLine,
 } from '@/types'
@@ -147,6 +148,43 @@ export function resolvePaymentAccount(
     mapped: true,
     voucherSeries: isVoucherSeriesLetter(policy.voucher_series) ? policy.voucher_series : null,
   }
+}
+
+/**
+ * The series the order's Bokför dialog opens with: the store's series for
+ * the payment method, for an order never booked, the default
+ * placeOrderBooking gives it, so the series the dialog shows and sends is the
+ * one the bulk sweep, the day booking and the kontantfaktura use. undefined
+ * when the store names none, and for an order a storno released (it books
+ * again in the reversed verifikat's series, never the store's): the form then
+ * opens on the company's series for webshop orders, as before.
+ */
+export function orderDialogVoucherSeries(
+  order: Pick<WebshopOrder, 'payment_method' | 'journal_entry_id'>,
+  settings: Pick<WebshopStoreSettings, 'payment_method_account_map'> | null | undefined,
+): string | undefined {
+  if (order.journal_entry_id) return undefined
+  return resolvePaymentAccount(order, settings).voucherSeries ?? undefined
+}
+
+/**
+ * The store's map with `method` booked to `account`, as the dialog's "Kom
+ * ihåg konto" saves it. The settings PUT replaces the whole map, so the
+ * method's book policy keeps what else it holds (its series); a method that
+ * was Faktureras or unmapped becomes a plain book policy.
+ */
+export function rememberPaymentAccount(
+  map: Record<string, WebshopPaymentMethodPolicy> | null | undefined,
+  method: string,
+  account: string,
+): Record<string, WebshopPaymentMethodPolicy> {
+  const current = map?.[method]
+  const policy: WebshopPaymentMethodPolicy = {
+    ...(current?.mode === 'book' ? current : {}),
+    mode: 'book',
+    account,
+  }
+  return { ...(map ?? {}), [method]: policy }
 }
 
 /**

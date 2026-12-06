@@ -95,7 +95,7 @@ describe('buildSystemdokumentation', () => {
   it('lists every series a webshop store names for a payment method, under the company\'s name for it', () => {
     const r = buildSystemdokumentation(
       facts({
-        settings: { ...facts().settings!, voucher_series_labels: { T: 'Hemskylt Klarna' } },
+        settings: { ...facts().settings!, voucher_series_labels: { T: 'Butik A Klarna' } },
         webshopStores: [
           {
             platform: 'woocommerce',
@@ -117,7 +117,7 @@ describe('buildSystemdokumentation', () => {
       }),
     )
     expect(r.verifikationsserier.webshop_overrides).toEqual([
-      { store: 'shop-a.se', payment_method: 'kco', series: 'T', series_label: 'Hemskylt Klarna' },
+      { store: 'shop-a.se', payment_method: 'kco', series: 'T', series_label: 'Butik A Klarna' },
       { store: 'shop-b.se', payment_method: 'kco', series: 'O', series_label: 'Egen serie' },
     ])
     expect(buildSystemdokumentation(facts()).verifikationsserier.webshop_overrides).toEqual([])
