@@ -102,6 +102,27 @@ describe('cannot_check, never ok', () => {
     expect(r.sides.find((s) => s.key === 'skatteverket')?.amount).toBeNull()
   })
 
+  // An enskild firma that keeps the skattekonto outside the books
+  // (lib/company/skattekonto-in-books.ts) has nothing to reconcile: the check
+  // says so, and never asks it to connect Skatteverket or import a statement.
+  it('the skattekonto kept outside the books by an enskild firma', async () => {
+    const outside = (entityType: string) =>
+      ctxFor({}, {}, (d) => {
+        const settings = d.extraTables!.company_settings[0]
+        settings.entity_type = entityType
+        settings.skattekonto_in_books = false
+      })
+    const r = (await results(outside('enskild_firma'), 'skattekonto_vs_skatteverket')).results[0]
+    expect(r.status).toBe('cannot_check')
+    expect(r.refusal).toMatchObject({ code: 'SKATTEKONTO_NOT_IN_BOOKS' })
+    expect(r.refusal!.message_sv).not.toMatch(/Koppla|Anslut|importera/i)
+    expect(r.next_action).toBeNull()
+
+    // A form that may not keep it outside runs it in the books whatever is stored.
+    const ab = (await results(outside('aktiebolag'), 'skattekonto_vs_skatteverket')).results[0]
+    expect(ab.refusal).toMatchObject({ code: 'SKATTEKONTO_NOT_CONNECTED' })
+  })
+
   it('VAT: not registered, or nothing recorded as declared', async () => {
     expect((await results(ctxFor({ vatRegistered: false }), 'vat_declared_not_settled')).results[0].refusal).toMatchObject({ code: 'NOT_VAT_REGISTERED' })
     expect((await results(ctxFor({ declared: [] }), 'vat_declared_not_settled')).results[0].refusal).toMatchObject({ code: 'NO_DECLARED_PERIODS' })
