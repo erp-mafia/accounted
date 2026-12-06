@@ -269,15 +269,21 @@ describe('getErrorMessage over the browser copy', () => {
 })
 
 /**
- * Client modules that read an entry by a code they do not name. Each handles
- * an entry the browser does not have yet, or reads it only on the server.
+ * Client modules whose every registry read comes after loadErrorTexts() has
+ * resolved, or runs only on the server.
  */
-const READS_ANY_CODE: Record<string, string> = {
-  'lib/errors/get-error-message.ts': "awaitingRegistryText answers with the server's sentence until the entry is in.",
+const READS_AFTER_LOAD: Record<string, string> = {
   'components/settings/PeppolReceiveSettings.tsx': 'load() sets the state only once loadErrorTexts() has resolved.',
+  'components/onboarding/books/lib/provider.ts': 'providerPreview() answers only once loadErrorTexts() has resolved.',
   'lib/errors/refusal.ts': 'serviceRefusal builds an agent-facing message on the server; a missing sentence is left out.',
   'lib/bookkeeping/errors.ts': 'The route answer reads httpStatus, on the server only.',
 }
+
+/**
+ * Reads the entry of any code it is handed, and answers for one that has not
+ * arrived yet (awaitingRegistryText). A code it names must be in the first load.
+ */
+const READS_ANY_CODE = 'lib/errors/get-error-message.ts'
 
 const USE_SERVER_RE = /^(?:\s|\/\/[^\n]*\n|\/\*(?:[^*]|\*(?!\/))*\*\/)*['"]use server['"]/
 
@@ -307,12 +313,12 @@ describe('client code and the first load', () => {
     const findings: string[] = []
     for (const file of reached) {
       const relative = path.relative(SRC_ROOT, file).split(path.sep).join('/')
-      if (relative === 'lib/errors/structured-errors.ts') continue
+      if (relative === 'lib/errors/structured-errors.ts' || relative in READS_AFTER_LOAD) continue
       for (const call of sourceOf(file).matchAll(/\bgetErrorEntry\(([^)]*)\)/g)) {
         const named = /^(['"`])([A-Z0-9_]+)\1$/.exec(call[1].trim())
         if (named) {
           if (!FIRST_LOAD.has(named[2])) findings.push(`${relative}: getErrorEntry('${named[2]}')`)
-        } else if (!(relative in READS_ANY_CODE)) {
+        } else if (relative !== READS_ANY_CODE) {
           findings.push(`${relative}: getErrorEntry(${call[1].trim()})`)
         }
       }
@@ -321,7 +327,11 @@ describe('client code and the first load', () => {
       findings,
       'A client module reads a registry entry the browser has only after the page. Read the sentence through ' +
         'getErrorMessage(), add a code read by name to FIRST_LOAD_ERROR_CODES in src/lib/errors/structured-errors.ts, ' +
-        'or wait for loadErrorTexts() and list the module in READS_ANY_CODE here.',
+        'or read only once loadErrorTexts() has resolved and list the module in READS_AFTER_LOAD here.',
     ).toEqual([])
+    // Each listed module still reads the registry: an entry that no longer does is dropped from the list.
+    for (const listed of Object.keys(READS_AFTER_LOAD)) {
+      expect(sourceOf(path.join(SRC_ROOT, listed)), listed).toMatch(/\bgetErrorEntry\(/)
+    }
   })
 })

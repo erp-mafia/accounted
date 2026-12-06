@@ -15844,9 +15844,9 @@ const REGISTRY: Record<string, StructuredErrorEntry> = {
  * codes (conflictCode) are in the first load as well.
  *
  * scripts/__tests__/structured-errors-browser-loader.test.ts fails a client
- * module that reads another code by name: add it here, or read the sentence
+ * module that reads another code by name: add it here, read the sentence
  * through getErrorMessage(), which answers with the server's sentence while
- * the rest is on its way.
+ * the rest is on its way, or read it only once loadErrorTexts() has resolved.
  */
 export const FIRST_LOAD_ERROR_CODES = [
   // getErrorMessage(): the locked-year document refusal and a provider's
