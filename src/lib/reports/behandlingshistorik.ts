@@ -448,6 +448,7 @@ const SETTINGS_FIELDS: Record<string, string> = {
   fiscal_year_start_month: 'Räkenskapsårets startmånad',
   default_voucher_series: 'Standardserie för verifikat',
   default_voucher_series_per_source_type: 'Verifikationsserier per källa',
+  receipt_voucher_series: 'Verifikationsserie för kvitton',
   bookkeeping_locked_through: 'Bokföringen låst till och med',
   auto_lock_period_days: 'Automatisk låsning (dagar)',
   defer_invoice_booking: 'Bokför kundfakturor vid betalning',

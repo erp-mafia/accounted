@@ -387,6 +387,7 @@ export default function TransactionBookingDialog({
                 // (Inställningar → Bokföring → Verifikationsserie per bankkonto).
                 seriesPicker
                 cashAccountId={transaction.cash_account_id ?? null}
+                underlagDocumentIds={attachments.documentIds}
                 onEntryCreated={(entryId) => handleBooked(transaction.id, entryId)}
                 duplicateMatchTransaction={{
                   id: transaction.id,

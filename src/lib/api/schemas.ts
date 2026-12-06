@@ -544,6 +544,16 @@ export const VoucherSequenceNextQuerySchema = z.object({
   // set) takes precedence over the per-source-type default.
   cash_account_id: uuid.optional(),
   date: isoDate.optional(),
+  // The underlag the entry is booked with, for the receipts series
+  // (lib/bookkeeping/receipt-voucher-series.ts): the bank row being booked
+  // (its pinned document and matched inbox items) and the documents the form
+  // holds, comma-separated. Either one makes the answer say `receipt`.
+  transaction_id: uuid.optional(),
+  document_ids: z
+    .string()
+    .transform((s) => s.split(',').map((id) => id.trim()).filter(Boolean))
+    .pipe(z.array(uuid).max(20))
+    .optional(),
 })
 
 // Mirrors chart_of_accounts_account_type_check. untaxed_reserves is the 21xx
@@ -4410,6 +4420,18 @@ export const UpdateSettingsSchema = z.object({
       z.string().regex(/^[A-Z]$/, 'Verifikationsserie måste vara en bokstav A-Z'),
     )
     .optional(),
+  // The receipts series (lib/bookkeeping/receipt-voucher-series.ts). Not a
+  // key of the map above: a receipt is what the underlag is, not a source
+  // type. An empty string clears it, stored as null (blank: follow the type).
+  receipt_voucher_series: z
+    .string()
+    .regex(/^[A-Z]?$/, 'Verifikationsserie måste vara en bokstav A-Z')
+    .nullable()
+    .transform((value) => (value === '' ? null : value))
+    .optional()
+    .describe(
+      'The series a voucher takes when its underlag is a receipt (an inbox item or a document typed as one), whatever way it is booked. An explicit voucher_series and the bank account\'s own series come first, the per-type map after. One letter A-Z; null or "" clears it, and vouchers follow their type.',
+    ),
   // Company-defined display names per series letter ({"L": "Lön"}). Keys are
   // single uppercase letters; values are trimmed to at most 40 characters. An
   // empty value means "clear this name": it is stripped here so the stored

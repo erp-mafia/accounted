@@ -133,6 +133,14 @@ export function underlagLinkTargets(attached: ReviewUnderlag, transactionId: str
   ]
 }
 
+/** Every document attached while booking (finished uploads and inkorg picks): what the booking will link. */
+export function attachedDocumentIds(attached: ReviewUnderlag): string[] {
+  return [
+    ...attached.files.flatMap((f) => (f.status === 'uploaded' && f.id ? [f.id] : [])),
+    ...attached.inboxDocs.map((d) => d.document_id),
+  ]
+}
+
 /**
  * The finished upload that the x in DocumentUploadZone just took out of the
  * list, if any: `next` is the dialog's list with the zone's update applied,
