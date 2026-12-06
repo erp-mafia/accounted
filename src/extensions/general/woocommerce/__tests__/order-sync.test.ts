@@ -436,6 +436,40 @@ describe('mapOrderToWebshopRow', () => {
     expect(row.customer_address_country).toBe('DK')
   })
 
+  it('never takes the copied address of an order picked up with WooCommerce\'s pickup method', () => {
+    // The classic checkout copies billing into shipping, so a German billing
+    // address shows up as the shipping country of a pickup in Sweden.
+    for (const method_id of ['local_pickup', 'pickup_location']) {
+      const [row] = mapOrderToWebshopRow(
+        connection,
+        's',
+        makeOrder({
+          billing: { first_name: 'A', country: 'DE' },
+          shipping: { country: 'DE' },
+          shipping_lines: [{ method_id, method_title: 'Hämta i butik', total: '0.00', total_tax: '0.00' }],
+        }),
+      )
+      expect(row.customer_country).toBeNull()
+      expect(row.customer_country_taxed).toBe(true)
+      expect(row.customer_address_country).toBe('DE')
+    }
+
+    // A pickup line beside a line that ships: the shipping address counts.
+    const [mixed] = mapOrderToWebshopRow(
+      connection,
+      's',
+      makeOrder({
+        billing: { first_name: 'A', country: 'SE' },
+        shipping: { country: 'DE' },
+        shipping_lines: [
+          { method_id: 'local_pickup', total: '0.00', total_tax: '0.00' },
+          { method_id: 'flat_rate', method_title: 'DHL', total: '80.00', total_tax: '20.00' },
+        ],
+      }),
+    )
+    expect(mixed.customer_country).toBe('DE')
+  })
+
   it('gives a refund row its order\'s country and reading', () => {
     const [refundRow] = mapRefundToWebshopRow(
       connection,
