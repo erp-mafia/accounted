@@ -523,7 +523,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/customers/merge': covered([`POST ${V}/customers/merge`, 'gnubok_merge_customers']),
   'POST /api/customers/merge/undo': covered([`POST ${V}/customers/merges/:mergeId/undo`]),
   'DELETE /api/customers/:id': covered([`DELETE ${V}/customers/:id`]),
-  'POST /api/customers/:id/archive': covered([`DELETE ${V}/customers/:id`], 'the v1 DELETE archives'),
+  'POST /api/customers/:id/archive': covered([`DELETE ${V}/customers/:id`, 'gnubok_archive_customers'], 'the v1 DELETE archives; the tool takes one card or up to 200'),
   'DELETE /api/customers/:id/archive': covered([`PATCH ${V}/customers/:id`], 'archived_at: null restores'),
   'PATCH /api/customers/:id/collections-exclusion': gap(
     'P3',
@@ -825,7 +825,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'PATCH /api/tax-assessment-notices/:id': gap('P3'),
   'POST /api/tax-deadlines/generate': gap('P3', 'regenerate tax deadlines'),
   'POST /api/skatteverket/tax-payments/:period/mark-paid': gap('P3', 'mark AGI period tax paid'),
-  'POST /api/deadlines': gap('P3', 'custom deadline'),
+  'POST /api/deadlines': covered(['gnubok_create_deadline'], 'a deadline added by hand, through the same service (lib/deadlines/creation.ts); no v1 route yet'),
   'PUT /api/deadlines/:id': gap('P3'),
   'DELETE /api/deadlines/:id': covered(['gnubok_delete_deadline'], 'one added by hand is deleted, a generated one dismissed, through the same service (lib/deadlines/removal.ts); no v1 route yet'),
   'POST /api/deadlines/:id/complete': covered([`POST ${V}/deadlines/:id/complete`, `POST ${V}/reports/vat-declaration/filings`, 'gnubok_complete_deadline', 'gnubok_mark_vat_period_filed', 'gnubok_mark_agi_period_filed'], 'any deadline by its id, either way (crm#1848); the moms and AGI deadlines also by period, with the filing date'),
@@ -1259,5 +1259,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * through the staged gnubok_prepare_salary_payments.
  * 162 -> 161: taking a file off a draft before it is sent, through
  * DELETE /api/v1/companies/:companyId/invoices/:id/attachments/:documentId.
+ * 161 -> 160: adding a deadline by hand (POST /api/deadlines), through the
+ * staged gnubok_create_deadline.
  */
-export const GAP_CEILING = 161
+export const GAP_CEILING = 160

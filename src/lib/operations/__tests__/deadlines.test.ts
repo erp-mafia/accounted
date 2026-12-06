@@ -8,7 +8,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import { createLogger } from '@/lib/logger'
-import { deadlinesComplete, deadlinesDelete, deadlinesList } from '../deadlines'
+import { deadlinesComplete, deadlinesCreate, deadlinesDelete, deadlinesList } from '../deadlines'
 import type { OperationContext } from '../types'
 
 const COMPANY_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -278,5 +278,98 @@ describe('deadlines.delete: run', () => {
 
     expect(outcome).toMatchObject({ ok: false, code: 'DEADLINE_NOT_FOUND', details: { deadline_id: DEADLINE_ID } })
     expect(findCalls('deadlines', 'eq')).toContainEqual(['company_id', COMPANY_ID])
+  })
+})
+
+describe('deadlines.create: contract', () => {
+  it('is a low-risk bookkeeping:write, the scope of the tick, that stages over MCP as create_deadline, behind search', () => {
+    expect(deadlinesCreate.kind).toBe('write')
+    expect(deadlinesCreate.scope).toBe(deadlinesComplete.scope)
+    expect(deadlinesCreate.risk).toBe('low')
+    expect(deadlinesCreate.reversible).toBe(true)
+    expect(deadlinesCreate.http).toBeUndefined()
+    expect(deadlinesCreate.mcp?.name).toBe('gnubok_create_deadline')
+    expect(deadlinesCreate.mcp?.visibility ?? 'search').toBe('search')
+    expect(deadlinesCreate.mcp?.stage?.pendingType).toBe('create_deadline')
+  })
+
+  it('titles the approval by the deadline it adds', () => {
+    const title = deadlinesCreate.mcp!.stage!.title
+    expect(title({ title: 'Säg upp lokalhyresavtalet', due_date: '2026-12-31' }).text).toBe('Ny deadline: Säg upp lokalhyresavtalet')
+  })
+
+  it('needs a title and a real date; type, priority and notes are optional; no other field (validation, 400)', () => {
+    const parse = (value: unknown) => deadlinesCreate.input.safeParse(value).success
+    expect(parse({ title: 'Säg upp avtalet', due_date: '2026-12-31' })).toBe(true)
+    expect(parse({ title: 'Säg upp avtalet', due_date: '2026-12-31', deadline_type: 'delivery', priority: 'important', notes: 'x' })).toBe(true)
+    expect(parse({ due_date: '2026-12-31' })).toBe(false)
+    expect(parse({ title: '   ', due_date: '2026-12-31' })).toBe(false)
+    expect(parse({ title: 'Säg upp avtalet', due_date: '2026-02-30' })).toBe(false)
+    expect(parse({ title: 'Säg upp avtalet', due_date: '2026-12-31', deadline_type: 'birthday' })).toBe(false)
+    // A generated deadline's fields are the tax settings', never an agent's.
+    expect(parse({ title: 'Moms', due_date: '2026-12-31', source: 'system' })).toBe(false)
+    expect(parse({ title: 'Moms', due_date: '2026-12-31', tax_deadline_type: 'moms_monthly' })).toBe(false)
+  })
+})
+
+describe('deadlines.create: run', () => {
+  const input = { title: 'Säg upp lokalhyresavtalet', due_date: '2026-12-31' }
+
+  it('dry run answers the deadline as it would be added, with the defaults of the form, and writes nothing', async () => {
+    const { ctx, findCall } = setup()
+
+    const outcome = await deadlinesCreate.run(ctx, input, { dryRun: true })
+
+    expect(outcome).toEqual({
+      ok: true,
+      dryRun: true,
+      preview: {
+        title: input.title,
+        due_date: input.due_date,
+        due_time: null,
+        deadline_type: 'other',
+        priority: 'normal',
+        customer_id: null,
+        notes: null,
+      },
+    })
+    expect(findCall('deadlines', 'insert')).toBeUndefined()
+  })
+
+  it("adds the company's own deadline and answers it in the output shape", async () => {
+    const { ctx, enqueue, findCall } = setup()
+    enqueue({ data: { ...OPEN_ROW, title: input.title, due_date: input.due_date } })
+
+    const outcome = await deadlinesCreate.run(ctx, { ...input, notes: 'Nio månaders uppsägningstid.' }, { dryRun: false })
+
+    expect(findCall('deadlines', 'insert')).toEqual([
+      {
+        title: input.title,
+        due_date: input.due_date,
+        due_time: null,
+        deadline_type: 'other',
+        priority: 'normal',
+        customer_id: null,
+        notes: 'Nio månaders uppsägningstid.',
+        source: 'user',
+        user_id: 'user-1',
+        company_id: COMPANY_ID,
+      },
+    ])
+    expect(outcome.ok && !outcome.dryRun).toBe(true)
+    if (!outcome.ok || outcome.dryRun) return
+    expect(outcome.data).toMatchObject({ deadline_id: DEADLINE_ID, title: input.title, source: 'user', overdue: false })
+    expect(outcome.data).not.toHaveProperty('status')
+    expect(deadlinesCreate.output.safeParse(outcome.data).success).toBe(true)
+  })
+
+  it('answers UNKNOWN_ERROR with the database error when the insert fails', async () => {
+    const { ctx, enqueue } = setup()
+    const error = { code: '23514', message: 'check violation' }
+    enqueue({ error })
+
+    const outcome = await deadlinesCreate.run(ctx, input, { dryRun: false })
+
+    expect(outcome).toEqual({ ok: false, code: 'UNKNOWN_ERROR', error })
   })
 })

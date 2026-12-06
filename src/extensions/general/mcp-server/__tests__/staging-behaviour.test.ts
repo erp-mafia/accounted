@@ -1284,6 +1284,10 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
       deadlines: { title: 'Betala preliminärskatt december 2026', due_date: '2026-12-14', source: 'system', is_completed: false, tax_deadline_type: 'f_skatt', tax_period: '2026-12', dismissed_at: null },
     },
   },
+  // A notice period from an agreement, missing from the list, added by hand.
+  gnubok_create_deadline: {
+    args: { title: 'Säg upp lokalhyresavtalet', due_date: '2026-12-31' },
+  },
   // Utlägg (expense claims): an aktiebolag owner's open claim on 2893, nothing
   // on a payslip, both payout accounts in the chart, an unbooked SEK outflow
   // equal to the claim for the bank match.
@@ -1463,6 +1467,13 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   gnubok_update_supplier: { args: { city: 'Göteborg' }, rows: { suppliers: { name: 'Leverantören AB', city: null, archived_at: null } } },
   // No open supplier invoice names the supplier: an open one refuses the archive (crm#1796).
   gnubok_archive_supplier: { rows: { suppliers: { name: 'Leverantören AB', archived_at: null } }, counts: { supplier_invoices: 0 } },
+  // A card an import put into the wrong company: nothing owed, nothing billing it.
+  gnubok_archive_customers: {
+    rows: { customers: { name: 'Kunden AB', customer_number: '120', archived_at: null } },
+    counts: { invoices: 0, recurring_invoice_schedules: 0, autogiro_mandates: 0 },
+  },
+  // An active article of the same import.
+  gnubok_deactivate_articles: { rows: { articles: { name: 'Konsulttimme', article_number: '1001', active: true } } },
   // An empty first year (crm#1450): the STABLE preview answers ok.
   gnubok_delete_fiscal_period: {
     rows: {

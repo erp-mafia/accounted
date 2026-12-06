@@ -3,6 +3,8 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateBody } from '@/lib/api/validate'
 import { CreateDeadlineSchema } from '@/lib/api/schemas'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
+import { createDeadline } from '@/lib/deadlines/creation'
+import { sessionFailureResponse } from '@/lib/operations/session'
 
 /**
  * GET /api/deadlines
@@ -61,39 +63,23 @@ export const GET = withRouteContext('deadline.list', async (request, ctx) => {
 
 /**
  * POST /api/deadlines
- * Create a new deadline
+ * Ny deadline: a deadline added by hand. The rule is lib/deadlines/creation.ts,
+ * shared with gnubok_create_deadline.
  */
 export const POST = withRouteContext(
   'deadline.create',
   async (request, ctx) => {
-  const { supabase, companyId, user } = ctx
+  const { supabase, companyId, user, log, requestId } = ctx
 
   const validation = await validateBody(request, CreateDeadlineSchema)
   if (!validation.success) return validation.response
   const body = validation.data
 
-  // Insert the deadline
-  const { data, error } = await supabase
-    .from('deadlines')
-    .insert({
-      user_id: user.id,
-      company_id: companyId,
-      title: body.title,
-      due_date: body.due_date,
-      due_time: body.due_time || null,
-      deadline_type: body.deadline_type,
-      priority: body.priority || 'normal',
-      customer_id: body.customer_id || null,
-      notes: body.notes || null,
-    })
-    .select('*, customer:customers(id, name)')
-    .single()
+  const outcome = await createDeadline({ supabase, companyId, userId: user.id }, body, { dryRun: false })
+  if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
+  if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
 
-  if (error) {
-    return NextResponse.json({ error: getUserErrorMessage(error) }, { status: 500 })
-  }
-
-  return NextResponse.json({ data })
+  return NextResponse.json({ data: outcome.data })
   },
   { requireWrite: true },
 )

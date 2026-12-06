@@ -13,8 +13,9 @@
  * Both doors: the MCP tools (the tick stages for approval) and v1
  * (GET /deadlines, POST /deadlines/{id}/complete). Removing a deadline
  * (lib/deadlines/removal.ts, the service DELETE /api/deadlines/:id runs too)
- * is an MCP tool that stages for approval. Adding and editing a deadline is
- * still the dashboard only (session-route-parity.ts).
+ * and adding one by hand (lib/deadlines/creation.ts, the service Ny deadline's
+ * POST /api/deadlines runs too) are MCP tools that stage for approval.
+ * Editing a deadline is still the dashboard only (session-route-parity.ts).
  */
 import { z } from 'zod'
 import { saneIsoDateSchema } from '@/lib/invariants/zod'
@@ -26,6 +27,8 @@ import {
   summarizeDeadline,
 } from '@/lib/deadlines/completion'
 import { removeDeadline } from '@/lib/deadlines/removal'
+import { createDeadline } from '@/lib/deadlines/creation'
+import { DeadlinePrioritySchema, DeadlineTypeSchema } from '@/lib/api/schemas'
 import { defineOperation } from './types'
 import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
@@ -238,4 +241,66 @@ export const deadlinesDelete = defineOperation({
     },
   },
   run: (ctx, { deadline_id }, { dryRun }) => removeDeadline(ctx, deadline_id, { dryRun }),
+})
+
+export const deadlinesCreate = defineOperation({
+  id: 'deadlines.create',
+  kind: 'write',
+  scope: 'bookkeeping:write',
+  risk: 'low',
+  // Removing it (deadlines.delete) deletes a deadline added by hand.
+  reversible: true,
+  docs: {
+    summary: "Add a deadline of the company's own to its list.",
+    description:
+      'Adds a deadline by hand, as Ny deadline under Deadlines in the app does: a reminder with a title and a due date, listed with the generated tax deadlines and ticked off the same way. deadline_type defaults to other and priority to normal. No verifikat, period or filing is touched and nothing is sent anywhere. Dry-runnable: the preview is the deadline as it would be added.',
+    useWhen:
+      'A date the company must keep is missing from its list, e.g. a notice period in an agreement, a filing the tax settings do not generate, or a date an authority gave in a letter.',
+    doNotUseFor:
+      'A tax or filing deadline the tax settings generate (moms, AGI, preliminary tax): change the tax profile (gnubok_update_company_tax_profile), which regenerates the list. Ticking a deadline off (gnubok_complete_deadline).',
+    pitfalls: [
+      'Nothing stops a second deadline with the same title and date: list first (gnubok_list_deadlines) and add only what is missing.',
+      'A deadline added here is removed with gnubok_delete_deadline, which deletes it.',
+    ],
+    example: {
+      request: { title: 'Säg upp lokalhyresavtalet', due_date: '2026-12-31', notes: 'Nio månaders uppsägningstid.' },
+      response: {
+        data: {
+          ...EXAMPLE_DEADLINE,
+          title: 'Säg upp lokalhyresavtalet',
+          due_date: '2026-12-31',
+          deadline_type: 'other',
+          priority: 'normal',
+          notes: 'Nio månaders uppsägningstid.',
+        },
+        meta: META,
+      },
+    },
+  },
+  input: z
+    .object({
+      title: z.string().trim().min(1).describe('What is due, as the list shows it.'),
+      due_date: saneIsoDateSchema.describe('YYYY-MM-DD.'),
+      deadline_type: DeadlineTypeSchema.optional().describe('tax, report, invoicing, delivery or other (default).'),
+      priority: DeadlinePrioritySchema.optional().describe('critical, important or normal (default).'),
+      notes: z.string().trim().optional().describe('Free text shown with the deadline.'),
+    })
+    .strict(),
+  output: DeadlineSchema,
+  mcp: {
+    name: 'gnubok_create_deadline',
+    title: 'Create Deadline',
+    description:
+      "Stage adding a deadline of the company's own (title, due_date), as Ny deadline in the app. A reminder only: books and files nothing. Check gnubok_list_deadlines first; tax deadlines come from the tax settings.",
+    keywords: ['deadline', 'ny deadline', 'lägg till deadline', 'påminnelse', 'frist', 'viktiga datum', 'uppsägningstid'],
+    stage: {
+      pendingType: 'create_deadline',
+      title: (input) => stagedTitle('create_deadline')`Ny deadline: ${String(input.title ?? '')}`,
+    },
+  },
+  run: async (ctx, input, { dryRun }) => {
+    const outcome = await createDeadline(ctx, input, { dryRun })
+    if (!outcome.ok || outcome.dryRun) return outcome
+    return { ok: true, data: summarizeDeadline(outcome.data) }
+  },
 })

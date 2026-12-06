@@ -324,7 +324,7 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     // a company without webshop stores pays it to 19xx or 1686.
     uses: ['payments', 'transactions', 'vat', 'webshop'],
     libFolders: ['invoices', 'customers', 'articles', 'sales-orders', 'customer-loss'],
-    operationPrefixes: ['invoices', 'peppol', 'customers', 'recurring-invoice-schedules'],
+    operationPrefixes: ['invoices', 'peppol', 'customers', 'articles', 'recurring-invoice-schedules'],
     v1Segments: ['invoices', 'customers', 'articles', 'peppol', 'setoffs', 'recurring-invoice-schedules'],
     jurisdictions: SE,
   },

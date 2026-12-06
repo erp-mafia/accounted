@@ -337,10 +337,14 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   gnubok_create_customer:                 'customers:write',
   gnubok_update_customer:                 'customers:write',
   gnubok_merge_customers:                 'customers:write',
+  // Archive one customer or up to 200 under one approval (lib/customers/archive-many.ts).
+  gnubok_archive_customers:               'customers:write',
   // Articles (artikelregister)
   gnubok_list_articles:                   'articles:read',
   gnubok_create_article:                  'articles:write',
   gnubok_update_article:                  'articles:write',
+  // Deactivate one article or up to 200 under one approval (lib/articles/deactivate-many.ts).
+  gnubok_deactivate_articles:             'articles:write',
   // Invoices
   gnubok_list_invoices:                   'invoices:read',
   gnubok_get_invoice:                     'invoices:read',
@@ -535,6 +539,8 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   gnubok_complete_deadline: 'bookkeeping:write',
   // Remove a deadline from the list (lib/deadlines/removal.ts), the scope of ticking one off.
   gnubok_delete_deadline: 'bookkeeping:write',
+  // Add a deadline by hand (lib/deadlines/creation.ts), the scope of ticking one off.
+  gnubok_create_deadline: 'bookkeeping:write',
   // Rename, pause, resume or always review a learned booking rule (lib/operations/counterparty-templates.ts).
   gnubok_rename_counterparty_template: 'bookkeeping:write',
   gnubok_update_counterparty_template: 'bookkeeping:write',
