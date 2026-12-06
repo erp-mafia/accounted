@@ -40,14 +40,22 @@ export interface WebshopOrderUpsert {
   customer_email: string | null
   customer_orgnr: string | null
   /**
-   * Billing country for WooCommerce; for Shopify the shipping (destination)
-   * country, or the billing country when nothing on the order ships.
+   * Shopify and WooCommerce: the country the sale is taxed in
+   * (taxedCountryOf), the shipping (destination) country or the billing
+   * country of an order with nothing shipped.
    */
   customer_country: string | null
+  /**
+   * WooCommerce: customer_country is the taxed country, read with the
+   * shipping address (rows synced before hold the billing country). Omitted
+   * by the other platforms, stored as false.
+   */
+  customer_country_taxed?: boolean
   /**
    * The billing address the store sent: WooCommerce order rows. Omitted by
    * the other platforms and by refund rows, stored as null.
    */
+  customer_address_country?: string | null
   customer_address_line1?: string | null
   customer_address_line2?: string | null
   customer_postal_code?: string | null

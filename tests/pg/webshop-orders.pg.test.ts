@@ -18,6 +18,10 @@ import { seedCompany, insertDraftJournalEntry } from './fixtures'
  *      (20261023065754_webshop_store_settings_country_account_rules): an
  *      empty array by default, members can set it, and only an array is
  *      accepted.
+ *   7. customer_country_taxed and customer_address_country
+ *      (20261204223514_webshop_orders_woocommerce_taxed_country): rows
+ *      stored before read false and null, and the sync may fill the country
+ *      and its reading in on a booked row (not financial fields).
  */
 
 // Rows persist across pg-real runs; unique external ids per run.
@@ -164,6 +168,32 @@ describe('webshop_orders financial freeze', () => {
       `UPDATE public.webshop_orders
          SET status = 'refunded', refunded_total = 500.00,
              remote_changed_after_freeze = true, customer_country = 'DK'
+       WHERE id = $1`,
+      [rowId],
+    )
+    expect(ok.rowCount).toBe(1)
+  })
+
+  it('reads a row stored before the taxed country as billing, and lets the sync fill it in once booked', async () => {
+    const { userId, companyId, fiscalPeriodId } = await seedCompany()
+    const entryId = await insertDraftJournalEntry({
+      userId,
+      companyId,
+      fiscalPeriodId,
+      sourceType: 'webshop_order',
+    })
+    const rowId = await insertOrderRow({ companyId, userId, journalEntryId: entryId })
+
+    const before = await getPool().query(
+      `SELECT customer_country_taxed, customer_address_country FROM public.webshop_orders WHERE id = $1`,
+      [rowId],
+    )
+    expect(before.rows).toEqual([{ customer_country_taxed: false, customer_address_country: null }])
+
+    // What the sync writes on a booked row that had no country.
+    const ok = await getPool().query(
+      `UPDATE public.webshop_orders
+         SET customer_country = 'DE', customer_country_taxed = true
        WHERE id = $1`,
       [rowId],
     )

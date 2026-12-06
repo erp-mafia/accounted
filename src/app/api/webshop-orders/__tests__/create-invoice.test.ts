@@ -765,6 +765,34 @@ describe('POST /api/webshop-orders/[id]/create-invoice: the billing address', ()
     })
   })
 
+  it('gives a customer it creates the billing country, not where the goods went', async () => {
+    // Billed in Sweden, shipped to Germany: the order's country is the
+    // destination, the customer's the billing country beside the address.
+    enqueue({ data: { ...addressedRow(), customer_country: 'DE', customer_country_taxed: true, customer_address_country: 'SE' } })
+    enqueue({ data: null }) // email match: none
+    enqueue({ data: null }) // the company default for the new card
+    enqueue({ data: { id: 'cust-new', name: 'Testbolaget AB', customer_type: 'swedish_business', default_payment_terms: 30 } }) // customers insert
+    enqueueInvoiceWrites()
+
+    expect((await parseJsonResponse(await postCreate())).status).toBe(200)
+    expect(findCall('customers', 'insert')![0]).toMatchObject({
+      country: 'SE',
+      customer_type: 'swedish_business',
+      address_line1: 'Storgatan 1',
+    })
+  })
+
+  it('reads the billing country from customer_country on a row synced before it was stored apart', async () => {
+    enqueue({ data: { ...addressedRow(), customer_country: 'DK', customer_address_country: null } })
+    enqueue({ data: null }) // email match: none
+    enqueue({ data: null }) // the company default for the new card
+    enqueue({ data: { id: 'cust-new', name: 'Testbolaget AB', customer_type: 'eu_business', default_payment_terms: 30 } }) // customers insert
+    enqueueInvoiceWrites()
+
+    expect((await parseJsonResponse(await postCreate())).status).toBe(200)
+    expect(findCall('customers', 'insert')![0]).toMatchObject({ country: 'DK', customer_type: 'eu_business' })
+  })
+
   it('leaves a customer matched by email as it is', async () => {
     enqueue({ data: addressedRow() }) // order fetch
     enqueue({ data: { id: 'cust-1', ...cardWithAddress } }) // email match

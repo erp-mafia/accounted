@@ -3,6 +3,7 @@ import {
   NO_OSS_PRESET_RULES,
   OSS_PRESET_RULES,
   alternativeAccountFor,
+  carriesTaxedCountry,
   isDestinationUnknown,
   isEuRuleCountry,
   isOssRule,
@@ -12,6 +13,8 @@ import {
   routedCountryOf,
   sameCountryRules,
   servicesRevenueAccountOf,
+  takesCountryRules,
+  taxedCountryOf,
   usesRevenueTemplate,
   usesSwedishAccounts,
 } from '../country-routing'
@@ -43,8 +46,10 @@ describe('routedCountryOf', () => {
     expect(routedCountryOf(shopify('SE'))).toBeNull()
     expect(routedCountryOf(shopify(null))).toBeNull()
     expect(routedCountryOf(shopify('  '))).toBeNull()
-    // WooCommerce stores the billing country, not where the goods went.
+    // A WooCommerce row synced before the sync read the shipping address
+    // holds the billing country, not where the goods went.
     expect(routedCountryOf({ platform: 'woocommerce', customer_country: 'DK' })).toBeNull()
+    expect(routedCountryOf({ platform: 'zettle', customer_country: 'DK' })).toBeNull()
   })
 })
 
@@ -65,7 +70,7 @@ describe('isDestinationUnknown', () => {
   it('is never unknown for an order with a country or from another platform', () => {
     expect(isDestinationUnknown(shopify('SE'), OSS_PRESET_RULES)).toBe(false)
     expect(isDestinationUnknown(shopify('DK'), OSS_PRESET_RULES)).toBe(false)
-    expect(isDestinationUnknown({ platform: 'woocommerce', customer_country: null }, OSS_PRESET_RULES)).toBe(false)
+    expect(isDestinationUnknown({ platform: 'zettle', customer_country: null }, OSS_PRESET_RULES)).toBe(false)
   })
 })
 
@@ -304,7 +309,7 @@ describe('a Sverige row (crm#1449)', () => {
     const routing = routeOrderBuckets(shopify('SE'), order25, [seAccounts])
     expect(routing.country).toBeNull()
     expect(routing.buckets[0].rule).toBeNull()
-    expect(routeOrderBuckets({ platform: 'woocommerce', customer_country: 'SE' }, order25, [SE_OWN]).buckets[0].rule).toBeNull()
+    expect(routeOrderBuckets({ platform: 'zettle', customer_country: 'SE' }, order25, [SE_OWN]).buckets[0].rule).toBeNull()
   })
 
   it('is not a rule for abroad: neither EU, OSS nor a preset', () => {
@@ -408,5 +413,90 @@ describe('isOssRule', () => {
     expect(isOssRule({ country: 'EU', vat_rate: 0 })).toBe(false)
     expect(isOssRule({ country: 'NO', vat_rate: 25 })).toBe(false)
     expect(isOssRule({ country: 'NON_EU', vat_rate: null })).toBe(false)
+  })
+})
+
+describe('taxedCountryOf', () => {
+  it('takes where the goods go, whatever the billing country', () => {
+    expect(taxedCountryOf({ destination: 'DE', billing: 'SE', withoutShipping: false })).toBe('DE')
+    expect(taxedCountryOf({ destination: 'SE', billing: 'DE', withoutShipping: true })).toBe('SE')
+  })
+
+  it('takes the billing country of an order placed without shipping', () => {
+    expect(taxedCountryOf({ destination: null, billing: 'FI', withoutShipping: true })).toBe('FI')
+  })
+
+  it('never guesses the billing country for goods without a destination', () => {
+    expect(taxedCountryOf({ destination: null, billing: 'FI', withoutShipping: false })).toBeNull()
+  })
+})
+
+describe('WooCommerce rows', () => {
+  // As the sync stores them now: the country the sale is taxed in.
+  const woo = (customer_country: string | null) => ({
+    platform: 'woocommerce' as const,
+    customer_country,
+    customer_country_taxed: true,
+  })
+  // Synced before the sync read the shipping address: the billing country.
+  const wooBilling = (customer_country: string | null) => ({
+    platform: 'woocommerce' as const,
+    customer_country,
+    customer_country_taxed: false,
+  })
+  const SE_OWN: WebshopCountryAccountRule = { country: 'SE', vat_rate: null, mode: 'swedish', revenue_account: '3011' }
+  const order25 = [{ rate: 25, net: 800, tax: 200 }]
+
+  it('take country rules, like Shopify; the other platforms do not', () => {
+    expect(takesCountryRules('woocommerce')).toBe(true)
+    expect(takesCountryRules('shopify')).toBe(true)
+    expect(takesCountryRules('zettle')).toBe(false)
+    expect(takesCountryRules('kustom')).toBe(false)
+    expect(takesCountryRules(null)).toBe(false)
+  })
+
+  it('carry the taxed country only once the sync has read the shipping address', () => {
+    expect(carriesTaxedCountry(woo('DE'))).toBe(true)
+    expect(carriesTaxedCountry(wooBilling('DE'))).toBe(false)
+    expect(carriesTaxedCountry({ platform: 'woocommerce', customer_country: 'DE' })).toBe(false)
+    expect(carriesTaxedCountry(shopify('DE'))).toBe(true)
+    expect(carriesTaxedCountry({ platform: 'zettle', customer_country: 'DE', customer_country_taxed: true })).toBe(false)
+  })
+
+  it('book an order shipped to another EU country on the OSS accounts', () => {
+    const routing = routeOrderBuckets(woo('de'), [{ rate: 19, net: 1000, tax: 190 }], OSS_PRESET_RULES)
+    expect(routing.country).toBe('DE')
+    expect(routing.unroutedRates).toEqual([])
+    expect(routing.buckets[0].rule).toMatchObject({ revenue_account: '3106', vat_account: '2670' })
+    expect(routing.destinationUnknown).toBe(false)
+  })
+
+  it('never route a row synced on its billing country abroad', () => {
+    // Billed in Germany: the goods may have gone anywhere.
+    const routing = routeOrderBuckets(wooBilling('DE'), order25, OSS_PRESET_RULES)
+    expect(routing.country).toBeNull()
+    expect(routing.buckets[0].rule).toBeNull()
+    expect(routing.unroutedRates).toEqual([])
+  })
+
+  it('read the destination of a row synced on its billing country as unknown in a store that sells abroad', () => {
+    expect(isDestinationUnknown(wooBilling('DE'), OSS_PRESET_RULES)).toBe(true)
+    expect(isDestinationUnknown(wooBilling('SE'), NO_OSS_PRESET_RULES)).toBe(true)
+    expect(isDestinationUnknown(woo(null), OSS_PRESET_RULES)).toBe(true)
+    expect(isDestinationUnknown(woo('DE'), OSS_PRESET_RULES)).toBe(false)
+  })
+
+  it('keep the Swedish booking for a row synced on its billing country in a store without rules for abroad', () => {
+    expect(isDestinationUnknown(wooBilling('DE'), [])).toBe(false)
+    expect(isDestinationUnknown(wooBilling('DE'), [SE_OWN])).toBe(false)
+    const routing = routeOrderBuckets(wooBilling('DE'), order25, [SE_OWN])
+    expect(routing.destinationUnknown).toBe(false)
+    expect(routing.buckets[0].rule).toBe(SE_OWN)
+  })
+
+  it("book an order to Sweden on the store's Sverige row", () => {
+    const routing = routeOrderBuckets(woo('SE'), order25, [...OSS_PRESET_RULES, SE_OWN])
+    expect(routing.country).toBe('SE')
+    expect(routing.buckets[0].rule).toBe(SE_OWN)
   })
 })
