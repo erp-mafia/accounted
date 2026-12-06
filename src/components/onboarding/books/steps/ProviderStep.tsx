@@ -25,8 +25,8 @@ import { Pill, Pills } from '../ui/Pills'
 import { OptRow, OptRows, Sentence, Switch } from '../ui/Sentence'
 import {
   openProviderWindow, pointWindow, providerAccept, providerConnect, providerImportRegisters, providerImportSie, providerMigrate,
-  providerPreview, providerSieData, providerSubmitToken, takeReturnedConsentId, useProviderMessage, type MigrateResults,
-  type ProviderPreview, type ProviderSieData,
+  providerBooksRefused, providerBooksRefusedMessage, providerPreview, providerSieData, providerStepTitle, providerSubmitToken,
+  takeReturnedConsentId, useProviderMessage, type MigrateResults, type ProviderPreview, type ProviderSieData,
 } from '../lib/provider'
 import { migrationRefusalMessageValues, type MigrationResource } from '@/lib/providers/migration-contract'
 import type { BooksCtx } from '../context'
@@ -487,12 +487,20 @@ export function ProviderStep({ ctx }: { ctx: BooksCtx }) {
   const doneView = flags.sourcesFlow === true && phase === 'imported' && !importError
   // A provider that hands over no SIE brought registers, not books: the title says only what is true of it.
   const doneTitle = preview?.sieAvailable === false ? t('provider_done_title') : t('sie_done_title')
+  // No books from the provider and none in place: a run could only be refused.
+  const booksRefused = providerBooksRefused(preview)
+  const titleKind = providerStepTitle({ phase, importError: importError !== null, doneView, booksRefused })
+  const title = titleKind === 'done'
+    ? doneTitle
+    : titleKind === 'refused'
+      ? tx('ext_arcim_sie_error_title', { provider: provName })
+      : titleKind === 'stopped' ? t('provider_title_stopped') : t('provider_title')
 
   /* ── render ──────────────────────────────────────────────────────── */
   return (
     <div className={doneView ? 'bks-host is-done' : 'bks-host'}>
       <div className="jny-qstep" style={{ textAlign: 'center' }}>
-        <h1 className="jny-qtitle"><InkText text={doneView ? doneTitle : t('provider_title')} /></h1>
+        <h1 className="jny-qtitle"><InkText text={title} /></h1>
         {phase === 'connect' || phase === 'connecting' || phase === 'token' ? <p className="jny-qsub">{t('provider_sub')}</p> : null}
         {error ? <p className="jny-attn">{error}</p> : null}
         {doneView ? <BooksOnward ctx={ctx} bringIntoView /> : null}
@@ -580,6 +588,24 @@ export function ProviderStep({ ctx }: { ctx: BooksCtx }) {
             <span>{t('provider_connected', { provider: provName })}</span>
             {companyName ? <span style={{ color: 'hsl(var(--muted-foreground))' }}>· {companyName}</span> : null}
           </p>
+          {/* The provider refused the books and none are in place: the
+              register import would be refused without them, so the step
+              names the cause and offers the SIE file or another try. */}
+          {booksRefused ? (
+            <>
+              <p className="jny-attn" role="status">{providerBooksRefusedMessage(preview, locale)}</p>
+              <div className="jny-qactions">
+                <Button size="lg" onClick={() => dispatch({ type: 'PICK_SIE' })}>{t('provider_sie_instead')}</Button>
+                <Button variant="ghost" className="text-muted-foreground" onClick={() => { if (consentId) void loadPreview(consentId) }}>
+                  {t('provider_retry')}
+                </Button>
+              </div>
+            </>
+          ) : null}
+        </>
+      ) : null}
+      {phase === 'preview' && preview && !booksRefused ? (
+        <>
           {/* The facts speak for the ticked years (crm#1037). The account and
               voucher counts were read from the default years only, so they
               show while exactly those years are ticked; otherwise the tile
