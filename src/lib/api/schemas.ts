@@ -2459,6 +2459,10 @@ export const UpdateSupplierInvoiceSchema = z.object({
   // it stays out of to-pay lists and payments. New invoices take it from the
   // supplier card (inherit_supplier_auto_debit); this changes one invoice.
   auto_debit: z.boolean().optional(),
+  // The invoice's underlag, attached afterwards while it has none (an invoice
+  // registered or moved in without its file): a document that serves nothing
+  // else, usually the PDF in the inbox (lib/supplier-invoices/attach-underlag.ts).
+  document_id: uuid.optional(),
 })
 
 /**

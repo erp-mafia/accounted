@@ -45,6 +45,8 @@ import { supplierInvoiceStatusDisplay } from '@/lib/supplier-invoices/status-dis
 import type { StatusChip } from '@/lib/status-display'
 const PaymentFileDialog = dynamic(() => import('@/components/supplier-invoices/PaymentFileDialog'), { ssr: false })
 const PayViaBankDialog = dynamic(() => import('@/components/payments/PayViaBankDialog'), { ssr: false })
+// "Bifoga underlag": the inbox picker, loaded when it is first used.
+const InboxDocumentPicker = dynamic(() => import('@/components/bookkeeping/InboxDocumentPicker'), { ssr: false })
 import { fetchPaymentsAvailability } from '@/components/payments/payments-client'
 import { SupplierPayeeAlertLine } from '@/components/payments/SupplierPayeeAlertLine'
 import { readBankHeldPaymentSentences } from '@/components/payments/BankHeldPaymentNotes'
@@ -91,6 +93,7 @@ import { useAttestPolicyOn } from '@/components/supplier-invoices/use-attest-pol
 import { listContextKey } from '@/lib/navigation/list-context'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
 import type { SupplierInvoice, SupplierInvoiceItem, SupplierInvoicePayment } from '@/types'
+import type { AvailableInboxDoc } from '@/lib/documents/inbox-available'
 import { DetailPageSkeleton } from '@/components/common/DetailPageSkeleton'
 import { AttnLine } from '@/components/ui/attn-line'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
@@ -278,9 +281,12 @@ export default function SupplierInvoiceDetailPage() {
   // shows the spinner while the others only disable. A single boolean put
   // identical pending feedback (none) on every button at once.
   const [processingAction, setProcessingAction] = useState<
-    'approve' | 'book' | 'bank_entered' | 'auto_debit' | 'credit' | 'uncredit' | 'unlink_voucher' | 'delete' | null
+    'approve' | 'book' | 'bank_entered' | 'auto_debit' | 'attach_underlag' | 'credit' | 'uncredit' | 'unlink_voucher' | 'delete' | null
   >(null)
   const isProcessing = processingAction !== null
+  // "Bifoga underlag": the inbox picker, mounted when first opened.
+  const [underlagPickerUsed, setUnderlagPickerUsed] = useState(false)
+  const [isUnderlagPickerOpen, setIsUnderlagPickerOpen] = useState(false)
   const [isFileDialogOpen, setIsFileDialogOpen] = useState(false)
   const [isBankDialogOpen, setIsBankDialogOpen] = useState(false)
   const [isOcrDialogOpen, setIsOcrDialogOpen] = useState(false)
@@ -449,6 +455,31 @@ export default function SupplierInvoiceDetailPage() {
       await fetchInvoice()
     } catch (err) {
       toast({ title: t('auto_debit_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice' }), variant: 'destructive' })
+    } finally {
+      setProcessingAction(null)
+    }
+  }
+
+  // "Bifoga underlag" (an invoice registered or moved in without its file):
+  // the PDF picked in the inbox becomes the invoice's underlag through the
+  // same update as its dates and reference; the server's rules decide
+  // (lib/supplier-invoices/attach-underlag.ts), and the invoice's anchoring
+  // puts it on the verifikat once payment or Bokför posts one.
+  async function handleAttachUnderlag(doc: AvailableInboxDoc) {
+    setProcessingAction('attach_underlag')
+    try {
+      const res = await fetch(`/api/supplier-invoices/${params.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ document_id: doc.document_id }),
+      })
+      const result = await res.json()
+      if (!res.ok) {
+        toast({ title: t('attach_underlag_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice' }), variant: 'destructive' })
+      }
+      await fetchInvoice()
+    } catch (err) {
+      toast({ title: t('attach_underlag_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice' }), variant: 'destructive' })
     } finally {
       setProcessingAction(null)
     }
@@ -903,6 +934,15 @@ export default function SupplierInvoiceDetailPage() {
   ].map((option) => ({ ...option, disabled: isProcessing || !canWrite, disabledTitle: payDisabledTitle }))
   const payVariant = canApprove || hasOpenBankPaymentOrder(openPayment) ? 'outline' : 'default'
   const singlePayOption = payOptions.length === 1 ? payOptions[0] : null
+  // No underlag and no verifikat to hold one (kontantmetoden before payment,
+  // a deferred booking, an invoice moved in without its file): "Bifoga
+  // underlag" picks it in the inbox. A booked invoice adds pages through its
+  // verifikat's underlag list above; a self-billing invoice has the app's own.
+  const canAttachUnderlag =
+    !invoice.document_id &&
+    !invoice.registration_journal_entry_id &&
+    !invoice.is_self_billed &&
+    isUnsettledSupplierInvoiceStatus(invoice.status)
   // #967: registered-without-booking (deferred booking). Ekonomi books the
   // registration verifikat from here.
   const canBookAfterwards =
@@ -1475,6 +1515,27 @@ export default function SupplierInvoiceDetailPage() {
                 <span className="text-muted-foreground">{t('document_attached')}</span>
               </DefRow>
             )}
+            {canAttachUnderlag && (
+              <DefRow label={t('document_title')}>
+                <span className="flex flex-wrap items-center gap-3">
+                  <span className="text-muted-foreground">{t('document_missing')}</span>
+                  {canWrite && (
+                    <Button
+                      variant="outline"
+                      className="-my-1"
+                      onClick={() => {
+                        setUnderlagPickerUsed(true)
+                        setIsUnderlagPickerOpen(true)
+                      }}
+                      disabled={isProcessing}
+                      loading={processingAction === 'attach_underlag'}
+                    >
+                      {t('attach_underlag')}
+                    </Button>
+                  )}
+                </span>
+              </DefRow>
+            )}
           </DetailSection>
         </div>
       </div>
@@ -1492,6 +1553,13 @@ export default function SupplierInvoiceDetailPage() {
             setIsBankDialogOpen(false)
             void mutateLifecycle()
           }}
+        />
+      )}
+      {underlagPickerUsed && (
+        <InboxDocumentPicker
+          open={isUnderlagPickerOpen}
+          onClose={() => setIsUnderlagPickerOpen(false)}
+          onSelect={(doc) => void handleAttachUnderlag(doc)}
         />
       )}
       {isFileDialogOpen && (

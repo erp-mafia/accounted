@@ -33,6 +33,7 @@ const STORED = {
   total: 6250,
   remaining_amount: 6250,
   registration_journal_entry_id: ENTRY_ID,
+  document_id: null,
   is_credit_note: false,
   is_self_billed: false,
   approved_at: '2026-09-04T08:00:00Z',
@@ -92,6 +93,8 @@ describe('gnubok_update_supplier_invoice: registration', () => {
     expect(fields).toEqual(
       expect.arrayContaining([
         'supplier_invoice_id', 'due_date', 'payment_reference', 'notes', 'delivery_date', 'invoice_date', 'supplier_invoice_number',
+        // The missing underlag, attached afterwards: no journal write.
+        'document_id',
       ]),
     )
     for (const forbidden of ['status', 'total', 'vat_amount', 'items', 'account_number', 'supplier_id', 'currency', 'auto_debit']) {

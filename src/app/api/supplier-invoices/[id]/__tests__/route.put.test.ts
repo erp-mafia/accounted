@@ -35,6 +35,9 @@ const chain: any = {
     return chain
   },
   eq: () => chain,
+  // The underlag checks read "held elsewhere" with .neq()/.limit().
+  neq: () => chain,
+  limit: () => chain,
   // The write paths pin their compare-and-swap predicates with .in()/.is(),
   // so the chain has to accept them too.
   in: () => chain,
@@ -164,6 +167,49 @@ describe('PUT /api/supplier-invoices/[id]', () => {
     const response = await putRequest({ due_date: 'not-a-date' })
 
     expect(response.status).toBe(400)
+    expect(updatePayloads).toHaveLength(0)
+  })
+
+  it('refuses a document_id that is no id before writing anything', async () => {
+    singleResults.push(existingRow())
+
+    const response = await putRequest({ document_id: 'not-an-id' })
+
+    expect(response.status).toBe(400)
+    expect(updatePayloads).toHaveLength(0)
+  })
+
+  it('attaches the underlag of an invoice without one, pinned against one attached meanwhile', async () => {
+    const documentId = '0b4f6d4e-9a52-4d3f-8f0e-6a1c2b3d4e5f'
+    singleResults.push(
+      existingRow({ document_id: null }),
+      // The document: current, on no verifikat; held by no other invoice or bank row.
+      { data: { id: documentId, journal_entry_id: null, is_current_version: true }, error: null },
+      { data: null, error: null },
+      { data: null, error: null },
+      // The write's returning row.
+      { data: { ...existingRow().data, document_id: documentId }, error: null },
+    )
+
+    const response = await putRequest({ document_id: documentId })
+    const { status, body } = await parseJsonResponse<{ data: { document_id: string } }>(response)
+
+    expect(status).toBe(200)
+    expect(body.data.document_id).toBe(documentId)
+    expect(updatePayloads[0]).toEqual({ document_id: documentId })
+    expect(isPredicates).toContain('document_id')
+    // The inbox item carrying it leaves the inbox.
+    expect(updatePayloads[1]).toEqual({ created_supplier_invoice_id: 'si-1' })
+  })
+
+  it('never replaces the underlag an invoice has', async () => {
+    singleResults.push(existingRow({ document_id: 'doc-0' }))
+
+    const response = await putRequest({ document_id: '0b4f6d4e-9a52-4d3f-8f0e-6a1c2b3d4e5f' })
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('SI_UNDERLAG_ALREADY_ATTACHED')
     expect(updatePayloads).toHaveLength(0)
   })
 

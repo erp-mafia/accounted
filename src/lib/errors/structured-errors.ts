@@ -4435,6 +4435,32 @@ const SUPPLIER_INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'Ersättaren finns inte, eller har redan tagits bort.',
     message_en: 'The substitute does not exist, or was already removed.',
   },
+  // An underlag attached afterwards (lib/supplier-invoices/attach-underlag.ts).
+  SI_UNDERLAG_ALREADY_ATTACHED: {
+    httpStatus: 409,
+    message_sv:
+      'Leverantörsfakturan har redan ett underlag, och det byts inte ut. Fler sidor läggs till på fakturans verifikation.',
+    message_en:
+      'The supplier invoice already has a document, and it is never replaced. Further pages go on the invoice\'s verifikat.',
+  },
+  SI_UNDERLAG_NOT_FOUND: {
+    httpStatus: 404,
+    message_sv: 'Underlaget hittades inte i företagets arkiv.',
+    message_en: 'The document was not found in this company\'s archive.',
+    remediation: {
+      description: 'Pass the document_id of a current document of the same company, e.g. an inbox item\'s document_id.',
+    },
+  },
+  SI_UNDERLAG_NOT_AVAILABLE: {
+    httpStatus: 409,
+    message_sv:
+      'Underlaget kan inte bifogas: det hör redan till en verifikation, en annan leverantörsfaktura eller en banktransaktion, eller har ersatts av en nyare version.',
+    message_en:
+      'The document cannot be attached: it already belongs to a verifikat, another supplier invoice or a bank transaction, or a newer version replaced it.',
+    remediation: {
+      description: 'details.reason says which (superseded, on_verifikat, other_supplier_invoice, bank_transaction, inbox_item_taken). Pick a document from an open inbox item instead.',
+    },
+  },
   SI_EDIT_CONFLICT: {
     httpStatus: 409,
     message_sv:
