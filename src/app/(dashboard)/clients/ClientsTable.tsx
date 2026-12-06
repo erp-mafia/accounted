@@ -17,7 +17,9 @@ import { filterClientRows, type ClientBankSwitch, type ClientOverviewRow } from 
 import type { AttestQueue } from '@/lib/supplier-invoices/attest-queues'
 import { CLIENT_NUMBER_MAX_LENGTH } from '@/lib/clients/client-number'
 import type { ClientsAccessView } from '@/lib/byra-billing/view'
+import type { KycSummary } from '@/lib/clients/kyc-fields'
 import { AccessCell, AccessDialog } from './ClientAccess'
+import { ClientKycDrawer, KycCell } from './ClientKyc'
 
 /** The bank connection switch campaign as the page passes it: on with its deadline, or null. */
 export interface BankSwitchCampaignView {
@@ -40,6 +42,12 @@ interface ClientsTableProps {
    * choose.
    */
   access?: ClientsAccessView | null
+  /**
+   * The byrå's kundkännedom record in force per client (lib/clients/kyc.ts),
+   * keyed by company id; a client without one is missing. Null when it could
+   * not be read: the column stays away.
+   */
+  kyc?: Record<string, KycSummary> | null
 }
 
 type NudgeTarget = { kind: 'one'; row: ClientOverviewRow } | { kind: 'all'; count: number }
@@ -82,8 +90,13 @@ type NudgeTarget = { kind: 'one'; row: ClientOverviewRow } | { kind: 'all'; coun
  * Where the byrå chooses who pays for its clients (lib/byra-billing), an
  * Åtkomst column says each client's state, and the byrå's owners and admins
  * open the choice from it (ClientAccess.tsx).
+ *
+ * A Kundkännedom column says when the byrå last assessed each client under
+ * the anti-money-laundering act, with a chip where none is made or the risk is
+ * high; it opens the client's records and a new assessment in a drawer
+ * (ClientKyc.tsx), without entering the client.
  */
-export default function ClientsTable({ clients, bankSwitchCampaign = null, canEditClientNumber = false, canCreate = false, access = null }: ClientsTableProps) {
+export default function ClientsTable({ clients, bankSwitchCampaign = null, canEditClientNumber = false, canCreate = false, access = null, kyc = null }: ClientsTableProps) {
   const t = useTranslations('clients')
   const tCommon = useTranslations('common')
   const tSwitcher = useTranslations('company_switcher')
@@ -93,6 +106,9 @@ export default function ClientsTable({ clients, bankSwitchCampaign = null, canEd
   const [pendingId, setPendingId] = useState<string | null>(null)
   const [nudge, setNudge] = useState<NudgeTarget | null>(null)
   const [accessTarget, setAccessTarget] = useState<ClientOverviewRow | null>(null)
+  const [kycTarget, setKycTarget] = useState<ClientOverviewRow | null>(null)
+  // Records saved on this page, over the server-rendered ones.
+  const [savedKyc, setSavedKyc] = useState<Record<string, KycSummary>>({})
   // Numbers saved on this page, over the server-rendered rows.
   const [savedNumbers, setSavedNumbers] = useState<Record<string, string | null>>({})
 
@@ -105,7 +121,8 @@ export default function ClientsTable({ clients, bankSwitchCampaign = null, canEd
   const showBankSwitch = bankSwitchCampaign !== null
   const showAttest = withNumbers.some((c) => c.attest)
   const showAccess = access !== null && access.licence.kind !== 'agreement'
-  const columnCount = 6 + (showClientNumber ? 1 : 0) + (showBankSwitch ? 1 : 0) + (showAttest ? 2 : 0) + (showAccess ? 1 : 0)
+  const showKyc = kyc !== null
+  const columnCount = 6 + (showClientNumber ? 1 : 0) + (showBankSwitch ? 1 : 0) + (showAttest ? 2 : 0) + (showAccess ? 1 : 0) + (showKyc ? 1 : 0)
   const notSwitched = useMemo(
     () => clients.filter((c) => c.bankSwitch?.state === 'pending' || c.bankSwitch?.state === 'stopped'),
     [clients],
@@ -197,6 +214,7 @@ export default function ClientsTable({ clients, bankSwitchCampaign = null, canEd
               {showAttest && <th className={TH_CLASS}>{t('col_attest_ready')}</th>}
               <th className={TH_CLASS}>{t('col_next_deadline')}</th>
               <th className={TH_CLASS}>{t('col_last_booked')}</th>
+              {showKyc && <th className={TH_CLASS}>{t('col_kyc')}</th>}
               {showAccess && <th className={TH_CLASS}>{t('col_access')}</th>}
               {showBankSwitch && <th className={TH_CLASS}>{t('col_bank_switch')}</th>}
               <th className={TH_CLASS}>
@@ -333,6 +351,16 @@ export default function ClientsTable({ clients, bankSwitchCampaign = null, canEd
                     <span className="text-muted-foreground">{t('never_booked')}</span>
                   )}
                 </td>
+                {showKyc && kyc && (
+                  <td className={TD_CLASS}>
+                    <KycCell
+                      summary={savedKyc[row.companyId] ?? kyc[row.companyId] ?? null}
+                      disabled={pendingId !== null}
+                      clientName={row.name}
+                      onOpen={() => setKycTarget(row)}
+                    />
+                  </td>
+                )}
                 {showAccess && access && (
                   <td className={TD_CLASS}>
                     {access.companies[row.companyId] ? (
@@ -399,6 +427,16 @@ export default function ClientsTable({ clients, bankSwitchCampaign = null, canEd
           onOpenChange={(open) => {
             if (!open) setAccessTarget(null)
           }}
+        />
+      )}
+
+      {showKyc && (
+        <ClientKycDrawer
+          target={kycTarget ? { companyId: kycTarget.companyId, name: kycTarget.name } : null}
+          onOpenChange={(open) => {
+            if (!open) setKycTarget(null)
+          }}
+          onSaved={(companyId, summary) => setSavedKyc((prev) => ({ ...prev, [companyId]: summary }))}
         />
       )}
 

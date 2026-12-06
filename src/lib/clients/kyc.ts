@@ -1,0 +1,267 @@
+/**
+ * A byrå's kundkännedom per client company (public.byra_client_kyc, migration
+ * 20261207001500): read the records of one client, the record in force of
+ * each client for the list, and make a new record.
+ *
+ * Everything runs on the person's own session, so the table's RLS decides who
+ * reaches which client (byra_task_clients: a member of the byrå team and of
+ * the client company; to write, not as a viewer) and its guards set who and
+ * when and the beneficial owner link. A record is never edited: a new one
+ * supersedes it. The client's own users outside the byrå never read it (Lag
+ * 2017:630 4 kap. 9 §), so nothing here is meant for a company-scoped surface.
+ * The only service-role read is the authors' names (profiles RLS is
+ * self-only), for the ids read under RLS.
+ */
+import { z } from 'zod'
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { resolvePersonNames } from '@/lib/attribution/person-names'
+import { todayIsoStockholm } from '@/lib/dates/iso'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
+import {
+  KYC_IDENTITY_METHODS,
+  KYC_RISK_LEVELS,
+  KYC_TEXT_MAX_LENGTH,
+  type ClientKycView,
+  type KycBeneficialOwners,
+  type KycIdentityMethod,
+  type KycRecord,
+  type KycRiskLevel,
+  type KycSummary,
+} from './kyc-fields'
+
+const requiredText = z.string().trim().min(1).max(KYC_TEXT_MAX_LENGTH)
+const optionalText = z
+  .string()
+  .trim()
+  .max(KYC_TEXT_MAX_LENGTH)
+  .nullish()
+  .transform((value) => (value ? value : null))
+
+/**
+ * Body of POST /api/clients/:companyId/kyc. A yes to the PEP question says
+ * what was done (3 kap. 19 §), and the method "other" says which; a note to a
+ * no is dropped, as the table keeps none.
+ */
+export const KycCreateSchema = z
+  .object({
+    risk_level: z.enum(KYC_RISK_LEVELS),
+    risk_reason: requiredText,
+    pep: z.boolean(),
+    pep_note: optionalText,
+    purpose: requiredText,
+    identity_methods: z
+      .array(z.enum(KYC_IDENTITY_METHODS))
+      .min(1)
+      .max(KYC_IDENTITY_METHODS.length)
+      .transform((methods) => [...new Set(methods)]),
+    identity_note: optionalText,
+  })
+  .superRefine((value, ctx) => {
+    if (value.pep && !value.pep_note) {
+      ctx.addIssue({ code: 'custom', path: ['pep_note'], message: 'Say what was done when the answer to the PEP question is yes' })
+    }
+    if (value.identity_methods.includes('other') && !value.identity_note) {
+      ctx.addIssue({ code: 'custom', path: ['identity_note'], message: 'Say how identity was checked when the method is other' })
+    }
+  })
+  .transform((value) => ({ ...value, pep_note: value.pep ? value.pep_note : null }))
+
+export type KycCreateInput = z.infer<typeof KycCreateSchema>
+
+const RECORD_COLUMNS =
+  'id, company_id, risk_level, risk_reason, pep, pep_note, purpose, identity_methods, identity_note, beneficial_owner_assessment_id, created_by, created_at'
+
+interface KycRow {
+  id: string
+  company_id: string
+  risk_level: KycRiskLevel
+  risk_reason: string
+  pep: boolean
+  pep_note: string | null
+  purpose: string
+  identity_methods: KycIdentityMethod[]
+  identity_note: string | null
+  beneficial_owner_assessment_id: string | null
+  created_by: string | null
+  created_at: string
+}
+
+interface AssessmentRow {
+  id: string
+  assessed_on: string
+  conclusion: KycBeneficialOwners['conclusion']
+  owners: unknown
+}
+
+const ASSESSMENT_COLUMNS = 'id, assessed_on, conclusion, owners'
+
+function ownersOf(row: AssessmentRow): KycBeneficialOwners {
+  const owners = Array.isArray(row.owners) ? (row.owners as Array<{ name?: unknown }>) : []
+  return {
+    assessment_id: row.id,
+    assessed_on: row.assessed_on,
+    conclusion: row.conclusion,
+    names: owners.map((o) => (typeof o?.name === 'string' ? o.name.trim() : '')).filter((name) => name.length > 0),
+  }
+}
+
+/** The day in Sweden a record was made: the server renders the list in UTC, the browser in Swedish time. */
+function madeOn(createdAt: string): string {
+  return todayIsoStockholm(new Date(createdAt))
+}
+
+/** Where a client is: the byrå team and the client company, both cleared by the caller. */
+export interface KycScope {
+  teamId: string
+  companyId: string
+}
+
+/**
+ * One client's kundkännedom: every record of the team for it, newest first,
+ * each with the beneficial owner assessment it links to and its author's
+ * name, and the company's latest assessment now (what a new record links to).
+ * A failed read throws.
+ */
+export async function loadClientKyc(
+  supabase: SupabaseClient,
+  service: Pick<SupabaseClient, 'from'>,
+  scope: KycScope,
+): Promise<ClientKycView> {
+  const [rows, latest, writable] = await Promise.all([
+    fetchAllRows<KycRow>(({ from, to }) =>
+      supabase
+        .from('byra_client_kyc')
+        .select(RECORD_COLUMNS)
+        .eq('team_id', scope.teamId)
+        .eq('company_id', scope.companyId)
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .range(from, to),
+    ),
+    supabase
+      .from('beneficial_owner_assessments')
+      .select(ASSESSMENT_COLUMNS)
+      .eq('company_id', scope.companyId)
+      .order('assessed_on', { ascending: false })
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .limit(1),
+    // The table's own write rule (a viewer of the client reads but writes none), asked rather than restated.
+    supabase.rpc('byra_task_clients', { p_for_write: true }).eq('team_id', scope.teamId).eq('company_id', scope.companyId),
+  ])
+  if (latest.error) throw new Error(`beneficial_owner_assessments read failed: ${latest.error.message}`)
+  if (writable.error) throw new Error(`byra_task_clients read failed: ${writable.error.message}`)
+  const current = ((latest.data ?? []) as AssessmentRow[])[0] ?? null
+
+  const linkedIds = [...new Set(rows.map((r) => r.beneficial_owner_assessment_id).filter((id): id is string => id !== null))]
+  const linked = await readInSlices<AssessmentRow>(linkedIds, (slice) =>
+    supabase.from('beneficial_owner_assessments').select(ASSESSMENT_COLUMNS).eq('company_id', scope.companyId).in('id', slice),
+  )
+  if (linked.error) throw new Error(`beneficial_owner_assessments read failed: ${linked.error.message}`)
+  const assessments = new Map(linked.data.map((a) => [a.id, ownersOf(a)]))
+
+  const names = await resolvePersonNames(service, rows.map((r) => r.created_by))
+  const records: KycRecord[] = rows.map((r) => ({
+    id: r.id,
+    risk_level: r.risk_level,
+    risk_reason: r.risk_reason,
+    pep: r.pep,
+    pep_note: r.pep_note,
+    purpose: r.purpose,
+    identity_methods: r.identity_methods,
+    identity_note: r.identity_note,
+    beneficial_owners: r.beneficial_owner_assessment_id ? (assessments.get(r.beneficial_owner_assessment_id) ?? null) : null,
+    created_by_name: r.created_by ? (names.get(r.created_by) ?? null) : null,
+    created_at: r.created_at,
+    made_on: madeOn(r.created_at),
+  }))
+  return {
+    records,
+    beneficial_owners: current ? ownersOf(current) : null,
+    can_write: Array.isArray(writable.data) && writable.data.length > 0,
+  }
+}
+
+/**
+ * The record in force of each given client of the team (the newest), for the
+ * client list; a client without one is left out. The ids must be the team's
+ * clients; RLS leaves out the ones the caller does not reach. A failed read
+ * throws.
+ */
+export async function loadLatestKycByCompany(
+  supabase: SupabaseClient,
+  teamId: string,
+  companyIds: readonly string[],
+): Promise<Record<string, KycSummary>> {
+  const read = await readInSlices<Pick<KycRow, 'id' | 'company_id' | 'risk_level' | 'pep' | 'created_at'>>(companyIds, async (slice) => ({
+    data: await fetchAllRows<Pick<KycRow, 'id' | 'company_id' | 'risk_level' | 'pep' | 'created_at'>>(({ from, to }) =>
+      supabase
+        .from('byra_client_kyc')
+        .select('id, company_id, risk_level, pep, created_at')
+        .eq('team_id', teamId)
+        .in('company_id', slice)
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .range(from, to),
+    ),
+    error: null,
+  }))
+  if (read.error) throw new Error(`byra_client_kyc read failed: ${read.error.message}`)
+  // Newest first within each slice, and a company sits in one slice: its first row is in force.
+  const latest: Record<string, KycSummary> = {}
+  for (const row of read.data) {
+    if (latest[row.company_id]) continue
+    latest[row.company_id] = { created_at: row.created_at, made_on: madeOn(row.created_at), risk_level: row.risk_level, pep: row.pep }
+  }
+  return latest
+}
+
+export type KycWriteResult =
+  | { ok: true; id: string }
+  | { ok: false; code: 'FORBIDDEN' | 'NOT_FOUND'; messageSv: string; messageEn: string }
+
+/**
+ * A new record for one client, on the caller's own session: the guard names
+ * the caller as its author, dates it now and links the company's latest
+ * beneficial owner assessment. The refusals of RLS and the guard in words: a
+ * viewer of the client (42501), a company that stopped being a client of the
+ * team (22023). Any other failure is thrown, a missing table included.
+ */
+export async function createClientKyc(supabase: SupabaseClient, scope: KycScope, input: KycCreateInput): Promise<KycWriteResult> {
+  const { data, error } = await supabase
+    .from('byra_client_kyc')
+    .insert({
+      team_id: scope.teamId,
+      company_id: scope.companyId,
+      risk_level: input.risk_level,
+      risk_reason: input.risk_reason,
+      pep: input.pep,
+      pep_note: input.pep_note,
+      purpose: input.purpose,
+      identity_methods: input.identity_methods,
+      identity_note: input.identity_note,
+    })
+    .select('id')
+    .single()
+  if (error) {
+    if (error.code === '42501') {
+      return {
+        ok: false,
+        code: 'FORBIDDEN',
+        messageSv: 'Du kan inte göra kundkännedom för den här klienten.',
+        messageEn: 'You cannot record customer due diligence for this client.',
+      }
+    }
+    if (error.code === '22023') {
+      return {
+        ok: false,
+        code: 'NOT_FOUND',
+        messageSv: 'Bolaget finns inte längre bland byråns klienter.',
+        messageEn: "The company is no longer among the firm's clients.",
+      }
+    }
+    throw error
+  }
+  return { ok: true, id: (data as { id: string }).id }
+}
