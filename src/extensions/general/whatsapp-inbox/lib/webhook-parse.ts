@@ -47,6 +47,9 @@ const MessageSchema = z.object({
     })
     .optional(),
   context: z.object({ id: z.string().max(200).optional() }).optional(),
+  // Present on type 'unsupported': what the person sent that Meta does not
+  // deliver (an album, a poll, ...).
+  unsupported: z.object({ type: z.string().max(40).optional() }).optional(),
 })
 
 const StatusSchema = z.object({
@@ -104,6 +107,10 @@ export type ParsedMessageType =
   | 'location'
   | 'contacts'
   | 'interactive'
+  /** Photos sent together as an album. Meta delivers the album only as a
+   *  notice of type 'unsupported'; its photos come as messages of their own
+   *  right after it, or not at all. */
+  | 'album'
   | 'unknown'
 
 export interface ParsedMedia {
@@ -167,7 +174,9 @@ function toParsedMessage(
 
   const type: ParsedMessageType = KNOWN_TYPES.has(msg.type)
     ? (msg.type as ParsedMessageType)
-    : 'unknown'
+    : msg.type === 'unsupported' && msg.unsupported?.type === 'album'
+      ? 'album'
+      : 'unknown'
 
   const mediaSource =
     type === 'image'

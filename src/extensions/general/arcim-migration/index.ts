@@ -6,7 +6,7 @@ import { readFortnoxTopup } from './lib/fortnox-topup'
 import { companyMismatchMessages } from './lib/company-mismatch-message'
 import { renderPopupOutcomePage } from '@/lib/branding/popup-outcome-page'
 import { archiveSIEIntakeText, readSIEIntakeFile, SIEArchiveUnavailableError } from '@/lib/import/sie-intake'
-import { buildTheaterModel } from '@/lib/import/theater-model'
+import { theaterModelFromTally } from '@/lib/import/theater-model'
 import { submitSIEJob } from '@/lib/import/sie-jobs'
 import { runSIEWorker } from '@/lib/import/sie-job-worker'
 import type { Extension, ExtensionContext } from '@/lib/extensions/types'
@@ -73,7 +73,7 @@ import { completeBokioSupplierInvoices } from './lib/complete-bokio-supplier-inv
 import type { ArcimProvider } from './types'
 import { ARCIM_PROVIDERS } from './types'
 import { parseSIEFile, validateSIEFile } from '@/lib/import/sie-parser'
-import { mergeParsedSIEFiles } from '@/lib/import/sie-merge'
+import { SIEDatasetTally } from '@/lib/import/sie-dataset'
 import { scanSieForCp1252Artifacts, formatSieArtifactWarning } from '@/lib/import/sie-artifact-scan'
 import { getMappingStats } from '@/lib/import/account-mapper'
 import { suggestSIEMappings } from '@/lib/import/sie-preview-mappings'
@@ -1252,11 +1252,14 @@ export const arcimMigrationExtension: Extension = {
               )
               sourceYears = source
               if (files.length > 0) {
-                const merged = mergeParsedSIEFiles(files.map((f) => parseSIEFile(f.rawContent)))
+                // One year's parse at a time, as /sie-data builds it (#4545).
+                const dataset = new SIEDatasetTally()
+                for (const file of files) dataset.add(parseSIEFile(file.rawContent))
+                const merged = dataset.merged()
                 sieAvailable = true
                 sieStats = {
                   accountCount: merged.accounts.length,
-                  transactionCount: merged.vouchers.length,
+                  transactionCount: merged.stats.totalVouchers,
                   // The years these counts were read from, not the default
                   // window: a year whose export failed is in neither. The
                   // wizard shows the counts only while exactly these years
@@ -1442,48 +1445,57 @@ export const arcimMigrationExtension: Extension = {
             })
           }
 
-          // Parse every file ONCE: validation, account collection, the
-          // preview and the returned `parsed` all read from these parses.
-          const parsedFiles = sieFiles.map((file) => ({
-            file,
-            parsed: parseSIEFile(file.rawContent),
-          }))
-
-          // Validate the most recent file's parse: unchanged behavior, so no
-          // previously accepted dataset is newly rejected. Older years get no
-          // gate here (they never had one); their problems still surface
-          // per-file at import time. Validating the merged parse instead
-          // would be wrong: validateSIEFile assumes single-file invariants
-          // (balance yearIndexes relative to ONE current year) that the
-          // merged view deliberately does not preserve.
-          const newestFile = parsedFiles[parsedFiles.length - 1]
-          const validation = validateSIEFile(newestFile.parsed)
-
-          if (!validation.valid) {
-            log.warn(
-              `arcim sie-data validation failed for ${provider} fiscal year ${newestFile.file.fiscalYear}: ` +
-              `${validation.errors.length} error(s): ${validation.errors.slice(0, 3).join(' | ')}`,
-            )
-            return NextResponse.json({
-              error: 'validation',
-              message: 'SIE file validation failed',
-              validation,
-            }, { status: 400 })
-          }
-
           // Whole-dataset view across ALL fiscal years. Mid-year provider
           // exports have few or zero vouchers in the newest file, so the
           // preview counts and the theater model must never be built from
           // that file alone ("Hittade 740 konton och 0 verifikationer" while
-          // 4153 vouchers were about to be imported).
-          const merged = mergeParsedSIEFiles(parsedFiles.map((p) => p.parsed))
+          // 4153 vouchers were about to be imported). Built one year's parse
+          // at a time: a parse is several times its file in memory, and
+          // every selected year's parse held at once ran the function out
+          // of memory (#4545). Each parse is let go once tallied.
+          const dataset = new SIEDatasetTally()
+          const yearStats: { fiscalYearStart: string | null; fiscalYearEnd: string | null; voucherCount: number }[] = []
+          let validation: ReturnType<typeof validateSIEFile> | null = null
+          for (const [index, file] of sieFiles.entries()) {
+            const parsed = parseSIEFile(file.rawContent)
+            // Validate the most recent file's parse: unchanged behavior, so
+            // no previously accepted dataset is newly rejected. Older years
+            // get no gate here (they never had one); their problems still
+            // surface per-file at import time. Validating the merged parse
+            // instead would be wrong: validateSIEFile assumes single-file
+            // invariants (balance yearIndexes relative to ONE current year)
+            // that the merged view deliberately does not preserve.
+            if (index === sieFiles.length - 1) {
+              validation = validateSIEFile(parsed)
+              if (!validation.valid) {
+                log.warn(
+                  `arcim sie-data validation failed for ${provider} fiscal year ${file.fiscalYear}: ` +
+                  `${validation.errors.length} error(s): ${validation.errors.slice(0, 3).join(' | ')}`,
+                )
+                return NextResponse.json({
+                  error: 'validation',
+                  message: 'SIE file validation failed',
+                  validation,
+                }, { status: 400 })
+              }
+            }
+            dataset.add(parsed)
+            yearStats.push({
+              fiscalYearStart: parsed.stats.fiscalYearStart,
+              fiscalYearEnd: parsed.stats.fiscalYearEnd,
+              voucherCount: parsed.stats.totalVouchers,
+            })
+          }
+          // sieFiles is not empty (checked above), so the newest was validated.
+          if (!validation) throw new Error('arcim sie-data: no fiscal year was parsed')
+          const merged = dataset.merged()
 
           // All unique accounts across all files (first file's name wins,
           // same as the merge's account union). A source-system account
           // (0xxx, Fortnox 0099) is left out only while it carries no amount
           // in any year; hidden with amounts on it, its vouchers were skipped
           // and the import still read completed.
-          const allAccounts = sieAccountsOfferedForMapping(merged.accounts, parsedFiles.map((p) => p.parsed))
+          const allAccounts = sieAccountsOfferedForMapping(merged.accounts, dataset.carrying)
             .map(a => ({ number: a.number, name: a.name }))
 
           // The company's remembered mappings, every one of them (paged).
@@ -1500,7 +1512,7 @@ export const arcimMigrationExtension: Extension = {
           // to 2999; without this a stored 9xxx mapping, the chart's own 9xxx
           // row or the onboarding step's self-map handed the job a 9xxx target
           // it refuses, on every retry. Unused definitions are still kept.
-          const decided = suggestSIEMappings(merged, mappingTargets, existingRecords, allAccounts)
+          const decided = suggestSIEMappings(merged, mappingTargets, existingRecords, allAccounts, dataset.usage)
           let mappings = decided.mappings
 
           // The momskod each account has in the source system. SIE4 #KONTO
@@ -1529,7 +1541,7 @@ export const arcimMigrationExtension: Extension = {
 
           log.info(`Account mapping: ${allAccounts.length} unique accounts across ${sieFiles.length} files, ${mappingStats.unmapped} unmapped`)
 
-          const preview = generateImportPreview(merged, mappings)
+          const preview = generateImportPreview(merged, mappings, dataset.voucherSeries)
           // Definitions the decision left out of the mapping (unused numbers
           // no chart can hold) are named, as the upload's preview names them.
           preview.archivedOnlyAccounts = decided.archivedOnlyAccounts
@@ -1543,10 +1555,12 @@ export const arcimMigrationExtension: Extension = {
           // the /import-sie request body hit the hosting gateway's 4.5 MB
           // body limit, so a large company's import could not start. The
           // archive is the intake a browser upload writes; /import-sie reads
-          // it back only for the active company.
-          const archived = await Promise.all(
-            parsedFiles.map(({ file }) => archiveSIEIntakeText(supabase, companyId, file.rawContent)),
-          )
+          // it back only for the active company. One file at a time: an
+          // upload holds two more copies of its file while it runs (#4545).
+          const archived: Awaited<ReturnType<typeof archiveSIEIntakeText>>[] = []
+          for (const file of sieFiles) {
+            archived.push(await archiveSIEIntakeText(supabase, companyId, file.rawContent))
+          }
 
           // Detect prior imports by *fiscal period overlap*, not file hash.
           // Providers embed the export-time #GEN date in every SIE export so
@@ -1565,9 +1579,8 @@ export const arcimMigrationExtension: Extension = {
               fiscalYearEnd: string | null
             } | null
           }[] = []
-          for (const [index, { file, parsed: fileParsed }] of parsedFiles.entries()) {
-            const fyStart = fileParsed.stats.fiscalYearStart
-            const fyEnd = fileParsed.stats.fiscalYearEnd
+          for (const [index, file] of sieFiles.entries()) {
+            const { fiscalYearStart: fyStart, fiscalYearEnd: fyEnd, voucherCount } = yearStats[index]
 
             let priorImport: {
               id: string
@@ -1595,7 +1608,7 @@ export const arcimMigrationExtension: Extension = {
               storagePath: archived[index].path,
               filename: `migration-sie-${file.fiscalYear}.se`,
               bytes: archived[index].bytes,
-              voucherCount: fileParsed.stats.totalVouchers,
+              voucherCount,
               previousImport: priorImport
                 ? {
                     id: priorImport.id,
@@ -1615,7 +1628,7 @@ export const arcimMigrationExtension: Extension = {
             // files and stays on the server with them. The theater must see
             // every fiscal year, not just the newest file.
             accounts: merged.accounts,
-            theater: buildTheaterModel(merged),
+            theater: theaterModelFromTally(merged, dataset.theater),
             mappings,
             mappingStats,
             preview,

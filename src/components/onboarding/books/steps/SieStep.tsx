@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } fro
 import { useLocale, useTranslations } from 'next-intl'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { formatCurrency } from '@/lib/utils'
-import { SIEJobFailedError, waitForSIEJob } from '@/lib/import/sie-job-client'
+import { SIEJobFailedError, uploadSIEFile, waitForSIEJob } from '@/lib/import/sie-job-client'
 import { formatImportFailure } from '@/lib/import/import-failure'
 import { jobProgress, type JobPhase } from '../lib/job-progress'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
@@ -46,6 +46,8 @@ interface FileEntry {
   file: File
   status: 'parsing' | 'ready' | 'dup' | 'error'
   parsed?: ParsedFile
+  /** Where the upload put the file: parse and execute read it from there. */
+  storagePath?: string
   error?: string
   dupImportId?: string
 }
@@ -132,8 +134,21 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
 
   /* ── parse ───────────────────────────────────────────────────────── */
   const parseOne = useCallback(async (file: File, id: string) => {
+    // The file goes to storage first and the server reads it by path, as on
+    // the Import page: posted as the request body, a file over the hosting
+    // gateway's 4.5 MB limit was refused before it reached the parse and the
+    // step said the server could not be reached.
+    let storagePath: string
+    try {
+      storagePath = await uploadSIEFile(file)
+    } catch (err) {
+      const error = err instanceof TypeError ? t('sie_network') : getErrorMessage(err, { locale })
+      setFiles((prev) => prev.map((f) => (f.id === id ? { ...f, status: 'error', error } : f)))
+      return
+    }
     const fd = new FormData()
-    fd.append('file', file)
+    fd.append('storagePath', storagePath)
+    fd.append('filename', file.name)
     try {
       const res = await fetch('/api/import/sie/parse', { method: 'POST', body: fd })
       const data = await res.json()
@@ -145,11 +160,11 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
         return
       }
       const parsed: ParsedFile = { header: data.parsed.header, stats: data.parsed.stats, accounts: data.parsed.accounts, mappings: data.mappings, preview: data.preview }
-      setFiles((prev) => prev.map((f) => (f.id === id ? { ...f, status: 'ready', parsed } : f)))
+      setFiles((prev) => prev.map((f) => (f.id === id ? { ...f, status: 'ready', parsed, storagePath } : f)))
     } catch {
       setFiles((prev) => prev.map((f) => (f.id === id ? { ...f, status: 'error', error: t('sie_network') } : f)))
     }
-  }, [t])
+  }, [t, locale])
 
   // The name rule is the one every SIE surface applies (sie-file-extensions.ts):
   // a file outside it gets its row and the reason at once instead of a parse
@@ -309,7 +324,8 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
         const p = f.parsed!
         const mappings = resolveOnboardingMappings(p.mappings, p.accounts).mappings
         const fd = new FormData()
-        fd.append('file', f.file)
+        fd.append('storagePath', f.storagePath!)
+        fd.append('filename', f.file.name)
         fd.append('mappings', JSON.stringify(mappings))
         fd.append('options', JSON.stringify({
           createFiscalPeriod: true,

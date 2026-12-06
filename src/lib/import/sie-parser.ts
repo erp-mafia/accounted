@@ -1331,12 +1331,21 @@ export function hasOpeningBalanceVoucherCandidate(parsed: ParsedSIEFile): boolea
   if (!fyStart) return false
 
   return parsed.vouchers.some(
-    (v) =>
-      v.lines.length > 0 &&
-      formatLocalDate(v.date) === fyStart.slice(0, 10) &&
-      v.lines.every((l) => isBalanceSheetAccount(l.account)) &&
-      OPENING_BALANCE_DESCRIPTION_RE.test(v.description || '') &&
-      !SHARE_CAPITAL_DESCRIPTION_RE.test(v.description || '')
+    (v) => formatLocalDate(v.date) === fyStart.slice(0, 10) && isOpeningBalanceVoucherShape(v)
+  )
+}
+
+/**
+ * The candidate's shape whatever its date: only balance-sheet accounts, IB
+ * wording and no share-capital mention. A merged view of several years keeps
+ * just these vouchers for the check above (#4545).
+ */
+export function isOpeningBalanceVoucherShape(v: SIEVoucher): boolean {
+  return (
+    v.lines.length > 0 &&
+    v.lines.every((l) => isBalanceSheetAccount(l.account)) &&
+    OPENING_BALANCE_DESCRIPTION_RE.test(v.description || '') &&
+    !SHARE_CAPITAL_DESCRIPTION_RE.test(v.description || '')
   )
 }
 

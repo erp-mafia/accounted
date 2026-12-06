@@ -5,6 +5,7 @@ import type { SIEJob } from '@/lib/import/sie-job-contract'
 import type { RefObject } from 'react'
 import { useOAuthPopup } from '@/lib/hooks/use-oauth-popup'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { failureEndsPolling } from '@/lib/http/failed-request'
 import type { ProviderPreviewCounts } from '@/lib/providers/preview-counts'
 import type { TheaterModel } from '@/lib/import/theater-model'
@@ -47,6 +48,8 @@ export interface ProviderPreview {
   /** Start years the company's completed SIE imports hold (crm#1686). */
   importedFiscalYears?: number[]
   hasSieData: boolean
+  /** Why the provider handed over no books: the classified code (and, for a refusal, licence or permission). */
+  sieError?: { code: string; reason?: string } | null
 }
 
 export interface ProviderMapping {
@@ -98,6 +101,34 @@ export interface MigrateResults {
  */
 export interface MigrateOptions {
   importAssets: boolean
+}
+
+/**
+ * The provider handed over no books and the company has none in place, so a
+ * run has nothing to import: POST /migration-jobs refuses the registers
+ * without a ledger (PROVIDER_SIE_IMPORT_REQUIRED, the same in-place check as
+ * hasSieData). The step says why and offers the ways on instead of a run.
+ */
+export function providerBooksRefused(preview: Pick<ProviderPreview, 'sieAvailable' | 'hasSieData'> | null): boolean {
+  return preview !== null && preview.sieAvailable === false && !preview.hasSieData
+}
+
+/** Why the books were refused, in the error registry's words; no classified cause asks for the books first. */
+export function providerBooksRefusedMessage(preview: Pick<ProviderPreview, 'sieError'>, locale: 'sv' | 'en'): string {
+  const entry = getErrorEntry(preview.sieError?.code ?? '') ?? getErrorEntry('PROVIDER_SIE_IMPORT_REQUIRED')!
+  return locale === 'en' ? entry.message_en : entry.message_sv
+}
+
+/**
+ * Which title the provider step shows. "Hämtar från det gamla systemet"
+ * holds while a fetch is ahead or under way; a run that failed and a preview
+ * whose books were refused say so, as the button under them does.
+ */
+export function providerStepTitle(s: { phase: string; importError: boolean; doneView: boolean; booksRefused: boolean }): 'done' | 'refused' | 'stopped' | 'fetching' {
+  if (s.doneView) return 'done'
+  if (s.phase === 'preview' && s.booksRefused) return 'refused'
+  if (s.phase === 'imported' && s.importError) return 'stopped'
+  return 'fetching'
 }
 
 function fail(json: unknown, fallback: string): Error {

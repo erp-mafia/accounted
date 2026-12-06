@@ -5,7 +5,7 @@ import { parseSIEFile } from '../sie-parser'
 import { buildSIEMigrationAdjustmentEntry, buildSIEOpeningBalanceEntry, prepareSIEVouchers, validateIBBalance } from '../sie-import'
 import { mappingsToMap } from '../account-mapper'
 import { SIEJobValidationError, validateSIEJobInput } from '../sie-jobs'
-import { findSIEAmountsWithoutTarget, sieAccountsCarryingAmounts, sieAccountsOfferedForMapping } from '../sie-amounts-without-target'
+import { findSIEAmountsWithoutTarget, sieAccountsCarryingAmounts, sieAccountsCarryingAnyAmount, sieAccountsOfferedForMapping } from '../sie-amounts-without-target'
 import type { AccountMapping, ParsedSIEFile } from '../types'
 import { BAS_ACCOUNTS, FORTNOX_YEAR } from './fixtures/fortnox-source-system-accounts'
 
@@ -86,7 +86,7 @@ describe('an SIE import leaves no amount out for a missing target account', () =
   })
 
   it('offers a source-system account for mapping only when it carries amounts', () => {
-    expect(sieAccountsOfferedForMapping(parsed.accounts, [parsed]).map((account) => account.number).filter((n) => n.startsWith('0')))
+    expect(sieAccountsOfferedForMapping(parsed.accounts, sieAccountsCarryingAnyAmount(parsed)).map((account) => account.number).filter((n) => n.startsWith('0')))
       .toEqual(['0999'])
   })
 
