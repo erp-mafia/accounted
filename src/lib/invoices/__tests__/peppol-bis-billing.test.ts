@@ -193,6 +193,7 @@ describe('generatePeppolBisBillingInvoice', () => {
     const result = generatePeppolBisBillingInvoice(input)
 
     expect(result.ok).toBe(false)
+    if (result.ok) return
     expect(result.issues.map(({ code }) => code)).toContain('UNIT_UNSUPPORTED')
   })
 
