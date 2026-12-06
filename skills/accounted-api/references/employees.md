@@ -2,7 +2,7 @@
 
 # Employees endpoints
 
-The employee register plus absence (frånvaro), worked days (tidrapport for hourly staff and OB), benefits (förmåner), recurring lines (standing monthly rows), vacation balances and year close, payroll cutover opening balances, and the company salary settings (pay day, avvikelseperiod, payment file format). Running payroll itself: salary-runs.md.
+The employee register plus absence (frånvaro), worked days (tidrapport for hourly staff and OB), benefits (förmåner), recurring lines (standing monthly rows), vacation balances and year close, payroll cutover opening balances, the company salary settings (pay day, avvikelseperiod, payment file format) and the körjournal (mileage trips). Running payroll itself: salary-runs.md.
 
 Conventions (auth, envelope, pagination, dry-run, idempotency, standard errors)
 are in SKILL.md and are not repeated per endpoint.
@@ -1949,6 +1949,306 @@ Example response `200`:
         "employee_id": "emp_77b2…",
         "cutover_date": "2026-07-01",
         "locked": false
+      }
+    ]
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `GET /api/v1/companies/{companyId}/mileage-trips`
+
+**List körjournal trips (mileage log) with total and unbooked distance.**
+`scope:payroll:read · risk:low · idempotent`
+
+Returns the company's körjournal trips, newest trip_date first, each with route, distance, purpose, vehicle and status (draft = not yet booked as milersättning, booked = in a verifikat or a salary run). Filter by trip_date range (from, to inclusive), status or employee_id. total_km sums every listed trip; draft_km sums the unbooked ones. Not paginated: every matching trip is returned.
+
+**Use when:** You show the trip log, check what is still unbooked before booking milersättning for a period, or need the underlag behind a milersättning verifikat.
+**Do not use for:** Expense claims (GET /expense-claims) or the milersättning amounts in a salary run (the salary-runs endpoints).
+
+**Pitfalls:**
+- distance_km is kilometres; milersättning is paid per mil (10 km) at the schablon rate for the vehicle type.
+- Trips without employee_id are the owner's; filtering on employee_id leaves them out.
+- from and to filter on trip_date, not on when the trip was logged.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `from` | query | `string` | no | First trip_date to include (YYYY-MM-DD). |
+| `to` | query | `string` | no | Last trip_date to include (YYYY-MM-DD). |
+| `status` | query | `"draft" \| "booked"` | no | draft = not yet booked, booked = booked. |
+| `employee_id` | query | `string` | no | Only this employee's trips. |
+
+Response `200`:
+```ts
+{
+  data: {
+    mileage_trips: { mileage_trip_id: string, trip_date: string, vehicle_type: "own_car" | "company_car_fossil" | "company_car_electric", vehicle_registration: string | null, odometer_start: number | null, odometer_end: number | null, distance_km: number, from_location: string, to_location: string, purpose: string, visited: string | null, is_round_trip: boolean, employee_id: string | null, status: "draft" | "booked", journal_entry_id: string | null, created_at: string }[],
+    total_km: number,
+    draft_km: number
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "mileage_trips": [
+      {
+        "mileage_trip_id": "3b7e…",
+        "trip_date": "2026-10-14",
+        "vehicle_type": "own_car",
+        "vehicle_registration": null,
+        "odometer_start": 48210,
+        "odometer_end": 48352,
+        "distance_km": 142,
+        "from_location": "Kontoret, Uppsala",
+        "to_location": "Kund AB, Stockholm",
+        "purpose": "Kundmöte, uppstart av projekt",
+        "visited": "Kund AB",
+        "is_round_trip": true,
+        "employee_id": null,
+        "status": "draft",
+        "journal_entry_id": null,
+        "created_at": "2026-10-14T16:02:00Z"
+      }
+    ],
+    "total_km": 142,
+    "draft_km": 142
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `POST /api/v1/companies/{companyId}/mileage-trips`
+
+**Log a körjournal trip (mileage log entry).**
+`scope:payroll:write · risk:low · idempotent · dry-run`
+
+Records one business trip with what Skatteverket expects of a körjournal: date, start and destination, distance, purpose (ärende) and who was visited, plus odometer readings and the vehicle. The trip is saved as a draft; nothing is booked. Milersättning is booked later for a whole period at the tax-free schablon rate for the vehicle type. A förmånsbil trip must name the vehicle (vehicle_registration). Idempotent. Dry-runnable: the preview carries the schablon rate and the allowance the trip would add.
+
+**Use when:** A trip was driven in a private car or a förmånsbil for the business and should go into the körjournal.
+**Do not use for:** Fuel or parking receipts (expense claims or supplier invoices), or booking milersättning for a period (POST /mileage-trips/book).
+
+**Pitfalls:**
+- distance_km is kilometres, not mil; it is stored rounded to one decimal.
+- vehicle_type company_car_fossil or company_car_electric without vehicle_registration returns 400 VALIDATION_ERROR.
+- is_round_trip only labels the trip: distance_km must already include the return leg.
+- An employee_id from another company returns 404 EMPLOYEE_NOT_FOUND.
+- odometer_end must be greater than odometer_start when both are sent.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+
+Request body:
+```ts
+{
+  trip_date: string,
+  vehicle_type?: "own_car" | "company_car_fossil" | "company_car_electric",
+  vehicle_registration?: string | null,
+  odometer_start?: number | null,
+  odometer_end?: number | null,
+  distance_km: number,
+  from_location: string,
+  to_location: string,
+  purpose: string,
+  visited?: string | null,
+  is_round_trip?: boolean,
+  employee_id?: string | null,
+  notes?: string | null
+}
+```
+
+Example request:
+```json
+{
+  "trip_date": "2026-10-14",
+  "distance_km": 142,
+  "from_location": "Kontoret, Uppsala",
+  "to_location": "Kund AB, Stockholm",
+  "purpose": "Kundmöte, uppstart av projekt",
+  "visited": "Kund AB",
+  "is_round_trip": true,
+  "odometer_start": 48210,
+  "odometer_end": 48352
+}
+```
+
+Response `200`:
+```ts
+{
+  data: {
+    mileage_trip_id: string,
+    trip_date: string,
+    vehicle_type: "own_car" | "company_car_fossil" | "company_car_electric",
+    vehicle_registration: string | null,
+    odometer_start: number | null,
+    odometer_end: number | null,
+    distance_km: number,
+    from_location: string,
+    to_location: string,
+    purpose: string,
+    visited: string | null,
+    is_round_trip: boolean,
+    employee_id: string | null,
+    status: "draft" | "booked",
+    journal_entry_id: string | null,
+    created_at: string
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "mileage_trip_id": "3b7e…",
+    "trip_date": "2026-10-14",
+    "vehicle_type": "own_car",
+    "vehicle_registration": null,
+    "odometer_start": 48210,
+    "odometer_end": 48352,
+    "distance_km": 142,
+    "from_location": "Kontoret, Uppsala",
+    "to_location": "Kund AB, Stockholm",
+    "purpose": "Kundmöte, uppstart av projekt",
+    "visited": "Kund AB",
+    "is_round_trip": true,
+    "employee_id": null,
+    "status": "draft",
+    "journal_entry_id": null,
+    "created_at": "2026-10-14T16:02:00Z"
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `POST /api/v1/companies/{companyId}/mileage-trips/book`
+
+**Book milersättning for a period: every draft körjournal trip in it as one verifikat.**
+`scope:bookkeeping:write · risk:medium · idempotent · dry-run`
+
+Books all draft trips with trip_date in [from, to] as one milersättning verifikat dated entry_date: debit 7331 (skattefria bilersättningar) per vehicle type at the tax-free schablon for the year, credit counter_account. Omitted, counter_account is the legal form's default for these trips (2820 skuld till anställda for an employee; for the owner, 2893 in an aktiebolag or 2018 egen insättning in an enskild firma); 1930 when the money has already been paid out. The trips become status booked and point at the verifikat. Dry-runnable: the preview lists the trips, the amounts and the counter account and carries a preview_token; send it back on the commit and the booking is refused with 409 PREVIEW_STALE if the trip set or any amount moved in between. Requires Idempotency-Key.
+
+**Use when:** A period's trips are logged (POST /mileage-trips) and the milersättning should reach the books, typically once a month or before paying the employee.
+**Do not use for:** Paying milersättning through payroll: that goes as a salary-run line, and the same trips must not be booked here as well. Editing a booked trip: reverse the verifikat (POST /journal-entries/{id}/reverse) instead.
+
+**Pitfalls:**
+- from and to must be in the same calendar year: the schablon is per year. A cross-year range is 400 VALIDATION_ERROR.
+- A period with trips for more than one employee (owner trips count as one) is refused with 400 MILEAGE_MIXED_EMPLOYEES: pass employee_id and book each person separately, so every verifikat names its motpart (BFL 5 kap 7 §).
+- entry_date must fall in an open, unlocked fiscal period, otherwise 400 PERIOD_LOCKED.
+- A counter_account the legal form does not allow for these trips is 400 MILEAGE_COUNTER_ACCOUNT_NOT_ALLOWED with details.allowed.
+- Booked is final: a booked trip cannot be edited or deleted. Correct by reversing the verifikat.
+- Send the dry run's preview_token on the commit so the booking equals what was shown; without it the commit books whatever is draft at that moment.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+
+Request body:
+```ts
+{
+  from: string,
+  to: string,
+  entry_date: string,
+  counter_account?: "1930" | "2018" | "2820" | "2893",
+  employee_id?: string
+}
+```
+
+Example request:
+```json
+{
+  "from": "2026-10-01",
+  "to": "2026-10-31",
+  "entry_date": "2026-10-31"
+}
+```
+
+Response `200`:
+```ts
+{
+  data: {
+    journal_entry_id: string,
+    voucher_series: string | null,
+    voucher_number: number | null,
+    trip_count: number,
+    total_amount: number,
+    counter_account: string,
+    mileage_trip_ids: string[],
+    summaries: { vehicle_type: "own_car" | "company_car_fossil" | "company_car_electric", trip_count: number, total_km: number, total_mil: number, rate_per_mil: number, amount: number }[]
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "journal_entry_id": "9f1c…",
+    "voucher_series": "A",
+    "voucher_number": 214,
+    "trip_count": 2,
+    "total_amount": 571.25,
+    "counter_account": "2820",
+    "mileage_trip_ids": [
+      "3b7e…",
+      "51d0…"
+    ],
+    "summaries": [
+      {
+        "vehicle_type": "own_car",
+        "trip_count": 2,
+        "total_km": 228.5,
+        "total_mil": 22.85,
+        "rate_per_mil": 25,
+        "amount": 571.25
       }
     ]
   },

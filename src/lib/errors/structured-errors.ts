@@ -2419,6 +2419,32 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'Beloppet stämmer inte med de valda utläggen. Välj de utlägg som överföringen täcker.',
     message_en: 'The amount does not match the selected expense claims. Pick the claims this transfer covers.',
   },
+  // Körjournal: booking milersättning for a period (lib/mileage/mileage-service.ts).
+  MILEAGE_NO_DRAFT_TRIPS: {
+    httpStatus: 400,
+    message_sv: 'Det finns inga obokförda resor i den valda perioden.',
+    message_en: 'There are no unbooked trips in the selected period.',
+  },
+  MILEAGE_MIXED_EMPLOYEES: {
+    httpStatus: 400,
+    message_sv: 'Resorna i perioden gäller flera anställda. Bokför en anställd i taget.',
+    message_en: 'The trips in the period belong to several employees. Book one employee at a time (employee_id).',
+  },
+  MILEAGE_COUNTER_ACCOUNT_NOT_ALLOWED: {
+    httpStatus: 400,
+    message_sv: 'Motkontot passar inte resorna. Välj ett av de tillåtna kontona.',
+    message_en: 'The counter account does not fit these trips. Pick one of details.allowed.',
+  },
+  MILEAGE_TRIPS_CHANGED: {
+    httpStatus: 409,
+    message_sv: 'Körjournalen ändrades under bokningen. Ladda om och försök igen.',
+    message_en: 'The körjournal changed during the booking. Run the dry run again and retry.',
+  },
+  MILEAGE_STAMP_FAILED: {
+    httpStatus: 500,
+    message_sv: 'Verifikatet skapades men alla resor kunde inte markeras som bokförda. Kontrollera körjournalen innan du bokför perioden igen.',
+    message_en: 'The voucher was created but not every trip could be marked booked. Check the körjournal before booking the period again.',
+  },
   // Expense claims (utlägg): register, delete, payout (lib/expenses/expense-claim-actions.ts).
   EXPENSE_CLAIM_NOT_FOUND: {
     httpStatus: 404,

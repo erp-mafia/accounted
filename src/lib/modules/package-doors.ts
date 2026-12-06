@@ -571,6 +571,7 @@ const EXPENSES: PackageDoors = {
     'POST /api/expense-claims',
     'POST /api/mileage/trips',
     'op:expense-claims.create',
+    'op:mileage-trips.create',
     'mcp:gnubok_log_mileage_trip',
     'pending:log_mileage_trip',
   ],
@@ -584,6 +585,7 @@ const EXPENSES: PackageDoors = {
     'PATCH /api/mileage/trips/:id',
     'op:expense-claims.delete',
     'op:expense-claims.record-payout',
+    'op:mileage-trips.book',
     'mcp:gnubok_book_mileage_period',
   ],
 }

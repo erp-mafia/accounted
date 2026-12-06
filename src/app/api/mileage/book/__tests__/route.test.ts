@@ -142,6 +142,8 @@ describe('POST /api/mileage/book', () => {
       voucherNumber: 42,
       voucherSeries: 'A',
       tripCount: 3,
+      counterAccount: '2820',
+      tripIds: ['t-1', 't-2', 't-3'],
       totalAmount: 297.5,
       summaries: [],
     })
