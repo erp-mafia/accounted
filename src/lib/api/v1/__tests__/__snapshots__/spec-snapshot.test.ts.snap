@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`v1 spec snapshot > matches the recorded endpoint count > endpoint-count 1`] = `512`;
+exports[`v1 spec snapshot > matches the recorded endpoint count > endpoint-count 1`] = `514`;
 
 exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-keys 1`] = `
 [
@@ -121,6 +121,7 @@ exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-key
   "GET /api/v1/companies/:companyId/measures",
   "GET /api/v1/companies/:companyId/measures/:measureId",
   "GET /api/v1/companies/:companyId/measures/:measureId/explain",
+  "GET /api/v1/companies/:companyId/mileage-trips",
   "GET /api/v1/companies/:companyId/owner-loans",
   "GET /api/v1/companies/:companyId/packages",
   "GET /api/v1/companies/:companyId/payment-orders",
@@ -399,6 +400,7 @@ exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-key
   "POST /api/v1/companies/:companyId/journal-entries/no-document-required/by-filter",
   "POST /api/v1/companies/:companyId/k3-transition",
   "POST /api/v1/companies/:companyId/k3-transition/commit",
+  "POST /api/v1/companies/:companyId/mileage-trips",
   "POST /api/v1/companies/:companyId/owner-loans",
   "POST /api/v1/companies/:companyId/owner-loans/:id/interest",
   "POST /api/v1/companies/:companyId/packages/:packageId/disable",
@@ -528,7 +530,7 @@ exports[`v1 spec snapshot > matches the recorded module catalogue > endpoint-mod
   "collections": 7,
   "corporate": 19,
   "deadlines": 2,
-  "expenses": 5,
+  "expenses": 7,
   "import": 8,
   "inbox": 14,
   "invoicing": 43,
