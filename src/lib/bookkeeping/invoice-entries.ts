@@ -533,7 +533,7 @@ export async function createInvoiceCashEntry(
   bankTransaction?: Pick<Transaction, 'id' | 'cash_account_id' | 'date' | 'amount' | 'currency'>,
   overpaymentAccount?: string,
   posting?: () => InvoicePaymentPostingContext,
-  options: { deferDeductionShare?: boolean; feeAccount?: string } = {},
+  options: { deferDeductionShare?: boolean; feeAccount?: string; voucherSeries?: string } = {},
 ): Promise<JournalEntry | null> {
   const fiscalPeriodId = await findFiscalPeriod(supabase, companyId, paymentDate)
   if (!fiscalPeriodId) {
@@ -561,6 +561,8 @@ export async function createInvoiceCashEntry(
     source_type: 'invoice_cash_payment',
     source_id: invoice.id,
     ...(bankTransaction ? { bank_booking_context: [bankBookingContext(bankTransaction, settlementAccountNumber)] } : {}),
+    // A caller's series wins; otherwise the company's series for the source type.
+    ...(options.voucherSeries ? { voucher_series: options.voucherSeries } : {}),
     lines,
   }
 

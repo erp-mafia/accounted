@@ -24,7 +24,7 @@ import type {
   WebshopPlatform,
   WebshopStoreSettings,
 } from '@/types'
-import { WEBSHOP_PREFILL_ACCOUNTS } from './booking-lines'
+import { WEBSHOP_PREFILL_ACCOUNTS, resolvePaymentAccount } from './booking-lines'
 import { isCancelledWithoutRefund, whereWebshopOrderBooked } from './booking-status'
 import { ensureWebshopPrefillAccounts } from './ensure-accounts'
 import { readCompanyReleasedWebshopBookings, type ReleasedWebshopBooking } from './released-booking'
@@ -405,6 +405,8 @@ export async function bookWebshopDay(
     return { ok: false, code: 'WEBSHOP_ORDER_READ_FAILED' }
   }
   const settings = (settingsData as WebshopStoreSettings | null) ?? null
+  // The series the store books the day's payment method in, when it names one.
+  const storeSeries = resolvePaymentAccount({ payment_method: input.payment_method }, settings).voucherSeries
 
   // Read here for the released rows' placement; a day without a period is
   // refused below, after its rows are known.
@@ -494,8 +496,13 @@ export async function bookWebshopDay(
     entry_date: input.date,
     description,
     source_type: 'webshop_order',
-    // A released row's series; otherwise the default for webshop orders.
-    ...(releasedSeries ? { voucher_series: releasedSeries } : {}),
+    // A released row's series; otherwise the series the store books this
+    // payment method in, else the default for webshop orders.
+    ...(releasedSeries
+      ? { voucher_series: releasedSeries }
+      : storeSeries
+        ? { voucher_series: storeSeries }
+        : {}),
     notes: `${included.length - refundCount} ordrar och ${refundCount} återbetalningar. Underlag: dagssammanställning med varje order.`,
     lines,
   }

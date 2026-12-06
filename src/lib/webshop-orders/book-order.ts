@@ -10,11 +10,13 @@ import type { BusinessEventDraft } from '@/lib/posting/types'
 import { ensureWebshopPrefillAccounts } from '@/lib/webshop-orders/ensure-accounts'
 import { checkOrderBankRow, linkOrderBankRow, type OrderBankRowLink } from '@/lib/webshop-orders/order-bank-row'
 import { readReleasedWebshopBookings } from '@/lib/webshop-orders/released-booking'
+import { resolvePaymentAccount } from '@/lib/webshop-orders/booking-lines'
 import type {
   CreateJournalEntryLineInput,
   Currency,
   JournalEntry,
   WebshopOrder,
+  WebshopStoreSettings,
 } from '@/types'
 
 /**
@@ -276,23 +278,62 @@ export type OrderBookingPlacement =
   | { ok: false; failure: OrderBookableFailure }
 
 /**
+ * The series the order's store books its payment method in (the series on
+ * the method's row under Bokföring per betalsätt), or undefined to take the
+ * company's series for webshop orders. Reads the store's settings unless the
+ * caller already has them; throws when the read fails.
+ */
+async function storeSeriesOf(
+  supabase: SupabaseClient,
+  companyId: string,
+  order: Pick<WebshopOrder, 'platform' | 'store_scope' | 'payment_method'>,
+  settings: Pick<WebshopStoreSettings, 'payment_method_account_map'> | null | undefined,
+): Promise<string | undefined> {
+  if (!order.payment_method) return undefined
+  let storeSettings = settings
+  if (storeSettings === undefined) {
+    const { data, error } = await supabase
+      .from('webshop_store_settings')
+      .select('payment_method_account_map')
+      .eq('company_id', companyId)
+      .eq('platform', order.platform)
+      .eq('store_scope', order.store_scope)
+      .maybeSingle()
+    if (error) throw new Error(`webshop_store_settings read failed: ${error.message}`)
+    storeSettings = (data as Pick<WebshopStoreSettings, 'payment_method_account_map'> | null) ?? null
+  }
+  return resolvePaymentAccount(order, storeSettings).voucherSeries ?? undefined
+}
+
+/**
  * Where the order's verifikat may be booked. An order never booked takes the
- * caller's series and period. A released order books again in the series and
+ * caller's series, else the series its store books its payment method in,
+ * else the company's series for webshop orders, and the caller's period. A
+ * released order books again in the series and
  * fiscal year of the verifikat its storno reversed, which the storno shares:
  * the new verifikat is numbered after the storno, so Radera senaste verifikat
  * can never delete the storno and post the old verifikat again beside the new
  * one, and the new verifikat cannot be deleted while the order names it (the
  * pointer's foreign key has no delete action). A caller asking for another
- * series or year is refused. Throws when the verifikat cannot be read.
+ * series or year is refused; the store's series never is, since it is only
+ * a default. Throws when the verifikat or the store's settings cannot be
+ * read. `store_settings` saves the read when the caller holds the store's
+ * settings already.
  */
 export async function placeOrderBooking(
   supabase: SupabaseClient,
   companyId: string,
-  order: Pick<WebshopOrder, 'journal_entry_id'>,
-  placement: { fiscal_period_id: string; voucher_series?: string },
+  order: Pick<WebshopOrder, 'journal_entry_id' | 'platform' | 'store_scope' | 'payment_method'>,
+  placement: {
+    fiscal_period_id: string
+    voucher_series?: string
+    store_settings?: Pick<WebshopStoreSettings, 'payment_method_account_map'> | null
+  },
 ): Promise<OrderBookingPlacement> {
   if (!order.journal_entry_id) {
-    return { ok: true, claimFrom: null, voucherSeries: placement.voucher_series }
+    const voucherSeries =
+      placement.voucher_series ?? (await storeSeriesOf(supabase, companyId, order, placement.store_settings))
+    return { ok: true, claimFrom: null, voucherSeries }
   }
   const released = (await readReleasedWebshopBookings(supabase, companyId, [order.journal_entry_id])).get(
     order.journal_entry_id,
@@ -347,6 +388,8 @@ export async function bookOrderThroughEngine(
   order: WebshopOrder,
   input: BookOrderEngineInput,
   log: Logger,
+  /** The store's settings when the caller holds them (the bulk sweep): saves placeOrderBooking's read. */
+  options: { storeSettings?: Pick<WebshopStoreSettings, 'payment_method_account_map'> | null } = {},
 ): Promise<BookOrderEngineOutcome> {
   const orderId = order.id
   let placed: OrderBookingPlacement
@@ -354,6 +397,7 @@ export async function bookOrderThroughEngine(
     placed = await placeOrderBooking(supabase, companyId, order, {
       fiscal_period_id: input.fiscal_period_id,
       voucher_series: input.voucher_series,
+      store_settings: options.storeSettings,
     })
   } catch (err) {
     log.error('webshop order placement read failed', err as Error, { orderId })

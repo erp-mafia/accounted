@@ -58,6 +58,7 @@ export const VOUCHER_SERIES_RULES = {
     'Serie vald av användaren i bokföringsdialogen',
     'Bankkontots egen verifikationsserie (data/cash_accounts.json, fältet voucher_series), gäller verifikat som skapas från banktransaktioner',
     'Serien för kvitton (data/company_settings.json, fältet receipt_voucher_series) när företaget har valt en, gäller verifikat vars underlag är kvitton oavsett om de bokförs mot en banktransaktion, från inkorgen, som utlägg eller av en agent',
+    'Webbutikens egen serie för betalsättet (data/webshop_store_settings.json, fältet payment_method_account_map), gäller bokförda order och återbetalningar och kontantfakturor skapade från en order; en order som bokförs igen efter en storno bokförs i det stornerade verifikatets serie',
     'Standardserie per verifikattyp (data/company_settings.json, fältet default_voucher_series_per_source_type)',
     'Serie A',
   ],

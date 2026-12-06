@@ -200,6 +200,7 @@ describe('POST /api/webshop-orders/[id]/book', () => {
 
   it('excludes manually marked and hidden rows in the atomic claim', async () => {
     enqueue({ data: makeOrderRow() }) // fetch
+    enqueue({ data: null }) // store settings: no series of its own
     enqueue({ data: [{ id: 'order-1' }] }) // claim
     const { status } = await parseJsonResponse(await postBook())
     expect(status).toBe(200)
@@ -247,6 +248,7 @@ describe('POST /api/webshop-orders/[id]/book', () => {
   it('books when the legacy feed transaction was IGNORED (the 409 message honored)', async () => {
     enqueue({ data: makeOrderRow({ legacy_transaction_id: 'txn-1' }) })
     enqueue({ data: { id: 'txn-1', journal_entry_id: null, is_ignored: true } }) // legacy check
+    enqueue({ data: null }) // store settings: no series of its own
     enqueue({ data: [{ id: 'order-1' }] }) // claim
     const { status } = await parseJsonResponse(await postBook())
     expect(status).toBe(200)
@@ -257,6 +259,7 @@ describe('POST /api/webshop-orders/[id]/book', () => {
     // Regression: seed_chart_of_accounts() does not seed 1686/3740/3004, so a
     // fresh company used to hit AccountsNotInChartError on its first Bokför.
     enqueue({ data: makeOrderRow() })
+    enqueue({ data: null }) // store settings: no series of its own
     enqueue({ data: [{ id: 'order-1' }] }) // claim
     const { status } = await parseJsonResponse(await postBook())
     expect(status).toBe(200)
@@ -285,6 +288,7 @@ describe('POST /api/webshop-orders/[id]/book', () => {
 
   it('drafts, claims atomically, then commits with source_type webshop_order', async () => {
     enqueue({ data: makeOrderRow() }) // fetch
+    enqueue({ data: null }) // store settings: no series of its own
     enqueue({ data: [{ id: 'order-1' }] }) // claim matched one row
     const { status, body } = await parseJsonResponse<{ journal_entry_id: string }>(
       await postBook(),
@@ -311,6 +315,7 @@ describe('POST /api/webshop-orders/[id]/book', () => {
 
   it('archives the orderunderlag on the committed verifikat (#1881)', async () => {
     enqueue({ data: makeOrderRow() }) // fetch
+    enqueue({ data: null }) // store settings: no series of its own
     enqueue({ data: [{ id: 'order-1' }] }) // claim
     const { status, body } = await parseJsonResponse<{ underlag_archived: boolean }>(
       await postBook(),
@@ -336,6 +341,7 @@ describe('POST /api/webshop-orders/[id]/book', () => {
   it('a failed underlag archive never breaks the booking', async () => {
     mockArchiveUnderlag.mockResolvedValueOnce({ ok: false, documentId: null })
     enqueue({ data: makeOrderRow() }) // fetch
+    enqueue({ data: null }) // store settings: no series of its own
     enqueue({ data: [{ id: 'order-1' }] }) // claim
     const { status, body } = await parseJsonResponse<{
       journal_entry_id: string
@@ -351,6 +357,7 @@ describe('POST /api/webshop-orders/[id]/book', () => {
   it('does not archive an underlag when the commit fails', async () => {
     mockCommitEntry.mockRejectedValueOnce(new Error('period locked'))
     enqueue({ data: makeOrderRow() }) // fetch
+    enqueue({ data: null }) // store settings: no series of its own
     enqueue({ data: [{ id: 'order-1' }] }) // claim
     enqueue({ data: null }) // unlink
     enqueue({ data: null }) // cancel draft
@@ -361,6 +368,7 @@ describe('POST /api/webshop-orders/[id]/book', () => {
 
   it('returns 409 and cancels the draft when another request wins the claim', async () => {
     enqueue({ data: makeOrderRow() }) // fetch (sees unbooked)
+    enqueue({ data: null }) // store settings: no series of its own
     enqueue({ data: [] }) // claim matched ZERO rows: raced
     enqueue({ data: null }) // draft cancel update
     const { status, body } = await parseJsonResponse<{ error: { code: string } }>(
@@ -377,6 +385,7 @@ describe('POST /api/webshop-orders/[id]/book', () => {
   it('unlinks and cancels the draft when the commit fails', async () => {
     mockCommitEntry.mockRejectedValueOnce(new Error('period locked'))
     enqueue({ data: makeOrderRow() }) // fetch
+    enqueue({ data: null }) // store settings: no series of its own
     enqueue({ data: [{ id: 'order-1' }] }) // claim
     enqueue({ data: null }) // unlink
     enqueue({ data: null }) // cancel draft
@@ -400,6 +409,7 @@ describe('POST /api/webshop-orders/[id]/book', () => {
       }),
     })
     enqueue({ data: { invoice_id: null } }) // parent check
+    enqueue({ data: null }) // store settings: no series of its own
     enqueue({ data: [{ id: 'order-1' }] }) // claim
     const { status } = await parseJsonResponse(await postBook())
     expect(status).toBe(200)
@@ -420,6 +430,55 @@ describe('POST /api/webshop-orders/[id]/book', () => {
     )
     expect(status).toBe(409)
     expect(body.error.code).toBe('WEBSHOP_ORDER_REFUND_PARENT_INVOICED')
+  })
+
+  describe('the series the store books the payment method in', () => {
+    const storeSettings = (voucher_series: string | null) => ({
+      data: { payment_method_account_map: { swish: { mode: 'book', account: '1930', voucher_series } } },
+    })
+
+    it('numbers the verifikat in the store\'s series for the order\'s payment method', async () => {
+      enqueue({ data: makeOrderRow() }) // fetch
+      enqueue(storeSettings('S')) // store settings
+      enqueue({ data: [{ id: 'order-1' }] }) // claim
+      const { status } = await parseJsonResponse(await postBook())
+      expect(status).toBe(200)
+      expect(mockCreateDraftEntry).toHaveBeenCalledWith(
+        expect.anything(),
+        'company-1',
+        'user-1',
+        expect.objectContaining({ source_type: 'webshop_order', voucher_series: 'S' }),
+      )
+      expect(findCalls('webshop_store_settings', 'eq').map(([column]) => column)).toEqual([
+        'company_id',
+        'platform',
+        'store_scope',
+      ])
+    })
+
+    it('takes the company\'s series when the store names none', async () => {
+      enqueue({ data: makeOrderRow() }) // fetch
+      enqueue(storeSettings(null)) // store settings
+      enqueue({ data: [{ id: 'order-1' }] }) // claim
+      const { status } = await parseJsonResponse(await postBook())
+      expect(status).toBe(200)
+      const input = mockCreateDraftEntry.mock.calls[0][3] as { voucher_series?: string }
+      expect(input.voucher_series).toBeUndefined()
+    })
+
+    it('lets a series the caller names win, without reading the store', async () => {
+      enqueue({ data: makeOrderRow() }) // fetch
+      enqueue({ data: [{ id: 'order-1' }] }) // claim
+      const { status } = await parseJsonResponse(await postBook({ ...validBody, voucher_series: 'A' }))
+      expect(status).toBe(200)
+      expect(mockCreateDraftEntry).toHaveBeenCalledWith(
+        expect.anything(),
+        'company-1',
+        'user-1',
+        expect.objectContaining({ voucher_series: 'A' }),
+      )
+      expect(findCalls('webshop_store_settings', 'eq')).toEqual([])
+    })
   })
 
   describe('an order a storno released from its verifikat', () => {
