@@ -24,11 +24,13 @@
  * in lib/transactions/external-id.ts): two Stripe balance-transaction ids,
  * two bank-feed rows booked on different days or carrying two bank ids
  * (crm#1312: a second Swish batch of the same ticket price), two rows of one
- * uploaded bank file. The guard is for one movement stored twice, which is a
- * cross-channel pair (a bank file on top of the feed, a hand-entered row, a
- * reconnected bank) or a same-feed copy the ids cannot tell apart (a repeated
- * bank id, an old id format, a second upload); those, and a voucher with no
- * transaction behind it, are judged on content exactly as before.
+ * uploaded bank file. Nor are two rows whose balances after them, as the bank
+ * reports them, differ, from any channel (balancesProveDistinctMovements).
+ * The guard is for one movement stored twice, which is a cross-channel pair
+ * (a bank file on top of the feed, a hand-entered row, a reconnected bank) or
+ * a same-feed copy the ids cannot tell apart (a repeated bank id, an old id
+ * format, a second upload); those, and a voucher with no transaction behind
+ * it, are judged on content exactly as before.
  *
  * Mirrors the invoice-side `detectDuplicatePaymentVoucher`
  * (lib/invoices/duplicate-payment-detection.ts), but keyed on an already-booked
@@ -271,6 +273,38 @@ export interface BookingTarget extends TransactionAmountFields, TransactionIdent
    * lookup; undefined looks it up from cash_account_id, null scans 19xx.
    */
   settlement_account?: string | null
+  /**
+   * `transactions.balance_after`: the account balance the bank reports after
+   * this row (balancesProveDistinctMovements). Optional like the identity
+   * fields: a door that omits it gets the comparison without it.
+   */
+  balance_after?: number | string | null
+}
+
+/**
+ * True when the bank's running balance tells two rows apart: both carry the
+ * balance the bank reports after them (`transactions.balance_after`) and the
+ * two differ by at least one öre. One booking at the bank has one balance
+ * after it, whichever channel stored the row (the feed, a bank file, another
+ * bank provider for the same account), so two rows of one account with two
+ * different balances are two bookings, never one movement stored twice.
+ *
+ * False whenever either side has no balance (a hand-entered row, a feed or a
+ * file without balances, a door that omits the field), and when the balances
+ * are equal: the rows are then compared on content as before. Text is never
+ * read here: one booking is named differently by a bank file and the feed,
+ * and before and after the bank's enrichment, so a different description,
+ * counterparty or reference proves nothing.
+ */
+export function balancesProveDistinctMovements(
+  a: { balance_after?: number | string | null },
+  b: { balance_after?: number | string | null },
+): boolean {
+  if (a.balance_after == null || b.balance_after == null) return false
+  const balanceA = Number(a.balance_after)
+  const balanceB = Number(b.balance_after)
+  if (!Number.isFinite(balanceA) || !Number.isFinite(balanceB)) return false
+  return !equalOre(balanceA, balanceB)
 }
 
 /**
@@ -382,7 +416,7 @@ export async function detectBookedDuplicateTransaction(
   // deterministic even at the limit.
   const { data, error } = await supabase
     .from('transactions')
-    .select('id, date, amount, currency, amount_sek, exchange_rate, description, cash_account_id, journal_entry_id, is_booked, external_id, import_source, bank_connection_id, provider_transaction_id, bank_file_import_id')
+    .select('id, date, amount, currency, amount_sek, exchange_rate, description, cash_account_id, journal_entry_id, is_booked, external_id, import_source, bank_connection_id, provider_transaction_id, bank_file_import_id, balance_after')
     .eq('company_id', companyId)
     .gte('date', siblingLowDate)
     .lte('date', siblingHighDate)
@@ -408,6 +442,7 @@ export async function detectBookedDuplicateTransaction(
     bank_connection_id: string | null
     provider_transaction_id: string | null
     bank_file_import_id: string | null
+    balance_after?: number | string | null
   }
   const targetAccount = target.cash_account_id ?? null
   const sameMovement = (data as unknown as Row[]).filter((r) => {
@@ -417,8 +452,10 @@ export async function detectBookedDuplicateTransaction(
     // Identity guard: two rows the same feed's ids prove to be two entries are
     // two movements (two Stripe fees of the same öre, two customers paying the
     // same price, two Swish payments of one ticket price), never a copy of
-    // one another.
+    // one another. So are two rows the bank's balances after them tell apart,
+    // from any channel.
     if (idsProveDistinctBookings(target, r)) return false
+    if (balancesProveDistinctMovements(target, r)) return false
     // Currency guard first: `amount` is only comparable to `amount` when both
     // rows are denominated in the same currency. Null normalises to SEK (the
     // column default), so SEK-only companies see no behaviour change.
@@ -814,7 +851,7 @@ export async function detectLedgerDuplicateVoucher(
         fetchAllRows<LinkedTxRow>(({ from, to }) =>
           supabase
             .from('transactions')
-            .select('id, date, amount, currency, cash_account_id, journal_entry_id, external_id, import_source, bank_connection_id, provider_transaction_id, bank_file_import_id')
+            .select('id, date, amount, currency, cash_account_id, journal_entry_id, external_id, import_source, bank_connection_id, provider_transaction_id, bank_file_import_id, balance_after')
             .eq('company_id', companyId)
             .in('journal_entry_id', ids)
             .order('id', { ascending: true })
@@ -864,6 +901,7 @@ export async function detectLedgerDuplicateVoucher(
     bank_connection_id?: string | null
     provider_transaction_id?: string | null
     bank_file_import_id?: string | null
+    balance_after?: number | string | null
   }
   // Which linked vouchers are a second leg on the row's own account, asked
   // while the linked rows are read (see the survivors loop). Without a
@@ -884,7 +922,7 @@ export async function detectLedgerDuplicateVoucher(
   for (const ids of chunk(bulkLinkedIds, 100)) {
     const { data: rows } = await supabase
       .from('transactions')
-      .select('id, date, amount, currency, cash_account_id, journal_entry_id, external_id, import_source, bank_connection_id, provider_transaction_id, bank_file_import_id')
+      .select('id, date, amount, currency, cash_account_id, journal_entry_id, external_id, import_source, bank_connection_id, provider_transaction_id, bank_file_import_id, balance_after')
       .eq('company_id', companyId)
       .in('id', ids)
     for (const r of (rows ?? []) as LinkedTxRow[]) bulkLinkedRows.set(r.id, r)
@@ -910,7 +948,7 @@ export async function detectLedgerDuplicateVoucher(
   for (const ids of chunk(sourceRowIds, 100)) {
     const { data: rows } = await supabase
       .from('transactions')
-      .select('id, date, amount, currency, cash_account_id, journal_entry_id, external_id, import_source, bank_connection_id, provider_transaction_id, bank_file_import_id')
+      .select('id, date, amount, currency, cash_account_id, journal_entry_id, external_id, import_source, bank_connection_id, provider_transaction_id, bank_file_import_id, balance_after')
       .eq('company_id', companyId)
       .in('id', ids)
     for (const r of (rows ?? []) as LinkedTxRow[]) sourceRows.set(r.id, r)
@@ -924,10 +962,11 @@ export async function detectLedgerDuplicateVoucher(
   const linkedTxMatchesTarget = (r: LinkedTxRow): boolean => {
     if (r.id === target.id) return false
     // Same identity guard as the sibling scan: a voucher linked to ANOTHER
-    // booking of the same provider feed is reconciled to that booking, not
-    // this row's twin, and falls to the "reconciled to something else"
-    // exclusion below.
+    // booking of the same provider feed, or to a row the bank's balances tell
+    // apart from this one, is reconciled to that booking, not this row's
+    // twin, and falls to the "reconciled to something else" exclusion below.
     if (idsProveDistinctBookings(target, r)) return false
+    if (balancesProveDistinctMovements(target, r)) return false
     if ((r.currency || 'SEK').toUpperCase() !== targetCurrency) return false
     if (toOre(r.amount) !== targetOre) return false
     if (!sameCashAccount(targetAccount, r.cash_account_id, physicalKeyById)) return false

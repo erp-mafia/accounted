@@ -15,6 +15,7 @@ import { bookkeepingErrorResponse } from '@/lib/bookkeeping/errors'
 import { validateBody } from '@/lib/api/validate'
 import { BookTransactionSchema } from '@/lib/api/schemas'
 import { detectKonteringBookingDuplicate } from '@/lib/transactions/skattekonto-tax-double'
+import { bookingTargetOf } from '@/lib/transactions/booking-target'
 import { assertTransactionBookable } from '@/lib/transactions/is-booked'
 import { propagateUnderlagForBookedTransaction } from '@/lib/transactions/inbox-underlag'
 import { linkOtherAccountRows } from '@/lib/reconciliation/voucher-bank-link'
@@ -115,23 +116,10 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     const dupLog = log
     try {
       const candidate = await detectKonteringBookingDuplicate(supabase, companyId, {
+        // The FX trio, the provider identity (crm#1271, crm#1312) and the
+        // bank's balance after the row, all selected above via select('*').
+        ...bookingTargetOf(transaction),
         id,
-        date: transaction.date,
-        amount: transaction.amount,
-        // The FX trio must ride along: `amount` is in `currency`, the ledger
-        // legs it is compared against are always SEK. Selected above via
-        // select('*').
-        currency: transaction.currency ?? null,
-        amount_sek: transaction.amount_sek ?? null,
-        exchange_rate: transaction.exchange_rate ?? null,
-        cash_account_id: transaction.cash_account_id ?? null,
-        // Provider identity: two entries of one feed the ids tell apart are
-        // never twins (crm#1271, crm#1312).
-        external_id: transaction.external_id ?? null,
-        import_source: transaction.import_source ?? null,
-        bank_connection_id: transaction.bank_connection_id ?? null,
-        provider_transaction_id: transaction.provider_transaction_id ?? null,
-        bank_file_import_id: transaction.bank_file_import_id ?? null,
         // The lines this booking posts: a tax account booked straight from
         // the bank after the skattekonto booked the same tax warns too
         // (issue #50, lib/transactions/skattekonto-tax-double.ts).

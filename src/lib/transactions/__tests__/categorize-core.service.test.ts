@@ -1294,8 +1294,8 @@ describe('categorizeTransaction: the decision record', () => {
     vi.mocked(detectBookingDuplicate).mockResolvedValue(null)
   })
 
-  it('hands the row\'s provider identity to the duplicate guard (crm#1271)', async () => {
-    const stripeRow = { external_id: 'stripe_acct_A_txn_1_fee', import_source: 'stripe', bank_connection_id: null }
+  it('hands the row\'s provider identity and bank balance to the duplicate guard (crm#1271)', async () => {
+    const stripeRow = { external_id: 'stripe_acct_A_txn_1_fee', import_source: 'stripe', bank_connection_id: null, balance_after: 10_000 }
     const { supabase } = ledger({
       transactions: [{ data: row(stripeRow), error: null }, { data: [row({ ...stripeRow, journal_entry_id: 'je-1' })], error: null }],
     })

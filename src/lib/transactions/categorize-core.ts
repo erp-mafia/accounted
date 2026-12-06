@@ -92,6 +92,7 @@ import {
   type BookingTarget,
 } from '@/lib/transactions/booking-duplicate-detection'
 import { runBookingDuplicateGuard, runSkattekontoTaxGuard } from '@/lib/transactions/booking-duplicate-guard'
+import { bookingTargetOf } from '@/lib/transactions/booking-target'
 import {
   isSkattekontoTaxDouble,
   skattekontoTaxDoubleAgentMessage,
@@ -1125,24 +1126,9 @@ export async function categorizeTransaction(
     if (refusal) return refuseFor('TX_CATEGORIZE_REVIEW_REQUIRED', refusal)
   }
 
-  const target: BookingTarget = {
-    id: txId,
-    date: transaction.date,
-    amount: transaction.amount,
-    // `amount` is denominated in `currency`; the ledger legs the guard
-    // compares it against are always SEK.
-    currency: transaction.currency ?? null,
-    amount_sek: transaction.amount_sek ?? null,
-    exchange_rate: transaction.exchange_rate ?? null,
-    cash_account_id: transaction.cash_account_id ?? null,
-    // The row's provider identity: two entries of one feed the ids tell
-    // apart are never twins (crm#1271, crm#1312).
-    external_id: transaction.external_id ?? null,
-    import_source: transaction.import_source ?? null,
-    bank_connection_id: transaction.bank_connection_id ?? null,
-    provider_transaction_id: transaction.provider_transaction_id ?? null,
-    bank_file_import_id: transaction.bank_file_import_id ?? null,
-  }
+  // The FX trio, the provider identity (crm#1271, crm#1312) and the bank's
+  // balance after the row, as every door passes them.
+  const target: BookingTarget = { ...bookingTargetOf(transaction), id: txId }
 
   // Booking-time duplicate guard: refuse a second verifikat for an
   // affärshändelse the ledger already books (TRANSACTION_BOOK_POSSIBLE
