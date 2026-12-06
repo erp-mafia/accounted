@@ -40,6 +40,8 @@ describe('the invoicer allowlist', () => {
       'PATCH /api/invoices/[id]': 'scoped',
       'DELETE /api/invoices/[id]': 'scoped',
       'POST /api/invoices/[id]/send': 'scoped',
+      // The list's Bokför och skicka reads how each ticked draft would go.
+      'GET /api/invoices/send-plan': 'session',
       // for #206: number a draft the role saved, issue it without sending,
       // read its delivery history and the PDF a delivery archived.
       'POST /api/invoices/[id]/finalize': 'scoped',

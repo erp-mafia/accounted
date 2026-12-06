@@ -136,6 +136,8 @@ export const INVOICER_ROUTES: Readonly<Record<string, InvoicerRouteAccess>> = {
   'PATCH /api/invoices/[id]': 'scoped',
   'DELETE /api/invoices/[id]': 'scoped',
   'POST /api/invoices/[id]/send': 'scoped',
+  // How the list's Bokför och skicka would send the ticked drafts: a read.
+  'GET /api/invoices/send-plan': 'session',
   // Numbers a draft the role saved: what POST /api/invoices does when it
   // creates the invoice numbered. Books nothing.
   'POST /api/invoices/[id]/finalize': 'scoped',

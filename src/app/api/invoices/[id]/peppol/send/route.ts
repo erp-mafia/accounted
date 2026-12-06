@@ -3,6 +3,8 @@ import { z } from 'zod'
 import { privateNoStore } from '@/lib/api/private-no-store'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
+import { getActor } from '@/lib/bookkeeping/actor-context'
+import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import type { PeppolDeliverySummary } from '@/lib/invoices/peppol-delivery'
 import { peppolSendFailureMessageEn, sendInvoiceViaPeppol } from '@/lib/invoices/peppol-send-service'
 import { createServiceClient } from '@/lib/supabase/server'
@@ -12,6 +14,13 @@ import { createServiceClient } from '@/lib/supabase/server'
 export const maxDuration = 90
 
 const paramsSchema = z.object({ id: z.uuid() })
+
+/**
+ * Optional body. review_shown false: sent from the invoice list, which shows
+ * no booking, so a draft's booking a booking review rule matches is refused,
+ * not stamped as reviewed (as POST /api/invoices/[id]/send).
+ */
+const bodySchema = z.object({ review_shown: z.boolean().optional() })
 
 function summaryPayload(delivery: PeppolDeliverySummary) {
   return {
@@ -38,7 +47,7 @@ function summaryPayload(delivery: PeppolDeliverySummary) {
  */
 export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
   'invoice.peppol.send',
-  async (_request, { supabase, companyId, user, log, requestId }, { params }) => {
+  async (request, { supabase, companyId, user, log, requestId }, { params }) => {
     const parsedParams = paramsSchema.safeParse(await params)
     if (!parsedParams.success) {
       return privateNoStore(errorResponseFromCode('VALIDATION_ERROR', log, {
@@ -47,11 +56,31 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       }))
     }
 
-    const outcome = await sendInvoiceViaPeppol(
-      { supabase, companyId, userId: user.id, log },
-      parsedParams.data.id,
-      { service: createServiceClient(), stageAsSession: true },
-    )
+    const bodyText = await request.text()
+    let rawBody: unknown = {}
+    if (bodyText) {
+      try {
+        rawBody = JSON.parse(bodyText)
+      } catch {
+        rawBody = null
+      }
+    }
+    const parsedBody = bodySchema.safeParse(rawBody)
+    if (!parsedBody.success) {
+      return privateNoStore(errorResponseFromCode('VALIDATION_ERROR', log, { requestId, details: { field: 'body' } }))
+    }
+
+    const send = () =>
+      sendInvoiceViaPeppol(
+        { supabase, companyId, userId: user.id, log },
+        parsedParams.data.id,
+        { service: createServiceClient(), stageAsSession: true },
+      )
+    const actor = getActor()
+    const outcome =
+      parsedBody.data.review_shown === false && actor
+        ? await runWithActor({ ...actor, withoutReview: true }, send)
+        : await send()
     if (!outcome.ok) {
       if (outcome.error) return privateNoStore(errorResponse(outcome.error, log, { requestId }))
       const messageEn = peppolSendFailureMessageEn(outcome)

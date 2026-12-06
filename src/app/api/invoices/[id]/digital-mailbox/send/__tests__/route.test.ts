@@ -16,6 +16,7 @@ vi.mock('@/lib/invoices/digital-mailbox-send', () => ({ sendInvoiceToDigitalMail
 import { POST } from '../route'
 import { requireAuth } from '@/lib/auth/require-auth'
 import { sendingNotActiveRefusal } from '@/lib/digital-mailboxes/sending-not-active'
+import { getActor, type CommitActor } from '@/lib/bookkeeping/actor-context'
 
 const URL = '/api/invoices/inv-1/digital-mailbox/send'
 
@@ -94,5 +95,21 @@ describe('POST /api/invoices/[id]/digital-mailbox/send', () => {
     expect(status).toBe(200)
     expect(body.data).toEqual(data)
     expect(sendMock).toHaveBeenCalledWith(expect.objectContaining({ companyId: 'company-1', userId: 'user-1' }), 'inv-1', 'kivra')
+  })
+
+  it.each([
+    [{ provider: 'kivra', review_shown: false }, true],
+    [{ provider: 'kivra' }, undefined],
+  ])("issues with review %j: withoutReview %s (the invoice list's send shows no booking)", async (body, withoutReview) => {
+    authed()
+    let seen: CommitActor | undefined
+    sendMock.mockImplementation(async () => {
+      seen = getActor()
+      return { ok: true, data: { dispatch_id: 'd-1' } }
+    })
+    const response = await POST(createMockRequest(URL, { method: 'POST', body }), createMockRouteParams({ id: 'inv-1' }))
+    expect(response.status).toBe(200)
+    expect(seen).toMatchObject({ type: 'user', userId: 'user-1' })
+    expect(seen?.withoutReview).toBe(withoutReview)
   })
 })
