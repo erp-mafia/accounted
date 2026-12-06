@@ -9,7 +9,7 @@ import {
   unitName,
   unitPickerOptions,
 } from '@/lib/invoices/units'
-import { UNIT_CODES } from '@/lib/invoices/peppol-bis-billing'
+import { UNIT_CODES } from '@/lib/invoices/unit-codes'
 import { unitLabel } from '@/lib/invoices/unit-labels'
 
 // Units whose code is the same word in English, so unitLabel passes them

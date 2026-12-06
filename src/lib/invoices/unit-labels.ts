@@ -14,6 +14,8 @@
  * Abbreviations (st, tim, mån, km, h, pcs) never inflect.
  */
 
+import { unitFromCode } from '@/lib/invoices/unit-codes'
+
 const EN_UNIT_LABELS: Record<string, string> = {
   st: 'pcs',
   tim: 'h',
@@ -76,7 +78,9 @@ export function unitLabel(
   lang: 'sv' | 'en',
   quantity?: number | null,
 ): string {
-  const raw = unit ?? ''
+  // A stored UN/ECE code ("DAY") prints as the unit it stands for ("dag"),
+  // never inflected as the English word it happens to spell.
+  const raw = unitFromCode(unit ?? '')
   const label = lang === 'en' ? (EN_UNIT_LABELS[raw.trim().toLowerCase()] ?? raw) : raw
   return inflect(label, quantity)
 }

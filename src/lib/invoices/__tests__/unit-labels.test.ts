@@ -83,3 +83,33 @@ describe('unitLabel with a quantity', () => {
     expect(unitLabel(' Dag ', 'sv', 1)).toBe('Dag')
   })
 })
+
+// An article register imported from another system can carry UN/ECE Rec 20
+// codes ("DAY", "PCE") in place of the units the editor offers. A Swedish
+// invoice printed "Days" for "DAY": the code was inflected as the English word.
+describe('unitLabel with a stored UN/ECE unit code', () => {
+  it('prints the unit the code stands for, in the document language', () => {
+    expect(unitLabel('DAY', 'sv', 4)).toBe('dagar')
+    expect(unitLabel('DAY', 'sv', 1)).toBe('dag')
+    expect(unitLabel('DAY', 'en', 4)).toBe('days')
+    expect(unitLabel('HUR', 'sv', 2)).toBe('tim')
+    expect(unitLabel('HUR', 'en', 2)).toBe('h')
+    expect(unitLabel('MTR', 'sv')).toBe('m')
+    expect(unitLabel('KMT', 'sv')).toBe('km')
+  })
+
+  it('reads the older piece and kilometre codes an import still carries', () => {
+    expect(unitLabel('PCE', 'sv', 3)).toBe('st')
+    expect(unitLabel('PCE', 'en', 3)).toBe('pcs')
+    expect(unitLabel('KTM', 'sv')).toBe('km')
+  })
+
+  it('prints a code it does not know as stored', () => {
+    expect(unitLabel('RO', 'sv', 2)).toBe('RO')
+  })
+
+  it('leaves a typed English word alone: only the upper-case code is a code', () => {
+    expect(unitLabel('day', 'sv', 2)).toBe('days')
+    expect(unitLabel('Day', 'sv', 1)).toBe('Day')
+  })
+})

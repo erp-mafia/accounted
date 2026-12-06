@@ -117,6 +117,18 @@ describe('parseArticlesFile', () => {
     expect(result.rows[0].unit).toBe('st')
   })
 
+  it('imports a UN/ECE unit code as the unit the editor offers', async () => {
+    const buffer = buildXlsx([
+      ['Benämning', 'Enhet'],
+      ['Hyra', 'DAY'],
+      ['Kabel', 'PCE'],
+      ['Arbete', 'HUR'],
+      ['Tejp', 'RO'],
+    ])
+    const result = await parseArticlesFile(buffer, 'unit-codes.xlsx')
+    expect(result.rows.map((row) => row.unit)).toEqual(['dag', 'st', 'tim', 'RO'])
+  })
+
   it('keeps class 1-3 posting accounts and drops a class-4 account', async () => {
     const buffer = buildXlsx([
       ['Benämning', 'Försäljningskonto'],
