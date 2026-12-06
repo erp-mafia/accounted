@@ -256,6 +256,10 @@ const RETAINED = new Set([
   'byra_task_rules.assignee_user_id',
   'byra_task_rules.created_by',
   'byra_task_completions.done_by',
+  // Who made a byrå's kundkännedom record of a client: the firm's documentation
+  // of its due diligence, kept five years after the relationship ends (Lag
+  // 2017:630 5 kap. 3 §); an erased author shows as a deleted account.
+  'byra_client_kyc.created_by',
   'agent_profiles.verified_by_user_id',
   'company_skills.created_by',
   'community_feedback.user_id', // An upvote on a shared item: one count among others, no personal content.

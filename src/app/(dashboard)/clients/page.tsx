@@ -12,6 +12,7 @@ import { readTeamSubscription } from '@/lib/stripe/team-subscription'
 import { loadByraPrice } from '@/lib/byra-billing/price'
 import { byraPriceView, companyOwnPriceView, type ClientsAccessView } from '@/lib/byra-billing/view'
 import { fetchClientOverview } from '@/lib/clients/fetch-client-overview'
+import { loadLatestKycByCompany } from '@/lib/clients/kyc'
 import { listTakeInCandidates, takeInNotice } from '@/lib/clients/take-in'
 import { getStripe } from '@/lib/stripe/client'
 import { createServiceClient } from '@/lib/supabase/server'
@@ -70,6 +71,18 @@ export default async function ClientsPage({
         })
     : Promise.resolve(null)
 
+  // The kundkännedom record in force per client, on the person's session (RLS
+  // leaves out the clients they do not reach). Best-effort like the columns
+  // below: a failed read, or the table not there yet, leaves the column out.
+  const kycRead = loadLatestKycByCompany(
+    supabase,
+    overview.team.id,
+    overview.clients.map((c) => c.companyId),
+  ).catch((error: unknown) => {
+    log.warn('customer due diligence read failed: the column is left out', { error: error instanceof Error ? error.message : String(error) })
+    return null
+  })
+
   // Who pays for each client's full access (lib/byra-billing), where byrå
   // billing is on. The overview above checked the byrå membership; the
   // service client reads the team's grants and subscription for it.
@@ -126,6 +139,7 @@ export default async function ClientsPage({
       : null
   const paidReturn = (await searchParams).access === 'paid'
   const takeIn = await takeInRead
+  const kyc = await kycRead
   const accessShown = showAccess ? access : null
 
   // One attention line at a time: back from Stripe, the card line; then the
@@ -191,6 +205,7 @@ export default async function ClientsPage({
         canEditClientNumber={canCreate}
         canCreate={canCreate}
         access={showAccess ? access : null}
+        kyc={kyc}
       />
     </div>
   )

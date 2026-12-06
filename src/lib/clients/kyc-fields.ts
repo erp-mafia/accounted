@@ -1,0 +1,71 @@
+/**
+ * The fields of a byrå's kundkännedom record of a client company
+ * (public.byra_client_kyc, migration 20261207001500), for the client list and
+ * its drawer. No zod here: the client component imports this module, and the
+ * request schema lives in ./kyc.ts.
+ *
+ * What each field documents, under Lag (2017:630) om åtgärder mot penningtvätt
+ * och finansiering av terrorism:
+ *   - risk_level, risk_reason: the customer's risk profile (2 kap. 3 §);
+ *   - pep, pep_note: a politically exposed customer or beneficial owner
+ *     (3 kap. 10 §) and the measures taken when so (3 kap. 19 §);
+ *   - purpose: the purpose and nature of the business relationship (3 kap. 12 §);
+ *   - identity_methods, identity_note: how identity was checked (3 kap. 7 §);
+ *   - beneficial_owners: the company's own beneficial owner assessment in force
+ *     then (3 kap. 8 §), linked by the database, never copied.
+ */
+
+/** Mirrors byra_client_kyc_risk_level. */
+export const KYC_RISK_LEVELS = ['low', 'normal', 'high'] as const
+export type KycRiskLevel = (typeof KYC_RISK_LEVELS)[number]
+
+/** Mirrors byra_client_kyc_identity_methods; 'other' needs identity_note. */
+export const KYC_IDENTITY_METHODS = ['registry_extract', 'bankid', 'id_document', 'other'] as const
+export type KycIdentityMethod = (typeof KYC_IDENTITY_METHODS)[number]
+
+/** The longest text field the table takes (its CHECKs: 1 to 2000 characters). */
+export const KYC_TEXT_MAX_LENGTH = 2000
+
+/** The company's beneficial owner assessment (LRVH 2:1) a record links to. */
+export interface KycBeneficialOwners {
+  assessment_id: string
+  assessed_on: string
+  conclusion: 'owners_identified' | 'no_beneficial_owner'
+  /** The owners' names as the assessment holds them; empty when it found none. */
+  names: string[]
+}
+
+/** One kundkännedom record, as the drawer shows it. */
+export interface KycRecord {
+  id: string
+  risk_level: KycRiskLevel
+  risk_reason: string
+  pep: boolean
+  pep_note: string | null
+  purpose: string
+  identity_methods: KycIdentityMethod[]
+  identity_note: string | null
+  /** Null when the company had no assessment when the record was made. */
+  beneficial_owners: KycBeneficialOwners | null
+  /** Who made it: their name or e-mail, null when it cannot be read. */
+  created_by_name: string | null
+  created_at: string
+  /** The day it was made in Sweden (YYYY-MM-DD), so the server and the browser show the same day. */
+  made_on: string
+}
+
+/** A client's kundkännedom: the records newest first (the first is in force) and what a new one would link to. */
+export interface ClientKycView {
+  records: KycRecord[]
+  /** The company's latest beneficial owner assessment now, null when it has none. */
+  beneficial_owners: KycBeneficialOwners | null
+}
+
+/** The record in force of a client, for the client list's column. */
+export interface KycSummary {
+  created_at: string
+  /** The day it was made in Sweden (YYYY-MM-DD). */
+  made_on: string
+  risk_level: KycRiskLevel
+  pep: boolean
+}
