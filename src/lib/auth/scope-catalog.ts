@@ -535,6 +535,8 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   gnubok_complete_deadline: 'bookkeeping:write',
   // Remove a deadline from the list (lib/deadlines/removal.ts), the scope of ticking one off.
   gnubok_delete_deadline: 'bookkeeping:write',
+  // Add a deadline by hand (lib/deadlines/creation.ts), the scope of ticking one off.
+  gnubok_create_deadline: 'bookkeeping:write',
   // Rename, pause, resume or always review a learned booking rule (lib/operations/counterparty-templates.ts).
   gnubok_rename_counterparty_template: 'bookkeeping:write',
   gnubok_update_counterparty_template: 'bookkeeping:write',

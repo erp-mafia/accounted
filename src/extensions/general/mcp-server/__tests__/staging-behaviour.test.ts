@@ -1284,6 +1284,10 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
       deadlines: { title: 'Betala preliminärskatt december 2026', due_date: '2026-12-14', source: 'system', is_completed: false, tax_deadline_type: 'f_skatt', tax_period: '2026-12', dismissed_at: null },
     },
   },
+  // A notice period from an agreement, missing from the list, added by hand.
+  gnubok_create_deadline: {
+    args: { title: 'Säg upp lokalhyresavtalet', due_date: '2026-12-31' },
+  },
   // Utlägg (expense claims): an aktiebolag owner's open claim on 2893, nothing
   // on a payslip, both payout accounts in the chart, an unbooked SEK outflow
   // equal to the claim for the bank match.

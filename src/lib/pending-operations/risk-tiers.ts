@@ -184,6 +184,8 @@ const RISK_TIERS = {
   // A deadline off the list: deleted when added by hand, dismissed when
   // generated. A reminder: no verifikat, period or filing.
   delete_deadline: 'low',
+  // A deadline added by hand: a reminder, no verifikat, period or filing.
+  create_deadline: 'low',
   // A learned booking rule (categorization_templates): renamed, paused,
   // resumed or set to always ask for a review. Changes proposals from then
   // on, never a verifikat; each change is undone in one call.

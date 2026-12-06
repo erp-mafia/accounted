@@ -247,7 +247,7 @@ import {
 import { vatCheckReviewsMark } from './vat-check-reviews'
 import { vatMomsredovisningMarksMark, vatMomsredovisningMarksWithdraw } from './vat-momsredovisning-marks'
 import { agiFilingsMark } from './agi-filings'
-import { deadlinesComplete, deadlinesDelete, deadlinesList } from './deadlines'
+import { deadlinesComplete, deadlinesCreate, deadlinesDelete, deadlinesList } from './deadlines'
 import { byraTasksComplete, byraTasksCreate, byraTasksRemove, byraTasksUpdate } from './byra-tasks'
 import { counterpartyTemplatesRename, counterpartyTemplatesUpdate } from './counterparty-templates'
 import {
@@ -570,8 +570,9 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   // deadlines (v1 and MCP: the dashboard ticks a deadline through the same service)
   deadlinesList,
   deadlinesComplete,
-  // MCP only: the dashboard removes a deadline through the same service.
+  // MCP only: the dashboard removes a deadline, and adds one by hand, through the same services.
   deadlinesDelete,
+  deadlinesCreate,
   // byra-tasks (v1 and MCP, written directly: the dashboard's Uppgifter writes through the same service, #4166)
   byraTasksCreate,
   byraTasksUpdate,

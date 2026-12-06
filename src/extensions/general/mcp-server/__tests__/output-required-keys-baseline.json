@@ -76,6 +76,7 @@
     "gnubok_create_budget": ["actor","message","preview","risk_level","staged"],
     "gnubok_create_cash_account": ["actor","message","preview","risk_level","staged"],
     "gnubok_create_customer": ["actor","message","preview","risk_level","staged"],
+    "gnubok_create_deadline": ["actor","message","preview","risk_level","staged"],
     "gnubok_create_dimension": ["actor","message","preview","risk_level","staged"],
     "gnubok_create_dimension_rule": ["actor","message","preview","risk_level","staged"],
     "gnubok_create_dimension_value": ["actor","message","preview","risk_level","staged"],
