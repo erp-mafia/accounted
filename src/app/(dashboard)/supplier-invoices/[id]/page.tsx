@@ -1601,7 +1601,12 @@ export default function SupplierInvoiceDetailPage() {
           }}
           onChanged={() => {
             // Read again only while the changed invoice is still the one shown.
-            if (shownInvoiceIdRef.current === invoice.id) void fetchInvoice()
+            // The new card can hold the payment (or release it): the bank-app
+            // code reads the hold, so it is read again too.
+            if (shownInvoiceIdRef.current === invoice.id) {
+              void fetchInvoice()
+              void mutatePayeeView()
+            }
           }}
         />
       )}
