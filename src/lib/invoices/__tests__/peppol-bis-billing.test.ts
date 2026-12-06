@@ -186,6 +186,16 @@ describe('generatePeppolBisBillingInvoice', () => {
     expect(result.xml).toContain('<cbc:InvoicedQuantity unitCode="EA">1</cbc:InvoicedQuantity>')
   })
 
+  it('refuses a line whose unit only names a property every object inherits', () => {
+    const input = makeValidInput()
+    input.items = [makeItem({ unit: 'constructor' })]
+
+    const result = generatePeppolBisBillingInvoice(input)
+
+    expect(result.ok).toBe(false)
+    expect(result.issues.map(({ code }) => code)).toContain('UNIT_UNSUPPORTED')
+  })
+
   // amount_only changes what the PDF prints, nothing else: the e-invoice
   // still carries the row as one unit at its price.
   it('sends a row that prints its amount only exactly as the same row without the mark', () => {

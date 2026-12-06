@@ -108,6 +108,11 @@ describe('unitLabel with a stored UN/ECE unit code', () => {
     expect(unitLabel('RO', 'sv', 2)).toBe('RO')
   })
 
+  it('never reads a property every object inherits as a code', () => {
+    expect(unitLabel('constructor', 'sv', 2)).toBe('constructor')
+    expect(unitLabel('toString', 'en', 1)).toBe('toString')
+  })
+
   it('leaves a typed English word alone: only the upper-case code is a code', () => {
     expect(unitLabel('day', 'sv', 2)).toBe('days')
     expect(unitLabel('Day', 'sv', 1)).toBe('Day')

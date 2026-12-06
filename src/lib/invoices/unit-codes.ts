@@ -43,9 +43,15 @@ const UNIT_BY_CODE: Readonly<Record<string, string>> = {
   KTM: 'km',
 }
 
+// Own keys only: a unit typed as "constructor" or "toString" is not a code,
+// and must not resolve to what every object inherits.
+function ownValue(map: Readonly<Record<string, string>>, key: string): string | undefined {
+  return Object.hasOwn(map, key) ? map[key] : undefined
+}
+
 /** The unit `code` stands for, or undefined when it is not a code read above. */
 export function unitOfCode(code: string): string | undefined {
-  return UNIT_BY_CODE[code.trim()]
+  return ownValue(UNIT_BY_CODE, code.trim())
 }
 
 /**
@@ -59,5 +65,5 @@ export function unitFromCode(unit: string): string {
 
 /** The code an e-invoice sends for `unit`, or undefined when it has none. */
 export function unitCodeOf(unit: string): string | undefined {
-  return UNIT_CODES[unitFromCode(unit)]
+  return ownValue(UNIT_CODES, unitFromCode(unit))
 }
