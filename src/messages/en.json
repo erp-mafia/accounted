@@ -11295,6 +11295,7 @@
     "ext_arcim_documents_last_run_unreachable_customer_invoices": "customer invoices as PDF",
     "ext_arcim_documents_last_run_unreachable_voucher_files": "documents on vouchers and supplier invoices",
     "ext_arcim_documents_last_run_running": "Fetching documents: {scanned} of {total}.",
+    "ext_arcim_documents_last_run_queued": "The documents are being fetched on their own; you do not need to do anything.",
     "ext_arcim_documents_last_run_resuming": "Fetching documents carries on by itself shortly: {scanned} of {total} so far.",
     "ext_arcim_documents_last_run_stopped": "Fetching documents stopped {date} at {scanned} of {total}. Fetch documents again; whatever is already linked is skipped.",
     "ext_arcim_documents_last_run_reconnect": "Fetching documents stopped {date}: {provider} needs to be reconnected. Whatever is already linked stays and is skipped when you fetch again.",
