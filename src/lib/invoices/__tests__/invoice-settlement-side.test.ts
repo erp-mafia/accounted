@@ -5,6 +5,7 @@ import {
   CARD_ACQUIRER_RECEIVABLE_ACCOUNTS,
   SETTLEMENT_ACCOUNTS_BEYOND_PREFIX,
   invoiceSettlementSideFor,
+  refundLeavesFromAccount,
   resolveInvoiceSettlementSide,
   settlesOnAccount,
   voucherBooksSale,
@@ -160,8 +161,33 @@ describe('voucherReversesSale (a kreditfaktura refunded under kontantmetoden)', 
     ['a cost that debits the öresavrundning', [['1930', 0, 1000], ['3740', 0.25, 0], ['6110', 999.75, 0]], [], false],
     ['a sale taken back beside a credited cost', [['1930', 0, 800], ['3001', 800, 0], ['2611', 200, 0], ['6570', 0, 200]], [], false],
     ['ingående moms on the debit side', [['1930', 0, 1250], ['3001', 1000, 0], ['2641', 250, 0]], [], false],
+    // The card acquirer refunded the card: the refund booked on the claim.
+    ['a card refund on the claim on the acquirer', [['1686', 0, 1250], ['3001', 1000, 0], ['2611', 250, 0]], [], true],
+    ['a card refund on 1580 (BAS 2025)', [['1580', 0, 1250], ['3001', 1000, 0], ['2611', 250, 0]], [], true],
+    ['a refund split over the claim and the bank', [['1686', 0, 1000], ['1930', 0, 250], ['3001', 1000, 0], ['2611', 250, 0]], [], true],
+    ['a card refund netted into the acquirer\'s payout', [['1686', 0, 2250], ['1930', 1000, 0], ['3001', 1000, 0], ['2611', 250, 0]], [], true],
+    ['a card payout alone', [['1930', 1250, 0], ['1686', 0, 1250]], [], false],
+    ['a card refund beside a chargeback fee', [['1686', 0, 1450], ['3001', 1000, 0], ['2611', 250, 0], ['6570', 200, 0]], [], false],
+    // The claim paid back to the acquirer in the same verifikat (the mirror of voucherBooksSale's card guard).
+    ['a card refund and its payback from the bank', [['1686', 0, 1250], ['3001', 1000, 0], ['2611', 250, 0], ['1686', 1250, 0], ['1930', 0, 1250]], [], false],
+    ['a card refund and its payback by the owner', [['1580', 0, 1250], ['3001', 1000, 0], ['2611', 250, 0], ['1580', 1250, 0], ['2013', 0, 1250]], [], false],
   ] as const)('%s', (_label, rows, lineAccounts, expected) => {
     expect(voucherReversesSale(lines(rows as unknown as Line[]), lineAccounts)).toBe(expected)
+  })
+})
+
+describe('refundLeavesFromAccount (where a kreditfaktura\'s refund leaves from)', () => {
+  it.each([
+    ['1930', true],
+    ['1910', true],
+    ['1686', true],
+    ['1580', true],
+    ['2013', false],
+    ['1510', false],
+    ['1680', false],
+    [null, false],
+  ] as const)('%s', (account, expected) => {
+    expect(refundLeavesFromAccount(account)).toBe(expected)
   })
 })
 

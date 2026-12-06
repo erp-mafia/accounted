@@ -18,6 +18,14 @@ import { getPool } from './setup'
  * reads as one issued and refunded here: the issue step a re-send runs finds
  * its verifikat and books no second reversal, and both documents are settled
  * in the kundreskontra today and on the year's last day.
+ *
+ * A card sale refunded by the card acquirer is the same case on the claim on
+ * the acquirer: the sale Dr 1686 / Cr 3001 + 2611, the refund Dr 3001 + 2611 /
+ * Cr 1686 (1580 in a BAS 2025 ledger). It links the same way, so the
+ * year-end cut-off (invoices with no verifikat of their own, payment rows on
+ * or before period end) finds the credit note settled and carries nothing.
+ * A verifikat that pays the claim back from 1930 beside the refund is refused.
+ * All amounts are synthetic.
  */
 
 /** supabase-js resolves a WebSocket constructor eagerly; nothing here subscribes. */
@@ -38,7 +46,8 @@ afterEach(() => {
   expect(rest.unsupported.splice(0)).toEqual([])
 })
 
-async function seed() {
+/** fundsAccount: where the sale's money landed and the refund left from (1930, or the card claim 1686 / 1580). */
+async function seed(fundsAccount = '1930') {
   const s = await seedCompany()
   const pool = getPool()
   await pool.query(
@@ -61,8 +70,8 @@ async function seed() {
       lines: lines.map(([accountNumber, debitAmount, creditAmount]) => ({ accountNumber, debitAmount, creditAmount })),
     })
   // Kontantmetoden: the payment booked the sale, the refund took it back.
-  const paymentId = await post('2026-02-01', [['1930', 12500, 0], ['3001', 0, 10000], ['2611', 0, 2500]])
-  const refundId = await post('2026-03-01', [['1930', 0, 12500], ['3001', 10000, 0], ['2611', 2500, 0]])
+  const paymentId = await post('2026-02-01', [[fundsAccount, 12500, 0], ['3001', 0, 10000], ['2611', 0, 2500]])
+  const refundId = await post('2026-03-01', [[fundsAccount, 0, 12500], ['3001', 10000, 0], ['2611', 2500, 0]])
 
   const originalId = randomUUID()
   await pool.query(
@@ -191,6 +200,53 @@ describe('linking an imported credit note to the verifikat that refunded it', ()
     })
     // The original's own payment verifikat is the original's, not a refund.
     expect(await link(s.paymentId)).toMatchObject({ ok: false, code: 'INVOICE_CREDIT_LINK_VOUCHER_UNSUITABLE' })
+    expect(await invoice(s.creditNoteId)).toMatchObject({ status: 'draft', credited_invoice_id: null, journal_entry_id: null })
+    expect(await invoice(s.originalId)).toMatchObject({ status: 'paid' })
+  })
+
+  it.each(['1686', '1580'])('links a card refund booked on the claim on the acquirer (%s), and the year end finds the pair settled', async (claim) => {
+    const s = await seed(claim)
+    const before = await entryCount(s.companyId)
+
+    const result = await linkCreditNoteToInvoice({
+      supabase,
+      companyId: s.companyId,
+      userId: s.userId,
+      creditNoteId: s.creditNoteId,
+      invoiceId: s.originalId,
+      journalEntryId: s.refundId,
+      log,
+    })
+    expect(result).toMatchObject({ ok: true, dryRun: false, creditAmount: 12500, journalEntry: { id: s.refundId, entryDate: '2026-03-01' } })
+    expect(await entryCount(s.companyId)).toBe(before)
+
+    // The credit note carries the refund as its own verifikat, so the
+    // per-invoice year-end cut-off (journal_entry_id is null) never reads it,
+    // and its refund row is dated inside the year, so the as-of read on
+    // period end finds nothing open on either document.
+    expect(await invoice(s.creditNoteId)).toMatchObject({
+      status: 'sent',
+      credited_invoice_id: s.originalId,
+      journal_entry_id: s.refundId,
+      paid_amount: -12500,
+      remaining_amount: 0,
+    })
+    expect(await invoice(s.originalId)).toMatchObject({ status: 'credited', remaining_amount: 0 })
+    for (const id of [s.creditNoteId, s.originalId]) expect(await openAsOf(id, '2026-12-31')).toBe(0)
+  })
+
+  it('refuses a card refund whose claim is paid back from 1930 in the same verifikat', async () => {
+    const s = await seed('1686')
+    const refundAndPayback = await s.post('2026-03-02', [
+      ['1686', 0, 12500], ['3001', 10000, 0], ['2611', 2500, 0],
+      ['1686', 12500, 0], ['1930', 0, 12500],
+    ])
+
+    expect(
+      await linkCreditNoteToInvoice({
+        supabase, companyId: s.companyId, userId: s.userId, creditNoteId: s.creditNoteId, invoiceId: s.originalId, journalEntryId: refundAndPayback, log,
+      }),
+    ).toEqual({ ok: false, code: 'INVOICE_CREDIT_LINK_VOUCHER_UNSUITABLE', details: { reason: 'no_sale_reversal' } })
     expect(await invoice(s.creditNoteId)).toMatchObject({ status: 'draft', credited_invoice_id: null, journal_entry_id: null })
     expect(await invoice(s.originalId)).toMatchObject({ status: 'paid' })
   })
