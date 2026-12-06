@@ -1306,6 +1306,10 @@
       "all_absence_types": "all types",
       "approve_supplier_invoice": "Approve supplier invoice {0}",
       "archive_supplier": "Archive supplier: {0}",
+      "archive_customer": "Archive customer: {0}",
+      "archive_customers": "Archive {0} customers",
+      "deactivate_article": "Deactivate article: {0}",
+      "deactivate_articles": "Deactivate {0} articles",
       "arkiv_propose_fact": "Fact: {0} = {1}",
       "attach_document_to_transaction": "Attach document: {0} → {1}",
       "attach_hunted_document": "Attach document: {0} → {1}",
@@ -1924,6 +1928,7 @@
     "warning_create_transaction": "By clicking approve, you create a transaction.",
     "warning_create_customer": "By clicking approve, you create a customer.",
     "warning_update_supplier": "By clicking approve, the supplier's details change. Changed bank details apply from the next payment to the supplier.",
+    "warning_archive_customers": "By clicking approve, the customers are archived: they leave the customer list but stay with their invoices and history. Nothing is booked and no invoices move. Each customer can be restored.",
     "warning_archive_supplier": "By clicking approve, the supplier is archived: it leaves the active supplier register but stays with its invoices and history. Nothing is booked and no invoices move. The supplier can be restored.",
     "warning_update_cash_account": "By clicking approve, the bank account changes. Changed payment details are printed on new invoices.",
     "warning_set_primary_cash_account": "By clicking approve, the account becomes the company's primary bank account. Only bookings after the change follow the new account.",
@@ -2102,6 +2107,8 @@
     "type_create_supplier": "New supplier",
     "type_update_supplier": "Update supplier",
     "type_archive_supplier": "Archive supplier",
+    "type_archive_customers": "Archive customers",
+    "type_deactivate_articles": "Deactivate articles",
     "type_create_article": "New article",
     "type_update_article": "Updated article",
     "type_create_account": "New account",
@@ -2718,7 +2725,12 @@
       "self_billing_agreement_ref": "Self-billing agreement",
       "auto_debit": "Direct debit",
       "default_dimensions": "Default dimensions",
-      "archived_at": "Archived"
+      "archived_at": "Archived",
+      "archive_count": "Customers to archive",
+      "customer_names": "Customers",
+      "deactivate_count": "Articles to deactivate",
+      "article_names": "Articles",
+      "skip_count": "Left out"
     },
     "preview_value": {
       "invoice_number": {

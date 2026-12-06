@@ -1306,6 +1306,10 @@
       "all_absence_types": "alla typer",
       "approve_supplier_invoice": "Godkänn leverantörsfaktura {0}",
       "archive_supplier": "Arkivera leverantör: {0}",
+      "archive_customer": "Arkivera kund: {0}",
+      "archive_customers": "Arkivera {0} kunder",
+      "deactivate_article": "Inaktivera artikel: {0}",
+      "deactivate_articles": "Inaktivera {0} artiklar",
       "arkiv_propose_fact": "Faktum: {0} = {1}",
       "attach_document_to_transaction": "Koppla bilaga: {0} → {1}",
       "attach_hunted_document": "Koppla underlag: {0} → {1}",
@@ -1924,6 +1928,7 @@
     "warning_create_transaction": "Genom att klicka godkänn så skapar du en transaktion.",
     "warning_create_customer": "Genom att klicka godkänn så skapar du en kund.",
     "warning_update_supplier": "Genom att klicka godkänn så ändras leverantörens uppgifter. Ändrade bankuppgifter gäller för nästa betalning till leverantören.",
+    "warning_archive_customers": "Genom att klicka godkänn så arkiveras kunderna: de försvinner från kundlistan men finns kvar med sina fakturor och sin historik. Inget bokförs och inga fakturor flyttas. Varje kund kan återställas.",
     "warning_archive_supplier": "Genom att klicka godkänn så arkiveras leverantören: den försvinner från det aktiva leverantörsregistret men finns kvar med sina fakturor och sin historik. Inget bokförs och inga fakturor flyttas. Leverantören kan återställas.",
     "warning_update_cash_account": "Genom att klicka godkänn så ändras bankkontot. Ändrade betaluppgifter skrivs ut på nya fakturor.",
     "warning_set_primary_cash_account": "Genom att klicka godkänn så blir kontot företagets primära bankkonto. Endast bokningar efter ändringen följer det nya kontot.",
@@ -2102,6 +2107,8 @@
     "type_create_supplier": "Ny leverantör",
     "type_update_supplier": "Uppdatera leverantör",
     "type_archive_supplier": "Arkivera leverantör",
+    "type_archive_customers": "Arkivera kunder",
+    "type_deactivate_articles": "Inaktivera artiklar",
     "type_create_article": "Ny artikel",
     "type_update_article": "Uppdaterad artikel",
     "type_create_account": "Nytt konto",
@@ -2718,7 +2725,12 @@
       "self_billing_agreement_ref": "Avtal om självfakturering",
       "auto_debit": "Autogiro",
       "default_dimensions": "Standarddimensioner",
-      "archived_at": "Arkiverad"
+      "archived_at": "Arkiverad",
+      "archive_count": "Kunder som arkiveras",
+      "customer_names": "Kunder",
+      "deactivate_count": "Artiklar som inaktiveras",
+      "article_names": "Artiklar",
+      "skip_count": "Tas inte med"
     },
     "preview_value": {
       "invoice_number": {

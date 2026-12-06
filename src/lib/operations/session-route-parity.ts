@@ -523,7 +523,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/customers/merge': covered([`POST ${V}/customers/merge`, 'gnubok_merge_customers']),
   'POST /api/customers/merge/undo': covered([`POST ${V}/customers/merges/:mergeId/undo`]),
   'DELETE /api/customers/:id': covered([`DELETE ${V}/customers/:id`]),
-  'POST /api/customers/:id/archive': covered([`DELETE ${V}/customers/:id`], 'the v1 DELETE archives'),
+  'POST /api/customers/:id/archive': covered([`DELETE ${V}/customers/:id`, 'gnubok_archive_customers'], 'the v1 DELETE archives; the tool takes one card or up to 200'),
   'DELETE /api/customers/:id/archive': covered([`PATCH ${V}/customers/:id`], 'archived_at: null restores'),
   'PATCH /api/customers/:id/collections-exclusion': gap(
     'P3',

@@ -1467,6 +1467,13 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   gnubok_update_supplier: { args: { city: 'Göteborg' }, rows: { suppliers: { name: 'Leverantören AB', city: null, archived_at: null } } },
   // No open supplier invoice names the supplier: an open one refuses the archive (crm#1796).
   gnubok_archive_supplier: { rows: { suppliers: { name: 'Leverantören AB', archived_at: null } }, counts: { supplier_invoices: 0 } },
+  // A card an import put into the wrong company: nothing owed, nothing billing it.
+  gnubok_archive_customers: {
+    rows: { customers: { name: 'Kunden AB', customer_number: '120', archived_at: null } },
+    counts: { invoices: 0, recurring_invoice_schedules: 0, autogiro_mandates: 0 },
+  },
+  // An active article of the same import.
+  gnubok_deactivate_articles: { rows: { articles: { name: 'Konsulttimme', article_number: '1001', active: true } } },
   // An empty first year (crm#1450): the STABLE preview answers ok.
   gnubok_delete_fiscal_period: {
     rows: {

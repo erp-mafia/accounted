@@ -7651,6 +7651,20 @@ const CUSTOMER: Record<string, StructuredErrorEntry> = {
         "An active autogiro mandate is still debited for this customer's invoices. Cancel it under the customer's autogiro section first, then retry.",
     },
   },
+  // Archiving several cards (lib/customers/archive-many.ts) where none would
+  // change: each is archived already, refused or not the company's.
+  CUSTOMERS_NONE_TO_ARCHIVE: {
+    httpStatus: 409,
+    message_sv:
+      'Ingen av kunderna kan arkiveras: de är redan arkiverade, har obetalda fakturor, en aktiv återkommande faktura eller ett aktivt autogiromedgivande, eller hittades inte.',
+    message_en:
+      'None of the customers can be archived: they are archived already, have unpaid invoices, an active recurring invoice or an active autogiro mandate, or were not found.',
+    remediation: {
+      description:
+        'details.customers answers each card: outcome already_archived needs nothing more; outcome refused has the code a single archive answers (CUSTOMER_HAS_INVOICES, CUSTOMER_HAS_ACTIVE_RECURRING_INVOICES, CUSTOMER_HAS_ACTIVE_AUTOGIRO_MANDATE, CUSTOMER_NOT_FOUND). Settle what blocks a card, then send its id again.',
+    },
+    retryable: false,
+  },
   // A hard delete refused because rows still point at the customer and the
   // database would silently null them (ON DELETE SET NULL), crm#263.
   // lib/customers/delete-guard.ts picks the code; details.dependents has
@@ -7760,6 +7774,18 @@ const ARTICLE: Record<string, StructuredErrorEntry> = {
     httpStatus: 404,
     message_sv: 'Artikeln kunde inte hittas.',
     message_en: 'Article not found.',
+  },
+  // Deactivating several articles (lib/articles/deactivate-many.ts) where
+  // none would change: each is inactive already or not the company's.
+  ARTICLES_NONE_TO_DEACTIVATE: {
+    httpStatus: 409,
+    message_sv: 'Ingen av artiklarna kan inaktiveras: de är redan inaktiva eller hittades inte.',
+    message_en: 'None of the articles can be deactivated: they are inactive already or were not found.',
+    remediation: {
+      description:
+        "details.articles answers each article: outcome already_inactive needs nothing more; outcome refused with ARTICLE_NOT_FOUND is not one of this company's articles (gnubok_list_articles with include_inactive lists them).",
+    },
+    retryable: false,
   },
   ARTICLE_DUPLICATE_NUMBER: {
     httpStatus: 409,

@@ -38,6 +38,9 @@ const RISK_TIERS = {
   // update sit at the lowest tier next to create_customer.
   create_article: 'low',
   update_article: 'low',
+  // Articles set inactive, one or many under one approval: what
+  // update_article with active false does to one.
+  deactivate_articles: 'low',
   // A draft inventeringslista (year-end stock count): no booking until a
   // person signs it and the booking is approved on its own.
   save_inventory_count: 'low',
@@ -417,6 +420,10 @@ const RISK_TIERS = {
   // booked and un-archiving undoes it; medium like the v1 DELETE, so a
   // person decides which supplier card goes.
   archive_supplier: 'medium',
+  // Takes customer cards off the customer list, one or many under one
+  // approval. Nothing is booked and Återställ undoes it; medium like
+  // archive_supplier, so a person decides which cards go.
+  archive_customers: 'medium',
   // Moves a duplicate customer's invoices, orders and schedules to the card
   // that stays and archives the duplicate (crm#1299). Nothing is booked and
   // the dashboard can undo it, but issued invoices then show the survivor's

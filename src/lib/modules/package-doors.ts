@@ -347,6 +347,9 @@ const CUSTOMER_INVOICES: PackageDoors = {
     'op:collections.settlements.book',
     'op:customers.merge',
     'op:customers.merge.undo',
+    // Registers: takes existing cards off a list; starts nothing.
+    'op:customers.archive',
+    'op:articles.deactivate',
     'op:invoices.book',
     'op:invoices.bulk-book',
     'op:invoices.cancel',

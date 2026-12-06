@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
-import { archiveCustomer } from '@/lib/customers/archive'
+import { archiveCustomer, archiveCustomerRefusal } from '@/lib/customers/archive'
 import { updateCustomer } from '@/lib/customers/customer-commands'
 import { customerFailureResponse } from '@/lib/customers/customer-failure-response'
 import { isUuid } from '@/lib/invariants/uuid'
@@ -22,27 +22,18 @@ export const POST = withRouteContext(
 
     const outcome = await archiveCustomer(supabase, companyId, id)
     if (!outcome.ok) {
-      if (outcome.code === 'CUSTOMER_HAS_INVOICES') {
-        // The v1 code, in words that fit Arkivera rather than a delete.
-        return errorResponseFromCode('CUSTOMER_HAS_INVOICES', opLog, {
-          requestId,
-          details: { open_invoice_count: outcome.openInvoiceCount },
-          messageSv: 'Kunden har fakturor som inte är betalda eller krediterade och kan inte arkiveras förrän de är det.',
-          messageEn: 'The customer has invoices that are not paid or credited and cannot be archived until they are.',
-        })
+      if (outcome.code === 'DB_ERROR') {
+        opLog.error('customer archive failed', outcome.error)
+        return errorResponse(outcome.error, opLog, { requestId })
       }
-      if (outcome.code === 'CUSTOMER_HAS_ACTIVE_RECURRING_INVOICES') {
-        return errorResponseFromCode(outcome.code, opLog, {
-          requestId,
-          details: { active_recurring_schedule_count: outcome.activeScheduleCount },
-        })
-      }
-      if (outcome.code === 'CUSTOMER_HAS_ACTIVE_AUTOGIRO_MANDATE') {
-        return errorResponseFromCode(outcome.code, opLog, { requestId, details: { active_mandate_count: outcome.activeMandateCount } })
-      }
-      if (outcome.code === 'CUSTOMER_NOT_FOUND') return errorResponseFromCode('CUSTOMER_NOT_FOUND', opLog, { requestId })
-      opLog.error('customer archive failed', outcome.error)
-      return errorResponse(outcome.error, opLog, { requestId })
+      // The v1 codes; an owed invoice in words that fit Arkivera rather than a delete.
+      const { code, details, messageSv, messageEn } = archiveCustomerRefusal(outcome)
+      return errorResponseFromCode(code, opLog, {
+        requestId,
+        ...(details ? { details } : {}),
+        ...(messageSv ? { messageSv } : {}),
+        ...(messageEn ? { messageEn } : {}),
+      })
     }
     if (outcome.dryRun) throw new Error('customer.archive: unexpected dry-run outcome')
 
