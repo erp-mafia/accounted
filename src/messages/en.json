@@ -696,6 +696,7 @@
         "FOREIGN_CURRENCY_ACCOUNT": "The account is kept in another currency than the books.",
         "SHARED_LEDGER_ACCOUNT": "Several bank accounts are booked on the same account.",
         "SKATTEKONTO_NOT_CONNECTED": "Skatteverket is not connected.",
+        "SKATTEKONTO_NOT_IN_BOOKS": "The tax account is kept outside the books.",
         "NO_SKATTEVERKET_BALANCE": "Skatteverket's balance has not been fetched yet.",
         "NOT_VAT_REGISTERED": "The company is not registered for VAT.",
         "NO_DECLARED_PERIODS": "No VAT period is marked as declared.",

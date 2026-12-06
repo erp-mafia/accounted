@@ -696,6 +696,7 @@
         "FOREIGN_CURRENCY_ACCOUNT": "Kontot förs i en annan valuta än bokföringen.",
         "SHARED_LEDGER_ACCOUNT": "Flera bankkonton bokförs på samma konto.",
         "SKATTEKONTO_NOT_CONNECTED": "Skatteverket är inte kopplat.",
+        "SKATTEKONTO_NOT_IN_BOOKS": "Skattekontot förs inte i bokföringen.",
         "NO_SKATTEVERKET_BALANCE": "Skatteverkets saldo har inte hämtats än.",
         "NOT_VAT_REGISTERED": "Företaget är inte momsregistrerat.",
         "NO_DECLARED_PERIODS": "Ingen momsperiod är markerad som deklarerad.",

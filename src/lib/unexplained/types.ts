@@ -80,6 +80,8 @@ export type CheckRefusalCode =
   | 'SHARED_LEDGER_ACCOUNT'
   /** No Skatteverket connection and no skattekonto rows. */
   | 'SKATTEKONTO_NOT_CONNECTED'
+  /** An enskild firma keeps its skattekonto outside the books: nothing to reconcile, nothing to do. */
+  | 'SKATTEKONTO_NOT_IN_BOOKS'
   /** Skattekonto rows exist but Skatteverket's saldo has never been fetched. */
   | 'NO_SKATTEVERKET_BALANCE'
   /** The company is not registered for VAT. */

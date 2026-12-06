@@ -15,10 +15,15 @@
  * skattekontoutdrag and they must be equal (swedish-daily-bookkeeping,
  * skattekonto-and-owner; swedish-year-end-closing Phase 1: 1630 against the
  * Skatteverket kontoutdrag).
+ *
+ * An enskild firma that keeps the skattekonto outside the books
+ * (lib/company/skattekonto-in-books.ts) has no ledger side: the check says
+ * so (SKATTEKONTO_NOT_IN_BOOKS) and asks for nothing.
  */
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { toHandle } from '@/lib/handles'
 import { roundOre } from '@/lib/money'
+import { readSkattekontoInBooksOrDefault } from '@/lib/company/skattekonto-in-books'
 import { getSkattekontoReconciliationStatus, type SkattekontoReconciliationResult } from '@/lib/reconciliation/skattekonto-reconciliation'
 import type { ReconciliationItem } from '@/lib/reconciliation/schemas'
 import { toIsoDate } from '@/lib/dates/iso'
@@ -72,6 +77,19 @@ async function run(ctx: CheckContext): Promise<CheckRun<SkattekontoReconciliatio
     status = await getSkattekontoReconciliationStatus(ctx.supabase, ctx.companyId, { today: ctx.today })
   } catch (err) {
     return [cannotCheck(subject, ctx.today, sourceFailed('skattekonto_vs_skatteverket', 'Skattekontots avstämning', err))]
+  }
+  // No status means either nothing to read or no ledger side at all: a
+  // skattekonto kept outside the books is not to be connected or imported.
+  if (!status && !(await readSkattekontoInBooksOrDefault(ctx.supabase, ctx.companyId))) {
+    return [
+      cannotCheck(subject, ctx.today, {
+        code: 'SKATTEKONTO_NOT_IN_BOOKS',
+        message_sv:
+          'Skattekontot förs inte i bokföringen (Inställningar → Kopplingar → Skatteverket), så det finns inget att stämma av mot Skatteverket. Inget behöver göras.',
+        message_en:
+          'The skattekonto is kept outside the books (Settings → Connections → Skatteverket), so there is nothing to reconcile against Skatteverket. Nothing needs to be done.',
+      }),
+    ]
   }
   if (!status) {
     return [
