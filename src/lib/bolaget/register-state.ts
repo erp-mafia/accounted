@@ -16,7 +16,9 @@
 import { roundOre } from '@/lib/money'
 import {
   HOLDER_KINDS,
+  HOLDING_KINDS,
   ISSUE_KINDS,
+  RENUMBER_KINDS,
   type HoldingRange,
   type ShareClass,
   type ShareEvent,
@@ -110,6 +112,62 @@ export function voidedEventIds(events: readonly Pick<ShareEvent, 'kind' | 'corre
   const out = new Set<string>()
   for (const e of events) if (e.kind === 'rattelse' && e.corrects_event_id) out.add(e.corrects_event_id)
   return out
+}
+
+/**
+ * The day an entry's event happened: its occurred_on when that is earlier
+ * than the day the entry carries (an entry made once the register is in use
+ * carries the day it is made), else the entry's own day.
+ */
+export function eventDay(e: Pick<ShareEvent, 'event_date' | 'occurred_on'>): string {
+  return e.occurred_on && e.occurred_on < e.event_date ? e.occurred_on : e.event_date
+}
+
+/**
+ * The entries dated by the day each event happened (eventDay), for who
+ * owned a share on a day rather than who the register showed then: a
+ * holder has rights against the company from the day they are entered
+ * (ABL 4:37), while the gränsbelopp goes to whoever owns the share at the
+ * start of the year (IL 57:11).
+ *
+ * An entry never moves before one it builds on: the latest earlier entry
+ * that changed who holds any of its share numbers, or a split or
+ * sammanläggning, which renumbers every share. A note (aktiebrev, pant,
+ * nyttjanderätt, anteckning) holds nothing back. A transfer said to have
+ * happened before the seller got the shares is dated the day the seller got
+ * them, so the entries replay in the order the database accepted them. On a
+ * shared day the entry number keeps that order; where it cannot (an entry
+ * numbered before one it builds on, which only an entry given its own
+ * earlier day while the register was set up can give), that entry keeps
+ * the day it carries, which is never before theirs. occurred_on is
+ * cleared: the day is the entry's own here. Rättelser and voided entries
+ * keep their day; a replay leaves them out.
+ */
+export function datedByEventDay<T extends ReplayEvent & Pick<ShareEvent, 'occurred_on'>>(events: readonly T[]): T[] {
+  const voided = voidedEventIds(events)
+  const live = events.filter((e) => e.kind !== 'rattelse' && !voided.has(e.id)).sort(compareEvents)
+  const days = new Map<string, string>()
+  // The holding entries since the last renumbering, by share numbers, and the renumbering itself.
+  let held: Array<{ start: number; end: number; event_date: string; event_number: number }> = []
+  let floor: { event_date: string; event_number: number } | null = null
+  for (const e of live) {
+    const renumbers = RENUMBER_KINDS.includes(e.kind)
+    const deps: Array<{ event_date: string; event_number: number }> = renumbers
+      ? [...held]
+      : e.range_end === null ? [] : held.filter((t) => overlaps(t.start, t.end, e.range_start ?? 0, e.range_end ?? 0))
+    if (floor) deps.push(floor)
+    let day = eventDay(e)
+    for (const d of deps) if (d.event_date > day) day = d.event_date
+    if (deps.some((d) => compareEvents({ event_date: day, event_number: e.event_number }, d) <= 0)) day = e.event_date
+    days.set(e.id, day)
+    if (renumbers) {
+      held = []
+      floor = { event_date: day, event_number: e.event_number }
+    } else if (HOLDING_KINDS.includes(e.kind) && e.range_end !== null) {
+      held.push({ start: e.range_start ?? 0, end: e.range_end, event_date: day, event_number: e.event_number })
+    }
+  }
+  return events.map((e) => ({ ...e, event_date: days.get(e.id) ?? e.event_date, occurred_on: null }))
 }
 
 /** Entry order: date, then number (an unsaved entry, number 0 or less, last on its date). */
