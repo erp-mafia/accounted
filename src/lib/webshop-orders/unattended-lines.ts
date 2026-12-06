@@ -27,7 +27,7 @@ import { usesRevenueTemplate } from './country-routing'
  * (WEBSHOP_ORDER_CANCELLED_IN_STORE): it is voided or booked by a person.
  *
  * Only DERIVED lines pass, never guessed ones: an empty vat_breakdown (the
- * ratio-inferred fallback), a destination outside Sweden the store's country
+ * order lines' split, or none), a destination outside Sweden the store's country
  * rules do not cover, a missing destination in a store with rules, a
  * non-Swedish rate on the Swedish accounts, an invoice-mode payment method,
  * an unresolved exchange rate, or a gap between the gross total and the VAT
@@ -97,9 +97,9 @@ export async function deriveUnattendedOrderLines(
   }
 
   // No VAT breakdown from the store: buildOrderBookingLines would fall
-  // back to a ratio-INFERRED single bucket, which the single-order dialog
-  // shows as an editable guess for the user to correct. There is no
-  // reviewing user here, so a guessed rate split must never become an
+  // back to the order lines' split, or leave revenue and VAT out, which the
+  // single-order dialog shows for the user to check. There is no
+  // reviewing user here, so an unchecked rate split must never become an
   // immutable verifikat (skeptic finding: a 25%+6% mixed sale classified as
   // 12% books wrong revenue/VAT accounts and rutor, and an amount-only
   // refund would reverse zero moms via 3004).

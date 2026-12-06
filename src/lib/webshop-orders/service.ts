@@ -86,8 +86,8 @@ const WARNING_TEXT: Record<string, { sv: string; en: string }> = {
     en: 'The order has a VAT rate that is not Swedish. The suggestion puts it on the 25 % accounts and must be changed.',
   },
   vat_breakdown_missing: {
-    sv: 'Butiken skickade ingen momsuppdelning. Momssatsen i förslaget är härledd ur beloppen och måste kontrolleras.',
-    en: 'The store sent no VAT breakdown. The VAT rate in the suggestion is inferred from the amounts and must be checked.',
+    sv: 'Butiken skickade ingen momsuppdelning. Förslaget tar momssatserna från orderraderna och måste kontrolleras; visar raderna ingen momssats tar förslaget inte med försäljning och moms.',
+    en: 'The store sent no VAT breakdown. The suggestion takes the VAT rates from the order lines and must be checked; when the lines show no VAT rate, the suggestion leaves out sales and VAT.',
   },
   vat_breakdown_gap: {
     sv: 'Orderns belopp skiljer sig från momsuppdelningen med mer än öresavrundning, och skillnaden går inte att lägga på en enda momssats. Förslaget tar inte med skillnaden och balanserar inte: lägg till rader för den innan ordern bokförs.',

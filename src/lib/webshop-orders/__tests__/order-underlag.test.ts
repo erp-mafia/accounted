@@ -196,11 +196,17 @@ describe('buildOrderUnderlagModel', () => {
     expect(model.vatRows[1]).toEqual({ rateLabel: '0%', net: -100, tax: -25, gross: -125 })
   })
 
-  it('falls back to the inferred single bucket when the breakdown is empty', () => {
+  it("takes the order lines' split when the breakdown is empty, as the booking prefill does", () => {
+    const model = buildOrderUnderlagModel(makeOrder({ vat_breakdown: [] }))
+    expect(model.vatRows).toEqual([{ rateLabel: '25%', net: 400, tax: 100, gross: 500 }])
+  })
+
+  it('shows no VAT row with a guessed rate when neither breakdown nor lines give one', () => {
     const model = buildOrderUnderlagModel(
-      makeOrder({ vat_breakdown: [], total: 125, total_tax: 25 }),
+      makeOrder({ vat_breakdown: [], line_items: [], total: 125, total_tax: 25 }),
     )
-    expect(model.vatRows).toEqual([{ rateLabel: '25%', net: 100, tax: 25, gross: 125 }])
+    expect(model.vatRows).toEqual([])
+    expect(model.totalTax).toBe(25)
   })
 
   it('labels an unresolved line rate with a dash', () => {

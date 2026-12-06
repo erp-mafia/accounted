@@ -18,6 +18,7 @@ import { Label } from '@/components/ui/label'
 import { useToast } from '@/components/ui/use-toast'
 import JournalEntryForm, { type FormLine } from '@/components/bookkeeping/JournalEntryForm'
 import {
+  bookingBreakdown,
   buildOrderBooking,
   orderDialogVoucherSeries,
   rememberPaymentAccount,
@@ -102,7 +103,13 @@ export default function OrderBookingDialog({
             }
           : {}),
       }))
-      return { lines, gapUnbooked: booking.gap?.booked === null }
+      // No split at all (no breakdown from the store, no lines that name
+      // the rates): the person chooses the rate, the lines hold the gross.
+      return {
+        lines,
+        gapUnbooked: booking.gap?.booked === null,
+        rateUnknown: bookingBreakdown(order).length === 0,
+      }
     } catch {
       return null
     }
@@ -235,7 +242,11 @@ export default function OrderBookingDialog({
             {(() => {
               // A gap the prefill leaves out first: the lines do not balance.
               if (prefill?.gapUnbooked) {
-                return <p className="attn text-xs">{t('warning_vat_breakdown_gap')}</p>
+                return (
+                  <p className="attn text-xs">
+                    {t(prefill.rateUnknown ? 'warning_vat_rate_unknown' : 'warning_vat_breakdown_gap')}
+                  </p>
+                )
               }
               const warnings = resolveBookingWarnings(order, storeSettings)
               if (warnings.length > 0) {

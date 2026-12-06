@@ -1048,11 +1048,19 @@ export default function SendInvoiceDialog({
                 </Button>
                 {(moreOpen || !!recipientError) && (
                   <div id="send-invoice-more-options" className="space-y-3">
+                    {/* Own names, an email type and no autofill on each: a
+                        browser that fills one address field from a saved
+                        suggestion fills every field it takes for email, and a
+                        Bcc address must never show up as a visible copy. */}
                     <div className="grid gap-3 sm:grid-cols-2">
                       <div className="space-y-1.5">
                         <Label htmlFor="invoice-additional-cc">{t('recipient_additional_cc_label')}</Label>
                         <Input
                           id="invoice-additional-cc"
+                          name="invoice_additional_cc"
+                          type="email"
+                          multiple
+                          autoComplete="off"
                           value={additionalCcText}
                           onChange={(event) => setAdditionalCcText(event.target.value)}
                           placeholder={t('recipient_additional_placeholder')}
@@ -1063,6 +1071,10 @@ export default function SendInvoiceDialog({
                         <Label htmlFor="invoice-additional-bcc">{t('recipient_additional_bcc_label')}</Label>
                         <Input
                           id="invoice-additional-bcc"
+                          name="invoice_additional_bcc"
+                          type="email"
+                          multiple
+                          autoComplete="off"
                           value={additionalBccText}
                           onChange={(event) => setAdditionalBccText(event.target.value)}
                           placeholder={t('recipient_additional_placeholder')}

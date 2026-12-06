@@ -5,6 +5,7 @@ import { roundOre as round } from '@/lib/money'
 import type {
   CreateJournalEntryLineInput,
   WebshopOrder,
+  WebshopOrderLineItem,
   WebshopPaymentMethodPolicy,
   WebshopStoreSettings,
   WebshopVatBreakdownLine,
@@ -206,25 +207,70 @@ export function paymentMethodsSeen(
 }
 
 /**
- * When the sync could not build a per-rate breakdown (blocked tax endpoints,
- * plugin-mangled orders), fall back to one bucket whose rate is inferred
- * from the tax/net ratio; null rate when nothing matches, so the dialog
- * shows an editable guess instead of silently wrong accounts.
+ * The breakdown of an order the sync could not split per rate (blocked tax
+ * endpoints, plugin-mangled orders, rows synced before the sync read the VAT
+ * from the order's rows), taken from the order's own lines: each line's net
+ * (total) and VAT (total_tax) summed per vat_rate.
+ *
+ * Never a rate inferred from the tax/net ratio: a 25 % and 6 % mix can land
+ * on the ratio of 12 % (ML 9 kap. has 25, 12 and 6 %), and the output VAT
+ * then lands in the wrong ruta. Without lines that name every rate and make
+ * up the order, the breakdown is empty: the prefill leaves revenue and VAT
+ * out and a person chooses the rate. An order without VAT is one 0 % bucket,
+ * the only split its amounts allow.
  */
 export function fallbackVatBreakdown(
-  total: number,
-  totalTax: number,
+  order: Pick<WebshopOrder, 'total' | 'total_tax'> & Partial<Pick<WebshopOrder, 'line_items'>>,
 ): WebshopVatBreakdownLine[] {
-  const net = round(Math.abs(total) - Math.abs(totalTax))
-  const tax = round(Math.abs(totalTax))
-  if (net <= 0) return [{ rate: 0, net: round(Math.abs(total)), tax: 0 }]
-  if (tax === 0) return [{ rate: 0, net, tax: 0 }]
-  const ratio = tax / net
-  for (const rate of [25, 12, 6]) {
-    if (Math.abs(ratio - rate / 100) < 0.005) return [{ rate, net, tax }]
+  const gross = round(Math.abs(order.total))
+  const tax = round(Math.abs(order.total_tax))
+  if (tax === 0) return [{ rate: 0, net: gross, tax: 0 }]
+  return lineItemVatBreakdown(order.line_items ?? [], gross, tax)
+}
+
+/**
+ * The per-rate split of an order's lines, as magnitudes in the row's own
+ * direction (a refund's lines run negative like its money; a discount line
+ * stays signed against the rest). Empty when a line names no rate, a 0 %
+ * line carries VAT, or the lines do not make up the order's gross and VAT
+ * within each line's öre rounding. With one rate the bucket is the order's
+ * own totals, the VAT the store charged.
+ */
+function lineItemVatBreakdown(
+  items: readonly WebshopOrderLineItem[],
+  gross: number,
+  tax: number,
+): WebshopVatBreakdownLine[] {
+  if (items.length === 0) return []
+  const buckets = new Map<number, { net: number; tax: number }>()
+  let itemsGross = 0
+  let itemsTax = 0
+  for (const item of items) {
+    const rate = item.vat_rate
+    if (rate === null || !Number.isFinite(rate) || rate < 0) return []
+    if (rate === 0 && round(item.total_tax) !== 0) return []
+    const bucket = buckets.get(rate) ?? { net: 0, tax: 0 }
+    bucket.net = round(bucket.net + item.total)
+    bucket.tax = round(bucket.tax + item.total_tax)
+    buckets.set(rate, bucket)
+    itemsGross = round(itemsGross + item.total + item.total_tax)
+    itemsTax = round(itemsTax + item.total_tax)
   }
-  // Unknown mix: present as 25% bucket for the user to correct.
-  return [{ rate: 25, net, tax }]
+  const direction = itemsGross < 0 ? -1 : 1
+  const inDirection = (amount: number) => (amount === 0 ? 0 : round(direction * amount))
+  const tolerance = 0.005 + 0.01 * items.length
+  if (
+    Math.abs(inDirection(itemsGross) - gross) > tolerance ||
+    Math.abs(inDirection(itemsTax) - tax) > tolerance
+  ) {
+    return []
+  }
+  const breakdown = Array.from(buckets.entries())
+    .map(([rate, bucket]) => ({ rate, net: inDirection(bucket.net), tax: inDirection(bucket.tax) }))
+    .filter((bucket) => bucket.net !== 0 || bucket.tax !== 0)
+    .sort((a, b) => b.rate - a.rate)
+  if (breakdown.length === 1) return [{ rate: breakdown[0].rate, net: round(gross - tax), tax }]
+  return breakdown
 }
 
 /**
@@ -244,19 +290,20 @@ export function unsupportedVatRates(breakdown: WebshopVatBreakdownLine[]): numbe
 
 /**
  * The breakdown an order books from: the store's own per-rate split, or the
- * ratio-inferred single bucket when the store sent none.
+ * split of the order's lines when the store sent none (fallbackVatBreakdown).
  */
 export function bookingBreakdown(
-  order: Pick<WebshopOrder, 'vat_breakdown' | 'total' | 'total_tax'>,
+  order: Pick<WebshopOrder, 'vat_breakdown' | 'total' | 'total_tax'> &
+    Partial<Pick<WebshopOrder, 'line_items'>>,
 ): WebshopVatBreakdownLine[] {
-  return order.vat_breakdown.length > 0
-    ? order.vat_breakdown
-    : fallbackVatBreakdown(order.total, order.total_tax)
+  return order.vat_breakdown.length > 0 ? order.vat_breakdown : fallbackVatBreakdown(order)
 }
 
 /** Route an order's VAT buckets through its store's country rules. */
 export function routeOrder(
-  order: RoutableOrder & Pick<WebshopOrder, 'vat_breakdown' | 'total' | 'total_tax'>,
+  order: RoutableOrder &
+    Pick<WebshopOrder, 'vat_breakdown' | 'total' | 'total_tax'> &
+    Partial<Pick<WebshopOrder, 'line_items'>>,
   settings: Pick<WebshopStoreSettings, 'country_account_rules'> | null | undefined,
 ): OrderRouting {
   return routeOrderBuckets(order, bookingBreakdown(order), settings?.country_account_rules)
@@ -300,13 +347,14 @@ export type BookingWarning =
  */
 export function resolveBookingWarnings(
   order: RoutableOrder &
-    Pick<WebshopOrder, 'currency' | 'total' | 'total_tax' | 'vat_breakdown' | 'customer_country'>,
+    Pick<WebshopOrder, 'currency' | 'total' | 'total_tax' | 'vat_breakdown' | 'customer_country'> &
+    Partial<Pick<WebshopOrder, 'line_items'>>,
   settings?: Pick<WebshopStoreSettings, 'country_account_rules'> | null,
 ): BookingWarning[] {
   // The same routing the prefill books from (routeOrder: the store's split,
-  // or the ratio-inferred bucket when it sent none), so a hint never misses
-  // a bucket the prefill shows. Buckets a country rule books on its own
-  // accounts are not the Swedish prefill these hints are about.
+  // or its lines' split when it sent none), so a hint never misses a bucket
+  // the prefill shows. Buckets a country rule books on its own accounts are
+  // not the Swedish prefill these hints are about.
   const routing = routeOrder(order, settings)
   const swedishBuckets = routing.buckets.filter(usesSwedishAccounts).map((route) => route.bucket)
   const defaultBuckets = routing.buckets.filter((route) => route.rule === null).map((route) => route.bucket)
@@ -323,8 +371,8 @@ export function resolveBookingWarnings(
   ) {
     warnings.push('zero_rate_foreign')
   }
-  // An order without the store's own split warns whatever its inferred
-  // bucket routes to: the rate itself is a guess the user must check.
+  // An order without the store's own split warns whatever its lines'
+  // buckets route to: the user must check the rates.
   if (
     order.currency.toUpperCase() !== 'SEK' &&
     order.total_tax !== 0 &&
@@ -369,6 +417,7 @@ export interface OrderBookingLinesInput {
     | 'exchange_rate'
     | 'vat_breakdown'
   > &
+    Partial<Pick<WebshopOrder, 'line_items'>> &
     RoutableOrder
   settings?: WebshopStoreSettings | null
   /** Explicit override of the payment counter-account (dialog edit). */

@@ -637,7 +637,15 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/send-peppol', () => {
     expect(body.error.code).toBe('PEPPOL_RECIPIENT_NOT_REACHABLE')
     expect(body.error.details).toMatchObject({ identifier: '5566778899', reason: 'participant_not_registered' })
     expect(transport.submit).not.toHaveBeenCalled()
-    expect(rpcNames(client)).not.toContain('record_peppol_delivery_event')
+    // Only the reason, on the delivery that stays staged: nothing terminal.
+    expect(eventArgs(client)).toEqual([
+      expect.objectContaining({
+        p_provider_event_code: 'recipient_lookup_refused',
+        p_normalized_status: 'staged',
+        p_is_terminal: false,
+        p_detail: 'PEPPOL_RECIPIENT_NOT_REACHABLE: participant_not_registered',
+      }),
+    ])
   })
 
   describe('after a failed delivery', () => {
