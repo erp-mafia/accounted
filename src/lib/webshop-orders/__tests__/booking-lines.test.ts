@@ -191,18 +191,65 @@ describe('WEBSHOP_PREFILL_ACCOUNTS', () => {
 })
 
 describe('fallbackVatBreakdown', () => {
-  it('infers 25/12/6 from the tax-to-net ratio', () => {
-    expect(fallbackVatBreakdown(500, 100)).toEqual([{ rate: 25, net: 400, tax: 100 }])
-    expect(fallbackVatBreakdown(112, 12)).toEqual([{ rate: 12, net: 100, tax: 12 }])
-    expect(fallbackVatBreakdown(106, 6)).toEqual([{ rate: 6, net: 100, tax: 6 }])
+  const item = (total: number, total_tax: number, vat_rate: number | null) => ({
+    name: 'Vara',
+    quantity: 1,
+    total,
+    total_tax,
+    vat_rate,
+  })
+
+  it('splits a 25 % and 6 % order by its lines, where the tax/net ratio reads as 12 %', () => {
+    // 60 net at 25 % and 130 net at 6 %: 22.80 of VAT on 190 net, exactly 12 %.
+    const order = { total: 212.8, total_tax: 22.8, line_items: [item(60, 15, 25), item(130, 7.8, 6)] }
+    expect(fallbackVatBreakdown(order)).toEqual([
+      { rate: 25, net: 60, tax: 15 },
+      { rate: 6, net: 130, tax: 7.8 },
+    ])
+  })
+
+  it("books one rate on the order's own totals, the VAT the store charged", () => {
+    // A row's VAT is rounded on its own: the store charged 6.67, the rows sum 6.68.
+    const order = { total: 33.37, total_tax: 6.67, line_items: [item(13.35, 3.34, 25), item(13.35, 3.34, 25)] }
+    expect(fallbackVatBreakdown(order)).toEqual([{ rate: 25, net: 26.7, tax: 6.67 }])
+  })
+
+  it("takes a rate the lines name that is not Swedish, for the country rules and the warnings", () => {
+    const order = { total: 120, total_tax: 20, line_items: [item(100, 20, 20)] }
+    expect(fallbackVatBreakdown(order)).toEqual([{ rate: 20, net: 100, tax: 20 }])
+  })
+
+  it("gives a refund's negative lines as magnitudes, a discount line signed against them", () => {
+    const refund = {
+      total: -212.8,
+      total_tax: -22.8,
+      line_items: [item(-80, -20, 25), item(20, 5, 25), item(-130, -7.8, 6)],
+    }
+    expect(fallbackVatBreakdown(refund)).toEqual([
+      { rate: 25, net: 60, tax: 15 },
+      { rate: 6, net: 130, tax: 7.8 },
+    ])
+  })
+
+  it('guesses no rate when the lines cannot give one', () => {
+    // No lines: the tax/net ratio of 20 % is no longer read as 25 %.
+    expect(fallbackVatBreakdown({ total: 600, total_tax: 100 })).toEqual([])
+    expect(fallbackVatBreakdown({ total: 112, total_tax: 12, line_items: [] })).toEqual([])
+    // A line without a rate.
+    expect(fallbackVatBreakdown({ total: 125, total_tax: 25, line_items: [item(100, 25, null)] })).toEqual([])
+    // Lines that do not make up the order.
+    expect(fallbackVatBreakdown({ total: 250, total_tax: 50, line_items: [item(100, 25, 25)] })).toEqual([])
+    // Lines whose VAT is not the order's.
+    expect(fallbackVatBreakdown({ total: 125, total_tax: 25, line_items: [item(110, 15, 12)] })).toEqual([])
+    // A 0 % line with VAT on it.
+    expect(fallbackVatBreakdown({ total: 125, total_tax: 25, line_items: [item(100, 25, 0)] })).toEqual([])
   })
 
   it('returns a 0% bucket for tax-free totals', () => {
-    expect(fallbackVatBreakdown(300, 0)).toEqual([{ rate: 0, net: 300, tax: 0 }])
-  })
-
-  it('falls back to a 25% bucket for unrecognizable mixes', () => {
-    expect(fallbackVatBreakdown(500, 50)).toEqual([{ rate: 25, net: 450, tax: 50 }])
+    expect(fallbackVatBreakdown({ total: 300, total_tax: 0 })).toEqual([{ rate: 0, net: 300, tax: 0 }])
+    expect(fallbackVatBreakdown({ total: -300, total_tax: 0, line_items: [] })).toEqual([
+      { rate: 0, net: 300, tax: 0 },
+    ])
   })
 })
 
@@ -401,14 +448,38 @@ describe('buildOrderBookingLines', () => {
     expect(lineFor(lines, '1686')?.debit_amount).toBe(500)
   })
 
-  it('uses the fallback breakdown when the sync produced none', () => {
+  it("books the order lines' split when the sync produced no breakdown", () => {
     const lines = buildOrderBookingLines({
-      order: makeOrder({ vat_breakdown: [] }),
+      order: makeOrder({
+        total: 212.8,
+        total_tax: 22.8,
+        total_sek: 212.8,
+        vat_breakdown: [],
+        line_items: [
+          { name: 'Kopp', quantity: 1, total: 60, total_tax: 15, vat_rate: 25 },
+          { name: 'Bok', quantity: 1, total: 130, total_tax: 7.8, vat_rate: 6 },
+        ],
+      }),
       settings,
     })
-    expect(lineFor(lines, '3001')?.credit_amount).toBe(400)
-    expect(lineFor(lines, '2611')?.credit_amount).toBe(100)
-    expect(sumDebits(lines)).toBe(sumCredits(lines))
+    expect(lines.map((l) => [l.account_number, l.debit_amount, l.credit_amount])).toEqual([
+      ['1930', 212.8, 0],
+      ['3001', 0, 60],
+      ['2611', 0, 15],
+      ['3003', 0, 130],
+      ['2631', 0, 7.8],
+    ])
+  })
+
+  it('leaves revenue and VAT to the person when neither breakdown nor lines give the rate', () => {
+    const booking = buildOrderBooking({
+      order: makeOrder({ vat_breakdown: [], line_items: [] }),
+      settings,
+    })
+    expect(booking.lines.map((l) => [l.account_number, l.debit_amount, l.credit_amount])).toEqual([
+      ['1930', 500, 0],
+    ])
+    expect(booking.gap).toEqual({ amount: 500, booked: null })
   })
 
   it('books a NEGATIVE discount bucket on the opposite side, never abs-flipped', () => {
@@ -631,17 +702,18 @@ describe('buildOrderBookingLines with country rules (crm#1032)', () => {
   })
 
   it('warns about an order without a VAT breakdown the same as the prefill books it', () => {
-    // No breakdown from the store: the prefill books the ratio-inferred 25 %
-    // bucket on 3001/2611, so the warning must route that bucket too.
-    const noSplit = toCountry('NO', { vat_breakdown: [] })
+    // No breakdown from the store: the prefill books the 25 % bucket of the
+    // order's lines on 3001/2611, so the warning must route that bucket too.
+    const lines25 = [{ name: 'Vara', quantity: 1, total: 400, total_tax: 100, vat_rate: 25 }]
+    const noSplit = toCountry('NO', { vat_breakdown: [], line_items: lines25 })
     const lines = buildOrderBookingLines({ order: noSplit, settings: shopifySettings })
     expect(lineFor(lines, '3001')?.credit_amount).toBe(400)
     expect(lineFor(lines, '2611')?.credit_amount).toBe(100)
     expect(resolveBookingWarnings(noSplit, shopifySettings)).toEqual(['country_not_routed'])
     expect(resolveBookingWarnings(noSplit)).toEqual(['country_not_routed'])
 
-    // The inferred bucket a rule covers books on the rule's accounts: no hint.
-    const dkNoSplit = toCountry('DK', { vat_breakdown: [] })
+    // The lines' bucket a rule covers books on the rule's accounts: no hint.
+    const dkNoSplit = toCountry('DK', { vat_breakdown: [], line_items: lines25 })
     expect(lineFor(buildOrderBookingLines({ order: dkNoSplit, settings: shopifySettings }), '3106')?.credit_amount).toBe(400)
     expect(resolveBookingWarnings(dkNoSplit, shopifySettings)).toEqual([])
   })

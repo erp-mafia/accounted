@@ -267,9 +267,9 @@ export function buildVatBreakdown(
  *
  * When per-rate bucketing is refused (parent breakdown []), the parent's
  * TOTAL tax is still prorated into totalTax: the refund row then carries the
- * moms reversal through the booking dialog's ratio-inference fallback as an
- * editable bucket, instead of silently prefilling a 0%-refund whose reversal
- * never reaches 2611 (review finding, PR #1676).
+ * moms reversal into the booking dialog, which leaves its rate to the person
+ * (a refund row has no lines to split it by), instead of silently prefilling
+ * a 0%-refund whose reversal never reaches 2611 (review finding, PR #1676).
  */
 export function buildRefundVatBreakdown(
   order: Pick<ShopifyOrder, 'totalPriceSet' | 'taxLines'>,

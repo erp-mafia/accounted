@@ -217,7 +217,10 @@ describe('webshopOrderWarnings', () => {
       'country_outside_sweden',
       'unsupported_vat_rate',
     ])
-    expect(codes(order({ vat_breakdown: [] }))).toEqual(['vat_breakdown_missing'])
+    const lines = [{ name: 'Vara', quantity: 1, total: 100, total_tax: 25, vat_rate: 25 }]
+    expect(codes(order({ vat_breakdown: [], line_items: lines }))).toEqual(['vat_breakdown_missing'])
+    // Without lines that name the rate the suggestion leaves revenue and VAT out.
+    expect(codes(order({ vat_breakdown: [] }))).toEqual(['vat_breakdown_missing', 'vat_breakdown_gap'])
   })
 
   it('drops the outside-Sweden hints for buckets the store\'s country rules book (crm#1032)', () => {

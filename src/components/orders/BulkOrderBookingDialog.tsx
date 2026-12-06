@@ -82,8 +82,8 @@ export default function BulkOrderBookingDialog({
   // Client-side mirror of the server's review guards, so the confirmation
   // describes exactly what will book (convention 10) instead of promising a
   // sweep the server then partially refuses:
-  // - empty vat_breakdown: the prefill would be a ratio-inferred GUESS that
-  //   only the single dialog's editable form may show;
+  // - empty vat_breakdown: the prefill would be the order lines' split, or
+  //   none, that only the single dialog's editable form may show;
   // - a destination outside Sweden that the store's country rules do not
   //   cover: the Swedish accounts would book a sale taxed abroad;
   // - no destination country in a store with country rules: unknown, not

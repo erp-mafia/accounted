@@ -2,7 +2,7 @@ import { Document, Page, Text, View, StyleSheet, renderToBuffer } from '@react-p
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { roundOre } from '@/lib/money'
 import { uploadDocument } from '@/lib/core/documents/document-service'
-import { fallbackVatBreakdown } from '@/lib/webshop-orders/booking-lines'
+import { bookingBreakdown } from '@/lib/webshop-orders/booking-lines'
 import type { Logger } from '@/lib/logger'
 import type { WebshopOrder } from '@/types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -116,13 +116,10 @@ export function buildOrderUnderlagModel(
   // Refund rows store the breakdown as positive magnitudes (direction lives
   // in row_type, mirroring booking-lines); re-apply the sign so the summary
   // matches the negative totals. Order rows keep the buckets as stored:
-  // they are SIGNED there (a discount bucket carries a negative net). Fall
-  // back to the inferred single bucket exactly like the booking prefill when
-  // the sync could not build one.
-  const breakdown =
-    order.vat_breakdown.length > 0
-      ? order.vat_breakdown
-      : fallbackVatBreakdown(order.total, order.total_tax)
+  // they are SIGNED there (a discount bucket carries a negative net). The
+  // same breakdown the booking prefill books from: the store's split, else
+  // the split of the order's lines, else none.
+  const breakdown = bookingBreakdown(order)
   const vatRows = breakdown.map((bucket) => {
     const net = roundOre(isRefund ? -Math.abs(bucket.net) : bucket.net)
     const tax = roundOre(isRefund ? -Math.abs(bucket.tax) : bucket.tax)
