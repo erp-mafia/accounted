@@ -1,0 +1,82 @@
+name: Build and Push Code Tiles Image
+
+# Builds the self-hosted image for the code-tiles/accounted fork with the
+# `codetiles` extension preset (docker/extensions.codetiles.json: the
+# self-hosted preset plus Stripe) and pushes it to ghcr.io/code-tiles/accounted.
+#
+# Kept separate from docker-publish.yml, which publishes the upstream image, so
+# syncing the fork from upstream never conflicts with this file. The repository
+# guard keeps it from running anywhere else.
+#
+# amd64 only: one native runner, no QEMU. Add a linux/arm64 leg (see
+# docker-publish.yml) if the image ever has to run on Arm.
+#
+# Tags: `latest` on the default branch, plus the short commit sha on every run,
+# so a workflow_dispatch from a branch publishes a pullable sha tag without
+# moving `latest`.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: docker-publish-codetiles-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: code-tiles/accounted
+
+jobs:
+  build:
+    name: Build and push
+    if: github.repository == 'code-tiles/accounted'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Log in to GHCR
+        uses: docker/login-action@abd2ef45e78c5afb21d64d4ca52ee8550d9572c7 # v4.5.1
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,prefix=
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
+
+      - name: Build and push
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/amd64
+          build-args: |
+            EXTENSIONS_PRESET=codetiles
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          push: true
+          # The runner stage's `apk upgrade` is where Alpine security fixes
+          # enter the image; keep it out of the cache (as docker-publish.yml does).
+          no-cache-filters: runner
+          cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:buildcache
+          cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:buildcache,mode=max
