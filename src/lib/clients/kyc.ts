@@ -128,7 +128,7 @@ export async function loadClientKyc(
   service: Pick<SupabaseClient, 'from'>,
   scope: KycScope,
 ): Promise<ClientKycView> {
-  const [rows, latest] = await Promise.all([
+  const [rows, latest, writable] = await Promise.all([
     fetchAllRows<KycRow>(({ from, to }) =>
       supabase
         .from('byra_client_kyc')
@@ -147,8 +147,11 @@ export async function loadClientKyc(
       .order('created_at', { ascending: false })
       .order('id', { ascending: false })
       .limit(1),
+    // The table's own write rule (a viewer of the client reads but writes none), asked rather than restated.
+    supabase.rpc('byra_task_clients', { p_for_write: true }).eq('team_id', scope.teamId).eq('company_id', scope.companyId),
   ])
   if (latest.error) throw new Error(`beneficial_owner_assessments read failed: ${latest.error.message}`)
+  if (writable.error) throw new Error(`byra_task_clients read failed: ${writable.error.message}`)
   const current = ((latest.data ?? []) as AssessmentRow[])[0] ?? null
 
   const linkedIds = [...new Set(rows.map((r) => r.beneficial_owner_assessment_id).filter((id): id is string => id !== null))]
@@ -173,7 +176,11 @@ export async function loadClientKyc(
     created_at: r.created_at,
     made_on: madeOn(r.created_at),
   }))
-  return { records, beneficial_owners: current ? ownersOf(current) : null }
+  return {
+    records,
+    beneficial_owners: current ? ownersOf(current) : null,
+    can_write: Array.isArray(writable.data) && writable.data.length > 0,
+  }
 }
 
 /**
@@ -242,8 +249,8 @@ export async function createClientKyc(supabase: SupabaseClient, scope: KycScope,
       return {
         ok: false,
         code: 'FORBIDDEN',
-        messageSv: 'Du kan läsa men inte göra kundkännedom för den här klienten.',
-        messageEn: 'You can read but not record customer due diligence for this client.',
+        messageSv: 'Du kan inte göra kundkännedom för den här klienten.',
+        messageEn: 'You cannot record customer due diligence for this client.',
       }
     }
     if (error.code === '22023') {

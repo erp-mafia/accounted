@@ -6,7 +6,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { DialogConsequence } from '@/components/ui/dialog'
-import { LoadError } from '@/components/ui/empty-state'
+import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { Label } from '@/components/ui/label'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { SlideOver, SlideOverBody, SlideOverContent, SlideOverFooter, SlideOverHeader } from '@/components/ui/slide-over'
@@ -55,15 +55,25 @@ export function KycCell({ summary, disabled, clientName, onOpen }: KycCellProps)
         e.stopPropagation()
         onOpen()
       }}
-      className={CELL_BUTTON_CLASS}
+      // ph-no-capture: the cell is left out of session replays whole. Its
+      // aria-label names the client and the chip's tone is a class, and
+      // replays record attributes as they are (lib/analytics/replay-masking.ts):
+      // together they would tie a named client to the byrå's risk view.
+      className={`${CELL_BUTTON_CLASS} ph-no-capture`}
     >
       {summary ? (
         <>
-          {summary.risk_level === 'high' && <Badge variant="warning">{t('kyc_risk_high')}</Badge>}
+          {summary.risk_level === 'high' && (
+            <Badge variant="warning" data-ph-mask="">
+              {t('kyc_risk_high')}
+            </Badge>
+          )}
           <span className="date-figures text-muted-foreground">{formatDate(summary.made_on)}</span>
         </>
       ) : (
-        <Badge variant="outline">{t('kyc_missing')}</Badge>
+        <Badge variant="outline" data-ph-mask="">
+          {t('kyc_missing')}
+        </Badge>
       )}
     </button>
   )
@@ -137,7 +147,7 @@ export function ClientKycDrawer({ target, onOpenChange, onSaved }: ClientKycDraw
       const body = (await res.json().catch(() => ({}))) as { data?: ClientKycView }
       if (!res.ok || !body.data) throw new Error(`kyc read ${res.status}`)
       setLoad({ state: 'ready', view: body.data })
-      setEditing(body.data.records.length === 0)
+      setEditing(body.data.records.length === 0 && body.data.can_write)
     } catch {
       setLoad({ state: 'failed' })
     }
@@ -193,7 +203,8 @@ export function ClientKycDrawer({ target, onOpenChange, onSaved }: ClientKycDraw
     <SlideOver open={target !== null} onOpenChange={onOpenChange}>
       <SlideOverContent aria-describedby={undefined}>
         <SlideOverHeader kicker={target?.name} title={editing ? t('kyc_new') : t('kyc_title')} />
-        <SlideOverBody className="space-y-5">
+        {/* ph-no-capture: the byrå's AML record of a named client stays out of session replays whole. */}
+        <SlideOverBody className="ph-no-capture space-y-5">
           {load.state === 'loading' && (
             <LateReveal className="space-y-3">
               {[1, 2, 3, 4].map((i) => (
@@ -202,6 +213,7 @@ export function ClientKycDrawer({ target, onOpenChange, onSaved }: ClientKycDraw
             </LateReveal>
           )}
           {load.state === 'failed' && companyId && <LoadError title={t('kyc_load_failed')} onRetry={() => void fetchView(companyId)} />}
+          {view && !editing && !current && <EmptyState title={t('kyc_none')} description={t('kyc_read_only')} />}
           {view && editing && <KycFormFields form={form} onChange={setForm} owners={view.beneficial_owners} disabled={saving} />}
           {view && !editing && current && (
             <>
@@ -228,7 +240,7 @@ export function ClientKycDrawer({ target, onOpenChange, onSaved }: ClientKycDraw
             </>
           )}
         </SlideOverBody>
-        {view && (
+        {view && (editing || current) && (
           <SlideOverFooter>
             {editing ? (
               <>
@@ -250,8 +262,10 @@ export function ClientKycDrawer({ target, onOpenChange, onSaved }: ClientKycDraw
                   {t('kyc_save')}
                 </Button>
               </>
-            ) : (
+            ) : view.can_write ? (
               <Button onClick={() => setEditing(true)}>{t('kyc_new')}</Button>
+            ) : (
+              <DialogConsequence>{t('kyc_read_only')}</DialogConsequence>
             )}
           </SlideOverFooter>
         )}
@@ -291,7 +305,13 @@ function KycRecordView({ record }: { record: KycRecord }) {
     <div className="space-y-4">
       <Fact label={t('kyc_risk')}>
         <span className="flex items-center gap-2">
-          {record.risk_level === 'high' ? <Badge variant="warning">{t('kyc_risk_high')}</Badge> : t(`kyc_risk_${record.risk_level}`)}
+          {record.risk_level === 'high' ? (
+            <Badge variant="warning" data-ph-mask="">
+              {t('kyc_risk_high')}
+            </Badge>
+          ) : (
+            t(`kyc_risk_${record.risk_level}`)
+          )}
         </span>
         <span className="block text-foreground/80">{record.risk_reason}</span>
       </Fact>

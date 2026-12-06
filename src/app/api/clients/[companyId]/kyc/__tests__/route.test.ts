@@ -81,6 +81,7 @@ function seed({ records = [RECORD_ROW], insert = { data: { id: 'kyc-3' } } as { 
         },
   )
   service.setTable('profiles', { data: [{ id: 'user-1', email: 'byra@example.com', full_name: 'Berit Byrå' }] })
+  session.setTable('rpc:byra_task_clients', { data: [{ team_id: 'team-1', company_id: CLIENT }] })
 }
 
 beforeEach(() => {
@@ -124,6 +125,7 @@ describe('/api/clients/:companyId/kyc', () => {
     const { status, body } = await parseJsonResponse<DataBody>(await GET(request('GET'), params()))
     expect(status).toBe(200)
     expect(body.data.beneficial_owners).toEqual({ assessment_id: ASSESSMENT_NOW, assessed_on: '2026-11-30', conclusion: 'no_beneficial_owner', names: [] })
+    expect(body.data.can_write).toBe(true)
     expect(body.data.records).toEqual([
       {
         id: 'kyc-2',
@@ -152,8 +154,20 @@ describe('/api/clients/:companyId/kyc', () => {
     session.setTable('beneficial_owner_assessments', { data: [] })
     const { status, body } = await parseJsonResponse<DataBody>(await GET(request('GET'), params()))
     expect(status).toBe(200)
-    expect(body.data).toEqual({ records: [], beneficial_owners: null })
+    expect(body.data).toEqual({ records: [], beneficial_owners: null, can_write: true })
     expect(session.findCall('beneficial_owner_assessments', 'in')).toBeUndefined()
+  })
+
+  it("says a viewer of the client may not write, asking the table's own write rule for this pair", async () => {
+    session.setTable('rpc:byra_task_clients', { data: [] })
+    const { status, body } = await parseJsonResponse<DataBody>(await GET(request('GET'), params()))
+    expect(status).toBe(200)
+    expect(body.data.can_write).toBe(false)
+    expect(session.findCall('rpc:byra_task_clients', 'rpc')).toEqual([{ p_for_write: true }])
+    expect(session.findCalls('rpc:byra_task_clients', 'eq')).toEqual([
+      ['team_id', 'team-1'],
+      ['company_id', CLIENT],
+    ])
   })
 
   it('answers 400 for a body that leaves out what the act asks', async () => {

@@ -11681,6 +11681,8 @@
     "kyc_made_by_value": "{name}, {date}",
     "kyc_unknown_author": "Okänd",
     "kyc_history": "Tidigare bedömningar",
+    "kyc_none": "Ingen kundkännedom för klienten ännu",
+    "kyc_read_only": "Du kan läsa kundkännedomen men inte göra en ny bedömning för den här klienten.",
     "col_attest_waiting": "Väntar på kund",
     "col_attest_ready": "Redo att betala",
     "attest_overdue": "{count, plural, one {# förfallen} other {# förfallna}}",

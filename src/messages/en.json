@@ -11681,6 +11681,8 @@
     "kyc_made_by_value": "{name}, {date}",
     "kyc_unknown_author": "Unknown",
     "kyc_history": "Earlier assessments",
+    "kyc_none": "No customer due diligence for this client yet",
+    "kyc_read_only": "You can read the due diligence but not make a new assessment for this client.",
     "col_attest_waiting": "Waiting on client",
     "col_attest_ready": "Ready to pay",
     "attest_overdue": "{count} overdue",

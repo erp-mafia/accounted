@@ -59,6 +59,8 @@ export interface ClientKycView {
   records: KycRecord[]
   /** The company's latest beneficial owner assessment now, null when it has none. */
   beneficial_owners: KycBeneficialOwners | null
+  /** The caller may make a new record: a viewer of the client reads only. */
+  can_write: boolean
 }
 
 /** The record in force of a client, for the client list's column. */

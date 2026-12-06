@@ -265,6 +265,28 @@ describe('a record is kept as made', () => {
     expect(await sqlstateOf(() => getPool().query(`DELETE FROM public.byra_client_kyc WHERE id = $1`, [first]))).toBe('23514')
   })
 
+  it('goes with its client company: the cascade raises nothing and leaves the other client alone', async () => {
+    const b = await seedByra()
+    await seedRecord(b, b.clientA)
+    await seedRecord(b, b.clientA)
+    const kept = await seedRecord(b, b.clientB)
+    await getPool().query(`DELETE FROM public.company_members WHERE company_id = $1`, [b.clientA])
+    await getPool().query(`DELETE FROM public.companies WHERE id = $1`, [b.clientA])
+
+    const { rows } = await getPool().query<{ id: string }>(`SELECT id FROM public.byra_client_kyc WHERE team_id = $1`, [b.teamId])
+    expect(rows.map((r) => r.id)).toEqual([kept])
+  })
+
+  it('goes with its byrå team: the cascade raises nothing', async () => {
+    const b = await seedByra()
+    await seedRecord(b, b.clientA)
+    await seedRecord(b, b.clientB)
+    await getPool().query(`DELETE FROM public.teams WHERE id = $1`, [b.teamId])
+
+    const { rows } = await getPool().query(`SELECT 1 FROM public.byra_client_kyc WHERE team_id = $1`, [b.teamId])
+    expect(rows).toHaveLength(0)
+  })
+
   it("an account's hard delete keeps the record: who goes, what and when stay", async () => {
     const b = await seedByra()
     const goneId = await insertAuthUser()
