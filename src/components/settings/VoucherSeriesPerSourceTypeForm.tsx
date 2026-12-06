@@ -107,6 +107,11 @@ export function VoucherSeriesPerSourceTypeForm({ settings, onSettingsUpdated }: 
   const [draft, setDraft] = useState<Partial<Record<JournalEntrySourceType, string>>>(
     initialMap as Partial<Record<JournalEntrySourceType, string>>,
   )
+  // The receipts series (lib/bookkeeping/receipt-voucher-series.ts): not a
+  // source type, so a value of its own beside the map. '' is blank: every
+  // voucher follows its type, as before the row existed.
+  const initialReceiptSeries = settings.receipt_voucher_series ?? ''
+  const [receiptSeries, setReceiptSeries] = useState(initialReceiptSeries)
   const [isSaving, setIsSaving] = useState(false)
   const [showAll, setShowAll] = useState(false)
   const method: 'accrual' | 'cash' = settings.accounting_method === 'cash' ? 'cash' : 'accrual'
@@ -123,28 +128,37 @@ export function VoucherSeriesPerSourceTypeForm({ settings, onSettingsUpdated }: 
     setDraft((prev) => ({ ...prev, [sourceType]: value }))
   }
 
+  const receiptChanged = receiptSeries !== initialReceiptSeries
   const hasChanges =
-    JSON.stringify(draft) !== JSON.stringify(initialMap)
+    JSON.stringify(draft) !== JSON.stringify(initialMap) || receiptChanged
 
   // Fill the form with the set a new company starts with. Fills, never
   // saves: a series switch mid-year is a deliberate act, so the fold opens to
   // show every row it changes and the user commits with Spara serier.
-  const onStandardSet = isStandardVoucherSeriesMap(draft)
+  // The standard set has no receipts series: a new company starts blank.
+  const onStandardSet = isStandardVoucherSeriesMap(draft) && receiptSeries === ''
   const handleUseStandardSet = () => {
     setDraft({ ...STANDARD_VOUCHER_SERIES_MAP })
+    setReceiptSeries('')
     setShowAll(true)
   }
 
   const handleSave = async () => {
     setIsSaving(true)
     try {
+      // The receipts series is sent only when it changed, so a save of the
+      // map alone writes exactly what it wrote before the row existed.
       const saved = await saveSettings(
-        { default_voucher_series_per_source_type: draft as Record<JournalEntrySourceType, string> },
+        {
+          default_voucher_series_per_source_type: draft as Record<JournalEntrySourceType, string>,
+          ...(receiptChanged ? { receipt_voucher_series: receiptSeries || null } : {}),
+        },
         { failedTitle: t('series_save_failed') },
       )
       if (!saved) return
       onSettingsUpdated({
         default_voucher_series_per_source_type: draft as Record<JournalEntrySourceType, string>,
+        ...(receiptChanged ? { receipt_voucher_series: receiptSeries || null } : {}),
       })
       toast({
         title: 'Verifikationsserier sparade',
@@ -190,6 +204,31 @@ export function VoucherSeriesPerSourceTypeForm({ settings, onSettingsUpdated }: 
     )
   }
 
+  // Kvitton sits right under Manuella verifikat: a receipt that has its own
+  // series leaves the manual ones on theirs.
+  const receiptRow = (
+    <SettingsRow
+      key="receipts"
+      label={t('series_receipts_label')}
+      htmlFor="series-receipts"
+      help={t('series_receipts_help')}
+    >
+      <SettingsSelect
+        id="series-receipts"
+        value={receiptSeries}
+        onChange={(e) => setReceiptSeries(e.target.value)}
+        className="font-mono"
+      >
+        <option value="">{t('series_receipts_follow_type')}</option>
+        {seriesOptions.map((option) => (
+          <option key={option.letter} value={option.letter}>
+            {option.label ? `${option.letter}  ${option.label}` : option.letter}
+          </option>
+        ))}
+      </SettingsSelect>
+    </SettingsRow>
+  )
+
   const alwaysVisible = VISIBLE_SOURCE_TYPES.slice(0, ALWAYS_VISIBLE_COUNT)
   const folded = VISIBLE_SOURCE_TYPES.slice(ALWAYS_VISIBLE_COUNT)
 
@@ -198,11 +237,12 @@ export function VoucherSeriesPerSourceTypeForm({ settings, onSettingsUpdated }: 
       label="Verifikationsserier per typ"
       help="Tilldela en standardserie per typ av verifikat. Namnen i listan följer Fortnox-konventionen: kundfakturor på serie B, leverantörsfakturor på serie D, löner på serie K, övrigt på serie A. Andra program använder andra bokstäver; bokstaven är ett fritt val. Kan alltid ändras per verifikat när du bokför."
     >
-      {alwaysVisible.map((entry, i) =>
+      {alwaysVisible.flatMap((entry, i) => {
         // The last always-visible row sits right above the fold toggle:
         // drop its hairline so the fold reads as part of the same list.
-        renderRow(entry, i === alwaysVisible.length - 1),
-      )}
+        const row = renderRow(entry, i === alwaysVisible.length - 1)
+        return entry.key === 'manual' ? [row, receiptRow] : [row]
+      })}
 
       <button
         type="button"

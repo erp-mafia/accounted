@@ -735,6 +735,13 @@ export interface CompanySettings {
    * engine never reads it.
    */
   voucher_series_labels: Partial<Record<string, string>>
+  /**
+   * The series a voucher takes when its underlag is a receipt, whatever the
+   * door (lib/bookkeeping/receipt-voucher-series.ts); one letter A-Z, null
+   * follows the voucher's type. Optional: absent on a database without the
+   * column yet (20261204160000).
+   */
+  receipt_voucher_series?: string | null
 
   // Most recently picked BAS account for supplier invoice payments: used to
   // default the mark-paid dialog so repeat payments don't force re-picking.

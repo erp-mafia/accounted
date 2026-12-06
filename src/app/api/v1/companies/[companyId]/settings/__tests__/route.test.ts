@@ -243,11 +243,13 @@ describe('GET /api/v1/companies/:companyId/settings', () => {
     expect((await res.json()).data).toMatchObject({ vat_small_business_exemption: true })
 
     // Vercel serves the code before CI applies the migration: 42703 on the
-    // read with every recent column and on the one without only the newest
-    // (peppol_gln), then the read without the recent columns.
+    // read with every recent column, on the one without only the newest
+    // (receipt_voucher_series) and on the one without peppol_gln too, then
+    // the read without the recent columns.
     const beforeMigration = makeClient({
       company_members: OWNER,
       company_settings: [
+        { data: null, error: { code: '42703', message: 'column company_settings.vat_small_business_exemption does not exist' } },
         { data: null, error: { code: '42703', message: 'column company_settings.vat_small_business_exemption does not exist' } },
         { data: null, error: { code: '42703', message: 'column company_settings.vat_small_business_exemption does not exist' } },
         { data: stored },
@@ -266,11 +268,14 @@ describe('GET /api/v1/companies/:companyId/settings', () => {
     })
     const selects = beforeMigration.calls.filter((c) => c.table === 'company_settings' && c.method === 'select')
     expect(String(selects[0].args[0])).toContain('vat_small_business_exemption')
-    expect(String(selects[1].args[0])).not.toContain('peppol_gln')
+    expect(String(selects[0].args[0])).toContain('receipt_voucher_series')
+    expect(String(selects[1].args[0])).not.toContain('receipt_voucher_series')
+    expect(String(selects[1].args[0])).toContain('peppol_gln')
+    expect(String(selects[2].args[0])).not.toContain('peppol_gln')
     // The last read drops the recent columns that are not there yet.
-    expect(String(selects[2].args[0])).not.toContain('vat_small_business_exemption')
+    expect(String(selects[3].args[0])).not.toContain('vat_small_business_exemption')
     for (const column of ['nordea_agreement_id', 'invoice_late_fee_text_en', 'invoice_credit_terms_text_en', 'invoice_ocr_length_digit', 'invoice_send_order']) {
-      expect(String(selects[2].args[0])).toContain(column)
+      expect(String(selects[3].args[0])).toContain(column)
     }
   })
 

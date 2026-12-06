@@ -1,15 +1,18 @@
 /**
  * Verifikationsserie per bankkonto.
  *
- * Resolution order for an entry booked from a bank transaction:
+ * Resolution order for an entry booked from a bank transaction (stated once
+ * in receipt-voucher-series.ts, whose firstVoucherSeries takes steps 1 to 3):
  *   1. explicit voucher_series in the request (the booking dialog's picker)
  *   2. cash_accounts.voucher_series of the transaction's account (this module)
- *   3. company_settings.default_voucher_series_per_source_type (engine)
- *   4. 'A' (engine)
+ *   3. company_settings.receipt_voucher_series, when set and the row's
+ *      underlag is a receipt (receipt-voucher-series.ts)
+ *   4. company_settings.default_voucher_series_per_source_type (engine)
+ *   5. 'A' (engine)
  *
  * This helper covers step 2 only. It returns undefined whenever there is no
  * override so callers can pass the result straight into CreateJournalEntryInput
- * and let the engine handle steps 3 and 4. Lookup failures also resolve to
+ * and let the engine handle steps 4 and 5. Lookup failures also resolve to
  * undefined: a broken override must never block a booking, the entry then
  * lands in the per-type default exactly as before this feature.
  *

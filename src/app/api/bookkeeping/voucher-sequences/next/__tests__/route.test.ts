@@ -15,6 +15,14 @@ vi.mock('@/lib/company/context', () => ({
   requireCompanyId: vi.fn().mockResolvedValue('company-1'),
 }))
 
+// The receipts series reads its setting and the underlag itself
+// (lib/bookkeeping/receipt-voucher-series, tested there): blank by default.
+const mockResolveReceiptSeries = vi.fn()
+vi.mock('@/lib/bookkeeping/receipt-voucher-series', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bookkeeping/receipt-voucher-series')>()),
+  resolveReceiptVoucherSeries: (...args: unknown[]) => mockResolveReceiptSeries(...args),
+}))
+
 import { GET } from '../route'
 
 interface ChainResult {
@@ -41,7 +49,28 @@ function mkParams() {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mockResolveReceiptSeries.mockResolvedValue(undefined)
 })
+
+const DOC_A = '22222222-2222-4222-8222-222222222222'
+const DOC_B = '33333333-3333-4333-8333-333333333333'
+const TX = '44444444-4444-4444-8444-444444444444'
+const CASH = '11111111-1111-4111-8111-111111111111'
+
+function routeTables(cashSeries: string | null = null) {
+  mockFrom.mockImplementation((table: string) => {
+    if (table === 'fiscal_periods') return mockChain({ data: { id: 'period-1' }, error: null })
+    if (table === 'company_settings') {
+      return mockChain({
+        data: { default_voucher_series: 'A', default_voucher_series_per_source_type: { bank_transaction: 'B', manual: 'A' } },
+        error: null,
+      })
+    }
+    if (table === 'cash_accounts') return mockChain({ data: { voucher_series: cashSeries }, error: null })
+    if (table === 'voucher_sequences') return mockChain({ data: { last_number: 4 }, error: null })
+    throw new Error(`Unexpected table: ${table}`)
+  })
+}
 
 describe('GET /api/bookkeeping/voucher-sequences/next', () => {
   it('returns 401 when not authenticated', async () => {
@@ -324,6 +353,78 @@ describe('GET /api/bookkeeping/voucher-sequences/next', () => {
     mockAuth.mockResolvedValue({ data: { user: { id: 'user-1' } } })
 
     const response = await GET(mkReq('?date=2026-13-99x'), mkParams())
+
+    expect(response.status).toBe(400)
+    expect(mockFrom).not.toHaveBeenCalled()
+  })
+
+  it('answers the receipts series, and says so, when the named underlag is a receipt', async () => {
+    mockAuth.mockResolvedValue({ data: { user: { id: 'user-1' } } })
+    routeTables()
+    mockResolveReceiptSeries.mockResolvedValue('K')
+
+    const response = await GET(mkReq(`?source_type=manual&document_ids=${DOC_A},${DOC_B}`), mkParams())
+    const body = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(body.data).toEqual({ next: 5, series: 'K', fiscal_period_id: 'period-1', receipt: true })
+    expect(mockResolveReceiptSeries).toHaveBeenCalledWith(expect.anything(), 'company-1', {
+      transactionId: undefined,
+      documentIds: [DOC_A, DOC_B],
+    })
+  })
+
+  it("keeps the bank account's own series ahead of the receipts series for a bank row", async () => {
+    mockAuth.mockResolvedValue({ data: { user: { id: 'user-1' } } })
+    routeTables('M')
+    mockResolveReceiptSeries.mockResolvedValue('K')
+
+    const response = await GET(mkReq(`?source_type=bank_transaction&cash_account_id=${CASH}&transaction_id=${TX}`), mkParams())
+    const body = await response.json()
+
+    expect(response.status).toBe(200)
+    expect(body.data).toEqual({ next: 5, series: 'M', fiscal_period_id: 'period-1', receipt: false })
+    expect(mockResolveReceiptSeries).not.toHaveBeenCalled()
+  })
+
+  it("reads the bank row's underlag when its account has no series of its own", async () => {
+    mockAuth.mockResolvedValue({ data: { user: { id: 'user-1' } } })
+    routeTables(null)
+    mockResolveReceiptSeries.mockResolvedValue('K')
+
+    const response = await GET(mkReq(`?source_type=bank_transaction&cash_account_id=${CASH}&transaction_id=${TX}&document_ids=${DOC_A}`), mkParams())
+    const body = await response.json()
+
+    expect(body.data).toEqual({ next: 5, series: 'K', fiscal_period_id: 'period-1', receipt: true })
+    expect(mockResolveReceiptSeries).toHaveBeenCalledWith(expect.anything(), 'company-1', { transactionId: TX, documentIds: [DOC_A] })
+  })
+
+  it('a blank receipts series leaves the per-type series, and says no receipt applied', async () => {
+    mockAuth.mockResolvedValue({ data: { user: { id: 'user-1' } } })
+    routeTables(null)
+
+    const response = await GET(mkReq(`?source_type=bank_transaction&cash_account_id=${CASH}&transaction_id=${TX}`), mkParams())
+    const body = await response.json()
+
+    expect(body.data).toEqual({ next: 5, series: 'B', fiscal_period_id: 'period-1', receipt: false })
+  })
+
+  it('an explicit series wins and the underlag is not read', async () => {
+    mockAuth.mockResolvedValue({ data: { user: { id: 'user-1' } } })
+    routeTables()
+    mockResolveReceiptSeries.mockResolvedValue('K')
+
+    const response = await GET(mkReq(`?series=D&document_ids=${DOC_A}`), mkParams())
+    const body = await response.json()
+
+    expect(body.data).toEqual({ next: 5, series: 'D', fiscal_period_id: 'period-1', receipt: false })
+    expect(mockResolveReceiptSeries).not.toHaveBeenCalled()
+  })
+
+  it('rejects a document id that is not a uuid with 400 before touching the database', async () => {
+    mockAuth.mockResolvedValue({ data: { user: { id: 'user-1' } } })
+
+    const response = await GET(mkReq(`?document_ids=${DOC_A},nope`), mkParams())
 
     expect(response.status).toBe(400)
     expect(mockFrom).not.toHaveBeenCalled()

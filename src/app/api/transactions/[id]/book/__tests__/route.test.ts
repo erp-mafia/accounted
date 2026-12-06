@@ -23,6 +23,16 @@ vi.mock('@/lib/reconciliation/voucher-bank-link', () => ({
   linkOtherAccountRows: (...args: unknown[]) => mockLinkOther(...args),
 }))
 
+// The receipts series reads its own setting and the row's underlag
+// (lib/bookkeeping/receipt-voucher-series, tested there); this file's queued
+// client covers the booking. Blank by default, as for every company until it
+// sets one.
+const mockResolveReceiptSeries = vi.fn()
+vi.mock('@/lib/bookkeeping/receipt-voucher-series', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bookkeeping/receipt-voucher-series')>()),
+  resolveReceiptVoucherSeries: (...args: unknown[]) => mockResolveReceiptSeries(...args),
+}))
+
 const requireAuthMock = vi.fn()
 // suggestion_log is recorded around every booking; its own reads and writes
 // are covered in lib/suggestion-log, not by this file's queued client.
@@ -164,6 +174,7 @@ describe('POST /api/transactions/[id]/book', () => {
     mockReverseOrphanedJournalEntry.mockResolvedValue(undefined)
     mockAssertBookable.mockResolvedValue({ ok: true })
     mockFetchDynamicVatAccounts.mockResolvedValue(noCompanyVatClassification())
+    mockResolveReceiptSeries.mockResolvedValue(undefined)
   })
 
   it('returns 401 when not authenticated', async () => {
@@ -668,6 +679,83 @@ describe('POST /api/transactions/[id]/book', () => {
     // No cash_accounts series lookup: the explicit pick short-circuits it.
     const seriesLookups = findCalls('cash_accounts', 'select').filter((args) => args[0] === 'voucher_series')
     expect(seriesLookups).toHaveLength(0)
+  })
+
+  it('books a row whose underlag is a receipt into the receipts series when its bank account has none', async () => {
+    const tx = makeTransaction({ id: 'tx-1', amount: -500, journal_entry_id: null, cash_account_id: 'ca-1' })
+    enqueue({ data: tx, error: null })
+    enqueue({ data: { ledger_account: '1930' }, error: null })
+    enqueue({ data: { voucher_series: null }, error: null }) // the account has no series of its own
+    mockResolveReceiptSeries.mockResolvedValue('K')
+    mockCreateJournalEntry.mockResolvedValue(makeJournalEntry({ id: 'je-new', voucher_series: 'K' }))
+    enqueue({ data: [{ id: 'tx-1' }], error: null })
+
+    const response = await POST(
+      createMockRequest('/api/transactions/tx-1/book', { method: 'POST', body: validBody }),
+      createMockRouteParams({ id: 'tx-1' }),
+    )
+
+    expect(response.status).toBe(200)
+    expect(mockResolveReceiptSeries).toHaveBeenCalledWith(expect.anything(), 'company-1', { transactionId: 'tx-1' })
+    expect(mockCreateJournalEntry).toHaveBeenCalledWith(
+      expect.anything(),
+      'company-1',
+      'user-1',
+      expect.objectContaining({ source_type: 'bank_transaction', voucher_series: 'K' }),
+      undefined,
+      undefined,
+    )
+  })
+
+  it("keeps the bank account's own series ahead of the receipts series, which is then not read", async () => {
+    const tx = makeTransaction({ id: 'tx-1', amount: -500, journal_entry_id: null, cash_account_id: 'ca-card' })
+    enqueue({ data: tx, error: null })
+    enqueue({ data: { ledger_account: '1930' }, error: null })
+    enqueue({ data: { voucher_series: 'M' }, error: null })
+    mockResolveReceiptSeries.mockResolvedValue('K')
+    mockCreateJournalEntry.mockResolvedValue(makeJournalEntry({ id: 'je-new', voucher_series: 'M' }))
+    enqueue({ data: [{ id: 'tx-1' }], error: null })
+
+    const response = await POST(
+      createMockRequest('/api/transactions/tx-1/book', { method: 'POST', body: validBody }),
+      createMockRouteParams({ id: 'tx-1' }),
+    )
+
+    expect(response.status).toBe(200)
+    expect(mockResolveReceiptSeries).not.toHaveBeenCalled()
+    expect(mockCreateJournalEntry).toHaveBeenCalledWith(
+      expect.anything(),
+      'company-1',
+      'user-1',
+      expect.objectContaining({ voucher_series: 'M' }),
+      undefined,
+      undefined,
+    )
+  })
+
+  it('lets an explicit voucher_series win over the receipts series', async () => {
+    const tx = makeTransaction({ id: 'tx-1', amount: -500, journal_entry_id: null, cash_account_id: 'ca-1' })
+    enqueue({ data: tx, error: null })
+    enqueue({ data: { ledger_account: '1930' }, error: null })
+    mockResolveReceiptSeries.mockResolvedValue('K')
+    mockCreateJournalEntry.mockResolvedValue(makeJournalEntry({ id: 'je-new', voucher_series: 'A' }))
+    enqueue({ data: [{ id: 'tx-1' }], error: null })
+
+    const response = await POST(
+      createMockRequest('/api/transactions/tx-1/book', { method: 'POST', body: { ...validBody, voucher_series: 'A' } }),
+      createMockRouteParams({ id: 'tx-1' }),
+    )
+
+    expect(response.status).toBe(200)
+    expect(mockResolveReceiptSeries).not.toHaveBeenCalled()
+    expect(mockCreateJournalEntry).toHaveBeenCalledWith(
+      expect.anything(),
+      'company-1',
+      'user-1',
+      expect.objectContaining({ voucher_series: 'A' }),
+      undefined,
+      undefined,
+    )
   })
 
   it('rejects a malformed voucher_series with 400', async () => {

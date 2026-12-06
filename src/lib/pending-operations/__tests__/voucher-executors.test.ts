@@ -80,6 +80,14 @@ vi.mock('@/lib/operations/inbox-companion', () => ({
   followPairedReceipt: (...args: unknown[]) => followPairedReceipt(...args),
 }))
 
+// The receipts series reads its setting and the underlag itself
+// (lib/bookkeeping/receipt-voucher-series, tested there); blank by default.
+const mockResolveReceiptSeries = vi.fn()
+vi.mock('@/lib/bookkeeping/receipt-voucher-series', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bookkeeping/receipt-voucher-series')>()),
+  resolveReceiptVoucherSeries: (...args: unknown[]) => mockResolveReceiptSeries(...args),
+}))
+
 import { commitPendingOperation } from '../commit'
 import { getActor, type CommitActor } from '@/lib/bookkeeping/actor-context'
 import { createJournalEntry, findFiscalPeriod, reverseEntry } from '@/lib/bookkeeping/engine'
@@ -110,6 +118,8 @@ function makePendingOp(overrides: Partial<PendingOperation>): PendingOperation {
 }
 
 beforeEach(() => {
+  mockResolveReceiptSeries.mockReset()
+  mockResolveReceiptSeries.mockResolvedValue(undefined)
   mockVoucherGuard.mockReset()
   mockVoucherGuard.mockResolvedValue({ ok: true, acknowledged: [] })
   mockCorrectionLanding.mockReset()
@@ -767,6 +777,69 @@ describe('commitPendingOperation: create_voucher', () => {
     )
     // The receipt the invoice came with follows it onto the voucher.
     expect(followPairedReceipt).toHaveBeenCalledWith(expect.objectContaining({ companyId: 'company-1', userId: 'user-1' }), 'inbox-1')
+  })
+
+  it('inbox-direct: a receipt takes the receipts series when the agent named none', async () => {
+    mockResolveReceiptSeries.mockResolvedValue('K')
+    vi.mocked(createJournalEntry).mockResolvedValueOnce(makeJournalEntry({ id: 'je-inbox', voucher_number: 3, voucher_series: 'K' }))
+    vi.mocked(linkToJournalEntry).mockResolvedValueOnce({ id: 'doc-1', journal_entry_id: 'je-inbox' } as never)
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: UNBOOKED_ITEM, error: null }) // inbox item read before posting
+    enqueue({ data: [{ id: 'inbox-1' }], error: null }) // inbox claim
+    enqueue({ data: null, error: null }) // dispatcher's commit update
+
+    const op = makePendingOp({
+      params: {
+        entry_date: '2026-05-12',
+        description: 'Kvitto',
+        fiscal_period_id: 'fp-1',
+        inbox_item_id: 'inbox-1',
+        document_id: 'doc-1',
+        lines: [
+          { account_number: '5410', debit_amount: 250, credit_amount: 0 },
+          { account_number: '1930', debit_amount: 0, credit_amount: 250 },
+        ],
+      },
+    })
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
+
+    expect(result.status).toBe('committed')
+    expect(mockResolveReceiptSeries).toHaveBeenCalledWith(expect.anything(), 'company-1', { inboxItemIds: ['inbox-1'] })
+    expect(vi.mocked(createJournalEntry).mock.calls[0][3]).toEqual(
+      expect.objectContaining({ source_type: 'manual', voucher_series: 'K' }),
+    )
+  })
+
+  it("inbox-direct: the agent's own voucher_series wins over the receipts series", async () => {
+    mockResolveReceiptSeries.mockResolvedValue('K')
+    vi.mocked(createJournalEntry).mockResolvedValueOnce(makeJournalEntry({ id: 'je-inbox', voucher_number: 3, voucher_series: 'D' }))
+    vi.mocked(linkToJournalEntry).mockResolvedValueOnce({ id: 'doc-1', journal_entry_id: 'je-inbox' } as never)
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null })
+    enqueue({ data: UNBOOKED_ITEM, error: null })
+    enqueue({ data: [{ id: 'inbox-1' }], error: null })
+    enqueue({ data: null, error: null })
+
+    const op = makePendingOp({
+      params: {
+        entry_date: '2026-05-12',
+        description: 'Kvitto',
+        fiscal_period_id: 'fp-1',
+        voucher_series: 'D',
+        inbox_item_id: 'inbox-1',
+        document_id: 'doc-1',
+        lines: [
+          { account_number: '5410', debit_amount: 250, credit_amount: 0 },
+          { account_number: '1930', debit_amount: 0, credit_amount: 250 },
+        ],
+      },
+    })
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
+
+    expect(result.status).toBe('committed')
+    expect(mockResolveReceiptSeries).not.toHaveBeenCalled()
+    expect(vi.mocked(createJournalEntry).mock.calls[0][3]).toEqual(expect.objectContaining({ voucher_series: 'D' }))
   })
 
   it('inbox-direct: refuses an item whose other half is booked already, naming that verifikat, before posting', async () => {

@@ -6,6 +6,7 @@ import type { UploadedFilesUpdate } from '@/components/bookkeeping/upload-list'
 import type { AvailableInboxDoc } from '@/components/bookkeeping/InboxDocumentPicker'
 import { linkDocuments, type LinkDocumentsResult } from '@/lib/documents/link-documents'
 import {
+  attachedDocumentIds,
   heldUnderlag,
   removedUpload,
   shownUnderlag,
@@ -23,6 +24,8 @@ export interface HeldUnderlagState {
   underlag: TransactionUnderlagState
   /** Everything attached while booking: uploads and inkorg picks. */
   attached: ReviewUnderlag
+  /** The documents in `attached`, for the series picker (a receipt may take the receipts series). */
+  documentIds: string[]
   /** What only this booking holds: attached minus the row's own underlag. */
   held: ReviewUnderlag
   /** The document shown beside the kontering (shownUnderlag). */
@@ -131,6 +134,7 @@ export function useHeldUnderlag(options: {
   return {
     underlag,
     attached,
+    documentIds: attachedDocumentIds(attached),
     held: heldUnderlag(attached, underlag.documentId),
     shown: shownUnderlag(attached, { documentId: underlag.documentId, fileName: underlag.fileName }),
     ownFromBefore: !!underlag.documentId && underlag.documentId !== underlag.attachedHere,

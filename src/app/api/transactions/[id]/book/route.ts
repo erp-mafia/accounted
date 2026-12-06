@@ -7,6 +7,7 @@ import { bankLineBookingBusinessEvent, bankLineStornoBusinessEvent } from '@/lib
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { postingPort } from '@/lib/posting/port'
 import { resolveCashAccountVoucherSeries } from '@/lib/bookkeeping/cash-account-voucher-series'
+import { firstVoucherSeries, resolveReceiptVoucherSeries } from '@/lib/bookkeeping/receipt-voucher-series'
 import { guardBookedCounterLines } from '@/lib/cash-accounts/service'
 import { reverseOrphanedJournalEntry } from '@/lib/bookkeeping/cancel-orphaned-entry'
 import { isCashAccountBusy, retryWhileCashAccountBusy } from '@/lib/bookkeeping/cash-account-busy'
@@ -262,18 +263,24 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       })
     }
 
-    // Series: the dialog's explicit pick wins; otherwise the bank account the
-    // row will sit on after this booking (the live sibling when the guard
-    // re-points a stranded row, else its own) may carry its own
-    // verifikationsserie; otherwise the engine falls back to the
-    // per-source-type default.
-    const voucherSeries =
-      validation.data.voucher_series ??
-      (await resolveCashAccountVoucherSeries(
-        supabase,
-        companyId,
-        repointCashAccountId ?? (transaction as Transaction).cash_account_id,
-      ))
+    // Series (receipt-voucher-series.ts): the dialog's explicit pick wins;
+    // otherwise the bank account the row will sit on after this booking (the
+    // live sibling when the guard re-points a stranded row, else its own) may
+    // carry its own verifikationsserie; otherwise a row whose underlag is a
+    // receipt takes the receipts series when the company has one; otherwise
+    // the engine falls back to the per-source-type default.
+    const voucherSeries = (
+      await firstVoucherSeries({
+        explicit: validation.data.voucher_series,
+        bankAccount: () =>
+          resolveCashAccountVoucherSeries(
+            supabase,
+            companyId,
+            repointCashAccountId ?? (transaction as Transaction).cash_account_id,
+          ),
+        receipt: () => resolveReceiptVoucherSeries(supabase, companyId, { transactionId: id }),
+      })
+    )?.series
 
     const settlementAccount = await resolveSettlementAccount(
       supabase, companyId, repointCashAccountId ?? transaction.cash_account_id, log, transaction.currency,

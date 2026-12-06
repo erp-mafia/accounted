@@ -324,6 +324,43 @@ describe('PUT /api/settings', () => {
     })
   })
 
+  it('stores the receipts series, and an empty one as null', async () => {
+    enqueueMany([
+      { data: { entity_type: 'aktiebolag', onboarding_complete: true } }, // fetch oldSettings
+      { data: { id: 's1', receipt_voucher_series: 'K' } }, // update ... returning
+      { data: null, count: 5 }, // deadlines count
+    ])
+    const response = await PUT(
+      createMockRequest('/api/settings', { method: 'PUT', body: { receipt_voucher_series: 'K' } }),
+      { params: Promise.resolve({}) },
+    )
+    const { status, body } = await parseJsonResponse<{ data: { receipt_voucher_series: string | null } }>(response)
+    expect(status).toBe(200)
+    expect(body.data.receipt_voucher_series).toBe('K')
+    expect(findCall('company_settings', 'update')?.[0]).toEqual({ receipt_voucher_series: 'K' })
+
+    reset()
+    enqueueMany([
+      { data: { entity_type: 'aktiebolag', onboarding_complete: true } },
+      { data: { id: 's1', receipt_voucher_series: null } },
+      { data: null, count: 5 },
+    ])
+    const cleared = await PUT(
+      createMockRequest('/api/settings', { method: 'PUT', body: { receipt_voucher_series: '' } }),
+      { params: Promise.resolve({}) },
+    )
+    expect(cleared.status).toBe(200)
+    expect(findCall('company_settings', 'update')?.[0]).toEqual({ receipt_voucher_series: null })
+  })
+
+  it('rejects a receipts series that is not a single uppercase letter', async () => {
+    const response = await PUT(
+      createMockRequest('/api/settings', { method: 'PUT', body: { receipt_voucher_series: 'kv' } }),
+      { params: Promise.resolve({}) },
+    )
+    expect(response.status).toBe(400)
+  })
+
   it('rejects a voucher_series_labels key that is not a single uppercase letter', async () => {
     const request = createMockRequest('/api/settings', {
       method: 'PUT',

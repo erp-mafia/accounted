@@ -102,6 +102,14 @@ describe('buildSystemdokumentation', () => {
     expect(r.verifikationsserier.ordning).toEqual([...VOUCHER_SERIES_RULES.ordning])
   })
 
+  it('describes the receipts series when the company has one, and nothing when it is blank', () => {
+    expect(buildSystemdokumentation(facts({ receiptSeries: 'K' })).verifikationsserier.receipts).toEqual({ series: 'K', series_label: 'Löner' })
+    expect(buildSystemdokumentation(facts({ receiptSeries: 'R' })).verifikationsserier.receipts).toEqual({ series: 'R', series_label: 'Egen serie' })
+    expect(buildSystemdokumentation(facts()).verifikationsserier.receipts).toBeNull()
+    // The order the series is decided in names the receipts series between the bank account's own and the per-type map.
+    expect(VOUCHER_SERIES_RULES.ordning[2]).toContain('receipt_voucher_series')
+  })
+
   it('marks delsystem and integrations active from connections and settings', () => {
     const r = buildSystemdokumentation(facts())
     const active = Object.fromEntries(r.delsystem.map((d) => [d.key, d.active]))
