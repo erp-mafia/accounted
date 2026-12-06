@@ -22204,7 +22204,8 @@
     "booked_result": "Resultat före skatt i bokföringen",
     "zeroed_by": "Skatten blir 0 kr om de här föreslagna dispositionerna bokförs: {list}.",
     "zeroed_without": "Utan dem blir skatten {amount}.",
-    "zeroed_skip": "Överavskrivning och avsättning till periodiseringsfond är frivilliga. Vill du hellre betala skatt i år, avmarkera dem (Hoppa över), så räknas skatten om på det som bokförs."
+    "zeroed_skip": "Överavskrivning och avsättning till periodiseringsfond är frivilliga. Vill du hellre betala skatt i år, avmarkera dem (Hoppa över), så räknas skatten om på det som bokförs.",
+    "recompute_failed": "Kunde inte räkna om skatten på dina val."
   },
   "deferred_tax": {
     "title": "Uppskjuten skatt",

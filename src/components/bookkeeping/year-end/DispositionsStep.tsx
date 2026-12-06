@@ -28,6 +28,7 @@ import type {
   DispositionKind,
   TaxAdjustmentSnapshot,
 } from '@/lib/bokslut/types'
+import { TAX_BASE_CHOICE_KINDS } from '@/lib/bokslut/types'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { filesIncomeReturn, supportsCorporateTaxDispositions } from '@/lib/company/entity-type'
 import { parseAmountInput } from '@/lib/money'
@@ -88,6 +89,12 @@ export function DispositionsStep({
   const [adjustmentError, setAdjustmentError] = useState<string | null>(null)
   const [taxAdjustmentDraft, setTaxAdjustmentDraft] = useState<TaxAdjustmentDraft>(emptyTaxDraft)
   const [taxDepreciationDirty, setTaxDepreciationDirty] = useState(false)
+  // The choices the shown tax was computed on ('' = every card as proposed).
+  const [previewedQuery, setPreviewedQuery] = useState('')
+  const [previewError, setPreviewError] = useState<string | null>(null)
+  const [previewAttempt, setPreviewAttempt] = useState(0)
+  const wantedQuery = proposal ? previewQuery(proposal, ui) : ''
+  const previewStale = wantedQuery !== previewedQuery
 
   useEffect(() => {
     onNavigationBlockedChange?.(taxDepreciationDirty)
@@ -111,6 +118,7 @@ export function DispositionsStep({
       const data = body.data as DispositionsProposal
       setProposal(data)
       setUi(createUiState(data))
+      setPreviewedQuery('')
       setTaxAdjustmentDraft(createTaxAdjustmentDraft(data.taxAdjustments))
     } catch {
       setFetchError('Kunde inte ladda dispositioner')
@@ -152,6 +160,7 @@ export function DispositionsStep({
       const data = body.data as DispositionsProposal
       setProposal(data)
       setUi(createUiState(data))
+      setPreviewedQuery('')
       setTaxAdjustmentDraft(createTaxAdjustmentDraft(data.taxAdjustments))
       toast({
         title: 'Skatteunderlaget är uppdaterat',
@@ -172,9 +181,41 @@ export function DispositionsStep({
     void loadProposals()
   }, [loadProposals])
 
+  // The tax, its basis and the verdict on a booked tax rest on the choices on
+  // the cards before it: the server recomputes them when a choice changes, so
+  // the tax shown is the tax "Bokför valda dispositioner" books.
+  useEffect(() => {
+    if (!previewStale) return
+    const controller = new AbortController()
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(
+          `/api/bookkeeping/fiscal-periods/${periodId}/bokslutsdispositioner${wantedQuery ? `?${wantedQuery}` : ''}`,
+          { signal: controller.signal },
+        )
+        const body = await res.json()
+        if (!res.ok) {
+          setPreviewError(getUserErrorMessage(body?.error) ?? t('recompute_failed'))
+          return
+        }
+        const data = body.data as DispositionsProposal
+        setProposal(data)
+        setUi((prev) => keepSelections(data, prev))
+        setPreviewedQuery(wantedQuery)
+        setPreviewError(null)
+      } catch {
+        if (!controller.signal.aborted) setPreviewError(t('recompute_failed'))
+      }
+    }, 400)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [periodId, wantedQuery, previewStale, previewAttempt, t])
+
   // ---- POST accepted dispositions ----
   const handleCommit = useCallback(async () => {
-    if (!proposal) return
+    if (!proposal || previewStale) return
     if (taxDepreciationDirty) {
       setPostError('Spara eller återställ ändringarna i skattemässig avskrivning innan du fortsätter.')
       return
@@ -215,7 +256,7 @@ export function DispositionsStep({
     } finally {
       setPosting(false)
     }
-  }, [proposal, ui, periodId, onContinue, toast, taxDepreciationDirty])
+  }, [proposal, ui, periodId, onContinue, toast, taxDepreciationDirty, previewStale])
 
   // ---- Render branches ----
   if (loading) {
@@ -356,6 +397,7 @@ export function DispositionsStep({
           onSaved={(next) => {
             setProposal(next)
             setUi(createUiState(next))
+            setPreviewedQuery('')
           }}
         />
       )}
@@ -438,6 +480,10 @@ export function DispositionsStep({
         )
       })}
 
+      {previewStale && previewError && (
+        <LoadError title={previewError} onRetry={() => setPreviewAttempt((n) => n + 1)} />
+      )}
+
       {postError && (
         <Card>
           <CardContent className="text-sm text-destructive">{postError}</CardContent>
@@ -466,7 +512,7 @@ export function DispositionsStep({
         </Button>
         <Button
           onClick={handleCommit}
-          disabled={!canWrite || hasCorrectionRequired || taxDepreciationDirty}
+          disabled={!canWrite || hasCorrectionRequired || taxDepreciationDirty || previewStale}
           loading={posting}
           title={
             lockedTitle ??
@@ -786,11 +832,13 @@ function isOverridable(proposal: ProposedDisposition): boolean {
 
 function proposalKey(p: ProposedDisposition, index = 0): string {
   // For återföring there can be multiple cards (one per cohort): disambiguate
-  // by including the line account in the key. For other kinds, the kind is unique.
+  // by including the line account in the key. For other kinds, the kind is
+  // unique, and keying by it alone keeps each card's choice when a re-computed
+  // proposal adds or drops a card before it (the bolagsskatt card does).
   if (p.kind === 'periodiseringsfond_ateforing') {
     return `${p.kind}:${p.lines[0]?.account_number ?? index}`
   }
-  return `${p.kind}:${index}`
+  return p.kind
 }
 
 interface PostItem {
@@ -821,12 +869,13 @@ function buildPostItems(proposal: DispositionsProposal, ui: UiState): PostItem[]
       case 'fond_for_utvecklingsutgifter':
         items.push({ kind: 'fond_for_utvecklingsutgifter' })
         break
-      case 'periodiseringsfond_avsattning':
-        items.push({
-          kind: 'periodiseringsfond_avsattning',
-          desiredAmount: sel.overrideAmount ?? p.amount,
-        })
+      case 'periodiseringsfond_avsattning': {
+        // 0 kr is no avsättning: the POST takes a positive amount only.
+        const desiredAmount = sel.overrideAmount ?? p.amount
+        if (desiredAmount <= 0) break
+        items.push({ kind: 'periodiseringsfond_avsattning', desiredAmount })
         break
+      }
       case 'periodiseringsfond_ateforing': {
         const account = p.lines[0]?.account_number
         if (account) ateforingReturns[account] = p.amount
@@ -835,10 +884,13 @@ function buildPostItems(proposal: DispositionsProposal, ui: UiState): PostItem[]
       case 'overavskrivningar': {
         const signedDefault = p.signedAmount ?? p.amount
         const selectedAmount = sel.overrideAmount ?? p.amount
+        // An increase of 0 kr is none, and one above the proposed maximum is
+        // the maximum: the POST refuses both.
+        if (signedDefault > 0 && selectedAmount <= 0) break
         items.push({
           kind: 'overavskrivningar',
           additionalAmount:
-            signedDefault < 0 ? -Math.abs(selectedAmount) : selectedAmount,
+            signedDefault < 0 ? -Math.abs(selectedAmount) : Math.min(selectedAmount, signedDefault),
         })
         break
       }
@@ -848,6 +900,48 @@ function buildPostItems(proposal: DispositionsProposal, ui: UiState): PostItem[]
     items.push({ kind: 'periodiseringsfond_ateforing', returns: ateforingReturns })
   }
   return items
+}
+
+/**
+ * The choices buildPostItems sends, as the preview's query: the kinds left
+ * out and the amounts typed where they differ from the proposal. '' when
+ * every card is as proposed, the snapshot the first load already shows.
+ */
+function previewQuery(proposal: DispositionsProposal, ui: UiState): string {
+  const items = buildPostItems(proposal, ui)
+  const params = new URLSearchParams()
+  const skipped = TAX_BASE_CHOICE_KINDS.filter(
+    (kind) =>
+      proposal.proposals.some((p) => p.kind === kind)
+      && !items.some((item) => item.kind === kind),
+  )
+  if (skipped.length > 0) params.set('skip', skipped.join(','))
+  const avsattning = items.find((item) => item.kind === 'periodiseringsfond_avsattning')
+  const proposedAvsattning = proposal.proposals.find((p) => p.kind === 'periodiseringsfond_avsattning')
+  if (avsattning && avsattning.desiredAmount !== proposedAvsattning?.amount) {
+    params.set('avsattning', String(avsattning.desiredAmount))
+  }
+  const overavskrivning = items.find((item) => item.kind === 'overavskrivningar')
+  const proposedOveravskrivning = proposal.proposals.find((p) => p.kind === 'overavskrivningar')
+  if (
+    overavskrivning
+    && proposedOveravskrivning
+    && overavskrivning.additionalAmount
+      !== (proposedOveravskrivning.signedAmount ?? proposedOveravskrivning.amount)
+  ) {
+    params.set('overavskrivningar', String(overavskrivning.additionalAmount))
+  }
+  return params.toString()
+}
+
+/** A re-computed proposal keeps the user's choices on every card still there. */
+function keepSelections(proposal: DispositionsProposal, prev: UiState): UiState {
+  const next = createUiState(proposal)
+  for (const [key, fresh] of Object.entries(next.selections)) {
+    const kept = prev.selections[key]
+    if (kept) next.selections[key] = { ...kept, lockedSkip: fresh.lockedSkip }
+  }
+  return next
 }
 
 const emptyTaxDraft: TaxAdjustmentDraft = {
