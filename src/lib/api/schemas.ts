@@ -3258,7 +3258,13 @@ export const WebshopStoreSettingsUpdateSchema = z
       .record(
         z.string().min(1).max(64),
         z.discriminatedUnion('mode', [
-          z.object({ mode: z.literal('book'), account: accountNumber }),
+          z.object({
+            mode: z.literal('book'),
+            account: accountNumber,
+            // The series this method's orders and kontantfakturor are
+            // numbered in; null or absent takes the company's series.
+            voucher_series: z.string().regex(/^[A-Z]$/, 'Verifikationsserie måste vara en bokstav A-Z').nullish(),
+          }),
           z.object({ mode: z.literal('invoice') }),
         ]),
       )

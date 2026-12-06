@@ -12,7 +12,7 @@ import { emitInvoiceSent } from '@/lib/invoices/invoice-sent-event'
 import { ensureInvoiceNumber, invoiceNumberingFailure } from '@/lib/invoices/ensure-invoice-number'
 import type { CustomIssuanceLine } from '@/lib/invoices/issuance-custom-lines'
 import { paidAtIssueBlockReason } from '@/lib/invoices/paid-at-issue'
-import { paidAtIssueAccountRefusal } from '@/lib/invoices/paid-at-issue-accounts'
+import { paidAtIssueAccountRefusal, paidAtIssueOrderSeries } from '@/lib/invoices/paid-at-issue-accounts'
 import { settleInvoicePayment } from '@/lib/invoices/settle-invoice-payment'
 import { recordManualInvoiceDelivery } from '@/lib/invoices/invoice-deliveries'
 import { renderInvoicePdfBuffer } from '@/lib/invoices/render-invoice-pdf'
@@ -545,6 +545,9 @@ async function settleAtIssue(
 
   let settled: Awaited<ReturnType<typeof settleInvoicePayment>>
   try {
+    // Made from a webshop order: the series its store books the order's
+    // payment method in, the one Bokför would use.
+    const voucherSeries = await paidAtIssueOrderSeries(supabase, companyId, invoice.id)
     settled = await settleInvoicePayment(supabase, companyId, userId, {
       invoice: { ...(invoice as Invoice), status: 'sent' },
       paymentAmountInInvoiceCurrency: remaining,
@@ -554,6 +557,7 @@ async function settleAtIssue(
       settlementAccountNumber,
       paymentSource: 'manual',
       recognizeSaleAtPayment: true,
+      ...(voucherSeries ? { voucherSeries } : {}),
     })
   } catch (err) {
     log.error('kontantfaktura: settlement at issue threw', err as Error)

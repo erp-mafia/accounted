@@ -379,6 +379,53 @@ describe('bookWebshopDay', () => {
     })
   })
 
+  describe('the series the store books the payment method in', () => {
+    function seedStoreSeries(rows: Record<string, unknown>[], voucher_series: string | null) {
+      seed(rows)
+      h.db.tables.webshop_store_settings.push({
+        company_id: COMPANY,
+        platform: 'shopify',
+        store_scope: 'butik.myshopify.com',
+        payment_method_account_map: { shopify_payments: { mode: 'book', account: '1686', voucher_series } },
+        country_account_rules: [],
+      })
+    }
+
+    it('numbers the day\'s verifikat in it', async () => {
+      seedStoreSeries([order(), order()], 'T')
+
+      const outcome = await bookWebshopDay(ctx(), INPUT)
+
+      expect(outcome).toMatchObject({ ok: true })
+      expect(h.createDraftEntry.mock.calls[0][3]).toMatchObject({ source_type: 'webshop_order', voucher_series: 'T' })
+    })
+
+    it('leaves the series to the company when the store names none', async () => {
+      seedStoreSeries([order()], null)
+
+      await bookWebshopDay(ctx(), INPUT)
+
+      expect(h.createDraftEntry.mock.calls[0][3].voucher_series).toBeUndefined()
+    })
+
+    it('keeps a released row\'s series over the store\'s', async () => {
+      seedStoreSeries([order(), order({ journal_entry_id: 'je-rev' })], 'T')
+      h.db.tables.journal_entries.push({
+        id: 'je-rev',
+        company_id: COMPANY,
+        source_type: 'webshop_order',
+        status: 'reversed',
+        voucher_series: 'L',
+        fiscal_period_id: 'fp-2026',
+        correction_of_id: null,
+      })
+
+      await bookWebshopDay(ctx(), INPUT)
+
+      expect(h.createDraftEntry.mock.calls[0][3]).toMatchObject({ voucher_series: 'L' })
+    })
+  })
+
   describe('orders a storno released from their verifikat', () => {
     // je-rev: an earlier day verifikat of these orders, reversed by a plain
     // storno in series L of the day's fiscal year.

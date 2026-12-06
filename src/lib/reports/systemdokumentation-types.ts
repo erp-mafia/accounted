@@ -98,6 +98,8 @@ export interface SystemdokumentationReport {
     cash_account_overrides: { account_name: string; ledger_account: string; series: string; series_label: string }[]
     /** The series for vouchers whose underlag is a receipt; null when the company has none (they follow their type). */
     receipts: { series: string; series_label: string } | null
+    /** A webshop store's own series for a payment method (Bokföring per betalsätt). */
+    webshop_overrides: { store: string; payment_method: string; series: string; series_label: string }[]
     /** Series with numbers assigned in this räkenskapsår. */
     sequences: { series: string; series_label: string; last_number: number }[]
     ordning: string[]

@@ -8,12 +8,22 @@
  *      cash-account-voucher-series.ts), when the voucher books a bank row
  *   3. the receipts series (company_settings.receipt_voucher_series), when
  *      the company has set one and the voucher's underlag is a receipt
- *   4. the per-type map (company_settings.default_voucher_series_per_source_type,
+ *   4. the store's series for the payment method (the voucher_series of the
+ *      method's row in webshop_store_settings.payment_method_account_map,
+ *      resolvePaymentAccount in webshop-orders/booking-lines.ts), when the
+ *      voucher books a webshop order or refund, or is the cash verifikat of a
+ *      kontantfaktura made from one. An order a storno released books again
+ *      in the reversed verifikat's series instead (placeOrderBooking)
+ *   5. the per-type map (company_settings.default_voucher_series_per_source_type,
  *      resolveDefaultSeriesForSource, read by the engine)
- *   5. 'A'
+ *   6. 'A'
  *
  * firstVoucherSeries takes steps 1 to 3 for a door and returns undefined when
- * none applies, so the door passes nothing and the engine takes steps 4 and 5.
+ * none applies, so the door passes nothing and the engine takes steps 5 and 6.
+ * The webshop doors take step 4 themselves (placeOrderBooking,
+ * paidAtIssueOrderSeries); an order booked against a named bank row
+ * (webshop-orders.book with transaction_id) skips step 2, as the
+ * systemdokumentation's exceptions say (VOUCHER_SERIES_RULES).
  *
  * A receipt is what the underlag is typed as, never a guess from amounts or
  * text: an inbox item whose kind (resolveInboxKind, lib/documents/inbox-kind.ts)
@@ -59,7 +69,7 @@ function seriesLetter(value: unknown): string | undefined {
  * Steps 1 to 3, lazily: a source is read only when every step before it gave
  * nothing, so an explicit pick reads no bank account and a bank account with
  * its own series reads no underlag. undefined: the engine resolves the
- * per-type series (steps 4 and 5).
+ * per-type series (steps 5 and 6).
  *
  * An explicit series is the caller's own word, checked at its door, and is
  * passed on as given; an empty one is no pick.

@@ -383,6 +383,29 @@ describe('GET|PUT /api/webshop-orders/settings', () => {
     expect(response.status).toBe(400)
   })
 
+  it('PUT stores a series of one letter A-Z for a booked method and rejects any other', async () => {
+    enqueue({ data: { platform: 'woocommerce', store_scope: 'a.se', payment_method_account_map: {} } })
+    const put = (voucher_series: unknown) =>
+      putSettings(
+        createMockRequest('/api/webshop-orders/settings', {
+          method: 'PUT',
+          body: {
+            platform: 'woocommerce',
+            store_scope: 'a.se',
+            payment_method_account_map: { kco: { mode: 'book', account: '1515', voucher_series } },
+          },
+        }),
+        { params: Promise.resolve({}) },
+      )
+    expect((await put('T')).status).toBe(200)
+    const upsert = findCall('webshop_store_settings', 'upsert')
+    expect((upsert![0] as { payment_method_account_map: unknown }).payment_method_account_map).toEqual({
+      kco: { mode: 'book', account: '1515', voucher_series: 'T' },
+    })
+    expect((await put('AB')).status).toBe(400)
+    expect((await put('t')).status).toBe(400)
+  })
+
   it('PUT upserts on (company, platform, store_scope)', async () => {
     enqueue({
       data: {

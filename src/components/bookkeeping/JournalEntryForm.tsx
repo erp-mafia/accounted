@@ -467,7 +467,9 @@ export default function JournalEntryForm({
   // Company settings seed the default voucher series for the standalone form:
   // prefer the per-source-type mapping when present; fall back to the legacy
   // default_voucher_series, then to 'A'. In edit mode the draft's own series
-  // is pre-filled: never override it from the company defaults. (dimensions_
+  // is pre-filled, and a caller's initialVoucherSeries is the form's default
+  // (the order dialog's store series): never override either from the company
+  // defaults. (dimensions_
   // enabled, which gates the tagging affordances in all modes incl. the
   // TransactionBookingDialog embed, is derived directly above.)
   useEffect(() => {
@@ -475,10 +477,10 @@ export default function JournalEntryForm({
     seriesMapRef.current =
       (companySettings.default_voucher_series_per_source_type as Record<string, string> | null) ?? null
     defaultSeriesRef.current = companySettings.default_voucher_series || 'A'
-    if (!embedded && !editEntryId && !receiptSeriesAppliedRef.current) {
+    if (!embedded && !editEntryId && !initialVoucherSeries && !receiptSeriesAppliedRef.current) {
       applySeriesForSourceType(effectiveSourceTypeRef.current)
     }
-  }, [companySettings, embedded, sourceType, editEntryId, applySeriesForSourceType])
+  }, [companySettings, embedded, sourceType, editEntryId, initialVoucherSeries, applySeriesForSourceType])
 
   // Auto-select the period matching the entry date (on load and whenever the
   // date changes). With no match, fall back to the newest period only when
@@ -599,13 +601,14 @@ export default function JournalEntryForm({
 
   // Standalone: the form's own uploads. The picker's default is the receipts
   // series while every upload is a receipt, and goes back to the type's
-  // default when that stops being true.
+  // default (or the caller's initialVoucherSeries) when that stops being true.
   useEffect(() => {
     if (embedded || receiptUnderlagKey === null) return
     const backToType = () => {
       if (!receiptSeriesAppliedRef.current) return
       receiptSeriesAppliedRef.current = false
-      applySeriesForSourceType(effectiveSourceTypeRef.current)
+      if (initialVoucherSeries) setVoucherSeries(initialVoucherSeries)
+      else applySeriesForSourceType(effectiveSourceTypeRef.current)
     }
     if (receiptUnderlagKey === '') {
       backToType()
@@ -631,7 +634,7 @@ export default function JournalEntryForm({
     return () => {
       cancelled = true
     }
-  }, [embedded, receiptUnderlagKey, effectiveSourceType, applySeriesForSourceType])
+  }, [embedded, receiptUnderlagKey, effectiveSourceType, initialVoucherSeries, applySeriesForSourceType])
 
   // Fetch exchange rate from Riksbanken when currency changes
   const fetchRate = useCallback(async (currency: Currency) => {
