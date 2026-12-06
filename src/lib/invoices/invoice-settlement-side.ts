@@ -14,9 +14,12 @@
  *               26xx, IS the whole booking. The money may also have reached
  *               the owner privately (a private account or wallet, crm#1580):
  *               Dr 2013 Övriga egna uttag / Cr 30xx + 26xx, the verifikat the
- *               mark-paid dialog books for such a payment. Which lines count
- *               is settlesOnAccount, the twin of invoice_settlement_line()
- *               (20261031225028). The verifikat must also book the
+ *               mark-paid dialog books for such a payment. A card sale booked
+ *               when the card was charged settles the same way on the claim
+ *               on the card acquirer: Dr 1686 (1580 in a BAS 2025 ledger) /
+ *               Cr 30xx + 26xx. Which lines count is settlesOnAccount, the
+ *               twin of invoice_settlement_line() (20261031225028,
+ *               20261206220000). The verifikat must also book the
  *               invoice's sale or receivable, not a private withdrawal or an
  *               owner's deposit: voucherBooksSale, the twin of
  *               invoice_voucher_books_sale() (#146).
@@ -37,6 +40,8 @@
  * (__tests__/invoice-settlement-side.pg.test.ts) pins the two together.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
+import { SE_BAS_2025_ROLE_ACCOUNTS } from '@/lib/bookkeeping/account-roles/se-bas'
 import { fetchLinesByEntryIds } from '@/lib/bookkeeping/entry-lines'
 import { SE_ENSKILD_FIRMA } from '@/lib/company/forms/se-enskild-firma'
 import { createLogger } from '@/lib/logger'
@@ -77,19 +82,34 @@ export const BANK_DEBIT_SIDE: InvoiceSettlementSide = {
 export const OWNER_PRIVATE_FUNDS_ACCOUNT = SE_ENSKILD_FIRMA.equity.settlement.withdrawal
 
 /**
+ * The claim on a card acquirer or payment provider (Stripe, Klarna, a card
+ * terminal) from a sale until its payout: BAS 2026 1686 Fordringar för
+ * kontokort och kuponger, and 1580, the same account's number in BAS 2025,
+ * which a ledger kept on that chart or moved in from another system still
+ * books on (swedish-daily-bookkeeping, payment-providers §2). Under
+ * kontantmetoden a card sale is booked when the card is charged, Dr 1686 /
+ * Cr 30xx + 26xx: the customer has paid and is discharged, so that debit
+ * settles the invoice. invoice_settlement_line() names the same accounts.
+ */
+export const CARD_ACQUIRER_RECEIVABLE_ACCOUNTS: readonly string[] = [
+  resolveAccountRole(PINNED_JURISDICTION, 'payment_provider_balance'),
+  SE_BAS_2025_ROLE_ACCOUNTS.payment_provider_balance,
+].filter((account): account is string => !!account)
+
+/**
  * Accounts that settle on a side besides its accountPrefix: the owner's
- * private funds on the bank_debit side.
+ * private funds and the claim on a card acquirer on the bank_debit side.
  */
 export const SETTLEMENT_ACCOUNTS_BEYOND_PREFIX: Readonly<Record<InvoiceSettlementSideName, readonly string[]>> = {
-  bank_debit: [OWNER_PRIVATE_FUNDS_ACCOUNT],
+  bank_debit: [OWNER_PRIVATE_FUNDS_ACCOUNT, ...CARD_ACQUIRER_RECEIVABLE_ACCOUNTS],
   ar_credit: [],
 }
 
 /**
  * Whether a verifikat line on `accountNumber` is on the settlement side: the
- * TypeScript twin of invoice_settlement_line() (20261031225028), which the
- * link_invoice_to_voucher RPC reads. 19xx or 2013 on bank_debit, 151x on
- * ar_credit.
+ * TypeScript twin of invoice_settlement_line() (20261031225028,
+ * 20261206220000), which the link_invoice_to_voucher RPC reads. 19xx, 2013,
+ * 1686 or 1580 on bank_debit, 151x on ar_credit.
  */
 export function settlesOnAccount(
   side: InvoiceSettlementSide,

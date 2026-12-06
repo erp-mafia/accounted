@@ -255,8 +255,9 @@ export interface SettlementSearchSide {
   accountPrefix: string
   /**
    * Whole account numbers that settle besides the prefix: 2013 (the owner's
-   * private funds) on the customer 19xx side (settlesOnAccount, crm#1580),
-   * 2018 and 2893 on the supplier 19xx side (crm#1817).
+   * private funds, crm#1580) and 1686 / 1580 (the claim on a card acquirer)
+   * on the customer 19xx side (settlesOnAccount), 2018 and 2893 on the
+   * supplier 19xx side (crm#1817).
    */
   alsoAccounts?: readonly string[]
   /** The side of that line that settles the invoice. */

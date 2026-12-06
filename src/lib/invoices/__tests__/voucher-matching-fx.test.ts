@@ -601,10 +601,11 @@ describe('findMatchingVouchersForInvoice: foreign-currency invoices', () => {
     expect(validated.ok).toBe(true)
   })
 
-  it('on kontantmetoden reads only 19xx (or 2013) lines labelled with the invoice currency', async () => {
+  it('on kontantmetoden reads only 19xx (or 2013, 1686, 1580) lines labelled with the invoice currency', async () => {
     // Every receipt debits 19xx, so the unfiltered set would be the whole bank
     // history in the window; only labelled lines are expressible in EUR. A
-    // payment to the owner privately debits 2013 instead (crm#1580).
+    // payment to the owner privately debits 2013 instead (crm#1580), and a
+    // card sale the claim on the card acquirer (1686, 1580 in BAS 2025).
     const { supabase, queries } = createFilteringSupabase({
       accountingMethod: 'cash',
       entries: [correctEurVoucher],
@@ -629,6 +630,8 @@ describe('findMatchingVouchersForInvoice: foreign-currency invoices', () => {
       conditions: [
         { op: 'like', column: 'account_number', value: '19%' },
         { op: 'eq', column: 'account_number', value: '2013' },
+        { op: 'eq', column: 'account_number', value: '1686' },
+        { op: 'eq', column: 'account_number', value: '1580' },
       ],
     })
   })
