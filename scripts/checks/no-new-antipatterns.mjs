@@ -280,6 +280,11 @@
  *      Implementation and rationale in uuid-path-param.mjs; allowlisted
  *      file-set, may only shrink. A `uuidParams` name that is none of the
  *      route's path segments fails with no baseline (uuid-param-name).
+ *   36. identity-in-tests: a personnummer, samordningsnummer or IBAN that
+ *      passes its check digits, written into a test, fixture or seed file,
+ *      unless TEST_IDENTITIES lists it as a published test identity.
+ *      Implementation in identity-in-tests.mjs; per-file counts in
+ *      IDENTITY_IN_TESTS_ALLOWED, may only shrink.
  *
  * Usage:
  *   node scripts/checks/no-new-antipatterns.mjs            # check (CI)
@@ -329,6 +334,12 @@ import {
 } from './uuid-path-param.mjs'
 import { findLinesInnerEmbeds, LINES_INNER_EMBED_ALLOWED } from './lines-inner-embed.mjs'
 import { findLocalTestMocks, LOCAL_SUPABASE_CHAIN_ALLOWED } from './local-test-mock.mjs'
+import {
+  findIdentitiesInTests,
+  loadIdentityChecks,
+  IDENTITY_IN_TESTS_ALLOWED,
+  IDENTITY_IN_TESTS_HINT,
+} from './identity-in-tests.mjs'
 import {
   checkWorkingChange as checkProviderNameDenylist,
   formatFinding as formatProviderNameFinding,
@@ -1392,6 +1403,7 @@ const current = {
   misdeclaredUuidParams: findMisdeclaredUuidParams(SOURCE_ROOT),
   linesInnerEmbeds: findLinesInnerEmbeds(SOURCE_ROOT),
   localTestMocks: findLocalTestMocks(ROOT),
+  identityInTests: findIdentitiesInTests(ROOT, await loadIdentityChecks()),
   utcToday: findUtcTodaySites(SOURCE_ROOT),
   providerNameDenylist: checkProviderNameDenylist(),
   functiondefPatch: findFunctiondefPatches(ROOT),
@@ -2097,6 +2109,27 @@ for (const [name, files, fix] of [
   console.error(`  → use ${fix}.`)
 }
 
+// 1i2. identity-in-tests: a valid personnummer, samordningsnummer or IBAN in a
+// test, fixture or seed file (identity-in-tests.mjs). Per-file counts in
+// IDENTITY_IN_TESTS_ALLOWED may only shrink. The lines are printed, never the
+// numbers.
+const identityCounts = countByFile(current.identityInTests)
+const identityRatchet = compareFileCounts(IDENTITY_IN_TESTS_ALLOWED, identityCounts)
+if (identityRatchet.grown.length) {
+  failed = true
+  console.error(
+    `\n✗ identity-in-tests: ${identityRatchet.grown.length} test, fixture or seed file(s) write out more valid ` +
+      'personnummer, samordningsnummer or IBANs than allowed:',
+  )
+  for (const { file, baseline, current: now } of identityRatchet.grown) {
+    console.error(`    ${file} (${now}, allowed ${baseline})`)
+    current.identityInTests
+      .filter((f) => f.file === file)
+      .forEach((f) => console.error(`      ${f.file}:${f.line} (${f.kind})`))
+  }
+  console.error(IDENTITY_IN_TESTS_HINT)
+}
+
 // 1c. ledger-scanning-report: any statement generator not in the baseline set
 // is a NEW violation. Grandfathered files stay until they migrate.
 const ledgerScanBaseline = new Set(baseline.ledgerScanningReports?.files ?? [])
@@ -2616,6 +2649,14 @@ if (sharedSinceBaseline.length) {
   sharedSinceBaseline.forEach((f) => console.log(`    ${f}`))
 }
 
+if (identityRatchet.shrunk.length) {
+  console.log(
+    `\n✓ identity-in-tests progress: ${identityRatchet.shrunk.length} allowlisted file(s) write out fewer valid numbers.` +
+      ' Lower their counts in IDENTITY_IN_TESTS_ALLOWED in scripts/checks/identity-in-tests.mjs (remove a 0) to lock it in:',
+  )
+  identityRatchet.shrunk.forEach(({ file, baseline, current: now }) => console.log(`    ${file}: ${baseline} -> ${now}`))
+}
+
 if (stalePermanentAllowlist.length) {
   console.log(
     `\n✓ posting-port-bypass: ${stalePermanentAllowlist.length} permanently allowlisted call(s) no longer found.` +
@@ -2629,5 +2670,5 @@ if (failed) {
   process.exit(1)
 }
 console.log(
-  `\n✓ Antipattern guard passed (raw-route-auth: ${current.rawRouteAuth.length}, naive-ore-round: ${current.naiveOreRound}, mcp-bare-error: ${current.mcpBareErrorThrows}, hand-rolled-invariant: ${current.handRolledInvariants}, literal-legal-form: ${current.literalLegalForm.length}, hand-built-voucher-ref: ${current.handBuiltVoucherRef.length}, ledger-scanning-report: ${current.ledgerScanningReports.length}, direct-jel-insert: 0, direct-invoice-payment-insert: 0, hand-written-sie-extensions: 0, leaky-supabase-client: 0, pinned-dep: 0, raw-user-error: 0, hand-read-api-error: 0, sek-labelled-amount: 0, off-ladder-radius: 0, ui-uniformity: 0, folded-public-flag: 0, cross-extension-import: 0, ungated-extension-route: ${current.extensionRoutes.ungated.length}/${UNGATED_EXTENSION_ROUTES.size} allowlisted, static-init-import: 0, lazy-init-reach: ${current.lazyInitEntries.length}/${lazyInitBaseline?.count ?? 'no baseline'}, dialog-overflow-risk: ${dialogOverflowFiles.length} file(s), raw-reference-fetch: ${current.rawReferenceFetch.length} file(s), client-node-builtin: ${current.clientNodeBuiltins.length}, client-server-only: ${current.clientServerOnly.length}, consent-token-access: 0, ambiguous-embed: ${current.ambiguousEmbeds.length}, provider-host: ${current.providerHosts.length} file(s), provider-name-denylist: ${current.providerNameDenylist.skipped ? 'skipped' : current.providerNameDenylist.findings.length}, table-without-grant: ${tableWithoutGrantFiles.length}/${tableWithoutGrantBaseline.size} grandfathered file(s), functiondef-patch: ${functiondefPatchFiles.length}/${functiondefPatchBaseline.size} grandfathered file(s), direct-ai-client: ${current.directAiClients.length}/${DIRECT_AI_CLIENT_ALLOWED.size} allowlisted, limit-above-page: ${limitAbovePageFilesNow.size}/${LIMIT_ABOVE_PAGE_ALLOWED.size} allowlisted file(s), uuid-path-param: ${uuidPathParamsNow.size}/${UUID_PATH_PARAM_ALLOWED.size} allowlisted route(s), uuid-param-name: 0, utc-today: ${current.utcToday.length} in ${UTC_TODAY_ALLOWED.size} allowlisted file(s), bas-account-literal: ${current.jurisdictionWelds.basAccountLiteral.length} in ${Object.keys(basLiteralCounts).length} file(s), sek-literal: ${current.jurisdictionWelds.sekLiteral.length} in ${Object.keys(sekLiteralCounts).length} file(s), kernel-import: ${kernelImportEdgeCount} edge(s), posting-port-bypass: ${postingBypassEdgeCount}/${countEdges(postingBypassBaseline)} baselined edge(s) + ${countEdges(current.postingPort.allowlisted)} permanent, swedish-ui-literal: ${current.swedishUiLiterals.length} in ${Object.keys(swedishUiLiteralCounts).length} file(s), script-init-condition: 0, duplicate-block: ${duplicateLineCount} shared line(s) in ${Object.keys(duplicatePairs).length} file pair(s), error-masking: ${current.errorMasking.length} in ${Object.keys(errorMaskingCounts).length} file(s)).`,
+  `\n✓ Antipattern guard passed (raw-route-auth: ${current.rawRouteAuth.length}, naive-ore-round: ${current.naiveOreRound}, mcp-bare-error: ${current.mcpBareErrorThrows}, hand-rolled-invariant: ${current.handRolledInvariants}, literal-legal-form: ${current.literalLegalForm.length}, hand-built-voucher-ref: ${current.handBuiltVoucherRef.length}, ledger-scanning-report: ${current.ledgerScanningReports.length}, direct-jel-insert: 0, direct-invoice-payment-insert: 0, hand-written-sie-extensions: 0, leaky-supabase-client: 0, pinned-dep: 0, raw-user-error: 0, hand-read-api-error: 0, sek-labelled-amount: 0, off-ladder-radius: 0, ui-uniformity: 0, folded-public-flag: 0, cross-extension-import: 0, ungated-extension-route: ${current.extensionRoutes.ungated.length}/${UNGATED_EXTENSION_ROUTES.size} allowlisted, static-init-import: 0, lazy-init-reach: ${current.lazyInitEntries.length}/${lazyInitBaseline?.count ?? 'no baseline'}, dialog-overflow-risk: ${dialogOverflowFiles.length} file(s), raw-reference-fetch: ${current.rawReferenceFetch.length} file(s), client-node-builtin: ${current.clientNodeBuiltins.length}, client-server-only: ${current.clientServerOnly.length}, consent-token-access: 0, ambiguous-embed: ${current.ambiguousEmbeds.length}, provider-host: ${current.providerHosts.length} file(s), provider-name-denylist: ${current.providerNameDenylist.skipped ? 'skipped' : current.providerNameDenylist.findings.length}, table-without-grant: ${tableWithoutGrantFiles.length}/${tableWithoutGrantBaseline.size} grandfathered file(s), functiondef-patch: ${functiondefPatchFiles.length}/${functiondefPatchBaseline.size} grandfathered file(s), direct-ai-client: ${current.directAiClients.length}/${DIRECT_AI_CLIENT_ALLOWED.size} allowlisted, limit-above-page: ${limitAbovePageFilesNow.size}/${LIMIT_ABOVE_PAGE_ALLOWED.size} allowlisted file(s), uuid-path-param: ${uuidPathParamsNow.size}/${UUID_PATH_PARAM_ALLOWED.size} allowlisted route(s), uuid-param-name: 0, utc-today: ${current.utcToday.length} in ${UTC_TODAY_ALLOWED.size} allowlisted file(s), bas-account-literal: ${current.jurisdictionWelds.basAccountLiteral.length} in ${Object.keys(basLiteralCounts).length} file(s), sek-literal: ${current.jurisdictionWelds.sekLiteral.length} in ${Object.keys(sekLiteralCounts).length} file(s), kernel-import: ${kernelImportEdgeCount} edge(s), posting-port-bypass: ${postingBypassEdgeCount}/${countEdges(postingBypassBaseline)} baselined edge(s) + ${countEdges(current.postingPort.allowlisted)} permanent, swedish-ui-literal: ${current.swedishUiLiterals.length} in ${Object.keys(swedishUiLiteralCounts).length} file(s), script-init-condition: 0, duplicate-block: ${duplicateLineCount} shared line(s) in ${Object.keys(duplicatePairs).length} file pair(s), error-masking: ${current.errorMasking.length} in ${Object.keys(errorMaskingCounts).length} file(s), identity-in-tests: ${current.identityInTests.length} in ${Object.keys(identityCounts).length}/${Object.keys(IDENTITY_IN_TESTS_ALLOWED).length} allowlisted file(s)).`,
 )
