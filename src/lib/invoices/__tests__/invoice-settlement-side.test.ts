@@ -85,6 +85,12 @@ describe('voucherBooksSale (the TypeScript twin of invoice_voucher_books_sale)',
     ['an owner deposit', [['1930', 1250, 0], ['2018', 0, 1250]], [], false],
     ['a sale next to a withdrawal from the bank', [['2013', 1750, 0], ['3001', 0, 1000], ['2611', 0, 250], ['1930', 0, 500]], [], false],
     ['a 3xxx debit only (no sale credited)', [['1930', 100, 0], ['3740', 0, 0], ['2018', 0, 100]], [], false],
+    // The claim on a card acquirer (1686; 1580 in BAS 2025).
+    ['a card sale on 1686', [['1686', 1250, 0], ['3001', 0, 1000], ['2611', 0, 250]], [], true],
+    ['a card sale with its fee credited to 1686 (no payout)', [['1686', 1250, 0], ['3001', 0, 1000], ['2611', 0, 250], ['6570', 30, 0], ['1686', 0, 30]], [], true],
+    ['the card sale and its payout in one verifikat', [['1686', 1250, 0], ['3001', 0, 1000], ['2611', 0, 250], ['1930', 1220, 0], ['6570', 30, 0], ['1686', 0, 1250]], [], false],
+    ['the same on 1580', [['1580', 1250, 0], ['3001', 0, 1000], ['2611', 0, 250], ['1930', 1220, 0], ['6570', 30, 0], ['1580', 0, 1250]], [], false],
+    ['a sale next to a card payout to the owner', [['2013', 2500, 0], ['3001', 0, 1000], ['2611', 0, 250], ['1686', 0, 1250]], [], false],
   ] as const)('%s: %s', (_label, rows, lineAccounts, expected) => {
     expect(voucherBooksSale(lines(rows as unknown as Line[]), lineAccounts)).toBe(expected)
   })

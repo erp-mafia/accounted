@@ -133,17 +133,20 @@ const SALE_ACCOUNT_PREFIX = '3'
 /**
  * Whether a verifikat read on the bank_debit side books this invoice's sale
  * or its receivable (#146): the TypeScript twin of invoice_voucher_books_sale()
- * (20261109060100), which link_invoice_to_voucher reads. A pg-real parity
- * test pins the two together.
+ * (20261109060100, 20261206220000), which link_invoice_to_voucher reads. A
+ * pg-real parity test pins the two together.
  *
  * Accepted: a credit on revenue (3xxx), on kundfordringar (151x, a receivable
  * booked elsewhere, such as a migrated year-end carry or a manual Dr 1510),
  * or on an account the invoice's own lines post to (`invoiceLineAccounts`,
  * invoice_items.revenue_account: an outlay, a deposit on 2420, interest on
  * 8xxx). Refused: a verifikat with none of those credits, such as a private
- * withdrawal (Dr 2013 / Cr 19xx) or an owner deposit (Dr 19xx / Cr 2018), and
+ * withdrawal (Dr 2013 / Cr 19xx) or an owner deposit (Dr 19xx / Cr 2018);
  * any verifikat that debits 2013 while crediting 19xx: firm money moved to
- * the owner, which the 2013 debit would count as the customer's payment.
+ * the owner, which the 2013 debit would count as the customer's payment; and
+ * any verifikat that credits the claim on a card acquirer (1686, 1580) while
+ * debiting 19xx or 2013: the claim paid out in the same verifikat, whose
+ * payout debit would count the card sale's money a second time.
  *
  * Adding line accounts can only turn a refusal into an acceptance, so a
  * caller may ask with none first and read the invoice's lines only when that
@@ -166,15 +169,26 @@ export function voucherBooksSale(
     !!line.account_number &&
     line.account_number.startsWith(BANK_DEBIT_SIDE.accountPrefix) &&
     Number(line.credit_amount) > 0)
-  return !(ownerWithdrawal && paidFromFunds)
+  if (ownerWithdrawal && paidFromFunds) return false
+  const cardClaimPaidOut = lines.some((line) =>
+    !!line.account_number &&
+    CARD_ACQUIRER_RECEIVABLE_ACCOUNTS.includes(line.account_number) &&
+    Number(line.credit_amount) > 0)
+  const fundsOrOwnerReceived = lines.some((line) =>
+    !!line.account_number &&
+    (line.account_number.startsWith(BANK_DEBIT_SIDE.accountPrefix) ||
+      line.account_number === OWNER_PRIVATE_FUNDS_ACCOUNT) &&
+    Number(line.debit_amount) > 0)
+  return !(cardClaimPaidOut && fundsOrOwnerReceived)
 }
 
 /**
  * The remainder under one krona that a verifikat read on the bank_debit side
  * wrote off itself (20261130035000), else 0. `remaining` is what the invoice
  * still owes and `paid` what the verifikat debited on its settlement side
- * (19xx, 2013). The gap between them counts when it is inside the öre band
- * (oreSettlementResidual: more than nothing, strictly under one krona) and
+ * (settlesOnAccount: 19xx, 2013, 1686, 1580). The gap between them counts
+ * when it is inside the öre band (oreSettlementResidual: more than nothing,
+ * strictly under one krona) and
  * the verifikat debits exactly that gap to an account that neither settles
  * nor is a kundfordran (151x): 3740 Öres- och kronutjämning, or a write-off
  * account. The link then settles the invoice in full and books nothing: the
