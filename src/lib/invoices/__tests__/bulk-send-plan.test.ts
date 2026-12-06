@@ -97,11 +97,12 @@ describe('planBulkSend: a draft goes the way the invoice editor would send it', 
     ])
   })
 
-  it('leaves out what is not a draft of a faktura, and an id the company does not have', () => {
+  it('leaves out what is neither a draft nor an unpaid faktura, and an id the company does not have', () => {
     const steps = planBulkSend(
-      ['sent', 'credit', 'quote', 'negative', 'missing'],
+      ['paid', 'part', 'credit', 'quote', 'negative', 'missing'],
       [
-        draft('sent', { status: 'sent' }),
+        draft('paid', { status: 'paid' }),
+        draft('part', { status: 'partially_paid' }),
         draft('credit', { credited_invoice_id: 'orig-1' }),
         draft('quote', { document_type: 'quote' }),
         draft('negative', { total: -500 }),
@@ -109,7 +110,8 @@ describe('planBulkSend: a draft goes the way the invoice editor would send it', 
       company(),
     )
     expect(steps).toEqual([
-      { id: 'sent', action: 'skip', reason: 'not_sendable', way: null },
+      { id: 'paid', action: 'skip', reason: 'not_sendable', way: null },
+      { id: 'part', action: 'skip', reason: 'not_sendable', way: null },
       { id: 'credit', action: 'skip', reason: 'not_sendable', way: null },
       { id: 'quote', action: 'skip', reason: 'not_sendable', way: null },
       { id: 'negative', action: 'skip', reason: 'not_sendable', way: null },
@@ -120,5 +122,61 @@ describe('planBulkSend: a draft goes the way the invoice editor would send it', 
   it('answers in the order the ids were given', () => {
     const steps = planBulkSend(['b', 'a'], [draft('a'), draft('b')], company())
     expect(steps.map((step) => step.id)).toEqual(['b', 'a'])
+  })
+})
+
+describe('planBulkSend: an unpaid invoice only marked sent goes out as it stands, never twice unasked', () => {
+  const issued = (id: string, overrides: Partial<BulkSendInvoiceFacts> = {}) =>
+    draft(id, { status: 'sent', emailDeliveries: [{ channel: 'manual', status: 'marked_sent', sent_at: '2026-11-03T09:00:00Z' }], ...overrides })
+
+  it('emails a copy of a sent or overdue invoice that was only marked sent', () => {
+    expect(planBulkSend(['a', 'b'], [issued('a'), issued('b', { status: 'overdue' })], company())).toEqual([
+      { id: 'a', action: 'deliver', way: 'email' },
+      { id: 'b', action: 'deliver', way: 'email' },
+    ])
+  })
+
+  it("sends it as an e-faktura when that is the customer card's way", () => {
+    const customer = { ...business, invoice_send_way: 'peppol' }
+    expect(planBulkSend(['a'], [issued('a', { customer })], company({ peppol: { remainingSends: null } }))).toEqual([
+      { id: 'a', action: 'deliver', way: 'peppol' },
+    ])
+  })
+
+  it('leaves out one already emailed, with the day, and lets the person send a copy again', () => {
+    const emailed = issued('a', {
+      emailDeliveries: [
+        { channel: 'email', status: 'sent', sent_at: '2026-11-03T09:00:00Z' },
+        { channel: 'email', status: 'failed', sent_at: null },
+      ],
+    })
+    expect(planBulkSend(['a'], [emailed], company())).toEqual([
+      { id: 'a', action: 'skip', reason: 'already_sent', way: 'email', lastSentOn: '2026-11-03', resendable: true },
+    ])
+    // Its way is now an e-faktura: already sent, and no copy by email from here.
+    const customer = { ...business, invoice_send_way: 'peppol' }
+    expect(planBulkSend(['a'], [{ ...emailed, customer }], company({ peppol: { remainingSends: null } }))).toEqual([
+      { id: 'a', action: 'skip', reason: 'already_sent', way: 'email', lastSentOn: '2026-11-03', resendable: false },
+    ])
+  })
+
+  it('leaves out one already delivered as an e-faktura or to a mailbox, whatever its way now', () => {
+    expect(planBulkSend(['a'], [issued('a', { peppolDelivered: true })], company())).toEqual([
+      { id: 'a', action: 'skip', reason: 'already_sent', way: 'peppol', lastSentOn: null, resendable: false },
+    ])
+    expect(planBulkSend(['a'], [issued('a', { mailboxSent: ['kivra'] })], company())).toEqual([
+      { id: 'a', action: 'skip', reason: 'already_sent', way: 'kivra', lastSentOn: null, resendable: false },
+    ])
+  })
+
+  it('sends one whose only email failed: a failed send reached nobody', () => {
+    const failedOnly = issued('a', { emailDeliveries: [{ channel: 'email', status: 'failed', sent_at: null }] })
+    expect(planBulkSend(['a'], [failedOnly], company())).toEqual([{ id: 'a', action: 'deliver', way: 'email' }])
+  })
+
+  it('leaves out an issued invoice whose customer has no address', () => {
+    expect(planBulkSend(['a'], [issued('a', { customer: { ...business, email: null } })], company())).toEqual([
+      { id: 'a', action: 'skip', reason: 'no_way', way: null },
+    ])
   })
 })

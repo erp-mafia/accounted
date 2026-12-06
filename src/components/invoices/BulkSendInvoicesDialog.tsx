@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
   DialogConsequence,
@@ -14,6 +15,7 @@ import {
 } from '@/components/ui/dialog'
 import { VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 import { LoadError } from '@/components/ui/empty-state'
+import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ACTIVE_COMPANY_CHANGED } from '@/lib/company/active-company-changed'
 import { DIGITAL_MAILBOX_PROVIDER_NAMES } from '@/lib/digital-mailboxes/sending-status'
@@ -24,19 +26,24 @@ import {
   bulkSendOutcome,
   bulkSendRequest,
   orderBulkSendSteps,
-  type BulkSendSkipReason,
+  resendableCount,
+  withResends,
   type BulkSendStep,
   type BulkSendWay,
 } from '@/lib/invoices/bulk-send-steps'
-import { chunk, cn, formatCurrency } from '@/lib/utils'
+import { chunk, cn, formatCurrency, formatDate } from '@/lib/utils'
 
 /**
- * "Bokför och skicka (N)" from the invoice list: one dialog listing each
- * ticked invoice with the way it goes, the way the invoice editor would send
- * it (the customer card's Skickas som, then the company's send order, then
- * e-post), or why it is left out. Sending runs each invoice's own send route
- * one at a time and reports each invoice in its row. The plan comes from
- * GET /api/invoices/send-plan (lib/invoices/bulk-send-plan.ts).
+ * "Bokför och skicka (N)" and "Skicka (N)" from the invoice list: one dialog
+ * listing each ticked invoice with the way it goes, the way the invoice
+ * editor would send it (the customer card's Skickas som, then the company's
+ * send order, then e-post), or why it is left out. A draft is issued on the
+ * way; an unpaid invoice that was only marked sent goes as it stands (by
+ * email as a copy). One Accounted already delivered is left out, and one
+ * already emailed gets a copy again only when the person ticks it. Sending
+ * runs each invoice's own send route one at a time and reports each invoice
+ * in its row. The plan comes from GET /api/invoices/send-plan
+ * (lib/invoices/bulk-send-plan.ts).
  *
  * Mount it while it is open: it reads the plan when it mounts.
  */
@@ -46,7 +53,8 @@ export interface BulkSendInvoice {
   invoiceNumber: string | null
   customerName: string | null
   invoiceDate: string
-  total: number | null
+  /** The amount the list row shows: getDisplayTotal's, öresavrundning applied. */
+  shownAmount: number
   currency: string | null
 }
 
@@ -69,12 +77,6 @@ type RowOutcome =
   | { state: 'stopped' }
 
 type Plan = { state: 'loading' } | { state: 'failed'; message: string | null } | { state: 'ready'; steps: BulkSendStep[] }
-
-const SKIP_KEYS: Record<BulkSendSkipReason, string> = {
-  not_found: 'bulk_send_skip_not_found',
-  not_sendable: 'bulk_send_skip_not_sendable',
-  no_way: 'bulk_send_skip_no_way',
-}
 
 async function readPlan(ids: readonly string[]): Promise<{ ok: true; steps: BulkSendStep[] } | { ok: false; body: unknown; status: number }> {
   const steps: BulkSendStep[] = []
@@ -102,6 +104,8 @@ export function BulkSendInvoicesDialog({ open, onOpenChange, invoices, booksAtIs
   const [outcomes, setOutcomes] = useState<Record<string, RowOutcome>>({})
   const [running, setRunning] = useState(false)
   const [ran, setRan] = useState(false)
+  // The person chose to email a copy again to the invoices already emailed.
+  const [resend, setResend] = useState(false)
   const [companyChanged, setCompanyChanged] = useState(false)
 
   useEffect(() => {
@@ -130,8 +134,11 @@ export function BulkSendInvoicesDialog({ open, onOpenChange, invoices, booksAtIs
     setAttempt((current) => current + 1)
   }
 
-  const steps = plan.state === 'ready' ? plan.steps : []
+  const planned = plan.state === 'ready' ? plan.steps : []
+  const resendable = resendableCount(planned)
+  const steps = withResends(planned, resend)
   const stepById = new Map(steps.map((step) => [step.id, step]))
+  const issues = steps.some((step) => step.action === 'issue')
   const toSend = orderBulkSendSteps(steps, (id) => byId.get(id)?.invoiceDate ?? '')
   const sent = Object.entries(outcomes).filter(([, outcome]) => outcome.state === 'sent')
   const failed = Object.values(outcomes).filter((outcome) => outcome.state === 'failed').length
@@ -140,6 +147,20 @@ export function BulkSendInvoicesDialog({ open, onOpenChange, invoices, booksAtIs
 
   const wayLabel = (way: BulkSendWay): string =>
     way === 'email' ? tWays('way_email') : way === 'peppol' ? tWays('way_peppol') : DIGITAL_MAILBOX_PROVIDER_NAMES[way]
+  // An issued invoice's email is a copy, marked so for the customer.
+  const stepWayLabel = (step: Exclude<BulkSendStep, { action: 'skip' }>): string =>
+    step.action === 'deliver' && step.way === 'email' ? t('bulk_send_way_email_copy') : wayLabel(step.way)
+
+  function skipText(step: Extract<BulkSendStep, { action: 'skip' }>): string {
+    if (step.reason === 'already_sent') {
+      return step.way === 'email' && step.lastSentOn
+        ? t('bulk_send_skip_already_emailed', { date: formatDate(step.lastSentOn) })
+        : t('bulk_send_skip_already_sent', { way: step.way ? wayLabel(step.way) : '' })
+    }
+    if (step.reason === 'not_found') return t('bulk_send_skip_not_found')
+    if (step.reason === 'not_sendable') return t('bulk_send_skip_not_sendable')
+    return t('bulk_send_skip_no_way')
+  }
 
   async function send() {
     setRan(true)
@@ -186,7 +207,7 @@ export function BulkSendInvoicesDialog({ open, onOpenChange, invoices, booksAtIs
   function rowStatus(id: string): { text: string; tone: 'muted' | 'body' | 'attn' | 'error' } {
     const outcome = outcomes[id]
     const step = stepById.get(id)
-    const way = step && step.action !== 'skip' ? wayLabel(step.way) : ''
+    const way = step && step.action !== 'skip' ? stepWayLabel(step) : ''
     if (outcome?.state === 'sending') return { text: t('bulk_send_row_sending'), tone: 'muted' }
     if (outcome?.state === 'sent') {
       return outcome.followUpFailed
@@ -196,7 +217,7 @@ export function BulkSendInvoicesDialog({ open, onOpenChange, invoices, booksAtIs
     if (outcome?.state === 'failed') return { text: t('bulk_send_row_failed', { message: outcome.message }), tone: 'error' }
     if (outcome?.state === 'stopped') return { text: t('bulk_send_row_stopped'), tone: 'muted' }
     if (!step) return { text: '', tone: 'muted' }
-    if (step.action === 'skip') return { text: t(SKIP_KEYS[step.reason]), tone: 'attn' }
+    if (step.action === 'skip') return { text: skipText(step), tone: step.reason === 'already_sent' ? 'muted' : 'attn' }
     return { text: way, tone: 'body' }
   }
 
@@ -217,7 +238,7 @@ export function BulkSendInvoicesDialog({ open, onOpenChange, invoices, booksAtIs
         {plan.state === 'failed' ? (
           <LoadError description={plan.message ?? undefined} onRetry={retry} />
         ) : (
-          <div className="max-h-96 overflow-y-auto">
+          <div className="max-h-96 overflow-auto">
             <table className="w-full border-collapse text-sm" aria-label={t('bulk_send_table_label')}>
               <thead>
                 <tr>
@@ -239,7 +260,7 @@ export function BulkSendInvoicesDialog({ open, onOpenChange, invoices, booksAtIs
                         {invoice.customerName ?? ''}
                       </td>
                       <td className={cn(VTD_CLASS, 'whitespace-nowrap text-right tabular-nums')}>
-                        {invoice.total !== null ? formatCurrency(invoice.total, invoice.currency ?? undefined) : ''}
+                        {formatCurrency(invoice.shownAmount, invoice.currency ?? undefined)}
                       </td>
                       <td
                         className={cn(
@@ -260,6 +281,19 @@ export function BulkSendInvoicesDialog({ open, onOpenChange, invoices, booksAtIs
           </div>
         )}
 
+        {resendable > 0 && !ran && (
+          <div className="flex items-start gap-2">
+            <Checkbox
+              id="bulk-send-resend"
+              checked={resend}
+              onCheckedChange={(checked) => setResend(checked === true)}
+              className="mt-0.5"
+            />
+            <Label htmlFor="bulk-send-resend" className="text-[13px] font-normal leading-5">
+              {t('bulk_send_resend_label', { count: resendable })}
+            </Label>
+          </div>
+        )}
         {plan.state === 'ready' && toSend.length === 0 && !ran && (
           <p className="text-[13px] text-muted-foreground">{t('bulk_send_none')}</p>
         )}
@@ -281,7 +315,15 @@ export function BulkSendInvoicesDialog({ open, onOpenChange, invoices, booksAtIs
             <Button onClick={() => onOpenChange(false)}>{tCommon('close')}</Button>
           ) : (
             <>
-              <DialogConsequence>{t(booksAtIssue ? 'bulk_send_confirm_warning' : 'bulk_send_confirm_warning_unbooked')}</DialogConsequence>
+              <DialogConsequence>
+                {t(
+                  !issues
+                    ? 'bulk_send_confirm_warning_copies'
+                    : booksAtIssue
+                      ? 'bulk_send_confirm_warning'
+                      : 'bulk_send_confirm_warning_unbooked',
+                )}
+              </DialogConsequence>
               <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={running}>
                 {tCommon('cancel')}
               </Button>
@@ -290,7 +332,9 @@ export function BulkSendInvoicesDialog({ open, onOpenChange, invoices, booksAtIs
                 loading={running}
                 disabled={plan.state !== 'ready' || toSend.length === 0 || ran}
               >
-                {running ? t('bulk_send_progress', { done, total: toSend.length }) : t('bulk_send_confirm_label')}
+                {running
+                  ? t('bulk_send_progress', { done, total: toSend.length })
+                  : t(issues && booksAtIssue ? 'bulk_send_confirm_label' : 'bulk_send_confirm_label_plain')}
               </Button>
             </>
           )}

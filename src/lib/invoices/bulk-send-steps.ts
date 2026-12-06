@@ -2,7 +2,7 @@ import type { DigitalMailboxProviderId } from '@/lib/digital-mailboxes/types'
 import { peppolIssuancePartial } from '@/lib/invoices/editor/send-sequence'
 
 /**
- * The invoice list's send ("Bokför och skicka (N)"), as the browser runs it.
+ * The invoice list's send ("Bokför och skicka (N)", "Skicka (N)"), as the browser runs it.
  * GET /api/invoices/send-plan answers one step per ticked invoice
  * (lib/invoices/bulk-send-plan.ts decides it); the dialog then sends the
  * steps one at a time, each through the route the invoice's own send uses,
@@ -17,15 +17,33 @@ export type BulkSendWay = 'email' | 'peppol' | DigitalMailboxProviderId
 export type BulkSendSkipReason =
   /** Not in the active company. */
   | 'not_found'
-  /** Not a draft of a faktura (a credit note, a quote, a proforma, a följesedel). */
+  /** Neither a draft nor an unpaid faktura (paid, credited, a credit note, a quote, a proforma, a följesedel). */
   | 'not_sendable'
   /** No way the invoice can go: no email address, and no other way the card or the order names is open. */
   | 'no_way'
+  /** An issued invoice Accounted already delivered (by email, e-faktura or a mailbox). */
+  | 'already_sent'
 
 export type BulkSendStep =
   /** A draft: numbered, issued and sent this way, as the invoice editor's send. */
   | { id: string; action: 'issue'; way: BulkSendWay }
-  | { id: string; action: 'skip'; reason: BulkSendSkipReason; way: BulkSendWay | null }
+  /**
+   * An unpaid invoice that was only marked sent: sent this way as it stands,
+   * by email as a copy (the invoice page's "Mejla fakturan" and "Skicka
+   * igen", POST /resend), nothing issued or booked again.
+   */
+  | { id: string; action: 'deliver'; way: BulkSendWay }
+  | {
+      id: string
+      action: 'skip'
+      reason: BulkSendSkipReason
+      /** already_sent: the way it went; else null. */
+      way: BulkSendWay | null
+      /** already_sent by email: the day the latest email went out. */
+      lastSentOn?: string | null
+      /** already_sent by email and its way is still e-post: the person may send a copy again. */
+      resendable?: boolean
+    }
 
 export type BulkSendSendingStep = Exclude<BulkSendStep, { action: 'skip' }>
 
@@ -39,25 +57,51 @@ export interface BulkSendRequest {
 
 /**
  * The route a step goes through: the one the invoice editor's send uses for
- * that way. No booking's review is shown in the list, so a draft is sent with
+ * that way, and for an issued invoice's email the copy the invoice page
+ * sends. No booking's review is shown in the list, so a draft is sent with
  * review_shown false: a booking a booking review rule matches is refused, not
  * stamped as reviewed.
  */
 export function bulkSendRequest(step: BulkSendSendingStep): BulkSendRequest {
   const base = `/api/invoices/${step.id}`
-  if (step.way === 'email') return { url: `${base}/send`, body: { review_shown: false } }
-  if (step.way === 'peppol') return { url: `${base}/peppol/send`, body: { review_shown: false } }
-  return { url: `${base}/digital-mailbox/send`, body: { provider: step.way, review_shown: false } }
+  const review = step.action === 'issue' ? { review_shown: false } : {}
+  if (step.way === 'email') return step.action === 'issue' ? { url: `${base}/send`, body: review } : { url: `${base}/resend`, body: {} }
+  if (step.way === 'peppol') return { url: `${base}/peppol/send`, body: review }
+  return { url: `${base}/digital-mailbox/send`, body: { provider: step.way, ...review } }
 }
 
-/** The steps that send, drafts by invoice date (so their numbers follow the dates), ties by id. */
+/**
+ * The steps with the person's choice to email a copy again to the invoices
+ * already emailed: those steps send the copy (the invoice page's "Skicka
+ * igen"); without it they stay left out.
+ */
+export function withResends(steps: readonly BulkSendStep[], resend: boolean): BulkSendStep[] {
+  if (!resend) return [...steps]
+  return steps.map(
+    (step): BulkSendStep => (step.action === 'skip' && step.resendable ? { id: step.id, action: 'deliver', way: 'email' } : step),
+  )
+}
+
+/** How many already emailed invoices the person may send a copy again. */
+export function resendableCount(steps: readonly BulkSendStep[]): number {
+  return steps.filter((step) => step.action === 'skip' && step.resendable).length
+}
+
+/**
+ * The steps that send: drafts first by invoice date (so their numbers follow
+ * the dates), then the issued invoices by date, ties by id.
+ */
 export function orderBulkSendSteps(
   steps: readonly BulkSendStep[],
   invoiceDateOf: (id: string) => string,
 ): BulkSendSendingStep[] {
+  const rank = (step: BulkSendSendingStep) => (step.action === 'issue' ? 0 : 1)
   return steps
     .filter((step): step is BulkSendSendingStep => step.action !== 'skip')
-    .sort((a, b) => invoiceDateOf(a.id).localeCompare(invoiceDateOf(b.id)) || a.id.localeCompare(b.id))
+    .sort(
+      (a, b) =>
+        rank(a) - rank(b) || invoiceDateOf(a.id).localeCompare(invoiceDateOf(b.id)) || a.id.localeCompare(b.id),
+    )
 }
 
 /** What came of one step's send. */

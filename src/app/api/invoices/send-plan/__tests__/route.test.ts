@@ -87,6 +87,6 @@ describe('GET /api/invoices/send-plan', () => {
       { id: C, action: 'skip', reason: 'not_found', way: null },
     ])
     // The company's invoices only, read once per distinct id.
-    expect(invoiceFacts).toHaveBeenCalledWith(expect.anything(), 'company-1', [B, A, C])
+    expect(invoiceFacts).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'company-1', [B, A, C])
   })
 })

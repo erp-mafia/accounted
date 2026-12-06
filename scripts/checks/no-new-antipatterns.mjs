@@ -917,6 +917,9 @@ const DIALOG_NOWRAP_ALLOWED = new Set([
   // proposal, amount) and the result table sit in their own overflow-x-auto
   // wrappers, the same shape.
   'components/bookkeeping/ReadyMatchesDialog.tsx',
+  // The invoice list's send: the table (number, customer, amount, way) sits
+  // in its own overflow-auto wrapper, the same shape.
+  'components/invoices/BulkSendInvoicesDialog.tsx',
 ])
 
 const DIALOG_CONTENT_IMPORT_RE =

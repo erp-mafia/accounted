@@ -81,9 +81,21 @@ export async function loadBulkSendCompanyFacts(args: {
   return { canEmail, isSandbox, peppol, mailboxProviders: providers, sendOrder }
 }
 
-/** The invoices of the active company among `ids`, with their customers' ways. Throws when the read fails. */
+/** A delivery the e-faktura network holds: submitted, and not a delivery that failed or found no route. */
+const SUPERSEDED_PEPPOL_STATUSES = new Set(['failed', 'no_route'])
+
+/**
+ * The invoices of the active company among `ids`, with their customers' ways,
+ * and for an issued one what Accounted already delivered: its email history,
+ * a submitted e-faktura and its mailbox sends. The delivery tables are read
+ * with the service client (the email history is the sender's own under RLS,
+ * peppol_deliveries is not granted to authenticated), filtered by the company
+ * and by ids the session read first. Throws when a read fails: a send that
+ * cannot tell whether an invoice already went out plans nothing.
+ */
 export async function loadBulkSendInvoiceFacts(
   supabase: SupabaseClient,
+  service: SupabaseClient,
   companyId: string,
   ids: readonly string[],
 ): Promise<BulkSendInvoiceFacts[]> {
@@ -97,5 +109,41 @@ export async function loadBulkSendInvoiceFacts(
       .in('id', slice),
   )
   if (error) throw new Error(`send plan: invoices read failed: ${error.message}`)
-  return data
+  const issuedIds = data.filter((invoice) => invoice.status !== 'draft').map((invoice) => invoice.id)
+  if (issuedIds.length === 0) return data
+
+  const [emails, peppol, mailbox] = await Promise.all([
+    readInSlices<{ invoice_id: string; channel: string; status: string; sent_at: string | null }>(issuedIds, (slice) =>
+      service.from('invoice_deliveries').select('invoice_id, channel, status, sent_at').eq('company_id', companyId).in('invoice_id', slice),
+    ),
+    readInSlices<{ invoice_id: string; status: string; provider_submission_id: string | null }>(issuedIds, (slice) =>
+      service
+        .from('peppol_deliveries')
+        .select('invoice_id, status, provider_submission_id')
+        .eq('company_id', companyId)
+        .in('invoice_id', slice),
+    ),
+    readInSlices<{ invoice_id: string; provider: DigitalMailboxProviderId; status: string }>(issuedIds, (slice) =>
+      service
+        .from('digital_mailbox_dispatches')
+        .select('invoice_id, provider, status')
+        .eq('company_id', companyId)
+        .in('invoice_id', slice),
+    ),
+  ])
+  const failed = emails.error ?? peppol.error ?? mailbox.error
+  if (failed) throw new Error(`send plan: delivery history read failed: ${failed.message}`)
+
+  return data.map((invoice) => {
+    if (invoice.status === 'draft') return invoice
+    const own = <Row extends { invoice_id: string }>(rows: Row[]) => rows.filter((row) => row.invoice_id === invoice.id)
+    return {
+      ...invoice,
+      emailDeliveries: own(emails.data),
+      peppolDelivered: own(peppol.data).some(
+        (row) => !!row.provider_submission_id && !SUPERSEDED_PEPPOL_STATUSES.has(row.status),
+      ),
+      mailboxSent: [...new Set(own(mailbox.data).filter((row) => row.status === 'sent').map((row) => row.provider))],
+    }
+  })
 }

@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { bulkSendErrorCode, bulkSendOutcome, bulkSendRequest, orderBulkSendSteps, type BulkSendStep } from '../bulk-send-steps'
+import {
+  bulkSendErrorCode,
+  bulkSendOutcome,
+  bulkSendRequest,
+  orderBulkSendSteps,
+  resendableCount,
+  withResends,
+  type BulkSendStep,
+} from '../bulk-send-steps'
 
 describe('bulkSendRequest: each way through the route the invoice editor sends it by', () => {
   it('sends a draft without its booking review shown, on every way', () => {
@@ -18,7 +26,44 @@ describe('bulkSendRequest: each way through the route the invoice editor sends i
   })
 })
 
+describe('bulkSendRequest: an issued invoice goes as it stands', () => {
+  it('emails a copy through the invoice page\'s resend, and sends the other ways without a review flag', () => {
+    expect(bulkSendRequest({ id: 'inv-1', action: 'deliver', way: 'email' })).toEqual({ url: '/api/invoices/inv-1/resend', body: {} })
+    expect(bulkSendRequest({ id: 'inv-1', action: 'deliver', way: 'peppol' })).toEqual({
+      url: '/api/invoices/inv-1/peppol/send',
+      body: {},
+    })
+    expect(bulkSendRequest({ id: 'inv-1', action: 'deliver', way: 'kivra' })).toEqual({
+      url: '/api/invoices/inv-1/digital-mailbox/send',
+      body: { provider: 'kivra' },
+    })
+  })
+})
+
+describe('withResends', () => {
+  const steps: BulkSendStep[] = [
+    { id: 'a', action: 'skip', reason: 'already_sent', way: 'email', lastSentOn: '2026-11-03', resendable: true },
+    { id: 'b', action: 'skip', reason: 'already_sent', way: 'peppol', lastSentOn: null, resendable: false },
+    { id: 'c', action: 'deliver', way: 'email' },
+  ]
+
+  it('sends a copy again only to the emailed invoices the person chose to, and only when asked', () => {
+    expect(resendableCount(steps)).toBe(1)
+    expect(withResends(steps, false)).toEqual(steps)
+    expect(withResends(steps, true)).toEqual([{ id: 'a', action: 'deliver', way: 'email' }, steps[1], steps[2]])
+  })
+})
+
 describe('orderBulkSendSteps', () => {
+  it('sends the drafts before the issued invoices', () => {
+    const steps: BulkSendStep[] = [
+      { id: 'x', action: 'deliver', way: 'email' },
+      { id: 'y', action: 'issue', way: 'email' },
+    ]
+    const dates: Record<string, string> = { x: '2026-01-01', y: '2026-12-01' }
+    expect(orderBulkSendSteps(steps, (id) => dates[id]).map((step) => step.id)).toEqual(['y', 'x'])
+  })
+
   it('sends the drafts by invoice date, ties by id, and leaves the skipped ones out', () => {
     const steps: BulkSendStep[] = [
       { id: 'c', action: 'issue', way: 'email' },

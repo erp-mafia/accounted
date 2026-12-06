@@ -8,9 +8,11 @@ import {
   type MailboxCustomerFacts,
   type PeppolSending,
 } from '@/lib/invoices/editor/channel'
+import { priorEmailSends, type PriorEmailSendRow } from '@/lib/invoices/prior-email-sends'
+import { isInvoiceResendEligible } from '@/lib/invoices/resend-eligibility'
 import { sendOrderForCustomer } from '@/lib/invoices/send-order'
 import type { BulkSendStep } from '@/lib/invoices/bulk-send-steps'
-import type { InvoiceDocumentType } from '@/types'
+import type { Invoice, InvoiceDocumentType } from '@/types'
 
 /**
  * What the invoice list's send needs to know about the company, read once:
@@ -31,7 +33,7 @@ export interface BulkSendCompanyFacts {
 /** One ticked invoice, as the plan reads it. */
 export interface BulkSendInvoiceFacts {
   id: string
-  status: string
+  status: Invoice['status']
   document_type?: InvoiceDocumentType | null
   credited_invoice_id?: string | null
   total?: number | null
@@ -43,6 +45,25 @@ export interface BulkSendInvoiceFacts {
         invoice_send_way?: string | null
       })
     | null
+  /** An issued invoice: its delivery history rows (channel, status, sent_at). Empty for a draft. */
+  emailDeliveries?: readonly PriorEmailSendRow[]
+  /** An issued invoice: the e-faktura network has a submission of it that did not fail. */
+  peppolDelivered?: boolean
+  /** An issued invoice: the mailboxes it went to. */
+  mailboxSent?: readonly MailboxChannel[]
+}
+
+/**
+ * The way an issued invoice already went, if Accounted delivered it: an email
+ * that went out, an e-faktura the network took, a mailbox send. Null when it
+ * was only marked sent (or every try failed).
+ */
+function deliveredWay(invoice: BulkSendInvoiceFacts): { way: 'email' | 'peppol' | MailboxChannel; lastSentOn: string | null } | null {
+  const emailed = priorEmailSends(invoice.emailDeliveries ?? [])
+  if (emailed.count > 0) return { way: 'email', lastSentOn: emailed.lastSentOn }
+  if (invoice.peppolDelivered) return { way: 'peppol', lastSentOn: null }
+  const mailbox = invoice.mailboxSent?.[0]
+  return mailbox ? { way: mailbox, lastSentOn: null } : null
 }
 
 /**
@@ -53,11 +74,19 @@ export interface BulkSendInvoiceFacts {
  * a pick by hand: the customer's own way (Skickas som) when the invoice can
  * use it, then the company's saved send order, then e-post
  * (sendOrderForCustomer and resolveEffectiveChannel, the editor's own rules).
- * A draft no way is open for (no email address, and the card's way cannot be
- * used) is left out with that reason, as is anything that is not a draft of a
- * faktura. The routes check every rule again at send.
  *
- * E-fakturor left this month are counted down as drafts take them, so a
+ * An unpaid faktura that was only marked sent (isInvoiceResendEligible: sent
+ * or overdue) goes the same way as it stands: by email as a copy, as the
+ * invoice page's "Mejla fakturan". It is never sent twice unasked: one
+ * Accounted already delivered, by any way, is left out as already sent; when
+ * that was an email and its way is still e-post the person may choose to
+ * send a copy again (resendable, the invoice page's "Skicka igen").
+ *
+ * An invoice no way is open for (no email address, and the card's way cannot
+ * be used) is left out with that reason, as is anything else. The routes
+ * check every rule again at send.
+ *
+ * E-fakturor left this month are counted down as invoices take them, so a
  * batch larger than what is left sends the rest the next way in the order,
  * as the editor would once the sends are used up.
  */
@@ -73,7 +102,8 @@ export function planBulkSend(
     const invoice = byId.get(id)
     if (!invoice) return { id, action: 'skip', reason: 'not_found', way: null }
     const documentType = invoice.document_type || 'invoice'
-    if (documentType !== 'invoice' || isCreditNoteDocument(invoice) || invoice.status !== 'draft') {
+    const isDraft = invoice.status === 'draft'
+    if (documentType !== 'invoice' || isCreditNoteDocument(invoice) || (!isDraft && !isInvoiceResendEligible(invoice))) {
       return { id, action: 'skip', reason: 'not_sendable', way: null }
     }
     const customer = invoice.customer
@@ -106,9 +136,22 @@ export function planBulkSend(
       sendOrderForCustomer(customer.invoice_send_way, company.sendOrder),
     )
     if (channel === 'manual') return { id, action: 'skip', reason: 'no_way', way: null }
+    if (!isDraft) {
+      const delivered = deliveredWay(invoice)
+      if (delivered) {
+        return {
+          id,
+          action: 'skip',
+          reason: 'already_sent',
+          way: delivered.way,
+          lastSentOn: delivered.lastSentOn,
+          resendable: delivered.way === 'email' && channel === 'email',
+        }
+      }
+    }
     if (channel === 'peppol' && peppol && peppol.remainingSends !== null) {
       peppol = { remainingSends: peppol.remainingSends - 1 }
     }
-    return { id, action: 'issue', way: channel }
+    return { id, action: isDraft ? 'issue' : 'deliver', way: channel }
   })
 }
