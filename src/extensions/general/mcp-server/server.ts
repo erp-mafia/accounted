@@ -4987,6 +4987,15 @@ export const YEAR_END_BLOCKER_KIND: Record<YearEndBlockerCode, string> = {
 }
 
 /**
+ * PERIOD_NOT_FOUND for a fiscal_period_id this company does not have. A bare
+ * Error here reached the agent as UNKNOWN_ERROR ("Något gick fel. Försök
+ * igen."), advice no retry can follow: only another period_id helps.
+ */
+function periodNotFound(): Error {
+  return codedRefusal('PERIOD_NOT_FOUND', 'Fiscal period not found in this company: gnubok_list_fiscal_periods lists its period_ids.')
+}
+
+/**
  * Wording fallback for a blocker whose code is not in YEAR_END_BLOCKER_KIND.
  * Kept so an unmapped or legacy English message still routes somewhere useful
  * instead of collapsing to 'other'.
@@ -5121,9 +5130,7 @@ async function resolveReportPeriod(
     .eq('company_id', companyId)
     .single()
 
-  if (!period) {
-    throw codedRefusal('PERIOD_NOT_FOUND', 'Fiscal period not found in this company: gnubok_list_fiscal_periods lists its period_ids.')
-  }
+  if (!period) throw periodNotFound()
   return period
 }
 
@@ -5515,7 +5522,7 @@ async function loadSalesOrderOrThrow(
   const res = await loadSalesOrder(supabase, companyId, orderId)
   if (!res.ok) {
     if ('code' in res && res.code === 'SALES_ORDER_NOT_FOUND') {
-      throw new Error('Sales order not found. Use gnubok_list_sales_orders to find valid IDs.')
+      throw codedRefusal('SALES_ORDER_NOT_FOUND', 'Sales order not found. Use gnubok_list_sales_orders to find valid IDs.')
     }
     throwSalesOrderFailure(res, 'Could not load sales order')
   }
@@ -14657,7 +14664,9 @@ export const tools: McpTool[] = [
         .in('id', limitedIds)
 
       if (txError) throw dbError(txError)
-      if (!transactions || transactions.length === 0) throw new Error('No transactions found')
+      if (!transactions || transactions.length === 0) {
+        throw codedRefusal('TX_CATEGORIZE_TX_NOT_FOUND', 'No transactions found in this company for transaction_ids: gnubok_list_uncategorized_transactions lists them.')
+      }
 
       // Fetch mapping rules
       const { data: mappingRules } = await supabase
@@ -18634,7 +18643,7 @@ export const tools: McpTool[] = [
         .eq('id', transactionId)
         .eq('company_id', companyId)
         .maybeSingle()
-      if (!row) throw new Error('Skattekonto-transaktionen hittades inte.')
+      if (!row) throw codedRefusal('NOT_FOUND', 'Skattekonto-transaktionen hittades inte.')
       const tx = row as SkattekontoStageRow
 
       // Same gates the commit path enforces (requireSettled batch booking),
@@ -23250,7 +23259,7 @@ export const tools: McpTool[] = [
         .eq('company_id', companyId)
         .maybeSingle()
       if (error) throw dbError(error)
-      if (!e) throw new Error('Employee not found')
+      if (!e) throw codedRefusal('EMPLOYEE_NOT_FOUND', 'Employee not found')
       // LLM context is a leak surface: personnummer is ALWAYS masked on MCP,
       // there is no full-value drill-in on this surface.
       return {
@@ -23366,7 +23375,7 @@ export const tools: McpTool[] = [
         .eq('company_id', companyId)
         .maybeSingle()
       if (error) throw dbError(error)
-      if (!sre) throw new Error('Employee not found in this salary run')
+      if (!sre) throw codedRefusal('SALARY_RUN_EMPLOYEE_NOT_FOUND', 'Employee not found in this salary run: gnubok_get_salary_run lists its employees.')
       const emp = sre.employee as { first_name: string; last_name: string; personnummer: string } | null
       const lineItems = ((sre.line_items ?? []) as Array<Record<string, unknown>>)
         .slice()
@@ -23463,7 +23472,10 @@ export const tools: McpTool[] = [
         to,
         absenceType: absence_type,
       })
-      if (!result.ok) throw new Error(result.code === 'EMPLOYEE_NOT_FOUND' ? 'Employee not found' : `Failed to list absence: ${result.code}`)
+      if (!result.ok) {
+        if (result.code === 'EMPLOYEE_NOT_FOUND') throw codedRefusal('EMPLOYEE_NOT_FOUND', 'Employee not found')
+        throw new Error(`Failed to list absence: ${result.code}`)
+      }
       const days = result.data.map(({ id, ...rest }) => ({ salary_absence_day_id: id, ...rest }))
       return { absence_days: days, count: days.length }
     },
@@ -24622,7 +24634,7 @@ export const tools: McpTool[] = [
         .eq('company_id', companyId)
         .single()
 
-      if (fetchError || !period) throw new Error('Fiscal period not found')
+      if (fetchError || !period) throw periodNotFound()
       if (period.is_closed) throw codedRefusal('PERIOD_ALREADY_CLOSED', 'Period is already closed')
       if (!period.locked_at) throw codedRefusal('PERIOD_NOT_LOCKED', 'Period must be locked before closing: call gnubok_lock_period first')
       if (!period.closing_entry_id) throw codedRefusal('YEAR_END_NOT_RUN', 'Year-end closing entry must exist before the period can be closed')
@@ -24680,7 +24692,7 @@ export const tools: McpTool[] = [
         .eq('company_id', companyId)
         .single()
 
-      if (fetchError || !period) throw new Error('Fiscal period not found')
+      if (fetchError || !period) throw periodNotFound()
       if (period.is_closed) throw codedRefusal('PERIOD_ALREADY_CLOSED', 'Period is already closed')
       if (period.locked_at) throw codedRefusal('PERIOD_LOCK_ALREADY_LOCKED', 'Period is already locked')
       // Same refusal lockPeriod applies at commit: refuse here, not at approval.
@@ -25069,7 +25081,7 @@ export const tools: McpTool[] = [
         .eq('company_id', companyId)
         .single()
 
-      if (!company) throw new Error('Company settings not found')
+      if (!company) throw codedRefusal('SIE_EXPORT_COMPANY_NOT_FOUND', 'Company settings not found')
 
       const sieContent = await generateSIEExport(supabase, companyId, {
         fiscal_period_id: fiscalPeriodId,
@@ -25845,7 +25857,7 @@ export const tools: McpTool[] = [
         .eq('id', fiscalPeriodId)
         .eq('company_id', companyId)
         .single()
-      if (periodErr || !period) throw new Error('Fiscal period not found')
+      if (periodErr || !period) throw periodNotFound()
 
       const generatedAt = new Date().toISOString()
 
@@ -26039,7 +26051,7 @@ export const tools: McpTool[] = [
         .eq('company_id', companyId)
         .single()
 
-      if (!period) throw new Error('Fiscal period not found')
+      if (!period) throw periodNotFound()
 
       const validation = await validateYearEndReadiness(supabase, companyId, userId, fiscalPeriodId)
 
@@ -26259,7 +26271,7 @@ export const tools: McpTool[] = [
           .maybeSingle(),
       ])
 
-      if (!period) throw new Error('Fiscal period not found')
+      if (!period) throw periodNotFound()
       if (period.is_closed || period.locked_at) {
         throw new Error('Räkenskapsperioden är stängd eller låst')
       }
@@ -26540,7 +26552,7 @@ export const tools: McpTool[] = [
         .select('id, name, period_start, period_end, is_closed, locked_at')
         .eq('id', fiscalPeriodId).eq('company_id', companyId).single()
 
-      if (!period) throw new Error('Fiscal period not found')
+      if (!period) throw periodNotFound()
       if (period.is_closed) throw codedRefusal('PERIOD_ALREADY_CLOSED', 'Period is already closed')
       // The closing entry posts INTO the period and the service locks it
       // itself (executeYearEndClosing step 7), so a lock taken beforehand
@@ -26901,7 +26913,7 @@ export const tools: McpTool[] = [
         .from('supplier_invoices')
         .select('id, arrival_number, supplier_invoice_number, invoice_date, total, total_sek, exchange_rate, currency, status, approved_at, supplier:suppliers(name)')
         .eq('id', id).eq('company_id', companyId).single()
-      if (!inv) throw new Error('Supplier invoice not found')
+      if (!inv) throw codedRefusal('SI_NOT_FOUND', 'Supplier invoice not found')
       // 'overdue' is approvable: the daily cron puts unbooked invoices there
       // just by aging (#1206). approved_at is the durable attest marker.
       if (!canApproveSupplierInvoice(inv)) {
@@ -27580,7 +27592,10 @@ export const tools: McpTool[] = [
           .eq('company_id', companyId)
           .single()
         if (custError || !customer) {
-          throw new Error('Customer not found: they may have been deleted. The draft cannot be edited without its customer.')
+          throw codedRefusal(
+            'INVOICE_CUSTOMER_NOT_FOUND',
+            'Customer not found: they may have been deleted. The draft cannot be edited without its customer.',
+          )
         }
         updateCustomer = customer
 
@@ -29718,7 +29733,7 @@ export const tools: McpTool[] = [
         .eq('id', fiscalPeriodId)
         .eq('company_id', companyId)
         .single()
-      if (!period) throw new Error('Fiscal period not found')
+      if (!period) throw periodNotFound()
       if (period.is_closed || period.closing_entry_id || period.locked_at) {
         throw new Error('Period is locked or closed')
       }
@@ -30558,7 +30573,12 @@ export const tools: McpTool[] = [
           .order('created_at', { ascending: true })
         if (batchError) throw new Error(`Failed to load batch: ${batchError.message}`)
         const batchOps = (members ?? []) as PendingOperation[]
-        if (batchOps.length === 0) throw new Error('Batch not found or nothing left to approve')
+        if (batchOps.length === 0) {
+          throw codedRefusal(
+            'NOT_FOUND',
+            `Batch not found or nothing left to approve: no pending operation has batch_id ${batchId}. List open ones with gnubok_list_pending_operations.`,
+          )
+        }
 
         const results: Array<Record<string, unknown>> = []
         let committed = 0
@@ -30809,7 +30829,7 @@ export const tools: McpTool[] = [
       // never stored as something the user did not say.
       const category = args.category === undefined ? undefined : args.category
       if (category !== undefined && !(PERSON_REJECTION_CATEGORIES as readonly unknown[]).includes(category)) {
-        throw new Error(`category must be one of: ${PERSON_REJECTION_CATEGORIES.join(', ')}`)
+        throw badArgument('category', `category must be one of: ${PERSON_REJECTION_CATEGORIES.join(', ')}`)
       }
 
       // The shared write (lib/pending-operations/reject.ts): a compare-and-set
@@ -31014,7 +31034,7 @@ export const tools: McpTool[] = [
         .maybeSingle()
 
       if (fetchError) throw new Error(`Failed to fetch inbox item: ${fetchError.message}`)
-      if (!item) throw new Error('Inbox item not found')
+      if (!item) throw codedRefusal('INBOX_ITEM_NOT_FOUND', 'Inbox item not found')
       // Explicit defense-in-depth tenant check (V4.5.1) alongside the .eq()
       // filter on the SELECT: surfaces a tampered service-role query
       // before it reaches the UPDATE.
