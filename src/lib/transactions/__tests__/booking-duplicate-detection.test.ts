@@ -8,6 +8,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import {
   balancesProveDistinctMovements,
+  type BalanceRow,
   detectBookedDuplicateTransaction,
   detectLedgerDuplicateVoucher,
   detectBookingDuplicate,
@@ -56,6 +57,8 @@ function txChain(data: TxRow[]) {
   c.neq = () => c
   c.gte = () => c
   c.lte = () => c
+  // The balance check's read of the rows of a day (balancesTellApart).
+  c.in = () => c
   c.order = () => c
   c.limit = () => Promise.resolve({ data, error: null })
   return c
@@ -1491,13 +1494,47 @@ describe('a bank-row verifikat whose link has not landed: detectLedgerDuplicateV
 // or none, and is still flagged.
 
 describe('balancesProveDistinctMovements', () => {
-  it('is true only when both rows carry a balance and the two differ', () => {
-    expect(balancesProveDistinctMovements({ balance_after: 10_000 }, { balance_after: 10_249 })).toBe(true)
-    expect(balancesProveDistinctMovements({ balance_after: '10249.00' }, { balance_after: 10_249 })).toBe(false)
-    expect(balancesProveDistinctMovements({ balance_after: 10_000.004 }, { balance_after: 10_000 })).toBe(false)
-    expect(balancesProveDistinctMovements({ balance_after: null }, { balance_after: 10_249 })).toBe(false)
-    expect(balancesProveDistinctMovements({}, { balance_after: 10_249 })).toBe(false)
-    expect(balancesProveDistinctMovements({ balance_after: 'n/a' }, { balance_after: 10_249 })).toBe(false)
+  const row = (id: string, balance: number | string | null, over: Partial<BalanceRow> = {}): BalanceRow => ({
+    id, date: '2026-11-20', cash_account_id: 'ca-bank', balance_after: balance, ...over,
+  })
+
+  it('is true only when both rows carry a balance after them alone and the two differ', () => {
+    const a = row('a', 10_000)
+    const b = row('b', 10_249)
+    expect(balancesProveDistinctMovements(a, b, [a, b])).toBe(true)
+    expect(balancesProveDistinctMovements(a, row('b', '10000.00'), [])).toBe(false)
+    expect(balancesProveDistinctMovements(a, row('b', 10_000.004), [])).toBe(false)
+    expect(balancesProveDistinctMovements(a, row('b', null), [])).toBe(false)
+    expect(balancesProveDistinctMovements(a, { id: 'b', date: '2026-11-20', cash_account_id: 'ca-bank' }, [])).toBe(false)
+    expect(balancesProveDistinctMovements(a, row('b', 'n/a'), [])).toBe(false)
+  })
+
+  it("never proves anything with a day's closing balance: another row of the day carries the same balance", () => {
+    const feedRow = row('feed', 10_000)
+    const fileRow = row('file', 10_249)
+    // Another booking of the feed's day, reported with the same day balance.
+    const dayMate = row('feed-2', 10_000)
+    expect(balancesProveDistinctMovements(feedRow, fileRow, [feedRow, fileRow, dayMate])).toBe(false)
+    expect(balancesProveDistinctMovements(fileRow, feedRow, [feedRow, fileRow, dayMate])).toBe(false)
+  })
+
+  it('reads the day across channels: the closing balance on the last row of a bank file counts', () => {
+    const feedRow = row('feed', 10_000)
+    const fileRow = row('file', 10_249)
+    const fileLastOfDay = row('file-last', '10000.00')
+    expect(balancesProveDistinctMovements(feedRow, fileRow, [fileLastOfDay])).toBe(false)
+  })
+
+  it('reads only the same account and day: an equal balance elsewhere proves nothing either way', () => {
+    const a = row('a', 10_000)
+    const b = row('b', 10_249)
+    const otherAccount = row('x', 10_000, { cash_account_id: 'ca-other' })
+    const otherDay = row('y', 10_000, { date: '2026-11-19' })
+    expect(balancesProveDistinctMovements(a, b, [otherAccount, otherDay])).toBe(true)
+  })
+
+  it('cannot judge a row without a cash account', () => {
+    expect(balancesProveDistinctMovements(row('a', 10_000, { cash_account_id: null }), row('b', 10_249), [])).toBe(false)
   })
 })
 
@@ -1573,6 +1610,52 @@ describe('bank balance: detectBookedDuplicateTransaction', () => {
     const result = await detectBookedDuplicateTransaction(supabase, COMPANY, cardTarget({ balance_after: undefined }))
     expect(result?.transaction_id).toBe('sib-card')
   })
+
+  // A bank feed that reports the day's closing balance on every row of the
+  // day, under a bank file of the same account with a balance per row: one
+  // booking carries two different balances there.
+  const dayBalanceFeed = { import_source: 'open_payments', bank_connection_id: 'bc-2', external_id: 'op_row_77' }
+  const fileCopy = (over: Partial<TxRow> = {}) =>
+    bookedCard({
+      import_source: 'csv_nordea_business', bank_connection_id: null, external_id: 'nordea_x', bank_file_import_id: 'file-1',
+      description: 'Kortköp BUTIK', balance_after: 10_249, ...over,
+    })
+
+  it("still flags the bank file's copy of a feed row that carries the day's closing balance", async () => {
+    // Another booking of the same day in the feed, with the same day balance.
+    const dayMate: TxRow = {
+      id: 'feed-2', date: '2026-11-20', amount: -1_000, description: 'Annan betalning', cash_account_id: 'ca-bank',
+      journal_entry_id: null, is_booked: false, ...dayBalanceFeed, external_id: 'op_row_78', balance_after: 10_000,
+    }
+    const supabase = makeSupabase([fileCopy(), dayMate])
+    const result = await detectBookedDuplicateTransaction(supabase, COMPANY, cardTarget(dayBalanceFeed))
+    expect(result?.transaction_id).toBe('sib-card')
+  })
+
+  it("still flags it when the feed's other rows of the day were dropped as the file's copies", async () => {
+    // The file's last row of the day carries the closing balance the feed row shows.
+    const fileLastOfDay: TxRow = {
+      id: 'file-last', date: '2026-11-20', amount: -1_000, description: 'Annan betalning', cash_account_id: 'ca-bank',
+      journal_entry_id: 'je-other', import_source: 'csv_nordea_business', bank_connection_id: null,
+      external_id: 'nordea_y', bank_file_import_id: 'file-1', balance_after: '10000.00',
+    }
+    const supabase = makeSupabase([fileCopy(), fileLastOfDay])
+    const result = await detectBookedDuplicateTransaction(supabase, COMPANY, cardTarget(dayBalanceFeed))
+    expect(result?.transaction_id).toBe('sib-card')
+  })
+
+  it("still flags a pair when the day's rows cannot be read: content decides as before", async () => {
+    const base = makeSupabase([bookedCard()]) as unknown as { from: (table: string) => Record<string, unknown> }
+    const supabase = {
+      from: (table: string) => {
+        const chain = base.from(table)
+        if (table === 'transactions') chain.in = () => { throw new Error('statement timeout') }
+        return chain
+      },
+    } as never
+    const result = await detectBookedDuplicateTransaction(supabase, COMPANY, cardTarget())
+    expect(result?.transaction_id).toBe('sib-card')
+  })
 })
 
 describe('bank balance: detectLedgerDuplicateVoucher', () => {
@@ -1612,6 +1695,21 @@ describe('bank balance: detectLedgerDuplicateVoucher', () => {
       ledgerAccount: '1930', lines: [cardLeg()], txLinks: [linkedCard({ balance_after: null })],
     })
     const result = await detectLedgerDuplicateVoucher(supabase, COMPANY, switchedTarget())
+    expect(result?.transaction_id).toBe('sib-card')
+  })
+
+  it("still returns the linked twin when this row's balance is the day's closing balance", async () => {
+    // The linked row is the bank file's copy with its own balance; the feed's
+    // other row of the day shares this row's balance.
+    const supabase = makeLedgerSupabase({
+      ledgerAccount: '1930', lines: [cardLeg()],
+      txLinks: [
+        linkedCard({ date: '2026-11-20', import_source: 'csv_nordea_business', bank_connection_id: null, external_id: 'nordea_x', balance_after: 10_249 }),
+        { id: 'feed-2', date: '2026-11-20', amount: -1_000, currency: 'SEK', cash_account_id: 'ca-bank', journal_entry_id: 'je-other', balance_after: 10_000 },
+      ],
+    })
+    const result = await detectLedgerDuplicateVoucher(supabase, COMPANY, switchedTarget())
+    expect(result?.journal_entry_id).toBe('je-card')
     expect(result?.transaction_id).toBe('sib-card')
   })
 })
