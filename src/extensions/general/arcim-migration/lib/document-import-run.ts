@@ -33,6 +33,10 @@
  * continues a run its tab left silent (document-import-continuation.ts), one
  * driver at a time: whoever answered the latest slice keeps driving, and the
  * other side takes over only once the run has stalled.
+ *
+ * The server also starts a run of its own when a register job finished and
+ * no run followed it (queuedDocumentImportRun): the first slice used to wait
+ * for a tab on the result step, and a closed tab meant no run at all.
  */
 
 import type { ExtensionSettings } from '@/lib/extensions/types'
@@ -385,6 +389,60 @@ export function documentImportRunStillCurrent(
   )
 }
 
+/**
+ * A run the server queued after a register job (queuedDocumentImportRun) and
+ * no slice has answered yet: it starts at the top. Only the server's own
+ * queued run has neither a cursor nor a count while unfinished: a slice that
+ * answered stores its count, and its cursor unless it reached the end.
+ */
+function awaitingFirstSlice(summary: DocumentImportRunSummary): boolean {
+  return summary.driver === 'server' && !summary.complete && summary.nextCursor === null && summary.scanned === 0
+}
+
+/**
+ * The run the server starts on its own for a register job that finished with
+ * no underlag run after it (document-import-continuation.ts): nothing counted
+ * yet, no cursor, driven by the server, on the job's connection. The
+ * server's continuation takes it like any run it drives.
+ */
+export function queuedDocumentImportRun(provider: string, consentId: string, at: string): DocumentImportRunSummary {
+  return {
+    provider,
+    startedAt: at,
+    updatedAt: at,
+    complete: false,
+    total: 0,
+    scanned: 0,
+    linked: 0,
+    skipped: 0,
+    unmatched: 0,
+    failed: 0,
+    locked: 0,
+    lockedPeriods: [],
+    unmatchedSamples: [],
+    unreachableSources: [],
+    nextCursor: null,
+    needsReconnect: false,
+    driver: 'server',
+    consentId,
+  }
+}
+
+/**
+ * Whether the server starts a run for a register job that finished, given the
+ * run the company keeps: none was ever kept, or the kept one finished and
+ * started before the job did, so it could not see what the job brought in.
+ * An unfinished run belongs to its driver or the continuation, and one that
+ * waits for a reconnect to a person.
+ */
+export function documentImportServerMayStart(
+  kept: DocumentImportRunSummary | null,
+  job: { created_at: string },
+): boolean {
+  if (!kept) return true
+  return kept.complete && Date.parse(kept.startedAt) < Date.parse(job.created_at)
+}
+
 const leaseHeld = (summary: DocumentImportRunSummary, now: number) =>
   summary.lease !== undefined && Date.parse(summary.lease.until) > now
 
@@ -395,8 +453,7 @@ function serverMayContinue(summary: DocumentImportRunSummary, now: number): bool
   return (
     !summary.complete &&
     summary.needsReconnect !== true &&
-    typeof summary.nextCursor === 'string' &&
-    summary.nextCursor.length > 0 &&
+    ((typeof summary.nextCursor === 'string' && summary.nextCursor.length > 0) || awaitingFirstSlice(summary)) &&
     silentFor(summary, now) <= DOCUMENT_IMPORT_SERVER_WINDOW_MS &&
     (summary.serverFailures ?? 0) < DOCUMENT_IMPORT_SERVER_MAX_FAILURES
   )

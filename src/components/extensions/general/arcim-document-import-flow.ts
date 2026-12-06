@@ -988,6 +988,12 @@ export type DocumentImportRunNote =
    * "Hämta underlag" moves it.
    */
   | { kind: 'running' | 'resuming' | 'stopped'; date: string; scanned: number; total: number }
+  /**
+   * A run the server started on its own after a register job, moving or
+   * about to, before its first slice counted anything: there is no "x of y"
+   * to show yet.
+   */
+  | { kind: 'queued'; date: string }
   /** The provider refused the connection: nothing moves until it is reconnected (B11). */
   | { kind: 'reconnect'; date: string; provider: string }
 
@@ -1005,6 +1011,7 @@ export function documentImportRunNote(
     // An older server sends no continuesOnServer: such a run only moves again
     // when someone starts it.
     const kind = !run.stalled ? 'running' : run.continuesOnServer === true ? 'resuming' : 'stopped'
+    if (kind !== 'stopped' && run.scanned === 0 && run.total === 0) return { kind: 'queued', date: run.updatedAt }
     return { kind, date: run.updatedAt, scanned: run.scanned, total: run.total }
   }
   return {
