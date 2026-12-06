@@ -15303,6 +15303,7 @@
     "bank_export_skandia": "Logga in → Konton → Transaktioner → Exportera (CSV)",
     "bank_export_lunar": "Logga in → Konto → Transaktioner → Exportera (CSV)",
     "bank_export_northmill": "Logga in → Konto → Kontoutdrag → Ladda ner (CSV)",
+    "bank_export_avanza": "Logga in → Min ekonomi → Konto → Se historiska transaktioner → Exportera transaktioner",
     "bank_export_lansforsakringar": "Transaktionerna som CSV, eller kontoutdragen som Excel-filer (.xls), en fil per månad.",
     "bank_export_mynt": "Logga in → Bokföring & Export → Redo för Export → lägg utläggen i en rapport → ladda ner rapporten (CSV eller Excel)",
     "bank_export_paypal": "Logga in på paypal.com → Rapporter → Aktivitetsrapport (Activity download) → Alla transaktioner, CSV → ladda ner. Alla valutor kommer i samma fil.",

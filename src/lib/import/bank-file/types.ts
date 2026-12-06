@@ -105,6 +105,7 @@ export type BankFileFormatId =
   | 'skandia'
   | 'lunar'
   | 'northmill'
+  | 'avanza'
   | 'wise'
   | 'wise_statement'
   | 'mynt'
