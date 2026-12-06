@@ -502,6 +502,8 @@ describe('a run nobody started, after a register job finished', () => {
     ledger?: { imported_at: string | null; created_at: string } | null
     /** Another writer queues the row between the read and the insert. */
     insertLoses?: boolean
+    /** The finished jobs the read returns, newest first; two settled jobs by default. */
+    jobs?: Array<typeof JOB & { updated_at: string }>
   }
 
   const JOB = {
@@ -520,13 +522,15 @@ describe('a run nobody started, after a register job finished', () => {
   function startDatabase(setup: StartSetup = {}) {
     let version = 0
     const stamp = () => `2026-11-01T12:00:00.${String(++version).padStart(6, '0')}+00:00`
-    const job = { ...JOB, created_at: iso(clock - 40 * MINUTE) }
+    const job = { ...JOB, created_at: iso(clock - 40 * MINUTE), updated_at: iso(clock - 30 * MINUTE) }
     let row: { id: string; company_id: string; user_id: string; value: unknown; updated_at: string } | null =
       setup.kept ? { id: 'row-1', company_id: 'company-1', user_id: 'user-old', value: setup.kept, updated_at: stamp() } : null
     const writes: DocumentImportRunSummary[] = []
 
     const mock = createTableMockSupabase({
-      migration_jobs: { data: [job, { ...job, created_at: iso(clock - 90 * MINUTE) }] },
+      migration_jobs: {
+        data: setup.jobs ?? [job, { ...job, created_at: iso(clock - 90 * MINUTE), updated_at: iso(clock - 80 * MINUTE) }],
+      },
       extension_data: (chain) => {
         const method = (name: string) => chain.find((call) => call.method === name)
         const update = method('update')
@@ -615,8 +619,24 @@ describe('a run nobody started, after a register job finished', () => {
     expect(db.mock.findCalls('migration_jobs', 'eq')).toEqual([['phase', 'completed']])
     expect(db.mock.findCall('migration_jobs', 'in')).toEqual(['provider', ['fortnox', 'bokio', 'visma']])
     expect(db.mock.findCall('migration_jobs', 'gte')).toEqual(['updated_at', iso(clock - 14 * 24 * 60 * MINUTE)])
-    expect(db.mock.findCall('migration_jobs', 'lte')).toEqual(['updated_at', iso(clock - 10 * MINUTE)])
+    expect(db.mock.findCall('migration_jobs', 'lte')).toBeUndefined()
     expect(db.mock.findCall('migration_jobs', 'order')).toEqual(['updated_at', { ascending: false }])
+  })
+
+  it('leaves a company to the tab while its latest job is fresh, even when an older job had no run', async () => {
+    const db = startDatabase({
+      jobs: [
+        { ...JOB, consent_id: 'consent-new', created_at: iso(clock - 8 * MINUTE), updated_at: iso(clock - 3 * MINUTE) },
+        { ...JOB, created_at: iso(clock - 2 * 24 * 60 * MINUTE), updated_at: iso(clock - 2 * 24 * 60 * MINUTE + 20 * MINUTE) },
+      ],
+    })
+    const importDocuments = vi.fn()
+
+    const outcome = await start(db, importDocuments)
+
+    expect(importDocuments).not.toHaveBeenCalled()
+    expect(db.writes).toHaveLength(0)
+    expect(outcome.started).toBe(0)
   })
 
   it('starts nothing where a run was kept after the job began', async () => {

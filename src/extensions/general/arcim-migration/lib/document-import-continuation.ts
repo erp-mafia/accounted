@@ -120,6 +120,7 @@ interface FinishedJob {
   consent_id: string | null
   provider: string
   created_at: string
+  updated_at: string
 }
 
 export interface DocumentImportContinuationResult {
@@ -324,19 +325,26 @@ async function startQueuedRuns(worker: Worker): Promise<void> {
   const { supabase, deadline, now } = worker
   const { data, error } = await supabase
     .from('migration_jobs')
-    .select('company_id, user_id, consent_id, provider, created_at')
+    .select('company_id, user_id, consent_id, provider, created_at, updated_at')
     .eq('phase', 'completed')
     .in('provider', [...UNDERLAG_IMPORT_PROVIDERS])
     .gte('updated_at', iso(now() - DOCUMENT_IMPORT_SERVER_WINDOW_MS))
-    .lte('updated_at', iso(now() - DOCUMENT_IMPORT_RUN_STALL_MS))
     .order('updated_at', { ascending: false })
     .limit(START_JOB_LIMIT)
   if (error) throw new Error(`finished register jobs could not be listed: ${error.message}`)
 
   // The latest finished job per company: an earlier one asks for nothing more.
+  // A company whose latest job finished under DOCUMENT_IMPORT_RUN_STALL_MS ago
+  // is left to the member's tab for now, even when an older job had no run:
+  // a start on the older job would take the company's one run row.
+  const settledBefore = now() - DOCUMENT_IMPORT_RUN_STALL_MS
+  const seen = new Set<string>()
   const latest = new Map<string, FinishedJob>()
   for (const job of (data ?? []) as FinishedJob[]) {
-    if (!latest.has(job.company_id)) latest.set(job.company_id, job)
+    if (seen.has(job.company_id)) continue
+    seen.add(job.company_id)
+    if (Date.parse(job.updated_at) > settledBefore) continue
+    latest.set(job.company_id, job)
   }
   if (latest.size === 0) return
 
