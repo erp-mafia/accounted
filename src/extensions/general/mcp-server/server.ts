@@ -28156,8 +28156,8 @@ export const tools: McpTool[] = [
       // A 0xxx account with amounts gets a mapping row to fill in: left out,
       // the list this returns was refused at staging for an account the
       // agent was never shown.
-      const { sieAccountsOfferedForMapping } = await import('@/lib/import/sie-amounts-without-target')
-      const bookkeepingAccounts = sieAccountsOfferedForMapping(parsed.accounts, [parsed])
+      const { sieAccountsCarryingAnyAmount, sieAccountsOfferedForMapping } = await import('@/lib/import/sie-amounts-without-target')
+      const bookkeepingAccounts = sieAccountsOfferedForMapping(parsed.accounts, sieAccountsCarryingAnyAmount(parsed))
       const storedMappings = await loadMappings(supabase, companyId)
       // The dashboard upload's own decision (#3312), so the mappings an agent
       // passes on to gnubok_import_sie are the ones the job accepts: class 9
