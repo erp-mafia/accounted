@@ -319,6 +319,21 @@ async function buildBjornLundenActivationUrl(
 }
 
 /**
+ * The connection a request names is gone. getConsent refuses a deleted or
+ * foreign one with ConsentNotFoundError; resolveConsent, which reads the
+ * tokens, throws a plain `{ status: 404, message: 'Consent not found' }` for a
+ * row that vanished after that check (a disconnect in another tab). Either
+ * way the answer is PROVIDER_CONSENT_NOT_FOUND, never a 5xx: the page retries
+ * a 5xx, and no retry brings a deleted connection back.
+ */
+function isConsentGone(error: unknown): boolean {
+  if (error instanceof ConsentNotFoundError) return true
+  if (typeof error !== 'object' || error === null || error instanceof Error) return false
+  const { status, message } = error as { status?: unknown; message?: unknown }
+  return status === 404 && message === 'Consent not found'
+}
+
+/**
  * Answer a failed provider call with its classified code, falling back to the
  * caller's own code when the failure is not provider-shaped.
  *
@@ -329,6 +344,7 @@ async function buildBjornLundenActivationUrl(
  * through entryFor() to INTERNAL_ERROR and answer 500.
  */
 function providerFailureResponse(error: unknown, fallbackCode: string): NextResponse {
+  if (isConsentGone(error)) return errorResponseFromCode('PROVIDER_CONSENT_NOT_FOUND', moduleLog)
   const classified = classifyProviderError(error)
   const ctx = {
     details: {
@@ -2431,6 +2447,10 @@ export const arcimMigrationExtension: Extension = {
           if (error instanceof ProviderCallError) {
             log.warn('arcim import-documents could not refresh the connection', { code: error.code, cursor })
             return providerFailureResponse(error, 'PROVIDER_IMPORT_DOCUMENTS_FAILED')
+          }
+          if (isConsentGone(error)) {
+            log.warn('arcim import-documents stopped: the connection no longer exists', { cursor })
+            return errorResponseFromCode('PROVIDER_CONSENT_NOT_FOUND', moduleLog, { details: { consentId } })
           }
           // "400 Bad Request" alone told us nothing when a live Fortnox
           // discovery failed (2026-08-20): keep status, Fortnox's own

@@ -783,6 +783,24 @@ describe('POST /import-documents stops once on a refused connection (B11)', () =
     expect(set).not.toHaveBeenCalled()
   })
 
+  // Seen in production: the tab's connection was deleted while its slice
+  // started, resolveConsent threw its plain 404, and the slice answered a 500
+  // that the page retried three times before it gave up.
+  it('answers a connection that no longer exists with PROVIDER_CONSENT_NOT_FOUND, not a 5xx the page retries', async () => {
+    ;(importProviderDocuments as Mock).mockRejectedValue({ status: 404, message: 'Consent not found' })
+    const { ctx, set, log } = contextWithRun()
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(
+      await handler(slice('file-1200'), ctx),
+    )
+
+    expect(status).toBe(404)
+    expect(body.error.code).toBe('PROVIDER_CONSENT_NOT_FOUND')
+    expect(set).not.toHaveBeenCalled()
+    expect(log.warn).toHaveBeenCalledTimes(1)
+    expect(log.error).not.toHaveBeenCalled()
+  })
+
   it('answers a refresh the provider failed transiently with a 5xx the page retries, the run untouched', async () => {
     ;(importProviderDocuments as Mock).mockRejectedValue(
       new ProviderCallError('PROVIDER_UPSTREAM_ERROR', 'fortnox', 'refresh 503', { status: 503 }),
