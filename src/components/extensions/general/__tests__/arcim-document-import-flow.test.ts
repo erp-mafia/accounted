@@ -953,6 +953,15 @@ describe('the latest run under its connection (crm#1410)', () => {
     expect(documentImportRunNote({ ...silent, stalled: false, continuesOnServer: true })).toMatchObject({ kind: 'running' })
   })
 
+  it('says a run the server started after a register job is under way before it counted anything', () => {
+    const queued = { ...run, complete: false, scanned: 0, total: 0, linked: 0, skipped: 0, unmatched: 0, locked: 0, nextCursor: null, driver: 'server' as const }
+
+    expect(documentImportRunNote(queued)).toEqual({ kind: 'queued', date: '2026-10-22T09:20:11Z' })
+    expect(documentImportRunNote({ ...queued, stalled: true, continuesOnServer: true })).toMatchObject({ kind: 'queued' })
+    // One the server gave up on says so, like any other.
+    expect(documentImportRunNote({ ...queued, stalled: true, continuesOnServer: false })).toMatchObject({ kind: 'stopped' })
+  })
+
   it('says a run the provider refused waits for a reconnect, before calling it stopped (B11)', () => {
     const refused = { ...run, complete: false, scanned: 1200, total: 4610, nextCursor: 'file-1200', needsReconnect: true }
 

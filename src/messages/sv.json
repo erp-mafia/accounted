@@ -11294,6 +11294,7 @@
     "ext_arcim_documents_last_run_unreachable_customer_invoices": "kundfakturor som PDF",
     "ext_arcim_documents_last_run_unreachable_voucher_files": "underlag på verifikat och leverantörsfakturor",
     "ext_arcim_documents_last_run_running": "Hämtning av underlag pågår: {scanned} av {total}.",
+    "ext_arcim_documents_last_run_queued": "Underlagen hämtas av sig själv, du behöver inte göra något.",
     "ext_arcim_documents_last_run_resuming": "Hämtningen av underlag fortsätter strax av sig själv: {scanned} av {total} hittills.",
     "ext_arcim_documents_last_run_stopped": "Hämtningen av underlag stannade {date} vid {scanned} av {total}. Hämta underlag igen, det som redan kopplats hoppas över.",
     "ext_arcim_documents_last_run_reconnect": "Hämtningen av underlag stannade {date}: {provider} behöver kopplas igen. Det som redan kopplats ligger kvar och hoppas över när du hämtar igen.",
