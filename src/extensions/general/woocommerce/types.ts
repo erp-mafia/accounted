@@ -178,6 +178,8 @@ export interface WooOrder {
     shipping_tax_total: string
   }>
   shipping_lines?: Array<{
+    /** The shipping method: flat_rate, free_shipping, local_pickup, pickup_location, or a plugin's own. */
+    method_id?: string
     method_title?: string
     total: string
     total_tax: string

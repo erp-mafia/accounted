@@ -421,7 +421,10 @@ function addressCountry(value: unknown): string | null {
  * on it ships, or the store sends it to the billing address (a store with
  * shipping turned off collects no other), so it takes the billing country.
  * An order with a shipping line but no shipping address (a local pickup)
- * stays null rather than guessed. Refund rows take their order's.
+ * stays null rather than guessed. So does an order whose every shipping line
+ * is WooCommerce's own pickup method: the classic checkout copies the billing
+ * address into the shipping fields, so that address is not where the goods
+ * go. Refund rows take their order's.
  *
  * WooCommerce does not say per line whether it ships, so ships_nothing is
  * not stored and a rule's goods account books these orders.
@@ -429,11 +432,20 @@ function addressCountry(value: unknown): string | null {
 export function orderCountryOf(
   order: Pick<WooOrder, 'billing' | 'shipping' | 'shipping_lines'>,
 ): string | null {
+  const lines = order.shipping_lines ?? []
+  const pickup = lines.length > 0 && lines.every((line) => isPickupMethod(line.method_id))
   return taxedCountryOf({
-    destination: addressCountry(order.shipping?.country),
+    destination: pickup ? null : addressCountry(order.shipping?.country),
     billing: addressCountry(order.billing?.country),
-    withoutShipping: (order.shipping_lines ?? []).length === 0,
+    withoutShipping: lines.length === 0,
   })
+}
+
+/** WooCommerce's pickup methods: the legacy shipping method and the checkout block's. */
+const PICKUP_METHOD_IDS: readonly string[] = ['local_pickup', 'pickup_location']
+
+function isPickupMethod(methodId: unknown): boolean {
+  return typeof methodId === 'string' && PICKUP_METHOD_IDS.includes(methodId.trim().toLowerCase())
 }
 
 /** Sum of refund totals (positive) reported inline on the order. */
