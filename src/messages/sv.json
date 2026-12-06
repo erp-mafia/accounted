@@ -17600,6 +17600,7 @@
     "tok_token": "API-nyckel från {provider}",
     "tok_connect": "Anslut",
     "provider_title": "Hämtar från det gamla systemet",
+    "provider_title_stopped": "Importen stannade",
     "provider_sub": "Logga in hos leverantören så flyttar vi verifikat, kunder, leverantörer och fakturor.",
     "provider_generic": "leverantören",
     "provider_failed": "Anslutningen misslyckades.",

@@ -17600,6 +17600,7 @@
     "tok_token": "API key from {provider}",
     "tok_connect": "Connect",
     "provider_title": "Fetching from the old system",
+    "provider_title_stopped": "The import stopped",
     "provider_sub": "Log in at the provider and we move vouchers, customers, suppliers and invoices.",
     "provider_generic": "the provider",
     "provider_failed": "The connection failed.",
