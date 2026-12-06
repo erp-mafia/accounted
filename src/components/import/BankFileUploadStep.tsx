@@ -34,6 +34,7 @@ const FORMAT_NAMES: Record<string, string> = {
   skandia: 'Skandia',
   lunar: 'Lunar',
   northmill: 'Northmill',
+  avanza: 'Avanza',
   wise: 'Wise',
   mynt: 'Mynt',
   paypal: 'PayPal',
@@ -56,6 +57,7 @@ const EXPORT_PATH_KEYS: Partial<Record<BankFileFormatId, string>> = {
   skandia: 'bank_export_skandia',
   lunar: 'bank_export_lunar',
   northmill: 'bank_export_northmill',
+  avanza: 'bank_export_avanza',
   mynt: 'bank_export_mynt',
   paypal: 'bank_export_paypal',
   pleo: 'bank_export_pleo',
@@ -145,6 +147,7 @@ export default function BankFileUploadStep({
                   <SelectItem value="skandia">Skandia</SelectItem>
                   <SelectItem value="lunar">Lunar</SelectItem>
                   <SelectItem value="northmill">Northmill</SelectItem>
+                  <SelectItem value="avanza">Avanza</SelectItem>
                   <SelectItem value="wise">Wise</SelectItem>
                   <SelectItem value="wise_statement">{t('bank_format_wise_statement')}</SelectItem>
                   <SelectItem value="mynt">Mynt</SelectItem>
