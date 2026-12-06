@@ -764,6 +764,30 @@ describe('POST /api/invoices/[id]/peppol/send', () => {
     expect(seen?.withoutReview).toBe(withoutReview)
   })
 
+  it("refuses an invoice issued elsewhere when the list planned to issue a draft (draft_only), transmitting nothing", async () => {
+    const transport = makeTransport()
+    unregister = registerPeppolTransport(transport)
+    realCompany()
+    grantAccess()
+    stageInvoice({ status: 'sent' })
+
+    const response = await POST(
+      createMockRequest(`/api/invoices/${INVOICE_ID}/peppol/send`, {
+        method: 'POST',
+        body: { review_shown: false, draft_only: true },
+      }),
+      createMockRouteParams({ id: INVOICE_ID }),
+    )
+    const body = await response.json()
+
+    expect(response.status).toBe(409)
+    expect(body.error.code).toBe('INVOICE_ALREADY_SENT')
+    expect(transport.lookupRecipient).not.toHaveBeenCalled()
+    expect(transport.submit).not.toHaveBeenCalled()
+    expect(markSentMock).not.toHaveBeenCalled()
+    expect(findStageArgs()).toBeUndefined()
+  })
+
   it('returns 400 for a body other than the optional review flag, before anything is read', async () => {
     const response = await POST(
       createMockRequest(`/api/invoices/${INVOICE_ID}/peppol/send`, { method: 'POST', body: { review_shown: 'no' } }),

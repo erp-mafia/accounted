@@ -203,6 +203,16 @@ describe('sendInvoiceToDigitalMailbox', () => {
     expect(dispatches[0]).toMatchObject({ provider: 'kivra', invoice_id: 'inv-1', status: 'sent', provider_ref: 'content-1', recipient_kind: 'company' })
   })
 
+  it("refuses an invoice issued elsewhere when the caller planned to issue a draft (the list's send), sending nothing", async () => {
+    sender.isReachable.mockResolvedValue(true)
+    invoiceRow = { ...invoiceRow, status: 'sent', invoice_number: '1042' }
+    const outcome = await sendInvoiceToDigitalMailbox(ctx(), 'inv-1', 'kivra', { draftOnly: true })
+    expect(outcome).toEqual({ ok: false, code: 'INVOICE_ALREADY_SENT', details: { currentStatus: 'sent' } })
+    expect(issueAndBookInvoice).not.toHaveBeenCalled()
+    expect(sender.sendInvoice).not.toHaveBeenCalled()
+    expect(dispatches).toEqual([])
+  })
+
   it('keeps the issue and logs a failed dispatch when the delivery fails', async () => {
     sender.isReachable.mockResolvedValue(true)
     sender.sendInvoice.mockRejectedValue(new Error('provider down'))

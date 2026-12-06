@@ -958,11 +958,13 @@ export default function InvoicesPage() {
   // draft of a faktura, or an unpaid one, which may have been only marked
   // sent. The way each goes, and whether one already went out, is the send
   // plan's answer (GET /api/invoices/send-plan); this only says which rows
-  // offer it.
+  // offer it. The invoicing role reaches the email send of a draft only
+  // (lib/auth/invoicer-role.ts), so it is offered drafts only.
   const isListSendable = (invoice: ListInvoice): boolean => {
     if (!canEmail) return false
     const docType = invoice.document_type || 'invoice'
     if (docType !== 'invoice' || isCreditNoteDocument(invoice)) return false
+    if (isInvoicer) return invoice.status === 'draft'
     return ['draft', 'sent', 'overdue'].includes(invoice.status)
   }
 

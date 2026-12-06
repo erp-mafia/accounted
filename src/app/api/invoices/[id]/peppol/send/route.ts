@@ -18,9 +18,11 @@ const paramsSchema = z.object({ id: z.uuid() })
 /**
  * Optional body. review_shown false: sent from the invoice list, which shows
  * no booking, so a draft's booking a booking review rule matches is refused,
- * not stamped as reviewed (as POST /api/invoices/[id]/send).
+ * not stamped as reviewed (as POST /api/invoices/[id]/send). draft_only true:
+ * the list planned to issue a draft, so one issued meanwhile elsewhere answers
+ * INVOICE_ALREADY_SENT instead of going out a second time.
  */
-const bodySchema = z.object({ review_shown: z.boolean().optional() })
+const bodySchema = z.object({ review_shown: z.boolean().optional(), draft_only: z.boolean().optional() })
 
 function summaryPayload(delivery: PeppolDeliverySummary) {
   return {
@@ -74,7 +76,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       sendInvoiceViaPeppol(
         { supabase, companyId, userId: user.id, log },
         parsedParams.data.id,
-        { service: createServiceClient(), stageAsSession: true },
+        { service: createServiceClient(), stageAsSession: true, draftOnly: parsedBody.data.draft_only === true },
       )
     const actor = getActor()
     const outcome =

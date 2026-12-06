@@ -78,10 +78,18 @@ type RowOutcome =
 
 type Plan = { state: 'loading' } | { state: 'failed'; message: string | null } | { state: 'ready'; steps: BulkSendStep[] }
 
+/**
+ * The plan, a slice of ids at a time. Each slice is told how many e-fakturor
+ * the slices before it planned, so the month's sends left are counted down
+ * across the whole batch.
+ */
 async function readPlan(ids: readonly string[]): Promise<{ ok: true; steps: BulkSendStep[] } | { ok: false; body: unknown; status: number }> {
   const steps: BulkSendStep[] = []
   for (const slice of chunk([...ids], BULK_SEND_PLAN_MAX_IDS)) {
-    const response = await fetch(`/api/invoices/send-plan?ids=${slice.map(encodeURIComponent).join(',')}`)
+    const peppolPlanned = steps.filter((step) => step.action !== 'skip' && step.way === 'peppol').length
+    const response = await fetch(
+      `/api/invoices/send-plan?ids=${slice.map(encodeURIComponent).join(',')}&peppol_planned=${peppolPlanned}`,
+    )
     const body: unknown = await response.json().catch(() => null)
     if (!response.ok) return { ok: false, body, status: response.status }
     const sliceSteps = (body as { data?: { steps?: unknown } } | null)?.data?.steps

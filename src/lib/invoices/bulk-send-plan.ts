@@ -28,6 +28,20 @@ export interface BulkSendCompanyFacts {
   mailboxProviders: readonly MailboxChannel[]
   /** company_settings.invoice_send_order as stored. */
   sendOrder: unknown
+  /**
+   * The person may send an invoice that is already issued: their role reaches
+   * the routes that do. False plans drafts only (the invoicing role).
+   */
+  sendsIssued: boolean
+}
+
+export interface BulkSendPlanOptions {
+  /**
+   * E-fakturor an earlier part of the same batch already planned: a batch is
+   * planned a slice of ids at a time, and the month's sends left are counted
+   * down across all of it.
+   */
+  peppolPlanned?: number
 }
 
 /** One ticked invoice, as the plan reads it. */
@@ -94,16 +108,24 @@ export function planBulkSend(
   ids: readonly string[],
   invoices: readonly BulkSendInvoiceFacts[],
   company: BulkSendCompanyFacts,
+  options: BulkSendPlanOptions = {},
 ): BulkSendStep[] {
   const byId = new Map(invoices.map((invoice) => [invoice.id, invoice]))
-  let peppol: PeppolSending | null = company.peppol ? { ...company.peppol } : null
+  const planned = Math.max(0, options.peppolPlanned ?? 0)
+  let peppol: PeppolSending | null = company.peppol
+    ? { remainingSends: company.peppol.remainingSends === null ? null : Math.max(0, company.peppol.remainingSends - planned) }
+    : null
 
   return ids.map((id): BulkSendStep => {
     const invoice = byId.get(id)
     if (!invoice) return { id, action: 'skip', reason: 'not_found', way: null }
     const documentType = invoice.document_type || 'invoice'
     const isDraft = invoice.status === 'draft'
-    if (documentType !== 'invoice' || isCreditNoteDocument(invoice) || (!isDraft && !isInvoiceResendEligible(invoice))) {
+    if (
+      documentType !== 'invoice' ||
+      isCreditNoteDocument(invoice) ||
+      (!isDraft && (!company.sendsIssued || !isInvoiceResendEligible(invoice)))
+    ) {
       return { id, action: 'skip', reason: 'not_sendable', way: null }
     }
     const customer = invoice.customer

@@ -13,8 +13,14 @@ export const maxDuration = 60
 
 // review_shown false: sent from the invoice list, which shows no booking, so
 // a draft's booking a booking review rule matches is refused, not stamped as
-// reviewed (as POST /api/invoices/[id]/send).
-const Body = z.object({ provider: z.enum(['kivra', 'billo']), review_shown: z.boolean().optional() })
+// reviewed (as POST /api/invoices/[id]/send). draft_only true: the list
+// planned to issue a draft, so one issued meanwhile elsewhere answers
+// INVOICE_ALREADY_SENT instead of going out a second time.
+const Body = z.object({
+  provider: z.enum(['kivra', 'billo']),
+  review_shown: z.boolean().optional(),
+  draft_only: z.boolean().optional(),
+})
 
 /**
  * POST /api/invoices/{id}/digital-mailbox/send { provider }: send the
@@ -44,6 +50,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
         { supabase, service: createServiceClient(), companyId, userId: user.id, log },
         id,
         body.data.provider,
+        { draftOnly: body.data.draft_only === true },
       )
     const actor = getActor()
     const outcome =

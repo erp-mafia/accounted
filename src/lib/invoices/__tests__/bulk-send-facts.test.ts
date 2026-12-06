@@ -46,40 +46,56 @@ describe('loadBulkSendCompanyFacts', () => {
 
   it('reads what the editor picks its channel from: email, e-faktura sends left, the active mailboxes, the order', async () => {
     const { supabase } = settings()
-    const facts = await loadBulkSendCompanyFacts({ supabase, service, companyId: 'company-1', log })
+    const facts = await loadBulkSendCompanyFacts({ supabase, service, companyId: 'company-1', role: 'owner', log })
     expect(facts).toEqual({
       canEmail: true,
       isSandbox: false,
       peppol: { remainingSends: 12 },
       mailboxProviders: ['kivra'],
       sendOrder: ['peppol', 'email'],
+      sendsIssued: true,
     })
+  })
+
+  it('offers the invoicing role only the ways its routes reach: e-post for its drafts, nothing issued', async () => {
+    const { supabase } = settings()
+    const facts = await loadBulkSendCompanyFacts({ supabase, service, companyId: 'company-1', role: 'invoicer', log })
+    expect(facts).toEqual({
+      canEmail: true,
+      isSandbox: false,
+      peppol: null,
+      mailboxProviders: [],
+      sendOrder: ['peppol', 'email'],
+      sendsIssued: false,
+    })
+    expect(permission).not.toHaveBeenCalled()
+    expect(connections).not.toHaveBeenCalled()
   })
 
   it('sends nothing out from the sandbox', async () => {
     isSandbox.mockResolvedValue(true)
     const { supabase } = settings()
-    const facts = await loadBulkSendCompanyFacts({ supabase, service, companyId: 'company-1', log })
+    const facts = await loadBulkSendCompanyFacts({ supabase, service, companyId: 'company-1', role: 'owner', log })
     expect(facts).toMatchObject({ canEmail: false, isSandbox: true, peppol: null, mailboxProviders: [] })
     expect(permission).not.toHaveBeenCalled()
   })
 
   it('reads a used-up cap as no sends left, and no access or no access point as no e-faktura', async () => {
     permission.mockResolvedValue({ ok: false, code: 'PEPPOL_SEND_LIMIT_REACHED' })
-    expect((await loadBulkSendCompanyFacts({ supabase: settings().supabase, service, companyId: 'company-1', log })).peppol).toEqual({
+    expect((await loadBulkSendCompanyFacts({ supabase: settings().supabase, service, companyId: 'company-1', role: 'owner', log })).peppol).toEqual({
       remainingSends: 0,
     })
     permission.mockResolvedValue({ ok: false, code: 'PEPPOL_ACCESS_REQUIRED' })
-    expect((await loadBulkSendCompanyFacts({ supabase: settings().supabase, service, companyId: 'company-1', log })).peppol).toBeNull()
+    expect((await loadBulkSendCompanyFacts({ supabase: settings().supabase, service, companyId: 'company-1', role: 'owner', log })).peppol).toBeNull()
     transport.mockResolvedValue({ available: false, provider: null, reason: 'provider_selection_required' })
-    expect((await loadBulkSendCompanyFacts({ supabase: settings().supabase, service, companyId: 'company-1', log })).peppol).toBeNull()
+    expect((await loadBulkSendCompanyFacts({ supabase: settings().supabase, service, companyId: 'company-1', role: 'owner', log })).peppol).toBeNull()
   })
 
   it('offers no way whose read failed, and email only with the plan and a configured service', async () => {
     transport.mockRejectedValue(new Error('boom'))
     connections.mockRejectedValue(new Error('boom'))
     emailConfigured.mockReturnValue(false)
-    const facts = await loadBulkSendCompanyFacts({ supabase: settings().supabase, service, companyId: 'company-1', log })
+    const facts = await loadBulkSendCompanyFacts({ supabase: settings().supabase, service, companyId: 'company-1', role: 'owner', log })
     expect(facts).toMatchObject({ canEmail: false, peppol: null, mailboxProviders: [] })
   })
 })

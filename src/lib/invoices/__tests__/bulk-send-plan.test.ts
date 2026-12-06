@@ -7,6 +7,7 @@ const company = (overrides: Partial<BulkSendCompanyFacts> = {}): BulkSendCompany
   peppol: null,
   mailboxProviders: [],
   sendOrder: null,
+  sendsIssued: true,
   ...overrides,
 })
 
@@ -79,6 +80,17 @@ describe('planBulkSend: a draft goes the way the invoice editor would send it', 
     expect(steps).toEqual([
       { id: 'a', action: 'issue', way: 'peppol' },
       { id: 'b', action: 'issue', way: 'email' },
+    ])
+  })
+
+  it('keeps counting the e-fakturor down from what earlier slices of the batch planned', () => {
+    const customer = { ...business, invoice_send_way: 'peppol' }
+    const facts = company({ peppol: { remainingSends: 3 } })
+    expect(planBulkSend(['a'], [draft('a', { customer })], facts, { peppolPlanned: 2 })).toEqual([
+      { id: 'a', action: 'issue', way: 'peppol' },
+    ])
+    expect(planBulkSend(['a'], [draft('a', { customer })], facts, { peppolPlanned: 3 })).toEqual([
+      { id: 'a', action: 'issue', way: 'email' },
     ])
   })
 
@@ -177,6 +189,20 @@ describe('planBulkSend: an unpaid invoice only marked sent goes out as it stands
   it('leaves out an issued invoice whose customer has no address', () => {
     expect(planBulkSend(['a'], [issued('a', { customer: { ...business, email: null } })], company())).toEqual([
       { id: 'a', action: 'skip', reason: 'no_way', way: null },
+    ])
+  })
+})
+
+describe('planBulkSend: a role that sends drafts only', () => {
+  it('leaves out every issued invoice and still sends the drafts', () => {
+    const steps = planBulkSend(
+      ['d', 's'],
+      [draft('d'), draft('s', { status: 'sent', emailDeliveries: [] })],
+      company({ sendsIssued: false }),
+    )
+    expect(steps).toEqual([
+      { id: 'd', action: 'issue', way: 'email' },
+      { id: 's', action: 'skip', reason: 'not_sendable', way: null },
     ])
   })
 })

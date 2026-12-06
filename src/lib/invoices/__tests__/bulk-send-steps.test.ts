@@ -15,13 +15,15 @@ describe('bulkSendRequest: each way through the route the invoice editor sends i
       url: '/api/invoices/inv-1/send',
       body: { review_shown: false },
     })
+    // The e-faktura and mailbox routes take issued invoices too: draft_only
+    // refuses one issued elsewhere meanwhile instead of delivering it again.
     expect(bulkSendRequest({ id: 'inv-1', action: 'issue', way: 'peppol' })).toEqual({
       url: '/api/invoices/inv-1/peppol/send',
-      body: { review_shown: false },
+      body: { review_shown: false, draft_only: true },
     })
     expect(bulkSendRequest({ id: 'inv-1', action: 'issue', way: 'billo' })).toEqual({
       url: '/api/invoices/inv-1/digital-mailbox/send',
-      body: { provider: 'billo', review_shown: false },
+      body: { provider: 'billo', review_shown: false, draft_only: true },
     })
   })
 })

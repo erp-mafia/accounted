@@ -60,14 +60,21 @@ export interface BulkSendRequest {
  * that way, and for an issued invoice's email the copy the invoice page
  * sends. No booking's review is shown in the list, so a draft is sent with
  * review_shown false: a booking a booking review rule matches is refused, not
- * stamped as reviewed.
+ * stamped as reviewed. A draft also goes with draft_only true: the e-faktura
+ * and mailbox routes take issued invoices too, and one issued elsewhere while
+ * the dialog was open is refused as already sent instead of delivered again
+ * (the email send takes drafts only).
  */
 export function bulkSendRequest(step: BulkSendSendingStep): BulkSendRequest {
   const base = `/api/invoices/${step.id}`
-  const review = step.action === 'issue' ? { review_shown: false } : {}
-  if (step.way === 'email') return step.action === 'issue' ? { url: `${base}/send`, body: review } : { url: `${base}/resend`, body: {} }
-  if (step.way === 'peppol') return { url: `${base}/peppol/send`, body: review }
-  return { url: `${base}/digital-mailbox/send`, body: { provider: step.way, ...review } }
+  if (step.action === 'deliver') {
+    if (step.way === 'email') return { url: `${base}/resend`, body: {} }
+    if (step.way === 'peppol') return { url: `${base}/peppol/send`, body: {} }
+    return { url: `${base}/digital-mailbox/send`, body: { provider: step.way } }
+  }
+  if (step.way === 'email') return { url: `${base}/send`, body: { review_shown: false } }
+  if (step.way === 'peppol') return { url: `${base}/peppol/send`, body: { review_shown: false, draft_only: true } }
+  return { url: `${base}/digital-mailbox/send`, body: { provider: step.way, review_shown: false, draft_only: true } }
 }
 
 /**

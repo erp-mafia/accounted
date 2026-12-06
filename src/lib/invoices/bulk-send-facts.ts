@@ -3,6 +3,7 @@ import { listConnections } from '@/lib/digital-mailboxes/connections'
 import { digitalMailboxAvailability } from '@/lib/digital-mailboxes/providers'
 import { isActiveSender } from '@/lib/digital-mailboxes/sending-not-active'
 import { DIGITAL_MAILBOX_PROVIDERS, type DigitalMailboxProviderId } from '@/lib/digital-mailboxes/types'
+import { roleReachesRoute } from '@/lib/auth/invoicer-role'
 import { getEmailService } from '@/lib/email/service'
 import { hasCapability } from '@/lib/entitlements/has-capability'
 import { CAPABILITY } from '@/lib/entitlements/keys'
@@ -21,7 +22,18 @@ import { readInSlices } from '@/lib/supabase/read-in-slices'
  * sends through. A read that fails offers that way to no invoice, as the
  * editor's failed read lists no channel; the send routes are the gates that
  * matter and check everything again.
+ *
+ * A way the person's role does not reach is no way for them: the plan never
+ * picks a route that would refuse the role (roleReachesRoute, the invoicing
+ * role's allowlist). That role reaches the email send of a draft only, so it
+ * is planned e-post for its drafts and nothing for an issued invoice, as the
+ * list sent for it before.
  */
+
+/** The send routes behind each way, as roleReachesRoute names them. */
+const PEPPOL_SEND_ROUTE = 'POST /api/invoices/[id]/peppol/send'
+const MAILBOX_SEND_ROUTE = 'POST /api/invoices/[id]/digital-mailbox/send'
+const COPY_SEND_ROUTE = 'POST /api/invoices/[id]/resend'
 
 /**
  * E-faktura sending as the editor reads it from GET /api/settings/peppol: an
@@ -50,9 +62,15 @@ export async function loadBulkSendCompanyFacts(args: {
   supabase: SupabaseClient
   service: SupabaseClient
   companyId: string
+  /** The person's role in the company; null when it could not be read. */
+  role: string | null
   log: Logger
 }): Promise<BulkSendCompanyFacts> {
-  const { supabase, service, companyId, log } = args
+  const { supabase, service, companyId, role, log } = args
+  const reaches = (route: string) => roleReachesRoute(role, route)
+  // An issued invoice goes out through the copy send, or the e-faktura or
+  // mailbox send; a role outside them sends drafts only.
+  const sendsIssued = reaches(COPY_SEND_ROUTE)
   const isSandbox = await isSandboxCompany(supabase, companyId)
   const { data: settings } = await supabase
     .from('company_settings')
@@ -61,24 +79,24 @@ export async function loadBulkSendCompanyFacts(args: {
     .maybeSingle()
   const sendOrder = (settings as { invoice_send_order?: unknown } | null)?.invoice_send_order ?? null
   // The sandbox sends nothing out: no email, no e-faktura, no mailbox.
-  if (isSandbox) return { canEmail: false, isSandbox, peppol: null, mailboxProviders: [], sendOrder }
+  if (isSandbox) return { canEmail: false, isSandbox, peppol: null, mailboxProviders: [], sendOrder, sendsIssued }
 
   const canEmail =
     (await hasCapability(supabase, companyId, CAPABILITY.email_send)) && (await getEmailService()).isConfigured()
 
   let peppol: PeppolSending | null = null
   try {
-    peppol = await peppolSending(service, companyId)
+    peppol = reaches(PEPPOL_SEND_ROUTE) ? await peppolSending(service, companyId) : null
   } catch (err) {
     log.warn('send plan: e-faktura sending could not be read', { reason: err instanceof Error ? err.message : String(err) })
   }
   let providers: DigitalMailboxProviderId[] = []
   try {
-    providers = await mailboxProviders(supabase, companyId)
+    providers = reaches(MAILBOX_SEND_ROUTE) ? await mailboxProviders(supabase, companyId) : []
   } catch (err) {
     log.warn('send plan: mailbox sending could not be read', { reason: err instanceof Error ? err.message : String(err) })
   }
-  return { canEmail, isSandbox, peppol, mailboxProviders: providers, sendOrder }
+  return { canEmail, isSandbox, peppol, mailboxProviders: providers, sendOrder, sendsIssued }
 }
 
 /** A delivery the e-faktura network holds: submitted, and not a delivery that failed or found no route. */

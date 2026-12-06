@@ -94,7 +94,12 @@ describe('POST /api/invoices/[id]/digital-mailbox/send', () => {
     )
     expect(status).toBe(200)
     expect(body.data).toEqual(data)
-    expect(sendMock).toHaveBeenCalledWith(expect.objectContaining({ companyId: 'company-1', userId: 'user-1' }), 'inv-1', 'kivra')
+    expect(sendMock).toHaveBeenCalledWith(
+      expect.objectContaining({ companyId: 'company-1', userId: 'user-1' }),
+      'inv-1',
+      'kivra',
+      { draftOnly: false },
+    )
   })
 
   it.each([
@@ -111,5 +116,19 @@ describe('POST /api/invoices/[id]/digital-mailbox/send', () => {
     expect(response.status).toBe(200)
     expect(seen).toMatchObject({ type: 'user', userId: 'user-1' })
     expect(seen?.withoutReview).toBe(withoutReview)
+  })
+
+  it("passes draft_only on, and answers an invoice issued elsewhere meanwhile as already sent (the list's send)", async () => {
+    authed()
+    sendMock.mockResolvedValue({ ok: false, code: 'INVOICE_ALREADY_SENT', details: { currentStatus: 'sent' } })
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(
+      await POST(
+        createMockRequest(URL, { method: 'POST', body: { provider: 'kivra', review_shown: false, draft_only: true } }),
+        createMockRouteParams({ id: 'inv-1' }),
+      ),
+    )
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('INVOICE_ALREADY_SENT')
+    expect(sendMock).toHaveBeenCalledWith(expect.anything(), 'inv-1', 'kivra', { draftOnly: true })
   })
 })
