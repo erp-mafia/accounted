@@ -136,11 +136,25 @@ async function featureGate(
 }
 
 /**
+ * A connection the provider revoked under the person (the app deleted in the
+ * store, a secret rotated): it had connected, and the sync wrote why on it.
+ * It stays listed until the store is connected again or the person removes
+ * it, so a store that stopped syncing never just disappears beside one that
+ * still syncs. A connection the person removed carries no reason: the
+ * disconnect clears it.
+ */
+function revokedWithReason(row: { status: string }): boolean {
+  const r = row as { status: string; connected_at?: unknown; error_message?: unknown }
+  return r.status === 'revoked' && !!r.connected_at && typeof r.error_message === 'string' && r.error_message.trim() !== ''
+}
+
+/**
  * The connections a company holds now, from its connect attempts (newest
  * first): per store, every active row, or else the newest attempt unless it
- * was revoked. An older attempt on the same store is history: a store that
- * failed to connect several times and then connected is one connection, not
- * one plus a pile of errors (crm#2056). Original order is kept.
+ * was revoked, or revoked by the provider with its reason (revokedWithReason).
+ * An older attempt on the same store is history: a store that failed to
+ * connect several times and then connected is one connection, not one plus a
+ * pile of errors (crm#2056). Original order is kept.
  */
 export function currentConnections<R extends { status: string }>(
   rows: readonly R[],
@@ -157,7 +171,7 @@ export function currentConnections<R extends { status: string }>(
   for (const attempts of byStore.values()) {
     const active = attempts.filter((r) => r.status === 'active')
     if (active.length > 0) active.forEach((r) => kept.add(r))
-    else if (attempts[0].status !== 'revoked') kept.add(attempts[0])
+    else if (attempts[0].status !== 'revoked' || revokedWithReason(attempts[0])) kept.add(attempts[0])
   }
   return rows.filter((r) => kept.has(r))
 }
@@ -527,6 +541,8 @@ export function feedTransactionSyncRoute<C extends FeedConnectionRow, S extends 
  * DELETE /disconnect: best-effort revoke at the provider, then drop our copy
  * of the credentials outright (nothing reads them after revoke, and a
  * reconnect inserts a fresh row). The row itself stays as the audit trail.
+ * Its failure text goes too: a row the person removed is not listed again
+ * (currentConnections), also one the provider had revoked before.
  */
 export function feedDisconnectRoute<C extends FeedConnectionRow, S extends FeedSyncSummary>(
   spec: FeedConnectorSpec<C, S>,
@@ -574,7 +590,7 @@ export function feedDisconnectRoute<C extends FeedConnectionRow, S extends FeedS
       const cleared = Object.fromEntries(spec.disconnect.clearColumns.map((column) => [column, null]))
       const { error: updateError } = await ctx.supabase
         .from(spec.table)
-        .update({ status: 'revoked', ...cleared, disconnected_at: new Date().toISOString() })
+        .update({ status: 'revoked', ...cleared, error_message: null, disconnected_at: new Date().toISOString() })
         .eq('id', connection.id)
         .eq('company_id', ctx.companyId)
       if (updateError) {

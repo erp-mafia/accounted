@@ -134,6 +134,10 @@ export function createFeedTools(deps: { readOnly: McpToolAnnotations; writeOpenW
               properties: {
                 connection_id: { type: 'string' },
                 provider: { type: 'string', enum: [...FEED_PROVIDERS] },
+                store: {
+                  type: ['string', 'null'],
+                  description: 'The store a Shopify or WooCommerce connection reaches (shop domain, store URL); null for Stripe and Zettle.',
+                },
                 status: { type: 'string' },
                 connected_at: { type: ['string', 'null'] },
                 last_synced_at: { type: ['string', 'null'] },
@@ -187,6 +191,7 @@ export function createFeedTools(deps: { readOnly: McpToolAnnotations; writeOpenW
             connections.push({
               connection_id: row.id,
               provider,
+              store: spec.storeColumn ? (row[spec.storeColumn] ?? null) : null,
               status: row.status,
               connected_at: row.connected_at ?? null,
               last_synced_at: row[spec.cursorColumn] ?? null,

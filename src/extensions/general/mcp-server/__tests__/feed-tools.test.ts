@@ -259,6 +259,7 @@ describe('gnubok_list_feed_connections', () => {
       {
         connection_id: 'conn-1',
         provider: 'stripe',
+        store: null,
         status: 'active',
         connected_at: '2026-10-17T23:17:34.194Z',
         last_synced_at: '2026-10-22T03:31:10.843Z',
@@ -321,6 +322,27 @@ describe('gnubok_list_feed_connections', () => {
       connections: Array<Record<string, unknown>>
     }
     expect(result.connections.map((c) => [c.connection_id, c.status])).toEqual([['a-live', 'active']])
+  })
+
+  it('names the store of each Shopify connection, so two stores can be told apart for the backfill', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    const row = (id: string, shop_domain: string) => ({
+      id,
+      status: 'active',
+      shop_domain,
+      connected_at: '2026-12-01T10:00:00.000Z',
+      error_message: null,
+      transaction_sync_enabled: true,
+      last_order_synced_at: null,
+    })
+    enqueue({ data: [row('s-2', 'andra.myshopify.com'), row('s-1', 'forsta.myshopify.com')] })
+    const result = (await list.execute({ provider: 'shopify' }, 'company-1', 'user-1', supabase as never)) as {
+      connections: Array<Record<string, unknown>>
+    }
+    expect(result.connections.map((c) => [c.connection_id, c.store])).toEqual([
+      ['s-2', 'andra.myshopify.com'],
+      ['s-1', 'forsta.myshopify.com'],
+    ])
   })
 
   it('drops a single-store feed whose newest attempt was revoked', async () => {

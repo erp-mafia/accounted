@@ -470,9 +470,12 @@ export function FeedConnectorPanel<C extends FeedPanelConnection, P extends Feed
                     {props.renderNotes?.(connection)}
                   </div>
                 </div>
-                {/* A failed attempt can be removed too (crm#2056); only an
+                {/* A failed attempt can be removed too (crm#2056), and so can
+                    one the provider revoked (listed with its reason); only an
                     active one can sync. */}
-                {(isActive || connection.status === 'error') &&
+                {(isActive ||
+                  connection.status === 'error' ||
+                  (connection.status === 'revoked' && !!connection.error_message)) &&
                   (confirmDisconnectId === connection.id ? (
                     <div className="flex items-center gap-2">
                       <Button
