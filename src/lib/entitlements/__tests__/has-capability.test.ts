@@ -6,6 +6,7 @@ import {
   capabilityBlockedResponse,
   getCompanyIdsWithCapability,
   getCompanyEntitlements,
+  getCompanyTrialEnds,
   readCapabilityAxes,
 } from '../has-capability'
 import { CAPABILITY, CONNECTOR_CAPABILITIES, PAID_CAPABILITIES } from '../keys'
@@ -929,6 +930,90 @@ describe('getCompanyEntitlements', () => {
     const result = await getCompanyEntitlements(makeSupabase({}), companyId)
     expect(result.capabilities).toEqual([...PAID_CAPABILITIES])
     expect(result.entitlementState).toBe('paid')
+  })
+})
+
+describe('getCompanyTrialEnds', () => {
+  const onTrial = '11111111-1111-4111-8111-111111111111'
+  const paying = '22222222-2222-4222-8222-222222222222'
+  const byraCovered = '33333333-3333-4333-8333-333333333333'
+  const ended = '44444444-4444-4444-8444-444444444444'
+  const teamTrial = '55555555-5555-4555-8555-555555555555'
+  const byraTeam = '66666666-6666-4666-8666-666666666666'
+  const ownTeam = '77777777-7777-4777-8777-777777777777'
+  const soon = iso(3 * 24 * 3600 * 1000)
+  const later = iso(10 * 24 * 3600 * 1000)
+
+  function rows() {
+    return createRowsMockSupabase({
+      capability_grants: [
+        { id: 'g1', company_id: onTrial, team_id: null, capability_key: 'ai', expires_at: soon, source: 'trial' },
+        { id: 'g2', company_id: onTrial, team_id: null, capability_key: 'bank_sync', expires_at: later, source: 'trial' },
+        { id: 'g3', company_id: paying, team_id: null, capability_key: 'ai', expires_at: later, source: 'trial' },
+        { id: 'g4', company_id: paying, team_id: null, capability_key: 'ai', expires_at: null, source: 'stripe' },
+        { id: 'g5', company_id: byraCovered, team_id: null, capability_key: 'ai', expires_at: later, source: 'trial' },
+        { id: 'g6', company_id: null, team_id: byraTeam, capability_key: 'ai', expires_at: null, source: 'manual' },
+        { id: 'g7', company_id: ended, team_id: null, capability_key: 'ai', expires_at: iso(-60_000), source: 'trial' },
+        // A trial row on the company's team counts for the company, as company_capability_grant_rows reads it.
+        { id: 'g8', company_id: null, team_id: ownTeam, capability_key: 'ai', expires_at: soon, source: 'trial' },
+        // Not a paid key: never read.
+        { id: 'g9', company_id: ended, team_id: null, capability_key: 'not_a_paid_key', expires_at: later, source: 'trial' },
+      ],
+    })
+  }
+  const companies = [
+    { companyId: onTrial, teamId: null },
+    { companyId: paying, teamId: null },
+    { companyId: byraCovered, teamId: byraTeam },
+    { companyId: ended, teamId: null },
+    { companyId: teamTrial, teamId: ownTeam },
+    { companyId: 'not-a-uuid', teamId: null },
+  ]
+
+  it("answers each company's trial end as getCompanyEntitlements does, in one company read and one team read", async () => {
+    const mock = rows()
+    const ends = await getCompanyTrialEnds(mock.supabase as unknown as SupabaseClient, companies)
+
+    expect(ends).toEqual(new Map([[onTrial, later], [teamTrial, soon]]))
+    expect(mock.tables()).toEqual(['capability_grants', 'capability_grants'])
+    const scopes = mock.findCalls('capability_grants', 'in').filter(([column]) => column !== 'capability_key')
+    expect(scopes).toEqual([
+      ['company_id', [onTrial, paying, byraCovered, ended, teamTrial]],
+      ['team_id', [byraTeam, ownTeam]],
+    ])
+  })
+
+  it('agrees with getCompanyEntitlements for a company on its trial alone', async () => {
+    const expiry = iso(5 * 24 * 3600 * 1000)
+    const grants = [
+      { capability_key: CAPABILITY.ai, expires_at: expiry, source: 'trial', team_id: null },
+      { capability_key: CAPABILITY.multi_user, expires_at: null, source: 'manual', team_id: null },
+    ]
+    const single = await getCompanyEntitlements(makeSupabase({ capability_grants: { data: grants } }), onTrial)
+    const bulk = await getCompanyTrialEnds(
+      createRowsMockSupabase({ capability_grants: grants.map((g, i) => ({ id: `g${i}`, company_id: onTrial, ...g })) }).supabase as unknown as SupabaseClient,
+      [{ companyId: onTrial, teamId: null }],
+    )
+    expect(single.trialEndsAt).toBe(expiry)
+    expect(bulk.get(onTrial)).toBe(single.trialEndsAt)
+  })
+
+  it('reads nothing and answers no trial on a self-host or under the paywall bypass', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', 'true')
+    const selfHosted = rows()
+    expect(await getCompanyTrialEnds(selfHosted.supabase as unknown as SupabaseClient, companies)).toEqual(new Map())
+    expect(selfHosted.tables()).toEqual([])
+
+    vi.unstubAllEnvs()
+    vi.stubEnv('DISABLE_PAYWALL', 'true')
+    const bypassed = rows()
+    expect(await getCompanyTrialEnds(bypassed.supabase as unknown as SupabaseClient, companies)).toEqual(new Map())
+    expect(bypassed.tables()).toEqual([])
+  })
+
+  it('throws on a failed read', async () => {
+    const supabase = makeSupabase({ capability_grants: { data: null, error: { message: 'connection reset' } } })
+    await expect(getCompanyTrialEnds(supabase, [{ companyId: onTrial, teamId: null }])).rejects.toThrow('connection reset')
   })
 })
 

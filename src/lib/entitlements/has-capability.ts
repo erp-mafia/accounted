@@ -3,7 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { NextResponse } from 'next/server'
 import { isSelfHosted } from '@/lib/env/public-flags'
 import { CAPABILITY, PAID_CAPABILITIES, isConnectorCapability, type CapabilityKey } from './keys'
-import { grantCoverage, isLiveGrant } from './grant-coverage'
+import { grantCoverage, isLiveGrant, latestTrialExpiryOf, trialEndsAtOf } from './grant-coverage'
 import { hasOwnCredentialsFor } from './own-credentials'
 import {
   computeMultiUserState,
@@ -11,6 +11,7 @@ import {
   type MultiUserGrantRow,
 } from './multi-user-state'
 import { isUuid } from '@/lib/invariants/uuid'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { createLogger } from '@/lib/logger'
 
 const log = createLogger('entitlements')
@@ -724,10 +725,6 @@ export async function getCompanyEntitlements(
 
   const now = Date.now()
   const entitled = new Set<string>(localPaid)
-  // Latest trial expiry across ALL trial rows, expired ones included: this is
-  // what tells the UI the trial ENDED (ISO strings from the same column
-  // compare lexically).
-  let latestTrialExpiry: string | null = null
   let hasActiveNonTrialGrant = false
   let hasActiveConnectorGrant = false
   let hasActiveStripeGrant = false
@@ -750,13 +747,6 @@ export async function getCompanyEntitlements(
     if (selfHosted && row.source !== 'connector') continue
     if (row.capability_key === CAPABILITY.multi_user) {
       multiUserRows.push({ expires_at: row.expires_at })
-    }
-    if (
-      row.source === 'trial' &&
-      row.expires_at &&
-      (!latestTrialExpiry || row.expires_at > latestTrialExpiry)
-    ) {
-      latestTrialExpiry = row.expires_at
     }
     if (!isLiveGrant(row, now)) continue
     entitled.add(row.capability_key)
@@ -806,11 +796,12 @@ export async function getCompanyEntitlements(
       enabledConfigKeys,
     }
   }
-  // Paying/comped companies are not "on trial" even if the seeded trial rows
-  // haven't expired yet: the countdown would nag someone who already converted.
-  const trialIsActive =
-    latestTrialExpiry !== null && new Date(latestTrialExpiry).getTime() > now
-  const trialEndsAt = !hasActiveNonTrialGrant && trialIsActive ? latestTrialExpiry : null
+  // Latest trial expiry across ALL trial rows, expired ones included: this is
+  // what tells the UI the trial ENDED. Paying/comped companies are not "on
+  // trial" even if the seeded trial rows haven't expired yet: the countdown
+  // would nag someone who already converted (trialEndsAtOf).
+  const latestTrialExpiry = latestTrialExpiryOf(grants ?? [])
+  const trialEndsAt = trialEndsAtOf(grants ?? [], now)
 
   const subscriptionStatus = (subscription as { status: string | null } | null)?.status ?? null
   let entitlementState: EntitlementState
@@ -878,4 +869,68 @@ export async function getCompanyEntitlements(
     disabledConfigKeys,
     enabledConfigKeys,
   }
+}
+
+/**
+ * When each company's trial ends: CompanyEntitlements.trialEndsAt for many
+ * companies at once, read as company_capability_grant_rows reads one (the
+ * company's own grants and its team's, paid keys only) but in grouped reads,
+ * never one getCompanyEntitlements per company. The caller passes each
+ * company's team as it read it. Only the companies on a trial are in the
+ * map; none where getCompanyEntitlements gives no trial date (the bypassed
+ * paywall, a self-host). A failed read throws.
+ */
+export async function getCompanyTrialEnds(
+  supabase: SupabaseClient,
+  companies: ReadonlyArray<{ companyId: string; teamId: string | null }>,
+  now = Date.now(),
+): Promise<Map<string, string>> {
+  const ends = new Map<string, string>()
+  if (isPaywallBypassed() || isSelfHosted()) return ends
+  const scoped = companies.filter((c) => isUuid(c.companyId))
+  const companyIds = [...new Set(scoped.map((c) => c.companyId))]
+  const teamIds = [...new Set(scoped.map((c) => normalizeTeamId(c.teamId)).filter((id): id is string => id !== null))]
+  if (companyIds.length === 0) return ends
+
+  type Row = GrantRow & { id: string; company_id: string | null }
+  const paidKeys = PAID_CAPABILITIES as unknown as string[]
+  const pages = await Promise.all([
+    ...chunksOf(companyIds, CAPABILITY_SCOPE_CHUNK_SIZE).map((ids) =>
+      fetchAllRows<Row>(({ from, to }) =>
+        supabase
+          .from('capability_grants')
+          .select('id, company_id, team_id, capability_key, expires_at, source')
+          .in('company_id', ids)
+          .in('capability_key', paidKeys)
+          .order('id', { ascending: true })
+          .range(from, to),
+      ),
+    ),
+    ...chunksOf(teamIds, CAPABILITY_SCOPE_CHUNK_SIZE).map((ids) =>
+      fetchAllRows<Row>(({ from, to }) =>
+        supabase
+          .from('capability_grants')
+          .select('id, company_id, team_id, capability_key, expires_at, source')
+          .in('team_id', ids)
+          .in('capability_key', paidKeys)
+          .order('id', { ascending: true })
+          .range(from, to),
+      ),
+    ),
+  ])
+  // A row that carries both a company and its team comes back from both reads: one copy.
+  const rows = new Map(pages.flat().map((row) => [row.id, row]))
+  const byCompany = new Map<string, Row[]>()
+  const byTeam = new Map<string, Row[]>()
+  for (const row of rows.values()) {
+    if (row.company_id) byCompany.set(row.company_id, [...(byCompany.get(row.company_id) ?? []), row])
+    if (row.team_id) byTeam.set(row.team_id, [...(byTeam.get(row.team_id) ?? []), row])
+  }
+  for (const company of scoped) {
+    const teamId = normalizeTeamId(company.teamId)
+    const own = [...(byCompany.get(company.companyId) ?? []), ...(teamId ? (byTeam.get(teamId) ?? []) : [])]
+    const endsAt = trialEndsAtOf(own, now)
+    if (endsAt) ends.set(company.companyId, endsAt)
+  }
+  return ends
 }

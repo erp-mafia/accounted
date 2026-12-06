@@ -20,6 +20,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { effectiveOrgNumber } from '@/lib/company/org-number'
+import { getCompanyTrialEnds } from '@/lib/entitlements/has-capability'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
 
@@ -38,6 +39,8 @@ export interface TakeInCandidate {
    * could answer an ask is the person taking it in.
    */
   ownedByYou: boolean
+  /** When the company's trial ends while the trial is all that covers it (CompanyEntitlements.trialEndsAt); null otherwise. */
+  trialEndsAt: string | null
 }
 
 /** After an owner's no, the same byrå may ask about the company again after this many days. */
@@ -98,7 +101,7 @@ export async function listTakeInCandidates(
   if (open.length === 0) return []
   const ids = open.map((c) => c.id)
 
-  const [settings, asks] = await Promise.all([
+  const [settings, asks, trialEnds] = await Promise.all([
     readInSlices<{ company_id: string; company_name: string | null; org_number: string | null }>(ids, (slice) =>
       service.from('company_settings').select('company_id, company_name, org_number').in('company_id', slice),
     ),
@@ -110,6 +113,7 @@ export async function listTakeInCandidates(
         .or(`status.eq.pending,and(status.eq.declined,team_id.eq.${teamId})`)
         .in('company_id', slice),
     ),
+    getCompanyTrialEnds(service, open.map((c) => ({ companyId: c.id, teamId: c.team_id }))),
   ])
   if (settings.error) throw new Error(`take-in settings read failed: ${settings.error.message}`)
   if (asks.error) throw new Error(`take-in requests read failed: ${asks.error.message}`)
@@ -146,9 +150,29 @@ export async function listTakeInCandidates(
         pending: !ownedByYou && askByCompany.get(c.id) === teamId && !staleHere.has(c.id),
         declined: !ownedByYou && !askByCompany.has(c.id) && declinedHere.has(c.id),
         ownedByYou,
+        trialEndsAt: trialEnds.get(c.id) ?? null,
       }
     })
     .sort((a, b) => a.name.localeCompare(b.name, 'sv'))
+}
+
+/** What the client list says about the companies outside it (takeInNotice). */
+export interface TakeInNotice {
+  /** The candidates the byrå can act on now: not waiting on their owner, not refused lately. */
+  count: number
+  /** The soonest trial end among them; null when none of them is on a trial. */
+  soonestTrialEndsAt: string | null
+}
+
+/** The notice for the client list from the candidates; null when there is nothing to take in. */
+export function takeInNotice(candidates: readonly TakeInCandidate[]): TakeInNotice | null {
+  const open = candidates.filter((c) => !c.pending && !c.declined)
+  if (open.length === 0) return null
+  let soonest: string | null = null
+  for (const c of open) {
+    if (c.trialEndsAt && (soonest === null || new Date(c.trialEndsAt).getTime() < new Date(soonest).getTime())) soonest = c.trialEndsAt
+  }
+  return { count: open.length, soonestTrialEndsAt: soonest }
 }
 
 /**
