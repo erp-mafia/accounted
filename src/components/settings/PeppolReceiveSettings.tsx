@@ -16,7 +16,7 @@ import {
 } from '@/components/settings/SettingsRows'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
-import { getErrorEntry } from '@/lib/errors/structured-errors'
+import { getErrorEntry, loadErrorTexts } from '@/lib/errors/structured-errors'
 import { peppolReceivingOn } from '@/lib/invoices/peppol-access'
 import { isSelfHosted } from '@/lib/env/public-flags'
 import { useLocale } from 'next-intl'
@@ -97,7 +97,10 @@ export function PeppolReceiveSettings() {
 
   const load = useCallback(async () => {
     try {
-      const response = await fetch('/api/settings/peppol')
+      // registryText reads any code the state names, and the browser has the
+      // registry's sentences only once loadErrorTexts has resolved: the state
+      // waits for both.
+      const [response] = await Promise.all([fetch('/api/settings/peppol'), loadErrorTexts()])
       if (!response.ok) throw new Error()
       const payload = (await response.json()) as { data?: PeppolSettingsPayload }
       if (!payload.data) throw new Error()

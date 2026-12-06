@@ -3,53 +3,53 @@
     "First-load JavaScript per page, brotli kB, checked by `node scripts/perf/page-js.mjs --check` in the build job of every merge request pipeline.",
     "The pages are the ten most visited ones (scripts/perf/README.md, 'Page budgets'), with /login as the floor every signed-in page sits on.",
     "The numbers are those of the CI build, which compiles core with no extensions; a production build ships more and is measured the same way with --next-dir.",
-    "jsBrotliKb is the budget: measuredKb plus 3 %, rounded up to 5 kB. Room for ordinary growth, not for a new library. measuredKb is the size the budget was last set from (2026-11-16, once the PostHog SDK left the first load, !1525), kept so the next change to a budget shows what it started from.",
+    "jsBrotliKb is the budget: measuredKb plus 3 %, rounded up to 5 kB. Room for ordinary growth, not for a new library. measuredKb is the size the budget was last set from (2026-12-07, once the error registry's sentences left the first load), kept so the next change to a budget shows what it started from.",
     "A change that makes a page legitimately heavier raises its budget in the same merge request, with the before and after numbers in the description."
   ],
   "pages": {
     "/": {
-      "jsBrotliKb": 640,
-      "measuredKb": 621
+      "jsBrotliKb": 555,
+      "measuredKb": 536
     },
     "/transactions": {
-      "jsBrotliKb": 735,
-      "measuredKb": 711
+      "jsBrotliKb": 645,
+      "measuredKb": 626
     },
     "/bookkeeping": {
-      "jsBrotliKb": 665,
-      "measuredKb": 641
+      "jsBrotliKb": 575,
+      "measuredKb": 554
     },
     "/pending": {
-      "jsBrotliKb": 690,
-      "measuredKb": 666
+      "jsBrotliKb": 590,
+      "measuredKb": 570
     },
     "/inkorg": {
-      "jsBrotliKb": 815,
-      "measuredKb": 791
+      "jsBrotliKb": 735,
+      "measuredKb": 710
     },
     "/import": {
-      "jsBrotliKb": 610,
-      "measuredKb": 591
+      "jsBrotliKb": 515,
+      "measuredKb": 498
     },
     "/reports/[slug]": {
-      "jsBrotliKb": 615,
-      "measuredKb": 596
+      "jsBrotliKb": 525,
+      "measuredKb": 505
     },
     "/invoices": {
-      "jsBrotliKb": 640,
-      "measuredKb": 621
+      "jsBrotliKb": 545,
+      "measuredKb": 527
     },
     "/invoices/[id]": {
-      "jsBrotliKb": 745,
-      "measuredKb": 721
+      "jsBrotliKb": 660,
+      "measuredKb": 639
     },
     "/supplier-invoices": {
-      "jsBrotliKb": 590,
-      "measuredKb": 571
+      "jsBrotliKb": 495,
+      "measuredKb": 480
     },
     "/login": {
-      "jsBrotliKb": 460,
-      "measuredKb": 446
+      "jsBrotliKb": 365,
+      "measuredKb": 351
     }
   }
 }
