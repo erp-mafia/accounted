@@ -204,16 +204,18 @@ export function templateFormLines(
  *      Ruta 30-32 and Ruta 48 by rate/(1+rate) (25% became 20%).
  *   3. Settlement lines: amount = totalAmount (the full payment)
  *   4. Business lines: amount = totalAmount × ratio (cost/revenue net of VAT handled separately)
- *   5. A mall with one cost/revenue line (templateShareLines: a basis pair is
- *      no share) whose only moms line is ordinary and on the same side,
+ *   5. A mall with one cost/revenue line (templateShareLines) whose only moms
+ *      line is ordinary and on the same side, with no reverse-charge or import
+ *      basis account in it, and whose share is unset, 1 or the net's share,
  *      books the cost/revenue line at the net of the gross split
  *      (splitGrossVat): the total less the VAT the moms line takes out of it.
  *      The mall editor shows no share on a lone line, so at total × 1 the
  *      verifikat was short by exactly the VAT; and a share for 12 % or 6 %
  *      (0.892857) cannot be typed to the öre. Any other shape keeps
  *      total × ratio, so a mistake in another line (input moms on a credit
- *      line, 2641 beside reverse charge, two rates taken out of one total)
- *      still shows as a verifikat that does not balance.
+ *      line, 2641 beside reverse charge, two rates taken out of one total,
+ *      a share that leaves a part without moms) still shows as a verifikat
+ *      that does not balance.
  *   6. Business lines: the line's dimensions bag, when it has one, is copied
  *      onto the form line. A settlement or VAT line never gets one.
  *
@@ -246,13 +248,20 @@ export function applyTemplate(
   // One cost/revenue line beside one ordinary moms line books the net (step 5).
   const shares = templateShareLines(lines)
   const moms = lines.filter((line) => line.type === 'vat' && (templateLineVatRate(line) ?? 0) > 0)
+  const rate = moms.length === 1 ? (templateLineVatRate(moms[0]) ?? 0) : 0
+  const share = shares[0]?.ratio
   if (
     shares.length === 1 &&
-    moms.length === 1 &&
+    rate > 0 &&
     !isReverseChargeVatAccount(moms[0].account) &&
-    moms[0].side === shares[0].side
+    moms[0].side === shares[0].side &&
+    !lines.some((line) => isReverseChargeBasisAccount(line.account) || isImportBasisAccount(line.account) || isBasisOffsetAccount(line.account)) &&
+    // Unset or 1 is the editor's hidden default; the net's share of the gross
+    // is what a mall saved from a balanced verifikat stores. Any other share
+    // records a part without moms, which the full rate's moms would overstate.
+    (share === undefined || share === 1 || sameShare(share, 1 - rate / (1 + rate), 1))
   ) {
-    amounts[lines.indexOf(shares[0])] = splitGrossVat(totalAmount, templateLineVatRate(moms[0]) ?? 0).net
+    amounts[lines.indexOf(shares[0])] = splitGrossVat(totalAmount, rate).net
   }
 
   return lines.map((line, i) => templateFormLine(line, formatAmountInput(amounts[i], '.'), accountName))

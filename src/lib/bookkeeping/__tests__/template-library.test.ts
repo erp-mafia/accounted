@@ -471,8 +471,8 @@ describe('applyTemplate: a mall with one cost/revenue line and ordinary moms boo
     ], 1000)).toEqual([['2018', '1000.00'], ['5831', '892.86'], ['2641', '107.14']])
   })
 
-  it('books a sale with one revenue line and utgående moms at the net, whatever share it was saved with', () => {
-    for (const ratio of [1, 0, 0.8, undefined]) {
+  it('books a sale with one revenue line and utgående moms at the net, saved with share 1, the net\'s share or none', () => {
+    for (const ratio of [1, 0.8, undefined]) {
       const lines: BookingTemplateLibraryLine[] = [
         { account: '1930', label: '', side: 'debit', type: 'settlement', ratio: 1 },
         { account: '3001', label: '', side: 'credit', type: 'business', ...(ratio === undefined ? {} : { ratio }) },
@@ -570,6 +570,54 @@ describe('applyTemplate: a mall with one cost/revenue line and ordinary moms boo
       { account_number: '1930', debit_amount: '', credit_amount: '1000.00' },
     ])
     expect(applyTemplate(lines, 1000)[0].debit_amount).toBe('852.00')
+  })
+
+  it('keeps total x share when the share leaves a part without moms', () => {
+    // Saved from D 5010 1100, D 2641 250, K 1930 1350: 100 kr of the cost had no moms.
+    const purchase = deriveTemplateLinesFromBooking([
+      { account_number: '5010', debit_amount: '1100.00', credit_amount: '' },
+      { account_number: '2641', debit_amount: '250.00', credit_amount: '' },
+      { account_number: '1930', debit_amount: '', credit_amount: '1350.00' },
+    ])
+    expect(applyTemplate(purchase, 1350)[0].debit_amount).toBe('1099.98')
+    expect(lineBalance(applyTemplate(purchase, 1350)).balanced).toBe(false)
+    const sale = deriveTemplateLinesFromBooking([
+      { account_number: '1930', debit_amount: '1100.00', credit_amount: '' },
+      { account_number: '3001', debit_amount: '', credit_amount: '900.00' },
+      { account_number: '2611', debit_amount: '', credit_amount: '200.00' },
+    ])
+    expect(lineBalance(applyTemplate(sale, 1100)).balanced).toBe(false)
+    const zeroShare: BookingTemplateLibraryLine[] = [
+      { account: '1930', label: '', side: 'debit', type: 'settlement', ratio: 1 },
+      { account: '3001', label: '', side: 'credit', type: 'business', ratio: 0 },
+      { account: '2610', label: '', side: 'credit', type: 'vat', vat_rate: 0.25 },
+    ]
+    expect(amountsOf(zeroShare, 1250)).toEqual([['1930', '1250.00'], ['3001', '0.00'], ['2610', '250.00']])
+  })
+
+  it('keeps total x share when a reverse-charge or import basis account sits beside ordinary moms', () => {
+    const basisAsCost: BookingTemplateLibraryLine[] = [
+      { account: '4535', label: '', side: 'debit', type: 'business', ratio: 1 },
+      { account: '2641', label: '', side: 'debit', type: 'vat', vat_rate: 0.25 },
+      { account: '1930', label: '', side: 'credit', type: 'settlement', ratio: 1 },
+    ]
+    expect(amountsOf(basisAsCost, 1000)).toEqual([['4535', '1000.00'], ['2641', '200.00'], ['1930', '1000.00']])
+    expect(lineBalance(applyTemplate(basisAsCost, 1000)).balanced).toBe(false)
+    const importAsCost: BookingTemplateLibraryLine[] = [
+      { account: '4545', label: '', side: 'debit', type: 'business', ratio: 1 },
+      { account: '2641', label: '', side: 'debit', type: 'vat', vat_rate: 0.25 },
+      { account: '1930', label: '', side: 'credit', type: 'settlement', ratio: 1 },
+    ]
+    expect(lineBalance(applyTemplate(importAsCost, 1000)).balanced).toBe(false)
+    const pairBesideCost: BookingTemplateLibraryLine[] = [
+      { account: '4535', label: '', side: 'debit', type: 'business', ratio: 1 },
+      { account: '4598', label: '', side: 'credit', type: 'business', ratio: 1 },
+      { account: '6540', label: '', side: 'debit', type: 'business', ratio: 1 },
+      { account: '2641', label: '', side: 'debit', type: 'vat', vat_rate: 0.25 },
+      { account: '1930', label: '', side: 'credit', type: 'settlement', ratio: 1 },
+    ]
+    expect(applyTemplate(pairBesideCost, 1000)[2].debit_amount).toBe('1000.00')
+    expect(lineBalance(applyTemplate(pairBesideCost, 1000)).balanced).toBe(false)
   })
 
   it('keeps total x share without moms, and at a zero total', () => {
