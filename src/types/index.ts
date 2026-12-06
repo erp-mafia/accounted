@@ -4444,6 +4444,8 @@ export type AssetCategory =
    *  useful_life_months is 0. */
   | 'land'
   | 'land_improvement'
+  /** Förbättringsutgifter på annans fastighet: BAS 1120/1129, depreciated on 7840. */
+  | 'leasehold_improvement'
   | 'machinery'
   | 'equipment'
   | 'vehicle'

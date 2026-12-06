@@ -6,9 +6,11 @@ import {
   DEFAULT_ACCOUNTS_BY_CATEGORY,
   createAsset,
   defaultAccountsForCategory,
+  disposalAccounts,
   inBasRange,
   updateAsset,
 } from '../assets/asset-service'
+import { CreateAssetSchema } from '../assets/asset-api'
 import { getBASReference } from '@/lib/bookkeeping/bas-reference'
 import type { AccountingFramework, Asset, AssetCategory } from '@/types'
 
@@ -38,6 +40,7 @@ describe('DEFAULT_ACCOUNTS_BY_CATEGORY', () => {
       building: { asset: '1110', accumulated: '1119', expense: '7821' },
       land: { asset: '1130', accumulated: '1118', expense: '7820' },
       land_improvement: { asset: '1150', accumulated: '1159', expense: '7824' },
+      leasehold_improvement: { asset: '1120', accumulated: '1129', expense: '7840' },
       machinery: { asset: '1210', accumulated: '1219', expense: '7831' },
       equipment: { asset: '1220', accumulated: '1229', expense: '7832' },
       vehicle: { asset: '1226', accumulated: '1229', expense: '7832' },
@@ -151,6 +154,38 @@ describe('BAS_RANGES_BY_CATEGORY', () => {
   })
 })
 
+// Förbättringsutgifter på annans fastighet: BAS 1120 with 1129 beside it,
+// depreciated on 7840 (.claude/skills/swedish-asset-accounting/references/
+// accounts-and-registry.md and depreciation.md, BAS expense accounts).
+describe('leasehold_improvement', () => {
+  const base = {
+    name: 'Ombyggnad hyrd lokal',
+    category: 'leasehold_improvement' as const,
+    acquisition_date: '2026-03-01',
+    acquisition_cost: 120_000,
+    useful_life_months: 60,
+  }
+
+  it('takes 7840 as its depreciation account, which a building refuses', () => {
+    expect(CreateAssetSchema.safeParse({ ...base, bas_expense_account: '7840' }).success).toBe(true)
+    expect(
+      CreateAssetSchema.safeParse({ ...base, category: 'building', bas_expense_account: '7840' }).success,
+    ).toBe(false)
+  })
+
+  it('stays on the 112x accounts and the 784x depreciation accounts', () => {
+    expect(
+      CreateAssetSchema.safeParse({ ...base, bas_asset_account: '1120', bas_accumulated_account: '1129' }).success,
+    ).toBe(true)
+    expect(CreateAssetSchema.safeParse({ ...base, bas_asset_account: '1110' }).success).toBe(false)
+    expect(CreateAssetSchema.safeParse({ ...base, bas_expense_account: '7821' }).success).toBe(false)
+  })
+
+  it('books a gain or loss on disposal as byggnader och mark do', () => {
+    expect(disposalAccounts('leasehold_improvement')).toEqual(disposalAccounts('building'))
+  })
+})
+
 /**
  * K2 (BFNAR 2016:10 punkt 10.4) forbids capitalizing EGENUPPARBETADE
  * immateriella tillgångar, which is what 1010/1019 carry. An ACQUIRED
@@ -194,6 +229,7 @@ describe('defaultAccountsForCategory', () => {
     const tangible: AssetCategory[] = [
       'building',
       'land_improvement',
+      'leasehold_improvement',
       'machinery',
       'equipment',
       'vehicle',

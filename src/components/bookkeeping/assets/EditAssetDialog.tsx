@@ -73,6 +73,7 @@ const CATEGORY_OPTIONS: { value: AssetCategory; label: string }[] = [
   { value: 'machinery', label: 'Maskiner' },
   { value: 'vehicle', label: 'Fordon' },
   { value: 'building', label: 'Byggnad' },
+  { value: 'leasehold_improvement', label: '' },
   { value: 'land', label: '' },
   { value: 'land_improvement', label: 'Markanläggning' },
   { value: 'immaterial', label: 'Immateriell tillgång' },
@@ -143,7 +144,11 @@ export function EditAssetDialog({
   const isLand = category === 'land'
   const writtenDown = netWrittenDown(asset)
   const optionLabel = (option: { value: AssetCategory; label: string }) =>
-    option.value === 'land' ? t('category_land') : option.label
+    option.value === 'land'
+      ? t('category_land')
+      : option.value === 'leasehold_improvement'
+        ? t('category_leasehold_improvement')
+        : option.label
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // Building and vehicle identification (Bolaget rollout only): saved

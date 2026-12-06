@@ -32,6 +32,7 @@ const CATEGORY_LABEL_KEYS: Record<AssetCategory, string> = {
   building: 'category_building',
   land: 'category_land',
   land_improvement: 'category_land_improvement',
+  leasehold_improvement: 'category_leasehold_improvement',
   machinery: 'category_machinery',
   equipment: 'category_equipment',
   vehicle: 'category_vehicle',

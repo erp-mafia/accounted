@@ -99,6 +99,11 @@ export const DEFAULT_ACCOUNTS_BY_CATEGORY: Record<AssetCategory, AssetAccountTri
   // post, Byggnader och mark. 7820 is never booked.
   land: { asset: '1130', accumulated: '1118', expense: '7820' },
   land_improvement: { asset: '1150', accumulated: '1159', expense: '7824' },
+  // Förbättringsutgifter på annans fastighet (a tenant's improvement to
+  // rented premises): BAS 1120 with 1129 beside it, depreciated on 7840
+  // (Avskrivningar på förbättringsutgifter på annans fastighet), not on a
+  // building's 7821.
+  leasehold_improvement: { asset: '1120', accumulated: '1129', expense: '7840' },
   machinery: { asset: '1210', accumulated: '1219', expense: '7831' },
   equipment: { asset: '1220', accumulated: '1229', expense: '7832' },
   vehicle: { asset: '1226', accumulated: '1229', expense: '7832' },
@@ -1253,6 +1258,7 @@ export const BAS_RANGES_BY_CATEGORY: Record<
   building:        { asset: ['1100', '1199'], accumulated: ['1100', '1199'], expense: ['7820', '7829'] },
   land:            { asset: ['1130', '1149'], accumulated: ['1100', '1199'], expense: ['7820', '7829'] },
   land_improvement:{ asset: ['1150', '1159'], accumulated: ['1150', '1159'], expense: ['7820', '7829'] },
+  leasehold_improvement: { asset: ['1120', '1129'], accumulated: ['1120', '1129'], expense: ['7840', '7849'] },
   machinery:       { asset: ['1210', '1219'], accumulated: ['1210', '1219'], expense: ['7830', '7839'] },
   equipment:       { asset: ['1220', '1229'], accumulated: ['1220', '1229'], expense: ['7830', '7839'] },
   vehicle:         { asset: ['1210', '1269'], accumulated: ['1210', '1269'], expense: ['7830', '7839'] },
@@ -2003,7 +2009,12 @@ function outputVatAccountFor(treatment: VatTreatment): string | null {
 /** Realisationsvinst and -förlust accounts (övrig rörelseintäkt/-kostnad, K3 17.22). */
 export function disposalAccounts(category: AssetCategory): { gain: string; loss: string } {
   if (category === 'immaterial') return { gain: '3971', loss: '7971' }
-  if (category === 'building' || category === 'land' || category === 'land_improvement') {
+  if (
+    category === 'building' ||
+    category === 'land' ||
+    category === 'land_improvement' ||
+    category === 'leasehold_improvement'
+  ) {
     return { gain: '3972', loss: '7972' }
   }
   return { gain: '3973', loss: '7973' }

@@ -291,6 +291,7 @@ export function buildMateriellaAnlaggningsNot(params: {
   const tangibleCategories = new Set([
     'building',
     'land_improvement',
+    'leasehold_improvement',
     'machinery',
     'equipment',
     'vehicle',
@@ -314,6 +315,7 @@ export function buildMateriellaAnlaggningsNot(params: {
   const categoryLabels: Record<string, string> = {
     building: 'Byggnader',
     land_improvement: 'Markanläggningar',
+    leasehold_improvement: 'Förbättringsutgifter på annans fastighet',
     machinery: 'Maskiner',
     equipment: 'Inventarier',
     vehicle: 'Fordon',

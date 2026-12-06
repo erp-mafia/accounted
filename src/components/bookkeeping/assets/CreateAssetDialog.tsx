@@ -57,12 +57,15 @@ interface CreateAssetDialogProps {
 // avskrivning. Building / markanläggning values are conservative: IL 19/20
 // kap may allow longer (50 yr) or shorter (10 yr) depending on byggnadstyp.
 // Mark (land) is never depreciated: no years, its label from the messages.
+// A förbättringsutgift på annans fastighet (1120/1129, 7840) prefills 5
+// years; its label is from the messages too.
 const CATEGORY_OPTIONS: { value: AssetCategory; label: string; defaultYears: number }[] = [
   { value: 'computer', label: 'Dator / IT-utrustning', defaultYears: 3 },
   { value: 'equipment', label: 'Inventarier', defaultYears: 5 },
   { value: 'machinery', label: 'Maskiner', defaultYears: 10 },
   { value: 'vehicle', label: 'Fordon', defaultYears: 5 },
   { value: 'building', label: 'Byggnad', defaultYears: 25 },
+  { value: 'leasehold_improvement', label: '', defaultYears: 5 },
   { value: 'land', label: '', defaultYears: 0 },
   { value: 'land_improvement', label: 'Markanläggning', defaultYears: 10 },
   { value: 'immaterial', label: 'Immateriell tillgång', defaultYears: 5 },
@@ -131,7 +134,11 @@ export function CreateAssetDialog({ open, onOpenChange, onCreated }: CreateAsset
   }
   const isLand = category === 'land'
   const optionLabel = (option: { value: AssetCategory; label: string }) =>
-    option.value === 'land' ? t('category_land') : option.label
+    option.value === 'land'
+      ? t('category_land')
+      : option.value === 'leasehold_improvement'
+        ? t('category_leasehold_improvement')
+        : option.label
 
   const parsedAcquisitionCost = parseFloat(acquisitionCost)
   const parsedOpeningAmount = openingAmount.trim() === '' ? 0 : parseFloat(openingAmount)

@@ -22,6 +22,9 @@ const IMPAIRMENT_RESULT_ACCOUNTS: Record<AssetCategory, { expense: string; rever
   building: { expense: '7720', reversal: '7770' },
   land: { expense: '7720', reversal: '7770' },
   land_improvement: { expense: '7720', reversal: '7770' },
+  // BAS 2026 has no 77xx of its own for förbättringsutgifter på annans
+  // fastighet: the pair kontogrupp 11 books on.
+  leasehold_improvement: { expense: '7720', reversal: '7770' },
   machinery: { expense: '7731', reversal: '7781' },
   equipment: { expense: '7732', reversal: '7782' },
   vehicle: { expense: '7732', reversal: '7782' },
@@ -40,6 +43,9 @@ const CATEGORY_IMPAIRMENT_ACCOUNT: Record<AssetCategory, string> = {
   building: '1118',
   land: '1118',
   land_improvement: '1158',
+  // Not in BAS 2026: added to the company's chart on the first write-down
+  // (ensureCompanyImpairmentAccount), in 1120's post and SRU code.
+  leasehold_improvement: '1128',
   machinery: '1218',
   equipment: '1228',
   vehicle: '1228',
