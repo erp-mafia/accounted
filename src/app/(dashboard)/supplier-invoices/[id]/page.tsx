@@ -80,6 +80,7 @@ import {
 } from '@/lib/supplier-invoices/lifecycle'
 import { DetailPager } from '@/components/common/DetailPager'
 import { SupplierPaymentDialog } from '@/components/supplier-invoices/SupplierPaymentDialog'
+import { supplierInvoiceBankAppQr } from '@/lib/payments/bank-app-qr'
 import { PaymentReferenceDialog } from '@/components/supplier-invoices/PaymentReferenceDialog'
 import { SupplierInvoiceNoteDialog } from '@/components/supplier-invoices/SupplierInvoiceNoteDialog'
 import { ChangeSupplierDialog } from '@/components/supplier-invoices/ChangeSupplierDialog'
@@ -833,6 +834,14 @@ export default function SupplierInvoiceDetailPage() {
   // With bank payments on, Betala via banken comes first and the betalfil
   // second (same order as the list's bulk bar).
   const canPayViaBank = canAddToFile && bankPaymentsAvailable
+  // "Visa QR-kod för bankappen" in the payment dialogs: the invoice paid with
+  // a code scanned in the person's own bank app, the way to the bank that
+  // needs no bank connection. Only once the lifecycle is read and nothing
+  // else pays the invoice (no payment file, no bank payment).
+  const bankAppQr =
+    lifecycle !== undefined && !lifecycle?.batch && !lifecycle?.payment_order
+      ? supplierInvoiceBankAppQr(invoice, invoice.supplier)
+      : null
   // "Inlagd i banken" (#2220) sits on the same rows as Markera som betald:
   // it is the step right before it. Viewers see the bock only when it is set.
   const showBankEntered =
@@ -1478,6 +1487,7 @@ export default function SupplierInvoiceDetailPage() {
           }}
           invoiceIds={[invoice.id]}
           invoiceLabelById={new Map([[invoice.id, title]])}
+          bankAppQr={bankAppQr}
           onDone={() => {
             setIsBankDialogOpen(false)
             void mutateLifecycle()
@@ -1550,6 +1560,7 @@ export default function SupplierInvoiceDetailPage() {
         open={isPayDialogOpen}
         onOpenChange={setIsPayDialogOpen}
         defaultPaymentAccount={companySettings?.last_supplier_payment_account}
+        bankAppQr={bankAppQr}
         onPaid={async () => {
           await fetchInvoice()
         }}

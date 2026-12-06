@@ -33,6 +33,14 @@ import { toRedovisare12 } from '@/lib/invariants/org-number'
 export const SKATTEKONTO_BANKGIRO = '5050-1055'
 
 /**
+ * Skatteverket's own organisationsnummer: the payee a bank-app payment code
+ * to the skattekonto names (lib/payments/bank-app-qr.ts). The same number is
+ * its Peppol id, 0007:2021005448 (swedish-e-invoicing skill,
+ * references/legal-and-regulatory.md).
+ */
+export const SKATTEVERKET_ORG_NUMBER = '202100-5448'
+
+/**
  * The skattekonto extension caches Skatteverket's own saldo response here
  * (same shape the reconciliation engine reads). Core reads the row directly
  * rather than importing the extension: core must never import `@/extensions/*`.

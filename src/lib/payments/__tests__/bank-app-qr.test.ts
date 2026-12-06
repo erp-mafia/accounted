@@ -1,0 +1,154 @@
+/**
+ * The bank-app payment code for a payment the company makes itself: a
+ * supplier invoice, or a payment in to the skattekonto. The same UsingQR
+ * payload the customer invoices print (lib/bankgiro/using-qr.ts), paying
+ * only the giro on the supplier card, never a second payment.
+ */
+import { describe, expect, it } from 'vitest'
+import {
+  BANK_APP_QR_FIXABLE,
+  skattekontoBankAppQr,
+  skattekontoBankAppQrDay,
+  supplierInvoiceBankAppQr,
+  type BankAppQrSupplier,
+  type BankAppQrSupplierInvoice,
+} from '@/lib/payments/bank-app-qr'
+
+const invoice = (overrides: Partial<BankAppQrSupplierInvoice> = {}): BankAppQrSupplierInvoice => ({
+  status: 'registered',
+  currency: 'SEK',
+  remaining_amount: 6250,
+  due_date: '2026-12-30',
+  payment_reference: '102343',
+  supplier_invoice_number: 'F-55012',
+  is_credit_note: false,
+  auto_debit: false,
+  bank_entered_at: null,
+  ...overrides,
+})
+
+const supplier = (overrides: Partial<BankAppQrSupplier> = {}): BankAppQrSupplier => ({
+  name: 'Leverantören AB',
+  org_number: '5566778899',
+  bankgiro: '9020-0114',
+  plusgiro: null,
+  bank_account: null,
+  clearing_number: null,
+  account_number: null,
+  ...overrides,
+})
+
+function payloadOf(result: ReturnType<typeof supplierInvoiceBankAppQr>): Record<string, unknown> {
+  expect(result.ok).toBe(true)
+  return JSON.parse((result as { payload: string }).payload) as Record<string, unknown>
+}
+
+describe('supplierInvoiceBankAppQr', () => {
+  it('writes the UsingQR payment for what is left to pay, to the card bankgiro, with the OCR and the due date', () => {
+    const result = supplierInvoiceBankAppQr(invoice(), supplier())
+    expect(result).toEqual({
+      ok: true,
+      payload:
+        '{"uqr":1,"tp":1,"nme":"Leverant\\u00f6ren AB","cid":"556677-8899","iref":"102343","ddt":"20261230","due":6250,"pt":"BG","acc":"9020-0114"}',
+      payee: 'Leverantören AB',
+      account: 'BG 9020-0114',
+      reference: '102343',
+      amount: 6250,
+      date: '2026-12-30',
+    })
+  })
+
+  it('pays the remainder of a partly paid invoice, rounded to the öre', () => {
+    const result = supplierInvoiceBankAppQr(invoice({ status: 'partially_paid', remaining_amount: '1250.004' }), supplier())
+    expect(payloadOf(result).due).toBe(1250)
+  })
+
+  it('pays the card plusgiro when the card has no bankgiro', () => {
+    const result = supplierInvoiceBankAppQr(invoice(), supplier({ bankgiro: null, plusgiro: '123455' }))
+    expect(payloadOf(result)).toMatchObject({ pt: 'PG', acc: '12345-5' })
+    expect(result).toMatchObject({ account: 'PG 12345-5' })
+  })
+
+  it('carries the invoice number when the OCR fails its check digit, as a payment file does', () => {
+    expect(payloadOf(supplierInvoiceBankAppQr(invoice({ payment_reference: '102344' }), supplier())).iref).toBe('F-55012')
+    expect(payloadOf(supplierInvoiceBankAppQr(invoice({ payment_reference: null }), supplier())).iref).toBe('F-55012')
+  })
+
+  it('pays the account on the supplier card, never one only the invoice states', () => {
+    const stated = { ...invoice(), payee_bankgiro: '5050-1055' } as BankAppQrSupplierInvoice
+    expect(payloadOf(supplierInvoiceBankAppQr(stated, supplier())).acc).toBe('9020-0114')
+    expect(supplierInvoiceBankAppQr(stated, supplier({ bankgiro: null }))).toEqual({ ok: false, reason: 'payee_missing' })
+  })
+
+  it('says what the person can fix on the supplier card', () => {
+    expect(supplierInvoiceBankAppQr(invoice(), supplier({ bankgiro: null }))).toEqual({ ok: false, reason: 'payee_missing' })
+    expect(supplierInvoiceBankAppQr(invoice(), null)).toEqual({ ok: false, reason: 'payee_missing' })
+    expect(supplierInvoiceBankAppQr(invoice(), supplier({ bankgiro: '9020-0115' }))).toEqual({ ok: false, reason: 'payee_invalid' })
+    expect(supplierInvoiceBankAppQr(invoice(), supplier({ org_number: ' ' }))).toEqual({ ok: false, reason: 'no_org_number' })
+    expect(
+      supplierInvoiceBankAppQr(invoice({ payment_reference: null, supplier_invoice_number: null }), supplier()),
+    ).toEqual({ ok: false, reason: 'reference_missing' })
+    expect(supplierInvoiceBankAppQr(invoice({ due_date: null }), supplier())).toEqual({ ok: false, reason: 'incomplete' })
+    for (const reason of ['payee_missing', 'payee_invalid', 'payee_bank_account', 'no_org_number', 'reference_missing'] as const) {
+      expect(BANK_APP_QR_FIXABLE.has(reason)).toBe(true)
+    }
+  })
+
+  it('gives a card with a bank account only no code, and says so: bank apps pay a code to a giro', () => {
+    const result = supplierInvoiceBankAppQr(invoice(), supplier({ bankgiro: null, clearing_number: '3300', account_number: '000123456' }))
+    expect(result).toEqual({ ok: false, reason: 'payee_bank_account' })
+  })
+
+  it('never invites a second payment, a credit note or another currency, and says nothing about it', () => {
+    const cases: Array<[Partial<BankAppQrSupplierInvoice>, string]> = [
+      [{ status: 'paid', remaining_amount: 0 }, 'not_payable'],
+      [{ status: 'credited' }, 'not_payable'],
+      [{ is_credit_note: true }, 'not_payable'],
+      [{ auto_debit: true }, 'not_payable'],
+      [{ bank_entered_at: '2026-12-01T10:00:00Z' }, 'not_payable'],
+      [{ currency: 'EUR' }, 'not_sek'],
+      [{ remaining_amount: 0 }, 'nothing_due'],
+      [{ remaining_amount: -100 }, 'nothing_due'],
+    ]
+    for (const [overrides, reason] of cases) {
+      const result = supplierInvoiceBankAppQr(invoice(overrides), supplier())
+      expect(result, reason).toEqual({ ok: false, reason })
+      expect(BANK_APP_QR_FIXABLE.has(reason as never), reason).toBe(false)
+    }
+  })
+})
+
+describe('skattekontoBankAppQr', () => {
+  it("pays Skatteverket's bankgiro with the company's OCR, naming Skatteverket by its organisation number", () => {
+    const result = skattekontoBankAppQr({ ocr: '1655446688087', amount: 12345.5, date: '2026-12-11' })
+    expect(result).toEqual({
+      ok: true,
+      payload:
+        '{"uqr":1,"tp":1,"nme":"Skatteverket","cid":"202100-5448","iref":"1655446688087","ddt":"20261211","due":12345.5,"pt":"BG","acc":"5050-1055"}',
+      payee: 'Skatteverket',
+      account: 'BG 5050-1055',
+      reference: '1655446688087',
+      amount: 12345.5,
+      date: '2026-12-11',
+    })
+  })
+
+  it('gives no code without an amount, and says when the OCR is missing', () => {
+    expect(skattekontoBankAppQr({ ocr: '1655446688087', amount: 0, date: '2026-12-11' })).toEqual({ ok: false, reason: 'nothing_due' })
+    expect(skattekontoBankAppQr({ ocr: '1655446688087', amount: null, date: '2026-12-11' })).toEqual({ ok: false, reason: 'nothing_due' })
+    expect(skattekontoBankAppQr({ ocr: '', amount: 100, date: '2026-12-11' })).toEqual({ ok: false, reason: 'ocr_missing' })
+    expect(skattekontoBankAppQr({ ocr: '1655446688087', amount: 100, date: null })).toEqual({ ok: false, reason: 'incomplete' })
+  })
+})
+
+describe('skattekontoBankAppQrDay', () => {
+  it('asks for the banking day before Skatteverket draws', () => {
+    // Saturday 12 December 2026 draws: Friday the 11th pays.
+    expect(skattekontoBankAppQrDay('2026-12-14', '2026-12-01')).toBe('2026-12-11')
+    expect(skattekontoBankAppQrDay('2026-12-12', '2026-12-01')).toBe('2026-12-11')
+  })
+
+  it('never asks for a day before today: a bank app pays the same day', () => {
+    expect(skattekontoBankAppQrDay('2026-12-14', '2026-12-14')).toBe('2026-12-14')
+  })
+})

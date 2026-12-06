@@ -19357,6 +19357,25 @@
     "hint": "Bara om företaget använder Corporate Netbank. Lämna tomt för Nordea Business.",
     "invalid": "Inloggnings-ID:t kan bara innehålla bokstäver, siffror, - och _ (högst 64 tecken)."
   },
+  "bank_app_qr": {
+    "show": "Visa QR-kod för bankappen",
+    "hide": "Dölj QR-koden",
+    "aria": "QR-kod för bankappen",
+    "payee": "Mottagare",
+    "account": "Konto",
+    "reference": "Referens",
+    "amount": "Belopp",
+    "date": "Datum",
+    "hint": "Skanna koden med din bankapp. Kontrollera mottagare, belopp och datum i appen innan du godkänner betalningen.",
+    "failed": "QR-koden gick inte att visa.",
+    "reason_payee_missing": "Leverantören saknar bankgiro och plusgiro. Lägg till det på leverantören så får du en QR-kod.",
+    "reason_payee_invalid": "Leverantörens bankgiro eller plusgiro har fel kontrollsiffra. Rätta det på leverantören så får du en QR-kod.",
+    "reason_payee_bank_account": "Leverantören har bara ett bankkonto. Bankappar betalar QR-koden till bankgiro eller plusgiro.",
+    "reason_no_org_number": "Leverantören saknar organisationsnummer, som QR-koden måste ha. Lägg till det på leverantören.",
+    "reason_reference_missing": "Fakturan saknar både OCR och fakturanummer att betala med.",
+    "reason_ocr_missing": "OCR-numret saknas. Det räknas fram ur företagets organisationsnummer.",
+    "reason_incomplete": "Förfallodagen saknas, så det går inte att göra en QR-kod."
+  },
   "bank_payments": {
     "payee_alert_badge": "Nya bankuppgifter",
     "skip_payee_unconfirmed": "fakturan anger nya bankuppgifter som ingen har godkänt (granska dem under Att göra)",
