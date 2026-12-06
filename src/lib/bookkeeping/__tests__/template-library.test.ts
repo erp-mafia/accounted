@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { applyTemplate, convertLibraryToBookingTemplate, deriveTemplateLinesFromBooking, getTemplateScope, LIBRARY_TEMPLATE_PREFIX, libraryLinesForSkattekonto, libraryLinesTouchSkattekonto, linesWithoutDimensions, templateAccountNames, templateLinesToSave, templateLineVatRate, templateShareLines, withTemplateLineAccount } from '../template-library'
 import { BookingTemplateLineSchema } from '../booking-template-schemas'
 import { roundOre } from '@/lib/money'
+import { lineBalance } from '../line-balance'
 import type { BookingTemplateLibrary, BookingTemplateLibraryLine } from '@/types'
 
 function makeLibraryTemplate(lines: BookingTemplateLibraryLine[], overrides: Partial<BookingTemplateLibrary> = {}): BookingTemplateLibrary {
@@ -405,12 +406,13 @@ describe('applyTemplate', () => {
     // Total paid = 1250 (1000 + 250 VAT)
     const result = applyTemplate(lines, 1250)
     expect(result).toHaveLength(3)
-    // Business = 1250 (the representation cost at full ratio)
-    expect(result[0].debit_amount).toBe('1250.00')
+    // Business = 1000: the cost net of the VAT taken out of the same total
+    expect(result[0].debit_amount).toBe('1000.00')
     // VAT = 1250 * 0.25 / 1.25 = 250
     expect(result[1].debit_amount).toBe('250.00')
     // Settlement = 1250
     expect(result[2].credit_amount).toBe('1250.00')
+    expect(lineBalance(result).balanced).toBe(true)
   })
 
   it('rounds monetary values to 2 decimal places', () => {
@@ -421,10 +423,168 @@ describe('applyTemplate', () => {
     ]
     // 333.33 should produce clean rounding
     const result = applyTemplate(lines, 333.33)
-    expect(result[0].debit_amount).toBe('333.33')
+    // 333.33 - 66.67: the cost net of the VAT
+    expect(result[0].debit_amount).toBe('266.66')
     // 333.33 * 0.25 / 1.25 = 66.666 → 66.67
     expect(result[1].debit_amount).toBe('66.67')
     expect(result[2].credit_amount).toBe('333.33')
+    expect(lineBalance(result).balanced).toBe(true)
+  })
+})
+
+describe('applyTemplate: a mall with one cost/revenue line and ordinary moms books the net', () => {
+  // The mall editor shows no share on a lone cost/revenue line: it stays 1.
+  // Booked at total x 1 beside an ordinary moms line that takes the VAT out of
+  // the same total, the verifikat was short by exactly the VAT on the other side.
+  const amounts = [100, 1000, 1234.56, 99.99, 3333.33, 0.7, 1.26, 987654.33]
+  const amountsOf = (lines: BookingTemplateLibraryLine[], total: number) =>
+    applyTemplate(lines, total).map((l) => [l.account_number, l.debit_amount || l.credit_amount])
+
+  it('books a purchase with one cost line and 25 % ingående moms at the net, as the editor saves it', () => {
+    const lines: BookingTemplateLibraryLine[] = [
+      { account: '2018', label: '', side: 'credit', type: 'settlement', ratio: 1 },
+      { account: '2641', label: '', side: 'debit', type: 'vat', ratio: 1, vat_rate: 0.25 },
+      { account: '4000', label: '', side: 'debit', type: 'business' },
+    ]
+    expect(amountsOf(lines, 1000)).toEqual([['2018', '1000.00'], ['2641', '200.00'], ['4000', '800.00']])
+    for (const total of amounts) expect(lineBalance(applyTemplate(lines, total)).balanced).toBe(true)
+  })
+
+  it('books one cost line at 12 % and 6 % to the öre, where no share typed with four decimals does', () => {
+    for (const vat_rate of [0.12, 0.06]) {
+      const lines: BookingTemplateLibraryLine[] = [
+        { account: '2018', label: '', side: 'credit', type: 'settlement', ratio: 1 },
+        { account: '5831', label: '', side: 'debit', type: 'business', ratio: 1 },
+        { account: '2641', label: '', side: 'debit', type: 'vat', vat_rate },
+      ]
+      for (const total of amounts) {
+        const result = applyTemplate(lines, total)
+        expect(lineBalance(result).balanced).toBe(true)
+        // The cost is the total less the VAT, the gross split's net.
+        expect(Number(result[1].debit_amount)).toBe(roundOre(total - Number(result[2].debit_amount)))
+      }
+    }
+    expect(amountsOf([
+      { account: '2018', label: '', side: 'credit', type: 'settlement', ratio: 1 },
+      { account: '5831', label: '', side: 'debit', type: 'business', ratio: 1 },
+      { account: '2641', label: '', side: 'debit', type: 'vat', vat_rate: 0.12 },
+    ], 1000)).toEqual([['2018', '1000.00'], ['5831', '892.86'], ['2641', '107.14']])
+  })
+
+  it('books a sale with one revenue line and utgående moms at the net, whatever share it was saved with', () => {
+    for (const ratio of [1, 0, 0.8, undefined]) {
+      const lines: BookingTemplateLibraryLine[] = [
+        { account: '1930', label: '', side: 'debit', type: 'settlement', ratio: 1 },
+        { account: '3001', label: '', side: 'credit', type: 'business', ...(ratio === undefined ? {} : { ratio }) },
+        { account: '2610', label: '', side: 'credit', type: 'vat', vat_rate: 0.25 },
+      ]
+      expect(amountsOf(lines, 1250)).toEqual([['1930', '1250.00'], ['3001', '1000.00'], ['2610', '250.00']])
+    }
+  })
+
+  it('balances a mall saved from a verifikat at 12 %, whose share has four decimals', () => {
+    const derived = deriveTemplateLinesFromBooking([
+      { account_number: '5831', debit_amount: '892.86', credit_amount: '' },
+      { account_number: '2641', debit_amount: '107.14', credit_amount: '' },
+      { account_number: '1930', debit_amount: '', credit_amount: '1000.00' },
+    ])
+    for (const total of amounts) expect(lineBalance(applyTemplate(derived, total)).balanced).toBe(true)
+  })
+
+  it('books every mall that already balanced exactly as before', () => {
+    const balancedBefore: BookingTemplateLibraryLine[][] = [
+      // Representation with its share set to the net (the system mall's 0.8)
+      [
+        { account: '6072', label: '', side: 'debit', type: 'business', ratio: 0.8 },
+        { account: '2641', label: '', side: 'debit', type: 'vat', vat_rate: 0.25 },
+        { account: '1930', label: '', side: 'credit', type: 'settlement', ratio: 1 },
+      ],
+      // Reverse charge: the fiktiv moms nets out, the cost is the whole total
+      [
+        { account: '4010', label: '', side: 'debit', type: 'business', ratio: 1 },
+        { account: '2614', label: '', side: 'credit', type: 'vat', vat_rate: 0.25 },
+        { account: '2645', label: '', side: 'debit', type: 'vat', vat_rate: 0.25 },
+        { account: '1930', label: '', side: 'credit', type: 'settlement', ratio: 1 },
+      ],
+      // Reverse charge with its basis pair, which is no share of the cost
+      [
+        { account: '4535', label: '', side: 'debit', type: 'business', ratio: 1 },
+        { account: '4598', label: '', side: 'credit', type: 'business', ratio: 1 },
+        { account: '6540', label: '', side: 'debit', type: 'business', ratio: 1 },
+        { account: '2614', label: '', side: 'credit', type: 'vat', vat_rate: 0.25 },
+        { account: '2645', label: '', side: 'debit', type: 'vat', vat_rate: 0.25 },
+        { account: '1930', label: '', side: 'credit', type: 'settlement', ratio: 1 },
+      ],
+      // A transfer without moms
+      [
+        { account: '1630', label: '', side: 'debit', type: 'business', ratio: 1 },
+        { account: '1930', label: '', side: 'credit', type: 'settlement', ratio: 1 },
+      ],
+    ]
+    for (const lines of balancedBefore) expect(lineBalance(applyTemplate(lines, 1000)).balanced).toBe(true)
+    expect(amountsOf(balancedBefore[0], 1000)).toEqual([['6072', '800.00'], ['2641', '200.00'], ['1930', '1000.00']])
+    expect(amountsOf(balancedBefore[1], 1000)).toEqual([['4010', '1000.00'], ['2614', '250.00'], ['2645', '250.00'], ['1930', '1000.00']])
+    expect(amountsOf(balancedBefore[2], 1000)).toEqual([
+      ['4535', '1000.00'], ['4598', '1000.00'], ['6540', '1000.00'], ['2614', '250.00'], ['2645', '250.00'], ['1930', '1000.00'],
+    ])
+  })
+
+  it('keeps the shares of a mall with several cost/revenue lines', () => {
+    const lines: BookingTemplateLibraryLine[] = [
+      { account: '5420', label: '', side: 'debit', type: 'business', ratio: 0.4 },
+      { account: '6991', label: '', side: 'debit', type: 'business', ratio: 0.4 },
+      { account: '2641', label: '', side: 'debit', type: 'vat', vat_rate: 0.25 },
+      { account: '1930', label: '', side: 'credit', type: 'settlement', ratio: 1 },
+    ]
+    expect(amountsOf(lines, 1000)).toEqual([['5420', '400.00'], ['6991', '400.00'], ['2641', '200.00'], ['1930', '1000.00']])
+  })
+
+  // A mistake in another line must still show as a verifikat that does not
+  // balance: the cost line is never stretched to cover it.
+  it('keeps total x share when the ordinary moms sits across from the cost line', () => {
+    const lines: BookingTemplateLibraryLine[] = [
+      { account: '2018', label: '', side: 'credit', type: 'settlement', ratio: 1 },
+      { account: '2641', label: '', side: 'credit', type: 'vat', ratio: 1, vat_rate: 0.25 },
+      { account: '5460', label: '', side: 'debit', type: 'business' },
+    ]
+    expect(amountsOf(lines, 1000)).toEqual([['2018', '1000.00'], ['2641', '200.00'], ['5460', '1000.00']])
+    expect(lineBalance(applyTemplate(lines, 1000)).balanced).toBe(false)
+  })
+
+  it('keeps total x share beside reverse charge with its input moms on 2641', () => {
+    const lines: BookingTemplateLibraryLine[] = [
+      { account: '4535', label: '', side: 'debit', type: 'business', ratio: 1 },
+      { account: '2641', label: '', side: 'debit', type: 'vat', vat_rate: 0.25 },
+      { account: '2614', label: '', side: 'credit', type: 'vat', vat_rate: 0.25 },
+      { account: '1930', label: '', side: 'credit', type: 'settlement', ratio: 1 },
+    ]
+    expect(amountsOf(lines, 1000)).toEqual([['4535', '1000.00'], ['2641', '200.00'], ['2614', '250.00'], ['1930', '1000.00']])
+    expect(lineBalance(applyTemplate(lines, 1000)).balanced).toBe(false)
+  })
+
+  it('keeps total x share when two moms rates are taken out of one total', () => {
+    const lines = deriveTemplateLinesFromBooking([
+      { account_number: '5831', debit_amount: '852.00', credit_amount: '' },
+      { account_number: '2641', debit_amount: '60.00', credit_amount: '' },
+      { account_number: '2641', debit_amount: '88.00', credit_amount: '' },
+      { account_number: '1930', debit_amount: '', credit_amount: '1000.00' },
+    ])
+    expect(applyTemplate(lines, 1000)[0].debit_amount).toBe('852.00')
+  })
+
+  it('keeps total x share without moms, and at a zero total', () => {
+    const lines: BookingTemplateLibraryLine[] = [
+      { account: '6570', label: '', side: 'debit', type: 'business', ratio: 1 },
+      { account: '1930', label: '', side: 'credit', type: 'settlement', ratio: 1 },
+    ]
+    expect(amountsOf(lines, 500)).toEqual([['6570', '500.00'], ['1930', '500.00']])
+    expect(amountsOf(lines, 0)).toEqual([['6570', '0.00'], ['1930', '0.00']])
+    const withMoms: BookingTemplateLibraryLine[] = [
+      { account: '4000', label: '', side: 'debit', type: 'business' },
+      { account: '2641', label: '', side: 'debit', type: 'vat', vat_rate: 0.25 },
+      { account: '2018', label: '', side: 'credit', type: 'settlement', ratio: 1 },
+    ]
+    expect(amountsOf(withMoms, 0)).toEqual([['4000', '0.00'], ['2641', '0.00'], ['2018', '0.00']])
   })
 })
 
