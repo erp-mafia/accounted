@@ -564,6 +564,45 @@ async function submitStagedDocument(args: {
       recipient: document.recipient,
     })
 
+    // A refusal at the recipient lookup leaves the delivery staged and live
+    // (a resend looks the recipient up again), but the row says why: the
+    // refusal code and its reason in status_detail, where support and the
+    // invoice page's Peppol status read it. The event keeps the status
+    // 'staged' and is dated after the row's status_at, which is what lets a
+    // same-status event write the detail. A failed write only logs: the
+    // answer to the caller is the same either way.
+    const recordLookupRefusal = async (
+      refusalCode: string,
+      reason: string | null,
+      payload: Record<string, unknown>,
+    ): Promise<void> => {
+      try {
+        const stagedAt = Date.parse(delivery.status_at)
+        const occurredAt = new Date(Number.isFinite(stagedAt) ? Math.max(Date.now(), stagedAt + 1) : Date.now()).toISOString()
+        await persistVerifiedPeppolEvent({
+          supabase: service,
+          companyId,
+          event: sendEvent({
+            provider,
+            tenantId,
+            idempotencyKey: delivery.idempotency_key,
+            providerSubmissionId: null,
+            code: 'recipient_lookup_refused',
+            status: 'staged',
+            terminal: false,
+            statusDetail: (reason ? `${refusalCode}: ${reason}` : refusalCode).slice(0, 500),
+            occurredAt,
+            payload: { refusal_code: refusalCode, ...payload },
+          }),
+        })
+      } catch (err) {
+        log.error('Peppol lookup refusal could not be recorded on the delivery', err as Error, {
+          invoiceId,
+          refusalCode,
+        })
+      }
+    }
+
     // A lookup that cannot be performed is not a lookup that answered "not
     // registered" and never a verdict on the document: the delivery stays
     // staged, nothing terminal is recorded, and the answer is always 502
@@ -578,9 +617,19 @@ async function submitStagedDocument(args: {
         retryable: err.retryable,
         transportCode: err.code,
       })
+      // The stable code is what is persisted; the adapter's prose stays in
+      // the event's raw payload.
+      await recordLookupRefusal('PEPPOL_LOOKUP_FAILED', err.code, {
+        code: err.code,
+        retryable: err.retryable,
+        error: (err.detail ?? err.message).slice(0, 500),
+      })
       return { ok: false, code: 'PEPPOL_LOOKUP_FAILED', details: { reason: err.detail, code: err.code } }
     }
     if (!lookup.reachable) {
+      await recordLookupRefusal('PEPPOL_RECIPIENT_NOT_REACHABLE', lookup.reasonCode, {
+        reason: lookup.reasonCode,
+      })
       return {
         ok: false,
         code: 'PEPPOL_RECIPIENT_NOT_REACHABLE',
@@ -594,6 +643,10 @@ async function submitStagedDocument(args: {
     const supportsInvoice = lookup.capabilities.length === 0
       || lookup.capabilities.some((c) => c.documentTypeId === PEPPOL_BIS_BILLING_INVOICE_DOCUMENT_TYPE_ID)
     if (!supportsInvoice) {
+      await recordLookupRefusal('PEPPOL_RECIPIENT_NOT_REACHABLE', 'document_type_not_supported', {
+        reason: 'document_type_not_supported',
+        capabilities: lookup.capabilities.length,
+      })
       return {
         ok: false,
         code: 'PEPPOL_RECIPIENT_NOT_REACHABLE',
