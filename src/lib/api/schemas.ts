@@ -2460,8 +2460,8 @@ export const UpdateSupplierInvoiceSchema = z.object({
   // supplier card (inherit_supplier_auto_debit); this changes one invoice.
   auto_debit: z.boolean().optional(),
   // The invoice's underlag, attached afterwards while it has none (an invoice
-  // registered or moved in without its file): a document that serves nothing
-  // else, usually the PDF in the inbox (lib/supplier-invoices/attach-underlag.ts).
+  // registered or moved in without its file): the document of an open inbox
+  // item, the PDF in the inbox (lib/supplier-invoices/attach-underlag.ts).
   document_id: uuid.optional(),
 })
 

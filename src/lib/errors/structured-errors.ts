@@ -4454,11 +4454,11 @@ const SUPPLIER_INVOICE: Record<string, StructuredErrorEntry> = {
   SI_UNDERLAG_NOT_AVAILABLE: {
     httpStatus: 409,
     message_sv:
-      'Underlaget kan inte bifogas: det hör redan till en verifikation, en annan leverantörsfaktura eller en banktransaktion, eller har ersatts av en nyare version.',
+      'Underlaget kan inte bifogas: bara en fil som väntar i inkorgen kan bifogas, och den här hör redan till något annat eller har ersatts av en nyare version.',
     message_en:
-      'The document cannot be attached: it already belongs to a verifikat, another supplier invoice or a bank transaction, or a newer version replaced it.',
+      'The document cannot be attached: only a file waiting in the inbox can be attached, and this one already belongs to something else or a newer version replaced it.',
     remediation: {
-      description: 'details.reason says which (superseded, on_verifikat, other_supplier_invoice, bank_transaction, inbox_item_taken). Pick a document from an open inbox item instead.',
+      description: 'details.reason says which (superseded, on_verifikat, not_in_inbox, other_supplier_invoice, inbox_item_taken). Pass the document_id of an open inbox item.',
     },
   },
   SI_EDIT_CONFLICT: {

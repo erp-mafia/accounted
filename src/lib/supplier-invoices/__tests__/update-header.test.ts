@@ -365,8 +365,15 @@ describe('updateSupplierInvoiceHeader: what it refuses', () => {
 describe('updateSupplierInvoiceHeader: an underlag attached afterwards (document_id)', () => {
   const DOC = 'doc-1'
   const ITEM = 'item-1'
-  const FREE_DOC = { id: DOC, journal_entry_id: null as string | null, is_current_version: true }
-  const FREE_ITEM = { id: ITEM, created_supplier_invoice_id: null, created_journal_entry_id: null, matched_transaction_id: null }
+  const FREE_DOC = {
+    id: DOC,
+    journal_entry_id: null as string | null,
+    is_current_version: true,
+    file_name: 'faktura.pdf',
+    mime_type: 'application/pdf',
+    file_size_bytes: 1000,
+  }
+  const OPEN_ITEM = { id: ITEM, document_id: DOC, source: 'email', created_at: '2026-12-01T08:00:00Z', extracted_data: null }
 
   beforeEach(() => {
     vi.clearAllMocks()
@@ -377,24 +384,42 @@ describe('updateSupplierInvoiceHeader: an underlag attached afterwards (document
     return (chain) => (eqValue(chain, 'document_id') !== undefined && !isWrite(chain) ? { data: other } : table(chain))
   }
 
+  const hasCall = (chain: Chain, method: string) => chain.some((c) => c.method === method)
+  const updatePayload = (chain: Chain) => chain.find((c) => c.method === 'update')?.args[0] as Record<string, unknown> | undefined
+
   function underlagSetup(
     stored: Record<string, unknown> = STORED,
     options: {
       document?: Record<string, unknown> | null
       other?: { id: string } | null
-      pinned?: { id: string } | null
-      items?: Array<Record<string, unknown>>
+      /** The open inbox item carrying the document; null when none does. */
+      openItem?: Record<string, unknown> | null
+      pinned?: boolean
+      /** Whether the claim of the item matches it (false: another door took it meanwhile). */
+      claimWins?: boolean
       write?: { writeMatches?: boolean; after?: Record<string, unknown> | null }
     } = {},
   ) {
+    const document = options.document === undefined ? FREE_DOC : options.document
+    const openItem = options.openItem === undefined ? OPEN_ITEM : options.openItem
     return setup(withOtherInvoice(invoiceTable(stored, options.write), options.other ?? null), COMPANY, {
-      document_attachments: { data: options.document === undefined ? FREE_DOC : options.document },
-      transactions: { data: options.pinned ?? null },
-      invoice_inbox_items: (chain) => (isWrite(chain) ? { data: [{ id: ITEM }] } : { data: options.items ?? [FREE_ITEM] }),
+      // The check's own read (one row), then the available-documents read (a list).
+      document_attachments: (chain) =>
+        hasCall(chain, 'in') ? { data: document && document.journal_entry_id === null && document.is_current_version ? [document] : [] } : { data: document },
+      transactions: { data: options.pinned ? [{ document_id: DOC }] : [] },
+      invoice_inbox_items: (chain) => {
+        if (isWrite(chain)) {
+          // The claim names the invoice; the release clears it.
+          if (updatePayload(chain)?.created_supplier_invoice_id === INVOICE) return { data: options.claimWins === false ? [] : [{ id: ITEM }] }
+          return { data: [] }
+        }
+        if (hasCall(chain, 'maybeSingle')) return { data: openItem ? { id: openItem.id } : null }
+        return { data: openItem ? [openItem] : [] }
+      },
     })
   }
 
-  it('attaches the document to an invoice without underlag, stamps its inbox item and anchors it', async () => {
+  it('claims the inbox item first, attaches the document, and anchors it', async () => {
     const { ctx, mock, written } = underlagSetup()
 
     const outcome = await updateSupplierInvoiceHeader(ctx, INVOICE, { document_id: DOC })
@@ -403,10 +428,14 @@ describe('updateSupplierInvoiceHeader: an underlag attached afterwards (document
     expect(written()).toEqual([{ document_id: DOC }])
     // Never in place of an underlag attached meanwhile.
     expect(mock.findCalls('supplier_invoices', 'is')).toContainEqual(['document_id', null])
-    // The inbox item leaves the inbox as a registered invoice's does, and only a free one.
+    // The item is claimed before the invoice is written, only while it is open.
+    const order = mock.tables().filter((table) => table === 'invoice_inbox_items' || table === 'supplier_invoices')
+    expect(order.lastIndexOf('invoice_inbox_items')).toBeLessThan(order.lastIndexOf('supplier_invoices'))
     expect(mock.payloads('invoice_inbox_items', 'update')).toEqual([{ created_supplier_invoice_id: INVOICE }])
     const guarded = mock.findCalls('invoice_inbox_items', 'is').map(([column]) => column)
-    expect(guarded).toEqual(expect.arrayContaining(['created_supplier_invoice_id', 'created_journal_entry_id', 'matched_transaction_id']))
+    expect(guarded).toEqual(
+      expect.arrayContaining(['created_supplier_invoice_id', 'created_journal_entry_id', 'matched_transaction_id', 'routed_to_arkiv_at']),
+    )
     expect(rejectSupersededInboxConversions).toHaveBeenCalledWith(mock.supabase, COMPANY, ITEM, INVOICE)
     expect(anchorSupplierInvoiceDocument).toHaveBeenCalledWith(mock.supabase, COMPANY, INVOICE)
     // Nothing is booked: no journal table, no RPC.
@@ -414,11 +443,58 @@ describe('updateSupplierInvoiceHeader: an underlag attached afterwards (document
     expect(mock.supabase.rpc).not.toHaveBeenCalled()
   })
 
+  it('refuses when another door took the item between the check and the attach, and writes no invoice', async () => {
+    const { ctx, written } = underlagSetup(STORED, { claimWins: false })
+    const outcome = await updateSupplierInvoiceHeader(ctx, INVOICE, { document_id: DOC })
+    expect(outcome).toMatchObject({
+      ok: false,
+      code: 'SI_UNDERLAG_NOT_AVAILABLE',
+      details: { document_id: DOC, reason: 'inbox_item_taken', inbox_item_id: ITEM, race: true },
+    })
+    expect(written()).toEqual([])
+    expect(anchorSupplierInvoiceDocument).not.toHaveBeenCalled()
+  })
+
+  it('gives the item back when the invoice write after the claim loses its race', async () => {
+    const { ctx, mock } = underlagSetup(STORED, { write: { writeMatches: false, after: { ...STORED, document_id: 'doc-9' } } })
+    const outcome = await updateSupplierInvoiceHeader(ctx, INVOICE, { document_id: DOC })
+    expect(outcome).toMatchObject({ ok: false, code: 'SI_UNDERLAG_ALREADY_ATTACHED', details: { document_id: 'doc-9', reason: 'race' } })
+    expect(mock.payloads('invoice_inbox_items', 'update')).toEqual([
+      { created_supplier_invoice_id: INVOICE },
+      { created_supplier_invoice_id: null },
+    ])
+    // Only while the item still names this invoice.
+    expect(mock.findCalls('invoice_inbox_items', 'eq')).toContainEqual(['created_supplier_invoice_id', INVOICE])
+    expect(anchorSupplierInvoiceDocument).not.toHaveBeenCalled()
+  })
+
+  it('gives the item back when the invoice write fails', async () => {
+    const failing: TableMockResolver = (chain) =>
+      isWrite(chain) ? { data: null, error: { message: 'boom' } } : invoiceTable(STORED)(chain)
+    const { ctx, mock } = setup(withOtherInvoice(failing), COMPANY, {
+      document_attachments: (chain) => (hasCall(chain, 'in') ? { data: [FREE_DOC] } : { data: FREE_DOC }),
+      transactions: { data: [] },
+      invoice_inbox_items: (chain) =>
+        isWrite(chain)
+          ? { data: updatePayload(chain)?.created_supplier_invoice_id === INVOICE ? [{ id: ITEM }] : [] }
+          : hasCall(chain, 'maybeSingle')
+            ? { data: { id: ITEM } }
+            : { data: [OPEN_ITEM] },
+    })
+    const outcome = await updateSupplierInvoiceHeader(ctx, INVOICE, { document_id: DOC })
+    expect(outcome).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR' })
+    expect(mock.payloads('invoice_inbox_items', 'update')).toEqual([
+      { created_supplier_invoice_id: INVOICE },
+      { created_supplier_invoice_id: null },
+    ])
+  })
+
   it('never replaces the underlag an invoice has', async () => {
-    const { ctx, written } = underlagSetup({ ...STORED, document_id: 'doc-0' })
+    const { ctx, mock, written } = underlagSetup({ ...STORED, document_id: 'doc-0' })
     const outcome = await updateSupplierInvoiceHeader(ctx, INVOICE, { document_id: DOC })
     expect(outcome).toMatchObject({ ok: false, code: 'SI_UNDERLAG_ALREADY_ATTACHED', details: { document_id: 'doc-0' } })
     expect(written()).toEqual([])
+    expect(mock.findCalls('invoice_inbox_items', 'update')).toEqual([])
     expect(anchorSupplierInvoiceDocument).not.toHaveBeenCalled()
   })
 
@@ -431,21 +507,22 @@ describe('updateSupplierInvoiceHeader: an underlag attached afterwards (document
     expect(anchorSupplierInvoiceDocument).not.toHaveBeenCalled()
   })
 
-  it('refuses a document that serves something else, and says what', async () => {
+  it('takes only the document of an open inbox item, and says why another is refused', async () => {
     const cases: Array<[Parameters<typeof underlagSetup>[1], string]> = [
       [{ document: { ...FREE_DOC, is_current_version: false } }, 'superseded'],
       [{ document: { ...FREE_DOC, journal_entry_id: 'je-9' } }, 'on_verifikat'],
+      // An utlägg's receipt, a customer invoice's attachment or a taken item: no open inbox item carries it.
+      [{ openItem: null }, 'not_in_inbox'],
+      // Pinned to a bank row: the inbox picker does not offer it either.
+      [{ pinned: true }, 'not_in_inbox'],
       [{ other: { id: 'si-2' } }, 'other_supplier_invoice'],
-      [{ pinned: { id: 'tx-1' } }, 'bank_transaction'],
-      [{ items: [{ ...FREE_ITEM, created_journal_entry_id: 'je-9' }] }, 'inbox_item_taken'],
-      [{ items: [{ ...FREE_ITEM, matched_transaction_id: 'tx-1' }] }, 'inbox_item_taken'],
-      [{ items: [{ ...FREE_ITEM, created_supplier_invoice_id: 'si-2' }] }, 'inbox_item_taken'],
     ]
     for (const [options, reason] of cases) {
-      const { ctx, written } = underlagSetup(STORED, options)
+      const { ctx, mock, written } = underlagSetup(STORED, options)
       const outcome = await updateSupplierInvoiceHeader(ctx, INVOICE, { document_id: DOC })
       expect(outcome, reason).toMatchObject({ ok: false, code: 'SI_UNDERLAG_NOT_AVAILABLE', details: { document_id: DOC, reason } })
       expect(written(), reason).toEqual([])
+      expect(mock.findCalls('invoice_inbox_items', 'update'), reason).toEqual([])
     }
     expect(anchorSupplierInvoiceDocument).not.toHaveBeenCalled()
   })
@@ -471,19 +548,12 @@ describe('updateSupplierInvoiceHeader: an underlag attached afterwards (document
     expect(written()).toEqual([])
   })
 
-  it('a dry run checks the document and writes, stamps and anchors nothing', async () => {
+  it('a dry run checks the document and claims, writes and anchors nothing', async () => {
     const { ctx, mock, written } = underlagSetup()
     const outcome = await updateSupplierInvoiceHeader(ctx, INVOICE, { document_id: DOC }, { dryRun: true })
     expect(outcome).toMatchObject({ ok: true, dryRun: true, preview: { document_id: DOC, changes: { document_id: { from: null, to: DOC } } } })
     expect(written()).toEqual([])
     expect(mock.findCalls('invoice_inbox_items', 'update')).toEqual([])
-    expect(anchorSupplierInvoiceDocument).not.toHaveBeenCalled()
-  })
-
-  it('an underlag attached between the read and the write is reported, never replaced', async () => {
-    const { ctx } = underlagSetup(STORED, { write: { writeMatches: false, after: { ...STORED, document_id: 'doc-9' } } })
-    const outcome = await updateSupplierInvoiceHeader(ctx, INVOICE, { document_id: DOC })
-    expect(outcome).toMatchObject({ ok: false, code: 'SI_UNDERLAG_ALREADY_ATTACHED', details: { document_id: 'doc-9', reason: 'race' } })
     expect(anchorSupplierInvoiceDocument).not.toHaveBeenCalled()
   })
 })
