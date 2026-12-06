@@ -28,7 +28,7 @@ const USER_ID = '11111111-1111-4111-8111-111111111111'
 const EMPLOYER_ID = '22222222-2222-4222-8222-222222222222'
 const NOW = new Date('2026-12-07T10:00:00Z')
 
-const employee = { id: EMPLOYEE_ID, email: ' Anna@Example.se ', first_name: 'Anna', last_name: 'Andersson' }
+const employee = { id: EMPLOYEE_ID, email: ' Anna@Example.se ', first_name: 'Anna', last_name: 'Andersson', is_active: true }
 
 let mock: ReturnType<typeof createQueuedMockSupabase>
 let client: SupabaseClient
@@ -64,8 +64,7 @@ describe('getEmployeeLoginStatus', () => {
         user_id: null,
         token_expires_at: '2026-12-08T00:00:00Z',
         accepted_at: null,
-        created_at: '2026-12-07T09:00:00Z',
-        updated_at: '2026-12-07T09:00:00Z',
+        invite_sent_at: '2026-12-07T09:00:00Z',
       },
     })
     const result = await getEmployeeLoginStatus(client, { companyId: COMPANY_ID, employeeId: EMPLOYEE_ID, now: NOW })
@@ -78,6 +77,7 @@ describe('getEmployeeLoginStatus', () => {
         expires_at: '2026-12-08T00:00:00Z',
         accepted_at: null,
         employee_email: 'anna@example.se',
+        employee_active: true,
       },
     })
   })
@@ -90,6 +90,44 @@ describe('inviteEmployeeLogin', () => {
     expect(result).toEqual({ ok: false, code: 'EMPLOYEE_LOGIN_EMAIL_MISSING' })
   })
 
+  it('refuses an employee who was removed (inactive), before anything else', async () => {
+    mock.enqueue({ data: { ...employee, is_active: false } })
+    const result = await inviteEmployeeLogin(client, { companyId: COMPANY_ID, employeeId: EMPLOYEE_ID, invitedBy: EMPLOYER_ID })
+    expect(result).toEqual({ ok: false, code: 'EMPLOYEE_LOGIN_EMPLOYEE_INACTIVE' })
+    expect(mock.findCall('employee_logins', 'insert')).toBeUndefined()
+  })
+
+  it('refuses another mail within ten minutes of the last one, over every link the employee had', async () => {
+    mock.enqueue({ data: employee })
+    mock.enqueue({ data: null }) // no live link: the last one was revoked
+    mock.enqueue({ data: { invite_sent_at: '2026-12-07T09:51:00Z' } })
+    const result = await inviteEmployeeLogin(client, {
+      companyId: COMPANY_ID,
+      employeeId: EMPLOYEE_ID,
+      invitedBy: EMPLOYER_ID,
+      now: NOW,
+    })
+    expect(result).toEqual({ ok: false, code: 'EMPLOYEE_LOGIN_INVITE_COOLDOWN' })
+    expect(mock.findCall('employee_logins', 'insert')).toBeUndefined()
+    expect(mock.findCalls('employee_logins', 'order')).toContainEqual(['invite_sent_at', { ascending: false }])
+  })
+
+  it('sends again once ten minutes have passed', async () => {
+    mock.enqueue({ data: employee })
+    mock.enqueue({ data: { id: LOGIN_ID, accepted_at: null } })
+    mock.enqueue({ data: { invite_sent_at: '2026-12-07T09:50:00Z' } })
+    mock.enqueue({ data: { id: LOGIN_ID } })
+    const result = await inviteEmployeeLogin(client, {
+      companyId: COMPANY_ID,
+      employeeId: EMPLOYEE_ID,
+      invitedBy: EMPLOYER_ID,
+      now: NOW,
+    })
+    expect(result).toMatchObject({ ok: true, data: { loginId: LOGIN_ID } })
+    const [payload] = mock.findCall('employee_logins', 'update') as [Record<string, unknown>]
+    expect(payload.invite_sent_at).toBe(NOW.toISOString())
+  })
+
   it('refuses an employee who already has a login', async () => {
     mock.enqueue({ data: employee })
     mock.enqueue({ data: { id: LOGIN_ID, accepted_at: '2026-12-01T00:00:00Z' } })
@@ -100,6 +138,7 @@ describe('inviteEmployeeLogin', () => {
   it('stores only the hash of the token it returns, for the card email', async () => {
     mock.enqueue({ data: employee })
     mock.enqueue({ data: null })
+    mock.enqueue({ data: null }) // never invited before
     mock.enqueue({ data: { id: LOGIN_ID } })
     const result = await inviteEmployeeLogin(client, { companyId: COMPANY_ID, employeeId: EMPLOYEE_ID, invitedBy: EMPLOYER_ID })
     expect(result.ok).toBe(true)
@@ -119,6 +158,7 @@ describe('inviteEmployeeLogin', () => {
   it('renews a waiting invite in place with a fresh token', async () => {
     mock.enqueue({ data: employee })
     mock.enqueue({ data: { id: LOGIN_ID, accepted_at: null } })
+    mock.enqueue({ data: { invite_sent_at: '2026-12-01T09:00:00Z' } })
     mock.enqueue({ data: { id: LOGIN_ID } })
     const result = await inviteEmployeeLogin(client, { companyId: COMPANY_ID, employeeId: EMPLOYEE_ID, invitedBy: EMPLOYER_ID })
     expect(result).toMatchObject({ ok: true, data: { loginId: LOGIN_ID } })
@@ -207,24 +247,35 @@ describe('acceptEmployeeLogin', () => {
 })
 
 describe('resolveEmploymentForUser', () => {
-  it('finds the link only among the signed-in user’s own live links', async () => {
+  it('finds the link only among the live links of the signed-in user', async () => {
     mock.enqueue({ data: [{ id: LOGIN_ID, company_id: COMPANY_ID, employee_id: EMPLOYEE_ID }] })
-    mock.enqueue({ data: [{ id: COMPANY_ID }] })
+    mock.enqueue({ data: [{ id: COMPANY_ID, name: 'Exempel AB' }] })
+    mock.enqueue({ data: [{ id: EMPLOYEE_ID, company_id: COMPANY_ID, first_name: 'Anna', last_name: 'Andersson' }] })
     const own = await resolveEmploymentForUser(client, USER_ID, LOGIN_ID)
     expect(own).toEqual({ ok: true, data: { id: LOGIN_ID, companyId: COMPANY_ID, employeeId: EMPLOYEE_ID } })
     expect(mock.findCalls('employee_logins', 'eq')).toContainEqual(['user_id', USER_ID])
     expect(mock.findCalls('employee_logins', 'is')).toContainEqual(['revoked_at', null])
+    expect(mock.findCalls('employees', 'eq')).toContainEqual(['is_active', true])
   })
 
-  it('answers null for another person’s link id', async () => {
+  it('answers null for a link to an employee who was removed (inactive)', async () => {
     mock.enqueue({ data: [{ id: LOGIN_ID, company_id: COMPANY_ID, employee_id: EMPLOYEE_ID }] })
-    mock.enqueue({ data: [{ id: COMPANY_ID }] })
+    mock.enqueue({ data: [{ id: COMPANY_ID, name: 'Exempel AB' }] })
+    mock.enqueue({ data: [] }) // the active-employee read finds nobody
+    expect(await resolveEmploymentForUser(client, USER_ID, LOGIN_ID)).toEqual({ ok: true, data: null })
+  })
+
+  it('answers null for the link id of another person', async () => {
+    mock.enqueue({ data: [{ id: LOGIN_ID, company_id: COMPANY_ID, employee_id: EMPLOYEE_ID }] })
+    mock.enqueue({ data: [{ id: COMPANY_ID, name: 'Exempel AB' }] })
+    mock.enqueue({ data: [{ id: EMPLOYEE_ID, company_id: COMPANY_ID, first_name: 'Anna', last_name: 'Andersson' }] })
     expect(await resolveEmploymentForUser(client, USER_ID, OTHER_LOGIN_ID)).toEqual({ ok: true, data: null })
   })
 
   it('answers null for a link in an archived company', async () => {
     mock.enqueue({ data: [{ id: LOGIN_ID, company_id: OTHER_COMPANY_ID, employee_id: EMPLOYEE_ID }] })
     mock.enqueue({ data: [] })
+    mock.enqueue({ data: [{ id: EMPLOYEE_ID, company_id: OTHER_COMPANY_ID, first_name: 'Anna', last_name: 'Andersson' }] })
     expect(await resolveEmploymentForUser(client, USER_ID, LOGIN_ID)).toEqual({ ok: true, data: null })
   })
 })
@@ -232,7 +283,6 @@ describe('resolveEmploymentForUser', () => {
 describe('listEmploymentsForUser', () => {
   it('names each employer and the employee row, nothing more', async () => {
     mock.enqueue({ data: [{ id: LOGIN_ID, company_id: COMPANY_ID, employee_id: EMPLOYEE_ID }] })
-    mock.enqueue({ data: [{ id: COMPANY_ID }] })
     mock.enqueue({ data: [{ id: COMPANY_ID, name: 'Exempel AB' }] })
     mock.enqueue({ data: [{ id: EMPLOYEE_ID, company_id: COMPANY_ID, first_name: 'Anna', last_name: 'Andersson' }] })
     const result = await listEmploymentsForUser(client, USER_ID)

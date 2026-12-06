@@ -7,6 +7,11 @@
  * (getInviteExpiry). Accepting it binds the signed-in account, whose email
  * must be the invited one, and clears the token. Revoking ends the link.
  *
+ * An inactive employee (the soft delete every door uses) has no login: a
+ * database trigger revokes the live link when the employee is made inactive,
+ * no invite is made for one, and a link is resolved only for an active
+ * employee.
+ *
  * The employee's own doors (app/api/account/employments/**) resolve the link
  * with resolveEmploymentForUser: by the signed-in user id and nothing the
  * request names, so one person never reaches another's link, requests or
@@ -31,7 +36,12 @@ export interface EmployeeLoginStatus {
   accepted_at: string | null
   /** The employee card's current email, which a new invite goes to. */
   employee_email: string | null
+  /** False for an employee who was removed (made inactive): no invite is offered. */
+  employee_active: boolean
 }
+
+/** How long after an invite mail the same employee can be sent another. */
+export const INVITE_RESEND_COOLDOWN_MINUTES = 10
 
 /** One employer of the signed-in person, as their absence page lists it. */
 export interface Employment {
@@ -55,8 +65,15 @@ interface LiveLoginRow {
   user_id: string | null
   token_expires_at: string | null
   accepted_at: string | null
-  created_at: string
-  updated_at: string
+  invite_sent_at: string
+}
+
+interface EmployeeRow {
+  id: string
+  email: string | null
+  first_name: string
+  last_name: string
+  is_active: boolean
 }
 
 function normalizeEmail(email: string | null | undefined): string | null {
@@ -68,16 +85,16 @@ async function readEmployee(
   supabase: SupabaseClient,
   companyId: string,
   employeeId: string,
-): Promise<EmployeeLoginResult<{ id: string; email: string | null; first_name: string; last_name: string }>> {
+): Promise<EmployeeLoginResult<EmployeeRow>> {
   const { data, error } = await supabase
     .from('employees')
-    .select('id, email, first_name, last_name')
+    .select('id, email, first_name, last_name, is_active')
     .eq('id', employeeId)
     .eq('company_id', companyId)
     .maybeSingle()
   if (error) return { ok: false, code: 'INTERNAL_ERROR' }
   if (!data) return { ok: false, code: 'EMPLOYEE_NOT_FOUND' }
-  return { ok: true, data: data as { id: string; email: string | null; first_name: string; last_name: string } }
+  return { ok: true, data: data as EmployeeRow }
 }
 
 async function readLiveLogin(
@@ -87,7 +104,7 @@ async function readLiveLogin(
 ): Promise<EmployeeLoginResult<LiveLoginRow | null>> {
   const { data, error } = await supabase
     .from('employee_logins')
-    .select('id, email, user_id, token_expires_at, accepted_at, created_at, updated_at')
+    .select('id, email, user_id, token_expires_at, accepted_at, invite_sent_at')
     .eq('company_id', companyId)
     .eq('employee_id', employeeId)
     .is('revoked_at', null)
@@ -119,33 +136,67 @@ export async function getEmployeeLoginStatus(
     data: {
       state: loginState(row, args.now ?? new Date()),
       email: row?.email ?? null,
-      invited_at: row ? row.updated_at : null,
+      invited_at: row ? row.invite_sent_at : null,
       expires_at: row && !row.accepted_at ? row.token_expires_at : null,
       accepted_at: row?.accepted_at ?? null,
       employee_email: normalizeEmail(employee.data.email),
+      employee_active: employee.data.is_active,
     },
   }
 }
 
 /**
+ * When the last invite mail for this employee went out, over every link it
+ * ever had (a revoked one included), so revoking and inviting again does not
+ * get round the resend cooldown.
+ */
+async function lastInviteSentAt(
+  service: SupabaseClient,
+  companyId: string,
+  employeeId: string,
+): Promise<EmployeeLoginResult<string | null>> {
+  const { data, error } = await service
+    .from('employee_logins')
+    .select('invite_sent_at')
+    .eq('company_id', companyId)
+    .eq('employee_id', employeeId)
+    .order('invite_sent_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+  if (error) return { ok: false, code: 'INTERNAL_ERROR' }
+  return { ok: true, data: (data as { invite_sent_at: string } | null)?.invite_sent_at ?? null }
+}
+
+/**
  * Invite the employee, or send a waiting invite again with a fresh token.
  * The raw token is returned once, for the mail; only its hash is stored.
- * Runs on the service client after the route's write gate.
+ * Refused for an inactive employee, and within INVITE_RESEND_COOLDOWN_MINUTES
+ * of the employee's last invite mail. Runs on the service client after the
+ * route's write gate.
  */
 export async function inviteEmployeeLogin(
   service: SupabaseClient,
-  args: { companyId: string; employeeId: string; invitedBy: string },
+  args: { companyId: string; employeeId: string; invitedBy: string; now?: Date },
 ): Promise<
   EmployeeLoginResult<{ loginId: string; token: string; email: string; employeeName: string; expiresAt: string }>
 > {
   const employee = await readEmployee(service, args.companyId, args.employeeId)
   if (!employee.ok) return employee
+  if (!employee.data.is_active) return { ok: false, code: 'EMPLOYEE_LOGIN_EMPLOYEE_INACTIVE' }
   const email = normalizeEmail(employee.data.email)
   if (!email) return { ok: false, code: 'EMPLOYEE_LOGIN_EMAIL_MISSING' }
 
   const live = await readLiveLogin(service, args.companyId, args.employeeId)
   if (!live.ok) return live
   if (live.data?.accepted_at) return { ok: false, code: 'EMPLOYEE_LOGIN_ALREADY_ACTIVE' }
+
+  const now = args.now ?? new Date()
+  const lastSent = await lastInviteSentAt(service, args.companyId, args.employeeId)
+  if (!lastSent.ok) return lastSent
+  if (lastSent.data && now.getTime() - new Date(lastSent.data).getTime() < INVITE_RESEND_COOLDOWN_MINUTES * 60_000) {
+    return { ok: false, code: 'EMPLOYEE_LOGIN_INVITE_COOLDOWN' }
+  }
+  const sentAt = now.toISOString()
 
   const { token, hash } = generateInviteToken()
   const expiresAt = getInviteExpiry().toISOString()
@@ -155,7 +206,13 @@ export async function inviteEmployeeLogin(
     // A waiting invite: a fresh token in place (the old link stops working).
     const { data, error } = await service
       .from('employee_logins')
-      .update({ email, invited_by: args.invitedBy, token_hash: hash, token_expires_at: expiresAt })
+      .update({
+        email,
+        invited_by: args.invitedBy,
+        token_hash: hash,
+        token_expires_at: expiresAt,
+        invite_sent_at: sentAt,
+      })
       .eq('id', live.data.id)
       .eq('company_id', args.companyId)
       .is('accepted_at', null)
@@ -176,6 +233,7 @@ export async function inviteEmployeeLogin(
       invited_by: args.invitedBy,
       token_hash: hash,
       token_expires_at: expiresAt,
+      invite_sent_at: sentAt,
     })
     .select('id')
     .single()
@@ -263,11 +321,11 @@ export async function acceptEmployeeLogin(
   return { ok: true, data: { loginId: row.id, companyId: row.company_id } }
 }
 
-/** The signed-in person's live, accepted links in companies that are not archived. */
-async function liveLinksOf(
-  service: SupabaseClient,
-  userId: string,
-): Promise<EmployeeLoginResult<Array<{ id: string; company_id: string; employee_id: string }>>> {
+/**
+ * The signed-in person's live, accepted links, each to an active employee in
+ * a company that is not archived, with the names the page shows.
+ */
+async function liveLinksOf(service: SupabaseClient, userId: string): Promise<EmployeeLoginResult<Employment[]>> {
   const { data, error } = await service
     .from('employee_logins')
     .select('id, company_id, employee_id')
@@ -278,34 +336,17 @@ async function liveLinksOf(
   const links = (data ?? []) as Array<{ id: string; company_id: string; employee_id: string }>
   if (links.length === 0) return { ok: true, data: [] }
 
-  const { data: companies, error: companiesError } = await service
-    .from('companies')
-    .select('id')
-    .in('id', [...new Set(links.map((l) => l.company_id))])
-    .is('archived_at', null)
-  if (companiesError) return { ok: false, code: 'INTERNAL_ERROR' }
-  const live = new Set(((companies ?? []) as Array<{ id: string }>).map((c) => c.id))
-  return { ok: true, data: links.filter((l) => live.has(l.company_id)) }
-}
-
-/** The employers the signed-in person reports absence to. */
-export async function listEmploymentsForUser(
-  service: SupabaseClient,
-  userId: string,
-): Promise<EmployeeLoginResult<Employment[]>> {
-  const links = await liveLinksOf(service, userId)
-  if (!links.ok) return links
-  if (links.data.length === 0) return { ok: true, data: [] }
-
   const [companies, employees] = await Promise.all([
     service
       .from('companies')
       .select('id, name')
-      .in('id', [...new Set(links.data.map((l) => l.company_id))]),
+      .in('id', [...new Set(links.map((l) => l.company_id))])
+      .is('archived_at', null),
     service
       .from('employees')
       .select('id, company_id, first_name, last_name')
-      .in('id', links.data.map((l) => l.employee_id)),
+      .in('id', links.map((l) => l.employee_id))
+      .eq('is_active', true),
   ])
   if (companies.error || employees.error) return { ok: false, code: 'INTERNAL_ERROR' }
 
@@ -319,17 +360,26 @@ export async function listEmploymentsForUser(
   )
   return {
     ok: true,
-    data: links.data
-      .filter((l) => employeeName.has(`${l.company_id}:${l.employee_id}`))
+    data: links
+      .filter((l) => companyName.has(l.company_id) && employeeName.has(`${l.company_id}:${l.employee_id}`))
       .map((l) => ({
         id: l.id,
         company_id: l.company_id,
         company_name: companyName.get(l.company_id) ?? '',
         employee_id: l.employee_id,
         employee_name: employeeName.get(`${l.company_id}:${l.employee_id}`) ?? '',
-      }))
-      .sort((a, b) => a.company_name.localeCompare(b.company_name, 'sv')),
+      })),
   }
+}
+
+/** The employers the signed-in person reports absence to. */
+export async function listEmploymentsForUser(
+  service: SupabaseClient,
+  userId: string,
+): Promise<EmployeeLoginResult<Employment[]>> {
+  const links = await liveLinksOf(service, userId)
+  if (!links.ok) return links
+  return { ok: true, data: [...links.data].sort((a, b) => a.company_name.localeCompare(b.company_name, 'sv')) }
 }
 
 /**

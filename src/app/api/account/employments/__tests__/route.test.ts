@@ -45,7 +45,7 @@ describe('GET /api/account/employments', () => {
     expect(listMock).not.toHaveBeenCalled()
   })
 
-  it('lists the signed-in person’s employers, keyed by their own user id', async () => {
+  it('lists the employers of the signed-in person, keyed by their own user id', async () => {
     listMock.mockResolvedValue({ ok: true, data: [{ id: 'login-1', company_name: 'Exempel AB' }] })
     const { status, body } = await parseJsonResponse<{ data: unknown[] }>(await GET())
     expect(status).toBe(200)

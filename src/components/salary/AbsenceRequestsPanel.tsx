@@ -179,6 +179,7 @@ export function AbsenceRequestsPanel({
           </tbody>
         </table>
       </div>
+      {canWrite && <p className="mt-2 text-xs text-muted-foreground">{t('requests_approve_overwrites')}</p>}
       <DestructiveConfirmDialog {...dialogProps} />
     </DetailSection>
   )

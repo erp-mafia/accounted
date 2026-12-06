@@ -9,7 +9,9 @@
  * räkenskapsinformation under BFL 7 kap, so every employee, with or without
  * salary history, AGI or booked runs, is handled the same way: the row stays
  * and is_active turns false, which takes the employee out of active rosters
- * and new salary runs. Deactivating an inactive employee writes nothing
+ * and new salary runs, and ends the employee's own login for reporting
+ * absence (the employees_revoke_employee_logins trigger revokes the live
+ * link, whichever door writes). Deactivating an inactive employee writes nothing
  * (idempotent). A dry run reads and checks and writes nothing.
  *
  * A legacy row with an incomplete jämkning beslut (stored before #2240) is

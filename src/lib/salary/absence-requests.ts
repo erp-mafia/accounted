@@ -13,8 +13,9 @@
  * The employee's side runs on the service client, pinned to the link
  * resolveEmploymentForUser found from the signed-in user id, and reads and
  * withdraws only what that same person reported for that employee. The
- * employer's side runs on the member's own session, so RLS and the
- * writer-role trigger apply.
+ * employer reads on their own session (RLS); a decision goes through
+ * decide_employee_absence_request (server only, under a row lock), and the
+ * approved days are written on the employer's own session.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { packageStartRefusal } from '@/lib/modules/package-gate'
@@ -26,7 +27,8 @@ export type AbsenceRequestResult<T> =
   | { ok: true; data: T }
   | { ok: false; code: string; details?: Record<string, unknown> }
 
-export type AbsenceRequestStatus = 'pending' | 'approved' | 'rejected' | 'withdrawn'
+/** approving: claimed by an approver while the days are written (decideAbsenceRequest). */
+export type AbsenceRequestStatus = 'pending' | 'approving' | 'approved' | 'rejected' | 'withdrawn'
 
 export interface AbsenceRequestRow {
   id: string
@@ -151,7 +153,7 @@ export async function withdrawAbsenceRequest(
   return { ok: false, code: existing ? 'EMPLOYEE_ABSENCE_REQUEST_DECIDED' : 'EMPLOYEE_ABSENCE_REQUEST_NOT_FOUND' }
 }
 
-/** The company's waiting requests, oldest first, optionally for one employee. Member's session. */
+/** The company's waiting requests (and any being approved), oldest first, optionally for one employee. Member's session. */
 export async function listPendingAbsenceRequests(
   supabase: SupabaseClient,
   args: { companyId: string; employeeId?: string },
@@ -160,7 +162,9 @@ export async function listPendingAbsenceRequests(
     .from('employee_absence_requests')
     .select('id, employee_id, date_from, date_to, absence_type, hours_per_day, note, status, decided_at, decision_note, created_at')
     .eq('company_id', args.companyId)
-    .eq('status', 'pending')
+    // An approving request is listed too: a claim whose server stopped
+    // mid-way lapses and is approved again from here.
+    .in('status', ['pending', 'approving'])
     .order('date_from', { ascending: true })
     .order('created_at', { ascending: true })
   if (args.employeeId) query = query.eq('employee_id', args.employeeId)
@@ -184,14 +188,70 @@ export async function listPendingAbsenceRequests(
   return { ok: true, data: rows.map((r) => ({ ...r, employee_name: names.get(r.employee_id) ?? '' })) }
 }
 
+/** What decide_employee_absence_request answers: the request after the step. */
+interface DecidedRequest {
+  id: string
+  employee_id: string
+  date_from: string
+  date_to: string
+  absence_type: AbsenceType
+  hours_per_day: number | null
+  note: string | null
+  status: AbsenceRequestStatus
+  decided_at: string | null
+}
+
+/** The registry code a refusal of decide_employee_absence_request names first in its message. */
+export function decisionRefusalCode(error: { message?: string } | null): string {
+  const message = error?.message ?? ''
+  if (message.includes('EMPLOYEE_ABSENCE_REQUEST_NOT_FOUND')) return 'EMPLOYEE_ABSENCE_REQUEST_NOT_FOUND'
+  if (message.includes('EMPLOYEE_ABSENCE_REQUEST_IN_PROGRESS')) return 'EMPLOYEE_ABSENCE_REQUEST_IN_PROGRESS'
+  if (message.includes('EMPLOYEE_ABSENCE_REQUEST_DECIDED')) return 'EMPLOYEE_ABSENCE_REQUEST_DECIDED'
+  if (message.includes('FORBIDDEN')) return 'FORBIDDEN'
+  return 'INTERNAL_ERROR'
+}
+
+async function decisionStep(
+  service: SupabaseClient,
+  args: {
+    companyId: string
+    requestId: string
+    userId: string
+    action: 'claim' | 'approve' | 'release' | 'reject'
+    claimedAt?: string | null
+    note?: string | null
+  },
+): Promise<AbsenceRequestResult<DecidedRequest>> {
+  const { data, error } = await service.rpc('decide_employee_absence_request', {
+    p_company_id: args.companyId,
+    p_request_id: args.requestId,
+    p_actor: args.userId,
+    p_action: args.action,
+    p_claimed_at: args.claimedAt ?? null,
+    p_note: args.note?.trim() ? args.note.trim() : null,
+  })
+  if (error || !data) return { ok: false, code: decisionRefusalCode(error) }
+  return { ok: true, data: data as DecidedRequest }
+}
+
 /**
- * Approve or reject a waiting request, on the member's own session. Approving
- * first registers the days in the payroll calendar (upsertAbsenceRange, an
- * idempotent upsert), then records the decision; a calendar refusal (a run
- * already read the dates) comes back as it is and the request keeps waiting.
+ * Approve or reject a waiting request.
+ *
+ * The decision itself goes through decide_employee_absence_request on the
+ * service client, which locks the request and asks again that the person
+ * writes in the company; the days are written on the member's own session,
+ * so RLS and the register rules apply to them as in the calendar.
+ *
+ * Approving claims the request first (pending -> approving): from then on a
+ * withdraw by the employee or a reject by a colleague cannot reach it. Then
+ * the days are registered (upsertAbsenceRange, an idempotent upsert), and
+ * only then is the request approved. A calendar refusal (a run already read
+ * the dates) releases the claim, so the request waits again and keeps no
+ * days. Rejecting takes a pending request only and writes no days.
  */
 export async function decideAbsenceRequest(
   supabase: SupabaseClient,
+  service: SupabaseClient,
   args: {
     companyId: string
     requestId: string
@@ -200,46 +260,40 @@ export async function decideAbsenceRequest(
     note?: string | null
   },
 ): Promise<AbsenceRequestResult<{ id: string; status: 'approved' | 'rejected'; days_registered: number }>> {
-  const { data: found, error: readError } = await supabase
-    .from('employee_absence_requests')
-    .select('id, employee_id, date_from, date_to, absence_type, hours_per_day, note, status')
-    .eq('id', args.requestId)
-    .eq('company_id', args.companyId)
-    .maybeSingle()
-  if (readError) return { ok: false, code: 'INTERNAL_ERROR' }
-  if (!found) return { ok: false, code: 'EMPLOYEE_ABSENCE_REQUEST_NOT_FOUND' }
-  const request = found as Pick<
-    AbsenceRequestRow,
-    'id' | 'employee_id' | 'date_from' | 'date_to' | 'absence_type' | 'hours_per_day' | 'note' | 'status'
-  >
-  if (request.status !== 'pending') return { ok: false, code: 'EMPLOYEE_ABSENCE_REQUEST_DECIDED' }
+  const step = { companyId: args.companyId, requestId: args.requestId, userId: args.userId }
 
-  let daysRegistered = 0
-  if (args.decision === 'approve') {
-    const written = await upsertAbsenceRange(supabase, {
-      companyId: args.companyId,
-      employeeId: request.employee_id,
-      from: request.date_from,
-      to: request.date_to,
-      absenceType: request.absence_type,
-      hoursPerDay: request.hours_per_day ?? undefined,
-      notes: request.note,
-    })
-    if (!written.ok) return written
-    daysRegistered = written.data.count
+  if (args.decision === 'reject') {
+    const rejected = await decisionStep(service, { ...step, action: 'reject', note: args.note })
+    if (!rejected.ok) return rejected
+    return { ok: true, data: { id: rejected.data.id, status: 'rejected', days_registered: 0 } }
   }
 
-  const status = args.decision === 'approve' ? 'approved' : 'rejected'
-  const decisionNote = args.note?.trim() ? args.note.trim() : null
-  const { data: decided, error: updateError } = await supabase
-    .from('employee_absence_requests')
-    .update({ status, decided_by: args.userId, decided_at: new Date().toISOString(), decision_note: decisionNote })
-    .eq('id', request.id)
-    .eq('company_id', args.companyId)
-    .eq('status', 'pending')
-    .select('id')
-    .maybeSingle()
-  if (updateError) return { ok: false, code: 'INTERNAL_ERROR' }
-  if (!decided) return { ok: false, code: 'EMPLOYEE_ABSENCE_REQUEST_DECIDED' }
-  return { ok: true, data: { id: request.id, status, days_registered: daysRegistered } }
+  const claimed = await decisionStep(service, { ...step, action: 'claim' })
+  if (!claimed.ok) return claimed
+  const request = claimed.data
+
+  const written = await upsertAbsenceRange(supabase, {
+    companyId: args.companyId,
+    employeeId: request.employee_id,
+    from: request.date_from,
+    to: request.date_to,
+    absenceType: request.absence_type,
+    hoursPerDay: request.hours_per_day ?? undefined,
+    notes: request.note,
+  })
+  if (!written.ok) {
+    // No day was written (the upsert is one statement): the request waits
+    // again. Should the release itself fail, the claim lapses on its own.
+    await decisionStep(service, { ...step, action: 'release', claimedAt: request.decided_at })
+    return written
+  }
+
+  const approved = await decisionStep(service, {
+    ...step,
+    action: 'approve',
+    claimedAt: request.decided_at,
+    note: args.note,
+  })
+  if (!approved.ok) return approved
+  return { ok: true, data: { id: request.id, status: 'approved', days_registered: written.data.count } }
 }

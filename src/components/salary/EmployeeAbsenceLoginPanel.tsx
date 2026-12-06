@@ -27,6 +27,7 @@ interface LoginStatus {
   expires_at: string | null
   accepted_at: string | null
   employee_email: string | null
+  employee_active: boolean
 }
 
 export function EmployeeAbsenceLoginPanel({ employeeId, canWrite }: { employeeId: string; canWrite: boolean }) {
@@ -118,7 +119,8 @@ export function EmployeeAbsenceLoginPanel({ employeeId, canWrite }: { employeeId
   }
 
   const email = status.email ?? status.employee_email
-  const canInvite = canWrite && status.state !== 'active' && status.employee_email !== null
+  const canInvite =
+    canWrite && status.employee_active && status.state !== 'active' && status.employee_email !== null
   const stateText =
     status.state === 'active'
       ? t('login_state_active', { date: status.accepted_at ? formatDateLong(status.accepted_at) : '' })
@@ -154,7 +156,10 @@ export function EmployeeAbsenceLoginPanel({ employeeId, canWrite }: { employeeId
       <DefRow label={t('login_email')}>
         {email ? <span data-ph-mask="">{email}</span> : <DefEmpty />}
       </DefRow>
-      {status.state === 'none' && !status.employee_email && (
+      {!status.employee_active && status.state === 'none' && (
+        <p className="py-2 text-sm text-muted-foreground">{t('login_employee_inactive')}</p>
+      )}
+      {status.employee_active && status.state === 'none' && !status.employee_email && (
         <p className="py-2 text-sm text-muted-foreground">{t('login_email_missing')}</p>
       )}
       {shareUrl && (

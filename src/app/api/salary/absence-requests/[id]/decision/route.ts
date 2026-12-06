@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
+import { createServiceClient } from '@/lib/supabase/server'
 import { validateBody } from '@/lib/api/validate'
 import { DecideEmployeeAbsenceRequestSchema } from '@/lib/api/schemas'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
@@ -16,11 +17,15 @@ const REGISTER_REFUSALS = new Set(['SALARY_REGISTER_DATES_LOCKED_BY_RUN', 'SALAR
 
 /**
  * POST /api/salary/absence-requests/[id]/decision { decision, note? }:
- * approve or reject absence an employee reported. Approving registers the
- * days in the payroll calendar (the calendar's own write path, so the
- * register locks and late days apply) and only then records the decision;
- * rejecting records it and writes no days. Runs on the member's session:
- * RLS, the writer-role trigger and the request guard all apply.
+ * approve or reject absence an employee reported, after withRouteContext's
+ * write gate (owner, admin or member).
+ *
+ * The decision runs through decide_employee_absence_request on the service
+ * client (server only; it locks the request and checks the person again).
+ * Approving claims the request, registers the days on the member's own
+ * session (the calendar's write path: RLS, register locks and late days
+ * apply) and only then approves; a refusal releases the claim and keeps no
+ * days. Rejecting writes no days. See lib/salary/absence-requests.ts.
  */
 export const POST = withRouteContext<Params>(
   'salary.absence_requests.decide',
@@ -34,7 +39,7 @@ export const POST = withRouteContext<Params>(
     })
     if (!validation.success) return validation.response
 
-    const result = await decideAbsenceRequest(supabase, {
+    const result = await decideAbsenceRequest(supabase, createServiceClient(), {
       companyId,
       requestId: id,
       decision: validation.data.decision,

@@ -24261,6 +24261,8 @@
     "mailbox_swapped": "{on} används nu i stället för {off}"
   },
   "employee_absence": {
+    "login_employee_inactive": "Den anställda är borttagen och kan inte ha någon inloggning.",
+    "requests_approve_overwrites": "Godkänn skriver över timmar och anteckning på dagar av samma typ som redan finns i kalendern.",
     "title": "Frånvaro",
     "employee_at": "{name} på {company}",
     "employer_label": "Arbetsgivare",

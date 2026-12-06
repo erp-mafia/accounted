@@ -855,9 +855,9 @@ async function updateSessionInner(
     // An employee with their own login for reporting absence is never a
     // company member: their home is the absence page, never the company
     // onboarding wizard. caller_has_employee_login() answers one boolean
-    // about the caller (a live, accepted login in a company that is not
-    // archived). The query runs only in the no-company state. A failed read
-    // falls through to the redirect below, as before.
+    // about the caller (a live, accepted login of an active employee in a
+    // company that is not archived). The query runs only in the no-company
+    // state. A failed read falls through to the redirect below, as before.
     const { data: hasEmployeeLogin } = await supabase.rpc('caller_has_employee_login')
     if (hasEmployeeLogin === true) {
       return redirectWithAuthCookies(supabaseResponse, new URL(EMPLOYEE_HOME_PATH, request.url))

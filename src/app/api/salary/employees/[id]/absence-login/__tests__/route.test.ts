@@ -40,7 +40,7 @@ import { DELETE, GET, POST } from '../route'
 const EMPLOYEE_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const params = { params: Promise.resolve({ id: EMPLOYEE_ID }) } as never
 const url = `/api/salary/employees/${EMPLOYEE_ID}/absence-login`
-const employee = { id: EMPLOYEE_ID, email: 'anna@example.se', first_name: 'Anna', last_name: 'Andersson' }
+const employee = { id: EMPLOYEE_ID, email: 'anna@example.se', first_name: 'Anna', last_name: 'Andersson', is_active: true }
 
 describe('/api/salary/employees/[id]/absence-login', () => {
   beforeEach(() => {
@@ -90,9 +90,32 @@ describe('/api/salary/employees/[id]/absence-login', () => {
     expect(body.error.code).toBe('EMPLOYEE_LOGIN_EMAIL_MISSING')
   })
 
+  it('returns 409 for a removed (inactive) employee and sends nothing', async () => {
+    enqueue({ data: { ...employee, is_active: false } })
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(
+      await POST(createMockRequest(url, { method: 'POST' }), params),
+    )
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('EMPLOYEE_LOGIN_EMPLOYEE_INACTIVE')
+    expect(sendMailMock).not.toHaveBeenCalled()
+  })
+
+  it('returns 429 for a second mail within ten minutes, and sends nothing', async () => {
+    enqueue({ data: employee })
+    enqueue({ data: { id: 'login-1', accepted_at: null } })
+    enqueue({ data: { invite_sent_at: new Date(Date.now() - 60_000).toISOString() } })
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(
+      await POST(createMockRequest(url, { method: 'POST' }), params),
+    )
+    expect(status).toBe(429)
+    expect(body.error.code).toBe('EMPLOYEE_LOGIN_INVITE_COOLDOWN')
+    expect(sendMailMock).not.toHaveBeenCalled()
+  })
+
   it('invites the employee and returns the link beside the mail outcome', async () => {
     enqueue({ data: employee }) // employee
     enqueue({ data: null }) // no live login
+    enqueue({ data: null }) // never invited before
     enqueue({ data: { id: 'login-1' } }) // insert
     enqueue({ data: { name: 'Exempel AB' } }) // company name
     const { status, body } = await parseJsonResponse<{

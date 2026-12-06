@@ -8955,6 +8955,16 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     message_sv: 'Den anställda har redan en inloggning.',
     message_en: 'The employee already has a login.',
   },
+  EMPLOYEE_LOGIN_EMPLOYEE_INACTIVE: {
+    httpStatus: 409,
+    message_sv: 'Den anställda är borttagen och kan inte bjudas in.',
+    message_en: 'The employee has been removed and cannot be invited.',
+  },
+  EMPLOYEE_LOGIN_INVITE_COOLDOWN: {
+    httpStatus: 429,
+    message_sv: 'En inbjudan skickades nyss. Vänta tio minuter innan du skickar den igen.',
+    message_en: 'An invitation was just sent. Wait ten minutes before sending it again.',
+  },
   EMPLOYEE_LOGIN_NOT_FOUND: {
     httpStatus: 404,
     message_sv: 'Den anställda har ingen inloggning eller inbjudan.',
@@ -8994,6 +9004,11 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     httpStatus: 404,
     message_sv: 'Frånvaroanmälan finns inte.',
     message_en: 'Absence report not found.',
+  },
+  EMPLOYEE_ABSENCE_REQUEST_IN_PROGRESS: {
+    httpStatus: 409,
+    message_sv: 'Frånvaroanmälan godkänns just nu. Försök igen om en stund.',
+    message_en: 'The absence report is being approved right now. Try again shortly.',
   },
   EMPLOYEE_ABSENCE_REQUEST_DECIDED: {
     httpStatus: 409,

@@ -23,6 +23,11 @@ vi.mock('@/lib/auth/require-write', () => ({
   requireWritePermission: (...args: unknown[]) => requireWriteMock(...args),
 }))
 vi.mock('@/lib/init', () => ({ ensureInitialized: vi.fn() }))
+const service = { tag: 'service-client' }
+vi.mock('@/lib/supabase/server', () => ({
+  createClient: vi.fn(async () => supabase),
+  createServiceClient: vi.fn(() => service),
+}))
 const decideMock = vi.fn()
 vi.mock('@/lib/salary/absence-requests', () => ({
   decideAbsenceRequest: (...args: unknown[]) => decideMock(...args),
@@ -75,6 +80,15 @@ describe('POST /api/salary/absence-requests/[id]/decision', () => {
     expect(body.error.code).toBe('EMPLOYEE_ABSENCE_REQUEST_NOT_FOUND')
   })
 
+  it('answers 409 while a colleague is approving the same request', async () => {
+    decideMock.mockResolvedValue({ ok: false, code: 'EMPLOYEE_ABSENCE_REQUEST_IN_PROGRESS' })
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(
+      await POST(post({ decision: 'reject' }), params),
+    )
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('EMPLOYEE_ABSENCE_REQUEST_IN_PROGRESS')
+  })
+
   it('passes a register refusal on with the run that read the dates', async () => {
     decideMock.mockResolvedValue({
       ok: false,
@@ -96,7 +110,8 @@ describe('POST /api/salary/absence-requests/[id]/decision', () => {
     )
     expect(status).toBe(200)
     expect(body.data).toEqual({ id: REQUEST_ID, status: 'approved', days_registered: 2 })
-    expect(decideMock).toHaveBeenCalledWith(supabase, {
+    // The decision runs on the server client; the days on the member's session.
+    expect(decideMock).toHaveBeenCalledWith(supabase, service, {
       companyId: 'company-1',
       requestId: REQUEST_ID,
       decision: 'approve',

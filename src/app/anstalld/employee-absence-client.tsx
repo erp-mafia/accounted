@@ -36,7 +36,8 @@ interface AbsenceReport {
   absence_type: string
   hours_per_day: number | null
   note: string | null
-  status: 'pending' | 'approved' | 'rejected' | 'withdrawn'
+  /** approving: the employer is approving it right now; shown as waiting. */
+  status: 'pending' | 'approving' | 'approved' | 'rejected' | 'withdrawn'
   decision_note: string | null
 }
 
@@ -315,7 +316,12 @@ export function EmployeeAbsenceClient() {
                     <p className="truncate text-xs text-muted-foreground">{report.decision_note}</p>
                   )}
                 </div>
-                <span className={cn('whitespace-nowrap text-muted-foreground', report.status === 'pending' && 'text-foreground')}>
+                <span
+                  className={cn(
+                    'whitespace-nowrap text-muted-foreground',
+                    (report.status === 'pending' || report.status === 'approving') && 'text-foreground',
+                  )}
+                >
                   {statusText(report)}
                 </span>
                 {report.status === 'pending' && (

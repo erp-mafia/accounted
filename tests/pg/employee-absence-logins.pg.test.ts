@@ -277,16 +277,22 @@ describe('employee absence logins (pg)', () => {
       expect(message).toMatch(/permission denied|row-level security|not a member|unauthorized/i)
     }
 
-    // UPDATE has a grant but no row is visible: zero rows, nothing changed.
-    const updated = await withUserContext(seed.employeeUser, (client) =>
-      client.query(
+    // No session holds UPDATE on the requests, nor the decision function.
+    const decided = await withUserContext(seed.employeeUser, async (client) => [
+      await expectRefused(
+        client,
         `UPDATE public.employee_absence_requests
             SET status = 'approved', decided_by = $2, decided_at = now()
-          WHERE id = ANY($1::uuid[])`,
-        [[seed.requestId, seed.colleagueRequestId], seed.employeeUser],
+          WHERE id = $1`,
+        [seed.requestId, seed.employeeUser],
       ),
-    )
-    expect(updated.rowCount).toBe(0)
+      await expectRefused(
+        client,
+        `SELECT public.decide_employee_absence_request($1, $2, $3, 'claim')`,
+        [seed.companyId, seed.requestId, seed.employeeUser],
+      ),
+    ])
+    for (const message of decided) expect(message).toMatch(/permission denied/i)
   })
 
   it('caller_has_employee_login answers for the caller only, and only for an accepted live link', async () => {
@@ -322,63 +328,24 @@ describe('employee absence logins (pg)', () => {
     for (const [table, n] of Object.entries(other)) expect(n, table).toBe(0)
   })
 
-  it('a writer decides a pending request as themselves, once; a viewer decides nothing', async () => {
-    const viewerMessage = await withUserContext(seed.viewer, (client) =>
-      expectRefused(
-        client,
-        `UPDATE public.employee_absence_requests
-            SET status = 'approved', decided_by = $2, decided_at = now()
-          WHERE id = $1`,
-        [seed.requestId, seed.viewer],
-      ),
-    )
-    expect(viewerMessage).toMatch(/no write access|row-level security/i)
-
-    const outcome = await withUserContext(seed.member, async (client) => {
-      const asSomeoneElse = await expectRefused(
-        client,
-        `UPDATE public.employee_absence_requests
-            SET status = 'approved', decided_by = $2, decided_at = now()
-          WHERE id = $1`,
-        [seed.requestId, seed.owner],
-      )
-      const withdraw = await expectRefused(
-        client,
-        `UPDATE public.employee_absence_requests SET status = 'withdrawn' WHERE id = $1`,
-        [seed.requestId],
-      )
-      const redate = await expectRefused(
-        client,
-        `UPDATE public.employee_absence_requests SET date_to = '2026-11-20' WHERE id = $1`,
-        [seed.requestId],
-      )
-      const approved = await client.query(
-        `UPDATE public.employee_absence_requests
-            SET status = 'approved', decided_by = $2, decided_at = now()
-          WHERE id = $1 AND status = 'pending'`,
-        [seed.requestId, seed.member],
-      )
-      const again = await expectRefused(
-        client,
-        `UPDATE public.employee_absence_requests
-            SET status = 'rejected', decided_by = $2, decided_at = now()
-          WHERE id = $1`,
-        [seed.requestId, seed.member],
-      )
-      const otherCompany = await client.query(
-        `UPDATE public.employee_absence_requests
-            SET status = 'approved', decided_by = $2, decided_at = now()
-          WHERE id = $1`,
-        [seed.otherRequestId, seed.member],
-      )
-      return { asSomeoneElse, withdraw, redate, approved: approved.rowCount, again, otherCompany: otherCompany.rowCount }
-    })
-    expect(outcome.asSomeoneElse).toMatch(/EMPLOYEE_ABSENCE_REQUEST_DECIDED/)
-    expect(outcome.withdraw).toMatch(/EMPLOYEE_ABSENCE_REQUEST_DECIDED/)
-    expect(outcome.redate).toMatch(/EMPLOYEE_ABSENCE_REQUEST_IMMUTABLE/)
-    expect(outcome.approved).toBe(1)
-    expect(outcome.again).toMatch(/EMPLOYEE_ABSENCE_REQUEST_DECIDED/)
-    expect(outcome.otherCompany).toBe(0)
+  it('no member session decides a request: no UPDATE, no decision function', async () => {
+    for (const user of [seed.member, seed.owner, seed.viewer]) {
+      const messages = await withUserContext(user, async (client) => [
+        await expectRefused(
+          client,
+          `UPDATE public.employee_absence_requests
+              SET status = 'approved', decided_by = $2, decided_at = now()
+            WHERE id = $1`,
+          [seed.requestId, user],
+        ),
+        await expectRefused(
+          client,
+          `SELECT public.decide_employee_absence_request($1, $2, $3, 'reject')`,
+          [seed.companyId, seed.requestId, user],
+        ),
+      ])
+      for (const message of messages) expect(message).toMatch(/permission denied/i)
+    }
   })
 
   it('a request is bound to the link, employee and company it was made through', async () => {
@@ -409,5 +376,211 @@ describe('employee absence logins (pg)', () => {
     })
     expect(result.withdrawn).toBe(1)
     expect(result.decided).toMatch(/EMPLOYEE_ABSENCE_REQUEST_DECIDED/)
+  })
+
+  // ── Deciding: decide_employee_absence_request, server only, under a lock ──
+
+  async function freshRequest(): Promise<string> {
+    return insertRequest({
+      companyId: seed.companyId,
+      employeeId: seed.employeeId,
+      loginId: seed.loginId,
+      requestedBy: seed.employeeUser,
+    })
+  }
+
+  async function statusOf(id: string): Promise<{ status: string; decided_by: string | null; decided_at: string | null }> {
+    const { rows } = await getPool().query<{ status: string; decided_by: string | null; decided_at: string | null }>(
+      `SELECT status, decided_by, decided_at::text FROM public.employee_absence_requests WHERE id = $1`,
+      [id],
+    )
+    return rows[0]
+  }
+
+  async function decide(
+    client: PoolClient,
+    args: { request: string; actor: string; action: string; claimedAt?: string | null; company?: string },
+  ): Promise<{ status: string; decided_at: string }> {
+    const { rows } = await client.query<{ result: { status: string; decided_at: string } }>(
+      `SELECT public.decide_employee_absence_request($1, $2, $3, $4, $5::timestamptz) AS result`,
+      [args.company ?? seed.companyId, args.request, args.actor, args.action, args.claimedAt ?? null],
+    )
+    return rows[0].result
+  }
+
+  it('approves in two steps around the days, as the person deciding, and only once', async () => {
+    const id = await freshRequest()
+    const result = await runAsServiceRole(async (client) => {
+      const claimed = await decide(client, { request: id, actor: seed.member, action: 'claim' })
+      const wrongClaim = await expectRefused(
+        client,
+        `SELECT public.decide_employee_absence_request($1, $2, $3, 'approve', now())`,
+        [seed.companyId, id, seed.member],
+      )
+      const someoneElse = await expectRefused(
+        client,
+        `SELECT public.decide_employee_absence_request($1, $2, $3, 'approve', $4::timestamptz)`,
+        [seed.companyId, id, seed.owner, claimed.decided_at],
+      )
+      const approved = await decide(client, { request: id, actor: seed.member, action: 'approve', claimedAt: claimed.decided_at })
+      const again = await expectRefused(
+        client,
+        `SELECT public.decide_employee_absence_request($1, $2, $3, 'reject')`,
+        [seed.companyId, id, seed.owner],
+      )
+      return { claimed: claimed.status, wrongClaim, someoneElse, approved: approved.status, again }
+    })
+    expect(result.claimed).toBe('approving')
+    expect(result.wrongClaim).toMatch(/EMPLOYEE_ABSENCE_REQUEST_IN_PROGRESS/)
+    expect(result.someoneElse).toMatch(/EMPLOYEE_ABSENCE_REQUEST_IN_PROGRESS/)
+    expect(result.approved).toBe('approved')
+    expect(result.again).toMatch(/EMPLOYEE_ABSENCE_REQUEST_DECIDED/)
+    expect(await statusOf(id)).toMatchObject({ status: 'approved', decided_by: seed.member })
+  })
+
+  it('race: a withdraw or a reject never reaches a request being approved', async () => {
+    const id = await freshRequest()
+    const outcome = await runAsServiceRole(async (client) => {
+      await decide(client, { request: id, actor: seed.member, action: 'claim' })
+      // The employee's withdraw (the server's conditional update) finds nothing pending.
+      const withdrawn = await client.query(
+        `UPDATE public.employee_absence_requests SET status = 'withdrawn' WHERE id = $1 AND status = 'pending'`,
+        [id],
+      )
+      const rejected = await expectRefused(
+        client,
+        `SELECT public.decide_employee_absence_request($1, $2, $3, 'reject')`,
+        [seed.companyId, id, seed.owner],
+      )
+      const secondClaim = await expectRefused(
+        client,
+        `SELECT public.decide_employee_absence_request($1, $2, $3, 'claim')`,
+        [seed.companyId, id, seed.owner],
+      )
+      return { withdrawn: withdrawn.rowCount, rejected, secondClaim }
+    })
+    expect(outcome.withdrawn).toBe(0)
+    expect(outcome.rejected).toMatch(/EMPLOYEE_ABSENCE_REQUEST_IN_PROGRESS/)
+    expect(outcome.secondClaim).toMatch(/EMPLOYEE_ABSENCE_REQUEST_IN_PROGRESS/)
+    expect((await statusOf(id)).status).toBe('approving')
+  })
+
+  it('race: once withdrawn or rejected, a request cannot be claimed for approval', async () => {
+    const withdrawnId = await freshRequest()
+    const rejectedId = await freshRequest()
+    const outcome = await runAsServiceRole(async (client) => {
+      await client.query(
+        `UPDATE public.employee_absence_requests SET status = 'withdrawn' WHERE id = $1 AND status = 'pending'`,
+        [withdrawnId],
+      )
+      await decide(client, { request: rejectedId, actor: seed.owner, action: 'reject' })
+      return [
+        await expectRefused(client, `SELECT public.decide_employee_absence_request($1, $2, $3, 'claim')`, [
+          seed.companyId,
+          withdrawnId,
+          seed.member,
+        ]),
+        await expectRefused(client, `SELECT public.decide_employee_absence_request($1, $2, $3, 'claim')`, [
+          seed.companyId,
+          rejectedId,
+          seed.member,
+        ]),
+      ]
+    })
+    for (const message of outcome) expect(message).toMatch(/EMPLOYEE_ABSENCE_REQUEST_DECIDED/)
+    expect((await statusOf(withdrawnId)).status).toBe('withdrawn')
+    expect(await statusOf(rejectedId)).toMatchObject({ status: 'rejected', decided_by: seed.owner })
+  })
+
+  it('a released claim waits again; a lapsed claim is taken by the next approver and the old one is refused', async () => {
+    const released = await freshRequest()
+    await runAsServiceRole(async (client) => {
+      const claimed = await decide(client, { request: released, actor: seed.member, action: 'claim' })
+      await decide(client, { request: released, actor: seed.member, action: 'release', claimedAt: claimed.decided_at })
+    })
+    expect(await statusOf(released)).toMatchObject({ status: 'pending', decided_by: null, decided_at: null })
+
+    const lapsed = await freshRequest()
+    const first = await runAsServiceRole((client) => decide(client, { request: lapsed, actor: seed.member, action: 'claim' }))
+    await getPool().query(
+      `UPDATE public.employee_absence_requests SET decided_at = decided_at - interval '3 minutes' WHERE id = $1`,
+      [lapsed],
+    )
+    const outcome = await runAsServiceRole(async (client) => {
+      const retaken = await decide(client, { request: lapsed, actor: seed.owner, action: 'claim' })
+      const oldApprove = await expectRefused(
+        client,
+        `SELECT public.decide_employee_absence_request($1, $2, $3, 'approve', $4::timestamptz)`,
+        [seed.companyId, lapsed, seed.member, first.decided_at],
+      )
+      const approved = await decide(client, { request: lapsed, actor: seed.owner, action: 'approve', claimedAt: retaken.decided_at })
+      return { oldApprove, approved: approved.status }
+    })
+    expect(outcome.oldApprove).toMatch(/EMPLOYEE_ABSENCE_REQUEST_IN_PROGRESS/)
+    expect(outcome.approved).toBe('approved')
+  })
+
+  it('refuses a person who does not write in the company, another company and a direct caller', async () => {
+    const id = await freshRequest()
+    const outcome = await runAsServiceRole(async (client) => [
+      await expectRefused(client, `SELECT public.decide_employee_absence_request($1, $2, $3, 'claim')`, [
+        seed.companyId,
+        id,
+        seed.viewer,
+      ]),
+      await expectRefused(client, `SELECT public.decide_employee_absence_request($1, $2, $3, 'claim')`, [
+        seed.companyId,
+        id,
+        seed.employeeUser,
+      ]),
+      await expectRefused(client, `SELECT public.decide_employee_absence_request($1, $2, $3, 'claim')`, [
+        seed.otherCompanyId,
+        id,
+        seed.otherOwner,
+      ]),
+    ])
+    expect(outcome[0]).toMatch(/FORBIDDEN/)
+    expect(outcome[1]).toMatch(/FORBIDDEN/)
+    expect(outcome[2]).toMatch(/EMPLOYEE_ABSENCE_REQUEST_NOT_FOUND/)
+    expect((await statusOf(id)).status).toBe('pending')
+
+    // Without the service role (a direct database caller), the function refuses too.
+    await expect(
+      getPool().query(`SELECT public.decide_employee_absence_request($1, $2, $3, 'claim')`, [seed.companyId, id, seed.member]),
+    ).rejects.toThrow(/FORBIDDEN/)
+  })
+
+  it('an employee made inactive loses the login: the link is revoked and caller_has_employee_login says no', async () => {
+    const leaverUser = await insertAuthUser()
+    const leaverId = await insertEmployee(seed.companyId, seed.owner, 'Eva')
+    const leaverLogin = await insertLogin({ companyId: seed.companyId, employeeId: leaverId, invitedBy: seed.owner, userId: leaverUser })
+    const ask = () =>
+      withUserContext(leaverUser, async (client) => {
+        const { rows } = await client.query<{ ok: boolean }>(`SELECT public.caller_has_employee_login() AS ok`)
+        return rows[0].ok
+      })
+    expect(await ask()).toBe(true)
+
+    // The soft delete every door uses, on a member's own session: the member
+    // holds no write on employee_logins, the trigger revokes it all the same.
+    const onSession = await withUserContext(seed.member, async (client) => {
+      const updated = await client.query(`UPDATE public.employees SET is_active = false WHERE id = $1`, [leaverId])
+      const { rows } = await client.query<{ revoked: boolean; revoked_by: string | null }>(
+        `SELECT revoked_at IS NOT NULL AS revoked, revoked_by FROM public.employee_logins WHERE id = $1`,
+        [leaverLogin],
+      )
+      return { updated: updated.rowCount, ...rows[0] }
+    })
+    expect(onSession).toEqual({ updated: 1, revoked: true, revoked_by: seed.member })
+
+    // The same write persisted (the session one rolled back with its test transaction).
+    await getPool().query(`UPDATE public.employees SET is_active = false WHERE id = $1`, [leaverId])
+
+    const { rows } = await getPool().query<{ revoked: boolean; token_hash: string | null }>(
+      `SELECT revoked_at IS NOT NULL AS revoked, token_hash FROM public.employee_logins WHERE id = $1`,
+      [leaverLogin],
+    )
+    expect(rows[0]).toEqual({ revoked: true, token_hash: null })
+    expect(await ask()).toBe(false)
   })
 })

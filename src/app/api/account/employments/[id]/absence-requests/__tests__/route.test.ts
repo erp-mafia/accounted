@@ -62,7 +62,7 @@ describe('employee absence doors', () => {
     expect(resolveMock).not.toHaveBeenCalled()
   })
 
-  it('answer 404 for an employment that is not the signed-in person’s, and read or write nothing', async () => {
+  it('answer 404 for an employment of another person, and read or write nothing', async () => {
     resolveMock.mockResolvedValue({ ok: true, data: null })
     const listed = await parseJsonResponse<{ error: { code: string } }>(await GET(createMockRequest(url), params))
     expect(listed.status).toBe(404)

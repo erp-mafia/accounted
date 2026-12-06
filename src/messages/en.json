@@ -24261,6 +24261,8 @@
     "mailbox_swapped": "{on} is now used instead of {off}"
   },
   "employee_absence": {
+    "login_employee_inactive": "The employee has been removed and cannot have a login.",
+    "requests_approve_overwrites": "Approve overwrites the hours and note of days of the same type already in the calendar.",
     "title": "Absence",
     "employee_at": "{name} at {company}",
     "employer_label": "Employer",
