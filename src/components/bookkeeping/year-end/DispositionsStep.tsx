@@ -91,7 +91,8 @@ export function DispositionsStep({
   const [taxDepreciationDirty, setTaxDepreciationDirty] = useState(false)
   // The choices the shown tax was computed on ('' = every card as proposed).
   const [previewedQuery, setPreviewedQuery] = useState('')
-  const [previewError, setPreviewError] = useState<string | null>(null)
+  // A failed recompute, with the choices it was for: shown only while they still are.
+  const [previewError, setPreviewError] = useState<{ query: string; message: string } | null>(null)
   const [previewAttempt, setPreviewAttempt] = useState(0)
   const wantedQuery = proposal ? previewQuery(proposal, ui) : ''
   const previewStale = wantedQuery !== previewedQuery
@@ -195,7 +196,7 @@ export function DispositionsStep({
         )
         const body = await res.json()
         if (!res.ok) {
-          setPreviewError(getUserErrorMessage(body?.error) ?? t('recompute_failed'))
+          setPreviewError({ query: wantedQuery, message: getUserErrorMessage(body?.error) ?? t('recompute_failed') })
           return
         }
         const data = body.data as DispositionsProposal
@@ -204,7 +205,7 @@ export function DispositionsStep({
         setPreviewedQuery(wantedQuery)
         setPreviewError(null)
       } catch {
-        if (!controller.signal.aborted) setPreviewError(t('recompute_failed'))
+        if (!controller.signal.aborted) setPreviewError({ query: wantedQuery, message: t('recompute_failed') })
       }
     }, 400)
     return () => {
@@ -480,8 +481,14 @@ export function DispositionsStep({
         )
       })}
 
-      {previewStale && previewError && (
-        <LoadError title={previewError} onRetry={() => setPreviewAttempt((n) => n + 1)} />
+      {previewStale && previewError?.query === wantedQuery && (
+        <LoadError
+          title={previewError.message}
+          onRetry={() => {
+            setPreviewError(null)
+            setPreviewAttempt((n) => n + 1)
+          }}
+        />
       )}
 
       {postError && (
@@ -762,10 +769,17 @@ function ProposalCard({
               type="number"
               step="1"
               className="max-w-[180px] tabular-nums"
+              min={0}
+              max={proposal.kind === 'overavskrivningar' ? proposal.amount : undefined}
               value={overrideAmount ?? proposal.amount}
               onChange={(e) => {
                 const value = parseInt(e.target.value, 10)
-                onChange({ overrideAmount: Number.isFinite(value) ? value : 0 })
+                const typed = Number.isFinite(value) ? Math.max(0, value) : 0
+                // An överavskrivning above the proposed maximum is booked as
+                // the maximum (buildPostItems), so the card shows the maximum.
+                onChange({
+                  overrideAmount: proposal.kind === 'overavskrivningar' ? Math.min(typed, proposal.amount) : typed,
+                })
               }}
             />
           </div>
@@ -934,14 +948,17 @@ function previewQuery(proposal: DispositionsProposal, ui: UiState): string {
   return params.toString()
 }
 
-/** A re-computed proposal keeps the user's choices on every card still there. */
+/**
+ * A re-computed proposal keeps the user's choices, also for a card it drops:
+ * a card that comes back (the bolagsskatt card does) keeps the user's untick.
+ */
 function keepSelections(proposal: DispositionsProposal, prev: UiState): UiState {
-  const next = createUiState(proposal)
-  for (const [key, fresh] of Object.entries(next.selections)) {
+  const selections = { ...prev.selections }
+  for (const [key, fresh] of Object.entries(createUiState(proposal).selections)) {
     const kept = prev.selections[key]
-    if (kept) next.selections[key] = { ...kept, lockedSkip: fresh.lockedSkip }
+    selections[key] = kept ? { ...kept, lockedSkip: fresh.lockedSkip } : fresh
   }
-  return next
+  return { selections }
 }
 
 const emptyTaxDraft: TaxAdjustmentDraft = {
