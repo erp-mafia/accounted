@@ -5,7 +5,8 @@ import { insertAuthUser } from '@/tests/pg/fixtures'
 // RLS coverage for `bankid_enrichment` (migration 20260506160000). The table
 // holds CompanyRoles fetched via TIC right after BankID auth and is keyed by
 // user_id. Reads must be scoped to auth.uid(); writes are service-role only
-// (no INSERT/UPDATE policy → RLS denies for authenticated).
+// (no write grant for authenticated since 20261207004500, and no INSERT/UPDATE
+// policy before that).
 
 async function seedEnrichment(userId: string, roles: unknown[]): Promise<void> {
   await getPool().query(
@@ -57,7 +58,7 @@ describe('bankid_enrichment RLS', () => {
   it('denies INSERT from authenticated role (service-role only)', async () => {
     const userA = await insertAuthUser()
 
-    // The migration grants only SELECT to authenticated; writes go through
+    // authenticated holds only SELECT (20261207004500); writes go through
     // the service role inside the TIC extension's BankID complete handler.
     await withUserContext(userA, async (client) => {
       await expect(
@@ -66,7 +67,7 @@ describe('bankid_enrichment RLS', () => {
            VALUES ($1, '[]'::jsonb)`,
           [userA],
         ),
-      ).rejects.toThrow(/row-level security/i)
+      ).rejects.toThrow(/permission denied/i)
     })
   })
 })
