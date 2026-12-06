@@ -41,8 +41,25 @@ describe('the Inkorg says a stored error plainly', () => {
       .toEqual({ key: 'error_file_type', values: { type: '.csv' } })
   })
 
+  it('names a refused archive, e-invoice file or calendar invite mail brings, which no upload takes', () => {
+    for (const [type, ext] of [
+      ['application/zip', '.zip'],
+      ['application/x-zip-compressed', '.zip'],
+      ['application/xml', '.xml'],
+      ['text/xml', '.xml'],
+      ['text/calendar; method=REQUEST', '.ics'],
+    ]) {
+      const stored = `Avvisad: filtypen ${type} stöds inte`
+      expect(inboxErrorText(stored)).toEqual({ key: 'error_file_type', values: { type: ext } })
+      const sentence = shown(stored, 'sv')
+      expect(sentence).toContain(ext)
+      expect(sentence).toContain('spara den som PDF, JPG eller PNG')
+      expect(sentence).not.toContain(type)
+    }
+  })
+
   it('speaks of the file without a type when the type has no known extension', () => {
-    for (const type of ['application/octet-stream', 'text/calendar', 'application/zip', 'application/pkcs7-signature']) {
+    for (const type of ['application/octet-stream', 'application/pkcs7-signature']) {
       const stored = `Avvisad: filtypen ${type} stöds inte`
       expect(inboxErrorText(stored)).toEqual({ key: 'error_file_type_unnamed' })
       expect(shown(stored, 'sv')).not.toContain(type)
@@ -79,7 +96,8 @@ describe('the Inkorg says a stored error plainly', () => {
 
   it('reads exactly what the inbound handler writes', () => {
     expect(inboxErrorText(NO_ATTACHMENTS_ERROR)).toEqual({ key: 'error_no_attachments' })
-    expect(inboxErrorText(rejectedTypeError('image/gif', { forwarded: false }))).toEqual({ key: 'error_file_type_unnamed' })
+    expect(inboxErrorText(rejectedTypeError('image/gif', { forwarded: false })))
+      .toEqual({ key: 'error_file_type', values: { type: '.gif' } })
     expect(inboxErrorText(rejectedTypeError('application/msword', { forwarded: true })))
       .toEqual({ key: 'error_file_type', values: { type: '.doc' } })
   })
