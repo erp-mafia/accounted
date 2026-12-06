@@ -982,6 +982,7 @@ describe('processInboundMessage: an album WhatsApp delivered without its photos'
     enqueue({ data: { id: 'msg-1' } }) // claim
     enqueue({ data: null }) // no photo or file from this sender around the album
     enqueue({ data: makeLink() }) // load link
+    enqueue({ data: null }) // no album notice sent for this message yet
     enqueue({ data: null }) // terminal status
 
     await processInboundMessage(supabase as unknown as SupabaseClient, 'msg-1')
@@ -1042,5 +1043,75 @@ describe('processInboundMessage: an album WhatsApp delivered without its photos'
 
     expect(sendTextMock).not.toHaveBeenCalled()
     expect(lastUpdate(findCalls).processing_status).toBe('skipped')
+  })
+
+  it('leaves the row for the sweep when the phone link cannot be read', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: albumRow() })
+    enqueue({ data: { id: 'msg-1' } })
+    enqueue({ data: null })
+    enqueue({ error: { message: 'connection reset' } }) // link read fails
+
+    await processInboundMessage(supabase as unknown as SupabaseClient, 'msg-1')
+
+    expect(sendTextMock).not.toHaveBeenCalled()
+    // Only the claim wrote: the row stays 'processing' and the sweep retries it.
+    expect(lastUpdate(findCalls).processing_status).toBe('processing')
+  })
+
+  it('finishes a re-claimed row without a second notice when the first one went out', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: albumRow() })
+    enqueue({ data: { id: 'msg-1' } })
+    enqueue({ data: null })
+    enqueue({ data: makeLink() })
+    enqueue({ data: { id: 'out-1' } }) // M34 already accepted for this message
+
+    await processInboundMessage(supabase as unknown as SupabaseClient, 'msg-1')
+
+    expect(sendTextMock).not.toHaveBeenCalled()
+    expect(lastUpdate(findCalls).processing_status).toBe('done')
+    const templateFilter = findCalls('whatsapp_messages', 'eq').find((a) => a[0] === 'raw_payload->>template')
+    expect(templateFilter?.[1]).toBe(TEMPLATE.m34AlbumMissing)
+  })
+
+  it('leaves the row for the sweep when Meta refuses the notice', async () => {
+    sendTextMock.mockResolvedValue({
+      ok: false,
+      wamid: null,
+      errorDetail: 'Send failed (HTTP 503): ',
+      failure: 'http_rejected',
+    })
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: albumRow() })
+    enqueue({ data: { id: 'msg-1' } })
+    enqueue({ data: null })
+    enqueue({ data: makeLink() })
+    enqueue({ data: null })
+
+    await processInboundMessage(supabase as unknown as SupabaseClient, 'msg-1')
+
+    expect(sendTextMock).toHaveBeenCalledTimes(1)
+    expect(lastUpdate(findCalls).processing_status).toBe('processing')
+  })
+
+  it('finishes the row after a transport error, since Meta may have delivered it', async () => {
+    sendTextMock.mockResolvedValue({
+      ok: false,
+      wamid: null,
+      errorDetail: 'Send errored: timeout',
+      failure: 'transport_error',
+    })
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: albumRow() })
+    enqueue({ data: { id: 'msg-1' } })
+    enqueue({ data: null })
+    enqueue({ data: makeLink() })
+    enqueue({ data: null })
+
+    await processInboundMessage(supabase as unknown as SupabaseClient, 'msg-1')
+
+    expect(sendTextMock).toHaveBeenCalledTimes(1)
+    expect(lastUpdate(findCalls).processing_status).toBe('done')
   })
 })

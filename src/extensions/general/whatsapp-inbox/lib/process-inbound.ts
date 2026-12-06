@@ -244,14 +244,15 @@ async function existingInboxItemId(
 }
 
 /**
- * True when an M18 failure notice already went out for this message. A send
+ * True when a notice (M18, M34) already went out for this message. A send
  * Meta refused (persisted as 'failed' with no wamid) did not go out: counting
  * it blocked every later M18, so nothing could ever reach the sender (the
  * sweep resends it, pass 7).
  */
-async function errorNoticeAlreadySent(
+async function noticeAlreadySent(
   supabase: SupabaseClient,
   correlationId: string | null,
+  template: TemplateId,
 ): Promise<boolean> {
   if (!correlationId) return false
   const { data } = await supabase
@@ -259,7 +260,7 @@ async function errorNoticeAlreadySent(
     .select('id')
     .eq('direction', 'outbound')
     .eq('correlation_id', correlationId)
-    .eq('raw_payload->>template', TEMPLATE.m18Error)
+    .eq('raw_payload->>template', template)
     .or('wamid.not.is.null,delivery_status.neq.failed')
     .limit(1)
     .maybeSingle()
@@ -284,7 +285,7 @@ export async function sendErrorNoticeOnce(
     correlationId: string | null
   },
 ): Promise<boolean> {
-  if (await errorNoticeAlreadySent(supabase, args.correlationId)) return false
+  if (await noticeAlreadySent(supabase, args.correlationId, TEMPLATE.m18Error)) return false
   await sendText(supabase, {
     to: args.to,
     body: botCopy('sv').m18Error(),
@@ -460,13 +461,27 @@ async function processAlbumNotice(
       return { kind: 'none' }
     }
 
-    const link = await loadLink(supabase, phoneLinkId)
+    // A failed read is not a missing link: it goes to the sweep's retry, so a
+    // database blip never silences the notice for good.
+    const { data: linkData, error: linkError } = await supabase
+      .from('whatsapp_phone_links')
+      .select('*')
+      .eq('id', phoneLinkId)
+      .maybeSingle()
+    if (linkError) throw new Error(`phone link could not be read: ${linkError.message}`)
+    const link = linkData as WhatsAppPhoneLink | null
     const to = link && !link.revoked_at && !link.muted_at ? resolveRecipient(row, link) : null
     if (!to) {
       await markStatus(supabase, row.id, 'skipped', { errorMessage: 'Album: no one to tell' })
       return { kind: 'none' }
     }
-    await sendText(supabase, {
+    // A re-claim after the notice went out (the terminal write failed) only
+    // finishes the row: the sender is never told twice.
+    if (await noticeAlreadySent(supabase, row.correlation_id, TEMPLATE.m34AlbumMissing)) {
+      await markStatus(supabase, row.id, 'done', { errorMessage: ALBUM_PHOTOS_MISSING })
+      return { kind: 'none' }
+    }
+    const sent = await sendText(supabase, {
       to,
       body: botCopy('sv').m34AlbumMissing(),
       template: TEMPLATE.m34AlbumMissing,
@@ -475,6 +490,11 @@ async function processAlbumNotice(
       conversationId: row.conversation_id,
       correlationId: row.correlation_id,
     })
+    // Meta refused it, so nothing reached the phone: the sweep sends it again.
+    // A transport error is not retried: Meta may already have delivered it.
+    if (!sent.ok && sent.failure === 'http_rejected') {
+      throw new Error(`album notice refused: ${sent.errorDetail ?? 'no detail'}`)
+    }
     await markStatus(supabase, row.id, 'done', { errorMessage: ALBUM_PHOTOS_MISSING })
     return { kind: 'none' }
   } catch (err) {
