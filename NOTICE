@@ -49,11 +49,11 @@ Copyleft and dual-license notes:
 
 --- BEGIN GENERATED: npm run notice:generate ---
 
-Shipped third-party packages (656): every package npm installs
+Shipped third-party packages (650): every package npm installs
 with --omit=dev, read from package-lock.json. Licenses are the SPDX
 expressions each package declares; dual-license choices are noted above.
 
-MIT (417)
+MIT (410)
   @anthropic-ai/bedrock-sdk 0.29.1
   @anthropic-ai/sdk 0.95.0
   @babel/runtime 7.28.6
@@ -92,7 +92,6 @@ MIT (417)
   @noble/ciphers 2.4.0
   @noble/hashes 1.8.0
   @noble/hashes 2.4.0
-  @nodable/entities 2.1.0
   @parcel/watcher 2.5.6
   @parcel/watcher-android-arm64 2.5.6
   @parcel/watcher-darwin-arm64 2.5.6
@@ -206,7 +205,6 @@ MIT (417)
   abs-svg-path 0.1.1
   ansi-regex 5.0.1
   ansi-styles 4.3.0
-  anynum 1.0.1
   aria-hidden 1.2.6
   bail 2.0.2
   base64-js 0.0.8
@@ -255,8 +253,6 @@ MIT (417)
   eventsource-parser 3.1.1
   extend 3.0.2
   fast-deep-equal 3.1.3
-  fast-xml-builder 1.3.2
-  fast-xml-parser 5.7.2
   fflate 0.4.9
   fflate 0.8.3
   find-up 4.1.0
@@ -368,7 +364,6 @@ MIT (417)
   parse-svg-path 0.1.2
   parseley 0.13.1
   path-exists 4.0.0
-  path-expression-matcher 1.6.2
   pdf-lib 1.17.1
   peberminta 0.10.0
   picomatch 4.0.4
@@ -429,7 +424,6 @@ MIT (417)
   stringify-entities 4.0.4
   strip-ansi 6.0.1
   stripe 22.3.2
-  strnum 2.5.1
   style-to-js 1.1.21
   style-to-object 1.0.14
   styled-jsx 5.1.6
@@ -465,14 +459,13 @@ MIT (417)
   vfile-message 4.0.3
   vite-compatible-readable-stream 3.6.1
   wrap-ansi 6.2.0
-  xml-naming 0.3.0
   yargs 15.4.1
   yoga-layout 3.2.1
   yup 1.7.1
   zod 4.6.7
   zwitch 2.0.4
 
-Apache-2.0 (155)
+Apache-2.0 (156)
   @ai-sdk/gateway 3.0.177
   @ai-sdk/openai-compatible 2.0.69
   @ai-sdk/provider 3.0.15
@@ -520,7 +513,7 @@ Apache-2.0 (155)
   @aws-sdk/util-user-agent-browser 3.972.10
   @aws-sdk/util-user-agent-node 3.973.24
   @aws-sdk/util-utf8-browser 3.259.0
-  @aws-sdk/xml-builder 3.972.22
+  @aws-sdk/xml-builder 3.972.43
   @aws/lambda-invoke-store 0.2.4
   @img/sharp-darwin-arm64 0.35.5
   @img/sharp-darwin-x64 0.35.5
@@ -584,6 +577,7 @@ Apache-2.0 (155)
   @smithy/types 2.12.0
   @smithy/types 3.7.2
   @smithy/types 4.14.1
+  @smithy/types 4.20.0
   @smithy/url-parser 2.2.0
   @smithy/url-parser 4.2.14
   @smithy/util-base64 2.3.0
@@ -734,7 +728,7 @@ MIT-0 (2)
   jszip 3.10.1
 
 (MPL-2.0 OR Apache-2.0) (1)
-  dompurify 3.4.17
+  dompurify 3.5.1
 
 Apache-2.0 AND LGPL-3.0-or-later AND MIT (1)
   @img/sharp-wasm32 0.35.5
