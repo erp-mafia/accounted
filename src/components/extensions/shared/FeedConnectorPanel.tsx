@@ -87,8 +87,8 @@ export interface FeedConnectorPanelProps<C extends FeedPanelConnection, P extend
   renderExtras?: (connection: C, args: { reload: () => Promise<void> }) => ReactNode
   /** A sentence appended to the sync toast (WooCommerce's unusable-currency orders). */
   syncNote?: (outcome: FeedSyncOutcome) => string | null
-  /** Sees every sync answer (Shopify learns whether the store withholds addresses). */
-  onSyncPayload?: (payload: P | null) => void
+  /** Sees every sync answer and the connection it ran on (Shopify learns whether the store withholds addresses). */
+  onSyncPayload?: (payload: P | null, connectionId: string) => void
 }
 
 const STATUS_VARIANT: Record<FeedPanelConnection['status'], 'secondary' | 'destructive' | 'warning' | null> = {
@@ -201,12 +201,13 @@ export function FeedConnectorPanel<C extends FeedPanelConnection, P extends Feed
    * the books already held, with the action that fetches them anyway.
    */
   function showSyncOutcome(
+    connectionId: string,
     payload: P | null | undefined,
     doneTitle: string,
     failedTitle: string,
     booked?: { note: string; action: ToastActionElement },
   ) {
-    onSyncPayload?.(payload ?? null)
+    onSyncPayload?.(payload ?? null, connectionId)
     const outcome = summarize(payload ?? null)
     const note = syncNote?.(outcome)
     const withNote = (text: string) => (note ? `${text} ${note}` : text)
@@ -246,7 +247,7 @@ export function FeedConnectorPanel<C extends FeedPanelConnection, P extends Feed
         })
         return
       }
-      showSyncOutcome(result.data, tf('sync_done_title'), tf('sync_failed_title'))
+      showSyncOutcome(connectionId, result.data, tf('sync_done_title'), tf('sync_failed_title'))
       await loadStatus()
     } finally {
       setBusyId(null)
@@ -287,6 +288,7 @@ export function FeedConnectorPanel<C extends FeedPanelConnection, P extends Feed
       }
       const bookedThrough = result.data?.booked_through
       showSyncOutcome(
+        connectionId,
         result.data,
         t('backfill_done_title'),
         tf('backfill_failed_title'),
@@ -468,9 +470,12 @@ export function FeedConnectorPanel<C extends FeedPanelConnection, P extends Feed
                     {props.renderNotes?.(connection)}
                   </div>
                 </div>
-                {/* A failed attempt can be removed too (crm#2056); only an
+                {/* A failed attempt can be removed too (crm#2056), and so can
+                    one the provider revoked (listed with its reason); only an
                     active one can sync. */}
-                {(isActive || connection.status === 'error') &&
+                {(isActive ||
+                  connection.status === 'error' ||
+                  (connection.status === 'revoked' && !!connection.error_message)) &&
                   (confirmDisconnectId === connection.id ? (
                     <div className="flex items-center gap-2">
                       <Button

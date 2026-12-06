@@ -129,6 +129,72 @@ describe('GET /status', () => {
     ])
     expect(connection).toBeNull()
   })
+
+  describe('with several stores per company (storeColumn)', () => {
+    async function storeStatus(rows: unknown[]) {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: rows })
+      const res = await feedStatusRoute(spec({ storeColumn: 'shop_domain' })).handler(request('GET'), context(supabase))
+      return res.json()
+    }
+
+    it('lists each store once: its active connection, or its newest attempt', async () => {
+      const body = await storeStatus([
+        { id: 'b-live', status: 'active', shop_domain: 'b', connected_at: '2026-12-01T10:00:00.000Z' },
+        { id: 'c-failed', status: 'error', shop_domain: 'c', connected_at: null },
+        { id: 'b-retry', status: 'error', shop_domain: 'b', connected_at: null },
+        { id: 'a-live', status: 'active', shop_domain: 'a', connected_at: '2026-11-01T10:00:00.000Z' },
+      ])
+      expect(body.connections.map((c: { id: string }) => c.id)).toEqual(['b-live', 'c-failed', 'a-live'])
+      expect(body.connection.id).toBe('b-live')
+    })
+
+    it('shows the last disconnected store when none is left', async () => {
+      const body = await storeStatus([
+        { id: 'gone', status: 'revoked', shop_domain: 'a', connected_at: '2026-11-01T10:00:00.000Z' },
+      ])
+      expect(body.connections.map((c: { id: string }) => c.id)).toEqual(['gone'])
+    })
+
+    it('answers an empty list for a company that never connected', async () => {
+      const body = await storeStatus([])
+      expect(body).toMatchObject({ configured: true, connection: null, connections: [] })
+    })
+
+    it('keeps a store the provider revoked, with its reason, beside one that still syncs', async () => {
+      // Two stores connected; the first store's app was deleted in the shop,
+      // so its sync flipped it to revoked and wrote why. Dropping it would
+      // leave only the second store on the panel, and the first store's
+      // orders would stop without a word.
+      const body = await storeStatus([
+        { id: 'b-live', status: 'active', shop_domain: 'b', connected_at: '2026-12-01T10:00:00.000Z', error_message: null },
+        {
+          id: 'a-revoked',
+          status: 'revoked',
+          shop_domain: 'a',
+          connected_at: '2026-11-01T10:00:00.000Z',
+          error_message: 'Butiken avvisade appens uppgifter. Anslut butiken igen.',
+        },
+      ])
+      expect(body.connections.map((c: { id: string }) => c.id)).toEqual(['b-live', 'a-revoked'])
+    })
+
+    it('does not list a store the person removed', async () => {
+      const body = await storeStatus([
+        { id: 'b-live', status: 'active', shop_domain: 'b', connected_at: '2026-12-01T10:00:00.000Z', error_message: null },
+        { id: 'a-removed', status: 'revoked', shop_domain: 'a', connected_at: '2026-11-01T10:00:00.000Z', error_message: null },
+      ])
+      expect(body.connections.map((c: { id: string }) => c.id)).toEqual(['b-live'])
+    })
+
+    it('lists the store again once it is connected anew, as its new connection only', async () => {
+      const body = await storeStatus([
+        { id: 'a-new', status: 'active', shop_domain: 'a', connected_at: '2026-12-02T10:00:00.000Z', error_message: null },
+        { id: 'a-revoked', status: 'revoked', shop_domain: 'a', connected_at: '2026-11-01T10:00:00.000Z', error_message: 'Anslut butiken igen.' },
+      ])
+      expect(body.connections.map((c: { id: string }) => c.id)).toEqual(['a-new'])
+    })
+  })
 })
 
 describe('POST /sync', () => {
@@ -339,7 +405,8 @@ describe('DELETE /disconnect', () => {
     expect(res.status).toBe(200)
     expect(revokeRemote).toHaveBeenCalled()
     const update = findCalls('feed_connections', 'update')[0][0]
-    expect(update).toMatchObject({ status: 'revoked', secret_encrypted: null })
+    // The failure text goes too, so the removed row is not listed again.
+    expect(update).toMatchObject({ status: 'revoked', secret_encrypted: null, error_message: null })
     expect(ctx.emit).toHaveBeenCalledWith({
       type: 'shopify.disconnected',
       payload: {

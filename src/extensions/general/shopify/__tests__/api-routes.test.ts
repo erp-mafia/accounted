@@ -118,6 +118,27 @@ describe('shopify extension routes', () => {
       const body = await res.json()
       expect(body.configured).toBe(true)
       expect(body.connection.id).toBe('c1')
+      expect(body.connections.map((c: { id: string }) => c.id)).toEqual(['c1'])
+    })
+
+    it('lists every connected store, each once (multi-store)', async () => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      supabase.auth.getUser.mockResolvedValue({ data: { user: USER }, error: null })
+      enqueue({
+        data: [
+          { id: 'c3', status: 'active', shop_domain: 'andra.myshopify.com', connected_at: '2026-12-05T10:00:00Z' },
+          { id: 'c2', status: 'error', shop_domain: 'andra.myshopify.com', connected_at: null },
+          { id: 'c1', status: 'active', shop_domain: 'forsta.myshopify.com', connected_at: '2026-11-01T10:00:00Z' },
+        ],
+      })
+      const res = await findRoute('GET', '/status').handler(
+        makeRequest('GET'),
+        makeContext(supabase),
+      )
+      const body = await res.json()
+      // The failed attempt before the second store connected is history.
+      expect(body.connections.map((c: { id: string }) => c.id)).toEqual(['c3', 'c1'])
+      expect(body.connection.id).toBe('c3')
     })
   })
 
@@ -172,8 +193,8 @@ describe('shopify extension routes', () => {
       expect(res.status).toBe(400)
     })
 
-    it('returns 409 when an active connection already exists', async () => {
-      const { supabase, enqueue } = createQueuedMockSupabase()
+    it('returns 409 when the same store is already connected', async () => {
+      const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
       supabase.auth.getUser.mockResolvedValue({ data: { user: USER }, error: null })
       enqueue({ data: { is_sandbox: false } })
       enqueue({ data: [{ id: 'conn-0', status: 'active' }] })
@@ -182,7 +203,25 @@ describe('shopify extension routes', () => {
         makeContext(supabase),
       )
       expect(res.status).toBe(409)
+      expect((await res.json()).error).toContain('Butiken är redan ansluten')
+      // The lookup is for this store: another store of the company does not block.
+      expect(findCalls('shopify_connections', 'eq')).toContainEqual(['shop_domain', 'minbutik.myshopify.com'])
       expect(testConnectionAndFetchShopInfo).not.toHaveBeenCalled()
+    })
+
+    it('answers 409 when another company has the store connected', async () => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      supabase.auth.getUser.mockResolvedValue({ data: { user: USER }, error: null })
+      enqueue({ data: { is_sandbox: false } })
+      enqueue({ data: [] }) // not connected in this company
+      enqueue({ data: null, error: { code: '23505', message: 'duplicate key' } }) // shop_domain is active elsewhere
+      vi.mocked(testConnectionAndFetchShopInfo).mockResolvedValue({ name: 'Butiken', currency: 'SEK' })
+      const res = await findRoute('POST', '/connect').handler(
+        makeRequest('POST', VALID_CONNECT_BODY),
+        makeContext(supabase),
+      )
+      expect(res.status).toBe(409)
+      expect((await res.json()).error).toBe('Butiken är redan ansluten till ett företag.')
     })
 
     it('rejects with 400 when the credential probe fails', async () => {

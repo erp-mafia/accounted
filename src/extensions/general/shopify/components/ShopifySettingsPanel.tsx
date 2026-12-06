@@ -22,14 +22,15 @@ import {
   type ShopifySyncPayload,
 } from '../lib/settings-actions'
 import { MAX_BACKFILL_YEARS } from '../types'
-import type { ShopifyStatusResponse } from '../types'
+import type { ShopifyConnectionStatus } from '../types'
 
-type ConnectionInfo = NonNullable<ShopifyStatusResponse['connection']>
+type ConnectionInfo = ShopifyConnectionStatus
 
 /**
  * Shopify on the shared feed panel. Connecting takes the merchant's own
  * custom-app credentials (Dev Dashboard), verified against the store before
- * anything is stored.
+ * anything is stored. A company may connect several stores, each with its
+ * own app.
  */
 export default function ShopifySettingsPanel() {
   const t = useTranslations('shopify')
@@ -40,9 +41,10 @@ export default function ShopifySettingsPanel() {
   const [clientId, setClientId] = useState('')
   const [clientSecret, setClientSecret] = useState('')
   const [connecting, setConnecting] = useState(false)
-  // Learned from the last sync or backfill in this session: the store
-  // withholds shipping addresses, so orders carry no destination country.
-  const [shippingCountryWithheld, setShippingCountryWithheld] = useState(false)
+  // Learned per connection from the last sync or backfill in this session:
+  // the store withholds shipping addresses, so orders carry no destination
+  // country.
+  const [shippingCountryWithheld, setShippingCountryWithheld] = useState<Record<string, boolean>>({})
 
   return (
     <FeedConnectorPanel<ConnectionInfo, ShopifySyncPayload>
@@ -53,17 +55,18 @@ export default function ShopifySettingsPanel() {
       syncTimeoutMs={SHOPIFY_SYNC_TIMEOUT_MS}
       maxBackfillYears={MAX_BACKFILL_YEARS}
       summarize={syncSummary}
+      multiple
       identity={(c) => ({
         name: c.shop_name || c.shop_domain || t('unnamed_store'),
         detail: c.shop_name ? c.shop_domain : null,
       })}
       lastSyncedAt={(c) => c.last_order_synced_at}
-      onSyncPayload={(payload) => {
+      onSyncPayload={(payload, connectionId) => {
         const withheld = shippingCountryWithheldIn(payload)
-        if (withheld !== null) setShippingCountryWithheld(withheld)
+        if (withheld !== null) setShippingCountryWithheld((prev) => ({ ...prev, [connectionId]: withheld }))
       }}
       renderNotes={(c) =>
-        c.status === 'active' && shippingCountryWithheld ? (
+        c.status === 'active' && shippingCountryWithheld[c.id] ? (
           <AttnLine className="mt-1">{t('shipping_country_withheld')}</AttnLine>
         ) : null
       }
@@ -77,7 +80,7 @@ export default function ShopifySettingsPanel() {
           </>
         ) : null
       }
-      renderConnect={({ reload, failureCopy }) => {
+      renderConnect={({ reload, hasActive, failureCopy }) => {
         async function handleConnect() {
           if (connecting) return
           setConnecting(true)
@@ -97,6 +100,7 @@ export default function ShopifySettingsPanel() {
               return
             }
             toast({ title: t('connected_toast_title'), description: t('connected_toast_description') })
+            setShopDomain('')
             setClientId('')
             setClientSecret('')
             await reload()
@@ -106,6 +110,7 @@ export default function ShopifySettingsPanel() {
         }
         return (
           <div className="space-y-4">
+            {hasActive && <p className="text-sm font-medium">{t('add_store')}</p>}
             <p className="text-sm text-muted-foreground">{t('connect_hint')}</p>
             <div className="space-y-2">
               <Label htmlFor="shopify-shop-domain">{t('shop_domain_label')}</Label>
