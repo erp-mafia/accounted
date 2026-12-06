@@ -236,6 +236,107 @@ export function mileageBusinessEvent(args: {
 }
 
 /**
+ * How long a booking may hold its claim. An older claim with no verifikat
+ * link is a crashed booking's, and a booking that posted its verifikat did so
+ * within this time of claiming the trips.
+ */
+const CLAIM_STALE_MS = 5 * 60 * 1000
+
+/** The head of a milersättning verifikationstext: the period it books. */
+function mileageEntryHead(from: string, to: string): string {
+  return `Milersättning ${from} till ${to}`
+}
+
+/** The period a verifikationstext written by mileageEntryHead names. */
+const MILEAGE_ENTRY_HEAD = /^Milersättning (\d{4}-\d{2}-\d{2}) till (\d{4}-\d{2}-\d{2})/
+
+type ClaimedTrip = { id: string; trip_date: string; updated_at: string }
+type PostedMileageEntry = { description: string | null; created_at: string }
+
+/**
+ * Whether a posted milersättning verifikat may hold a claimed trip that no
+ * verifikat id was stamped on. The verifikat is posted before its trips are
+ * stamped, so a failed stamp, or a process that stopped between the two,
+ * leaves the trips claimed and unlinked while the verifikat stands. That
+ * verifikat was drafted after the claim and within the claim window (a booked
+ * trip is frozen, so the claim is its last write), and its text names a
+ * period holding the trip's date. A text that no longer reads as a period may
+ * still hold the trip.
+ */
+function heldByPostedEntry(trip: ClaimedTrip, entries: PostedMileageEntry[]): boolean {
+  const claimedAt = Date.parse(trip.updated_at)
+  return entries.some((entry) => {
+    const createdAt = Date.parse(entry.created_at)
+    if (createdAt < claimedAt || createdAt > claimedAt + CLAIM_STALE_MS) return false
+    const period = MILEAGE_ENTRY_HEAD.exec(entry.description ?? '')
+    return !period || (period[1] <= trip.trip_date && trip.trip_date <= period[2])
+  })
+}
+
+/**
+ * Release orphaned claims from a crashed earlier booking (status booked, no
+ * verifikat link, no salary run) so their trips become bookable again. The
+ * age guard keeps a concurrent in-flight booking's claim safe. A claim a
+ * posted verifikat may hold (heldByPostedEntry) stays booked: released, its
+ * trips would be booked a second time. When the verifikat cannot be read,
+ * the claim stays too.
+ */
+async function releaseOrphanedClaims(
+  supabase: SupabaseClient,
+  companyId: string,
+  from: string,
+  to: string
+): Promise<void> {
+  const staleBefore = new Date(Date.now() - CLAIM_STALE_MS).toISOString()
+  const { data: candidates, error } = await supabase
+    .from('mileage_trips')
+    .select('id, trip_date, updated_at')
+    .eq('company_id', companyId)
+    .eq('status', 'booked')
+    .is('journal_entry_id', null)
+    .is('salary_run_id', null)
+    .lt('updated_at', staleBefore)
+    .gte('trip_date', from)
+    .lte('trip_date', to)
+  if (error || !candidates) return
+
+  // One claim is one statement, so its trips share their claim time.
+  const claims = new Map<string, ClaimedTrip[]>()
+  for (const trip of candidates as ClaimedTrip[]) {
+    if (!Number.isFinite(Date.parse(trip.updated_at))) continue
+    claims.set(trip.updated_at, [...(claims.get(trip.updated_at) ?? []), trip])
+  }
+
+  const releasable: string[] = []
+  for (const [claimTime, trips] of claims) {
+    const claimedAt = Date.parse(claimTime)
+    const { data: entries, error: entryError } = await supabase
+      .from('journal_entries')
+      .select('description, created_at')
+      .eq('company_id', companyId)
+      .eq('status', 'posted')
+      .like('description', 'Milersättning % till %')
+      .gte('created_at', new Date(claimedAt).toISOString())
+      .lte('created_at', new Date(claimedAt + CLAIM_STALE_MS).toISOString())
+    if (entryError) continue
+    for (const trip of trips) {
+      if (!heldByPostedEntry(trip, (entries ?? []) as PostedMileageEntry[])) releasable.push(trip.id)
+    }
+  }
+  if (releasable.length === 0) return
+
+  await supabase
+    .from('mileage_trips')
+    .update({ status: 'draft' })
+    .eq('company_id', companyId)
+    .eq('status', 'booked')
+    .is('journal_entry_id', null)
+    .is('salary_run_id', null)
+    .lt('updated_at', staleBefore)
+    .in('id', releasable)
+}
+
+/**
  * Book all draft trips in [from, to] as one milersättning verifikat:
  * debit 7331 per vehicle type, credit the counter account the legal form
  * allows for these trips (mileageCounterAccounts: 2820 skuld till anställda,
@@ -274,20 +375,7 @@ export async function bookMileagePeriod(
     throw new Error('Milersättning bokförs per kalenderår: dela upp perioden per år')
   }
 
-  // Release orphaned claims from a crashed earlier booking (status booked,
-  // no verifikat, no salary run) so their trips become bookable again. The
-  // 5-minute age guard keeps a concurrent in-flight booking's claim safe.
-  const staleBefore = new Date(Date.now() - 5 * 60 * 1000).toISOString()
-  await supabase
-    .from('mileage_trips')
-    .update({ status: 'draft' })
-    .eq('company_id', companyId)
-    .eq('status', 'booked')
-    .is('journal_entry_id', null)
-    .is('salary_run_id', null)
-    .lt('updated_at', staleBefore)
-    .gte('trip_date', params.from)
-    .lte('trip_date', params.to)
+  await releaseOrphanedClaims(supabase, companyId, params.from, params.to)
 
   const trips = await listTrips(supabase, companyId, {
     from: params.from,
@@ -406,7 +494,7 @@ export async function bookMileagePeriod(
       input: {
         fiscal_period_id: period.period_id,
         entry_date: params.entryDate,
-        description: `Milersättning ${params.from} till ${params.to} (${trips.length} resor, ${totalMil} mil${motpart})`,
+        description: `${mileageEntryHead(params.from, params.to)} (${trips.length} resor, ${totalMil} mil${motpart})`,
         source_type: 'manual',
         lines: [
           ...summaries.map((s) => ({

@@ -311,16 +311,24 @@ describe('bookMileagePeriod', () => {
     counterAccount: '2820' as const,
   }
 
-  // Queued mock: each .select() call consumes the next result (claim first,
-  // then the journal_entry_id link). The orphan sweep and revert paths await
-  // the chain without .select(), so the chain itself is thenable.
+  // Queued mock: each write's .select() consumes the next result (claim
+  // first, then the journal_entry_id link). The orphan sweep reads its
+  // candidates first (none here); the revert awaits the chain without
+  // .select(), so the chain itself is thenable.
   function stampSupabase(selectResults: string[][]) {
     const queue = [...selectResults]
     const chain: Record<string, unknown> = {}
     for (const method of ['update', 'eq', 'in', 'is', 'lt', 'gte', 'lte', 'maybeSingle']) {
       chain[method] = vi.fn(() => chain)
     }
-    chain.select = vi.fn(() => {
+    const noCandidates: Record<string, unknown> = {}
+    for (const method of ['eq', 'is', 'lt', 'gte', 'lte']) {
+      noCandidates[method] = vi.fn(() => noCandidates)
+    }
+    noCandidates.then = (resolve: (v: unknown) => unknown) =>
+      Promise.resolve({ data: [], error: null }).then(resolve)
+    chain.select = vi.fn((columns?: string) => {
+      if (columns?.includes('updated_at')) return noCandidates
       const ids = queue.shift() ?? []
       return Promise.resolve({ data: ids.map((id) => ({ id })), error: null })
     })
@@ -572,5 +580,156 @@ describe('bookMileagePeriod', () => {
     // Claim + revert both went through the update chain.
     expect(supabase.chain.update).toHaveBeenCalledWith({ status: 'booked' })
     expect(supabase.chain.update).toHaveBeenCalledWith({ status: 'draft' })
+  })
+})
+
+describe('bookMileagePeriod after a booking whose verifikat posted but whose trips were never stamped', () => {
+  const params = {
+    from: '2026-05-01',
+    to: '2026-05-31',
+    entryDate: '2026-05-31',
+    counterAccount: '2820' as const,
+  }
+  const MINUTE = 60 * 1000
+  type Row = Record<string, unknown>
+  const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+  /**
+   * mileage_trips and journal_entries in memory, for the chains the service
+   * runs: an update stamps updated_at as the table's trigger does, and the
+   * journal_entry_id stamp can be refused.
+   */
+  function memoryDb(opts: { trips: MileageTrip[]; entries?: Row[]; refuseStamp?: boolean }) {
+    const tables: Record<string, Row[]> = {
+      mileage_trips: opts.trips.map((t) => ({ ...t })),
+      journal_entries: (opts.entries ?? []).map((e) => ({ ...e })),
+    }
+    const from = (table: string) => {
+      const filters: Array<(row: Row) => boolean> = []
+      let patch: Row | null = null
+      const run = () => {
+        if (patch && 'journal_entry_id' in patch && opts.refuseStamp) {
+          return { data: null, error: { message: 'stamp refused' } }
+        }
+        const hits = (tables[table] ?? []).filter((row) => filters.every((f) => f(row)))
+        if (patch) {
+          for (const row of hits) Object.assign(row, patch, { updated_at: new Date().toISOString() })
+        }
+        return { data: hits.map((row) => ({ ...row })), error: null }
+      }
+      const chain: Record<string, unknown> = {}
+      const filter = (test: (row: Row) => boolean) => {
+        filters.push(test)
+        return chain
+      }
+      Object.assign(chain, {
+        select: () => chain,
+        update: (values: Row) => {
+          patch = values
+          return chain
+        },
+        eq: (col: string, v: unknown) => filter((r) => r[col] === v),
+        is: (col: string, v: unknown) => filter((r) => r[col] === v),
+        in: (col: string, vs: unknown[]) => filter((r) => vs.includes(r[col])),
+        lt: (col: string, v: string) => filter((r) => String(r[col]) < v),
+        lte: (col: string, v: string) => filter((r) => String(r[col]) <= v),
+        gte: (col: string, v: string) => filter((r) => String(r[col]) >= v),
+        like: (col: string, pattern: string) => {
+          const re = new RegExp(`^${pattern.split('%').map(escapeRe).join('.*')}$`)
+          return filter((r) => re.test(String(r[col] ?? '')))
+        },
+        then: (resolve: (v: unknown) => unknown, reject?: (e: unknown) => unknown) =>
+          Promise.resolve(run()).then(resolve, reject),
+      })
+      return chain
+    }
+    return { supabase: { from }, tables }
+  }
+
+  /** Time passes: every write in the tables moves `minutes` into the past. */
+  function age(tables: Record<string, Row[]>, minutes: number) {
+    const back = (iso: unknown) => new Date(Date.parse(String(iso)) - minutes * MINUTE).toISOString()
+    for (const row of tables.mileage_trips) row.updated_at = back(row.updated_at)
+    for (const row of tables.journal_entries) row.created_at = back(row.created_at)
+  }
+
+  function ledger(tables: Record<string, Row[]>) {
+    vi.mocked(fetchAllRows).mockImplementation(
+      async () => tables.mileage_trips.filter((r) => r.status === 'draft').map((r) => ({ ...r })) as never
+    )
+    vi.mocked(resolvePeriodStatusForDate).mockResolvedValue({
+      status: 'open',
+      period_id: 'period-1',
+    } as never)
+    vi.mocked(loadPayrollConfig).mockResolvedValue(CONFIG)
+    vi.mocked(createJournalEntry).mockImplementation(async (_sb, companyId, _user, input) => {
+      const id = `je-${tables.journal_entries.length + 1}`
+      tables.journal_entries.push({
+        id,
+        company_id: companyId,
+        status: 'posted',
+        description: input.description,
+        created_at: new Date().toISOString(),
+      })
+      return { id, voucher_number: tables.journal_entries.length, voucher_series: 'A' } as never
+    })
+  }
+
+  it('books nothing twice when the stamp failed and the period is booked again later', async () => {
+    const db = memoryDb({
+      trips: [trip({ id: 't1' }), trip({ id: 't2', distance_km: 50 })],
+      refuseStamp: true,
+    })
+    ledger(db.tables)
+
+    const first = await bookMileagePeriod(db.supabase as never, 'company-1', 'user-1', params)
+    expect(first).toEqual({ ok: false, code: 'STAMP_FAILED', journalEntryId: 'je-1' })
+
+    // Past the claim's age guard, the trips still claimed and unlinked.
+    age(db.tables, 10)
+    const second = await bookMileagePeriod(db.supabase as never, 'company-1', 'user-1', params)
+
+    expect(second).toEqual({ ok: false, code: 'NO_TRIPS' })
+    expect(createJournalEntry).toHaveBeenCalledTimes(1)
+    expect(db.tables.mileage_trips.map((r) => r.status)).toEqual(['booked', 'booked'])
+  })
+
+  it('still releases and books a claim no verifikat was posted for', async () => {
+    const claimedAt = new Date(Date.now() - 10 * MINUTE).toISOString()
+    const db = memoryDb({
+      trips: [
+        trip({ id: 't1', status: 'booked', updated_at: claimedAt }),
+        trip({ id: 't2', status: 'booked', updated_at: claimedAt }),
+      ],
+    })
+    ledger(db.tables)
+
+    const result = await bookMileagePeriod(db.supabase as never, 'company-1', 'user-1', params)
+
+    expect(result).toMatchObject({ ok: true, journalEntryId: 'je-1', tripCount: 2 })
+    expect(createJournalEntry).toHaveBeenCalledTimes(1)
+    expect(db.tables.mileage_trips.map((r) => r.journal_entry_id)).toEqual(['je-1', 'je-1'])
+  })
+
+  it('releases a claim when the verifikat posted in its window books another period', async () => {
+    const claimedAt = Date.now() - 10 * MINUTE
+    const db = memoryDb({
+      trips: [trip({ id: 't1', status: 'booked', updated_at: new Date(claimedAt).toISOString() })],
+      entries: [
+        {
+          id: 'je-june',
+          company_id: 'company-1',
+          status: 'posted',
+          description: 'Milersättning 2026-06-01 till 2026-06-30 (1 resor, 10 mil)',
+          created_at: new Date(claimedAt + 1000).toISOString(),
+        },
+      ],
+    })
+    ledger(db.tables)
+
+    const result = await bookMileagePeriod(db.supabase as never, 'company-1', 'user-1', params)
+
+    expect(result).toMatchObject({ ok: true, tripCount: 1 })
+    expect(db.tables.mileage_trips[0]).toMatchObject({ status: 'booked', journal_entry_id: 'je-2' })
   })
 })
