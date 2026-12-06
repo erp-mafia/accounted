@@ -44,3 +44,34 @@ export function isLiveGrant(row: Pick<CoverageGrantRow, 'expires_at'>, now: numb
 export function coveredByAgreement(rows: readonly CoverageGrantRow[], now: number): boolean {
   return rows.some((row) => isLiveGrant(row, now) && grantCoverage(row) === 'agreement')
 }
+
+/**
+ * The latest expiry among the trial rows, ended ones included: when the
+ * company's trial ends, or ended. ISO strings from one column compare as text.
+ */
+export function latestTrialExpiryOf(rows: readonly CoverageGrantRow[]): string | null {
+  let latest: string | null = null
+  for (const row of rows) {
+    if (grantCoverage(row) === 'trial' && row.expires_at && (!latest || row.expires_at > latest)) latest = row.expires_at
+  }
+  return latest
+}
+
+/**
+ * When the company's trial ends, while the trial is all that covers it: the
+ * latest trial expiry while that is still ahead; null once it has passed, and
+ * null while any live grant but the trial or a seat covers the company (a
+ * company that pays or has an agreement is not on a trial, whatever its
+ * seeded trial rows say). `rows` are the company's own grants and its team's,
+ * paid keys only. CompanyEntitlements.trialEndsAt and the bulk read
+ * getCompanyTrialEnds (lib/entitlements/has-capability.ts) both answer with it.
+ */
+export function trialEndsAtOf(rows: readonly CoverageGrantRow[], now: number): string | null {
+  const latest = latestTrialExpiryOf(rows)
+  if (latest === null || new Date(latest).getTime() <= now) return null
+  const coveredOtherwise = rows.some((row) => {
+    const covers = grantCoverage(row)
+    return covers !== 'trial' && covers !== 'seat' && isLiveGrant(row, now)
+  })
+  return coveredOtherwise ? null : latest
+}
