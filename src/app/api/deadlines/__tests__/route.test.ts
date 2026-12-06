@@ -35,6 +35,8 @@ function auth(supabase: unknown) {
   requireAuthMock.mockResolvedValue({ user: { id: 'user-1' }, supabase, error: null })
 }
 
+const ROUTE_CTX = { params: Promise.resolve({}) }
+
 describe('POST /api/deadlines', () => {
   it('returns 401 when not authenticated', async () => {
     requireAuthMock.mockResolvedValue({
@@ -42,7 +44,7 @@ describe('POST /api/deadlines', () => {
       supabase: {},
       error: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }),
     })
-    const res = await POST(createMockRequest('/api/deadlines', { method: 'POST', body: BODY }))
+    const res = await POST(createMockRequest('/api/deadlines', { method: 'POST', body: BODY }), ROUTE_CTX)
     expect(res.status).toBe(401)
   })
 
@@ -50,7 +52,7 @@ describe('POST /api/deadlines', () => {
     const { supabase } = createQueuedMockSupabase()
     auth(supabase)
     const { status } = await parseJsonResponse(
-      await POST(createMockRequest('/api/deadlines', { method: 'POST', body: { title: 'Leverera rapporten' } })),
+      await POST(createMockRequest('/api/deadlines', { method: 'POST', body: { title: 'Leverera rapporten' } }), ROUTE_CTX),
     )
     expect(status).toBe(400)
   })
@@ -61,7 +63,7 @@ describe('POST /api/deadlines', () => {
     enqueue({ data: { id: 'deadline-1', ...BODY, priority: 'normal', source: 'user', customer: null } })
 
     const { status, body } = await parseJsonResponse<{ data: { id: string; source: string } }>(
-      await POST(createMockRequest('/api/deadlines', { method: 'POST', body: BODY })),
+      await POST(createMockRequest('/api/deadlines', { method: 'POST', body: BODY }), ROUTE_CTX),
     )
 
     expect(status).toBe(200)
@@ -85,7 +87,7 @@ describe('POST /api/deadlines', () => {
     enqueue({ data: null })
 
     const { status, body } = await parseJsonResponse<{ error: { code: string } }>(
-      await POST(createMockRequest('/api/deadlines', { method: 'POST', body: { ...BODY, customer_id: CUSTOMER_ID } })),
+      await POST(createMockRequest('/api/deadlines', { method: 'POST', body: { ...BODY, customer_id: CUSTOMER_ID } }), ROUTE_CTX),
     )
 
     expect(status).toBe(404)

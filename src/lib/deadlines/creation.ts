@@ -33,7 +33,6 @@ export interface NewDeadline {
 }
 
 /** The row the dashboard reads back: the deadline with its customer's name. */
-const DEADLINE_SELECT = '*, customer:customers(id, name)'
 
 export async function createDeadline(
   ctx: Ctx,
@@ -70,8 +69,19 @@ export async function createDeadline(
 
   const { data, error } = await supabase
     .from('deadlines')
-    .insert({ ...row, user_id: userId, company_id: companyId })
-    .select(DEADLINE_SELECT)
+    .insert({
+      title: row.title,
+      due_date: row.due_date,
+      due_time: row.due_time,
+      deadline_type: row.deadline_type,
+      priority: row.priority,
+      customer_id: row.customer_id,
+      notes: row.notes,
+      source: row.source,
+      user_id: userId,
+      company_id: companyId,
+    })
+    .select('*, customer:customers(id, name)')
     .single()
   if (error || !data) return { ok: false, code: 'UNKNOWN_ERROR', error }
   return { ok: true, data: data as Deadline }
