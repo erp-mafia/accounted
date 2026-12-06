@@ -362,6 +362,24 @@ describe('buildMateriellaAnlaggningsNot', () => {
     expect(note!.body).not.toMatch(/Komponentuppdelning/)
   })
 
+  it('names a förbättringsutgift på annans fastighet in the avskrivningstider summary', () => {
+    const note = buildMateriellaAnlaggningsNot({
+      noteNumber: 3,
+      assets: [
+        {
+          name: 'Ombyggnad hyrd lokal',
+          category: 'leasehold_improvement',
+          acquisition_date: '2025-01-01',
+          acquisition_cost: 120_000,
+          k3_components: null,
+          disposed_at: null,
+          useful_life_months: 84,
+        },
+      ],
+    })
+    expect(note!.body).toMatch(/Förbättringsutgifter på annans fastighet: 7 år/)
+  })
+
   it('renders per-component sub-totals when an asset has K3 components', () => {
     const note = buildMateriellaAnlaggningsNot({
       noteNumber: 3,

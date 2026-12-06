@@ -53,6 +53,7 @@ export const ASSET_CATEGORIES = [
   'building',
   'land',
   'land_improvement',
+  'leasehold_improvement',
   'machinery',
   'equipment',
   'vehicle',

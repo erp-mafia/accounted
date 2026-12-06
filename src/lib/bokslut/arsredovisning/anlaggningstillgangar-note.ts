@@ -98,6 +98,7 @@ export const CATEGORY_LABELS: Record<string, string> = {
   building: 'Byggnader',
   land: 'Mark',
   land_improvement: 'Markanläggningar',
+  leasehold_improvement: 'Förbättringsutgifter på annans fastighet',
   machinery: 'Maskiner',
   equipment: 'Inventarier',
   vehicle: 'Fordon',

@@ -240,6 +240,13 @@ import {
   shouldShowVatColumn,
   type RowBadge,
 } from '@/lib/invoices/editor/rows'
+import {
+  inclVatReadout,
+  parseInclVatPrice,
+  syncInclVatEntry,
+  unitPriceFromInclVat,
+  type InclVatEntry,
+} from '@/lib/invoices/editor/price-incl-vat'
 import { amountOnlyLineIssue, canMarkAmountOnly, printsAmountOnly } from '@/lib/invoices/amount-only-line'
 import {
   buildEditorPaymentSummary,
@@ -2346,6 +2353,62 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // The unit the Antal head leaves room for: the first product row's (one
   // invoice's rows mostly share a unit), else the entry row's "st".
   const headUnit = watchItems?.find((item) => item?.line_type !== 'text')?.unit?.trim() || 'st'
+
+  // Pris inkl. moms (row menu): the price a row was typed at including VAT,
+  // by the row's field id so it follows the row when rows move. The row
+  // itself stores its à-pris excluding VAT as always; the typed price only
+  // computes it (lib/invoices/editor/price-incl-vat.ts). Not for a received
+  // självfaktura, whose VAT is the customer's document's, nor for a seller
+  // that charges no VAT.
+  const inclVatOffered = vatRegistered && !isSelfBilled
+  const [inclVatPrices, setInclVatPrices] = useState<Map<string, InclVatEntry>>(() => new Map())
+  // The rate a row is charged at, as Summering counts it.
+  const defaultRowVatRate = vatRules?.rate || 25
+  const rowVatRate = (item: { vat_rate?: number | null } | undefined) =>
+    vatRegistered ? (item?.vat_rate ?? defaultRowVatRate) : 0
+  // A typed price follows its row: a new rate computes the à-pris again, and
+  // an à-pris changed some other way (its own cell, an article) empties it.
+  useEffect(() => {
+    if (inclVatPrices.size === 0) return
+    let next: Map<string, InclVatEntry> | null = null
+    for (let index = 0; index < fields.length; index++) {
+      const fieldId = fields[index].id
+      const entry = inclVatPrices.get(fieldId)
+      if (!entry) continue
+      const item = watchItems?.[index]
+      const step = syncInclVatEntry(entry, {
+        unitPrice: Number(item?.unit_price),
+        vatRatePercent: vatRegistered ? (item?.vat_rate ?? defaultRowVatRate) : 0,
+      })
+      if (!step) continue
+      next = next ?? new Map(inclVatPrices)
+      if (step.kind === 'set') {
+        setValue(`items.${index}.unit_price`, step.unitPrice, { shouldDirty: true, shouldValidate: true })
+        next.set(fieldId, { ...entry, rate: step.rate })
+      } else {
+        next.set(fieldId, { ...entry, text: '' })
+      }
+    }
+    if (next) setInclVatPrices(next)
+  }, [fields, watchItems, inclVatPrices, vatRegistered, defaultRowVatRate, setValue])
+
+  function toggleInclVatPrice(fieldId: string, index: number) {
+    setInclVatPrices((prev) => {
+      const next = new Map(prev)
+      if (next.has(fieldId)) next.delete(fieldId)
+      else next.set(fieldId, { text: '', rate: rowVatRate(watchItems?.[index]) })
+      return next
+    })
+  }
+
+  function handleInclVatPriceChange(fieldId: string, index: number, text: string) {
+    const rate = rowVatRate(watchItems?.[index])
+    setInclVatPrices((prev) => new Map(prev).set(fieldId, { text, rate }))
+    const price = parseInclVatPrice(text)
+    if (price !== null) {
+      setValue(`items.${index}.unit_price`, unitPriceFromInclVat(price, rate), { shouldDirty: true, shouldValidate: true })
+    }
+  }
 
   // ROT/RUT yearly-ceiling context: what this customer has already been
   // granted in the invoice's calendar year (SEK), across issued invoices with
@@ -5018,6 +5081,21 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                           : ['none']
                       const canChangeVatInMenu =
                         vatRegistered && !showVatColumn && !vatRatePlan.isPickerLocked && vatRatePlan.options.length > 1
+                      // Pris inkl. moms: the figures show while the row still
+                      // carries the à-pris the typed price gave.
+                      const inclVatEntry = inclVatOffered ? inclVatPrices.get(field.id) : undefined
+                      const inclVatPrice = inclVatEntry ? parseInclVatPrice(inclVatEntry.text) : null
+                      const inclVatRead =
+                        inclVatPrice !== null
+                          ? inclVatReadout({
+                              priceInclVat: inclVatPrice,
+                              quantity: Number(item?.quantity),
+                              vatRatePercent: rowVatRate(item),
+                              discountPercent: item?.discount_percent,
+                            })
+                          : null
+                      const inclVatFigures =
+                        inclVatRead && inclVatRead.unitPriceExclVat === Number(item?.unit_price) ? inclVatRead : null
 
                       return (
                         <SortableRow
@@ -5246,6 +5324,11 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                                               : t('row_menu_amount_only_on')}
                                           </DropdownMenuItem>
                                         )}
+                                        {inclVatOffered && (
+                                          <DropdownMenuItem onSelect={() => toggleInclVatPrice(field.id, index)} className="py-2">
+                                            {inclVatEntry ? t('row_menu_price_incl_vat_off') : t('row_menu_price_incl_vat_on')}
+                                          </DropdownMenuItem>
+                                        )}
                                       </>
                                     )}
                                     {/* Ändra moms: with the Moms column hidden
@@ -5400,6 +5483,47 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                                 {rowErrors?.discount_percent && (
                                   <p className="mt-1 text-sm text-destructive">
                                     {rowErrors.discount_percent.message}
+                                  </p>
+                                )}
+                              </div>
+                            )}
+
+                            {/* Pris inkl. moms strip (⋮ menu): the price typed
+                                including VAT gives the row's à-pris. */}
+                            {inclVatEntry && (
+                              <div className="px-2 pb-3">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <Label
+                                    htmlFor={`invoice-line-incl-vat-${index}`}
+                                    className="text-xs text-muted-foreground"
+                                  >
+                                    {t('price_incl_vat_label')}
+                                  </Label>
+                                  <Input
+                                    id={`invoice-line-incl-vat-${index}`}
+                                    type="text"
+                                    inputMode="decimal"
+                                    autoComplete="off"
+                                    autoFocus
+                                    className="h-8 w-32 text-right tabular-nums"
+                                    value={inclVatEntry.text}
+                                    onChange={(e) => handleInclVatPriceChange(field.id, index, e.target.value)}
+                                  />
+                                  {inclVatFigures && (
+                                    <span className="text-xs tabular-nums text-muted-foreground">
+                                      {t('price_incl_vat_result', {
+                                        unit: formatCurrency(inclVatFigures.unitPriceExclVat, watchCurrency),
+                                        total: formatCurrency(inclVatFigures.lineTotalInclVat, watchCurrency),
+                                      })}
+                                    </span>
+                                  )}
+                                </div>
+                                {inclVatFigures?.differs && (
+                                  <p className="mt-1 text-xs tabular-nums text-muted-foreground">
+                                    {t('price_incl_vat_rounding', {
+                                      rounded: formatCurrency(inclVatFigures.roundedLineTotal, watchCurrency),
+                                      typed: formatCurrency(inclVatFigures.typedLineTotal, watchCurrency),
+                                    })}
                                   </p>
                                 )}
                               </div>

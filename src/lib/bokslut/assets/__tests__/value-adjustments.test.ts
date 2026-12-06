@@ -178,13 +178,19 @@ describe('the register view of write-downs', () => {
       expense: '7720',
       reversal: '7770',
     })
+    expect(impairmentAccountsFor({ category: 'leasehold_improvement', bas_accumulated_account: '1129' })).toEqual({
+      accumulated: '1128',
+      expense: '7720',
+      reversal: '7770',
+    })
     expect(isGoodwill({ bas_asset_account: '1070' })).toBe(true)
     expect(isGoodwill({ bas_asset_account: '1090' })).toBe(false)
   })
 
   it('keeps every write-down in the balance-sheet post of the asset\'s accumulated depreciation', () => {
     const categories: AssetCategory[] = [
-      'immaterial', 'building', 'land', 'land_improvement', 'machinery', 'equipment', 'vehicle', 'computer', 'other_tangible',
+      'immaterial', 'building', 'land', 'land_improvement', 'leasehold_improvement', 'machinery', 'equipment', 'vehicle',
+      'computer', 'other_tangible',
     ]
     const depreciationAccounts = BAS_REFERENCE.map((account) => account.account_number).filter(
       (number) => number >= '1000' && number <= '1299' && number.endsWith('9'),
