@@ -1,0 +1,413 @@
+import { randomUUID } from 'node:crypto'
+import { beforeAll, describe, expect, it } from 'vitest'
+import type { PoolClient } from 'pg'
+import { getPool, runAsServiceRole, withUserContext } from './setup'
+import {
+  insertAuthUser,
+  insertCompanyMember,
+  insertPostedJournalEntry,
+  seedCompany,
+  setActiveCompany,
+} from './fixtures'
+
+// pg-real coverage for 20261207003000_employee_absence_logins: an employee
+// with a login of their own is never a company member, so their session
+// reads nothing of the company (their own employee row and requests
+// included: the server reads those for them), writes nothing, and passes no
+// membership check. Members read the new tables; writers decide a pending
+// request as themselves, once.
+
+interface Seed {
+  companyId: string
+  otherCompanyId: string
+  owner: string
+  member: string
+  viewer: string
+  otherOwner: string
+  employeeUser: string
+  colleagueUser: string
+  invitedUser: string
+  employeeId: string
+  colleagueId: string
+  otherEmployeeId: string
+  loginId: string
+  colleagueLoginId: string
+  requestId: string
+  colleagueRequestId: string
+  otherRequestId: string
+}
+
+let seed: Seed
+
+/** Tables the employee must read nothing of, in either company. */
+const DENIED_TABLES = [
+  'journal_entries',
+  'invoices',
+  'customers',
+  'employees',
+  'salary_runs',
+  'salary_absence_days',
+  'employee_absence_requests',
+  'employee_logins',
+  'company_members',
+] as const
+
+async function countRows(client: PoolClient, table: string, companyId: string): Promise<number> {
+  const { rows } = await client.query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM public.${table} WHERE company_id = $1`,
+    [companyId],
+  )
+  return rows[0].n
+}
+
+/** Run one statement as the user, expecting it to fail, without aborting the transaction. */
+async function expectRefused(client: PoolClient, sql: string, params: unknown[]): Promise<string> {
+  await client.query('SAVEPOINT refused')
+  try {
+    await client.query(sql, params)
+  } catch (err) {
+    await client.query('ROLLBACK TO SAVEPOINT refused')
+    return (err as Error).message
+  }
+  await client.query('ROLLBACK TO SAVEPOINT refused')
+  throw new Error(`expected the statement to be refused: ${sql}`)
+}
+
+async function insertEmployee(companyId: string, createdBy: string, firstName: string): Promise<string> {
+  const id = randomUUID()
+  await getPool().query(
+    `INSERT INTO public.employees
+       (id, company_id, user_id, first_name, last_name, personnummer, personnummer_last4, employment_start, monthly_salary, email)
+     VALUES ($1, $2, $3, $4, 'Anställd', 'enc-payload', '0000', '2026-01-01', 30000, $5)`,
+    [id, companyId, createdBy, firstName, `${firstName.toLowerCase()}-${id}@test.invalid`],
+  )
+  return id
+}
+
+async function insertLogin(params: {
+  companyId: string
+  employeeId: string
+  invitedBy: string
+  userId: string | null
+}): Promise<string> {
+  const id = randomUUID()
+  await getPool().query(
+    `INSERT INTO public.employee_logins
+       (id, company_id, employee_id, email, user_id, invited_by, token_hash, token_expires_at, accepted_at)
+     VALUES ($1, $2, $3, $4, $5::uuid, $6,
+             CASE WHEN $5::uuid IS NULL THEN $7 END,
+             CASE WHEN $5::uuid IS NULL THEN now() + interval '1 day' END,
+             CASE WHEN $5::uuid IS NULL THEN NULL ELSE now() END)`,
+    [id, params.companyId, params.employeeId, `login-${id}@test.invalid`, params.userId, params.invitedBy, 'ab'.repeat(32)],
+  )
+  return id
+}
+
+async function insertRequest(params: {
+  companyId: string
+  employeeId: string
+  loginId: string
+  requestedBy: string
+}): Promise<string> {
+  const id = randomUUID()
+  await getPool().query(
+    `INSERT INTO public.employee_absence_requests
+       (id, company_id, employee_id, login_id, requested_by, date_from, date_to, absence_type)
+     VALUES ($1, $2, $3, $4, $5, '2026-11-02', '2026-11-03', 'sick')`,
+    [id, params.companyId, params.employeeId, params.loginId, params.requestedBy],
+  )
+  return id
+}
+
+beforeAll(async () => {
+  const pool = getPool()
+  const { userId: owner, companyId, fiscalPeriodId } = await seedCompany()
+  const { userId: otherOwner, companyId: otherCompanyId } = await seedCompany()
+
+  const member = await insertAuthUser()
+  const viewer = await insertAuthUser()
+  await insertCompanyMember({ companyId, userId: member, role: 'member' })
+  await insertCompanyMember({ companyId, userId: viewer, role: 'viewer' })
+  for (const user of [owner, member, viewer]) await setActiveCompany(user, companyId)
+  await setActiveCompany(otherOwner, otherCompanyId)
+
+  const employeeUser = await insertAuthUser()
+  const colleagueUser = await insertAuthUser()
+  const invitedUser = await insertAuthUser()
+
+  // The books, invoicing and payroll of the company.
+  await insertPostedJournalEntry({ userId: owner, companyId, fiscalPeriodId })
+  const customerId = randomUUID()
+  await pool.query(
+    `INSERT INTO public.customers (id, user_id, company_id, name, customer_type)
+     VALUES ($1, $2, $3, 'Kund AB', 'swedish_business')`,
+    [customerId, owner, companyId],
+  )
+  await pool.query(
+    `INSERT INTO public.invoices (user_id, company_id, customer_id, invoice_date, due_date, currency)
+     VALUES ($1, $2, $3, '2026-10-01', '2026-10-31', 'SEK')`,
+    [owner, companyId, customerId],
+  )
+  await pool.query(
+    `INSERT INTO public.salary_runs (company_id, user_id, period_year, period_month, payment_date)
+     VALUES ($1, $2, 2026, 9, '2026-09-25')`,
+    [companyId, owner],
+  )
+
+  const employeeId = await insertEmployee(companyId, owner, 'Anna')
+  const colleagueId = await insertEmployee(companyId, owner, 'Bo')
+  const invitedId = await insertEmployee(companyId, owner, 'Cia')
+  const otherEmployeeId = await insertEmployee(otherCompanyId, otherOwner, 'Dan')
+
+  for (const id of [employeeId, colleagueId]) {
+    await pool.query(
+      `INSERT INTO public.salary_absence_days (company_id, employee_id, absence_date, absence_type, hours)
+       VALUES ($1, $2, '2026-10-05', 'sick', 8)`,
+      [companyId, id],
+    )
+  }
+
+  const loginId = await insertLogin({ companyId, employeeId, invitedBy: owner, userId: employeeUser })
+  const colleagueLoginId = await insertLogin({ companyId, employeeId: colleagueId, invitedBy: owner, userId: colleagueUser })
+  await insertLogin({ companyId, employeeId: invitedId, invitedBy: owner, userId: null })
+  // The same person also works for the other company.
+  const otherLoginId = await insertLogin({
+    companyId: otherCompanyId,
+    employeeId: otherEmployeeId,
+    invitedBy: otherOwner,
+    userId: employeeUser,
+  })
+
+  const requestId = await insertRequest({ companyId, employeeId, loginId, requestedBy: employeeUser })
+  const colleagueRequestId = await insertRequest({
+    companyId,
+    employeeId: colleagueId,
+    loginId: colleagueLoginId,
+    requestedBy: colleagueUser,
+  })
+  const otherRequestId = await insertRequest({
+    companyId: otherCompanyId,
+    employeeId: otherEmployeeId,
+    loginId: otherLoginId,
+    requestedBy: employeeUser,
+  })
+
+  seed = {
+    companyId,
+    otherCompanyId,
+    owner,
+    member,
+    viewer,
+    otherOwner,
+    employeeUser,
+    colleagueUser,
+    invitedUser,
+    employeeId,
+    colleagueId,
+    otherEmployeeId,
+    loginId,
+    colleagueLoginId,
+    requestId,
+    colleagueRequestId,
+    otherRequestId,
+  }
+})
+
+describe('employee absence logins (pg)', () => {
+  it('the owner sees every seeded row, so the zero counts below are real', async () => {
+    const counts = await withUserContext(seed.owner, async (client) => {
+      const out: Record<string, number> = {}
+      for (const table of DENIED_TABLES) out[table] = await countRows(client, table, seed.companyId)
+      return out
+    })
+    for (const table of DENIED_TABLES) expect(counts[table], table).toBeGreaterThan(0)
+  })
+
+  it('the employee reads nothing of either company, their own rows included', async () => {
+    const counts = await withUserContext(seed.employeeUser, async (client) => {
+      const out: Record<string, number> = {}
+      for (const table of DENIED_TABLES) {
+        out[`${table}@company`] = await countRows(client, table, seed.companyId)
+        out[`${table}@other`] = await countRows(client, table, seed.otherCompanyId)
+      }
+      const own = await client.query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM public.employees WHERE id = $1`,
+        [seed.employeeId],
+      )
+      out.ownEmployeeRow = own.rows[0].n
+      const companies = await client.query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM public.companies WHERE id = ANY($1::uuid[])`,
+        [[seed.companyId, seed.otherCompanyId]],
+      )
+      out.companies = companies.rows[0].n
+      return out
+    })
+    for (const [key, n] of Object.entries(counts)) expect(n, key).toBe(0)
+  })
+
+  it('the employee writes nothing and passes no membership check', async () => {
+    const messages = await withUserContext(seed.employeeUser, async (client) => [
+      await expectRefused(
+        client,
+        `INSERT INTO public.employee_absence_requests
+           (company_id, employee_id, login_id, requested_by, date_from, date_to, absence_type)
+         VALUES ($1, $2, $3, $4, '2026-11-10', '2026-11-10', 'sick')`,
+        [seed.companyId, seed.employeeId, seed.loginId, seed.employeeUser],
+      ),
+      await expectRefused(
+        client,
+        `INSERT INTO public.employee_logins (company_id, employee_id, email, invited_by)
+         VALUES ($1, $2, 'self@test.invalid', $3)`,
+        [seed.companyId, seed.colleagueId, seed.employeeUser],
+      ),
+      await expectRefused(client, `UPDATE public.employee_logins SET revoked_at = now() WHERE id = $1`, [
+        seed.colleagueLoginId,
+      ]),
+      await expectRefused(
+        client,
+        `INSERT INTO public.salary_absence_days (company_id, employee_id, absence_date, absence_type, hours)
+         VALUES ($1, $2, '2026-11-11', 'sick', 8)`,
+        [seed.companyId, seed.employeeId],
+      ),
+      // A definer function whose membership check names no role: a
+      // membership row of any role would pass it.
+      await expectRefused(client, `SELECT public.generate_delivery_note_number($1)`, [seed.companyId]),
+    ])
+    for (const message of messages) {
+      expect(message).toMatch(/permission denied|row-level security|not a member|unauthorized/i)
+    }
+
+    // UPDATE has a grant but no row is visible: zero rows, nothing changed.
+    const updated = await withUserContext(seed.employeeUser, (client) =>
+      client.query(
+        `UPDATE public.employee_absence_requests
+            SET status = 'approved', decided_by = $2, decided_at = now()
+          WHERE id = ANY($1::uuid[])`,
+        [[seed.requestId, seed.colleagueRequestId], seed.employeeUser],
+      ),
+    )
+    expect(updated.rowCount).toBe(0)
+  })
+
+  it('caller_has_employee_login answers for the caller only, and only for an accepted live link', async () => {
+    const ask = (user: string) =>
+      withUserContext(user, async (client) => {
+        const { rows } = await client.query<{ ok: boolean }>(`SELECT public.caller_has_employee_login() AS ok`)
+        return rows[0].ok
+      })
+    expect(await ask(seed.employeeUser)).toBe(true)
+    expect(await ask(seed.invitedUser)).toBe(false)
+    expect(await ask(seed.owner)).toBe(false)
+
+    await getPool().query(
+      `UPDATE public.employee_logins SET revoked_at = now(), revoked_by = $2 WHERE id = $1`,
+      [seed.colleagueLoginId, seed.owner],
+    )
+    expect(await ask(seed.colleagueUser)).toBe(false)
+  })
+
+  it('members read both tables of their own company and nothing of another', async () => {
+    const own = await withUserContext(seed.viewer, async (client) => ({
+      logins: await countRows(client, 'employee_logins', seed.companyId),
+      requests: await countRows(client, 'employee_absence_requests', seed.companyId),
+    }))
+    expect(own.logins).toBe(3)
+    expect(own.requests).toBe(2)
+
+    const other = await withUserContext(seed.otherOwner, async (client) => {
+      const out: Record<string, number> = {}
+      for (const table of DENIED_TABLES) out[table] = await countRows(client, table, seed.companyId)
+      return out
+    })
+    for (const [table, n] of Object.entries(other)) expect(n, table).toBe(0)
+  })
+
+  it('a writer decides a pending request as themselves, once; a viewer decides nothing', async () => {
+    const viewerMessage = await withUserContext(seed.viewer, (client) =>
+      expectRefused(
+        client,
+        `UPDATE public.employee_absence_requests
+            SET status = 'approved', decided_by = $2, decided_at = now()
+          WHERE id = $1`,
+        [seed.requestId, seed.viewer],
+      ),
+    )
+    expect(viewerMessage).toMatch(/no write access|row-level security/i)
+
+    const outcome = await withUserContext(seed.member, async (client) => {
+      const asSomeoneElse = await expectRefused(
+        client,
+        `UPDATE public.employee_absence_requests
+            SET status = 'approved', decided_by = $2, decided_at = now()
+          WHERE id = $1`,
+        [seed.requestId, seed.owner],
+      )
+      const withdraw = await expectRefused(
+        client,
+        `UPDATE public.employee_absence_requests SET status = 'withdrawn' WHERE id = $1`,
+        [seed.requestId],
+      )
+      const redate = await expectRefused(
+        client,
+        `UPDATE public.employee_absence_requests SET date_to = '2026-11-20' WHERE id = $1`,
+        [seed.requestId],
+      )
+      const approved = await client.query(
+        `UPDATE public.employee_absence_requests
+            SET status = 'approved', decided_by = $2, decided_at = now()
+          WHERE id = $1 AND status = 'pending'`,
+        [seed.requestId, seed.member],
+      )
+      const again = await expectRefused(
+        client,
+        `UPDATE public.employee_absence_requests
+            SET status = 'rejected', decided_by = $2, decided_at = now()
+          WHERE id = $1`,
+        [seed.requestId, seed.member],
+      )
+      const otherCompany = await client.query(
+        `UPDATE public.employee_absence_requests
+            SET status = 'approved', decided_by = $2, decided_at = now()
+          WHERE id = $1`,
+        [seed.otherRequestId, seed.member],
+      )
+      return { asSomeoneElse, withdraw, redate, approved: approved.rowCount, again, otherCompany: otherCompany.rowCount }
+    })
+    expect(outcome.asSomeoneElse).toMatch(/EMPLOYEE_ABSENCE_REQUEST_DECIDED/)
+    expect(outcome.withdraw).toMatch(/EMPLOYEE_ABSENCE_REQUEST_DECIDED/)
+    expect(outcome.redate).toMatch(/EMPLOYEE_ABSENCE_REQUEST_IMMUTABLE/)
+    expect(outcome.approved).toBe(1)
+    expect(outcome.again).toMatch(/EMPLOYEE_ABSENCE_REQUEST_DECIDED/)
+    expect(outcome.otherCompany).toBe(0)
+  })
+
+  it('a request is bound to the link, employee and company it was made through', async () => {
+    const message = await runAsServiceRole(async (client) =>
+      expectRefused(
+        client,
+        `INSERT INTO public.employee_absence_requests
+           (company_id, employee_id, login_id, requested_by, date_from, date_to, absence_type)
+         VALUES ($1, $2, $3, $4, '2026-11-10', '2026-11-10', 'sick')`,
+        [seed.companyId, seed.colleagueId, seed.loginId, seed.employeeUser],
+      ),
+    )
+    expect(message).toMatch(/foreign key/i)
+  })
+
+  it('the service role withdraws a pending request; a decided one stays decided', async () => {
+    const result = await runAsServiceRole(async (client) => {
+      const withdrawn = await client.query(
+        `UPDATE public.employee_absence_requests SET status = 'withdrawn' WHERE id = $1 AND status = 'pending'`,
+        [seed.colleagueRequestId],
+      )
+      const decided = await expectRefused(
+        client,
+        `UPDATE public.employee_absence_requests SET status = 'pending' WHERE id = $1`,
+        [seed.colleagueRequestId],
+      )
+      return { withdrawn: withdrawn.rowCount, decided }
+    })
+    expect(result.withdrawn).toBe(1)
+    expect(result.decided).toMatch(/EMPLOYEE_ABSENCE_REQUEST_DECIDED/)
+  })
+})

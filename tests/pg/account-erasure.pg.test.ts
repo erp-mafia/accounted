@@ -215,6 +215,14 @@ const RETAINED = new Set([
   // Payroll, expenses and filings
   'agi_declarations.submitted_by',
   'agi_declarations.user_id',
+  // An employee's reported absence and its decision are payroll underlag of
+  // the company. The login row keeps who held access; a deleted account's
+  // tombstone cannot sign in, so the link reaches nothing.
+  'employee_absence_requests.decided_by',
+  'employee_absence_requests.requested_by',
+  'employee_logins.invited_by',
+  'employee_logins.revoked_by',
+  'employee_logins.user_id',
   'employee_benefits.user_id',
   'employee_opening_balances.created_by',
   'employee_opening_balances.updated_by',

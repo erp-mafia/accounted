@@ -598,8 +598,12 @@ const PAYROLL: PackageDoors = {
     'POST /api/v1/companies/:companyId/salary-runs',
     'mcp:gnubok_create_salary_run',
     'pending:create_salary_run',
+    // An employee's own login for reporting absence: offered while payroll is on.
+    'POST /api/salary/employees/:id/absence-login',
   ],
   continue: [
+    'POST /api/salary/absence-requests/:id/decision',
+    'DELETE /api/salary/employees/:id/absence-login',
     'POST /api/salary/employees',
     'DELETE /api/salary/employees/:id',
     'PATCH /api/salary/employees/:id',

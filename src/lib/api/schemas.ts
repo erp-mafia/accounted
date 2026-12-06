@@ -73,6 +73,7 @@ import {
 import { DIMENSION_RULE_TYPES, ruleValueProblem } from '@/lib/dimensions/rule-value'
 import { validateEmployeeBankAccount } from '@/lib/payments/bank-account'
 import { validateJamkning } from '@/lib/salary/jamkning-rules'
+import { ABSENCE_TYPES } from '@/lib/salary/absence-types'
 import { FORA_FOK_ID_FORMAT, FORA_FOK_ID_PATTERN, validateForaMarkup } from '@/lib/salary/fora/markup'
 import {
   EXTRA_TAX_AMOUNT_MAX,
@@ -6320,16 +6321,7 @@ export const UpdateSalaryLineItemSchema = CreateSalaryLineItemSchema.partial()
 // 2025+ <Frånvarouppgift> per-event reporting. The salary calculator derives
 // line items from these rows; users do not enter absence as line items.
 
-export const AbsenceTypeSchema = z.enum([
-  'sick',
-  'vab',
-  'parental',
-  'pregnancy',
-  'care_relative',
-  'study',
-  'unpaid_leave',
-  'other_leave',
-])
+export const AbsenceTypeSchema = z.enum(ABSENCE_TYPES)
 
 export const UpsertAbsenceDaySchema = z.object({
   absence_date: isoDate,
@@ -6346,6 +6338,34 @@ export const AbsenceRangeQuerySchema = z.object({
 }).refine((data) => data.from <= data.to, {
   message: '`from` måste vara före eller lika med `to`',
   path: ['from'],
+})
+
+// ── Absence an employee reports through their own login ─────────────
+// (lib/salary/employee-logins.ts, lib/salary/absence-requests.ts)
+
+export const CreateEmployeeAbsenceRequestSchema = z.object({
+  date_from: isoDate,
+  date_to: isoDate,
+  absence_type: AbsenceTypeSchema,
+  // Omitted: one scheduled day of the employee, decided when approved.
+  hours_per_day: z.number().positive().max(24).nullable().optional(),
+  note: z.string().trim().max(500).nullable().optional(),
+}).refine((data) => data.date_from <= data.date_to, {
+  message: 'Startdatum måste vara före eller lika med slutdatum',
+  path: ['date_from'],
+})
+
+export const AcceptEmployeeLoginSchema = z.object({
+  token: z.string().trim().min(20).max(200),
+})
+
+export const DecideEmployeeAbsenceRequestSchema = z.object({
+  decision: z.enum(['approve', 'reject']),
+  note: z.string().trim().max(500).nullable().optional(),
+})
+
+export const EmployeeAbsenceRequestsQuerySchema = z.object({
+  employee_id: uuid.optional(),
 })
 
 // ── Employee opening balances (payroll cutover) ─────────────────────

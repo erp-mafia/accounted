@@ -80,6 +80,8 @@ const state = vi.hoisted(() => ({
   bankidEnrichment: null as null | { user_id: string },
   // resolve_active_company calls made through the proxy's client.
   rpcCalls: 0,
+  // What caller_has_employee_login() answers (an employee's own login).
+  employeeLogin: false,
 }))
 
 vi.mock('@supabase/ssr', () => ({
@@ -134,7 +136,8 @@ vi.mock('@supabase/ssr', () => ({
         listFactors: () => state.listFactors(),
       },
     },
-    rpc: vi.fn(async () => {
+    rpc: vi.fn(async (name: string) => {
+      if (name === 'caller_has_employee_login') return { data: state.employeeLogin, error: null }
       state.rpcCalls += 1
       return state.company
     }),
@@ -275,6 +278,7 @@ describe('updateSession redirect destinations', () => {
     state.userPreferencesError = null
     state.bankidEnrichment = null
     state.rpcCalls = 0
+    state.employeeLogin = false
     delete process.env.NEXT_PUBLIC_REQUIRE_MFA
     delete process.env.NEXT_PUBLIC_SELF_HOSTED
     process.env.SESSION_TIMEOUT_SECRET = 'middleware-test-secret'
@@ -1329,6 +1333,49 @@ describe('updateSession redirect destinations', () => {
 
     it('still sends company pages to onboarding', async () => {
       const response = await run('/settings/company')
+
+      expect(new URL(locationOf(response)!).pathname).toBe('/onboarding')
+    })
+  })
+
+  // ── No-company branch: an employee's own login (never a member) ────────
+
+  describe('an employee who reports absence through their own login', () => {
+    beforeEach(() => {
+      state.user = SIGNED_IN
+      state.company = {
+        data: [{ company_id: null, locale: 'sv', used_fallback: false }],
+        error: null,
+      }
+    })
+
+    it('lands on the absence page instead of onboarding', async () => {
+      state.employeeLogin = true
+
+      for (const path of ['/', '/settings/company', '/onboarding/start']) {
+        const response = await run(path)
+        const location = locationOf(response)
+        if (path.startsWith('/onboarding')) {
+          // Onboarding stays reachable: the person may still start a company.
+          expect(location).toBeNull()
+        } else {
+          expect(new URL(location!).pathname).toBe('/anstalld')
+        }
+      }
+    })
+
+    it('reaches the absence page and the invite link with no company', async () => {
+      for (const path of ['/anstalld', '/anstalld/inbjudan/gnubok_inv_abc']) {
+        const response = await run(path)
+        expect(response.status).toBe(200)
+        expect(locationOf(response)).toBeNull()
+      }
+    })
+
+    it('sends a person without a live employee login to onboarding, as before', async () => {
+      state.employeeLogin = false
+
+      const response = await run('/')
 
       expect(new URL(locationOf(response)!).pathname).toBe('/onboarding')
     })
