@@ -37,6 +37,7 @@ import {
 } from './people'
 import {
   checkCorrection,
+  datedByEventDay,
   nextFreeShareNumber,
   replayShareRegister,
   ShareRegisterError,
@@ -136,7 +137,7 @@ export interface ShareRegisterData {
   /** When the setup was completed; null while the register is set up and an entry carries the day of the event. */
   setup_completed_at: string | null
   classes: ShareClass[]
-  /** Every entry, in entry order (the history), voided ones included. */
+  /** Every entry, in entry order (the history), voided ones included; read with days 'event', dated by the day each event happened. */
   events: ShareEvent[]
   replay: ReplayResult
   summary: HoldingsSummary
@@ -150,21 +151,29 @@ export interface ShareRegisterData {
 /** How the stored register is read: a note entry the history cannot hold is left out and named, never fatal. */
 const STORED = { notes: 'collect' } as const
 
-/** The aktiebok as of a date (today when null). */
-export async function loadShareRegisterData(ctx: OperationContext, asOf: string | null = null): Promise<ShareRegisterData> {
+/**
+ * The aktiebok as of a date (today when null). `days: 'event'` reads who
+ * owned the shares on that date rather than who the register showed: each
+ * entry counts from the day its event happened (datedByEventDay), which is
+ * what the K10 needs (IL 57:11). Everything else reads the register as
+ * entered (ABL 4:37).
+ */
+export async function loadShareRegisterData(ctx: OperationContext, asOf: string | null = null, options: { days?: 'entry' | 'event' } = {}): Promise<ShareRegisterData> {
   const day = asOf ?? todayIsoStockholm()
-  const [settings, classes, events, capital] = await Promise.all([
+  const [settings, classes, stored, capital] = await Promise.all([
     loadRegisterSettings(ctx.supabase, ctx.companyId),
     loadShareClasses(ctx.supabase, ctx.companyId),
     loadShareEvents(ctx.supabase, ctx.companyId),
     loadShareCapitalSettings(ctx.supabase, ctx.companyId),
   ])
+  const byEventDay = options.days === 'event'
+  const events = byEventDay ? datedByEventDay(stored) : stored
   const replay = replayShareRegister(events, day, STORED)
   const summary = summarizeHoldings(replay.ranges, classes)
   const partyIds = events.flatMap((e) => [e.from_party_id, e.to_party_id, e.counterparty_party_id]).filter((id): id is string => Boolean(id))
   const parties = await loadRegisterParties(ctx.companyId, partyIds)
   // Reconcile the register as it stands today with the settings (which hold today's figures).
-  const current = asOf && asOf < todayIsoStockholm() ? replayShareRegister(events, null, STORED) : replay
+  const current = byEventDay || (asOf && asOf < todayIsoStockholm()) ? replayShareRegister(stored, null, STORED) : replay
   return {
     as_of: day,
     is_avstamningsbolag: settings.is_avstamningsbolag,

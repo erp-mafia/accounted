@@ -3,8 +3,9 @@
  * books and registers hold and what each owner entered (k10_owner_inputs):
  *
  *   - shares at the start of the year: the aktiebok replayed to 31 December
- *     the year before (IL 57:11: the gränsbelopp is for shares owned at the
- *     start of the beskattningsår);
+ *     the year before by the day each event happened, not the day it was
+ *     entered (IL 57:11: the gränsbelopp goes to whoever owns the share at
+ *     the start of the beskattningsår);
  *   - dividend received in the year: the dividend register's split per
  *     holder, booked or paid, with a betalningsdag in the year (the rule
  *     KU31 uses); a payout booked on 2898 in the year that no dividend in
@@ -217,7 +218,8 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
   const params = k10Parameters(year)
   const startDate = `${year - 1}-12-31`
   const [register, dividends, inputs, payroll, contributions, ku31, unlinkedPayouts] = await Promise.all([
-    loadShareRegisterData(ctx, startDate),
+    // Who owned the shares at the start of the year, by the day each event happened (IL 57:11).
+    loadShareRegisterData(ctx, startDate, { days: 'event' }),
     loadDividends(ctx.supabase, ctx.companyId),
     loadK10Inputs(ctx, year),
     loadPayrollCashPay(ctx.supabase, ctx.companyId, year - 1),
@@ -329,7 +331,7 @@ export async function loadK10Year(ctx: OperationContext, year: number): Promise<
       warnings.push({ code: 'K10_SPOUSE_NOT_HOLDER', message_sv: `${spousePerson?.name || 'Maken eller makan'} ägde inga aktier i bolaget vid årets ingång, så det lönebaserade utrymmet räknas för dig ensam.` })
     }
     if (!holding && dividend > 0) {
-      warnings.push({ code: 'K10_NO_SHARES_AT_START', message_sv: `Utdelning utan aktier vid årets ingång: aktierna förvärvades under ${year} och ger inget gränsbelopp för året.` })
+      warnings.push({ code: 'K10_NO_SHARES_AT_START', message_sv: `Utdelning utan aktier vid årets ingång: gränsbeloppet för ${year} går till den som ägde aktierna vid årets ingång (57 kap. 11 § IL), så utdelningen har inget gränsbelopp hos dig.` })
     }
     // IL 57:4: the owner's answer, else qualified when they or their spouse had cash pay from the company.
     const ownPayAmount = ownerInputs.own_pay_override ?? own.amount
