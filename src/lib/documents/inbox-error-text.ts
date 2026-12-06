@@ -28,6 +28,25 @@ export function rejectedTypeError(type: string, { forwarded }: { forwarded: bool
 
 const REJECTED_TYPE = /^Avvisad(?: bilaga från vidarebefordrat mejl)?: filtypen (.+) stöds inte$/
 
+/**
+ * Extensions for types mail brings that no upload takes, so the sentence
+ * still says which file was not read (a .zip of receipts, an .xml
+ * e-invoice). Only for naming a refused file: the upload type map stays the
+ * list of what an upload may be.
+ */
+const REFUSED_TYPE_EXTENSIONS: Record<string, string> = {
+  'application/zip': '.zip',
+  'application/x-zip-compressed': '.zip',
+  'application/xml': '.xml',
+  'text/xml': '.xml',
+  'text/calendar': '.ics',
+  'text/x-vcalendar': '.ics',
+  'application/ics': '.ics',
+  'image/gif': '.gif',
+  'text/plain': '.txt',
+  'application/json': '.json',
+}
+
 /** A message key in the inbox_workspace namespace, with its values. */
 export type InboxErrorText =
   | { key: 'error_no_attachments' }
@@ -48,6 +67,6 @@ export function inboxErrorText(stored: string | null | undefined): InboxErrorTex
   // rows, was refused too. Telling that person to save it as a PDF or JPG
   // would be wrong: such a row keeps its stored text.
   if (INBOX_UPLOAD_TYPES.includes(type)) return null
-  const ext = extensionForType(type)
+  const ext = extensionForType(type) ?? REFUSED_TYPE_EXTENSIONS[type] ?? null
   return ext ? { key: 'error_file_type', values: { type: ext } } : { key: 'error_file_type_unnamed' }
 }
