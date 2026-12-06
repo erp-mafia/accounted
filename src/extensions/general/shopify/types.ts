@@ -39,21 +39,27 @@ export interface ShopifyConnection {
   updated_at: string
 }
 
+/** One connection as GET /api/extensions/ext/shopify/status lists it. */
+export type ShopifyConnectionStatus = Pick<
+  ShopifyConnection,
+  | 'id'
+  | 'status'
+  | 'shop_domain'
+  | 'shop_name'
+  | 'currency'
+  | 'error_message'
+  | 'connected_at'
+  | 'transaction_sync_enabled'
+  | 'last_order_synced_at'
+>
+
 /** Status payload returned by GET /api/extensions/ext/shopify/status. */
 export interface ShopifyStatusResponse {
   configured: boolean
-  connection: Pick<
-    ShopifyConnection,
-    | 'id'
-    | 'status'
-    | 'shop_domain'
-    | 'shop_name'
-    | 'currency'
-    | 'error_message'
-    | 'connected_at'
-    | 'transaction_sync_enabled'
-    | 'last_order_synced_at'
-  > | null
+  /** First entry of `connections`; kept for the single-store shape. */
+  connection: ShopifyConnectionStatus | null
+  /** Multi-store: each store's current connection (or the last disconnected one). */
+  connections: ShopifyConnectionStatus[]
 }
 
 /**

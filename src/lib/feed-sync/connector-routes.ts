@@ -88,7 +88,8 @@ export interface FeedConnectorSpec<C extends FeedConnectionRow, S extends FeedSy
   statusColumns: string
   /**
    * The column naming the store a connection reaches, for a connector that
-   * may hold several (WooCommerce). Absent: one connection per company.
+   * may hold several (Shopify, WooCommerce). Absent: one connection per
+   * company.
    */
   storeColumn?: string
   isConfigured: () => boolean
@@ -172,9 +173,12 @@ export function lastDisconnected<R extends { connected_at?: string | null }>(row
 }
 
 /**
- * GET /status for a connector with one connection per company: the active
- * row, or else the most recent attempt so the panel can show its pending or
- * error state, or else a disconnected connection (lastDisconnected).
+ * GET /status. With one connection per company: the active row, or else the
+ * most recent attempt so the panel can show its pending or error state, or
+ * else a disconnected connection (lastDisconnected). With a storeColumn (a
+ * company may connect several stores): `connections` lists each store's
+ * current connection, or the last disconnected one when none is left, and
+ * `connection` is its first entry for callers of the single-store shape.
  */
 export function feedStatusRoute<C extends FeedConnectionRow, S extends FeedSyncSummary>(
   spec: FeedConnectorSpec<C, S>,
@@ -183,15 +187,24 @@ export function feedStatusRoute<C extends FeedConnectionRow, S extends FeedSyncS
     method: 'GET',
     path: '/status',
     handler: async (_request: Request, ctx: ExtensionContext) => {
+      const { storeColumn } = spec
       const { data: rows } = await ctx.supabase
         .from(spec.table)
         .select(spec.statusColumns)
         .eq('company_id', ctx.companyId)
         .order('created_at', { ascending: false })
-        .limit(10)
-      const list = (rows ?? []) as unknown as Array<{ status: string; connected_at?: string | null }>
-      const connection = currentConnections(list)[0] ?? lastDisconnected(list)
-      return NextResponse.json({ configured: spec.isConfigured(), connection })
+        .limit(storeColumn ? 25 : 10)
+      const list = (rows ?? []) as unknown as Array<
+        Record<string, unknown> & { status: string; connected_at?: string | null }
+      >
+      if (!storeColumn) {
+        const connection = currentConnections(list)[0] ?? lastDisconnected(list)
+        return NextResponse.json({ configured: spec.isConfigured(), connection })
+      }
+      const current = currentConnections(list, (row) => row[storeColumn])
+      const fallback = lastDisconnected(list)
+      const connections = current.length > 0 ? current : fallback ? [fallback] : []
+      return NextResponse.json({ configured: spec.isConfigured(), connection: connections[0] ?? null, connections })
     },
   }
 }

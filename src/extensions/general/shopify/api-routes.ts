@@ -26,10 +26,13 @@ const NOT_CONFIGURED_MESSAGE =
 
 /**
  * Status, sync, backfill, the nightly toggle and disconnect: the shared feed
- * routes (lib/feed-sync/connector-routes). There is no remote revoke API for
- * a merchant-owned custom app: only the merchant can delete it in their Dev
- * Dashboard, so disconnect drops our copy of the credentials and the panel
- * tells the user to remove the app in Shopify too.
+ * routes (lib/feed-sync/connector-routes). A company may connect several
+ * stores (multi-store, migration 20261206213000), so status lists one
+ * connection per shop domain and the other routes take a connection_id.
+ * There is no remote revoke API for a merchant-owned custom app: only the
+ * merchant can delete it in their Dev Dashboard, so disconnect drops our copy
+ * of the credentials and the panel tells the user to remove the app in
+ * Shopify too.
  */
 export const shopifyFeed: FeedConnectorSpec<ShopifyConnection, ShopifySyncSummary> = {
   extensionId: 'shopify',
@@ -42,6 +45,7 @@ export const shopifyFeed: FeedConnectorSpec<ShopifyConnection, ShopifySyncSummar
   notConnectedMessage: 'Ingen ansluten Shopify-butik.',
   statusColumns:
     'id, status, shop_domain, shop_name, currency, error_message, connected_at, transaction_sync_enabled, last_order_synced_at',
+  storeColumn: 'shop_domain',
   isConfigured: isShopifyConfigured,
   sync: (supabase, connection, deadlineMs) => syncShopifyOrders(supabase, connection, undefined, deadlineMs),
   disconnect: {
@@ -106,14 +110,17 @@ export const shopifyApiRoutes: ApiRouteDefinition[] = [
         )
       }
 
+      // Several stores per company; the same store once. Another company's
+      // hold on the store is the shop-domain unique index's (23505 below).
       const { data: existing } = await ctx.supabase
         .from('shopify_connections')
         .select('id, status')
         .eq('company_id', ctx.companyId)
+        .eq('shop_domain', shopDomain)
         .eq('status', 'active')
       if (existing && existing.length > 0) {
         return NextResponse.json(
-          { error: 'Företaget har redan en ansluten Shopify-butik. Koppla från den först.' },
+          { error: 'Butiken är redan ansluten. Koppla från den först om du vill ansluta om den.' },
           { status: 409 },
         )
       }
