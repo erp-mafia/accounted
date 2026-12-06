@@ -36,7 +36,9 @@
  * whose credit was refunded, where the refund's verifikat (often imported
  * with the rest of the books at a system change) booked the credit too:
  * Dr 30xx + 26xx / Cr 19xx, the mirror of the payment that booked the sale
- * (BFL 5 kap 2 § third paragraph: the books may wait until payment). Naming
+ * (BFL 5 kap 2 § third paragraph: the books may wait until payment), or
+ * Cr 1686 / 1580 when the card acquirer refunded the card, the mirror of a
+ * card sale booked on the claim on the acquirer. Naming
  * that verifikat (journalEntryId) links the pair to it instead of refusing:
  * the credit note gets it as its own verifikat and as its refund (one
  * invoice_payments row, dated as the verifikat), so it reads booked and
@@ -44,8 +46,8 @@
  * repair step books the reversal a second time. Nothing is booked. The
  * verifikat must be posted, not dated ahead of today, in the credit note's
  * räkenskapsår, used by no other document, pay back the whole credit from
- * 19xx without touching kundfordringar, and do nothing but take back a sale
- * (voucherReversesSale).
+ * 19xx or the card claim (refundLeavesFromAccount) without touching
+ * kundfordringar, and do nothing but take back a sale (voucherReversesSale).
  *
  * One rule for every door (v1 and the staged MCP tool,
  * lib/operations/invoice-credit-link.ts). A dry run runs every check and
@@ -63,8 +65,8 @@ import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { eventBus } from '@/lib/events'
 import {
   AR_CREDIT_SIDE,
-  BANK_DEBIT_SIDE,
   invoiceLinePostingAccounts,
+  refundLeavesFromAccount,
   voucherReversesSale,
   type SaleCheckLine,
 } from '@/lib/invoices/invoice-settlement-side'
@@ -110,9 +112,9 @@ export type CreditLinkCurrencyReason = 'currency' | 'exchange_rate'
  * accrual_method (only kontantmetoden books a credit at its refund),
  * original_not_paid (nothing was paid, so nothing went back: link without a
  * verifikat), foreign_currency, in_use (another document's payment or
- * verifikat), not_a_refund (what left 19xx is not the credit amount, or it
- * touches kundfordringar) and no_sale_reversal (it does more than take back a
- * sale: voucherReversesSale).
+ * verifikat), not_a_refund (what left 19xx or the card claim is not the
+ * credit amount, or it touches kundfordringar) and no_sale_reversal (it does
+ * more than take back a sale: voucherReversesSale).
  */
 export type CreditLinkVoucherReason =
   | 'not_found'
@@ -485,8 +487,9 @@ type RefundVoucherRead =
 
 /**
  * The named verifikat, when it booked and refunded this credit: posted and
- * live, used by no other document, its 19xx credits the whole credit with
- * nothing on kundfordringar, and a debit that takes back a sale.
+ * live, used by no other document, its credits on 19xx or the card claim
+ * (refundLeavesFromAccount) the whole credit with nothing on kundfordringar,
+ * and a debit that takes back a sale.
  */
 async function readRefundVoucher(
   supabase: SupabaseClient,
@@ -545,10 +548,11 @@ async function readRefundVoucher(
     return failed({ message: error instanceof Error ? error.message : 'journal_entry_lines read failed' })
   }
   const touchesReceivable = lines.some((line) => !!line.account_number?.startsWith(AR_CREDIT_SIDE.accountPrefix))
-  // What left the liquid funds, net: a 19xx debit on the same verifikat is not refunded.
+  // What left the liquid funds or the card claim, net: a debit there on the
+  // same verifikat is not refunded.
   const refunded = sumOre(
     lines
-      .filter((line) => !!line.account_number?.startsWith(BANK_DEBIT_SIDE.accountPrefix))
+      .filter((line) => refundLeavesFromAccount(line.account_number))
       .map((line) => (Number(line.credit_amount) || 0) - (Number(line.debit_amount) || 0)),
   )
   if (touchesReceivable || Math.abs(refunded - creditAmount) > ORE_TOLERANCE) return unsuitable('not_a_refund')

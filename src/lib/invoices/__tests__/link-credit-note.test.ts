@@ -525,6 +525,27 @@ describe('linkCreditNoteToInvoice: a credit already booked by its refund (kontan
     expect(await refundWorld().run(false, VOUCHER_ID)).toMatchObject({ ok: true })
   })
 
+  it('links a card refund booked on the claim on the card acquirer (1686, or 1580 in BAS 2025)', async () => {
+    for (const claim of ['1686', '1580']) {
+      mocks.lines = [
+        { id: 'l1', account_number: claim, debit_amount: 0, credit_amount: 12500 },
+        { id: 'l2', account_number: '3001', debit_amount: 10000, credit_amount: 0 },
+        { id: 'l3', account_number: '2611', debit_amount: 2500, credit_amount: 0 },
+      ]
+      mocks.recordInvoicePaymentRow.mockClear()
+      const { run, row } = refundWorld()
+      expect(await run(false, VOUCHER_ID)).toMatchObject({ ok: true, creditAmount: 12500, journalEntry: { id: VOUCHER_ID } })
+      // Settled by the verifikat, as a credit note refunded from 19xx is.
+      expect(row(CREDIT_ID)).toMatchObject({ status: 'sent', journal_entry_id: VOUCHER_ID, paid_amount: -12500 })
+      expect(row(INVOICE_ID)).toMatchObject({ status: 'credited' })
+      expect(mocks.recordInvoicePaymentRow.mock.calls[0][1]).toMatchObject({
+        paymentDate: '2026-02-10',
+        newPaidAmount: -12500,
+        journalEntryId: VOUCHER_ID,
+      })
+    }
+  })
+
   it('a dry run checks the verifikat too and writes nothing', async () => {
     const { run, row, updates } = refundWorld()
     expect(await run(true, VOUCHER_ID)).toMatchObject({ ok: true, dryRun: true, journalEntry: { id: VOUCHER_ID } })
@@ -638,6 +659,26 @@ describe('linkCreditNoteToInvoice: a credit already booked by its refund (kontan
         { id: 'l4', account_number: '2611', debit_amount: 2400, credit_amount: 0 },
       ]
       expect(await refused(refundWorld())).toEqual({ ok: false, code, details: { reason: 'not_a_refund' } })
+    })
+
+    it('a card refund that does not pay the whole credit back from the claim', async () => {
+      mocks.lines = [
+        { id: 'l1', account_number: '1686', debit_amount: 0, credit_amount: 12000 },
+        { id: 'l2', account_number: '3001', debit_amount: 9600, credit_amount: 0 },
+        { id: 'l3', account_number: '2611', debit_amount: 2400, credit_amount: 0 },
+      ]
+      expect(await refused(refundWorld())).toEqual({ ok: false, code, details: { reason: 'not_a_refund' } })
+    })
+
+    it('a card refund whose claim is paid back to the acquirer from 19xx in the same verifikat', async () => {
+      mocks.lines = [
+        { id: 'l1', account_number: '1686', debit_amount: 0, credit_amount: 12500 },
+        { id: 'l2', account_number: '3001', debit_amount: 10000, credit_amount: 0 },
+        { id: 'l3', account_number: '2611', debit_amount: 2500, credit_amount: 0 },
+        { id: 'l4', account_number: '1686', debit_amount: 12500, credit_amount: 0 },
+        { id: 'l5', account_number: '1930', debit_amount: 0, credit_amount: 12500 },
+      ]
+      expect(await refused(refundWorld())).toEqual({ ok: false, code, details: { reason: 'no_sale_reversal' } })
     })
 
     it('a verifikat another document already uses', async () => {

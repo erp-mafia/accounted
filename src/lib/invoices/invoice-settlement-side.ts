@@ -211,12 +211,28 @@ export function writtenOffRemainder(
 }
 
 /**
+ * Whether a line of a kreditfaktura's refund verifikat is on the side the
+ * money went back from: liquid funds (19xx), or the claim on a card acquirer
+ * (CARD_ACQUIRER_RECEIVABLE_ACCOUNTS, 1686 / 1580) when the acquirer refunded
+ * the card and the refund was booked against that claim, Dr 30xx + 26xx /
+ * Cr 1686 (swedish-daily-bookkeeping, payment-providers §10). The refund's
+ * mirror of a card sale settling on the bank_debit side (settlesOnAccount).
+ */
+export function refundLeavesFromAccount(accountNumber: string | null | undefined): boolean {
+  if (!accountNumber) return false
+  return accountNumber.startsWith(BANK_DEBIT_SIDE.accountPrefix) ||
+    CARD_ACQUIRER_RECEIVABLE_ACCOUNTS.includes(accountNumber)
+}
+
+/**
  * Whether a verifikat takes back a sale and does nothing else: the mirror of
  * voucherBooksSale for the refund of a kreditfaktura under kontantmetoden,
- * where the money going back books the credit too (Dr 30xx + 26xx / Cr 19xx;
- * BFL 5 kap 2 § third paragraph lets the books wait until payment).
+ * where the money going back books the credit too (Dr 30xx + 26xx / Cr 19xx,
+ * or Cr 1686 / 1580 when the card acquirer refunded the card; BFL 5 kap 2 §
+ * third paragraph lets the books wait until payment).
  *
- * Besides the liquid-funds lines (19xx, read by the caller), every debit is on
+ * Besides the lines the money left from (refundLeavesFromAccount, read by the
+ * caller), every debit is on
  * revenue (3xxx), on utgående moms, or on an account the original's lines post
  * to (`invoiceLineAccounts`), and at least one is on revenue other than the
  * öresavrundning or on such a line account; the only other credit is the
@@ -224,12 +240,27 @@ export function writtenOffRemainder(
  * debit 3740 (a supplier payment, an expense) is not taken for a refund, and
  * neither is a debit on 151x, which clears a receivable: the refund of a
  * credit booked elsewhere, not the credit itself.
+ *
+ * Refused too, the mirror of voucherBooksSale's card guard: a verifikat that
+ * debits the claim on a card acquirer (1686, 1580) while crediting 19xx or
+ * 2013. That is the claim paid back to the acquirer in the same verifikat:
+ * the money that went back leaves once on the claim and again on 19xx, and
+ * the verifikat is the settlement with the acquirer as much as the refund.
  */
 export function voucherReversesSale(
   lines: readonly SaleCheckLine[],
   invoiceLineAccounts: readonly string[],
 ): boolean {
-  const onFunds = (account: string) => account.startsWith(BANK_DEBIT_SIDE.accountPrefix)
+  const claimPaidBack = lines.some((line) =>
+    !!line.account_number &&
+    CARD_ACQUIRER_RECEIVABLE_ACCOUNTS.includes(line.account_number) &&
+    Number(line.debit_amount) > 0)
+  const fundsOrOwnerPaid = lines.some((line) =>
+    !!line.account_number &&
+    (line.account_number.startsWith(BANK_DEBIT_SIDE.accountPrefix) ||
+      line.account_number === OWNER_PRIVATE_FUNDS_ACCOUNT) &&
+    Number(line.credit_amount) > 0)
+  if (claimPaidBack && fundsOrOwnerPaid) return false
   const saleAccount = (account: string) =>
     account.startsWith(SALE_ACCOUNT_PREFIX) || invoiceLineAccounts.includes(account)
   const outputVat = (account: string) => OUTPUT_VAT_ROLES.has(bookingVatRole(account))
@@ -237,7 +268,7 @@ export function voucherReversesSale(
   for (const line of lines) {
     const account = line.account_number
     if (!account) return false
-    if (onFunds(account)) continue
+    if (refundLeavesFromAccount(account)) continue
     if (Number(line.debit_amount) > 0) {
       if (!saleAccount(account) && !outputVat(account)) return false
       if (saleAccount(account) && account !== ORE_ROUNDING_ACCOUNT) takesBackSale = true
