@@ -13,7 +13,14 @@ import { fetchInvoicePayee, type InvoicePayeeView } from './payee-change-client'
  * approved, or details a person rejected. "Granska" opens the decision.
  * Renders nothing otherwise, and nothing for a paid or credited invoice.
  */
-export function SupplierPayeeAlertLine({ supplierInvoiceId }: { supplierInvoiceId: string }) {
+export function SupplierPayeeAlertLine({
+  supplierInvoiceId,
+  onDecided,
+}: {
+  supplierInvoiceId: string
+  /** After a decision: the page reads what follows the hold again (the bank-app code). */
+  onDecided?: () => void
+}) {
   const t = useTranslations('supplier_payee_change')
   const { canWrite } = useCanWrite()
   const [view, setView] = useState<InvoicePayeeView | null>(null)
@@ -53,7 +60,10 @@ export function SupplierPayeeAlertLine({ supplierInvoiceId }: { supplierInvoiceI
           supplierInvoiceId={supplierInvoiceId}
           initial={view}
           onOpenChange={setOpen}
-          onDecided={() => setVersion((v) => v + 1)}
+          onDecided={() => {
+            setVersion((v) => v + 1)
+            onDecided?.()
+          }}
         />
       )}
     </>

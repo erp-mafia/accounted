@@ -18,6 +18,11 @@
  *   - the write is a compare-and-swap on what the checks read, so a payment,
  *     an attest or a registration entry that lands in between loses nothing:
  *     the update matches no row and the caller is told why;
+ *   - an invoice without underlag takes one (document_id) afterwards, the
+ *     document of an open inbox item, claimed before the write, and never in
+ *     place of one it has: the rules are attach-underlag.ts, and its
+ *     anchoring puts the file on the invoice's verifikat (at once, or when
+ *     payment or Bokför posts it);
  *   - a new due date never moves an open bank payment of the invoice: the
  *     order keeps the day it was made with, and moving it is a cancel and a
  *     new payment. When the two days part, the answer warns with the order's
@@ -37,6 +42,12 @@ import {
 } from '@/lib/supplier-invoices/lifecycle'
 import { loadOpenPaymentInstructions } from '@/lib/supplier-invoices/lifecycle-stages'
 import { selfBilledLockedFields } from '@/lib/supplier-invoices/self-billing/edit-guard'
+import {
+  afterSupplierInvoiceUnderlagAttached,
+  checkSupplierInvoiceUnderlag,
+  claimInboxItemForUnderlag,
+  releaseInboxItemClaim,
+} from '@/lib/supplier-invoices/attach-underlag'
 import { paymentDayApartFromDueDate } from '@/lib/supplier-invoices/stages'
 
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
@@ -101,6 +112,8 @@ export interface SupplierInvoiceHeaderPatch {
   payment_reference?: string
   notes?: string
   auto_debit?: boolean
+  /** The invoice's underlag, while it has none (attach-underlag.ts). */
+  document_id?: string
 }
 
 /** What the rules read off the stored invoice. `columns` must include them. */
@@ -114,6 +127,8 @@ export type SupplierInvoiceHeaderRow = Record<string, unknown> & {
   invoice_date: string | null
   supplier_invoice_number: string | null
   registration_journal_entry_id: string | null
+  /** Read when the update attaches an underlag; a projection without it reads as none. */
+  document_id?: string | null
 }
 
 export interface UpdateSupplierInvoiceHeaderOptions {
@@ -194,6 +209,25 @@ export async function updateSupplierInvoiceHeader(
     }
   }
 
+  // An underlag attached afterwards (attach-underlag.ts): only to an invoice
+  // without one, never in place of it, and only the document of an open
+  // inbox item. Resending the attached document is accepted.
+  const storedDocumentId = (row.document_id as string | null | undefined) ?? null
+  const attachesDocument = typeof update.document_id === 'string' && update.document_id !== storedDocumentId
+  let underlagInboxItemId: string | null = null
+  if (attachesDocument) {
+    if (storedDocumentId) {
+      return { ok: false, code: 'SI_UNDERLAG_ALREADY_ATTACHED', details: { document_id: storedDocumentId } }
+    }
+    // A self-billing invoice's document is the one the app made from it.
+    if (row.is_self_billed) {
+      return { ok: false, code: 'SI_SELF_BILL_IMMUTABLE', details: { fields: ['document_id'] } }
+    }
+    const available = await checkSupplierInvoiceUnderlag(supabase, companyId, supplierInvoiceId, update.document_id as string)
+    if (!available.ok) return available
+    underlagInboxItemId = available.inboxItemId
+  }
+
   const restingStatus = options.keepStatus
     ? row.status
     : resolveUnsettledStatus(
@@ -225,6 +259,23 @@ export async function updateSupplierInvoiceHeader(
     }
   }
 
+  // The inbox item is claimed before the invoice is written: of two doors
+  // taking the same document, one wins and the other is refused here.
+  if (underlagInboxItemId) {
+    const claim = await claimInboxItemForUnderlag(
+      supabase,
+      companyId,
+      supplierInvoiceId,
+      update.document_id as string,
+      underlagInboxItemId,
+    )
+    if (!claim.ok) return claim
+  }
+  /** A write that did not attach gives the claimed item back. */
+  const releaseClaim = async () => {
+    if (underlagInboxItemId) await releaseInboxItemClaim(supabase, companyId, supplierInvoiceId, underlagInboxItemId, log)
+  }
+
   // The status gate read a row a moment ago: the write holds only while the
   // invoice is still in that status, so a payment or credit that landed in
   // between is never edited underneath.
@@ -234,6 +285,11 @@ export async function updateSupplierInvoiceHeader(
     .eq('id', supplierInvoiceId)
     .eq('company_id', companyId)
     .eq('status', row.status)
+
+  if (attachesDocument) {
+    // Never in place of an underlag attached meanwhile.
+    query = query.is('document_id', null)
+  }
 
   if (findChangedVerifikatFields(update, row).length > 0) {
     // The lock check read a row that was still unbooked. A registration entry
@@ -253,23 +309,31 @@ export async function updateSupplierInvoiceHeader(
   const { data, error } = await query.select(columns).maybeSingle()
   if (error) {
     log.error('supplier invoice header update failed', error as unknown as Error, { supplierInvoiceId })
+    await releaseClaim()
     return { ok: false, code: 'UNKNOWN_ERROR', error }
   }
   if (data) {
+    if (underlagInboxItemId) {
+      await afterSupplierInvoiceUnderlagAttached(supabase, companyId, supplierInvoiceId, underlagInboxItemId)
+    }
     return { ok: true, data: data as unknown as Record<string, unknown>, ...(warnings.length > 0 ? { warnings } : {}) }
   }
+  await releaseClaim()
 
   // No row matched: re-read, so the caller gets the reason that applies.
   const { data: current } = await supabase
     .from('supplier_invoices')
-    .select('status, registration_journal_entry_id, invoice_date, supplier_invoice_number')
+    .select('status, registration_journal_entry_id, invoice_date, supplier_invoice_number, document_id')
     .eq('id', supplierInvoiceId)
     .eq('company_id', companyId)
     .maybeSingle()
   const now = current as Pick<
     SupplierInvoiceHeaderRow,
-    'registration_journal_entry_id' | 'invoice_date' | 'supplier_invoice_number'
+    'registration_journal_entry_id' | 'invoice_date' | 'supplier_invoice_number' | 'document_id'
   > | null
+  if (now && attachesDocument && now.document_id && now.document_id !== update.document_id) {
+    return { ok: false, code: 'SI_UNDERLAG_ALREADY_ATTACHED', details: { document_id: now.document_id, reason: 'race' } }
+  }
   const nowLocked = now ? findLockedVerifikatFields(update, now) : []
   if (now && nowLocked.length > 0) {
     return {

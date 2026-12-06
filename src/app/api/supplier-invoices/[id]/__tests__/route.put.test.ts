@@ -67,6 +67,21 @@ vi.mock('@/lib/supplier-invoices/lifecycle-stages', () => ({
   loadOpenPaymentInstructions: (...args: unknown[]) => loadOpenPaymentInstructionsMock(...args),
 }))
 
+// The underlag rules (lib/supplier-invoices/attach-underlag.ts) have their own
+// tests with update-header; here the route hands the document to them.
+const underlagMocks = vi.hoisted(() => ({
+  check: vi.fn(),
+  claim: vi.fn(),
+  release: vi.fn(),
+  after: vi.fn(),
+}))
+vi.mock('@/lib/supplier-invoices/attach-underlag', () => ({
+  checkSupplierInvoiceUnderlag: underlagMocks.check,
+  claimInboxItemForUnderlag: underlagMocks.claim,
+  releaseInboxItemClaim: underlagMocks.release,
+  afterSupplierInvoiceUnderlagAttached: underlagMocks.after,
+}))
+
 import { PUT } from '../route'
 
 describe('PUT /api/supplier-invoices/[id]', () => {
@@ -79,6 +94,10 @@ describe('PUT /api/supplier-invoices/[id]', () => {
     isPredicates.length = 0
     requireAuthMock.mockResolvedValue({ user: mockUser, supabase: mockSupabase, error: null })
     loadOpenPaymentInstructionsMock.mockResolvedValue(new Map())
+    underlagMocks.check.mockResolvedValue({ ok: true, inboxItemId: 'item-1' })
+    underlagMocks.claim.mockResolvedValue({ ok: true })
+    underlagMocks.release.mockResolvedValue(undefined)
+    underlagMocks.after.mockResolvedValue(undefined)
   })
 
   function putRequest(body: Record<string, unknown>) {
@@ -164,6 +183,64 @@ describe('PUT /api/supplier-invoices/[id]', () => {
     const response = await putRequest({ due_date: 'not-a-date' })
 
     expect(response.status).toBe(400)
+    expect(updatePayloads).toHaveLength(0)
+  })
+
+  it('refuses a document_id that is no id before writing anything', async () => {
+    singleResults.push(existingRow())
+
+    const response = await putRequest({ document_id: 'not-an-id' })
+
+    expect(response.status).toBe(400)
+    expect(updatePayloads).toHaveLength(0)
+  })
+
+  it('attaches the underlag of an invoice without one: the item claimed first, the write pinned', async () => {
+    const documentId = '0b4f6d4e-9a52-4d3f-8f0e-6a1c2b3d4e5f'
+    singleResults.push(
+      existingRow({ document_id: null }),
+      // The write's returning row.
+      { data: { ...existingRow().data, document_id: documentId }, error: null },
+    )
+
+    const response = await putRequest({ document_id: documentId })
+    const { status, body } = await parseJsonResponse<{ data: { document_id: string } }>(response)
+
+    expect(status).toBe(200)
+    expect(body.data.document_id).toBe(documentId)
+    expect(underlagMocks.check).toHaveBeenCalledWith(mockSupabase, 'company-1', 'si-1', documentId)
+    expect(underlagMocks.claim).toHaveBeenCalledWith(mockSupabase, 'company-1', 'si-1', documentId, 'item-1')
+    expect(updatePayloads).toEqual([{ document_id: documentId }])
+    expect(isPredicates).toContain('document_id')
+    expect(underlagMocks.after).toHaveBeenCalledWith(mockSupabase, 'company-1', 'si-1', 'item-1')
+    expect(underlagMocks.release).not.toHaveBeenCalled()
+  })
+
+  it('answers the refusal of the underlag rules and writes nothing', async () => {
+    singleResults.push(existingRow({ document_id: null }))
+    underlagMocks.check.mockResolvedValue({
+      ok: false,
+      code: 'SI_UNDERLAG_NOT_AVAILABLE',
+      details: { document_id: '0b4f6d4e-9a52-4d3f-8f0e-6a1c2b3d4e5f', reason: 'not_in_inbox' },
+    })
+
+    const response = await putRequest({ document_id: '0b4f6d4e-9a52-4d3f-8f0e-6a1c2b3d4e5f' })
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('SI_UNDERLAG_NOT_AVAILABLE')
+    expect(updatePayloads).toHaveLength(0)
+    expect(underlagMocks.claim).not.toHaveBeenCalled()
+  })
+
+  it('never replaces the underlag an invoice has', async () => {
+    singleResults.push(existingRow({ document_id: 'doc-0' }))
+
+    const response = await putRequest({ document_id: '0b4f6d4e-9a52-4d3f-8f0e-6a1c2b3d4e5f' })
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('SI_UNDERLAG_ALREADY_ATTACHED')
     expect(updatePayloads).toHaveLength(0)
   })
 

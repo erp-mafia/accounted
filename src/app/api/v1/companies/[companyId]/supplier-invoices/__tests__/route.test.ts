@@ -2280,6 +2280,28 @@ describe('PATCH /api/v1/companies/:companyId/supplier-invoices/:id', () => {
     expect(empty.mock.payloads('supplier_invoices', 'update')).toEqual([])
   })
 
+  it('takes document_id, and never replaces the underlag an SI has (409 SI_UNDERLAG_ALREADY_ATTACHED)', async () => {
+    const attached = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
+    const db = supabaseFor({
+      company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+      supplier_invoices: { data: { ...SAMPLE_SI, document_id: attached }, error: null },
+      idempotency_keys: { data: null, error: null },
+    })
+    mockServiceClient.mockReturnValue(db.supabase)
+    const res = await updateSI(
+      makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/supplier-invoices/${SI_ID}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ document_id: 'ffffffff-ffff-4fff-8fff-ffffffffffff' }),
+      }),
+      detailParams(COMPANY_ID, SI_ID),
+    )
+    expect(res.status).toBe(409)
+    const body = await res.json()
+    expect(body.error.code).toBe('SI_UNDERLAG_ALREADY_ATTACHED')
+    expect(body.error.details.document_id).toBe(attached)
+    expect(db.payloads('supplier_invoices', 'update')).toEqual([])
+  })
+
   it('rejects unknown body keys (V4.5 strict schema)', async () => {
     mockServiceClient.mockReturnValue(
       supabaseFor({

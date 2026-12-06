@@ -5,7 +5,8 @@
  * https://qrkod.info/ (specification.pdf). Swedish bank apps scan it to fill
  * in a payment: payee, account, reference, due date and amount. The spec is
  * free to implement; it asks that it is not modified and is implemented in
- * full, so this module follows it to the letter:
+ * full, so this module follows it to the letter (the payload and the symbol
+ * are written by lib/bankgiro/using-qr.ts, shared with the payment dialogs):
  *
  *   - a JSON object, keys uqr (format version 1) and tp (1 = payment) first;
  *   - mandatory for tp 1: uqr, tp, nme, cid, iref, ddt, due, pt, acc;
@@ -27,12 +28,7 @@
  *   - idt (invoice date) included, as in the official example;
  *   - QR model 2, byte mode, a quiet zone of at least 4 modules.
  *
- * Character set: the spec asks for UTF-8 flagged with ECI 000026. The
- * bundled `qrcode` encoder writes byte mode but cannot write an ECI segment,
- * so every character outside printable ASCII is written as a JSON \u escape
- * instead. The bytes are then plain ASCII, which read the same in UTF-8 and
- * in ISO 8859-1 (the QR default), and any JSON parser restores "Företag AB"
- * exactly.
+ * Character set: see lib/bankgiro/using-qr.ts (plain ASCII, JSON escapes).
  *
  * The data must say what the printed invoice says, so the caller passes the
  * amount the PDF prints as "Att betala" and the document language (which
@@ -43,8 +39,7 @@
  * account a machine would read wrong: a giro goes in only when its check
  * digit is valid.
  */
-import { formatOrgNumberDisplay } from '@/lib/invariants/org-number'
-import { roundOre } from '@/lib/money'
+import { buildUsingQrPayload } from '@/lib/bankgiro/using-qr'
 import {
   formatBankgiroNumber,
   formatPlusgiroNumber,
@@ -58,11 +53,9 @@ import {
 } from '@/lib/invoices/ocr-reference'
 import { isInvoicePayableStatus } from '@/lib/invoices/amount-due'
 
-/** UsingQR format version (key uqr). Every example in revision 2 uses 1. */
-export const USINGQR_VERSION = 1
-
-/** Quiet zone around the symbol, in modules (spec 1.2: at least 4). */
-export const BANK_PAYMENT_QR_QUIET_ZONE = 4
+// The symbol and its quiet zone are drawn by the shared module; the PDF and
+// its tests read them from here.
+export { BANK_PAYMENT_QR_QUIET_ZONE, bankPaymentQrSymbol, type BankPaymentQrSymbol } from '@/lib/bankgiro/using-qr'
 
 export interface BankPaymentQrCompany {
   company_name?: string | null
@@ -99,12 +92,6 @@ export interface BankPaymentQrInput {
   amountDue: number
   /** Document language: the OCR reference is printed (and encoded) only on a Swedish invoice. */
   lang: 'sv' | 'en'
-}
-
-/** YYYY-MM-DD (optionally with a time part) to YYYYMMDD; null when it is not a date. */
-function compactDate(value: string | null | undefined): string | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value ?? '')
-  return match ? `${match[1]}${match[2]}${match[3]}` : null
 }
 
 /** Why the code has no account to pay to. The same strings are reason codes in lib/invoices/payment-qr.ts. */
@@ -145,14 +132,6 @@ export function bankPaymentQrPayee(company: BankPaymentQrCompany): BankPaymentQr
   return { ok: false, reason: printsBankAccount ? 'bank_account_only' : 'no_printed_giro' }
 }
 
-/** JSON with every character outside printable ASCII as a \u escape (see the module comment). */
-function asciiJson(value: unknown): string {
-  return JSON.stringify(value).replace(
-    /[^\x20-\x7e]/g,
-    (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`,
-  )
-}
-
 /**
  * The UsingQR payload for an invoice, or null when the invoice must not
  * carry one (not a payable SEK invoice, nothing left to pay, or a mandatory
@@ -164,76 +143,22 @@ export function buildBankPaymentQrPayload({ company, invoice, amountDue, lang }:
   if (!isInvoicePayableStatus(invoice)) return null
   if ((invoice.currency ?? 'SEK') !== 'SEK') return null
 
-  const due = roundOre(amountDue)
-  if (!Number.isFinite(due) || due <= 0) return null
-
-  const name = company.company_name?.trim()
-  const orgNumber = company.org_number?.trim()
   // The reference the invoice tells the payer to use: the OCR row when it is
   // printed (only beside a printed giro), otherwise the invoice number. Null
   // while the invoice has no number.
   const { reference } = invoicePaymentReference(company, invoice.invoice_number, lang)
-  const dueDate = compactDate(invoice.due_date)
   const account = bankPaymentQrPayee(company)
-  if (!name || !orgNumber || !reference || !dueDate || !account.ok) return null
+  if (!account.ok) return null
 
-  const invoiceDate = compactDate(invoice.invoice_date)
-
-  return asciiJson({
-    uqr: USINGQR_VERSION,
-    tp: 1,
-    nme: name,
-    cid: formatOrgNumberDisplay(orgNumber),
-    iref: reference,
-    ...(invoiceDate ? { idt: invoiceDate } : {}),
-    ddt: dueDate,
-    due,
-    pt: account.pt,
-    acc: account.acc,
+  // Nothing left to pay, or a mandatory field missing (name, org number,
+  // reference, due date): no code.
+  return buildUsingQrPayload({
+    name: company.company_name,
+    orgNumber: company.org_number,
+    reference,
+    invoiceDate: invoice.invoice_date,
+    dueDate: invoice.due_date,
+    amount: amountDue,
+    account: { pt: account.pt, acc: account.acc },
   })
-}
-
-export interface BankPaymentQrSymbol {
-  /** Side of the symbol in modules, quiet zone included. */
-  size: number
-  /** SVG path of the dark modules on a size x size grid (one subpath per horizontal run). */
-  path: string
-}
-
-/**
- * Encode a payload as a QR symbol the PDF draws as vector paths: model 2,
- * byte mode (spec 2.3), error correction M (the "low to medium" redundancy
- * the format's site recommends), with the 4-module quiet zone. Null when the
- * payload does not fit a QR code.
- *
- * qrcode is imported here, at render time, so the invoice editor (a client
- * bundle) can use this module's payload and payee helpers without it.
- */
-export async function bankPaymentQrSymbol(payload: string): Promise<BankPaymentQrSymbol | null> {
-  const { default: QRCode } = await import('qrcode')
-  let modules: { size: number; data: Uint8Array }
-  try {
-    modules = QRCode.create([{ mode: 'byte', data: new TextEncoder().encode(payload) }], {
-      errorCorrectionLevel: 'M',
-    }).modules
-  } catch {
-    return null
-  }
-  const { size, data } = modules
-  const q = BANK_PAYMENT_QR_QUIET_ZONE
-  const parts: string[] = []
-  for (let row = 0; row < size; row++) {
-    let col = 0
-    while (col < size) {
-      if (!data[row * size + col]) {
-        col++
-        continue
-      }
-      const start = col
-      while (col < size && data[row * size + col]) col++
-      const run = col - start
-      parts.push(`M${start + q} ${row + q}h${run}v1h-${run}z`)
-    }
-  }
-  return { size: size + 2 * q, path: parts.join('') }
 }

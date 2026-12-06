@@ -17,6 +17,8 @@ import { RequestSigningLinkButton, RequestSigningLinkPanel } from './RequestSign
 import { BankPaymentsAllowanceLine } from './BankPaymentsAllowance'
 import { BankPaymentAccountGate, useBankPaymentDialog } from './bank-payment-dialog'
 import { PaymentAccountPicker, rememberPaymentAccount } from './PaymentAccountPicker'
+import { BankAppQrDisclosure } from './BankAppQr'
+import type { BankAppQr } from '@/lib/payments/bank-app-qr'
 import { DocumentCheckLine, InvoiceDocumentButton, InvoiceDocumentSheet, PaymentBesideDocument, paymentFromPreviewLine } from './InvoiceDocumentPreview'
 import { earliestExecutionDateIso } from '@/lib/payments/bank-days'
 import {
@@ -68,6 +70,12 @@ interface PayViaBankDialogProps {
   invoiceLabelById?: ReadonlyMap<string, string>
   /** Called when the dialog closes after anything changed (drafts made, approved or sent to the bank). */
   onDone: () => void
+  /**
+   * One invoice's bank-app code (lib/payments/bank-app-qr.ts), from its page:
+   * the way to pay it in the person's own bank app when the connection
+   * fails. Shown under the preview, also when the connection cannot pay.
+   */
+  bankAppQr?: BankAppQr | null
 }
 
 type Skipped = Array<{ supplier_invoice_id: string; reason: string }>
@@ -108,7 +116,7 @@ function skippedFromError(error: unknown): Skipped | null {
   return Array.isArray(skipped) ? (skipped as Skipped) : null
 }
 
-export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoiceLabelById, onDone }: PayViaBankDialogProps) {
+export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoiceLabelById, onDone, bankAppQr = null }: PayViaBankDialogProps) {
   const t = useTranslations('bank_payments')
   const { availability, usage, raiseIncluded, accountId, setAccountId, payableAccounts, account, unsupportedBank, verificationLine, fail } =
     useBankPaymentDialog(open)
@@ -466,6 +474,7 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
               {lines.length > 0 && <p className="text-xs text-muted-foreground">{t('sign_hint')}</p>}
               {lines.length > 0 && <BankPaymentsAllowanceLine usage={usage} count={lines.length} canRequest onIncluded={raiseIncluded} />}
             </BankPaymentAccountGate>
+            <BankAppQrDisclosure qr={bankAppQr} />
             <DialogFooter>
               {closeButton}
               {lines.length > 0 && (

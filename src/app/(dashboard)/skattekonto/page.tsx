@@ -69,6 +69,8 @@ import { SKATTEKONTO_ACCOUNT_DEFAULT, isSkattekontoLedgerAccount } from '@/lib/s
 import { isOpenSkattekontoRow, isSkattekontoRowBeforeHistory } from '@/lib/skatteverket/skattekonto-open-rows'
 import { useSkattekontoLedgerProposalCount } from '@/components/skattekonto/use-ledger-proposal-count'
 import { fetchPaymentsAvailability } from '@/components/payments/payments-client'
+import { BankAppQrDisclosure } from '@/components/payments/BankAppQr'
+import { skattekontoBankAppQr, skattekontoBankAppQrDay } from '@/lib/payments/bank-app-qr'
 
 const SkattekontoMatchDialog = dynamic(
   () =>
@@ -743,6 +745,17 @@ export default function SkattekontoPage() {
   }
 
   const data = saldo?.data ?? null
+  // Betalningsuppgifter's bank-app code: what the next charge lacks, with the
+  // company's OCR, on the banking day before Skatteverket draws. Nothing
+  // missing, no code.
+  const bankAppQr =
+    data && nextCharge && shortfall !== null
+      ? skattekontoBankAppQr({
+          ocr: data.ocrNummer,
+          amount: shortfall,
+          date: skattekontoBankAppQrDay(nextCharge.due, todayIsoStockholm()),
+        })
+      : null
   // The page's one ochre line (convention 6). The shortfall outranks the
   // ledger proposals: it has a date and costs kostnadsränta if missed, while
   // linking the imported rows can wait. The proposals then stay as a quiet
@@ -1098,6 +1111,7 @@ export default function SkattekontoPage() {
               </div>
             )}
           </dl>
+          <BankAppQrDisclosure qr={bankAppQr} />
           {bankPaymentsAvailable && (
             <DialogFooter>
               <Button

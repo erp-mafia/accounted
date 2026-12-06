@@ -14,6 +14,8 @@ import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
 import LinkVoucherPicker from '@/components/invoices/LinkVoucherPicker'
 import { RegistrationFirstCard, type RegistrationEntryPreview } from '@/components/supplier-invoices/RegistrationFirstCard'
 import { BankHeldPaymentNotes, useBankHeldPaymentWarnings } from '@/components/payments/BankHeldPaymentNotes'
+import { BankAppQrDisclosure } from '@/components/payments/BankAppQr'
+import type { BankAppQr } from '@/lib/payments/bank-app-qr'
 import { SIGNED_BANK_PAYMENT_WARNING } from '@/lib/payments/orders/bank-held-codes'
 import { PaymentPreviewLinesCard, usePaymentPreviewEditor } from '@/components/bookkeeping/PaymentPreviewLinesCard'
 import type { LineDimensions } from '@/components/bookkeeping/payment-line-dimensions'
@@ -61,6 +63,12 @@ interface SupplierPaymentDialogProps {
   defaultPaymentAccount?: string | null
   /** After a payment was booked or an existing voucher linked: refetch the invoice. */
   onPaid: () => void | Promise<void>
+  /**
+   * The invoice's bank-app code (lib/payments/bank-app-qr.ts), when the page
+   * knows nothing else pays it (no payment file or bank payment); omitted, no
+   * code is offered.
+   */
+  bankAppQr?: BankAppQr | null
 }
 
 /**
@@ -77,6 +85,7 @@ export function SupplierPaymentDialog({
   onOpenChange,
   defaultPaymentAccount,
   onPaid,
+  bankAppQr: pageBankAppQr = null,
 }: SupplierPaymentDialogProps) {
   const router = useRouter()
   const { toast } = useToast()
@@ -111,10 +120,19 @@ export function SupplierPaymentDialog({
   // one still goes out on its date, so a payment or a verifikat beside it is
   // refused until it is cancelled; an unsigned one is cancelled at the bank
   // once the invoice is paid. Read on every opening.
-  const { warnings: bankPaymentWarnings, failed: bankPaymentCheckFailed } = useBankHeldPaymentWarnings(
+  const {
+    warnings: bankPaymentWarnings,
+    failed: bankPaymentCheckFailed,
+    pending: bankPaymentCheckPending,
+  } = useBankHeldPaymentWarnings(
     open ? [invoice.id] : [],
     'other',
   )
+
+  // Pay with the bank app instead (a scanned code), once the check found no
+  // bank payment of the invoice: never an invitation to pay it twice.
+  const bankAppQr =
+    !bankPaymentCheckPending && !bankPaymentCheckFailed && bankPaymentWarnings.length === 0 ? pageBankAppQr : null
 
   // Every opening starts from the invoice as it is now: what is still owed,
   // today and the last-used account. Closing drops the edited grid and the
@@ -364,6 +382,8 @@ export function SupplierPaymentDialog({
                     )}
                   </PaymentPreviewLinesCard>
                 )}
+
+                <BankAppQrDisclosure qr={bankAppQr} />
 
                 <div className="flex justify-end gap-2">
                   <Button variant="outline" onClick={() => onOpenChange(false)}>

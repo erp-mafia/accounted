@@ -11,6 +11,8 @@ import { parseAmountInput } from '@/lib/money'
 import { earliestExecutionDateIso } from '@/lib/payments/bank-days'
 import { payingAccountName } from '@/lib/payments/paying-account-label'
 import { formatCurrency, formatDate } from '@/lib/utils'
+import { skattekontoBankAppQr } from '@/lib/payments/bank-app-qr'
+import { BankAppQrDisclosure } from './BankAppQr'
 import { BankIdSigningFlow, type SigningFlowStage } from './BankIdSigningFlow'
 import { BankPaymentsAllowanceLine } from './BankPaymentsAllowance'
 import { BankPaymentDialogFrame, useBankPaymentDialog } from './bank-payment-dialog'
@@ -407,6 +409,13 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
         </p>
       )}
       {refusal === 'SKATTEKONTO_PAYMENT_OCR_MISSING' && <AttnLine>{t('ocr_missing')}</AttnLine>}
+
+      {/* The bank app instead of the connection: the same OCR, amount and day, scanned and approved in the app. */}
+      {preview && inSync && (
+        <BankAppQrDisclosure
+          qr={skattekontoBankAppQr({ ocr: preview.reference.value, amount: preview.amount, date: preview.requested_execution_date })}
+        />
+      )}
 
       {preview && (
         <>

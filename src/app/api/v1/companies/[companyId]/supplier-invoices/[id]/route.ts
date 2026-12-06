@@ -216,13 +216,14 @@ registerEndpoint({
   description:
     'Patches a supplier invoice with the supplied fields. Only allowed on `registered` status: once approved, paid, or credited, the record is effectively immutable from the API\'s perspective. Idempotent (mandatory Idempotency-Key). Dry-runnable.',
   useWhen:
-    'You need to adjust due_date, or attach a payment reference / notes to a registered SI before approval. Use dry-run to confirm the merged state first.',
+    'You need to adjust due_date, or attach a payment reference / notes to a registered SI before approval, or attach the underlag of an SI that has none (document_id, e.g. an inbox item\'s document). Use dry-run to confirm the merged state first.',
   doNotUseFor:
     'Editing line items (immutable: credit the SI and register a new one). Changing status (use action verbs). Approved/paid/credited SIs (returns 400 SI_NOT_DRAFT). invoice_date / supplier_invoice_number on an SI that already has a registration verifikat (returns 400 SI_EDIT_VERIFIKAT_LOCKED).',
   pitfalls: [
     'Returns 400 SI_NOT_DRAFT when current status !== "registered".',
     'invoice_date and supplier_invoice_number are on the posted registration verifikat (entry_date and description). Once registration_journal_entry_id is set, patching them returns 400 SI_EDIT_VERIFIKAT_LOCKED: correct the entry via a rättelse (gnubok_correct_entry) or credit the SI and re-register. Resending the unchanged value is accepted.',
     'Patching a field never re-posts the registration JE.',
+    'document_id attaches the underlag of an SI whose document_id is null (registered or moved in without its file): the document_id of an open inbox item. The inbox item leaves the inbox, and the document goes on the SI\'s verifikat once one is posted (at once in an open period). An SI that has a document answers 409 SI_UNDERLAG_ALREADY_ATTACHED (it is never replaced); a document on a verifikat, another SI or a bank row, a superseded version or one no open inbox item carries answers 409 SI_UNDERLAG_NOT_AVAILABLE with details.reason; an unknown id 404 SI_UNDERLAG_NOT_FOUND.',
     'A new due_date does not move an open bank payment of the invoice (Betala via banken): the order keeps its requested_execution_date. When that day is not the new due date, meta.warnings carries SI_PAYMENT_DAY_NOT_MOVED with payment_order_id and requested_execution_date, on the dry run too; to pay on the new date, cancel the order (POST /payment-orders/{id}/cancel) and make a new payment. SI_BANK_PAYMENT_CHECK_FAILED when the orders could not be read. The due date changes either way.',
   ],
   example: {
@@ -266,8 +267,8 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
 
     // The header fields this endpoint writes; anything else the schema lets
     // through (auto_debit) is not part of its contract.
-    const { supplier_invoice_number, invoice_date, due_date, delivery_date, payment_reference, notes } = body
-    const updateData = { supplier_invoice_number, invoice_date, due_date, delivery_date, payment_reference, notes }
+    const { supplier_invoice_number, invoice_date, due_date, delivery_date, payment_reference, notes, document_id } = body
+    const updateData = { supplier_invoice_number, invoice_date, due_date, delivery_date, payment_reference, notes, document_id }
 
     // The rules (unsettled only, self-billing identity, the fields a posted
     // registration verifikat carries, the compare-and-swap write) live in

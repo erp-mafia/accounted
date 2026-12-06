@@ -12,5 +12,6 @@ export default {
     'lib/events/types.ts': 'the event declared: nothing is registered.',
     'lib/supplier-invoices/create.ts': 'a privately paid purchase settled from its inbox item: an utlägg, not a payable.',
     'lib/supplier-invoices/credit.ts': 'a credit note consumed by the credit of its invoice, never a payable of its own.',
+    'lib/supplier-invoices/attach-underlag.ts': 'the file of an invoice registered without it, attached afterwards: no invoice is created and no purchase booked; the open item is claimed for the invoice that takes its document (and given back if that write fails).',
   },
 }
