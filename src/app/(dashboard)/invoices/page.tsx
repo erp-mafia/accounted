@@ -40,7 +40,7 @@ import { useUiState } from '@/lib/hooks/use-ui-state'
 import { resolveInitialMode } from '@/lib/ui-state/client'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
-import { ACTIVE_COMPANY_CHANGED, noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
+import { noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
 import { legacyListEditorHref, newEditorHref } from '@/lib/invoices/editor/new-editor-params'
 import { formatDate, formatRowAmount, listMixesCurrencies } from '@/lib/utils'
 import { cn } from '@/lib/utils'
@@ -128,6 +128,7 @@ import { StartCard } from '@/components/dashboard/StartCard'
 import { useCapability, useCompany } from '@/contexts/CompanyContext'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import { useIsInvoicer } from '@/lib/hooks/use-is-invoicer'
+import type { BulkSendInvoice } from '@/components/invoices/BulkSendInvoicesDialog'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { invoiceRowStatus } from '@/lib/invoices/status-display'
 import { todayIsoStockholm, isPastDue } from '@/lib/dates/iso'
@@ -137,6 +138,8 @@ const RotRutPayoutDialog = dynamic(
 )
 // "Skicka till inkasso (N)" opens on a click: loaded then, not with the list.
 const BulkHandoverDialog = dynamic(() => import('@/components/collections/BulkHandoverDialog').then((m) => m.BulkHandoverDialog))
+// "Bokför och skicka (N)" opens on a click: loaded then, not with the list.
+const BulkSendInvoicesDialog = dynamic(() => import('@/components/invoices/BulkSendInvoicesDialog').then((m) => m.BulkSendInvoicesDialog))
 
 
 const CREATE_MODES = ['faktura', 'aterkommande', 'sjalvfaktura'] as const
@@ -323,9 +326,9 @@ export default function InvoicesPage() {
   const shiftHeld = useRef(false)
   const [showBulkBookConfirm, setShowBulkBookConfirm] = useState(false)
   const [isBulkBooking, setIsBulkBooking] = useState(false)
-  const [showBulkSendConfirm, setShowBulkSendConfirm] = useState(false)
-  // Drafts sent so far of the batch, while "Bokför och skicka" runs.
-  const [bulkSendProgress, setBulkSendProgress] = useState<{ done: number; total: number } | null>(null)
+  // The invoices "Bokför och skicka" / "Skicka" was opened for, fixed while its
+  // dialog is open: the selection and the list change under it as they go out.
+  const [bulkSendInvoices, setBulkSendInvoices] = useState<BulkSendInvoice[] | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   // The last read failed. With no rows on screen the list says so in place
   // of them; rows already on screen stay, with one line above them.
@@ -931,28 +934,45 @@ export default function InvoicesPage() {
   }
 
   // Bulk Bokför eligibility. Kontantmetoden books at payment, so no row is
-  // selectable (the checkbox column is hidden entirely). Accrual companies
-  // that book at issue select drafts ("Bokför och markera som skickade");
-  // deferred companies (#967) select sent/overdue invoices that lack a
-  // verifikat (worklist-canonical predicate: journal_entry_id IS NULL).
+  // bookable. Accrual companies that book at issue book drafts ("Bokför och
+  // markera som skickade"); deferred companies (#967) book sent/overdue
+  // invoices that lack a verifikat (worklist-canonical predicate:
+  // journal_entry_id IS NULL).
   const bulkMode: 'issue' | 'deferred' | null =
     accountingMethod !== 'accrual' ? null : deferInvoiceBooking ? 'deferred' : 'issue'
   // Förfallna, collections ready: the checkboxes pick invoices to send to
   // the provider ("Skicka till inkasso (N)") instead of bulk Bokför.
   const collectionsBulk =
     collectionsShown && collectionsAvailability?.start === 'ready' && canWrite && activeTab === 'overdue' && !!collectionsToday
-  const showSelection = canWrite && !isQuotesList && (bulkMode !== null || collectionsBulk)
+  const showSelection = canWrite && !isQuotesList && (bulkMode !== null || collectionsBulk || canEmail)
   const [showBulkHandover, setShowBulkHandover] = useState(false)
 
-  const isBulkSelectable = (invoice: ListInvoice): boolean => {
-    if (collectionsBulk && collectionsToday) {
-      return bulkSendable(invoice, { today: collectionsToday, openCaseIds: new Set(collectionCases.keys()) })
-    }
+  const isBulkBookable = (invoice: ListInvoice): boolean => {
     if (!bulkMode) return false
     const docType = invoice.document_type || 'invoice'
     if (docType !== 'invoice' || isCreditNoteDocument(invoice)) return false
     if (bulkMode === 'issue') return invoice.status === 'draft'
     return ['sent', 'overdue'].includes(invoice.status) && !invoice.journal_entry_id
+  }
+  // The list's send ("Bokför och skicka", "Skicka"), in every booking mode: a
+  // draft of a faktura, or an unpaid one, which may have been only marked
+  // sent. The way each goes, and whether one already went out, is the send
+  // plan's answer (GET /api/invoices/send-plan); this only says which rows
+  // offer it. The invoicing role reaches the email send of a draft only
+  // (lib/auth/invoicer-role.ts), so it is offered drafts only.
+  const isListSendable = (invoice: ListInvoice): boolean => {
+    if (!canEmail) return false
+    const docType = invoice.document_type || 'invoice'
+    if (docType !== 'invoice' || isCreditNoteDocument(invoice)) return false
+    if (isInvoicer) return invoice.status === 'draft'
+    return ['draft', 'sent', 'overdue'].includes(invoice.status)
+  }
+
+  const isBulkSelectable = (invoice: ListInvoice): boolean => {
+    if (collectionsBulk && collectionsToday) {
+      return bulkSendable(invoice, { today: collectionsToday, openCaseIds: new Set(collectionCases.keys()) })
+    }
+    return isBulkBookable(invoice) || isListSendable(invoice)
   }
 
   const selectableInvoices = filteredInvoices.filter(isBulkSelectable)
@@ -978,17 +998,22 @@ export default function InvoicesPage() {
   }
 
   const selectedInvoices = invoices.filter((inv) => selectedIds.has(inv.id))
-  const selectedDraftCount = selectedInvoices.filter((inv) => inv.status === 'draft').length
-  const selectedSentCount = selectedInvoices.length - selectedDraftCount
+  // Each action takes the ticked rows it applies to: a ticked invoice only
+  // marked sent is no draft to book, and a booked one can still be sent.
+  const selectedBookable = selectedInvoices.filter(isBulkBookable)
+  const selectedDraftCount = selectedBookable.filter((inv) => inv.status === 'draft').length
+  const selectedSentCount = selectedBookable.length - selectedDraftCount
+  const selectedSendable = selectedInvoices.filter(isListSendable)
 
   async function handleBulkBook() {
-    if (selectedIds.size === 0) return
+    const ids = selectedBookable.map((inv) => inv.id)
+    if (ids.length === 0) return
     setIsBulkBooking(true)
     try {
       const res = await fetch('/api/invoices/bulk-book', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ids: Array.from(selectedIds) }),
+        body: JSON.stringify({ ids }),
       })
       const json = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(getErrorMessage(json, { statusCode: res.status }))
@@ -1030,18 +1055,15 @@ export default function InvoicesPage() {
         toast({
           title: t('bulk_book_success_title'),
           description: t('bulk_book_success_description', {
-            count: summary?.booked ?? selectedIds.size,
+            count: summary?.booked ?? ids.length,
           }),
         })
       }
       setShowBulkBookConfirm(false)
       // Only the booked rows leave the selection: the failed ones stay ticked
-      // so they can be found, fixed and booked again.
-      if (failedResults.length > 0) {
-        selection.deselect(results.filter((r) => r.status === 'booked').map((r) => r.id))
-      } else {
-        selection.clear()
-      }
+      // so they can be found, fixed and booked again, and so do the ticked
+      // rows Bokför does not take.
+      selection.deselect(failedResults.length > 0 ? results.filter((r) => r.status === 'booked').map((r) => r.id) : ids)
       fetchInvoices()
     } catch (err) {
       toast({
@@ -1052,113 +1074,6 @@ export default function InvoicesPage() {
     } finally {
       setIsBulkBooking(false)
     }
-  }
-
-  // "Bokför och skicka" for the ticked drafts: each one through the same
-  // send as the invoice page's Skicka (POST /api/invoices/[id]/send), one
-  // after another by invoice date, so their numbers follow the dates. A
-  // draft that fails is named and stays ticked; it never stops the rest.
-  // No booking's review is shown here (review_shown: false), so a booking a
-  // booking review rule matches is refused, not stamped as reviewed.
-  // A send that answers `partial` reached the customer but a follow-up step
-  // failed (periodisering, PDF link, payment link): it counts as sent, so it
-  // is never sent again, and the toast names it, as the single send warns.
-  // A switch of the active company in another tab is not about the draft:
-  // the route's door, or the tab guard before the request leaves the tab,
-  // refuses it (ACTIVE_COMPANY_CHANGED) and would refuse every draft left the
-  // same way. The batch stops there, the tab guard is asked to check which
-  // company is active, and the toast says how many went out before.
-  async function handleBulkSend() {
-    const ids = invoices
-      .filter((inv) => selectedIds.has(inv.id) && inv.status === 'draft')
-      .sort((a, b) => a.invoice_date.localeCompare(b.invoice_date) || a.id.localeCompare(b.id))
-      .map((inv) => inv.id)
-    if (ids.length === 0) return
-    setBulkSendProgress({ done: 0, total: ids.length })
-    const sent: string[] = []
-    const followUpFailed: string[] = []
-    const failed: Array<{ id: string; error: string }> = []
-    let companyChanged = false
-    for (const id of ids) {
-      try {
-        const res = await fetch(`/api/invoices/${id}/send`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ review_shown: false }),
-        })
-        if (res.ok) {
-          sent.push(id)
-          const data = (await res.json().catch(() => null)) as { partial?: boolean } | null
-          if (data?.partial) followUpFailed.push(id)
-        } else {
-          const body: unknown = await res.json().catch(() => null)
-          const code = (body as { error?: { code?: unknown } } | null)?.error?.code
-          if (code === ACTIVE_COMPANY_CHANGED) {
-            noteActiveCompanyChanged(code)
-            companyChanged = true
-            break
-          }
-          failed.push({
-            id,
-            error: getErrorMessage(body, { context: 'invoice', statusCode: res.status, locale: locale === 'en' ? 'en' : 'sv' }),
-          })
-        }
-      } catch (err) {
-        failed.push({ id, error: getErrorMessage(err, { context: 'invoice', locale: locale === 'en' ? 'en' : 'sv' }) })
-      }
-      setBulkSendProgress({ done: sent.length + failed.length, total: ids.length })
-    }
-
-    const byId = new Map(invoices.map((inv) => [inv.id, inv]))
-    const customerOf = (id: string) => (byId.get(id)?.customer as { name: string } | null)?.name ?? null
-    const followUpCustomers = [...new Set(followUpFailed.map(customerOf).filter((name): name is string => !!name))]
-    const followUpLines =
-      followUpFailed.length > 0
-        ? [
-            t('bulk_send_followup_failed', { count: followUpFailed.length }),
-            followUpCustomers.length > 0
-              ? t('bulk_send_followup_failed_customers', {
-                  count: followUpFailed.length,
-                  customers: followUpCustomers.join(', '),
-                })
-              : '',
-          ]
-        : []
-
-    if (failed.length > 0 || companyChanged) {
-      const named = failed.slice(0, 3).map((f) => {
-        const inv = byId.get(f.id)
-        const customer = customerOf(f.id)
-        const label = inv?.invoice_number ?? (customer ? t('bulk_book_failed_draft_label', { customer }) : null)
-        return label ? `${label}: ${f.error}` : f.error
-      })
-      toast({
-        title: t('bulk_send_partial_title'),
-        description: [
-          companyChanged ? t('bulk_send_company_changed', { sent: sent.length, total: ids.length }) : '',
-          failed.length > 0 ? t('bulk_send_partial_description', { sent: sent.length, failed: failed.length }) : '',
-          ...named,
-          failed.length > 3 ? t('bulk_book_failed_more', { count: failed.length - 3 }) : '',
-          ...followUpLines,
-        ]
-          .filter(Boolean)
-          .join(' '),
-        variant: 'destructive',
-      })
-      selection.deselect(sent)
-    } else {
-      toast({
-        title: t('bulk_send_success_title'),
-        description:
-          followUpLines.length > 0
-            ? [`${t('bulk_send_success_description', { count: sent.length })}.`, ...followUpLines].filter(Boolean).join(' ')
-            : t('bulk_send_success_description', { count: sent.length }),
-      })
-      selection.clear()
-    }
-    setShowBulkSendConfirm(false)
-    setBulkSendProgress(null)
-    fetchInvoices()
   }
 
   // No quote at all, in any year: the first-time EmptyState below stands
@@ -1478,14 +1393,36 @@ export default function InvoicesPage() {
           </Button>
         ) : (
           <>
-            <Button onClick={() => setShowBulkBookConfirm(true)}>
-              {bulkMode === 'issue'
-                ? t('bulk_book_and_send_action', { count: selectedIds.size })
-                : t('bulk_book_action', { count: selectedIds.size })}
-            </Button>
-            {bulkMode === 'issue' && canEmail && (
-              <Button variant="outline" onClick={() => setShowBulkSendConfirm(true)}>
-                {t('bulk_send_action', { count: selectedDraftCount })}
+            {selectedBookable.length > 0 && (
+              <Button onClick={() => setShowBulkBookConfirm(true)}>
+                {bulkMode === 'issue'
+                  ? t('bulk_book_and_send_action', { count: selectedBookable.length })
+                  : t('bulk_book_action', { count: selectedBookable.length })}
+              </Button>
+            )}
+            {selectedSendable.length > 0 && (
+              <Button
+                variant={selectedBookable.length > 0 ? 'outline' : 'default'}
+                onClick={() =>
+                  setBulkSendInvoices(
+                    selectedSendable.map((inv) => ({
+                      id: inv.id,
+                      invoiceNumber: inv.invoice_number,
+                      customerName: (inv.customer as { name: string } | null)?.name ?? null,
+                      invoiceDate: inv.invoice_date,
+                      // The amount the row shows (öresavrundning applied).
+                      shownAmount: getDisplayTotal(
+                        { total: Number(inv.total), currency: inv.currency, ore_rounding: inv.ore_rounding },
+                        { ore_rounding: oreRounding },
+                      ).displayed,
+                      currency: inv.currency,
+                    })),
+                  )
+                }
+              >
+                {bulkMode === 'issue' && selectedSendable.every((inv) => inv.status === 'draft')
+                  ? t('bulk_send_action', { count: selectedSendable.length })
+                  : t('bulk_send_action_plain', { count: selectedSendable.length })}
               </Button>
             )}
           </>
@@ -1798,7 +1735,7 @@ export default function InvoicesPage() {
         }}
         onConfirm={handleBulkBook}
         isSubmitting={isBulkBooking}
-        title={t('bulk_book_confirm_title', { count: selectedIds.size })}
+        title={t('bulk_book_confirm_title', { count: selectedBookable.length })}
         warningText={t('bulk_book_confirm_warning')}
         confirmLabel={t('bulk_book_confirm_label')}
       >
@@ -1812,26 +1749,25 @@ export default function InvoicesPage() {
         </div>
       </ConfirmationDialog>
 
-      {/* "Bokför och skicka": emails reach the customers and the verifikat
-          are immutable, so the dialog says both before anything goes out. */}
-      <ConfirmationDialog
-        open={showBulkSendConfirm}
-        onOpenChange={(open) => {
-          if (!bulkSendProgress) setShowBulkSendConfirm(open)
-        }}
-        onConfirm={handleBulkSend}
-        isSubmitting={bulkSendProgress !== null}
-        submittingLabel={
-          bulkSendProgress
-            ? t('bulk_send_progress', { done: bulkSendProgress.done, total: bulkSendProgress.total })
-            : undefined
-        }
-        title={t('bulk_send_confirm_title', { count: selectedDraftCount })}
-        warningText={t('bulk_send_confirm_warning')}
-        confirmLabel={t('bulk_send_confirm_label')}
-      >
-        <p className="text-sm">{t('bulk_send_confirm_body', { count: selectedDraftCount })}</p>
-      </ConfirmationDialog>
+      {/* "Bokför och skicka", "Skicka": each ticked invoice goes the way its
+          customer card says, through its own send route; the dialog lists the
+          way of each before anything goes out, and what came of each after. */}
+      {bulkSendInvoices && (
+        <BulkSendInvoicesDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setBulkSendInvoices(null)
+          }}
+          invoices={bulkSendInvoices}
+          booksAtIssue={bulkMode === 'issue'}
+          onCompanyChanged={noteActiveCompanyChanged}
+          onDone={(sentIds) => {
+            // What went out leaves the selection; the rest stays ticked so it can be found and fixed.
+            selection.deselect(sentIds)
+            void fetchInvoices()
+          }}
+        />
+      )}
 
       {/* "Skicka till inkasso (N)": each ticked invoice with its bank check
           and first step; the ones that need a person are held with why. */}

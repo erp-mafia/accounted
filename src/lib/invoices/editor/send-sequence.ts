@@ -258,7 +258,7 @@ export async function persistAndSend(
  * (data.issuance.partial_failures), not as the top-level partial the email
  * and mark-sent routes use.
  */
-function peppolIssuancePartial(json: Record<string, unknown> | null): boolean {
+export function peppolIssuancePartial(json: Record<string, unknown> | null): boolean {
   const data = json?.data as { issuance?: { partial_failures?: unknown } | null } | undefined
   const failures = data?.issuance?.partial_failures
   return Array.isArray(failures) && failures.length > 0

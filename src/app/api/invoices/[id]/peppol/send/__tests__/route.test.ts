@@ -9,6 +9,7 @@ import {
   makeInvoice,
 } from '@/tests/helpers'
 import type { InvoiceItem } from '@/types'
+import { getActor, type CommitActor } from '@/lib/bookkeeping/actor-context'
 import {
   PeppolTransportError,
   registerPeppolTransport,
@@ -737,6 +738,65 @@ describe('POST /api/invoices/[id]/peppol/send', () => {
       expect.objectContaining({ journalEntryId: 'je-1', recordDelivery: true }),
     )
     expect(finishIssuedMock.mock.invocationCallOrder[0]).toBeGreaterThan(submitOrder)
+  })
+
+  it.each([
+    [{ review_shown: false }, true],
+    [undefined, undefined],
+  ])("issues a draft with review %j: withoutReview %s (the invoice list's send shows no booking)", async (body, withoutReview) => {
+    unregister = registerPeppolTransport(makeTransport())
+    realCompany()
+    grantAccess()
+    stageInvoice({ status: 'draft' })
+    let seen: CommitActor | undefined
+    markSentMock.mockImplementation(async () => {
+      seen = getActor()
+      return { ok: true, journalEntryId: 'je-1', partialFailures: [] }
+    })
+
+    const response = await POST(
+      createMockRequest(`/api/invoices/${INVOICE_ID}/peppol/send`, { method: 'POST', ...(body ? { body } : {}) }),
+      createMockRouteParams({ id: INVOICE_ID }),
+    )
+
+    expect(response.status).toBe(201)
+    expect(seen).toMatchObject({ type: 'user', userId: 'user-1' })
+    expect(seen?.withoutReview).toBe(withoutReview)
+  })
+
+  it("refuses an invoice issued elsewhere when the list planned to issue a draft (draft_only), transmitting nothing", async () => {
+    const transport = makeTransport()
+    unregister = registerPeppolTransport(transport)
+    realCompany()
+    grantAccess()
+    stageInvoice({ status: 'sent' })
+
+    const response = await POST(
+      createMockRequest(`/api/invoices/${INVOICE_ID}/peppol/send`, {
+        method: 'POST',
+        body: { review_shown: false, draft_only: true },
+      }),
+      createMockRouteParams({ id: INVOICE_ID }),
+    )
+    const body = await response.json()
+
+    expect(response.status).toBe(409)
+    expect(body.error.code).toBe('INVOICE_ALREADY_SENT')
+    expect(transport.lookupRecipient).not.toHaveBeenCalled()
+    expect(transport.submit).not.toHaveBeenCalled()
+    expect(markSentMock).not.toHaveBeenCalled()
+    expect(findStageArgs()).toBeUndefined()
+  })
+
+  it('returns 400 for a body other than the optional review flag, before anything is read', async () => {
+    const response = await POST(
+      createMockRequest(`/api/invoices/${INVOICE_ID}/peppol/send`, { method: 'POST', body: { review_shown: 'no' } }),
+      createMockRouteParams({ id: INVOICE_ID }),
+    )
+    const body = await response.json()
+    expect(response.status).toBe(400)
+    expect(body.error.code).toBe('VALIDATION_ERROR')
+    expect(markSentMock).not.toHaveBeenCalled()
   })
 
   it('a refused verifikat transmits nothing: the engine error comes back and the draft stays', async () => {

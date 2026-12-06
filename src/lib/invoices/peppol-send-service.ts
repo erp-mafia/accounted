@@ -312,7 +312,15 @@ async function invoiceHandedToPeppol(service: SupabaseClient, companyId: string,
 export async function sendInvoiceViaPeppol(
   ctx: OperationContext,
   invoiceId: string,
-  options: PeppolDoorOptions & { dryRun?: boolean } = {},
+  options: PeppolDoorOptions & {
+    dryRun?: boolean
+    /**
+     * The caller planned to issue a draft (the invoice list's send): an
+     * invoice issued meanwhile, elsewhere, is refused as already sent instead
+     * of delivered a second time.
+     */
+    draftOnly?: boolean
+  } = {},
 ): Promise<OperationOutcome<PeppolSendResult>> {
   const { supabase, companyId, log } = ctx
   const dryRun = options.dryRun === true
@@ -372,6 +380,9 @@ export async function sendInvoiceViaPeppol(
   }
 
   const wasDraft = invoice.status === 'draft'
+  if (options.draftOnly && !wasDraft) {
+    return refuse('INVOICE_ALREADY_SENT', { details: { currentStatus: invoice.status } })
+  }
   // A draft is issued (numbered, marked sent, booked) before the network gets
   // it (submitStagedDocument). Refuse up front what issuance would refuse,
   // before any number is taken.

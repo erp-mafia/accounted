@@ -305,9 +305,20 @@ export async function sendInvoiceToDigitalMailbox(
   ctx: DigitalMailboxSendContext,
   invoiceId: string,
   providerId: DigitalMailboxProviderId,
+  options: {
+    /**
+     * The caller planned to issue a draft (the invoice list's send): an
+     * invoice issued meanwhile, elsewhere, is refused as already sent instead
+     * of delivered a second time.
+     */
+    draftOnly?: boolean
+  } = {},
 ): Promise<DigitalMailboxSendOutcome> {
   const ready = await mailboxSendPreflight(ctx, invoiceId, providerId)
   if (!ready.ok) return ready
+  if (options.draftOnly && ready.invoice.status !== 'draft') {
+    return { ok: false, code: 'INVOICE_ALREADY_SENT', details: { currentStatus: ready.invoice.status } }
+  }
   const { sender, tenantRef, recipient, settings } = ready
   let invoice = ready.invoice
 
