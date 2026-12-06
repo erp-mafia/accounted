@@ -428,6 +428,7 @@ type Disposition =
   | { kind: 'text_open' }
   | { kind: 'voice' }
   | { kind: 'unsupported' }
+  | { kind: 'album' }
   | { kind: 'fallback' }
   | { kind: 'silence'; reason: SilenceReason }
 
@@ -517,6 +518,9 @@ function classify(
     return msg.media ? { kind: 'media' } : { kind: 'unsupported' }
   }
   if (msg.type === 'audio') return { kind: 'voice' }
+  // An album's photos may still follow as messages of their own: the worker
+  // waits for them and tells the sender only when none came.
+  if (msg.type === 'album') return { kind: 'album' }
   if (msg.type === 'video' || msg.type === 'sticker' || msg.type === 'location' || msg.type === 'contacts') {
     return { kind: 'unsupported' }
   }
@@ -773,7 +777,10 @@ async function handleLinkedSender(
   // Dedupe on the inbound-wamid partial unique index. A redelivered wamid
   // violates it (23505): already handled, stop entirely.
   const initialStatus =
-    disposition.kind === 'media' || disposition.kind === 'answer' || disposition.kind === 'question_text'
+    disposition.kind === 'media' ||
+    disposition.kind === 'answer' ||
+    disposition.kind === 'question_text' ||
+    disposition.kind === 'album'
       ? 'received'
       : disposition.kind === 'silence'
         ? 'skipped'
@@ -844,6 +851,11 @@ async function handleLinkedSender(
           await sendReaction(msg.from, msg.wamid)
         }
       }
+      return
+    case 'album':
+      // No reaction and no reply here: the photos usually arrive within
+      // seconds as messages of their own (process-inbound.ts).
+      if (messageId) deferredMessageIds.push(messageId)
       return
     case 'company_retry': {
       const options = conversation ? (getContext(conversation).company_options ?? []) : []
