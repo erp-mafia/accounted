@@ -22,6 +22,7 @@ import { signOutAndNavigate } from '@/lib/auth/session-client'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { cn, formatDate } from '@/lib/utils'
+import { parseDecimalInput } from '@/lib/money'
 
 interface Employment {
   id: string
@@ -102,8 +103,9 @@ export function EmployeeAbsenceClient() {
   const submit = async (event: React.FormEvent) => {
     event.preventDefault()
     if (!selectedId) return
-    const hoursValue = hours.trim() === '' ? null : Number(hours.trim().replace(',', '.'))
-    if (hoursValue !== null && !(hoursValue > 0 && hoursValue <= 24)) {
+    const hoursGiven = hours.trim() !== ''
+    const hoursValue = hoursGiven ? parseDecimalInput(hours) : null
+    if (hoursGiven && (hoursValue === null || !(hoursValue > 0 && hoursValue <= 24))) {
       setFormMessage({ text: t('form_hours_invalid'), sent: false })
       return
     }

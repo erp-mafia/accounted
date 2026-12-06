@@ -78,7 +78,7 @@ async function insertEmployee(companyId: string, createdBy: string, firstName: s
   await getPool().query(
     `INSERT INTO public.employees
        (id, company_id, user_id, first_name, last_name, personnummer, personnummer_last4, employment_start, monthly_salary, email)
-     VALUES ($1, $2, $3, $4, 'Anställd', 'enc-payload', '0000', '2026-01-01', 30000, $5)`,
+     VALUES ($1, $2, $3, $4, 'Anställd', 'enc-payload-' || $1, '0000', '2026-01-01', 30000, $5)`,
     [id, companyId, createdBy, firstName, `${firstName.toLowerCase()}-${id}@test.invalid`],
   )
   return id
