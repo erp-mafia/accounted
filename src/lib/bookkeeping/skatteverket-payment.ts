@@ -12,6 +12,20 @@ const SKV_PREFIX = /^\s*skv(\s|:|$)/i
 const SKATTEKONTO_BANKGIRO = /\b(?:bg|bankgiro)\s*0*5050-?1055\b/i
 
 /**
+ * Whether a bankgiro is the skattekonto's, 5050-1055, in any form a bank or
+ * a reading writes it ("5050-1055", "50501055", "0000050501055"): money paid
+ * there lands on a skattekonto, never with a supplier.
+ */
+export function isSkattekontoBankgiro(giro: string | null | undefined): boolean {
+  return (giro ?? '').replace(/\D/g, '').replace(/^0+/, '') === SKATTEKONTO_BANKGIRO_DIGITS
+}
+
+/** Whether a text names Skatteverket as a word ("Skatteverket", "SKATTEVERKET MALMÖ"), not inside another word. */
+export function namesSkatteverket(text: string | null | undefined): boolean {
+  return !!text && SKATTEVERKET_NAME.test(text)
+}
+
+/**
  * Whether a bank line pays Skatteverket: money out, named Skatteverket ("SKATTEVERKET",
  * "SKV:") or sent to the skattekonto's bankgiro 5050-1055 (the number every
  * skattekonto payment goes to, see api/payments/orders/skattekonto).
@@ -34,8 +48,8 @@ export function isSkatteverketPayment(
   const texts = [tx.merchant_name, tx.original_description, tx.description].filter(
     (s): s is string => typeof s === 'string' && s.length > 0,
   )
-  if (texts.some((s) => SKATTEVERKET_NAME.test(s) || SKV_PREFIX.test(s) || SKATTEKONTO_BANKGIRO.test(s))) {
+  if (texts.some((s) => namesSkatteverket(s) || SKV_PREFIX.test(s) || SKATTEKONTO_BANKGIRO.test(s))) {
     return true
   }
-  return (tx.counterparty_account ?? '').replace(/\D/g, '').replace(/^0+/, '') === SKATTEKONTO_BANKGIRO_DIGITS
+  return isSkattekontoBankgiro(tx.counterparty_account)
 }

@@ -232,9 +232,12 @@ export function FocusStage({
   ]
   const metaParts = metaFacts.filter((part): part is { text: string; sender?: boolean } => Boolean(part.text))
 
-  // The company's own invoice bought nothing: no category is asked for.
+  // The company's own invoice bought nothing, and a letter about the skattekonto is no purchase: no category is asked for.
   const category =
-    item.extracted_data && !isOwnIssuedInvoice(item.extracted_data) && detail?.purchase_category !== undefined ? (
+    item.extracted_data &&
+    !isOwnIssuedInvoice(item.extracted_data) &&
+    decision.evidence?.kind !== 'tax_account' &&
+    detail?.purchase_category !== undefined ? (
       <PurchaseCategoryChip
         itemId={item.id}
         value={detail.purchase_category}

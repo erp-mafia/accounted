@@ -22,6 +22,8 @@ import { BrandMark } from '@/components/parties/BrandMark'
 import { getResponseErrorMessage } from '@/lib/errors/get-error-message'
 import { notifySessionExpired } from '@/lib/auth/session-timeout-shared'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { luhnValidate } from '@/lib/bankgiro/luhn'
+import { SKATTEKONTO_BANKGIRO } from '@/lib/skatteverket/skattekonto-ocr'
 import { useCompanySettings } from '@/lib/reference-data/hooks'
 import { newEditorHref } from '@/lib/invoices/editor/new-editor-params'
 import { cn, formatCurrency } from '@/lib/utils'
@@ -75,8 +77,16 @@ export interface SuggestedBooking {
  * `dropped`: it left as not an underlag, nothing booked (a receipt that came
  * with it has no booking to follow). `putBack`: that removal can be undone
  * from Senast borttagna (removalPutsBack), so the toast offers Ångra.
+ * `filed`: that removal kept a Skatteverket letter in the archive (file_letter),
+ * and the toast says so.
  */
-export type DecisionDone = (outcome: { leaves: boolean; payInBank?: PayInBankTarget; dropped?: boolean; putBack?: boolean }) => Promise<void>
+export type DecisionDone = (outcome: {
+  leaves: boolean
+  payInBank?: PayInBankTarget
+  dropped?: boolean
+  putBack?: boolean
+  filed?: boolean
+}) => Promise<void>
 
 /**
  * The cost account the company booked this supplier on before (its
@@ -340,6 +350,24 @@ export function FocusDecision({
     )
   }
 
+  /**
+   * A Skatteverket letter is kept in the archive and leaves the Inkorg: the
+   * removal not_underlag makes, said as what it is. Nothing to confirm when
+   * Ångra in the toast can put it back; when it cannot, the removal's own
+   * confirm says so.
+   */
+  async function fileLetter() {
+    if (!removalPutsBack(item, decision)) return dropItem()
+    setBusy('file_letter')
+    try {
+      const res = await fetch(ITEM_URL(item.id), { method: 'DELETE' })
+      if (!res.ok) return failed(t('file_letter_failed'), res)
+      await onDone({ leaves: true, dropped: true, putBack: true, filed: true })
+    } finally {
+      setBusy(null)
+    }
+  }
+
   /** The bank row the decision shows; a plan that names another is not booked by this answer. */
   const evidenceRow = decision.evidence?.kind === 'bank_match' ? decision.evidence.transactionId : null
 
@@ -564,6 +592,19 @@ export function FocusDecision({
             <Link href={`/settings/anpassa?package=${ANPASSA_PACKAGE[action]}`}>{t(`action_${action}`)}</Link>
           </Button>
         )
+      case 'file_letter':
+        return (
+          <Button key={action} variant={variant} className={width} disabled={busy !== null} loading={busy === 'file_letter'} onClick={() => void fileLetter()}>
+            {t('action_file_letter')}
+          </Button>
+        )
+      case 'open_skattekonto':
+        // The saldo, what is due on it, and Betala via banken.
+        return (
+          <Button key={action} asChild variant={variant} className={width}>
+            <Link href="/skattekonto">{t('action_open_skattekonto')}</Link>
+          </Button>
+        )
       case 'credit':
         // The credit note's own panel: which invoice it credits, and Kreditera.
         return null
@@ -605,6 +646,8 @@ export function FocusDecision({
         </h3>
         {evidence?.kind === 'bank_match' ? (
           <BankMatchEvidence evidence={evidence} item={item} />
+        ) : evidence?.kind === 'tax_account' ? (
+          <TaxAccountEvidence evidence={evidence} />
         ) : (
           <Evidence evidence={evidence} suggestion={suggestion} />
         )}
@@ -856,6 +899,7 @@ function Evidence({ evidence, suggestion }: { evidence: DecisionEvidence | null;
           : t('ev_linked')
       case 'underlag_status':
       case 'bank_match':
+      case 'tax_account':
         return null
       case 'credit_note':
         return t('ev_credit_note')
@@ -888,6 +932,60 @@ function Evidence({ evidence, suggestion }: { evidence: DecisionEvidence | null;
     <p data-ph-mask="" className="text-[13px] text-muted-foreground">
       {line}
     </p>
+  )
+}
+
+/**
+ * A letter about the skattekonto: what to pay there and by when, when the
+ * letter asks for it, as a card with what the bank needs (the skattekonto's
+ * bankgiro, the OCR read off the letter when it is a valid one, the amount);
+ * then how it is booked, which is never now. A förfallodag that has passed
+ * only says what was due: the letter is history, not a to-do.
+ */
+function TaxAccountEvidence({ evidence }: { evidence: Extract<DecisionEvidence, { kind: 'tax_account' }> }) {
+  const t = useTranslations('inkorg')
+  const locale = useLocale()
+  const payment = evidence.payment
+  const letter = evidence.finalTax ? 'final_tax' : 'letter'
+  const ocr = payment?.ocr && /^\d{13}$/.test(payment.ocr) && luhnValidate(payment.ocr) ? payment.ocr : null
+  const date = payment ? shortDate(payment.dueDate, locale) : ''
+  return (
+    <div className="space-y-3">
+      {payment && (
+        <p data-ph-mask="" className="text-[13px]">
+          {payment.passed
+            ? t('ev_tax_pay_passed', { date })
+            : payment.amount !== null
+              ? t('ev_tax_pay', { amount: formatCurrency(payment.amount, 'SEK'), date })
+              : t('ev_tax_pay_no_amount', { letter, date })}
+        </p>
+      )}
+      {payment && !payment.passed && (
+        <div className="space-y-1.5">
+          <div
+            role="group"
+            aria-label={t('tax_pay_label')}
+            className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg px-4 py-3 text-[13px] bg-control shadow-raised"
+          >
+            <span className="shrink-0 tabular-nums">{t('tax_pay_bankgiro', { giro: SKATTEKONTO_BANKGIRO })}</span>
+            {ocr && (
+              <span data-ph-mask="" className="shrink-0 tabular-nums">
+                {t('tax_pay_ocr', { ocr })}
+              </span>
+            )}
+            {payment.amount !== null && (
+              <span data-ph-mask="" className="ml-auto shrink-0 tabular-nums">
+                {formatCurrency(payment.amount, 'SEK')}
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-muted-foreground">{t('ev_tax_balance_counts')}</p>
+        </div>
+      )}
+      <p className="text-[13px] text-muted-foreground">
+        {t(evidence.ownTax ? 'ev_tax_own' : evidence.finalTax ? 'ev_tax_final' : 'ev_tax_letter')}
+      </p>
+    </div>
   )
 }
 

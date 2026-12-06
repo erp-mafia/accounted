@@ -131,14 +131,15 @@ describe('focusDecision', () => {
 })
 
 describe('Ångra', () => {
-  it('only where an endpoint truly undoes it: a match, its release, and a removal from the Inkorg', () => {
-    expect(UNDO_OF).toEqual({ match_purchase: 'unmatch', accept_bank_match: 'unmatch', unmatch: 'rematch', not_underlag: 'restore' })
+  it('only where an endpoint truly undoes it: a match, its release, and a removal from the Inkorg (a letter kept in the archive too)', () => {
+    expect(UNDO_OF).toEqual({ match_purchase: 'unmatch', accept_bank_match: 'unmatch', unmatch: 'rematch', not_underlag: 'restore', file_letter: 'restore' })
     const none: DecisionAction[] = ['register_invoice', 'register_and_settle', 'pay_in_bank', 'expense', 'book', 'retry_reading', 'credit']
     for (const action of none) expect(canUndo(action)).toBe(false)
     expect(canUndo('match_purchase')).toBe(true)
     expect(canUndo('unmatch')).toBe(true)
     expect(canUndo('accept_bank_match')).toBe(true)
     expect(canUndo('not_underlag')).toBe(true)
+    expect(canUndo('file_letter')).toBe(true)
   })
 })
 

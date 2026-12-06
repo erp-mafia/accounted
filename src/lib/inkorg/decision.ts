@@ -41,6 +41,14 @@
  *     the verifikat, the purchase is booked. Taking the copy out of the Inkorg
  *     is the first answer and open_booked_entry the second; nothing is removed
  *     by itself, and the verifikat editor stays reachable under them.
+ *   - a letter from Skatteverket about the skattekonto (./skatteverket-letter.ts:
+ *     the besked om slutlig skatt, or a myndighetsbrev naming the skattekonto's
+ *     bankgiro) is no purchase and asks nobody who paid it: what it asks for is
+ *     paid to the skattekonto and booked from there, with the letter as
+ *     underlag. file_letter keeps it in the archive and takes it out of the
+ *     Inkorg (the same DELETE as not_underlag), open_skattekonto links to
+ *     Skattekonto, where the saldo is and the payment is made; the verifikat
+ *     editor stays one link away for whoever books it by hand.
  *
  * What the company has switched off decides too (lib/modules/package-doors.ts:
  * an off or winding-down package refuses its start doors), so no answer is
@@ -81,6 +89,7 @@ import { roundOre } from '@/lib/money'
 import { isUnderlagDivergent, itemStage, removalCanBePutBack } from '@/lib/documents/inbox-item-state'
 import { itemHeadline, type InkorgItem, type ReadingRetry, type UnderlagStatus } from './items'
 import type { SameFileOnEntry } from './same-file'
+import { skatteverketLetter, type SkattekontoPayment } from './skatteverket-letter'
 
 export type DecisionAction =
   | 'accept_bank_match'
@@ -105,6 +114,8 @@ export type DecisionAction =
   | 'attach_to_booking'
   | 'open_booked_entry'
   | 'register_self_billed'
+  | 'file_letter'
+  | 'open_skattekonto'
 
 export type DecisionQuestion =
   | 'already_paid'
@@ -122,6 +133,8 @@ export type DecisionQuestion =
   | 'supplier_invoice_done'
   | 'already_booked_with'
   | 'same_file_booked'
+  | 'final_tax'
+  | 'skatteverket_letter'
 
 export type DecisionEvidence =
   | { kind: 'reading' }
@@ -153,6 +166,14 @@ export type DecisionEvidence =
       bookedKind: 'invoice' | 'receipt'
       voucher: string | null
       locked: boolean
+    }
+  | {
+      /** A letter about the skattekonto (./skatteverket-letter.ts): what to pay there, and how it is booked. */
+      kind: 'tax_account'
+      finalTax: boolean
+      /** An enskild firma's slutlig skatt: the owner's own tax, booked in the firm only as an eget uttag. */
+      ownTax: boolean
+      payment: SkattekontoPayment | null
     }
   | {
       /** The same file (its exact bytes) is the underlag of this posted verifikat. */
@@ -426,6 +447,24 @@ export function focusDecision(
     }
   }
 
+  // A letter from Skatteverket about the skattekonto: no purchase, so nobody is
+  // asked who paid it, and a bank row that looks like its payment is a
+  // payment to the skattekonto (booked against 1630 by itself), never this
+  // letter's. It is kept in the archive, to be the underlag when its amount
+  // is booked from the skattekonto. An enskild firma's slutlig skatt is the
+  // owner's own: no skattekonto to open for it here.
+  const letter = skatteverketLetter(item, today)
+  if (letter) {
+    const ownTax = letter.finalTax && startable.soleTrader
+    return {
+      question: letter.finalTax ? 'final_tax' : 'skatteverket_letter',
+      evidence: { kind: 'tax_account', finalTax: letter.finalTax, ownTax, payment: letter.payment },
+      actions: ownTax ? ['file_letter'] : ['file_letter', 'open_skattekonto'],
+      quietActions: [],
+      editorEscape: true,
+    }
+  }
+
   // Waiting for the first decision.
   const kind = itemHeadline(item).kind
   const match = context.bankMatch
@@ -550,7 +589,9 @@ export function focusDecision(
  */
 export function offersRemoval(item: InkorgItem): boolean {
   const decision = focusDecision(item)
-  return decision.actions.includes('not_underlag') || decision.quietActions.includes('not_underlag')
+  return (
+    decision.actions.includes('not_underlag') || decision.actions.includes('file_letter') || decision.quietActions.includes('not_underlag')
+  )
 }
 
 /**
@@ -569,6 +610,7 @@ export const UNDO_OF: Readonly<Partial<Record<DecisionAction, 'unmatch' | 'remat
   accept_bank_match: 'unmatch',
   unmatch: 'rematch',
   not_underlag: 'restore',
+  file_letter: 'restore',
 }
 
 export function canUndo(action: DecisionAction): boolean {
@@ -626,6 +668,8 @@ export function rowStatus(
   const kind = headline.kind
   // The company's own invoice is never "paid" by a purchase's bank row (focusDecision).
   if (isOwnIssuedInvoice(item.extracted_data)) return { kind: 'waiting' }
+  // Nor is a letter about the skattekonto, and it falls due on the skattekonto, not as a bill (focusDecision).
+  if (skatteverketLetter(item, today)) return { kind: 'waiting' }
   if (bankMatch && kind !== 'credit_note') return { kind: bankMatch.evidence_level === 'mojlig' ? 'maybe_paid' : 'looks_paid' }
   if (paidByReceipt(item)) return { kind: 'paid_by_receipt' }
   const due = kind === 'supplier_invoice' ? invoiceDue(item, today) : null
