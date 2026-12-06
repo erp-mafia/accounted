@@ -112,11 +112,21 @@ export function sieAccountsCarryingAmounts(
  * (0xxx, Fortnox 0099) that carries no amount in any of them. Its vouchers
  * move no balance and are skipped; one that does carry amounts (a company
  * that books costs on 0999) is offered like any other account.
+ *
+ * `carrying` is sieAccountsCarryingAnyAmount of every file, gathered one
+ * file at a time so that a multi-year fetch never holds every year's parse
+ * at once (#4545).
  */
-export function sieAccountsOfferedForMapping<A extends { number: string }>(accounts: readonly A[], files: readonly ParsedSIEFile[]): A[] {
-  const carrying = new Set(files.flatMap((parsed) =>
-    [...sieAccountsCarryingAmounts(parsed, { importTransactions: true, importOpeningBalances: true }).keys()]))
+export function sieAccountsOfferedForMapping<A extends { number: string }>(accounts: readonly A[], carrying: ReadonlySet<string>): A[] {
   return accounts.filter((account) => !isSystemAccount(account.number) || carrying.has(account.number))
+}
+
+/** The accounts that carry an amount in the file with everything imported, added to `into`. */
+export function sieAccountsCarryingAnyAmount(parsed: ParsedSIEFile, into: Set<string> = new Set()): Set<string> {
+  for (const account of sieAccountsCarryingAmounts(parsed, { importTransactions: true, importOpeningBalances: true }).keys()) {
+    into.add(account)
+  }
+  return into
 }
 
 /** One account the refusal names. */

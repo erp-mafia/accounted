@@ -1,4 +1,4 @@
-import type { ParsedSIEFile } from './types'
+import type { ParsedSIEFile, SIEVoucher } from './types'
 import { formatCounterpartyName, normalizeCounterpartyName } from '@/lib/bookkeeping/counterparty-templates'
 
 /**
@@ -62,14 +62,76 @@ function isSkippableDescription(description: string): boolean {
 }
 
 export function buildTheaterModel(parsed: ParsedSIEFile): TheaterModel {
-  // Account weights = transaction line counts; names from #KONTO.
-  const accountNames = new Map(parsed.accounts.map((a) => [a.number, a.name]))
-  const accountWeights = new Map<string, number>()
-  for (const voucher of parsed.vouchers) {
+  return theaterModelFromTally(parsed, tallyTheater(parsed.vouchers))
+}
+
+/**
+ * What the theater counts in the vouchers. Counted voucher by voucher, so a
+ * dataset of several fiscal years can be counted one year's parse at a time
+ * (#4545): the years tallied in file order give the same model as their
+ * vouchers in one list, ties included (insertion order).
+ */
+export interface TheaterTally {
+  /** Transaction line counts per account. */
+  accountWeights: Map<string, number>
+  /** Per normalized counterparty name: its display name, voucher count and counter accounts. */
+  counterparties: Map<string, { display: string; weight: number; accounts: Map<string, number> }>
+  vouchers: number
+}
+
+export function emptyTheaterTally(): TheaterTally {
+  return { accountWeights: new Map(), counterparties: new Map(), vouchers: 0 }
+}
+
+/** Adds the vouchers to `tally` and returns it. */
+export function tallyTheater(vouchers: readonly SIEVoucher[], tally: TheaterTally = emptyTheaterTally()): TheaterTally {
+  for (const voucher of vouchers) {
+    tally.vouchers += 1
+    // Account weights = transaction line counts.
     for (const line of voucher.lines) {
-      accountWeights.set(line.account, (accountWeights.get(line.account) ?? 0) + 1)
+      tally.accountWeights.set(line.account, (tally.accountWeights.get(line.account) ?? 0) + 1)
     }
+    tallyCounterparty(voucher, tally.counterparties)
   }
+  return tally
+}
+
+// Counterparties: normalized voucher texts, internal accounting texts
+// skipped, grouped by normalized identity. The "dominant account" is the
+// most frequent non-1930/2440-style counter account seen with the name;
+// for display purposes the heaviest account of the voucher works well.
+function tallyCounterparty(voucher: SIEVoucher, counterpartyWeights: TheaterTally['counterparties']): void {
+  const description = voucher.description.trim()
+  if (!description || isSkippableDescription(description)) return
+  const normalized = normalizeCounterpartyName(description)
+  if (!normalized || normalized.length < 3) return
+  const entry = counterpartyWeights.get(normalized) ?? {
+    display: formatCounterpartyName(normalized),
+    weight: 0,
+    accounts: new Map<string, number>(),
+  }
+  entry.weight += 1
+  // Weight counter accounts by absolute amount so the counterparty attaches
+  // to its P&L/balance account rather than the bank leg.
+  let heaviest: { account: string; amount: number } | null = null
+  for (const line of voucher.lines) {
+    const isSettlement = line.account.startsWith('19') || line.account.startsWith('24')
+    if (isSettlement) continue
+    const amount = Math.abs(line.amount)
+    if (!heaviest || amount > heaviest.amount) heaviest = { account: line.account, amount }
+  }
+  if (heaviest) {
+    entry.accounts.set(heaviest.account, (entry.accounts.get(heaviest.account) ?? 0) + 1)
+  }
+  counterpartyWeights.set(normalized, entry)
+}
+
+/** The theater of a tally, with names, years and company from the (merged) parse. */
+export function theaterModelFromTally(
+  parsed: Pick<ParsedSIEFile, 'accounts' | 'header'>,
+  { accountWeights, counterparties: counterpartyWeights, vouchers }: TheaterTally,
+): TheaterModel {
+  const accountNames = new Map(parsed.accounts.map((a) => [a.number, a.name]))
 
   const accounts = [...accountWeights.entries()]
     .sort((a, b) => b[1] - a[1])
@@ -85,37 +147,6 @@ export function buildTheaterModel(parsed: ParsedSIEFile): TheaterModel {
   for (const [number, weight] of accountWeights) {
     const bucket = bucketOfAccount(number)
     bucketWeights.set(bucket, (bucketWeights.get(bucket) ?? 0) + weight)
-  }
-
-  // Counterparties: normalized voucher texts, internal accounting texts
-  // skipped, grouped by normalized identity. The "dominant account" is the
-  // most frequent non-1930/2440-style counter account seen with the name;
-  // for display purposes the heaviest account of the voucher works well.
-  const counterpartyWeights = new Map<string, { display: string; weight: number; accounts: Map<string, number> }>()
-  for (const voucher of parsed.vouchers) {
-    const description = voucher.description.trim()
-    if (!description || isSkippableDescription(description)) continue
-    const normalized = normalizeCounterpartyName(description)
-    if (!normalized || normalized.length < 3) continue
-    const entry = counterpartyWeights.get(normalized) ?? {
-      display: formatCounterpartyName(normalized),
-      weight: 0,
-      accounts: new Map<string, number>(),
-    }
-    entry.weight += 1
-    // Weight counter accounts by absolute amount so the counterparty attaches
-    // to its P&L/balance account rather than the bank leg.
-    let heaviest: { account: string; amount: number } | null = null
-    for (const line of voucher.lines) {
-      const isSettlement = line.account.startsWith('19') || line.account.startsWith('24')
-      if (isSettlement) continue
-      const amount = Math.abs(line.amount)
-      if (!heaviest || amount > heaviest.amount) heaviest = { account: line.account, amount }
-    }
-    if (heaviest) {
-      entry.accounts.set(heaviest.account, (entry.accounts.get(heaviest.account) ?? 0) + 1)
-    }
-    counterpartyWeights.set(normalized, entry)
   }
 
   const allCounterparties = [...counterpartyWeights.values()].filter((c) => c.weight >= 2)
@@ -139,7 +170,7 @@ export function buildTheaterModel(parsed: ParsedSIEFile): TheaterModel {
       .map((id) => ({ id, weight: bucketWeights.get(id) ?? 0 })),
     accounts,
     counterparties,
-    totalVouchers: parsed.vouchers.length,
+    totalVouchers: vouchers,
     totalCounterparties: allCounterparties.length,
   }
 }

@@ -160,6 +160,37 @@ describe('GET /sie-data: archives each file and answers with its path', () => {
     expect(second.body.fileStatuses.map((f) => f.storagePath)).toEqual(first.body.fileStatuses.map((f) => f.storagePath))
     expect(intake.files.size).toBe(2)
   })
+
+  it('archives one year at a time: an upload holds copies of its file (#4545)', async () => {
+    const { ctx, intake } = buildCtx()
+    const realUpload = intake.bucket.upload.getMockImplementation()!
+    let running = 0
+    let most = 0
+    intake.bucket.upload.mockImplementation(async (path: string, body: Blob) => {
+      most = Math.max(most, ++running)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      running--
+      return realUpload(path, body)
+    })
+    const { status } = await parseJsonResponse(await getSieData(ctx))
+    expect(status).toBe(200)
+    expect(intake.bucket.upload).toHaveBeenCalledTimes(2)
+    expect(most).toBe(1)
+  })
+
+  it('archives nothing when the newest year fails validation', async () => {
+    const { ctx, intake } = buildCtx()
+    ;(fetchProviderSieFiles as Mock).mockResolvedValue({
+      files: [{ fiscalYear: 2025, rawContent: FY2025 }, { fiscalYear: 2026, rawContent: '#FLAGGA 0\n#SIETYP 4\n' }],
+      sourceYears: [],
+      failedYears: [],
+      omittedYears: [],
+    })
+    const { status, body } = await parseJsonResponse<{ error: string }>(await getSieData(ctx))
+    expect(status).toBe(400)
+    expect(body.error).toBe('validation')
+    expect(intake.bucket.upload).not.toHaveBeenCalled()
+  })
 })
 
 describe('GET /sie-data: storage that will not keep a file is not a provider failure (PH 193)', () => {
