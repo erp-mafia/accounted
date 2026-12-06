@@ -67,6 +67,7 @@ import {
 import { companyRoleLabelKey, createdLabels, formatCreatedMoment } from '@/lib/company/company-copies'
 import { performCompanySwitch } from '@/lib/company/switch-client'
 import JourneyOrb, { type OrbState } from './JourneyOrb'
+import ByraClientQuestion from './ByraClientQuestion'
 import { stockholmYearMonth } from '@/lib/dates/iso'
 
 /** The two chips every picker shows (AB first, as before). */
@@ -240,6 +241,9 @@ export default function OnboardingJourney({
   // Säte as the register gave it at creation (SCB Säteskommun). The postal
   // town in settings.city is never shown as säte.
   const [registeredOffice, setRegisteredOffice] = useState<string | null>(null)
+  // The byrå the done screen asks about, with the company just created: set
+  // only when the server says the creator runs a byrå (byraQuestion).
+  const [byraAsk, setByraAsk] = useState<{ companyId: string; byraName: string } | null>(null)
   // The server's own sentence for a failed company creation (a refused role,
   // a legal form it does not take), shown on the attn line in place of the
   // generic one; only read while serverError is 'generic', so it needs no reset.
@@ -603,6 +607,7 @@ export default function OnboardingJourney({
           return
         }
         setRegisteredOffice(result.registeredOffice ?? null)
+        setByraAsk(result.byraQuestion ? { companyId: result.companyId, byraName: result.byraQuestion.byraName } : null)
         dispatch({ type: 'SUBMIT_SUCCEEDED' })
         const initial = (s.settings.company_name || 'A').trim().charAt(0).toUpperCase()
         window.setTimeout(() => setMonogram(initial), reduced ? 0 : 1600)
@@ -1337,6 +1342,7 @@ export default function OnboardingJourney({
             momsAnswer={momsAnswer}
             methodAnswer={methodAnswer}
             registeredOffice={registeredOffice}
+            byraAsk={byraAsk}
             onOpen={() => router.push('/')}
             // Act two (issue #2438): the books, the bank and Skatteverket
             // continue inside the journey chrome under the dashboard layout.
@@ -1686,6 +1692,7 @@ function DoneStep({
   momsAnswer,
   methodAnswer,
   registeredOffice,
+  byraAsk,
   onOpen,
   onContinue,
 }: {
@@ -1697,6 +1704,8 @@ function DoneStep({
   methodAnswer: string | null
   /** Säte from the register (SCB Säteskommun); null hides the row. */
   registeredOffice: string | null
+  /** The byrå to ask about before the step's own action; null asks nothing. */
+  byraAsk: { companyId: string; byraName: string } | null
   onOpen: () => void
   onContinue: () => void
 }) {
@@ -1727,6 +1736,21 @@ function DoneStep({
   if (s.f_skatt === false) notes.push(t('journey_note_fskatt'))
   if (state.ticLookup?.isCeased) notes.push(t('journey_note_ceased'))
 
+  const revealDelay = notes.length > 0 ? 1400 + notes.length * 260 : 1200
+  const actions = (
+    <div className="jny-qactions">
+      {mode === 'first' ? (
+        <Button size="lg" onClick={onContinue}>
+          {t('journey_done_continue')}
+        </Button>
+      ) : (
+        <Button size="lg" onClick={onOpen}>
+          {t('journey_open_app', { appName })}
+        </Button>
+      )}
+    </div>
+  )
+
   return (
     <div className="jny-qstep">
       <h1 className="jny-qtitle">
@@ -1748,20 +1772,18 @@ function DoneStep({
           ))}
         </div>
       ) : null}
-      {mode === 'first' ? (
-        <Reveal delay={notes.length > 0 ? 1400 + notes.length * 260 : 1200}>
-          <div className="jny-qactions">
-            <Button size="lg" onClick={onContinue}>
-              {t('journey_done_continue')}
-            </Button>
-          </div>
+      {byraAsk ? (
+        // The question comes once the card has settled, in either mode, and
+        // the step's own action follows whichever answer is given.
+        <Reveal delay={revealDelay}>
+          <ByraClientQuestion companyId={byraAsk.companyId} companyName={s.company_name ?? ''} byraName={byraAsk.byraName}>
+            {actions}
+          </ByraClientQuestion>
         </Reveal>
+      ) : mode === 'first' ? (
+        <Reveal delay={revealDelay}>{actions}</Reveal>
       ) : (
-        <div className="jny-qactions">
-          <Button size="lg" onClick={onOpen}>
-            {t('journey_open_app', { appName })}
-          </Button>
-        </div>
+        actions
       )}
     </div>
   )

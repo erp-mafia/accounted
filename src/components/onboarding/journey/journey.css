@@ -117,6 +117,12 @@
     box-shadow: 0 0 0 9px hsl(var(--background));
     border-radius: 6px;
   }
+  .jny-qarea > .jny-qstep > .jny-reveal > .jny-ask,
+  .jny-qarea > .jny-qstep > .jny-reveal > .jny-ask-note,
+  .jny-qarea > .jny-qstep > .jny-reveal > .jny-ask-failed {
+    background: hsl(var(--background));
+    box-shadow: 0 0 0 9px hsl(var(--background));
+  }
 }
 /* A delayed action row inside a step: it rises like a step, but is not a second
    scroll box, which would clip the row it wraps. */
@@ -304,6 +310,13 @@
 .jny-notes { margin: 20px auto 0; max-width: 430px; font-size: 12.5px; color: hsl(var(--muted-foreground)); line-height: 2; }
 .jny-notes div { opacity: 0; transform: translateY(4px); transition: opacity 300ms var(--ease-out), transform 300ms var(--ease-emphasized); }
 .jny-notes div.is-on { opacity: 1; transform: none; }
+/* The byrå question (ByraClientQuestion): the question and what a yes does,
+   over its two answers, in the seat of the step's action row. */
+.jny-ask { margin: 26px auto 0; width: fit-content; max-width: 430px; font-size: 13px; color: hsl(var(--foreground)); }
+.jny-ask-note { margin: 4px auto 0; width: fit-content; max-width: 430px; font-size: 12.5px; color: hsl(var(--muted-foreground)); }
+.jny-ask + .jny-qactions,
+.jny-ask-note + .jny-qactions { margin-top: 14px; }
+.jny-ask-failed { margin: 10px auto 0; width: fit-content; max-width: 430px; font-size: 12.5px; color: hsl(var(--destructive)); }
 
 /* ── dawn: progress as atmosphere (composes with OnboardingBackdrop) ─ */
 .jny-dawn {

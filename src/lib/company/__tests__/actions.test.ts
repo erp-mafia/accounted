@@ -6,6 +6,7 @@ vi.mock('next/cache', () => ({
 
 vi.mock('@/lib/supabase/server', () => ({
   createClient: vi.fn(),
+  createServiceClient: vi.fn(),
 }))
 
 const cookieMocks = vi.hoisted(() => ({ set: vi.fn() }))
@@ -42,7 +43,26 @@ vi.mock('@/lib/parties/scb/client', () => ({
   createScbClient: () => ({ lookupByOrgNumber: scbMocks.lookupByOrgNumber }),
 }))
 
-import { createClient } from '@/lib/supabase/server'
+// The byrå behind the done screen's client question; asks nothing by default.
+const byraMocks = vi.hoisted(() => ({ byraForNewCompany: vi.fn() }))
+
+vi.mock('@/lib/company/byra-client-question', () => ({
+  byraForNewCompany: (...a: unknown[]) => byraMocks.byraForNewCompany(...a),
+}))
+
+// Brand-host signup homing: no brand host unless a test names one.
+const brandMocks = vi.hoisted(() => ({ resolveBrandByHost: vi.fn(), isEmailOnBrandAllowlist: vi.fn() }))
+
+vi.mock('@/lib/branding/resolve', () => ({
+  resolveBrandByHost: (...a: unknown[]) => brandMocks.resolveBrandByHost(...a),
+}))
+
+vi.mock('@/lib/auth/brand-signup-gate', () => ({
+  isEmailOnBrandAllowlist: (...a: unknown[]) => brandMocks.isEmailOnBrandAllowlist(...a),
+}))
+
+import { createClient, createServiceClient } from '@/lib/supabase/server'
+import { headers } from 'next/headers'
 import { setActiveCompany } from '@/lib/company/context'
 import { createCompanyFromOnboarding } from '../actions'
 
@@ -112,6 +132,9 @@ beforeEach(() => {
   vi.clearAllMocks()
   deadlineMocks.regenerate.mockResolvedValue({ created: 1, deleted: 0 })
   scbMocks.configured = false
+  byraMocks.byraForNewCompany.mockResolvedValue(null)
+  brandMocks.resolveBrandByHost.mockResolvedValue(null)
+  brandMocks.isEmailOnBrandAllowlist.mockResolvedValue(false)
 })
 
 describe('createCompanyFromOnboarding: org_number validation', () => {
@@ -319,6 +342,90 @@ describe('createCompanyFromOnboarding: byrå team gating (WL-15)', () => {
     })
 
     expect(result).toEqual({ companyId: 'personal-company-id', registeredOffice: null })
+  })
+})
+
+describe('createCompanyFromOnboarding: the byrå client question', () => {
+  const params = {
+    teamId: 'personal-team',
+    settings: { entity_type: 'aktiebolag' as const, company_name: 'Ny AB' },
+    fiscalPeriod: { startDate: '2026-01-01', endDate: '2026-12-31', name: 'Räkenskapsår 2026' },
+  }
+
+  function personalTeam(user: { id: string; email?: string } = { id: 'user-1' }) {
+    const built = buildSupabase({
+      user,
+      results: { teams: { maybeSingle: { data: { kind: 'personal' } } } },
+      rpcResults: { create_company_with_owner: { data: 'new-company-id' } },
+    })
+    mockCreateClient.mockResolvedValue(built.supabase as never)
+    return built
+  }
+
+  it("names the creator's byrå when the company landed outside every byrå", async () => {
+    const { supabase } = personalTeam()
+    byraMocks.byraForNewCompany.mockResolvedValue({ teamId: 'byra-1', teamName: 'Byrån AB' })
+
+    const result = await createCompanyFromOnboarding(params)
+
+    expect(result).toEqual({ companyId: 'new-company-id', registeredOffice: null, byraQuestion: { byraName: 'Byrån AB' } })
+    // Read on the creator's own session, after the company exists.
+    expect(byraMocks.byraForNewCompany).toHaveBeenCalledWith(supabase, 'user-1')
+  })
+
+  it('asks nothing when the creator runs no byrå', async () => {
+    personalTeam()
+
+    const result = await createCompanyFromOnboarding(params)
+
+    expect(result).toEqual({ companyId: 'new-company-id', registeredOffice: null })
+    expect(result.byraQuestion).toBeUndefined()
+  })
+
+  it("asks nothing about a client company created in the byrå's own Nytt klientbolag path", async () => {
+    const { supabase } = buildSupabase({
+      user: { id: 'user-1' },
+      results: {
+        teams: { maybeSingle: { data: { kind: 'byra' } } },
+        team_members: { maybeSingle: { data: { role: 'owner' } } },
+      },
+      rpcResults: { create_company_with_owner: { data: 'client-company-id' } },
+    })
+    mockCreateClient.mockResolvedValue(supabase as never)
+    byraMocks.byraForNewCompany.mockResolvedValue({ teamId: 'byra-team', teamName: 'Byrån AB' })
+
+    const result = await createCompanyFromOnboarding({ ...params, teamId: 'byra-team' })
+
+    expect(result).toEqual({ companyId: 'client-company-id', registeredOffice: null })
+    expect(byraMocks.byraForNewCompany).not.toHaveBeenCalled()
+  })
+
+  it("asks nothing about a company a brand host put on the brand's byrå team", async () => {
+    personalTeam({ id: 'user-1', email: 'grundare@example.se' })
+    vi.mocked(headers).mockResolvedValueOnce(new Headers({ host: 'brand.example.se' }))
+    brandMocks.resolveBrandByHost.mockResolvedValue({ id: 'brand-1', signupMode: 'invite_only' })
+    brandMocks.isEmailOnBrandAllowlist.mockResolvedValue(true)
+    const service = { rpc: vi.fn().mockResolvedValue({ data: 'brand-company-id', error: null }) }
+    vi.mocked(createServiceClient).mockReturnValue(service as never)
+    byraMocks.byraForNewCompany.mockResolvedValue({ teamId: 'byra-1', teamName: 'Byrån AB' })
+
+    const result = await createCompanyFromOnboarding(params)
+
+    expect(service.rpc).toHaveBeenCalledWith('create_company_for_brand_signup', expect.objectContaining({ p_brand_id: 'brand-1' }))
+    expect(result).toEqual({ companyId: 'brand-company-id', registeredOffice: null })
+    expect(byraMocks.byraForNewCompany).not.toHaveBeenCalled()
+  })
+
+  it('still creates the company when the byrå cannot be read, without the question', async () => {
+    personalTeam()
+    byraMocks.byraForNewCompany.mockRejectedValue(new Error('byrå membership read failed: timeout'))
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    const result = await createCompanyFromOnboarding(params)
+
+    expect(result).toEqual({ companyId: 'new-company-id', registeredOffice: null })
+    expect(consoleError).toHaveBeenCalled()
+    consoleError.mockRestore()
   })
 })
 
