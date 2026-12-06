@@ -14,10 +14,14 @@
  *   - a supplier invoice: what is left to pay, in kronor, to the giro on the
  *     supplier card, with the reference a payment file sends (the OCR when
  *     it is valid, else the supplier's invoice number,
- *     resolvePaymentReference), on the invoice's due date. Only the card's
- *     account: an account the invoice alone states waits for a person to
- *     confirm it (lib/payments/payee-alerts.ts), and where the two differ a
- *     bank payment pays the card too (lib/payments/orders/payee.ts);
+ *     resolvePaymentReference), on the day a payment file pays it
+ *     (defaultPaymentDate: the due date, today for an overdue invoice). Only
+ *     the card's account, and none while the invoice is held for its bank
+ *     details: bank details the invoice states that nobody has confirmed, or
+ *     that a person rejected, hold every payment of it
+ *     (lib/payments/payee-alerts.ts), and the payment file and Betala via
+ *     banken refuse it; once nothing holds it, a bank payment pays the card
+ *     where the two differ (lib/payments/orders/payee.ts);
  *   - the skattekonto: Skatteverket's bankgiro 5050-1055 with the company's
  *     OCR number, the amount and the day the dialog shows.
  *
@@ -30,7 +34,8 @@ import { roundOre } from '@/lib/money'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { SKATTEKONTO_BANKGIRO, SKATTEVERKET_ORG_NUMBER } from '@/lib/skatteverket/skattekonto-ocr'
 import { previousBankDayIso } from './bank-days'
-import { PAYABLE_SUPPLIER_INVOICE_STATUSES } from './batch-eligibility'
+import { defaultPaymentDate, PAYABLE_SUPPLIER_INVOICE_STATUSES } from './batch-eligibility'
+import type { PayeeHold } from './payee-change'
 import { resolvePaymentReference, resolveSupplierPayee, type SupplierPayeeSource } from './supplier-payee'
 
 /** Why a payment gets no code. The dialogs say the ones a person can fix and hide the rest. */
@@ -41,6 +46,8 @@ export const BANK_APP_QR_PROBLEMS = [
   'nothing_due',
   /** A code pays kronor only. */
   'not_sek',
+  /** The invoice states bank details nobody has confirmed, or a person rejected: no payment until a person decides. */
+  'payee_held',
   /** The supplier card has no bankgiro or plusgiro. */
   'payee_missing',
   /** The card's bankgiro or plusgiro has a wrong check digit. */
@@ -76,6 +83,7 @@ export type BankAppQr = ({ ok: true } & BankAppQrPayment) | { ok: false; reason:
 
 /** The problems a person can fix (on the supplier card or the invoice): said; the rest hide the code. */
 export const BANK_APP_QR_FIXABLE: ReadonlySet<BankAppQrProblem> = new Set([
+  'payee_held',
   'payee_missing',
   'payee_invalid',
   'payee_bank_account',
@@ -132,10 +140,23 @@ export type BankAppQrSupplier = SupplierPayeeSource & {
   org_number: string | null
 }
 
+/** What the code needs besides the invoice and the card. */
+export interface SupplierInvoiceBankAppQrContext {
+  /**
+   * What holds the invoice's payments for its bank details
+   * (InvoicePayeeView.hold, GET /api/supplier-invoices/:id/payee): null once
+   * read and nothing holds it. A caller that could not read it offers no code.
+   */
+  payeeHold: PayeeHold | null
+  /** YYYY-MM-DD in Stockholm. */
+  today: string
+}
+
 /** The code for paying a supplier invoice with the bank app, or why there is none. See the module comment. */
 export function supplierInvoiceBankAppQr(
   invoice: BankAppQrSupplierInvoice,
   supplier: BankAppQrSupplier | null | undefined,
+  { payeeHold, today }: SupplierInvoiceBankAppQrContext,
 ): BankAppQr {
   // Never a second payment: a credit note, an invoice the supplier debits
   // itself, or one the person already entered at the bank by hand.
@@ -151,6 +172,9 @@ export function supplierInvoiceBankAppQr(
   const amount = roundOre(Number(invoice.remaining_amount ?? 0))
   if (!(amount > 0)) return { ok: false, reason: 'nothing_due' }
 
+  // The hold the payment file and Betala via banken refuse on
+  // (payee_unconfirmed, payee_rejected): the code waits for the same decision.
+  if (payeeHold) return { ok: false, reason: 'payee_held' }
   if (!supplier) return { ok: false, reason: 'payee_missing' }
   const card = resolveSupplierPayee(supplier)
   if (!card.ok) return { ok: false, reason: card.reason }
@@ -170,7 +194,7 @@ export function supplierInvoiceBankAppQr(
       payee: supplier.name?.trim() ?? '',
       orgNumber: supplier.org_number,
       reference: reference.value,
-      date: invoice.due_date,
+      date: invoice.due_date ? defaultPaymentDate(invoice.due_date.slice(0, 10), today) : null,
       amount,
     },
     account,

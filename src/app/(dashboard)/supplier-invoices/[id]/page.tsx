@@ -49,6 +49,8 @@ const PayViaBankDialog = dynamic(() => import('@/components/payments/PayViaBankD
 const InboxDocumentPicker = dynamic(() => import('@/components/bookkeeping/InboxDocumentPicker'), { ssr: false })
 import { fetchPaymentsAvailability } from '@/components/payments/payments-client'
 import { SupplierPayeeAlertLine } from '@/components/payments/SupplierPayeeAlertLine'
+import { fetchInvoicePayee } from '@/components/payments/payee-change-client'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 import { readBankHeldPaymentSentences } from '@/components/payments/BankHeldPaymentNotes'
 import { AccountChip } from '@/components/ui/account-chip'
 import { CategoryPopover } from '@/components/transactions/CategoryPopover'
@@ -248,6 +250,12 @@ export default function SupplierInvoiceDetailPage() {
   // Where the attest stands under the company's attest policy: who attested,
   // who is left, and whether this user may attest at all.
   const { data: attestState, mutate: mutateAttest } = useSupplierInvoiceAttest(invoiceIdParam || null)
+  // What holds the invoice's payments for its bank details, the view the
+  // attention line reads: the bank-app code waits for the same decision.
+  const { data: payeeView, error: payeeViewError, mutate: mutatePayeeView } = useSWR(
+    invoiceIdParam ? `/api/supplier-invoices/${invoiceIdParam}/payee` : null,
+    () => fetchInvoicePayee(invoiceIdParam),
+  )
   const params = useParams()
   const router = useRouter()
   const company = useCompanyOptional()?.company ?? null
@@ -867,11 +875,12 @@ export default function SupplierInvoiceDetailPage() {
   const canPayViaBank = canAddToFile && bankPaymentsAvailable
   // "Visa QR-kod för bankappen" in the payment dialogs: the invoice paid with
   // a code scanned in the person's own bank app, the way to the bank that
-  // needs no bank connection. Only once the lifecycle is read and nothing
-  // else pays the invoice (no payment file, no bank payment).
+  // needs no bank connection. Only once the lifecycle and the bank-details
+  // hold are read (a failed read offers no code) and nothing else pays the
+  // invoice (no payment file, no bank payment).
   const bankAppQr =
-    lifecycle !== undefined && !lifecycle?.batch && !lifecycle?.payment_order
-      ? supplierInvoiceBankAppQr(invoice, invoice.supplier)
+    lifecycle != null && !lifecycle.batch && !lifecycle.payment_order && payeeView && !payeeViewError
+      ? supplierInvoiceBankAppQr(invoice, invoice.supplier, { payeeHold: payeeView.hold, today: todayIsoStockholm() })
       : null
   // "Inlagd i banken" (#2220) sits on the same rows as Markera som betald:
   // it is the step right before it. Viewers see the bock only when it is set.
@@ -1157,7 +1166,13 @@ export default function SupplierInvoiceDetailPage() {
       )}
       {/* Bank details the invoice states that hold its payment back, read
           again for the new card after Byt leverantör. */}
-      {!invoice.is_credit_note && <SupplierPayeeAlertLine key={invoice.supplier_id} supplierInvoiceId={invoice.id} />}
+      {!invoice.is_credit_note && (
+        <SupplierPayeeAlertLine
+          key={invoice.supplier_id}
+          supplierInvoiceId={invoice.id}
+          onDecided={() => void mutatePayeeView()}
+        />
+      )}
 
       {/* The invoice head is one line of facts. The number is the title, the
           dates that moved are on the strip, so only the supplier and the

@@ -19371,6 +19371,7 @@
     "date": "Date",
     "hint": "Scan the code with your banking app. Check the payee, amount and date in the app before you approve the payment.",
     "failed": "The QR code could not be shown.",
+    "reason_payee_held": "The invoice states bank details that are not approved. Review them on the invoice before it is paid.",
     "reason_payee_missing": "The supplier has no bankgiro or plusgiro. Add one on the supplier to get a QR code.",
     "reason_payee_invalid": "The supplier's bankgiro or plusgiro has a wrong check digit. Correct it on the supplier to get a QR code.",
     "reason_payee_bank_account": "The supplier has a bank account only. Banking apps pay the QR code to a bankgiro or plusgiro.",
