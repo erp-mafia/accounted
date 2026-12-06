@@ -75,6 +75,7 @@ export const TEMPLATE = {
   m31ListPrepared: 'm31_list_prepared',
   m32QuestionsOff: 'm32_questions_off',
   m33QuestionsOn: 'm33_questions_on',
+  m34AlbumMissing: 'm34_album_missing',
 } as const
 
 export type TemplateId = (typeof TEMPLATE)[keyof typeof TEMPLATE]
@@ -333,6 +334,11 @@ const SV = {
   // The chat word "frågor": the questions are on again. Nothing else goes out
   // with it; the next question comes at the next moment one may be sent.
   m33QuestionsOn: () => 'Okej, du får frågor om bokföringen här igen.',
+
+  // Photos sent as an album that WhatsApp delivered only as a notice that an
+  // album was sent, never the photos themselves (process-inbound.ts).
+  m34AlbumMissing: () =>
+    'Bilderna du skickade tillsammans som ett album kom inte fram till mig. Skicka dem en och en, så tar jag emot dem.',
 }
 
 const EN: typeof SV = {
@@ -507,6 +513,9 @@ const EN: typeof SV = {
     'Type *frågor* when you want them again.',
 
   m33QuestionsOn: () => 'Okay, you will get questions about the bookkeeping here again.',
+
+  m34AlbumMissing: () =>
+    'The photos you sent together as an album did not reach me. Send them one at a time and I will receive them.',
 }
 
 const COPY: Record<BotLocale, typeof SV> = { sv: SV, en: EN }

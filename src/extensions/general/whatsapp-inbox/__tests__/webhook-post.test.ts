@@ -986,6 +986,83 @@ describe('POST /webhook', () => {
       )
       expect(sendTextMock.mock.calls[0][1].template).toBe(TEMPLATE.m15Unsupported)
     })
+
+    /** What Meta sends when photos go out as an album: a message of type
+     *  'unsupported' naming the album. Its photos may follow as messages of
+     *  their own, or never come. */
+    function albumMarker(overrides: Record<string, unknown> = {}) {
+      return {
+        from: '46701234567',
+        id: 'wamid.ALBUM',
+        timestamp: '1754000000',
+        type: 'unsupported',
+        errors: [
+          {
+            code: 131051,
+            title: 'Message type unknown',
+            message: 'Message type unknown',
+            error_data: { details: 'Message type is currently not supported.' },
+          },
+        ],
+        unsupported: { type: 'album', raw_type: 'album' },
+        ...overrides,
+      }
+    }
+
+    it('an album is kept for the worker, which tells the sender when its photos never come', async () => {
+      const mock = mockSupabase()
+      mock.enqueue({ data: makeLink() })
+      mock.enqueue({ data: { id: 'conv-1' } })
+      mock.enqueue({ data: { id: 'msg-row-1' } })
+      mock.enqueue({ data: null })
+      mock.enqueue({ data: null })
+
+      await route.handler(signedRequest(envelope({ messages: [albumMarker()] })))
+
+      const [row] = mock.findCall('whatsapp_messages', 'insert') as [Record<string, unknown>]
+      expect(row.message_type).toBe('album')
+      expect(row.processing_status).toBe('received')
+      expect(row.error_message).toBeNull()
+      expect(kickMock).toHaveBeenCalledWith(['msg-row-1'])
+      // Nothing yet: the photos usually follow within seconds.
+      expect(sendTextMock).not.toHaveBeenCalled()
+      expect(sendReactionMock).not.toHaveBeenCalled()
+    })
+
+    it('while muted an album is silence like everything else', async () => {
+      const mock = mockSupabase()
+      mock.enqueue({ data: makeLink({ muted_at: '2026-08-01T10:00:00Z' }) })
+      mock.enqueue({ data: { id: 'conv-1' } })
+      mock.enqueue({ data: { id: 'msg-row-1' } })
+      mock.enqueue({ data: null })
+      mock.enqueue({ data: null })
+
+      await route.handler(signedRequest(envelope({ messages: [albumMarker()] })))
+
+      const [row] = mock.findCall('whatsapp_messages', 'insert') as [Record<string, unknown>]
+      expect(row.processing_status).toBe('skipped')
+      expect(kickMock).toHaveBeenCalledWith([])
+      expect(sendTextMock).not.toHaveBeenCalled()
+    })
+
+    it('any other message type Meta cannot deliver stays silent', async () => {
+      const mock = mockSupabase()
+      mock.enqueue({ data: makeLink() })
+      mock.enqueue({ data: { id: 'conv-1' } })
+      mock.enqueue({ data: { id: 'msg-row-1' } })
+      mock.enqueue({ data: null })
+      mock.enqueue({ data: null })
+
+      await route.handler(
+        signedRequest(envelope({ messages: [albumMarker({ unsupported: { type: 'poll', raw_type: 'poll' } })] })),
+      )
+
+      const [row] = mock.findCall('whatsapp_messages', 'insert') as [Record<string, unknown>]
+      expect(row.message_type).toBe('unknown')
+      expect(row.processing_status).toBe('skipped')
+      expect(kickMock).toHaveBeenCalledWith([])
+      expect(sendTextMock).not.toHaveBeenCalled()
+    })
   })
 
   describe('conversation layer routing', () => {
