@@ -3078,7 +3078,20 @@ export default function TransactionsPage() {
     setHistoryFilter('ignored')
     setMode('history')
   }, [])
+  // The line is about the bank account the page is narrowed to, or names the accounts when none is.
+  const previousSystemAccountId = effectiveSourceFilter.startsWith('acct:') ? effectiveSourceFilter.slice(5) : null
+  // Every account, disabled ones too: the rows can sit on an account that is switched off.
+  const { cashAccounts: allCashAccounts } = useCashAccounts()
+  const previousSystemAccountNames = useMemo(
+    () => Object.fromEntries(allCashAccounts.map((a) => [a.id, `${a.name || t('source_account_fallback')} ${a.ledger_account}`])),
+    [allCashAccounts, t],
+  )
+  // A row moved to another bank account changes the per-account count, not the open-row count.
+  const [previousSystemRefresh, setPreviousSystemRefresh] = useState(0)
   const previousSystemNotice = usePreviousSystemRowsNotice({
+    cashAccountId: previousSystemAccountId,
+    accountNames: previousSystemAccountNames,
+    refreshKey: previousSystemRefresh,
     openRowCount: pendingRowCount,
     onMarked: handlePreviousSystemMarked,
     onShowIgnored: showIgnoredRows,
@@ -3362,6 +3375,7 @@ export default function TransactionsPage() {
         ),
       )
       toast({ title: t('move_account_saved') })
+      setPreviousSystemRefresh((n) => n + 1)
       void refreshTransactions()
       return true
     } catch {
