@@ -308,6 +308,43 @@ describe('decideAbsenceRequest', () => {
       expect(result).toEqual({ ok: true, data: { id: REQUEST_ID, status: 'approved', days_registered: 2 } })
       expect(mock.supabase.from).not.toHaveBeenCalled()
     })
+
+    it('with reported hours, approves when every day carries them', async () => {
+      service.enqueue({ data: { ...takenOver, hours_per_day: 4 } })
+      vi.mocked(upsertAbsenceRange).mockResolvedValueOnce(refusal)
+      mock.enqueue({ data: { id: EMPLOYEE_ID, hours_per_week: 40, workdays_per_week: 5 } })
+      mock.enqueue({ data: [{ ...day('2026-12-07'), hours: 4 }, { ...day('2026-12-08'), hours: 4 }] })
+      service.enqueue({ data: { ...takenOver, hours_per_day: 4, status: 'approved' } })
+      const result = await decideAbsenceRequest(client, serviceClient, args('approve'))
+      expect(result).toEqual({ ok: true, data: { id: REQUEST_ID, status: 'approved', days_registered: 2 } })
+    })
+
+    it('with reported hours the days there do not carry, keeps the days, stays approving and says so', async () => {
+      service.enqueue({ data: { ...takenOver, hours_per_day: 4 } })
+      vi.mocked(upsertAbsenceRange).mockResolvedValueOnce(refusal)
+      mock.enqueue({ data: { id: EMPLOYEE_ID, hours_per_week: 40, workdays_per_week: 5 } })
+      mock.enqueue({ data: [{ ...day('2026-12-07'), hours: 4 }, day('2026-12-08')] })
+      const result = await decideAbsenceRequest(client, serviceClient, args('approve'))
+      expect(result).toEqual({ ok: false, code: 'EMPLOYEE_ABSENCE_REQUEST_DAYS_KEPT' })
+      expect(service.supabase.rpc).toHaveBeenCalledTimes(1)
+    })
+
+    it('a reject the database refuses because days of the report are in the calendar answers DAYS_REGISTERED', async () => {
+      service.enqueue({
+        data: null,
+        error: { message: 'EMPLOYEE_ABSENCE_REQUEST_DAYS_REGISTERED: days of the request are in the calendar' },
+      })
+      const result = await decideAbsenceRequest(client, serviceClient, args('reject'))
+      expect(result).toEqual({ ok: false, code: 'EMPLOYEE_ABSENCE_REQUEST_DAYS_REGISTERED' })
+      expect(service.supabase.rpc).toHaveBeenCalledWith(...step('reject'))
+      expect(upsertAbsenceRange).not.toHaveBeenCalled()
+    })
+
+    it('a reject the database lets through for a taken-over report with no days comes back rejected', async () => {
+      service.enqueue({ data: { ...takenOver, status: 'rejected' } })
+      const result = await decideAbsenceRequest(client, serviceClient, args('reject'))
+      expect(result).toEqual({ ok: true, data: { id: REQUEST_ID, status: 'rejected', days_registered: 0 } })
+    })
   })
 
   it('answers EMPLOYEE_ABSENCE_REQUEST_IN_PROGRESS when the claim lapsed and another approver took it', async () => {
@@ -332,6 +369,9 @@ describe('decideAbsenceRequest', () => {
 describe('decisionRefusalCode', () => {
   it('reads the code the database names, and anything else as INTERNAL_ERROR', () => {
     expect(decisionRefusalCode({ message: 'EMPLOYEE_ABSENCE_REQUEST_DECIDED: x' })).toBe('EMPLOYEE_ABSENCE_REQUEST_DECIDED')
+    expect(decisionRefusalCode({ message: 'EMPLOYEE_ABSENCE_REQUEST_DAYS_REGISTERED: x' })).toBe(
+      'EMPLOYEE_ABSENCE_REQUEST_DAYS_REGISTERED',
+    )
     expect(decisionRefusalCode({ message: 'connection reset' })).toBe('INTERNAL_ERROR')
     expect(decisionRefusalCode(null)).toBe('INTERNAL_ERROR')
   })

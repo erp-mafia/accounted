@@ -28,6 +28,11 @@ const REGISTER_REFUSALS = new Set(['SALARY_REGISTER_DATES_LOCKED_BY_RUN', 'SALAR
  * days, except after taking over a lapsed claim, which is never released.
  * Rejecting writes no days. See lib/salary/absence-requests.ts.
  */
+// The approval claim lapses after 2 minutes, after which a colleague may take
+// it over or reject the report: a request must end well before that, so a
+// slow approval can never write its days after the lapse.
+export const maxDuration = 60
+
 export const POST = withRouteContext<Params>(
   'salary.absence_requests.decide',
   async (request, { supabase, companyId, user, log, requestId }, { params }) => {

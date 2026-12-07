@@ -598,6 +598,86 @@ describe('employee absence logins (pg)', () => {
     expect(outcome.released).toMatchObject({ status: 'pending', took_over: false })
   })
 
+  // 20261207170000: a taken-over report none of whose days is in the
+  // calendar can be rejected, once its claim has lapsed too.
+  async function lapseClaim(id: string): Promise<void> {
+    await getPool().query(
+      `UPDATE public.employee_absence_requests SET decided_at = decided_at - interval '3 minutes' WHERE id = $1`,
+      [id],
+    )
+  }
+
+  async function takenOverRequest(): Promise<string> {
+    const id = await freshRequest()
+    await runAsServiceRole((client) => decide(client, { request: id, actor: seed.member, action: 'claim' }))
+    await lapseClaim(id)
+    const retaken = await runAsServiceRole((client) => decide(client, { request: id, actor: seed.owner, action: 'claim' }))
+    expect(retaken.took_over).toBe(true)
+    return id
+  }
+
+  async function insertAbsenceDay(date: string, type: string): Promise<string> {
+    const { rows } = await getPool().query<{ id: string }>(
+      `INSERT INTO public.salary_absence_days (company_id, employee_id, absence_date, absence_type, hours)
+       VALUES ($1, $2, $3, $4, 8) RETURNING id`,
+      [seed.companyId, seed.employeeId, date, type],
+    )
+    return rows[0].id
+  }
+
+  const rejectSql = `SELECT public.decide_employee_absence_request($1, $2, $3, 'reject')`
+
+  it('a taken-over report with none of its days in the calendar is rejected once its claim has lapsed', async () => {
+    const id = await takenOverRequest()
+    // Days that are not the report's: another type in its range, its type outside it.
+    const otherDays = [await insertAbsenceDay('2026-11-02', 'study'), await insertAbsenceDay('2026-11-04', 'sick')]
+    try {
+      const live = await runAsServiceRole((client) => expectRefused(client, rejectSql, [seed.companyId, id, seed.member]))
+      expect(live).toMatch(/EMPLOYEE_ABSENCE_REQUEST_IN_PROGRESS/)
+
+      await lapseClaim(id)
+      const rejected = await runAsServiceRole((client) => decide(client, { request: id, actor: seed.member, action: 'reject' }))
+      expect(rejected).toMatchObject({ status: 'rejected', took_over: true })
+      expect(await statusOf(id)).toMatchObject({ status: 'rejected', decided_by: seed.member })
+
+      // Rejected is final, as for a pending report.
+      const again = await runAsServiceRole((client) => expectRefused(client, rejectSql, [seed.companyId, id, seed.owner]))
+      expect(again).toMatch(/EMPLOYEE_ABSENCE_REQUEST_DECIDED/)
+    } finally {
+      await getPool().query(`DELETE FROM public.salary_absence_days WHERE id = ANY($1::uuid[])`, [otherDays])
+    }
+  })
+
+  it('a taken-over report with any of its days in the calendar is not rejected', async () => {
+    const id = await takenOverRequest()
+    await lapseClaim(id)
+    const day = await insertAbsenceDay('2026-11-03', 'sick')
+    try {
+      const refused = await runAsServiceRole((client) => expectRefused(client, rejectSql, [seed.companyId, id, seed.member]))
+      expect(refused).toMatch(/EMPLOYEE_ABSENCE_REQUEST_DAYS_REGISTERED/)
+      expect((await statusOf(id)).status).toBe('approving')
+    } finally {
+      await getPool().query(`DELETE FROM public.salary_absence_days WHERE id = $1`, [day])
+    }
+  })
+
+  it('a claim that never took over is not rejected, even lapsed, and the table refuses it directly too', async () => {
+    const id = await freshRequest()
+    await runAsServiceRole((client) => decide(client, { request: id, actor: seed.member, action: 'claim' }))
+    await lapseClaim(id)
+    const outcome = await runAsServiceRole(async (client) => ({
+      reject: await expectRefused(client, rejectSql, [seed.companyId, id, seed.owner]),
+      direct: await expectRefused(
+        client,
+        `UPDATE public.employee_absence_requests SET status = 'rejected', decided_by = $2 WHERE id = $1`,
+        [id, seed.owner],
+      ),
+    }))
+    expect(outcome.reject).toMatch(/EMPLOYEE_ABSENCE_REQUEST_IN_PROGRESS/)
+    expect(outcome.direct).toMatch(/EMPLOYEE_ABSENCE_REQUEST_DECIDED/)
+    expect((await statusOf(id)).status).toBe('approving')
+  })
+
   it('refuses a person who does not write in the company, another company and a direct caller', async () => {
     const id = await freshRequest()
     const outcome = await runAsServiceRole(async (client) => [
