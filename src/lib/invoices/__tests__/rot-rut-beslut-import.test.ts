@@ -388,6 +388,94 @@ describe('importRotRutBeslutFile', () => {
 
       expect(result.ok && result.results[0]).toMatchObject({ status: 'imported', decided_total: 7500, rejected: false })
     })
+
+    it('reads that partial approval the same way when the file repeats its beslut', async () => {
+      enqueue(ORG_SETTINGS)
+      enqueue({ data: [makeRequestRow({ name: 'GT 2026-11-23', requested_total: 17500 })] })
+      enqueue({ data: [makeItemRow({ requested_amount: 17500 })] })
+      enqueue({ data: null }) // apply_rot_rut_beslut rpc
+
+      const partial = {
+        namn: 'GT 2026-11-23',
+        referensnummer: '20260000302-01',
+        arenden: [
+          { personnummer: PNR, fakturanummer: '96458', godkantBelopp: 7500 },
+          { personnummer: PNR, fakturanummer: '96458', godkantBelopp: 0 },
+        ],
+      }
+      const result = await importRotRutBeslutFile(db, 'company-1', makeFile({ beslut: [partial, { ...partial }] }))
+
+      expect(result.ok && result.results[0]).toMatchObject({ status: 'imported', decided_total: 7500 })
+      expect(result.ok && result.results[1]).toMatchObject({ status: 'already_imported', request_id: REQUEST_ID })
+    })
+
+    it('reports an avslag already recorded as already imported, beside an approval of a later begäran', async () => {
+      // The invoice was refused in one begäran and approved when requested
+      // again; the export holds both, and the avslag was imported before.
+      const LATER_ID = '33333333-3333-4333-8333-333333333333'
+      enqueue(ORG_SETTINGS)
+      enqueue({
+        data: [
+          makeRequestRow({
+            status: 'rejected',
+            skv_referensnummer: '20260000190',
+            decided_at: '2026-08-01T00:00:00Z',
+            decided_total: 0,
+          }),
+          makeRequestRow({ id: LATER_ID, name: 'ROT 2026-09-01' }),
+        ],
+      })
+      enqueue({ data: [makeItemRow({ id: 'item-later' })] }) // items of the later request
+      enqueue({ data: null }) // apply_rot_rut_beslut rpc
+
+      const result = await importRotRutBeslutFile(
+        db,
+        'company-1',
+        makeFile({
+          beslut: [
+            {
+              namn: 'ROT 2026-07-02',
+              referensnummer: '20260000190',
+              arenden: [{ personnummer: PNR, fakturanummer: '96458', godkantBelopp: 0 }],
+            },
+            {
+              namn: 'ROT 2026-09-01',
+              referensnummer: '20260000191-01',
+              arenden: [{ personnummer: PNR, fakturanummer: '96458', godkantBelopp: 2000 }],
+            },
+          ],
+        }),
+      )
+
+      expect(result.ok && result.results[0]).toMatchObject({ status: 'already_imported', request_id: REQUEST_ID })
+      expect(result.ok && result.results[1]).toMatchObject({ status: 'imported', request_id: LATER_ID, decided_total: 2000 })
+    })
+
+    it('never rejects by personnummer an ärende without fakturanummer whose buyer the file approves', async () => {
+      enqueue(ORG_SETTINGS)
+      enqueue({ data: [makeRequestRow()] })
+      enqueue({ data: [makeItemRow()] })
+      enqueue({ data: null }) // apply_rot_rut_beslut rpc
+
+      const [approved] = SKV_EXAMPLE_EXPORT.beslut
+      const result = await importRotRutBeslutFile(
+        db,
+        'company-1',
+        makeFile({
+          beslut: [
+            approved,
+            {
+              namn: 'ROT 2026-07-02',
+              referensnummer: '20260000192',
+              arenden: [{ personnummer: PNR, fakturanummer: '', godkantBelopp: 0 }],
+            },
+          ],
+        }),
+      )
+
+      expect(result.ok && result.results[1]).toMatchObject({ status: 'error', referensnummer: '20260000192' })
+      expect(supabase.rpc).not.toHaveBeenCalled()
+    })
   })
 
   it('is idempotent: a request with the same referensnummer already decided reports already_imported', async () => {

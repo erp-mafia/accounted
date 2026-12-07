@@ -33,16 +33,16 @@ import { fileFakturaNr } from './rot-rut-file'
  *
  * A beslut applies all-or-nothing: if any ärende fails to match, nothing in
  * that beslut is written. Different beslut in the same file are independent,
- * with one exception: an ärende (buyer and invoice) that another beslut in
- * the file approves is never recorded at 0 kr. Skatteverket's example export
- * lists the same ärenden at 2000 kr under 20260000185-01 and at 0 kr under
- * 20260000185 (its schema reads the field as the begäran's referensnummer or
- * an utbetalningsreferens); read as an avslag, the 0-kr beslut would free the
- * invoices for a second begäran and open the reclaim from the buyer for
- * kronor the same file approves. Such a beslut records nothing and says
- * why. A beslut without ärenden
- * (Skatteverket's schema allows one) records nothing either: it is not an
- * avslag.
+ * with one exception: an ärende (buyer and invoice) that a beslut of another
+ * referensnummer in the file approves is never recorded at 0 kr.
+ * Skatteverket's example export lists the same ärenden at 2000 kr under
+ * 20260000185-01 and at 0 kr under 20260000185 (its schema reads the field
+ * as the begäran's referensnummer or an utbetalningsreferens); read as an
+ * avslag, the 0-kr beslut would free the invoices for a second begäran and
+ * open the reclaim from the buyer for kronor the same file approves. Such a
+ * beslut records nothing and says why, unless its referensnummer is already
+ * recorded. A beslut without ärenden (Skatteverket's schema allows one)
+ * records nothing either: it is not an avslag.
  *
  * Settlement is deliberately NOT booked here: recording the beslut and
  * booking the bank payout are separate acts (the payout may not have landed
@@ -120,10 +120,11 @@ export async function importRotRutBeslutFile(
   if (requestsError) return { ok: false, code: 'ROT_RUT_FILE_CREATE_FAILED' }
 
   const allRequests = (requests ?? []) as RequestRow[]
+  const approvals = approvalsIn(file.beslut)
   const results: RotRutBeslutOutcome[] = []
 
   for (const beslut of file.beslut) {
-    results.push(await applyBeslut(supabase, allRequests, beslut, file.beslut))
+    results.push(await applyBeslut(supabase, allRequests, beslut, approvals))
   }
 
   return {
@@ -136,12 +137,19 @@ export async function importRotRutBeslutFile(
 }
 
 type Beslut = RotRutBeslutFile['beslut'][number]
+type Arende = Beslut['arenden'][number]
+/**
+ * The referensnummer of the beslut in the file that approve an ärende, keyed
+ * by buyer and invoice number and by buyer alone (an ärende without
+ * fakturanummer is matched by the buyer, as matchArenden does).
+ */
+type Approvals = Map<string, Set<string>>
 
 async function applyBeslut(
   supabase: SupabaseClient,
   allRequests: RequestRow[],
   beslut: Beslut,
-  fileBeslut: readonly Beslut[]
+  approvals: Approvals
 ): Promise<RotRutBeslutOutcome> {
   const base = { namn: beslut.namn, referensnummer: beslut.referensnummer }
 
@@ -149,21 +157,6 @@ async function applyBeslut(
   // it would reject the request it names.
   if (beslut.arenden.length === 0) {
     return { ...base, status: 'error', error: 'Beslutet innehåller inga ärenden: inget har registrerats.' }
-  }
-
-  // The file contradicts itself on an ärende: 0 kr here, approved in another
-  // beslut. Not an avslag, never guessed.
-  const contradiction = zeroApprovedElsewhere(beslut, fileBeslut)
-  if (contradiction) {
-    const { arende, approvedUnder } = contradiction
-    return {
-      ...base,
-      status: 'error',
-      error:
-        `Ärendet (personnummer ...${arende.personnummer.slice(-4)}` +
-        `${arende.fakturanummer ? `, faktura ${arende.fakturanummer}` : ''}) ` +
-        `har 0 kr i beslutet men är godkänt under referensnummer ${approvedUnder} i samma fil. Inget har registrerats.`,
-    }
   }
 
   // 1. Resolve the request. Referensnummer wins (set by a previous import of
@@ -174,6 +167,21 @@ async function applyBeslut(
 
   if (request?.decided_at) {
     return { ...base, status: 'already_imported', request_id: request.id }
+  }
+
+  // The file contradicts itself on an ärende: 0 kr here, approved in another
+  // beslut. Not an avslag, never guessed.
+  const contradiction = zeroApprovedElsewhere(beslut, approvals)
+  if (contradiction) {
+    const { arende, approvedUnder } = contradiction
+    return {
+      ...base,
+      status: 'error',
+      error:
+        `Ärendet (personnummer ...${arende.personnummer.slice(-4)}` +
+        `${arende.fakturanummer ? `, faktura ${arende.fakturanummer}` : ''}) ` +
+        `har 0 kr i beslutet men är godkänt under referensnummer ${approvedUnder} i samma fil. Inget har registrerats.`,
+    }
   }
 
   let candidates: RequestRow[]
@@ -307,27 +315,44 @@ async function loadRequestItems(
   return { ok: true, items }
 }
 
+const byBuyer = (arende: Arende): string => JSON.stringify([arende.personnummer])
+const byInvoice = (arende: Arende): string => JSON.stringify([arende.personnummer, arende.fakturanummer])
+
+/** One pass over the file, so the check per beslut stays linear in its ärenden. */
+function approvalsIn(fileBeslut: readonly Beslut[]): Approvals {
+  const approvals: Approvals = new Map()
+  const add = (key: string, referensnummer: string) => {
+    const approvedUnder = approvals.get(key)
+    if (approvedUnder) approvedUnder.add(referensnummer)
+    else approvals.set(key, new Set([referensnummer]))
+  }
+  for (const beslut of fileBeslut) {
+    for (const arende of beslut.arenden) {
+      if (arende.godkantBelopp <= 0) continue
+      add(byBuyer(arende), beslut.referensnummer)
+      if (arende.fakturanummer) add(byInvoice(arende), beslut.referensnummer)
+    }
+  }
+  return approvals
+}
+
 /**
- * The first ärende the beslut gives 0 kr that another beslut in the file
- * approves (same buyer, same invoice), with that beslut's referensnummer.
- * Within one beslut a 0-kr ärende beside an approved one of the same invoice
- * is a partial approval (a grön teknik invoice with two installation types).
+ * The first ärende the beslut gives 0 kr that a beslut of another
+ * referensnummer in the file approves (same buyer, same invoice), with that
+ * referensnummer. Within one beslut, or a repeat of it, a 0-kr ärende beside
+ * an approved one of the same invoice is a partial approval (a grön teknik
+ * invoice with two installation types).
  */
 function zeroApprovedElsewhere(
   beslut: Beslut,
-  fileBeslut: readonly Beslut[]
-): { arende: Beslut['arenden'][number]; approvedUnder: string } | null {
+  approvals: Approvals
+): { arende: Arende; approvedUnder: string } | null {
   for (const arende of beslut.arenden) {
     if (arende.godkantBelopp !== 0) continue
-    for (const other of fileBeslut) {
-      if (other === beslut) continue
-      const approved = other.arenden.some(
-        (o) =>
-          o.godkantBelopp > 0 &&
-          o.personnummer === arende.personnummer &&
-          (o.fakturanummer ?? null) === (arende.fakturanummer ?? null)
-      )
-      if (approved) return { arende, approvedUnder: other.referensnummer }
+    const key = arende.fakturanummer ? byInvoice(arende) : byBuyer(arende)
+    // The referensnummer are distinct, so this looks at two of them at most.
+    for (const approvedUnder of approvals.get(key) ?? []) {
+      if (approvedUnder !== beslut.referensnummer) return { arende, approvedUnder }
     }
   }
   return null
