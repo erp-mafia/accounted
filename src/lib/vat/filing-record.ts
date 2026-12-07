@@ -120,7 +120,7 @@ export function vatFilingPeriodFromTaxPeriod(
  * written under December, so when the year it names ends in December (an
  * omläggning ends two räkenskapsår in one calendar year), it takes the last
  * of `brokenEndMonths`: the end months, other than December, of the
- * räkenskapsår that end in that calendar year.
+ * helårsmoms periods that end in that calendar year (helarsmomsPeriodOf).
  */
 export function vatFilingLabelFiscalYearEndMonth(
   taxPeriod: string,

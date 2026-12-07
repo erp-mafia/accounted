@@ -150,7 +150,7 @@ export async function setDeadlineCompletion(
     dryRun,
     protectConfirmed = false,
     tickRule,
-  }: { dryRun: boolean; protectConfirmed?: boolean; tickRule?: DeadlineTickRule },
+  }: { dryRun: boolean; protectConfirmed?: boolean; tickRule: DeadlineTickRule | null },
 ): Promise<OperationOutcome<DeadlineCompletion>> {
   const { supabase, companyId } = ctx
   const found = await findListedDeadline<Deadline>(ctx, input.deadlineId, DEADLINE_SELECT)

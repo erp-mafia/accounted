@@ -20,6 +20,7 @@ import {
   fiscalYearForDeadlines,
   fiscalYearsEndingIn,
   getVatDeadlineForPeriod,
+  helarsmomsPeriodOf,
   type FiscalPeriodRowForDeadlines,
   type VatDeadlineCalculationSettings,
 } from '@/lib/tax/deadline-config'
@@ -214,7 +215,7 @@ async function loadFilingSettings(
         taxPeriod,
         fiscalYearEndMonthIn(year, calendar),
         fiscalYearsEndingIn([year], calendar)
-          .map((fy) => fy.endMonth)
+          .map((fy) => helarsmomsPeriodOf(fy, calendar).endMonth)
           .filter((month) => month !== 12),
       ),
     fiscalYearStart: (year, endMonth) =>
