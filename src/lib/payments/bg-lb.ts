@@ -19,7 +19,7 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 /** A supplier payment in an LB file: to a bankgiro (TK14) or a PlusGironummer (TK54). */
 export interface BgLbSupplierPayment {
   payee: { type: 'bankgiro'; bankgiro: string } | { type: 'plusgiro'; plusgiro: string }
-  /** The OCR number, or the supplier's invoice number without a valid OCR: what the receiver matches the payment by. */
+  /** The OCR number, else a message (the reference the invoice states, else the supplier's invoice number): what the receiver matches the payment by. */
   reference: string
   /** Amount in SEK, above zero. */
   amount: number

@@ -21,6 +21,7 @@ vi.mock('@/lib/auth/require-write', () => ({
 // mergeWithDefaults is exercised for real; it just fills defaults on the input.
 import { GET, PUT } from '../route'
 import { requireWritePermission } from '@/lib/auth/require-write'
+import { ALL_KPI_IDS } from '@/lib/reports/kpi-definitions'
 
 const mockUser = { id: 'user-1', email: 'test@test.se' }
 
@@ -147,10 +148,12 @@ describe('PUT /api/kpi/preferences merge semantics', () => {
     return { supabase: { from: () => makeBuilder() }, upsertPayloads, upsertOptions }
   }
 
+  // Every save writes the complete kpiOrder, so a stored layout holds every
+  // KPI id; mergeWithDefaults appends only ids a stored order lacks.
   const stored = {
-    visibleKpis: ['kpi_a'],
-    kpiOrder: ['kpi_a', 'kpi_b'],
-    accountOverrides: { kpi_a: ['3001'] },
+    visibleKpis: ['netResult'],
+    kpiOrder: [...ALL_KPI_IDS].reverse(),
+    accountOverrides: { netResult: ['3001'] },
   }
 
   async function put(body: unknown, existing: unknown) {
@@ -172,14 +175,24 @@ describe('PUT /api/kpi/preferences merge semantics', () => {
   }
 
   it('keeps the stored visibleKpis and kpiOrder when only accountOverrides is sent', async () => {
-    const { res, value } = await put({ accountOverrides: { kpi_b: ['4010'] } }, stored)
+    const { res, value } = await put({ accountOverrides: { grossMargin: ['4010'] } }, stored)
     expect(res.status).toBe(200)
     expect(value).toEqual({
-      visibleKpis: ['kpi_a'],
-      kpiOrder: ['kpi_a', 'kpi_b'],
-      accountOverrides: { kpi_b: ['4010'] },
+      visibleKpis: stored.visibleKpis,
+      kpiOrder: stored.kpiOrder,
+      accountOverrides: { grossMargin: ['4010'] },
       showMonthlyTable: true,
     })
+  })
+
+  it('a sparse save on a layout stored before a KPI existed adds that KPI last, visible', async () => {
+    const before = {
+      ...stored,
+      kpiOrder: stored.kpiOrder.filter((id) => id !== 'outstandingPayables'),
+    }
+    const { value } = await put({ showMonthlyTable: false }, before)
+    expect(value?.kpiOrder).toEqual([...before.kpiOrder, 'outstandingPayables'])
+    expect(value?.visibleKpis).toEqual(['netResult', 'outstandingPayables'])
   })
 
   it('replaces every key when the dialog sends the complete object', async () => {
