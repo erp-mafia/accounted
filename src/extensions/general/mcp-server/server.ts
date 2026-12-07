@@ -346,6 +346,7 @@ import { loadSkillProvenance, skillBodyHash } from '@/lib/agent-skills/provenanc
 import { formatActorAttribution } from '@/lib/attribution/format-actor'
 import { creatorFields, resolvePersonNames } from '@/lib/attribution/person-names'
 import { loadCompanySkillRows, ownSkill } from '@/lib/agent-skills/company-skills'
+import { loadProfileKnowledge } from '@/lib/agent-skills/profile-knowledge'
 import { skillAppliesToCompany } from '@/lib/agent-skills/applicability'
 import { buildOwnSkill, buildOwnText, OWN_SKILL_COPY } from '@/lib/agent-skills/own-skill-body'
 import { conflictingVoucherClaims, loadDocumentClaims, loadDocumentClaimsAndWaitingLinks, sharedDocumentWarningFor } from '@/lib/receipt-hunt/document-claims'
@@ -9166,12 +9167,10 @@ export const tools: McpTool[] = [
       // like the blocks above: a failed read reports no address.
       const inboxAddressRead = resolveInboxAddress(supabase, companyId)
 
-      const [profileRes, remembered, userRes, companyRes, settingsRes, dimensionsRes, bankSyncRes] = await Promise.all([
-        supabase
-          .from('agent_profiles')
-          .select('horizontal_atoms, vertical_atoms, modifier_atoms')
-          .eq('company_id', companyId)
-          .maybeSingle(),
+      const [profile, remembered, userRes, companyRes, settingsRes, dimensionsRes, bankSyncRes] = await Promise.all([
+        // The profile's items with the company-form items its records call
+        // for (Fåmansbolag from the aktiebok). Throws when a read fails.
+        loadProfileKnowledge(supabase, companyId),
         // Every active fact, newest first (lib/agent-context/remembered-facts):
         // a company holds a handful, so a ranked top 30 only hid some. Throws
         // when the read fails, like the profile read.
@@ -9214,15 +9213,6 @@ export const tools: McpTool[] = [
           .maybeSingle(),
       ])
 
-      if (profileRes.error) throw new Error(`Failed to load agent profile: ${profileRes.error.message}`)
-
-      const profile = profileRes.data as
-        | {
-            horizontal_atoms: string[] | null
-            vertical_atoms: string[] | null
-            modifier_atoms: string[] | null
-          }
-        | null
       const lastSyncedAt = lastSessionSync(remembered.facts)
 
       // profiles read is best-effort: ignore userRes.error so a missing name
@@ -9348,9 +9338,9 @@ export const tools: McpTool[] = [
 
       const companySkills = await loadCompanySkillRows(supabase, companyId)
       const atomIds = [...new Set([
-        ...(profile?.horizontal_atoms ?? []),
-        ...(profile?.vertical_atoms ?? []),
-        ...(profile?.modifier_atoms ?? []),
+        ...profile.horizontal_atoms,
+        ...profile.vertical_atoms,
+        ...profile.modifier_atoms,
         ...companySkills.flatMap((row) => row.atom_id ? [row.atom_id] : []),
       ])]
 

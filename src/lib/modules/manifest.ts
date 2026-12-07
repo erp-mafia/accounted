@@ -699,7 +699,8 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     summary: 'The in-product AI assistant: chat, categorization reads, the ledger context it reasons over and its skills.',
     dependsOn: [],
     layer: 'surface',
-    uses: ['bank-feed', 'deadlines', 'inbox', 'transactions'],
+    // capital: the aktiebok's fåmansföretag reading turns the Fåmansbolag knowledge on (agent-skills/profile-knowledge).
+    uses: ['bank-feed', 'capital', 'deadlines', 'inbox', 'transactions'],
     libFolders: ['agent', 'agent-context', 'agent-panel', 'agent-skills', 'ai-handoff', 'context-graph'],
     operationPrefixes: [],
     v1Segments: [],

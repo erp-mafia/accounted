@@ -18,6 +18,7 @@ import { createServiceClient } from '@/lib/supabase/server'
 import { chunk } from '@/lib/utils'
 import { packFitsForm, type KnowledgeOption } from '@/lib/agent-skills/knowledge-choices'
 import { catalogueKnowledge, chosenKnowledge, isActiveKnowledge } from '@/lib/agent-skills/knowledge-list'
+import { loadProfileKnowledge } from '@/lib/agent-skills/profile-knowledge'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { agentCards, tallyWork, type CardConnection, type StagerRef } from './agent-cards'
 
@@ -711,11 +712,10 @@ async function loadKnowledge(supabase: SupabaseClient, companyId: string): Promi
   const [company, registry, profile] = await Promise.all([
     supabase.from('companies').select('entity_type, team_id').eq('id', companyId).maybeSingle(),
     supabase.from('agent_atom_registry').select('id, tier').eq('is_active', true).eq('mcp_exposed', true).is('parent_atom_id', null).order('tier').order('id'),
-    supabase.from('agent_profiles').select('vertical_atoms, modifier_atoms').eq('company_id', companyId).maybeSingle(),
+    loadProfileKnowledge(supabase, companyId),
   ])
   if (company.error) failed('company', company.error)
   if (registry.error) failed('knowledge registry', registry.error)
-  if (profile.error) failed('agent profile', profile.error)
   const own = company.data as { entity_type: string | null; team_id: string | null } | null
   const [entityType, installed] = await Promise.all([
     // The form the row carries, read by the form's own rule; it reads the row itself only when the row here names none.
@@ -723,7 +723,7 @@ async function loadKnowledge(supabase: SupabaseClient, companyId: string): Promi
     installedItems(supabase, companyId, own?.team_id ?? null),
   ])
   const list = ((registry.data ?? []) as Array<{ id: string; tier: KnowledgeOption['tier'] }>).filter((item) => packFitsForm(item.id, entityType))
-  const chosen = chosenKnowledge(profile.data as { vertical_atoms: string[] | null; modifier_atoms: string[] | null } | null, installed)
+  const chosen = chosenKnowledge(profile, installed)
   const active = catalogueKnowledge(list)
     .filter((item) => isActiveKnowledge(item.tier, item.id, chosen))
     .map((item) => item.id)

@@ -73,7 +73,14 @@ vi.mock('@/lib/digital-mailboxes/providers', () => ({
 }))
 
 import { loadKnowledgeOptions } from '@/lib/agent-skills/knowledge-choices'
+import { aktiebokSuggestsFamansforetag } from '@/lib/bolaget/capital/famans'
 import { limitNotConnected, loadAgentActivity, loadAgentCards, loadAgentPicture, type AgentPicturePorts, type PictureSource, type PictureSourceGroup } from '../agent-picture'
+
+// The aktiebok's fåmansföretag reading has its own tests (profile-knowledge); here every register is empty.
+vi.mock('@/lib/bolaget/capital/famans', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bolaget/capital/famans')>()),
+  aktiebokSuggestsFamansforetag: vi.fn(async () => false),
+}))
 
 const ALL_EXTENSIONS = ['enable-banking', 'skatteverket', 'tic', 'invoice-inbox', 'whatsapp-inbox', 'mail', 'stripe', 'shopify', 'woocommerce', 'zettle']
 
@@ -561,7 +568,7 @@ describe('loadAgentPicture: the company', () => {
       items: 3,
       active: ['horizontal/swedish-vat', 'horizontal/swedish-payroll', 'vertical/konsult-it'],
     })
-    expect(calls.find((c) => c.table === 'agent_profiles')!.ops.find((op) => op.method === 'select')!.args[0]).toBe('vertical_atoms, modifier_atoms')
+    expect(calls.find((c) => c.table === 'agent_profiles')!.ops.find((op) => op.method === 'select')!.args[0]).toBe('horizontal_atoms, vertical_atoms, modifier_atoms')
   })
 
   it('counts a company-form item the profile names and an item the company installed', async () => {
@@ -572,6 +579,17 @@ describe('loadAgentPicture: the company', () => {
       items: 4,
       active: ['horizontal/swedish-vat', 'horizontal/swedish-payroll', 'modifier/holding-ab', 'vertical/e-handel'],
     })
+  })
+
+  it('counts Fåmansbolag as active when the aktiebok shows a fåmansföretag, with no profile row', async () => {
+    vi.mocked(aktiebokSuggestsFamansforetag).mockResolvedValueOnce(true)
+    const agent_atom_registry = { data: [...REGISTRY, registryRow('modifier/single-shareholder-ab-fmb', 'modifier')] }
+    const picture = await loadAgentPicture(fakeSupabase(tables({ agent_profiles: { data: null }, agent_atom_registry })).client, COMPANY, USER, ports(), NOW)
+    expect(picture.company.knowledge).toEqual({
+      items: 3,
+      active: ['horizontal/swedish-vat', 'horizontal/swedish-payroll', 'modifier/single-shareholder-ab-fmb'],
+    })
+    expect(aktiebokSuggestsFamansforetag).toHaveBeenCalledWith(expect.anything(), COMPANY)
   })
 
   it('counts the general items alone for a company with no profile', async () => {

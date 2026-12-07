@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateQuery } from '@/lib/api/validate'
+import { loadProfileKnowledge } from '@/lib/agent-skills/profile-knowledge'
 
 // GET /api/agent/skills
 //
@@ -83,14 +84,10 @@ export const GET = withRouteContext('agent.skills.list', async (request, ctx) =>
     .order('title', { ascending: true })
   if (error) throw error
 
-  const { data: profile } = await supabase
-    .from('agent_profiles')
-    .select('vertical_atoms, modifier_atoms')
-    .eq('company_id', companyId)
-    .maybeSingle()
+  const profile = await loadProfileKnowledge(supabase, companyId)
 
-  const verticalActive = new Set((profile?.vertical_atoms as string[] | null) ?? [])
-  const modifierActive = new Set((profile?.modifier_atoms as string[] | null) ?? [])
+  const verticalActive = new Set(profile.vertical_atoms)
+  const modifierActive = new Set(profile.modifier_atoms)
 
   const result: AtomMeta[] = (atoms ?? []).map((a) => {
     const tier = a.tier as AtomMeta['tier']
