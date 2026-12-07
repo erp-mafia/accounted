@@ -62,11 +62,11 @@ export const LEGAL_DOCUMENTS: Record<LegalDocumentKey, LegalDocument> = {
     path: '/dpa',
     // Point 2 lists showing the bookkeeping to the customer's users in other
     // interfaces the provider runs, which read it through the API with the
-    // user's own key and only hold it briefly in memory (2026-11-30).
+    // user's own key and only hold it briefly in memory (2026-12-07).
     // Point 13 now matches terms v2 9.3 (18 months of export, then sealed and
     // released on written request). The acceptance version stays: the customer still reaches the records for the
     // whole archiving period, so nothing is taken away.
-    updatedAt: '2026-11-30',
+    updatedAt: '2026-12-07',
     acceptanceVersion: '2026-10-21',
   },
   // Part of the DPA (its point 6), kept on its own page so it can change
