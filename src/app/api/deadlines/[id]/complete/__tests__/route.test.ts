@@ -141,6 +141,31 @@ describe('POST /api/deadlines/[id]/complete', () => {
     expect(captured.update?.completed_at).toBeTruthy()
   })
 
+  it('answers 400 with a Swedish message for a moms deadline whose period has not ended, and writes nothing', async () => {
+    // A ticked moms deadline is the period's filing record, filed the day of the tick.
+    const captured: Captured = {}
+    auth(
+      createCapturingSupabase(
+        [
+          { data: { id: DEADLINE_ID, is_completed: false, tax_deadline_type: 'moms_quarterly', tax_period: '2099-Q4' } },
+          { data: { fiscal_year_start_month: 1, moms_period: 'quarterly' } },
+          { data: [] },
+        ],
+        captured,
+      ),
+    )
+    const { status, body } = await parseJsonResponse<{ error: { code: string; message: string } }>(
+      await POST(
+        createMockRequest('/x', { method: 'POST', body: { is_completed: true } }),
+        idParams,
+      ),
+    )
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('VAT_FILING_PERIOD_NOT_ENDED')
+    expect(body.error.message).toBe('Perioden har inte avslutats än och kan inte markeras som inlämnad.')
+    expect(captured.update).toBeUndefined()
+  })
+
   it('undoes a completed deadline and clears completed_at', async () => {
     const captured: Captured = {}
     auth(

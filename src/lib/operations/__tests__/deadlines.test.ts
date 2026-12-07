@@ -3,12 +3,13 @@
  * a moms or AGI deadline, by recording the filing; every other deadline was a
  * tick in the dashboard, and no read listed them. The rule itself is tested
  * in lib/deadlines/__tests__/completion.test.ts; here the contract of the two
- * doors and what they hand an agent.
+ * doors and what they hand an agent, and the moms deadline rule
+ * completeDeadline hands in for every door.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import { createLogger } from '@/lib/logger'
-import { deadlinesComplete, deadlinesCreate, deadlinesDelete, deadlinesList } from '../deadlines'
+import { completeDeadline, deadlinesComplete, deadlinesCreate, deadlinesDelete, deadlinesList } from '../deadlines'
 import type { OperationContext } from '../types'
 
 const COMPANY_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -154,6 +155,135 @@ describe('deadlines.complete: run', () => {
 
     expect(outcome).toMatchObject({ ok: false, code: 'DEADLINE_CONFIRMED_BY_SKATTEVERKET' })
     expect(findCall('deadlines', 'update')).toBeUndefined()
+  })
+})
+
+// A ticked moms deadline is the period's filing record, dated the day of the
+// tick (lib/vat/filing-record-store.ts listVatFilings). Ticking one off before
+// its period ended recorded a declaration filed before the period was over,
+// and every verifikat dated in the period then warned that it changed a filed
+// declaration.
+describe('completeDeadline: a moms deadline, the filing record once ticked off', () => {
+  const settings = {
+    entity_type: 'aktiebolag',
+    fiscal_year_start_month: 1,
+    vat_taxable_base_over_40m: false,
+    vat_has_eu_trade: false,
+    vat_filing_method: null,
+    moms_period: 'quarterly',
+  }
+  const moms = (overrides: Record<string, unknown> = {}) => ({
+    ...OPEN_ROW,
+    title: 'Momsdeklaration Q4 2026',
+    due_date: '2027-02-12',
+    deadline_type: 'tax',
+    tax_deadline_type: 'moms_quarterly',
+    tax_period: '2026-Q4',
+    source: 'system',
+    ...overrides,
+  })
+
+  it('is refused before its period has ended, on the dry run too, and nothing is written', async () => {
+    // Today is 2026-11-13: Q4 2026 runs to 2026-12-31.
+    for (const dryRun of [true, false]) {
+      const { ctx, enqueueMany, findCall } = setup()
+      enqueueMany([{ data: moms() }, { data: settings }, { data: [] }])
+
+      const outcome = await completeDeadline(ctx, { deadlineId: DEADLINE_ID, isCompleted: true }, { dryRun })
+
+      expect(outcome).toEqual({
+        ok: false,
+        code: 'VAT_FILING_PERIOD_NOT_ENDED',
+        details: { deadline_id: DEADLINE_ID, tax_period: '2026-Q4' },
+      })
+      expect(findCall('deadlines', 'update')).toBeUndefined()
+    }
+  })
+
+  it('is refused through the agent tool too', async () => {
+    const { ctx, enqueueMany, findCall } = setup()
+    enqueueMany([{ data: moms() }, { data: settings }, { data: [] }])
+
+    const outcome = await deadlinesComplete.run(ctx, { deadline_id: DEADLINE_ID, is_completed: true }, { dryRun: true })
+
+    expect(outcome).toMatchObject({ ok: false, code: 'VAT_FILING_PERIOD_NOT_ENDED' })
+    expect(deadlinesComplete.errorCodes).toContain('VAT_FILING_PERIOD_NOT_ENDED')
+    expect(findCall('deadlines', 'update')).toBeUndefined()
+  })
+
+  it("is refused on the period's last day, and ticked off the day after", async () => {
+    for (const [now, ok] of [
+      ['2026-12-31T12:00:00Z', false],
+      ['2027-01-01T12:00:00Z', true],
+    ] as const) {
+      vi.setSystemTime(new Date(now))
+      const { ctx, enqueueMany } = setup()
+      enqueueMany([
+        { data: moms() },
+        { data: settings },
+        { data: [] },
+        { data: moms({ is_completed: true, completed_at: now }) },
+      ])
+
+      const outcome = await completeDeadline(ctx, { deadlineId: DEADLINE_ID, isCompleted: true }, { dryRun: false })
+
+      expect(outcome.ok).toBe(ok)
+    }
+  })
+
+  it('is ticked off once its period has ended', async () => {
+    const q3 = moms({ title: 'Momsdeklaration Q3 2026', due_date: '2026-11-12', tax_period: '2026-Q3' })
+    const { ctx, enqueueMany, findCall } = setup()
+    enqueueMany([
+      { data: q3 },
+      { data: settings },
+      { data: [] },
+      { data: { ...q3, is_completed: true, completed_at: '2026-11-13T10:00:00.000Z' } },
+    ])
+
+    const outcome = await completeDeadline(ctx, { deadlineId: DEADLINE_ID, isCompleted: true }, { dryRun: false })
+
+    expect(outcome).toMatchObject({ ok: true, data: { changed: true } })
+    expect(findCall('deadlines', 'update')).toEqual([{ is_completed: true, completed_at: '2026-11-13T10:00:00.000Z' }])
+  })
+
+  it("places a helårsmoms period on the company's own räkenskapsår", async () => {
+    // Räkenskapsår July-June: 2025/2026 ended 2026-06-30, 2026/2027 runs to 2027-06-30.
+    const broken = { ...settings, fiscal_year_start_month: 7, moms_period: 'yearly' }
+    for (const [label, ok] of [
+      ['2025/2026', true],
+      ['2026/2027', false],
+    ] as const) {
+      const yearly = moms({ title: `Momsdeklaration ${label}`, tax_deadline_type: 'moms_yearly', tax_period: label })
+      const { ctx, enqueueMany } = setup()
+      enqueueMany([{ data: yearly }, { data: broken }, { data: [] }, { data: { ...yearly, is_completed: true } }])
+
+      const outcome = await completeDeadline(ctx, { deadlineId: DEADLINE_ID, isCompleted: true }, { dryRun: false })
+
+      expect(outcome.ok).toBe(ok)
+    }
+  })
+
+  it('is put back whatever its period, without reading the VAT settings', async () => {
+    const { ctx, enqueueMany, findCall, findCalls } = setup()
+    enqueueMany([{ data: moms({ is_completed: true, completed_at: '2026-10-29T18:01:00.000Z' }) }, { data: moms() }])
+
+    const outcome = await completeDeadline(ctx, { deadlineId: DEADLINE_ID, isCompleted: false }, { dryRun: false })
+
+    expect(outcome).toMatchObject({ ok: true, data: { changed: true } })
+    expect(findCall('deadlines', 'update')).toEqual([{ is_completed: false, completed_at: null }])
+    expect(findCalls('company_settings', 'select')).toEqual([])
+  })
+
+  it('never refuses a deadline that is not a moms period', async () => {
+    const agi = { ...OPEN_ROW, deadline_type: 'tax', tax_deadline_type: 'agi_monthly', tax_period: '2026-12' }
+    const { ctx, enqueueMany, findCalls } = setup()
+    enqueueMany([{ data: agi }, { data: { ...agi, is_completed: true } }])
+
+    const outcome = await completeDeadline(ctx, { deadlineId: DEADLINE_ID, isCompleted: true }, { dryRun: false })
+
+    expect(outcome).toMatchObject({ ok: true, data: { changed: true } })
+    expect(findCalls('company_settings', 'select')).toEqual([])
   })
 })
 

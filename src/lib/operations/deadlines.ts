@@ -5,10 +5,11 @@
  * (vat-filings.mark, agi-filings.mark); every other deadline was a tick in
  * the dashboard only, and no read listed them.
  *
- * Thin wrappers over lib/deadlines/completion.ts, the service the dashboard
- * route (POST /api/deadlines/:id/complete) runs too, so the rule is the same
- * on every door. A deadline is a reminder: no verifikat, period or filing is
- * touched, and nothing is sent anywhere.
+ * Thin wrappers over lib/deadlines/completion.ts. The dashboard route
+ * (POST /api/deadlines/:id/complete) ticks through completeDeadline below
+ * too, so the rule is the same on every door. No verifikat or period is
+ * touched and nothing is sent anywhere, but a ticked moms deadline is the
+ * period's filing record (lib/vat/filing-record-store.ts).
  *
  * Both doors: the MCP tools (the tick stages for approval) and v1
  * (GET /deadlines, POST /deadlines/{id}/complete). Removing a deadline
@@ -25,11 +26,13 @@ import {
   listDeadlines,
   setDeadlineCompletion,
   summarizeDeadline,
+  type DeadlineCompletion,
 } from '@/lib/deadlines/completion'
 import { removeDeadline } from '@/lib/deadlines/removal'
 import { createDeadline } from '@/lib/deadlines/creation'
+import { vatDeadlineTickProblem } from '@/lib/vat/filing-record-store'
 import { DeadlinePrioritySchema, DeadlineTypeSchema } from '@/lib/api/schemas'
-import { defineOperation } from './types'
+import { defineOperation, type OperationContext, type OperationOutcome } from './types'
 import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
@@ -108,6 +111,24 @@ export const deadlinesList = defineOperation({
   run: (ctx, input) => listDeadlines(ctx, input),
 })
 
+/**
+ * Ticks a deadline off or puts it back: the one way every door does it.
+ * A ticked moms deadline is the period's filing record, filed the day of
+ * the tick, so the tick holds the VAT block's date rule
+ * (vatDeadlineTickProblem): a declaration is filed after its period ends.
+ * The deadlines block cannot ask it itself (vat depends on deadlines).
+ */
+export function completeDeadline(
+  ctx: Pick<OperationContext, 'supabase' | 'companyId'>,
+  input: { deadlineId: string; isCompleted?: boolean },
+  options: { dryRun: boolean; protectConfirmed?: boolean },
+): Promise<OperationOutcome<DeadlineCompletion>> {
+  return setDeadlineCompletion(ctx, input, {
+    ...options,
+    tickRule: (deadline) => vatDeadlineTickProblem(ctx.supabase, ctx.companyId, deadline),
+  })
+}
+
 export const deadlinesComplete = defineOperation({
   id: 'deadlines.complete',
   kind: 'write',
@@ -118,13 +139,14 @@ export const deadlinesComplete = defineOperation({
   docs: {
     summary: 'Tick a deadline off, or put it back on the list.',
     description:
-      'Sets one deadline completed (is_completed true) or open again (false), as the checkbox under Deadlines in the app does. Only the tick changes: no verifikat, period or filing is touched and nothing is sent to Skatteverket. Asking for the state the deadline already has changes nothing (changed false). Dry-runnable.',
+      'Sets one deadline completed (is_completed true) or open again (false), as the checkbox under Deadlines in the app does. Only the tick changes: no verifikat or period is touched and nothing is sent to Skatteverket. A ticked moms deadline is the filing record of its period, filed the day of the tick, so it can be ticked off only once its period has ended. Asking for the state the deadline already has changes nothing (changed false). Dry-runnable.',
     useWhen: 'The work a deadline stands for is done (or was ticked off by mistake) and it should leave (or return to) the open list.',
     doNotUseFor:
       'A moms or AGI filing made outside Accounted: record the filing instead (moms: POST /reports/vat-declaration/filings or gnubok_mark_vat_period_filed; AGI: gnubok_mark_agi_period_filed), which completes the deadline with the filing date. A deadline for an obligation the company does not have: remove it (gnubok_delete_deadline).',
     pitfalls: [
       'DEADLINE_NOT_FOUND for an id that is not one of the company\'s listed deadlines (GET /deadlines, gnubok_list_deadlines), including one the company removed.',
       'DEADLINE_CONFIRMED_BY_SKATTEVERKET when is_completed false targets a deadline whose filing Skatteverket confirmed through the connection.',
+      'VAT_FILING_PERIOD_NOT_ENDED when is_completed true targets a moms deadline whose period has not ended yet.',
     ],
     example: {
       request: { deadline_id: EXAMPLE_DEADLINE.deadline_id, is_completed: true },
@@ -147,7 +169,7 @@ export const deadlinesComplete = defineOperation({
     deadline: DeadlineSchema,
     changed: z.boolean().describe('False when the deadline already had the requested state.'),
   }),
-  errorCodes: ['DEADLINE_NOT_FOUND', 'DEADLINE_CONFIRMED_BY_SKATTEVERKET'],
+  errorCodes: ['DEADLINE_NOT_FOUND', 'DEADLINE_CONFIRMED_BY_SKATTEVERKET', 'VAT_FILING_PERIOD_NOT_ENDED'],
   http: {
     method: 'POST',
     path: '/api/v1/companies/:companyId/deadlines/:id/complete',
@@ -169,7 +191,7 @@ export const deadlinesComplete = defineOperation({
     },
   },
   run: async (ctx, { deadline_id, is_completed }, { dryRun }) => {
-    const outcome = await setDeadlineCompletion(
+    const outcome = await completeDeadline(
       ctx,
       { deadlineId: deadline_id, isCompleted: is_completed },
       { dryRun, protectConfirmed: true },
