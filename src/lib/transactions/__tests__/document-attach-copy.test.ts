@@ -83,7 +83,9 @@ function books(
   const rowEntry = options.rowEntry ?? null
   const statuses = [...(options.statuses ?? [])]
   const bookedOn = rowEntry ?? options.voucherEntry ?? options.paymentEntry ?? null
-  return createTableMockSupabase({
+  /** Every write to document_attachments, each as the calls on its own chain. */
+  const documentWrites: Chain[] = []
+  const mock = createTableMockSupabase({
     transactions: (chain: Chain) => {
       if (has(chain, 'update')) return options.pinFails ? { data: null, error: { message: 'write failed' } } : { data: { journal_entry_id: rowEntry } }
       // Which other rows pin the document: the source on `pinnedOn`, the copy on none.
@@ -93,6 +95,7 @@ function books(
       return { data: { ...TX_ROW, journal_entry_id: rowEntry, document_id: options.rowDocument ?? null } }
     },
     document_attachments: (chain: Chain) => {
+      if (has(chain, 'update')) documentWrites.push([...chain])
       if (has(chain, 'update')) return options.readingWriteFails ? { data: null, error: { message: 'write failed' } } : { data: null }
       const id = eqArg(chain, 'id')
       if (id === DOC) {
@@ -138,6 +141,7 @@ function books(
       return { data: bookedOn ? [{ id: bookedOn, fiscal_period: { is_closed: options.locked === true, locked_at: null } }] : [] }
     },
   })
+  return { ...mock, documentWrites }
 }
 
 const ctxOf = (supabase: unknown) =>
@@ -449,28 +453,34 @@ describe('attachDocumentToTransaction with copy', () => {
   })
 
   it('gives an unbooked row\'s copy the source\'s reading as it is now, which categorizing checks the seller\'s VAT on', async () => {
-    const { supabase, findCalls } = books({ pinnedOn: [OTHER], reading: READING })
+    const { supabase, documentWrites } = books({ pinnedOn: [OTHER], reading: READING })
     const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
 
     expect(result).toMatchObject({ ok: true, data: { document_id: COPY, copy_of_document_id: DOC } })
-    expect(findCalls('document_attachments', 'update')).toEqual([[{
-      extracted_data: READING, extracted_at: '2026-12-01T10:00:00Z', extraction_model: 'model-1', model_reading: null,
-    }]])
-    expect(findCalls('document_attachments', 'eq')).toContainEqual(['id', COPY])
-    // Only ever read from its source, so a retry brings a corrected reading
-    // along, but only while the copy is on no verifikat: a row booked
-    // meanwhile keeps the reading its verifikat was booked with.
-    expect(findCalls('document_attachments', 'is')).toEqual([['journal_entry_id', null]])
+    // One write, to the copy and not its source. Only ever read from its
+    // source, so a retry brings a corrected reading along, but only while the
+    // copy is on no verifikat: a row booked meanwhile keeps the reading its
+    // verifikat was booked with.
+    expect(documentWrites).toEqual([[
+      { method: 'update', args: [{ extracted_data: READING, extracted_at: '2026-12-01T10:00:00Z', extraction_model: 'model-1', model_reading: null }] },
+      { method: 'eq', args: ['id', COPY] },
+      { method: 'eq', args: ['company_id', 'company-1'] },
+      { method: 'is', args: ['journal_entry_id', null] },
+    ]])
   })
 
   it('gives a booked row\'s copy the source\'s reading only when it reads nothing, for a categorize after a storno', async () => {
-    const { supabase, findCalls } = books({ docEntry: HELD_BY, rowEntry: ROW_ENTRY, reading: READING })
+    const { supabase, documentWrites } = books({ docEntry: HELD_BY, rowEntry: ROW_ENTRY, reading: READING })
     const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
 
     expect(result).toMatchObject({ ok: true, data: { document_id: COPY, journal_entry_id: ROW_ENTRY } })
-    expect(findCalls('document_attachments', 'update')).toEqual([[expect.objectContaining({ extracted_data: READING })]])
     // A document of these bytes already on the verifikat keeps its own reading.
-    expect(findCalls('document_attachments', 'is')).toContainEqual(['extracted_data', null])
+    expect(documentWrites).toEqual([[
+      { method: 'update', args: [expect.objectContaining({ extracted_data: READING })] },
+      { method: 'eq', args: ['id', COPY] },
+      { method: 'eq', args: ['company_id', 'company-1'] },
+      { method: 'is', args: ['extracted_data', null] },
+    ]])
   })
 
   it('gives the copy a correction its source\'s inbox item holds and the document never took, the model\'s reading kept beside it', async () => {
