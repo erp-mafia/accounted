@@ -71,3 +71,19 @@ export interface KycSummary {
   risk_level: KycRiskLevel
   pep: boolean
 }
+
+/**
+ * A company the byrå team made kundkännedom of that is no longer one of its
+ * live clients, for Tidigare klienter: it moved off the team or its owner
+ * deleted it. The records stay readable for the team's owners and admins
+ * (5 kap. 3 §).
+ */
+export interface FormerKycClient {
+  companyId: string
+  name: string
+  orgNumber: string | null
+  /** How the relationship ended: the company left the team, which keeps no date, or its owner deleted it on `on`, the day in Sweden (YYYY-MM-DD). */
+  ended: { kind: 'left' } | { kind: 'deleted'; on: string }
+  /** The team's record in force (the newest). */
+  kyc: KycSummary
+}

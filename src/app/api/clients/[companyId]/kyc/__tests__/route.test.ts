@@ -121,6 +121,46 @@ describe('/api/clients/:companyId/kyc', () => {
     expect(session.findCall('byra_client_kyc', 'insert')).toBeUndefined()
   })
 
+  it("reads a former client's records, read-only, for the team's owner and admin", async () => {
+    for (const role of ['owner', 'admin'] as const) {
+      session.reset()
+      seed()
+      // Left the team or deleted: not among the live clients, and no longer writable.
+      session.setTable('companies', { data: null })
+      session.setTable('rpc:byra_task_clients', { data: [] })
+      mocks.membership.mockResolvedValue({ teamId: 'team-1', teamName: 'Byrån', role })
+      const { status, body } = await parseJsonResponse<DataBody>(await GET(request('GET'), params()))
+      expect(status, role).toBe(200)
+      expect(body.data.can_write).toBe(false)
+      expect(body.data.records.map((r) => r.id)).toEqual(['kyc-2'])
+      expect(body.data.records[0]?.beneficial_owners?.names).toEqual(['Anna Ägare'])
+      // Whether the caller reads a record of the team about it, asked on their own session.
+      expect(session.findCall('byra_client_kyc', 'limit')).toEqual([1])
+      expect(session.findCalls('byra_client_kyc', 'eq')).toEqual(expect.arrayContaining([['team_id', 'team-1'], ['company_id', CLIENT]]))
+    }
+  })
+
+  it('answers 404 for a former client to a plain member, to an admin without a record of it, and to a new record', async () => {
+    session.setTable('companies', { data: null })
+    let res = await parseJsonResponse<ErrorBody>(await GET(request('GET'), params()))
+    expect(res.status).toBe(404)
+    expect(session.findCall('byra_client_kyc', 'select')).toBeUndefined()
+
+    mocks.membership.mockResolvedValue({ teamId: 'team-1', teamName: 'Byrån', role: 'admin' })
+    seed({ records: [] })
+    session.setTable('companies', { data: null })
+    res = await parseJsonResponse<ErrorBody>(await GET(request('GET'), params()))
+    expect(res.status).toBe(404)
+    expect(res.body.error.code).toBe('NOT_FOUND')
+
+    seed()
+    session.setTable('companies', { data: null })
+    mocks.membership.mockResolvedValue({ teamId: 'team-1', teamName: 'Byrån', role: 'owner' })
+    res = await parseJsonResponse<ErrorBody>(await POST(request('POST', VALID), params()))
+    expect(res.status).toBe(404)
+    expect(session.findCall('byra_client_kyc', 'insert')).toBeUndefined()
+  })
+
   it('reads the records newest first with the assessment each links to, its author, and the assessment now', async () => {
     const { status, body } = await parseJsonResponse<DataBody>(await GET(request('GET'), params()))
     expect(status).toBe(200)

@@ -12,7 +12,7 @@ import { readTeamSubscription } from '@/lib/stripe/team-subscription'
 import { loadByraPrice } from '@/lib/byra-billing/price'
 import { byraPriceView, companyOwnPriceView, type ClientsAccessView } from '@/lib/byra-billing/view'
 import { fetchClientOverview } from '@/lib/clients/fetch-client-overview'
-import { loadLatestKycByCompany } from '@/lib/clients/kyc'
+import { loadFormerKycClients, loadLatestKycByCompany } from '@/lib/clients/kyc'
 import { listTakeInCandidates, takeInNotice } from '@/lib/clients/take-in'
 import { getStripe } from '@/lib/stripe/client'
 import { createServiceClient } from '@/lib/supabase/server'
@@ -83,6 +83,18 @@ export default async function ClientsPage({
     return null
   })
 
+  // Whether the team has records of former clients (left the team or
+  // deleted), for the link to Tidigare klienter: owners and admins only, the
+  // ones RLS gives those records. Best-effort: a failed read leaves the link out.
+  const formerRead = canCreate
+    ? loadFormerKycClients(supabase, createServiceClient(), overview.team.id)
+        .then((former) => former.length > 0)
+        .catch((error: unknown) => {
+          log.warn('former clients read failed: the link is left out', { error: error instanceof Error ? error.message : String(error) })
+          return false
+        })
+    : Promise.resolve(false)
+
   // Who pays for each client's full access (lib/byra-billing), where byrå
   // billing is on. The overview above checked the byrå membership; the
   // service client reads the team's grants and subscription for it.
@@ -140,6 +152,7 @@ export default async function ClientsPage({
   const paidReturn = (await searchParams).access === 'paid'
   const takeIn = await takeInRead
   const kyc = await kycRead
+  const hasFormer = await formerRead
   const accessShown = showAccess ? access : null
 
   // One attention line at a time: back from Stripe, the card line; then the
@@ -173,6 +186,11 @@ export default async function ClientsPage({
             {showBillingLink && (
               <Button size="toolbar" variant="ghost" className="text-muted-foreground" asChild>
                 <Link href="/clients/billing">{t('billing_link')}</Link>
+              </Button>
+            )}
+            {hasFormer && (
+              <Button size="toolbar" variant="ghost" className="text-muted-foreground" asChild>
+                <Link href="/clients/former">{t('former_link')}</Link>
               </Button>
             )}
             {canCreate && <TakeInCompanyButton />}
