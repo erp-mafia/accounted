@@ -277,9 +277,10 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
       <DialogContent
         className={cn('sm:min-w-[460px]', selected ? 'sm:max-w-2xl' : 'sm:max-w-lg')}
         // Escape with a line's dimension fields open closes the fields, not
-        // the dialog and the lines the person has adjusted.
+        // the dialog and the lines the person has adjusted. Fields left open
+        // on a line that is gone (a cleared total) hold nothing back.
         onEscapeKeyDown={(e) => {
-          if (dimRow === null) return
+          if (dimRow === null || !lines[dimRow]) return
           e.preventDefault()
           setDimRow(null)
         }}

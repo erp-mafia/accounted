@@ -227,21 +227,25 @@ export default function DimensionCombobox({
 
   const handleBlur = () => {
     setIsOpen(false)
+    // An emptied field clears the dimension at once, inside the blur: the
+    // click that took the focus (Bokför, another row's delete) then acts on
+    // the cleared line. A clear 150ms later landed after that click, so a
+    // booking could carry the code the field no longer showed.
+    if (!search.trim()) {
+      setSearch('')
+      if (committedRef.current !== null) onChange(null)
+      return
+    }
     // Small delay so a dropdown mousedown fires first (same trick as
     // AccountCombobox: option clicks preventDefault, so they never blur).
-    // An emptied field clears the dimension; anything that isn't a known
-    // code reverts to the committed value. Committed value and values are
-    // read through refs so a selection that lands during the 150ms window
-    // wins over the revert (the closure's render snapshot would be stale).
+    // Anything that isn't a known code reverts to the committed value.
+    // Committed value and values are read through refs so a selection that
+    // lands during the 150ms window wins over the revert (the closure's
+    // render snapshot would be stale).
     const snapshot = search
     setTimeout(() => {
       const committed = committedRef.current
       const trimmed = snapshot.trim()
-      if (!trimmed) {
-        setSearch('')
-        if (committed !== null) onChange(null)
-        return
-      }
       if (trimmed !== committed && !valuesRef.current.some((v) => v.code === trimmed)) {
         setSearch(committed ?? '')
       }
