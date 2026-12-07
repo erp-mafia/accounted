@@ -12488,6 +12488,13 @@ const WEBSHOP_ORDERS: Record<string, StructuredErrorEntry> = {
     message_en:
       'The order has no destination country and the store has chosen accounts for sales outside Sweden, so bulk booking cannot tell which accounts apply. Book the order individually and review the lines. A WooCommerce order fetched before the destination country was read gets it when you fetch older orders again under Settings > Connections > WooCommerce. If every Shopify order lacks a country, the store does not share addresses with the app: check the Shopify panel under Settings > Connections > Shopify.',
   },
+  WEBSHOP_ORDER_REFUND_ACCOUNTS_DIFFER: {
+    httpStatus: 422,
+    message_sv:
+      'Återbetalningen skulle bokföras på andra intäkts- eller momskonton än ordern den gäller. En återbetalning vänder orderns bokföring på samma konton, så massbokföringen bokför den inte. Bokför återbetalningen enskilt och välj kontona från orderns verifikat.',
+    message_en:
+      'The refund would book on other revenue or VAT accounts than the order it refunds. A refund reverses the order\'s booking on the same accounts, so bulk booking does not book it. Book the refund individually and choose the accounts from the order\'s verifikat.',
+  },
   WEBSHOP_ORDER_COUNTRY_NOT_ROUTED: {
     httpStatus: 422,
     message_sv:

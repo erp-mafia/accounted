@@ -1,5 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { fetchEntryLines } from '@/lib/bookkeeping/entry-lines'
 import type { Logger } from '@/lib/logger'
+import { ORE_ROUNDING_ACCOUNT } from '@/lib/money'
 import type { MomsBox } from '@/lib/vat/moms-box-mapping'
 import type {
   CreateJournalEntryLineInput,
@@ -30,9 +32,17 @@ import { usesRevenueTemplate } from './country-routing'
  * order lines' split, or none), a destination outside Sweden the store's country
  * rules do not cover, a missing destination in a store with rules, a
  * non-Swedish rate on the Swedish accounts, an invoice-mode payment method,
- * an unresolved exchange rate, or a gap between the gross total and the VAT
- * breakdown above MAX_RESIDUAL_SEK is refused per order and pointed at the
- * single-order dialog, where a person sees the lines.
+ * an unresolved exchange rate, a gap between the gross total and the VAT
+ * breakdown above MAX_RESIDUAL_SEK, or a refund whose order's verifikat
+ * booked other revenue or VAT accounts is refused per order and pointed at
+ * the single-order dialog, where a person sees the lines.
+ *
+ * A refund takes back its order's sale the way the order was booked: the
+ * original entry reversed, on the same revenue and VAT accounts
+ * (swedish-daily-bookkeeping, payment-providers §10; an ändringsfaktura
+ * states the VAT per rate of the original, swedish-invoice-compliance §5).
+ * So it routes on the country its order was routed on, and books only on
+ * accounts its order's verifikat carries (refundedOrderOf).
  */
 
 export type UnattendedLinesOutcome =
@@ -65,6 +75,66 @@ export interface UnattendedLinesInput {
   }
   /** false (a dry run) resolves a missing exchange rate without storing it. */
   persistFx?: boolean
+}
+
+/** The order a refund row takes back, as the refund's booking reads it. */
+interface RefundedOrder {
+  id: string
+  /** The country fields the order was routed on; null when it carries no country. */
+  routing: Pick<WebshopOrder, 'customer_country' | 'customer_country_taxed' | 'ships_nothing'> | null
+  /** The order's live verifikat, and the accounts its lines book; null when it has none to read. */
+  journalEntryId: string | null
+  accounts: ReadonlySet<string> | null
+}
+
+/**
+ * The order a refund row takes back: the country it was routed on (a
+ * WooCommerce refund row carries the shipping country, while its order,
+ * booked before the sync read that, holds the billing country) and the
+ * accounts its verifikat booked, read from a posted verifikat nobody
+ * reversed. Null when the order row is not found. Throws on a failed read:
+ * no refund books as if its order were unknown.
+ */
+async function refundedOrderOf(
+  supabase: SupabaseClient,
+  companyId: string,
+  parentOrderId: string,
+): Promise<RefundedOrder | null> {
+  const { data, error } = await supabase
+    .from('webshop_orders')
+    .select('id, customer_country, customer_country_taxed, ships_nothing, journal_entry_id, manually_booked_journal_entry_id')
+    .eq('id', parentOrderId)
+    .eq('company_id', companyId)
+    .maybeSingle()
+  if (error) throw new Error(`refunded order read failed: ${error.message}`)
+  if (!data) return null
+  const parent = data as Pick<
+    WebshopOrder,
+    'id' | 'customer_country' | 'customer_country_taxed' | 'ships_nothing' | 'journal_entry_id' | 'manually_booked_journal_entry_id'
+  >
+  const entryId = parent.journal_entry_id ?? parent.manually_booked_journal_entry_id ?? null
+  let accounts: Set<string> | null = null
+  if (entryId) {
+    const lines = await fetchEntryLines<{ account_number: string }>({
+      supabase,
+      lineColumns: 'account_number',
+      filterEntries: (q) => q.eq('company_id', companyId).eq('id', entryId).eq('status', 'posted').is('reversed_by_id', null),
+      attachEntriesAs: null,
+    })
+    if (lines.length > 0) accounts = new Set(lines.map((line) => line.account_number))
+  }
+  return {
+    id: parent.id,
+    routing: parent.customer_country
+      ? {
+          customer_country: parent.customer_country,
+          customer_country_taxed: parent.customer_country_taxed,
+          ships_nothing: parent.ships_nothing,
+        }
+      : null,
+    journalEntryId: accounts ? entryId : null,
+    accounts,
+  }
 }
 
 export async function deriveUnattendedOrderLines(
@@ -107,12 +177,25 @@ export async function deriveUnattendedOrderLines(
     return { ok: false, code: 'WEBSHOP_ORDER_VAT_BREAKDOWN_MISSING' }
   }
 
+  // A refund routes on the country its order was routed on (see the file
+  // header); its accounts are checked against the order's verifikat below.
+  let refunded: RefundedOrder | null = null
+  if (order.row_type === 'refund' && order.parent_order_id) {
+    try {
+      refunded = await refundedOrderOf(supabase, companyId, order.parent_order_id)
+    } catch (err) {
+      return { ok: false, code: null, error: err }
+    }
+  }
+  const asRouted = <T extends WebshopOrder>(row: T): T => (refunded?.routing ? { ...row, ...refunded.routing } : row)
+  const routed = asRouted(order)
+
   // Destination outside Sweden (crm#1032): the store's country rules must
   // cover every VAT bucket. A Danish or Norwegian order at 25 % used to pass
   // the rate guard below and book as Swedish sales on 3001 and Swedish output
   // VAT on 2611 (rutor 05 and 10); now it waits for a rule or the single
   // dialog, where the user sees the lines.
-  const routing = routeOrder(order, settings)
+  const routing = routeOrder(routed, settings)
   if (routing.unroutedRates.length > 0) {
     return {
       ok: false,
@@ -125,8 +208,10 @@ export async function deriveUnattendedOrderLines(
   // abroad (withheld addresses, local pickup, rows synced before the country
   // was stored, a WooCommerce row synced before the sync read the shipping
   // address). The store sells abroad, so the missing country is unknown, not
-  // Sweden: booking it on 3001/2611 would be a guess.
-  if (routing.destinationUnknown) {
+  // Sweden: booking it on 3001/2611 would be a guess. Not for a refund whose
+  // order's verifikat can be read: it books only on that verifikat's
+  // accounts (checked below), so nothing is guessed.
+  if (routing.destinationUnknown && !refunded?.accounts) {
     return { ok: false, code: 'WEBSHOP_ORDER_COUNTRY_UNKNOWN' }
   }
 
@@ -140,8 +225,8 @@ export async function deriveUnattendedOrderLines(
     return { ok: false, code: 'WEBSHOP_ORDER_UNSUPPORTED_VAT_RATE', details: { rates: badRates } }
   }
 
-  if (input.zeroRate && order.customer_country) {
-    const country = order.customer_country.toUpperCase()
+  if (input.zeroRate && routed.customer_country) {
+    const country = routed.customer_country.toUpperCase()
     // Only the buckets the template books: a 0 % bucket a country rule
     // routes (export on 3105) never reaches the 0 % template account.
     const hasZeroRateAmount = routing.buckets
@@ -175,7 +260,7 @@ export async function deriveUnattendedOrderLines(
   let booking: OrderBooking
   try {
     booking = buildOrderBooking({
-      order: resolvedOrder,
+      order: asRouted(resolvedOrder),
       settings,
       paymentAccount: input.paymentAccount,
       revenueAccounts: input.revenueAccounts,
@@ -194,6 +279,25 @@ export async function deriveUnattendedOrderLines(
     return { ok: false, code: 'WEBSHOP_ORDER_RESIDUAL_TOO_LARGE', details: { residual: Math.abs(booking.gap.amount) } }
   }
   const { lines } = booking
+
+  // A refund books on the revenue and VAT accounts its order's verifikat
+  // booked. Where today's rules give it another one (rules saved after the
+  // order was booked, an order booked by hand on its own accounts), a
+  // machine cannot tell which reverses the sale: a person books it.
+  if (refunded?.accounts) {
+    const paymentAccount = input.paymentAccount ?? resolvePaymentAccount(order, settings).account
+    const orderAccounts = refunded.accounts
+    const elsewhere = [...new Set(lines.map((line) => line.account_number))]
+      .filter((account) => account !== paymentAccount && account !== ORE_ROUNDING_ACCOUNT && !orderAccounts.has(account))
+      .sort()
+    if (elsewhere.length > 0) {
+      return {
+        ok: false,
+        code: 'WEBSHOP_ORDER_REFUND_ACCOUNTS_DIFFER',
+        details: { parent_order_id: refunded.id, journal_entry_id: refunded.journalEntryId, accounts: elsewhere },
+      }
+    }
+  }
 
   return { ok: true, order: resolvedOrder, lines }
 }
