@@ -1,63 +1,35 @@
 /**
- * Tax depreciation of buildings, förbättringsutgifter på annans fastighet
- * and markanläggningar (IL 19 kap. 4-5 a §§ and 26 §, 20 kap. 4-5 §§) and
- * the INK2S punkt 4.9 adjustment it gives. Pure.
+ * Tax depreciation of buildings and markanläggningar (IL 19 kap. 4-5 a §§,
+ * 20 kap. 4-5 §§) and the INK2S punkt 4.9 adjustment it gives. Pure.
  *
  * The tax plan is straight-line on the tax basis: a percentage a year (set
  * by the building's economic life, IL 19:5; at most five percent for a
- * förbättringsutgift på annans fastighet, ten for täckdiken, IL 19:26; at
- * most five percent for a markanläggning, ten for täckdiken and
- * skogsvägar, IL 20:5) from the day the building was completed or
- * acquired, pro rata for the part of a fiscal year it is held, scaled by
- * the year's length in months. A hyreshus newly built, extended or
- * rebuilt adds the primäravdrag (IL 19:5 a): two percentage points a year
- * for the six years from completion. The plan never deducts more than the
- * basis. A plan stated after a year was closed did not reach the years
- * before it: their book charge stood as the deduction and counts as
- * deducted (DeductedBeforePlan), so the total never passes the basis.
+ * markanläggning, ten for täckdiken and skogsvägar, IL 20:5) from the day
+ * the building was completed or acquired, pro rata for the part of a fiscal
+ * year it is held, scaled by the year's length in months. A hyreshus newly
+ * built, extended or rebuilt adds the primäravdrag (IL 19:5 a): two
+ * percentage points a year for the six years from completion. The plan never
+ * deducts more than the basis.
  *
  * The tax basis is the acquisition value: for a K3 component asset the
  * depreciable components, never the mark component (mark is never written
  * off, for tax either).
  *
  * INK2S 4.9 corrects the books to the tax plan: the year's book
- * depreciation and net write-down on buildings, förbättringsutgifter på
- * annans fastighet, markanläggningar and mark are added back (7666), the
- * year's tax depreciation deducted (7765), filed net in whichever field it
- * falls.
- *
- * A förbättringsutgift på annans fastighet that leaves the register (the
- * nyttjanderätt ends) has what is left of its tax basis deducted that year
- * (IL 19 kap. 28 § andra stycket), and the book residual the disposal wrote
- * off is added back in its place: over the asset's life 4.9 nets to zero.
+ * depreciation and net write-down on buildings, markanläggningar and mark
+ * are added back (7666), the year's tax depreciation deducted (7765), filed
+ * net in whichever field it falls.
  */
 import { roundOre } from '@/lib/money'
 import { activeComponentsOf, hasComponents } from './component-depreciation'
 import { addDaysIso, addMonthsIso, earlierIso, laterIso, monthsBetween } from './plan-calendar'
-import type { Asset, AssetCategory, FiscalPeriod } from '@/types'
+import type { Asset, FiscalPeriod } from '@/types'
 
 type Period = Pick<FiscalPeriod, 'period_start' | 'period_end'>
 
-/**
- * The categories IL 19 and 20 kap. cover in the register: buildings,
- * förbättringsutgifter på annans fastighet (19:26), markanläggningar and
- * mark. Byggnadsinventarier, also a tenant's (19:27), follow 18 kap. and
- * belong in an inventarier category.
- */
+/** The categories IL 19 and 20 kap. cover in the register. */
 export function isTaxRealProperty(asset: Pick<Asset, 'category'>): boolean {
-  return takesTaxPlan(asset.category) || asset.category === 'land'
-}
-
-/** The categories that carry a tax plan of their own: every one above but mark. */
-export function takesTaxPlan(category: AssetCategory): boolean {
-  return category === 'building' || category === 'leasehold_improvement' || category === 'land_improvement'
-}
-
-/** The paragraph a category's tax plan follows, for the messages that name it. */
-function taxPlanParagraph(category: AssetCategory): string {
-  if (category === 'leasehold_improvement') return 'IL 19 kap. 26 §'
-  if (category === 'land_improvement') return 'IL 20 kap. 5 §'
-  return 'IL 19 kap. 5 §'
+  return asset.category === 'building' || asset.category === 'land_improvement' || asset.category === 'land'
 }
 
 /** The asset's tax plan, or null when none is stated (or it is mark). */
@@ -149,71 +121,27 @@ export function taxDepreciationBefore(plan: TaxPlan, day: string): number {
   return roundOre(Math.min(plan.basis, planned(plan, plan.from, addDaysIso(day, -1))))
 }
 
-/**
- * The deduction taken before a plan reached its asset. A plan stated after a
- * year was closed (tax_plan_applies_from later than the plan's start) never
- * reached the years before: they were declared without a 4.9 adjustment, so
- * their book charge stood as the deduction. bookBeforePlan is that charge:
- * the opening accumulated depreciation, the depreciation posted and the net
- * write-down before appliesFrom.
- */
-export interface DeductedBeforePlan {
-  appliesFrom: string
-  bookBeforePlan: number
-}
-
-/** The asset's DeductedBeforePlan, given the book charge before its plan; none without one. */
-export function deductedBeforePlanOf(
-  asset: Pick<Asset, 'tax_plan_applies_from'>,
-  bookBeforePlan: number | undefined,
-): DeductedBeforePlan | undefined {
-  return bookBeforePlan !== undefined && asset.tax_plan_applies_from
-    ? { appliesFrom: asset.tax_plan_applies_from, bookBeforePlan }
-    : undefined
-}
-
-/**
- * What has been deducted for tax before a day the plan reaches: the plan
- * from its start, or, for a plan that reached the asset late, the book
- * charge that stood until then and the plan from there. Never past the
- * basis: nothing is deducted twice (IL 19 kap. 28 §: the part "som inte har
- * dragits av tidigare").
- */
-export function taxDeductedBefore(plan: TaxPlan, day: string, prior?: DeductedBeforePlan): number {
-  if (!prior || prior.appliesFrom <= plan.from) return taxDepreciationBefore(plan, day)
-  const sincePlan = Math.max(0, taxDepreciationBefore(plan, day) - taxDepreciationBefore(plan, prior.appliesFrom))
-  return roundOre(Math.min(plan.basis, Math.max(0, prior.bookBeforePlan) + sincePlan))
-}
-
-/** The year's tax depreciation (whole kronor), never past what is left of the basis. */
-export function taxDepreciationForYear(plan: TaxPlan, period: Period, prior?: DeductedBeforePlan): number {
-  const before = taxDeductedBefore(plan, period.period_start, prior)
+/** The year's tax depreciation (whole kronor), never past the basis. */
+export function taxDepreciationForYear(plan: TaxPlan, period: Period): number {
+  const before = taxDepreciationBefore(plan, period.period_start)
   const left = roundOre(plan.basis - before)
   if (left <= 0) return 0
   const amount = Math.round(planned(plan, period.period_start, period.period_end))
   return roundOre(Math.min(amount, left))
 }
 
-/** The tax value at the end of a day: the basis less what was deducted through it. */
-export function taxValueAt(plan: TaxPlan, day: string, prior?: DeductedBeforePlan): number {
-  return roundOre(Math.max(0, plan.basis - taxDeductedBefore(plan, addDaysIso(day, 1), prior)))
+/** The tax value at the end of a day: the basis less the tax depreciation through it. */
+export function taxValueAt(plan: TaxPlan, day: string): number {
+  return roundOre(Math.max(0, plan.basis - taxDepreciationBefore(plan, addDaysIso(day, 1))))
 }
 
 /** One asset's part of INK2S 4.9. */
 export interface BuildingTaxLine {
   assetId: string
   name: string
-  /**
-   * The year's book depreciation and net write-down (added back); for a
-   * förbättringsutgift på annans fastighet disposed of in the year, with
-   * the book residual the disposal wrote off.
-   */
+  /** The year's book depreciation and net write-down (added back). */
   book: number
-  /**
-   * The year's tax depreciation (deducted); null without a tax plan. For a
-   * förbättringsutgift på annans fastighet disposed of in the year, with
-   * what was left of its tax basis (IL 19 kap. 28 §).
-   */
+  /** The year's tax depreciation (deducted); null without a tax plan. */
   tax: number | null
 }
 
@@ -228,20 +156,15 @@ export interface BuildingTaxAdjustment {
  * INK2S 4.9 for the year from each asset's book charge and tax plan. An
  * asset without a tax plan (and not mark) makes no adjustment and a warning:
  * its book depreciation stands as the deduction, as before this existed.
- * `residual` is the book residual a disposal in the year wrote off (its
- * carrying amount as it left the books), read only for a förbättringsutgift
- * på annans fastighet. `bookBeforePlan` is the book charge before a plan
- * stated late reached the asset (DeductedBeforePlan); without it the plan
- * is taken to have run from its start.
  */
 export function buildingTaxAdjustment(
-  inputs: ReadonlyArray<{ asset: Asset; book: number; residual?: number; bookBeforePlan?: number }>,
+  inputs: ReadonlyArray<{ asset: Asset; book: number }>,
   period: Period,
 ): BuildingTaxAdjustment {
   const lines: BuildingTaxLine[] = []
   const warnings: string[] = []
   let net = 0
-  for (const { asset, book, residual, bookBeforePlan } of inputs) {
+  for (const { asset, book } of inputs) {
     if (!isTaxRealProperty(asset)) continue
     if (asset.disposed_at && asset.disposed_at < period.period_start) continue
     const plan = taxPlanForYear(asset, period.period_start)
@@ -256,31 +179,16 @@ export function buildingTaxAdjustment(
     if (!plan) {
       if (Math.abs(book) >= 0.005) {
         warnings.push(
-          `${asset.name}: ange skattemässig avskrivning (procent per år, ${taxPlanParagraph(asset.category)}) i anläggningsregistret. Utan den görs ingen justering i INK2S 4.9 och den bokförda avskrivningen står som avdrag.`,
+          `${asset.name}: ange skattemässig avskrivning (procent per år, IL 19 kap. 5 § eller 20 kap. 5 §) i anläggningsregistret. Utan den görs ingen justering i INK2S 4.9 och den bokförda avskrivningen står som avdrag.`,
         )
       }
       lines.push({ assetId: asset.id, name: asset.name, book, tax: null })
       continue
     }
-    const prior = deductedBeforePlanOf(asset, bookBeforePlan)
-    const tax = taxDepreciationForYear(plan, period, prior)
-    const disposed = Boolean(asset.disposed_at && asset.disposed_at <= period.period_end)
-    if (disposed && asset.category === 'leasehold_improvement') {
-      // IL 19 kap. 28 § andra stycket: the year the nyttjanderätt ends, what
-      // has not been deducted of the cost is. The book residual written off
-      // (7972 or netted in the gain) is added back, as the book charge is.
-      const remaining = roundOre(Math.max(0, plan.basis - taxDeductedBefore(plan, period.period_start, prior) - tax))
-      const writtenOff = roundOre(residual ?? 0)
-      lines.push({ assetId: asset.id, name: asset.name, book: roundOre(book + writtenOff), tax: roundOre(tax + remaining) })
-      net = roundOre(net + book + writtenOff - tax - remaining)
-      warnings.push(
-        `${asset.name} har avyttrats under året: det som inte har dragits av skattemässigt dras av och det bokförda restvärdet återförs i INK2S 4.9, eftersom nyttjanderätten upphör (IL 19 kap. 28 § andra stycket). Löper nyttjanderätten vidare får restvärdet bara dras av upp till en ersättning från fastighetsägaren (28 § första stycket): justera då INK2S 4.9.`,
-      )
-      continue
-    }
+    const tax = taxDepreciationForYear(plan, period)
     lines.push({ assetId: asset.id, name: asset.name, book, tax })
     net = roundOre(net + book - tax)
-    if (disposed) {
+    if (asset.disposed_at && asset.disposed_at <= period.period_end) {
       warnings.push(
         `${asset.name} har avyttrats under året: fyll i den skattemässiga vinsten eller förlusten (INK2S 4.10, fastighetsförsäljning) separat.`,
       )

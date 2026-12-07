@@ -10,6 +10,8 @@ const isConfiguredMock = vi.fn()
 const logErrorMock = vi.hoisted(() => vi.fn())
 const planRuleMock = vi.hoisted(() => vi.fn())
 const paysMock = vi.hoisted(() => vi.fn())
+const addonMock = vi.hoisted(() => vi.fn())
+const usageRequestMock = vi.hoisted(() => vi.fn())
 const memberEmailMock = vi.hoisted(() => vi.fn())
 
 vi.mock('@/lib/init', () => ({ ensureInitialized: vi.fn() }))
@@ -34,6 +36,10 @@ vi.mock('@/lib/email/service', () => ({
 vi.mock('@/lib/invoices/peppol-plan-rule', () => ({
   applyPeppolPlanRule: (...args: unknown[]) => planRuleMock(...args),
   peppolCompanyPays: (...args: unknown[]) => paysMock(...args),
+  peppolAddonSatisfied: (...args: unknown[]) => addonMock(...args),
+}))
+vi.mock('@/lib/usage/requests', () => ({
+  requestMoreUsage: (...args: unknown[]) => usageRequestMock(...args),
 }))
 vi.mock('@/lib/notifications/member-email', () => ({
   resolveMemberEmail: (...args: unknown[]) => memberEmailMock(...args),
@@ -97,6 +103,9 @@ describe('POST /api/settings/peppol/access', () => {
     sendEmailMock.mockResolvedValue({ success: true })
     planRuleMock.mockResolvedValue({ enabled: [], paused: [], failed: [] })
     paysMock.mockResolvedValue(false)
+    // Part of the plan unless a test says otherwise: the add-on cases set it false.
+    addonMock.mockResolvedValue(true)
+    usageRequestMock.mockResolvedValue({ ok: true, data: { request_id: 'r1', created_at: '2026-12-07T10:00:00.000Z' }, created: true })
     memberEmailMock.mockResolvedValue('owner@example.test')
     requireAuthMock.mockResolvedValue({ user, supabase: mockSupabase, error: null })
   })
@@ -170,6 +179,66 @@ describe('POST /api/settings/peppol/access', () => {
     expect(mail.text).toContain('https://app.example.test/settings/billing')
     expect(mail.html).toContain('https://app.example.test/settings/billing')
     expect(mail.idempotencyKey).toBe('peppol_plan_required:company-1:user-1')
+  })
+
+  it('orders the add-on for a paying company whose Peppol is not part of its plan: kept, said so, support asked to open it', async () => {
+    enqueue({ data: { is_sandbox: false }, error: null })
+    enqueue({ data: companySettings, error: null })
+    const newRow = { ...requestedRow, included_in_plan: false }
+    service.enqueue({ data: null, error: null })                                  // no access row
+    service.enqueue({ data: newRow, error: null })                                // upsert
+    service.enqueue({ data: newRow, error: null })                                // summary read
+    paysMock.mockResolvedValue(true)
+    addonMock.mockResolvedValue(false)
+
+    const response = await post()
+    const body = await response.json()
+
+    expect(response.status).toBe(201)
+    expect(body.data.access).toMatchObject({ status: 'requested', send_enabled: false })
+    expect(body.data).toMatchObject({ plan_required: false, addon_required: true })
+    // The summary's own choice reaches the add-on rule: a new row is not part of the plan.
+    expect(addonMock).toHaveBeenCalledWith(service.supabase, 'company-1', false)
+    expect(usageRequestMock).toHaveBeenCalledTimes(1)
+    expect(usageRequestMock.mock.calls[0][1]).toMatchObject({ companyId: 'company-1', userId: 'user-1', email: 'owner@example.test' })
+    expect(usageRequestMock.mock.calls[0][2]).toEqual({ kind: 'peppol_addon', message: null })
+    // The person who asked is not mailed: the plan is there, the add-on is support's.
+    expect(sendEmailMock).not.toHaveBeenCalled()
+  })
+
+  it('tells a company with neither a plan nor the add-on both, in the mail too', async () => {
+    enqueue({ data: { is_sandbox: false }, error: null })
+    enqueue({ data: companySettings, error: null })
+    const newRow = { ...requestedRow, included_in_plan: false }
+    service.enqueue({ data: null, error: null })
+    service.enqueue({ data: newRow, error: null })
+    service.enqueue({ data: newRow, error: null })
+    addonMock.mockResolvedValue(false)
+
+    const response = await post()
+    const body = await response.json()
+
+    expect(body.data).toMatchObject({ plan_required: true, addon_required: true })
+    expect(usageRequestMock).toHaveBeenCalledTimes(1)
+    const mail = sendEmailMock.mock.calls[0][0] as { text: string }
+    expect(mail.text).toContain('tillägg')
+    expect(mail.text).toContain('49,00 kr i månaden')
+  })
+
+  it('still answers the order when support cannot be mailed: the request stands', async () => {
+    enqueue({ data: { is_sandbox: false }, error: null })
+    enqueue({ data: companySettings, error: null })
+    const newRow = { ...requestedRow, included_in_plan: false }
+    service.enqueue({ data: null, error: null })
+    service.enqueue({ data: newRow, error: null })
+    service.enqueue({ data: newRow, error: null })
+    paysMock.mockResolvedValue(true)
+    addonMock.mockResolvedValue(false)
+    usageRequestMock.mockRejectedValue(new Error('mail down'))
+
+    const response = await post()
+    expect(response.status).toBe(201)
+    expect((await response.json()).data.addon_required).toBe(true)
   })
 
   it('still answers the request when the mail fails: the page says the same', async () => {

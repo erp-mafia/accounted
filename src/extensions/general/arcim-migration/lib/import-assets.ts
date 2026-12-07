@@ -17,7 +17,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { FortnoxClient, isFortnoxPermissionError } from '@/lib/providers/fortnox/client'
 import { resolveConsent } from '@/lib/providers/resolve-consent'
-import { BAS_RANGES_BY_CATEGORY, createAsset, inBasRange } from '@/lib/bokslut/assets/asset-service'
+import { createAsset } from '@/lib/bokslut/assets/asset-service'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { roundOre } from '@/lib/money'
 import { isAccountNumber, isIsoDateShaped } from '@/lib/invariants'
@@ -78,15 +78,12 @@ export interface AssetsStepResult {
  * BAS account class → asset category, mirroring the ranges documented on the
  * assets table (migration 20260516120000). The account is the TYPE's
  * acquisition account (anskaffningskonto) as configured in Fortnox, which is the most reliable
- * category signal the API exposes. 1120-1129 is förbättringsutgifter på
- * annans fastighet (depreciated on 7840, its tax plan IL 19 kap. 26 §), not
- * a building.
+ * category signal the API exposes.
  */
 export function categoryForAssetAccount(account: string | null): AssetCategory | null {
   if (!account || !isAccountNumber(account)) return null
   const n = Number(account)
   if (n >= 1010 && n <= 1099) return 'immaterial'
-  if (n >= 1120 && n <= 1129) return 'leasehold_improvement'
   if (n >= 1150 && n <= 1159) return 'land_improvement'
   if (n >= 1110 && n <= 1149) return 'building'
   if (n >= 1160 && n <= 1199) return 'building'
@@ -251,18 +248,9 @@ export function mapFortnoxAsset(
   // account the column expects; anything else falls back to the category
   // defaults inside createAsset. AccountDepreciation is the 1xx9 accumulated-
   // depreciation account and AccountValueLoss the 78xx cost account in
-  // Fortnox's model. The cost account must also be one the category books
-  // on (BAS_RANGES_BY_CATEGORY): a 1120 type left on a building's 7821
-  // would give a förbättringsutgift på annans fastighet an account every
-  // later edit of its accounts refuses, so it takes the category's own
-  // (7840). It holds no balance, so the register still ties to the ledger;
-  // the accumulated account does, and stays the type's.
+  // Fortnox's model.
   const accumulated = accountString(type?.AccountDepreciation)
-  const typeExpense = accountString(type?.AccountValueLoss)
-  const expense =
-    typeExpense?.startsWith('78') && inBasRange(typeExpense, BAS_RANGES_BY_CATEGORY[category].expense)
-      ? typeExpense
-      : null
+  const expense = accountString(type?.AccountValueLoss)
 
   const name =
     asset.Description?.trim() ||
@@ -288,7 +276,7 @@ export function mapFortnoxAsset(
       useful_life_months: usefulLifeMonths,
       bas_asset_account: assetAccount ?? undefined,
       bas_accumulated_account: accumulated?.startsWith('1') ? accumulated : undefined,
-      bas_expense_account: expense ?? undefined,
+      bas_expense_account: expense?.startsWith('78') ? expense : undefined,
       notes: noteParts.join(' '),
     },
   }

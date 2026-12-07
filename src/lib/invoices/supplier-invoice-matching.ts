@@ -1,23 +1,14 @@
 /**
- * Supplier Invoice Matching: which unpaid supplier invoice an expense
- * transaction pays.
+ * Supplier Invoice Matching: auto-match expense transactions to unpaid supplier invoices.
  *
  * 4-pass matching algorithm (ordered by confidence):
  * 1. Payment reference/OCR exact match → 0.98
  * 2. Exact amount + bankgiro/plusgiro match → 0.92
  * 3. Exact amount + payment date within [invoice_date − 5, due_date + 5] → 0.85
- * 4. Fuzzy amount (±5) + supplier name in description → 0.70
+ * 4. Fuzzy amount (±0.01) + supplier name in description → 0.70
  *
- * What a match does is the callers' (supplier-invoice-ingest-matcher.ts,
- * supplier-invoice-handler.ts): every match is written as a suggestion,
- * potential_supplier_invoice_id, which a person confirms through the match
- * route, and that confirmation books the payment. Nothing here books. At
- * 0.85 and above the ingest matcher also claims the invoice for the batch
- * and keeps the mapping rule off the row; below it the hint is tentative.
- * The one exception is booked by the ingest matcher, not decided here: for
- * a company on SUPPLIER_PAYMENT_AUTO_BOOK_COMPANY_IDS, a Pass 1 match whose
- * OCR number names exactly one open invoice, for exactly what is left on it
- * in the same currency (supplier-payment-auto-book.ts).
+ * Auto-match threshold: ≥0.85 → applied automatically
+ * Suggestion threshold: 0.70-0.85 → stored as potential_supplier_invoice_id
  *
  * The Pass-3 window spans the whole credit period (issue → due, ±5d) so an
  * early payment: common when a bank pays a Bankgiro the day the invoice lands,
@@ -168,20 +159,6 @@ function paidInCreditPeriod(transaction: Transaction, invoice: SupplierInvoice):
   return txMs >= startMs && txMs <= endMs
 }
 
-/**
- * Pass 1's reading: the row's reference and the invoice's payment reference
- * (its OCR number) carry the same digits. No amount is involved: the
- * reference identifies the invoice on its own.
- */
-export function paysByReference(
-  reference: string | null | undefined,
-  invoice: Pick<SupplierInvoice, 'payment_reference'>,
-): boolean {
-  const txRef = normalizeOcrReference(reference)
-  const invRef = normalizeOcrReference(invoice.payment_reference)
-  return txRef !== '' && invRef !== '' && txRef === invRef
-}
-
 /** The strongest pass one invoice meets for the row, or null when it meets none. */
 function scoreInvoice(transaction: Transaction, invoice: SupplierInvoice, txGiros: readonly string[] | null): ScoredInvoice | null {
   // Only match against invoices that can take a payment, with a remainder
@@ -195,7 +172,11 @@ function scoreInvoice(transaction: Transaction, invoice: SupplierInvoice, txGiro
   })
 
   // Pass 1: Payment reference/OCR exact match → 0.98
-  if (paysByReference(transaction.reference, invoice)) return scored(0.98, 'payment_reference')
+  if (transaction.reference && invoice.payment_reference) {
+    const txRef = normalizeOcrReference(transaction.reference)
+    const invRef = normalizeOcrReference(invoice.payment_reference)
+    if (txRef && invRef && txRef === invRef) return scored(0.98, 'payment_reference')
+  }
 
   // Passes 2-4 all compare amounts, so they need a common unit. No common
   // unit → this invoice is not a candidate at all: a foreign invoice with no

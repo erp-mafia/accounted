@@ -302,9 +302,6 @@ export function CreateAssetDialog({ open, onOpenChange, onCreated }: CreateAsset
                 ))}
               </SelectContent>
             </Select>
-            {category === 'leasehold_improvement' && (
-              <p className="text-xs text-muted-foreground">{t('leasehold_improvement_hint')}</p>
-            )}
             {category === 'immaterial' && !isK3 && (
               <p className="text-xs text-muted-foreground">
                 Bokförs som förvärvad immateriell tillgång (konto 1090). Egenupparbetad

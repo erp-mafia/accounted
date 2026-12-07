@@ -4,19 +4,12 @@
  * an expense row. Owned by supplier-invoices; the file stays beside the
  * heuristics it runs.
  *
- * A suggestion (potential_supplier_invoice_id), never a bare hard link.
+ * ALWAYS a suggestion (potential_supplier_invoice_id), never a hard link.
  * supplier_invoice_id is reserved for completed matches: the match route
  * books the payment voucher when it sets it. A sync-time hard link booked
  * nothing, left the invoice open, and then BLOCKED the match route
  * (MATCH_SI_TX_ALREADY_LINKED), stranding the transaction with no path to a
  * payment voucher.
- *
- * A company on SUPPLIER_PAYMENT_AUTO_BOOK_COMPANY_IDS gets the row booked
- * instead when its OCR number names exactly one open invoice, for exactly
- * what is left on it in the same currency (supplierInvoiceNamedExactly,
- * lib/invoices/supplier-payment-auto-book.ts), through the function a
- * person's confirmation books with, as a match nobody confirmed. A booking
- * that is refused leaves the hint, as for every other company.
  *
  * A row that fits two open invoices equally well gets no hint
  * (findSupplierInvoiceMatch answers null): which one it paid is the person's
@@ -24,9 +17,7 @@
  * press.
  */
 import type { IngestMatcher } from '@/lib/transactions/ingest-matcher'
-import { isSupplierPaymentAutoBookEnabled } from '@/lib/env/supplier-payment-auto-book-switch'
 import { findSupplierInvoiceMatch } from './supplier-invoice-matching'
-import { autoBookSupplierPayment, supplierInvoiceNamedExactly } from './supplier-payment-auto-book'
 
 export const supplierInvoiceIngestMatcher: IngestMatcher = {
   id: 'supplier-invoice',
@@ -40,36 +31,6 @@ export const supplierInvoiceIngestMatcher: IngestMatcher = {
     if (!match || batch.claims.has('supplier_invoice', match.supplierInvoice.id)) return 'none'
 
     const invoiceId = match.supplierInvoice.id
-
-    // The company paid with the invoice's own OCR number, for exactly what
-    // is left on it: booked, where the company is switched on and the
-    // booking takes it.
-    if (match.matchMethod === 'payment_reference' && isSupplierPaymentAutoBookEnabled(batch.companyId)) {
-      const exact = supplierInvoiceNamedExactly(tx, batch.pools.supplierInvoices)
-      if (exact && exact.id === invoiceId) {
-        const booked = await autoBookSupplierPayment(
-          { supabase: batch.supabase, companyId: batch.companyId, userId: batch.userId, log: batch.log },
-          tx.id,
-          invoiceId,
-          match.confidence,
-        )
-        if (booked.ok) {
-          batch.pools.supplierInvoices = batch.pools.supplierInvoices.filter((inv) => inv.id !== invoiceId)
-          batch.claims.add('supplier_invoice', invoiceId)
-          batch.result.auto_matched_invoices++
-          batch.log.info('supplier payment booked by its OCR reference', {
-            transactionId: tx.id,
-            supplierInvoiceId: invoiceId,
-            journalEntryId: booked.journalEntryId,
-            invoiceStatus: booked.invoiceStatus,
-          })
-          return 'explained'
-        }
-        // Refused: the row gets the hint below, as without the switch.
-        batch.log.info('supplier payment left as a suggestion', { transactionId: tx.id, supplierInvoiceId: invoiceId, code: booked.code })
-      }
-    }
-
     const strong = match.confidence >= 0.85
     const existingHint = tx.potential_supplier_invoice_id ?? null
     if (reread && existingHint && (existingHint === invoiceId || !strong)) {

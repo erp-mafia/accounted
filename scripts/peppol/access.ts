@@ -3,10 +3,13 @@
  *
  *   npx tsx --env-file=.env.local scripts/peppol/access.ts list
  *       Open requests first, then every company with a row (status, monthly cap, sends this month).
- *   npx tsx --env-file=.env.local scripts/peppol/access.ts enable <company_id|orgnr> [--max-sends N] [--receive] [--by you@example.com] [--note "..."]
+ *   npx tsx --env-file=.env.local scripts/peppol/access.ts enable <company_id|orgnr> [--max-sends N] [--receive] [--included-in-plan|--addon] [--by you@example.com] [--note "..."]
  *       Grants sending (capped at N transmissions per calendar month, omit for no cap) and, with
  *       --receive, the right to publish the company's identifier (one contracted
- *       tenant slot). Re-running adjusts the same row.
+ *       tenant slot). --included-in-plan makes Peppol part of the company's plan,
+ *       --addon makes it the add-on (usage kind peppol_addon); omitted, a new row
+ *       is the add-on and an existing one keeps what it had. Re-running adjusts
+ *       the same row.
  *   npx tsx --env-file=.env.local scripts/peppol/access.ts disable <company_id|orgnr> [--note "..."]
  *   npx tsx --env-file=.env.local scripts/peppol/access.ts show <company_id|orgnr>
  *   npx tsx --env-file=.env.local scripts/peppol/access.ts gln <company_id|orgnr> <gln|none>
@@ -106,6 +109,7 @@ async function main(): Promise<void> {
         status: 'enabled',
         maxSends,
         receiveEnabled: rest.includes('--receive') ? true : (rest.includes('--no-receive') ? false : undefined),
+        includedInPlan: rest.includes('--included-in-plan') ? true : (rest.includes('--addon') ? false : undefined),
         by: flag('by') ?? `scripts/peppol/access.ts (${process.env.USER ?? 'operator'})`,
         note: flag('note') ?? undefined,
       })

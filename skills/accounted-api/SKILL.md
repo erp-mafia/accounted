@@ -241,7 +241,7 @@ POST /companies/{companyId}/company-lookup : Look up a Swedish company in the pu
 GET /companies/{companyId}/packages : List the company packages with their status and what keeps a switched-off one winding down [scope:companies:read risk:low idempotent]
 POST /companies/{companyId}/packages/{packageId}/disable : Stage switching a package off, for an owner or admin to approve [scope:companies:write risk:low idempotent dry-run reversible]
 POST /companies/{companyId}/packages/{packageId}/enable : Stage switching a package on, for an owner or admin to approve [scope:companies:write risk:low idempotent dry-run reversible]
-POST /companies/{companyId}/peppol/access-request : Switch on Peppol for the company (sending, and receiving when chosen); needs a paid plan [scope:companies:write risk:medium idempotent dry-run]
+POST /companies/{companyId}/peppol/access-request : Order Peppol for the company (sending, and receiving when chosen); needs a paid plan and, unless Peppol is part of it, the add-on [scope:companies:write risk:medium idempotent dry-run]
 GET /companies/{companyId}/peppol/registration : Read the company's Peppol receiving status: access grant, eligibility and registration [scope:companies:read risk:low idempotent]
 POST /companies/{companyId}/peppol/registration : Register the company as a Peppol participant so it can receive e-invoices [scope:companies:write risk:high idempotent dry-run]
 GET /companies/{companyId}/service-accounts : List the company's service accounts [scope:service_accounts:manage risk:low idempotent]
@@ -822,7 +822,7 @@ PATCH /companies/{companyId}/assets/{id} : Partially update a fixed asset [scope
 DELETE /companies/{companyId}/assets/{id} : Delete an asset that never reached the books [scope:bookkeeping:write risk:medium idempotent dry-run]
 POST /companies/{companyId}/assets/{id}/components/{componentId}/replace : Replace a K3 component: take the replaced part off the books and register the replacing one [scope:bookkeeping:write risk:high idempotent dry-run reversible]
 POST /companies/{companyId}/assets/{id}/dispose : Dispose a fixed asset and post the avyttring voucher [scope:bookkeeping:write risk:medium idempotent dry-run reversible]
-PUT /companies/{companyId}/assets/{id}/tax-plan : State the tax depreciation plan of a building, förbättringsutgift på annans fastighet or markanläggning: percent a year, the day it starts, the primäravdrag [scope:bookkeeping:write risk:low idempotent dry-run reversible]
+PUT /companies/{companyId}/assets/{id}/tax-plan : State the tax depreciation plan of a building or markanläggning: percent a year, the day it starts, the primäravdrag [scope:bookkeeping:write risk:low idempotent dry-run reversible]
 PUT /companies/{companyId}/assets/{id}/transition-split : Split an asset on significant components at the transition to K3 (35.18), or undo the split [scope:bookkeeping:write risk:medium idempotent dry-run reversible]
 POST /companies/{companyId}/assets/{id}/value-adjustments : Write an asset down to its recoverable amount (nedskrivning), or reverse an earlier write-down, on a balansdag [scope:bookkeeping:write risk:high idempotent dry-run reversible]
 ```

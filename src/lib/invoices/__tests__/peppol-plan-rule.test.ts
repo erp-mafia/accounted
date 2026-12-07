@@ -24,8 +24,11 @@ type Row = {
   receive_enabled: boolean
   request_note: string | null
   enabled_at: string | null
+  included_in_plan: boolean
 }
 
+// Part of the plan unless a test says otherwise: the rule as it was before
+// the add-on. The add-on cases set included_in_plan: false.
 const request = (companyId: string, extra: Partial<Row> = {}): Row => ({
   company_id: companyId,
   status: 'requested',
@@ -33,7 +36,17 @@ const request = (companyId: string, extra: Partial<Row> = {}): Row => ({
   receive_enabled: false,
   request_note: null,
   enabled_at: null,
+  included_in_plan: true,
   ...extra,
+})
+
+const consent = (companyId: string, unitPriceOre = 4900) => ({
+  company_id: companyId,
+  kind: 'peppol_addon',
+  unit_price_ore: unitPriceOre,
+  included: 0,
+  accepted_by: 'operator',
+  accepted_at: '2026-11-25T09:00:00.000Z',
 })
 
 const ab = (companyId: string, extra: Record<string, unknown> = {}) => ({
@@ -53,11 +66,17 @@ type ChainCall = { method: string; args: unknown[] }
 function mock(rows: Row[], settings: unknown[], writes: (calls: ChainCall[]) => { data?: unknown; error?: unknown } = (calls) => {
   const id = calls.find((c) => c.method === 'eq' && c.args[0] === 'company_id')?.args[1]
   return { data: [{ company_id: id }] }
-}) {
+}, consents: unknown[] = []) {
   return createTableMockSupabase({
     peppol_access: (calls: ChainCall[]) => (calls.some((c) => c.method === 'update') ? writes(calls) : { data: rows }),
     company_settings: { data: settings },
+    usage_consents: { data: consents },
   })
+}
+
+const defaultWrites = (calls: ChainCall[]) => {
+  const id = calls.find((c) => c.method === 'eq' && c.args[0] === 'company_id')?.args[1]
+  return { data: [{ company_id: id }] }
 }
 
 function updates(calls: Array<{ table: string; method: string; args: unknown[] }>) {
@@ -124,6 +143,68 @@ describe('applyPeppolPlanRule', () => {
     await applyPeppolPlanRule({ service: supabase as unknown as SupabaseClient, now: NOW })
 
     expect(updates(calls)[0]).toMatchObject({ status: 'enabled', receive_enabled: true })
+  })
+
+  it('keeps a paying company waiting while Peppol is the add-on and nobody has opened it', async () => {
+    paidMock.mockResolvedValue(new Set(['new']))
+    const { supabase, calls } = mock([request('new', { included_in_plan: false })], [ab('new')])
+
+    const result = await applyPeppolPlanRule({ service: supabase as unknown as SupabaseClient, now: NOW })
+
+    expect(result).toEqual({ enabled: [], paused: [], failed: [] })
+    expect(updates(calls)).toEqual([])
+  })
+
+  it('switches on a paying company once its add-on is open at today\'s price, not at a lower one', async () => {
+    paidMock.mockResolvedValue(new Set(['open', 'cheaper']))
+    const { supabase, calls } = mock(
+      [request('open', { included_in_plan: false }), request('cheaper', { included_in_plan: false })],
+      [ab('open'), ab('cheaper')],
+      defaultWrites,
+      [consent('open'), consent('cheaper', 2900)],
+    )
+
+    const result = await applyPeppolPlanRule({ service: supabase as unknown as SupabaseClient, now: NOW })
+
+    expect(result).toEqual({ enabled: ['open'], paused: [], failed: [] })
+    expect(updates(calls)).toEqual([expect.objectContaining({ status: 'enabled', max_sends: PEPPOL_MONTHLY_SENDS })])
+    // Consents are read only for the companies whose Peppol is the add-on.
+    expect(calls.find((c) => c.table === 'usage_consents' && c.method === 'in')?.args).toEqual(['company_id', ['open', 'cheaper']])
+  })
+
+  it('never pauses a company that is on as the add-on for want of a consent: only the switch-on is gated', async () => {
+    paidMock.mockResolvedValue(new Set(['on']))
+    const { supabase, calls } = mock(
+      [request('on', { status: 'enabled', max_sends: 10, enabled_at: '2026-12-08T10:00:00.000Z', included_in_plan: false })],
+      [],
+    )
+
+    const result = await applyPeppolPlanRule({ service: supabase as unknown as SupabaseClient, now: NOW })
+
+    expect(result).toEqual({ enabled: [], paused: [], failed: [] })
+    expect(updates(calls)).toEqual([])
+  })
+
+  it('reads every row as part of the plan a moment before the column exists', async () => {
+    paidMock.mockResolvedValue(new Set(['legacy']))
+    let reads = 0
+    const { supabase, calls } = createTableMockSupabase({
+      peppol_access: (chain: ChainCall[]) => {
+        if (chain.some((c) => c.method === 'update')) return defaultWrites(chain)
+        reads += 1
+        const columns = String(chain.find((c) => c.method === 'select')?.args[0] ?? '')
+        if (columns.includes('included_in_plan')) return { data: null, error: { code: '42703', message: 'column does not exist' } }
+        const { included_in_plan: _ignored, ...legacy } = request('legacy')
+        return { data: [legacy] }
+      },
+      company_settings: { data: [ab('legacy')] },
+    })
+
+    const result = await applyPeppolPlanRule({ service: supabase as unknown as SupabaseClient, companyIds: ['legacy'], now: NOW })
+
+    expect(reads).toBe(2)
+    expect(result.enabled).toEqual(['legacy'])
+    expect(calls.some((c) => c.table === 'usage_consents')).toBe(false)
   })
 
   it('leaves a request alone while the company does not pay', async () => {

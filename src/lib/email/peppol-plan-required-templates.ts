@@ -11,6 +11,8 @@ export interface PeppolPlanRequiredEmailData {
   billingUrl: string
   /** Brand override: the app name of the company's brand. Absent = platform default. */
   appName?: string
+  /** The add-on's monthly price ("49,00 kr") when Peppol is not part of the plan; absent when it is. */
+  addonPrice?: string
 }
 
 const SANS = `-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif`
@@ -22,8 +24,12 @@ export function generatePeppolPlanRequiredEmailSubject(): string {
 function paragraphs(data: PeppolPlanRequiredEmailData): string[] {
   const appName = data.appName ?? getBranding().appName
   return [
-    `Vi har tagit emot begäran om Peppol för ${data.companyName}. Peppol ingår i de betalda abonnemangen, och ${data.companyName} har inget betalt abonnemang just nu.`,
-    'Välj ett abonnemang, så slås Peppol på automatiskt. Ni behöver inte begära det igen.',
+    data.addonPrice
+      ? `Vi har tagit emot beställningen av Peppol för ${data.companyName}. Peppol är ett tillägg till de betalda abonnemangen för ${data.addonPrice} i månaden, och ${data.companyName} har inget betalt abonnemang just nu.`
+      : `Vi har tagit emot begäran om Peppol för ${data.companyName}. Peppol ingår i de betalda abonnemangen, och ${data.companyName} har inget betalt abonnemang just nu.`,
+    data.addonPrice
+      ? 'Välj ett abonnemang, så slås Peppol på när vi har öppnat tillägget. Ni behöver inte beställa det igen.'
+      : 'Välj ett abonnemang, så slås Peppol på automatiskt. Ni behöver inte begära det igen.',
     `Du får det här mejlet för att du begärde Peppol i ${appName}.`,
   ]
 }

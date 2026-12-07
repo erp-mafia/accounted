@@ -16,6 +16,7 @@
  *   ai_document   inbox documents our AI read, by created_at: a document
  *                 the customer's own agent read (bring your own extraction),
  *                 or that was not read at all, has extraction_skipped
+ *   peppol_addon  a Peppol add-on that is on now, not events (peppol-addon.ts)
  *
  * A failed or refused send is never counted: its row carries another status,
  * or the source's `keep` drops it.
@@ -27,6 +28,7 @@ import { usagePeriodBounds } from '@/lib/payments/usage'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { countLiveBankAccountsByCompany, readLiveBankAccounts } from './bank-accounts'
 import type { UsageKind } from './kinds'
+import { countPeppolAddon, countPeppolAddonsByCompany } from './peppol-addon'
 
 export interface UsageSource {
   table: string
@@ -61,6 +63,7 @@ export const USAGE_SOURCES: Readonly<Record<UsageKind, readonly UsageSource[]>> 
   signing: [{ table: 'signing_requests', at: 'completed_at', eq: { status: 'completed' }, isNull: ['annual_report_version_id'] }],
   bank_account: [],
   ai_document: [{ table: 'invoice_inbox_items', at: 'created_at', eq: { extraction_skipped: 'false' } }],
+  peppol_addon: [],
 })
 
 /**
@@ -89,7 +92,8 @@ function applySource<Row>(query: UsageQuery<Row>, source: UsageSource, period: s
 }
 
 /**
- * One company's units of a kind in a month (live bank accounts: now), or
+ * One company's units of a kind in a month (live bank accounts and the
+ * Peppol add-on: now), or
  * with `before` every unit before the month began: what earlier months used
  * of an amount included once (USAGE_PRICES includedOnce). Throws on a failed
  * read.
@@ -102,6 +106,7 @@ export async function countCompanyUsage(
   options: { before?: boolean } = {},
 ): Promise<number> {
   if (kind === 'bank_account') return options.before ? 0 : (await readLiveBankAccounts(supabase, companyId)).size
+  if (kind === 'peppol_addon') return options.before ? 0 : countPeppolAddon(supabase, companyId)
   let total = 0
   for (const source of USAGE_SOURCES[kind]) {
     if (source.keep) {
@@ -122,7 +127,8 @@ export async function countCompanyUsage(
 }
 
 /**
- * Every company's units of a kind in a month (live bank accounts: now), or
+ * Every company's units of a kind in a month (live bank accounts and the
+ * Peppol add-on: now), or
  * with `before` every unit before the month began, for the monthly
  * statements. Companies with none are absent.
  */
@@ -133,6 +139,7 @@ export async function countUsageByCompany(
   options: { before?: boolean } = {},
 ): Promise<Map<string, number>> {
   if (kind === 'bank_account') return options.before ? new Map() : countLiveBankAccountsByCompany(service)
+  if (kind === 'peppol_addon') return options.before ? new Map() : countPeppolAddonsByCompany(service)
   const counts = new Map<string, number>()
   for (const source of USAGE_SOURCES[kind]) {
     const rows = await fetchAllRows<{ id: string; company_id: string } & Record<string, unknown>>(({ from, to }) => {
