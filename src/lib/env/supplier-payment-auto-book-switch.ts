@@ -13,24 +13,23 @@
  *
  * It rolls out per company, like BOOKING_PRECEDENT_COMPANY_IDS: `*` opens it
  * for every company, a comma-separated list of company ids for those only.
+ * An enabled `supplier_payment_auto_book` row in company_features
+ * (lib/company-features) opens it for that company too, with no redeploy.
  *
  * Read on the server only.
  */
+import { companyFeatureOn, companyFeatureRollout } from '@/lib/company-features/rollout'
+
 type Env = Record<string, string | undefined>
 
 export type SupplierPaymentAutoBookRollout = 'all' | readonly string[]
 
-/** The companies in the rollout: `'all'` for `*`, else the listed ids (lowercased, each once). */
+/** The companies in the rollout: `'all'` for `*`, else the listed ids and the table's (lowercased, each once). */
 export function supplierPaymentAutoBookRollout(env: Env = process.env): SupplierPaymentAutoBookRollout {
-  const raw = env.SUPPLIER_PAYMENT_AUTO_BOOK_COMPANY_IDS?.trim()
-  if (!raw) return []
-  if (raw === '*') return 'all'
-  return [...new Set(raw.toLowerCase().split(',').map((s) => s.trim()).filter(Boolean))]
+  return companyFeatureRollout('supplier_payment_auto_book', env)
 }
 
 /** Whether the switch is on for this company. */
 export function isSupplierPaymentAutoBookEnabled(companyId: string | null | undefined, env: Env = process.env): boolean {
-  if (!companyId) return false
-  const rollout = supplierPaymentAutoBookRollout(env)
-  return rollout === 'all' || rollout.includes(companyId.toLowerCase())
+  return companyFeatureOn('supplier_payment_auto_book', companyId, env)
 }
