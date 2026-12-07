@@ -4,57 +4,8 @@ import {
   accrualFrameworkOf,
   accrualHintKey,
   accrualThresholdSek,
-  accrualWorthOpening,
-  resolveAccrualAmountSek,
   shouldShowK2AccrualHint,
 } from '@/components/bookkeeping/accrual-k2-hint'
-
-describe('resolveAccrualAmountSek', () => {
-  it('returns the amount unchanged for SEK', () => {
-    expect(resolveAccrualAmountSek({ amount: 4999, currency: 'SEK' })).toBe(4999)
-  })
-
-  it('treats a missing currency as SEK (the editors default to it)', () => {
-    expect(resolveAccrualAmountSek({ amount: 4999 })).toBe(4999)
-    expect(resolveAccrualAmountSek({ amount: 4999, currency: null })).toBe(4999)
-    expect(resolveAccrualAmountSek({ amount: 4999, currency: '' })).toBe(4999)
-  })
-
-  it('converts a foreign amount with the given rate, rounded to ore', () => {
-    // 500 EUR at 11.5012 = 5750.60 kr, not 5750.5999999999995.
-    expect(
-      resolveAccrualAmountSek({ amount: 500, currency: 'EUR', exchangeRate: 11.5012 }),
-    ).toBe(5750.6)
-  })
-
-  it('returns null for a foreign amount with no usable rate', () => {
-    expect(resolveAccrualAmountSek({ amount: 500, currency: 'EUR' })).toBeNull()
-    expect(
-      resolveAccrualAmountSek({ amount: 500, currency: 'EUR', exchangeRate: null }),
-    ).toBeNull()
-    // An empty rate field parses to NaN; a cleared one to 0.
-    expect(
-      resolveAccrualAmountSek({ amount: 500, currency: 'EUR', exchangeRate: NaN }),
-    ).toBeNull()
-    expect(
-      resolveAccrualAmountSek({ amount: 500, currency: 'EUR', exchangeRate: 0 }),
-    ).toBeNull()
-    expect(
-      resolveAccrualAmountSek({ amount: 500, currency: 'EUR', exchangeRate: -11.5 }),
-    ).toBeNull()
-  })
-
-  it('returns null for a non-finite amount', () => {
-    expect(resolveAccrualAmountSek({ amount: NaN, currency: 'SEK' })).toBeNull()
-  })
-
-  it('accepts a lowercase or padded currency code', () => {
-    expect(resolveAccrualAmountSek({ amount: 100, currency: ' sek ' })).toBe(100)
-    expect(
-      resolveAccrualAmountSek({ amount: 100, currency: ' eur ', exchangeRate: 11.5 }),
-    ).toBe(1150)
-  })
-})
 
 describe('shouldShowK2AccrualHint', () => {
   it('hides the hint for a foreign line that is above 5 000 kr once converted', () => {
@@ -172,18 +123,5 @@ describe('accrualFrameworkOf', () => {
     expect(accrualFrameworkOf({ accounting_framework: 'k2' })).toBe('k2')
     expect(accrualFrameworkOf(null)).toBeNull()
     expect(accrualFrameworkOf({ accounting_framework: 'x' as never })).toBeNull()
-  })
-})
-
-describe('accrualWorthOpening', () => {
-  it('opens a line at or above the ceiling, and one whose kronor are not known yet', () => {
-    expect(accrualWorthOpening({ amount: 7000, currency: 'SEK', thresholdSek: 7000 })).toBe(true)
-    expect(accrualWorthOpening({ amount: 6999, currency: 'SEK', thresholdSek: 7000 })).toBe(false)
-    expect(accrualWorthOpening({ amount: 100, currency: 'EUR', thresholdSek: 7000 })).toBe(true)
-    expect(accrualWorthOpening({ amount: 100, currency: 'EUR', exchangeRate: 11.5, thresholdSek: 7000 })).toBe(false)
-  })
-
-  it('opens every line under K3, which has no limit', () => {
-    expect(accrualWorthOpening({ amount: 100, currency: 'SEK', thresholdSek: null })).toBe(true)
   })
 })

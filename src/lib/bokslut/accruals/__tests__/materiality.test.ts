@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import {
   accountingFrameworkForYear,
+  accrualLimitForDate,
   accrualMateriality,
   bfnar20252Applies,
 } from '../materiality'
@@ -73,5 +74,44 @@ describe('accountingFrameworkForYear', () => {
     mock.enqueue({ data: { accounting_framework: 'ifrs' } })
     await expect(accountingFrameworkForYear(mock.supabase as never, 'co-1', 'fp-1')).resolves.toBeNull()
     await expect(accountingFrameworkForYear(mock.supabase as never, 'co-1', 'fp-1')).resolves.toBeNull()
+  })
+})
+
+describe('accrualLimitForDate', () => {
+  it('reads the limit of the räkenskapsår the date falls in, as the editor does', async () => {
+    const mock = createQueuedMockSupabase()
+    mock.enqueue({ data: [{ id: 'fp-2026', period_start: '2026-01-01', period_end: '2026-12-31' }] })
+    mock.enqueue({ data: { accounting_framework: 'k2' } })
+    await expect(accrualLimitForDate(mock.supabase as never, 'co-1', '2026-03-02', 'aktiebolag')).resolves.toBe(7000)
+    expect(mock.findCalls('fiscal_periods', 'eq')).toEqual([['company_id', 'co-1']])
+    expect(mock.findCalls('fiscal_periods', 'lte')).toEqual([['period_start', '2026-03-02']])
+    expect(mock.findCalls('fiscal_periods', 'gte')).toEqual([['period_end', '2026-03-02']])
+  })
+
+  it('keeps 5 000 kr for a year before BFNAR 2025:2 and for an enskild firma (K1)', async () => {
+    const mock = createQueuedMockSupabase()
+    mock.enqueue({ data: [{ id: 'fp-2025', period_start: '2025-01-01', period_end: '2025-12-31' }] })
+    mock.enqueue({ data: { accounting_framework: 'k2' } })
+    await expect(accrualLimitForDate(mock.supabase as never, 'co-1', '2025-11-02', 'aktiebolag')).resolves.toBe(5000)
+    mock.enqueue({ data: [{ id: 'fp-2026', period_start: '2026-01-01', period_end: '2026-12-31' }] })
+    mock.enqueue({ data: { accounting_framework: 'k2' } })
+    await expect(accrualLimitForDate(mock.supabase as never, 'co-1', '2026-03-02', 'enskild_firma')).resolves.toBe(5000)
+  })
+
+  it('has no limit under K3, and reads the legal form when no hint is given', async () => {
+    const mock = createQueuedMockSupabase()
+    mock.enqueue({ data: { entity_type: 'aktiebolag' } })
+    mock.enqueue({ data: [{ id: 'fp-2026', period_start: '2026-01-01', period_end: '2026-12-31' }] })
+    mock.enqueue({ data: { accounting_framework: 'k3' } })
+    await expect(accrualLimitForDate(mock.supabase as never, 'co-1', '2026-03-02')).resolves.toBeNull()
+  })
+
+  it('keeps the lower 5 000 kr for a date in no räkenskapsår, and on a failed read', async () => {
+    const mock = createQueuedMockSupabase()
+    mock.enqueue({ data: [] })
+    mock.enqueue({ data: { accounting_framework: 'k2' } })
+    await expect(accrualLimitForDate(mock.supabase as never, 'co-1', '2031-03-02', 'aktiebolag')).resolves.toBe(5000)
+    mock.enqueue({ error: { message: 'boom' } })
+    await expect(accrualLimitForDate(mock.supabase as never, 'co-1', '2026-03-02', 'aktiebolag')).resolves.toBe(5000)
   })
 })

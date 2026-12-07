@@ -6,9 +6,8 @@ import type { UseFormGetValues, UseFormReset, UseFormSetValue } from 'react-hook
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { accountNameForRow } from '@/lib/bookkeeping/account-descriptions'
-import { suggestExpenseBalanceAccount } from '@/lib/bookkeeping/accruals/account-suggestions'
-import { countCalendarMonths } from '@/lib/bookkeeping/accruals/compute'
-import { accrualWorthOpening, K2_ACCRUAL_THRESHOLD_SEK } from '@/components/bookkeeping/accrual-k2-hint'
+import { statedPeriodAccrual, statedServicePeriod } from '@/lib/bookkeeping/accruals/stated-period'
+import { K2_ACCRUAL_THRESHOLD_SEK } from '@/components/bookkeeping/accrual-k2-hint'
 import type { SupplierInvoiceFormData, SupplierInvoiceLineItem } from '@/lib/supplier-invoices/form-payload'
 import {
   accountCarriedFrom,
@@ -138,12 +137,11 @@ interface ReadingRowsOptions {
 
 /**
  * The form rows for the rows a reading proposes: each on its account, a row
- * whose read lines had no text named after that account, and periodisering
- * where the document states a service window of 2+ calendar months, on
- * every positive row at or above K2's limit for its fiscal year (below it a
- * post need not be accrued, K2 2.4 as amended by BFNAR 2025:2): the user
- * sees the panel and can remove it before booking. None under reverse
- * charge, where the editor clears it: the cost row is the momsunderlag.
+ * whose read lines had no text named after that account, and the
+ * periodisering the document's stated service period gives it
+ * (lib/bookkeeping/accruals/stated-period.ts, the rule every door suggests
+ * it by): the user sees the panel and can remove it before booking. The
+ * accounting method is the editor's own to gate (canUseAccrual).
  * Under reverse charge each row carries its default reverse-charge sats
  * (reverseChargeRateDefault), the one the editor gives a row on screen when
  * reverse charge is switched on: the same sats whichever came first.
@@ -154,30 +152,22 @@ function formRowsOf(
   reverseCharge: boolean,
   { thresholdFor, accountFor, chart }: ReadingRowsOptions,
 ): SupplierInvoiceLineItem[] {
-  // AI-extracted values are untrusted input: only accept strict
-  // ISO-8601 dates before they reach form state (and later the API).
-  const isIsoDate = (v: unknown): v is string =>
-    typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
-  const spsRaw = extracted.invoice?.servicePeriodStart
-  const speRaw = extracted.invoice?.servicePeriodEnd
-  const sps = isIsoDate(spsRaw) ? spsRaw : null
-  const spe = isIsoDate(speRaw) ? speRaw : null
-  let prefillAccrual = false
-  if (!reverseCharge && sps && spe && spe >= sps) {
-    try {
-      prefillAccrual = countCalendarMonths(sps, spe) >= 2
-    } catch {
-      prefillAccrual = false
-    }
+  // AI-extracted values are untrusted input: only two ISO dates in order
+  // reach form state (and later the API).
+  const period = statedServicePeriod(extracted.invoice?.servicePeriodStart, extracted.invoice?.servicePeriodEnd)
+  const terms = {
+    reverseCharge,
+    accountingMethod: null,
+    thresholdSek: thresholdFor ? thresholdFor(extracted.invoice?.invoiceDate ?? null) : K2_ACCRUAL_THRESHOLD_SEK,
+    invoiceDate: extracted.invoice?.invoiceDate,
+    currency: extracted.invoice?.currency,
   }
-  const thresholdSek = thresholdFor
-    ? thresholdFor(extracted.invoice?.invoiceDate ?? null)
-    : K2_ACCRUAL_THRESHOLD_SEK
   return rows.map((row, index) => {
     const { amount } = row
     const account = accountFor(row, index)
-    const withAccrual =
-      prefillAccrual && amount > 0 && accrualWorthOpening({ amount, currency: extracted.invoice?.currency, thresholdSek })
+    // No account yet: generic 1790, or 2990 when the stated period lies
+    // wholly before the invoice month (upplupen kostnad).
+    const accrual = statedPeriodAccrual(period, terms, { amount, account })
     return {
       description: row.description || accountNameForRow(account, chart),
       amount,
@@ -192,13 +182,9 @@ function formRowsOf(
       // read with, and the editor's zeroing effect grosses them up by it,
       // as it does on main.
       vat_rate: row.vat_rate,
-      accrual_period_start: withAccrual ? (sps as string) : undefined,
-      accrual_period_end: withAccrual ? (spe as string) : undefined,
-      // No account yet → generic 1790, or 2990 when the stated period
-      // lies wholly before the invoice month (upplupen kostnad).
-      accrual_balance_account: withAccrual
-        ? suggestExpenseBalanceAccount(account, spe, extracted.invoice?.invoiceDate)
-        : undefined,
+      accrual_period_start: accrual?.accrual_period_start,
+      accrual_period_end: accrual?.accrual_period_end,
+      accrual_balance_account: accrual?.accrual_balance_account,
       ...(reverseCharge ? { reverse_charge_rate: reverseChargeRateDefault(row.vat_rate) } : {}),
     }
   })

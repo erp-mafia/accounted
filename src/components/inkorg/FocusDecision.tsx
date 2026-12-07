@@ -40,6 +40,7 @@ import type { PayInBankTarget } from './PayInBankDialog'
 import { PayFromDocumentDialog } from './PayFromDocumentDialog'
 import { followCompanion } from './follow-companion'
 import { registersWithoutBooking } from './one-click-words'
+import { AccrualPeriodLine } from './AccrualPeriodLine'
 import type { BookingPlan, OneClickAnswers, OneClickBooking } from './use-booking-plan'
 
 const ITEM_URL = (id: string) => `/api/extensions/ext/invoice-inbox/items/${id}`
@@ -196,6 +197,9 @@ export function FocusDecision({
   const [paidFrom, setPaidFrom] = useState<InkorgPaymentAccount | null>(null)
   const plan = bookingPlan?.plan ?? null
   const planLines = plan?.lines.length ? plan.lines : null
+  // The invoice states the months it covers: the supplier invoice editor
+  // opens with the periodisering, never the one verifikat (lib/operations/inkorg-one-click.ts).
+  const accrualAsked = plan?.ask === 'editor' && plan.reason === 'accrual_period'
   const { settings: companySettings } = useCompanySettings()
   const ownerCostAccount = useSupplierCostAccount(
     item.extracted_data?.supplier?.name?.trim() || null,
@@ -437,7 +441,7 @@ export function FocusDecision({
   /** The editor one click would have spared: the plan's verifikat, or the invoice form, prefilled. */
   function openPlanEditor() {
     if (decision.actions.includes('book')) setOpen('book')
-    else if (plan?.form === 'direct' && planLines) setOpen('plan_editor')
+    else if (plan?.form === 'direct' && planLines && !accrualAsked) setOpen('plan_editor')
     else if (decision.actions.includes('register_and_settle')) setOpen('settle')
     else if (decision.actions.includes('register_invoice')) setOpen('invoice')
     else if (decision.editorEscape) setOpen('editor')
@@ -483,7 +487,13 @@ export function FocusDecision({
             variant={variant}
             className={width}
             disabled={waits}
-            onClick={() => (oneClick(action) ? book() : plan?.ask === 'editor' && plan.form === 'direct' && planLines ? setOpen('plan_editor') : setOpen('settle'))}
+            onClick={() =>
+              oneClick(action)
+                ? book()
+                : plan?.ask === 'editor' && plan.form === 'direct' && planLines && !accrualAsked
+                  ? setOpen('plan_editor')
+                  : setOpen('settle')
+            }
           >
             {t('action_register_and_settle')}
           </Button>
@@ -734,6 +744,8 @@ export function FocusDecision({
       </div>
 
       {bookingLine}
+
+      {accrualAsked && plan?.accrual && <AccrualPeriodLine accrual={plan.accrual} />}
 
       {/* Another item reads as this same supplier invoice (lib/inkorg/same-invoice.ts): its other page or a copy. */}
       {item.same_invoice && (

@@ -783,6 +783,146 @@ describe('planOneClick: a payment reference another invoice of the supplier alre
   })
 })
 
+describe('planOneClick: an invoice that states the months it covers', () => {
+  // The editor's rule (lib/bookkeeping/accruals/stated-period.ts): two months
+  // or more, a line at or above the accrual limit, no reverse charge, under
+  // faktureringsmetoden. A registration is then the editor's, which opens
+  // with the periodisering; one click never books it in one month.
+  const licence = doc({
+    documentKind: 'supplier_invoice',
+    supplier: { name: 'Licens AB', orgNumber: '556677-8899', address: 'Kungsgatan 1, 111 22 Stockholm' },
+    invoice: { invoiceNumber: 'F-2001', invoiceDate: '2026-03-02', dueDate: '2026-04-01', servicePeriodStart: '2026-03-01', servicePeriodEnd: '2026-06-30' },
+    totals: { subtotal: 10000.03, vatAmount: 2500.01, total: 12500.04 },
+  })
+  const card = { id: 'sup-7', supplierType: 'swedish_business', defaultExpenseAccount: '5420', paymentTermsDays: 30 }
+  const unpaid = {
+    category: 'expense.software.saas' as const,
+    kind: 'supplier_invoice' as const,
+    reading: licence,
+    supplier: card,
+    bank: null,
+    accrualLimitSek: 7000,
+  }
+  const reading = (invoice: Partial<Extraction['invoice']>, totals?: Partial<Extraction['totals']>) =>
+    ({ ...licence, invoice: { ...licence.invoice, ...invoice }, totals: { ...licence.totals, ...totals } }) as Extraction
+
+  it('asks the editor for an unpaid one, naming the months and the kronor of each', () => {
+    const plan = planOneClick(input(unpaid))
+    expect([plan.form, plan.ask, plan.reason]).toEqual(['register', 'editor', 'accrual_period'])
+    expect(plan.accrual).toEqual({
+      start: '2026-03-01',
+      end: '2026-06-30',
+      months: 4,
+      split: [
+        { period_month: '2026-03-01', amount: 2500.01 },
+        { period_month: '2026-04-01', amount: 2500.01 },
+        { period_month: '2026-05-01', amount: 2500.01 },
+        { period_month: '2026-06-01', amount: 2500 },
+      ],
+    })
+    expect(plan.invoice?.items[0]).toMatchObject({ account_number: '5420', amount: 10000.03 })
+  })
+
+  it('spreads the cost as it books when the company has no avdragsrätt: the seller\'s VAT in it', () => {
+    const plan = planOneClick(input({ ...unpaid, company: { vatRegistered: false, cashMethod: false, supplierInvoices: true } }))
+    expect([plan.ask, plan.reason]).toEqual(['editor', 'accrual_period'])
+    expect(plan.accrual?.split?.map((month) => month.amount)).toEqual([3125.01, 3125.01, 3125.01, 3125.01])
+    // 6 000 kr net is under the 7 000 kr limit, its 7 500 kr cost is not.
+    const near = reading({}, { subtotal: 6000, vatAmount: 1500, total: 7500 })
+    expect(planOneClick(input({ ...unpaid, reading: near, company: { vatRegistered: false, cashMethod: false, supplierInvoices: true } })).reason).toBe('accrual_period')
+    expect(planOneClick(input({ ...unpaid, reading: near })).reason).not.toBe('accrual_period')
+  })
+
+  it('adds each row its own rate\'s VAT on a two-rate invoice: the plan has one row per rate, its breakdown in step', () => {
+    const twoRates = {
+      ...reading({}, { subtotal: 15600, vatAmount: 2000, total: 17600 }),
+      vatBreakdown: [{ rate: 25, base: 5600, amount: 1400 }, { rate: 6, base: 10000, amount: 600 }],
+    } as Extraction
+    const plan = planOneClick(input({ ...unpaid, reading: twoRates, company: { vatRegistered: false, cashMethod: false, supplierInvoices: true } }))
+    expect([plan.ask, plan.reason]).toEqual(['editor', 'accrual_period'])
+    expect(plan.invoice?.items.map((item) => [item.amount, item.vat_rate])).toEqual([[5600, 0.25], [10000, 0.06]])
+    expect(plan.invoice?.vat_breakdown).toEqual([{ vat_rate: 0.25, vat_amount: 1400 }, { vat_rate: 0.06, vat_amount: 600 }])
+    // 5 600 + 1 400 kr reaches the 7 000 kr limit only with its own rate's VAT
+    // (with the other row's 600 kr it would not): 7 000 + 10 600 kr over four months.
+    expect(plan.accrual?.split?.map((month) => month.amount)).toEqual([4400, 4400, 4400, 4400])
+  })
+
+  it('splits what the editor opens with: for a company without avdragsrätt the read lines as one gross row', () => {
+    const lines = {
+      ...reading({}, { subtotal: 6600, vatAmount: 1460, total: 8060 }),
+      lineItems: [
+        { description: 'Licens', quantity: 1, unitPrice: 5600, lineTotal: 5600, vatRate: 25 },
+        { description: 'Tidning', quantity: 1, unitPrice: 1000, lineTotal: 1000, vatRate: 6 },
+      ],
+      vatBreakdown: [{ rate: 25, base: 5600, amount: 1400 }, { rate: 6, base: 1000, amount: 60 }],
+    } as Extraction
+    const plan = planOneClick(input({ ...unpaid, reading: lines, company: { vatRegistered: false, cashMethod: false, supplierInvoices: true } }))
+    expect([plan.ask, plan.reason]).toEqual(['editor', 'accrual_period'])
+    // The editor's one 8 060 kr row, not the 7 000 kr of the one rate row at the limit.
+    expect(plan.accrual?.split?.map((month) => month.amount)).toEqual([2015, 2015, 2015, 2015])
+  })
+
+  it('asks for one paid later, which one click would register and settle', () => {
+    const plan = planOneClick(input({ ...unpaid, bank: { ...BANK, date: '2026-03-28', amountSek: -12500.04 } }))
+    expect([plan.form, plan.ask, plan.reason]).toEqual(['register_and_settle', 'editor', 'accrual_period'])
+  })
+
+  it('asks for one paid at once that the package registers and settles, measured on the cost in kronor', () => {
+    const plan = planOneClick(input({ ...unpaid, bank: { ...BANK, date: '2026-03-03', amountSek: -12500.04 } }))
+    expect([plan.form, plan.ask, plan.reason]).toEqual(['direct', 'editor', 'accrual_period'])
+    expect(plan.accrual?.split?.[0]).toEqual({ period_month: '2026-03-01', amount: 2500.01 })
+  })
+
+  it('books in one click where no editor carries a periodisering: a receipt, a linked row, the package off', () => {
+    const atOnce = { ...BANK, date: '2026-03-03', amountSek: -12500.04 }
+    expect(planOneClick(input({ ...unpaid, kind: 'receipt', bank: atOnce }))).toMatchObject({ form: 'direct', ask: null })
+    expect(planOneClick(input({ ...unpaid, bank: { ...atOnce, source: 'matched' as const } }))).toMatchObject({ form: 'direct', ask: null })
+    expect(
+      planOneClick(input({ ...unpaid, bank: atOnce, company: { vatRegistered: true, cashMethod: false, supplierInvoices: false } })),
+    ).toMatchObject({ form: 'direct', ask: null })
+  })
+
+  it('registers in one click below the limit, over one month, and without a limit only above zero', () => {
+    expect(planOneClick(input({ ...unpaid, accrualLimitSek: 12000 }))).toMatchObject({ form: 'register', ask: null })
+    expect(planOneClick(input({ ...unpaid, reading: reading({ servicePeriodEnd: '2026-03-31' }) }))).toMatchObject({ ask: null })
+    // Not read: the lower limit, 5 000 kr.
+    expect(planOneClick(input({ ...unpaid, accrualLimitSek: undefined })).reason).toBe('accrual_period')
+    // K3: no limit.
+    expect(planOneClick(input({ ...unpaid, accrualLimitSek: null, reading: reading({}, { subtotal: 400, vatAmount: 100, total: 500 }) })).reason).toBe(
+      'accrual_period',
+    )
+  })
+
+  it('books under kontantmetoden as before: the purchase is booked when it is paid', () => {
+    const plan = planOneClick(
+      input({ ...unpaid, bank: { ...BANK, date: '2026-03-28', amountSek: -12500.04 }, company: { vatRegistered: true, cashMethod: true, supplierInvoices: true } }),
+    )
+    expect(plan).toMatchObject({ form: 'register_and_settle', ask: null })
+  })
+
+  it('makes a period wholly before the invoice month an upplupen kostnad, still asked', () => {
+    const plan = planOneClick(input({ ...unpaid, reading: reading({ invoiceDate: '2026-07-10', dueDate: '2026-08-09' }) }))
+    expect([plan.ask, plan.reason]).toEqual(['editor', 'accrual_period'])
+  })
+
+  it('never asks under reverse charge, and measures a foreign invoice in kronor at its rate', () => {
+    const eu = doc({
+      documentKind: 'supplier_invoice',
+      supplier: { name: 'Cloud GmbH', vatNumber: 'DE123456789', address: 'Hauptstrasse 1, 10115 Berlin, Germany' },
+      invoice: { invoiceNumber: 'E-1', invoiceDate: '2026-03-02', dueDate: '2026-04-01', currency: 'EUR', servicePeriodStart: '2026-03-01', servicePeriodEnd: '2026-06-30' },
+      totals: { subtotal: 2000, vatAmount: 0, total: 2000 },
+    })
+    const euCard = { id: 'sup-8', supplierType: 'eu_business', defaultExpenseAccount: '5420', paymentTermsDays: 30 }
+    expect(planOneClick(input({ ...unpaid, reading: eu, supplier: euCard, invoiceRate: 11.5 })).reason).not.toBe('accrual_period')
+
+    // A Swedish seller billing in euro without VAT: the line's kronor at the invoice's rate.
+    const euro = { ...licence, invoice: { ...licence.invoice, currency: 'EUR' }, totals: { subtotal: 1000, vatAmount: 0, total: 1000 } } as Extraction
+    const above = planOneClick(input({ ...unpaid, reading: euro, invoiceRate: 11.5 }))
+    expect([above.reason, above.accrual?.split?.[0].amount]).toEqual(['accrual_period', 2875])
+    expect(planOneClick(input({ ...unpaid, reading: euro, invoiceRate: 5 })).reason).toBe('unpaid')
+  })
+})
+
 describe('oneClickOutcome', () => {
   it('says the Wispr plan books in one click, in codes only', async () => {
     const { oneClickOutcome } = await import('../inkorg-one-click')

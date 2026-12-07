@@ -246,6 +246,40 @@ describe('GET /inbox-items/:id', () => {
     })
   })
 
+  it('says what converting will spread over the months the invoice states, and nothing without them', async () => {
+    const stated = {
+      ...READING,
+      invoice: { ...(READING as { invoice?: Record<string, unknown> }).invoice, invoiceDate: '2026-09-01', servicePeriodStart: '2026-09-01', servicePeriodEnd: '2027-08-31' },
+    }
+    mockServiceClient.mockReturnValue(
+      makeClient({
+        company_members: MEMBER,
+        invoice_inbox_items: { data: itemRow({ extracted_data: stated }), error: null },
+        document_attachments: { data: { id: DOC_ID, file_name: 'licens.pdf', extracted_data: null }, error: null },
+        company_settings: { data: { accounting_method: 'accrual', entity_type: 'aktiebolag' }, error: null },
+        fiscal_periods: { data: [{ id: 'fp-2026', period_start: '2026-01-01', period_end: '2026-12-31' }], error: null },
+        companies: { data: { accounting_framework: 'k2' }, error: null },
+      }),
+    )
+    const res = await get()
+    expect(res.status).toBe(200)
+    expect((await res.json()).data.accrual_suggestion).toMatchObject({
+      period_start: '2026-09-01',
+      period_end: '2027-08-31',
+      months: 12,
+      limit_sek: 7000,
+    })
+
+    mockServiceClient.mockReturnValue(
+      makeClient({
+        company_members: MEMBER,
+        invoice_inbox_items: { data: itemRow(), error: null },
+        document_attachments: { data: { id: DOC_ID, file_name: 'kvitto.pdf', extracted_data: null }, error: null },
+      }),
+    )
+    expect((await (await get()).json()).data.accrual_suggestion).toBeNull()
+  })
+
   it.each([
     ['an Arkiv-queued item by its stamp', { source: 'upload', channel_context: { intake_source: 'partner_api' } }, 'api', 'partner_api'],
     ['an unstamped upload over an api document as mcp', { source: 'upload' }, 'api', 'mcp'],
@@ -815,6 +849,49 @@ describe('POST /inbox-items/:id/convert', () => {
     expect(preview.vat_registration).toMatchObject({ vat_registered: false, seller_vat_added_to_cost: 99.8 })
     expect(preview.vat_registration.note).toMatch(/not VAT-registered/)
     expect(wrote(client)).toBe(false)
+  })
+
+  // The reading states the months the invoice covers: a line that sends no
+  // periodisering gets it, as the supplier invoice editor opens with it, and
+  // the preview names its months in kronor. null books the line in full.
+  it('a dry run spreads a line over the service period the reading states, and null books it in full', async () => {
+    const stated = {
+      ...READING,
+      invoice: { ...(READING as { invoice?: Record<string, unknown> }).invoice, servicePeriodStart: '2026-09-01', servicePeriodEnd: '2026-12-31' },
+    }
+    const clientFor = () =>
+      makeClient({
+        company_members: MEMBER,
+        invoice_inbox_items: { data: itemRow({ extracted_data: stated }), error: null },
+        suppliers: { data: { id: SUPPLIER_ID, name: 'Licensbolaget AB', supplier_type: 'swedish_business' }, error: null },
+        company_settings: {
+          data: { accounting_method: 'accrual', defer_invoice_booking: true, vat_registered: true, entity_type: 'aktiebolag' },
+          error: null,
+        },
+        fiscal_periods: { data: [{ id: 'fp-2026', period_start: '2026-01-01', period_end: '2026-12-31' }], error: null },
+        companies: { data: { accounting_framework: 'k2' }, error: null },
+      })
+    const licence = { ...BODY, items: [{ description: 'Licens sep till dec', amount: 12000.02, account_number: '5420', vat_rate: 0.25 }] }
+
+    const client = clientFor()
+    mockServiceClient.mockReturnValue(client)
+    const res = await post(licence, '?dry_run=true')
+    expect(res.status).toBe(200)
+    const { preview } = (await res.json()).data
+    expect(preview.items[0]).toMatchObject({ accrual_period_start: '2026-09-01', accrual_period_end: '2026-12-31', accrual_balance_account: '1790' })
+    expect(preview.stated_period.accruals[0].months).toEqual([
+      { month: '2026-09', amount_sek: 3000.01 },
+      { month: '2026-10', amount_sek: 3000.01 },
+      { month: '2026-11', amount_sek: 3000 },
+      { month: '2026-12', amount_sek: 3000 },
+    ])
+    expect(wrote(client)).toBe(false)
+
+    mockServiceClient.mockReturnValue(clientFor())
+    const optedOut = await post({ ...licence, items: [{ ...licence.items[0], accrual_period_start: null }] }, '?dry_run=true')
+    const none = (await optedOut.json()).data.preview
+    expect(none.items[0].accrual_period_start ?? null).toBeNull()
+    expect(none).not.toHaveProperty('stated_period')
   })
 
   it('201 registers the invoice, books the registration verifikat and marks the item converted', async () => {

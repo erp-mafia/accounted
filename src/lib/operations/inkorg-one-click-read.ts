@@ -35,6 +35,8 @@ import type { PairableRow } from '@/lib/inkorg/pairs-read'
 import { inkorgCompany } from '@/lib/inkorg/startable'
 import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
 import { readInboxPairings } from './inbox-pairings'
+import { accrualLimitForDate } from '@/lib/bokslut/accruals/materiality'
+import { statedServicePeriod } from '@/lib/bookkeeping/accruals/stated-period'
 import type { OneClickBankRow, OneClickInput, OneClickSupplier } from './inkorg-one-click'
 
 /** What a person answered on the page: request parameters, never stored. */
@@ -270,6 +272,13 @@ export async function readOneClickInput(
     null,
   )
 
+  // The accrual limit of the invoice's year, read only for an invoice that
+  // states a service period: one click asks the editor for its months.
+  const accrualLimitSek =
+    !startable.cashMethod && statedServicePeriod(reading?.invoice?.servicePeriodStart, reading?.invoice?.servicePeriodEnd)
+      ? await accrualLimitForDate(supabase, companyId, isoDate(reading?.invoice?.invoiceDate) ?? bank?.date ?? null, settings?.entity_type)
+      : undefined
+
   return {
     ok: true,
     item: {
@@ -307,6 +316,7 @@ export async function readOneClickInput(
       },
       sellerRegionAnswer: answers.sellerRegion ?? null,
       invoiceRate: null,
+      ...(accrualLimitSek !== undefined ? { accrualLimitSek } : {}),
     },
   }
 }
