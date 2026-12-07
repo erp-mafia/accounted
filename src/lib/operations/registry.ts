@@ -252,6 +252,7 @@ import { agiFilingsMark } from './agi-filings'
 import { deadlinesComplete, deadlinesCreate, deadlinesDelete, deadlinesList } from './deadlines'
 import { byraTasksComplete, byraTasksCreate, byraTasksRemove, byraTasksUpdate } from './byra-tasks'
 import { counterpartyTemplatesRename, counterpartyTemplatesUpdate } from './counterparty-templates'
+import { arsredovisningFiles } from './arsredovisning-files'
 import {
   arsredovisningAddSignatory,
   arsredovisningCreateVersion,
@@ -593,6 +594,7 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   counterpartyTemplatesRename,
   counterpartyTemplatesUpdate,
   // arsredovisning
+  arsredovisningFiles,
   arsredovisningUpdateNarrative,
   arsredovisningUpdateCompliance,
   arsredovisningCreateVersion,

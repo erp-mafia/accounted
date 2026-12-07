@@ -1,4 +1,4 @@
-import { getCanonicalBaseUrl } from '@/lib/api/v1/base-url'
+import { appLink, documentAppLink } from '@/lib/api/app-link'
 
 /**
  * Two links to one file.
@@ -19,19 +19,21 @@ import { getCanonicalBaseUrl } from '@/lib/api/v1/base-url'
 /**
  * A link into the app for the user's browser: absolute on a deployment that
  * knows its origin, so the agent can hand it over as it is, else the path
- * (a self-host without NEXT_PUBLIC_APP_URL, where getCanonicalBaseUrl would
- * answer localhost).
+ * (a self-host without NEXT_PUBLIC_APP_URL). The rule lives in core
+ * (lib/api/app-link.ts), where the operations that answer an app_url use it
+ * too.
  */
 export function appUrl(path: string): string {
-  return process.env.NEXT_PUBLIC_APP_URL ? `${getCanonicalBaseUrl()}${path}` : path
+  return appLink(path)
 }
 
 /**
  * A stored document: GET /api/documents/[id]/inline, with `original=1` for
- * the file itself and not the viewer's preview.
+ * the file itself and not the viewer's preview. The rule lives in core
+ * (lib/api/app-link.ts), where the årsredovisning file links use it too.
  */
 export function documentAppUrl(documentId: string): string {
-  return appUrl(`/api/documents/${encodeURIComponent(documentId)}/inline?original=1`)
+  return documentAppLink(documentId)
 }
 
 /**

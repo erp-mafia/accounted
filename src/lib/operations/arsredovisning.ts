@@ -8,6 +8,8 @@
  *
  * The PDF and the iXBRL (XHTML) document are v1-only file routes
  * (lib/api/v1/report-file-route.ts): an MCP read never answers file bytes.
+ * gnubok_get_arsredovisning_files (./arsredovisning-files.ts) answers links
+ * to them, and to the signed and filed copies, for the user's browser.
  *
  * Existing hand-written MCP reads stay as they are and are not duplicated
  * here: gnubok_preview_arsredovisning (the content), gnubok_validate_arsredovisning
