@@ -751,6 +751,9 @@ export const INFRA_LIB_FOLDERS: readonly string[] = Object.freeze([
   // Accounted's own community (the Discord invite in the sidebar): app shell,
   // not a bookkeeping module.
   'community',
+  // Per-company feature switches: the environment allow-lists and the
+  // company_features table, read by switches in every module.
+  'company-features',
   'composition',
   'connect',
   // The run ledger of the scheduled jobs and the watch job that reports a

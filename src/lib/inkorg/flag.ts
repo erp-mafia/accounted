@@ -1,3 +1,5 @@
+import { companyFeatureOn, companyFeatureRollout } from '@/lib/company-features/rollout'
+
 /**
  * The new Inkorg page (/inkorg) rolls out per company (product decision
  * 2026-10-16). A company has one inbox, and the menu's Inkommande row leads
@@ -15,19 +17,16 @@
  *
  * INKORG_V2_COMPANY_IDS lists the companies (comma-separated ids, or `*`
  * for everyone); unset means nobody, so a deploy never moves anyone's inbox.
+ * An enabled `inkorg_v2` row in company_features (lib/company-features)
+ * moves that company too.
  */
 export function inkorgV2Rollout(): 'all' | string[] {
-  const raw = process.env.INKORG_V2_COMPANY_IDS?.trim()
-  if (!raw) return []
-  if (raw === '*') return 'all'
-  return [...new Set(raw.split(',').map((s) => s.trim()).filter(Boolean))]
+  return companyFeatureRollout('inkorg_v2')
 }
 
 /** Whether this company sees the new Inkorg page and its place in the sidebar. */
 export function isInkorgV2Enabled(companyId: string | null | undefined): boolean {
-  if (!companyId) return false
-  const rollout = inkorgV2Rollout()
-  return rollout === 'all' || rollout.includes(companyId)
+  return companyFeatureOn('inkorg_v2', companyId)
 }
 
 /** Where the inbox lives without the flag: the workspace of the invoice-inbox extension. */

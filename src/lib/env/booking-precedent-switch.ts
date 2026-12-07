@@ -10,21 +10,18 @@
  *
  * Read on the server only.
  */
+import { companyFeatureOn, companyFeatureRollout } from '@/lib/company-features/rollout'
+
 type Env = Record<string, string | undefined>
 
 export type BookingPrecedentRollout = 'all' | readonly string[]
 
 /** The companies in the rollout: `'all'` for `*`, else the listed ids (lowercased, each once). */
 export function bookingPrecedentRollout(env: Env = process.env): BookingPrecedentRollout {
-  const raw = env.BOOKING_PRECEDENT_COMPANY_IDS?.trim()
-  if (!raw) return []
-  if (raw === '*') return 'all'
-  return [...new Set(raw.toLowerCase().split(',').map((s) => s.trim()).filter(Boolean))]
+  return companyFeatureRollout('booking_precedent', env)
 }
 
 /** Whether the switch is on for this company. */
 export function isBookingPrecedentEnabled(companyId: string | null | undefined, env: Env = process.env): boolean {
-  if (!companyId) return false
-  const rollout = bookingPrecedentRollout(env)
-  return rollout === 'all' || rollout.includes(companyId.toLowerCase())
+  return companyFeatureOn('booking_precedent', companyId, env)
 }

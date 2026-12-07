@@ -19,33 +19,28 @@
  * the pages, and the rows in Att göra that point into the section stay
  * hidden with it. Nothing leaves Underlag for the section while it is hidden
  * (invoice-inbox route-from-arkiv).
+ *
+ * An enabled row in company_features (keys `arkiv_brain` and `arkiv`,
+ * lib/company-features) opens either for that company too.
  */
+import { companyFeatureOn, companyFeatureRollout } from '@/lib/company-features/rollout'
+
 export function arkivBrainRollout(): 'all' | string[] {
-  const raw = process.env.ARKIV_BRAIN_COMPANY_IDS?.trim()
-  if (!raw) return []
-  if (raw === '*') return 'all'
   // Each company once: the crons walk this list, and a repeated id would take a slot per repeat.
-  return [...new Set(raw.split(',').map((s) => s.trim()).filter(Boolean))]
+  return companyFeatureRollout('arkiv_brain')
 }
 
-/** The brain: only for the companies in ARKIV_BRAIN_COMPANY_IDS. */
+/** The brain: only for the companies in ARKIV_BRAIN_COMPANY_IDS (or company_features). */
 export function isArkivBrainEnabled(companyId: string | null | undefined): boolean {
-  if (!companyId) return false
-  const rollout = arkivBrainRollout()
-  return rollout === 'all' || rollout.includes(companyId)
+  return companyFeatureOn('arkiv_brain', companyId)
 }
 
-/** The companies that see the Dokument section in the app: ARKIV_COMPANY_IDS, ids or `*`, unset = nobody. */
+/** The companies that see the Dokument section in the app: ARKIV_COMPANY_IDS, ids or `*`, unset = nobody (or company_features). */
 export function arkivSectionRollout(): 'all' | string[] {
-  const raw = process.env.ARKIV_COMPANY_IDS?.trim()
-  if (!raw) return []
-  if (raw === '*') return 'all'
-  return [...new Set(raw.split(',').map((s) => s.trim()).filter(Boolean))]
+  return companyFeatureRollout('arkiv')
 }
 
 /** The section in the app: the sidebar entry, /arkiv and its pages, and the Att göra rows that lead there. */
 export function isArkivSectionEnabled(companyId: string | null | undefined): boolean {
-  if (!companyId) return false
-  const rollout = arkivSectionRollout()
-  return rollout === 'all' || rollout.includes(companyId)
+  return companyFeatureOn('arkiv', companyId)
 }

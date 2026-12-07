@@ -5,28 +5,25 @@
  * unset means nobody, so the feature ships dark.
  *
  * The same variable gates every Bolaget wave; this file reads it for the
- * stock count only, parsed the way lib/env/signing-switch.ts parses its own.
+ * stock count only. An enabled `bolaget` row in company_features
+ * (lib/company-features) opens it for that company too.
  */
+import { companyFeatureConfigured, companyFeatureOn, companyFeatureRollout } from '@/lib/company-features/rollout'
+
 type Env = Record<string, string | undefined>
 
 export type StockCountRollout = 'all' | readonly string[]
 
 export function stockCountRollout(env: Env = process.env): StockCountRollout {
-  const value = env.BOLAGET_COMPANY_IDS?.trim()
-  if (!value) return []
-  if (value === '*') return 'all'
-  return [...new Set(value.toLowerCase().split(',').map((s) => s.trim()).filter(Boolean))]
+  return companyFeatureRollout('bolaget', env)
 }
 
 /** Whether any company has the stock count: the MCP tools are listed only then. */
 export function stockCountConfigured(env: Env = process.env): boolean {
-  const rollout = stockCountRollout(env)
-  return rollout === 'all' || rollout.length > 0
+  return companyFeatureConfigured('bolaget', env)
 }
 
 /** Whether the stock count is switched on for this company. */
 export function stockCountEnabledFor(companyId: string | null | undefined, env: Env = process.env): boolean {
-  if (!companyId) return false
-  const rollout = stockCountRollout(env)
-  return rollout === 'all' || rollout.includes(companyId.toLowerCase())
+  return companyFeatureOn('bolaget', companyId, env)
 }

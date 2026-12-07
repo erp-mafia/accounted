@@ -12,7 +12,9 @@
  *                                      whitespace around it is not part of it
  *   QUESTION_REPLY_READER_COMPANY_IDS  `*` for every company, or a
  *                                      comma-separated list of company ids,
- *                                      read like COMPANY_QUESTIONS_COMPANY_IDS
+ *                                      read like COMPANY_QUESTIONS_COMPANY_IDS,
+ *                                      company_features (key
+ *                                      `question_reply_reader`) included
  *
  * Request: POST <url> with `Content-Type: application/json` and
  *   X-Accounted-Signature: t=<unix seconds>,v1=<hex>
@@ -35,6 +37,7 @@
  * class. Never the question's text, the written reply or the reader's reply.
  */
 import { z } from 'zod'
+import { companyFeatureOn } from '@/lib/company-features/rollout'
 import { createLogger } from '@/lib/logger'
 import { signPayload } from '@/lib/webhooks/signing'
 
@@ -83,17 +86,9 @@ function usableUrl(raw: string | undefined): string | null {
   return url.protocol === 'https:' || (url.protocol === 'http:' && loopback) ? url.href : null
 }
 
-/** Whether QUESTION_REPLY_READER_COMPANY_IDS names the company: `*`, or its id in the list. */
-function listsCompany(raw: string | undefined, companyId: string): boolean {
-  const value = raw?.trim().toLowerCase()
-  if (!value) return false
-  if (value === '*') return true
-  return value.split(',').some((id) => id.trim() === companyId.toLowerCase())
-}
-
 /** The reader for the company, or null when the environment names none for it. */
 function replyReaderFor(companyId: string | null | undefined, env: Env): ReplyReaderConfig | null {
-  if (!companyId || !listsCompany(env.QUESTION_REPLY_READER_COMPANY_IDS, companyId)) return null
+  if (!companyFeatureOn('question_reply_reader', companyId, env)) return null
   const url = usableUrl(env.QUESTION_REPLY_READER_URL)
   const secret = env.QUESTION_REPLY_READER_SECRET?.trim()
   return url && secret ? { url, secret } : null
