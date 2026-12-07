@@ -9,10 +9,13 @@
  * remove a räkenskapsår, or start an SIE import that puts the year on import
  * hold. fiscal_periods now carries the table-level writer guard
  * (enforce_company_writer_role) and the SIE actor must be owner, admin or
- * member. Writers keep every door.
+ * member, which the SIE worker's claim and stall sweep read the same way.
+ * Writers keep every door.
  */
+import { randomUUID } from 'node:crypto'
+import type { PoolClient } from 'pg'
 import { describe, expect, it } from 'vitest'
-import { getPool, runAsServiceRole, withUserContext } from '@/tests/pg/setup'
+import { getClient, getPool, runAsServiceRole, withUserContext } from '@/tests/pg/setup'
 import {
   insertAuthUser,
   insertCompany,
@@ -156,6 +159,79 @@ describe('an SIE import is run only for those who keep the books (pg)', () => {
       return rows[0]!.id
     })
     expect(jobId).toEqual(expect.any(String))
+  })
+})
+
+async function actAsServiceRole(client: PoolClient): Promise<void> {
+  await client.query(`SELECT set_config('request.jwt.claims', '{"role":"service_role"}', true)`)
+  await client.query(`SELECT set_config('request.jwt.claim.role', 'service_role', true)`)
+  await client.query('SET LOCAL ROLE service_role')
+}
+
+describe('the SIE worker reads an actor who became an invoicer as one who can no longer write (pg)', () => {
+  it('leaves the job unclaimed, and the sweep fails it at once and gives the year back', async () => {
+    const client = await getClient()
+    try {
+      await client.query('BEGIN')
+      const [company, actor, period, worker] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()]
+      await client.query(
+        `INSERT INTO auth.users (id, email, instance_id) VALUES ($1, $2, '00000000-0000-0000-0000-000000000000')`,
+        [actor, `sie-invoicer-${actor}@test.invalid`],
+      )
+      await client.query(
+        `INSERT INTO public.companies (id, name, entity_type, created_by) VALUES ($1, 'Synthetic SIE AB', 'aktiebolag', $2)`,
+        [company, actor],
+      )
+      await client.query(`INSERT INTO public.company_members (company_id, user_id, role) VALUES ($1, $2, 'owner')`, [
+        company,
+        actor,
+      ])
+      await client.query(
+        `INSERT INTO public.fiscal_periods (id, company_id, user_id, name, period_start, period_end)
+         VALUES ($1, $2, $3, '2026', '2026-01-01', '2026-12-31')`,
+        [period, company, actor],
+      )
+
+      await actAsServiceRole(client)
+      const started = await client.query<{ id: string }>(START_SIE, [
+        company,
+        actor,
+        period,
+        'f'.repeat(64),
+        sieManifest('2026-01-01', '2026-12-31'),
+      ])
+      const job = started.rows[0]!.id
+
+      await client.query('RESET ROLE')
+      await client.query(`UPDATE public.company_members SET role = 'invoicer' WHERE company_id = $1 AND user_id = $2`, [
+        company,
+        actor,
+      ])
+      await actAsServiceRole(client)
+
+      const claimed = await client.query<{ id: string | null }>(
+        'SELECT j.id FROM public.claim_sie_import_job($1, $2) j',
+        [worker, job],
+      )
+      expect(claimed.rows[0]!.id).toBeNull()
+
+      const swept = await client.query<{ r: { companyId: string } }>('SELECT r FROM public.sweep_stalled_sie_import_jobs() r')
+      expect(swept.rows.map((row) => row.r).filter((r) => r.companyId === company)).toEqual([
+        expect.objectContaining({ importId: job, outcome: 'failed', reason: 'actor_not_member', holdReleased: true }),
+      ])
+
+      await client.query('RESET ROLE')
+      const { rows } = await client.query<{ job_state: string; import_hold: string | null }>(
+        `SELECT i.job_state, p.import_hold
+           FROM public.sie_imports i JOIN public.fiscal_periods p ON p.id = i.fiscal_period_id
+          WHERE i.id = $1`,
+        [job],
+      )
+      expect(rows[0]).toEqual({ job_state: 'failed', import_hold: null })
+    } finally {
+      await client.query('ROLLBACK').catch(() => {})
+      client.release()
+    }
   })
 })
 
