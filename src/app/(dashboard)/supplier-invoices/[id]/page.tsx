@@ -875,12 +875,18 @@ export default function SupplierInvoiceDetailPage() {
   const canPayViaBank = canAddToFile && bankPaymentsAvailable
   // "Visa QR-kod för bankappen" in the payment dialogs: the invoice paid with
   // a code scanned in the person's own bank app, the way to the bank that
-  // needs no bank connection. Only once the lifecycle and the bank-details
-  // hold are read (a failed read offers no code) and nothing else pays the
-  // invoice (no payment file, no bank payment).
+  // needs no bank connection. Only once the lifecycle, the bank-details hold
+  // and the attest hold are read (a failed read offers no code) and nothing
+  // else pays the invoice (no payment file, no bank payment).
+  const waitsForAttest = (invoice as SupplierInvoice & { waits_for_attest?: boolean | null }).waits_for_attest
   const bankAppQr =
-    lifecycle != null && !lifecycle.batch && !lifecycle.payment_order && payeeView && !payeeViewError
-      ? supplierInvoiceBankAppQr(invoice, invoice.supplier, { payeeHold: payeeView.hold, today: todayIsoStockholm() })
+    lifecycle != null && !lifecycle.batch && !lifecycle.payment_order && payeeView && !payeeViewError &&
+    typeof waitsForAttest === 'boolean'
+      ? supplierInvoiceBankAppQr(invoice, invoice.supplier, {
+          payeeHold: payeeView.hold,
+          waitsForAttest,
+          today: todayIsoStockholm(),
+        })
       : null
   // "Inlagd i banken" (#2220) sits on the same rows as Markera som betald:
   // it is the step right before it. Viewers see the bock only when it is set.

@@ -7,6 +7,8 @@ import { updateSupplierInvoiceHeader } from '@/lib/supplier-invoices/update-head
 import { sessionFailureResponse } from '@/lib/operations/session'
 import { unlinkablePaymentIds, type UnlinkablePaymentRow } from '@/lib/invoices/supplier-voucher-unlink'
 import { releasesItsUnderlag, releasesItsUnderlagNow } from '@/lib/supplier-invoices/released-underlag'
+import { readAttestHold } from '@/lib/supplier-invoices/attest-hold'
+import { SETTLED_SUPPLIER_INVOICE_STATUSES } from '@/lib/supplier-invoices/stages'
 
 export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
   'supplier_invoice.get',
@@ -62,12 +64,26 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
     registerAgainInboxItemId = (item as { id: string } | null)?.id ?? null
   }
 
+  // What the attest policy holds back from payment (paymentWaitsForAttest,
+  // the payment file's attest_required), as the list says it per row: the
+  // page's bank-app code waits for the same attest. Null when the policy
+  // cannot be read: the page then offers no code.
+  let waitsForAttest: boolean | null = false
+  if (!SETTLED_SUPPLIER_INVOICE_STATUSES.has(invoice.status)) {
+    try {
+      waitsForAttest = (await readAttestHold(supabase, companyId, { strict: true }))(invoice)
+    } catch {
+      waitsForAttest = null
+    }
+  }
+
   return NextResponse.json({
     data: {
       ...invoice,
       payments: payments.map((p) => (unlinkable.has(p.id) ? { ...p, can_unlink_voucher: true } : p)),
       credited_original: creditedOriginal,
       register_again_inbox_item_id: registerAgainInboxItemId,
+      waits_for_attest: waitsForAttest,
     },
   })
   },

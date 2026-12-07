@@ -40,8 +40,8 @@ const supplier = (overrides: Partial<BankAppQrSupplier> = {}): BankAppQrSupplier
   ...overrides,
 })
 
-/** Nothing holds the invoice for its bank details; today is before its due date. */
-const CONTEXT: SupplierInvoiceBankAppQrContext = { payeeHold: null, today: '2026-12-01' }
+/** Nothing holds the invoice for its bank details or its attest; today is before its due date. */
+const CONTEXT: SupplierInvoiceBankAppQrContext = { payeeHold: null, waitsForAttest: false, today: '2026-12-01' }
 
 function code(
   inv: BankAppQrSupplierInvoice,
@@ -94,6 +94,18 @@ describe('supplierInvoiceBankAppQr', () => {
       expect(code(invoice(), supplier(), { payeeHold }), payeeHold).toEqual({ ok: false, reason: 'payee_held' })
     }
     expect(BANK_APP_QR_FIXABLE.has('payee_held')).toBe(true)
+  })
+
+  it('gives no code while the attest policy holds the invoice back from payment, and says why', () => {
+    // The payment file and Betala via banken leave such an invoice out
+    // (attest_required); the code waits for the same attest.
+    expect(code(invoice({ status: 'overdue' }), supplier(), { waitsForAttest: true })).toEqual({
+      ok: false,
+      reason: 'attest_required',
+    })
+    expect(BANK_APP_QR_FIXABLE.has('attest_required')).toBe(true)
+    // Attested, or no attest step: the code as before.
+    expect(code(invoice({ status: 'overdue' }), supplier(), { waitsForAttest: false }).ok).toBe(true)
   })
 
   it('pays the card once nothing holds the invoice, and never an account only the invoice states', () => {
