@@ -182,6 +182,62 @@ describe('POST /inbound behandlingshistorik payloads', () => {
     expect(JSON.stringify(payload)).not.toContain(SUBJECT)
   })
 
+  it('does not count signature images against the cap: 5 logos and 20 PDFs file all 20', async () => {
+    // A forwarded mail whose logos come first. The cap bounds what is
+    // downloaded and extracted; a logo is never downloaded, so it must not
+    // push the last documents past the cap.
+    const logo = (i: number) => ({
+      id: `logo_${i}`,
+      filename: `image00${i}.png`,
+      size: 2000,
+      content_type: 'image/png',
+      content_id: `logo${i}`,
+      content_disposition: 'inline',
+    })
+    const parts = [...Array.from({ length: 5 }, (_, i) => logo(i)), ...Array.from({ length: 20 }, (_, i) => makeAttachment(i))]
+    vi.mocked(verifyInboundWebhook).mockReturnValue({ ...mockReceivedEvent(0), data: { ...mockReceivedEvent(0).data, attachments: parts } } as never)
+    vi.mocked(fetchReceivingEmail).mockResolvedValue({ ...mockFullEmail(0), attachments: parts } as never)
+    vi.mocked(checkInboxUploadRateLimit).mockResolvedValue({ ok: true } as never)
+    vi.mocked(fetchInboundAttachment).mockRejectedValue(new Error('download disabled in test'))
+
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'inbox-1', company_id: 'company-1', status: 'active' } })
+    enqueue({ data: { created_by: 'user-owner-1' } })
+    vi.mocked(createClient).mockReturnValue(supabase as never)
+
+    const res = await webhookRoute.handler(
+      createMockRequest('/inbound', { method: 'POST', body: {} })
+    )
+    expect(res.status).toBe(200)
+
+    expect(historyPayload('AttachmentsTruncated')).toBeUndefined()
+    const outcomes = historyPayload('InboundMailReceived')?.attachments as Array<{ id: string; outcome: string }>
+    expect(outcomes.map((o) => o.id).sort()).toEqual(parts.map((p) => p.id).sort())
+    expect(outcomes.filter((o) => o.outcome === 'ignored')).toHaveLength(5)
+    // The last PDF was looked at, not dropped.
+    expect(vi.mocked(fetchInboundAttachment).mock.calls.some((call) => JSON.stringify(call).includes('att_19'))).toBe(true)
+  })
+
+  it('still caps a mail of more than 20 documents after the signature images are set aside', async () => {
+    const logo = { id: 'logo_0', filename: 'image001.png', size: 2000, content_type: 'image/png', content_id: 'logo0', content_disposition: 'inline' }
+    const parts = [logo, ...Array.from({ length: 22 }, (_, i) => makeAttachment(i))]
+    vi.mocked(verifyInboundWebhook).mockReturnValue({ ...mockReceivedEvent(0), data: { ...mockReceivedEvent(0).data, attachments: parts } } as never)
+    vi.mocked(fetchReceivingEmail).mockResolvedValue({ ...mockFullEmail(0), attachments: parts } as never)
+    vi.mocked(checkInboxUploadRateLimit).mockResolvedValue({ ok: true } as never)
+    vi.mocked(fetchInboundAttachment).mockRejectedValue(new Error('download disabled in test'))
+
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'inbox-1', company_id: 'company-1', status: 'active' } })
+    enqueue({ data: { created_by: 'user-owner-1' } })
+    vi.mocked(createClient).mockReturnValue(supabase as never)
+
+    const res = await webhookRoute.handler(
+      createMockRequest('/inbound', { method: 'POST', body: {} })
+    )
+    expect(res.status).toBe(200)
+    expect(historyPayload('AttachmentsTruncated')).toEqual({ total: 23, processed: 21, dropped: 2 })
+  })
+
   it('records InboundMailReceived with ids and a closed vocabulary only: no sender, subject, address or sender-typed tag', async () => {
     const to = [
       'Anna-Andersson-x7f2+lev@arcim.io',
