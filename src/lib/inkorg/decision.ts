@@ -16,6 +16,11 @@
  *   - pay_in_bank: NewSupplierInvoiceDialog, then what to type in the bank
  *     (giro, OCR or message, amount, due date) read off the registered invoice;
  *   - expense: RegisterExpenseDialog (the utlägg);
+ *   - paid_from_account: EditKonteringDialog with the purchase booked
+ *     against a company card or another account no bank feed brings rows in
+ *     for (./payment-accounts.ts), through book-direct; offered only when the
+ *     company has such an account, first when the receipt's card is one of
+ *     its registered cards;
  *   - book: EditKonteringDialog with the proposal (POST /items/:id/suggest-booking);
  *   - unmatch: POST /items/:id/unmatch-transaction;
  *   - not_underlag: DELETE /items/:id (the document stays in the archive);
@@ -90,6 +95,7 @@ import { isUnderlagDivergent, itemStage, removalCanBePutBack } from '@/lib/docum
 import { itemHeadline, type InkorgItem, type ReadingRetry, type UnderlagStatus } from './items'
 import type { SameFileOnEntry } from './same-file'
 import { skatteverketLetter, type SkattekontoPayment } from './skatteverket-letter'
+import { namedPaymentAccount, paymentAccountOfCard, type InkorgPaymentAccount } from './payment-accounts'
 
 export type DecisionAction =
   | 'accept_bank_match'
@@ -98,6 +104,7 @@ export type DecisionAction =
   | 'register_invoice'
   | 'match_purchase'
   | 'expense'
+  | 'paid_from_account'
   | 'book'
   | 'unmatch'
   | 'not_underlag'
@@ -204,6 +211,12 @@ export interface FocusDecision {
   quietActions: DecisionAction[]
   /** The verifikat editor stays reachable under the answers, as in the workspace (its escape hatch). */
   editorEscape: boolean
+  /**
+   * With paid_from_account: the account the answer names (./payment-accounts.ts
+   * namedPaymentAccount), first among the answers when it is the receipt's card;
+   * null when the person picks one from the list.
+   */
+  paymentAccount?: InkorgPaymentAccount | null
 }
 
 export const MAX_DECISION_ACTIONS = 3
@@ -247,6 +260,35 @@ export const ALL_STARTABLE: InkorgStartable = Object.freeze({
 function privatelyPaid(startable: InkorgStartable): DecisionAction {
   if (startable.expenses) return 'expense'
   return startable.soleTrader ? 'owner_paid' : 'turn_on_expenses'
+}
+
+/**
+ * Who paid a purchase no bank row was found for: the company account (its
+ * row is picked), another payment account of the company when it has one,
+ * and someone privately. That account leads when the card read off the
+ * document, or off the receipt it came with, is one of its registered cards.
+ * `rest` are the answers after these, the first of them the third answer
+ * when no such account exists; what falls off the three is a quiet link.
+ */
+function whoPaidAnswers(
+  item: InkorgItem,
+  companion: InkorgItem | null | undefined,
+  startable: InkorgStartable,
+  paymentAccounts: readonly InkorgPaymentAccount[],
+  rest: readonly DecisionAction[],
+): Pick<FocusDecision, 'actions' | 'quietActions' | 'paymentAccount'> {
+  const privately = privatelyPaid(startable)
+  if (paymentAccounts.length === 0) {
+    return { actions: ['match_purchase', privately, ...rest.slice(0, 1)], quietActions: rest.slice(1) }
+  }
+  const card = item.extracted_data?.payment?.cardLast4 ?? companion?.extracted_data?.payment?.cardLast4 ?? null
+  return {
+    actions: paymentAccountOfCard(paymentAccounts, card)
+      ? ['paid_from_account', 'match_purchase', privately]
+      : ['match_purchase', 'paid_from_account', privately],
+    quietActions: [...rest],
+    paymentAccount: namedPaymentAccount(paymentAccounts, card),
+  }
 }
 
 /** What the evidence line says for a document waiting for its first decision. */
@@ -327,11 +369,14 @@ export function focusDecision(
     today?: string
     /** The posted verifikat the same file sits on already (./same-file.ts), from the item's detail read. */
     sameFileOnEntry?: SameFileOnEntry | null
+    /** The company's cards and other accounts no bank feed brings rows in for (./payment-accounts.ts). */
+    paymentAccounts?: readonly InkorgPaymentAccount[]
   } = {},
 ): FocusDecision {
   const stage = itemStage(item)
   const today = context.today ?? todayIsoStockholm()
   const startable = context.startable ?? ALL_STARTABLE
+  const paymentAccounts = context.paymentAccounts ?? []
 
   if (stage === 'booked') {
     if (item.created_supplier_invoice_id) {
@@ -515,8 +560,7 @@ export function focusDecision(
     return {
       question: 'who_paid',
       evidence: receiptEvidence(item, context.companion ?? null),
-      actions: ['match_purchase', privatelyPaid(startable), 'not_underlag'],
-      quietActions: [],
+      ...whoPaidAnswers(item, context.companion, startable, paymentAccounts, ['not_underlag']),
       editorEscape: true,
     }
   }
@@ -566,16 +610,14 @@ export function focusDecision(
     return {
       question: 'who_paid',
       evidence: firstDecisionEvidence(item, kind, today),
-      actions: ['match_purchase', privatelyPaid(startable), 'register_invoice'],
-      quietActions: ['not_underlag'],
+      ...whoPaidAnswers(item, context.companion, startable, paymentAccounts, ['register_invoice', 'not_underlag']),
       editorEscape: true,
     }
   }
   return {
     question: 'who_paid',
     evidence: firstDecisionEvidence(item, kind, today),
-    actions: ['match_purchase', privatelyPaid(startable), 'not_underlag'],
-    quietActions: canRegister ? ['register_invoice'] : [],
+    ...whoPaidAnswers(item, context.companion, startable, paymentAccounts, canRegister ? ['not_underlag', 'register_invoice'] : ['not_underlag']),
     editorEscape: true,
   }
 }
