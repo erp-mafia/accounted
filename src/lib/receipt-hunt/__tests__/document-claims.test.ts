@@ -22,6 +22,18 @@ describe('loadDocumentClaims', () => {
     expect(claims.has('doc-other')).toBe(false)
   })
 
+  // A categorize staged with document_id pins the document on its row when
+  // approved; one without carries no document and claims nothing.
+  it('counts a waiting booking that attaches the document as a claim', async () => {
+    enqueue({ data: [
+      { id: 'op-k', operation_type: 'categorize_transaction', params: { transaction_id: 'tx-3', category: 'expense_software', document_id: 'doc-1' } },
+      { id: 'op-l', operation_type: 'categorize_transaction', params: { transaction_id: 'tx-4', category: 'expense_software' } },
+    ] })
+    enqueue({ data: [] })
+    const claims = await loadDocumentClaims(supabase as never, 'company-a', ['doc-1'])
+    expect(claims.get('doc-1')).toEqual([{ document_id: 'doc-1', operation_id: 'op-k', transaction_id: 'tx-3', journal_entry_id: null }])
+  })
+
   it('asks nothing when there are no documents', async () => {
     expect((await loadDocumentClaims(supabase as never, 'company-a', [])).size).toBe(0)
   })

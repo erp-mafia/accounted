@@ -51,6 +51,12 @@ export function templateCostAccount(match: CounterpartyTemplateMatch | null | un
   return debit
 }
 
+/**
+ * The lines for a cost paid from `ownerAccount`'s side. Also the lines of a
+ * purchase paid with a company card or from another account no bank feed
+ * brings rows in for (./payment-accounts.ts): the same verifikat, with that
+ * account's ledger as the payment side.
+ */
 export function ownerPaidLines(
   reading: InvoiceExtractionResult | null,
   ownerAccount: string,

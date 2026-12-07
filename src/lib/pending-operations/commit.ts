@@ -22,7 +22,12 @@ import { commitRememberFact } from '@/lib/agent-context/save-fact'
 import { parseEntityType, resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { eventBus } from '@/lib/events'
 import { emitInvoiceSent } from '@/lib/invoices/invoice-sent-event'
-import { bulkBookMatchedInboxItems, categorizeMatchedTransaction } from '@/lib/transactions/categorize-core'
+import {
+  bulkBookMatchedInboxItems,
+  categorizeMatchedTransaction,
+  matchedTransactionRefusal,
+  type CategorizeMatchedTransactionOpts,
+} from '@/lib/transactions/categorize-core'
 import { fetchExchangeRate, isExchangeRateTemporarilyUnavailable } from '@/lib/currency/riksbanken'
 import { matchPairs, setItemIgnored, unmatchLink } from '@/lib/reconciliation/actions'
 import { signOffAccount } from '@/lib/reconciliation/signoff'
@@ -275,6 +280,7 @@ import {
 } from '@/lib/api/schemas'
 import { z } from 'zod'
 import { operationForPendingType } from '@/lib/operations/registry'
+import { transactionsAttachDocument } from '@/lib/operations/documents'
 import { followPairedReceipt } from '@/lib/operations/inbox-companion'
 import { convertInboxItemToSupplierInvoice, stagedConversion } from '@/lib/operations/inbox-convert'
 import { refuseWhenPairBooked } from '@/lib/operations/inbox-pair-guard'
@@ -561,6 +567,42 @@ function customerMissingResult(): ExecutorResult {
 }
 
 /**
+ * A registry operation's refusal as the approval's failure. A BookkeepingError
+ * is rethrown so the dispatcher's catch handles it.
+ */
+function registeredOperationFailure(outcome: Extract<OperationOutcome<unknown>, { ok: false }>): ExecutorResult {
+  if (outcome.error) throw outcome.error
+  const entry = getErrorEntry(outcome.code)
+  const partial = outcome.partialPostedIds && Object.keys(outcome.partialPostedIds).length > 0
+  return {
+    // Never an empty string: an empty error reads as success downstream.
+    // Swedish first, like every other executor: the approver reads it.
+    error: outcome.messageSv || entry?.message_sv || entry?.message_en || outcome.code,
+    errorCode: outcome.code,
+    status: entry?.httpStatus ?? 400,
+    // What the refusal names (the vouchers that already book a bank row),
+    // kept on the rejected row's result_data as v1 answers it in details.
+    // A refusal that brings its own English and next step (a document on a
+    // locked year) keeps them there too, as the SIE executor keeps its
+    // remediation: the agent that staged the write reads its way forward
+    // from the approval's data, not from the registry's for the code.
+    ...(outcome.details || outcome.messageEn || outcome.remediation
+      ? {
+          data: {
+            ...(outcome.details ?? {}),
+            ...(outcome.messageSv && outcome.messageEn ? { message_en: outcome.messageEn } : {}),
+            ...(outcome.remediation ? { remediation: outcome.remediation } : {}),
+          },
+        }
+      : {}),
+    // A failure after an irreversible step: failed_partial, not rejected.
+    ...(partial ? { partialPostedIds: outcome.partialPostedIds } : {}),
+    // A refusal only another approver can answer: the proposal waits for it.
+    ...(outcome.returnToPending && !partial ? { returnToPending: true } : {}),
+  }
+}
+
+/**
  * An invoice date no open fiscal year covers, as the issue step refuses it
  * (INVOICE_BOOK_NO_FISCAL_PERIOD, or PERIOD_LOCKED for a closed year): its
  * Swedish as the error, its details and English in data, so the app's
@@ -624,37 +666,7 @@ async function commitRegisteredOperation(
     parsed.data,
     { dryRun: false },
   )
-  if (!outcome.ok) {
-    if (outcome.error) throw outcome.error
-    const entry = getErrorEntry(outcome.code)
-    const partial = outcome.partialPostedIds && Object.keys(outcome.partialPostedIds).length > 0
-    return {
-      // Never an empty string: an empty error reads as success downstream.
-      // Swedish first, like every other executor: the approver reads it.
-      error: outcome.messageSv || entry?.message_sv || entry?.message_en || outcome.code,
-      errorCode: outcome.code,
-      status: entry?.httpStatus ?? 400,
-      // What the refusal names (the vouchers that already book a bank row),
-      // kept on the rejected row's result_data as v1 answers it in details.
-      // A refusal that brings its own English and next step (a document on a
-      // locked year) keeps them there too, as the SIE executor keeps its
-      // remediation: the agent that staged the write reads its way forward
-      // from the approval's data, not from the registry's for the code.
-      ...(outcome.details || outcome.messageEn || outcome.remediation
-        ? {
-            data: {
-              ...(outcome.details ?? {}),
-              ...(outcome.messageSv && outcome.messageEn ? { message_en: outcome.messageEn } : {}),
-              ...(outcome.remediation ? { remediation: outcome.remediation } : {}),
-            },
-          }
-        : {}),
-      // A failure after an irreversible step: failed_partial, not rejected.
-      ...(partial ? { partialPostedIds: outcome.partialPostedIds } : {}),
-      // A refusal only another approver can answer: the proposal waits for it.
-      ...(outcome.returnToPending && !partial ? { returnToPending: true } : {}),
-    }
-  }
+  if (!outcome.ok) return registeredOperationFailure(outcome)
   if (outcome.dryRun) return { data: outcome.preview }
   // The warnings the write answers at approval (a payment the bank came to
   // hold for the invoice since staging, say) are kept beside its data, as the
@@ -801,6 +813,7 @@ async function commitCategorizeTransaction(
   userId: string,
   companyId: string,
   params: Record<string, unknown>,
+  pendingOperationId: string,
   duplicateReview?: CommitOptions['duplicateReview'],
 ): Promise<ExecutorResult> {
   const txId = params.transaction_id as string
@@ -870,7 +883,7 @@ async function commitCategorizeTransaction(
     }
   }
 
-  return categorizeMatchedTransaction(supabase, userId, companyId, txId, {
+  const booking: CategorizeMatchedTransactionOpts = {
     category,
     vatTreatment,
     reverseChargeKind: rawReverseChargeKind ?? undefined,
@@ -889,7 +902,65 @@ async function commitCategorizeTransaction(
     accountOverride: (rawAccountOverride as string | null | undefined) ?? undefined,
     // The suggestion the agent booked from, for suggestion_log only.
     proposalId: typeof params.proposal_id === 'string' && params.proposal_id.length > 0 ? params.proposal_id : undefined,
-  })
+  }
+
+  // document_id (the agent door's): the document is pinned on the row first,
+  // as an approved attach_document_to_transaction pins it (input validated,
+  // fit checked), so the booking below anchors it as the verifikat's
+  // underlag. The booking's own dry run comes before the pin, so a booking
+  // that is refused (a row booked since staging, a duplicate) pins nothing,
+  // and a refused pin books nothing. A refusal the dry run cannot foresee (no
+  // fiscal year can be opened for the date, a booking racing this one) leaves
+  // the pin on the unbooked row, where it can be detached.
+  let attached: Record<string, unknown> | undefined
+  if (params.document_id != null) {
+    const attachParams = {
+      transaction_id: txId,
+      document_id: params.document_id,
+      ...(params.mismatch_reason != null ? { mismatch_reason: params.mismatch_reason } : {}),
+    }
+    const attachInput = transactionsAttachDocument.input.safeParse(attachParams)
+    if (!attachInput.success) {
+      return {
+        error: 'Ogiltigt document_id i den stagade operationen. Avvisa operationen och stagea om kategoriseringen.',
+        errorCode: 'VALIDATION_ERROR',
+        status: 400,
+      }
+    }
+    // The pin as staged: one that would now replace the row's document or
+    // take it off another transaction was never on this proposal's card.
+    const pinPreview = await transactionsAttachDocument.run(
+      { supabase, companyId, userId, log: log.child({ operation: transactionsAttachDocument.id }), pendingOperationId },
+      attachInput.data,
+      { dryRun: true },
+    )
+    // A dry run that refuses, or whose reads fail, cannot show that the pin is
+    // still the plain one: nothing is pinned or booked.
+    if (!pinPreview.ok) return registeredOperationFailure(pinPreview)
+    if (pinPreview.dryRun) {
+      const moves = pinPreview.preview.moves_from_transaction_ids
+      if (pinPreview.preview.replaces_document === true || pinPreview.preview.adds_to_verifikat === true || (Array.isArray(moves) && moves.length > 0)) {
+        return {
+          error:
+            'Underlaget eller banktransaktionen har ändrats sedan förslaget skapades: kopplingen skulle nu ersätta eller flytta ett underlag. ' +
+            'Avvisa förslaget och koppla underlaget för sig.',
+          status: 409,
+        }
+      }
+    }
+    const refused = await matchedTransactionRefusal(supabase, userId, companyId, txId, booking, attachInput.data.document_id)
+    if (refused) return refused
+    const pin = await commitRegisteredOperation(transactionsAttachDocument, supabase, userId, companyId, attachParams, pendingOperationId)
+    if (pin.error) return pin
+    attached = {
+      document_id: pin.data?.document_id ?? attachInput.data.document_id,
+      previous_document_id: pin.data?.previous_document_id ?? null,
+      moved_from_transaction_ids: pin.data?.moved_from_transaction_ids ?? [],
+    }
+  }
+
+  const booked = await categorizeMatchedTransaction(supabase, userId, companyId, txId, booking)
+  return attached ? { ...booked, data: { ...(booked.data ?? {}), attached_document: attached } } : booked
 }
 
 /**
@@ -7082,7 +7153,7 @@ async function commitPendingOperationInner(
   try {
     switch (pendingOp.operation_type) {
       case 'categorize_transaction':
-        result = await commitCategorizeTransaction(supabase, userId, companyId, pendingOp.params, opts.duplicateReview)
+        result = await commitCategorizeTransaction(supabase, userId, companyId, pendingOp.params, pendingOp.id, opts.duplicateReview)
         break
       case 'create_customer':
         result = await commitCreateCustomer(supabase, userId, companyId, pendingOp.params)
