@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { buyerPeppolParticipant, parseCustomerPeppolId } from '@/lib/invoices/peppol-identifiers'
-import { buyerPeppolRecipientLabel } from '@/lib/invoices/peppol-recipient-label'
+import { buyerPeppolRecipient, buyerPeppolRecipientLabel } from '@/lib/invoices/peppol-recipient-label'
 
 /** What the send addresses for the card, written as the confirm writes it. */
 function addressed(peppolId: string | null, orgNumber: string): string | null {
@@ -37,5 +37,16 @@ describe('buyerPeppolRecipientLabel', () => {
   it('says the scheme alone when there is neither an id nor an org number', () => {
     expect(buyerPeppolRecipientLabel({ peppol_id: null, org_number: null })).toBe('0007')
     expect(buyerPeppolRecipientLabel(undefined)).toBe('0007')
+  })
+})
+
+describe('buyerPeppolRecipient', () => {
+  it("says whether the recipient is the card's own Peppol id or the org number, with the same label", () => {
+    const own = { peppol_id: '0088:7300010000001', org_number: '556677-8899' }
+    expect(buyerPeppolRecipient(own)).toEqual({ label: '0088:7300010000001', ownId: true })
+    expect(buyerPeppolRecipient(own).label).toBe(buyerPeppolRecipientLabel(own))
+    const none = { peppol_id: null, org_number: '556677-8899' }
+    expect(buyerPeppolRecipient(none)).toEqual({ label: '0007:5566778899', ownId: false })
+    expect(buyerPeppolRecipient(null)).toEqual({ label: '0007', ownId: false })
   })
 })

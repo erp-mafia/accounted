@@ -635,7 +635,8 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/send-peppol', () => {
     expect(res.status).toBe(422)
     const body = await res.json()
     expect(body.error.code).toBe('PEPPOL_RECIPIENT_NOT_REACHABLE')
-    expect(body.error.details).toMatchObject({ identifier: '5566778899', reason: 'participant_not_registered' })
+    // details.reason stays the machine reason; whose number was looked up rides beside it.
+    expect(body.error.details).toMatchObject({ identifier: '5566778899', reason: 'participant_not_registered', recipient_source: 'org_number' })
     expect(transport.submit).not.toHaveBeenCalled()
     // Only the reason, on the delivery that stays staged: nothing terminal.
     expect(eventArgs(client)).toEqual([

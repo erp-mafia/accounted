@@ -4125,8 +4125,11 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   },
   PEPPOL_RECIPIENT_NOT_REACHABLE: {
     httpStatus: 422,
-    message_sv: 'Mottagaren är inte registrerad för att ta emot e-fakturor via Peppol. Kontrollera organisationsnumret eller skicka fakturan på annat sätt.',
-    message_en: 'The recipient is not registered to receive e-invoices via Peppol. Check the organisation number or deliver the invoice another way.',
+    message_sv: 'Mottagaren är inte registrerad för att ta emot e-fakturor via Peppol. Kontrollera kundens Peppol-id eller organisationsnummer, eller skicka fakturan på annat sätt.',
+    message_en: "The recipient is not registered to receive e-invoices via Peppol. Check the customer's Peppol id or organisation number, or deliver the invoice another way.",
+    // The send names the recipient it looked up and what to check
+    // (lib/invoices/peppol-send-service.ts peppolRecipientNotReachableMessages).
+    thrown_message_sv: true,
   },
   PEPPOL_SUBMISSION_REJECTED: {
     httpStatus: 422,
