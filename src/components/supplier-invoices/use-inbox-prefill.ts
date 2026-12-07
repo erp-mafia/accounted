@@ -14,6 +14,7 @@ import {
   accountForRowsPutAgain,
   accountOfReading,
   opensOnInvoiceLines,
+  readingsOwnAccountsStand,
   rowsFromReading,
   rowsStandAsPut,
   type ReadingRow,
@@ -246,7 +247,53 @@ interface PutRows {
 
 /** Whether the rows on screen are still what the reading put there (rowsStandAsPut). */
 function standAsPut(onScreen: SupplierInvoiceLineItem[], put: PutRows, chart: AccountChart, vatRegistered: boolean): boolean {
-  return rowsStandAsPut(onScreen, put.rows, (account) => accountNameForRow(account, chart), vatRegistered)
+  return rowsStandAsPut(
+    onScreen,
+    put.rows,
+    (account) => accountNameForRow(account, chart),
+    vatRegistered,
+    readingsOwnAccountsStand(onScreen, put),
+  )
+}
+
+/**
+ * The rows a reading opens with under a treatment: a row per sats, or the
+ * invoice's own lines where they name accounts a row per sats cannot carry
+ * (opensOnInvoiceLines), each on the reading's own account
+ * (accountOfReading). `proposed` as in readingFormRows.
+ */
+export function readingRowsOpened(
+  extracted: InvoiceExtractionResult,
+  treatment: ReadingTreatment,
+  { prefillAccount, ...options }: Omit<ReadingRowsOptions, 'accountFor'> & { prefillAccount: string | null },
+  proposed: ReadingRows = rowsFromReading(extracted, treatment),
+) {
+  const split = opensOnInvoiceLines(proposed)
+  return {
+    ...readingFormRows(extracted, treatment, split, { ...options, accountFor: accountOfReading(prefillAccount) }, proposed),
+    accountsOfReading: true,
+    opened: true,
+  }
+}
+
+/**
+ * The reading's rows in their other form (the toggle): the invoice's own
+ * lines, or back to the rows it opens with, on the accounts as
+ * accountForRowsPutAgain gives them. A swap the person made: not opened.
+ */
+export function readingRowsToggled(
+  extracted: InvoiceExtractionResult,
+  treatment: ReadingTreatment,
+  put: PutRows,
+  onScreen: SupplierInvoiceLineItem[],
+  { prefillAccount, ...options }: Omit<ReadingRowsOptions, 'accountFor'> & { prefillAccount: string | null },
+) {
+  const { accountFor, ownAccounts } = accountForRowsPutAgain(onScreen, put, prefillAccount)
+  return {
+    ...readingFormRows(extracted, treatment, !put.split, { ...options, accountFor }),
+    accountsOfReading: ownAccounts,
+    opened: false,
+  }
 }
 
 /**
@@ -422,15 +469,14 @@ export function useInboxPrefill({
           (!!matched && matched.id !== supplierBefore && isForeignSupplierType(matched.supplier_type)),
       }
       const proposed = rowsFromReading(extracted, treatment)
-      const opening = readingFormRows(
+      const opening = readingRowsOpened(
         extracted,
         treatment,
-        opensOnInvoiceLines(proposed),
-        { thresholdFor: accrualThresholdRef.current, accountFor: accountOfReading(prefillAccount), chart: accountsRef.current },
+        { thresholdFor: accrualThresholdRef.current, chart: accountsRef.current, prefillAccount },
         proposed,
       )
       if (opening.rows.length > 0) {
-        putRows({ ...opening, accountsOfReading: true, opened: true }, treatment)
+        putRows(opening, treatment)
         onFieldPrefilled?.('items')
       } else {
         setPut(null)
@@ -465,13 +511,12 @@ export function useInboxPrefill({
   const toggleReadingRows = () => {
     if (!extractedData || !put) return
     const treatment = { vatRegistered, reverseCharge }
-    const { accountFor, ownAccounts } = accountForRowsPutAgain(getValues('items') ?? [], put, prefillAccount)
     putRows(
-      {
-        ...readingFormRows(extractedData, treatment, !put.split, { thresholdFor: accrualThresholdRef.current, accountFor, chart: accounts }),
-        accountsOfReading: ownAccounts,
-        opened: false,
-      },
+      readingRowsToggled(extractedData, treatment, put, getValues('items') ?? [], {
+        thresholdFor: accrualThresholdRef.current,
+        chart: accounts,
+        prefillAccount,
+      }),
       treatment,
     )
   }

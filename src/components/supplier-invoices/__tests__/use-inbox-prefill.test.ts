@@ -7,7 +7,15 @@ import type { SupplierInvoiceLineItem } from '@/lib/supplier-invoices/form-paylo
 import { accountOfReading, rowsStandAsPut } from '@/lib/supplier-invoices/reading-rows'
 import { reverseChargeRateOf } from '@/lib/supplier-invoices/reverse-charge-rate'
 import { totalFirstFill, rowNetFromInvoiceTotals } from '@/lib/supplier-invoices/total-first'
-import { accountAfterInvoiceWords, readingFormRows, readingRowsForNewTreatment, useInboxPrefill, type InboxItemData } from '../use-inbox-prefill'
+import {
+  accountAfterInvoiceWords,
+  readingFormRows,
+  readingRowsForNewTreatment,
+  readingRowsOpened,
+  readingRowsToggled,
+  useInboxPrefill,
+  type InboxItemData,
+} from '../use-inbox-prefill'
 
 vi.mock('next-intl', () => ({ useTranslations: () => (key: string) => key }))
 
@@ -197,9 +205,11 @@ describe('useInboxPrefill', () => {
     describe('when the treatment changes after the reading', () => {
       const options = { thresholdFor: undefined, chart: [], prefillAccount: null }
       const accountsOf = (rows: Array<{ amount: number; account_number: string }>) => rows.map((row) => [row.amount, row.account_number])
-      const openedRows = (reading: InboxItemData, vatRegistered = true) => {
+      const openedRows = (reading: InboxItemData, vatRegistered = true, reverseCharge = false) => {
         const replace = vi.fn()
-        captureApply(vi.fn(), { replace, vatRegistered })(reading)
+        // reverse_charge as the form holds it when the reading arrives.
+        const getValues = vi.fn((name?: string) => (name === 'reverse_charge' ? reverseCharge : {})) as never
+        captureApply(vi.fn(), { replace, vatRegistered, getValues })(reading)
         return replace.mock.calls[0][0] as SupplierInvoiceLineItem[]
       }
 
@@ -237,6 +247,28 @@ describe('useInboxPrefill', () => {
         expect(accountsOf(off!.rows)).toEqual([[600, '6540'], [400, '6540']])
       })
 
+      // Review on #4664: the flags the hook's own swaps put were built by
+      // hand in these tests, so a swap that put the wrong ones passed.
+      it('carries the reading\'s own accounts through the hook\'s own swaps: opened, reverse charge, combined, split, changed back', () => {
+        const reading = partlyNamed.extracted_data!
+        const opened = readingRowsOpened(reading, ordinary, options)
+        expect(opened).toMatchObject({ split: true, accountsOfReading: true, opened: true })
+        // What applyInboxItem puts in the form.
+        expect(opened.rows).toEqual(openedRows(partlyNamed))
+        const on = readingRowsForNewTreatment(reading, reverseCharge, opened, withTheEditorsSats(opened.rows), options)
+        expect(accountsOf(on!.rows)).toEqual([[600, '6212'], [400, '']])
+        // The person combines the lines: one row on no account, since they differ.
+        const combined = readingRowsToggled(reading, reverseCharge, on!, on!.rows, options)
+        expect(combined).toMatchObject({ split: false, accountsOfReading: true, opened: false })
+        expect(accountsOf(combined.rows)).toEqual([[1000, '']])
+        // Split again: each line on its own account, none on its sibling's.
+        expect(accountsOf(readingRowsToggled(reading, reverseCharge, combined, combined.rows, options).rows)).toEqual([[600, '6212'], [400, '']])
+        // The combine is the person's: it stands when the treatment changes back.
+        const back = readingRowsForNewTreatment(reading, ordinary, combined, combined.rows, options)
+        expect(back!.split).toBe(false)
+        expect(accountsOf(back!.rows)).toEqual([[1000, '']])
+      })
+
       it('leaves lines the person combined as one row', () => {
         // The toggle's combine: one row, on no account, since the lines differ.
         const combined = readingFormRows(partlyNamed.extracted_data!, ordinary, false, { thresholdFor: undefined, chart: [], accountFor: accountOfReading(null) })
@@ -262,6 +294,47 @@ describe('useInboxPrefill', () => {
         // Not one row of 1 530 on 5460: each line with its moms as cost, on the account it names.
         expect(accountsOf(after!.rows)).toEqual([[1000, '5460'], [530, '5800']])
         expect(after!.rows).toEqual(openedRows(reading, false))
+      })
+
+      // Review on #4664: two accounts at one sats read as a person's edit, so
+      // nothing was proposed again and the editor gave every row 25 %.
+      it('gives each line its own sats when reverse charge comes on for a company that is not momsregistrerad, as if the foreign supplier came first', () => {
+        // 800 at 25 % on 5460 and 500 at 6 % on 5800: opened as the lines with their moms as cost, both at 0 %.
+        const reading = item({
+          invoice,
+          totals: { total: 1530, subtotal: null, vatAmount: 230 },
+          lineItems: [
+            { description: 'Varor', quantity: 1, unitPrice: 800, lineTotal: 800, vatRate: 25, accountSuggestion: '5460' },
+            { description: 'Böcker', quantity: 1, unitPrice: 500, lineTotal: 500, vatRate: 6, accountSuggestion: '5800' },
+          ],
+        })
+        const rows = openedRows(reading, false)
+        expect(rows.map((row) => [row.amount, row.vat_rate, row.account_number])).toEqual([[1000, 0, '5460'], [530, 0, '5800']])
+        const unregisteredReverseCharge = { vatRegistered: false, reverseCharge: true }
+        const after = readingRowsForNewTreatment(reading.extracted_data!, unregisteredReverseCharge, asOpened(rows, true), withTheEditorsSats(rows), options)
+        expect(after!.rows.map((row) => [row.amount, row.vat_rate, row.reverse_charge_rate, row.account_number])).toEqual([
+          [800, 0.25, 0.25, '5460'],
+          [500, 0.06, 0.06, '5800'],
+        ])
+        expect(after!.rows).toEqual(openedRows(reading, false, true))
+      })
+
+      it('proposes lines of one sats on different accounts again when reverse charge comes on, each on its account', () => {
+        const reading = item({
+          invoice,
+          totals: { total: 1250, subtotal: null, vatAmount: 250 },
+          lineItems: [
+            { description: 'Licens', quantity: 1, unitPrice: 600, lineTotal: 600, vatRate: 25, accountSuggestion: '6212' },
+            { description: 'Support', quantity: 1, unitPrice: 400, lineTotal: 400, vatRate: 25, accountSuggestion: '6211' },
+          ],
+        })
+        const rows = openedRows(reading)
+        expect(accountsOf(rows)).toEqual([[600, '6212'], [400, '6211']])
+        const on = readingRowsForNewTreatment(reading.extracted_data!, reverseCharge, asOpened(rows, true), withTheEditorsSats(rows), options)
+        expect(on!.rows).toEqual(openedRows(reading, true, true))
+        expect(accountsOf(on!.rows)).toEqual([[600, '6212'], [400, '6211']])
+        const off = readingRowsForNewTreatment(reading.extracted_data!, ordinary, on!, on!.rows, options)
+        expect(off!.rows).toEqual(rows)
       })
 
       it('goes back to a row per sats when the treatment changes again, as the reading opens there', () => {

@@ -9,6 +9,7 @@ import {
   accountsStandAsPut,
   editorsOwnValue,
   opensOnInvoiceLines,
+  readingsOwnAccountsStand,
   rowsFromReading,
   rowsStandAsPut,
   type ReadingRow,
@@ -955,6 +956,12 @@ describe('accountForRowsPutAgain', () => {
     expect(accountForRowsPutAgain(opened, { rows: opened }, null).ownAccounts).toBe(false)
   })
 
+  it('asks the same of the screen as rowsStandAsPut is told (readingsOwnAccountsStand)', () => {
+    expect(readingsOwnAccountsStand(opened, put)).toBe(true)
+    expect(readingsOwnAccountsStand([opened[0], { account_number: '6540', vat_rate: 0.25 }], put)).toBe(false)
+    expect(readingsOwnAccountsStand(opened, { rows: opened })).toBe(false)
+  })
+
   it('counts an absent account and an empty one as the same, and rows of another count as changed', () => {
     expect(accountsStandAsPut([{ account_number: '' }], [{ account_number: undefined as unknown as string }])).toBe(true)
     expect(accountsStandAsPut([{ account_number: '6212' }], [{ account_number: '6212' }, { account_number: '' }])).toBe(false)
@@ -1024,6 +1031,17 @@ describe('rowsStandAsPut', () => {
     expect(rowsStandAsPut(on(['6540', '6540', '5831']), lines, nameOf)).toBe(true)
     expect(rowsStandAsPut(on(['6540', '', '5831']), lines, nameOf)).toBe(true)
     expect(rowsStandAsPut(on(['6540', '5800', '5831']), lines, nameOf)).toBe(false)
+  })
+
+  it('still stands with different accounts at one sats while they are the reading\'s own: a swap puts each on its own again', () => {
+    const lines: SupplierInvoiceLineItem[] = [
+      { description: 'Licens', amount: 600, account_number: '6212', vat_rate: 0.25 },
+      { description: 'Support', amount: 400, account_number: '6211', vat_rate: 0.25 },
+    ]
+    expect(rowsStandAsPut(lines, lines, nameOf, true, true)).toBe(true)
+    expect(rowsStandAsPut(lines, lines, nameOf, true, false)).toBe(false)
+    // Anything else the person changed still counts.
+    expect(rowsStandAsPut([{ ...lines[0], amount: 700 }, lines[1]], lines, nameOf, true, true)).toBe(false)
   })
 
   it('is false once a row was added or removed', () => {

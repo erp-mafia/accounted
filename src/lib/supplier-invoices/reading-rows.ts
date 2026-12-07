@@ -348,14 +348,17 @@ function asTheEditorLeavesIt(was: SupplierInvoiceLineItem, vatRegistered: boolea
  * What the editor does to a row by itself does not count (EDITORS_OWN, and
  * its zeroing for a company that is not momsregistrerad: `vatRegistered` is
  * the company's, as the editor has it now). The account not counting holds
- * as long as the rows of one sats share it: accounts set apart line by line
- * would be merged away by a swap.
+ * as long as the rows of one sats share it, since accounts set apart line by
+ * line would be merged away by a swap, or as long as the accounts are still
+ * the reading's own (`ownAccounts`, readingsOwnAccountsStand): a swap then
+ * puts each row on the reading's own account again (accountForRowsPutAgain).
  */
 export function rowsStandAsPut(
   onScreen: ReadonlyArray<SupplierInvoiceLineItem>,
   put: ReadonlyArray<SupplierInvoiceLineItem>,
   accountName: (accountNumber: string) => string,
   vatRegistered = true,
+  ownAccounts = false,
 ): boolean {
   if (onScreen.length !== put.length) return false
   const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
@@ -367,7 +370,7 @@ export function rowsStandAsPut(
   )
   const accountsOf = (rate: number) =>
     new Set(onScreen.filter((row) => row.vat_rate === rate && row.account_number).map((row) => row.account_number))
-  return untouched && onScreen.every((row) => accountsOf(row.vat_rate).size <= 1)
+  return untouched && (ownAccounts || onScreen.every((row) => accountsOf(row.vat_rate).size <= 1))
 }
 
 /**
@@ -425,14 +428,25 @@ export function accountsStandAsPut(
 }
 
 /**
+ * Whether the accounts on screen are the reading's own: the rows were put on
+ * them (accountOfReading, `put.accountsOfReading`) and every account on
+ * screen is still the one put there (accountsStandAsPut).
+ */
+export function readingsOwnAccountsStand(
+  onScreen: ReadonlyArray<{ account_number: string }>,
+  put: { rows: ReadonlyArray<{ account_number: string }>; accountsOfReading?: boolean },
+): boolean {
+  return !!put.accountsOfReading && accountsStandAsPut(onScreen, put.rows)
+}
+
+/**
  * The account a row of the reading starts on when it replaces the rows the
  * reading put (`put`: a split into the invoice's lines or back, a changed
- * treatment). The reading's own (accountOfReading) while the accounts put
- * were its own and every account on screen is still the one put there
- * (accountsStandAsPut): a line that names no account takes no sibling's, and
- * lines that name different accounts are not merged onto the first.
- * Otherwise the accounts on screen travel (accountCarriedFrom): a person's
- * pick, a supplier default, or accounts an earlier swap carried.
+ * treatment). The reading's own (accountOfReading) while the accounts on
+ * screen are (readingsOwnAccountsStand): a line that names no account takes
+ * no sibling's, and lines that name different accounts are not merged onto
+ * the first. Otherwise the accounts on screen travel (accountCarriedFrom): a
+ * person's pick, a supplier default, or accounts an earlier swap carried.
  * `ownAccounts` says which, for the rows this puts.
  */
 export function accountForRowsPutAgain(
@@ -440,6 +454,6 @@ export function accountForRowsPutAgain(
   put: { rows: ReadonlyArray<{ account_number: string }>; accountsOfReading?: boolean },
   fallback: string | null,
 ): { accountFor: (row: ReadingRow) => string; ownAccounts: boolean } {
-  const ownAccounts = !!put.accountsOfReading && accountsStandAsPut(onScreen, put.rows)
+  const ownAccounts = readingsOwnAccountsStand(onScreen, put)
   return { accountFor: ownAccounts ? accountOfReading(fallback) : accountCarriedFrom(onScreen, fallback), ownAccounts }
 }
