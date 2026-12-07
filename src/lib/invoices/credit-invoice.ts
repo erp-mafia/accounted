@@ -62,7 +62,7 @@ import {
 } from './issue-credit-note'
 import { bookInvoice } from './book-service'
 import { noFiscalYearRefusal } from './invoice-date-period-refusal'
-import { archiveIssuedInvoicePdf, type IssuePartialFailure } from './issue-and-book-invoice'
+import { archiveIssuedInvoicePdf, restoreUnbookedDraft, type IssuePartialFailure } from './issue-and-book-invoice'
 import { recordManualInvoiceDelivery } from './invoice-deliveries'
 import { isCreditableInvoiceStatus } from '@/lib/bookkeeping/creditable-statuses'
 import {
@@ -500,18 +500,13 @@ export async function issueCreditNoteDraft(
   if (!issueResult.complete) {
     // If no immutable entry was created, restoring the draft is safe and
     // lets the user fix the period/account issue before trying again.
-    if (statusFlipped && issueResult.journalEntryRequired && !issueResult.journalEntryId) {
-      await supabase
-        .from('invoices')
-        .update({ status: 'draft' })
-        .eq('id', creditNote.id)
-        .eq('company_id', companyId)
-        .eq('status', 'sent')
-        .is('journal_entry_id', null)
-    }
+    const draftRestored =
+      statusFlipped && issueResult.journalEntryRequired && !issueResult.journalEntryId
+        ? await restoreUnbookedDraft(supabase, companyId, creditNote.id, log)
+        : false
     return {
       ok: false,
-      ...creditIssueFailureCode(issueResult),
+      ...creditIssueFailureCode(issueResult, { draftRestored }),
       failures: issueResult.failures,
       journalEntryId,
       ...(originalJournalEntryId ? { originalJournalEntryId } : {}),

@@ -468,18 +468,13 @@ export const POST = withRouteContext(
       issuedJournalEntryId = issueResult.journalEntryId
 
       if (!issueResult.complete) {
-        if (issueResult.journalEntryRequired && !issueResult.journalEntryId) {
-          await supabase
-            .from('invoices')
-            .update({ status: 'draft' })
-            .eq('id', id)
-            .eq('company_id', companyId)
-            .eq('status', 'sent')
-            .is('journal_entry_id', null)
-        }
+        const draftRestored =
+          issueResult.journalEntryRequired && !issueResult.journalEntryId
+            ? await restoreUnbookedDraft(supabase, companyId!, id, opLog)
+            : false
         // A credit-note date no fiscal year covers names the date and the
-        // year to create (invoice-date-period-refusal.ts).
-        const failure = creditIssueFailureCode(issueResult)
+        // year to create (invoice-date-period-refusal.ts), once the draft is back.
+        const failure = creditIssueFailureCode(issueResult, { draftRestored })
         return errorResponseFromCode(failure.code, opLog, {
           requestId,
           details: failure.details,

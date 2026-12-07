@@ -809,6 +809,60 @@ describe('POST /api/invoices/[id]/send', () => {
     expect(mockSendEmail).not.toHaveBeenCalled()
   })
 
+  // Only a draft is the person's to fix: when the restore did not put the
+  // credit note back, the send keeps the server's failure.
+  it('keeps 500 INVOICE_CREDIT_ISSUE_INCOMPLETE for that date when the draft could not be put back', async () => {
+    const creditNote = makeInvoice({
+      id: 'credit-1',
+      invoice_number: 'KR-F-2024001',
+      invoice_date: '2027-01-07',
+      status: 'draft',
+      credited_invoice_id: 'inv-1',
+      customer,
+      items: invoice.items,
+    })
+    enqueue({ data: creditNote, error: null })
+    enqueue({ data: company, error: null })
+    enqueue({
+      data: {
+        id: 'inv-1',
+        invoice_number: 'F-2024001',
+        status: 'sent',
+        journal_entry_id: 'original-je-1',
+        paid_at: null,
+        paid_amount: null,
+        total: 12500,
+      },
+      error: null,
+    })
+    enqueue({ data: [{ id: 'credit-1' }], error: null }) // compare-and-set to sent
+    mockIssueCreditNote.mockResolvedValue({
+      complete: false,
+      journalEntryId: null,
+      journalEntryRequired: true,
+      repairRequired: false,
+      failures: [{
+        step: 'journal_entry',
+        code: 'INVOICE_BOOK_NO_FISCAL_PERIOD',
+        details: { invoiceDate: '2027-01-07' },
+        reason: 'x',
+        messageSv: 'x',
+        messageEn: 'x',
+      }],
+    })
+    enqueue({ data: null, error: { message: 'connection reset' } }) // the restore to draft fails
+
+    const response = await POST(
+      createMockRequest('/api/invoices/credit-1/send', { method: 'POST' }),
+      createMockRouteParams({ id: 'credit-1' }),
+    )
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
+
+    expect(status).toBe(500)
+    expect(body.error.code).toBe('INVOICE_CREDIT_ISSUE_INCOMPLETE')
+    expect(mockSendEmail).not.toHaveBeenCalled()
+  })
+
   // accounted#45: the email door passes the defer flag to the shared issue
   // step and answers its refusal (the original could not be booked first)
   // with the code that names the fix, before any email is sent.

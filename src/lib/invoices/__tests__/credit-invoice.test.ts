@@ -805,4 +805,28 @@ describe('issueCreditNoteDraft on a date no open fiscal year covers', () => {
     const updates = calls.filter((c) => c.table === 'invoices' && c.method === 'update').map((c) => c.args[0])
     expect(updates).toEqual([{ status: 'sent' }, { status: 'draft' }])
   })
+
+  // The date is the person's to fix only on a draft: a credit note the
+  // restore did not put back keeps the server's failure, as an invoice does.
+  it('keeps INVOICE_CREDIT_ISSUE_INCOMPLETE when the draft could not be put back', async () => {
+    mocks.findFiscalPeriod.mockResolvedValue(null)
+    mocks.checkPeriodLock.mockResolvedValue({ locked: false, reason: 'no_fiscal_period' })
+    const { supabase } = createTableMockSupabase({
+      invoices: [
+        { data: ORIGINAL }, // the original's booked-ness
+        { data: [{ id: CREDIT_ID }] }, // compare-and-set to sent
+        { data: null, error: { message: 'connection reset' } }, // the restore to draft fails
+      ],
+      journal_entries: { data: null },
+    })
+
+    const result = await issue(supabase, '2027-01-07')
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'INVOICE_CREDIT_ISSUE_INCOMPLETE',
+      details: { failure_steps: ['journal_entry'] },
+    })
+    expect(result).not.toHaveProperty('messageSv')
+  })
 })

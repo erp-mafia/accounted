@@ -344,7 +344,7 @@ describe('issueCreditNote: a credit note dated where no open fiscal year exists'
       ],
     })
     expect(mockCheckPeriodLock).toHaveBeenCalledWith(expect.anything(), 'company-1', '2027-01-07')
-    expect(creditIssueFailureCode(result)).toEqual({
+    expect(creditIssueFailureCode(result, { draftRestored: true })).toEqual({
       code: 'INVOICE_BOOK_NO_FISCAL_PERIOD',
       details: { invoiceDate: '2027-01-07' },
       messageSv: NO_YEAR_SV,
@@ -352,6 +352,20 @@ describe('issueCreditNote: a credit note dated where no open fiscal year exists'
     })
     // The original is not touched.
     expect(findCalls('invoices', 'update')).toEqual([])
+  })
+
+  // The sentence is the person's to act on only on a draft: a credit note
+  // the door did not put back keeps the server's failure, as an invoice does.
+  it('keeps the server failure when the credit note was not put back to draft', async () => {
+    mockCheckPeriodLock.mockResolvedValue({ locked: false, reason: 'no_fiscal_period' })
+
+    const result = await issueDated('2027-01-07')
+
+    expect(creditIssueFailureCode(result, { draftRestored: false })).toEqual({
+      code: 'INVOICE_CREDIT_ISSUE_INCOMPLETE',
+      details: { failure_steps: ['journal_entry'] },
+    })
+    expect(creditIssueFailureCode(result)).toEqual(creditIssueFailureCode(result, { draftRestored: false }))
   })
 
   it('refuses a date in a closed year with PERIOD_LOCKED, as the Bokför step does', async () => {
@@ -363,7 +377,7 @@ describe('issueCreditNote: a credit note dated where no open fiscal year exists'
     expect(result.failures).toEqual([
       { step: 'journal_entry', code: 'PERIOD_LOCKED', details, reason: 'Bokföringen är låst för denna period.' },
     ])
-    expect(creditIssueFailureCode(result)).toEqual({ code: 'PERIOD_LOCKED', details })
+    expect(creditIssueFailureCode(result, { draftRestored: true })).toEqual({ code: 'PERIOD_LOCKED', details })
   })
 
   it.each([
@@ -377,7 +391,7 @@ describe('issueCreditNote: a credit note dated where no open fiscal year exists'
     expect(result.failures).toEqual([
       { step: 'journal_entry', reason: 'Ingen öppen bokföringsperiod hittades för kreditfakturans datum.' },
     ])
-    expect(creditIssueFailureCode(result)).toEqual({
+    expect(creditIssueFailureCode(result, { draftRestored: true })).toEqual({
       code: 'INVOICE_CREDIT_ISSUE_INCOMPLETE',
       details: { failure_steps: ['journal_entry'] },
     })
@@ -522,7 +536,7 @@ describe('issueCreditNote: a deferred original that was never booked', () => {
     expect(mockBookInvoice).not.toHaveBeenCalled()
     expect(mockCreateCreditNoteJournalEntry).not.toHaveBeenCalled()
     // The lock on the credit's own date is named, as the Bokför step names it.
-    expect(creditIssueFailureCode(result)).toEqual({
+    expect(creditIssueFailureCode(result, { draftRestored: true })).toEqual({
       code: 'PERIOD_LOCKED',
       details: { reason: 'period_locked_at_set', fiscal_period_id: 'fp-1', invoice_date: '2026-07-14' },
     })
@@ -537,7 +551,7 @@ describe('issueCreditNote: a deferred original that was never booked', () => {
     expect(result.complete).toBe(false)
     expect(mockBookInvoice).not.toHaveBeenCalled()
     expect(mockCreateCreditNoteJournalEntry).not.toHaveBeenCalled()
-    expect(creditIssueFailureCode(result)).toEqual({
+    expect(creditIssueFailureCode(result, { draftRestored: true })).toEqual({
       code: 'INVOICE_BOOK_NO_FISCAL_PERIOD',
       details: { invoiceDate: '2027-01-07' },
       messageSv: NO_YEAR_SV,
@@ -553,7 +567,7 @@ describe('issueCreditNote: a deferred original that was never booked', () => {
 
     expect(mockBookInvoice).not.toHaveBeenCalled()
     expect(result.failures).toEqual([expect.objectContaining({ step: 'journal_entry' })])
-    expect(creditIssueFailureCode(result).code).toBe('INVOICE_CREDIT_ISSUE_INCOMPLETE')
+    expect(creditIssueFailureCode(result, { draftRestored: true }).code).toBe('INVOICE_CREDIT_ISSUE_INCOMPLETE')
   })
 
   it('keeps the booked original and says so when the credit itself then fails', async () => {

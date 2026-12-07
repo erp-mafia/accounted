@@ -95,18 +95,26 @@ export type CreditIssueFailureCode =
  * no open fiscal year on the credit note's date) names the fix, with the
  * refusal's own sentences when it has them; anything else is the generic
  * incomplete or repair code.
+ *
+ * `draftRestored`: whether the door put the credit note back to draft. The
+ * credit note's date is the person's to fix only on a draft; one the restore
+ * did not put back keeps the server's failure, as an invoice does
+ * (markInvoiceSentAndBook).
  */
-export function creditIssueFailureCode(issue: {
-  repairRequired: boolean
-  failures: CreditNoteIssueFailure[]
-}): { code: CreditIssueFailureCode; details: Record<string, unknown>; messageSv?: string; messageEn?: string } {
+export function creditIssueFailureCode(
+  issue: {
+    repairRequired: boolean
+    failures: CreditNoteIssueFailure[]
+  },
+  options: { draftRestored: boolean } = { draftRestored: false },
+): { code: CreditIssueFailureCode; details: Record<string, unknown>; messageSv?: string; messageEn?: string } {
   const coded = issue.failures.find((failure) => failure.code)
   const failureSteps = issue.failures.map((failure) => failure.step)
   if (coded?.code === 'INVOICE_CREDIT_ORIGINAL_PERIOD_LOCKED' || coded?.code === 'INVOICE_CREDIT_ORIGINAL_BOOK_FAILED') {
     return { code: coded.code, details: { ...(coded.details ?? {}), failure_steps: failureSteps } }
   }
   // The credit note's own date, answered as every issue door answers it.
-  if (coded?.code === 'INVOICE_BOOK_NO_FISCAL_PERIOD' || coded?.code === 'PERIOD_LOCKED') {
+  if (options.draftRestored && (coded?.code === 'INVOICE_BOOK_NO_FISCAL_PERIOD' || coded?.code === 'PERIOD_LOCKED')) {
     return {
       code: coded.code,
       details: coded.details ?? {},
