@@ -614,7 +614,7 @@ export const transactionsAttachDocument = defineOperation({
     transaction_id: TRANSACTION_ID,
     document_id: DOCUMENT_ID,
     mismatch_reason: MISMATCH_REASON,
-    copy: z.boolean().optional().describe('Held elsewhere: pin an identical copy'),
+    copy: z.boolean().optional().describe('Held elsewhere: pin a copy'),
   }),
   output: AttachOut,
   errorCodes: [
@@ -644,7 +644,7 @@ export const transactionsAttachDocument = defineOperation({
     // tools/list is frozen (payload-size.bench.test.ts): that a document
     // moves off the transaction that held it is said in the answer (the
     // staged preview and its next step), never here (crm#1950).
-    description: 'Stage attaching a document to a bank transaction. Check date, amount and counterparty first.',
+    description: 'Stage pinning a document to a bank transaction; check date, amount, counterparty.',
     // mismatch_reason is listed: DOC_ROW_MISMATCH's remediation asks for it,
     // and a client that validates against the listed schema
     // (additionalProperties: false) cannot send a key it was not given (crm#1742).
