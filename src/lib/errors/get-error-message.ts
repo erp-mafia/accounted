@@ -844,14 +844,17 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       // same: it says why this person may not (readOnlyRefusal), and without
       // its own sentence it carries the registry's. So is a mailbox send
       // refused while sending is off, waits for the provider or was declined,
-      // and an underlag file the import kept off a verifikat because its bytes
-      // are already underlag on another (it names both).
+      // an underlag file the import kept off a verifikat because its bytes
+      // are already underlag on another (it names both), and an invoice
+      // issued on a date no fiscal year covers (it names the date).
       if (
         locale === 'en' &&
         (structured.code === 'SALARY_RUN_VACATION_PAY_UNDETERMINED' ||
           structured.code === 'SALARY_RUN_PAYMENT_FILE_MISSING_BANK_DETAILS' ||
           structured.code === 'DIGITAL_MAILBOX_SENDING_NOT_ACTIVE' ||
           structured.code === 'UNDERLAG_ALREADY_ELSEWHERE' ||
+          structured.code === 'INVOICE_BOOK_NO_FISCAL_PERIOD' ||
+          structured.code === 'PEPPOL_FISCAL_PERIOD_MISSING' ||
           structured.code === 'FORBIDDEN') &&
         typeof structured.message_en === 'string' &&
         structured.message_en.trim()

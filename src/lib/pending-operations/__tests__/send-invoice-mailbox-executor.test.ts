@@ -36,6 +36,7 @@ vi.mock('@/lib/invoices/digital-mailbox-send', async (importOriginal) => ({
 vi.mock('@/lib/email/service', () => ({ getEmailService: mocks.getEmailService }))
 
 import { commitPendingOperation } from '../commit'
+import { commitRefusalAnswer } from '../refusal-answer'
 
 function sendOp(params: Record<string, unknown>): PendingOperation {
   return {
@@ -102,6 +103,31 @@ describe('commitPendingOperation: send_invoice to a digital mailbox', () => {
     expect(result.operation_status).toBe('rejected')
     expect(result.error).toMatch(/ingen brevlåda/)
     expect(mocks.sendInvoiceToDigitalMailbox.mock.calls[0]![2]).toBe('billo')
+  })
+
+  it('answers an invoice date no fiscal year covers in both languages, the date in data', async () => {
+    const messageSv =
+      'Det finns inget räkenskapsår som täcker fakturadatumet 2027-01-07. Skapa räkenskapsåret under Inställningar → Bokföring → Räkenskapsår, eller ändra fakturadatumet.'
+    const messageEn =
+      'No fiscal year covers the invoice date 2027-01-07. Create the fiscal year under Settings → Bookkeeping → Fiscal years, or change the invoice date.'
+    mocks.sendInvoiceToDigitalMailbox.mockResolvedValue({
+      ok: false,
+      code: 'INVOICE_BOOK_NO_FISCAL_PERIOD',
+      details: { invoiceDate: '2027-01-07' },
+      messageSv,
+      messageEn,
+    })
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: null, error: null }) // dispatcher reject update
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', sendOp({ invoice_id: 'inv-1', channel: 'kivra' }))
+
+    expect(result.code).toBe('INVOICE_BOOK_NO_FISCAL_PERIOD')
+    expect(result.http_status).toBe(400)
+    expect(result.error).toBe(messageSv)
+    expect(result.data).toEqual({ invoiceDate: '2027-01-07', message_en: messageEn })
+    expect(commitRefusalAnswer(result)).toEqual({ messageSv, messageEn })
   })
 
   it('lands failed_partial with the verifikat when the delivery fails after the issue', async () => {

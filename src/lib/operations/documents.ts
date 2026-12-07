@@ -120,7 +120,7 @@ export const documentsList = defineOperation({
     pitfalls: [
       'linked=false still includes documents pinned to a bank transaction or held by an inbox item: GET /documents/{id} shows what holds one.',
       'Dates filter the upload time in UTC, not the invoice date on the document.',
-      'doc_type is a type, a folder (agreements, authority, corporate, receipts, supplier_invoices, customer_invoices, bank_statements, other) or untyped; anything else is 400. A folder lists every type on its shelf: supplier_invoices is supplier_invoice and credit_note.',
+      'doc_type is a type, a folder (agreements, authority, corporate, receipts, supplier_invoices, customer_invoices, bank_statements, payroll, other) or untyped; anything else is 400. A folder lists every type on its shelf: supplier_invoices is supplier_invoice and credit_note.',
       'A type is a person\'s (PUT /documents/{id}/type, Dokument) or the reading\'s, which can be wrong: check the text (GET /documents/{id}?include=text) before acting on it.',
       'The page is in data.documents with data.next_cursor; a cursor that no longer decodes starts from the first page.',
     ],
@@ -130,7 +130,7 @@ export const documentsList = defineOperation({
     doc_type: z
       .enum(DOC_TYPE_FILTERS)
       .optional()
-      .describe('Only documents of this type (receipt, supplier_invoice, agreement.loan ...), of this folder (agreements, authority, corporate, receipts, supplier_invoices, customer_invoices, bank_statements, other), or with no type (untyped). Default: all.'),
+      .describe('Only documents of this type (receipt, supplier_invoice, agreement.loan ...), of this folder (agreements, authority, corporate, receipts, supplier_invoices, customer_invoices, bank_statements, payroll, other), or with no type (untyped). Default: all.'),
     linked: z
       .enum(['true', 'false'])
       .optional()
@@ -435,7 +435,7 @@ export const documentsSetType = defineOperation({
   docs: {
     summary: 'Set what an archived document is (its type in Dokument).',
     description:
-      `A person's type, as "Ändra typ" in Dokument: it becomes the current classification, the model never overrides it, and the document moves to the folder of the type (${CORPORATE_DOC_TYPES.join(', ')} to Bolagshandlingar). What an earlier agreement type derived (the agreement, its deadlines and facts) is withdrawn unless the new type is the same kind of agreement. A receipt, supplier invoice or credit note type can put a document nobody booked in Underlag. Dry-runnable.`,
+      `A person's type, as "Ändra typ" in Dokument: it becomes the current classification, the model never overrides it, and the document moves to the folder of the type (${CORPORATE_DOC_TYPES.join(', ')} to Bolagshandlingar, payslip to Lön). What an earlier agreement type derived (the agreement, its deadlines and facts) is withdrawn unless the new type is the same kind of agreement. A receipt, supplier invoice or credit note type can put a document nobody booked in Underlag. Dry-runnable.`,
     useWhen: 'A document sits under Utan typ or under the wrong type, e.g. board or general meeting minutes uploaded through the API.',
     doNotUseFor:
       'Booking a document (that is the inbox and the verifikat), or linking it to a verifikat (POST /documents/{id}/link, gnubok_link_document_to_voucher).',
@@ -451,7 +451,7 @@ export const documentsSetType = defineOperation({
   },
   input: z.object({
     document_id: DOCUMENT_ID,
-    doc_type: z.enum(DOC_TYPES).describe('minutes.board = Styrelseprotokoll, minutes.agm = Stämmoprotokoll, share_register = Aktiebok.'),
+    doc_type: z.enum(DOC_TYPES).describe('minutes.board = Styrelseprotokoll, minutes.agm = Stämmoprotokoll, share_register = Aktiebok, payslip = Lönebesked.'),
   }),
   output: z.object({
     document_id: z.string().uuid(),
@@ -479,6 +479,7 @@ export const documentsSetType = defineOperation({
       'styrelseprotokoll',
       'stämmoprotokoll',
       'protokoll',
+      'lönebesked',
       'klassificera dokument',
       'document type',
       'set document type',

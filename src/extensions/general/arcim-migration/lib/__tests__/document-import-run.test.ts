@@ -14,6 +14,7 @@ import {
   documentImportServerMayClaim,
   documentImportServerMayStart,
   foldDocumentImportSlice,
+  MAX_FAILED_SAMPLES,
   markDocumentImportNeedsReconnect,
   parseDocumentImportRun,
   queuedDocumentImportRun,
@@ -36,6 +37,7 @@ function slice(overrides: Partial<ImportDocumentsResult> = {}): ImportDocumentsR
     lockedPeriods: [],
     dryRun: false,
     unmatchedSamples: [{ uploadId: 'file-9', voucher: 'A9', date: '2026-01-01', reason: 'no_verifikat' }],
+    failedSamples: [],
     total: 100,
     partial: true,
     nextCursor: 'file-40',
@@ -186,6 +188,73 @@ describe('foldDocumentImportSlice', () => {
     expect(second?.unreachableSources).toEqual([
       { source: 'supplier_invoice_files', scope: 'supplierinvoice', reason: 'permission', providerMessage: 'Saknar behörighet' },
     ])
+  })
+})
+
+describe('foldDocumentImportSlice: the files that could not be fetched', () => {
+  const failedFile = (i: number) => ({
+    uploadId: `file-${i}`,
+    kind: 'voucher' as const,
+    label: `A${i}`,
+    date: '2026-01-01',
+    journalEntryId: `je-${i}`,
+  })
+
+  it('names every failed file of the run, slice after slice, up to the cap', () => {
+    const first = foldDocumentImportSlice(
+      null,
+      slice({ failed: 2, failedSamples: [failedFile(1), failedFile(2)] }),
+      null,
+      't1',
+    )
+    const second = foldDocumentImportSlice(
+      first,
+      slice({ failed: 1, failedSamples: [failedFile(3)] }),
+      'file-40',
+      't2',
+    )
+
+    expect(second).toMatchObject({ failed: 3, failedSamples: [failedFile(1), failedFile(2), failedFile(3)] })
+
+    const many = Array.from({ length: MAX_FAILED_SAMPLES }, (_, i) => failedFile(100 + i))
+    const capped = foldDocumentImportSlice(
+      second,
+      slice({ failed: MAX_FAILED_SAMPLES, failedSamples: many }),
+      second?.nextCursor ?? null,
+      't3',
+    )
+    expect(capped?.failed).toBe(MAX_FAILED_SAMPLES + 3)
+    expect(capped?.failedSamples).toHaveLength(MAX_FAILED_SAMPLES)
+    expect(capped?.failedSamples?.slice(0, 3)).toEqual([failedFile(1), failedFile(2), failedFile(3)])
+  })
+
+  it('reads a summary stored before the names were kept, and carries it on', () => {
+    const stored = foldDocumentImportSlice(null, slice({ failed: 4 }), null, 't1')
+    const { failedSamples: _failedSamples, ...older } = stored as DocumentImportRunSummary
+
+    const parsed = parseDocumentImportRun(older)
+    expect(parsed).toEqual(older)
+    expect(parseDocumentImportRun({ ...older, failedSamples: 'A1' })).toBeNull()
+
+    const next = foldDocumentImportSlice(parsed, slice({ failed: 1, failedSamples: [failedFile(7)] }), 'file-40', 't2')
+    expect(next).toMatchObject({ failed: 5, failedSamples: [failedFile(7)] })
+  })
+
+  it('starts the names over with a run from the top: a retry lists only what is still missing', () => {
+    const before = foldDocumentImportSlice(
+      null,
+      slice({ partial: false, nextCursor: null, failed: 2, failedSamples: [failedFile(1), failedFile(2)] }),
+      null,
+      't1',
+    )
+    const retry = foldDocumentImportSlice(
+      before,
+      slice({ partial: false, nextCursor: null, failed: 1, failedSamples: [failedFile(2)] }),
+      null,
+      't2',
+    )
+
+    expect(retry).toMatchObject({ failed: 1, failedSamples: [failedFile(2)] })
   })
 })
 

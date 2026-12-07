@@ -18,6 +18,13 @@ describe('documentTitle', () => {
     expect(documentTitle({ docType: 'share_register', fileName: 'scan_0001.pdf', payload: payload({ total_amount: 0.04 }) })).toBe('Aktiebok')
   })
 
+  it('names a payslip by the employee and the month of its pay period, so a month of payslips reads as one list', () => {
+    expect(documentTitle({ docType: 'payslip', fileName: 'lon_11.pdf', payload: payload({ employee_name: 'Anna Berg', period_end: '2026-11-30', pay_date: '2026-11-25' }) })).toBe('Lönebesked Anna Berg 2026-11')
+    expect(documentTitle({ docType: 'payslip', fileName: 'lon_11.pdf', payload: payload({ employee_name: 'Anna Berg', pay_date: '2026-11-25' }) })).toBe('Lönebesked Anna Berg 2026-11')
+    expect(documentTitle({ docType: 'payslip', fileName: 'lon_11.pdf', payload: payload({ employee_name: 'Anna Berg', period_end: 'november' }) })).toBe('Lönebesked Anna Berg')
+    expect(documentTitle({ docType: 'payslip', fileName: 'lon_11.pdf', payload: {} })).toBe('Lönebesked')
+  })
+
   it('prefers the agreement title, falls back to the kind and then to the file name', () => {
     expect(documentTitle({ docType: 'agreement.loan', fileName: '500050956.pdf', payload: payload({ lender_name: 'Almi' }), agreementTitle: 'Lån 500050956' })).toBe('Lån 500050956')
     expect(documentTitle({ docType: 'agreement.loan', fileName: '500050956.pdf', payload: payload({ lender_name: 'Almi Stockholm AB' }) })).toBe('Låneavtal Almi Stockholm AB')
@@ -33,6 +40,7 @@ describe('documentDate', () => {
     expect(documentDate('supplier_invoice', payload({ invoice_date: '2026-04-10', due_date: '2026-04-24' }))).toBe('2026-04-10')
     expect(documentDate('minutes.board', payload({ meeting_date: '2026-05-22' }))).toBe('2026-05-22')
     expect(documentDate('share_register', payload({ as_of_date: '2026-03-31' }))).toBe('2026-03-31')
+    expect(documentDate('payslip', payload({ period_end: '2026-11-30', pay_date: '2026-11-25' }))).toBe('2026-11-25')
     expect(documentDate('agreement.loan', payload({ signed_on: '2025-01-15', disbursed_on: '2026-02-02' }))).toBe('2025-01-15')
     expect(documentDate('registration.bolagsverket', payload({ registration_date: '2025-07-17', issued_on: '2026-07-28' }))).toBe('2026-07-28')
     expect(documentDate('receipt', payload({ receipt_date: 'igår' }))).toBeNull()

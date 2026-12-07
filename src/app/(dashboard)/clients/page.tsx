@@ -11,6 +11,7 @@ import { byraPriceIdFor, loadByraAccess, teamSubscriptionOpen } from '@/lib/byra
 import { readTeamSubscription } from '@/lib/stripe/team-subscription'
 import { loadByraPrice } from '@/lib/byra-billing/price'
 import { byraPriceView, companyOwnPriceView, type ClientsAccessView } from '@/lib/byra-billing/view'
+import { readClientSort } from '@/lib/clients/aggregate'
 import { fetchClientOverview } from '@/lib/clients/fetch-client-overview'
 import { loadLatestKycByCompany } from '@/lib/clients/kyc'
 import { listTakeInCandidates, takeInNotice } from '@/lib/clients/take-in'
@@ -18,6 +19,7 @@ import { getStripe } from '@/lib/stripe/client'
 import { createServiceClient } from '@/lib/supabase/server'
 import { createLogger } from '@/lib/logger'
 import { formatDateLong, formatKronor } from '@/lib/utils'
+import type { UserUiState } from '@/types'
 import { getDashboardAuthContext } from '../request-context'
 import ClientsTable from './ClientsTable'
 import NewClientCompanyButton from './NewClientCompanyButton'
@@ -44,7 +46,13 @@ export default async function ClientsPage({
     redirect('/login')
   }
 
-  const overview = await fetchClientOverview(supabase, user.id, { includeAttest: true })
+  // The person's chosen order for the list (ui_state.client_sort), read
+  // beside the overview so the first paint is already in that order. A failed
+  // read leaves the urgency order.
+  const [overview, { data: preferences }] = await Promise.all([
+    fetchClientOverview(supabase, user.id, { includeAttest: true }),
+    supabase.from('user_preferences').select('ui_state').eq('user_id', user.id).maybeSingle(),
+  ])
   if (!overview) {
     // Not a byrå team member: the cockpit is byrå-exclusive in v1.
     redirect('/')
@@ -206,6 +214,7 @@ export default async function ClientsPage({
         canCreate={canCreate}
         access={showAccess ? access : null}
         kyc={kyc}
+        initialSort={readClientSort((preferences?.ui_state as UserUiState | null | undefined)?.client_sort)}
       />
     </div>
   )

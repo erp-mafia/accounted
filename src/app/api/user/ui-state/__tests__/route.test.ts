@@ -520,6 +520,28 @@ describe('POST /api/user/ui-state', () => {
     expect(res.status).toBe(400)
   })
 
+  it('stores the client list order beside the existing keys, and changes it', async () => {
+    enqueue({ data: { ui_state: { journal_density: 'compact' } } })
+    enqueue({ data: null })
+    const byNumber = await parseJsonResponse<{ data: { ui_state: Record<string, unknown> } }>(
+      await POST(request({ client_sort: 'client_number' })),
+    )
+    expect(byNumber.status).toBe(200)
+    expect(byNumber.body.data.ui_state).toEqual({ journal_density: 'compact', client_sort: 'client_number' })
+
+    enqueue({ data: { ui_state: { journal_density: 'compact', client_sort: 'client_number' } } })
+    enqueue({ data: null })
+    const urgent = await parseJsonResponse<{ data: { ui_state: Record<string, unknown> } }>(
+      await POST(request({ client_sort: 'urgent' })),
+    )
+    expect(urgent.body.data.ui_state).toEqual({ journal_density: 'compact', client_sort: 'urgent' })
+  })
+
+  it('returns 400 on an unknown client_sort value', async () => {
+    const res = await POST(request({ client_sort: 'deadline' }))
+    expect(res.status).toBe(400)
+  })
+
   it('returns 400 when support_fab_hidden is not a boolean', async () => {
     const res = await POST(request({ support_fab_hidden: 'yes' }))
     expect(res.status).toBe(400)
