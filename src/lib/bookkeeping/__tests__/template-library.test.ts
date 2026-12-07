@@ -616,6 +616,37 @@ describe('applyTemplate: a mall with one cost/revenue line and ordinary moms boo
     expect(lineBalance(applyTemplate(lines, 1000)).balanced).toBe(true)
   })
 
+  it('keeps total x share when the payment is not the total, so a mall saved with the net as its total still balances', () => {
+    const lines: BookingTemplateLibraryLine[] = [
+      { account: '5410', label: '', side: 'debit', type: 'business', ratio: 1 },
+      { account: '2641', label: '', side: 'debit', type: 'vat', vat_rate: 0.25 },
+      { account: '1930', label: '', side: 'credit', type: 'settlement', ratio: 1.2 },
+    ]
+    expect(amountsOf(lines, 1000)).toEqual([['5410', '1000.00'], ['2641', '200.00'], ['1930', '1200.00']])
+    expect(lineBalance(applyTemplate(lines, 1000)).balanced).toBe(true)
+  })
+
+  it('keeps total x share when the moms line sits on an account that holds no ordinary moms', () => {
+    for (const account of ['5710', '2650', '8314']) {
+      const lines: BookingTemplateLibraryLine[] = [
+        { account: '4000', label: '', side: 'debit', type: 'business', ratio: 1 },
+        { account, label: '', side: 'debit', type: 'vat', vat_rate: 0.25 },
+        { account: '1930', label: '', side: 'credit', type: 'settlement', ratio: 1 },
+      ]
+      expect(amountsOf(lines, 1000)).toEqual([['4000', '1000.00'], [account, '200.00'], ['1930', '1000.00']])
+      expect(lineBalance(applyTemplate(lines, 1000)).balanced).toBe(false)
+    }
+  })
+
+  it('books the net at a negative total too', () => {
+    const lines: BookingTemplateLibraryLine[] = [
+      { account: '4000', label: '', side: 'debit', type: 'business' },
+      { account: '2641', label: '', side: 'debit', type: 'vat', vat_rate: 0.25 },
+      { account: '2018', label: '', side: 'credit', type: 'settlement', ratio: 1 },
+    ]
+    expect(amountsOf(lines, -1000)).toEqual([['4000', '-800.00'], ['2641', '-200.00'], ['2018', '-1000.00']])
+  })
+
   it('keeps total x share when a reverse-charge or import basis account sits beside ordinary moms', () => {
     const basisAsCost: BookingTemplateLibraryLine[] = [
       { account: '4535', label: '', side: 'debit', type: 'business', ratio: 1 },

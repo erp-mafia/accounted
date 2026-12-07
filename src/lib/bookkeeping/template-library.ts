@@ -11,10 +11,12 @@ import {
   isReverseChargeVatAccount,
   outputVatTreatmentOfAccount,
   RC_BASIS_OFFSET_ACCOUNT,
+  vatAccountNature,
 } from '@/lib/bookkeeping/vat-entries'
 import { rcBasisAccountRate } from '@/lib/reports/vat-filing-gate'
 import { isCashLedger } from '@/lib/bookkeeping/bank-leg'
 import { mergeDimensionBags } from '@/lib/bookkeeping/dimension-resolver'
+import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { formatAmountInput, roundOre } from '@/lib/money'
 import { grossVat, netVat, splitGrossVat, treatmentForRate } from '@/lib/bookkeeping/gross-split'
 import {
@@ -205,9 +207,11 @@ export function templateFormLines(
  *   3. Settlement lines: amount = totalAmount (the full payment)
  *   4. Business lines: amount = totalAmount × ratio (cost/revenue net of VAT handled separately)
  *   5. A mall with one cost/revenue line (templateShareLines) whose only moms
- *      line is ordinary and on the same side, with no reverse-charge or import
- *      basis account in it, and whose share is unset, 1 or the net's share,
- *      books the cost/revenue line at the net of the gross split
+ *      line is on an ordinary moms account (utgående 261x-263x or ingående
+ *      264x, not reverse charge) and on the same side, with no reverse-charge or import
+ *      basis account in it, whose share is unset, 1 or the net's share, and
+ *      whose other lines carry the gross on the other side (so the verifikat
+ *      balances with it), books the cost/revenue line at the net of the gross split
  *      (splitGrossVat): the total less the VAT the moms line takes out of it.
  *      The mall editor shows no share on a lone line, so at total × 1 the
  *      verifikat was short by exactly the VAT; and a share for 12 % or 6 %
@@ -245,6 +249,9 @@ export function applyTemplate(
     return roundOre(totalAmount * (line.ratio ?? 1))
   })
 
+  const formLines = (lineAmounts: number[]) =>
+    lines.map((line, i) => templateFormLine(line, formatAmountInput(lineAmounts[i], '.'), accountName))
+
   // One cost/revenue line beside one ordinary moms line books the net (step 5).
   const shares = templateShareLines(lines)
   // Every moms line counts: one without a rate books total × share like a
@@ -255,6 +262,9 @@ export function applyTemplate(
   if (
     shares.length === 1 &&
     rate > 0 &&
+    // A moms line on an account that holds no ordinary moms (5710, 2650) is a
+    // mistake the unbalanced verifikat must keep showing.
+    vatAccountNature(moms[0].account) !== null &&
     !isReverseChargeVatAccount(moms[0].account) &&
     moms[0].side === shares[0].side &&
     !lines.some((line) => isReverseChargeBasisAccount(line.account) || isImportBasisAccount(line.account) || isBasisOffsetAccount(line.account)) &&
@@ -264,10 +274,15 @@ export function applyTemplate(
     // moms, which the full rate's moms would overstate.
     (share === undefined || share === 1 || Math.round(share * 10000) === Math.round((1 - rate / (1 + rate)) * 10000))
   ) {
-    amounts[lines.indexOf(shares[0])] = splitGrossVat(totalAmount, rate).net
+    const net = [...amounts]
+    net[lines.indexOf(shares[0])] = splitGrossVat(totalAmount, rate).net
+    // Only where the lines across carry the gross: a mall whose payment is
+    // total × 1.2 (the total is the net) balanced at total × share and keeps it.
+    const withNet = formLines(net)
+    if (lineBalance(withNet).difference === 0) return withNet
   }
 
-  return lines.map((line, i) => templateFormLine(line, formatAmountInput(amounts[i], '.'), accountName))
+  return formLines(amounts)
 }
 
 /**
