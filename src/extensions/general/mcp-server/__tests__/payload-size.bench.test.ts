@@ -809,6 +809,12 @@ describe('tools/list payload size guard', () => {
     //     tool's lines: shorter article_id and line_type descriptions.
     //     gnubok_create_invoice accepts the field without listing it, like
     //     its deduction and accrual fields. Ceiling unchanged.
+    //   * 2026-12-07: document_id and mismatch_reason on
+    //     gnubok_categorize_transaction (one proposal pins the underlag and
+    //     books the row), bare and named in the description, paid for on the
+    //     same tool: the description's account_override sentence (its own
+    //     parameter says it) and the notes example (in examples) go.
+    //     Measured 67 543 (main 67 535). Ceiling unchanged.
     expect(approxTokens).toBeLessThan(FULL_CATALOG_CEILING)
   })
 
@@ -1058,6 +1064,9 @@ describe('tools/list payload size guard', () => {
     // bare, with the four page fields in its output schema and one clause in
     // its description. Wire data on an existing tool. Measured 62 529 (full
     // catalog 66 938; main 62 472 and 66 881). Ceiling unchanged.
+    // 2026-12-07: document_id and mismatch_reason on
+    // gnubok_categorize_transaction, paid for on the same tool (see the full
+    // catalog case). Measured 63 134 (main 63 126). Ceiling unchanged.
     expect(simple).toBeLessThan(SIMPLE_CATALOG_CEILING)
   })
 

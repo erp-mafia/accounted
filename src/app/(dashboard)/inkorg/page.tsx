@@ -2,6 +2,7 @@ import { notFound, redirect } from 'next/navigation'
 import { LEGACY_INBOX_HREF } from '@/lib/inkorg/flag'
 import { companyInboxReads, whyNotNewInbox } from '@/lib/inkorg/inbox-page'
 import { inkorgCompany } from '@/lib/inkorg/startable'
+import { readInkorgPaymentAccounts } from '@/lib/inkorg/payment-accounts-read'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { loadCompanyCapabilities } from '@/lib/modules/capabilities'
 import { InkorgPage } from '@/components/inkorg/InkorgPage'
@@ -22,7 +23,9 @@ import { getDashboardAuthContext, getDashboardCompanyId, getDashboardSettings, r
  * load, never per item: the resolved capabilities in one parallel wave (no
  * obligation probe: off and winding down start nothing alike) and the
  * settings row the layout already read this request. A failed read counts
- * every package on, as the start gate does.
+ * every package on, as the start gate does. The company's cards and other
+ * accounts no bank row comes in for (lib/inkorg/payment-accounts.ts) are read
+ * beside the form, once; a failed read offers none of them.
  */
 export default async function InkorgRoute() {
   // An invoicer goes to the invoices before the capability reads below.
@@ -43,11 +46,14 @@ export default async function InkorgRoute() {
 
   const settings = await getDashboardSettings()
   // Never a guessed form: the settings row's, else the canonical companies row's.
-  const entityType = await resolveCompanyEntityType(supabase, companyId, settings.data?.entity_type).catch(() => null)
+  const [entityType, paymentAccounts] = await Promise.all([
+    resolveCompanyEntityType(supabase, companyId, settings.data?.entity_type).catch(() => null),
+    readInkorgPaymentAccounts(supabase, companyId).catch(() => []),
+  ])
   const { startable, ownerAccount } = inkorgCompany(capabilities, {
     entityType,
     accountingMethod: settings.data?.accounting_method ?? null,
   })
 
-  return <InkorgPage startable={startable} ownerAccount={ownerAccount} />
+  return <InkorgPage startable={startable} ownerAccount={ownerAccount} paymentAccounts={paymentAccounts} />
 }

@@ -260,6 +260,12 @@ export interface CategorizeOptions {
    * (accounted#130 step 2).
    */
   withoutReview?: boolean
+  /**
+   * The document the approval pins on the row before it books (the agent
+   * door's document_id): read as the row's own document, so the preview's
+   * underlag and the reverse-charge checks are the ones the approval meets.
+   */
+  pinDocumentId?: string
   log?: Logger
 }
 
@@ -1173,7 +1179,8 @@ export async function categorizeTransaction(
   // refused whatever is stated.
   let underlag: CategorizeUnderlag | null = null
   let documentSeller: SellerIdentity | null = null
-  const { documents: underlagDocuments, readError: underlagReadError } = await categorizeUnderlagDocuments(supabase, companyId, transaction, input, dryRun)
+  const underlagRow = options.pinDocumentId ? { ...transaction, document_id: options.pinDocumentId } : transaction
+  const { documents: underlagDocuments, readError: underlagReadError } = await categorizeUnderlagDocuments(supabase, companyId, underlagRow, input, dryRun)
   // An underlag that could not be read is not one without the seller's VAT: a reverse charge waits for it.
   if (underlagReadError && input.vat_treatment === 'reverse_charge') return refuseFor('INTERNAL_ERROR', undefined, { cause: underlagReadError })
   const [doc] = underlagDocuments
@@ -2082,6 +2089,30 @@ export async function categorizeMatchedTransaction(
     }
   }
   return coreResultFromRefusal(outcome)
+}
+
+/**
+ * The categorize executor's check before it pins a staged document_id: the
+ * booking's dry run with the options categorizeMatchedTransaction books with,
+ * the document read as the row's underlag. Null when the booking would go
+ * through; else its refusal in the executor's shape, so a booking that is
+ * refused (a row booked since staging, a duplicate, the seller's VAT on a
+ * reverse charge) pins nothing.
+ */
+export async function matchedTransactionRefusal(
+  supabase: SupabaseClient,
+  userId: string,
+  companyId: string,
+  txId: string,
+  opts: CategorizeMatchedTransactionOpts,
+  pinDocumentId: string,
+): Promise<CategorizeCoreResult | null> {
+  const outcome = await categorizeTransaction(supabase, userId, companyId, txId, categorizeInputFromStaged(opts), {
+    ...matchedTransactionOptions(opts),
+    dryRun: true,
+    pinDocumentId,
+  })
+  return outcome.ok ? null : coreResultFromRefusal(outcome)
 }
 
 /** A refusal in the executor's shape; see categorizeMatchedTransaction for the two that throw. */
