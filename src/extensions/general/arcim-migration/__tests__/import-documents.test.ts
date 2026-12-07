@@ -39,6 +39,7 @@ import {
   importProviderDocuments,
   ProviderConnectionRefusedError,
 } from '../lib/import-documents'
+import { MAX_FAILED_SAMPLES } from '../lib/document-import-run'
 import { ExecutionBudgetExceeded } from '@/lib/http/execution-budget'
 import { dbError } from '@/lib/errors/db-error'
 
@@ -1106,6 +1107,24 @@ describe('importProviderDocuments', () => {
 
       expect(result).toMatchObject({ scanned: 3, linked: 2, failed: 1 })
       expect(mockResolveConsent).toHaveBeenCalledTimes(1)
+      // Named by the verifikat it was meant for, so the page can say which.
+      expect(result.failedSamples).toEqual([
+        { uploadId: expect.any(String), kind: 'voucher', label: 'A12', date: '2021-03-01', journalEntryId: 'je-1' },
+      ])
+    })
+
+    it('names no more failed files than the cap, while the count goes on', async () => {
+      const many: FortnoxFileConnection[] = Array.from({ length: MAX_FAILED_SAMPLES + 3 }, (_, i) => ({
+        ...FORTNOX_CONNECTION,
+        fileId: `f-${String(i).padStart(4, '0')}`,
+      }))
+      const supabase = wireFortnox({ connections: many })
+      mockDownloadFortnoxArchiveFile.mockRejectedValue(new FortnoxApiError('not found', 404))
+
+      const result = await run(supabase)
+
+      expect(result.failed).toBe(MAX_FAILED_SAMPLES + 3)
+      expect(result.failedSamples).toHaveLength(MAX_FAILED_SAMPLES)
     })
 
     it('stops at a Bokio token the provider refuses: it cannot be refreshed', async () => {
@@ -2285,6 +2304,10 @@ describe('Fortnox customer invoice copies (#165)', () => {
     expect(mockDeleteDocument).toHaveBeenCalledWith(supabase, COMPANY, 'doc-1')
     expect(result.customerInvoicePdfs).toMatchObject({ failed: 1, linked: 0 })
     expect(anchors).toEqual([])
+    // Named by its invoice number, with the verifikat that booked it.
+    expect(result.failedSamples).toEqual([
+      { uploadId: expect.any(String), kind: 'customer_invoice', label: '1001', date: '2021-03-05', journalEntryId: 'je-b7' },
+    ])
   })
 
   it('keeps a held copy on the invoice when the verifikat link is refused', async () => {
@@ -2385,6 +2408,9 @@ describe('Fortnox customer invoice copies (#165)', () => {
       expect(mockInvoiceBookingVoucher).not.toHaveBeenCalled()
       expect(result).toMatchObject({ failed: 1, linked: 0 })
       expect(result.customerInvoicePdfs).toMatchObject({ scanned: 1, failed: 1, refused: 1 })
+      expect(result.failedSamples).toEqual([
+        { uploadId: expect.any(String), kind: 'customer_invoice', label: '1001', date: '2021-03-05', journalEntryId: 'je-b7' },
+      ])
       expect(kept.writes).toBe(0)
       expect(errorSpy).not.toHaveBeenCalled()
     })
