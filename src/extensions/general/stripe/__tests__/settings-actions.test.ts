@@ -254,7 +254,7 @@ describe('syncSummary', () => {
     // With errors > 0 it means the opposite: the rows are missing from the inbox.
     expect(syncSummary(syncPayload({ fetched: 200, imported: 0, errors: 200 }))).toEqual({
       reason: 'errors',
-      values: { fetched: 200, imported: 0, foreignCurrency: 0, errors: 200 },
+      values: { fetched: 200, imported: 0, foreignCurrency: 0, foreignCurrencyLeftOut: 0, errors: 200 },
     })
   })
 
@@ -276,15 +276,18 @@ describe('syncSummary', () => {
     // (44bdefc86): the sentence no longer names a linked count.
     expect(syncSummary(syncPayload({ fetched: 12, imported: 9, duplicates: 3 }))).toEqual({
       reason: 'feed',
-      values: { fetched: 12, imported: 9, foreignCurrency: 0 },
+      values: { fetched: 12, imported: 9, foreignCurrency: 0, foreignCurrencyLeftOut: 0 },
     })
   })
 
   it('carries the non-SEK rows, which land on their currency\'s balance account, for their own sentence', () => {
-    expect(syncSummary(syncPayload({ fetched: 5, imported: 2, foreignCurrency: 3 }))).toEqual({
+    expect(syncSummary(syncPayload({ fetched: 5, imported: 2, foreignCurrency: 3, foreignCurrencyLeftOut: 1 }))).toEqual({
       reason: 'feed',
-      values: { fetched: 5, imported: 2, foreignCurrency: 3 },
+      values: { fetched: 5, imported: 2, foreignCurrency: 3, foreignCurrencyLeftOut: 1 },
     })
+    for (const messages of [sv, en]) {
+      expect(messages.settings_payments.sync_foreign_currency_left_out).toContain('{count}')
+    }
   })
 
   it('reports a run stopped at its bound as paused, in words the panel has (accounted#209)', () => {
@@ -292,7 +295,7 @@ describe('syncSummary', () => {
     // the next sync: it must not read as a complete one.
     expect(syncSummary(syncPayload({ fetched: 10_000, imported: 9_800, deadlineReached: true }))).toEqual({
       reason: 'partial',
-      values: { fetched: 10_000, imported: 9_800, foreignCurrency: 0, errors: 0 },
+      values: { fetched: 10_000, imported: 9_800, foreignCurrency: 0, foreignCurrencyLeftOut: 0, errors: 0 },
     })
     for (const messages of [sv, en]) {
       expect(messages.settings_payments.sync_partial_title).toBeTruthy()

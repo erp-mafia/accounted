@@ -57,12 +57,19 @@ export default function StripeSettingsPanel() {
               : code
       }
       // Non-SEK balance transactions get their own sentence on any counted
-      // outcome: they are on the balance's account in their own currency.
-      syncNote={(outcome) =>
-        'values' in outcome && outcome.values.foreignCurrency > 0
-          ? t('sync_foreign_currency', { count: outcome.values.foreignCurrency })
-          : null
-      }
+      // outcome: where they are, or that some could not come in.
+      syncNote={(outcome) => {
+        if (!('values' in outcome)) return null
+        const notes = [
+          outcome.values.foreignCurrency > 0
+            ? t('sync_foreign_currency', { count: outcome.values.foreignCurrency })
+            : null,
+          outcome.values.foreignCurrencyLeftOut > 0
+            ? t('sync_foreign_currency_left_out', { count: outcome.values.foreignCurrencyLeftOut })
+            : null,
+        ].filter((note): note is string => note !== null)
+        return notes.length > 0 ? notes.join(' ') : null
+      }}
       renderBadges={(c) =>
         !c.livemode && c.status === 'active' ? <Badge variant="warning">{t('test_mode')}</Badge> : null
       }

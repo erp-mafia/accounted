@@ -1035,6 +1035,7 @@
     "sync_partial_title": "Sync paused",
     "sync_partial": "{fetched} transaction(s) fetched so far: {imported} new in the inbox.{errors, plural, =0 {} other { # row(s) could not be imported.}} Not all transactions were fetched in one go: sync again to continue where it stopped.",
     "sync_foreign_currency": "{count} of them are in a currency other than SEK and are on the Stripe balance in that currency, converted to kronor at the Riksbank rate.",
+    "sync_foreign_currency_left_out": "{count} of them are in a currency that could not get a Stripe balance account of its own here and were not imported. Support has been told.",
     "sync_revoked": "Stripe has revoked the connection, so no transactions could be fetched. Reconnect the Stripe account.",
     "transaction_sync_title": "Transactions from Stripe",
     "transaction_sync_description": "Import all Stripe transactions (payments, fees, refunds and payouts) into the transactions inbox every night, like a bank feed for your Stripe balance. You book the rows from the inbox as usual. A balance in another currency than SEK gets an account of its own, and its rows are converted to kronor at the Riksbank rate.",

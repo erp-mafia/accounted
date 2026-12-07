@@ -74,6 +74,8 @@ export interface StripeSyncPayload {
     errors?: number
     /** In another currency than SEK: on the balance's account in that currency. */
     foreignCurrency?: number
+    /** In another currency than SEK, left out: no account for it could be had. */
+    foreignCurrencyLeftOut?: number
     revoked?: boolean
     /**
      * The run stopped before the end of the feed: at its time budget or its
@@ -89,5 +91,5 @@ export type StripeSyncSummary = FeedSyncOutcome
 
 /** Turn the sync route's success body into the single sentence the user gets. */
 export function syncSummary(payload: StripeSyncPayload | null): StripeSyncSummary {
-  return feedSyncOutcome(payload, { importedField: 'imported', extraCounts: ['foreignCurrency'] })
+  return feedSyncOutcome(payload, { importedField: 'imported', extraCounts: ['foreignCurrency', 'foreignCurrencyLeftOut'] })
 }
