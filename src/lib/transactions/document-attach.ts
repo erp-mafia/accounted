@@ -363,7 +363,12 @@ export async function attachDocumentToTransaction(
   if (docJournalEntryId && docJournalEntryId !== tx.journal_entry_id) {
     const voucherLinked = await resolveVoucherLinkedEntryIds(supabase, companyId, [transactionId])
     if (docJournalEntryId !== voucherLinked.get(transactionId)) {
-      if (!options.copy) {
+      // This row's own pin is that document: a pin another verifikat holds
+      // never gives way (enforce_transactions_document_immutability), so no
+      // copy can take its place and copy is refused too. Only a booked row is
+      // pointed on, to a copy on its verifikat.
+      const pinnedHere = previousDocumentId === documentId
+      if (!options.copy || pinnedHere) {
         return {
           ok: false,
           code: 'DOC_ATTACH_OTHER_VERIFIKAT',
@@ -371,7 +376,7 @@ export async function attachDocumentToTransaction(
             documentId,
             docJournalEntryId,
             (tx.journal_entry_id as string | null) ?? voucherLinked.get(transactionId) ?? null,
-            transactionId,
+            pinnedHere ? undefined : transactionId,
           ),
         }
       }
@@ -399,8 +404,13 @@ export async function attachDocumentToTransaction(
     : await otherRowsHolding(supabase, companyId, transactionId, documentId)
   if (found instanceof Error) return failed(found)
   // With copy nothing is taken from another row, so a row that already holds
-  // the document keeps it as it is: the re-attach stays a no-op.
-  const alreadyHere = options.copy === true && previousDocumentId === documentId
+  // the document keeps it as it is: the re-attach stays a no-op. Unless a
+  // booked row holds it too: it is that row's underlag, so this row gets a
+  // copy in its place.
+  const alreadyHere =
+    options.copy === true &&
+    previousDocumentId === documentId &&
+    !found.some((holder) => holder.journalEntryId != null)
   const holders = alreadyHere ? [] : found
   // Held elsewhere and a copy asked for: nothing moves and nothing is
   // refused; this row gets a copy of its own (attachCopy).
