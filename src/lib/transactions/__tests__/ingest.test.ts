@@ -2681,6 +2681,48 @@ describe('ingestTransactions', () => {
     if (error) expect(result.first_error).toMatchObject(error)
   })
 
+  it.each([
+    'BANK_INGEST_CONNECTION_CHANGED',
+    'BANK_INGEST_ACCOUNT_CHANGED',
+    'BANK_INGEST_ROUTE_UNRESOLVED',
+    'BANK_INGEST_IDENTITY_CHANGED',
+    'BANK_INGEST_ROUTE_CHANGED',
+  ])('stops asking the database once it refused the bank route itself (%s), and counts the rows as before', async (refusal) => {
+    const { supabase, enqueue } = createQueueMockSupabase()
+    const rows = ['eb_1', 'eb_2', 'eb_3'].map((external_id) =>
+      makeRaw({ bank_connection_id: 'connection', import_source: 'enable_banking', external_id }))
+    const bankRoute = { connectionId: 'connection', sessionId: 'session', accountUid: 'uid', currency: 'SEK',
+      cashAccountId: 'cash', ledgerAccount: '1930', token: 'checked-route' }
+    enqueue({ data: [] }, { data: [] }, { data: [] }, { data: cashAccountRows('cash', '1930') },
+      { data: null, error: { code: 'PT409', message: refusal } })
+
+    const result = await ingestTransactions(supabase as never, COMPANY_ID, USER_ID, rows, {
+      rawInsertOnly: true, settlementAccount: '1930', bankRoute,
+    })
+
+    const insertCalls = supabase.rpc.mock.calls.filter((call) => call[0] === 'insert_bank_transaction')
+    expect(insertCalls).toHaveLength(1)
+    expect(result).toMatchObject({ imported: 0, errors: 3, first_error: { code: 'PT409', message: refusal } })
+  })
+
+  it('keeps asking for each row after a refusal of the row itself', async () => {
+    const { supabase, enqueue } = createQueueMockSupabase()
+    const rows = ['eb_1', 'eb_2'].map((external_id) =>
+      makeRaw({ bank_connection_id: 'connection', import_source: 'enable_banking', external_id }))
+    const bankRoute = { connectionId: 'connection', sessionId: 'session', accountUid: 'uid', currency: 'SEK',
+      cashAccountId: 'cash', ledgerAccount: '1930', token: 'checked-route' }
+    enqueue({ data: [] }, { data: [] }, { data: [] }, { data: cashAccountRows('cash', '1930') },
+      { data: null, error: { code: 'PT409', message: 'CASH_ACCOUNT_OPERATION_BUSY' } },
+      { data: makeTransaction({ id: 'tx-2', cash_account_id: 'cash' }) })
+
+    const result = await ingestTransactions(supabase as never, COMPANY_ID, USER_ID, rows, {
+      rawInsertOnly: true, settlementAccount: '1930', bankRoute,
+    })
+
+    expect(supabase.rpc.mock.calls.filter((call) => call[0] === 'insert_bank_transaction')).toHaveLength(2)
+    expect(result).toMatchObject({ imported: 1, errors: 1 })
+  })
+
   // crm#1767: a wallet with no fixed currency (PayPal, stored as SEK) sends
   // rows in each currency it holds. The SEK rows land; the others are set
   // aside and counted instead of the whole batch being refused.
