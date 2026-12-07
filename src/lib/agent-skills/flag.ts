@@ -1,3 +1,4 @@
+import { companyFeatureOn, envCompanyRollout } from '@/lib/company-features/rollout'
 import { isAgentPictureEnabled } from '@/lib/env/agent-picture-switch'
 
 /**
@@ -9,14 +10,14 @@ import { isAgentPictureEnabled } from '@/lib/env/agent-picture-switch'
  * AGENTS_PAGE_COMPANY_IDS lists the companies that see it (comma-separated
  * ids, or `*` for everyone). Unset means: hidden on Vercel production, shown
  * everywhere else (local, preview deployments, self-hosted), so the page can
- * still be reviewed on a preview.
+ * still be reviewed on a preview. An enabled `agents_page` row in
+ * company_features (lib/company-features) shows it to that company too.
  */
 export function isAgentsPageEnabled(companyId: string | null | undefined): boolean {
-  const raw = process.env.AGENTS_PAGE_COMPANY_IDS?.trim()
-  if (!raw) return process.env.VERCEL_ENV !== 'production'
-  if (raw === '*') return true
-  if (!companyId) return false
-  return raw.split(',').map((s) => s.trim()).includes(companyId)
+  const rollout = envCompanyRollout('agents_page')
+  if (rollout === 'all') return true
+  if (rollout.length === 0 && process.env.VERCEL_ENV !== 'production') return true
+  return companyFeatureOn('agents_page', companyId)
 }
 
 /**

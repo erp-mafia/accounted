@@ -13,39 +13,33 @@
  * companies it names: the meetings, the capital events and the owner tax
  * stay on BOLAGET_COMPANY_IDS. A company in either list has the registers.
  *
+ * Both also open for a company with an enabled row in company_features
+ * (keys `bolaget` and `bolaget_registers`, lib/company-features), which
+ * operators flip without a deploy.
+ *
  * What the switch never stops: the rows already written. The aktiebok is a
  * statutory register (ABL 5:3): switching the surfaces off hides them, it
  * does not delete or change an entry.
  */
+import { companyFeatureOn, companyFeatureRollout } from '@/lib/company-features/rollout'
+
 type Env = Record<string, string | undefined>
 
 export type BolagetRollout = 'all' | readonly string[]
 
-function readRollout(value: string | undefined): BolagetRollout {
-  const raw = value?.trim()
-  if (!raw) return []
-  if (raw === '*') return 'all'
-  return [...new Set(raw.toLowerCase().split(',').map((s) => s.trim()).filter(Boolean))]
-}
-
-function inRollout(rollout: BolagetRollout, companyId: string): boolean {
-  return rollout === 'all' || rollout.includes(companyId.toLowerCase())
-}
-
-/** The companies in the rollout: `'all'` for `*`, else the listed ids (lowercased, each once). */
+/** The companies in the rollout: `'all'` for `*`, else the listed ids and the table's (lowercased, each once). */
 export function bolagetRollout(env: Env = process.env): BolagetRollout {
-  return readRollout(env.BOLAGET_COMPANY_IDS)
+  return companyFeatureRollout('bolaget', env)
 }
 
 /** The companies that have the registers alone (BOLAGET_REGISTERS_COMPANY_IDS), read like the rollout. */
 export function bolagetRegistersRollout(env: Env = process.env): BolagetRollout {
-  return readRollout(env.BOLAGET_REGISTERS_COMPANY_IDS)
+  return companyFeatureRollout('bolaget_registers', env)
 }
 
 /** Whether the Bolaget registers are switched on for this company. */
 export function isBolagetEnabled(companyId: string | null | undefined, env: Env = process.env): boolean {
-  if (!companyId) return false
-  return inRollout(bolagetRollout(env), companyId)
+  return companyFeatureOn('bolaget', companyId, env)
 }
 
 /**
@@ -54,8 +48,7 @@ export function isBolagetEnabled(companyId: string | null | undefined, env: Env 
  * by the whole rollout.
  */
 export function isBolagetRegistersEnabled(companyId: string | null | undefined, env: Env = process.env): boolean {
-  if (!companyId) return false
-  return inRollout(bolagetRegistersRollout(env), companyId) || inRollout(bolagetRollout(env), companyId)
+  return companyFeatureOn('bolaget_registers', companyId, env) || companyFeatureOn('bolaget', companyId, env)
 }
 
 /** Whether either list names any company: the register operations exist only then. */

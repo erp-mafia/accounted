@@ -30,6 +30,7 @@
  * it as on. Client components read the layout's answer instead
  * (useAssistantChatEnabled in contexts/CompanyContext.tsx).
  */
+import { companyFeatureOn, companyFeatureRollout } from '@/lib/company-features/rollout'
 import { isSaneDateString } from '@/lib/invariants/iso-date'
 
 type Env = Record<string, string | undefined>
@@ -53,10 +54,15 @@ export function assistantChatUntil(env: Env = process.env): string | null {
   return isSaneDateString(value) ? value : null
 }
 
-/** ASSISTANT_CHAT_COMPANY_IDS: the companies that keep the chat while it is switched off (ids, lowercased, each once). */
-function keptCompanies(env: Env): ReadonlySet<string> {
-  const raw = env.ASSISTANT_CHAT_COMPANY_IDS ?? ''
-  return new Set(raw.toLowerCase().split(',').map((id) => id.trim()).filter(Boolean))
+/**
+ * ASSISTANT_CHAT_COMPANY_IDS: the companies that keep the chat while it is
+ * switched off, with the ones an enabled `assistant_chat` row in
+ * company_features names (lib/company-features). The list has no "every
+ * company" value: a `*` names no company.
+ */
+function anyCompanyKeeps(env: Env): boolean {
+  const kept = companyFeatureRollout('assistant_chat', env)
+  return kept === 'all' || kept.length > 0
 }
 
 /**
@@ -69,7 +75,7 @@ export function assistantChatOffForEveryone(today: string, env: Env = process.en
   if (assistantChatEnabled(env)) return false
   const until = assistantChatUntil(env)
   if (until !== null && today > until) return true
-  return keptCompanies(env).size === 0
+  return !anyCompanyKeeps(env)
 }
 
 /**
@@ -104,5 +110,5 @@ export function assistantChatEnabledFor(
   if (!companyId) return false
   const until = assistantChatUntil(env)
   if (until !== null && today > until) return false
-  return keptCompanies(env).has(companyId.toLowerCase())
+  return companyFeatureOn('assistant_chat', companyId, env)
 }

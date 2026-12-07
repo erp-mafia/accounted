@@ -804,17 +804,3 @@ async function harvestReceiptsFromMail(
   }
   return summary
 }
-
-/**
- * Companies the hunt may run for.
- *
- * An explicit allowlist while the feature is piloted, and fail-safe by
- * construction: an unset variable hunts nobody rather than everybody.
- */
-export function resolveAllowlist(raw: string | undefined): string[] {
-  if (!raw) return []
-  return raw
-    .split(',')
-    .map((id) => id.trim())
-    .filter((id) => id.length > 0)
-}

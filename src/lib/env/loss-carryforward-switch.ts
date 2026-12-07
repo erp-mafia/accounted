@@ -13,20 +13,20 @@
  * before the register existed (the manual 4.14 a entry), whatever rows the
  * register holds.
  */
+import { companyFeatureRollout } from '@/lib/company-features/rollout'
+
 type Env = Record<string, string | undefined>
 
 export type LossCarryforwardRollout = 'all' | readonly string[]
 
-function rollout(raw: string | undefined): LossCarryforwardRollout {
-  const value = raw?.trim()
-  if (!value) return []
-  const lower = value.toLowerCase()
-  if (lower === '1' || lower === 'true' || lower === '*') return 'all'
-  return [...new Set(lower.split(',').map((s) => s.trim()).filter(Boolean))]
-}
-
+/**
+ * The Bolaget rollout (company_features included, key `bolaget`), where this
+ * reader alone also takes `1` and `true` for every company.
+ */
 export function lossCarryforwardRollout(env: Env = process.env): LossCarryforwardRollout {
-  return rollout(env.BOLAGET_COMPANY_IDS)
+  const value = env.BOLAGET_COMPANY_IDS?.trim().toLowerCase()
+  if (value === '1' || value === 'true') return 'all'
+  return companyFeatureRollout('bolaget', env)
 }
 
 /** Whether the register is switched on for this company. */

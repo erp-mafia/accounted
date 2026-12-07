@@ -1,4 +1,5 @@
 import type { AiEffort } from '@/lib/ai'
+import { companyFeatureOn, companyFeatureRollout } from '@/lib/company-features/rollout'
 
 /**
  * Who has the support assistant, and how hard it thinks.
@@ -10,21 +11,17 @@ import type { AiEffort } from '@/lib/ai'
  * plan gate behind it. Once the switch says a company has it, every member
  * but the invoicing-only role can ask, on trial and on every plan
  * (decided 2026-11-18); a company that switched AI off under Datadelning och
- * AI is refused by the AI layer itself.
+ * AI is refused by the AI layer itself. An enabled `support_assistant` row in
+ * company_features (lib/company-features) gives a company the assistant too.
  */
 type Env = Record<string, string | undefined>
 
 export function supportAssistantRollout(env: Env = process.env): 'all' | string[] {
-  const raw = env.SUPPORT_ASSISTANT_COMPANY_IDS?.trim()
-  if (!raw) return []
-  if (raw === '*') return 'all'
-  return [...new Set(raw.split(',').map((id) => id.trim()).filter(Boolean))]
+  return companyFeatureRollout('support_assistant', env)
 }
 
 export function isSupportAssistantEnabled(companyId: string | null | undefined, env: Env = process.env): boolean {
-  if (!companyId) return false
-  const rollout = supportAssistantRollout(env)
-  return rollout === 'all' || rollout.includes(companyId)
+  return companyFeatureOn('support_assistant', companyId, env)
 }
 
 const EFFORTS: readonly AiEffort[] = ['low', 'medium', 'high']

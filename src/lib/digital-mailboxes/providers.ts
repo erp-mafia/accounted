@@ -8,6 +8,7 @@
  * so a self-hosted operator brings their own (or none, and the doors stay
  * hidden).
  */
+import { companyFeatureOn, companyFeatureRollout } from '@/lib/company-features/rollout'
 import { createBilloProvider, readBilloConfigFromEnv, type BilloProvider } from './billo'
 import { createKivraProvider, readKivraConfigFromEnv, type KivraProvider } from './kivra'
 import type { DigitalMailboxProviderId } from './types'
@@ -46,20 +47,16 @@ export function resetDigitalMailboxProviders(): void {
  * `*` for everyone); unset means nobody, so credentials alone switch nothing
  * on. A company outside the rollout sees the doors as "Kommer snart" and
  * cannot connect a mailbox or start sending; a connection made before it
- * left the rollout keeps running.
+ * left the rollout keeps running. An enabled `digital_mailbox` row in
+ * company_features (lib/company-features) puts that company in it too.
  */
 export function digitalMailboxRollout(): 'all' | string[] {
-  const raw = process.env.DIGITAL_MAILBOX_COMPANY_IDS?.trim()
-  if (!raw) return []
-  if (raw === '*') return 'all'
-  return [...new Set(raw.split(',').map((s) => s.trim()).filter(Boolean))]
+  return companyFeatureRollout('digital_mailbox')
 }
 
 /** Whether this company is in the Kivra and Billo rollout. */
 export function isDigitalMailboxEnabled(companyId: string | null | undefined): boolean {
-  if (!companyId) return false
-  const rollout = digitalMailboxRollout()
-  return rollout === 'all' || rollout.includes(companyId)
+  return companyFeatureOn('digital_mailbox', companyId)
 }
 
 export interface DigitalMailboxAvailability {

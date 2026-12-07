@@ -18,21 +18,18 @@
  * off again keeps its extra runs; a month that still has several runs is
  * then declared as before the switch, refused with AGI_PERIOD_CONFLICT.
  */
+import { companyFeatureOn, companyFeatureRollout } from '@/lib/company-features/rollout'
+
 type Env = Record<string, string | undefined>
 
 export type SalaryExtraRunsRollout = 'all' | readonly string[]
 
 /** The companies in the rollout: `'all'` for `*`, else the listed ids (lowercased, each once). */
 export function salaryExtraRunsRollout(env: Env = process.env): SalaryExtraRunsRollout {
-  const raw = env.SALARY_EXTRA_RUNS_COMPANY_IDS?.trim()
-  if (!raw) return []
-  if (raw === '*') return 'all'
-  return [...new Set(raw.toLowerCase().split(',').map((s) => s.trim()).filter(Boolean))]
+  return companyFeatureRollout('salary_extra_runs', env)
 }
 
 /** Whether several salary runs in one month are switched on for this company. */
 export function isSalaryExtraRunsEnabled(companyId: string | null | undefined, env: Env = process.env): boolean {
-  if (!companyId) return false
-  const rollout = salaryExtraRunsRollout(env)
-  return rollout === 'all' || rollout.includes(companyId.toLowerCase())
+  return companyFeatureOn('salary_extra_runs', companyId, env)
 }

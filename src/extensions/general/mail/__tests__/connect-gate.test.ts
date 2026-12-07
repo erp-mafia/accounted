@@ -27,6 +27,7 @@ vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(), createServiceCl
 import { mailExtension } from '../index'
 import { isMailConnectEnabled } from '../lib/connect-gate'
 import { listConnections } from '../lib/connections'
+import { resetCompanyFeatureSnapshot, setCompanyFeatureRows } from '@/lib/company-features/rollout'
 import { testRoutes } from '@/tests/helpers'
 
 const COMPANY = 'company-1'
@@ -59,6 +60,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllEnvs()
+  resetCompanyFeatureSnapshot()
 })
 
 describe('isMailConnectEnabled', () => {
@@ -72,6 +74,12 @@ describe('isMailConnectEnabled', () => {
     expect(isMailConnectEnabled(COMPANY, '*')).toBe(true)
     expect(isMailConnectEnabled(COMPANY, `other, ${COMPANY} `)).toBe(true)
     expect(isMailConnectEnabled(COMPANY, 'other')).toBe(false)
+  })
+
+  it('opens for a company an enabled google_mail_connect row in company_features names', () => {
+    setCompanyFeatureRows([{ company_id: COMPANY, feature_key: 'google_mail_connect' }])
+    expect(isMailConnectEnabled(COMPANY, undefined)).toBe(true)
+    expect(isMailConnectEnabled('other', 'someone-else')).toBe(false)
   })
 
   it('never gates a self-hosted install, which runs its own Google app', () => {
