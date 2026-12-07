@@ -139,6 +139,58 @@ describe('useInboxPrefill', () => {
     ])
   })
 
+  describe('an account the read lines name (set_inbox_extracted_data)', () => {
+    // The reported receipt: an association's annual membership, 200 kr
+    // without moms, whose line an agent put on 6982 (ej avdragsgill), while
+    // the supplier's default account is 6981 (its deductible lab fee).
+    const membership = {
+      invoice,
+      totals: { total: 200, subtotal: 200, vatAmount: 0 },
+      lineItems: [{ description: 'Membership Subscription 1 år', quantity: 1, unitPrice: 200, lineTotal: 200, vatRate: 0, accountSuggestion: '6982' }],
+    }
+
+    it('opens the row on that account instead of leaving it empty for the supplier default', () => {
+      const replace = vi.fn()
+      captureApply(vi.fn(), { replace })(item(membership as unknown as Partial<InvoiceExtractionResult>))
+      expect(replace.mock.calls[0][0]).toEqual([expect.objectContaining({ account_number: '6982', amount: 200, vat_rate: 0 })])
+    })
+
+    it('puts it before the Inkorg plan\'s account, as the MCP path puts it before the supplier default', () => {
+      const replace = vi.fn()
+      captureApply(vi.fn(), { replace, prefillAccount: '6981' })(item(membership as unknown as Partial<InvoiceExtractionResult>))
+      expect(replace.mock.calls[0][0][0].account_number).toBe('6982')
+    })
+
+    describe('on lines of one sats', () => {
+      const named = (accounts: Array<string | null>, total = 961.25) =>
+        item({
+          invoice,
+          totals: { total, subtotal: null, vatAmount: total === 961.25 ? 192.25 : 227.2 },
+          lineItems: readLines.map((line, index) => ({ ...line, accountSuggestion: accounts[index] })),
+        })
+      const opened = (accounts: Array<string | null>, total?: number) => {
+        const replace = vi.fn()
+        captureApply(vi.fn(), { replace, prefillAccount: '6200' })(named(accounts, total))
+        const [rows, filledNet] = replace.mock.calls[0]
+        return { rows: rows.map((row: { amount: number; account_number: string }) => [row.amount, row.account_number]), filledNet }
+      }
+
+      it('opens one row on the account they all name', () => {
+        expect(opened(['6212', '6212', '6212']).rows).toEqual([[769, '6212']])
+      })
+
+      it('opens on the invoice\'s own lines when they name different accounts, or only some of them one: each line as MCP books it', () => {
+        expect(opened(['6212', '6211', '6212'])).toEqual({ rows: [[299, '6212'], [250, '6211'], [220, '6212']], filledNet: null })
+        expect(opened(['6212', null, '6212']).rows).toEqual([[299, '6212'], [250, '6200'], [220, '6212']])
+      })
+
+      it('stays one row on the plan\'s account when the lines do not add up to the invoice and cannot be offered', () => {
+        // The reported telecom reading: the lines stop 174,75 kr short of the total.
+        expect(opened(['6212', '6211', null], 1136).rows).toEqual([[908.8, '6200']])
+      })
+    })
+  })
+
   // Review round 1, finding 5: a row without a text is refused by the API
   // ("Item description is required").
   it('names a row whose read lines had no text after its account, by the company\'s own chart first', () => {

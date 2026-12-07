@@ -6,6 +6,7 @@ import type { SupplierInvoiceLineItem } from '../form-payload'
 import {
   accountCarriedFrom,
   editorsOwnValue,
+  opensOnInvoiceLines,
   rowsFromReading,
   rowsStandAsPut,
   type ReadingRow,
@@ -646,6 +647,62 @@ describe('rowsFromReading', () => {
       expect(proposed.rows[0].description).toBe('Resor')
       const none = rowsFromReading(reading({ total: 1250, vatAmount: 250 }, [line(600, 25, ''), line(400, 25, '')]), REGISTERED)
       expect(none.rows[0].description).toBe('')
+    })
+  })
+
+  describe('the account of a row', () => {
+    const named = (lineTotal: number, vatRate: number | null, accountSuggestion: string | null, description = 'Rad') =>
+      ({ ...line(lineTotal, vatRate, description), accountSuggestion }) as unknown as ReturnType<typeof line>
+
+    it('is the account its read lines all name, the one create_supplier_invoice_from_inbox books them on', () => {
+      const membership = rowsFromReading(reading({ total: 200, vatAmount: 0 }, [named(200, 0, '6982', 'Membership Subscription 1 år')]), REGISTERED)
+      expect(membership.rows).toEqual([{ description: 'Membership Subscription 1 år', amount: 200, vat_rate: 0, account: '6982' }])
+      const summed = rowsFromReading(reading({ total: 1250, vatAmount: 250 }, [named(600, 25, '6212'), named(400, 25, '6212')]), REGISTERED)
+      expect(summed.rows).toEqual([expect.objectContaining({ amount: 1000, vat_rate: 0.25, account: '6212' })])
+      // A row per sats, each on what its own lines name.
+      const mixed = rowsFromReading(reading({ total: 1530, vatAmount: 230 }, [named(800, 25, '5460'), named(500, 6, '5800')]), REGISTERED)
+      expect(mixed.rows.map((r) => [r.vat_rate, r.account])).toEqual([[0.25, '5460'], [0.06, '5800']])
+    })
+
+    it('is none when the lines in the row name different accounts, or one names none or no account at all', () => {
+      for (const accounts of [['6212', '6211'], ['6212', null], ['6212', '62x2'], [null, null]]) {
+        const proposed = rowsFromReading(reading({ total: 1250, vatAmount: 250 }, [named(600, 25, accounts[0]), named(400, 25, accounts[1])]), REGISTERED)
+        expect(proposed.rows[0]).not.toHaveProperty('account')
+      }
+    })
+
+    it('stays on a row from the totals, on the whole total for a company that is not momsregistrerad, and on each split line', () => {
+      // The lines stop short of the total: one row from the totals, still on what the lines name.
+      const lost = rowsFromReading(reading({ total: 1136, vatAmount: 227.2 }, [named(299, 25, '6212'), named(250, 25, '6212')]), REGISTERED)
+      expect(lost.rows).toEqual([expect.objectContaining({ amount: 908.8, account: '6212' })])
+      const unregistered = rowsFromReading(reading({ total: 1250, vatAmount: 250 }, [named(600, 25, '6212'), named(400, 25, '6212')]), { vatRegistered: false, reverseCharge: false })
+      expect(unregistered.rows).toEqual([expect.objectContaining({ amount: 1250, vat_rate: 0, account: '6212' })])
+      const split = rowsFromReading(reading({ total: 1250, vatAmount: 250 }, [named(600, 25, '6212'), named(400, 25, '6211')]), { vatRegistered: false, reverseCharge: false })
+      expect(split.invoiceRows?.map((r) => [r.amount, r.vat_rate, r.account])).toEqual([[750, 0, '6212'], [500, 0, '6211']])
+    })
+
+    describe('opensOnInvoiceLines', () => {
+      const opens = (lines: ReturnType<typeof line>[], editor = REGISTERED) =>
+        opensOnInvoiceLines(rowsFromReading(reading({ total: 1530, vatAmount: 230 }, lines), editor))
+
+      it('opens on the lines where one names an account the row of its sats does not carry', () => {
+        expect(opens([named(500, 25, '6212'), named(300, 25, '6211'), named(500, 6, '5800')])).toBe(true)
+        expect(opens([named(500, 25, '6212'), named(300, 25, null), named(500, 6, null)])).toBe(true)
+        // Not momsregistrerad: every line is in the one row of the whole total.
+        expect(opens([named(500, 25, '5800'), named(300, 25, '5800'), named(500, 6, '6212')], { vatRegistered: false, reverseCharge: false })).toBe(true)
+      })
+
+      it('keeps a row per sats where each row carries what its lines name, or no line names one', () => {
+        expect(opens([named(500, 25, '6212'), named(300, 25, '6212'), named(500, 6, '5800')])).toBe(false)
+        expect(opens([named(500, 25, '6212'), named(300, 25, '6212'), named(500, 6, null)])).toBe(false)
+        expect(opens([named(500, 25, null), named(300, 25, null), named(500, 6, null)])).toBe(false)
+      })
+
+      it('never opens on lines that are not offered: lines that do not add up to the invoice', () => {
+        const lost = rowsFromReading(reading({ total: 1136, vatAmount: 227.2 }, [named(299, 25, '6212'), named(250, 25, '6211')]), REGISTERED)
+        expect(lost.invoiceRows).toBeNull()
+        expect(opensOnInvoiceLines(lost)).toBe(false)
+      })
     })
   })
 

@@ -12,6 +12,7 @@ import { accrualWorthOpening, K2_ACCRUAL_THRESHOLD_SEK } from '@/components/book
 import type { SupplierInvoiceFormData, SupplierInvoiceLineItem } from '@/lib/supplier-invoices/form-payload'
 import {
   accountCarriedFrom,
+  opensOnInvoiceLines,
   rowsFromReading,
   rowsStandAsPut,
   type ReadingRow,
@@ -84,9 +85,10 @@ interface UseInboxPrefillParams {
    */
   onInvoiceVat?: (vat: number | null) => void
   /**
-   * The cost account every row of the reading starts on (the Inkorg's
-   * booking plan: the account of what was bought). Without it a row's
-   * account stays empty for the person or the supplier default.
+   * The cost account a row of the reading starts on when its read lines name
+   * none (the Inkorg's booking plan: the account of what was bought).
+   * Without it such a row's account stays empty for the person or the
+   * supplier default.
    */
   prefillAccount?: string | null
   /**
@@ -181,10 +183,11 @@ function formRowsOf(
     return {
       description: row.description || accountNameForRow(account, chart),
       amount,
-      // Extraction never suggests accounts (forcibly nulled at parse
-      // time) and a silent default misbooks: leave empty so the user
-      // (or the supplier default) makes the call, unless the Inkorg's
-      // plan names the account of what was bought.
+      // The AI extraction never suggests an account (nulled at parse
+      // time) and a silent default misbooks: the account the read lines
+      // name (a person's or an agent's, ReadingRow.account), else the
+      // account of what was bought in the Inkorg's plan, else empty so the
+      // person (or the supplier default) makes the call.
       account_number: account,
       // The sats as the reading proposes it. For icke momsregistrerade
       // the rows arrive with their moms already in the cost, at 0 %,
@@ -388,13 +391,14 @@ export function useInboxPrefill({
 
       // Rows: keep what the form has if the reading proposes none, otherwise
       // replace it with the reading's rows, one per moms sats
-      // (rowsFromReading), and hand Fakturabelopp and Moms the invoice's own
-      // figures. The treatment is the one the form stands under once this
-      // reading is in: reverse charge is on already, or the supplier the
-      // reading selects is foreign and the form switches it on a render
-      // later. Proposed for anything else, the row would be the total-first
-      // fill's, and reverse charge would rewrite it to the whole
-      // Fakturabelopp.
+      // (rowsFromReading), or its own lines where they name accounts a row
+      // per sats cannot carry (opensOnInvoiceLines), and hand Fakturabelopp
+      // and Moms the invoice's own figures. The treatment is the one the
+      // form stands under once this reading is in: reverse charge is on
+      // already, or the supplier the reading selects is foreign and the form
+      // switches it on a render later. Proposed for anything else, the row
+      // would be the total-first fill's, and reverse charge would rewrite it
+      // to the whole Fakturabelopp.
       const treatment = {
         vatRegistered: vatRegisteredRef.current,
         reverseCharge:
@@ -405,8 +409,8 @@ export function useInboxPrefill({
       const opening = readingFormRows(
         extracted,
         treatment,
-        false,
-        { thresholdFor: accrualThresholdRef.current, accountFor: () => prefillAccount ?? '', chart: accountsRef.current },
+        opensOnInvoiceLines(proposed),
+        { thresholdFor: accrualThresholdRef.current, accountFor: (row) => row.account ?? prefillAccount ?? '', chart: accountsRef.current },
         proposed,
       )
       if (opening.rows.length > 0) {

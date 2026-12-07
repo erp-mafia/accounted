@@ -31,7 +31,7 @@ interface Props {
    * navigate to the invoice detail (id given) or refresh their list in place.
    */
   onCreated: (invoiceId?: string) => void
-  /** With an inbox item: the cost account of what was bought, on every line the reading gives. */
+  /** With an inbox item: the cost account of what was bought, on every line the reading gives that names no account of its own. */
   prefillAccount?: string | null
 }
 

@@ -1,5 +1,6 @@
 import { netVat } from '@/lib/bookkeeping/gross-split'
 import { foldSellerVatIntoCost, sellerVatIsCost } from '@/lib/bookkeeping/vat-registration'
+import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
 import { roundOre, sumOre } from '@/lib/money'
 import { isLegalVatRate } from '@/lib/vat/supplier-invoice-line-checks'
 import { normalizeVatRateToFraction } from '@/lib/vat/vat-rate-unit'
@@ -18,6 +19,25 @@ export interface ReadingRow {
   description: string
   amount: number
   vat_rate: number
+  /**
+   * The account the read lines in this row name, when every one of them
+   * names the same one (lineItems[].accountSuggestion). Only a person or an
+   * agent puts one there (set_inbox_extracted_data): the AI extraction never
+   * does. Absent when a line names none or the lines differ.
+   */
+  account?: string
+}
+
+/** The account a read line names, when it is one. */
+function lineAccount(suggestion: unknown): Pick<ReadingRow, 'account'> {
+  const account = typeof suggestion === 'string' ? suggestion.trim() : ''
+  return ACCOUNT_NUMBER_RE.test(account) ? { account } : {}
+}
+
+/** The account every one of the lines names; nothing when one names none or they differ. */
+function namedAccount(lines: readonly ReadingRow[]): Pick<ReadingRow, 'account'> {
+  const account = lines[0]?.account
+  return account && lines.every((line) => line.account === account) ? { account } : {}
 }
 
 export interface ReadingRows {
@@ -77,7 +97,12 @@ function asCost(rows: ReadingRow[]): ReadingRow[] {
       vat_amount: netVat(row.amount, row.vat_rate),
     })),
   )
-  return lines.map((line) => ({ description: line.description, amount: line.line_total, vat_rate: line.vat_rate }))
+  return lines.map((line) => ({
+    description: line.description,
+    amount: line.line_total,
+    vat_rate: line.vat_rate,
+    ...(line.account ? { account: line.account } : {}),
+  }))
 }
 
 /**
@@ -140,7 +165,8 @@ function asCost(rows: ReadingRow[]): ReadingRow[] {
  *
  * A row takes the text of its largest read line, so it is never without a
  * text when its lines had one (the API requires one, and an account's name
- * is not always known).
+ * is not always known), and the account its read lines all name, the one
+ * create_supplier_invoice_from_inbox books them on.
  */
 export function rowsFromReading(
   reading: Pick<InvoiceExtractionResult, 'lineItems' | 'totals' | 'vatBreakdown' | 'invoice'> | null | undefined,
@@ -151,6 +177,7 @@ export function rowsFromReading(
     amount: typeof line.lineTotal === 'number' && Number.isFinite(line.lineTotal) ? line.lineTotal : 0,
     // A line without a sats starts on 25 %, as a row typed by hand does.
     vat_rate: vatRateFromAi(line.vatRate),
+    ...lineAccount(line.accountSuggestion),
   }))
   const rates = [...new Set(lines.map((line) => line.vat_rate))]
   const chargingRates = rates.filter((rate) => rate > 0)
@@ -202,6 +229,7 @@ export function rowsFromReading(
     description: textOf(at(rate)) || textOf(lines),
     amount,
     vat_rate: rate,
+    ...namedAccount(at(rate)),
   })
   const summed = rates.map((rate) => rowAt(rate, netAt(rate))).filter((row) => row.amount !== 0)
   const oppositeSigns = Math.sign(sumOre(lines.map((line) => line.amount))) === -Math.sign(total)
@@ -213,7 +241,7 @@ export function rowsFromReading(
   if (reverseCharge || oppositeSigns) {
     // Nothing is taken from the totals.
   } else if (!vatRegistered) {
-    rows = [{ description: textOf(lines), amount: total, vat_rate: 0 }]
+    rows = [{ description: textOf(lines), amount: total, vat_rate: 0, ...namedAccount(lines) }]
     linesNoWorse = addsUp(booked(lines))
   } else if (vat != null) {
     const mixed = chargingRates.length > 1
@@ -340,6 +368,20 @@ export function rowsStandAsPut(
   const accountsOf = (rate: number) =>
     new Set(onScreen.filter((row) => row.vat_rate === rate && row.account_number).map((row) => row.account_number))
   return untouched && onScreen.every((row) => accountsOf(row.vat_rate).size <= 1)
+}
+
+/**
+ * Whether the editor opens a reading on the invoice's own lines instead of a
+ * row per sats: they are offered (invoiceRows) and a line names an account
+ * (ReadingRow.account) that the row it is summed into does not carry, because
+ * the lines there name different accounts or only some of them one. One row
+ * cannot carry two accounts, and create_supplier_invoice_from_inbox books
+ * each line on the account it names.
+ */
+export function opensOnInvoiceLines({ rows, invoiceRows }: Pick<ReadingRows, 'rows' | 'invoiceRows'>): boolean {
+  return (invoiceRows ?? []).some(
+    (line) => !!line.account && rows.find((row) => row.vat_rate === line.vat_rate)?.account !== line.account,
+  )
 }
 
 /**
