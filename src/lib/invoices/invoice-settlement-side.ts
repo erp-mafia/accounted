@@ -17,9 +17,13 @@
  *               mark-paid dialog books for such a payment. A card sale booked
  *               when the card was charged settles the same way on the claim
  *               on the card acquirer: Dr 1686 (1580 in a BAS 2025 ledger) /
- *               Cr 30xx + 26xx. Which lines count is settlesOnAccount, the
- *               twin of invoice_settlement_line() (20261031225028,
- *               20261206220000). The verifikat must also book the
+ *               Cr 30xx + 26xx, or on the company's own claim on a payment
+ *               provider: an account one of its webshop stores books a
+ *               payment method to, such as a 168x per provider
+ *               (cardAcquirerReceivableAccounts). Which lines count is
+ *               settlesOnAccount, the twin of invoice_settlement_line()
+ *               (20261031225028, 20261206220000, 20261207160000). The
+ *               verifikat must also book the
  *               invoice's sale or receivable, not a private withdrawal or an
  *               owner's deposit: voucherBooksSale, the twin of
  *               invoice_voucher_books_sale() (#146).
@@ -44,6 +48,8 @@ import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/accou
 import { SE_BAS_2025_ROLE_ACCOUNTS } from '@/lib/bookkeeping/account-roles/se-bas'
 import { fetchLinesByEntryIds } from '@/lib/bookkeeping/entry-lines'
 import { SE_ENSKILD_FIRMA } from '@/lib/company/forms/se-enskild-firma'
+import { isAccountNumber } from '@/lib/invariants/account-number'
+import { loadPaidAtIssueProviderAccounts } from '@/lib/invoices/paid-at-issue-accounts'
 import { createLogger } from '@/lib/logger'
 import { oreSettlementResidual } from '@/lib/bookkeeping/ore-rounding'
 import { ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
@@ -89,7 +95,9 @@ export const OWNER_PRIVATE_FUNDS_ACCOUNT = SE_ENSKILD_FIRMA.equity.settlement.wi
  * books on (swedish-daily-bookkeeping, payment-providers §2). Under
  * kontantmetoden a card sale is booked when the card is charged, Dr 1686 /
  * Cr 30xx + 26xx: the customer has paid and is discharged, so that debit
- * settles the invoice. invoice_settlement_line() names the same accounts.
+ * settles the invoice. card_acquirer_receivable_accounts() names the same
+ * accounts in SQL; a company's own claim accounts join them
+ * (cardAcquirerReceivableAccounts).
  */
 export const CARD_ACQUIRER_RECEIVABLE_ACCOUNTS: readonly string[] = [
   resolveAccountRole(PINNED_JURISDICTION, 'payment_provider_balance'),
@@ -97,27 +105,112 @@ export const CARD_ACQUIRER_RECEIVABLE_ACCOUNTS: readonly string[] = [
 ].filter((account): account is string => !!account)
 
 /**
- * Accounts that settle on a side besides its accountPrefix: the owner's
- * private funds and the claim on a card acquirer on the bank_debit side.
+ * The BAS groups a claim on a payment provider is kept in: 168x, where BAS
+ * 2026 has 1686 and a company opens its own account per provider, and 158x,
+ * 1580's group in a ledger kept on BAS 2025 (swedish-daily-bookkeeping,
+ * payment-providers §2: one balance per provider, on 1686 or the company's
+ * own 168x accounts). card_acquirer_receivable_accounts(company) names the
+ * same two groups in SQL.
  */
+const PROVIDER_CLAIM_GROUPS: readonly string[] = ['158', '168']
+
+/**
+ * Whether an account a webshop store books a payment method to
+ * (webshop_store_settings.payment_method_account_map, as
+ * loadPaidAtIssueProviderAccounts reads it for the kontantfaktura) is the
+ * company's own claim on that payment provider: a four-digit account in 158x
+ * or 168x (PROVIDER_CLAIM_GROUPS). Every other account a store may name is
+ * not: 19xx is liquid funds, which settle on their own; 151x is
+ * kundfordringar, whose credit clears an invoice's receivable
+ * (voucherBooksSale) and whose debit is a claim on the customer, not a
+ * payment, while the claim on a provider is no kundfordran; and the rest of
+ * class 1 (skattekonto 1630, momsfordran 1650, 138x) holds no provider's
+ * money.
+ */
+export function isStoreProviderClaimAccount(accountNumber: string | null | undefined): accountNumber is string {
+  if (!accountNumber || !isAccountNumber(accountNumber)) return false
+  const account: string = accountNumber
+  return PROVIDER_CLAIM_GROUPS.some((group) => account.startsWith(group))
+}
+
+/**
+ * One company's claim on a card acquirer or payment provider: 1686 and 1580
+ * (CARD_ACQUIRER_RECEIVABLE_ACCOUNTS), and every account its webshop stores
+ * book a payment method to (`providerAccounts`, loadPaidAtIssueProviderAccounts)
+ * that is such a claim (isStoreProviderClaimAccount). The TypeScript twin of
+ * card_acquirer_receivable_accounts(company) (20261207160000), which
+ * link_invoice_to_voucher reads; a pg-real parity test pins the two.
+ */
+export function cardAcquirerReceivableAccounts(providerAccounts: readonly string[]): string[] {
+  const own = providerAccounts.filter((account) =>
+    isStoreProviderClaimAccount(account) && !CARD_ACQUIRER_RECEIVABLE_ACCOUNTS.includes(account))
+  return [...CARD_ACQUIRER_RECEIVABLE_ACCOUNTS, ...new Set(own)]
+}
+
+/**
+ * cardAcquirerReceivableAccounts for `companyId`, its stores read
+ * (loadPaidAtIssueProviderAccounts). Throws when the read fails.
+ */
+export async function loadCardAcquirerReceivableAccounts(
+  supabase: SupabaseClient,
+  companyId: string,
+): Promise<string[]> {
+  return cardAcquirerReceivableAccounts(await loadPaidAtIssueProviderAccounts(supabase, companyId))
+}
+
+/**
+ * The claim accounts to judge these verifikat lines with. The company's
+ * stores can change the answer only for a line on an account a store could
+ * hold as its claim (isStoreProviderClaimAccount) that 1686 and 1580 do not
+ * already cover, so they are read only then. Throws when the read fails.
+ */
+export async function cardAcquirerReceivableAccountsFor(
+  supabase: SupabaseClient,
+  companyId: string,
+  lines: readonly Pick<SaleCheckLine, 'account_number'>[],
+): Promise<readonly string[]> {
+  const mayBeStoreAccount = lines.some((line) =>
+    isStoreProviderClaimAccount(line.account_number) &&
+    !CARD_ACQUIRER_RECEIVABLE_ACCOUNTS.includes(line.account_number))
+  return mayBeStoreAccount
+    ? loadCardAcquirerReceivableAccounts(supabase, companyId)
+    : CARD_ACQUIRER_RECEIVABLE_ACCOUNTS
+}
+
+/**
+ * Accounts that settle on a side besides its accountPrefix: the owner's
+ * private funds and the claim on a card acquirer (`cardClaims`: 1686 and
+ * 1580, with the company's store accounts when given) on the bank_debit side.
+ */
+export function settlementAccountsBeyondPrefix(
+  side: InvoiceSettlementSideName,
+  cardClaims: readonly string[] = CARD_ACQUIRER_RECEIVABLE_ACCOUNTS,
+): readonly string[] {
+  return side === 'bank_debit' ? [OWNER_PRIVATE_FUNDS_ACCOUNT, ...cardClaims] : []
+}
+
+/** settlementAccountsBeyondPrefix with 1686 and 1580 as the card claim. */
 export const SETTLEMENT_ACCOUNTS_BEYOND_PREFIX: Readonly<Record<InvoiceSettlementSideName, readonly string[]>> = {
-  bank_debit: [OWNER_PRIVATE_FUNDS_ACCOUNT, ...CARD_ACQUIRER_RECEIVABLE_ACCOUNTS],
-  ar_credit: [],
+  bank_debit: settlementAccountsBeyondPrefix('bank_debit'),
+  ar_credit: settlementAccountsBeyondPrefix('ar_credit'),
 }
 
 /**
  * Whether a verifikat line on `accountNumber` is on the settlement side: the
  * TypeScript twin of invoice_settlement_line() (20261031225028,
- * 20261206220000), which the link_invoice_to_voucher RPC reads. 19xx, 2013,
- * 1686 or 1580 on bank_debit, 151x on ar_credit.
+ * 20261206220000, 20261207160000), which the link_invoice_to_voucher RPC
+ * reads. 19xx, 2013 or the claim on a card acquirer (`cardClaims`: 1686 and
+ * 1580, with the company's store accounts when given,
+ * cardAcquirerReceivableAccounts) on bank_debit, 151x on ar_credit.
  */
 export function settlesOnAccount(
   side: InvoiceSettlementSide,
   accountNumber: string | null | undefined,
+  cardClaims: readonly string[] = CARD_ACQUIRER_RECEIVABLE_ACCOUNTS,
 ): boolean {
   if (!accountNumber) return false
   return accountNumber.startsWith(side.accountPrefix) ||
-    SETTLEMENT_ACCOUNTS_BEYOND_PREFIX[side.side].includes(accountNumber)
+    settlementAccountsBeyondPrefix(side.side, cardClaims).includes(accountNumber)
 }
 
 /** One line of a verifikat, as voucherBooksSale reads it. */
@@ -133,8 +226,8 @@ const SALE_ACCOUNT_PREFIX = '3'
 /**
  * Whether a verifikat read on the bank_debit side books this invoice's sale
  * or its receivable (#146): the TypeScript twin of invoice_voucher_books_sale()
- * (20261109060100, 20261206220000), which link_invoice_to_voucher reads. A
- * pg-real parity test pins the two together.
+ * (20261109060100, 20261206220000, 20261207160000), which
+ * link_invoice_to_voucher reads. A pg-real parity test pins the two together.
  *
  * Accepted: a credit on revenue (3xxx), on kundfordringar (151x, a receivable
  * booked elsewhere, such as a migrated year-end carry or a manual Dr 1510),
@@ -144,9 +237,10 @@ const SALE_ACCOUNT_PREFIX = '3'
  * withdrawal (Dr 2013 / Cr 19xx) or an owner deposit (Dr 19xx / Cr 2018);
  * any verifikat that debits 2013 while crediting 19xx: firm money moved to
  * the owner, which the 2013 debit would count as the customer's payment; and
- * any verifikat that credits the claim on a card acquirer (1686, 1580) while
- * debiting 19xx or 2013: the claim paid out in the same verifikat, whose
- * payout debit would count the card sale's money a second time.
+ * any verifikat that credits the claim on a card acquirer (`cardClaims`: 1686,
+ * 1580, and the company's store accounts when given) while debiting 19xx or
+ * 2013: the claim paid out in the same verifikat, whose payout debit would
+ * count the card sale's money a second time.
  *
  * Adding line accounts can only turn a refusal into an acceptance, so a
  * caller may ask with none first and read the invoice's lines only when that
@@ -155,6 +249,7 @@ const SALE_ACCOUNT_PREFIX = '3'
 export function voucherBooksSale(
   lines: readonly SaleCheckLine[],
   invoiceLineAccounts: readonly string[],
+  cardClaims: readonly string[] = CARD_ACQUIRER_RECEIVABLE_ACCOUNTS,
 ): boolean {
   const booksSale = lines.some((line) =>
     !!line.account_number &&
@@ -172,7 +267,7 @@ export function voucherBooksSale(
   if (ownerWithdrawal && paidFromFunds) return false
   const cardClaimPaidOut = lines.some((line) =>
     !!line.account_number &&
-    CARD_ACQUIRER_RECEIVABLE_ACCOUNTS.includes(line.account_number) &&
+    cardClaims.includes(line.account_number) &&
     Number(line.credit_amount) > 0)
   const fundsOrOwnerReceived = lines.some((line) =>
     !!line.account_number &&
@@ -186,7 +281,8 @@ export function voucherBooksSale(
  * The remainder under one krona that a verifikat read on the bank_debit side
  * wrote off itself (20261130035000), else 0. `remaining` is what the invoice
  * still owes and `paid` what the verifikat debited on its settlement side
- * (settlesOnAccount: 19xx, 2013, 1686, 1580). The gap between them counts
+ * (settlesOnAccount: 19xx, 2013, the claim on a card acquirer in
+ * `cardClaims`). The gap between them counts
  * when it is inside the öre band (oreSettlementResidual: more than nothing,
  * strictly under one krona) and
  * the verifikat debits exactly that gap to an account that neither settles
@@ -199,12 +295,13 @@ export function writtenOffRemainder(
   lines: readonly SaleCheckLine[],
   remaining: number,
   paid: number,
+  cardClaims: readonly string[] = CARD_ACQUIRER_RECEIVABLE_ACCOUNTS,
 ): number {
   const gap = oreSettlementResidual(remaining, paid)
   if (gap <= 0) return 0
   const writesOff = lines.some((line) =>
     !!line.account_number &&
-    !settlesOnAccount(BANK_DEBIT_SIDE, line.account_number) &&
+    !settlesOnAccount(BANK_DEBIT_SIDE, line.account_number, cardClaims) &&
     !line.account_number.startsWith(AR_CREDIT_SIDE.accountPrefix) &&
     roundOre(Number(line.debit_amount) || 0) === gap)
   return writesOff ? gap : 0
@@ -213,15 +310,19 @@ export function writtenOffRemainder(
 /**
  * Whether a line of a kreditfaktura's refund verifikat is on the side the
  * money went back from: liquid funds (19xx), or the claim on a card acquirer
- * (CARD_ACQUIRER_RECEIVABLE_ACCOUNTS, 1686 / 1580) when the acquirer refunded
- * the card and the refund was booked against that claim, Dr 30xx + 26xx /
- * Cr 1686 (swedish-daily-bookkeeping, payment-providers §10). The refund's
- * mirror of a card sale settling on the bank_debit side (settlesOnAccount).
+ * (`cardClaims`: 1686 / 1580, and the company's store accounts when given,
+ * cardAcquirerReceivableAccounts) when the acquirer refunded the card and the
+ * refund was booked against that claim, Dr 30xx + 26xx / Cr 1686
+ * (swedish-daily-bookkeeping, payment-providers §10). The refund's mirror of
+ * a card sale settling on the bank_debit side (settlesOnAccount).
  */
-export function refundLeavesFromAccount(accountNumber: string | null | undefined): boolean {
+export function refundLeavesFromAccount(
+  accountNumber: string | null | undefined,
+  cardClaims: readonly string[] = CARD_ACQUIRER_RECEIVABLE_ACCOUNTS,
+): boolean {
   if (!accountNumber) return false
   return accountNumber.startsWith(BANK_DEBIT_SIDE.accountPrefix) ||
-    CARD_ACQUIRER_RECEIVABLE_ACCOUNTS.includes(accountNumber)
+    cardClaims.includes(accountNumber)
 }
 
 /**
@@ -242,7 +343,7 @@ export function refundLeavesFromAccount(accountNumber: string | null | undefined
  * credit booked elsewhere, not the credit itself.
  *
  * Refused too, the mirror of voucherBooksSale's card guard: a verifikat that
- * debits the claim on a card acquirer (1686, 1580) while crediting 19xx or
+ * debits the claim on a card acquirer (`cardClaims`) while crediting 19xx or
  * 2013. That is the claim paid back to the acquirer in the same verifikat:
  * the money that went back leaves once on the claim and again on 19xx, and
  * the verifikat is the settlement with the acquirer as much as the refund.
@@ -250,10 +351,11 @@ export function refundLeavesFromAccount(accountNumber: string | null | undefined
 export function voucherReversesSale(
   lines: readonly SaleCheckLine[],
   invoiceLineAccounts: readonly string[],
+  cardClaims: readonly string[] = CARD_ACQUIRER_RECEIVABLE_ACCOUNTS,
 ): boolean {
   const claimPaidBack = lines.some((line) =>
     !!line.account_number &&
-    CARD_ACQUIRER_RECEIVABLE_ACCOUNTS.includes(line.account_number) &&
+    cardClaims.includes(line.account_number) &&
     Number(line.debit_amount) > 0)
   const fundsOrOwnerPaid = lines.some((line) =>
     !!line.account_number &&
@@ -268,7 +370,7 @@ export function voucherReversesSale(
   for (const line of lines) {
     const account = line.account_number
     if (!account) return false
-    if (refundLeavesFromAccount(account)) continue
+    if (refundLeavesFromAccount(account, cardClaims)) continue
     if (Number(line.debit_amount) > 0) {
       if (!saleAccount(account) && !outputVat(account)) return false
       if (saleAccount(account) && account !== ORE_ROUNDING_ACCOUNT) takesBackSale = true
@@ -309,13 +411,15 @@ export async function invoiceLinePostingAccounts(
  * `invoiceId` (voucherBooksSale), for the bank_debit candidate search. Every
  * line of every voucher is read, chunked and paginated (fetchLinesByEntryIds),
  * so a wide window cannot drop a voucher at PostgREST's row cap. The invoice's
- * line accounts are read only when some voucher needs them. Throws on a
- * failed read.
+ * line accounts are read only when some voucher needs them. `cardClaims` is
+ * the company's claim on a card acquirer (cardAcquirerReceivableAccounts).
+ * Throws on a failed read.
  */
 export async function vouchersBookingSale(
   supabase: SupabaseClient,
   invoiceId: string,
   entryIds: readonly string[],
+  cardClaims: readonly string[] = CARD_ACQUIRER_RECEIVABLE_ACCOUNTS,
 ): Promise<Set<string>> {
   if (entryIds.length === 0) return new Set()
   const lines = await fetchLinesByEntryIds<SaleCheckLine & { id: string; journal_entry_id: string }>(
@@ -332,13 +436,13 @@ export async function vouchersBookingSale(
   const sales = new Set<string>()
   const undecided: string[] = []
   for (const [entryId, entryLines] of linesByEntry) {
-    if (voucherBooksSale(entryLines, [])) sales.add(entryId)
+    if (voucherBooksSale(entryLines, [], cardClaims)) sales.add(entryId)
     else undecided.push(entryId)
   }
   if (undecided.length > 0) {
     const lineAccounts = await invoiceLinePostingAccounts(supabase, invoiceId)
     for (const entryId of undecided) {
-      if (voucherBooksSale(linesByEntry.get(entryId) ?? [], lineAccounts)) sales.add(entryId)
+      if (voucherBooksSale(linesByEntry.get(entryId) ?? [], lineAccounts, cardClaims)) sales.add(entryId)
     }
   }
   return sales

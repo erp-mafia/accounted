@@ -360,6 +360,82 @@ describe('validateVoucherForInvoiceLink', () => {
     expect(result).toEqual({ ok: false, code: 'LINK_VOUCHER_NO_AR_CREDIT' })
   })
 
+  // A webshop store books Klarna to the company's own claim account 1687
+  // (webshop_store_settings.payment_method_account_map), as the RPC reads it
+  // through card_acquirer_receivable_accounts(company).
+  const STORE_ROWS = [{ payment_method_account_map: { klarna: { mode: 'book', account: '1687' }, swish: { mode: 'book', account: '1930' } } }]
+
+  it('cash method: accepts a sale on an account the company\'s webshop store books a payment method to', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: BANK_DEBIT_ROW }) // invoice_settlement_side
+    enqueue({ data: bankDebitVoucher() })
+    enqueue({
+      data: [
+        { account_number: '1687', debit_amount: 1000, credit_amount: 0, currency: 'SEK' },
+        { account_number: '3001', debit_amount: 0, credit_amount: 800, currency: 'SEK' },
+        { account_number: '2611', debit_amount: 0, credit_amount: 200, currency: 'SEK' },
+      ],
+    })
+    enqueue({ data: STORE_ROWS }) // webshop_store_settings
+    enqueue({ data: [] }) // invoice_payments
+    enqueue({ data: [] }) // already-linked lookup
+    const result = await validateVoucherForInvoiceLink(supabase as never, 'company-1', setup() as never, 'je-1')
+    expect(result).toMatchObject({ ok: true, arCreditAmount: 1000, paymentAmount: 1000, isFullyPaid: true })
+    expect(findCalls('webshop_store_settings', 'eq')).toEqual([['company_id', 'company-1']])
+  })
+
+  it('cash method: still refuses an account no store of the company maps', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: BANK_DEBIT_ROW }) // invoice_settlement_side
+    enqueue({ data: bankDebitVoucher() })
+    enqueue({
+      data: [
+        { account_number: '1688', debit_amount: 1000, credit_amount: 0, currency: 'SEK' },
+        { account_number: '3001', debit_amount: 0, credit_amount: 1000, currency: 'SEK' },
+      ],
+    })
+    enqueue({ data: STORE_ROWS }) // webshop_store_settings
+    const result = await validateVoucherForInvoiceLink(supabase as never, 'company-1', setup() as never, 'je-1')
+    expect(result).toEqual({ ok: false, code: 'LINK_VOUCHER_NO_AR_CREDIT' })
+  })
+
+  it('cash method: refuses the store account\'s sale and payout in one verifikat, even with a stated share', async () => {
+    const lines = [
+      { account_number: '1687', debit_amount: 1250, credit_amount: 0, currency: 'SEK' },
+      { account_number: '3001', debit_amount: 0, credit_amount: 1000, currency: 'SEK' },
+      { account_number: '2611', debit_amount: 0, credit_amount: 250, currency: 'SEK' },
+      { account_number: '1930', debit_amount: 1220, credit_amount: 0, currency: 'SEK' },
+      { account_number: '6570', debit_amount: 30, credit_amount: 0, currency: 'SEK' },
+      { account_number: '1687', debit_amount: 0, credit_amount: 1250, currency: 'SEK' },
+    ]
+    const invoice = makeInvoice({ remaining_amount: 1250, total: 1250, currency: 'SEK' })
+    for (const share of [null, 1250]) {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: BANK_DEBIT_ROW }) // invoice_settlement_side
+      enqueue({ data: bankDebitVoucher() })
+      enqueue({ data: lines })
+      enqueue({ data: STORE_ROWS }) // webshop_store_settings
+      enqueue({ data: [] }) // invoice_items: no line account
+      const result = await validateVoucherForInvoiceLink(supabase as never, 'company-1', invoice as never, 'je-1', share)
+      expect(result).toEqual({ ok: false, code: 'LINK_VOUCHER_NO_SALE' })
+    }
+  })
+
+  it('cash method: answers LINK_VOUCHER_DB_ERROR when the stores cannot be read', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: BANK_DEBIT_ROW }) // invoice_settlement_side
+    enqueue({ data: bankDebitVoucher() })
+    enqueue({
+      data: [
+        { account_number: '1687', debit_amount: 1000, credit_amount: 0, currency: 'SEK' },
+        { account_number: '3001', debit_amount: 0, credit_amount: 1000, currency: 'SEK' },
+      ],
+    })
+    enqueue({ data: null, error: { message: 'boom' } }) // webshop_store_settings
+    const result = await validateVoucherForInvoiceLink(supabase as never, 'company-1', setup() as never, 'je-1')
+    expect(result).toMatchObject({ ok: false, code: 'LINK_VOUCHER_DB_ERROR' })
+  })
+
   it('cash method: refuses a sale next to a withdrawal from the bank (the 2013 debit is not the customer\'s)', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: BANK_DEBIT_ROW }) // invoice_settlement_side
@@ -404,6 +480,7 @@ describe('validateVoucherForInvoiceLink', () => {
         { account_number: '1680', debit_amount: 0, credit_amount: 1000.4, currency: 'SEK' },
       ],
     })
+    enqueue({ data: [] }) // webshop_store_settings: 1680 could be a store's claim account; no store
     enqueue({ data: [{ id: 'it-1', revenue_account: '1680' }] }) // invoice_items
     enqueue({ data: [] }) // invoice_payments
     enqueue({ data: [] }) // already-linked lookup
@@ -702,6 +779,7 @@ describe('findMatchingVouchersForInvoice', () => {
       invoice_number: 'F-1',
     })
     enqueue({ data: BANK_DEBIT_ROW }) // invoice_settlement_side
+    enqueue({ data: [] }) // webshop_store_settings: no store
     // the voucher search (kontantmetoden: 19xx debit > 0)
     enqueueVouchers(enqueue, [
         {
@@ -766,6 +844,7 @@ describe('findMatchingVouchersForInvoice', () => {
       company_id: 'company-1',
     })
     enqueue({ data: BANK_DEBIT_ROW }) // invoice_settlement_side
+    enqueue({ data: [] }) // webshop_store_settings: no store
     enqueueVouchers(enqueue, [
       { ...voucherRow('je-sale', 7), journal_entry_lines: [
         { id: 'l1', account_number: '1930', debit_amount: 1000, credit_amount: 0, currency: 'SEK' },
@@ -820,6 +899,7 @@ describe('findMatchingVouchersForInvoice', () => {
       company_id: 'company-1',
     })
     enqueue({ data: BANK_DEBIT_ROW }) // invoice_settlement_side
+    enqueue({ data: [] }) // webshop_store_settings: no store
     enqueueVouchers(enqueue, [
       { ...voucherRow('je-card', 7), journal_entry_lines: [
         { id: 'l1', account_number: '1686', debit_amount: 1250, credit_amount: 0, currency: 'SEK' },
@@ -852,10 +932,77 @@ describe('findMatchingVouchersForInvoice', () => {
     expect(result.map((c) => c.journal_entry_id)).toEqual(['je-card'])
   })
 
+  it('cash method: offers the sale on the store\'s own claim account, never its samlingsverifikat', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    const invoice = makeInvoice({
+      remaining_amount: 1250,
+      total: 1250,
+      currency: 'SEK',
+      due_date: '2026-05-01',
+      invoice_number: 'F-1',
+    })
+    const voucherRow = (id: string, number: number) => ({
+      id,
+      voucher_series: 'A',
+      voucher_number: number,
+      entry_date: '2026-05-01',
+      description: 'Klarna',
+      status: 'posted',
+      source_type: 'manual',
+      fiscal_period_id: 'fp-1',
+      company_id: 'company-1',
+    })
+    enqueue({ data: BANK_DEBIT_ROW }) // invoice_settlement_side
+    enqueue({ data: [{ payment_method_account_map: { klarna: { mode: 'book', account: '1687' } } }] }) // webshop_store_settings
+    enqueueVouchers(enqueue, [
+      { ...voucherRow('je-store', 7), journal_entry_lines: [
+        { id: 'l1', account_number: '1687', debit_amount: 1250, credit_amount: 0, currency: 'SEK' },
+      ] },
+      { ...voucherRow('je-both', 8), journal_entry_lines: [
+        { id: 'l2', account_number: '1687', debit_amount: 1250, credit_amount: 0, currency: 'SEK' },
+        { id: 'l2c', account_number: '1930', debit_amount: 1220, credit_amount: 0, currency: 'SEK' },
+      ] },
+    ])
+    // Every line of the candidates (vouchersBookingSale).
+    enqueue({
+      data: [
+        { id: 'l1', journal_entry_id: 'je-store', account_number: '1687', debit_amount: 1250, credit_amount: 0 },
+        { id: 'l1b', journal_entry_id: 'je-store', account_number: '3001', debit_amount: 0, credit_amount: 1000 },
+        { id: 'l1c', journal_entry_id: 'je-store', account_number: '2611', debit_amount: 0, credit_amount: 250 },
+        { id: 'l2', journal_entry_id: 'je-both', account_number: '1687', debit_amount: 1250, credit_amount: 0 },
+        { id: 'l2b', journal_entry_id: 'je-both', account_number: '3001', debit_amount: 0, credit_amount: 1000 },
+        { id: 'l2d', journal_entry_id: 'je-both', account_number: '2611', debit_amount: 0, credit_amount: 250 },
+        { id: 'l2c', journal_entry_id: 'je-both', account_number: '1930', debit_amount: 1220, credit_amount: 0 },
+        { id: 'l2e', journal_entry_id: 'je-both', account_number: '6570', debit_amount: 30, credit_amount: 0 },
+        { id: 'l2f', journal_entry_id: 'je-both', account_number: '1687', debit_amount: 0, credit_amount: 1250 },
+      ],
+    })
+    enqueue({ data: [] }) // invoice_items: no line account
+    enqueue({ data: [] }) // invoice_payments already-linked lookup
+    enqueue({ data: [] }) // fiscal_periods lock lookup
+
+    const result = await findMatchingVouchersForInvoice(supabase as never, 'company-1', invoice as never)
+
+    expect(result.map((c) => c.journal_entry_id)).toEqual(['je-store'])
+    expect(result[0].ar_credit_amount).toBe(1250)
+    // The search reads the store's account beside 19xx, 2013, 1686 and 1580.
+    expect(findCalls('journal_entry_lines', 'or')[0]?.[0]).toContain('account_number.eq.1687')
+  })
+
+  it('cash method: offers nothing when the stores cannot be read', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    const invoice = makeInvoice({ remaining_amount: 1000, total: 1000, currency: 'SEK', due_date: '2026-05-01' })
+    enqueue({ data: BANK_DEBIT_ROW }) // invoice_settlement_side
+    enqueue({ data: null, error: { message: 'boom' } }) // webshop_store_settings
+    expect(await findMatchingVouchersForInvoice(supabase as never, 'company-1', invoice as never)).toEqual([])
+    expect(findCalls('journal_entries', 'select')).toEqual([])
+  })
+
   it('cash method: offers nothing when the sale guard cannot read the lines', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     const invoice = makeInvoice({ remaining_amount: 1000, total: 1000, currency: 'SEK', due_date: '2026-05-01' })
     enqueue({ data: BANK_DEBIT_ROW }) // invoice_settlement_side
+    enqueue({ data: [] }) // webshop_store_settings: no store
     enqueueVouchers(enqueue, [cashVoucher('Betalning', 1000)])
     enqueue({ data: null, error: { message: 'boom' } })
     expect(await findMatchingVouchersForInvoice(supabase as never, 'company-1', invoice as never)).toEqual([])
@@ -891,6 +1038,7 @@ describe('findMatchingVouchersForInvoice', () => {
       invoice_number: 'F-1',
     })
     enqueue({ data: BANK_DEBIT_ROW }) // invoice_settlement_side
+    enqueue({ data: [] }) // webshop_store_settings: no store
     enqueueVouchers(enqueue, [cashVoucher(description, debit)])
     enqueue({ data: [{ journal_entry_id: 'je-1', account_number: '3001', debit_amount: 0, credit_amount: debit }] })
     enqueue({ data: [] })
