@@ -473,7 +473,12 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
                     }
                     if (!dimensions || Object.keys(dimensions).length === 0) return null
                     return (
-                      <Badge data-ph-mask="" variant="outline" className="mt-1 font-mono text-xs font-normal">
+                      // A long code wraps inside the account cell instead of running past it.
+                      <Badge
+                        data-ph-mask=""
+                        variant="outline"
+                        className="mt-1 h-auto max-w-full whitespace-normal break-all py-0.75 font-mono text-xs font-normal"
+                      >
                         {compactDimensions(dimensions)}
                       </Badge>
                     )
@@ -509,7 +514,16 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
                   }}
                   toolbar={
                     edited ? (
-                      <Button type="button" variant="ghost" onClick={() => setEdits(null)}>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        onClick={() => {
+                          // Closing the fields drops a pick still on its way:
+                          // it belongs to lines that are no longer there.
+                          setDimRow(null)
+                          setEdits(null)
+                        }}
+                      >
                         <ArrowUturnLeftIcon className="h-3.5 w-3.5" aria-hidden />
                         {t('tpl_reset_lines')}
                       </Button>
