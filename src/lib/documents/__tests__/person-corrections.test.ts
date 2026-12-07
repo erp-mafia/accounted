@@ -11,6 +11,7 @@ import {
   withPersonFields,
 } from '../person-corrections'
 import { mergeInboxItemFields } from '../inbox-item-actions'
+import { isOwnIssuedInvoice, resolveInboxKind } from '../inbox-kind'
 import type { InvoiceExtractionResult } from '@/types'
 
 const CHOICE = { code: 'expense.equipment.hardware', source: 'person', set_at: '2026-10-15T09:00:00.000Z', set_via: 'dashboard' }
@@ -132,5 +133,53 @@ describe('keepStoredPersonChoices', () => {
     expect(await keepStoredPersonChoices(supabase, 'item-1', 'company-1', FRESH)).toEqual({ reading: FRESH, carriedFields: false })
     const broken = { from: () => { throw new Error('no client') } } as unknown as SupabaseClient
     expect(await keepStoredPersonChoices(broken, 'item-1', 'company-1', FRESH)).toEqual({ reading: FRESH, carriedFields: false })
+  })
+})
+
+describe('saying the seller is the company itself (sellerIsOwnCompany, crm#2594)', () => {
+  // A självfaktura read with the customer who issued it as the seller.
+  const READ_AS_PURCHASE: InvoiceExtractionResult = { ...MODEL, documentKind: 'supplier_invoice', supplier: { ...MODEL.supplier, iban: 'SE4550000000058398257466' } }
+
+  it('makes the reading the company\'s own sales document: no purchase, no seller, no payee; the rest of the reading stays', () => {
+    const merged = mergeInboxItemFields(READ_AS_PURCHASE, { sellerIsOwnCompany: true })
+    expect(isOwnIssuedInvoice(merged)).toBe(true)
+    expect(resolveInboxKind({ kind_hint: 'supplier_invoice', extracted_data: merged })).toBe('other')
+    expect(merged.documentKind).toBe('other')
+    expect(merged.supplier).toEqual({ name: null, orgNumber: null, vatNumber: null, address: null, bankgiro: null, plusgiro: null, iban: null, bic: null })
+    expect(merged.invoice).toEqual(READ_AS_PURCHASE.invoice)
+    expect(merged.totals).toEqual(READ_AS_PURCHASE.totals)
+  })
+
+  it('wins over a kind or a seller sent beside it', () => {
+    const merged = mergeInboxItemFields(READ_AS_PURCHASE, { sellerIsOwnCompany: true, documentKind: 'supplier_invoice', supplier: { name: 'Annan AB' } })
+    expect(isOwnIssuedInvoice(merged)).toBe(true)
+  })
+
+  it('is the person\'s, with the kind and the emptied seller, so a new reading that takes the customer for the seller again keeps it', () => {
+    expect(correctionPaths({ sellerIsOwnCompany: true })).toEqual([
+      'documentKind',
+      'sellerIsOwnCompany',
+      'supplier.name',
+      'supplier.orgNumber',
+      'supplier.vatNumber',
+      'supplier.address',
+      'supplier.bankgiro',
+      'supplier.plusgiro',
+      'supplier.iban',
+      'supplier.bic',
+    ])
+    const marked = mergeInboxItemFields(READ_AS_PURCHASE, { sellerIsOwnCompany: true })
+    const reread = keepPersonCorrections(marked, { ...READ_AS_PURCHASE, supplier: { ...READ_AS_PURCHASE.supplier, bic: 'ESSESESS' } })
+    expect(isOwnIssuedInvoice(reread)).toBe(true)
+    expect(reread.supplier).toEqual({ name: null, orgNumber: null, vatNumber: null, address: null, bankgiro: null, plusgiro: null, iban: null, bic: null })
+  })
+
+  it('false only clears the mark', () => {
+    const own = mergeInboxItemFields(READ_AS_PURCHASE, { sellerIsOwnCompany: true })
+    const cleared = mergeInboxItemFields(own, { sellerIsOwnCompany: false })
+    expect(cleared.sellerIsOwnCompany).toBe(false)
+    expect(cleared.documentKind).toBe('other')
+    expect(isOwnIssuedInvoice(cleared)).toBe(false)
+    expect(correctionPaths({ sellerIsOwnCompany: false })).toEqual(['sellerIsOwnCompany'])
   })
 })

@@ -401,6 +401,21 @@ describe('PATCH /inbox-items/:id', () => {
     )
   })
 
+  it('says the seller is the company itself on its own (a självfaktura read with its customer as the seller), and a non-boolean is 400', async () => {
+    mockServiceClient.mockReturnValue(makeClient({ company_members: MEMBER, invoice_inbox_items: { data: itemRow(), error: null } }))
+    expect((await patch({ sellerIsOwnCompany: 'yes' })).status).toBe(400)
+    const client = makeClient({ company_members: MEMBER, invoice_inbox_items: { data: itemRow(), error: null } })
+    mockServiceClient.mockReturnValue(client)
+    const res = await patch({ sellerIsOwnCompany: true }, '?dry_run=true')
+    expect(res.status).toBe(200)
+    expect((await res.json()).data.preview.extracted_data).toMatchObject({
+      documentKind: 'other',
+      sellerIsOwnCompany: true,
+      supplier: { name: null, bankgiro: null },
+    })
+    expect(wrote(client)).toBe(false)
+  })
+
   it('409 INBOX_ITEM_EDIT_CONFLICT when the row moved under the edit', async () => {
     mockServiceClient.mockReturnValue(
       makeClient({ company_members: MEMBER, invoice_inbox_items: [{ data: itemRow(), error: null }, { data: null, error: null }] }),

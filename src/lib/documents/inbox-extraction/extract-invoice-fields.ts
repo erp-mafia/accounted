@@ -19,6 +19,7 @@ import type { InvoiceExtractionResult } from '@/types'
 import { getAiService, readAiConfig, extractJsonObject } from '@/lib/ai'
 import { orgNumberKey } from '@/lib/invariants/org-number'
 import { personFieldPaths } from '@/lib/documents/person-corrections'
+import { ownSalesReading } from '@/lib/documents/inbox-kind'
 import { isMalformedEuVatNumber } from '@/lib/invariants/vat-number'
 import type { AiDocumentInput, AiImageMediaType, ExtractionSkipReason } from '@/lib/ai'
 import { createLogger } from '@/lib/logger'
@@ -345,10 +346,9 @@ export function stripOwnCompanyAsSupplier(
     ownName !== '' &&
     data.supplier.name?.trim().toLowerCase() === ownName
   if (!orgHit && !vatHit && !nameHit) return data
-  const ownSalesDocument = data.documentKind === 'supplier_invoice' || data.documentKind === 'credit_note'
+  if (data.documentKind === 'supplier_invoice' || data.documentKind === 'credit_note') return ownSalesReading(data)
   return {
     ...data,
-    ...(ownSalesDocument ? { documentKind: 'other' as const, sellerIsOwnCompany: true } : {}),
     supplier: {
       name: null,
       orgNumber: null,

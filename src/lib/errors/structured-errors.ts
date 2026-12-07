@@ -468,6 +468,12 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
     message_sv: 'Verifikationen kunde inte hittas.',
     message_en: 'Journal entry not found.',
   },
+  JOURNAL_ENTRY_PDF_DRAFT: {
+    httpStatus: 409,
+    message_sv: 'Ett utkast har inget verifikationsnummer än. Bokför det, sedan kan verifikationen laddas ner som PDF.',
+    message_en: 'A draft has no voucher number yet. Post it, then the entry can be downloaded as a PDF.',
+    retryable: false,
+  },
   CANNOT_REVERSE_NON_POSTED: {
     httpStatus: 400,
     message_sv: 'Endast bokförda verifikationer kan stornas.',

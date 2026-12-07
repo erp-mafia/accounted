@@ -36,6 +36,13 @@
  *     (/invoices/new?type=self_billed) filled in from the reading, for a
  *     självfaktura the customer issued in the company's name (PH 325);
  *     nothing else is offered;
+ *   - mark_self_billed: a självfaktura read the other way round, its customer
+ *     taken for the seller, reads as a supplier invoice (the reader cannot
+ *     always tell who issued it). The person says the seller is the company
+ *     itself (PATCH /items/:id/fields, sellerIsOwnCompany), and it is the
+ *     company's own invoice above from then on. A quiet link under an
+ *     unpaid supplier invoice, where the company can register or match the
+ *     sale: Kundfakturor on, or kontantmetoden;
  *   - attach_to_booking: the half of a purchase whose other half is booked
  *     already (./pairs.ts pairWithBookedHalves) is added to that booking's
  *     verifikat as one more underlag (POST /api/inkorg/items/:id/companion),
@@ -121,6 +128,7 @@ export type DecisionAction =
   | 'attach_to_booking'
   | 'open_booked_entry'
   | 'register_self_billed'
+  | 'mark_self_billed'
   | 'file_letter'
   | 'open_skattekonto'
 
@@ -518,6 +526,13 @@ export function focusDecision(
   const kind = itemHeadline(item).kind
   const match = context.bankMatch
   const paid = paidByReceipt(item)
+  // An unpaid supplier invoice may be a självfaktura read with its customer as
+  // the seller: saying so makes it the company's own invoice, registered as
+  // the sale (Kundfakturor) or matched to its inbetalning (kontantmetoden).
+  const invoiceQuiet: DecisionAction[] =
+    kind === 'supplier_invoice' && !paid && (startable.customerInvoices || startable.cashMethod)
+      ? ['not_underlag', 'mark_self_billed']
+      : ['not_underlag']
   if (match && kind !== 'credit_note') {
     // The bank was checked when it arrived: it looks paid already, by this row.
     // Yes: an invoice is registered and settled against it (the supplier
@@ -553,7 +568,7 @@ export function focusDecision(
         cardAgrees: cardWeighedIn(item, context.companion, match),
       },
       actions,
-      quietActions: ['not_underlag'],
+      quietActions: invoiceQuiet,
       editorEscape: true,
     }
   }
@@ -590,7 +605,7 @@ export function focusDecision(
         question: 'invoice_paid',
         evidence: firstDecisionEvidence(item, kind, today),
         actions,
-        quietActions: ['not_underlag'],
+        quietActions: invoiceQuiet,
         editorEscape: true,
       }
     }
@@ -598,7 +613,7 @@ export function focusDecision(
       question: 'invoice_paid',
       evidence: firstDecisionEvidence(item, kind, today),
       actions: ['register_invoice', 'pay_in_bank', 'match_purchase'],
-      quietActions: ['not_underlag'],
+      quietActions: invoiceQuiet,
       editorEscape: true,
     }
   }

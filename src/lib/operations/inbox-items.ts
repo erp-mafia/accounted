@@ -164,7 +164,7 @@ export const inboxItemsGet = defineOperation({
     doNotUseFor: 'Scanning the queue (GET /inbox-items) or downloading the file (GET /documents/{id}/download).',
     pitfalls: [
       'extracted_data is what was read, not what was booked: check it against the document before converting.',
-      'extracted_data.sellerIsOwnCompany true (with documentKind other and an empty supplier) means the seller on the document is the company itself: its own sales invoice, not a purchase. Never convert it to a supplier invoice or book a cost from it; link it to the payment it brought in, or leave it. If the reading got it wrong and the document is a purchase, say so through PATCH /inbox-items/{id}: the seller it really names and its documentKind.',
+      'extracted_data.sellerIsOwnCompany true (with documentKind other and an empty supplier) means the seller on the document is the company itself: its own sales invoice, not a purchase. Never convert it to a supplier invoice or book a cost from it; link it to the payment it brought in, or leave it. If the reading got it wrong and the document is a purchase, say so through PATCH /inbox-items/{id}: the seller it really names and its documentKind. The other way round, a självfaktura the customer issued in the company\'s name that reads with the customer as the seller is no purchase either: PATCH /inbox-items/{id} with sellerIsOwnCompany true.',
       'email_body_text can carry personal data: do not copy it into notes or descriptions.',
       'An id from another company answers 404 INBOX_ITEM_NOT_FOUND.',
       'reading.fields holds only fields something read; evidence is never the model\'s own confidence, and a value a person cleared is null with source person.',
@@ -454,7 +454,7 @@ export const inboxItemsUpdateExtractedData = defineOperation({
   docs: {
     summary: 'Correct fields of an inbox item\'s reading (supplier, invoice, totals).',
     description:
-      'Merges the given fields into the item\'s extracted_data: documentKind (what the document is), supplier (name, orgNumber, vatNumber, address, bankgiro, plusgiro), invoice (invoiceNumber, invoiceDate, dueDate, paymentReference, currency, creditedInvoiceNumber) and totals (subtotal, vatAmount, total). Fields not named are kept, line items and the VAT breakdown included; null clears a field. A hand-set total becomes a verified total. Answers the merged reading. Idempotent. Dry-runnable.',
+      'Merges the given fields into the item\'s extracted_data: documentKind (what the document is), sellerIsOwnCompany (true: the seller on the document is the company itself, e.g. a självfaktura its customer issued in its name; the reading becomes the company\'s own sales document, documentKind other and an empty supplier), supplier (name, orgNumber, vatNumber, address, bankgiro, plusgiro), invoice (invoiceNumber, invoiceDate, dueDate, paymentReference, currency, creditedInvoiceNumber) and totals (subtotal, vatAmount, total). Fields not named are kept, line items and the VAT breakdown included; null clears a field. A hand-set total becomes a verified total. Answers the merged reading. Idempotent. Dry-runnable.',
     useWhen: 'The reading got a field wrong (total, date, invoice number) before the item is converted or matched.',
     doNotUseFor:
       'Replacing the whole reading from your own extraction pipeline (MCP gnubok_set_inbox_extracted_data), or changing a registered supplier invoice.',
@@ -475,8 +475,12 @@ export const inboxItemsUpdateExtractedData = defineOperation({
   },
   input: UpdateInboxItemFieldsSchema.extend({ inbox_item_id: INBOX_ITEM_ID }).refine(
     (body) =>
-      body.documentKind !== undefined || body.supplier !== undefined || body.invoice !== undefined || body.totals !== undefined,
-    { message: 'Send at least one of documentKind, supplier, invoice or totals.' },
+      body.documentKind !== undefined ||
+      body.sellerIsOwnCompany !== undefined ||
+      body.supplier !== undefined ||
+      body.invoice !== undefined ||
+      body.totals !== undefined,
+    { message: 'Send at least one of documentKind, sellerIsOwnCompany, supplier, invoice or totals.' },
   ),
   output: z.object({
     inbox_item_id: z.string().uuid(),

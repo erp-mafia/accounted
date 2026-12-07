@@ -363,6 +363,36 @@ export function FocusDecision({
   }
 
   /**
+   * A självfaktura read with its customer as the seller: the person says the
+   * seller is the company itself (PATCH /items/:id/fields, sellerIsOwnCompany),
+   * which empties the seller on the reading, so it asks first. The item stays
+   * and asks again as the company's own invoice.
+   */
+  async function markSelfBilled() {
+    await confirm(
+      {
+        title: t('mark_self_billed_confirm_title'),
+        description: t('mark_self_billed_confirm_body'),
+        confirmLabel: t('mark_self_billed_confirm_label'),
+        variant: 'warning',
+      },
+      async () => {
+        const res = await fetch(`${ITEM_URL(item.id)}/fields`, {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ sellerIsOwnCompany: true }),
+        })
+        if (!res.ok) {
+          await failed(t('mark_self_billed_failed'), res)
+          throw new Error('mark self-billed failed')
+        }
+        toast({ title: t('marked_self_billed') })
+        await onDone({ leaves: false })
+      },
+    )
+  }
+
+  /**
    * A Skatteverket letter is kept in the archive and leaves the Inkorg: the
    * removal not_underlag makes, said as what it is. Nothing to confirm when
    * Ångra in the toast can put it back; when it cannot, the removal's own
@@ -764,6 +794,11 @@ export function FocusDecision({
           {decision.quietActions.includes('not_underlag') && (
             <button type="button" onClick={() => void dropItem()} className={cn(QUIET_LINK_CLASS, 'text-xs')}>
               {t('action_not_underlag')}
+            </button>
+          )}
+          {decision.quietActions.includes('mark_self_billed') && (
+            <button type="button" onClick={() => void markSelfBilled()} className={cn(QUIET_LINK_CLASS, 'text-xs')}>
+              {t('action_mark_self_billed')}
             </button>
           )}
           </ReadOnlyLock>
