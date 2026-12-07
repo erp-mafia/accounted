@@ -22,7 +22,7 @@
  *               payment method to, such as a 168x per provider
  *               (cardAcquirerReceivableAccounts). Which lines count is
  *               settlesOnAccount, the twin of invoice_settlement_line()
- *               (20261031225028, 20261206220000, 20261207121000). The
+ *               (20261031225028, 20261206220000, 20261207160000). The
  *               verifikat must also book the
  *               invoice's sale or receivable, not a private withdrawal or an
  *               owner's deposit: voucherBooksSale, the twin of
@@ -138,7 +138,7 @@ export function isStoreProviderClaimAccount(accountNumber: string | null | undef
  * (CARD_ACQUIRER_RECEIVABLE_ACCOUNTS), and every account its webshop stores
  * book a payment method to (`providerAccounts`, loadPaidAtIssueProviderAccounts)
  * that is such a claim (isStoreProviderClaimAccount). The TypeScript twin of
- * card_acquirer_receivable_accounts(company) (20261207121000), which
+ * card_acquirer_receivable_accounts(company) (20261207160000), which
  * link_invoice_to_voucher reads; a pg-real parity test pins the two.
  */
 export function cardAcquirerReceivableAccounts(providerAccounts: readonly string[]): string[] {
@@ -198,7 +198,7 @@ export const SETTLEMENT_ACCOUNTS_BEYOND_PREFIX: Readonly<Record<InvoiceSettlemen
 /**
  * Whether a verifikat line on `accountNumber` is on the settlement side: the
  * TypeScript twin of invoice_settlement_line() (20261031225028,
- * 20261206220000, 20261207121000), which the link_invoice_to_voucher RPC
+ * 20261206220000, 20261207160000), which the link_invoice_to_voucher RPC
  * reads. 19xx, 2013 or the claim on a card acquirer (`cardClaims`: 1686 and
  * 1580, with the company's store accounts when given,
  * cardAcquirerReceivableAccounts) on bank_debit, 151x on ar_credit.
@@ -226,7 +226,7 @@ const SALE_ACCOUNT_PREFIX = '3'
 /**
  * Whether a verifikat read on the bank_debit side books this invoice's sale
  * or its receivable (#146): the TypeScript twin of invoice_voucher_books_sale()
- * (20261109060100, 20261206220000, 20261207121000), which
+ * (20261109060100, 20261206220000, 20261207160000), which
  * link_invoice_to_voucher reads. A pg-real parity test pins the two together.
  *
  * Accepted: a credit on revenue (3xxx), on kundfordringar (151x, a receivable

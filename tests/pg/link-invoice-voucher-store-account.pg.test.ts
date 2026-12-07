@@ -1,6 +1,6 @@
 /**
  * pg-real tests for
- * 20261207121000_kontantmetod_store_provider_account_links_invoice.sql.
+ * 20261207160000_kontantmetod_store_provider_account_links_invoice.sql.
  *
  * Under kontantmetoden a card sale booked when the card was charged settles
  * its invoice on the claim on the card acquirer (20261206220000). Only 1686

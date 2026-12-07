@@ -71,7 +71,7 @@ REVOKE ALL ON FUNCTION public.card_acquirer_receivable_accounts() FROM PUBLIC, a
 GRANT EXECUTE ON FUNCTION public.card_acquirer_receivable_accounts() TO authenticated, service_role;
 
 COMMENT ON FUNCTION public.card_acquirer_receivable_accounts() IS
-  'The claim on a card acquirer or payment provider in BAS: 1686 Fordringar för kontokort och kuponger and 1580, its BAS 2025 number (20261207121000). The TypeScript twin is CARD_ACQUIRER_RECEIVABLE_ACCOUNTS (lib/invoices/invoice-settlement-side.ts).';
+  'The claim on a card acquirer or payment provider in BAS: 1686 Fordringar för kontokort och kuponger and 1580, its BAS 2025 number (20261207160000). The TypeScript twin is CARD_ACQUIRER_RECEIVABLE_ACCOUNTS (lib/invoices/invoice-settlement-side.ts).';
 
 -- SECURITY INVOKER: called by link_invoice_to_voucher (SECURITY DEFINER,
 -- membership checked) it reads the company it was given; called by a user it
@@ -105,7 +105,7 @@ REVOKE ALL ON FUNCTION public.card_acquirer_receivable_accounts(uuid) FROM PUBLI
 GRANT EXECUTE ON FUNCTION public.card_acquirer_receivable_accounts(uuid) TO authenticated, service_role;
 
 COMMENT ON FUNCTION public.card_acquirer_receivable_accounts(uuid) IS
-  'One company''s claim on a card acquirer or payment provider: 1686 and 1580, then every account its webshop stores book a payment method to (webshop_store_settings.payment_method_account_map, mode book) that is a four-digit account in 158x or 168x, the groups a claim on a provider is kept in (never 19xx liquid funds, 151x kundfordringar or any other class 1 account), sorted, once each (20261207121000). Read by link_invoice_to_voucher on the bank_debit side; the TypeScript twin is cardAcquirerReceivableAccounts (lib/invoices/invoice-settlement-side.ts).';
+  'One company''s claim on a card acquirer or payment provider: 1686 and 1580, then every account its webshop stores book a payment method to (webshop_store_settings.payment_method_account_map, mode book) that is a four-digit account in 158x or 168x, the groups a claim on a provider is kept in (never 19xx liquid funds, 151x kundfordringar or any other class 1 account), sorted, once each (20261207160000). Read by link_invoice_to_voucher on the bank_debit side; the TypeScript twin is cardAcquirerReceivableAccounts (lib/invoices/invoice-settlement-side.ts).';
 
 CREATE OR REPLACE FUNCTION public.invoice_settlement_line(
   p_settlement_side text,
@@ -130,7 +130,7 @@ REVOKE ALL ON FUNCTION public.invoice_settlement_line(text, text, text[]) FROM P
 GRANT EXECUTE ON FUNCTION public.invoice_settlement_line(text, text, text[]) TO authenticated, service_role;
 
 COMMENT ON FUNCTION public.invoice_settlement_line(text, text, text[]) IS
-  'Whether a verifikat line on p_account_number is on the settlement side invoice_settlement_side() names: bank_debit (a kontantmetod invoice never booked) = 19xx liquid funds, 2013 Övriga egna uttag (the customer paid the owner privately, 20261031225028), or the claim on a card acquirer in p_card_claim_accounts (card_acquirer_receivable_accounts(company): 1686 / 1580 and the company''s store accounts, 20261206220000, 20261207121000; NULL reads 1686 / 1580); ar_credit = 151x. Read by link_invoice_to_voucher; the TypeScript twin is settlesOnAccount (lib/invoices/invoice-settlement-side.ts).';
+  'Whether a verifikat line on p_account_number is on the settlement side invoice_settlement_side() names: bank_debit (a kontantmetod invoice never booked) = 19xx liquid funds, 2013 Övriga egna uttag (the customer paid the owner privately, 20261031225028), or the claim on a card acquirer in p_card_claim_accounts (card_acquirer_receivable_accounts(company): 1686 / 1580 and the company''s store accounts, 20261206220000, 20261207160000; NULL reads 1686 / 1580); ar_credit = 151x. Read by link_invoice_to_voucher; the TypeScript twin is settlesOnAccount (lib/invoices/invoice-settlement-side.ts).';
 
 CREATE OR REPLACE FUNCTION public.invoice_settlement_line(
   p_settlement_side text,
@@ -149,7 +149,7 @@ REVOKE ALL ON FUNCTION public.invoice_settlement_line(text, text) FROM PUBLIC, a
 GRANT EXECUTE ON FUNCTION public.invoice_settlement_line(text, text) TO authenticated, service_role;
 
 COMMENT ON FUNCTION public.invoice_settlement_line(text, text) IS
-  'invoice_settlement_line(side, account, card claims) with 1686 / 1580 as the claim on a card acquirer (20261207121000): bank_debit = 19xx, 2013, 1686 or 1580; ar_credit = 151x. link_invoice_to_voucher reads the three-argument form with the company''s own claim accounts.';
+  'invoice_settlement_line(side, account, card claims) with 1686 / 1580 as the claim on a card acquirer (20261207160000): bank_debit = 19xx, 2013, 1686 or 1580; ar_credit = 151x. link_invoice_to_voucher reads the three-argument form with the company''s own claim accounts.';
 
 CREATE OR REPLACE FUNCTION public.invoice_voucher_books_sale(
   p_lines jsonb,
@@ -193,7 +193,7 @@ REVOKE ALL ON FUNCTION public.invoice_voucher_books_sale(jsonb, text[], text[]) 
 GRANT EXECUTE ON FUNCTION public.invoice_voucher_books_sale(jsonb, text[], text[]) TO authenticated, service_role;
 
 COMMENT ON FUNCTION public.invoice_voucher_books_sale(jsonb, text[], text[]) IS
-  'Whether a verifikat (p_lines: [{account_number, debit_amount, credit_amount}]) books the sale or the receivable of an invoice whose lines post to p_line_accounts (invoice_items.revenue_account): a credit on 3xxx, on 151x or on one of p_line_accounts, no 2013 debit beside a 19xx credit, and no credit on the claim on a card acquirer (p_card_claim_accounts: card_acquirer_receivable_accounts(company); NULL reads 1686 / 1580) beside a 19xx or 2013 debit (the claim paid out in the same verifikat, 20261206220000, 20261207121000). Read by link_invoice_to_voucher on the bank_debit side (#146); the TypeScript twin is voucherBooksSale (lib/invoices/invoice-settlement-side.ts).';
+  'Whether a verifikat (p_lines: [{account_number, debit_amount, credit_amount}]) books the sale or the receivable of an invoice whose lines post to p_line_accounts (invoice_items.revenue_account): a credit on 3xxx, on 151x or on one of p_line_accounts, no 2013 debit beside a 19xx credit, and no credit on the claim on a card acquirer (p_card_claim_accounts: card_acquirer_receivable_accounts(company); NULL reads 1686 / 1580) beside a 19xx or 2013 debit (the claim paid out in the same verifikat, 20261206220000, 20261207160000). Read by link_invoice_to_voucher on the bank_debit side (#146); the TypeScript twin is voucherBooksSale (lib/invoices/invoice-settlement-side.ts).';
 
 CREATE OR REPLACE FUNCTION public.invoice_voucher_books_sale(
   p_lines jsonb,
@@ -212,7 +212,7 @@ REVOKE ALL ON FUNCTION public.invoice_voucher_books_sale(jsonb, text[]) FROM PUB
 GRANT EXECUTE ON FUNCTION public.invoice_voucher_books_sale(jsonb, text[]) TO authenticated, service_role;
 
 COMMENT ON FUNCTION public.invoice_voucher_books_sale(jsonb, text[]) IS
-  'invoice_voucher_books_sale(lines, line accounts, card claims) with 1686 / 1580 as the claim on a card acquirer (20261207121000). link_invoice_to_voucher reads the three-argument form with the company''s own claim accounts.';
+  'invoice_voucher_books_sale(lines, line accounts, card claims) with 1686 / 1580 as the claim on a card acquirer (20261207160000). link_invoice_to_voucher reads the three-argument form with the company''s own claim accounts.';
 
 CREATE OR REPLACE FUNCTION public.link_invoice_to_voucher(p_invoice_id uuid, p_journal_entry_id uuid, p_user_id uuid, p_company_id uuid, p_notes text DEFAULT NULL::text, p_amount numeric DEFAULT NULL::numeric, p_actor_type text DEFAULT NULL::text, p_actor_label text DEFAULT NULL::text, p_event_ids uuid[] DEFAULT NULL::uuid[], p_event_mode text DEFAULT NULL::text)
  RETURNS jsonb
@@ -240,7 +240,7 @@ DECLARE
   v_entry_side text;
   -- The claim on a card acquirer the bank_debit side settles on: 1686, 1580
   -- and the company's own store accounts (card_acquirer_receivable_accounts,
-  -- 20261207121000).
+  -- 20261207160000).
   v_card_claims text[];
   -- Unit resolution (20260726140000): the currency the invoice's amounts are
   -- quoted in, plus the matched-side lines that cannot be expressed in it.
@@ -387,7 +387,7 @@ BEGIN
   v_settlement_side := COALESCE(v_settlement_side, 'ar_credit');
   v_account_prefix := COALESCE(v_account_prefix, '151');
   v_entry_side := COALESCE(v_entry_side, 'credit');
-  -- The company's claim on a card acquirer (20261207121000): 1686, 1580 and
+  -- The company's claim on a card acquirer (20261207160000): 1686, 1580 and
   -- every account its webshop stores book a payment method to that is such
   -- a claim. Read once; every settlement and sale check below takes it.
   v_card_claims := public.card_acquirer_receivable_accounts(p_company_id);
@@ -404,7 +404,7 @@ BEGIN
       -- Kontantmetoden, unbooked invoice: the payment verifikat debits
       -- where the money landed, a liquid-funds account (19xx), the owner's
       -- private funds (2013) or the claim on a card acquirer (v_card_claims):
-      -- invoice_settlement_line() (20261031225028, 20261207121000).
+      -- invoice_settlement_line() (20261031225028, 20261207160000).
       SELECT COALESCE(SUM(debit_amount), 0), MAX(currency)
         INTO v_ar_credit_total, v_line_currency
       FROM public.journal_entry_lines
@@ -937,6 +937,6 @@ END;
 $function$;
 
 COMMENT ON FUNCTION public.link_invoice_to_voucher(uuid, uuid, uuid, uuid, text, numeric, text, text, uuid[], text) IS
-  'Link a posted verifikat to a customer invoice as its payment. The settlement side comes from invoice_settlement_side(): the debit on 19xx, on the owner''s 2013 (20261031225028) or on the claim on a card acquirer, 1686 / 1580 (20261206220000) and every account the company''s webshop stores book a payment method to that is such a claim (card_acquirer_receivable_accounts(), 20261207121000), as invoice_settlement_line() names them, for a kontantmetod company''s invoice with no booking verifikat, the 151x credit otherwise (faktureringsmetoden, and a kontantmetod invoice carried over the year end or otherwise booked). The matched amount is resolved in the INVOICE''S currency: the raw ledger column on a SEK invoice, ABS(amount_in_currency) on a foreign one. A foreign invoice settled by a plain-SEK voucher (within 10% of remaining * exchange_rate) is treated as fully settled; on the 151x side the FX residual is booked as its own verifikat to 7960 (loss) / 3960 (gain), both lines carrying the invoice''s default_dimensions (coerce_dimensions_bag), on the 19xx side nothing is booked; every other unreadable case is refused. On the bank_debit side the verifikat must also book the invoice''s sale or receivable and must not pay a card claim (the same accounts) out to 19xx or 2013 in the same verifikat (invoice_voucher_books_sale(), #146, 20261206220000, 20261207121000), else LINK_VOUCHER_NO_SALE. p_event_ids (the posting port''s sale.payment_received event) are linked to the kursdifferens verifikat before its number is drawn, when one is posted; p_event_mode strict makes a refused link fail the call, anything else logs it (20261018210300). On both sides the voucher''s settlement side is reduced by invoice_payments rows that already point at it for other invoices: one verifikat may settle several invoices, never for more than it holds. p_amount states this invoice''s share (invoice currency, bounded by the invoice''s remainder and by what the voucher has left; not on the SEK-booked fallback); without it what the voucher has left must fit inside the remainder (20261026007000). A SEK invoice whose issue verifikat booked the öresavrundning (151x at the rounded amount, the öre on 3740) is settled in full by a voucher that has exactly what 151x carries for it left (document_carried_sek): with no share, or with a share of the whole remainder or of what 151x carries; the payment row pays the whole remainder (20261126170500).';
+  'Link a posted verifikat to a customer invoice as its payment. The settlement side comes from invoice_settlement_side(): the debit on 19xx, on the owner''s 2013 (20261031225028) or on the claim on a card acquirer, 1686 / 1580 (20261206220000) and every account the company''s webshop stores book a payment method to that is such a claim (card_acquirer_receivable_accounts(), 20261207160000), as invoice_settlement_line() names them, for a kontantmetod company''s invoice with no booking verifikat, the 151x credit otherwise (faktureringsmetoden, and a kontantmetod invoice carried over the year end or otherwise booked). The matched amount is resolved in the INVOICE''S currency: the raw ledger column on a SEK invoice, ABS(amount_in_currency) on a foreign one. A foreign invoice settled by a plain-SEK voucher (within 10% of remaining * exchange_rate) is treated as fully settled; on the 151x side the FX residual is booked as its own verifikat to 7960 (loss) / 3960 (gain), both lines carrying the invoice''s default_dimensions (coerce_dimensions_bag), on the 19xx side nothing is booked; every other unreadable case is refused. On the bank_debit side the verifikat must also book the invoice''s sale or receivable and must not pay a card claim (the same accounts) out to 19xx or 2013 in the same verifikat (invoice_voucher_books_sale(), #146, 20261206220000, 20261207160000), else LINK_VOUCHER_NO_SALE. p_event_ids (the posting port''s sale.payment_received event) are linked to the kursdifferens verifikat before its number is drawn, when one is posted; p_event_mode strict makes a refused link fail the call, anything else logs it (20261018210300). On both sides the voucher''s settlement side is reduced by invoice_payments rows that already point at it for other invoices: one verifikat may settle several invoices, never for more than it holds. p_amount states this invoice''s share (invoice currency, bounded by the invoice''s remainder and by what the voucher has left; not on the SEK-booked fallback); without it what the voucher has left must fit inside the remainder (20261026007000). A SEK invoice whose issue verifikat booked the öresavrundning (151x at the rounded amount, the öre on 3740) is settled in full by a voucher that has exactly what 151x carries for it left (document_carried_sek): with no share, or with a share of the whole remainder or of what 151x carries; the payment row pays the whole remainder (20261126170500).';
 
 NOTIFY pgrst, 'reload schema';
