@@ -865,21 +865,30 @@ export async function convertInboxItemToSupplierInvoice(
             ((insertedItems ?? []) as Array<{ id: string; sort_order: number }>).map((row) => [row.sort_order, row.id]),
           )
           const itemsWithIds = items.map((line) => ({ ...line, id: idBySortOrder.get(line.sort_order) ?? null }))
-          const scheduleResult = await createSchedulesForSupplierInvoice(
-            supabase,
-            companyId,
-            userId,
-            invoice as SupplierInvoice,
-            itemsWithIds as unknown as SupplierInvoiceItem[],
-            journalEntry.id,
-          )
-          if (scheduleResult.failed > 0) {
-            log.error('accrual schedule creation failed on inbox convert', {
+          try {
+            const scheduleResult = await createSchedulesForSupplierInvoice(
+              supabase,
+              companyId,
+              userId,
+              invoice as SupplierInvoice,
+              itemsWithIds as unknown as SupplierInvoiceItem[],
+              journalEntry.id,
+            )
+            if (scheduleResult.failed > 0) {
+              log.error('accrual schedule creation failed on inbox convert', {
+                supplierInvoiceId: invoice.id,
+                failed: scheduleResult.failed,
+              })
+            }
+            if ((scheduleResult.releasesFailed ?? 0) > 0) releaseFailed = true
+          } catch (err) {
+            // The registration verifikat is posted: a throw here must never
+            // reach the outer catch, which removes the invoice.
+            log.error('accrual schedule creation threw on inbox convert', err as Error, {
               supplierInvoiceId: invoice.id,
-              failed: scheduleResult.failed,
             })
+            releaseFailed = true
           }
-          if ((scheduleResult.releasesFailed ?? 0) > 0) releaseFailed = true
         }
       } else {
         // null means no fiscal period covers invoice_date (every other
