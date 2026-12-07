@@ -9,12 +9,17 @@
  * when and the beneficial owner link. A record is never edited: a new one
  * supersedes it. The client's own users outside the byrå never read it (Lag
  * 2017:630 4 kap. 9 §), so nothing here is meant for a company-scoped surface.
- * The only service-role read is the authors' names (profiles RLS is
- * self-only), for the ids read under RLS.
+ * The team's owners and admins also read the records of a former client, one
+ * that left the team or was deleted, with the beneficial owner assessment each
+ * links to (20261207150000, 5 kap. 3 §). The only service-role reads are the
+ * authors' names (profiles RLS is self-only) and a former client's name
+ * (companies RLS leaves a deleted company out), each for the ids read under
+ * RLS.
  */
 import { z } from 'zod'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { resolvePersonNames } from '@/lib/attribution/person-names'
+import { effectiveOrgNumber } from '@/lib/company/org-number'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
@@ -23,6 +28,7 @@ import {
   KYC_RISK_LEVELS,
   KYC_TEXT_MAX_LENGTH,
   type ClientKycView,
+  type FormerKycClient,
   type KycBeneficialOwners,
   type KycIdentityMethod,
   type KycRecord,
@@ -121,12 +127,16 @@ export interface KycScope {
  * One client's kundkännedom: every record of the team for it, newest first,
  * each with the beneficial owner assessment it links to and its author's
  * name, and the company's latest assessment now (what a new record links to).
- * A failed read throws.
+ * For a former client (`former`) the latest assessment is not read: it takes
+ * no new record, and the caller reads only the assessments its records link
+ * to, so the newest of those is no answer to what the company has now. A
+ * failed read throws.
  */
 export async function loadClientKyc(
   supabase: SupabaseClient,
   service: Pick<SupabaseClient, 'from'>,
   scope: KycScope,
+  { former = false }: { former?: boolean } = {},
 ): Promise<ClientKycView> {
   const [rows, latest, writable] = await Promise.all([
     fetchAllRows<KycRow>(({ from, to }) =>
@@ -139,14 +149,16 @@ export async function loadClientKyc(
         .order('id', { ascending: false })
         .range(from, to),
     ),
-    supabase
-      .from('beneficial_owner_assessments')
-      .select(ASSESSMENT_COLUMNS)
-      .eq('company_id', scope.companyId)
-      .order('assessed_on', { ascending: false })
-      .order('created_at', { ascending: false })
-      .order('id', { ascending: false })
-      .limit(1),
+    former
+      ? { data: [], error: null }
+      : supabase
+          .from('beneficial_owner_assessments')
+          .select(ASSESSMENT_COLUMNS)
+          .eq('company_id', scope.companyId)
+          .order('assessed_on', { ascending: false })
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: false })
+          .limit(1),
     // The table's own write rule (a viewer of the client reads but writes none), asked rather than restated.
     supabase.rpc('byra_task_clients', { p_for_write: true }).eq('team_id', scope.teamId).eq('company_id', scope.companyId),
   ])
@@ -215,6 +227,108 @@ export async function loadLatestKycByCompany(
     latest[row.company_id] = { created_at: row.created_at, made_on: madeOn(row.created_at), risk_level: row.risk_level, pep: row.pep }
   }
   return latest
+}
+
+const FORMER_RECORD_COLUMNS = 'id, company_id, risk_level, pep, created_at, companies(id)'
+
+/**
+ * The team's records of companies that are no longer its live clients, on
+ * the caller's session: the company embed, kept only while the company is on
+ * the team and not deleted, is null (PostgREST's anti-join on the embed).
+ * companies RLS leaves a deleted company out, so its embed is null as well.
+ * Only the team's owners and admins reach such a record
+ * (byra_client_kyc_select_team_admin, 20261207150000).
+ */
+function formerClientRecords(supabase: SupabaseClient, teamId: string) {
+  return supabase
+    .from('byra_client_kyc')
+    .select(FORMER_RECORD_COLUMNS)
+    .eq('team_id', teamId)
+    .eq('companies.team_id', teamId)
+    .is('companies.archived_at', null)
+    .is('companies', null)
+}
+
+/**
+ * Whether the team has a record of a former client, for the link to Tidigare
+ * klienter: one row at most, on the caller's session. A failed read throws.
+ */
+export async function hasFormerKycClients(supabase: SupabaseClient, teamId: string): Promise<boolean> {
+  const { data, error } = await formerClientRecords(supabase, teamId).limit(1)
+  if (error) throw new Error(`byra_client_kyc read failed: ${error.message}`)
+  return Array.isArray(data) && data.length > 0
+}
+
+interface FormerCompanyRow {
+  id: string
+  name: string
+  org_number: string | null
+  team_id: string | null
+  archived_at: string | null
+}
+
+interface FormerSettingsRow {
+  company_id: string
+  company_name: string | null
+  org_number: string | null
+}
+
+/**
+ * The companies the team made kundkännedom of that are no longer its live
+ * clients, by name, for Tidigare klienter: moved off the team, or deleted by
+ * their owner. The records are read on the person's own session
+ * (formerClientRecords), where only the team's owners and admins reach a
+ * former client's records; a plain member's list is empty. The names and how
+ * each relationship ended come from the service role, for the ids read under
+ * RLS. A failed read throws.
+ */
+export async function loadFormerKycClients(
+  supabase: SupabaseClient,
+  service: Pick<SupabaseClient, 'from'>,
+  teamId: string,
+): Promise<FormerKycClient[]> {
+  const rows = await fetchAllRows<Pick<KycRow, 'id' | 'company_id' | 'risk_level' | 'pep' | 'created_at'>>(({ from, to }) =>
+    formerClientRecords(supabase, teamId)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .range(from, to),
+  )
+  // Newest first: a company's first row is its record in force.
+  const latest = new Map<string, KycSummary>()
+  for (const row of rows) {
+    if (latest.has(row.company_id)) continue
+    latest.set(row.company_id, { created_at: row.created_at, made_on: madeOn(row.created_at), risk_level: row.risk_level, pep: row.pep })
+  }
+  if (latest.size === 0) return []
+
+  const ids = [...latest.keys()]
+  const [companies, settings] = await Promise.all([
+    readInSlices<FormerCompanyRow>(ids, (slice) => service.from('companies').select('id, name, org_number, team_id, archived_at').in('id', slice)),
+    readInSlices<FormerSettingsRow>(ids, (slice) =>
+      service.from('company_settings').select('company_id, company_name, org_number').in('company_id', slice),
+    ),
+  ])
+  if (companies.error) throw new Error(`companies read failed: ${companies.error.message}`)
+  if (settings.error) throw new Error(`company_settings read failed: ${settings.error.message}`)
+  const settingsByCompany = new Map(settings.data.map((s) => [s.company_id, s]))
+
+  const former: FormerKycClient[] = []
+  for (const company of companies.data) {
+    const kyc = latest.get(company.id)
+    // A live client the caller cannot see (no membership) reads as former above: it is not one.
+    if (!kyc || (company.team_id === teamId && company.archived_at === null)) continue
+    // A company that left the team ended the relationship then, whatever its owner did with it later.
+    const left = company.team_id !== teamId
+    const own = settingsByCompany.get(company.id)
+    former.push({
+      companyId: company.id,
+      name: own?.company_name || company.name,
+      orgNumber: effectiveOrgNumber(own?.org_number, company.org_number),
+      ended: left || !company.archived_at ? { kind: 'left' } : { kind: 'deleted', on: todayIsoStockholm(new Date(company.archived_at)) },
+      kyc,
+    })
+  }
+  return former.sort((a, b) => a.name.localeCompare(b.name, 'sv'))
 }
 
 export type KycWriteResult =
