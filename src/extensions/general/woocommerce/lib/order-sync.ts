@@ -441,8 +441,13 @@ export function orderCountryOf(
   })
 }
 
-/** WooCommerce's pickup methods: the legacy shipping method and the checkout block's. */
-const PICKUP_METHOD_IDS: readonly string[] = ['local_pickup', 'pickup_location']
+/**
+ * WooCommerce's pickup methods: the two core itself treats as local pickup
+ * and taxes at the shop's base address (filter woocommerce_local_pickup_methods:
+ * legacy_local_pickup, the method from before shipping zones that a store
+ * which enabled it still offers, and local_pickup), and the checkout block's.
+ */
+const PICKUP_METHOD_IDS: readonly string[] = ['legacy_local_pickup', 'local_pickup', 'pickup_location']
 
 function isPickupMethod(methodId: unknown): boolean {
   return typeof methodId === 'string' && PICKUP_METHOD_IDS.includes(methodId.trim().toLowerCase())
