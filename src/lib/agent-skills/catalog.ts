@@ -3,6 +3,7 @@ import { loadAtomsAsSkills, loadReferenceById } from './atoms'
 import { loadCompanySkillRows, ownSkill, type CompanySkillRow } from './company-skills'
 import { workflowSkills } from './workflows'
 import { chosenKnowledge, isActiveKnowledge } from './knowledge-list'
+import { loadProfileKnowledge } from './profile-knowledge'
 import { communityPageUrl } from './community-repo'
 import { kvittojaktenSkills } from './workflows/kvittojakten'
 import type { Skill } from './types'
@@ -30,15 +31,12 @@ export interface CatalogOptions {
 }
 
 export async function loadSkillCatalog(supabase: SupabaseClient, companyId: string, options: CatalogOptions = {}): Promise<CatalogSkill[]> {
-  const [atoms, rows, profileResult] = await Promise.all([
-    loadAtomsAsSkills(supabase), loadCompanySkillRows(supabase, companyId),
-    supabase.from('agent_profiles').select('vertical_atoms, modifier_atoms').eq('company_id', companyId).maybeSingle(),
+  const [atoms, rows, profile] = await Promise.all([
+    loadAtomsAsSkills(supabase), loadCompanySkillRows(supabase, companyId), loadProfileKnowledge(supabase, companyId),
   ])
-  if (profileResult.error) throw profileResult.error
   const creators = options.creators
     ? await resolveCreators(options.creators, rows.flatMap((row) => row.atom_id ? [] : [row.created_by]))
     : undefined
-  const profile = profileResult.data
   const chosen = chosenKnowledge(profile, rows)
   return [
     ...[...workflowSkills, ...atoms].map((skill): CatalogSkill => {
