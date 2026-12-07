@@ -48,7 +48,7 @@ import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/accou
 import { SE_BAS_2025_ROLE_ACCOUNTS } from '@/lib/bookkeeping/account-roles/se-bas'
 import { fetchLinesByEntryIds } from '@/lib/bookkeeping/entry-lines'
 import { SE_ENSKILD_FIRMA } from '@/lib/company/forms/se-enskild-firma'
-import { accountClass } from '@/lib/invariants/account-number'
+import { isAccountNumber } from '@/lib/invariants/account-number'
 import { loadPaidAtIssueProviderAccounts } from '@/lib/invoices/paid-at-issue-accounts'
 import { createLogger } from '@/lib/logger'
 import { oreSettlementResidual } from '@/lib/bookkeeping/ore-rounding'
@@ -105,21 +105,32 @@ export const CARD_ACQUIRER_RECEIVABLE_ACCOUNTS: readonly string[] = [
 ].filter((account): account is string => !!account)
 
 /**
+ * The BAS groups a claim on a payment provider is kept in: 168x, where BAS
+ * 2026 has 1686 and a company opens its own account per provider, and 158x,
+ * 1580's group in a ledger kept on BAS 2025 (swedish-daily-bookkeeping,
+ * payment-providers §2: one balance per provider, on 1686 or the company's
+ * own 168x accounts). card_acquirer_receivable_accounts(company) names the
+ * same two groups in SQL.
+ */
+const PROVIDER_CLAIM_GROUPS: readonly string[] = ['158', '168']
+
+/**
  * Whether an account a webshop store books a payment method to
  * (webshop_store_settings.payment_method_account_map, as
  * loadPaidAtIssueProviderAccounts reads it for the kontantfaktura) is the
- * company's own claim on that payment provider: a four-digit BAS class 1
- * account outside 19xx and 151x. A store's 19xx account is liquid funds,
- * which settle on their own. A 151x account is kundfordringar: its credit
- * clears an invoice's receivable (voucherBooksSale) and its debit is a claim
- * on the customer, not a payment, while the claim on a provider is no
- * kundfordran and keeps one balance per provider on 1686 or the company's own
- * 168x accounts (swedish-daily-bookkeeping, payment-providers §2).
+ * company's own claim on that payment provider: a four-digit account in 158x
+ * or 168x (PROVIDER_CLAIM_GROUPS). Every other account a store may name is
+ * not: 19xx is liquid funds, which settle on their own; 151x is
+ * kundfordringar, whose credit clears an invoice's receivable
+ * (voucherBooksSale) and whose debit is a claim on the customer, not a
+ * payment, while the claim on a provider is no kundfordran; and the rest of
+ * class 1 (skattekonto 1630, momsfordran 1650, 138x) holds no provider's
+ * money.
  */
 export function isStoreProviderClaimAccount(accountNumber: string | null | undefined): accountNumber is string {
-  if (!accountNumber || accountClass(accountNumber) !== 1) return false
-  return !accountNumber.startsWith(BANK_DEBIT_SIDE.accountPrefix) &&
-    !accountNumber.startsWith(AR_CREDIT_SIDE.accountPrefix)
+  if (!accountNumber || !isAccountNumber(accountNumber)) return false
+  const account: string = accountNumber
+  return PROVIDER_CLAIM_GROUPS.some((group) => account.startsWith(group))
 }
 
 /**

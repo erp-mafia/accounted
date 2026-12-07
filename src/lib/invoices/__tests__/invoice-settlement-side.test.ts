@@ -85,17 +85,25 @@ describe('settlesOnAccount (the TypeScript twin of invoice_settlement_line)', ()
 
 describe('the company\'s own claim on a payment provider (a webshop store\'s account)', () => {
   it.each([
+    // 168x: 1686 and the company's own account per provider.
     ['1687', true],
     ['1680', true],
     ['1681', true],
-    ['1385', true],
-    // Already 1686 / 1580: a claim either way.
     ['1686', true],
+    // 158x: 1580's group in a BAS 2025 ledger.
+    ['1580', true],
+    ['1581', true],
+    ['1589', true],
     // Liquid funds settle on their own; kundfordringar is the customer's.
     ['1930', false],
     ['1999', false],
     ['1510', false],
     ['1517', false],
+    // The rest of class 1 holds no provider's money.
+    ['1630', false],
+    ['1650', false],
+    ['1385', false],
+    ['1690', false],
     // Not class 1, or not a BAS account number.
     ['2013', false],
     ['3001', false],
@@ -108,7 +116,7 @@ describe('the company\'s own claim on a payment provider (a webshop store\'s acc
 
   it('adds the store accounts that are claims to 1686 and 1580, once each', () => {
     expect(cardAcquirerReceivableAccounts([])).toEqual(['1686', '1580'])
-    expect(cardAcquirerReceivableAccounts(['1517', '1580', '1680', '1687', '1930'])).toEqual(['1686', '1580', '1680', '1687'])
+    expect(cardAcquirerReceivableAccounts(['1517', '1580', '1581', '1630', '1650', '1680', '1687', '1930'])).toEqual(['1686', '1580', '1581', '1680', '1687'])
     expect(cardAcquirerReceivableAccounts(['1687', '1687'])).toEqual(['1686', '1580', '1687'])
   })
 

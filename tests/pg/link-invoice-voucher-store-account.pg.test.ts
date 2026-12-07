@@ -12,13 +12,14 @@
  *
  * What only real Postgres can prove here:
  *   - card_acquirer_receivable_accounts(company) reads the company's stores:
- *     book-mode class 1 accounts outside 19xx and 151x join 1686 / 1580, in
- *     the order and with the filter of its TypeScript twin
+ *     book-mode accounts in 158x and 168x join 1686 / 1580, in the order and
+ *     with the filter of its TypeScript twin
  *     (cardAcquirerReceivableAccounts); another company's stores never join,
  *     also through RLS for a user of another company;
- *   - a card sale on a store-mapped account links and books nothing; an
- *     account no store of the company maps is still refused, and so is a
- *     151x store account;
+ *   - a card sale on a store-mapped account links and books nothing, also
+ *     when an authenticated member calls the RPC (the definer context reads
+ *     the stores); an account no store of the company maps is still refused,
+ *     and so is a store's 151x or 1630 account;
  *   - the double-count guard holds for the store-mapped account: its payout
  *     alone, and the sale and its payout in one verifikat, are no payment;
  *   - the three-argument invoice_settlement_line() and
@@ -135,6 +136,7 @@ async function storeCompany(): Promise<CashCompany> {
     klarna: bookTo('1687'),
     swish: bookTo('1930'),
     kort: bookTo('1517'),
+    skatt: bookTo('1630'),
     faktura: { mode: 'invoice' },
   })
   return company
@@ -149,18 +151,18 @@ describe('card_acquirer_receivable_accounts', () => {
   })
 
   it('adds the claim accounts the company\'s stores book to, as its TypeScript twin filters them', async () => {
-    const mapped = ['1680', '1681', '1687', '1689', '1517', '1510', '1513', '1930', '1999', '2013', '2018', '3001', '1686', '1580', '168', '16870', '1x87']
+    const mapped = ['1680', '1681', '1687', '1689', '1690', '1517', '1510', '1513', '1630', '1650', '1930', '1999', '2013', '2018', '3001', '1686', '1580', '168', '16870', '1x87']
     const company = await seedCashCompany('cash')
     await mapStore(company, Object.fromEntries(mapped.map((account, i) => [`method-${i}`, bookTo(account)])))
     // A second store of the same company repeats one account and adds one.
-    await mapStore(company, { klarna: bookTo('1687'), paypal: bookTo('1385'), faktura: { mode: 'invoice' } })
+    await mapStore(company, { klarna: bookTo('1687'), paypal: bookTo('1581'), faktura: { mode: 'invoice' } })
 
     const sql = await claimAccounts(company.companyId)
 
     // loadPaidAtIssueProviderAccounts hands the twin every book-mode account, sorted, once each.
-    const storeAccounts = [...new Set([...mapped, '1385'])].sort()
+    const storeAccounts = [...new Set([...mapped, '1581'])].sort()
     expect(sql).toEqual(cardAcquirerReceivableAccounts(storeAccounts))
-    expect(sql).toEqual(['1686', '1580', '1385', '1680', '1681', '1687', '1689'])
+    expect(sql).toEqual(['1686', '1580', '1581', '1680', '1681', '1687', '1689'])
   })
 
   it('reads no other company\'s stores, and a company without stores has 1686 and 1580', async () => {
@@ -206,6 +208,23 @@ describe('link_invoice_to_voucher: a kontantmetod sale on a store\'s own claim a
     expect(await paymentRows(invoiceId)).toEqual([{ journal_entry_id: voucherId, payment_date: '2026-11-20' }])
   })
 
+  it('links the same sale when an authenticated member calls the RPC: the definer context reads the stores', async () => {
+    const company = await storeCompany()
+    const invoiceId = await insertCustomerInvoice(company, { subtotal: 1000, vat: 250 })
+    const voucherId = await voucher(company, cardSale('1687'))
+
+    // withUserContext rolls its transaction back, so the result is read inside it.
+    await withUserContext(company.userId, async (client) => {
+      const { rows } = await client.query<{ result: LinkResult }>(
+        `SELECT public.link_invoice_to_voucher(
+           p_invoice_id => $1, p_journal_entry_id => $2, p_user_id => $3, p_company_id => $4) AS result`,
+        [invoiceId, voucherId, company.userId, company.companyId],
+      )
+      expect(rows[0].result).toMatchObject({ ok: true, invoice_status: 'paid', payment_date: '2026-11-20' })
+      expect(Number(rows[0].result.payment_amount)).toBe(1250)
+    })
+  })
+
   it('still refuses an account no store of the company maps', async () => {
     const company = await storeCompany()
     // Another company's store maps 1688: it does not count here.
@@ -224,6 +243,15 @@ describe('link_invoice_to_voucher: a kontantmetod sale on a store\'s own claim a
     const voucherId = await voucher(company, cardSale('1517'))
 
     expect(await link(company, invoiceId, voucherId)).toMatchObject({ ok: false, code: 'LINK_VOUCHER_NO_AR_CREDIT' })
+  })
+
+  it('still refuses a sale debited to a store\'s 1630 account: the skattekonto holds no provider\'s money', async () => {
+    const company = await storeCompany()
+    const invoiceId = await insertCustomerInvoice(company, { subtotal: 1000, vat: 250 })
+    const voucherId = await voucher(company, cardSale('1630'))
+
+    expect(await link(company, invoiceId, voucherId)).toMatchObject({ ok: false, code: 'LINK_VOUCHER_NO_AR_CREDIT' })
+    expect(await paymentRows(invoiceId)).toEqual([])
   })
 
   it('refuses the provider\'s payout from the store-mapped account as the payment', async () => {

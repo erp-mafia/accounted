@@ -21,11 +21,16 @@
 -- THE RULE NOW: card_acquirer_receivable_accounts(company) is the company's
 -- claim on a card acquirer: 1686 and 1580 (card_acquirer_receivable_accounts(),
 -- the one place SQL names them), and every account its webshop stores book a
--- payment method to that is a four-digit BAS class 1 account outside 19xx and
--- 151x. A store's 19xx account is liquid funds and settles on its own; a 151x
+-- payment method to that is a four-digit account in 158x or 168x, the groups
+-- a claim on a provider is kept in (168x in BAS 2026, where 1686 sits and a
+-- company opens its own account per provider; 158x, 1580's group in a BAS
+-- 2025 ledger; payment-providers §2). No other account a store may name is a
+-- claim: a 19xx account is liquid funds and settles on its own; a 151x
 -- account is kundfordringar, whose credit already reads as the invoice's
 -- receivable cleared and whose debit is a claim on the customer, not a
--- payment (the claim on a provider is no kundfordran, payment-providers §2).
+-- payment (the claim on a provider is no kundfordran, payment-providers §2);
+-- the rest of class 1 (skattekonto 1630, momsfordran 1650, 138x) holds no
+-- provider's money.
 -- link_invoice_to_voucher reads that set once and hands it to the
 -- three-argument invoice_settlement_line() and invoice_voucher_books_sale().
 -- The same guard as for 1686 / 1580 holds for every account in it: a
@@ -89,9 +94,8 @@ AS $$
      WHERE s.company_id = p_company_id
        AND m.value ->> 'mode' = 'book'
        AND jsonb_typeof(m.value -> 'account') = 'string'
-       AND m.value ->> 'account' ~ '^1[0-9]{3}$'
-       AND m.value ->> 'account' NOT LIKE '19%'
-       AND m.value ->> 'account' NOT LIKE '151%'
+       -- 158x or 168x: the TypeScript twin is isStoreProviderClaimAccount.
+       AND m.value ->> 'account' ~ '^(158|168)[0-9]$'
        AND NOT (m.value ->> 'account' = ANY (public.card_acquirer_receivable_accounts()))
      ORDER BY 1
   )
@@ -101,7 +105,7 @@ REVOKE ALL ON FUNCTION public.card_acquirer_receivable_accounts(uuid) FROM PUBLI
 GRANT EXECUTE ON FUNCTION public.card_acquirer_receivable_accounts(uuid) TO authenticated, service_role;
 
 COMMENT ON FUNCTION public.card_acquirer_receivable_accounts(uuid) IS
-  'One company''s claim on a card acquirer or payment provider: 1686 and 1580, then every account its webshop stores book a payment method to (webshop_store_settings.payment_method_account_map, mode book) that is a four-digit BAS class 1 account outside 19xx (liquid funds, which settle on their own) and 151x (kundfordringar), sorted, once each (20261207121000). Read by link_invoice_to_voucher on the bank_debit side; the TypeScript twin is cardAcquirerReceivableAccounts (lib/invoices/invoice-settlement-side.ts).';
+  'One company''s claim on a card acquirer or payment provider: 1686 and 1580, then every account its webshop stores book a payment method to (webshop_store_settings.payment_method_account_map, mode book) that is a four-digit account in 158x or 168x, the groups a claim on a provider is kept in (never 19xx liquid funds, 151x kundfordringar or any other class 1 account), sorted, once each (20261207121000). Read by link_invoice_to_voucher on the bank_debit side; the TypeScript twin is cardAcquirerReceivableAccounts (lib/invoices/invoice-settlement-side.ts).';
 
 CREATE OR REPLACE FUNCTION public.invoice_settlement_line(
   p_settlement_side text,
