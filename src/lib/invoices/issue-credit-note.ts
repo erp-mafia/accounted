@@ -366,7 +366,7 @@ export async function settleOriginalAfterPartialCredit(
   )
   const settled = row.status === 'partially_paid' && open === 0
   const changed = settled || !equalOre(Number(row.remaining_amount ?? 0), open)
-  const { data, error } = await supabase
+  const write = supabase
     .from('invoices')
     .update({
       remaining_amount: roundOre(open),
@@ -374,9 +374,12 @@ export async function settleOriginalAfterPartialCredit(
     })
     .eq('id', originalInvoiceId)
     .eq('company_id', companyId)
-    .eq('paid_amount', row.paid_amount ?? 0)
     .in('status', [...ORIGINAL_STATUSES_A_CREDIT_SETTLES, 'partially_paid'])
-    .select('id')
+  // paid_amount has no default: an invoice nobody has paid can still carry
+  // NULL, which paid_amount = 0 never matches. Compare it as it was read.
+  const { data, error } = await (
+    row.paid_amount == null ? write.is('paid_amount', null) : write.eq('paid_amount', row.paid_amount)
+  ).select('id')
   return { moved: !error && !!data && data.length > 0, changed, error: error ?? null }
 }
 
