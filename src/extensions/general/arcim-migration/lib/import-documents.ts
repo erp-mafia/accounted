@@ -182,7 +182,12 @@ import { createLogger } from '@/lib/logger'
 import { linkBasisColumns } from '@/lib/links/stamp'
 import { recordDocumentArrival } from '@/lib/intake/arrivals'
 import { refusedByCompanyContext } from '@/lib/company/company-context-refusal'
-import { continuationCursor, type DocumentImportRunSummary } from './document-import-run'
+import {
+  continuationCursor,
+  MAX_FAILED_SAMPLES,
+  type DocumentImportRunSummary,
+  type FailedUnderlagSample,
+} from './document-import-run'
 import {
   COPY_REFUSAL_RETRY_AFTER_MS,
   copyRefusalCauses,
@@ -331,6 +336,13 @@ export interface ImportDocumentsResult {
   dryRun: boolean
   /** A few unmatched voucher labels, to aid diagnosis without dumping all. */
   unmatchedSamples: { uploadId: string; voucher: string; date: string; reason: UnmatchedReason }[]
+  /**
+   * The files behind `failed`, up to MAX_FAILED_SAMPLES per call, so the page
+   * can say which verifikat or invoice is still missing its file. A count
+   * alone left a byrå unable to find the few among thousands of verifikat
+   * without underlag, and so unable to tell that the move was complete.
+   */
+  failedSamples: FailedUnderlagSample[]
   /** Provider attachments linked to a voucher in total (all calls). */
   total: number
   /** True when the time budget ran out before the end of the list. */
@@ -1095,6 +1107,7 @@ export async function importProviderDocuments(
     lockedPeriods: [],
     dryRun,
     unmatchedSamples: [],
+    failedSamples: [],
     total: 0,
     partial: false,
     nextCursor: null,
@@ -1301,6 +1314,19 @@ export async function importProviderDocuments(
       result.unmatchedSamples.push({ uploadId, voucher, date, reason })
     }
   }
+  // Every file counted failed is also named (up to MAX_FAILED_SAMPLES), with
+  // the date of the verifikat it was meant for when that is known.
+  const recordFailed = (
+    uploadId: string,
+    kind: FailedUnderlagSample['kind'],
+    label: string,
+    journalEntryId: string | null,
+  ) => {
+    result.failed++
+    if (result.failedSamples.length >= MAX_FAILED_SAMPLES) return
+    const date = journalEntryId ? (entryDateById.get(journalEntryId) ?? '').slice(0, 10) : ''
+    result.failedSamples.push({ uploadId, kind, label, date, journalEntryId })
+  }
 
   // Scopes Fortnox refused for supplier-invoice files in this call: the rest
   // of those files are not tried again (each would be refused the same way),
@@ -1402,8 +1428,14 @@ export async function importProviderDocuments(
    * the answers (below the sweep); an error per invoice per run said nothing
    * new 297 times in two days.
    */
-  const copyFailed = async (copy: CustomerInvoiceCopy, error: unknown, what: string, uploadId: string) => {
-    result.failed++
+  const copyFailed = async (
+    copy: CustomerInvoiceCopy,
+    error: unknown,
+    what: string,
+    uploadId: string,
+    journalEntryId: string | null,
+  ) => {
+    recordFailed(uploadId, 'customer_invoice', copy.documentNumber, journalEntryId)
     copyCounts.failed++
     const refused = permanentCopyRefusal(error, now())
     if (!refused) {
@@ -1514,7 +1546,12 @@ export async function importProviderDocuments(
     if (customerInvoiceCopiesRefused) return
     // Fortnox refused this very invoice lately: counted, not asked again.
     if (knownCopyRefusals.has(copy.documentNumber)) {
-      result.failed++
+      recordFailed(
+        attachment.id,
+        'customer_invoice',
+        copy.documentNumber,
+        copy.journalEntryId && liveEntryIds.has(copy.journalEntryId) ? copy.journalEntryId : null,
+      )
       copyCounts.failed++
       copyCounts.refused++
       return
@@ -1545,7 +1582,7 @@ export async function importProviderDocuments(
           refuseCustomerInvoiceCopies(error)
           return
         }
-        await copyFailed(copy, error, 'failed to read a customer invoice voucher', attachment.id)
+        await copyFailed(copy, error, 'failed to read a customer invoice voucher', attachment.id, null)
         return
       }
       const resolution = ref
@@ -1671,7 +1708,7 @@ export async function importProviderDocuments(
         refuseCustomerInvoiceCopies(error)
         return
       }
-      await copyFailed(copy, error, 'failed to import a customer invoice copy', attachment.id)
+      await copyFailed(copy, error, 'failed to import a customer invoice copy', attachment.id, journalEntryId)
     }
   }
 
@@ -1758,7 +1795,7 @@ export async function importProviderDocuments(
           refuseSupplierInvoiceScope('supplierinvoice', error)
           continue
         }
-        result.failed++
+        recordFailed(attachment.id, 'supplier_invoice', attachment.supplierInvoiceNumber ?? '', null)
         log.error('failed to resolve a supplier invoice voucher', error as Error, {
           uploadId: attachment.id,
         })
@@ -1904,7 +1941,7 @@ export async function importProviderDocuments(
         throw new FortnoxDocumentScopesRequiredError(error)
       }
 
-      result.failed++
+      recordFailed(attachment.id, 'voucher', `${target.series}${target.number}`, journalEntryId)
       log.error('failed to import a receipt', error as Error, {
         uploadId: attachment.id,
         voucher: `${target.series}${target.number}`,

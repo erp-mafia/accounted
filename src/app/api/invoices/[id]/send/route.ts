@@ -520,9 +520,12 @@ export const POST = withRouteContext(
           // dimension it requires, or the archived value).
           return errorResponse(issued.bookingError, opLog, { requestId })
         }
+        // An invoice date without an open fiscal year names the date and
+        // what to do (invoiceDatePeriodRefusal).
         return errorResponseFromCode(issued.errorCode, opLog, {
           requestId,
-          ...(issued.reason ? { details: { reason: issued.reason } } : {}),
+          ...(issued.details ? { details: issued.details } : issued.reason ? { details: { reason: issued.reason } } : {}),
+          ...(issued.messageSv ? { messageSv: issued.messageSv, messageEn: issued.messageEn } : {}),
         })
       }
       issuedJournalEntryId = issued.journalEntryId

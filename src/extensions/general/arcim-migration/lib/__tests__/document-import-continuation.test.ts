@@ -81,6 +81,7 @@ function slice(overrides: Partial<ImportDocumentsResult> = {}): ImportDocumentsR
     lockedPeriods: [],
     dryRun: false,
     unmatchedSamples: [],
+    failedSamples: [],
     total: 17219,
     partial: true,
     nextCursor: 'file-7740',

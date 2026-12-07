@@ -31,6 +31,7 @@ import {
 } from '../arcim-document-import-flow'
 import {
   foldDocumentImportSlice,
+  MAX_FAILED_SAMPLES,
   type DocumentImportRunStatus,
 } from '@/extensions/general/arcim-migration/lib/document-import-run'
 import { guardStore } from '@/lib/company/tab-guard'
@@ -49,6 +50,7 @@ function result(
     lockedPeriods: [],
     dryRun: true,
     unmatchedSamples: [],
+    failedSamples: [],
     total: 7,
     partial: false,
     nextCursor: null,
@@ -319,6 +321,24 @@ describe('document import endpoint request', () => {
     )
   })
 
+  it('keeps the well-formed failed files of an answer, and none from a server older than them', async () => {
+    const named = { uploadId: 'f-1', kind: 'voucher', label: 'A12', date: '2021-03-01', journalEntryId: 'je-1' }
+    const answer = (failedSamples: unknown) => vi.fn().mockResolvedValue(
+      jsonResponse({ success: true, result: { ...result({ failed: 2 }), failedSamples } }),
+    )
+
+    const kept = await requestArcimDocumentImport('consent-1', false, answer([named, { ...named, kind: 'other' }]))
+    expect(kept.failedSamples).toEqual([named])
+
+    const { failedSamples: _failedSamples, ...older } = result({ failed: 2 })
+    const fromOlder = await requestArcimDocumentImport(
+      'consent-1',
+      false,
+      vi.fn().mockResolvedValue(jsonResponse({ success: true, result: older })),
+    )
+    expect(fromOlder.failedSamples).toEqual([])
+  })
+
   it('rejects a success payload without unmatched samples', async () => {
     const invalid = result()
     const { unmatchedSamples: _unmatchedSamples, ...withoutSamples } = invalid
@@ -508,6 +528,22 @@ describe('resumable import (one server slice per call)', () => {
       nextCursor: 'file-37',
     })
     expect(merged.unmatchedSamples).toHaveLength(2)
+  })
+
+  it('names the failed files of every slice, up to the cap', () => {
+    const failedFile = (i: number) => ({
+      uploadId: `f-${i}`, kind: 'voucher' as const, label: `A${i}`, date: '2026-01-01', journalEntryId: `je-${i}`,
+    })
+    const merged = mergeArcimDocumentImportResults(
+      result({ failed: 1, failedSamples: [failedFile(1)] }),
+      result({ failed: MAX_FAILED_SAMPLES, failedSamples: Array.from({ length: MAX_FAILED_SAMPLES }, (_, i) => failedFile(i + 2)) }),
+    )
+
+    expect(merged.failed).toBe(MAX_FAILED_SAMPLES + 1)
+    expect(merged.failedSamples).toHaveLength(MAX_FAILED_SAMPLES)
+    expect(merged.failedSamples?.[0]).toEqual(failedFile(1))
+    // A server older than the names sends none.
+    expect(mergeArcimDocumentImportResults(result({ failedSamples: undefined }), result({ failedSamples: undefined })).failedSamples).toEqual([])
   })
 
   it('sums customer-invoice PDF counters across slices', () => {
@@ -914,8 +950,19 @@ describe('the latest run under its connection (crm#1410)', () => {
       locked: 5,
       lockedYears: '2020/2021',
       failed: 0,
+      // A summary stored before the names were kept names none.
+      failedSamples: [],
       unreachable: [],
     })
+  })
+
+  it('names the files that could not be fetched, as the run kept them', () => {
+    const failedSamples = [
+      { uploadId: 'f-1', kind: 'voucher' as const, label: 'A12', date: '2021-03-01', journalEntryId: 'je-1' },
+      { uploadId: 'f-2', kind: 'customer_invoice' as const, label: '1001', date: '', journalEntryId: null },
+    ]
+
+    expect(documentImportRunNote({ ...run, failed: 2, failedSamples })).toMatchObject({ failed: 2, failedSamples })
   })
 
   it('names each source the provider held back once, whatever scopes it refused', () => {
@@ -1054,6 +1101,7 @@ describe('a run the server kept, after a reload (crm#1581)', () => {
     const slice = {
       ...result({ dryRun: false, scanned: 7000, linked: 7000, unmatched: 0, total: 17219, partial: true, nextCursor: 'file-09740' }),
       unmatchedSamples: [],
+      failedSamples: [],
       unreachableSources: [],
     }
 

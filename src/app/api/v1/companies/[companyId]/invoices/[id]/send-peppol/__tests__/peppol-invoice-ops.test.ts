@@ -771,7 +771,12 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/send-peppol', () => {
     }))
     const res = await send()
     expect(res.status).toBe(422)
-    expect((await res.json()).error.code).toBe('PEPPOL_FISCAL_PERIOD_MISSING')
+    const body = await res.json()
+    expect(body.error.code).toBe('PEPPOL_FISCAL_PERIOD_MISSING')
+    // The date and the way on, in both languages, as every send door says it.
+    expect(body.error.message).toContain('fakturadatumet 2026-08-13')
+    expect(body.error.message).toContain('Inställningar → Bokföring → Räkenskapsår')
+    expect(body.error.message_en).toContain('the invoice date 2026-08-13')
     expect(transport.lookupRecipient).not.toHaveBeenCalled()
   })
 })
