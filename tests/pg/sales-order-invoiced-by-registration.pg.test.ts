@@ -395,6 +395,9 @@ describe('a registration linked to a kundorder', () => {
       // b's guard cannot see a's link yet; its refresh waits on the order
       // row a holds and then reads the link a committed.
       waiting = insertInvoiceItem(draft, 2, s.itemIds[0]!, b)
+      // Handled from the start: the refusal can arrive while COMMIT is still
+      // being awaited, before the expectation below attaches to it.
+      waiting.catch(() => undefined)
       expect(await waitsOnLock(rows[0]!.pid)).toBe(true)
       await a.query('COMMIT')
       await expect(waiting).rejects.toThrow(/SALES_ORDER_INVOICED_BY_LINES/)
