@@ -892,6 +892,7 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   gnubok_validate_arsredovisning:              'reports:read',
   gnubok_list_arsredovisning_versions:         'reports:read',
   gnubok_get_arsredovisning_filing_status:     'reports:read',
+  gnubok_get_arsredovisning_files:             'reports:read',
   gnubok_preview_ef_declaration:               'reports:read',
   // The underskottsregister, IL 40 kap. (lib/operations/tax-loss-carryforwards.ts).
   gnubok_list_tax_loss_carryforwards:          'reports:read',

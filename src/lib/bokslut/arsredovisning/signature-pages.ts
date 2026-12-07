@@ -32,7 +32,12 @@ import { ISO_DATE_RE } from '@/lib/invariants'
 
 export type ArsredovisningPdfMode = 'draft' | 'signing' | 'e_signing'
 
-const SIGNING_STATUSES = new Set(['ready_for_signature', 'signed', 'filed', 'registered'])
+/**
+ * A version locked for signature, or signed, filed or registered after it:
+ * the copy the board signs. The PDF renders these as 'signing', and the
+ * årsredovisning file links (download-links.ts) list these versions.
+ */
+export const SIGNING_STATUSES: ReadonlySet<string> = new Set(['ready_for_signature', 'signed', 'filed', 'registered'])
 
 /**
  * The render a stored version gets. The live preview (no version) and draft
