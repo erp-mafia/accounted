@@ -25,8 +25,8 @@
  * shows nothing, rather than guessing a branch.
  */
 
-import { sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import type { AccountingFramework, Company, EntityType } from '@/types'
+import { resolveAccrualAmountSek, type AccrualAmountInput } from '@/lib/bookkeeping/accruals/stated-period'
 import { simplifiedYearEndRegelverk } from '@/lib/company/entity-type'
 import { accrualMateriality } from '@/lib/bokslut/accruals/materiality'
 
@@ -65,45 +65,6 @@ export function accrualThresholdSek(input: {
   }).limitSek
 }
 
-export interface AccrualAmountInput {
-  /** Net line amount, expressed in `currency`. */
-  amount: number
-  /** ISO currency code of `amount`. Missing/empty is treated as SEK. */
-  currency?: string | null
-  /** SEK per one unit of `currency`. Required to convert anything non-SEK. */
-  exchangeRate?: number | null
-}
-
-/**
- * The line amount in SEK, or null when it cannot be determined.
- *
- * Deliberately NOT `resolveSekAmount()` from `@/lib/bookkeeping/currency-utils`:
- * that helper falls back to returning the foreign amount untouched, which is
- * the silent wrong-unit branch this helper exists to avoid.
- */
-export function resolveAccrualAmountSek({
-  amount,
-  currency,
-  exchangeRate,
-}: AccrualAmountInput): number | null {
-  if (typeof amount !== 'number' || !Number.isFinite(amount)) return null
-
-  const code = (currency ?? '').trim().toUpperCase()
-  if (code === '' || code === 'SEK') {
-    return Math.round(amount * 100) / 100
-  }
-
-  if (
-    typeof exchangeRate !== 'number' ||
-    !Number.isFinite(exchangeRate) ||
-    exchangeRate <= 0
-  ) {
-    return null
-  }
-
-  return sekOfForeign(amount, exchangeRate)
-}
-
 /**
  * Whether to show the "below 5 000 kr (7 000 kr) need not be deferred" hint.
  *
@@ -115,18 +76,6 @@ export function shouldShowK2AccrualHint(input: AccrualAmountInput & { thresholdS
   const amountSek = resolveAccrualAmountSek(input)
   if (amountSek === null) return false
   return amountSek > 0 && amountSek < (input.thresholdSek ?? K2_ACCRUAL_THRESHOLD_SEK)
-}
-
-/**
- * Whether a line's periodisering is worth opening on its own (the reading's
- * service period): at or above the ceiling, or of a kronor value not yet
- * known (a foreign line before its rate), which a person then judges. Every
- * line is, without a limit (K3).
- */
-export function accrualWorthOpening(input: AccrualAmountInput & { thresholdSek: number | null }): boolean {
-  if (input.thresholdSek === null) return true
-  const amountSek = resolveAccrualAmountSek(input)
-  return amountSek === null || amountSek >= input.thresholdSek
 }
 
 /**

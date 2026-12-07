@@ -27,7 +27,10 @@
  *     is never a payable of its own, and the refusal says which invoice that is;
  *   - särskild löneskatt only on 741x pension lines and never with
  *     periodisering; periodisering never with reverse charge and only under
- *     faktureringsmetoden;
+ *     faktureringsmetoden. The v1 door (statedPeriodDefault) gives a line
+ *     whose caller sent none of its periodisering fields the one the
+ *     reading's stated period gives it (lib/operations/stated-period-defaults.ts);
+ *     the editor's door and an approval register the lines as they come;
  *   - reverse charge follows createSupplierInvoice's rules, imported from
  *     lib/supplier-invoices/create.ts: a foreign supplier defaults to it,
  *     vat_treatment follows the flag, every line carries rate 0 and the
@@ -76,7 +79,7 @@ import {
 import { defaultVatRateForTreatment, normalizeVatRateToDecimal, treatmentDeductsInputVat } from '@/lib/vat/supplier-invoice-line-checks'
 import { allocateDocumentVat } from '@/lib/vat/document-vat'
 import { rateForStoredRowVat, reverseChargeDeductionShareOf } from '@/lib/bookkeeping/supplier-invoice-registration-lines'
-import { suggestExpenseBalanceAccount } from '@/lib/bookkeeping/accruals/account-suggestions'
+import { isValidBalanceAccount, suggestExpenseBalanceAccount } from '@/lib/bookkeeping/accruals/account-suggestions'
 import { netVat } from '@/lib/bookkeeping/gross-split'
 import { roundOre } from '@/lib/money'
 import { renderChannelContextNotes } from '@/lib/documents/channel-context-notes'
@@ -88,6 +91,13 @@ import {
   createSchedulesForSupplierInvoice,
 } from '@/lib/bookkeeping/accruals/from-invoices'
 import { assertAccruedCostLinesBookable } from '@/lib/bookkeeping/accruals/accrued-cost-guard'
+import { isIsoDateShaped } from '@/lib/invariants/iso-date'
+import {
+  accrualSummary,
+  statedPeriodDefaults,
+  type AccrualSummary,
+  type StatedPeriodSkipReason,
+} from './stated-period-defaults'
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { resolveInboxKind } from '@/lib/documents/inbox-kind'
 import { resolveInboxCreditTarget } from '@/lib/supplier-invoices/credit-target'
@@ -139,10 +149,40 @@ export interface ConvertInboxItemResult {
   items: Array<Record<string, unknown>>
   registration_journal_entry_id: string | null
   inbox_item_id: string
+  /** statedPeriodDefault: what the stated period gave the lines, and what it could not. */
+  stated_period?: StatedPeriodOutcome
+}
+
+/** What statedPeriodDefault applied: the lines it gave a periodisering, and those whose months are closed. */
+export interface StatedPeriodOutcome {
+  accruals: AccrualSummary[]
+  skipped: Array<{ line_number: number; reason: StatedPeriodSkipReason }>
 }
 
 function failed(error: unknown): Failure {
   return { ok: false, code: 'UNKNOWN_ERROR', error }
+}
+
+/** A line's net as the invoice registers it: its amount, else quantity times price. */
+/**
+ * A document's reading (document_attachments.extracted_data), as the item's
+ * read lets it stand in for an item without one of its own (getInboxItem).
+ * Null when it cannot be read: a suggestion never stops a registration.
+ */
+async function documentReading(supabase: OperationContext['supabase'], companyId: string, documentId: string): Promise<unknown> {
+  const { data, error } = await supabase
+    .from('document_attachments')
+    .select('extracted_data')
+    .eq('id', documentId)
+    .eq('company_id', companyId)
+    .maybeSingle()
+  // Unreadable, no period is suggested and the lines book as sent.
+  if (error) return null
+  return (data as { extracted_data?: unknown } | null)?.extracted_data ?? null
+}
+
+function convertLineTotal(line: ConvertInboxItemInput['items'][number]): number {
+  return line.amount != null ? roundOre(line.amount) : roundOre((line.quantity ?? 1) * (line.unit_price ?? 0))
 }
 
 /** A staged conversion as the service takes it, or why it cannot be. */
@@ -152,6 +192,32 @@ export type StagedConversion =
   | { ok: false; code?: string; error?: string }
 
 const finite = (raw: unknown): number | null => (typeof raw === 'number' && Number.isFinite(raw) ? raw : null)
+
+/**
+ * A staged line's periodisering: its three fields when they make one, null
+ * when it carries none, undefined when they do not make one (a stale or
+ * tampered op).
+ */
+function stagedAccrual(
+  item: Record<string, unknown>,
+): { accrual_period_start: string; accrual_period_end: string; accrual_balance_account: string } | null | undefined {
+  const start = item.accrual_period_start
+  const end = item.accrual_period_end
+  const account = item.accrual_balance_account
+  if (start == null && end == null && account == null) return null
+  if (
+    typeof start !== 'string' ||
+    typeof end !== 'string' ||
+    typeof account !== 'string' ||
+    !isIsoDateShaped(start) ||
+    !isIsoDateShaped(end) ||
+    end < start ||
+    !isValidBalanceAccount('expense', account)
+  ) {
+    return undefined
+  }
+  return { accrual_period_start: start, accrual_period_end: end, accrual_balance_account: account }
+}
 
 /**
  * What gnubok_create_supplier_invoice_from_inbox staged, as the input of the
@@ -234,8 +300,18 @@ export function stagedConversion(params: Record<string, unknown>): StagedConvers
         : {}),
       apply_slp: item.apply_slp === true,
       dimensions: item.dimensions,
+      // Periodisering as staged and shown (the underlag's period or the
+      // caller's): two dates and a 17xx or 29xx account, or none.
+      ...(stagedAccrual(item) ?? {}),
     }
   }) as ConvertInboxItemInput['items']
+  if (rawItems.some((item) => stagedAccrual(item) === undefined)) {
+    return {
+      ok: false,
+      code: 'SI_CREATE_INVALID_INPUT',
+      error: 'a staged line carries a periodisering that is not two dates and a 17xx or 29xx account',
+    }
+  }
 
   return {
     ok: true,
@@ -290,6 +366,15 @@ export async function convertInboxItemToSupplierInvoice(
      * the purchase in the reskontra a second time.
      */
     requireOpenItem?: boolean
+    /**
+     * A line that carries none of the periodisering fields (all three
+     * undefined) gets the one the reading's stated period gives it, and the
+     * result says so (stated_period). Set by the v1 door, where an agent
+     * registers on its own; null on a line says none. Never by the editor's
+     * door, where a person removed what the editor suggested, nor by an
+     * approval, whose lines are what was approved.
+     */
+    statedPeriodDefault?: boolean
   } = {},
 ): Promise<OperationOutcome<ConvertInboxItemResult>> {
   const { supabase, companyId, userId, log } = ctx
@@ -379,7 +464,7 @@ export async function convertInboxItemToSupplierInvoice(
   // Periodisering requires faktureringsmetoden, and never rides a reverse
   // charge invoice: the expense line carries the VAT base for rutor 20-32,
   // so moving the net to a 17xx/29xx account would corrupt the momsdeklaration.
-  const hasAccrualItems = body.items.some((line) => line.accrual_period_start && line.accrual_period_end)
+  let hasAccrualItems = body.items.some((line) => line.accrual_period_start && line.accrual_period_end)
   if (hasAccrualItems && reverseCharge) {
     return { ok: false, code: 'SI_CREATE_ACCRUAL_REVERSE_CHARGE' }
   }
@@ -388,7 +473,7 @@ export async function convertInboxItemToSupplierInvoice(
   // an unreadable row used to mean "accrual, VAT-registered".
   const settingsRead = await supabase
     .from('company_settings')
-    .select('accounting_method, defer_invoice_booking, vat_registered')
+    .select('accounting_method, defer_invoice_booking, vat_registered, entity_type')
     .eq('company_id', companyId)
     .single()
   const method = checkAccountingMethod(settingsRead)
@@ -430,9 +515,7 @@ export async function convertInboxItemToSupplierInvoice(
   // that path writes (dimensions among them) cannot be left out here again.
   const pricedItems: ComputedSupplierInvoiceItem[] = body.items.map((line, index) => {
     const vatRate = line.vat_rate ?? defaultVatRateForTreatment(vatTreatment)
-    const lineTotal = line.amount != null
-      ? roundOre(line.amount)
-      : roundOre((line.quantity ?? 1) * (line.unit_price ?? 0))
+    const lineTotal = convertLineTotal(line)
     // A line's own VAT (items[].vat_amount) is kept as given; the others get
     // their share of the document's VAT per rate below.
     const vatAmount = line.vat_amount != null ? roundOre(line.vat_amount) : netVat(lineTotal, vatRate)
@@ -506,7 +589,49 @@ export async function convertInboxItemToSupplierInvoice(
   const sellerVatFold = sellerVatIsCost(settings?.vat_registered, reverseCharge)
     ? foldSellerVatIntoCost(pricedItems)
     : null
-  const items = sellerVatFold ? sellerVatFold.lines : pricedItems
+  const costItems = sellerVatFold ? sellerVatFold.lines : pricedItems
+
+  // The periodisering the stated period gives the lines the caller said
+  // nothing about (statedPeriodDefault): measured on each line's cost as it
+  // books, the seller's VAT in it for a company without avdragsrätt, at the
+  // rate the invoice registers at. The reading the item's read shows: its
+  // own, else its document's (getInboxItem), so the period GET
+  // inbox-items/{id} names (accrual_suggestion) is the one applied.
+  let statedPeriod: StatedPeriodOutcome | undefined
+  let items = costItems
+  if (options.statedPeriodDefault) {
+    const reading = item.extracted_data ?? (item.document_id ? await documentReading(supabase, companyId, item.document_id) : null)
+    const defaults = await statedPeriodDefaults(supabase, companyId, {
+      reading: reading as Parameters<typeof statedPeriodDefaults>[2]['reading'],
+      invoiceDate: body.invoice_date,
+      currency: fx.rate.currency,
+      exchangeRate: fx.rate.exchangeRate,
+      reverseCharge,
+      accountingMethod: method.accountingMethod,
+      entityTypeHint: (settings as { entity_type?: unknown } | null)?.entity_type,
+      lines: body.items.map((line, index) =>
+        line.apply_slp ||
+        line.accrual_period_start !== undefined ||
+        line.accrual_period_end !== undefined ||
+        line.accrual_balance_account !== undefined
+          ? null
+          : { amount: costItems[index].line_total, account: costItems[index].account_number },
+      ),
+    })
+    if (defaults.accruals.some(Boolean) || defaults.skipped.length > 0) {
+      const accrued = costItems.map((line, index) => ({ ...line, ...(defaults.accruals[index] ?? {}) }))
+      items = accrued
+      hasAccrualItems = accrued.some((line) => line.accrual_period_start && line.accrual_period_end)
+      statedPeriod = {
+        accruals: defaults.accruals.flatMap((accrual, index) =>
+          accrual
+            ? [accrualSummary(index, accrued[index], accrual, { currency: fx.rate.currency, exchangeRate: fx.rate.exchangeRate })]
+            : [],
+        ),
+        skipped: defaults.skipped.map((skip) => ({ line_number: skip.index + 1, reason: skip.reason })),
+      }
+    }
+  }
 
   // An upplupen kostnad (29xx line) books its months right after the
   // registration: refuse a month that cannot take its entry before an
@@ -670,6 +795,7 @@ export async function convertInboxItemToSupplierInvoice(
             }
           : {}),
         would_create_registration_journal_entry: booksOnRegistration,
+        ...(statedPeriod ? { stated_period: statedPeriod } : {}),
         ...(registration ? { verifikat: registration.verifikat } : {}),
         // Registered again after a credit: the invoice that held the item,
         // and whether the new registration gets its own copy of the document.
@@ -1016,6 +1142,7 @@ export async function convertInboxItemToSupplierInvoice(
       items: itemInserts,
       registration_journal_entry_id: registrationJournalEntryId,
       inbox_item_id: inboxItemId,
+      ...(statedPeriod ? { stated_period: statedPeriod } : {}),
     },
     ...(payeeAssessment.alert || releaseFailed || copyFailed
       ? {

@@ -8,7 +8,7 @@ import { sekBookedSettlement } from '@/lib/invoices/voucher-matching-shared'
 import { multiplyOre } from '@/lib/money'
 import { underlagTotalSek } from '@/lib/documents/underlag-bank-candidates'
 import { invoiceTotalSek } from '@/lib/supplier-invoices/attest-policy'
-import { resolveAccrualAmountSek } from '@/components/bookkeeping/accrual-k2-hint'
+import { resolveAccrualAmountSek } from '@/lib/bookkeeping/accruals/stated-period'
 
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn() }))
 

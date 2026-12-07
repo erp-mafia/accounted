@@ -146,6 +146,7 @@ import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
 import { hasSIEFileExtension, SIE_FILE_EXTENSIONS_EN } from '@/lib/import/sie-file-extensions'
 import { isSlpPensionAccount } from '@/lib/bookkeeping/slp-lines'
 import { invoiceMonthOnlyAccrualRows } from '@/lib/bookkeeping/accruals/compute'
+import { accrualSuggestionForReading, accrualSummary, statedPeriodDefaults } from '@/lib/operations/stated-period-defaults'
 import { foldSellerVatIntoCost, sellerVatAsCostNote, sellerVatIsCost } from '@/lib/bookkeeping/vat-registration'
 import { supplierInvoiceRoundingItem } from '@/lib/bookkeeping/supplier-invoice-rounding-item'
 import { isWholeKronaRoundingOf } from '@/lib/supplier-invoices/total-first'
@@ -19796,7 +19797,14 @@ export const tools: McpTool[] = [
       // Why the last check found none, while that still holds: the stored
       // column alone may be stale (the reading changed since).
       const noMatchReason = bankMatch ? null : storedNoMatchReason(data as BankMatchItemRow)
-      return { ...data, intake_source: inboxRowIntakeSource(data), arrivals, purchase_category: purchaseCategories.get(data.id) ?? null, reading, bank_match: bankMatch, bank_match_no_match_reason: noMatchReason }
+      // The months the invoice states, which converting it periodises
+      // (lib/operations/stated-period-defaults.ts). Undeclared like the reading.
+      const accrualSuggestion = await accrualSuggestionForReading(
+        supabase,
+        companyId,
+        data.extracted_data as Parameters<typeof accrualSuggestionForReading>[2],
+      )
+      return { ...data, intake_source: inboxRowIntakeSource(data), arrivals, purchase_category: purchaseCategories.get(data.id) ?? null, reading, bank_match: bankMatch, bank_match_no_match_reason: noMatchReason, accrual_suggestion: accrualSuggestion }
     },
   },
 
@@ -19820,7 +19828,7 @@ export const tools: McpTool[] = [
         exchange_rate_override: { type: 'number', description: 'SEK per unit of invoice currency; skips Riksbanken' },
         line_overrides: {
           type: 'array',
-          description: 'Per-line overrides (1-based line_number): account_number wins over accountSuggestion and supplier default; dimensions tags that line; apply_slp books särskild löneskatt on a 741x pension line; vat_deduction_share deducts only part of the line\'s moms.',
+          description: 'Per-line overrides (1-based line_number): account_number wins over accountSuggestion and supplier default.',
           items: {
             type: 'object',
             additionalProperties: false,
@@ -19829,14 +19837,19 @@ export const tools: McpTool[] = [
               account_number: { type: 'string', description: 'BAS account for this line, e.g. "6420"' },
               apply_slp: {
                 type: 'boolean',
-                description: 'Book särskild löneskatt (24.26%, 7533 D / 2514 K) for this line at commit. Only valid when the line resolves to a 741x pension-premium account (tjänstepension); any other account is rejected at staging.',
+                description: 'Särskild löneskatt (24.26%, 7533 D / 2514 K) on this line; only on a 741x pension account.',
               },
               vat_deduction_share: {
                 type: 'number',
                 minimum: 0,
                 maximum: 1,
-                description: 'Begränsat momsavdrag, per line: the share of the line\'s moms that is deductible, e.g. 0.5 for leasing or hiring a personbil; representation: deductible moms / the line\'s moms. The rest is cost on the line\'s account; the payable is unchanged. 0 = none; omit = all. Set it per line; other lines keep their moms. Reverse charge: the share of the self-assessed moms, output moms whole; not on an account reporting ruta 20-24 itself. Never exempt or export.',
+                description: 'Begränsat momsavdrag: the share of the line\'s moms that is deductible, e.g. 0.5 for leasing or hiring a personbil; representation: deductible moms / the line\'s moms. The rest is cost on the line\'s account; the payable is unchanged. 0 = none; omit = all. Reverse charge: the share of the self-assessed moms, output moms whole; not on an account reporting ruta 20-24 itself. Never exempt or export.',
               },
+              accrual_period_start: {
+                type: ['string', 'null'],
+                description: 'Periodisering YYYY-MM-DD with accrual_period_end; null = none. Omitted: the period the underlag states, 2+ months at or above the K2 limit (preview.accruals).',
+              },
+              accrual_period_end: { type: ['string', 'null'] },
               dimensions: {
                 type: 'object',
                 additionalProperties: { type: 'string' },
@@ -20383,7 +20396,26 @@ export const tools: McpTool[] = [
       }
 
       // Build lookups for per-line overrides keyed by 1-based line number.
-      const rawLineOverrides = (args.line_overrides as Array<{ line_number: number; account_number?: string; apply_slp?: boolean; vat_deduction_share?: unknown; dimensions?: unknown }> | undefined) ?? []
+      const rawLineOverrides = (args.line_overrides as Array<{ line_number: number; account_number?: string; apply_slp?: boolean; vat_deduction_share?: unknown; dimensions?: unknown; accrual_period_start?: unknown; accrual_period_end?: unknown }> | undefined) ?? []
+      // Periodisering per line: the caller's own period, or null for none.
+      // A line it says nothing about gets the period the underlag states.
+      const lineAccrualPeriods = new Map<number, { start: string; end: string } | null>()
+      rawLineOverrides.forEach((o, i) => {
+        const { accrual_period_start: start, accrual_period_end: end } = o
+        if (start === undefined && end === undefined) return
+        if ((start === null || start === undefined) && (end === null || end === undefined)) {
+          lineAccrualPeriods.set(o.line_number, null)
+          return
+        }
+        if (typeof start !== 'string' || typeof end !== 'string' || !isSaneDateString(start) || !isSaneDateString(end)) {
+          throw badArgument(
+            `line_overrides.${i}.accrual_period_start`,
+            `line_overrides[line_number=${o.line_number}]: give both accrual_period_start and accrual_period_end as YYYY-MM-DD, or null for no periodisering; got ${JSON.stringify(start)} and ${JSON.stringify(end)}`,
+            'Ange både periodens start och slut (ÅÅÅÅ-MM-DD), eller null för ingen periodisering.',
+          )
+        }
+        lineAccrualPeriods.set(o.line_number, { start, end })
+      })
       // Begränsat momsavdrag (crm#1617): the share of a line's moms the
       // company deducts, as the web editor's per-row panel takes it.
       const lineDeductionShares = new Map<number, number>()
@@ -20747,6 +20779,60 @@ export const tools: McpTool[] = [
         )
       }
       const pricedLineItems = reverseChargeDeduction?.lines ?? limitedDeduction?.lines ?? readLineItems
+      // Periodisering (lib/operations/stated-period-defaults.ts): the
+      // caller's own period, else the one the underlag states by the editor's
+      // rule. Never with särskild löneskatt on the line.
+      const slpWithAccrual = pricedLineItems.find((line) => line.apply_slp && lineAccrualPeriods.get(line.line_number))
+      if (slpWithAccrual) {
+        throw codedRefusal('SI_CREATE_SLP_ACCRUAL', `line_overrides[line_number=${slpWithAccrual.line_number}]: ${getErrorEntry('SI_CREATE_SLP_ACCRUAL')?.message_en}`)
+      }
+      // A period given to a line the invoice does not have would be dropped
+      // without a word, and the line meant would take the stated one.
+      const accrualLineNumbers = new Set(pricedLineItems.map((line) => line.line_number))
+      const strayAccrual = [...lineAccrualPeriods.keys()].find((lineNumber) => !accrualLineNumbers.has(lineNumber))
+      if (strayAccrual !== undefined) {
+        throw badArgument(
+          'line_overrides.line_number',
+          `line_overrides[line_number=${strayAccrual}] gives a periodisering to a line the invoice does not have; its lines are ${[...accrualLineNumbers].join(', ')}`,
+          'Periodiseringen gäller en rad som fakturan inte har.',
+        )
+      }
+      const accrualPlan = await statedPeriodDefaults(supabase, companyId, {
+        reading: extracted as Parameters<typeof statedPeriodDefaults>[2]['reading'],
+        invoiceDate,
+        currency,
+        exchangeRate,
+        reverseCharge,
+        accountingMethod,
+        lines: pricedLineItems.map((line) => {
+          const own = lineAccrualPeriods.get(line.line_number)
+          if (own === null || line.apply_slp) return null
+          return { amount: line.line_total, account: line.account_number, ...(own ? { period: own } : {}) }
+        }),
+      })
+      const refusedAccrual = accrualPlan.refused[0]
+      if (refusedAccrual) {
+        const lineNumber = pricedLineItems[refusedAccrual.index].line_number
+        throw badArgument(
+          'line_overrides.accrual_period_start',
+          `line_overrides[line_number=${lineNumber}]: the periodisering cannot be booked: ${refusedAccrual.message}`,
+        )
+      }
+      // Only a line that has one carries the fields: an empty one is a field
+      // the company's approval rules do not cover.
+      const accruedLineItems = pricedLineItems.map((line, index) => {
+        const accrual = accrualPlan.accruals[index]
+        return accrual ? { ...line, ...accrual } : line
+      })
+      const accrualSummaries = accruedLineItems.flatMap((line, index) => {
+        const accrual = accrualPlan.accruals[index]
+        if (!accrual) return []
+        return [{
+          ...accrualSummary(index, line, accrual, { currency, exchangeRate }),
+          line_number: line.line_number,
+          source: lineAccrualPeriods.get(line.line_number) ? ('caller' as const) : ('underlag' as const),
+        }]
+      })
       const limitedVatDeduction = limitedDeduction?.deducted ?? []
       const reverseChargeDeducted = reverseChargeDeduction?.shared ?? []
       // The foreign VAT the cost lines carry, as the lines were read.
@@ -20786,7 +20872,7 @@ export const tools: McpTool[] = [
           : null
       const lineItems = oreRounding
         ? [
-            ...pricedLineItems,
+            ...accruedLineItems,
             {
               line_number: pricedLineItems.length + 1,
               description: oreRounding.description,
@@ -20799,7 +20885,7 @@ export const tools: McpTool[] = [
               vat_amount: 0,
             },
           ]
-        : pricedLineItems
+        : accruedLineItems
 
       // Derive from the actual per-line VAT rather than trusting
       // totalsExt.vat: that header figure comes straight from OCR/agent-
@@ -21011,6 +21097,22 @@ export const tools: McpTool[] = [
               reverse_charge_deduction: {
                 lines: reverseChargeDeducted,
                 note: 'Begränsat avdrag under omvänd skattskyldighet: on these lines the self-assessed output moms (2614/2624/2634, ruta 30-32) is booked whole, only share of it is deducted on 2645 (2647 domestic, ruta 48) and the rest is booked as cost on the line\'s account. The payable stays the net.',
+              },
+            }
+          : {}),
+        ...(accrualSummaries.length > 0 || accrualPlan.skipped.length > 0
+          ? {
+              accruals: {
+                lines: accrualSummaries,
+                ...(accrualPlan.skipped.length > 0
+                  ? {
+                      skipped: accrualPlan.skipped.map((skip) => ({
+                        line_number: pricedLineItems[skip.index].line_number,
+                        reason: skip.reason,
+                      })),
+                    }
+                  : {}),
+                note: 'Periodisering: each line is registered on its balance account (17xx förutbetald, 29xx upplupen) and booked to its cost account month by month, the kronor of each month in months. source underlag = the service period the invoice states, put on a line at or above the accrual limit of the fiscal year; line_overrides accrual_period_start: null books a line in full. A skipped line stays in the invoice month (months_closed: a month it would book in is closed or locked).',
               },
             }
           : {}),

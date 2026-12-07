@@ -313,7 +313,7 @@ export default function AccrualPeriodControl({
 }
 
 /** '2026-11-30' → 'november 2026' (sv) / 'November 2026' (en). */
-function formatPeriodMonth(date: string, locale: string): string {
+export function formatPeriodMonth(date: string, locale: string): string {
   const year = Number(date.slice(0, 4))
   const month = Number(date.slice(5, 7))
   return new Intl.DateTimeFormat(locale === 'en' ? 'en-US' : 'sv-SE', {

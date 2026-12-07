@@ -24,6 +24,7 @@ import {
   updateInboxItemFields,
   UpdateInboxItemFieldsSchema,
 } from '@/lib/documents/inbox-item-actions'
+import { accrualSuggestionForReading } from './stated-period-defaults'
 import { convertInboxItemToSupplierInvoice } from '@/lib/operations/inbox-convert'
 import { listRemovedInboxItems, restoreInboxItem, REMOVED_INBOX_ITEMS_LIMIT } from '@/lib/operations/inbox-restore'
 import { INTAKE_SOURCE_IDS } from '@/lib/intake/sources'
@@ -159,7 +160,7 @@ export const inboxItemsGet = defineOperation({
   docs: {
     summary: 'Read one inbox item with its full reading and e-mail text.',
     description:
-      'Returns the item\'s summary plus the complete extracted_data (supplier, invoice, totals, line items, VAT breakdown), the e-mail body text and the document\'s file name. When the item has no reading of its own, the document\'s reading stands in. include=reading adds the one reading: each field under its EN 16931 name with its source (xml, vision, text, door, person) and evidence (exakt, stark, trolig, ditt_val). bank_match is the bank transaction the item looks already paid by (match on arrival), or null: a proposal, never a booking or a link. bank_match_no_match_reason says why the last check found none.',
+      'Returns the item\'s summary plus the complete extracted_data (supplier, invoice, totals, line items, VAT breakdown), the e-mail body text and the document\'s file name. When the item has no reading of its own, the document\'s reading stands in. include=reading adds the one reading: each field under its EN 16931 name with its source (xml, vision, text, door, person) and evidence (exakt, stark, trolig, ditt_val). bank_match is the bank transaction the item looks already paid by (match on arrival), or null: a proposal, never a booking or a link. bank_match_no_match_reason says why the last check found none. accrual_suggestion is the service period the reading states that converting will periodise.',
     useWhen: 'You are about to correct the reading, convert the item to a supplier invoice or match it, and need every field.',
     doNotUseFor: 'Scanning the queue (GET /inbox-items) or downloading the file (GET /documents/{id}/download).',
     pitfalls: [
@@ -222,6 +223,18 @@ export const inboxItemsGet = defineOperation({
       'Match on arrival: the bank transaction the item looks already paid by, or null. evidence_level is exakt (OCR and amount), stark (amount and the payee\'s giro), trolig (amount, date and name) or mojlig (the amount alone, for a pair that is the only one both ways), never a score.',
     ),
     bank_match_no_match_reason: BankMatchNoMatchReasonSchema.nullable(),
+    accrual_suggestion: z
+      .object({
+        period_start: z.string(),
+        period_end: z.string(),
+        months: z.number().int(),
+        limit_sek: z.number().nullable(),
+        note: z.string(),
+      })
+      .nullable()
+      .describe(
+        'The service period of two or more months the reading states, which converting the item puts on each line at or above limit_sek (the accrual limit of the fiscal year; null under K3), or null: no such period, or kontantmetoden.',
+      ),
   }),
   errorCodes: ['INBOX_ITEM_NOT_FOUND'],
   http: {
@@ -229,8 +242,21 @@ export const inboxItemsGet = defineOperation({
     path: '/api/v1/companies/:companyId/inbox-items/:id',
     pathParams: { id: 'inbox_item_id' },
   },
-  run: (ctx, { inbox_item_id, include }) =>
-    getInboxItem(ctx, inbox_item_id, include === 'reading' ? { reading: (supabase, companyId, target) => loadDocumentReading(supabase, companyId, target, peppolReader) } : {}),
+  run: async (ctx, { inbox_item_id, include }) => {
+    const outcome = await getInboxItem(
+      ctx,
+      inbox_item_id,
+      include === 'reading' ? { reading: (supabase, companyId, target) => loadDocumentReading(supabase, companyId, target, peppolReader) } : {},
+    )
+    if (!outcome.ok || outcome.dryRun) return outcome
+    // What converting the item will spread over the months the invoice states.
+    const accrual_suggestion = await accrualSuggestionForReading(
+      ctx.supabase,
+      ctx.companyId,
+      outcome.data.extracted_data as Parameters<typeof accrualSuggestionForReading>[2],
+    )
+    return { ...outcome, data: { ...outcome.data, accrual_suggestion } }
+  },
 })
 
 export const inboxItemsDelete = defineOperation({
@@ -579,6 +605,7 @@ export const inboxItemsConvertToSupplierInvoice = defineOperation({
       'Reverse charge follows POST /supplier-invoices: an EU or non-EU supplier without reverse_charge defaults to it, vat_treatment follows the flag, the payable is the net, and a line with a vat_rate other than 0 returns 400 VALIDATION_ERROR. Send reverse_charge: false for a foreign supplier that charged its own or no VAT. Goods from an EU supplier take reverse_charge_kind: "eu_goods" (basis 4515, ruta 20); omitted books services (4535, ruta 21).',
       'With dimensions enabled, an unknown or archived code in default_dimensions or items[].dimensions returns DIMENSION_VALIDATION_FAILED and registers nothing when the company books on registration; a company that defers booking meets it when the invoice is booked.',
       'No fiscal year for invoice_date returns SI_CREATE_NO_FISCAL_PERIOD and registers nothing.',
+      'Periodisering from the underlag: a line that sends none of accrual_period_start, accrual_period_end and accrual_balance_account gets the service period the item\'s reading states (GET returns it as accrual_suggestion) when that spans two or more calendar months, the line is at or above the accrual limit of the fiscal year (K2 5 000 kr, 7 000 kr under BFNAR 2025:2; none under K3), there is no reverse charge and the company uses faktureringsmetoden. data.stated_period, and the dry-run preview, name the lines and the kronor of each month; a line whose months are closed is left in the invoice month and listed in stated_period.skipped. Send accrual_period_start: null to book a line in full.',
       'account_number is a STRING ("6110"), never a number.',
     ],
     example: {
@@ -618,6 +645,22 @@ export const inboxItemsConvertToSupplierInvoice = defineOperation({
       .nullable()
       .describe('The registration verifikat, or null when the company defers booking.'),
     inbox_item_id: z.string().uuid(),
+    stated_period: z
+      .object({
+        accruals: z.array(
+          z.object({
+            line_number: z.number().int(),
+            account_number: z.string(),
+            balance_account: z.string(),
+            period_start: z.string(),
+            period_end: z.string(),
+            months: z.array(z.object({ month: z.string(), amount_sek: z.number() })).nullable(),
+          }),
+        ),
+        skipped: z.array(z.object({ line_number: z.number().int(), reason: z.enum(['months_closed', 'period_refused']) })),
+      })
+      .optional()
+      .describe('The periodisering the reading\'s service period gave lines that sent none, with each month in kronor; absent when it gave none.'),
   }),
   errorCodes: [
     'INBOX_ITEM_NOT_FOUND',
@@ -658,7 +701,9 @@ export const inboxItemsConvertToSupplierInvoice = defineOperation({
         },
       }
     }
-    const outcome = await convertInboxItemToSupplierInvoice(ctx, inbox_item_id, full.data, { dryRun })
+    // An agent registers on its own here: the lines it says nothing about
+    // get the periodisering the reading states, as the editor opens with it.
+    const outcome = await convertInboxItemToSupplierInvoice(ctx, inbox_item_id, full.data, { dryRun, statedPeriodDefault: true })
     if (!outcome.ok || outcome.dryRun) return outcome
     const invoice = outcome.data.invoice
     return {
@@ -673,6 +718,7 @@ export const inboxItemsConvertToSupplierInvoice = defineOperation({
         total_sek: invoice.total_sek ?? null,
         registration_journal_entry_id: outcome.data.registration_journal_entry_id,
         inbox_item_id: outcome.data.inbox_item_id,
+        ...(outcome.data.stated_period ? { stated_period: outcome.data.stated_period } : {}),
       },
     }
   },

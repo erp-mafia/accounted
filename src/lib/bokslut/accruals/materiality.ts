@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { AccountingFramework, EntityType } from '@/types'
-import { simplifiedYearEndRegelverk } from '@/lib/company/entity-type'
+import { isEntityType, resolveCompanyEntityType, simplifiedYearEndRegelverk } from '@/lib/company/entity-type'
 
 /**
  * When a periodisering may be left out, by the rules that apply to the
@@ -92,4 +92,52 @@ export async function accountingFrameworkForYear(
   if (error) return null
   const framework = (data as { accounting_framework?: string | null } | null)?.accounting_framework
   return framework === 'k2' || framework === 'k3' ? framework : null
+}
+
+/**
+ * The accrual limit (accrualMateriality's limitSek) for a cost dated `date`,
+ * read on the server the way the supplier invoice editor reads it from its
+ * own state (components/bookkeeping/accrual-k2-hint.ts accrualThresholdSek):
+ * the company's legal form, its framework and the räkenskapsår the date falls
+ * in. Kronor, or null under K3. `entityTypeHint` is a company_settings
+ * entity_type the caller read already.
+ *
+ * What cannot be read reads as unknown, as in the editor: a date in no
+ * räkenskapsår keeps K2's lower 5 000 kr, and so does a failed read (advice
+ * under the lower limit holds under either). Never throws: the limit only
+ * decides what is suggested.
+ */
+export async function accrualLimitForDate(
+  supabase: SupabaseClient,
+  companyId: string,
+  date: string | null | undefined,
+  entityTypeHint?: unknown,
+): Promise<number | null> {
+  const readYear = async () => {
+    if (!date) return null
+    const { data, error } = await supabase
+      .from('fiscal_periods')
+      .select('id, period_start, period_end')
+      .eq('company_id', companyId)
+      .lte('period_start', date)
+      .gte('period_end', date)
+      .order('period_start', { ascending: false })
+      .limit(1)
+    if (error) throw new Error(`Failed to load the fiscal year: ${error.message}`)
+    return ((data ?? []) as Array<{ id: string; period_start: string; period_end: string }>)[0] ?? null
+  }
+  try {
+    const [entityType, period] = await Promise.all([
+      isEntityType(entityTypeHint) ? entityTypeHint : resolveCompanyEntityType(supabase, companyId),
+      readYear(),
+    ])
+    return accrualMateriality({
+      entityType,
+      framework: await accountingFrameworkForYear(supabase, companyId, period?.id ?? ''),
+      fiscalYear: { period_start: period?.period_start ?? '', period_end: period?.period_end ?? '' },
+    }).limitSek
+  } catch {
+    // Unknown reads as the lower limit, as in the editor: the limit only decides what is suggested.
+    return ACCRUAL_LIMIT_SEK
+  }
 }

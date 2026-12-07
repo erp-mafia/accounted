@@ -3258,6 +3258,18 @@
     "replan_success_posted": "{posted, plural, one {# månad bokfördes direkt eftersom dagen redan har passerat.} other {# månader bokfördes direkt eftersom dagen redan har passerat.}}",
     "replan_failed_title": "Periodiseringen kunde inte ändras"
   },
+  "stated_period_accrual": {
+    "heading": "Periodisering",
+    "line": "Rad {line}: {account} via {balance}, {first} till {last}",
+    "line_from_invoice": "Rad {line}: {account} via {balance}, {first} till {last}, perioden fakturan anger",
+    "months_label": "Belopp per månad, rad {line}",
+    "months_unknown": "Beloppet per månad räknas fram när valutakursen är känd.",
+    "more_months": "och {count} månader till",
+    "skipped_months_closed": "Rad {line} bokförs i fakturamånaden: en månad i perioden är stängd eller låst.",
+    "skipped_period_refused": "Rad {line} bokförs i fakturamånaden: perioden är längre än en periodisering får vara.",
+    "inkorg_reason": "Fakturan gäller {first} till {last}, så kostnaden fördelas över {months} månader: {amount} per månad. Kontrollera periodiseringen innan du bokför.",
+    "inkorg_reason_no_amount": "Fakturan gäller {first} till {last}, så kostnaden fördelas över {months} månader. Kontrollera periodiseringen innan du bokför."
+  },
   "assets": {
     "title": "Anläggningstillgångar",
     "new_asset": "Ny tillgång",
