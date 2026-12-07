@@ -28,6 +28,7 @@ import {
 } from '@/lib/salary/next-run-period'
 import type { SalaryRun } from '@/types'
 import { salaryRunStatusDisplay } from '@/lib/salary/run-status-display'
+import { AbsenceRequestsPanel } from '@/components/salary/AbsenceRequestsPanel'
 
 /** Runs the landing lists before the "Visa alla" line: a year of months. */
 const RUNS_SHOWN = 12
@@ -383,6 +384,10 @@ export default function SalaryPage() {
           )}
         </div>
       )}
+
+      {/* Absence employees reported through their own login: renders only
+          while something waits for a decision. */}
+      <AbsenceRequestsPanel canWrite={canWrite} />
     </div>
   )
 }

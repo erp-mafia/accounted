@@ -60,6 +60,7 @@ const V = '/api/v1/companies/:companyId'
 const AUTH = 'auth, password or session management'
 const PREFS = 'per-user UI preference or notice state'
 const PRIVILEGE = 'grants access or mints credentials (privilege escalation)'
+const EMPLOYEE_SELF = "an employee's own absence report through their own login; no API key or agent acts for an employee"
 const OAUTH_CONNECT = 'third-party OAuth/consent connect runs in the browser'
 const ASSISTANT = 'in-app assistant runtime; external agents are the API customer'
 const CRON = 'machine endpoint: cron receiver'
@@ -83,6 +84,9 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/account/delete': uiOnly('destructive owner-only account erasure (GDPR), confirmed in the browser'),
   'POST /api/account/email': uiOnly(AUTH),
   'POST /api/account/password': uiOnly(AUTH),
+  'POST /api/account/employments/accept': uiOnly(AUTH),
+  'POST /api/account/employments/:id/absence-requests': uiOnly(EMPLOYEE_SELF),
+  'DELETE /api/account/employments/:id/absence-requests/:requestId': uiOnly(EMPLOYEE_SELF),
   'POST /api/auth/anonymous': uiOnly(AUTH),
   'POST /api/auth/email-hook': machine('machine endpoint: Supabase auth email hook'),
   'POST /api/auth/heartbeat': uiOnly(AUTH),
@@ -858,6 +862,9 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'DELETE /api/salary/employees/:id': covered([`DELETE ${V}/employees/:id`, 'gnubok_delete_employee']),
   'POST /api/salary/employees/:id/absence': covered([`PUT ${V}/employees/:id/absence`, 'gnubok_register_absence']),
   'DELETE /api/salary/employees/:id/absence': covered([`DELETE ${V}/employees/:id/absence`, 'gnubok_delete_absence']),
+  'POST /api/salary/employees/:id/absence-login': uiOnly(PRIVILEGE),
+  'DELETE /api/salary/employees/:id/absence-login': uiOnly(PRIVILEGE),
+  'POST /api/salary/absence-requests/:id/decision': gap('P3', 'approving absence an employee reported; the days themselves are registered over PUT /employees/:id/absence and gnubok_register_absence'),
   'POST /api/salary/employees/:id/benefits': covered([`POST ${V}/employees/:id/benefits`, 'gnubok_add_employee_benefit']),
   'PATCH /api/salary/employees/:id/benefits/:benefitId': covered([`PATCH ${V}/employees/:id/benefits/:benefitId`, 'gnubok_update_employee_benefit']),
   'DELETE /api/salary/employees/:id/benefits/:benefitId': covered([`DELETE ${V}/employees/:id/benefits/:benefitId`, 'gnubok_delete_employee_benefit']),
@@ -1262,5 +1269,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * DELETE /api/v1/companies/:companyId/invoices/:id/attachments/:documentId.
  * 161 -> 160: adding a deadline by hand (POST /api/deadlines), through the
  * staged gnubok_create_deadline.
+ * 160 -> 161: approving absence an employee reported through their own
+ * login (POST /api/salary/absence-requests/:id/decision); the days
+ * themselves are registered through PUT .../employees/:id/absence.
  */
-export const GAP_CEILING = 160
+export const GAP_CEILING = 161

@@ -16,6 +16,7 @@ import { DetailSection } from '@/components/ui/detail-section'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { TH_CLASS, TD_CLASS, HOVER_REVEAL_CLASS } from '@/components/ui/dry-table'
 import { SalaryCalendar } from '@/components/salary/SalaryCalendar'
+import { AbsenceRequestsPanel } from '@/components/salary/AbsenceRequestsPanel'
 import { HourlyTotalHours } from '@/components/salary/HourlyTotalHours'
 import { SalaryOverridePanel } from '@/components/salary/SalaryOverridePanel'
 import { AddPayslipLineDialog } from '@/components/salary/AddPayslipLineDialog'
@@ -132,6 +133,8 @@ export default function SalaryRunEmployeeDetailPage({
   // Hourly: the calendar's worked hours in the period (null until it has
   // loaded). With any, the calendar is the source and the total is read-only.
   const [calendarHours, setCalendarHours] = useState<number | null>(null)
+  // Remounts the calendar after an approved absence report registered days in it.
+  const [calendarKey, setCalendarKey] = useState(0)
 
   // Reloads overlap now that the content stays mounted while one is in
   // flight (save twice in the calendar, or save and recalculate): only the
@@ -430,6 +433,18 @@ export default function SalaryRunEmployeeDetailPage({
         />
       )}
 
+      {/* Absence this employee reported through their own login, waiting
+          for a decision: approving registers the days in the calendar below.
+          Renders nothing while nothing waits. */}
+      <AbsenceRequestsPanel
+        employeeId={employee.id}
+        canWrite={!readOnly}
+        onDecided={() => {
+          setCalendarKey((key) => key + 1)
+          void load()
+        }}
+      />
+
       {/* Unified calendar: worked time (for hourly) + absence on the same grid.
           The how-to lives behind the kicker's "?" (convention 7). */}
       <DetailSection
@@ -453,6 +468,7 @@ export default function SalaryRunEmployeeDetailPage({
           />
         )}
         <SalaryCalendar
+          key={calendarKey}
           employeeId={employee.id}
           salaryType={employee.salary_type}
           periodStart={calendarWindow.start}

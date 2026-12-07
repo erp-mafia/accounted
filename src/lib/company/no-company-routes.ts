@@ -54,3 +54,16 @@ export const FORMATION_PATH = '/starta-bolag'
 export function isFormationPath(pathname: string): boolean {
   return pathname === FORMATION_PATH || pathname.startsWith(`${FORMATION_PATH}/`)
 }
+
+/**
+ * An employee's own page for reporting absence (lib/salary/employee-logins.ts).
+ * An employee is never a company member, so the page works with no company:
+ * the middleware sends a company-less person with a live employee login here
+ * instead of to onboarding, and lets the invite link below it through.
+ */
+export const EMPLOYEE_HOME_PATH = '/anstalld'
+
+/** True for the employee's page and the invite link under it. */
+export function isEmployeePortalPath(pathname: string): boolean {
+  return pathname === EMPLOYEE_HOME_PATH || pathname.startsWith(`${EMPLOYEE_HOME_PATH}/`)
+}

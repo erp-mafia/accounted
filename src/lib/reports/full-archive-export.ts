@@ -1360,6 +1360,9 @@ export const MASTER_DATA_DUMP_TABLES: MasterDataTableSpec[] = [
   { name: 'salary_run_employees', file: 'salary_run_employees.json', orderBy: 'created_at' },
   { name: 'salary_line_items', file: 'salary_line_items.json', orderBy: 'created_at' },
   { name: 'salary_absence_days', file: 'salary_absence_days.json' },
+  // Absence an employee reported through their own login, with the
+  // employer's decision: the underlag behind the approved days above.
+  { name: 'employee_absence_requests', file: 'employee_absence_requests.json', orderBy: 'created_at' },
   // Cutover state (payroll gap-closure 2.1): part of the payroll underlag a
   // switching company brings; belongs in the archive like the run data it
   // seeds.
@@ -1678,6 +1681,7 @@ export const ARCHIVE_EXCLUDED_TABLES: Record<string, string> = {
   company_sending_domains: 'outbound-mail infrastructure (sender domain verification state)',
   company_invitations: 'membership state, meaningless outside the platform',
   company_members: 'membership state, meaningless outside the platform',
+  employee_logins: "an employee's own login for reporting absence (who was invited, the token hash, when it was accepted or revoked); access state like company_invitations, not räkenskapsinformation",
   company_team_transfer_requests: "a byrå's ask to take the company into its client list and the owner's answer; membership state like company_invitations, not räkenskapsinformation",
   rattelse_actor_names: 'the name behind a platform user id, kept for the reports\' labels after the account is deleted; user identities are platform state, like company_members',
   company_subscriptions: 'billing state',

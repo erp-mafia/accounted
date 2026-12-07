@@ -8943,6 +8943,83 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     message_sv: 'Den anställda kunde inte hittas.',
     message_en: 'Employee not found.',
   },
+  // Employees who sign in and report their own absence
+  // (lib/salary/employee-logins.ts, lib/salary/absence-requests.ts).
+  EMPLOYEE_LOGIN_EMAIL_MISSING: {
+    httpStatus: 400,
+    message_sv: 'Lägg till en e-postadress på den anställda först.',
+    message_en: 'Add an email address to the employee first.',
+  },
+  EMPLOYEE_LOGIN_ALREADY_ACTIVE: {
+    httpStatus: 409,
+    message_sv: 'Den anställda har redan en inloggning.',
+    message_en: 'The employee already has a login.',
+  },
+  EMPLOYEE_LOGIN_EMPLOYEE_INACTIVE: {
+    httpStatus: 409,
+    message_sv: 'Den anställda är borttagen och kan inte bjudas in.',
+    message_en: 'The employee has been removed and cannot be invited.',
+  },
+  EMPLOYEE_LOGIN_INVITE_COOLDOWN: {
+    httpStatus: 429,
+    message_sv: 'En inbjudan skickades nyss. Vänta tio minuter innan du skickar den igen.',
+    message_en: 'An invitation was just sent. Wait ten minutes before sending it again.',
+  },
+  EMPLOYEE_LOGIN_NOT_FOUND: {
+    httpStatus: 404,
+    message_sv: 'Den anställda har ingen inloggning eller inbjudan.',
+    message_en: 'The employee has no login or invitation.',
+  },
+  EMPLOYEE_LOGIN_INVITE_INVALID: {
+    httpStatus: 404,
+    message_sv: 'Inbjudan finns inte eller har redan använts.',
+    message_en: 'The invitation does not exist or has already been used.',
+  },
+  EMPLOYEE_LOGIN_INVITE_EXPIRED: {
+    httpStatus: 410,
+    message_sv: 'Inbjudan har gått ut. Be din arbetsgivare skicka en ny.',
+    message_en: 'The invitation has expired. Ask your employer to send a new one.',
+  },
+  EMPLOYEE_LOGIN_WRONG_EMAIL: {
+    httpStatus: 403,
+    message_sv: 'Inbjudan gäller en annan e-postadress. Logga in med adressen inbjudan skickades till.',
+    message_en: 'The invitation is for another email address. Sign in with the address it was sent to.',
+  },
+  EMPLOYEE_LOGIN_USER_TAKEN: {
+    httpStatus: 409,
+    message_sv: 'Ditt konto är redan kopplat till en annan anställd i företaget.',
+    message_en: 'Your account is already linked to another employee of the company.',
+  },
+  EMPLOYMENT_NOT_FOUND: {
+    httpStatus: 404,
+    message_sv: 'Anställningen finns inte.',
+    message_en: 'Employment not found.',
+  },
+  EMPLOYEE_ABSENCE_CLOSED: {
+    httpStatus: 409,
+    message_sv: 'Din arbetsgivare tar inte emot frånvaro här just nu.',
+    message_en: 'Your employer does not take absence reports here right now.',
+  },
+  EMPLOYEE_ABSENCE_REQUEST_NOT_FOUND: {
+    httpStatus: 404,
+    message_sv: 'Frånvaroanmälan finns inte.',
+    message_en: 'Absence report not found.',
+  },
+  EMPLOYEE_ABSENCE_REQUEST_IN_PROGRESS: {
+    httpStatus: 409,
+    message_sv: 'Frånvaroanmälan godkänns just nu. Försök igen om en stund.',
+    message_en: 'The absence report is being approved right now. Try again shortly.',
+  },
+  EMPLOYEE_ABSENCE_REQUEST_DECIDED: {
+    httpStatus: 409,
+    message_sv: 'Frånvaroanmälan är redan hanterad.',
+    message_en: 'The absence report has already been handled.',
+  },
+  EMPLOYEE_ABSENCE_REQUEST_NO_WEEKDAYS: {
+    httpStatus: 400,
+    message_sv: 'Perioden innehåller inga vardagar.',
+    message_en: 'The period has no weekdays.',
+  },
   EMPLOYEE_DUPLICATE_PERSONNUMMER: {
     httpStatus: 409,
     message_sv: 'En anställd med samma personnummer finns redan.',

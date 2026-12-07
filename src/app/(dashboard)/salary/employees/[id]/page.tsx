@@ -43,6 +43,7 @@ import {
 } from '@/lib/payments/bank-account'
 import type { EmployeeMasked } from '@/types'
 import { EmployeeBenefitsPanel } from '@/components/salary/EmployeeBenefitsPanel'
+import { EmployeeAbsenceLoginPanel } from '@/components/salary/EmployeeAbsenceLoginPanel'
 import { EmployeeRecurringLinesPanel } from '@/components/salary/EmployeeRecurringLinesPanel'
 import { OpeningBalancesPanel } from '@/components/salary/OpeningBalancesPanel'
 import EmployeeTaxCard, { type EmployeeTaxValue } from '@/components/salary/EmployeeTaxCard'
@@ -732,6 +733,7 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
       {/* Self-saving sections. These live OUTSIDE the employee form on purpose:
           benefits and opening balances write to their own endpoints, so the
           "Spara ändringar" in the edit dialog never touches them. */}
+      <EmployeeAbsenceLoginPanel employeeId={id} canWrite={canWrite} />
       <EmployeeBenefitsPanel employeeId={id} canWrite={canWrite} />
       <EmployeeRecurringLinesPanel
         employeeId={id}
