@@ -28,7 +28,12 @@ export interface PayslipVacationBalance {
    * added: the payslip then prints no line for it.
    */
   paid_days_entitled?: number
-  /** Paid days taken in the semesterår, this run included. Absent on older balances. */
+  /**
+   * Paid days taken in the semesterår the balance is for (the latest begun by
+   * the payment date), in paid days. A run that deducts the leave of the year
+   * before (a January run for December) counts it there, not here. Absent on
+   * older balances.
+   */
   paid_days_taken?: number
   /** Sparade dagar taken in the semesterår, all origin years together. Absent on older balances. */
   saved_days_taken?: number
@@ -108,7 +113,15 @@ export function payslipVacationBalanceLines(balance: PayslipVacationBalance): Pa
     lines.push({ label: 'Semesterårets betalda dagar', value: formatDays(balance.paid_days_entitled) })
   }
   if (balance.paid_days_taken !== undefined) {
-    lines.push({ label: 'Uttagna betalda semesterdagar', value: formatDays(balance.paid_days_taken) })
+    // The year less the days left, both as printed: rounding the stored
+    // figure on its own can miss by 0.01 where a fraction ends in a half
+    // hundredth (25 - 3.125 left 21.88 next to 3.13 taken), and the three
+    // lines must add up. It is within 0.01 of the stored figure.
+    const taken =
+      balance.paid_days_entitled === undefined
+        ? balance.paid_days_taken
+        : roundOre(balance.paid_days_entitled) - roundOre(balance.paid_days)
+    lines.push({ label: 'Uttagna betalda semesterdagar', value: formatDays(taken) })
   }
   lines.push({ label: 'Betalda semesterdagar kvar', value: paidValue })
   if (roundOre(balance.saved_days) !== 0) {

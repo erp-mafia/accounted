@@ -82,6 +82,14 @@ describe('payslipVacationBalanceLines', () => {
     ])
   })
 
+  it('keeps the three adding up when a cutover year holds fractions of a hundredth', () => {
+    const values = (balance: Parameters<typeof payslipVacationBalanceLines>[0]) =>
+      payslipVacationBalanceLines(balance).slice(0, 3).map((line) => line.value)
+    // Days left as openBalanceDays stores them: roundOre(25 - 3.125) and roundOre(25.004 - 7.006).
+    expect(values({ ...stored, paid_days: 21.88, paid_days_off: 21.88, paid_days_entitled: 25, paid_days_taken: 3.125 })).toEqual(['25', '3,12', '21,88'])
+    expect(values({ ...stored, paid_days: 18, paid_days_off: 18, paid_days_entitled: 25.004, paid_days_taken: 7.006 })).toEqual(['25', '7', '18'])
+  })
+
   it('prints no paid days taken yet as 0', () => {
     expect(
       payslipVacationBalanceLines({ ...stored, paid_days: 25, paid_days_off: 25, paid_days_entitled: 25, paid_days_taken: 0 })[1],
