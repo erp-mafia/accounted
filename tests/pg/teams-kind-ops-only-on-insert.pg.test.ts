@@ -8,6 +8,8 @@ import { insertAuthUser } from '@/tests/pg/fixtures'
 // a byrå team is decides the byrå price a client company pays on its own
 // subscription (lib/byra-billing/client-price.ts) and the multi_user seed.
 // The UPDATE guard is tested in teams-kind-deterministic-attachment.pg.test.ts.
+// Since 20261208000100 teams has no INSERT policy, so a user session makes a
+// team only through ensure_user_team() (teams-insert-policy-dropped.pg.test.ts).
 
 async function failureOf(fn: () => Promise<unknown>): Promise<{ code?: string; message?: string }> {
   try {
@@ -35,20 +37,15 @@ describe('teams.kind ops-only on INSERT', () => {
     expect(message).toMatch(/ops-managed/)
   })
 
-  it('lets a user session create a personal team, by default and by name', async () => {
+  it('lets a user session create a personal team through ensure_user_team', async () => {
     const user = await insertAuthUser()
 
     await withUserContext(user, async (client) => {
-      const byDefault = await client.query(`INSERT INTO public.teams (id, name, created_by) VALUES ($1, 'Personal', $2)`, [
-        randomUUID(),
-        user,
+      const made = await client.query<{ id: string }>(`SELECT public.ensure_user_team() AS id`)
+      const team = await client.query<{ kind: string }>(`SELECT kind FROM public.teams WHERE id = $1`, [
+        made.rows[0]!.id,
       ])
-      expect(byDefault.rowCount).toBe(1)
-      const named = await client.query(
-        `INSERT INTO public.teams (id, name, created_by, kind) VALUES ($1, 'Personal', $2, 'personal')`,
-        [randomUUID(), user],
-      )
-      expect(named.rowCount).toBe(1)
+      expect(team.rows).toEqual([{ kind: 'personal' }])
     })
   })
 
