@@ -311,6 +311,7 @@
     "gnubok_reject_pending_operation": ["operation_id","status"],
     "gnubok_remember_fact": ["content","created_at","fact_id","id","kind"],
     "gnubok_remind_signer": ["actor","message","preview","risk_level","staged"],
+    "gnubok_remove_arsredovisning_signature": ["actor","message","preview","risk_level","staged"],
     "gnubok_remove_salary_run_employee": ["actor","message","preview","risk_level","staged"],
     "gnubok_rename_counterparty_template": ["actor","message","preview","risk_level","staged"],
     "gnubok_reopen_fiscal_period_external": ["actor","message","preview","risk_level","staged"],

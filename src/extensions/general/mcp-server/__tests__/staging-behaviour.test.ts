@@ -1758,6 +1758,13 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
     args: { role: 'Styrelseledamot', signer_name: 'Anna Andersson' },
     empty: ['arsredovisning_signature_requests'],
   },
+  // An unbound pending slot: the preview names who is removed, deletes nothing.
+  gnubok_remove_arsredovisning_signature: {
+    args: {},
+    rows: {
+      arsredovisning_signature_requests: { status: 'pending', annual_report_version_id: null, role: 'Styrelseledamot', signer_name: 'Anna Andersson' },
+    },
+  },
   // Filing with Bolagsverket: a signed version whose certificate signer
   // signed it with BankID in Accounted (the slot, its signer row and the
   // BankID evidence). The staging reads them and never resolves a

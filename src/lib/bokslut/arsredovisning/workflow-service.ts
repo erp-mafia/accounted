@@ -674,7 +674,7 @@ export async function removeArsredovisningSignatory(
     const scoped = (client: SupabaseClient) =>
       client
         .from('arsredovisning_signature_requests')
-        .select('id')
+        .select('id, role, signer_name')
         .eq('id', signatureId)
         .eq('company_id', ctx.companyId)
         .eq('fiscal_period_id', fiscalPeriodId)
@@ -686,10 +686,18 @@ export async function removeArsredovisningSignatory(
       const { data, error } = await scoped(ctx.supabase)
       if (error) throw new Error(`Failed to load annual report signer: ${error.message}`)
       if (!data) return { ok: false, code: 'ARSREDOVISNING_SIGNER_ROSTER_LOCKED' }
+      // Who is removed, for the approver: a proposal names the person, not the slot id.
+      const slot = data as { role: string; signer_name: string }
       return {
         ok: true,
         dryRun: true,
-        preview: { signature_id: signatureId, fiscal_period_id: fiscalPeriodId, clears_signer_roster_confirmation: true },
+        preview: {
+          signature_id: signatureId,
+          fiscal_period_id: fiscalPeriodId,
+          role: slot.role,
+          signer_name: slot.signer_name,
+          clears_signer_roster_confirmation: true,
+        },
       }
     }
 

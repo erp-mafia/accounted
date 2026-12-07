@@ -22,13 +22,20 @@
  * version to its signers (the MCP door stages it); each board member signs in
  * person, and their signature fills their slot. No door here signs.
  *
- * No MCP binding, on purpose:
- *   - arsredovisning.record-signature: it records that a named board member
- *     signed the legal document (evidence of a paper original or an
- *     e-signature); a person, not an agent, attests that;
- *   - arsredovisning.remove-signatory and arsredovisning.list-signatories:
- *     roster housekeeping, reachable over v1; the roster names are also in
- *     gnubok_preview_arsredovisning.
+ * No MCP binding, on purpose: arsredovisning.record-signature. It records
+ * that a named board member signed the legal document (evidence of a paper
+ * original or an e-signature); a person, not an agent, attests that.
+ *
+ * An agent keeps the roster through proposals a person approves: adding a
+ * board member (gnubok_add_arsredovisning_signature) and removing one added
+ * by mistake or no longer on the board (gnubok_remove_arsredovisning_signature).
+ * Removing reaches only the unbound roster: a slot a locked version has bound
+ * stays with that version. A lock binds the unbound pending slots, and copies
+ * the previous version's roster only when there are none
+ * (prepare_annual_report_signature_slots). So to drop a person from a locked
+ * roster the agent adds every remaining signer again, has the roster
+ * confirmed and locks a new version: it binds only the slots added, and
+ * supersedes the previous version when that awaits signatures or is signed.
  *
  * Filing with Bolagsverket is arsredovisning.file (./arsredovisning-filing.ts):
  * an agent stages it and the styrelseledamot or VD who signs the
@@ -50,6 +57,8 @@ import {
   versionShape,
 } from '@/lib/bokslut/arsredovisning/workflow-schemas'
 import { k3IxbrlEnabled } from '@/lib/bokslut/ixbrl/k3-release'
+import { hasScope, type ApiKeyScope } from '@/lib/auth/api-keys'
+import { codedRefusal } from '@/lib/errors/refusal'
 import { defineOperation, type OperationOutcome } from './types'
 import { SigningRequestCreatedOut } from './signing-requests'
 import { stagedTitle } from '@/lib/pending-operations/staged-title'
@@ -707,6 +716,46 @@ export const arsredovisningRequestSignatures = defineOperation({
     ),
 })
 
+/**
+ * The MCP staging answer when the slot cannot be removed. The service answers
+ * ARSREDOVISNING_SIGNER_ROSTER_LOCKED for every signature_id it cannot
+ * delete (v1 keeps that answer), and the registry sentence names a locked
+ * roster only; a wrong, stale or other-period id gets the same code. So the
+ * agent is told what is known: no unbound pending slot with that id exists in
+ * this period, where to find the ones that do, and the way to drop a person a
+ * locked version has bound. English without Swedish letters, so message_sv
+ * stays the registry's (isSwedishUserMessage).
+ */
+function removeSignatoryRefusal(
+  failure: { code: string },
+  input: Record<string, unknown>,
+  keyScopes?: readonly ApiKeyScope[],
+): Error | undefined {
+  if (failure.code !== 'ARSREDOVISNING_SIGNER_ROSTER_LOCKED') return undefined
+  const signatureId = String(input.signature_id)
+  const fiscalPeriodId = String(input.fiscal_period_id)
+  const canList = !keyScopes || hasScope([...keyScopes], 'reports:read')
+  const dropBound =
+    'A slot bound to a locked version cannot be removed: to drop that person, add every remaining signer again with gnubok_add_arsredovisning_signature, confirm the roster with gnubok_update_arsredovisning_compliance (signer_roster_confirmed: true), then lock a new version with gnubok_create_arsredovisning_version.'
+  return codedRefusal(
+    failure.code,
+    `No unbound pending signer slot with signature_id ${signatureId} exists in fiscal period ${fiscalPeriodId}, and only such a slot can be removed. ` +
+      'The id may be wrong, or the slot may be bound to a locked version, signed, declined, already removed or in another fiscal period. ' +
+      (canList
+        ? 'gnubok_list_arsredovisning_signatories lists the current roster with each slot\'s status and annual_report_version_id (null while unbound).'
+        : 'This key lacks the reports:read scope that gnubok_list_arsredovisning_signatories needs: ask the user to check the signer roster on the annual report page in Accounted.'),
+    canList
+      ? {
+          description: `List the slots, then stage the removal again with the signature_id of a pending slot whose annual_report_version_id is null. ${dropBound}`,
+          tool: 'gnubok_list_arsredovisning_signatories',
+          args: { fiscal_period_id: fiscalPeriodId },
+        }
+      : {
+          description: `This key cannot list the slots (reports:read). Ask the user to check the signer roster on the annual report page in Accounted, or to reconnect the connector so its key carries reports:read. ${dropBound}`,
+        },
+  )
+}
+
 export const arsredovisningRemoveSignatory = defineOperation({
   id: 'arsredovisning.remove-signatory',
   kind: 'write',
@@ -716,10 +765,14 @@ export const arsredovisningRemoveSignatory = defineOperation({
   docs: {
     summary: 'Remove a signer from the årsredovisning roster before a version binds it.',
     description:
-      'Deletes a pending signer slot that no version has bound yet. Slots bound to a finalized version stay (they are part of what gets signed): finalize a new version with the corrected roster instead. Any roster change clears the signer roster confirmation. Idempotent. Dry-runnable.',
+      'Deletes a pending signer slot that no version has bound yet. A slot bound to a finalized version cannot be deleted: it is part of what gets signed. To drop that person, add every remaining signer again (POST .../signatures), confirm the roster (PATCH .../compliance {"signer_roster_confirmed": true}) and finalize a new version: finalizing binds the unbound pending slots, and copies the previous version\'s roster only when there are none. Any roster change clears the signer roster confirmation. Idempotent. Dry-runnable.',
     useWhen: 'A signer was added by mistake or has left the board before the version is finalized.',
     doNotUseFor: 'Declining a bound slot (PATCH .../signatures/{signatureId} {"status": "declined"}).',
-    pitfalls: ['A bound, signed or declined slot answers 409 ARSREDOVISNING_SIGNER_ROSTER_LOCKED.', 'Takes no body.'],
+    pitfalls: [
+      'Any signature_id other than a pending slot of this period that no version has bound (bound to a finalized version, signed, declined, already removed, of another period, or unknown) answers 409 ARSREDOVISNING_SIGNER_ROSTER_LOCKED. GET .../signatures lists the current roster with each slot\'s status and annual_report_version_id (null while unbound).',
+      'Finalizing again without adding the remaining signers first keeps the previous version\'s roster (a new version gets a copy of it), the person to drop included.',
+      'Takes no body.',
+    ],
     example: { response: { data: { signature_id: '5b1c…', deleted: true }, meta: META } },
   },
   input: z.object({ fiscal_period_id: FISCAL_PERIOD_ID, signature_id: SIGNATURE_ID }),
@@ -729,6 +782,20 @@ export const arsredovisningRemoveSignatory = defineOperation({
     method: 'DELETE',
     path: `${BASE}/signatures/:signatureId`,
     pathParams: { id: 'fiscal_period_id', signatureId: 'signature_id' },
+  },
+  mcp: {
+    name: 'gnubok_remove_arsredovisning_signature',
+    title: 'Remove Annual Report Signer',
+    description:
+      'Stage removing a signer from the årsredovisning roster before a version binds it; clears the roster confirmation. To drop one a locked version has bound: re-add every remaining signer with gnubok_add_arsredovisning_signature, confirm the roster, lock a new version.',
+    visibility: 'search',
+    keywords: ['ta bort undertecknare', 'undertecknare', 'styrelseledamot', 'avgått', 'årsredovisning', 'underskrift'],
+    stage: {
+      pendingType: 'remove_arsredovisning_signature',
+      title: (_input, preview) =>
+        stagedTitle('remove_arsredovisning_signature')`Ta bort undertecknare: ${String(preview?.signer_name ?? '')} (${String(preview?.role ?? '')})`,
+      refusal: removeSignatoryRefusal,
+    },
   },
   run: async (ctx, { fiscal_period_id, signature_id }, { dryRun }) =>
     (await workflow()).removeArsredovisningSignatory(ctx, fiscal_period_id, signature_id, { dryRun }),

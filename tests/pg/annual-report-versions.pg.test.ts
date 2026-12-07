@@ -655,6 +655,75 @@ describe('annual report profile and version enforcement', () => {
     expect(await slotsOf(first.rows[0].id)).toEqual(roster)
   })
 
+  // The way an agent drops a person a locked version has bound
+  // (gnubok_remove_arsredovisning_signature reaches only unbound slots): add
+  // every remaining signer again, confirm the roster, lock a new version.
+  it('drops a signer from a locked roster only when the remaining signers are added again before the next lock', async () => {
+    const owner = await seedCompany()
+    await getPool().query(
+      `INSERT INTO public.arsredovisning_signature_requests
+         (user_id, company_id, fiscal_period_id, role, signer_name)
+       VALUES ($1, $2, $3, 'Styrelseledamot', 'Anna Andersson'),
+              ($1, $2, $3, 'Styrelseledamot', 'Carl Carlsson'),
+              ($1, $2, $3, 'VD', 'Erik Eriksson')`,
+      [owner.userId, owner.companyId, owner.fiscalPeriodId],
+    )
+    const first = await createVersion({ ...owner, status: 'ready_for_signature' })
+    const carl = await getPool().query<{ id: string }>(
+      `SELECT id FROM public.arsredovisning_signature_requests
+       WHERE annual_report_version_id = $1 AND signer_name = 'Carl Carlsson'`,
+      [first.rows[0].id],
+    )
+    const signersOf = async (versionId: string) =>
+      (
+        await getPool().query<{ signer_name: string }>(
+          `SELECT signer_name
+           FROM public.arsredovisning_signature_requests
+           WHERE annual_report_version_id = $1
+           ORDER BY signer_name`,
+          [versionId],
+        )
+      ).rows.map((row) => row.signer_name)
+    const statusOf = async (versionId: string) =>
+      (
+        await getPool().query<{ status: string }>('SELECT status FROM public.annual_report_versions WHERE id = $1', [
+          versionId,
+        ])
+      ).rows[0].status
+
+    // A member cannot delete a slot a version has bound.
+    const deleted = await withCommittedRoleContext(owner.userId, 'authenticated', (client) =>
+      client.query('DELETE FROM public.arsredovisning_signature_requests WHERE id = $1 RETURNING id', [carl.rows[0].id]),
+    )
+    expect(deleted.rowCount).toBe(0)
+
+    // Locking a new version with no unbound roster copies the locked one: Carl stays.
+    const copied = await createVersion({ ...owner, hash: 'b'.repeat(64), status: 'ready_for_signature' })
+    expect(await signersOf(copied.rows[0].id)).toEqual(['Anna Andersson', 'Carl Carlsson', 'Erik Eriksson'])
+    expect(await statusOf(first.rows[0].id)).toBe('superseded')
+
+    // The remaining signers added again, as a member adds them, while a version awaits signatures.
+    const readded = await withCommittedRoleContext(owner.userId, 'authenticated', (client) =>
+      client.query(
+        `INSERT INTO public.arsredovisning_signature_requests
+           (user_id, company_id, fiscal_period_id, role, signer_name)
+         VALUES ($1, $2, $3, 'Styrelseledamot', 'Anna Andersson'),
+                ($1, $2, $3, 'VD', 'Erik Eriksson')
+         RETURNING id`,
+        [owner.userId, owner.companyId, owner.fiscalPeriodId],
+      ),
+    )
+    expect(readded.rowCount).toBe(2)
+
+    // The next lock (createVersion confirms the roster first) binds only them, and supersedes the copy.
+    const corrected = await createVersion({ ...owner, hash: 'c'.repeat(64), status: 'ready_for_signature' })
+    expect(corrected.rows[0]).toMatchObject({ version_number: 3, status: 'ready_for_signature' })
+    expect(await signersOf(corrected.rows[0].id)).toEqual(['Anna Andersson', 'Erik Eriksson'])
+    expect(await statusOf(copied.rows[0].id)).toBe('superseded')
+    // Carl's slots stay with the versions that bound them.
+    expect(await signersOf(first.rows[0].id)).toEqual(['Anna Andersson', 'Carl Carlsson', 'Erik Eriksson'])
+  })
+
   it('rejects validation rows linked to another company version', async () => {
     const first = await seedCompany()
     const second = await seedCompany()

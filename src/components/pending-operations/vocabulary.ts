@@ -193,6 +193,7 @@ export const SINGLE_ACTION_WARNING_KEYS: Readonly<Record<string, string>> = {
   create_arsredovisning_version: 'warning_create_arsredovisning_version',
   file_arsredovisning: 'warning_file_arsredovisning',
   add_arsredovisning_signature: 'warning_add_arsredovisning_signature',
+  remove_arsredovisning_signature: 'warning_remove_arsredovisning_signature',
   set_opening_balances_manual: 'warning_set_opening_balances_manual',
   correct_opening_balances: 'warning_correct_opening_balances',
   disconnect_pos_connection: 'warning_disconnect_pos_connection',
