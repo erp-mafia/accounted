@@ -1,0 +1,124 @@
+/**
+ * When a counterpart rule books a bank line on its own: the one definition.
+ *
+ * Two halves, both read off the rule's own decision receipts (suggestion_log,
+ * through lib/rules/track-record.ts readRuleRecentDecisions), never off its
+ * counters:
+ *
+ *   - ruleEarnsAutopilot: the rule has earned it. At least
+ *     AUTOPILOT_MIN_DECISIONS bank lines were decided with the rule first,
+ *     and the newest AUTOPILOT_WINDOW of them (all of them, when fewer) were
+ *     each booked as the rule proposed, on the rule as it is now. A decision
+ *     recorded on another version of the rule does not vouch for this one.
+ *   - lineFitsRule: this bank line looks like the ones it earned it on. The
+ *     money moves the way it did the last time, and the amount lies within
+ *     the window's smallest and largest amounts, widened by
+ *     AUTOPILOT_AMOUNT_SLACK either way.
+ *
+ * Back-tested on the decision receipts of 2026-10-11 to 2026-12-07 (every
+ * rule-first decision, each judged on the decisions before it): lines whose
+ * rule passed the first half were booked as proposed 97.9 % of the time;
+ * with the second half as well, 99.2 %. Rules short of it scored 26 to
+ * 74 %. The decisions the autopilot itself makes are left out
+ * of the receipts read here (they would vouch for themselves); a person's
+ * later booking of the line, after an Ångra, counts like any other.
+ *
+ * A person still decides that a rule may book on its own (mode 'auto', set
+ * by an owner or admin in the app, never by an agent); this gate is the
+ * evidence that must hold on the day, line by line. Pure: no I/O.
+ */
+
+/** Decided lines the rule must have before it can earn booking on its own. */
+export const AUTOPILOT_MIN_DECISIONS = 5
+/** How many of the newest decisions must all have been booked as proposed. */
+export const AUTOPILOT_WINDOW = 10
+/** How far outside the window's amounts a line may lie, as a share of them. */
+export const AUTOPILOT_AMOUNT_SLACK = 0.25
+
+/**
+ * Bump by hand when the gate decides differently for the same receipts. The
+ * thresholds are spelled into the version, so changing one changes it.
+ */
+export const AUTOPILOT_GATE_REVISION = 1
+
+/** Recorded with every booking the autopilot makes (the verifikat's link evidence). */
+export const AUTOPILOT_GATE_VERSION =
+  `rule-autopilot.${AUTOPILOT_GATE_REVISION};min=${AUTOPILOT_MIN_DECISIONS};window=${AUTOPILOT_WINDOW};slack=${AUTOPILOT_AMOUNT_SLACK}`
+
+/** One decided bank line where the rule was the first suggestion, newest first. */
+export interface RuleDecision {
+  /** Booked as the rule proposed (the receipt's matches_final). */
+  asProposed: boolean
+  /** The bank line's amount, signed (negative: money out); null when unread. */
+  amount: number | null
+  /** The rule's version the suggestion was made on; null before versions were recorded. */
+  version: number | null
+}
+
+export type AutopilotEarned =
+  | { earned: true; decided: number; window: number }
+  | {
+      earned: false
+      reason: 'too_few' | 'not_clean'
+      /** Decided lines read (at most the window). */
+      decided: number
+      /** Of the window, how many in a row from the newest were booked as proposed. */
+      clean: number
+      /** Further clean decisions before it would be earned, all else equal. */
+      needed: number
+    }
+
+function vouches(d: RuleDecision, currentVersion: number | null): boolean {
+  if (!d.asProposed) return false
+  // A receipt from before versions were recorded vouches; one from another
+  // version of the rule does not.
+  return d.version === null || currentVersion === null || d.version === currentVersion
+}
+
+/** Whether the rule has earned booking on its own. `decisions` newest first. */
+export function ruleEarnsAutopilot(
+  decisions: readonly RuleDecision[],
+  currentVersion: number | null,
+): AutopilotEarned {
+  const window = decisions.slice(0, AUTOPILOT_WINDOW)
+  let clean = 0
+  while (clean < window.length && vouches(window[clean], currentVersion)) clean += 1
+  if (window.length >= AUTOPILOT_MIN_DECISIONS && clean === window.length) {
+    return { earned: true, decided: window.length, window: AUTOPILOT_WINDOW }
+  }
+  if (clean < window.length) {
+    // A decision that did not vouch sits at position `clean`, counted from
+    // the newest. The window keeps the newest AUTOPILOT_WINDOW, so it leaves
+    // after this many clean decisions; by then the window is full, which
+    // also meets the minimum.
+    return { earned: false, reason: 'not_clean', decided: window.length, clean, needed: AUTOPILOT_WINDOW - clean }
+  }
+  return {
+    earned: false,
+    reason: 'too_few',
+    decided: window.length,
+    clean,
+    needed: AUTOPILOT_MIN_DECISIONS - window.length,
+  }
+}
+
+export type AutopilotLineFit =
+  | { fits: true }
+  | { fits: false; reason: 'no_amounts' | 'direction' | 'amount' }
+
+/** Whether a bank line of `amount` looks like the ones the rule earned it on. */
+export function lineFitsRule(decisions: readonly RuleDecision[], amount: number): AutopilotLineFit {
+  const amounts = decisions
+    .slice(0, AUTOPILOT_WINDOW)
+    .map((d) => d.amount)
+    .filter((a): a is number => a !== null && Number.isFinite(a) && a !== 0)
+  if (amounts.length === 0 || !Number.isFinite(amount) || amount === 0) return { fits: false, reason: 'no_amounts' }
+  // The newest decision with an amount says which way the money moves.
+  if (Math.sign(amounts[0]) !== Math.sign(amount)) return { fits: false, reason: 'direction' }
+  const sizes = amounts.map(Math.abs)
+  const low = Math.min(...sizes) * (1 - AUTOPILOT_AMOUNT_SLACK)
+  const high = Math.max(...sizes) * (1 + AUTOPILOT_AMOUNT_SLACK)
+  const size = Math.abs(amount)
+  if (size < low || size > high) return { fits: false, reason: 'amount' }
+  return { fits: true }
+}

@@ -503,6 +503,10 @@ const SETTINGS_VALUE_LABELS: Record<string, Record<string, string>> = {
   accounting_method: { accrual: 'Faktureringsmetoden', invoice: 'Faktureringsmetoden', cash: 'Kontantmetoden' },
   moms_period: { monthly: 'Månad', quarterly: 'Kvartal', yearly: 'Helår', none: 'Ingen' },
   entity_type: { aktiebolag: 'Aktiebolag', enskild_firma: 'Enskild firma', ideell_forening: 'Ideell förening' },
+  // A counterpart rule's step on the rules ladder (categorization_templates.mode);
+  // 'auto' is an automatkontering BFNAR 2013:2 p. 9.16 asks to see dated. The
+  // attest policy's mode ('any' | 'all') shares the key and none of the values.
+  mode: { proposed: 'Föreslagen', propose: 'Föreslår', auto: 'Bokför själv', paused: 'Pausad' },
 }
 
 const PERIOD_FIELDS: Record<string, string> = {
@@ -604,6 +608,9 @@ const CATEGORIZATION_TEMPLATE_FIELDS: Record<string, string> = {
   line_pattern: 'Radmönster',
   default_dimensions: 'Dimensioner',
   is_active: 'Aktiv',
+  // The rules ladder: 'auto' books matching bank lines without a person
+  // (lib/rules/autopilot.ts), a behandlingsregel whose change is dated here.
+  mode: 'Läge',
   // Why a person paused the rule (migration 20261130150000), beside the pause itself.
   paused_reason: 'Skäl till paus',
   // accounted#130: the rule never books with one click.

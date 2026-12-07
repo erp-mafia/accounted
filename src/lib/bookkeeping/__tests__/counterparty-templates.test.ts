@@ -1638,6 +1638,45 @@ describe('counterparty-templates', () => {
       expect(payload.corrections).toBe(1)
     })
 
+    it('takes a rule that booked on its own back to proposing when a booking corrects it', async () => {
+      const { supabase, enqueue, findCall } = createQueuedMockSupabase()
+      const auto = makeCategorizationTemplate({ debit_account: '6570', credit_account: '1934', occurrence_count: 9, corrections: 0, mode: 'auto' })
+      enqueue({ data: null }) // update
+
+      await insertOrUpdateTemplate(supabase as never, 'company-1', {
+        ...baseParams,
+        debitAccount: '6991',
+        creditAccount: '1934',
+        occurrenceCount: 1,
+      }, auto)
+
+      const payload = findCall('categorization_templates', 'update')?.[0] as Record<string, unknown>
+      expect(payload.debit_account).toBe('6991')
+      expect(payload.mode).toBe('propose')
+    })
+
+    it('leaves the mode of a rule that only proposed alone on a correction, and of one on auto on a re-approval', async () => {
+      const corrected = createQueuedMockSupabase()
+      corrected.enqueue({ data: null })
+      await insertOrUpdateTemplate(corrected.supabase as never, 'company-1', {
+        ...baseParams,
+        debitAccount: '6991',
+        creditAccount: '1934',
+        occurrenceCount: 1,
+      }, makeCategorizationTemplate({ debit_account: '6570', credit_account: '1934', occurrence_count: 9, corrections: 0, mode: 'propose' }))
+      expect(corrected.findCall('categorization_templates', 'update')?.[0]).not.toHaveProperty('mode')
+
+      const again = createQueuedMockSupabase()
+      again.enqueue({ data: null })
+      await insertOrUpdateTemplate(again.supabase as never, 'company-1', {
+        ...baseParams,
+        debitAccount: '6570',
+        creditAccount: '1934',
+        occurrenceCount: 1,
+      }, makeCategorizationTemplate({ debit_account: '6570', credit_account: '1934', occurrence_count: 9, corrections: 0, mode: 'auto' }))
+      expect(again.findCall('categorization_templates', 'update')?.[0]).not.toHaveProperty('mode')
+    })
+
     it('still counts a changed money leg that is not a cash ledger (2440 to 1932) as a correction', async () => {
       const { supabase, enqueue, findCall } = createQueuedMockSupabase()
       const learned = makeCategorizationTemplate({ debit_account: '6570', credit_account: '2440', occurrence_count: 6, corrections: 0 })
