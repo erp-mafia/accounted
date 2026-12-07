@@ -10,6 +10,13 @@ vi.mock('@/extensions/general/stripe/lib/connect', () => ({
   fetchAccountDisplayName: (...args: unknown[]) => mockFetchAccountDisplayName(...args),
 }))
 
+// The claim of the first account's balance accounts reads and writes on its
+// own (tested in the extension): here only when it runs and what a failure does.
+const mockClaim = vi.fn()
+vi.mock('@/extensions/general/stripe/lib/balance-claim', () => ({
+  claimFirstAccountBalances: (...args: unknown[]) => mockClaim(...args),
+}))
+
 const { mockFrom, mockGetUser } = vi.hoisted(() => ({
   mockFrom: vi.fn(),
   // The cookie session the callback binds the completion to. Every pending
@@ -93,6 +100,7 @@ describe('GET /api/extensions/stripe/callback', () => {
       livemode: false,
     })
     mockFetchAccountDisplayName.mockResolvedValue('Test Shop')
+    mockClaim.mockResolvedValue(undefined)
     mockBrandLookup.mockImplementation(async (host: string) => ({
       brand: host === new URL(BRAND_ORIGIN).hostname ? { domain: host } : null,
       lookupFailed: false,
@@ -149,6 +157,45 @@ describe('GET /api/extensions/stripe/callback', () => {
       ['status', 'pending'],
       ['oauth_state', OAUTH_STATE],
     ])
+  })
+
+  it('names the company\'s first Stripe account\'s balance accounts before the new account is active', async () => {
+    const order: string[] = []
+    mockClaim.mockImplementation(async () => {
+      order.push('claim')
+    })
+    const activateChain = mockChain({
+      data: { id: CONNECTION_ID, company_id: 'company-1', user_id: 'user-1', stripe_account_id: 'acct_123', livemode: false },
+    })
+    ;(activateChain.update as ReturnType<typeof vi.fn>).mockImplementation(() => {
+      order.push('activate')
+      return activateChain
+    })
+    mockFrom
+      .mockReturnValueOnce(mockChain({ data: { id: CONNECTION_ID, user_id: 'user-1', company_id: 'company-1' } }))
+      .mockReturnValueOnce(mockChain({ error: null }))
+      .mockReturnValueOnce(activateChain)
+
+    const response = await GET(makeRequest({ code: 'ac_123', state: OAUTH_STATE }))
+
+    expect(response.headers.get('location')).toBe('http://localhost:3000/import?mode=stripe&stripe_connected=true')
+    expect(mockClaim).toHaveBeenCalledWith(expect.anything(), 'company-1', 'acct_123')
+    expect(order).toEqual(['claim', 'activate'])
+  })
+
+  it('leaves the new account unactivated when the first account\'s balance accounts cannot be named', async () => {
+    mockClaim.mockRejectedValueOnce(new Error('stripe balance accounts not claimed: timeout'))
+    const cleanup = mockChain({ error: null })
+    mockFrom
+      .mockReturnValueOnce(mockChain({ data: { id: CONNECTION_ID, user_id: 'user-1', company_id: 'company-1' } }))
+      .mockReturnValueOnce(mockChain({ error: null }))
+      .mockReturnValueOnce(cleanup)
+
+    const response = await GET(makeRequest({ code: 'ac_123', state: OAUTH_STATE }))
+
+    expect(response.headers.get('location')).toBe('http://localhost:3000/import?mode=stripe&stripe_error=connection_failed')
+    expect((cleanup.update as ReturnType<typeof vi.fn>).mock.calls[0][0]).toMatchObject({ status: 'error', oauth_state: null })
+    expect(mockFrom).toHaveBeenCalledTimes(3)
   })
 
   it('refuses activation when /connect superseded the pending row mid-callback', async () => {
@@ -242,7 +289,7 @@ describe('GET /api/extensions/stripe/callback', () => {
     const failed = (markFailed.update as ReturnType<typeof vi.fn>).mock.calls[0][0]
     expect(failed).toMatchObject({ status: 'error', oauth_state: null })
     expect(failed.error_message).toBe(
-      'Stripe-kontot är redan anslutet till ett annat företag i Accounted. Ett Stripe-konto kan bara vara anslutet till ett företag åt gången, så koppla från det i det andra företaget först och anslut det sedan här.',
+      'Stripe-kontot är redan anslutet i Accounted, i det här eller ett annat företag. Ett Stripe-konto kan bara vara anslutet till ett företag åt gången. Är det anslutet i ett annat företag, koppla från det där först och anslut det sedan här.',
     )
     expect(failed.error_message).toBe(sv.settings_payments.error_account_already_connected)
     expect(callbackLog.warn).toHaveBeenCalledWith(

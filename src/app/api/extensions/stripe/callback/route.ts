@@ -1,9 +1,11 @@
 import { completePartnerOAuthCallback } from '@/lib/auth/partner-oauth-callback'
 import { resolveTrustedAppOrigin } from '@/lib/domains/trusted-app-origin'
+import { createServiceClient } from '@/lib/supabase/server'
 import {
   exchangeCodeForAccount,
   fetchAccountDisplayName,
 } from '@/extensions/general/stripe/lib/connect'
+import { claimFirstAccountBalances } from '@/extensions/general/stripe/lib/balance-claim'
 
 /**
  * GET /api/extensions/stripe/callback
@@ -31,9 +33,13 @@ export function GET(request: Request) {
       `${await resolveTrustedAppOrigin((row?.return_origin as string | null | undefined) ?? null, {
         onLookupFailure: 'canonical',
       })}/import?mode=stripe`,
-    async exchange(code) {
+    async exchange(code, pending) {
       const { stripeAccountId, livemode } = await exchangeCodeForAccount(code)
       const displayName = await fetchAccountDisplayName(stripeAccountId)
+      // A second Stripe account beside the first: the first's balance
+      // accounts are named after it before this one is active, so each keeps
+      // its own (lib/balance-claim.ts). A failure fails the activation.
+      await claimFirstAccountBalances(await createServiceClient(), pending.company_id, stripeAccountId)
       // Seed the balance-transaction cursor with the connection moment. The
       // first sync adds only what was still on the Stripe balance then (money
       // Stripe already paid out is booked from the bank side, #2631), or
@@ -55,13 +61,13 @@ export function GET(request: Request) {
       }
     },
     activatedColumns: 'id, company_id, user_id, stripe_account_id, livemode',
-    // The Stripe account is active on another company (one account, one
-    // company: stripe_connections_account_active_uniq). Not this company:
-    // /connect refuses a company that already has an active connection and
-    // a second pending attempt. The way out is named, as the panel's toast
+    // The Stripe account is already active (one account, one company:
+    // stripe_connections_account_active_uniq): on another company, or on
+    // this one, which may connect several accounts but each once. The way
+    // out is named, as the panel's toast
     // (settings_payments.error_account_already_connected) names it.
     conflictMessage:
-      'Stripe-kontot är redan anslutet till ett annat företag i Accounted. Ett Stripe-konto kan bara vara anslutet till ett företag åt gången, så koppla från det i det andra företaget först och anslut det sedan här.',
+      'Stripe-kontot är redan anslutet i Accounted, i det här eller ett annat företag. Ett Stripe-konto kan bara vara anslutet till ett företag åt gången. Är det anslutet i ett annat företag, koppla från det där först och anslut det sedan här.',
     connectedEvent: (row) => ({
       type: 'stripe.connected',
       payload: {

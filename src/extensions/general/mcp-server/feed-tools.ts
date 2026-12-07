@@ -136,7 +136,7 @@ export function createFeedTools(deps: { readOnly: McpToolAnnotations; writeOpenW
                 provider: { type: 'string', enum: [...FEED_PROVIDERS] },
                 store: {
                   type: ['string', 'null'],
-                  description: 'The store a Shopify or WooCommerce connection reaches (shop domain, store URL); null for Stripe and Zettle.',
+                  description: 'What a connection reaches, so several of one provider can be told apart: the shop domain (Shopify), the store URL (WooCommerce), the Stripe account id (Stripe); null for Zettle.',
                 },
                 status: { type: 'string' },
                 connected_at: { type: ['string', 'null'] },

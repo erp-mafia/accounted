@@ -237,6 +237,9 @@
     "event-log",
     "webhooks"
   ],
+  "stripe.connected": [
+    "ext:stripe"
+  ],
   "supplier.created": [
     "event-log",
     "webhooks"

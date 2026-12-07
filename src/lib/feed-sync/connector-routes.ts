@@ -76,20 +76,22 @@ export interface FeedConnectorSpec<C extends FeedConnectionRow, S extends FeedSy
   backfillCursor?: (day: string) => string
   /**
    * The ledger account(s) the connector's money settles on: 1686 for the
-   * shops, the Stripe balance's own account for Stripe (the company may choose
-   * it, so it is read per company). A hand-entered voucher on one of them says
-   * the books already hold that day, and a backfill starts after it
-   * (crm#1386).
+   * shops, the connection's Stripe balance accounts for Stripe (the company
+   * may choose them, and each Stripe account has its own, so they are read per
+   * connection). A hand-entered voucher on one of them says the books already
+   * hold that day, and a backfill starts after it (crm#1386).
    */
-  settlementAccounts: readonly string[] | ((supabase: SupabaseClient, companyId: string) => Promise<readonly string[]>)
+  settlementAccounts:
+    | readonly string[]
+    | ((supabase: SupabaseClient, companyId: string, connection: C) => Promise<readonly string[]>)
   /** 404 copy when the company has no active connection (Swedish). */
   notConnectedMessage: string
   /** Columns safe to hand to the browser: never the encrypted credentials. */
   statusColumns: string
   /**
    * The column naming the store a connection reaches, for a connector that
-   * may hold several (Shopify, WooCommerce). Absent: one connection per
-   * company.
+   * may hold several (Shopify, WooCommerce; Stripe's account). Absent: one
+   * connection per company.
    */
   storeColumn?: string
   isConfigured: () => boolean
@@ -154,7 +156,8 @@ function revokedWithReason(row: { status: string }): boolean {
  * was revoked, or revoked by the provider with its reason (revokedWithReason).
  * An older attempt on the same store is history: a store that failed to
  * connect several times and then connected is one connection, not one plus a
- * pile of errors (crm#2056). Original order is kept.
+ * pile of errors (crm#2056). An attempt that names no store is history once
+ * a connection newer than it is active. Original order is kept.
  */
 export function currentConnections<R extends { status: string }>(
   rows: readonly R[],
@@ -167,11 +170,19 @@ export function currentConnections<R extends { status: string }>(
     if (attempts) attempts.push(row)
     else byStore.set(key, [row])
   }
+  const newestActive = rows.findIndex((r) => r.status === 'active')
   const kept = new Set<R>()
-  for (const attempts of byStore.values()) {
+  for (const [store, attempts] of byStore) {
     const active = attempts.filter((r) => r.status === 'active')
-    if (active.length > 0) active.forEach((r) => kept.add(r))
-    else if (attempts[0].status !== 'revoked' || revokedWithReason(attempts[0])) kept.add(attempts[0])
+    if (active.length > 0) {
+      active.forEach((r) => kept.add(r))
+      continue
+    }
+    const newest = attempts[0]
+    // An attempt that names no store (a Stripe attempt the provider never
+    // answered) made before a connection that came after it is history too.
+    const overtaken = store === null && newestActive !== -1 && rows.indexOf(newest) > newestActive
+    if (!overtaken && (newest.status !== 'revoked' || revokedWithReason(newest))) kept.add(newest)
   }
   return rows.filter((r) => kept.has(r))
 }
@@ -192,7 +203,8 @@ export function lastDisconnected<R extends { connected_at?: string | null }>(row
  * else a disconnected connection (lastDisconnected). With a storeColumn (a
  * company may connect several stores): `connections` lists each store's
  * current connection, or the last disconnected one when none is left, and
- * `connection` is its first entry for callers of the single-store shape.
+ * `connection` is its first active entry, else its first, for callers of the
+ * single-store shape.
  */
 export function feedStatusRoute<C extends FeedConnectionRow, S extends FeedSyncSummary>(
   spec: FeedConnectorSpec<C, S>,
@@ -218,7 +230,8 @@ export function feedStatusRoute<C extends FeedConnectionRow, S extends FeedSyncS
       const current = currentConnections(list, (row) => row[storeColumn])
       const fallback = lastDisconnected(list)
       const connections = current.length > 0 ? current : fallback ? [fallback] : []
-      return NextResponse.json({ configured: spec.isConfigured(), connection: connections[0] ?? null, connections })
+      const connection = connections.find((c) => c.status === 'active') ?? connections[0] ?? null
+      return NextResponse.json({ configured: spec.isConfigured(), connection, connections })
     },
   }
 }
@@ -387,7 +400,7 @@ export async function runFeedBackfill<C extends FeedConnectionRow, S extends Fee
   if (input.includeBooked !== true) {
     try {
       const settlementAccounts = typeof spec.settlementAccounts === 'function'
-        ? await spec.settlementAccounts(serviceClient, companyId)
+        ? await spec.settlementAccounts(serviceClient, companyId, connection)
         : spec.settlementAccounts
       bookedThrough = await ledgerCoveredThrough(serviceClient, companyId, settlementAccounts, requestedDay)
     } catch (error) {

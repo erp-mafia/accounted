@@ -64,10 +64,12 @@ export function changeAccountLedger(cashAccountId: string, ledgerAccount: string
 
 /**
  * The same change through a door that names the account its own way and
- * answers the same moves (the Stripe balance, named by its provider).
+ * answers the same moves (a Stripe account's balance, named by its provider
+ * and connection: the url may carry a query of its own).
  */
 export function changeLedgerThrough(url: string, ledgerAccount: string, options: { dryRun: boolean }): Promise<CashAccountLedgerMove[]> {
-  return patchMoves<CashAccountLedgerMove>(`${url}${options.dryRun ? '?dry_run=true' : ''}`, { ledger_account: ledgerAccount })
+  const dryRun = options.dryRun ? `${url.includes('?') ? '&' : '?'}dry_run=true` : ''
+  return patchMoves<CashAccountLedgerMove>(`${url}${dryRun}`, { ledger_account: ledgerAccount })
 }
 
 /** What the change would do: every account that moves, with its booked and unbooked rows. Writes nothing. */

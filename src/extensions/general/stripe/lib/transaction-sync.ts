@@ -3,20 +3,13 @@ import type Stripe from 'stripe'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getStripe } from '@/lib/stripe/client'
 import { ingestTransactions } from '@/lib/transactions/ingest'
-import { ensureManualCashAccount } from '@/lib/cash-accounts/service'
-import { ensureChartAccount } from '@/lib/cash-accounts/invoice-payee'
+import { PROVIDER_BALANCE_ACCOUNT, PROVIDER_BALANCE_DEFAULT_LEDGER } from '@/lib/cash-accounts/provider-balance'
 import {
-  PROVIDER_BALANCE_ACCOUNT,
-  PROVIDER_BALANCE_DEFAULT_LEDGER,
-  providerBalanceAccount,
-  providerCurrencyBalanceName,
-  providerCurrencyBalanceSlot,
-} from '@/lib/cash-accounts/provider-balance'
-import {
+  NoFreeProviderBalanceNumberError,
+  ensureProviderBalanceAccount,
   providerBalanceLedger,
   providerBalanceLedgers,
-  readProviderBalanceAccount,
-  readProviderBalanceRows,
+  type ProviderBalanceOwner,
 } from '@/lib/cash-accounts/provider-balance-read'
 import { syncMappedAccounts } from '@/lib/import/account-sync'
 import {
@@ -113,8 +106,9 @@ const defaultLog = createLogger('stripe/transaction-sync')
  */
 
 /**
- * BAS ledger account for the Stripe balance cash account, until the company
- * chooses another one for it (stripeBalanceLedger).
+ * BAS ledger account for the Stripe balance cash account of the company's
+ * first Stripe account, until the company chooses another one for it
+ * (stripeBalanceLedger).
  */
 export const STRIPE_LEDGER_ACCOUNT = PROVIDER_BALANCE_DEFAULT_LEDGER
 /** Currency of the Stripe balance cash account; see "Currency" above. */
@@ -125,23 +119,42 @@ const STRIPE_LEDGER_ACCOUNT_NAME = 'Fordringar för kontokort och kuponger'
 export const STRIPE_IMPORT_SOURCE = 'stripe'
 
 /**
- * The ledger account the Stripe balance books on: the account the company
- * chose for it, else 1686 (lib/cash-accounts/provider-balance.ts). The feed's
- * cash account, the ledger its rows settle on, the start rule and the
- * backfill's coverage all read it. Throws when the cash accounts cannot be
- * read: rows bound to a guessed 1686 would split the balance again.
+ * The ledger account the connection's Stripe balance books on: the account
+ * the company chose for it, else 1686 for the company's first Stripe account
+ * (lib/cash-accounts/provider-balance.ts). Null for a further Stripe
+ * account's balance that has no account yet: the feed makes it on a free
+ * number, which carries nothing. The feed's cash account, the ledger its rows
+ * settle on, the start rule and the backfill's coverage all read it. Throws
+ * when the cash accounts cannot be read: rows bound to a guessed 1686 would
+ * split the balance again.
  */
-export function stripeBalanceLedger(supabase: SupabaseClient, companyId: string): Promise<string> {
-  return providerBalanceLedger(supabase, companyId, 'stripe')
+export function stripeBalanceLedger(
+  supabase: SupabaseClient,
+  connection: Pick<StripeConnection, 'company_id' | 'stripe_account_id'>,
+): Promise<string | null> {
+  return providerBalanceLedger(supabase, connection.company_id, 'stripe', connection.stripe_account_id)
 }
 
 /**
- * Every ledger account the Stripe balance books on: the SEK balance's
- * (stripeBalanceLedger) and each other currency's. A backfill starts after
- * the days the books already hold on any of them.
+ * Every ledger account the connection's Stripe balance books on: the SEK
+ * balance's (stripeBalanceLedger) and each other currency's. A backfill
+ * starts after the days the books already hold on any of them.
  */
-export function stripeBalanceLedgers(supabase: SupabaseClient, companyId: string): Promise<string[]> {
-  return providerBalanceLedgers(supabase, companyId, 'stripe')
+export function stripeBalanceLedgers(
+  supabase: SupabaseClient,
+  connection: Pick<StripeConnection, 'company_id' | 'stripe_account_id'>,
+): Promise<string[]> {
+  return providerBalanceLedgers(supabase, connection.company_id, 'stripe', connection.stripe_account_id)
+}
+
+/** The Stripe account whose balance accounts the connection's rows land on. */
+function balanceOwner(connection: StripeConnection): ProviderBalanceOwner {
+  return {
+    provider: 'stripe',
+    account: connection.stripe_account_id ?? '',
+    label: connection.display_name,
+    userId: connection.user_id,
+  }
 }
 /** Cursor re-poll overlap; external_id dedup makes duplicates no-ops. */
 const CURSOR_OVERLAP_SECONDS = 24 * 60 * 60
@@ -838,9 +851,11 @@ async function lastPayoutPerCurrency(
  *   books carry it, and the feed starts at Swedish midnight of the start day,
  *   as the panel promises. A failed ledger read takes this path too: it never
  *   reads more than the feed did before.
- * - it is empty: the run also reads every transaction that was still on
- *   the balance at the start, i.e. made payable after the last payout before
- *   it, and never an earlier payout itself.
+ * - it is empty, or the balance has no account yet and gets a number of its
+ *   own (`balanceLedger` null: a further Stripe account's): the run also
+ *   reads every transaction that was still on the balance at the start, i.e.
+ *   made payable after the last payout before it, and never an earlier
+ *   payout itself.
  * Either way, what the run reads before the feed start is one window
  * (FetchPlan.wholeUntil). external_id dedup keeps a rerun from the same start
  * idempotent. Every window is floored at the day after the company lock date.
@@ -852,7 +867,7 @@ export async function planFetch(
   connection: StripeConnection,
   stripe: Pick<Stripe, 'payouts'>,
   requestOptions: Stripe.RequestOptions,
-  balanceLedger: string,
+  balanceLedger: string | null,
   log: Logger = defaultLog,
   deadlineMs?: number,
 ): Promise<FetchPlan | null> {
@@ -878,7 +893,10 @@ export async function planFetch(
 
   let ledgerBalance: number | null
   try {
-    ledgerBalance = await accountBalanceThrough(supabase, connection.company_id, balanceLedger, addDaysIso(startDay, -1))
+    // A balance that gets a number of its own the books have never used carries nothing.
+    ledgerBalance = balanceLedger === null
+      ? 0
+      : await accountBalanceThrough(supabase, connection.company_id, balanceLedger, addDaysIso(startDay, -1))
   } catch (err) {
     // The ingående balans could not be read: a failed read, as above.
     log.warn('ledger balance unreadable; the feed starts at the start day', {
@@ -922,13 +940,15 @@ export async function planFetch(
 
 /**
  * The Stripe balance cash account a batch of rows settles on, its id and its
- * number: the account the company chose, else the one the feed made on 1686,
- * made now when there is none (source manual so a later remap/promotion
- * follows the normal cash-account rules). With `seedChart`, on a first run
- * that books on 1686, also makes sure 1686 is in the chart of accounts: the
- * booking dialog and AccountPicker only list chart accounts. An account the
- * company chose is in the chart already: the change that chose it put it
- * there. Read for every batch: the account can move between two.
+ * number: the connection's Stripe account's balance (the account the company
+ * chose, else the one the feed made), made now when there is none
+ * (lib/cash-accounts/provider-balance-read.ts ensureProviderBalanceAccount:
+ * 1686 for the company's first Stripe account, a free-use bank account for a
+ * further one). With `seedChart`, on a first run that books on 1686, also
+ * makes sure 1686 is in the chart of accounts: the booking dialog and
+ * AccountPicker only list chart accounts. Any other number is put in the
+ * chart where the account is made, or by the change that chose it. Read for
+ * every batch: the account can move between two.
  */
 async function stripeBalanceCashAccount(
   supabase: SupabaseClient,
@@ -936,19 +956,13 @@ async function stripeBalanceCashAccount(
   seedChart: boolean,
   log: Logger,
 ): Promise<{ id: string; ledger: string }> {
-  const chosen = await readProviderBalanceAccount(supabase, connection.company_id, 'stripe')
-  const account = chosen
-    ? { id: chosen.id, ledger: chosen.ledger_account }
-    : {
-        id: await ensureManualCashAccount(
-          supabase,
-          connection.company_id,
-          STRIPE_LEDGER_ACCOUNT,
-          STRIPE_LEDGER_CURRENCY,
-          PROVIDER_BALANCE_ACCOUNT.stripe.name,
-        ),
-        ledger: STRIPE_LEDGER_ACCOUNT,
-      }
+  const account = await ensureProviderBalanceAccount(
+    supabase,
+    connection.company_id,
+    balanceOwner(connection),
+    STRIPE_LEDGER_CURRENCY,
+    log,
+  )
   if (seedChart && account.ledger === STRIPE_LEDGER_ACCOUNT) {
     const sync = await syncMappedAccounts(
       supabase,
@@ -981,96 +995,20 @@ async function stripeBalanceCashAccount(
 }
 
 /**
- * The Stripe balance account in another currency than SEK, its id and its
- * number: the cash account marked as Stripe's balance in that currency, made
- * now when there is none (lib/cash-accounts/provider-balance.ts). A new one
- * goes on a 19xx number the chart already names after it ("Stripe-saldo USD")
- * and no cash account holds, else on the first free-use bank account
- * (1931-1959) that no cash account holds and the chart does not name, and is
- * named after the balance and its currency. It is never an invoice payee and
- * never primary. The cash account is written before its chart row, so a
- * refused write leaves nothing behind; a failed chart write is logged and the
- * rows still bind to the account, as for the SEK balance. Two runs that make
- * it at once meet on the unique indexes: the loser reads the winner's
- * account. Throws when none can be had.
+ * The connection's Stripe balance account in another currency than SEK, its
+ * id and its number, made now when there is none (ensureProviderBalanceAccount:
+ * on a 19xx number the chart already names after it, else on the first
+ * free-use bank account that no cash account holds and the chart does not
+ * name). Throws NoFreeProviderBalanceNumberError when every number is taken,
+ * and on any failed read or write.
  */
-/**
- * The deliberate refusal to give a currency its own account: every number in
- * 1931-1959 is taken. Its rows are left out and the cursor moves on; any
- * other failure to get the account (a read or write that failed) holds the
- * cursor so the next run reads those rows again.
- */
-export class NoFreeCurrencyAccountError extends Error {}
-
 async function stripeCurrencyCashAccount(
   supabase: SupabaseClient,
   connection: StripeConnection,
   currency: string,
   log: Logger,
 ): Promise<{ id: string; ledger: string }> {
-  const rows = await readProviderBalanceRows(supabase, connection.company_id)
-  const existing = providerBalanceAccount(rows, 'stripe', currency)
-  if (existing) return { id: existing.id, ledger: existing.ledger_account }
-
-  const { data: chartRows, error: chartError } = await supabase
-    .from('chart_of_accounts')
-    .select('account_number, account_name')
-    .eq('company_id', connection.company_id)
-    .like('account_number', '19%')
-  if (chartError) throw new Error(`chart of accounts unreadable: ${chartError.message}`)
-  const chart = (chartRows ?? []) as Array<{ account_number: string; account_name: string | null }>
-  const taken = new Set(rows.map((row) => row.ledger_account))
-  const name = providerCurrencyBalanceName('stripe', currency)
-  const named = chart.find((row) => row.account_name === name && !taken.has(row.account_number))?.account_number
-  const ledger = named ?? providerCurrencyBalanceSlot(taken, chart.map((row) => row.account_number))
-  if (!ledger) {
-    throw new NoFreeCurrencyAccountError(
-      `Stripe-saldot i ${currency.toUpperCase()} behöver ett eget konto, men alla konton 1931-1959 används redan.`,
-    )
-  }
-
-  const { data: created, error: insertError } = await supabase
-    .from('cash_accounts')
-    .insert({
-      company_id: connection.company_id,
-      ledger_account: ledger,
-      currency: currency.toUpperCase(),
-      name,
-      enabled: true,
-      is_primary: false,
-      invoice_payee: false,
-      source: 'manual',
-      payment_provider: 'stripe',
-    })
-    .select('id')
-    .single()
-  if (insertError || !created) {
-    if (insertError?.code === '23505') {
-      // Another run made it first, or took the number: the account is read again.
-      const winner = providerBalanceAccount(await readProviderBalanceRows(supabase, connection.company_id), 'stripe', currency)
-      if (winner) return { id: winner.id, ledger: winner.ledger_account }
-    }
-    throw new Error(`stripe balance account in ${currency.toUpperCase()} not created: ${insertError?.message ?? 'no row'}`)
-  }
-  log.info('stripe balance account created for a currency', {
-    connectionId: connection.id,
-    currency: currency.toUpperCase(),
-    ledger,
-  })
-  if (!named) {
-    try {
-      await ensureChartAccount(supabase, connection.company_id, connection.user_id, ledger, name)
-    } catch (chartWriteError) {
-      // Rows still import and bind to the cash account; only the chart
-      // listing is affected (the account can be added by hand).
-      log.warn('chart sync for a stripe currency balance failed', {
-        companyId: connection.company_id,
-        ledger,
-        error: chartWriteError instanceof Error ? chartWriteError.message : String(chartWriteError),
-      })
-    }
-  }
-  return { id: (created as { id: string }).id, ledger }
+  return ensureProviderBalanceAccount(supabase, connection.company_id, balanceOwner(connection), currency, log)
 }
 
 export interface SyncOptions {
@@ -1145,7 +1083,7 @@ export async function syncStripeBalanceTransactions(
 
   let plan: FetchPlan | null
   try {
-    const balanceLedger = await stripeBalanceLedger(supabase, connection.company_id)
+    const balanceLedger = await stripeBalanceLedger(supabase, connection)
     plan = await planFetch(supabase, connection, stripe, requestOptions, balanceLedger, log, stopAtMs)
   } catch (err) {
     return endIfRevoked(err)
@@ -1288,7 +1226,7 @@ export async function syncStripeBalanceTransactions(
       leaveOut(currency, count, err instanceof Error ? err.message : String(err))
       // A failed read or write is passing: the cursor stays before this chunk
       // so the next run reads these rows again (re-reads are deduplicated).
-      if (!(err instanceof NoFreeCurrencyAccountError)) {
+      if (!(err instanceof NoFreeProviderBalanceNumberError)) {
         failureFloorMs = Math.min(failureFloorMs, chunkStartSec * 1000 - 1000)
       }
       return null

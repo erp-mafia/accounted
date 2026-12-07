@@ -21,6 +21,7 @@ import {
   type StripeTransactionSyncSummary,
 } from './lib/transaction-sync'
 import { balanceAccountRoutes } from './lib/balance-account-routes'
+import { claimAfterConnect } from './lib/balance-claim'
 import { feedConnectorRoutes, type FeedConnectorSpec } from '@/lib/feed-sync/connector-routes'
 import { MAX_BACKFILL_YEARS } from './types'
 import { stockholmWallTimeToUtc } from '@/lib/dates/iso'
@@ -55,12 +56,15 @@ export const stripeFeed: FeedConnectorSpec<StripeConnection, StripeTransactionSy
   // Rows are dated on the Swedish day (transaction-sync isoDate), so the
   // chosen day starts at Swedish midnight (crm#1344).
   backfillCursor: (day) => stockholmWallTimeToUtc(day, '00:00').toISOString(),
-  // The account the company chose for the balance, else 1686, and the
-  // balance's account in each other currency.
-  settlementAccounts: (supabase, companyId) => stripeBalanceLedgers(supabase, companyId),
+  // The connection's Stripe account's balance: the account the company chose
+  // for it, else 1686 for its first Stripe account, and the balance's account
+  // in each other currency.
+  settlementAccounts: (supabase, _companyId, connection) => stripeBalanceLedgers(supabase, connection),
   notConnectedMessage: 'Inget anslutet Stripe-konto.',
   statusColumns:
     'id, status, stripe_account_id, livemode, display_name, error_message, connected_at, last_event_created_at, transaction_sync_enabled, last_balance_txn_synced_at',
+  // A company may connect several Stripe accounts, each listed for itself.
+  storeColumn: 'stripe_account_id',
   isConfigured: isStripeConnectConfigured,
   sync: (supabase, connection, deadlineMs) =>
     syncStripeBalanceTransactions(supabase, connection, undefined, deadlineMs),
@@ -81,7 +85,8 @@ export const stripeFeed: FeedConnectorSpec<StripeConnection, StripeTransactionSy
 /**
  * Stripe Connect extension
  *
- * Connects a company's Stripe account via Connect OAuth (Standard accounts).
+ * Connects a company's Stripe accounts via Connect OAuth (Standard accounts),
+ * as many as it has, each with a balance of its own.
  * Auto-creates a Stripe Payment Link when an invoice is sent, and imports the
  * account's balance transactions into the transactions inbox as a bank feed
  * for the Stripe balance (1686, or the account the company chose for it:
@@ -108,6 +113,9 @@ export const stripeExtension: Extension = {
     // A settled or credited invoice must stop accepting money through its link.
     { eventType: 'invoice.paid', handler: handleInvoicePaid },
     { eventType: 'credit_note.created', handler: handleCreditNoteCreated },
+    // Two accounts connected at once: the first's balance accounts are named
+    // after it once both are active (lib/balance-claim.ts).
+    { eventType: 'stripe.connected', handler: claimAfterConnect },
   ],
 
   apiRoutes: [
@@ -153,13 +161,9 @@ export const stripeExtension: Extension = {
           .in('status', ['active', 'pending'])
           .order('created_at', { ascending: false })
 
-        if (existing?.some((c) => c.status === 'active')) {
-          return NextResponse.json(
-            { error: 'Företaget har redan ett anslutet Stripe-konto. Koppla från det först.' },
-            { status: 409 },
-          )
-        }
-
+        // A company may connect several Stripe accounts: an active one does not
+        // stop another. The same account twice is refused when it activates
+        // (stripe_connections_account_active_uniq, the callback's conflict).
         const pending = existing?.filter((c) => c.status === 'pending') ?? []
         const freshPending = pending.find(
           (c) => Date.now() - new Date(c.created_at).getTime() < PENDING_FRESH_MS,

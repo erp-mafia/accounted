@@ -194,6 +194,20 @@ describe('GET /status', () => {
       ])
       expect(body.connections.map((c: { id: string }) => c.id)).toEqual(['a-new'])
     })
+
+    it('lists an attempt that names no store only while no connection made after it is active', async () => {
+      // The provider names the store only when it answers: a failed attempt
+      // has none, and is history once a later attempt connected.
+      const body = await storeStatus([
+        { id: 'retry', status: 'error', shop_domain: null, connected_at: null },
+        { id: 'b-live', status: 'active', shop_domain: 'b', connected_at: '2026-12-02T10:00:00.000Z' },
+        { id: 'old-failed', status: 'error', shop_domain: null, connected_at: null },
+        { id: 'a-live', status: 'active', shop_domain: 'a', connected_at: '2026-11-01T10:00:00.000Z' },
+      ])
+      expect(body.connections.map((c: { id: string }) => c.id)).toEqual(['retry', 'b-live', 'a-live'])
+      // Callers of the one-connection shape get a connection that works.
+      expect(body.connection.id).toBe('b-live')
+    })
   })
 })
 
