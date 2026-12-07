@@ -1,7 +1,7 @@
 'use client'
 
 import { sekOfForeign } from '@/lib/bookkeeping/currency-utils'
-import { useState, useEffect, useCallback, useId, useMemo, useRef } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import Link from 'next/link'
 import { useTranslations, useLocale } from 'next-intl'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -9,7 +9,6 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
-import { Switch } from '@/components/ui/switch'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Dialog, DialogConsequence, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
 import { useToast } from '@/components/ui/use-toast'
@@ -46,6 +45,7 @@ import { AddAccountDialog } from '@/components/bookkeeping/AddAccountDialog'
 import { splitCreateAccountPrefill } from '@/lib/bookkeeping/create-account-prefill'
 import DuplicateBookingDialog, { type DuplicateMatchTransaction } from '@/components/transactions/DuplicateBookingDialog'
 import VoucherWarningsDialog from '@/components/bookkeeping/VoucherWarningsDialog'
+import NoDocRequiredChoice from '@/components/bookkeeping/NoDocRequiredChoice'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
@@ -254,7 +254,6 @@ export default function JournalEntryForm({
   const tTpl = useTranslations('settings_booking_templates')
   // The words of the verifikat list's own "Inget underlag krävs" switch
   // (NoDocRequiredToggle), so both places say the same thing.
-  const tList = useTranslations('journal_list')
   const locale = useLocale()
   // Session-cached reference data (lib/reference-data): seeded by the
   // dashboard layout, so the period select, the account picker and the
@@ -340,7 +339,6 @@ export default function JournalEntryForm({
   // missing-underlag list by default. Sent with the posting only.
   const [noDocRequired, setNoDocRequired] = useState(false)
   const [noDocReason, setNoDocReason] = useState('')
-  const noDocFieldId = useId()
   // The what's-missing lines render only after a submit attempt (error-on-
   // submit), never as standing chrome on an empty form. The buttons stay
   // enabled so the attempt can happen; the handlers gate on validity.
@@ -1713,39 +1711,16 @@ export default function JournalEntryForm({
       </DialogConsequence>
     ) : null
 
-  // The no-underlag step's "Inget underlag krävs": off by default, with the
-  // same optional reason (max 200 characters) as the list's switch. On, the
-  // posting marks the verifikat, so it never shows as "Underlag saknas".
+  // The no-underlag step's "Inget underlag krävs": on, the posting marks the
+  // verifikat, so it never shows as "Underlag saknas".
   const noDocChoice = offerNoDocChoice ? (
-    <div className="space-y-3">
-      <div className="flex items-center gap-2">
-        <Switch
-          id={`${noDocFieldId}-switch`}
-          checked={noDocRequired}
-          onCheckedChange={setNoDocRequired}
-          disabled={isSubmitting}
-        />
-        <Label htmlFor={`${noDocFieldId}-switch`} className="cursor-pointer text-sm">
-          {tList('no_doc_required_toggle')}
-        </Label>
-      </div>
-      {noDocRequired && (
-        <div>
-          <Label htmlFor={`${noDocFieldId}-reason`} className="text-xs text-muted-foreground">
-            {tList('no_doc_required_reason_add')}
-          </Label>
-          <Input
-            id={`${noDocFieldId}-reason`}
-            value={noDocReason}
-            onChange={(e) => setNoDocReason(e.target.value)}
-            placeholder={tList('no_doc_required_reason_placeholder')}
-            maxLength={200}
-            className="mt-1 h-8 max-w-sm"
-            disabled={isSubmitting}
-          />
-        </div>
-      )}
-    </div>
+    <NoDocRequiredChoice
+      checked={noDocRequired}
+      onCheckedChange={setNoDocRequired}
+      reason={noDocReason}
+      onReasonChange={setNoDocReason}
+      disabled={isSubmitting}
+    />
   ) : null
 
   // Inline review for the modal (bare): swap the form body to a read-only

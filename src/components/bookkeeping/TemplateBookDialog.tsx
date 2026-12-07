@@ -38,6 +38,7 @@ import { useAccounts, useFiscalPeriods } from '@/lib/reference-data/hooks'
 import type { FormLine } from '@/components/bookkeeping/JournalEntryForm'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import VoucherWarningsDialog from '@/components/bookkeeping/VoucherWarningsDialog'
+import NoDocRequiredChoice from '@/components/bookkeeping/NoDocRequiredChoice'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 
 interface Props {
@@ -96,6 +97,11 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
   // The warnings a refused booking came back with (VOUCHER_NEEDS_CONFIRMATION),
   // shown for the person to confirm or go back and correct the lines.
   const [voucherWarnings, setVoucherWarnings] = useState<VoucherWarning[] | null>(null)
+  // "Inget underlag krävs", as in Ny verifikation: off until the person turns
+  // it on, sent with a posting only, never with a draft. The route marks the
+  // verifikat it posts and answers beside it whether the mark stuck.
+  const [noDocRequired, setNoDocRequired] = useState(false)
+  const [noDocReason, setNoDocReason] = useState('')
 
   // Reset per open so yesterday's half-typed amount never leaks into today.
   useEffect(() => {
@@ -104,6 +110,8 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
     setAmountInput('')
     setEdits(null)
     setEntryDate(todayIsoStockholm())
+    setNoDocRequired(false)
+    setNoDocReason('')
   }, [open])
 
   const amount = useMemo(() => {
@@ -187,6 +195,9 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
           description: selectedName,
           lines: check.postLines,
           ...(acknowledged ? { acknowledged_warnings: acknowledged } : {}),
+          ...(noDocRequired && !asDraft
+            ? { no_document_required: { reason: noDocReason.trim() || null } }
+            : {}),
         }),
         },
       )
@@ -213,14 +224,26 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
           method: 'POST',
         }).catch(() => {})
       }
-      toast({
-        title: asDraft ? t('tpl_toast_draft_saved_title') : t('toast_posted_title'),
-        description: asDraft
-          ? t('tpl_toast_draft_saved_description')
-          : t('toast_posted_description', {
-              voucher: formatVoucher(result.data ?? {}),
-            }),
-      })
+      if (!asDraft && result.no_document_required === false) {
+        // Posted, but "Inget underlag krävs" did not stick: the verifikat
+        // shows as missing underlag until it is marked in the list.
+        toast({
+          title: tLines('toast_created_no_doc_mark_failed_title'),
+          description: tLines('toast_created_no_doc_mark_failed_description', {
+            voucher: formatVoucher(result.data ?? {}),
+          }),
+          variant: 'destructive',
+        })
+      } else {
+        toast({
+          title: asDraft ? t('tpl_toast_draft_saved_title') : t('toast_posted_title'),
+          description: asDraft
+            ? t('tpl_toast_draft_saved_description')
+            : t('toast_posted_description', {
+                voucher: formatVoucher(result.data ?? {}),
+              }),
+        })
+      }
       onOpenChange(false)
       onCreated()
     } catch {
@@ -380,6 +403,14 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
                 </div>
               </div>
             )}
+
+            <NoDocRequiredChoice
+              checked={noDocRequired}
+              onCheckedChange={setNoDocRequired}
+              reason={noDocReason}
+              onReasonChange={setNoDocReason}
+              disabled={submitting !== null}
+            />
 
             <div className="flex justify-end gap-2">
               <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={submitting !== null}>
