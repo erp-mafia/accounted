@@ -433,6 +433,40 @@ describe('GET /api/reports/kpi', () => {
     expect(mockSupplierLedger).toHaveBeenCalledWith(supabase, 'company-1', '2026-03-31', { strict: true })
   })
 
+  it('sums several values of one dimension: the filtered generators get every code', async () => {
+    enqueue({ data: makePeriod() }) // fiscal_periods
+    enqueue({ data: null }) // extension_data prefs
+    enqueue({ data: { invoice_count: 0, total_days: 0 } }) // rpc get_paid_invoice_days
+    enqueue({ data: [] }) // rpc get_kpi_supplier_invoices
+
+    mockIncomeStatement.mockResolvedValue({
+      revenue_sections: [],
+      total_revenue: 0,
+      expense_sections: [],
+      total_expenses: 0,
+      financial_sections: [],
+      total_financial: 0,
+      net_result: 0,
+      period: { start: '', end: '' },
+    })
+    mockTrialBalance.mockResolvedValue({ rows: [], totalDebit: 0, totalCredit: 0, isBalanced: true })
+    mockMonthlyBreakdown.mockResolvedValue({ months: [] })
+
+    const res = await GET(
+      createMockRequest('/api/reports/kpi?period_id=period-1&dim_no=1&dim_code=F1&dim_code=F2'),
+      noParams,
+    )
+    expect(res.status).toBe(200)
+
+    const dimensions = { '1': ['F1', 'F2'] }
+    expect(mockIncomeStatement).toHaveBeenCalledWith(supabase, 'company-1', 'period-1', { dimensions })
+    expect(mockMonthlyBreakdown).toHaveBeenCalledWith(supabase, 'company-1', 'period-1', { dimensions })
+    expect(mockTrialBalance).toHaveBeenNthCalledWith(2, supabase, 'company-1', 'period-1', {
+      closingEntry: 'include',
+      dimensions,
+    })
+  })
+
   it('populates Största leverantörer for a SEK-only company whose total_sek is NULL', async () => {
     // Headline regression: total_sek is only written when a conversion runs,
     // so an ordinary Swedish supplier invoice has it NULL. Reading total_sek

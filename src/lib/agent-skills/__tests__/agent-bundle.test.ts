@@ -5,6 +5,12 @@ vi.mock('@/lib/arkiv/map', () => ({ buildArkivMap: vi.fn() }))
 import { buildArkivMap } from '@/lib/arkiv/map'
 import { effectiveKnowledge, loadAgentBundle, loadAgentsOverview } from '../agent-bundle'
 
+// The aktiebok's fåmansföretag reading has its own tests (profile-knowledge); here every register is empty.
+vi.mock('@/lib/bolaget/capital/famans', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bolaget/capital/famans')>()),
+  aktiebokSuggestsFamansforetag: vi.fn(async () => false),
+}))
+
 const { supabase, enqueue, reset, findCalls } = createQueuedMockSupabase()
 
 const atom = (id: string, extra: Record<string, unknown> = {}) => ({

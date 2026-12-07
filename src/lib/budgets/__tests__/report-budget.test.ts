@@ -94,6 +94,25 @@ describe('loadReportBudget', () => {
     expect(mock.calls).toContainEqual({ table: 'budgets', method: 'eq', args: ['company_id', 'c1'] })
   })
 
+  it('reads several codes of the filter one at a time and adds them up', async () => {
+    const mock = createTableMockSupabase({
+      budgets: { data: { id: 'b1', fiscal_period_id: 'p1', name: 'Budget 2026', is_default: true }, error: null },
+      // Every read answers the same lines here: the sum shows both were added.
+      'rpc:get_budget_line_sums': {
+        data: [{ account_number: '3010', month: null, dim_code: null, amount: -450.5 }],
+        error: null,
+      },
+      chart_of_accounts: { data: [], error: null },
+    })
+    const budget = await loadReportBudget(mock.supabase as never, 'c1', { ...params, dimensions: { '1': ['K1', 'K2'] } })
+
+    expect([...budget.byAccount]).toEqual([['3010', 901]])
+    const filters = mock
+      .findCalls('rpc:get_budget_line_sums', 'rpc')
+      .map((args) => (args[0] as { p_dimensions: unknown }).p_dimensions)
+    expect(filters).toEqual([{ '1': 'K1' }, { '1': 'K2' }])
+  })
+
   it('refuses another company\'s budget and another year\'s, and reads nothing for a cut month', async () => {
     const none = createTableMockSupabase({ budgets: { data: null, error: null } })
     await expect(loadReportBudget(none.supabase as never, 'c1', params)).rejects.toMatchObject({ code: 'BUDGET_NOT_FOUND' })

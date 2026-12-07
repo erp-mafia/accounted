@@ -4,6 +4,7 @@ import { dbError } from '@/lib/errors/db-error'
 import { roundOre } from '@/lib/money'
 import { isAretsResultatAccount } from '@/lib/bookkeeping/bas-data/result-accounts'
 import { excludeYearEndChain, fetchYearEndEntryIds } from './trial-balance'
+import { dimensionFilterBags, type DimensionSelection } from './dimension-filter'
 
 export interface MonthlyBreakdownMonth {
   /** "Jan" to "Dec"; "Jul 2025" when the months span calendar years. */
@@ -132,9 +133,9 @@ export async function generateMonthlyBreakdown(
   companyId: string,
   fiscalPeriodId: string,
   options?: {
-    /** SIE dim → code filter ({"6":"P001"}). Without it a dimension-scoped
-     *  KPI view would silently chart company-wide months. */
-    dimensions?: Record<string, string>
+    /** SIE dim → code filter ({"6":"P001"}, or several codes summed). Without
+     *  it a dimension-scoped KPI view would silently chart company-wide months. */
+    dimensions?: DimensionSelection
   }
 ): Promise<MonthlyBreakdown> {
 
@@ -152,7 +153,8 @@ export async function generateMonthlyBreakdown(
     return { months: [] }
   }
 
-  if (!options?.dimensions || Object.keys(options.dimensions).length === 0) {
+  const dimensionBags = dimensionFilterBags(options?.dimensions)
+  if (dimensionBags.length === 0) {
     const { data, error } = await supabase.rpc('get_kpi_report_aggregates', {
       p_company_id: companyId,
       p_fiscal_period_id: fiscalPeriodId,
@@ -185,28 +187,32 @@ export async function generateMonthlyBreakdown(
   // Get all posted and reversed journal entry lines for this period with their
   // entry dates, via the two-step entry-lines fetch (lib/bookkeeping/entry-lines.ts).
   // A failed read throws: the callers answer 500 instead of drawing an empty chart.
+  // One read per code of the filter, one after another: a line carries one
+  // code per dimension, so the reads are disjoint and their lines together
+  // are the filter's.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const lines: any[] = await fetchEntryLines({
-    supabase,
-    entryColumns: 'entry_date, status, company_id, fiscal_period_id',
-    lineColumns: 'account_number, debit_amount, credit_amount',
-    filterEntries: (q: EntryLinesQuery) =>
-      excludeYearEndChain(
-        q
-          .eq('fiscal_period_id', fiscalPeriodId)
-          .eq('company_id', companyId)
-          // posted + reversed: the same set as tb_ex_ye_entries in the RPC.
-          .in('status', ['posted', 'reversed']),
-        yearEndEntryIds,
-      ),
-    filterLines:
-      options?.dimensions && Object.keys(options.dimensions).length > 0
-        ? // jsonb containment (@>): served by idx_jel_dimensions_gin.
-          (q: EntryLinesQuery) => q.contains('dimensions', options.dimensions)
-        : undefined,
-    // The old embed was aliased: journal_entry:journal_entries!inner(...).
-    attachEntriesAs: 'journal_entry',
-  })
+  const lines: any[] = []
+  for (const bag of dimensionBags) {
+    const bagLines = await fetchEntryLines({
+      supabase,
+      entryColumns: 'entry_date, status, company_id, fiscal_period_id',
+      lineColumns: 'account_number, debit_amount, credit_amount',
+      filterEntries: (q: EntryLinesQuery) =>
+        excludeYearEndChain(
+          q
+            .eq('fiscal_period_id', fiscalPeriodId)
+            .eq('company_id', companyId)
+            // posted + reversed: the same set as tb_ex_ye_entries in the RPC.
+            .in('status', ['posted', 'reversed']),
+          yearEndEntryIds,
+        ),
+      // jsonb containment (@>): served by idx_jel_dimensions_gin.
+      filterLines: (q: EntryLinesQuery) => q.contains('dimensions', bag),
+      // The old embed was aliased: journal_entry:journal_entries!inner(...).
+      attachEntriesAs: 'journal_entry',
+    })
+    lines.push(...bagLines)
+  }
 
   // Sum lines into per-month buckets (raw sums; assembleMonthlyBreakdown
   // rounds once per bucket), keyed year-aware for non-calendar fiscal years.

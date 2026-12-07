@@ -144,6 +144,20 @@ describe('GET /api/reports/income-statement', () => {
     expect(mockDataStatus).toHaveBeenCalledWith(supabase, 'company-1', { periodId: 'period-1' })
   })
 
+  it('sums several values of one dimension, a repeated one once', async () => {
+    enqueue({ data: PERIOD })
+    mockGenerate.mockResolvedValue(report())
+
+    const res = await GET(
+      createMockRequest('/api/reports/income-statement?period_id=period-1&dim_no=1&dim_code=F1&dim_code=F2&dim_code=F1'),
+      noParams,
+    )
+    expect(res.status).toBe(200)
+    expect(mockGenerate).toHaveBeenCalledWith(supabase, 'company-1', 'period-1', {
+      dimensions: { '1': ['F1', 'F2'] },
+    })
+  })
+
   it('still answers with the report when the data status could not be read', async () => {
     enqueue({ data: PERIOD })
     mockGenerate.mockResolvedValue(report())
