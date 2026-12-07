@@ -1,17 +1,28 @@
 /**
- * Körjournal (mileage trip log) operations: list the trips and log a new
- * one. A trip is underlag, not a verifikat: it stays a draft until the
- * period is booked as milersättning (gnubok_book_mileage_period) or pushed
- * to a salary run. Rules live in lib/mileage/mileage-service.ts.
+ * Körjournal (mileage trip log) operations: list the trips, log a new
+ * one, and book a period's draft trips as milersättning. A trip is underlag,
+ * not a verifikat: it stays a draft until the period is booked as
+ * milersättning (mileage-trips.book) or pushed to a salary run. Rules live
+ * in lib/mileage/mileage-service.ts.
  *
- * No `mcp` binding yet: the hand-written gnubok_list_mileage_trips and
- * gnubok_log_mileage_trip tools in the MCP extension still serve that door;
- * moving them onto these operations is a separate change.
+ * No `mcp` binding yet: the hand-written gnubok_list_mileage_trips,
+ * gnubok_log_mileage_trip and gnubok_book_mileage_period tools in the MCP
+ * extension still serve that door; moving them onto these operations is a
+ * separate change.
  */
 import { z } from 'zod'
-import { CreateMileageTripSchema } from '@/lib/api/schemas'
-import { createTrip, listTrips, summarizeTrips } from '@/lib/mileage/mileage-service'
+import { BookMileagePeriodSchema, CreateMileageTripSchema } from '@/lib/api/schemas'
+import {
+  bookMileagePeriod,
+  type BookMileageResult,
+  MILEAGE_TAXFREE_ACCOUNT,
+  createTrip,
+  listTrips,
+  previewMileagePeriod,
+  summarizeTrips,
+} from '@/lib/mileage/mileage-service'
 import { storedDistanceKm } from '@/lib/mileage/stored-distance'
+import { MILEAGE_COUNTER_ACCOUNTS } from '@/lib/mileage/counter-accounts'
 import { loadPayrollConfig, PayrollConfigMissingError, type PayrollConfig } from '@/lib/salary/payroll-config'
 import { roundOre } from '@/lib/money'
 import { saneIsoDateSchema } from '@/lib/invariants/zod'
@@ -200,7 +211,7 @@ export const mileageTripsCreate = defineOperation({
       'Records one business trip with what Skatteverket expects of a körjournal: date, start and destination, distance, purpose (ärende) and who was visited, plus odometer readings and the vehicle. The trip is saved as a draft; nothing is booked. Milersättning is booked later for a whole period at the tax-free schablon rate for the vehicle type. A förmånsbil trip must name the vehicle (vehicle_registration). Idempotent. Dry-runnable: the preview carries the schablon rate and the allowance the trip would add.',
     useWhen: 'A trip was driven in a private car or a förmånsbil for the business and should go into the körjournal.',
     doNotUseFor:
-      'Fuel or parking receipts (expense claims or supplier invoices), or booking milersättning for a period (not on v1 yet).',
+      'Fuel or parking receipts (expense claims or supplier invoices), or booking milersättning for a period (POST /mileage-trips/book).',
     pitfalls: [
       'distance_km is kilometres, not mil; it is stored rounded to one decimal.',
       'vehicle_type company_car_fossil or company_car_electric without vehicle_registration returns 400 VALIDATION_ERROR.',
@@ -255,5 +266,159 @@ export const mileageTripsCreate = defineOperation({
     }
     const trip = await createTrip(ctx.supabase, ctx.companyId, ctx.userId, input)
     return { ok: true, created: true, data: toPublicTrip(trip) }
+  },
+})
+
+const MileageBookSummary = z.object({
+  vehicle_type: VEHICLE_TYPE,
+  trip_count: z.number().int(),
+  total_km: z.number(),
+  total_mil: z.number().describe('total_km / 10.'),
+  rate_per_mil: z.number().describe('The tax-free schablon for the vehicle type and year, in SEK per mil.'),
+  amount: z.number().describe('total_mil × rate_per_mil, rounded to öre.'),
+})
+
+const MileageBookOut = z.object({
+  journal_entry_id: z.string().uuid(),
+  voucher_series: z.string().nullable(),
+  voucher_number: z.number().int().nullable(),
+  trip_count: z.number().int(),
+  total_amount: z.number().describe('SEK debited to 7331 and credited to counter_account.'),
+  counter_account: z.string(),
+  mileage_trip_ids: z.array(z.string().uuid()).describe('The trips this verifikat booked; each is now status booked.'),
+  summaries: z.array(MileageBookSummary),
+})
+
+type BookInput = z.infer<typeof BookMileagePeriodSchema>
+type BookRefusal = Extract<OperationOutcome<never>, { ok: false }>
+
+/** The service's refusals as registry codes, shared by the dry run and the booking. */
+function bookRefusal(
+  result: Extract<BookMileageResult, { ok: false }>,
+  input: BookInput,
+  ctx: OperationContext,
+): BookRefusal {
+  if (result.code === 'COUNTER_ACCOUNT_NOT_ALLOWED') {
+    return { ok: false, code: 'MILEAGE_COUNTER_ACCOUNT_NOT_ALLOWED', details: { allowed: result.allowed } }
+  }
+  switch (result.code) {
+    case 'NO_TRIPS':
+      return { ok: false, code: 'MILEAGE_NO_DRAFT_TRIPS', details: { from: input.from, to: input.to } }
+    case 'MIXED_EMPLOYEES':
+      return { ok: false, code: 'MILEAGE_MIXED_EMPLOYEES' }
+    case 'PERIOD_NOT_OPEN':
+      return { ok: false, code: 'PERIOD_LOCKED', details: { entry_date: input.entry_date } }
+    case 'TRIPS_CHANGED':
+    case 'CLAIM_LOST':
+      return { ok: false, code: 'MILEAGE_TRIPS_CHANGED' }
+    case 'STAMP_FAILED':
+      // The verifikat exists; say which so nobody books the period twice.
+      ctx.log.error('mileage stamp failed after verifikat creation', undefined, {
+        operation: 'mileage-trips.book',
+        companyId: ctx.companyId,
+        entityType: 'journal_entry',
+        entityId: result.journalEntryId,
+      })
+      return { ok: false, code: 'MILEAGE_STAMP_FAILED', details: { journal_entry_id: result.journalEntryId } }
+  }
+}
+
+export const mileageTripsBook = defineOperation({
+  id: 'mileage-trips.book',
+  kind: 'write',
+  scope: 'bookkeeping:write',
+  // Same tier as gnubok_book_mileage_period: the lines are fixed by rule
+  // (7331 at the DB schablon, a whitelisted counter account), never supplied
+  // by the caller.
+  risk: 'medium',
+  reversible: false,
+  docs: {
+    summary: 'Book milersättning for a period: every draft körjournal trip in it as one verifikat.',
+    description:
+      'Books all draft trips with trip_date in [from, to] as one milersättning verifikat dated entry_date: debit 7331 (skattefria bilersättningar) per vehicle type at the tax-free schablon for the year, credit counter_account. Omitted, counter_account is the legal form\'s default for these trips (2820 skuld till anställda for an employee; for the owner, 2893 in an aktiebolag or 2018 egen insättning in an enskild firma); 1930 when the money has already been paid out. The trips become status booked and point at the verifikat. Dry-runnable: the preview lists the trips, the amounts and the counter account and carries a preview_token; send it back on the commit and the booking is refused with 409 PREVIEW_STALE if the trip set or any amount moved in between. Requires Idempotency-Key.',
+    useWhen:
+      'A period\'s trips are logged (POST /mileage-trips) and the milersättning should reach the books, typically once a month or before paying the employee.',
+    doNotUseFor:
+      'Paying milersättning through payroll: that goes as a salary-run line, and the same trips must not be booked here as well. Editing a booked trip: reverse the verifikat (POST /journal-entries/{id}/reverse) instead.',
+    pitfalls: [
+      'from and to must be in the same calendar year: the schablon is per year. A cross-year range is 400 VALIDATION_ERROR.',
+      'A period with trips for more than one employee (owner trips count as one) is refused with 400 MILEAGE_MIXED_EMPLOYEES: pass employee_id and book each person separately, so every verifikat names its motpart (BFL 5 kap 7 §).',
+      'entry_date must fall in an open, unlocked fiscal period, otherwise 400 PERIOD_LOCKED.',
+      'A counter_account the legal form does not allow for these trips is 400 MILEAGE_COUNTER_ACCOUNT_NOT_ALLOWED with details.allowed.',
+      'Booked is final: a booked trip cannot be edited or deleted. Correct by reversing the verifikat.',
+      'Send the dry run\'s preview_token on the commit so the booking equals what was shown; without it the commit books whatever is draft at that moment.',
+    ],
+    example: {
+      request: { from: '2026-10-01', to: '2026-10-31', entry_date: '2026-10-31' },
+      response: {
+        data: {
+          journal_entry_id: '9f1c…',
+          voucher_series: 'A',
+          voucher_number: 214,
+          trip_count: 2,
+          total_amount: 571.25,
+          counter_account: MILEAGE_COUNTER_ACCOUNTS[0],
+          mileage_trip_ids: ['3b7e…', '51d0…'],
+          summaries: [
+            { vehicle_type: 'own_car', trip_count: 2, total_km: 228.5, total_mil: 22.85, rate_per_mil: 25, amount: 571.25 },
+          ],
+        },
+        meta: META,
+      },
+    },
+  },
+  input: BookMileagePeriodSchema,
+  output: MileageBookOut,
+  errorCodes: [
+    'MILEAGE_NO_DRAFT_TRIPS',
+    'MILEAGE_MIXED_EMPLOYEES',
+    'MILEAGE_COUNTER_ACCOUNT_NOT_ALLOWED',
+    'MILEAGE_TRIPS_CHANGED',
+    'MILEAGE_STAMP_FAILED',
+    'PERIOD_LOCKED',
+  ],
+  http: { method: 'POST', path: '/api/v1/companies/:companyId/mileage-trips/book' },
+  run: async (ctx, input, { dryRun }) => {
+    const params = {
+      from: input.from,
+      to: input.to,
+      entryDate: input.entry_date,
+      counterAccount: input.counter_account ?? null,
+      employeeId: input.employee_id,
+    }
+    if (dryRun) {
+      const preview = await previewMileagePeriod(ctx.supabase, ctx.companyId, params)
+      if (!preview.ok) return bookRefusal(preview, input, ctx)
+      return {
+        ok: true,
+        dryRun: true,
+        preview: {
+          entry_date: input.entry_date,
+          trip_count: preview.trips.length,
+          total_amount: preview.totalAmount,
+          debit_account: MILEAGE_TAXFREE_ACCOUNT,
+          counter_account: preview.counterAccount,
+          // In the preview so the preview_token pins the exact trip set.
+          mileage_trip_ids: preview.trips.map((t) => t.id),
+          summaries: preview.summaries,
+        },
+      }
+    }
+    const result = await bookMileagePeriod(ctx.supabase, ctx.companyId, ctx.userId, params)
+    if (!result.ok) return bookRefusal(result, input, ctx)
+    return {
+      ok: true,
+      created: true,
+      data: {
+        journal_entry_id: result.journalEntryId,
+        voucher_series: result.voucherSeries,
+        voucher_number: result.voucherNumber,
+        trip_count: result.tripCount,
+        total_amount: result.totalAmount,
+        counter_account: result.counterAccount,
+        mileage_trip_ids: result.tripIds,
+        summaries: result.summaries,
+      },
+    }
   },
 })

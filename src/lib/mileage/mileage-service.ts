@@ -40,7 +40,7 @@ import type { BusinessEventDraft } from '@/lib/posting/types'
 const KM_PER_MIL = 10
 
 /** BAS 7331: skattefria bilersättningar. */
-const MILEAGE_TAXFREE_ACCOUNT = baseLineItemAccount('mileage_taxfree')
+export const MILEAGE_TAXFREE_ACCOUNT = baseLineItemAccount('mileage_taxfree')
 
 const round2 = roundOre
 
@@ -184,6 +184,10 @@ export type BookMileageResult =
       voucherNumber: number | null
       voucherSeries: string | null
       tripCount: number
+      /** The account credited. */
+      counterAccount: MileageCounterAccount
+      /** The trips the verifikat booked. */
+      tripIds: string[]
       totalAmount: number
       summaries: MileagePeriodSummary[]
     }
@@ -232,6 +236,104 @@ export function mileageBusinessEvent(args: {
     pendingOperationId: args.linkBasis.link_evidence?.pending_operation_id ?? null,
     mappingVersion: mappingVersion('mileageAllowance'),
     jurisdiction: 'SE',
+  }
+}
+
+export type MileagePeriodPreview =
+  | {
+      ok: true
+      trips: MileageTrip[]
+      entityType: EntityType
+      counterAccount: MileageCounterAccount
+      periodId: string
+      summaries: MileagePeriodSummary[]
+      totalAmount: number
+      totalMil: number
+    }
+  | {
+      ok: false
+      code: 'NO_TRIPS' | 'MIXED_EMPLOYEES' | 'PERIOD_NOT_OPEN' | 'TRIPS_CHANGED'
+    }
+  | {
+      ok: false
+      code: 'COUNTER_ACCOUNT_NOT_ALLOWED'
+      /** What the company may credit for these trips, the default first. */
+      allowed: MileageCounterAccount[]
+    }
+
+/**
+ * What bookMileagePeriod would book for [from, to], read only: the draft
+ * trips, the counter account, the open period and the schablon amounts. The
+ * booking runs exactly this before it claims the trips, so a dry run (v1)
+ * and the booking itself cannot compute different verifikat.
+ */
+export async function previewMileagePeriod(
+  supabase: SupabaseClient,
+  companyId: string,
+  params: {
+    from: string
+    to: string
+    counterAccount?: string | null
+    entryDate: string
+    entityType?: EntityType | null
+    employeeId?: string
+    expectedTripIds?: string[]
+  }
+): Promise<MileagePeriodPreview> {
+  const trips = await listTrips(supabase, companyId, {
+    from: params.from,
+    to: params.to,
+    status: 'draft',
+    employeeId: params.employeeId,
+  })
+  if (trips.length === 0) {
+    return { ok: false, code: 'NO_TRIPS' }
+  }
+
+  if (params.expectedTripIds) {
+    const expected = new Set(params.expectedTripIds)
+    const actual = new Set(trips.map((t) => t.id))
+    const sameSet =
+      expected.size === actual.size && [...expected].every((id) => actual.has(id))
+    if (!sameSet) {
+      return { ok: false, code: 'TRIPS_CHANGED' }
+    }
+  }
+
+  // BFL 5 kap 6-7 §: the verifikat must identify its motpart. A single lump
+  // credit on 2820 covering several employees' reimbursements loses that, so
+  // a period spanning more than one employee (unassigned trips count as the
+  // owner's) must be booked per employee via the employeeId filter.
+  const distinctEmployees = new Set(trips.map((t) => t.employee_id ?? 'unassigned'))
+  if (distinctEmployees.size > 1) {
+    return { ok: false, code: 'MIXED_EMPLOYEES' }
+  }
+
+  const entityType = await resolveCompanyEntityType(supabase, companyId, params.entityType)
+  const ownerTrips = trips.every((t) => !t.employee_id)
+  const counter = resolveMileageCounterAccount(entityType, ownerTrips, params.counterAccount)
+  if (!counter.ok) {
+    return { ok: false, code: 'COUNTER_ACCOUNT_NOT_ALLOWED', allowed: counter.allowed }
+  }
+
+  const period = await resolvePeriodStatusForDate(supabase, companyId, params.entryDate)
+  if (period.status !== 'open' || !period.period_id) {
+    return { ok: false, code: 'PERIOD_NOT_OPEN' }
+  }
+
+  // Date-only strings parse as UTC midnight; getFullYear() reads local time
+  // and lands in the previous year for January dates in negative UTC offsets.
+  const config = await loadPayrollConfig(supabase, Number(params.to.slice(0, 4)))
+  const summaries = summarizeTrips(trips, config)
+  return {
+    ok: true,
+    trips,
+    entityType,
+    counterAccount: counter.account,
+    periodId: period.period_id,
+    summaries,
+    totalAmount: round2(summaries.reduce((sum, s) => sum + s.amount, 0)),
+    totalMil: round2(summaries.reduce((sum, s) => sum + s.total_mil, 0)),
   }
 }
 
@@ -377,53 +479,9 @@ export async function bookMileagePeriod(
 
   await releaseOrphanedClaims(supabase, companyId, params.from, params.to)
 
-  const trips = await listTrips(supabase, companyId, {
-    from: params.from,
-    to: params.to,
-    status: 'draft',
-    employeeId: params.employeeId,
-  })
-  if (trips.length === 0) {
-    return { ok: false, code: 'NO_TRIPS' }
-  }
-
-  if (params.expectedTripIds) {
-    const expected = new Set(params.expectedTripIds)
-    const actual = new Set(trips.map((t) => t.id))
-    const sameSet =
-      expected.size === actual.size && [...expected].every((id) => actual.has(id))
-    if (!sameSet) {
-      return { ok: false, code: 'TRIPS_CHANGED' }
-    }
-  }
-
-  // BFL 5 kap 6-7 §: the verifikat must identify its motpart. A single lump
-  // credit on 2820 covering several employees' reimbursements loses that, so
-  // a period spanning more than one employee (unassigned trips count as the
-  // owner's) must be booked per employee via the employeeId filter.
-  const distinctEmployees = new Set(trips.map((t) => t.employee_id ?? 'unassigned'))
-  if (distinctEmployees.size > 1) {
-    return { ok: false, code: 'MIXED_EMPLOYEES' }
-  }
-
-  const entityType = await resolveCompanyEntityType(supabase, companyId, params.entityType)
-  const ownerTrips = trips.every((t) => !t.employee_id)
-  const counter = resolveMileageCounterAccount(entityType, ownerTrips, params.counterAccount)
-  if (!counter.ok) {
-    return { ok: false, code: 'COUNTER_ACCOUNT_NOT_ALLOWED', allowed: counter.allowed }
-  }
-
-  const period = await resolvePeriodStatusForDate(supabase, companyId, params.entryDate)
-  if (period.status !== 'open' || !period.period_id) {
-    return { ok: false, code: 'PERIOD_NOT_OPEN' }
-  }
-
-  // Date-only strings parse as UTC midnight; getFullYear() reads local time
-  // and lands in the previous year for January dates in negative UTC offsets.
-  const config = await loadPayrollConfig(supabase, Number(params.to.slice(0, 4)))
-  const summaries = summarizeTrips(trips, config)
-  const totalAmount = round2(summaries.reduce((sum, s) => sum + s.amount, 0))
-  const totalMil = round2(summaries.reduce((sum, s) => sum + s.total_mil, 0))
+  const preview = await previewMileagePeriod(supabase, companyId, params)
+  if (!preview.ok) return preview
+  const { trips, entityType, counterAccount, periodId, summaries, totalAmount, totalMil } = preview
 
   // Name the motpart in the verifikationstext when the period is scoped to an
   // employee (BFL 5 kap 7 §): the trip rows carry the id, the verifikat the name.
@@ -492,7 +550,7 @@ export async function bookMileagePeriod(
           linkBasis: linkBasisColumns('user_created'),
         }),
       input: {
-        fiscal_period_id: period.period_id,
+        fiscal_period_id: periodId,
         entry_date: params.entryDate,
         description: `${mileageEntryHead(params.from, params.to)} (${trips.length} resor, ${totalMil} mil${motpart})`,
         source_type: 'manual',
@@ -504,10 +562,10 @@ export async function bookMileagePeriod(
             line_description: `Milersättning ${VEHICLE_TYPE_LABELS[s.vehicle_type]}: ${s.total_mil} mil × ${s.rate_per_mil} kr`,
           })),
           {
-            account_number: counter.account,
+            account_number: counterAccount,
             debit_amount: 0,
             credit_amount: totalAmount,
-            line_description: isOwnerDeposit(entityType, counter.account)
+            line_description: isOwnerDeposit(entityType, counterAccount)
               ? 'Milersättning, egen insättning'
               : 'Milersättning att utbetala',
           },
@@ -539,6 +597,8 @@ export async function bookMileagePeriod(
     voucherNumber: entry.voucher_number ?? null,
     voucherSeries: entry.voucher_series ?? null,
     tripCount: trips.length,
+    counterAccount,
+    tripIds: claimedIds,
     totalAmount,
     summaries,
   }
