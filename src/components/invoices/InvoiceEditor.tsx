@@ -128,7 +128,7 @@ import { ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
 import { oreRoundingAccountOff } from '@/lib/bookkeeping/ledger-carried-sek'
 import { selfBilledSaleAmounts } from '@/lib/invoices/self-billed-amounts'
 import type { SelfBilledInboxSource, SelfBilledReadingRow } from '@/components/invoices/editor/self-billed-reading'
-import { isFiscalYear, normalizeOrgNumber } from '@/lib/invariants'
+import { isFiscalYear } from '@/lib/invariants'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import AccrualPeriodControl from '@/components/bookkeeping/AccrualPeriodControl'
 import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
@@ -189,6 +189,7 @@ import {
 import { fetchPeppolSending } from '@/lib/invoices/editor/peppol-sending'
 import { sendOrderForCustomer } from '@/lib/invoices/send-order'
 import { countTextRowsLeftOutOfPeppol } from '@/lib/invoices/peppol-lines'
+import { buyerPeppolRecipientLabel } from '@/lib/invoices/peppol-recipient-label'
 import { DIGITAL_MAILBOX_PROVIDER_NAMES, fetchActiveSendingProviders } from '@/lib/digital-mailboxes/sending-status'
 import {
   booksOnIssue as resolveBooksOnIssue,
@@ -4041,7 +4042,8 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     confirmRows.push({
       label: tShell('confirm_row_channel'),
       value: tShell('confirm_channel_peppol', {
-        recipient: `0007:${normalizeOrgNumber(selectedCustomer?.org_number) ?? ''}`,
+        // Where the send addresses it: the card's own Peppol id, else 0007 and the org number.
+        recipient: buyerPeppolRecipientLabel(selectedCustomer),
       }),
     })
   } else if (confirmMailbox) {

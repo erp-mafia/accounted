@@ -27,7 +27,6 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { useToast } from '@/components/ui/use-toast'
 import { formatCurrency, formatDate, cn, formatRowAmount } from '@/lib/utils'
-import { normalizeOrgNumber } from '@/lib/invariants/org-number'
 import { getVatTreatmentLabel } from '@/lib/invoices/vat-rules'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { invoiceDisplayNumber, isTextLikeLine } from '@/lib/invoices/display'
@@ -37,6 +36,7 @@ import { buildDetailVatRows } from '@/lib/invoices/detail-vat-rows'
 import { emailDeliveryAttention } from '@/lib/invoices/email-delivery-attention'
 import { isEditableInvoiceDraft } from '@/lib/invoices/is-editable-draft'
 import { countTextRowsLeftOutOfPeppol } from '@/lib/invoices/peppol-lines'
+import { buyerPeppolRecipientLabel } from '@/lib/invoices/peppol-recipient-label'
 import { peppolDeliveryAttention } from '@/lib/invoices/peppol-attention'
 import {
   continueInvoiceSeries,
@@ -2224,9 +2224,8 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
     : peppolAccess.remaining_sends > 0
   const canSendPeppol = peppolTransportAvailable && peppolSendGranted && peppolSendsLeft
     && PEPPOL_SENDABLE_STATUSES.has(invoice.status)
-  const peppolRecipientLabel = invoice.customer?.org_number
-    ? `0007:${normalizeOrgNumber(invoice.customer.org_number) ?? invoice.customer.org_number}`
-    : '0007'
+  // Where the send addresses it: the card's own Peppol id, else 0007 and the org number.
+  const peppolRecipientLabel = buyerPeppolRecipientLabel(invoice.customer)
   // Text rows never reach the buyer over Peppol: say so before the send.
   const peppolTextRowsLeftOut = countTextRowsLeftOutOfPeppol(invoice.items)
   const peppolStatusLabel = (status: string) =>

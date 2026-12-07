@@ -9,6 +9,10 @@ export default {
     /\brecipient:\s*\{\s*scheme:\s*['"]0007['"]\s*,\s*identifier:\s*[^'"\s]/,
     // The stored id taken apart by hand instead of parseCustomerPeppolId.
     /\bpeppol_id\b[^\n]*\.split\(\s*['"]:['"]/,
+    // The recipient written out for a person (a send confirm) from the
+    // customer's org number instead of buyerPeppolRecipientLabel: the confirm
+    // then names 0007 while the e-invoice goes to the card's own id.
+    /`0007:\$\{[^`]*[cC]ustomer/,
   ],
   sanctioned: ['lib/invoices/peppol-identifiers.ts'],
 }
