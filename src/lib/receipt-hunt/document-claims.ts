@@ -22,7 +22,9 @@ export interface DocumentClaim {
   journal_entry_id: string | null
 }
 
-const LINK_OPERATION_TYPES = ['attach_document_to_transaction', 'link_document_to_voucher', 'link_documents_to_vouchers'] as const
+// categorize_transaction claims the document only when it pins one on the row
+// it books (document_id): one without carries none and is passed over below.
+const LINK_OPERATION_TYPES = ['attach_document_to_transaction', 'categorize_transaction', 'link_document_to_voucher', 'link_documents_to_vouchers'] as const
 const WAITING_STATUSES = ['pending', 'committing'] as const
 
 interface LinkParams {

@@ -1,0 +1,212 @@
+/**
+ * gnubok_categorize_transaction with document_id on real Postgres: the agent's
+ * tool stages one proposal, and the approval a person gives in Rutin pins the
+ * document on the bank row and books it, so the verifikat's underlag is that
+ * document (BFL 5 kap 6-7 §§). The account the agent chose (account_override)
+ * is the one booked. A row booked between staging and approval gets no
+ * pin. A document that is another verifikat's underlag is refused at
+ * staging, before anything waits for approval.
+ *
+ * What is not real: the HTTP hop to PostgREST (tests/pg/postgrest-over-pg.ts).
+ */
+import { randomUUID } from 'node:crypto'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { tools } from '@/extensions/general/mcp-server/server'
+import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
+import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
+import { eventBus } from '@/lib/events/bus'
+import { commitPendingOperation } from '@/lib/pending-operations/commit'
+import type { PendingOperation } from '@/types'
+import { insertCashAccount, insertPostedBankJournalEntry, insertPostedJournalEntry, insertTransaction, seedCompany } from './fixtures'
+import { getPool } from './setup'
+import type { PgRest } from './postgrest-over-pg'
+
+const shim = vi.hoisted(() => ({ rest: null as PgRest | null }))
+
+class UnusedRealtimeTransport {
+  constructor() {
+    throw new Error('pg-real: realtime is not used')
+  }
+}
+
+vi.mock('@/lib/supabase/service-client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/supabase/service-client')>()
+  const { createPgRest } = await import('./postgrest-over-pg')
+  shim.rest ??= createPgRest({ role: 'service_role' })
+  return {
+    ...actual,
+    createServiceRoleClient: (_url: string, _key: string, options?: Parameters<typeof actual.createServiceRoleClient>[2]) =>
+      actual.createServiceRoleClient('http://pg-real.invalid', 'pg-real-service-role', {
+        ...options,
+        global: { ...options?.global, fetch: shim.rest!.fetch },
+        realtime: { transport: UnusedRealtimeTransport as never },
+      }),
+  }
+})
+vi.mock('@/lib/supabase/server', async (importOriginal) => {
+  const serviceClient = await import('@/lib/supabase/service-client')
+  return {
+    ...(await importOriginal<typeof import('@/lib/supabase/server')>()),
+    createServiceClient: () => serviceClient.createServiceRoleClient('', ''),
+    createClient: async () => {
+      throw new Error('pg-real: no request scope (cookie session) in this test')
+    },
+  }
+})
+
+const DATE = '2026-03-10'
+
+interface Seed {
+  userId: string
+  companyId: string
+  fiscalPeriodId: string
+  tx: string
+  doc: string
+  supabase: ReturnType<typeof createServiceClientNoCookies>
+}
+
+async function seed(): Promise<Seed> {
+  const { userId, companyId, fiscalPeriodId } = await seedCompany()
+  await getPool().query(
+    `INSERT INTO public.company_settings (user_id, company_id, entity_type, accounting_method, vat_registered, company_name, org_number)
+     VALUES ($1, $2, 'aktiebolag', 'accrual', true, 'Konsultbolaget AB', '556677-8899')`,
+    [userId, companyId],
+  )
+  await getPool().query(
+    `INSERT INTO public.chart_of_accounts
+       (user_id, company_id, account_number, account_name, account_class, account_type, normal_balance, is_active)
+     SELECT $1, $2, n, name, cls, atype, nbal, true
+     FROM (VALUES
+       ('1930', 'Bankkonto',            1, 'asset',     'debit'),
+       ('2641', 'Ingående moms',        2, 'asset',     'debit'),
+       ('5420', 'Programvaror',         5, 'expense',   'debit'),
+       ('6540', 'IT-tjänster',          6, 'expense',   'debit')
+     ) AS t(n, name, cls, atype, nbal)
+     ON CONFLICT DO NOTHING`,
+    [userId, companyId],
+  )
+  const cash = await insertCashAccount({ companyId, ledgerAccount: '1930', currency: 'SEK', isPrimary: true })
+  const tx = await insertTransaction({ companyId, userId, amount: -125, date: DATE, description: 'CLOUDHOST', cashAccountId: cash })
+  const doc = randomUUID()
+  await getPool().query(
+    `INSERT INTO public.document_attachments (id, user_id, company_id, storage_path, file_name, sha256_hash)
+     VALUES ($1, $2, $3, $4, 'cloudhost-mars.pdf', $5)`,
+    [doc, userId, companyId, `test/${doc}.pdf`, doc.replace(/-/g, '').padEnd(64, '0')],
+  )
+  return { userId, companyId, fiscalPeriodId, tx, doc, supabase: createServiceClientNoCookies() }
+}
+
+const categorize = tools.find((candidate) => candidate.name === 'gnubok_categorize_transaction')!
+
+/** Staged by the agent's tool, as an agent stages it. */
+async function stage(s: Seed, args: Record<string, unknown>) {
+  return (await categorize.execute(
+    { transaction_id: s.tx, category: 'expense_software', __keyScopes: [], ...args } as never,
+    s.companyId,
+    s.userId,
+    s.supabase as never,
+    { type: 'api_key' } as never,
+  )) as { operation_id?: string }
+}
+
+/** The approval a person gives with the row's Godkänn. */
+async function approve(s: Seed, operationId: string) {
+  const { rows } = await getPool().query(`SELECT * FROM public.pending_operations WHERE id = $1`, [operationId])
+  return runWithActor({ type: 'user' }, () =>
+    commitPendingOperation(s.supabase, s.userId, s.companyId, rows[0] as PendingOperation, {
+      commitMethod: 'user_accept',
+      actor: { type: 'user' },
+    }),
+  )
+}
+
+beforeEach(() => {
+  eventBus.clear()
+})
+
+describe('gnubok_categorize_transaction with document_id', () => {
+  it('attaches the underlag and books the row in one approval', async () => {
+    const s = await seed()
+    const staged = await stage(s, { document_id: s.doc, account_override: '6540', vat_treatment: 'standard_25' })
+    if (!staged.operation_id) throw new Error(`nothing staged: ${JSON.stringify(staged).slice(0, 800)}`)
+
+    // Staging writes nothing to the row or the document.
+    const before = await getPool().query(`SELECT document_id, journal_entry_id FROM public.transactions WHERE id = $1`, [s.tx])
+    expect(before.rows[0]).toEqual({ document_id: null, journal_entry_id: null })
+
+    const result = await approve(s, staged.operation_id)
+    expect(result.status).toBe('committed')
+
+    const { rows: [row] } = await getPool().query<{ document_id: string; journal_entry_id: string }>(
+      `SELECT document_id::text, journal_entry_id::text FROM public.transactions WHERE id = $1`,
+      [s.tx],
+    )
+    expect(row!.document_id).toBe(s.doc)
+    expect(row!.journal_entry_id).toBeTruthy()
+    const { rows: [document] } = await getPool().query<{ journal_entry_id: string }>(
+      `SELECT journal_entry_id::text FROM public.document_attachments WHERE id = $1`,
+      [s.doc],
+    )
+    expect(document!.journal_entry_id).toBe(row!.journal_entry_id)
+    const { rows: lines } = await getPool().query<{ account_number: string; debit_amount: string; credit_amount: string }>(
+      `SELECT l.account_number, l.debit_amount::text, l.credit_amount::text
+         FROM public.journal_entry_lines l JOIN public.journal_entries je ON je.id = l.journal_entry_id
+        WHERE je.id = $1 AND je.status = 'posted' ORDER BY l.account_number`,
+      [row!.journal_entry_id],
+    )
+    expect(lines.map((l) => [l.account_number, Number(l.debit_amount), Number(l.credit_amount)])).toEqual([
+      ['1930', 0, 125],
+      ['2641', 25, 0],
+      ['6540', 100, 0],
+    ])
+  })
+
+  it('pins nothing when the row was booked between staging and approval', async () => {
+    const s = await seed()
+    const staged = await stage(s, { document_id: s.doc, account_override: '6540', vat_treatment: 'standard_25' })
+    if (!staged.operation_id) throw new Error(`nothing staged: ${JSON.stringify(staged).slice(0, 800)}`)
+    // Booked in the app meanwhile, on its own verifikat.
+    const elsewhere = await insertPostedBankJournalEntry({
+      userId: s.userId,
+      companyId: s.companyId,
+      fiscalPeriodId: s.fiscalPeriodId,
+      entryDate: DATE,
+      transactionId: s.tx,
+      lines: [
+        { accountNumber: '5420', debitAmount: 125, creditAmount: 0 },
+        { accountNumber: '1930', debitAmount: 0, creditAmount: 125 },
+      ],
+    })
+    await getPool().query(`UPDATE public.transactions SET journal_entry_id = $2, is_business = true WHERE id = $1`, [s.tx, elsewhere])
+
+    const result = await approve(s, staged.operation_id)
+
+    expect(result.status).not.toBe('committed')
+    const { rows: [row] } = await getPool().query(`SELECT document_id, journal_entry_id::text FROM public.transactions WHERE id = $1`, [s.tx])
+    expect(row).toEqual({ document_id: null, journal_entry_id: elsewhere })
+    const { rows: [document] } = await getPool().query(`SELECT journal_entry_id FROM public.document_attachments WHERE id = $1`, [s.doc])
+    expect(document).toEqual({ journal_entry_id: null })
+  })
+
+  it('refuses at staging a document that is already another verifikat\'s underlag', async () => {
+    const s = await seed()
+    const other = await insertPostedJournalEntry({
+      userId: s.userId,
+      companyId: s.companyId,
+      fiscalPeriodId: s.fiscalPeriodId,
+      // Another purchase: not the row's amount or day, so no duplicate guard.
+      entryDate: '2026-02-03',
+      lines: [
+        { accountNumber: '6540', debitAmount: 480, creditAmount: 0 },
+        { accountNumber: '1930', debitAmount: 0, creditAmount: 480 },
+      ],
+    })
+    await getPool().query(`UPDATE public.document_attachments SET journal_entry_id = $1 WHERE id = $2`, [other, s.doc])
+
+    await expect(stage(s, { document_id: s.doc, account_override: '6540', vat_treatment: 'standard_25' })).rejects.toMatchObject({
+      code: 'DOC_ATTACH_OTHER_VERIFIKAT',
+    })
+    const { rows } = await getPool().query(`SELECT count(*)::int AS n FROM public.pending_operations WHERE company_id = $1`, [s.companyId])
+    expect(rows[0]).toEqual({ n: 0 })
+  })
+})

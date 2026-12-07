@@ -354,26 +354,43 @@ function withSearchHints(
 }
 
 async function fetchClaimedTargets(supabase: SupabaseClient, companyId: string) {
-  const rows = await fetchAllRows<{
+  type ClaimRow = {
     params: {
       journal_entry_id?: string
       transaction_id?: string
       /** link_documents_to_vouchers: N links staged as one operation. */
       links?: { journal_entry_id?: string }[]
     } | null
-  }>((range) =>
-    supabase
-      .from('pending_operations')
-      .select('params')
-      .eq('company_id', companyId)
-      .in('operation_type', [...LINK_OPERATION_TYPES])
-      .in('status', [...CLAIMED_STATUSES])
-      .order('id', { ascending: true })
-      .range(range.from, range.to),
-  )
+  }
+  const [links, bookings] = await Promise.all([
+    fetchAllRows<ClaimRow>((range) =>
+      supabase
+        .from('pending_operations')
+        .select('params')
+        .eq('company_id', companyId)
+        .in('operation_type', [...LINK_OPERATION_TYPES])
+        .in('status', [...CLAIMED_STATUSES])
+        .order('id', { ascending: true })
+        .range(range.from, range.to),
+    ),
+    // A booking that pins a document (categorize_transaction with
+    // document_id) brings its row's underlag, as a waiting attach does. Only
+    // while it waits: once committed the row is booked and off the list.
+    fetchAllRows<ClaimRow>((range) =>
+      supabase
+        .from('pending_operations')
+        .select('params')
+        .eq('company_id', companyId)
+        .eq('operation_type', 'categorize_transaction')
+        .in('status', ['pending', 'committing'])
+        .not('params->>document_id', 'is', null)
+        .order('id', { ascending: true })
+        .range(range.from, range.to),
+    ),
+  ])
   const journalEntryIds = new Set<string>()
   const transactionIds = new Set<string>()
-  for (const row of rows) {
+  for (const row of [...links, ...bookings]) {
     if (row.params?.journal_entry_id) journalEntryIds.add(row.params.journal_entry_id)
     if (row.params?.transaction_id) transactionIds.add(row.params.transaction_id)
     for (const link of row.params?.links ?? []) {
