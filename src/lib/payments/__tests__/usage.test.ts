@@ -51,7 +51,7 @@ describe('getBankPaymentsUsage', () => {
     }
   })
 
-  it('does not ask a company whose subscription waits for its first charge to start one', async () => {
+  it('offers more to a company whose subscription was started during the trial, like any paying company', async () => {
     process.env.USAGE_BILLING_KINDS = 'bank_payment'
     try {
       // Started during the product trial: Stripe holds it trialing until the deferred first charge.
@@ -61,7 +61,7 @@ describe('getBankPaymentsUsage', () => {
         company_settings: { data: { is_sandbox: false } },
       })
       const usage = await getBankPaymentsUsage(db.supabase as unknown as SupabaseClient, COMPANY, '2026-10')
-      expect(usage).toMatchObject({ cap_payments: 10, extra_offered: false, billed_above_included: false, subscription_required: false, subscription_starting: true, remaining_payments: 0 })
+      expect(usage).toMatchObject({ cap_payments: 10, extra_offered: true, billed_above_included: false, subscription_required: false, subscription_starting: false, remaining_payments: 0 })
     } finally {
       delete process.env.USAGE_BILLING_KINDS
     }

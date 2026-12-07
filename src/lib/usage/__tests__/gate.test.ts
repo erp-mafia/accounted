@@ -95,18 +95,15 @@ describe('usageGateRefusal without a subscription of its own', () => {
     })
   })
 
-  it('stops a subscription that waits for its first charge at what is included, and does not ask for one to be started', async () => {
+  it('treats a subscription started during the trial as paying: open, the extra goes ahead; not open, it asks for more', async () => {
     signings(2, 1)
     // Started during the product trial: Stripe holds it trialing until the deferred first charge.
     const starting = { ...ACTIVE, status: 'trialing' }
+    const env = { USAGE_BILLING_KINDS: 'signing' }
     const accepted = [{ company_id: COMPANY, kind: 'signing', unit_price_ore: 1000, included: 3, accepted_by: 'u1', accepted_at: '2026-11-02T08:00:00Z' }]
-    const refusal = await usageGateRefusal(db(accepted, starting), COMPANY, 'signing', { env: { USAGE_BILLING_KINDS: 'signing' }, period: '2026-11' })
-    expect(refusal).toEqual({
-      ok: false,
-      code: 'USAGE_SUBSCRIPTION_STARTING',
-      details: { kind: 'signing', period: '2026-11', used: 3, included: 3, requested: 1, unit_price_ore: 1000 },
-      messageSv: 'De 3 signeringar som ingår är använda. Fler kostar 10,00 kr st och går att begära efter abonnemangets första dragning.',
-    })
+    expect(await usageGateRefusal(db(accepted, starting), COMPANY, 'signing', { env, period: '2026-11' })).toBeNull()
+    signings(2, 1)
+    expect(await usageGateRefusal(db([], starting), COMPANY, 'signing', { env, period: '2026-11' })).toMatchObject({ code: 'USAGE_LIMIT_REACHED' })
   })
 
   it('stops a company with no subscription row, and lets it use what is included', async () => {

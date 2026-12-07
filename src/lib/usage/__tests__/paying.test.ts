@@ -28,12 +28,23 @@ describe('subscriptionStarting', () => {
 })
 
 describe('readCompanyPayerState', () => {
-  it('has no payer for a subscription waiting for its first charge, and says it is starting', async () => {
+  it('has its own subscription as payer when it was started during the trial: the lines wait for its first payment', async () => {
     const db = createTableMockSupabase({
       company_subscriptions: { data: { status: 'trialing', stripe_customer_id: 'cus_1', stripe_subscription_id: 'sub_1' } },
       company_settings: { data: { is_sandbox: false } },
     })
-    expect(await readCompanyPayerState(db.supabase as unknown as SupabaseClient, COMPANY)).toEqual({ payer: null, subscriptionStarting: true })
+    expect(await readCompanyPayerState(db.supabase as unknown as SupabaseClient, COMPANY)).toEqual({
+      payer: { kind: 'subscription', firstChargePending: true },
+      subscriptionStarting: false,
+    })
+    expect(await readCompanyPayer(db.supabase as unknown as SupabaseClient, COMPANY)).toEqual({ kind: 'subscription', firstChargePending: true })
+  })
+
+  it('has no payer for a trialing subscription of the demo company', async () => {
+    const db = createTableMockSupabase({
+      company_subscriptions: { data: { status: 'trialing', stripe_customer_id: 'cus_1', stripe_subscription_id: 'sub_1' } },
+      company_settings: { data: { is_sandbox: true } },
+    })
     expect(await readCompanyPayer(db.supabase as unknown as SupabaseClient, COMPANY)).toBeNull()
   })
 
