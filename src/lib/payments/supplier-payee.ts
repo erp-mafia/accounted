@@ -216,32 +216,34 @@ export function giroMessage(value: string): string {
  * The reference the receiver uses to match the payment to the invoice.
  *
  * A Luhn-valid payment_reference is a real OCR number and rides the structured
- * rail (pain.001 CdtrRefInf SCOR). Anything else falls back to the supplier's
- * invoice number as a plain message: a mistyped OCR still reaches the supplier
- * as text a human can match, whereas a structured SCOR reference that fails
- * the receiver's OCR check can bounce the whole payment. Callers surface the
- * fallback-on-invalid case as a warning (ocrInvalid) so the typo gets fixed.
- * The message is the invoice number within the giro message field
- * (giroMessage), so every rail sends, stores and shows the same text.
+ * rail (pain.001 CdtrRefInf SCOR). A payment_reference that fails the check
+ * goes as it is written, as a plain message: it is what the invoice asks the
+ * payer to quote (a factoring company's own reference often has no OCR check
+ * digit), whereas a structured SCOR reference that fails the receiver's OCR
+ * check can bounce the whole payment. Callers surface it as a warning
+ * (ocrInvalid), so a mistyped OCR still gets noticed and fixed. Without a
+ * payment_reference the message is the supplier's invoice number. A message
+ * is cut to the giro message field (giroMessage), so every rail sends, stores
+ * and shows the same text. Its type stays 'invoice_number', the name the
+ * payment file and the API give a reference that is not an OCR.
  *
- * An invoice with neither a valid OCR nor the supplier's number (crm#1039)
- * resolves to no reference at all: there is nothing the receiver could match
- * the payment to, and the payment file never carries an empty message.
- * The batch leaves such an invoice out (reference_missing).
+ * An invoice with neither a payment_reference nor the supplier's number
+ * (crm#1039) resolves to no reference at all: there is nothing the receiver
+ * could match the payment to, and the payment file never carries an empty
+ * message. The batch leaves such an invoice out (reference_missing).
  */
 export function resolvePaymentReference(invoice: PaymentReferenceSource): {
   reference: PaymentReference | null
   ocrInvalid: boolean
 } {
-  const number = giroMessage(invoice.supplier_invoice_number ?? '')
-  const fallback: PaymentReference | null = number ? { type: 'invoice_number', value: number } : null
   const raw = invoice.payment_reference?.trim()
   if (raw) {
     const ocr = digits(raw)
     if (validateOcrReference(ocr)) {
       return { reference: { type: 'ocr', value: ocr }, ocrInvalid: false }
     }
-    return { reference: fallback, ocrInvalid: true }
+    return { reference: { type: 'invoice_number', value: giroMessage(raw) }, ocrInvalid: true }
   }
-  return { reference: fallback, ocrInvalid: false }
+  const number = giroMessage(invoice.supplier_invoice_number ?? '')
+  return { reference: number ? { type: 'invoice_number', value: number } : null, ocrInvalid: false }
 }

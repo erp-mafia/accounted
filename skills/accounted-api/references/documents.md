@@ -20,14 +20,14 @@ Returns document metadata (file name, MIME type, size, SHA-256, version, upload 
 **Pitfalls:**
 - linked=false still includes documents pinned to a bank transaction or held by an inbox item: GET /documents/{id} shows what holds one.
 - Dates filter the upload time in UTC, not the invoice date on the document.
-- doc_type is a type, a folder (agreements, authority, corporate, receipts, supplier_invoices, customer_invoices, bank_statements, other) or untyped; anything else is 400. A folder lists every type on its shelf: supplier_invoices is supplier_invoice and credit_note.
+- doc_type is a type, a folder (agreements, authority, corporate, receipts, supplier_invoices, customer_invoices, bank_statements, payroll, other) or untyped; anything else is 400. A folder lists every type on its shelf: supplier_invoices is supplier_invoice and credit_note.
 - A type is a person's (PUT /documents/{id}/type, Dokument) or the reading's, which can be wrong: check the text (GET /documents/{id}?include=text) before acting on it.
 - The page is in data.documents with data.next_cursor; a cursor that no longer decodes starts from the first page.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
 | `companyId` | path | `string` | yes |  |
-| `doc_type` | query | `"supplier_invoice" \| "receipt" \| "credit_note" \| "customer_invoice" \| "bank_statement" \| "tax_account_statement" \| "agreement.lease" \| "agreement.loan" \| "agreement.rental" \| "agreement.insurance" \| "agreement.employment" \| "agreement.shareholder" \| "agreement.investment" \| "agreement.customer" \| "agreement.subscription" \| "agreement.other" \| "registration.bolagsverket" \| "filing.bolagsverket" \| "decision.skatteverket" \| "minutes.board" \| "minutes.agm" \| "share_register" \| "share_subscription_list" \| "annual_report" \| "other" \| "agreements" \| "authority" \| "corporate" \| "receipts" \| "supplier_invoices" \| "customer_invoices" \| "bank_statements" \| "untyped"` | no | Only documents of this type (receipt, supplier_invoice, agreement.loan ...), of this folder (agreements, authority, corporate, receipts, supplier_invoices, customer_invoices, bank_statements, other), or with no type (untyped). Default: all. |
+| `doc_type` | query | `"supplier_invoice" \| "receipt" \| "credit_note" \| "customer_invoice" \| "bank_statement" \| "tax_account_statement" \| "payslip" \| "agreement.lease" \| "agreement.loan" \| "agreement.rental" \| "agreement.insurance" \| "agreement.employment" \| "agreement.shareholder" \| "agreement.investment" \| "agreement.customer" \| "agreement.subscription" \| "agreement.other" \| "registration.bolagsverket" \| "filing.bolagsverket" \| "decision.skatteverket" \| "minutes.board" \| "minutes.agm" \| "share_register" \| "share_subscription_list" \| "annual_report" \| "other" \| "agreements" \| "authority" \| "corporate" \| "receipts" \| "supplier_invoices" \| "customer_invoices" \| "bank_statements" \| "payroll" \| "untyped"` | no | Only documents of this type (receipt, supplier_invoice, agreement.loan ...), of this folder (agreements, authority, corporate, receipts, supplier_invoices, customer_invoices, bank_statements, payroll, other), or with no type (untyped). Default: all. |
 | `linked` | query | `"true" \| "false"` | no | true = only documents linked to a verifikat, false = only unlinked ones. Default: both. |
 | `journal_entry_id` | query | `string` | no | Only the documents of this verifikat. |
 | `uploaded_from` | query | `string` | no | Uploaded on or after this date (UTC). |
@@ -565,7 +565,7 @@ Example response `200`:
 **Set what an archived document is (its type in Dokument).**
 `scope:documents:write · risk:low · idempotent · dry-run · reversible`
 
-A person's type, as "Ändra typ" in Dokument: it becomes the current classification, the model never overrides it, and the document moves to the folder of the type (minutes.board, minutes.agm, share_register, share_subscription_list, annual_report to Bolagshandlingar). What an earlier agreement type derived (the agreement, its deadlines and facts) is withdrawn unless the new type is the same kind of agreement. A receipt, supplier invoice or credit note type can put a document nobody booked in Underlag. Dry-runnable.
+A person's type, as "Ändra typ" in Dokument: it becomes the current classification, the model never overrides it, and the document moves to the folder of the type (minutes.board, minutes.agm, share_register, share_subscription_list, annual_report to Bolagshandlingar, payslip to Lön). What an earlier agreement type derived (the agreement, its deadlines and facts) is withdrawn unless the new type is the same kind of agreement. A receipt, supplier invoice or credit note type can put a document nobody booked in Underlag. Dry-runnable.
 
 **Use when:** A document sits under Utan typ or under the wrong type, e.g. board or general meeting minutes uploaded through the API.
 **Do not use for:** Booking a document (that is the inbox and the verifikat), or linking it to a verifikat (POST /documents/{id}/link, accounted_link_document_to_voucher).
@@ -585,7 +585,7 @@ A person's type, as "Ändra typ" in Dokument: it becomes the current classificat
 Request body:
 ```ts
 {
-  doc_type: "supplier_invoice" | "receipt" | "credit_note" | "customer_invoice" | "bank_statement" | "tax_account_statement" | "agreement.lease" | "agreement.loan" | "agreement.rental" | "agreement.insurance" | "agreement.employment" | "agreement.shareholder" | "agreement.investment" | "agreement.customer" | "agreement.subscription" | "agreement.other" | "registration.bolagsverket" | "filing.bolagsverket" | "decision.skatteverket" | "minutes.board" | "minutes.agm" | "share_register" | "share_subscription_list" | "annual_report" | "other"
+  doc_type: "supplier_invoice" | "receipt" | "credit_note" | "customer_invoice" | "bank_statement" | "tax_account_statement" | "payslip" | "agreement.lease" | "agreement.loan" | "agreement.rental" | "agreement.insurance" | "agreement.employment" | "agreement.shareholder" | "agreement.investment" | "agreement.customer" | "agreement.subscription" | "agreement.other" | "registration.bolagsverket" | "filing.bolagsverket" | "decision.skatteverket" | "minutes.board" | "minutes.agm" | "share_register" | "share_subscription_list" | "annual_report" | "other"
 }
 ```
 
@@ -602,7 +602,7 @@ Response `200`:
 {
   data: {
     document_id: string,
-    doc_type: "supplier_invoice" | "receipt" | "credit_note" | "customer_invoice" | "bank_statement" | "tax_account_statement" | "agreement.lease" | "agreement.loan" | "agreement.rental" | "agreement.insurance" | "agreement.employment" | "agreement.shareholder" | "agreement.investment" | "agreement.customer" | "agreement.subscription" | "agreement.other" | "registration.bolagsverket" | "filing.bolagsverket" | "decision.skatteverket" | "minutes.board" | "minutes.agm" | "share_register" | "share_subscription_list" | "annual_report" | "other",
+    doc_type: "supplier_invoice" | "receipt" | "credit_note" | "customer_invoice" | "bank_statement" | "tax_account_statement" | "payslip" | "agreement.lease" | "agreement.loan" | "agreement.rental" | "agreement.insurance" | "agreement.employment" | "agreement.shareholder" | "agreement.investment" | "agreement.customer" | "agreement.subscription" | "agreement.other" | "registration.bolagsverket" | "filing.bolagsverket" | "decision.skatteverket" | "minutes.board" | "minutes.agm" | "share_register" | "share_subscription_list" | "annual_report" | "other",
     previous_doc_type: string | null
   },
   meta: {

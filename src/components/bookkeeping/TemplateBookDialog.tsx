@@ -77,7 +77,8 @@ function compactDimensions(dimensions: Record<string, string>): string {
 /**
  * "Bokför från mall" (UI-migration plan PR 4, scene 9): a centered modal
  * with the same picker every other surface uses (catalog, standard and own
- * library templates, by family), then date + editable amount that recomputes
+ * library templates, by family), then date, verifikationstext (the mall's
+ * name until changed) + editable amount that recomputes
  * the kontering live, a "Balanserar" row, and direct booking (user action, so
  * no Granskning detour).
  *
@@ -118,6 +119,9 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
   // The warnings a refused booking came back with (VOUCHER_NEEDS_CONFIRMATION),
   // shown for the person to confirm or go back and correct the lines.
   const [voucherWarnings, setVoucherWarnings] = useState<VoucherWarning[] | null>(null)
+  // The verifikationstext as typed; null until the person changes it, so it
+  // starts as the mall's name and follows a newly picked mall.
+  const [descriptionInput, setDescriptionInput] = useState<string | null>(null)
 
   // Reset per open so yesterday's half-typed amount never leaks into today.
   useEffect(() => {
@@ -126,6 +130,7 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
     setAmountInput('')
     setEdits(null)
     setDimRow(null)
+    setDescriptionInput(null)
     setEntryDate(todayIsoStockholm())
   }, [open])
 
@@ -165,6 +170,9 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
   // Never book lines computed for an amount the field no longer shows.
   const linesPending = selected?.kind === 'static' && staticPreview.loading
   const selectedName = selected ? (selected.kind === 'library' ? selected.raw.name : selected.template.name_sv) : null
+  // A mall booked every day (a dagskassa) gets its date or a changed heading
+  // here instead of one mall per variant, as Ny verifikation allows.
+  const description = (descriptionInput ?? selectedName ?? '').trim()
   const seed = templateLinesSeed(
     selected ? (selected.kind === 'library' ? selected.raw.id : selected.template.id) : '',
     perLine ? 0 : amount,
@@ -192,7 +200,7 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
   // `acknowledged`: the warning codes the person confirmed in the warnings
   // dialog. The server checks again and refuses anything new.
   const handleBook = async (asDraft = false, acknowledged?: string[]) => {
-    if (!selected || !balanced) return
+    if (!selected || !balanced || !description) return
     if (!periodForDate) {
       toast({ title: t('tpl_no_period'), variant: 'destructive' })
       return
@@ -207,7 +215,7 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
         body: JSON.stringify({
           fiscal_period_id: periodForDate.id,
           entry_date: entryDate,
-          description: selectedName,
+          description,
           lines: check.postLines,
           ...(acknowledged ? { acknowledged_warnings: acknowledged } : {}),
         }),
@@ -301,6 +309,7 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
               onClick={() => {
                 setSelected(null)
                 setDimRow(null)
+                setDescriptionInput(null)
               }}
               className="inline-flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
             >
@@ -331,6 +340,22 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
                     className="tabular-nums"
                   />
                 </div>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="tpl-description">{tLines('description')}</Label>
+              {/* data-ph-mask: the verifikationstext is user data */}
+              <Input
+                id="tpl-description"
+                data-ph-mask=""
+                value={descriptionInput ?? selectedName ?? ''}
+                onChange={(e) => setDescriptionInput(e.target.value)}
+                placeholder={tLines('description_placeholder')}
+                aria-invalid={!description}
+              />
+              {!description && (
+                <p className="text-xs text-destructive">{tLines('validation_description')}</p>
               )}
             </div>
 
@@ -471,7 +496,7 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
               <Button
                 variant="outline"
                 onClick={() => void handleBook(true)}
-                disabled={!balanced || submitting !== null}
+                disabled={!balanced || !description || submitting !== null}
                 loading={submitting === 'draft'}
                 title={t('tpl_save_draft_tooltip')}
               >
@@ -479,7 +504,7 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
               </Button>
               <Button
                 onClick={() => void handleBook()}
-                disabled={!balanced || submitting !== null}
+                disabled={!balanced || !description || submitting !== null}
                 loading={submitting === 'book'}
               >
                 {t('tpl_book')}
