@@ -583,7 +583,7 @@ async function changeUnconnectedAccountLedger(
         (outcome) => isCashAccountBusy(outcome.error),
       )
       // UNIQUE (company_id, ledger_account): another row took it since the read.
-      // UNIQUE (company_id, payment_provider): another account became the balance.
+      // UNIQUE (company_id, payment_provider, currency): another account became the balance.
       if (error?.code === '23505') {
         return /cash_accounts_one_balance_per_provider/.test(error.message ?? '') ? { ok: false, code: 'BANK_CONFIGURATION_CHANGED' } : taken
       }

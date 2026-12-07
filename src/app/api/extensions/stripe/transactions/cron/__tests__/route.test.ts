@@ -84,7 +84,7 @@ beforeEach(() => {
     imported: 2,
     duplicates: 1,
     errors: 0,
-    foreignCurrency: 0,
+    foreignCurrency: 0, foreignCurrencyLeftOut: 0,
   })
 })
 
@@ -182,7 +182,7 @@ describe('GET /api/extensions/stripe/transactions/cron', () => {
   it('marks a connection Stripe reports as revoked', async () => {
     rangeResult.mockResolvedValueOnce({ data: [makeConnection('conn-1', 'company-1')], error: null })
     vi.mocked(syncStripeBalanceTransactions).mockResolvedValueOnce({
-      fetched: 0, imported: 0, duplicates: 0, errors: 0, foreignCurrency: 0, revoked: true,
+      fetched: 0, imported: 0, duplicates: 0, errors: 0, foreignCurrency: 0, foreignCurrencyLeftOut: 0, revoked: true,
     })
 
     const json = await (await GET(createCronRequest('/api/extensions/stripe/transactions/cron'))).json()
@@ -197,7 +197,7 @@ describe('GET /api/extensions/stripe/transactions/cron', () => {
     })
     vi.mocked(syncStripeBalanceTransactions)
       .mockRejectedValueOnce(new Error('stripe boom'))
-      .mockResolvedValueOnce({ fetched: 1, imported: 1, duplicates: 0, errors: 0, foreignCurrency: 0 })
+      .mockResolvedValueOnce({ fetched: 1, imported: 1, duplicates: 0, errors: 0, foreignCurrency: 0, foreignCurrencyLeftOut: 0 })
 
     const response = await GET(createCronRequest('/api/extensions/stripe/transactions/cron'))
     const json = await response.json()
@@ -212,7 +212,7 @@ describe('GET /api/extensions/stripe/transactions/cron', () => {
 
   it('reports rows the sync could not import as an error, not as a clean sync', async () => {
     rangeResult.mockResolvedValueOnce({ data: [makeConnection('conn-1', 'company-1')], error: null })
-    vi.mocked(syncStripeBalanceTransactions).mockResolvedValueOnce({ fetched: 4, imported: 2, duplicates: 0, errors: 2, foreignCurrency: 0 })
+    vi.mocked(syncStripeBalanceTransactions).mockResolvedValueOnce({ fetched: 4, imported: 2, duplicates: 0, errors: 2, foreignCurrency: 0, foreignCurrencyLeftOut: 0 })
 
     const response = await GET(createCronRequest('/api/extensions/stripe/transactions/cron'))
 

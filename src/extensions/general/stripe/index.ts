@@ -16,7 +16,7 @@ import {
   handleInvoicePaid,
 } from './lib/payment-links'
 import {
-  stripeBalanceLedger,
+  stripeBalanceLedgers,
   syncStripeBalanceTransactions,
   type StripeTransactionSyncSummary,
 } from './lib/transaction-sync'
@@ -55,8 +55,9 @@ export const stripeFeed: FeedConnectorSpec<StripeConnection, StripeTransactionSy
   // Rows are dated on the Swedish day (transaction-sync isoDate), so the
   // chosen day starts at Swedish midnight (crm#1344).
   backfillCursor: (day) => stockholmWallTimeToUtc(day, '00:00').toISOString(),
-  // The account the company chose for the balance, else 1686.
-  settlementAccounts: async (supabase, companyId) => [await stripeBalanceLedger(supabase, companyId)],
+  // The account the company chose for the balance, else 1686, and the
+  // balance's account in each other currency.
+  settlementAccounts: (supabase, companyId) => stripeBalanceLedgers(supabase, companyId),
   notConnectedMessage: 'Inget anslutet Stripe-konto.',
   statusColumns:
     'id, status, stripe_account_id, livemode, display_name, error_message, connected_at, last_event_created_at, transaction_sync_enabled, last_balance_txn_synced_at',
