@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useRef, use } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { RecordHeader } from '@/components/ui/record-header'
 import { PageHeaderOverflowItems } from '@/components/ui/page-header-actions'
@@ -13,6 +13,7 @@ import { VoucherLinesTable, type VoucherTableLine } from '@/components/bookkeepi
 import { voucherLineView } from '@/lib/bookkeeping/voucher-line-view'
 import { Textarea } from '@/components/ui/textarea'
 import {
+  ArrowDownTrayIcon,
   ArrowLeftIcon,
   ArrowUturnLeftIcon,
   CalendarDaysIcon,
@@ -64,7 +65,9 @@ import { ConfirmationDialog } from '@/components/ui/confirmation-dialog'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Badge } from '@/components/ui/badge'
 import { useToast } from '@/components/ui/use-toast'
-import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
+import { downloadFile } from '@/lib/browser/download-file'
+import { failureDescription } from '@/lib/browser/action-failure'
 import { useDimensions } from '@/lib/reference-data/hooks'
 import { DetailPager } from '@/components/common/DetailPager'
 import { listContextKey } from '@/lib/navigation/list-context'
@@ -127,6 +130,7 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
   // it: its filters, search and page (crm#1998).
   const listHref = useListReturnHref(listContextKey('bookkeeping', company?.id), '/bookkeeping', id)
   const { toast } = useToast()
+  const errorLocale = useLocale() as ErrorLocale
   const t = useTranslations('journal_detail')
   const tCommon = useTranslations('common')
   const tNav = useTranslations('nav')
@@ -409,6 +413,35 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
     }
   }, [id, router, toast, t, listHref])
 
+  // The verifikation as a PDF (rows, sums, underlag by name, rättelser). The
+  // server names the file; a refusal comes back as a toast, never as a saved
+  // JSON file.
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false)
+  const handleDownloadPdf = useCallback(async () => {
+    setIsDownloadingPdf(true)
+    try {
+      const result = await downloadFile({
+        url: `/api/bookkeeping/journal-entries/${id}/pdf`,
+        filename: 'verifikation.pdf',
+        preferServerFilename: true,
+        locale: errorLocale,
+        errorContext: 'journal_entry',
+      })
+      if (!result.ok) {
+        toast({
+          title: t('toast_pdf_failed'),
+          description: failureDescription(result, {
+            timeout: tCommon('download_timeout'),
+            network: tCommon('download_network'),
+          }),
+          variant: 'destructive',
+        })
+      }
+    } finally {
+      setIsDownloadingPdf(false)
+    }
+  }, [id, errorLocale, toast, t, tCommon])
+
   // Pure reversal (storno), shared with the journal list (useReverseJournalEntry).
   const { reverse, isReversing } = useReverseJournalEntry({
     onReversed: async () => {
@@ -628,9 +661,11 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
   // Header actions (convention 9): the one next step as a filled button, at
   // most a couple of quiet secondaries, everything else in the ⋯ menu. The
   // old surface offered no actions at all on reversed/cancelled entries; keep
-  // that gate.
+  // that gate for every write. The PDF is a read: every numbered verifikat
+  // has one, a reversed one too.
   const showActions = entry.status === 'posted' || entry.status === 'draft'
-  const deleteOffered = entry.status === 'draft' || isLastInSeries
+  const pdfOffered = entry.status !== 'draft' && !!entry.voucher_number
+  const deleteOffered = showActions && (entry.status === 'draft' || isLastInSeries)
   const showDelete = deleteOffered && !deleteBlock
   // A year closed with a year-end closing takes no write (crm#1290): the
   // group says so and how to reopen it, beside the one path that still books.
@@ -697,7 +732,7 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
             // the keyboard bindings on the editing state itself.
             keyboard={!editingNotes}
           />
-          {showActions && (
+          {(showActions || pdfOffered) && (
             <div className="flex shrink-0 flex-wrap items-center gap-2">
               {entry.status === 'draft' && (
                 <Button size="toolbar"
@@ -753,15 +788,23 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
                 <DropdownMenuContent align="end" className="min-w-[240px]">
                   {/* On a phone the bar's other actions are listed here first. */}
                   <PageHeaderOverflowItems />
+                  {pdfOffered && (
+                    <DropdownMenuItem onSelect={() => void handleDownloadPdf()} disabled={isDownloadingPdf}>
+                      <ArrowDownTrayIcon className="h-4 w-4" />
+                      {t('download_pdf')}
+                    </DropdownMenuItem>
+                  )}
                   {/* Copy is not status-gated: it only prefills a fresh manual
                       draft (no voucher number, date or attachments carried over),
                       so it is offered on drafts too, matching the list surfaces. */}
-                  <DropdownMenuItem asChild disabled={!canWrite}>
-                    <Link href={`/bookkeeping?copy_from=${entry.id}`}>
-                      <Square2StackIcon className="h-4 w-4" />
-                      {t('copy_entry')}
-                    </Link>
-                  </DropdownMenuItem>
+                  {showActions && (
+                    <DropdownMenuItem asChild disabled={!canWrite}>
+                      <Link href={`/bookkeeping?copy_from=${entry.id}`}>
+                        <Square2StackIcon className="h-4 w-4" />
+                        {t('copy_entry')}
+                      </Link>
+                    </DropdownMenuItem>
+                  )}
                   {/* "Dela upp IB per projekt" (#3313): the IB verifikat's
                       own inline rättelse; the dialog previews first and the
                       server refuses a year that does not allow it. */}
