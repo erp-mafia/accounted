@@ -37,6 +37,14 @@
  * The server also starts a run of its own when a register job finished and
  * no run followed it (queuedDocumentImportRun): the first slice used to wait
  * for a tab on the result step, and a closed tab meant no run at all.
+ *
+ * One slice at a time. A slice holds the run's lease while it runs: a server
+ * worker for its whole claim, a tab's slice from its start to its answer
+ * (document-import-slice-hold.ts). A second tab on the same company, or a
+ * tab's retry of a slice the server is still running, is told the run goes
+ * on without it. Two chains used to walk the same files side by side, each
+ * downloading and storing every file the other had just stored, until the
+ * database refused the second row (document_attachments_pkey).
  */
 
 import type { ExtensionSettings } from '@/lib/extensions/types'
@@ -50,10 +58,22 @@ const MAX_UNMATCHED_SAMPLES = 20
 /** Who answered the latest slice: the tab's chain, or the server's continuation. */
 export type DocumentImportRunDriver = 'browser' | 'server'
 
-/** A server worker holding the run while it works through slices. */
+/**
+ * Whoever runs a slice of the run: a server worker while it works through
+ * slices (owner = the worker's id), or a tab's slice while it runs (owner
+ * starts with BROWSER_SLICE_LEASE_PREFIX).
+ */
 export interface DocumentImportRunLease {
   owner: string
   until: string
+}
+
+/** The owner prefix of a lease a tab's slice holds. */
+export const BROWSER_SLICE_LEASE_PREFIX = 'browser:'
+
+/** The lease belongs to a tab's slice, not to a server worker. */
+export function isBrowserSliceLease(lease: DocumentImportRunLease | undefined): boolean {
+  return lease !== undefined && lease.owner.startsWith(BROWSER_SLICE_LEASE_PREFIX)
 }
 
 export interface DocumentImportRunSummary {
@@ -91,7 +111,11 @@ export interface DocumentImportRunSummary {
    * existed: the company's one accepted connection of the provider is meant.
    */
   consentId?: string
-  /** A server worker holds the run until then (document-import-continuation.ts). */
+  /**
+   * A slice holds the run until then: a server worker
+   * (document-import-continuation.ts) or a tab's slice
+   * (document-import-slice-hold.ts).
+   */
   lease?: DocumentImportRunLease
   /** Server attempts in a row that failed since the latest slice answered. */
   serverFailures?: number
@@ -483,11 +507,12 @@ export function documentImportServerMayClaim(summary: DocumentImportRunSummary, 
  * The server is driving the run, so a tab must not start a second chain on
  * it: a worker holds it, or the server answered its latest slice moments ago
  * and will take the next one. A run the server stopped trying, or one it
- * waits to retry, is the tab's again.
+ * waits to retry, is the tab's again. A tab's slice in flight is not the
+ * server driving: document-import-slice-hold.ts turns a second slice away.
  */
 export function documentImportDrivenByServer(summary: DocumentImportRunSummary, now: number): boolean {
   if (summary.complete || summary.needsReconnect === true) return false
-  if (leaseHeld(summary, now)) return true
+  if (leaseHeld(summary, now) && !isBrowserSliceLease(summary.lease)) return true
   if (summary.serverRetryAt && Date.parse(summary.serverRetryAt) > now) return false
   return (
     summary.driver === 'server' &&

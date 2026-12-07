@@ -18,11 +18,12 @@
  * refuses a tab while the server drives (documentImportDrivenByServer). Two
  * workers (overlapping cron runs) claim a run by compare-and-set on the
  * row's updated_at, which every write moves (update_updated_at_column), so
- * the loser sees zero rows and moves on. A tab that wakes up mid-claim is the
- * one race left: its upsert drops the worker's lease, the worker's next
- * compare-and-set finds nothing and stops. Neither duplicates a file: the
+ * the loser sees zero rows and moves on. A tab's slice takes the same lease
+ * the same way (document-import-slice-hold.ts), so a worker never claims a
+ * run while a tab's slice runs, and a tab is turned away while a worker
+ * holds it. Should two drivers ever meet, neither duplicates a file: the
  * import's deterministic document id (uploadDocument idempotency_key) makes
- * two drivers converge on one row.
+ * them converge on one row.
  *
  * The worker acts as the member whose tab drove the run's latest slice (the
  * row's user_id, kept by every write here): it continues what that member
@@ -60,6 +61,7 @@ import {
   documentImportServerMayClaim,
   documentImportServerMayStart,
   foldDocumentImportSlice,
+  isBrowserSliceLease,
   markDocumentImportNeedsReconnect,
   parseDocumentImportRun,
   queuedDocumentImportRun,
@@ -480,8 +482,9 @@ async function continueRun(worker: Worker, row: RunRow, run: DocumentImportRunSu
   // the invocation started over every fifteen minutes for the whole fourteen
   // days. It is counted here as a failed attempt, by the claim that finds it;
   // a folded slice starts the count over (foldDocumentImportSlice), so only
-  // attempts in a row that folded nothing reach the cap.
-  const interrupted = run.lease !== undefined
+  // attempts in a row that folded nothing reach the cap. A lapsed lease of a
+  // tab's slice was no attempt of the server's.
+  const interrupted = run.lease !== undefined && !isBrowserSliceLease(run.lease)
   const failures = (run.serverFailures ?? 0) + (interrupted ? 1 : 0)
   if (interrupted) outcome.interrupted++
   if (interrupted && failures >= DOCUMENT_IMPORT_SERVER_MAX_FAILURES) {

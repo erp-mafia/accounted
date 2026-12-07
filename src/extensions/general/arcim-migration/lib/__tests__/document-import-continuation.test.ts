@@ -357,6 +357,19 @@ describe('runDocumentImportContinuation (crm#1581)', () => {
       expect(outcome).toMatchObject({ claimed: 1, interrupted: 1, completed: 1 })
     })
 
+    it("does not count a tab's slice the platform ended as an attempt of the server's", async () => {
+      const db = database(clock, {
+        run: stoppedRun(clock, { lease: { owner: 'browser:tab-1', until: iso(clock - MINUTE) } }),
+      })
+      const importDocuments = vi.fn().mockResolvedValueOnce(slice({ partial: false, nextCursor: null }))
+
+      const outcome = await run(db, importDocuments)
+
+      expect(db.writes[0]).toMatchObject({ lease: { owner: 'worker-1' } })
+      expect(db.writes[0]).not.toHaveProperty('serverFailures')
+      expect(outcome).toMatchObject({ claimed: 1, interrupted: 0, completed: 1 })
+    })
+
     it('keeps the count when this attempt stores nothing either', async () => {
       const db = database(clock, { run: abandoned() })
       const importDocuments = vi.fn().mockRejectedValue(new Error('Fortnox 503'))

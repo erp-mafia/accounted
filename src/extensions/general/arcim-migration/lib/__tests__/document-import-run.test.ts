@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { ExtensionSettings } from '@/lib/extensions/types'
 import type { ImportDocumentsResult } from '../import-documents'
 import {
+  BROWSER_SLICE_LEASE_PREFIX,
   DOCUMENT_IMPORT_RUN_KEY,
   DOCUMENT_IMPORT_SERVER_MAX_FAILURES,
   continuationCursor,
@@ -14,6 +15,7 @@ import {
   documentImportServerMayClaim,
   documentImportServerMayStart,
   foldDocumentImportSlice,
+  isBrowserSliceLease,
   markDocumentImportNeedsReconnect,
   parseDocumentImportRun,
   queuedDocumentImportRun,
@@ -532,6 +534,11 @@ describe('documentImportServerMayClaim', () => {
     expect(documentImportServerMayClaim(stoppedRun({ lease: lease('2026-11-01T11:05:00Z') }), DAY_LATER)).toBe(true)
   })
 
+  it("waits while a tab's slice holds the run, even one silent past the stall mark", () => {
+    const tabSlice = { owner: `${BROWSER_SLICE_LEASE_PREFIX}tab-1`, until: '2026-11-01T11:15:00Z' }
+    expect(documentImportServerMayClaim(stoppedRun({ lease: tabSlice }), DAY_LATER)).toBe(false)
+  })
+
   it('waits out a failed attempt, and stops after five in a row', () => {
     expect(documentImportServerMayClaim(stoppedRun({ serverFailures: 1, serverRetryAt: '2026-11-01T11:15:00Z' }), DAY_LATER)).toBe(false)
     expect(documentImportServerMayClaim(stoppedRun({ serverFailures: 1, serverRetryAt: '2026-11-01T11:05:00Z' }), DAY_LATER)).toBe(true)
@@ -560,6 +567,14 @@ describe('documentImportDrivenByServer', () => {
     expect(documentImportDrivenByServer(stoppedRun({ ...recent, serverRetryAt: '2026-11-01T11:15:00Z' }), DAY_LATER)).toBe(false)
     expect(documentImportDrivenByServer(stoppedRun({ ...recent, serverFailures: DOCUMENT_IMPORT_SERVER_MAX_FAILURES }), DAY_LATER)).toBe(false)
     expect(documentImportDrivenByServer(stoppedRun({ ...recent, needsReconnect: true }), DAY_LATER)).toBe(false)
+  })
+
+  it("does not read a tab's slice in flight as the server driving", () => {
+    const tabSlice = { owner: `${BROWSER_SLICE_LEASE_PREFIX}tab-1`, until: '2026-11-01T11:15:00Z' }
+    expect(documentImportDrivenByServer(stoppedRun({ lease: tabSlice }), DAY_LATER)).toBe(false)
+    expect(isBrowserSliceLease(tabSlice)).toBe(true)
+    expect(isBrowserSliceLease({ owner: 'worker-1', until: '2026-11-01T11:15:00Z' })).toBe(false)
+    expect(isBrowserSliceLease(undefined)).toBe(false)
   })
 })
 
