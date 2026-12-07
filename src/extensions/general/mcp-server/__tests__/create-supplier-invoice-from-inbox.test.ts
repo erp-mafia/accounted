@@ -94,6 +94,8 @@ function makeMock(opts: {
   attestPolicyRead?: { data: unknown; error: unknown }
   /** The kontoplan's momskoder chart_of_accounts serves (fetchChartVatTreatments); none otherwise. */
   chart?: Array<{ account_number: string; default_vat_treatment: string | null; default_vat_rate: number | null }>
+  /** When set, the räkenskapsår and the company's form and framework the accrual limit reads. */
+  accrualYear?: { period_start: string; period_end: string; framework: 'k2' | 'k3'; entity_type: string }
 }) {
   const inboxResult = { data: opts.inbox ?? null, error: opts.inbox ? null : { message: 'not found' } }
   const supplierByOrgResult = { data: opts.supplierByOrg ?? null, error: null }
@@ -217,6 +219,16 @@ function makeMock(opts: {
       }
       if (table === 'chart_of_accounts') {
         return staticChain({ data: opts.chart ?? [], error: null })
+      }
+      if (table === 'fiscal_periods' && opts.accrualYear) {
+        const { period_start, period_end } = opts.accrualYear
+        return staticChain({ data: [{ id: 'fp-accrual', period_start, period_end }], error: null })
+      }
+      if (table === 'companies' && opts.accrualYear) {
+        return staticChain({
+          data: { accounting_framework: opts.accrualYear.framework, entity_type: opts.accrualYear.entity_type },
+          error: null,
+        })
       }
       if (table === 'dimensions' && opts.dimensions) {
         return staticChain({ data: opts.dimensions.registry ?? [], error: null })
@@ -2792,3 +2804,140 @@ describe('gnubok_create_supplier_invoice_from_inbox: an OCR another invoice of t
     expect(String(result.preview.compliance_warning ?? '')).not.toContain('Referensen')
   })
 })
+
+describe('gnubok_create_supplier_invoice_from_inbox: periodisering from the stated period', () => {
+  const tool = () => tools.find((t) => t.name === 'gnubok_create_supplier_invoice_from_inbox')!
+  const year = { period_start: '2026-01-01', period_end: '2026-12-31', framework: 'k2' as const, entity_type: 'aktiebolag' }
+  const licence = (servicePeriod: { servicePeriodStart?: string; servicePeriodEnd?: string } = {}, lineTotal = 10000) => ({
+    ...baseExtracted,
+    invoice: { ...baseExtracted.invoice, invoiceDate: '2026-03-02', dueDate: '2026-04-01', ...servicePeriod },
+    totals: { subtotal: lineTotal, vat: lineTotal * 0.25, total: lineTotal * 1.25 },
+    lineItems: [
+      { description: 'Licens', quantity: 1, unit_price: lineTotal, line_total: lineTotal, vat_rate: 25, vat_amount: lineTotal * 0.25, accountSuggestion: '5420' },
+    ],
+  })
+  const stated = { servicePeriodStart: '2026-03-01', servicePeriodEnd: '2026-06-30' }
+  const stage = async (extracted: Record<string, unknown>, args: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => {
+    const inserts: Array<Record<string, unknown>> = []
+    const supabase = makeMock({
+      inbox: { id: 'inbox-acc', status: 'received', extracted_data: extracted, matched_supplier_id: 'supplier-1', created_supplier_invoice_id: null, document_id: 'doc-acc' },
+      accrualYear: year,
+      inserts,
+      ...extra,
+    })
+    const result = (await tool().execute({ inbox_item_id: 'inbox-acc', ...args }, 'company-1', 'user-1', supabase)) as {
+      staged: boolean
+      preview: Record<string, unknown>
+    }
+    const params = inserts[0]?.params as { items: Array<Record<string, unknown>> } | undefined
+    return { result, params }
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('stages a line at or above the limit spread over the stated months, and the preview shows each month', async () => {
+    const { result, params } = await stage(licence(stated))
+
+    expect(result.staged).toBe(true)
+    expect(params!.items[0]).toMatchObject({
+      account_number: '5420',
+      accrual_period_start: '2026-03-01',
+      accrual_period_end: '2026-06-30',
+      accrual_balance_account: '1790',
+    })
+    expect(result.preview.accruals).toMatchObject({
+      lines: [
+        {
+          line_number: 1,
+          balance_account: '1790',
+          source: 'underlag',
+          months: [
+            { month: '2026-03', amount_sek: 2500 },
+            { month: '2026-04', amount_sek: 2500 },
+            { month: '2026-05', amount_sek: 2500 },
+            { month: '2026-06', amount_sek: 2500 },
+          ],
+        },
+      ],
+    })
+    // The approval converts what was staged: the periodisering goes with it.
+    const conversion = stagedConversion({ ...params, inbox_item_id: 'inbox-acc', supplier_id: 'supplier-1' } as never)
+    if (!conversion.ok) throw new Error('expected a conversion')
+    expect(conversion.body.items[0]).toMatchObject({ accrual_period_start: '2026-03-01', accrual_balance_account: '1790' })
+  })
+
+  it('stages nothing to spread below the limit, and no empty fields on the line', async () => {
+    const { result, params } = await stage(licence(stated, 6000))
+
+    expect(params!.items[0]).not.toHaveProperty('accrual_period_start')
+    expect(result.preview).not.toHaveProperty('accruals')
+  })
+
+  it('books a line in full when the caller says null', async () => {
+    const { result, params } = await stage(licence(stated), {
+      line_overrides: [{ line_number: 1, accrual_period_start: null, accrual_period_end: null }],
+    })
+
+    expect(params!.items[0]).not.toHaveProperty('accrual_period_start')
+    expect(result.preview).not.toHaveProperty('accruals')
+  })
+
+  it('takes the caller\'s own period where the underlag states none, without the limit', async () => {
+    const { result, params } = await stage(licence({}, 3000), {
+      line_overrides: [{ line_number: 1, accrual_period_start: '2026-04-01', accrual_period_end: '2026-09-30' }],
+    })
+
+    expect(params!.items[0]).toMatchObject({ accrual_period_start: '2026-04-01', accrual_period_end: '2026-09-30', accrual_balance_account: '1790' })
+    expect((result.preview.accruals as { lines: Array<{ source: string }> }).lines[0].source).toBe('caller')
+  })
+
+  it('refuses a period of its own that is half given, or that no door takes', async () => {
+    await expect(
+      stage(licence(), { line_overrides: [{ line_number: 1, accrual_period_start: '2026-04-01' }] }),
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
+    // Only the invoice month: it would be booked to 17xx and back in the same month.
+    await expect(
+      stage(licence(), { line_overrides: [{ line_number: 1, accrual_period_start: '2026-03-01', accrual_period_end: '2026-03-31' }] }),
+    ).rejects.toThrow(/fakturamånaden/)
+    // Kontantmetoden books the purchase when it is paid.
+    await expect(
+      stage(licence(), { line_overrides: [{ line_number: 1, accrual_period_start: '2026-04-01', accrual_period_end: '2026-09-30' }] }, { companySettings: { accounting_method: 'cash' } }),
+    ).rejects.toThrow(/kontantmetoden/)
+  })
+
+  it('refuses a period with a day the month does not have, and one given to a line the invoice does not have', async () => {
+    await expect(
+      stage(licence(), { line_overrides: [{ line_number: 1, accrual_period_start: '2026-04-31', accrual_period_end: '2026-06-30' }] }),
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
+    await expect(
+      stage(licence(), { line_overrides: [{ line_number: 2, accrual_period_start: '2026-04-01', accrual_period_end: '2026-09-30' }] }),
+    ).rejects.toThrow(/does not have/)
+    // A real one still stands: 30 April is a day April has.
+    const { result } = await stage(licence(), { dry_run: true, line_overrides: [{ line_number: 1, accrual_period_start: '2026-04-30', accrual_period_end: '2026-06-30' }] })
+    expect((result.preview as { accruals: { lines: Array<{ period_start: string }> } }).accruals.lines[0].period_start).toBe('2026-04-30')
+  })
+
+  it('suggests nothing under kontantmetoden', async () => {
+    const { result } = await stage(licence(stated), { dry_run: true }, { companySettings: { accounting_method: 'cash' } })
+
+    expect(result.preview).not.toHaveProperty('accruals')
+  })
+
+  it('refuses at approval a staged periodisering that is not two dates and a 17xx or 29xx account', () => {
+    const conversion = stagedConversion({
+      inbox_item_id: 'inbox-acc',
+      supplier_id: 'supplier-1',
+      supplier_invoice_number: 'F-1',
+      invoice_date: '2026-03-02',
+      due_date: '2026-04-01',
+      subtotal: 10000,
+      vat_amount: 2500,
+      total: 12500,
+      items: [{ description: 'Licens', line_total: 10000, account_number: '5420', vat_rate: 0.25, vat_amount: 2500, accrual_period_start: '2026-03-01' }],
+    })
+    expect(conversion).toMatchObject({ ok: false, code: 'SI_CREATE_INVALID_INPUT' })
+  })
+})
+

@@ -3258,6 +3258,18 @@
     "replan_success_posted": "{posted, plural, one {# month was booked right away because its day has passed.} other {# months were booked right away because their day has passed.}}",
     "replan_failed_title": "The schedule could not be changed"
   },
+  "stated_period_accrual": {
+    "heading": "Accrual",
+    "line": "Line {line}: {account} via {balance}, {first} to {last}",
+    "line_from_invoice": "Line {line}: {account} via {balance}, {first} to {last}, the period the invoice states",
+    "months_label": "Amount per month, line {line}",
+    "months_unknown": "The amount per month is worked out once the exchange rate is known.",
+    "more_months": "and {count} more months",
+    "skipped_months_closed": "Line {line} is booked in the invoice month: a month in the period is closed or locked.",
+    "skipped_period_refused": "Line {line} is booked in the invoice month: the period is longer than an accrual may be.",
+    "inkorg_reason": "The invoice covers {first} to {last}, so the cost is spread over {months} months: {amount} a month. Check the accrual before you book.",
+    "inkorg_reason_no_amount": "The invoice covers {first} to {last}, so the cost is spread over {months} months. Check the accrual before you book."
+  },
   "assets": {
     "title": "Fixed assets",
     "new_asset": "New asset",
