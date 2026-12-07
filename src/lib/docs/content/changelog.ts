@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Reports: one dimension filter value, a second is refused (2026-12)
+
+- **Behaviour change: a second \`dim_no\`, or a second and different \`dim_code\`, answers \`400 VALIDATION_ERROR\`** (2026-12-07) on \`GET /reports/income-statement\`, \`GET /reports/general-ledger\` and \`GET /reports/monthly-breakdown\`, with \`details.fields\` \`["dim_no", "dim_code"]\`. These reports filter on one dimension value. **Before**, the first value was used and the rest dropped without a word, so a request for several values got the report for one. The same \`dim_code\` repeated still counts once. The API version date is unchanged.
+
 ### Supplier invoices: självfakturor as drafts, numbered when issued (2026-12)
 
 - **New: self-billing drafts** (2026-12-04). \`POST /supplier-invoices/self-billing-drafts\` takes the body \`POST /supplier-invoices\` takes for a självfaktura (\`is_self_billed: true\`) and saves it as a draft: every rule of the registration is checked, but no number is drawn from the self-billing series, no verifikat is posted and no document is archived, so a \`suppliers:register\` key may save one. \`GET /supplier-invoices/self-billing-drafts\` lists the drafts, \`GET .../{id}\` reads one with its \`registration\`, \`GET .../{id}/pdf\` returns its preview stamped UTKAST with "Tilldelas vid utfärdande" where the number goes, and \`DELETE .../{id}\` deletes one without a gap in the series. \`POST .../{id}/issue\` (\`suppliers:write\`) issues it as a direct registration would: the number, the verifikat and the archived document; the draft is then gone. A second issue while one runs answers \`409 SI_SELF_BILL_DRAFT_BUSY\`, and a draft issued already answers its invoice with \`already_issued: true\`. Drafts take the handle prefix \`sbd_\`. Additive; the API version date is unchanged.
