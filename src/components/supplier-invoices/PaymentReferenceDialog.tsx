@@ -12,7 +12,7 @@ import { useHeaderFieldSave, type HeaderFieldDialogProps } from './use-header-fi
 /**
  * The OCR number of a supplier invoice not yet paid, added or corrected after
  * it was registered. A bankgiro under hard OCR control takes nothing else: a
- * payment referenced by invoice number is refused (OCR_REF_REQUIRED). The
+ * payment with a message instead is refused (OCR_REF_REQUIRED). The
  * reference is metadata, so PUT /api/supplier-invoices/[id] takes it on any
  * unsettled invoice without touching the verifikat. Mounted per opening, so
  * the field starts from the stored value each time.

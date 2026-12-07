@@ -84,7 +84,7 @@ const Payee = z.object({
 })
 
 const Reference = z.object({
-  type: z.enum(['ocr', 'message']).describe('ocr: a valid OCR number; message: the invoice number sent as a message to the payee.'),
+  type: z.enum(['ocr', 'message']).describe('ocr: a valid OCR number; message: the reference the invoice states when it is no valid OCR, else the invoice number, sent as a message to the payee.'),
   value: z.string(),
 })
 
@@ -650,7 +650,7 @@ export const paymentOrdersPrepare = defineOperation({
       'Creates one draft payment order per payable supplier invoice, from one of the company\'s own bank accounts: the remaining ' +
       'amount, the due date (the banking day before it when it falls on a weekend or holiday, or today when that has passed) unless ' +
       'execution_date is given, the supplier\'s bankgiro, plusgiro or bank ' +
-      'account, and the OCR or invoice number as reference. Nothing reaches the bank: a draft is approved by a person ' +
+      'account, and as reference the OCR, else the invoice\'s payment reference as written, else the invoice number. Nothing reaches the bank: a draft is approved by a person ' +
       '(POST /payment-orders/approve) and then signed with BankID on the Betalningar page in Accounted. The database decides each ' +
       'order\'s payee check (known, new, changed) from the supplier card, the invoice and payments a person already approved; new and ' +
       'changed accounts need that person\'s confirmation at approval. Invoices that cannot be paid are skipped with a reason; the ' +

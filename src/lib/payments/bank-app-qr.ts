@@ -62,7 +62,7 @@ export const BANK_APP_QR_PROBLEMS = [
   'payee_bank_account',
   /** The card has no organisation number, which the code must name. */
   'no_org_number',
-  /** No valid OCR and no invoice number to pay with. */
+  /** No payment reference and no invoice number to pay with. */
   'reference_missing',
   /** No OCR number for the skattekonto (the company's organisation number is missing). */
   'ocr_missing',
