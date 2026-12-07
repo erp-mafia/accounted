@@ -155,6 +155,13 @@ export async function applyCompanyGrant(
     log.info('grant did not apply: the booking confirms a foreign seller VAT', { operationId })
     return { applied: false, reason: 'foreign_seller_vat' }
   }
+  // A booking that also pins a document (document_id) waits for a person: a
+  // rule names a bank line's accounts, never its underlag, and once booked
+  // the document is the verifikat's underlag for good.
+  if (staged?.operation_type === 'categorize_transaction' && (staged.params as Record<string, unknown> | null)?.document_id != null) {
+    log.info('grant did not apply: the booking attaches a document', { operationId })
+    return { applied: false, reason: 'document_attach' }
+  }
 
   let claim: ClaimResult
   try {

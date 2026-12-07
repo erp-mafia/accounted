@@ -153,6 +153,26 @@ describe('categorizeTransaction: dry run', () => {
     expect(outcome.preview.underlag).toMatchObject({ document_id: 'doc-1', matches_row_amount: matches })
   })
 
+  // An agent's categorize with document_id: the approval pins that document
+  // before it books, so the preview reads it as the row's underlag.
+  it('reads the document the approval pins first as the row\'s underlag', async () => {
+    const { supabase, findCall } = ledger({
+      transactions: { data: row({ document_id: null }), error: null },
+      document_attachments: { data: { id: 'doc-2', extracted_data: { totals: { total: 1250 }, invoice: { currency: 'SEK' } } }, error: null },
+    })
+
+    const outcome = await categorizeTransaction(supabase as never, 'user-1', COMPANY_ID, TX_ID, business, {
+      ...live,
+      dryRun: true,
+      pinDocumentId: 'doc-2',
+    })
+
+    expect(outcome.ok && outcome.dryRun).toBe(true)
+    if (!outcome.ok || !outcome.dryRun) return
+    expect(outcome.preview.underlag).toMatchObject({ document_id: 'doc-2', total: 1250, matches_row_amount: true })
+    expect(findCall('document_attachments', 'eq')).toEqual(['id', 'doc-2'])
+  })
+
   it('refuses a Stripe feed row on a day the ledger already covers, in the dry run too, naming the day and what holds it', async () => {
     covered.mockResolvedValue({ through: '2026-05-12', source: 'migrated_ledger' })
     const stripeRow = row({ import_source: 'stripe' })

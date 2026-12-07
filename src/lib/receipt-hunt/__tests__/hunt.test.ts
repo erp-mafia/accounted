@@ -132,6 +132,46 @@ describe('huntCompany', () => {
     expect(inserts).toHaveLength(0)
   })
 
+  // A booking staged with document_id pins the receipt on the row when
+  // approved: while it waits, the row and the receipt are spoken for.
+  it('leaves the row and the receipt alone while a booking that pins the receipt waits', async () => {
+    const waiting = {
+      id: 'op-9',
+      status: 'pending',
+      params: { transaction_id: 'tx-1', category: 'expense_travel', document_id: 'doc-1' },
+    }
+    const { client, inserts } = mockSupabase(fixture())
+    const db = client as unknown as { from: (table: string) => unknown }
+    const base = db.from
+    db.from = (table: string) => {
+      if (table !== 'pending_operations') return base(table)
+      // Answers only the read that asks for waiting bookings with a document.
+      const asked: Record<string, unknown> = {}
+      const chain: Record<string, unknown> = {}
+      for (const m of ['select', 'in', 'order', 'range']) chain[m] = vi.fn(() => chain)
+      chain.eq = vi.fn((column: string, value: unknown) => {
+        asked[column] = value
+        return chain
+      })
+      chain.not = vi.fn((column: string, op: string, value: unknown) => {
+        asked[`not ${column} ${op}`] = value
+        return chain
+      })
+      chain.then = (resolve: (v: unknown) => unknown) =>
+        Promise.resolve({
+          data:
+            asked.operation_type === 'categorize_transaction' && 'not params->>document_id is' in asked ? [waiting] : [],
+          error: null,
+        }).then(resolve)
+      return chain
+    }
+
+    const result = await huntCompany(client, 'co-1', 'run-1', { dryRun: true })
+
+    expect(result.proposed).toBe(0)
+    expect(inserts).toHaveLength(0)
+  })
+
   it('ignores a receipt whose document is already anchored to a verifikat', async () => {
     // document_attachments is filtered on journal_entry_id IS NULL by the
     // query, so an anchored doc simply is not in the attachable set.

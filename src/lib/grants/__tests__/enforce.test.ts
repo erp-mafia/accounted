@@ -90,6 +90,16 @@ describe('applyCompanyGrant', () => {
     expect(commitMock).not.toHaveBeenCalled()
   })
 
+  it('never asks the gate for a booking that also attaches a document: a rule names no underlag', async () => {
+    const mock = db({ data: MATCH }, {
+      pending_operations: { data: { ...ROW, params: { category: 'expense_software', document_id: '66666666-6666-4666-8666-666666666666' }, preview_data: {} } },
+    })
+    const outcome = await applyCompanyGrant(mock.supabase as never, { companyId: COMPANY, userId: USER, operationId: OP, credential, log })
+    expect(outcome).toEqual({ applied: false, reason: 'document_attach' })
+    expect(mock.findCall('rpc:claim_company_grant', 'rpc')).toBeUndefined()
+    expect(commitMock).not.toHaveBeenCalled()
+  })
+
   it('treats a database without the grant functions as no grant (deploy order)', async () => {
     for (const code of ['42883', 'PGRST202']) {
       const mock = db({ error: { code, message: 'function claim_company_grant does not exist' } })

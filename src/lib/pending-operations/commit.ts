@@ -22,7 +22,12 @@ import { commitRememberFact } from '@/lib/agent-context/save-fact'
 import { parseEntityType, resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { eventBus } from '@/lib/events'
 import { emitInvoiceSent } from '@/lib/invoices/invoice-sent-event'
-import { bulkBookMatchedInboxItems, categorizeMatchedTransaction } from '@/lib/transactions/categorize-core'
+import {
+  bulkBookMatchedInboxItems,
+  categorizeMatchedTransaction,
+  matchedTransactionRefusal,
+  type CategorizeMatchedTransactionOpts,
+} from '@/lib/transactions/categorize-core'
 import { fetchExchangeRate, isExchangeRateTemporarilyUnavailable } from '@/lib/currency/riksbanken'
 import { matchPairs, setItemIgnored, unmatchLink } from '@/lib/reconciliation/actions'
 import { signOffAccount } from '@/lib/reconciliation/signoff'
@@ -275,6 +280,7 @@ import {
 } from '@/lib/api/schemas'
 import { z } from 'zod'
 import { operationForPendingType } from '@/lib/operations/registry'
+import { transactionsAttachDocument } from '@/lib/operations/documents'
 import { followPairedReceipt } from '@/lib/operations/inbox-companion'
 import { convertInboxItemToSupplierInvoice, stagedConversion } from '@/lib/operations/inbox-convert'
 import { refuseWhenPairBooked } from '@/lib/operations/inbox-pair-guard'
@@ -776,6 +782,7 @@ async function commitCategorizeTransaction(
   userId: string,
   companyId: string,
   params: Record<string, unknown>,
+  pendingOperationId: string,
   duplicateReview?: CommitOptions['duplicateReview'],
 ): Promise<ExecutorResult> {
   const txId = params.transaction_id as string
@@ -845,7 +852,7 @@ async function commitCategorizeTransaction(
     }
   }
 
-  return categorizeMatchedTransaction(supabase, userId, companyId, txId, {
+  const booking: CategorizeMatchedTransactionOpts = {
     category,
     vatTreatment,
     reverseChargeKind: rawReverseChargeKind ?? undefined,
@@ -864,7 +871,60 @@ async function commitCategorizeTransaction(
     accountOverride: (rawAccountOverride as string | null | undefined) ?? undefined,
     // The suggestion the agent booked from, for suggestion_log only.
     proposalId: typeof params.proposal_id === 'string' && params.proposal_id.length > 0 ? params.proposal_id : undefined,
-  })
+  }
+
+  // document_id (the agent door's): the document is pinned on the row first,
+  // as an approved attach_document_to_transaction pins it (input validated,
+  // fit checked), so the booking below anchors it as the verifikat's
+  // underlag. The booking's own dry run comes before the pin, so a booking
+  // that is refused (a row booked since staging, a duplicate) pins nothing,
+  // and a refused pin books nothing.
+  let attached: Record<string, unknown> | undefined
+  if (params.document_id != null) {
+    const attachParams = {
+      transaction_id: txId,
+      document_id: params.document_id,
+      ...(params.mismatch_reason != null ? { mismatch_reason: params.mismatch_reason } : {}),
+    }
+    const attachInput = transactionsAttachDocument.input.safeParse(attachParams)
+    if (!attachInput.success) {
+      return {
+        error: 'Ogiltigt document_id i den stagade operationen. Avvisa operationen och stagea om kategoriseringen.',
+        errorCode: 'VALIDATION_ERROR',
+        status: 400,
+      }
+    }
+    // The pin as staged: one that would now replace the row's document or
+    // take it off another transaction was never on this proposal's card.
+    const pinPreview = await transactionsAttachDocument.run(
+      { supabase, companyId, userId, log: log.child({ operation: transactionsAttachDocument.id }), pendingOperationId },
+      attachInput.data,
+      { dryRun: true },
+    )
+    if (pinPreview.ok && pinPreview.dryRun) {
+      const moves = pinPreview.preview.moves_from_transaction_ids
+      if (pinPreview.preview.replaces_document === true || pinPreview.preview.adds_to_verifikat === true || (Array.isArray(moves) && moves.length > 0)) {
+        return {
+          error:
+            'Underlaget eller banktransaktionen har ändrats sedan förslaget skapades: kopplingen skulle nu ersätta eller flytta ett underlag. ' +
+            'Avvisa förslaget och koppla underlaget för sig.',
+          status: 409,
+        }
+      }
+    }
+    const refused = await matchedTransactionRefusal(supabase, userId, companyId, txId, booking, attachInput.data.document_id)
+    if (refused) return refused
+    const pin = await commitRegisteredOperation(transactionsAttachDocument, supabase, userId, companyId, attachParams, pendingOperationId)
+    if (pin.error) return pin
+    attached = {
+      document_id: pin.data?.document_id ?? attachInput.data.document_id,
+      previous_document_id: pin.data?.previous_document_id ?? null,
+      moved_from_transaction_ids: pin.data?.moved_from_transaction_ids ?? [],
+    }
+  }
+
+  const booked = await categorizeMatchedTransaction(supabase, userId, companyId, txId, booking)
+  return attached ? { ...booked, data: { ...(booked.data ?? {}), attached_document: attached } } : booked
 }
 
 /**
@@ -7047,7 +7107,7 @@ async function commitPendingOperationInner(
   try {
     switch (pendingOp.operation_type) {
       case 'categorize_transaction':
-        result = await commitCategorizeTransaction(supabase, userId, companyId, pendingOp.params, opts.duplicateReview)
+        result = await commitCategorizeTransaction(supabase, userId, companyId, pendingOp.params, pendingOp.id, opts.duplicateReview)
         break
       case 'create_customer':
         result = await commitCreateCustomer(supabase, userId, companyId, pendingOp.params)

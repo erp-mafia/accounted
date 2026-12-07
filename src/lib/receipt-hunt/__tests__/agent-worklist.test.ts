@@ -24,7 +24,7 @@ function mockSupabase(tables: Record<string, Row[]>, rpc: unknown) {
       let from = 0
       let to = Number.MAX_SAFE_INTEGER
       const chain: Record<string, unknown> = {}
-      for (const m of ['select', 'eq', 'in', 'is', 'order']) chain[m] = vi.fn(() => chain)
+      for (const m of ['select', 'eq', 'in', 'is', 'not', 'order']) chain[m] = vi.fn(() => chain)
       chain.range = vi.fn((f: number, t: number) => {
         from = f
         to = t
@@ -154,6 +154,28 @@ describe('resolveAgentWorklist', () => {
 
     expect(items.some((i) => i.journal_entry_id === 'je-bank')).toBe(false)
     expect(items.some((i) => i.journal_entry_id === 'je-claimed')).toBe(true)
+  })
+
+  // A booking staged with document_id brings the row's underlag, as a
+  // waiting attach does: the hunt does not ask for another one.
+  it('skips an unbooked purchase whose waiting booking pins its underlag', async () => {
+    const tables = fixture()
+    tables.pending_operations = [{ params: { transaction_id: 'tx-1', category: 'expense_software', document_id: 'doc-5' } }]
+    const client = mockSupabase(tables, { ok: true, total_count: 3, verifikat: VERIFIKAT }) as unknown as {
+      from: (table: string) => Record<string, { mock: { calls: unknown[][] } }>
+    }
+    const from = vi.spyOn(client, 'from')
+    const { items } = await resolveAgentWorklist(client as never, 'co-1')
+
+    expect(items.some((i) => i.transaction_id === 'tx-1')).toBe(false)
+    const asked = from.mock.results.filter((_, i) => from.mock.calls[i]![0] === 'pending_operations').map((r) => r.value as Record<string, { mock: { calls: unknown[][] } }>)
+    expect(
+      asked.some(
+        (chain) =>
+          chain.eq!.mock.calls.some(([column, value]) => column === 'operation_type' && value === 'categorize_transaction') &&
+          chain.not!.mock.calls.some(([column, op, value]) => column === 'params->>document_id' && op === 'is' && value === null),
+      ),
+    ).toBe(true)
   })
 
   it('points at the vendor portal instead of the mailbox when the vendor does not mail invoices', async () => {

@@ -860,6 +860,7 @@ import { createFeedTools } from './feed-tools'
 import { OPEN_QUESTIONS_HOW, answerQuestionWithFact, briefingQuestion, createQuestionTools } from './question-tools'
 import { createOperationTools, toolOutputSchema } from './operation-tools'
 import { ALL_OPERATIONS, OPERATIONS } from '@/lib/operations/registry'
+import { transactionsAttachDocument } from '@/lib/operations/documents'
 import type { DoorRule } from '@/lib/permissions/doors'
 import { mcpToolDoor } from './permission-doors'
 import { mcpCallShadow, type McpCallShadow } from './permission-shadow'
@@ -10277,7 +10278,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_categorize_transaction',
     keywords: ['bokför', 'kontera', 'kategorisera', 'banktransaktion'],
     title: 'Categorize Bank Transaction',
-    description: 'Categorize a bank transaction. Stages the verifikat: cost line NET of moms, bank line gross (always the tx\'s cash account). Money out on income_* is a refund. account_override books the business side on any active account. Cashless events (privat utlägg): gnubok_create_voucher.',
+    description: 'Categorize a bank transaction. Stages the verifikat: cost line NET of moms, bank line gross (always the tx\'s cash account). Money out on income_* is a refund. document_id attaches its underlag in the same proposal. Cashless events (privat utlägg): gnubok_create_voucher.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -10287,7 +10288,7 @@ export const tools: McpTool[] = [
         vat_treatment: { type: 'string', description: 'Default standard_25. reverse_charge: seller charged no VAT (else confirm_foreign_seller_vat). Basis: _eu_services ruta 21, _non_eu_services 22, _eu_goods 20; plain: seller on underlag.', enum: [...CATEGORIZE_VAT_TREATMENTS] },
         vat_amount: { type: 'number', exclusiveMinimum: 0, description: 'The underlag\'s exact moms (> 0) when it differs from rate × belopp: e.g. dricks carries no VAT. In the transaction\'s currency, like belopp; booked in SEK at its exchange rate. Requires a rate-based vat_treatment. Swedish moms only: foreign VAT is never deductible. For a 0-moms document use vat_treatment="exempt".' },
         account_override: { type: 'string', pattern: '^\\d{4}$', description: 'Books the business side (debit when money goes out, credit when money comes in) on this kontoplan account instead of the category default: the ONLY way to reach company-custom accounts (e.g. VMB). category is still required: it decides direction and VAT; the override only replaces its default account. Must exist and be active (gnubok_list_accounts; create via gnubok_create_account). VMB purchases/sales carry no deductible moms: use vat_treatment "exempt". Without an explicit vat_treatment (or vat_amount) the override books GROSS with no auto-VAT line: a moms leg is never guessed onto a custom account. Class-2 overrides outside 2610-2649 always drop auto-VAT. Not valid with category "private". State the actual affärshändelse in notes (BFL 5 kap).' },
-        notes: { type: 'string', description: 'Audit-trail context appended to the verifikation description. For category=representation use this to record deltagare + syfte ("Anna Andersson (Acme AB), kundmöte om Y"). For project work, include the project ref. Keep under 200 chars.' },
+        notes: { type: 'string', description: 'Audit-trail context appended to the verifikation description. For category=representation use this to record deltagare + syfte. For project work, include the project ref. Keep under 200 chars.' },
         dimensions: {
           type: 'object',
           additionalProperties: { type: 'string' },
@@ -10296,6 +10297,11 @@ export const tools: McpTool[] = [
         allow_duplicate: { type: 'boolean', description: 'Override the duplicate-booking guard. Set true ONLY after the user confirms this bank line is a separate event.' },
         confirm_foreign_seller_vat: { type: 'boolean', description: 'reverse_charge on an underlag with VAT: charged in error (FOREIGN VAT, or an SE VAT number abroad and the seller not established here for the sale). Never deducted.' },
         proposal_id: { type: 'string', maxLength: 200, description: 'Id of the suggestion booked from (in its categorize_args). Recorded only.' },
+        // Bare, named in the description: pinned on approval as
+        // gnubok_attach_document_to_transaction pins it, then booked;
+        // mismatch_reason is what DOC_ROW_MISMATCH's remediation asks for.
+        document_id: { type: 'string' },
+        mismatch_reason: { type: 'string', maxLength: 300 },
         idempotency_key: STAGING_ARGS_PROPERTIES.idempotency_key,
       },
       required: ['transaction_id', 'category'],
@@ -10318,6 +10324,25 @@ export const tools: McpTool[] = [
       // MCP boundary gate: reject a malformed dims bag before the DB-heavy
       // categorization preview runs. Resolution happens right before staging.
       const inputDimensions = parseDimensionsArg(args.dimensions, 'dimensions')
+
+      // document_id: the underlag the approval pins on the row before it books
+      // it (commitCategorizeTransaction), parsed as the attach tool parses it.
+      if (args.mismatch_reason !== undefined && args.document_id === undefined) {
+        throw badArgument('mismatch_reason', 'mismatch_reason goes with document_id: it says why that document belongs to this transaction.')
+      }
+      const attachArgs = args.document_id === undefined
+        ? null
+        : transactionsAttachDocument.input.safeParse({
+            transaction_id: args.transaction_id,
+            document_id: args.document_id,
+            mismatch_reason: args.mismatch_reason,
+          })
+      if (attachArgs && !attachArgs.success) {
+        const issue = attachArgs.error.issues[0]
+        const field = String(issue?.path?.[0] ?? 'document_id')
+        throw badArgument(field, `${field}: ${issue?.message ?? 'invalid'}`)
+      }
+      const attachInput = attachArgs?.success ? attachArgs.data : null
 
       // Runtime guard (hosts don't always enforce inputSchema patterns).
       const accountOverride =
@@ -10384,11 +10409,49 @@ export const tools: McpTool[] = [
           allowDuplicate: args.allow_duplicate === true,
           confirmForeignSellerVat: args.confirm_foreign_seller_vat === true,
         }),
-        { dryRun: true, onBooked: 'refuse', invoiceMatchIntercept: false, reverseChargeBoxParam: 'vat_treatment', loadChart },
+        {
+          dryRun: true,
+          onBooked: 'refuse',
+          invoiceMatchIntercept: false,
+          reverseChargeBoxParam: 'vat_treatment',
+          loadChart,
+          ...(attachInput ? { pinDocumentId: attachInput.document_id } : {}),
+        },
       )
       if (!outcome.ok) throw categorizeStagingRefusal(outcome, args.transaction_id as string)
       if (!outcome.dryRun) throw new Error('categorize: unexpected booking on a dry run')
       const { preview } = outcome
+
+      // The attach's own dry run: a document that does not fit the row, or
+      // that another verifikat holds, is refused here as its tool refuses it,
+      // and the approver reads what the pin does (the attach tool's preview).
+      let attachPreview: Record<string, unknown> | null = null
+      let attachNote: string | undefined
+      if (attachInput) {
+        const attached = await transactionsAttachDocument.run(
+          { supabase, companyId, userId, log: log.child({ operation: transactionsAttachDocument.id }) },
+          attachInput,
+          { dryRun: true },
+        )
+        if (!attached.ok) throwOutcomeFailure(attached)
+        if (!attached.dryRun) throw new Error('attach: unexpected write on a dry run')
+        // A pin that replaces the row's document, or takes the document off
+        // another transaction, is shown only on the attach tool's own
+        // approval card: it is staged there, never folded into a booking.
+        const moves = Array.isArray(attached.preview.moves_from_transaction_ids) ? attached.preview.moves_from_transaction_ids : []
+        if (attached.preview.replaces_document === true || attached.preview.adds_to_verifikat === true || moves.length > 0) {
+          throw badArgument(
+            'document_id',
+            (moves.length > 0
+              ? `The document sits on another unbooked transaction (${moves.join(', ')}). `
+              : 'The transaction already holds another document. ') +
+              'Stage gnubok_attach_document_to_transaction for it, whose approval shows what it moves or replaces, then categorize without document_id.',
+          )
+        }
+        const attachStage = transactionsAttachDocument.mcp?.stage
+        attachPreview = attachStage?.preview ? attachStage.preview(attachInput, attached.preview) : attached.preview
+        attachNote = attachStage?.extras?.(attachInput, attached.preview).complianceNote
+      }
       const tx = preview.transaction
       const mapping = preview.mappingResult
       // The box the approval books: the one sent, or the one the underlag's
@@ -10444,7 +10507,7 @@ export const tools: McpTool[] = [
       // and counts in that currency once the account's own row is linked to
       // the verifikat, so the approver and the agent are told to link it.
       const currencyLegsNote = currencyCounterLegsNote(preview.currency_counter_legs ?? [])
-      const complianceNote = [foreignSellerVatNote, currencyLegsNote].filter((note): note is string => !!note).join(' ')
+      const complianceNote = [foreignSellerVatNote, currencyLegsNote, attachNote].filter((note): note is string => !!note).join(' ')
 
       // Resolve-don't-select: codes AND natural-language names resolve against
       // the registry in one pass (zero queries when untagged; free-text
@@ -10486,6 +10549,13 @@ export const tools: McpTool[] = [
           ...(typeof args.proposal_id === 'string' && args.proposal_id.trim().length > 0
             ? { proposal_id: args.proposal_id.trim().slice(0, 200) }
             : {}),
+          // Pinned on the row before the booking, as an approved attach pins it.
+          ...(attachInput
+            ? {
+                document_id: attachInput.document_id,
+                ...(attachInput.mismatch_reason ? { mismatch_reason: attachInput.mismatch_reason } : {}),
+              }
+            : {}),
         },
         preview: {
           debit_account: result.debit_account,
@@ -10512,10 +10582,19 @@ export const tools: McpTool[] = [
           // Echoed for every non-exact dimension resolution (resolve-don't-
           // select) so the agent can verify what a name attached to.
           ...(dimensionResolutions.length > 0 ? { dimension_resolutions: dimensionResolutions } : {}),
+          // The document the approval pins first: the review shows the file
+          // (document_file_name), and attach_document is what the pin does.
+          ...(attachPreview
+            ? {
+                document_file_name: attachPreview.document_file_name ?? null,
+                document_mime_type: attachPreview.document_mime_type ?? null,
+                attach_document: attachPreview,
+              }
+            : {}),
         },
         actor,
         next: {
-          description: 'Once approved, the journal entry is posted. Continue with gnubok_list_uncategorized_transactions to keep clearing the backlog, or lock the period once it is empty.',
+          description: `Once approved, ${attachInput ? 'the document is attached and ' : ''}the journal entry is posted. Continue with gnubok_list_uncategorized_transactions to keep clearing the backlog, or lock the period once it is empty.`,
           tool: 'gnubok_list_uncategorized_transactions',
         },
         dateForPeriodCheck: tx.date,
