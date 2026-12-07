@@ -100,11 +100,16 @@ type LoadedInvoice = Invoice & { customer: Customer | null; items: InvoiceItem[]
 /** Statuses an invoice can be sent to a mailbox from: a draft (issued on the way) or an issued, unpaid one. */
 const SENDABLE_STATUSES = new Set(['draft', ...OWED_INVOICE_STATUSES])
 
-/** Why the invoice itself cannot go to a mailbox, or null. Pure: the editor's readiness reads it too. */
+/**
+ * Why the invoice itself cannot go to a mailbox, or null. Pure: the editor's
+ * readiness reads it too. A självfaktura is the customer's own document,
+ * registered here as sent: it goes to no mailbox, as it gets no e-faktura
+ * (peppol-send-service.ts) and no copy (own-invoice-pdf.ts).
+ */
 export function invoiceMailboxBlock(
-  invoice: Pick<Invoice, 'status' | 'document_type' | 'credited_invoice_id' | 'currency' | 'total'>,
+  invoice: Pick<Invoice, 'status' | 'document_type' | 'credited_invoice_id' | 'currency' | 'total' | 'is_self_billed'>,
 ): 'DIGITAL_MAILBOX_INVOICE_NOT_SENDABLE' | 'DIGITAL_MAILBOX_CURRENCY_UNSUPPORTED' | null {
-  if ((invoice.document_type || 'invoice') !== 'invoice' || isCreditNoteDocument(invoice)) {
+  if ((invoice.document_type || 'invoice') !== 'invoice' || isCreditNoteDocument(invoice) || invoice.is_self_billed) {
     return 'DIGITAL_MAILBOX_INVOICE_NOT_SENDABLE'
   }
   if (!SENDABLE_STATUSES.has(invoice.status)) return 'DIGITAL_MAILBOX_INVOICE_NOT_SENDABLE'
