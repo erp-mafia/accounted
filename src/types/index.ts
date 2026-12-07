@@ -306,6 +306,10 @@ export interface UserUiState {
   // JournalEntryList). Per person, for every company and device: a sign-out
   // empties the browser's storage, so it is kept here.
   journal_density?: 'compact' | 'comfortable'
+  // The Inkorg focus view's "Så bokförs den" fold as this person last left
+  // it (components/inkorg/use-booking-fold-memory.ts): whoever opens the
+  // lines before booking sees them open on every document after.
+  inkorg_booking_open?: boolean
   // Startsida, keyed per company (companyId -> start page id,
   // lib/company/start-page.ts): where a sign-in or a company switch lands
   // when nothing asked for another page. Read through storedStartPages: an
