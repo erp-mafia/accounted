@@ -1135,8 +1135,8 @@ describe('syncStripeBalanceTransactions', () => {
   })
 
   describe('stripeAmountsInHundredths', () => {
-    it('is true for two-decimal currencies and for the ones Stripe keeps in hundredths (ISK, UGX)', () => {
-      for (const currency of ['sek', 'USD', 'eur', 'HUF', 'ISK', 'ugx']) expect(stripeAmountsInHundredths(currency)).toBe(true)
+    it('is true for two-decimal currencies and for the ones Stripe keeps in hundredths (HUF, ISK, TWD, UGX)', () => {
+      for (const currency of ['sek', 'USD', 'eur', 'HUF', 'ISK', 'ugx', 'twd']) expect(stripeAmountsInHundredths(currency)).toBe(true)
     })
 
     it('is false for zero- and three-decimal currencies', () => {

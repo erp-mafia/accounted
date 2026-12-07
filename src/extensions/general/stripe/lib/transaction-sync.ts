@@ -604,11 +604,13 @@ function managedPaymentsMarks(
 }
 
 /**
- * Currencies Stripe states in hundredths although ISO 4217 gives them no
- * minor unit, for backward compatibility (docs.stripe.com/currencies,
- * "Special cases": an amount of 500 is 5 ISK).
+ * Currencies Stripe states in hundredths whatever the runtime's currency data
+ * says (docs.stripe.com/currencies, "Special cases"): ISK and UGX have no
+ * minor unit in ISO 4217 (an amount of 500 is 5 ISK), and HUF and TWD are
+ * two-decimal in Stripe's API although newer CLDR data gives them none.
+ * Named here so the answer does not depend on the Node version's ICU data.
  */
-const STRIPE_HUNDREDTHS_EXCEPTIONS = new Set(['ISK', 'UGX'])
+const STRIPE_HUNDREDTHS_EXCEPTIONS = new Set(['HUF', 'ISK', 'TWD', 'UGX'])
 
 /**
  * Whether Stripe states a currency's amounts in hundredths, so that amount /
