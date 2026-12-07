@@ -5332,7 +5332,7 @@
     "show_swish_label": "Show Swish",
     "show_swish_help": "Show the Swish number on the invoice. The QR code can only be a Swish code while the number is shown.",
     "show_logo_label": "Show logo",
-    "show_logo_help": "Show uploaded logo in the invoice header",
+    "show_logo_help": "Show uploaded logo in the invoice header and on payslips",
     "show_article_number_label": "Show article number",
     "show_article_number_help": "Show the article number in its own column on the invoice and send it with the e-invoice. Rows without an article stay blank.",
     "show_project_label": "Show project",

@@ -77,7 +77,7 @@ describe('converting an inbox item in the dashboard or through v1', () => {
     mock.enqueue({ data: 42 }) // ankomstnummer
     mock.enqueue({ data: { id: 'invoice-1', status: 'registered', registration_journal_entry_id: null } })
     mock.enqueue({ data: [{ id: 'row-1', sort_order: 0 }] }) // items
-    mock.enqueue({ data: null }) // inbox item stamped
+    mock.enqueue({ data: [{ id: 'item-1' }] }) // inbox item claimed
     mock.enqueue({ data: [{ id: 'op-1' }] }) // the agent's staged operation
 
     expect((await convert(mock)).ok).toBe(true)

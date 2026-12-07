@@ -1,4 +1,4 @@
-import { Document, Page, Text, View, StyleSheet } from '@react-pdf/renderer'
+import { Document, Page, Text, View, Image, StyleSheet } from '@react-pdf/renderer'
 import { swedishMonthName } from '@/lib/dates/swedish-months'
 import { pdfText, pdfAmount } from '@/lib/pdf/number-text'
 import { roundOre } from '@/lib/money'
@@ -57,6 +57,14 @@ const styles = StyleSheet.create({
     fontSize: 8,
     color: '#666',
     marginTop: 2,
+  },
+  // The company's logo above its name, contained like on its own invoices.
+  logo: {
+    maxWidth: 180,
+    maxHeight: 48,
+    objectFit: 'contain',
+    alignSelf: 'flex-end',
+    marginBottom: 6,
   },
   section: {
     marginBottom: 14,
@@ -214,6 +222,8 @@ export interface PayslipData {
   companyName: string
   companyOrgNumber: string
   companyAddress?: string
+  /** The company logo as an embedded PNG data URL (lib/pdf/logo.ts); null or absent prints none. */
+  companyLogoUrl?: string | null
 
   // Employee
   employeeName: string
@@ -299,6 +309,11 @@ export function PayslipPDF({ data }: { data: PayslipData }) {
             <Text style={styles.subtitle}>{periodLabel}</Text>
           </View>
           <View style={{ alignItems: 'flex-end' as const }}>
+            {data.companyLogoUrl ? (
+              // A PDF image (@react-pdf), not an HTML <img>: it has no alt.
+              // eslint-disable-next-line jsx-a11y/alt-text
+              <Image src={data.companyLogoUrl} style={styles.logo} />
+            ) : null}
             <Text style={styles.companyName}>{data.companyName}</Text>
             <Text style={styles.companyInfo}>Org.nr {data.companyOrgNumber}</Text>
             {data.companyAddress && <Text style={styles.companyInfo}>{data.companyAddress}</Text>}
