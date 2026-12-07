@@ -54,6 +54,14 @@ describe('claimedTransactionIds', () => {
   it('reads the rows each booking type names', () => {
     expect(claimedTransactionIds('bulk_book_transactions', { tx_ids: [TX_1, TX_2] })).toEqual([TX_1, TX_2])
     expect(claimedTransactionIds('categorize_transaction', { transaction_id: TX_1 })).toEqual([TX_1])
+    expect(
+      claimedTransactionIds('match_ready_supplier_payments', {
+        matches: [
+          { transaction_id: TX_1, supplier_invoice_id: 'si-1' },
+          { transaction_id: TX_2, supplier_invoice_id: 'si-2' },
+        ],
+      }),
+    ).toEqual([TX_1, TX_2])
   })
 
   it('names no rows for another type or a malformed params bag', () => {
@@ -61,6 +69,8 @@ describe('claimedTransactionIds', () => {
     expect(claimedTransactionIds('bulk_book_transactions', { tx_ids: 'not-a-list' })).toEqual([])
     expect(claimedTransactionIds('categorize_transaction', {})).toEqual([])
     expect(claimedTransactionIds('categorize_transaction', null)).toEqual([])
+    expect(claimedTransactionIds('match_ready_supplier_payments', { matches: 'not-a-list' })).toEqual([])
+    expect(claimedTransactionIds('match_ready_supplier_payments', { matches: [null, {}] })).toEqual([])
   })
 })
 
@@ -254,7 +264,7 @@ describe('openTransactionClaims', () => {
     // The staging check's definition of open and of a claiming type.
     expect(findCalls('pending_operations', 'in')).toEqual([
       ['status', ['pending', 'committing']],
-      ['operation_type', ['categorize_transaction', 'bulk_book_transactions']],
+      ['operation_type', ['categorize_transaction', 'bulk_book_transactions', 'match_ready_supplier_payments']],
     ])
   })
 

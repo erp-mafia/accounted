@@ -168,6 +168,7 @@ export const SINGLE_ACTION_WARNING_KEYS: Readonly<Record<string, string>> = {
   match_expense_payout: 'warning_match_expense_payout',
   link_transaction_journal_entry: 'warning_link_transaction_journal_entry',
   match_batch_allocate: 'warning_match_batch_allocate',
+  match_ready_supplier_payments: 'warning_match_ready_supplier_payments',
   bulk_book_transactions: 'warning_bulk_book_transactions',
   delete_document: 'warning_delete_document',
   strike_document_link: 'warning_strike_document_link',

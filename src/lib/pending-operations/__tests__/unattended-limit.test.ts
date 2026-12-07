@@ -145,6 +145,18 @@ describe('priceOperation', () => {
     ).toBe(1500.25)
   })
 
+  it('prices ready supplier payments on the rows it books, and over any ceiling when one is not in SEK', () => {
+    const row = (amount: number | null, outcome = 'match', currency = 'SEK') => ({ amount, outcome, currency })
+    expect(
+      priceOperation('match_ready_supplier_payments', { payments: [row(-1250.1), row(-400.2), row(-99999, 'left_out')] }),
+    ).toBe(1650.3)
+    expect(priceOperation('match_ready_supplier_payments', { payments: [row(-1250), row(-100, 'match', 'EUR')] })).toBe(
+      Number.POSITIVE_INFINITY,
+    )
+    expect(priceOperation('match_ready_supplier_payments', { payments: [row(null)] })).toBe(Number.POSITIVE_INFINITY)
+    expect(priceOperation('match_ready_supplier_payments', { payments: [row(-10, 'left_out')] })).toBeNull()
+  })
+
   it('leaves genuinely unpriceable types unpriced rather than inventing a number', () => {
     // pair_count is a COUNT. Pricing reconciliation_match off it would compare
     // pairs against kronor, which is worse than not enforcing.

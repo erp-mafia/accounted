@@ -140,7 +140,7 @@ describe('gnubok_bulk_book_transactions: rows already in an open proposal', () =
     const ins = s.findCalls('pending_operations', 'in')
     // Rejected (by a person or the 30-day expiry) and committed operations claim nothing.
     expect(ins).toContainEqual(['status', ['pending', 'committing']])
-    expect(ins).toContainEqual(['operation_type', ['categorize_transaction', 'bulk_book_transactions']])
+    expect(ins).toContainEqual(['operation_type', ['categorize_transaction', 'bulk_book_transactions', 'match_ready_supplier_payments']])
     expect(s.findCalls('pending_operations', 'eq')).toContainEqual(['company_id', 'company-1'])
     expect(s.findCalls('pending_operations', 'insert')).toHaveLength(1)
   })

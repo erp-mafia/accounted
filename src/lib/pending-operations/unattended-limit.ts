@@ -19,7 +19,9 @@
  * A rolling-window cumulative limit is the primitive that actually bounds
  * exposure; it is deliberately a separate change.
  */
+import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
+import { roundOre } from '@/lib/money'
 
 /**
  * Every operation type that posts money, with the preview_data field carrying
@@ -107,6 +109,7 @@ const PRICEABLE_OPERATIONS: Readonly<Record<string, readonly string[]>> = {
 const PRICED_BY_PREVIEW: Readonly<Record<string, (record: Record<string, unknown>) => number | null>> = {
   match_batch_allocate: batchAllocationPrice,
   bulk_send_invoices: bulkSendPrice,
+  match_ready_supplier_payments: readySupplierPaymentsPrice,
 }
 
 /**
@@ -127,6 +130,28 @@ const UNKNOWN_PRICE = Number.POSITIVE_INFINITY
  */
 function bulkSendPrice(record: Record<string, unknown>): number {
   return readAmount(record, 'total_sek') ?? UNKNOWN_PRICE
+}
+
+/**
+ * match_ready_supplier_payments (gnubok_match_ready_supplier_payments): the
+ * bank rows it books, each a payment verifikat of the row's amount. Their sum
+ * when every one is in SEK; a pair in another currency, or one without an
+ * amount, has no price in kronor here and puts the whole proposal over any
+ * ceiling (a person approves it).
+ */
+function readySupplierPaymentsPrice(record: Record<string, unknown>): number | null {
+  const payments = Array.isArray(record.payments) ? record.payments : []
+  const booked = payments.filter(
+    (row): row is Record<string, unknown> => row !== null && typeof row === 'object' && (row as Record<string, unknown>).outcome === 'match',
+  )
+  if (booked.length === 0) return null
+  let total = 0
+  for (const row of booked) {
+    const amount = readAmount(row, 'amount')
+    if (typeof row.currency !== 'string' || !isLedgerCurrency(row.currency) || amount === null) return UNKNOWN_PRICE
+    total = roundOre(total + amount)
+  }
+  return total
 }
 
 /**

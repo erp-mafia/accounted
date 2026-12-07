@@ -1307,6 +1307,22 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
     },
     empty: ['salary_line_items'],
   },
+  // Att bokföra's ready supplier match: one open outgoing row that pays its
+  // suggested supplier invoice to the öre, no other row pointing at it, no
+  // customer invoice suggested and no bank-held payment order.
+  gnubok_match_ready_supplier_payments: {
+    rows: {
+      open_bank_rows: {
+        date: '2026-11-03', description: 'Leverantören AB', merchant_name: null, amount: -125, currency: 'SEK', cash_account_id: null,
+        document_id: null, journal_entry_id: null, is_ignored: false, invoice_id: null, supplier_invoice_id: null,
+        potential_invoice_id: null, potential_supplier_invoice_id: SOME_UUID, potential_journal_entry_id: null, potential_match_confidence: 0.95,
+      },
+      supplier_invoices: {
+        number: 'LF-1', date: '2026-10-20', status: 'registered', remaining_amount: 125, currency: 'SEK', party: { name: 'Leverantören AB' },
+      },
+    },
+    empty: ['invoices', 'payment_orders'],
+  },
   gnubok_match_expense_payout: {
     rows: {
       transactions: { date: '2026-01-15', amount: -500, currency: 'SEK', journal_entry_id: null, cash_account_id: null, transaction_voucher_links: [] },

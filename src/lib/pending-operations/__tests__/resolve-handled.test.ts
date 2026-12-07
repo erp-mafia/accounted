@@ -86,6 +86,20 @@ describe('resolveHandledProposals', () => {
     expect(closed).toEqual(['bulk-1', 'ignore-1'])
   })
 
+  it('closes ready supplier payments only when every row is booked: each row is answered on its own', async () => {
+    const pairs = (ids: string[]) => ({ matches: ids.map((id) => ({ transaction_id: id, supplier_invoice_id: `si-${id}` })) })
+    enqueue({ data: [{ id: 'tx-1', is_booked: true }, { id: 'tx-2', is_booked: false }, { id: 'tx-3', is_booked: true }] })
+    enqueue({ data: [{ id: 'ready-2' }] })
+
+    const closed = await resolveHandledProposals(supabase as never, 'company-1', [
+      op({ id: 'ready-1', operation_type: 'match_ready_supplier_payments', params: pairs(['tx-1', 'tx-2']) }),
+      op({ id: 'ready-2', operation_type: 'match_ready_supplier_payments', params: pairs(['tx-3']) }),
+    ])
+
+    expect(closed).toEqual(['ready-2'])
+    expect(findCalls('pending_operations', 'in')).toContainEqual(['id', ['ready-2']])
+  })
+
   it('leaves every proposal alone when no row is booked: unbooked, missing and ignored rows decide nothing', async () => {
     enqueue({ data: [{ id: 'tx-1', is_booked: false }] })
 

@@ -1558,6 +1558,8 @@
       "match_batch_allocate": "Fördela: {0} → {1}",
       "match_expense_payout": "Matcha transaktion mot utlägg",
       "match_transaction_invoice": "Matcha: {0} → {1}",
+      "match_ready_supplier_payment": "Matcha 1 leverantörsbetalning mot sitt förslag",
+      "match_ready_supplier_payments": "Matcha {0} leverantörsbetalningar mot sina förslag",
       "merge_customers": "Slå ihop kunder: {0} in i {1}",
       "month_1": "Januari",
       "month_10": "Oktober",
@@ -1989,6 +1991,7 @@
     "warning_record_expense_payout": "Genom att klicka godkänn så bokförs utbetalningen av utläggen och de markeras som betalda.",
     "warning_match_expense_payout": "Genom att klicka godkänn så bokförs transaktionen som återbetalning av utläggen och kopplas till verifikationen.",
     "warning_link_transaction_journal_entry": "Genom att klicka godkänn så kopplas banktransaktionen till ett verifikat som redan är bokfört. Inget nytt bokförs; med en kundfaktura markeras fakturan som betald mot samma verifikat.",
+    "warning_match_ready_supplier_payments": "Genom att klicka godkänn så bokförs varje bankrad i listan som betalning av sin leverantörsfaktura, som när du matchar raden mot sitt förslag, och fakturorna markeras som betalda. En rad som har ändrats sedan förslaget lades tas inte med. Verifikaten kan bara rättas med storno.",
     "warning_match_batch_allocate": "Genom att klicka godkänn så bokförs en samlingsverifikation som fördelar betalningen på fakturorna, och varje faktura markeras som betald eller delbetald. Verifikatet kan inte ändras i efterhand, bara rättas med storno.",
     "warning_bulk_book_transactions": "Genom att klicka godkänn så bokförs de valda banktransaktionerna som en samlingsverifikation, eller kopplas till det verifikat som redan bokför dem. Verifikatet kan inte ändras i efterhand, bara rättas med storno.",
     "warning_delete_document": "Genom att klicka godkänn så raderas underlaget och filen permanent. Det går inte att ångra.",
@@ -2326,6 +2329,7 @@
     "type_set_voucher_note": "Anteckning på verifikat",
     "type_cancel_draft_entry": "Makulera utkast till verifikat",
     "type_match_batch_allocate": "Fördela betalning",
+    "type_match_ready_supplier_payments": "Matcha leverantörsbetalningar",
     "type_bulk_book_transactions": "Massbokföring",
     "type_bulk_book_inbox_items": "Massbokför underlag",
     "warning_bulk_book_inbox_items": "Genom att klicka godkänn så bokförs varje valt underlag mot sin matchade banktransaktion med samma kategori och moms, med ett verifikat per transaktion och underlaget kopplat. Underlag som inte kan bokföras hoppas över och redovisas i resultatet. Verifikaten kan inte ändras i efterhand, bara rättas med storno.",
@@ -2402,6 +2406,13 @@
     "link_preview_unmatched": "Utan träff",
     "link_preview_locked": "I låst period",
     "link_preview_table_label": "Bilagor och verifikat",
+    "ready_supplier_preview_count": "{count, plural, one {# bankrad bokförs som betalning av sin leverantörsfaktura.} other {# bankrader bokförs som betalning av sina leverantörsfakturor.}}",
+    "ready_supplier_preview_skipped": "{count, plural, one {# bankrad med förslag ingår inte i det här godkännandet.} other {# bankrader med förslag ingår inte i det här godkännandet.}}",
+    "ready_supplier_preview_table_label": "Bankrader och leverantörsfakturor",
+    "ready_supplier_preview_date": "Bankdatum",
+    "ready_supplier_preview_supplier": "Leverantör",
+    "ready_supplier_preview_invoice": "Faktura",
+    "ready_supplier_preview_amount": "Belopp",
     "bulk_send_preview_count": "{count} utkast skickas med e-post, i den här ordningen.",
     "bulk_send_preview_count_books": "{count} utkast får fakturanummer, bokförs och skickas med e-post, i den här ordningen.",
     "bulk_send_preview_table_label": "Fakturor som skickas",
@@ -2732,7 +2743,8 @@
       "customer_names": "Kunder",
       "deactivate_count": "Artiklar som inaktiveras",
       "article_names": "Artiklar",
-      "skip_count": "Tas inte med"
+      "skip_count": "Tas inte med",
+      "match_count": "Bankrader som matchas"
     },
     "preview_value": {
       "invoice_number": {

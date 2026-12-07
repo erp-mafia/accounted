@@ -1558,6 +1558,8 @@
       "match_batch_allocate": "Allocate: {0} → {1}",
       "match_expense_payout": "Match transaction against expense claims",
       "match_transaction_invoice": "Match: {0} → {1}",
+      "match_ready_supplier_payment": "Match 1 supplier payment to its suggestion",
+      "match_ready_supplier_payments": "Match {0} supplier payments to their suggestions",
       "merge_customers": "Merge customers: {0} into {1}",
       "month_1": "January",
       "month_10": "October",
@@ -1989,6 +1991,7 @@
     "warning_record_expense_payout": "By clicking approve, the payout of the expense claims is booked and they are marked as paid.",
     "warning_match_expense_payout": "By clicking approve, the transaction is booked as the repayment of the expense claims and linked to the voucher.",
     "warning_link_transaction_journal_entry": "By clicking approve, the bank transaction is linked to a voucher that is already booked. Nothing new is booked; with a customer invoice, the invoice is marked as paid against the same voucher.",
+    "warning_match_ready_supplier_payments": "By clicking approve, each bank row in the list is booked as the payment of its supplier invoice, as when you match the row to its suggestion, and the invoices are marked as paid. A row that has changed since the suggestion was made is left out. The vouchers can only be corrected with a reversal.",
     "warning_match_batch_allocate": "By clicking approve, a combined voucher is booked that allocates the payment across the invoices, and each invoice is marked as paid or partly paid. The voucher cannot be changed afterwards, only corrected with a reversal.",
     "warning_bulk_book_transactions": "By clicking approve, the selected bank transactions are booked as one combined voucher, or linked to the voucher that already books them. The voucher cannot be changed afterwards, only corrected with a reversal.",
     "warning_delete_document": "By clicking approve, the supporting document and its file are deleted permanently. This cannot be undone.",
@@ -2326,6 +2329,7 @@
     "type_set_voucher_note": "Voucher note",
     "type_cancel_draft_entry": "Cancel draft voucher",
     "type_match_batch_allocate": "Allocate payment",
+    "type_match_ready_supplier_payments": "Match supplier payments",
     "type_bulk_book_transactions": "Bulk booking",
     "type_bulk_book_inbox_items": "Bulk-book documents",
     "warning_bulk_book_inbox_items": "By clicking approve, each selected document is booked against its matched bank transaction with the same category and VAT, one voucher per transaction with the document attached. Documents that cannot be booked are skipped and listed in the result. The vouchers cannot be changed afterwards, only corrected with a reversal.",
@@ -2402,6 +2406,13 @@
     "link_preview_unmatched": "No match",
     "link_preview_locked": "In a locked period",
     "link_preview_table_label": "Documents and vouchers",
+    "ready_supplier_preview_count": "{count, plural, one {# bank row is booked as the payment of its supplier invoice.} other {# bank rows are booked as the payments of their supplier invoices.}}",
+    "ready_supplier_preview_skipped": "{count, plural, one {# bank row with a suggestion is not part of this approval.} other {# bank rows with a suggestion are not part of this approval.}}",
+    "ready_supplier_preview_table_label": "Bank rows and supplier invoices",
+    "ready_supplier_preview_date": "Bank date",
+    "ready_supplier_preview_supplier": "Supplier",
+    "ready_supplier_preview_invoice": "Invoice",
+    "ready_supplier_preview_amount": "Amount",
     "bulk_send_preview_count": "{count, plural, one {# draft is emailed} other {# drafts are emailed}}, in this order.",
     "bulk_send_preview_count_books": "{count, plural, one {# draft gets an invoice number, is booked and is emailed} other {# drafts get invoice numbers, are booked and are emailed}}, in this order.",
     "bulk_send_preview_table_label": "Invoices to send",
@@ -2732,7 +2743,8 @@
       "customer_names": "Customers",
       "deactivate_count": "Articles to deactivate",
       "article_names": "Articles",
-      "skip_count": "Left out"
+      "skip_count": "Left out",
+      "match_count": "Bank rows to match"
     },
     "preview_value": {
       "invoice_number": {

@@ -48,6 +48,7 @@ For every row decide which case it is. The case decides the tool:
 | The row is | Tool |
 |---|---|
 | Money in that pays an open kundfaktura | \`gnubok_match_transaction_to_invoice\` |
+| Outgoing payments that each pay the leverantörsfaktura in their \`suggested_match\` exactly (Att bokföra's ready-made matches) | \`gnubok_match_ready_supplier_payments\`: all of them in one proposal (search-only: reach it with \`gnubok_stage_tool\`) |
 | One payment covering several kundfakturor or several leverantörsfakturor, or one outgoing payment of one open leverantörsfaktura | \`gnubok_match_batch_allocate\` |
 | An event already booked on a posted verifikat (the user booked it manually) | \`gnubok_link_transaction_to_journal_entry\` (search-only: reach it with \`gnubok_stage_tool\`) |
 | A normal income or expense with no open invoice behind it | \`gnubok_categorize_transaction\` |
