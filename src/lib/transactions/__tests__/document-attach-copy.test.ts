@@ -71,9 +71,12 @@ function books(
     itemReading?: Record<string, unknown>
     /** The read of the source's inbox item fails. */
     itemReadFails?: boolean
+    /** What the verifikat's status reads, one per read (posted once these run out): a storno landing between them. */
+    statuses?: string[]
   } = {},
 ) {
   const rowEntry = options.rowEntry ?? null
+  const statuses = [...(options.statuses ?? [])]
   const bookedOn = rowEntry ?? options.voucherEntry ?? options.paymentEntry ?? null
   return createTableMockSupabase({
     transactions: (chain: Chain) => {
@@ -121,8 +124,10 @@ function books(
     },
     pending_operations: { data: [] }, // no waiting proposal names the document
     transaction_voucher_links: { data: options.voucherEntry ? [{ transaction_id: TX, journal_entry_id: options.voucherEntry }] : [] },
-    journal_entries: {
-      data: bookedOn ? [{ id: bookedOn, fiscal_period: { is_closed: options.locked === true, locked_at: null } }] : [],
+    journal_entries: (chain: Chain) => {
+      // Whether the verifikat still stands, read around the copy's link.
+      if (chain.some((c) => c.method === 'select' && c.args[0] === 'status')) return { data: { status: statuses.shift() ?? 'posted' } }
+      return { data: bookedOn ? [{ id: bookedOn, fiscal_period: { is_closed: options.locked === true, locked_at: null } }] : [] }
     },
   })
 }
@@ -233,6 +238,59 @@ describe('attachDocumentToTransaction with copy', () => {
     const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
 
     expect(result).toMatchObject({ ok: true, data: { document_id: DOC, copy_of_document_id: null, journal_entry_id: SECOND_ENTRY } })
+    expect(findCalls('document_attachments', 'update')).toEqual([])
+  })
+
+  it('keeps a document on the second verifikat only bank_row_anchors names for a split row, pinned or not', async () => {
+    // A payment books the row on two verifikat, no voucher link; the
+    // document is the second one's underlag. It is the row's own there: no
+    // copy onto the first, and a pin on it is no refusal.
+    for (const rowDocument of [undefined, DOC]) {
+      const { supabase, findCalls } = books({ docEntry: SECOND_ENTRY, anchorsOn: [ROW_ENTRY, SECOND_ENTRY], rowDocument })
+      const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
+
+      expect(result).toMatchObject({ ok: true, data: { document_id: DOC, copy_of_document_id: null, journal_entry_id: SECOND_ENTRY } })
+      expect(archive.link).not.toHaveBeenCalled()
+      expect(archive.copy).not.toHaveBeenCalled()
+      expect(findCalls('document_attachments', 'update')).toEqual([])
+    }
+  })
+
+  it('adds the copy beside a pin already on the second verifikat a split row is booked on', async () => {
+    // The row's pin (here the copy fixture) is the second verifikat's
+    // underlag; another verifikat holds the document asked for.
+    const { supabase } = books({ docEntry: HELD_BY, paymentEntry: SECOND_ENTRY, anchorsOn: [ROW_ENTRY, SECOND_ENTRY], rowDocument: COPY })
+    const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
+
+    expect(result).toMatchObject({ ok: true, data: { copy_of_document_id: DOC, journal_entry_id: SECOND_ENTRY } })
+    expect(archive.link).toHaveBeenCalledWith(
+      supabase, 'company-1', 'user-1', { document_id: DOC, journal_entry_id: SECOND_ENTRY }, expect.anything(),
+    )
+  })
+
+  it('links no copy onto a verifikat a storno has already taken', async () => {
+    const { supabase, findCalls } = books({ docEntry: HELD_BY, paymentEntry: ROW_ENTRY, statuses: ['reversed'] })
+    const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
+
+    expect(result).toMatchObject({ ok: false, code: 'CONFLICT', details: { reason: 'booking_changed', journal_entry_id: ROW_ENTRY } })
+    expect(result).not.toHaveProperty('partialPostedIds')
+    expect(archive.link).not.toHaveBeenCalled()
+    expect(findCalls('transactions', 'update')).toEqual([])
+  })
+
+  it('pins nothing when a storno takes the verifikat while the copy is linked, and names the copy for failed_partial', async () => {
+    // Read as standing, reversed once the copy is on it: the storno moved
+    // its underlag on before the copy landed, so a retry reads the booking again.
+    const { supabase, findCalls } = books({ docEntry: HELD_BY, paymentEntry: ROW_ENTRY, reading: READING, statuses: ['posted', 'reversed'] })
+    const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'CONFLICT',
+      details: { reason: 'booking_changed', journal_entry_id: ROW_ENTRY },
+      partialPostedIds: { document_id: COPY, journal_entry_id: ROW_ENTRY },
+    })
+    expect(findCalls('transactions', 'update')).toEqual([])
     expect(findCalls('document_attachments', 'update')).toEqual([])
   })
 

@@ -626,6 +626,8 @@ export const transactionsAttachDocument = defineOperation({
     'DOC_ATTACH_PERIOD_LOCKED',
     'PERIOD_LOCKED',
     'DOC_ATTACH_PROPAGATION_FAILED',
+    // With copy: a storno took the row's verifikat during the attach (details.reason booking_changed). Retry.
+    'CONFLICT',
     // The move off another transaction: a booking took the document at the
     // same moment, or its inbox item could not be released. Nothing is pinned.
     'DOC_DETACH_CONCURRENT',
