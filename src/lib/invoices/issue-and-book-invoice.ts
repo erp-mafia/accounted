@@ -566,10 +566,13 @@ export async function markInvoiceSentAndBook(
   // Fail-closed only when inline booking was supposed to happen: deferred
   // (#967) and cash-method invoices are legitimately unbooked at this point.
   if (booksOnIssue && !journalEntryId) {
-    await restoreUnbookedDraft(supabase, companyId, id, log)
+    const restored = await restoreUnbookedDraft(supabase, companyId, id, log)
     // An invoice date without an open fiscal year is the person's to fix
-    // (create the year, or change the date), not a failure of the server.
-    const refusal = noOpenPeriod ? await invoiceDatePeriodRefusal(supabase, companyId, invoice.invoice_date) : null
+    // (create the year, or change the date), not a failure of the server:
+    // once the draft is back. An invoice the restore did not put back is no
+    // draft to fix, so it keeps the server's failure.
+    const refusal =
+      noOpenPeriod && restored ? await invoiceDatePeriodRefusal(supabase, companyId, invoice.invoice_date) : null
     if (refusal) return { ok: false, ...refusal }
     return {
       ok: false,

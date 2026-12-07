@@ -930,6 +930,21 @@ describe('an invoice date without an open fiscal period', () => {
     expect(findCalls('invoices', 'update')).toEqual([[{ status: 'sent' }], [{ status: 'draft' }]])
   })
 
+  it('keeps INVOICE_MARK_SENT_BOOK_FAILED when the draft could not be put back: it is no draft to fix', async () => {
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip
+    enqueue({ data: null, error: { message: 'connection reset' } }) // restore to draft fails
+
+    const result = await issue(nextYear())
+
+    expect(result).toEqual({
+      ok: false,
+      errorCode: 'INVOICE_MARK_SENT_BOOK_FAILED',
+      reason: 'Ingen öppen bokföringsperiod hittades för fakturans datum.',
+    })
+    // No period was read for a refusal it would not give.
+    expect(findCalls('fiscal_periods', 'select')).toEqual([])
+  })
+
   it('keeps INVOICE_MARK_SENT_BOOK_FAILED when the periods cannot be read', async () => {
     enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip
     enqueue({ data: [{ id: 'inv-1' }], error: null }) // restore to draft

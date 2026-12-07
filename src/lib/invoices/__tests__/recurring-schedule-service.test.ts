@@ -741,7 +741,7 @@ describe('executeRecurringSchedule auto-send', () => {
   it('no fiscal year for the invoice date stops the send the same way, the date and what to do on the schedule', async () => {
     enqueueUntilSendPath()
     enqueue({ data: [{ id: 'inv-1' }], error: null }) // status flip draft -> sent
-    enqueue({ data: null, error: null }) // rollback to draft
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // rollback to draft
     enqueue({ data: { bookkeeping_locked_through: null }, error: null }) // company lock date
     enqueue({ data: null, error: null }) // no fiscal period covers the date
     mockCreateJE.mockResolvedValue(null)
