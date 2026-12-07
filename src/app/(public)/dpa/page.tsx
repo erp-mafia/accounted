@@ -65,6 +65,7 @@ export default function DPAPage() {
           <li>använda AI för att föreslå kontering, läsa av underlag och svara i assistenten (se punkt 5);</li>
           <li>föra in motparter som är företag eller myndigheter i en gemensam motpartskatalog, och ta fram anonymiserad statistik (se punkt 5);</li>
           <li>ge Kundens egna agenter och integrationer åtkomst via API-nycklar som Kunden skapar;</li>
+          <li>visa bokföringen för Kundens användare i andra gränssnitt som Biträdet driver, som läser den via Tjänstens API med användarens egen nyckel och bara håller den tillfälligt i minnet;</li>
           <li>exportera, säkerhetskopiera och, vid avtalets slut, återlämna eller radera uppgifterna (se punkt 13).</li>
         </ul>
       </LegalSection>

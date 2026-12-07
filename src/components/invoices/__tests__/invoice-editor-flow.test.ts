@@ -326,8 +326,17 @@ describe('resolveEntryKey', () => {
 
   it('a highlighted suggestion wins over the typed text, for Enter and Tab', () => {
     const open = { ...base, open: true, activeIdx: 1, matchCount: 3 }
-    expect(resolveEntryKey({ ...open, key: 'Enter' })).toEqual({ kind: 'article', index: 1 })
-    expect(resolveEntryKey({ ...open, key: 'Tab' })).toEqual({ kind: 'article', index: 1 })
+    expect(resolveEntryKey({ ...open, key: 'Enter' })).toMatchObject({ kind: 'article', index: 1 })
+    expect(resolveEntryKey({ ...open, key: 'Tab' })).toMatchObject({ kind: 'article', index: 1 })
+  })
+
+  // Enter keeps the fast path (quantity 1, straight on to the next article);
+  // Tab is for a line whose quantity differs, such as rental days, and lands
+  // in the new row's Antal instead of costing a click on every row.
+  it('Enter on a picked article stays in the entry row, Tab goes on to its quantity', () => {
+    const open = { ...base, open: true, activeIdx: 0, matchCount: 2 }
+    expect(resolveEntryKey({ ...open, key: 'Enter' })).toEqual({ kind: 'article', index: 0, focus: 'entry' })
+    expect(resolveEntryKey({ ...open, key: 'Tab' })).toEqual({ kind: 'article', index: 0, focus: 'quantity' })
   })
 
   it('a stale highlight past the match list falls back to the text', () => {
