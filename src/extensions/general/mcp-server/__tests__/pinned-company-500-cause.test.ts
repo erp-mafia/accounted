@@ -126,6 +126,9 @@ describe('MCP endpoint: a pin that cannot be verified leaves its cause', () => {
     vi.restoreAllMocks()
   })
 
+  // The first call loads the MCP server and its tools, which can take longer
+  // than the default 5 s under full-suite load; the same budget as the other
+  // endpoint tests here.
   it('logs the failed membership read once, with its message and never its row values; the answer is unchanged', async () => {
     mocks.membership = { data: null, error: statementTimeout }
 
@@ -157,7 +160,7 @@ describe('MCP endpoint: a pin that cannot be verified leaves its cause', () => {
     expect(reported).not.toContain('extension call answered 500')
     expect(reported).not.toContain('Failing row')
     expect(reported).not.toContain('Anna')
-  })
+  }, 60_000)
 
   it('logs nothing for a pin the key cannot reach: a refusal, not a failure', async () => {
     mocks.membership = { data: null, error: null }
@@ -167,5 +170,5 @@ describe('MCP endpoint: a pin that cannot be verified leaves its cause', () => {
     expect(res.status).toBe(200)
     expect((await res.json()).error.code).toBe(-32602)
     expect(events).toHaveLength(0)
-  })
+  }, 60_000)
 })
