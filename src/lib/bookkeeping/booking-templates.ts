@@ -77,6 +77,11 @@ export interface BookingTemplate {
    * or MCC say.
    */
   excluded_keywords?: readonly string[]
+  /**
+   * Words that only add to a keyword already in the text, matched like
+   * keywords: on their own they name nothing this template books ("moms").
+   */
+  supporting_keywords?: readonly string[]
   risk_level: RiskLevel
   requires_review: boolean
   impact_score: number
@@ -170,7 +175,11 @@ export const BOOKING_TEMPLATES: readonly BookingTemplate[] = [
     deductibility: 'full',
     special_rules_sv: 'Gäller när hyresvärden är frivilligt momsregistrerad',
     mcc_codes: [],
-    keywords: ['hyra', 'lokal', 'moms', 'kontorshyra'],
+    keywords: ['hyra', 'lokal', 'kontorshyra'],
+    // "moms" names no purchase: on its own (VAT money moved, a VAT payment)
+    // it was proposed as rent with 25 % ingående moms.
+    supporting_keywords: ['moms'],
+    excluded_keywords: ['momsfri', 'utan moms'],
     risk_level: 'NONE',
     requires_review: false,
     impact_score: 8,
@@ -2646,6 +2655,7 @@ export function findMatchingTemplates(
         }
       }
       if (matchedKeywords > 0) {
+        matchedKeywords += (t.supporting_keywords ?? []).filter(inText).length
         score += 0.3 * Math.min(matchedKeywords / Math.min(t.keywords.length, 3), 1)
       }
     }
