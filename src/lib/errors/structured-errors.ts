@@ -1737,6 +1737,16 @@ const MATCH_INVOICE: Record<string, StructuredErrorEntry> = {
       'The booking would change the figures behind a VAT return already filed, so it was not booked automatically. Confirm the match by hand if it should be booked.',
     retryable: false,
   },
+  // The supplier twin: a supplier payment booked by its OCR number with
+  // nobody confirming (lib/invoices/supplier-payment-auto-book.ts).
+  MATCH_SI_UNATTENDED_FILED_VAT_PERIOD: {
+    httpStatus: 409,
+    message_sv:
+      'Bokningen skulle ändra underlaget för en momsdeklaration som redan är inlämnad, så betalningen bokfördes inte automatiskt. Bekräfta matchningen själv om den ska bokföras.',
+    message_en:
+      'The booking would change the figures behind a VAT return already filed, so the payment was not booked automatically. Confirm the match by hand if it should be booked.',
+    retryable: false,
+  },
   MATCH_INVOICE_FORCE_CANDIDATE_MISMATCH: {
     httpStatus: 409,
     message_sv:

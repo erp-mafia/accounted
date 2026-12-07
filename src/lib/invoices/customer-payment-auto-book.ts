@@ -33,8 +33,6 @@
  * other reading of the matcher stays a suggestion.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { getActor, type CommitActor } from '@/lib/bookkeeping/actor-context'
-import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { actorUnattendedCeiling, debitTotal, unattendedCeilingRefusal } from '@/lib/bookkeeping/unattended-ceiling'
 import { createLogger } from '@/lib/logger'
 import type { OperationContext } from '@/lib/operations/types'
@@ -49,6 +47,7 @@ import { bookCustomerBankMatch, type BookCustomerBankMatchResult } from './book-
 import { normalizeCurrencyCode } from './duplicate-guard-currency'
 import { CONFIDENCE, type MatchableInvoice } from './invoice-matching'
 import { distinctiveReferenceKeys, invoicesNamedByReference, MIN_REFERENCE_KEY_DIGITS } from './ocr-keys'
+import { asUnattendedBooker } from './unattended-booker'
 
 const log = createLogger('invoices/customer-payment-auto-book')
 
@@ -58,9 +57,6 @@ export const AUTO_BOOK_MATCH_METHOD = 'auto_exact_reference'
 export const AUTO_BOOK_RULE_ID = 'customer_payment_exact_reference'
 /** The label the system actor commits under. */
 export const AUTO_BOOK_ACTOR_LABEL = 'Kundbetalning med OCR'
-
-/** The credentials whose own ceiling and record a booking keeps. */
-const KEY_ACTORS: ReadonlySet<CommitActor['type']> = new Set(['api_key', 'mcp_oauth', 'service_account'])
 
 /**
  * The company's switch. A company without a settings row and a database the
@@ -117,9 +113,7 @@ export function invoiceNamedExactly(
 
 /** Run `fn` as the system actor, unless a key is the actor: then its ceiling and record stand. */
 function asAutoBooker<T>(userId: string, fn: () => Promise<T>): Promise<T> {
-  const outer = getActor()
-  if (outer && KEY_ACTORS.has(outer.type)) return fn()
-  return runWithActor({ type: 'system', label: AUTO_BOOK_ACTOR_LABEL, userId }, fn)
+  return asUnattendedBooker(userId, AUTO_BOOK_ACTOR_LABEL, fn)
 }
 
 /**
