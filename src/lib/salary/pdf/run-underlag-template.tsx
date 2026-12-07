@@ -1,5 +1,6 @@
 import { Document, Page, Text, View, StyleSheet } from '@react-pdf/renderer'
 import { swedishMonthName } from '@/lib/dates/swedish-months'
+import { ledgerTableStyles } from '@/lib/pdf/ledger-table-styles'
 import { pdfAmount } from '@/lib/pdf/number-text'
 import { getBranding } from '@/lib/branding/service'
 import type { SalaryRunUnderlagData } from '@/lib/salary/run-underlag'
@@ -18,6 +19,7 @@ import type { SalaryRunUnderlagData } from '@/lib/salary/run-underlag'
  */
 
 const styles = StyleSheet.create({
+  ...ledgerTableStyles,
   page: {
     fontFamily: 'Helvetica',
     fontSize: 8.5,
@@ -55,49 +57,11 @@ const styles = StyleSheet.create({
     padding: 6,
     backgroundColor: '#f5f5f5',
   },
-  section: {
-    marginBottom: 16,
-  },
-  sectionTitle: {
-    fontSize: 10,
-    fontFamily: 'Helvetica-Bold',
-    marginBottom: 6,
-    paddingBottom: 3,
-    borderBottomWidth: 1,
-    borderBottomColor: '#e0e0e0',
-  },
   entryTitle: {
     fontSize: 9,
     fontFamily: 'Helvetica-Bold',
     marginTop: 8,
     marginBottom: 3,
-  },
-  headerRow: {
-    flexDirection: 'row',
-    paddingVertical: 4,
-    borderBottomWidth: 1,
-    borderBottomColor: '#ccc',
-  },
-  row: {
-    flexDirection: 'row',
-    paddingVertical: 2.5,
-  },
-  rowAlt: {
-    flexDirection: 'row',
-    paddingVertical: 2.5,
-    backgroundColor: '#f8f8f8',
-  },
-  totalRow: {
-    flexDirection: 'row',
-    paddingVertical: 4,
-    borderTopWidth: 1.5,
-    borderTopColor: '#1a1a1a',
-    fontFamily: 'Helvetica-Bold',
-  },
-  headerText: {
-    fontSize: 7.5,
-    fontFamily: 'Helvetica-Bold',
-    color: '#666',
   },
   colName: { flex: 3 },
   colPnr: { flex: 1 },

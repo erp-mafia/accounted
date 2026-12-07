@@ -244,6 +244,11 @@ export default function CreateInvoiceFromOrderDialog({
                   {t('invoice_orgnr_hint', { orgnr: order.customer_orgnr })}
                 </div>
               )}
+              {order.customer_vat_number && (
+                <div className="text-muted-foreground">
+                  {t('invoice_vat_number_hint', { vatNumber: order.customer_vat_number })}
+                </div>
+              )}
             </div>
           )}
 

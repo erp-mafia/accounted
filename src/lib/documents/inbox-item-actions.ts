@@ -34,7 +34,7 @@ import {
   type UnderlagAnchoringResult,
 } from '@/lib/transactions/inbox-underlag'
 import type { InvoiceExtractionResult } from '@/types'
-import { INBOX_DOCUMENT_KINDS } from '@/lib/documents/inbox-kind'
+import { INBOX_DOCUMENT_KINDS, ownSalesReading } from '@/lib/documents/inbox-kind'
 import {
   INBOX_ITEM_DOCUMENT_HOLD,
   isOpenInboxItem,
@@ -616,6 +616,12 @@ export const UpdateInboxItemFieldsSchema = z.object({
   // normal invoice for a credit note (or the reverse) is corrected here.
   // Negative totals still read as a credit note until they are corrected.
   documentKind: z.enum(INBOX_DOCUMENT_KINDS).nullable().optional(),
+  // The seller on the document is the company itself, as a person says it:
+  // a självfaktura its customer issued in its name (ML 17 kap. 15 §), read
+  // with the customer as the seller. True makes the reading the company's own
+  // sales document (ownSalesReading): no purchase, no payee. False only
+  // clears the mark. Either way it is the person's, and a new reading keeps it.
+  sellerIsOwnCompany: z.boolean().optional(),
   supplier: z
     .object({
       name: NullableString,
@@ -684,6 +690,9 @@ export function mergeInboxItemFields(
   if (body.documentKind !== undefined) {
     merged.documentKind = body.documentKind
   }
+  // Last, so the mark wins over a kind or a seller named beside it.
+  if (body.sellerIsOwnCompany === true) return withPersonFields(ownSalesReading(merged), correctionPaths(body))
+  if (body.sellerIsOwnCompany === false) merged.sellerIsOwnCompany = false
   return withPersonFields(merged, correctionPaths(body))
 }
 
