@@ -77,13 +77,13 @@ describe('api_keys hash columns: privileges in the catalog', () => {
     expect(rows[0]).toEqual({ auth: false, anon: false, anon_any: false })
   })
 
-  it('leaves the write grants of authenticated as they were', async () => {
+  it('leaves authenticated its UPDATE grant; minting and deleting are the server\'s (20261207022000)', async () => {
     const { rows } = await getPool().query<{ ins: boolean; upd: boolean; del: boolean }>(
       `SELECT has_table_privilege('authenticated', 'public.api_keys', 'INSERT') AS ins,
               has_table_privilege('authenticated', 'public.api_keys', 'UPDATE') AS upd,
               has_table_privilege('authenticated', 'public.api_keys', 'DELETE') AS del`,
     )
-    expect(rows[0]).toEqual({ ins: true, upd: true, del: true })
+    expect(rows[0]).toEqual({ ins: false, upd: true, del: false })
   })
 })
 

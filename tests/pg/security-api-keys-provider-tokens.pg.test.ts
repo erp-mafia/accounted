@@ -33,17 +33,17 @@ async function seedCompanyWithAdmin() {
 }
 
 describe('security audit: api_keys identity binding (pg)', () => {
-  it('lets an admin mint a key for themselves', async () => {
+  it('refuses an admin minting a key even for themselves: keys are minted on the service role (20261207022000)', async () => {
     const { admin, companyId } = await seedCompanyWithAdmin()
-    await withUserContext(admin, async (client) => {
-      const res = await client.query<{ id: string }>(
-        `INSERT INTO public.api_keys (user_id, company_id, key_hash, key_prefix, name, scopes)
-         VALUES ($1, $2, $3, 'gnubok_sk_aaaaaaaa', 'own', ARRAY['companies:read'])
-         RETURNING id`,
-        [admin, companyId, sha256(randomUUID())],
-      )
-      expect(res.rows).toHaveLength(1)
-    })
+    await expect(
+      withUserContext(admin, (client) =>
+        client.query(
+          `INSERT INTO public.api_keys (user_id, company_id, key_hash, key_prefix, name, scopes)
+           VALUES ($1, $2, $3, 'gnubok_sk_aaaaaaaa', 'own', ARRAY['companies:read'])`,
+          [admin, companyId, sha256(randomUUID())],
+        ),
+      ),
+    ).rejects.toMatchObject({ code: '42501' })
   })
 
   it('refuses an admin minting a key that impersonates a co-member', async () => {
