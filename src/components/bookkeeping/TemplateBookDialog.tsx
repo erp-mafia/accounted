@@ -106,8 +106,15 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
   // form; a tag the mall set shows either way, because it is booked.
   const { settings: companySettings } = useCompanySettings()
   const dimensionsEnabled = companySettings?.dimensions_enabled === true
-  // The line whose dimension fields are open under its account.
-  const [dimRow, setDimRow] = useState<number | null>(null)
+  // The line whose dimension fields are open under its account. Every opening
+  // is its own (see dimFieldsRef): a row opened again after a line was removed
+  // can hold another line.
+  const [dimFields, setDimFields] = useState<{ row: number; opening: number } | null>(null)
+  const dimRow = dimFields?.row ?? null
+  const dimOpenings = useRef(0)
+  const setDimRow = (row: number | null) => {
+    setDimFields(row === null ? null : { row, opening: ++dimOpenings.current })
+  }
   const [selected, setSelected] = useState<
     { kind: 'library'; raw: BookingTemplateLibrary } | { kind: 'static'; template: BookingTemplate } | null
   >(null)
@@ -135,7 +142,7 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
     setSelected(null)
     setAmountInput('')
     setEdits(null)
-    setDimRow(null)
+    setDimFields(null)
     setDescriptionInput(null)
     setEntryDate(todayIsoStockholm())
     setNoDocRequired(false)
@@ -197,14 +204,15 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
     setEdits((current) => ({ seed, lines: change(shownTemplateLines(computedLines, current, seed)) }))
   }
 
-  // The mall, total and line the open dimension fields belong to. A new code
-  // is created by a request, and its pick lands when the request answers:
-  // only while the same fields are still open, so it never reaches another
-  // line, another total or a closed dialog.
+  // The mall, total and opening the open dimension fields belong to. A new
+  // code is created by a request, and its pick lands when the request
+  // answers: only while the same fields are still open, so it never reaches
+  // another line, another total or a closed dialog.
+  const dimFieldsKey = dimFields === null ? null : `${seed}#${dimFields.opening}`
   const dimFieldsRef = useRef<string | null>(null)
   useEffect(() => {
-    dimFieldsRef.current = dimRow === null ? null : `${seed}#${dimRow}`
-  }, [seed, dimRow])
+    dimFieldsRef.current = dimFieldsKey
+  }, [dimFieldsKey])
 
   const periodForDate = periods.find(
     (p) => p.period_start <= entryDate && entryDate <= p.period_end,
@@ -455,7 +463,7 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
                             disabled={linesPending}
                             dimensions={dimensions}
                             onChange={(dimNo, code) => {
-                              if (dimFieldsRef.current !== `${seed}#${index}`) return
+                              if (dimFieldsRef.current !== dimFieldsKey) return
                               editLines((current) => withLineDimension(current, index, dimNo, code))
                             }}
                             inputClassName="h-8"
