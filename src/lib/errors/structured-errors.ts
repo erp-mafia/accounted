@@ -9044,6 +9044,18 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     message_sv: 'Frånvaroanmälan är redan hanterad.',
     message_en: 'The absence report has already been handled.',
   },
+  EMPLOYEE_ABSENCE_REQUEST_DAYS_REGISTERED: {
+    httpStatus: 409,
+    message_sv: 'Dagar från anmälan finns redan i kalendern, så den kan inte avslås. Godkänn den igen när datumen går att skriva.',
+    message_en: 'Days from the report are already in the calendar, so it cannot be rejected. Approve it again once the dates can be written.',
+  },
+  EMPLOYEE_ABSENCE_REQUEST_DAYS_KEPT: {
+    httpStatus: 409,
+    message_sv:
+      'Dagarna finns redan i kalendern med andra timmar än i anmälan och gick inte att skriva om. De befintliga dagarna behölls. Godkänn anmälan igen när datumen går att skriva.',
+    message_en:
+      'The days are already in the calendar with other hours than the report and could not be rewritten. The existing days were kept. Approve the report again once the dates can be written.',
+  },
   EMPLOYEE_ABSENCE_REQUEST_NO_WEEKDAYS: {
     httpStatus: 400,
     message_sv: 'Perioden innehåller inga vardagar.',
