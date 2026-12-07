@@ -69,6 +69,9 @@ import { linkBasisColumns } from '@/lib/links/stamp'
 import type { LinkEvidence } from '@/lib/links/link-basis'
 import { documentFitGate, type DocumentFitDeps } from '@/lib/documents/bank-match/fit'
 import { archiveDocumentCopy, linkDocumentCopyToVoucher } from '@/lib/documents/link-document'
+import { modelReadingToKeep, type DocumentReadingRow } from '@/lib/documents/model-reading'
+import { carriedPersonFields } from '@/lib/documents/person-corrections'
+import { isAgentReading } from '@/lib/documents/reading/resolve'
 
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
 
@@ -739,8 +742,17 @@ async function attachCopy(
 
 /**
  * The source's reading (extracted_data and what it came from) onto its copy:
- * the same bytes say the same thing. A source not read gives nothing, and
- * with `onlyIfUnread` a copy that reads something keeps it. Not
+ * the same bytes say the same thing. A correction (a person's marked fields,
+ * or an agent's reading) lands on the source's inbox item first and reaches
+ * the document only when its mirror can write
+ * (mirrorCorrectedReadingToDocument: never in a locked period, and a failure
+ * is only logged), so the item's reading is taken when it is a correction,
+ * and the model's own reading is kept beside it as the mirror would have kept
+ * it. Any other item reading (the model's, or an unread item's skeleton) is
+ * the document's too, so the document's is taken. The item is the newest
+ * carrying the document, as a document's reading is loaded
+ * (lib/documents/reading/load.ts). A source not read gives nothing, and with
+ * `onlyIfUnread` a copy that reads something keeps it. Not
  * räkenskapsinformation, so no immutability trigger guards it; a verifikat
  * in a locked period was refused before the copy was made.
  */
@@ -751,21 +763,37 @@ async function copyReading(
   copyId: string,
   { onlyIfUnread }: { onlyIfUnread: boolean },
 ): Promise<unknown> {
-  const { data: source, error } = await supabase
-    .from('document_attachments')
-    .select('extracted_data, extracted_at, extraction_model, model_reading')
-    .eq('id', sourceId)
-    .eq('company_id', companyId)
-    .maybeSingle()
+  const [{ data: source, error }, { data: item, error: itemError }] = await Promise.all([
+    supabase
+      .from('document_attachments')
+      .select('extracted_data, extracted_at, extraction_model, model_reading')
+      .eq('id', sourceId)
+      .eq('company_id', companyId)
+      .maybeSingle(),
+    supabase
+      .from('invoice_inbox_items')
+      .select('extracted_data')
+      .eq('company_id', companyId)
+      .eq('document_id', sourceId)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+  ])
   if (error) return error
-  if (source?.extracted_data == null) return null
+  if (itemError) return itemError
+  if (!source) return null
+  const itemReading = (item as { extracted_data?: unknown } | null)?.extracted_data ?? null
+  const corrected = carriedPersonFields(itemReading) || isAgentReading(itemReading) ? itemReading : null
+  const reading = corrected ?? source.extracted_data
+  if (reading == null) return null
+  const kept = corrected != null ? modelReadingToKeep(source as DocumentReadingRow) : undefined
   const update = supabase
     .from('document_attachments')
     .update({
-      extracted_data: source.extracted_data,
+      extracted_data: reading,
       extracted_at: source.extracted_at,
       extraction_model: source.extraction_model,
-      model_reading: source.model_reading,
+      model_reading: kept ?? source.model_reading,
     })
     .eq('id', copyId)
     .eq('company_id', companyId)

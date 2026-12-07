@@ -60,6 +60,10 @@ function books(
     readingWriteFails?: boolean
     /** What the source document reads (extracted_data). */
     reading?: Record<string, unknown>
+    /** What the source's inbox item reads: a correction its mirror never wrote onto the document. */
+    itemReading?: Record<string, unknown>
+    /** The read of the source's inbox item fails. */
+    itemReadFails?: boolean
   } = {},
 ) {
   const rowEntry = options.rowEntry ?? null
@@ -89,7 +93,15 @@ function books(
       if (id === COPY) return { data: { id: COPY, file_name: 'kontoutdrag.pdf', mime_type: 'application/pdf', journal_entry_id: bookedOn } }
       return { data: null }
     },
-    invoice_inbox_items: (chain: Chain) => (has(chain, 'update') ? { data: null } : { data: [] }),
+    invoice_inbox_items: (chain: Chain) => {
+      if (has(chain, 'update')) return { data: null }
+      // The source's own inbox item, read for the copy's reading.
+      if (eqArg(chain, 'document_id') === DOC && has(chain, 'maybeSingle')) {
+        if (options.itemReadFails) return { data: null, error: { message: 'read failed' } }
+        return { data: options.itemReading ? { extracted_data: options.itemReading } : null }
+      }
+      return { data: [] }
+    },
     // The other rows are unbooked, or the first is booked on HELD_BY; this
     // row is booked through a link on `voucherEntry`, or not.
     bank_row_anchors: (chain: Chain) => {
@@ -202,6 +214,47 @@ describe('attachDocumentToTransaction with copy', () => {
     expect(findCalls('document_attachments', 'update')).toEqual([[expect.objectContaining({ extracted_data: READING })]])
     // A document of these bytes already on the verifikat keeps its own reading.
     expect(findCalls('document_attachments', 'is')).toContainEqual(['extracted_data', null])
+  })
+
+  it('gives the copy a correction its source\'s inbox item holds and the document never took, the model\'s reading kept beside it', async () => {
+    const BY_PERSON = { supplier: { name: 'Banken AB' }, totals: { total: 29, vatAmount: 5.8 }, personFields: ['totals.vatAmount'] }
+    const BY_AGENT = { supplier: { name: 'Banken AB' }, totals: { total: 29, vatAmount: 5.8 }, confidence: 0.95 }
+    for (const itemReading of [BY_PERSON, BY_AGENT]) {
+      for (const options of [{ pinnedOn: [OTHER] }, { docEntry: HELD_BY, rowEntry: ROW_ENTRY }]) {
+        const { supabase, findCalls } = books({ ...options, reading: READING, itemReading })
+        const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
+
+        expect(result).toMatchObject({ ok: true, data: { document_id: COPY, copy_of_document_id: DOC } })
+        expect(findCalls('document_attachments', 'update')).toEqual([[{
+          extracted_data: itemReading, extracted_at: '2026-12-01T10:00:00Z', extraction_model: 'model-1',
+          model_reading: { extracted_data: READING, extraction_model: 'model-1', extracted_at: '2026-12-01T10:00:00Z' },
+        }]])
+      }
+    }
+  })
+
+  it('takes the document\'s reading over an inbox item\'s that is no correction, and nothing from an unread item\'s skeleton', async () => {
+    const MODEL_ON_ITEM = { supplier: { name: 'Banken AB' }, totals: { total: 29, vatAmount: 0 }, confidence: 1 }
+    const read = books({ pinnedOn: [OTHER], reading: READING, itemReading: MODEL_ON_ITEM })
+    const { supabase: readDb, findCalls: readCalls } = read
+    await attachDocumentToTransaction(ctxOf(readDb), TX, DOC, { copy: true })
+    expect(readCalls('document_attachments', 'update')).toEqual([[{
+      extracted_data: READING, extracted_at: '2026-12-01T10:00:00Z', extraction_model: 'model-1', model_reading: null,
+    }]])
+
+    const { supabase: unreadDb, findCalls: unreadCalls } = books({ pinnedOn: [OTHER], itemReading: { invoice: { currency: 'SEK' } } })
+    const result = await attachDocumentToTransaction(ctxOf(unreadDb), TX, DOC, { copy: true })
+    expect(result).toMatchObject({ ok: true, data: { document_id: COPY } })
+    expect(unreadCalls('document_attachments', 'update')).toEqual([])
+  })
+
+  it('fails the attach, pinning nothing, when the source\'s inbox item cannot be read', async () => {
+    const { supabase, findCalls } = books({ pinnedOn: [OTHER], reading: READING, itemReadFails: true })
+    const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
+
+    expect(result).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR' })
+    expect(findCalls('document_attachments', 'update')).toEqual([])
+    expect(findCalls('transactions', 'update')).toEqual([])
   })
 
   it('fails the attach, pinning nothing, when the reading cannot be copied', async () => {
