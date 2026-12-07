@@ -2372,6 +2372,7 @@
     "skills_retrieved": "Instructions retrieved: {skills}",
     "origin_cron": "Created by a scheduled job",
     "origin_system": "Suggested by Accounted",
+    "origin_inbox_reading": "Suggested from the inbox reading of the document",
     "badge_auto_expired": "Expired automatically",
     "auto_expired_detail": "Expired automatically after 30 days without action. Nothing was booked.",
     "badge_failed_partial": "Partially completed",

@@ -7419,6 +7419,19 @@ const DOCUMENT: Record<string, StructuredErrorEntry> = {
     message_sv: 'Posten är redan kopplad till en leverantörsfaktura.',
     message_en: 'The inbox item is already linked to a supplier invoice.',
   },
+  // The inbox's own proposal (lib/operations/inbox-supplier-invoice-proposal.ts)
+  // registers only an item still waiting for its first decision.
+  INBOX_PROPOSAL_ITEM_HANDLED: {
+    httpStatus: 409,
+    message_sv:
+      'Underlaget har redan hanterats på annat sätt: det är bokfört, kopplat till en banktransaktion eller flyttat till Arkiv. Förslaget registrerar därför ingen leverantörsfaktura. Avvisa förslaget.',
+    message_en:
+      'The document has already been handled another way: it is booked, linked to a bank transaction or moved to Arkiv, so the proposal registers no supplier invoice. Reject the proposal.',
+    remediation: {
+      description:
+        'Nothing was registered. details names what holds the item (journal_entry_id, matched_transaction_id, routed_to_arkiv). Reject the proposal; do not retry. To put an invoice booked already into the reskontra, register it from the item by hand.',
+    },
+  },
   // Issue #2980: a credit note never becomes a payable of its own.
   INBOX_ITEM_IS_CREDIT_NOTE: {
     httpStatus: 409,

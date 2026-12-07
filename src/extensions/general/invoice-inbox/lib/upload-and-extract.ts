@@ -16,6 +16,7 @@ import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { putInUnderlagByAPerson, routeClassifiedDocument, VOUCHER_TYPES } from './route-from-arkiv'
 import { matchSupplierId } from '@/lib/suppliers/match-supplier'
 import { proposeBankMatchForInboxItem } from '@/lib/operations/inbox-bank-match'
+import { proposeSupplierInvoiceForInboxItem } from '@/lib/operations/inbox-supplier-invoice-proposal'
 import { adoptQueuedInboxItem } from '@/lib/documents/queued-inbox-item'
 import { isInboxItemTaken, itemStage, whereInboxItemFree } from '@/lib/documents/inbox-item-state'
 import { stampNewInboxItemIfDocumentLinked } from '@/lib/transactions/inbox-underlag'
@@ -822,6 +823,9 @@ async function processArchivedDocumentInner(
   // Match on arrival: a bank row that already paid it becomes a proposal on
   // the item, never a booking. Best effort, logged inside.
   await proposeBankMatchForInboxItem(supabase, companyId, inbox.id)
+  // A complete supplier invoice becomes a ready proposal in Att godkänna,
+  // after the answer: staging loads the staging tool. Never throws.
+  proposeAfterResponse(companyId, inbox.id)
 
   return {
     document_id: doc.id,
@@ -833,6 +837,23 @@ async function processArchivedDocumentInner(
     extraction_skipped: skipExtraction,
     skip_reason: skipReason,
     page_count: pageCount,
+  }
+}
+
+/**
+ * The inbox's ready proposal for an item read on the request's own path
+ * (proposeSupplierInvoiceForInboxItem), run after the answer like the
+ * deferred reading: an inbound mail is not held while the staging tool
+ * loads. Falls back to a microtask outside a request scope (tests).
+ */
+function proposeAfterResponse(companyId: string, itemId: string): void {
+  const run = async (): Promise<void> => {
+    await proposeSupplierInvoiceForInboxItem(companyId, itemId)
+  }
+  try {
+    after(() => run())
+  } catch {
+    queueMicrotask(() => void run())
   }
 }
 
@@ -1015,6 +1036,8 @@ function scheduleDeferredExtraction(job: DeferredExtractionJob): void {
 
       // Match on arrival, now that the item has its reading.
       await proposeBankMatchForInboxItem(supabase, job.companyId, job.itemId)
+      // A complete supplier invoice becomes a ready proposal. Never throws.
+      await proposeSupplierInvoiceForInboxItem(job.companyId, job.itemId)
     } catch (err) {
       console.error('[invoice-inbox] Deferred extraction worker crashed:', err)
       // Best-effort flip so the row does not sit in 'processing' until the
