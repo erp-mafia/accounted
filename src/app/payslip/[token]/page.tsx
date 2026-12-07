@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { resolvePayslipToken } from '@/lib/salary/payslips/links'
-import { loadPayslip } from '@/lib/salary/payslips/load-payslip'
+import { companyLogo, loadPayslip } from '@/lib/salary/payslips/load-payslip'
 import { effectiveRow, type EffectiveFiguresInput } from '@/lib/salary/effective-figures'
 import { payslipVacationBalance, payslipVacationBalanceLines } from '@/lib/salary/payslips/vacation-balance-lines'
 import { formatCurrency, formatDate } from '@/lib/utils'
@@ -100,12 +100,14 @@ export default async function PayslipPage({
   const vacationBalance = payslipVacationBalance(run.status, sre.vacation_balance)
   const vacationLines = vacationBalance ? payslipVacationBalanceLines(vacationBalance) : []
 
+  const logo = await companyLogo(loaded.payslip)
+
   const pdfHref = `/api/payslip/${token}/pdf`
   const pdfName = `Lönespecifikation ${monthName} ${run.period_year}.pdf`
 
   return (
     <StandalonePage width="link" brand={false}>
-      <StandaloneFrom name={company.name} via={`via ${getBranding().appName}`} />
+      <StandaloneFrom name={company.name} via={`via ${getBranding().appName}`} logo={logo} />
       <StandaloneHeading
         className="mt-5"
         eyebrow={emp ? <span data-ph-mask="">{emp.first_name} {emp.last_name}</span> : undefined}
