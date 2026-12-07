@@ -2,10 +2,14 @@ import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_LIMIT,
   MAX_LIMIT,
+  applyListPage,
   decodeDefaultCursor,
   encodeDefaultCursor,
+  decodeChangeCursor,
+  encodeChangeCursor,
   nextCursorFromPage,
   parsePaginationParams,
+  parseUpdatedSince,
 } from '../pagination'
 
 describe('parsePaginationParams', () => {
@@ -128,5 +132,135 @@ describe('decodeDefaultCursor: strict format validation', () => {
     const ts = '2026-05-12T16:00:00.123+02:00'
     const cur = cursorFor({ ts, id: validId })
     expect(decodeDefaultCursor(cur)).toEqual({ ts, id: validId })
+  })
+})
+
+describe('parseUpdatedSince', () => {
+  it('is null when absent', () => {
+    expect(parseUpdatedSince(new URL('https://example.com/v1/x'))).toEqual({ ok: true, value: null })
+  })
+
+  it('rejects an empty value: a lost watermark, not a request for the default list', () => {
+    expect(parseUpdatedSince(new URL('https://example.com/v1/x?updated_since=')).ok).toBe(false)
+  })
+
+  it('rejects a well-shaped timestamp Postgres would refuse', () => {
+    for (const ts of ['2026-02-30T10:00:00Z', '2025-02-29T10:00:00Z', '2026-11-22T10:00:00+16:00', '0000-01-01T00:00:00Z']) {
+      const url = new URL('https://example.com/v1/x')
+      url.searchParams.set('updated_since', ts)
+      expect({ ts, ok: parseUpdatedSince(url).ok }).toEqual({ ts, ok: false })
+    }
+  })
+
+  it('accepts a leap day and the far past', () => {
+    for (const ts of ['2024-02-29T10:00:00Z', '0001-01-01T00:00:00Z']) {
+      const url = new URL('https://example.com/v1/x')
+      url.searchParams.set('updated_since', ts)
+      expect(parseUpdatedSince(url)).toEqual({ ok: true, value: ts })
+    }
+  })
+
+  it('accepts an ISO 8601 timestamp with Z or an offset', () => {
+    const z = parseUpdatedSince(new URL('https://example.com/v1/x?updated_since=2026-11-22T10:00:00Z'))
+    expect(z).toEqual({ ok: true, value: '2026-11-22T10:00:00Z' })
+    const offset = new URL('https://example.com/v1/x')
+    offset.searchParams.set('updated_since', '2026-11-22T11:00:00.123456+01:00')
+    expect(parseUpdatedSince(offset)).toEqual({ ok: true, value: '2026-11-22T11:00:00.123456+01:00' })
+  })
+
+  it('rejects a date without a time and free text, rather than falling back to the default order', () => {
+    expect(parseUpdatedSince(new URL('https://example.com/v1/x?updated_since=2026-11-22')).ok).toBe(false)
+    expect(parseUpdatedSince(new URL('https://example.com/v1/x?updated_since=yesterday')).ok).toBe(false)
+  })
+})
+
+describe('change cursor encode/decode', () => {
+  const row = { id: '8fd5b1f4-1234-1234-1234-1234567890ab', updated_at: '2026-11-22T10:00:00.123456+00:00' }
+
+  it('round-trips a row', () => {
+    expect(decodeChangeCursor(encodeChangeCursor(row))).toEqual({ ts: row.updated_at, id: row.id })
+  })
+
+  it('returns null for null input and malformed cursors', () => {
+    expect(encodeChangeCursor(null)).toBeNull()
+    expect(decodeChangeCursor('not-a-cursor')).toBeNull()
+    expect(decodeChangeCursor(null)).toBeNull()
+  })
+
+  it('discards a cursor whose timestamp has the right shape but does not exist', () => {
+    const cursorFor = (payload: object): string => Buffer.from(JSON.stringify(payload)).toString('base64url')
+    for (const ts of [
+      '2026-02-30T10:00:00Z',
+      '2026-13-01T10:00:00Z',
+      '2026-11-22T24:00:00Z',
+      '2026-11-22T10:60:00Z',
+      '2026-11-22T10:00:00+16:00',
+      '2026-11-22T10:00:00+0060',
+      '0000-01-01T00:00:00Z',
+    ]) {
+      expect({ ts, change: decodeChangeCursor(cursorFor({ k: 'u', ts, id: row.id })) }).toEqual({ ts, change: null })
+      expect({ ts, created: decodeDefaultCursor(cursorFor({ ts, id: row.id })) }).toEqual({ ts, created: null })
+    }
+  })
+
+  it('keeps the offset forms a cursor may carry: Z, +HH:MM and +HHMM', () => {
+    const cursorFor = (payload: object): string => Buffer.from(JSON.stringify(payload)).toString('base64url')
+    for (const ts of ['2024-02-29T23:59:59.999999Z', '2026-11-22T10:00:00.123456+01:00', '2026-11-22T10:00:00-0530']) {
+      expect(decodeChangeCursor(cursorFor({ k: 'u', ts, id: row.id }))).toEqual({ ts, id: row.id })
+      expect(decodeDefaultCursor(cursorFor({ ts, id: row.id }))).toEqual({ ts, id: row.id })
+    }
+  })
+
+  it('never reads one cursor kind as the other', () => {
+    const created = encodeDefaultCursor({ id: row.id, created_at: '2026-05-12T16:00:00Z' })
+    expect(decodeChangeCursor(created)).toBeNull()
+    expect(decodeDefaultCursor(encodeChangeCursor(row))).toBeNull()
+  })
+})
+
+describe('applyListPage: change feed', () => {
+  interface RecordingQuery {
+    gte(column: string, value: string): RecordingQuery
+    or(filters: string): RecordingQuery
+    order(column: string, options: { ascending: boolean }): RecordingQuery
+  }
+
+  function recordingQuery(calls: string[]): RecordingQuery {
+    const q: RecordingQuery = {
+      gte(column, value) {
+        calls.push(`gte ${column} ${value}`)
+        return q
+      },
+      or(filters) {
+        calls.push(`or ${filters}`)
+        return q
+      },
+      order(column, options) {
+        calls.push(`order ${column} ${options.ascending ? 'asc' : 'desc'}`)
+        return q
+      },
+    }
+    return q
+  }
+
+  const since = '2026-11-01T00:00:00Z'
+  const row = { id: '8fd5b1f4-1234-1234-1234-1234567890ab', updated_at: '2026-11-22T10:00:00.123456+00:00' }
+
+  it('starts at the watermark on the first page', () => {
+    const calls: string[] = []
+    applyListPage(recordingQuery(calls), { updatedSince: since, cursor: null, createdAscending: false })
+    expect(calls).toEqual([`gte updated_at ${since}`, 'order updated_at asc', 'order id asc'])
+  })
+
+  it('bounds a later page at the cursor with a plain gte, so the index scan starts there, beside the exact keyset', () => {
+    const calls: string[] = []
+    applyListPage(recordingQuery(calls), { updatedSince: since, cursor: encodeChangeCursor(row), createdAscending: false })
+    expect(calls).toEqual([
+      `gte updated_at ${since}`,
+      `gte updated_at ${row.updated_at}`,
+      `or updated_at.gt.${row.updated_at},and(updated_at.eq.${row.updated_at},id.gt.${row.id})`,
+      'order updated_at asc',
+      'order id asc',
+    ])
   })
 })
