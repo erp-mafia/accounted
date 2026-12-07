@@ -947,7 +947,7 @@ describe('syncStripeBalanceTransactions', () => {
     it('leaves a currency out, counted and told to us, when no free number is left for its account', async () => {
       stubList([makeCharge({ id: 'txn_eur_1', currency: 'eur', created: CREATED + 4 * DAY })])
       const everySlot = Array.from({ length: 29 }, (_, i) => ({ account_number: String(1931 + i), account_name: 'Bank' }))
-      const { supabase } = createCaptureSupabase({
+      const { supabase, cursorWrites } = createCaptureSupabase({
         company_settings: [{ data: null, error: null }],
         cash_accounts: [{ data: [] }, { data: [] }, { data: [] }],
         chart_of_accounts: [{ data: everySlot }],
@@ -967,6 +967,8 @@ describe('syncStripeBalanceTransactions', () => {
         'stripe balance transactions in a currency left out of the feed',
         expect.objectContaining({ currency: 'EUR', count: 1, reason: expect.stringContaining('1931-1959'), alert: true }),
       )
+      // A deliberate refusal: the rows are left out and the cursor moves on.
+      expect(Date.parse(cursorWrites().at(-1)!)).toBe(Math.floor(Date.now() / 1000) * 1000)
     })
 
     it('never holds up the SEK rows when the account in another currency cannot be written', async () => {
@@ -979,7 +981,7 @@ describe('syncStripeBalanceTransactions', () => {
         makeCharge({ id: 'txn_usd_9', currency: 'usd', created: CREATED + 4 * DAY }),
       ])
       const refused = { data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint "cash_accounts_one_balance_per_provider"' } }
-      const { supabase } = createCaptureSupabase({
+      const { supabase, cursorWrites } = createCaptureSupabase({
         company_settings: [{ data: null, error: null }],
         cash_accounts: [{ data: [] }, { data: [] }, { data: [] }, refused, { data: [] }, { data: [] }],
         chart_of_accounts: [{ data: [] }],
@@ -999,6 +1001,11 @@ describe('syncStripeBalanceTransactions', () => {
         },
       ])
       expect(vi.mocked(syncMappedAccounts)).not.toHaveBeenCalled()
+      // A failed write is passing: the cursor stays before the chunk, so the
+      // next run reads the USD row again (the SEK rows are deduplicated).
+      for (const write of cursorWrites()) {
+        expect(Date.parse(write)).toBeLessThanOrEqual((CREATED + 4 * DAY) * 1000 - 1000)
+      }
     })
 
     it('makes the account on a chart row already named after it, without writing the chart again', async () => {

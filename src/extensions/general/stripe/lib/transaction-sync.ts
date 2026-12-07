@@ -994,6 +994,14 @@ async function stripeBalanceCashAccount(
  * it at once meet on the unique indexes: the loser reads the winner's
  * account. Throws when none can be had.
  */
+/**
+ * The deliberate refusal to give a currency its own account: every number in
+ * 1931-1959 is taken. Its rows are left out and the cursor moves on; any
+ * other failure to get the account (a read or write that failed) holds the
+ * cursor so the next run reads those rows again.
+ */
+export class NoFreeCurrencyAccountError extends Error {}
+
 async function stripeCurrencyCashAccount(
   supabase: SupabaseClient,
   connection: StripeConnection,
@@ -1016,7 +1024,7 @@ async function stripeCurrencyCashAccount(
   const named = chart.find((row) => row.account_name === name && !taken.has(row.account_number))?.account_number
   const ledger = named ?? providerCurrencyBalanceSlot(taken, chart.map((row) => row.account_number))
   if (!ledger) {
-    throw new Error(
+    throw new NoFreeCurrencyAccountError(
       `Stripe-saldot i ${currency.toUpperCase()} behöver ett eget konto, men alla konton 1931-1959 används redan.`,
     )
   }
@@ -1235,7 +1243,7 @@ export async function syncStripeBalanceTransactions(
         await ingestOnAccount(txns, marks, await stripeBalanceCashAccount(supabase, connection, false, log), chunk[0].created)
         continue
       }
-      const account = await currencyAccount(currency, txns.length)
+      const account = await currencyAccount(currency, txns.length, chunk[0].created)
       if (!account) continue
       if (!(await openCurrencyBalance(currency, account))) return false
       foreignByCurrency[currency] = (foreignByCurrency[currency] ?? 0) + txns.length
@@ -1265,7 +1273,11 @@ export async function syncStripeBalanceTransactions(
    * (no free number, a failed write). Read for each chunk, as the SEK account
    * is: it can be moved to another number while a run is under way.
    */
-  const currencyAccount = async (currency: string, count: number): Promise<{ id: string; ledger: string } | null> => {
+  const currencyAccount = async (
+    currency: string,
+    count: number,
+    chunkStartSec: number,
+  ): Promise<{ id: string; ledger: string } | null> => {
     if (!stripeAmountsInHundredths(currency)) {
       leaveOut(currency, count, 'amounts are not in hundredths of the currency')
       return null
@@ -1274,6 +1286,11 @@ export async function syncStripeBalanceTransactions(
       return await stripeCurrencyCashAccount(supabase, connection, currency, log)
     } catch (err) {
       leaveOut(currency, count, err instanceof Error ? err.message : String(err))
+      // A failed read or write is passing: the cursor stays before this chunk
+      // so the next run reads these rows again (re-reads are deduplicated).
+      if (!(err instanceof NoFreeCurrencyAccountError)) {
+        failureFloorMs = Math.min(failureFloorMs, chunkStartSec * 1000 - 1000)
+      }
       return null
     }
   }
