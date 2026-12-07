@@ -6,6 +6,8 @@ import { createLogger, type Logger } from '@/lib/logger'
 import { roundOre as round } from '@/lib/money'
 import { resolveWindowStartMs } from '@/lib/feed-sync/cursor-window'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { compactVatNumber } from '@/lib/invariants/vat-number'
+import { parseVatNumber, validateVatFormat } from '@/lib/vat/vies-client'
 import type { WebshopOrderLineItem, WebshopVatBreakdownLine } from '@/types'
 import {
   listOrdersPage,
@@ -215,6 +217,34 @@ export function extractOrgnr(order: Pick<WooOrder, 'billing' | 'meta_data'>): st
     if (!/org(anisations)?[._\s-]*n(umme)?r/i.test(meta.key)) continue
     const match = meta.value.match(ORGNR)
     if (match) return `${match[1]}-${match[2]}`
+  }
+  return null
+}
+
+/**
+ * The order meta keys WooCommerce VAT plugins and checkout field editors keep
+ * the buyer's VAT number under, compared with leading underscores dropped, in
+ * lower case and with spaces and hyphens as underscores: _billing_vat_number,
+ * _vat_number, vat_number, _billing_vat_id, _billing_eu_vat_number,
+ * billing_vat_no, billing_vat.
+ */
+const VAT_NUMBER_META_KEY = /^(billing_)?(eu_)?vat_(number|id|no)$|^billing_(eu_)?vat$/
+
+/**
+ * The buyer's EU VAT number as given at checkout, from the order meta a VAT
+ * plugin writes. Only a value with an EU member state's prefix and that
+ * state's format (the VIES pre-check), compacted and with VIES's prefix:
+ * "DE 123 456 789" is "DE123456789", a Greek GR number EL. Whether VIES
+ * knows it is checked where it is used.
+ */
+export function extractVatNumber(order: Pick<WooOrder, 'meta_data'>): string | null {
+  for (const meta of order.meta_data ?? []) {
+    if (typeof meta.value !== 'string' || typeof meta.key !== 'string') continue
+    const key = meta.key.replace(/^_+/, '').toLowerCase().replace(/[\s-]+/g, '_')
+    if (!VAT_NUMBER_META_KEY.test(key)) continue
+    const compact = compactVatNumber(meta.value)
+    const parsed = parseVatNumber(compact)
+    if (parsed && validateVatFormat(parsed.viesPrefix, parsed.vatNumber)) return `${parsed.viesPrefix}${parsed.vatNumber}`
   }
   return null
 }
@@ -521,6 +551,7 @@ export function mapOrderToWebshopRow(
       customer_address_line2: billingText(order.billing?.address_2),
       customer_postal_code: billingText(order.billing?.postcode),
       customer_city: billingText(order.billing?.city),
+      customer_vat_number: extractVatNumber(order),
       payment_method: order.payment_method || null,
       payment_method_title: order.payment_method_title || null,
       gateway_reference: order.transaction_id || null,

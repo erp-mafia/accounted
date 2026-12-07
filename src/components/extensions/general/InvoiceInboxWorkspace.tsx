@@ -2969,6 +2969,36 @@ function FieldsRail({
     setFieldsExpanded(false)
   }, [item.id])
   const t = useTranslations('inbox_workspace')
+  const tInkorg = useTranslations('inkorg')
+  const { dialogProps: markDialogProps, confirm: confirmMark } = useDestructiveConfirm()
+  // A självfaktura read with its customer as the seller: the person says the
+  // seller is the company itself (PATCH /items/:id/fields, sellerIsOwnCompany),
+  // which empties the seller on the reading, so it asks first. The rail then
+  // shows it as the company's own invoice.
+  const markSelfBilled = () =>
+    confirmMark(
+      {
+        title: tInkorg('mark_self_billed_confirm_title'),
+        description: tInkorg('mark_self_billed_confirm_body'),
+        confirmLabel: tInkorg('mark_self_billed_confirm_label'),
+        variant: 'warning',
+      },
+      async () => {
+        const res = await fetch(`/api/extensions/ext/invoice-inbox/items/${item.id}/fields`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sellerIsOwnCompany: true }),
+        })
+        if (!res.ok) {
+          const failure = await resolveFailure(res)
+          toast({ variant: 'destructive', title: tInkorg('mark_self_billed_failed'), description: failure.message })
+          throw new Error('mark self-billed failed')
+        }
+        const json = await res.json()
+        if (json.data?.extracted_data) onFieldsUpdated(json.data.extracted_data as InvoiceExtractionResult)
+        toast({ title: tInkorg('marked_self_billed') })
+      },
+    )
   // A stored error the reader cannot use as written (English, a raw file type) in plain words.
   const errorText = inboxErrorText(item.error_message)
   // "Vem betalade?": the one question that decides how an unmatched underlag
@@ -3519,6 +3549,15 @@ function FieldsRail({
             >
               {t('payer_open_editor')}
             </button>
+            {resolvedKind === 'supplier_invoice' && (
+              <button
+                type="button"
+                onClick={() => void markSelfBilled()}
+                className="w-full text-xs text-muted-foreground hover:text-foreground hover:underline pt-1"
+              >
+                {tInkorg('action_mark_self_billed')}
+              </button>
+            )}
           </>
         )}
         <Button
@@ -3627,6 +3666,7 @@ function FieldsRail({
           />
         </DialogContent>
       </Dialog>
+      <DestructiveConfirmDialog {...markDialogProps} />
     </div>
   )
 }

@@ -61,6 +61,11 @@ export interface WebshopOrderUpsert {
   customer_postal_code?: string | null
   customer_city?: string | null
   /**
+   * The buyer's EU VAT number from the store's checkout: WooCommerce order
+   * rows. Omitted by the other platforms and by refund rows, stored as null.
+   */
+  customer_vat_number?: string | null
+  /**
    * Shopify: no line of the order needs shipping (digital products,
    * services); a refund row takes its order's. Omitted by the other
    * platforms, stored as false.

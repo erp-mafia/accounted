@@ -57,6 +57,7 @@ function makeOrder(overrides: Partial<WebshopOrder> = {}): WebshopOrder {
     customer_address_line2: null,
     customer_postal_code: null,
     customer_city: null,
+    customer_vat_number: null,
     ships_nothing: false,
     payment_method: 'swish',
     payment_method_title: 'Swish',

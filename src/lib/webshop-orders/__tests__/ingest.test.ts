@@ -587,6 +587,63 @@ describe('upsertWebshopOrders', () => {
     })
   })
 
+  describe("the buyer's VAT number", () => {
+    it('stores it on insert, null when the platform does not send it', async () => {
+      mock.enqueueMany([
+        { data: [] },
+        { data: [] },
+        {
+          data: [
+            { id: 'new-1', external_id: 'a' },
+            { id: 'new-2', external_id: 'b' },
+          ],
+        },
+      ])
+
+      await upsertWebshopOrders(supabase(), COMPANY, USER, [
+        makeUpsert({ external_id: 'a', customer_vat_number: 'DE123456789' }),
+        makeUpsert({ external_id: 'b' }),
+      ])
+
+      const payloads = mock.findCall('webshop_orders', 'insert')![0] as Record<string, unknown>[]
+      expect(payloads[0].customer_vat_number).toBe('DE123456789')
+      expect(payloads[1].customer_vat_number).toBeNull()
+    })
+
+    it('fills it in on an unbooked row synced before it was read', async () => {
+      mock.enqueueMany([{ data: [existingRow({ customer_vat_number: null })] }, { data: [] }, { data: null }])
+
+      const result = await upsertWebshopOrders(supabase(), COMPANY, USER, [
+        makeUpsert({ customer_vat_number: 'DE123456789' }),
+      ])
+
+      expect(result).toMatchObject({ updated: 1, unchanged: 0 })
+      const update = mock.findCall('webshop_orders', 'update')![0] as Record<string, unknown>
+      expect(update.customer_vat_number).toBe('DE123456789')
+    })
+
+    it('counts the same number as unchanged', async () => {
+      mock.enqueueMany([{ data: [existingRow({ customer_vat_number: 'DE123456789' })] }, { data: [] }])
+
+      const result = await upsertWebshopOrders(supabase(), COMPANY, USER, [
+        makeUpsert({ customer_vat_number: 'DE123456789' }),
+      ])
+
+      expect(result).toMatchObject({ updated: 0, unchanged: 1 })
+    })
+
+    it('leaves a booked row alone, like the other customer fields', async () => {
+      mock.enqueueMany([{ data: [existingRow({ journal_entry_id: 'je-1', customer_vat_number: null })] }, { data: [] }])
+
+      const result = await upsertWebshopOrders(supabase(), COMPANY, USER, [
+        makeUpsert({ customer_vat_number: 'DE123456789' }),
+      ])
+
+      expect(result).toMatchObject({ updated: 0, unchanged: 1 })
+      expect(mock.findCall('webshop_orders', 'update')).toBeUndefined()
+    })
+  })
+
   describe('the taxed country a WooCommerce row carries', () => {
     // The sync now: the destination, with the billing country beside the address.
     const taxed = { customer_country: 'DE', customer_country_taxed: true, customer_address_country: 'SE' }
