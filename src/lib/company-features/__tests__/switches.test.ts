@@ -19,6 +19,7 @@ import { isBookingPrecedentEnabled } from '@/lib/env/booking-precedent-switch'
 import { isBookingScreenEnabled } from '@/lib/env/booking-screen-switch'
 import { commitmentsEnabledFor, commitmentsRollout } from '@/lib/env/commitments-switch'
 import { isCompanyQuestionsEnabled } from '@/lib/env/company-questions-switch'
+import { isInboxSupplierInvoiceProposalsEnabled } from '@/lib/env/inbox-supplier-invoice-proposals-switch'
 import { lossCarryforwardEnabledFor } from '@/lib/env/loss-carryforward-switch'
 import { isSalaryExtraRunsEnabled } from '@/lib/env/salary-extra-runs-switch'
 import { arsredovisningSigningEnabledFor, signingEnabledFor } from '@/lib/env/signing-switch'
@@ -89,6 +90,7 @@ const simple: Array<[CompanyFeatureKey, (companyId: string) => boolean]> = [
   ['open_payments_uncovered_banks', (id) => reachesUncoveredBanks(id)],
   ['open_payments_reading', (id) => bankFeedPilotAdmits(id) === 'yes'],
   ['collections_pilot', (id) => isPilotCompany(readCollectionsEnv(), id)],
+  ['inbox_supplier_invoice_proposals', (id) => isInboxSupplierInvoiceProposalsEnabled(id)],
 ]
 
 describe('a company switched on in company_features', () => {

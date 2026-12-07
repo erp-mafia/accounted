@@ -135,6 +135,10 @@ export const COMPANY_FEATURES = {
     env: 'COLLECTIONS_PILOT_COMPANIES',
     gates: 'Starting collections work (with COLLECTIONS_ENABLED, the plan and the activation)',
   },
+  inbox_supplier_invoice_proposals: {
+    env: 'INBOX_SUPPLIER_INVOICE_PROPOSALS_COMPANY_IDS',
+    gates: 'A complete inbox reading of a supplier invoice staged as a proposal in Att godkänna',
+  },
 } as const satisfies Record<string, CompanyFeature>
 
 export type CompanyFeatureKey = keyof typeof COMPANY_FEATURES

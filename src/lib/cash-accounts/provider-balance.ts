@@ -36,7 +36,7 @@ import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/accou
  * (providerCurrencyBalanceSlot); its rows carry the Riksbank rate of their
  * day, as every row on a currency account does.
  *
- * A company may connect several Stripe accounts (migration 20261207160000),
+ * A company may connect several Stripe accounts (migration 20261207190000),
  * and each one's balances are accounts of their own: every balance account
  * the feed makes names its Stripe account (payment_provider_account). One
  * made before names none: it is the company's one account's, and the
@@ -88,7 +88,7 @@ export interface ProviderBalanceRow {
   /**
    * The provider account (Stripe's acct_ id) whose balance a marked account
    * is; null on one made while a company could connect one account. Absent
-   * on rows read before migration 20261207160000 ran: none names one.
+   * on rows read before migration 20261207190000 ran: none names one.
    */
   payment_provider_account?: string | null
 }
