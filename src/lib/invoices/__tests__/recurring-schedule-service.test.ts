@@ -142,6 +142,17 @@ vi.mock('@/lib/core/documents/document-service', () => ({
   linkToJournalEntry: vi.fn().mockResolvedValue(undefined),
 }))
 
+// The way of the automatic send (recurring-send-way.ts has its own tests):
+// e-post unless a test names another, so the e-post tests below read the
+// database exactly as before.
+const mockRecurringSendWay = vi.fn(async () => 'email')
+const mockSendByWay = vi.fn()
+vi.mock('@/lib/invoices/recurring-send-way', async (importActual) => ({
+  ...(await importActual<typeof import('@/lib/invoices/recurring-send-way')>()),
+  recurringSendWay: (...args: unknown[]) => mockRecurringSendWay(...(args as [])),
+  sendRecurringInvoiceByWay: (...args: unknown[]) => mockSendByWay(...args),
+}))
+
 describe('computeNextRunDate', () => {
   it('advances day 15 from January to February', () => {
     const result = computeNextRunDate(new Date(Date.UTC(2026, 0, 15)), 15)
@@ -738,16 +749,21 @@ describe('executeRecurringSchedule auto-send', () => {
     expect(sentEvents).toEqual([])
   })
 
-  it('no open fiscal period for the invoice date stops the send the same way', async () => {
+  it('no fiscal year for the invoice date stops the send the same way, the date and what to do on the schedule', async () => {
     enqueueUntilSendPath()
     enqueue({ data: [{ id: 'inv-1' }], error: null }) // status flip draft -> sent
-    enqueue({ data: null, error: null }) // rollback to draft
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // rollback to draft
+    enqueue({ data: { bookkeeping_locked_through: null }, error: null }) // company lock date
+    enqueue({ data: null, error: null }) // no fiscal period covers the date
     mockCreateJE.mockResolvedValue(null)
 
     const result = await executeRecurringSchedule(client, makeSchedule(), today)
 
     expect(result.autoSent).toBe(false)
-    expect(result.warning).toContain('Ingen öppen bokföringsperiod')
+    expect(result.warning).toContain('Auto-utskick stoppades: faktura F-1 kunde inte bokföras')
+    expect(result.warning).toContain('Det finns inget räkenskapsår som täcker fakturadatumet 2026-07-06.')
+    expect(result.warning).toContain('Inställningar → Bokföring → Räkenskapsår')
+    expect(result.warning).toContain('ligger kvar som utkast')
     expect(mockSendEmail).not.toHaveBeenCalled()
   })
 
@@ -914,6 +930,196 @@ describe('executeRecurringSchedule auto-send', () => {
       expect(mockRenderToBuffer).not.toHaveBeenCalled()
       expect(mockSendEmail).not.toHaveBeenCalled()
       expect(created).toEqual([])
+    })
+  })
+
+  describe("the customer's way: e-faktura, Kivra or Billo before e-post", () => {
+    function unnumberedCompleteInvoice() {
+      return { ...makeCompleteInvoice(), invoice_number: null }
+    }
+    /** Up to the invoice the run created, re-fetched with its relations. */
+    function enqueueUntilSend() {
+      enqueue({ data: customer, error: null }) // customers select
+      enqueue({ data: { vat_registered: true }, error: null }) // company_settings VAT gate
+      enqueue({ data: makeInsertedInvoice(), error: null }) // invoices insert
+      enqueue({ data: null, error: null }) // invoice_items insert
+      enqueue({ data: unnumberedCompleteInvoice(), error: null }) // re-fetch with relations
+    }
+    function collectCreated() {
+      const seen: Array<{ invoice: { invoice_number: string | null } }> = []
+      eventBus.on('invoice.created', async (payload) => {
+        seen.push(payload as unknown as { invoice: { invoice_number: string | null } })
+      })
+      return seen
+    }
+    const service = { tag: 'service' } as unknown as SupabaseClient
+
+    it('Kivra delivered: the number and invoice.created before the send, no e-post', async () => {
+      mockRecurringSendWay.mockResolvedValueOnce('kivra')
+      const order: string[] = []
+      mockSendByWay.mockImplementationOnce(async () => {
+        order.push('send')
+        return { kind: 'sent' }
+      })
+      enqueueUntilSend()
+      enqueue({ data: { ...unnumberedCompleteInvoice(), invoice_number: 'F-1', status: 'sent' }, error: null }) // read back
+      const created = collectCreated()
+      eventBus.on('invoice.created', async () => {
+        order.push('created')
+      })
+
+      const result = await executeRecurringSchedule(client, makeSchedule(), today, { service })
+
+      expect(result).toMatchObject({ autoSent: true, warning: null, invoiceNumber: 'F-1' })
+      expect(mockRecurringSendWay).toHaveBeenCalledWith(expect.objectContaining({ supabase: client, service, companyId: 'company-1' }))
+      expect(mockSendByWay).toHaveBeenCalledWith(
+        expect.objectContaining({ supabase: client, service, companyId: 'company-1', userId: 'user-1' }),
+        'inv-1',
+        'kivra',
+      )
+      expect(mockEnsureNumber).toHaveBeenCalledTimes(1)
+      expect(mockEnsureNumber.mock.invocationCallOrder[0]).toBeLessThan(mockSendByWay.mock.invocationCallOrder[0])
+      // A receiver sees the invoice created before the send issues it (invoice.sent).
+      expect(order).toEqual(['created', 'send'])
+      expect(mockSendEmail).not.toHaveBeenCalled()
+      expect(created.map((event) => event.invoice.invoice_number)).toEqual(['F-1'])
+    })
+
+    it('a series refusal stops before the way is tried, with its own sentence', async () => {
+      mockRecurringSendWay.mockResolvedValueOnce('peppol')
+      const refusal = new InvoiceNumberSeriesBehindError({ prefix: '', highest_number: 21, first_allowed: 22 })
+      mockEnsureNumber.mockRejectedValueOnce(refusal)
+      enqueueUntilSend()
+      const created = collectCreated()
+
+      const result = await executeRecurringSchedule(client, makeSchedule(), today, { service })
+
+      expect(result).toMatchObject({ autoSent: false, invoiceNumber: null })
+      expect(result.warning).toContain('Auto-utskick misslyckades')
+      expect(result.warning).toContain(refusal.message)
+      expect(mockSendByWay).not.toHaveBeenCalled()
+      expect(created).toEqual([])
+    })
+
+    it('without a service client the session client is passed on', async () => {
+      mockRecurringSendWay.mockResolvedValueOnce('kivra')
+      mockSendByWay.mockResolvedValueOnce({ kind: 'sent' })
+      enqueueUntilSend()
+      enqueue({ data: { ...unnumberedCompleteInvoice(), invoice_number: 'F-7', status: 'sent' }, error: null })
+
+      await executeRecurringSchedule(client, makeSchedule(), today)
+
+      expect(mockSendByWay).toHaveBeenCalledWith(expect.objectContaining({ supabase: client, service: client }), 'inv-1', 'kivra')
+    })
+
+    it('no Kivra mailbox: the invoice goes by e-post as before, and the schedule says why', async () => {
+      mockRecurringSendWay.mockResolvedValueOnce('kivra')
+      mockSendByWay.mockResolvedValueOnce({ kind: 'refused', reason: 'Kunden har ingen brevlåda hos Kivra.' })
+      enqueueUntilSend()
+      enqueue({ data: { ...unnumberedCompleteInvoice(), invoice_number: 'F-1' }, error: null }) // read back: still a draft
+      enqueue({ data: company, error: null }) // company_settings (e-post send)
+      enqueue({ data: [{ id: 'inv-1' }], error: null }) // status flip draft -> sent
+      enqueue({ data: null, error: null }) // journal_entry_id write-back
+      const created = collectCreated()
+
+      const result = await executeRecurringSchedule(client, makeSchedule(), today, { service })
+
+      expect(result).toMatchObject({ autoSent: true, invoiceNumber: 'F-1' })
+      expect(result.warning).toBe('Kunden har ingen brevlåda hos Kivra. Fakturan skickades med e-post i stället.')
+      expect(mockSendEmail).toHaveBeenCalledTimes(1)
+      expect(created.map((event) => event.invoice.invoice_number)).toEqual(['F-1'])
+    })
+
+    it('a customer not on Peppol: e-post keeps the number the run took and does not announce it again', async () => {
+      mockRecurringSendWay.mockResolvedValueOnce('peppol')
+      mockSendByWay.mockResolvedValueOnce({ kind: 'refused', reason: 'Kunden tar inte emot e-fakturor via Peppol.' })
+      mockEnsureNumber.mockImplementation(async (_s: unknown, _c: unknown, inv: { invoice_number: string | null }) => {
+        inv.invoice_number = inv.invoice_number ?? 'F-1'
+        return inv.invoice_number
+      })
+      enqueueUntilSend()
+      enqueue({ data: { ...unnumberedCompleteInvoice(), invoice_number: 'F-1' }, error: null }) // read back: a numbered draft
+      enqueue({ data: company, error: null })
+      enqueue({ data: [{ id: 'inv-1' }], error: null })
+      enqueue({ data: null, error: null })
+      const created = collectCreated()
+
+      const result = await executeRecurringSchedule(client, makeSchedule(), today, { service })
+
+      expect(result).toMatchObject({ autoSent: true, invoiceNumber: 'F-1' })
+      expect(result.warning).toBe('Kunden tar inte emot e-fakturor via Peppol. Fakturan skickades med e-post i stället.')
+      expect(mockSendEmail).toHaveBeenCalledTimes(1)
+      expect(created.map((event) => event.invoice.invoice_number)).toEqual(['F-1'])
+    })
+
+    it('refused, and the e-post send cannot go either: both reasons, the invoice a draft', async () => {
+      mockRecurringSendWay.mockResolvedValueOnce('kivra')
+      mockSendByWay.mockResolvedValueOnce({ kind: 'refused', reason: 'Kunden har ingen brevlåda hos Kivra.' })
+      mockIsConfigured.mockReturnValue(false)
+      enqueueUntilSend()
+      enqueue({ data: { ...unnumberedCompleteInvoice(), invoice_number: 'F-1' }, error: null })
+
+      const result = await executeRecurringSchedule(client, makeSchedule(), today, { service })
+
+      // The number was taken before the way was tried: a numbered draft.
+      expect(result).toMatchObject({ autoSent: false, invoiceNumber: 'F-1' })
+      expect(result.warning).toBe(
+        'Kunden har ingen brevlåda hos Kivra. Auto-utskick misslyckades: fakturan finns som utkast och kan skickas manuellt.',
+      )
+      expect(mockSendEmail).not.toHaveBeenCalled()
+    })
+
+    it('a way that took the invoice without a confirmed delivery gets no e-post as well', async () => {
+      mockRecurringSendWay.mockResolvedValueOnce('peppol')
+      mockSendByWay.mockResolvedValueOnce({ kind: 'failed', warning: 'Auto-utskick som e-faktura blev inte bekräftat.' })
+      enqueueUntilSend()
+      enqueue({ data: { ...unnumberedCompleteInvoice(), invoice_number: 'F-1', status: 'sent' }, error: null })
+
+      const result = await executeRecurringSchedule(client, makeSchedule(), today, { service })
+
+      expect(result).toMatchObject({ autoSent: false, invoiceNumber: 'F-1', warning: 'Auto-utskick som e-faktura blev inte bekräftat.' })
+      expect(mockSendEmail).not.toHaveBeenCalled()
+      expect(mockReserveInvoiceDelivery).not.toHaveBeenCalled()
+    })
+
+    it('a refusal beside an invoice that is issued anyway sends nothing more', async () => {
+      mockRecurringSendWay.mockResolvedValueOnce('kivra')
+      mockSendByWay.mockResolvedValueOnce({ kind: 'refused', reason: 'Kunden har ingen brevlåda hos Kivra.' })
+      enqueueUntilSend()
+      enqueue({ data: { ...unnumberedCompleteInvoice(), invoice_number: 'F-1', status: 'sent' }, error: null })
+
+      const result = await executeRecurringSchedule(client, makeSchedule(), today, { service })
+
+      expect(result.autoSent).toBe(false)
+      expect(result.warning).toContain('Kontrollera fakturan')
+      expect(mockSendEmail).not.toHaveBeenCalled()
+    })
+
+    it('a send that throws is a send not confirmed: the invoice is read back and no e-post goes', async () => {
+      mockRecurringSendWay.mockResolvedValueOnce('kivra')
+      mockSendByWay.mockRejectedValueOnce(new Error('digital mailbox connection read failed'))
+      enqueueUntilSend()
+      enqueue({ data: { ...unnumberedCompleteInvoice(), invoice_number: 'F-1' }, error: null })
+
+      const result = await executeRecurringSchedule(client, makeSchedule(), today, { service })
+
+      expect(result).toMatchObject({ autoSent: false, invoiceNumber: 'F-1' })
+      expect(result.warning).toContain('till Kivra blev inte bekräftat')
+      expect(result.warning).not.toContain('connection read failed')
+      expect(mockSendEmail).not.toHaveBeenCalled()
+    })
+
+    it('an invoice that cannot be read back after the try gets no e-post: whether it went is not known', async () => {
+      mockRecurringSendWay.mockResolvedValueOnce('kivra')
+      mockSendByWay.mockResolvedValueOnce({ kind: 'refused', reason: 'Kunden har ingen brevlåda hos Kivra.' })
+      enqueueUntilSend()
+      enqueue({ data: null, error: { message: 'connection reset' } })
+
+      const result = await executeRecurringSchedule(client, makeSchedule(), today, { service })
+
+      expect(result.autoSent).toBe(false)
+      expect(result.warning).toContain('Kontrollera fakturan')
+      expect(mockSendEmail).not.toHaveBeenCalled()
     })
   })
 })

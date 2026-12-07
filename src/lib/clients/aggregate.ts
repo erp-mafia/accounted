@@ -14,6 +14,7 @@ import {
   daysUntilDeadline,
 } from '@/lib/deadlines/status-engine'
 import type { CompanySwitchState } from '@/lib/bank-feed/switch-campaign'
+import { compareCustomerNumbers } from '@/lib/customers/sort'
 import type { AttestQueues } from '@/lib/supplier-invoices/attest-queues'
 
 export type DeadlineUrgency = 'overdue' | 'action_needed' | 'upcoming'
@@ -194,9 +195,6 @@ export function groupDeadlinesByCompany(
  * not jitter between renders.
  */
 export function sortClientRows(rows: ClientOverviewRow[]): ClientOverviewRow[] {
-  const byName = (a: ClientOverviewRow, b: ClientOverviewRow) =>
-    a.name.localeCompare(b.name, 'sv')
-
   return [...rows].sort((a, b) => {
     const aOverdue = a.nextDeadline?.urgency === 'overdue'
     const bOverdue = b.nextDeadline?.urgency === 'overdue'
@@ -208,6 +206,37 @@ export function sortClientRows(rows: ClientOverviewRow[]): ClientOverviewRow[] {
     if (a.unbookedCount !== b.unbookedCount) return b.unbookedCount - a.unbookedCount
     return byName(a, b)
   })
+}
+
+function byName(a: ClientOverviewRow, b: ClientOverviewRow): number {
+  return a.name.localeCompare(b.name, 'sv')
+}
+
+/**
+ * The orders the client list offers above the table: urgency (the default,
+ * sortClientRows), the byrå's own customer number, or name. The choice is the
+ * person's, kept in ui_state.client_sort.
+ */
+export const CLIENT_SORTS = ['urgent', 'client_number', 'name'] as const
+export type ClientSort = (typeof CLIENT_SORTS)[number]
+export const DEFAULT_CLIENT_SORT: ClientSort = 'urgent'
+
+/** A stored choice this build knows, else the default. */
+export function readClientSort(value: unknown): ClientSort {
+  return (CLIENT_SORTS as readonly unknown[]).includes(value) ? (value as ClientSort) : DEFAULT_CLIENT_SORT
+}
+
+/**
+ * The client list in the chosen order. By customer number the numbers collate
+ * as numbers ('2' before '10', '01' before '10'), the way the customer register
+ * reads its Kundnr (compareCustomerNumbers), so a byrå that numbers its clients
+ * in groups sees the groups together; clients without a number come last.
+ * Name breaks every tie, so the list does not jitter between renders.
+ */
+export function sortClientRowsBy(rows: ClientOverviewRow[], sort: ClientSort): ClientOverviewRow[] {
+  if (sort === 'urgent') return sortClientRows(rows)
+  if (sort === 'name') return [...rows].sort(byName)
+  return [...rows].sort((a, b) => compareCustomerNumbers(a.clientNumber, b.clientNumber) || byName(a, b))
 }
 
 /** Case-insensitive free-text filter on name, the byrå's customer number and org number. */
