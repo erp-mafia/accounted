@@ -155,3 +155,37 @@ describe('a landline bill is not a mobile subscription', () => {
     expect(match?.template.debit_account).toBe('6212')
   })
 })
+
+// "moms" names no purchase: a bank row that says only that (VAT money moved
+// to another account, a VAT payment) was proposed as Lokalhyra (momsbelagd)
+// with 25 % ingående moms, because the rent template counted the bare word.
+describe('the word moms alone proposes no rent', () => {
+  const RENT = ['premises_rent', 'premises_rent_vat']
+  const ids = (description: string) =>
+    findMatchingTemplates(makeTransaction({ description, merchant_name: null, amount: -15600, mcc_code: null })).map(
+      (m) => m.template.id,
+    )
+
+  it.each(['moms', 'Moms', 'Momsinbetalning', 'Moms okt-dec'])('no rent template matches "%s"', (description) => {
+    expect(ids(description).filter((id) => RENT.includes(id))).toEqual([])
+  })
+
+  it.each(['Lokalhyra moms', 'Hyra inkl. moms', 'Lokalhyra jan inkl moms', 'Moms lokalhyra', 'Hyra exkl moms'])(
+    'still tips rent that says moms, "%s", toward the VAT-bearing rent',
+    (description) => {
+      expect(ids(description)[0]).toBe('premises_rent_vat')
+    },
+  )
+
+  it('proposes exempt rent first for rent that says nothing of moms', () => {
+    expect(ids('Lokalhyra')[0]).toBe('premises_rent')
+  })
+
+  it.each(['Lokalhyra momsfri', 'Hyra momsfritt', 'Hyra utan moms'])(
+    'never proposes the VAT-bearing rent for "%s"',
+    (description) => {
+      expect(ids(description)[0]).toBe('premises_rent')
+      expect(ids(description)).not.toContain('premises_rent_vat')
+    },
+  )
+})
