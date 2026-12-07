@@ -85,10 +85,11 @@ import { GET, POST, PUT } from '../route'
 
 const idParams = { params: Promise.resolve({ id: 'period-1' }) }
 
-function get() {
+function get(searchParams?: Record<string, string>) {
   return GET(
     createMockRequest('/api/bookkeeping/fiscal-periods/period-1/bokslutsdispositioner', {
       method: 'GET',
+      searchParams,
     }),
     idParams,
   )
@@ -240,6 +241,49 @@ describe('GET /api/bookkeeping/fiscal-periods/[id]/bokslutsdispositioner', () =>
     const { status, body } = await parseJsonResponse<{ data: { entityType: string } }>(await get())
     expect(status).toBe(200)
     expect(body.data.entityType).toBe('aktiebolag')
+  })
+
+  it('previews the proposals as proposed when no choice is sent', async () => {
+    await get()
+    expect(vi.mocked(buildDispositionsProposal)).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.any(String),
+      'period-1',
+      { skip: [], avsattningAmount: undefined, overavskrivningarAmount: undefined },
+    )
+  })
+
+  it('hands the skipped kinds and the typed amounts to the builder, so the tax follows them', async () => {
+    const res = await get({
+      skip: 'periodiseringsfond_avsattning,sarskild_loneskatt',
+      overavskrivningar: '4000',
+    })
+    expect(res.status).toBe(200)
+    expect(vi.mocked(buildDispositionsProposal)).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.any(String),
+      'period-1',
+      {
+        skip: ['periodiseringsfond_avsattning', 'sarskild_loneskatt'],
+        avsattningAmount: undefined,
+        overavskrivningarAmount: 4000,
+      },
+    )
+
+    await get({ avsattning: '12500' })
+    expect(vi.mocked(buildDispositionsProposal)).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.any(String),
+      'period-1',
+      expect.objectContaining({ skip: [], avsattningAmount: 12500 }),
+    )
+  })
+
+  it('refuses a skip of a kind the tax does not rest on, or a negative amount', async () => {
+    expect((await get({ skip: 'bolagsskatt' })).status).toBe(400)
+    expect((await get({ avsattning: '-5' })).status).toBe(400)
+    expect((await get({ overavskrivningar: 'abc' })).status).toBe(400)
+    expect(vi.mocked(buildDispositionsProposal)).not.toHaveBeenCalled()
   })
 
   it('returns 404 when the builder cannot find the period', async () => {

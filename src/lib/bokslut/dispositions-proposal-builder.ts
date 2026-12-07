@@ -21,10 +21,12 @@ import { explainZeroedTax } from './zeroed-tax'
 import type {
   BolagsskattBasis,
   CompletedDisposition,
+  DispositionChoices,
   DispositionsProposal,
   ProposedDisposition,
 } from './types'
 import { formatCurrency } from '@/lib/utils'
+import { roundOre } from '@/lib/money'
 import type { EntityType } from '@/types'
 import { generateINK2Declaration } from '@/lib/reports/ink2/ink2-engine'
 import { priorYearDeficit, priorYearDeficitWarning } from '@/lib/reports/ink2/prior-year-deficit'
@@ -257,11 +259,16 @@ export async function bookedTaxCorrection(
  * MCP tool can call the same builder without duplicating the proposal logic.
  * The API route and the MCP tool both hand its output to the caller, who
  * picks which proposals to commit via the POST endpoint.
+ *
+ * `choices` moves only what rests on them: the bolagsskatt, its basis and the
+ * verdict on a booked tax. The proposals themselves stay as proposed, so the
+ * cards and their defaults do not move while the user edits them.
  */
 export async function buildDispositionsProposal(
   supabase: SupabaseClient,
   companyId: string,
   fiscalPeriodId: string,
+  choices: DispositionChoices = {},
 ): Promise<DispositionsProposal> {
   const { data: period, error: periodError } = await supabase
     .from('fiscal_periods')
@@ -391,8 +398,25 @@ export async function buildDispositionsProposal(
   if (slp) proposals.push(slp)
   if (slpAssessment.completed) completedDispositions.push(slpAssessment.completed)
 
+  // What the POST books for the proposals above with the user's choices:
+  // a skipped one nothing, a typed amount within what the POST accepts, and
+  // the avsättning capped on the result the chosen ones leave.
+  const skipped = new Set(choices.skip ?? [])
+  const chosenOveravskrivningarEffect = skipped.has('overavskrivningar')
+    ? 0
+    : -chosenOveravskrivning(overavskrivningar.proposal, choices.overavskrivningarAmount)
+  const chosenSlp = skipped.has('sarskild_loneskatt') ? null : slp
+  const chosenAvsattning = !avsattning || skipped.has('periodiseringsfond_avsattning')
+    ? null
+    : avsattningDisposition(state, {
+      pendingResultEffect: ateforingTotal + chosenOveravskrivningarEffect - (chosenSlp?.amount ?? 0),
+      schablonintaktAmount: ateforing.schablonintaktAmount,
+      uppraekningAmount: ateforing.uppraekning.amount,
+      desiredAmount: choices.avsattningAmount ?? avsattning.amount,
+    })
+
   // Bolagsskatt must be computed on the result AFTER the dispositions above.
-  // In preview mode nothing is posted yet, so each proposal's effect on
+  // In preview mode nothing is posted yet, so each chosen proposal's effect on
   // resultat före skatt goes in as pending:
   //   + återföring (8819, intäkt)
   //   − avsättning (8811, kostnad)
@@ -401,19 +425,19 @@ export async function buildDispositionsProposal(
   // diverges from what the sequential commit books and from ÅR/INK2.
   const bolagsskatt = bolagsskattDisposition(state, {
     pendingResultEffect:
-      ateforingTotal + overavskrivningarResultEffect - (avsattning?.amount ?? 0) - (slp?.amount ?? 0),
+      ateforingTotal + chosenOveravskrivningarEffect - (chosenAvsattning?.amount ?? 0) - (chosenSlp?.amount ?? 0),
     schablonintaktAmount: ateforing.schablonintaktAmount,
     uppraekningAmount: ateforing.uppraekning.amount,
   })
-  // The same computation on the ledger as it stands (nothing pending): what
-  // the POST books for bolagsskatt when the user skips every proposal above.
   const pending = pendingTaxBaseDispositions({
     ateforing: ateforing.proposals,
     overavskrivningar: overavskrivningar.proposal,
-    overavskrivningarResultEffect,
-    slp,
-    avsattning,
+    overavskrivningarResultEffect: chosenOveravskrivningarEffect,
+    slp: chosenSlp,
+    avsattning: chosenAvsattning,
   })
+  // The same computation on the ledger as it stands (nothing pending): what
+  // the POST books for bolagsskatt when the user skips every proposal above.
   const taxAsBooked = bolagsskattDisposition(state, {
     pendingResultEffect: 0,
     schablonintaktAmount: ateforing.schablonintaktAmount,
@@ -504,6 +528,16 @@ function pendingTaxBaseDispositions(input: {
     pending.push({ kind: input.avsattning.kind, label: input.avsattning.label, resultEffect: -input.avsattning.amount })
   }
   return pending.filter((p) => p.resultEffect !== 0)
+}
+
+/**
+ * The signed överavskrivning the POST books for a typed amount: an increase
+ * between 0 and the proposed maximum, a release only as proposed.
+ */
+function chosenOveravskrivning(proposal: ProposedDisposition | null, typed: number | undefined): number {
+  const proposed = proposal?.signedAmount ?? 0
+  if (proposed <= 0 || typed === undefined) return proposed
+  return Math.min(Math.max(0, roundOre(typed)), proposed)
 }
 
 /**

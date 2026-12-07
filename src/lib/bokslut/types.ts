@@ -17,6 +17,26 @@ export type DispositionKind =
    *  transfer between 2089 and balanserat resultat, no result effect. */
   | 'fond_for_utvecklingsutgifter'
 
+/** The proposals before bolagsskatt the user can skip or change: each moves the tax base. */
+export const TAX_BASE_CHOICE_KINDS = [
+  'overavskrivningar',
+  'sarskild_loneskatt',
+  'periodiseringsfond_avsattning',
+] as const
+
+/**
+ * The user's choices on the proposals before bolagsskatt, the same ones the
+ * POST is sent: a skipped kind is not booked, and a typed amount is booked
+ * instead of the proposed one. Absent, every proposal counts as proposed.
+ */
+export interface DispositionChoices {
+  skip?: ReadonlyArray<(typeof TAX_BASE_CHOICE_KINDS)[number]>
+  /** The avsättning typed (kr); the POST caps it at the 25 % headroom. */
+  avsattningAmount?: number
+  /** The increase of överavskrivningar typed (kr); the wizard sends at most the proposed maximum. */
+  overavskrivningarAmount?: number
+}
+
 /**
  * Common shape every bokslut-disposition calculator returns. The wizard renders
  * one card per proposal; the API endpoint accepts a list of `{ kind, accept,

@@ -528,6 +528,162 @@ describe('buildDispositionsProposal: a 0 kr bolagsskatt the proposals cause', ()
 })
 
 /**
+ * The user's choices on the cards before bolagsskatt: skipping the
+ * avsättning, or typing another amount, must move the previewed tax to the
+ * one the POST books. The judge is the POST path itself: the same builder run
+ * on the ledger after the chosen avsättning is booked previews the tax the
+ * POST books then (nothing pending), and it must equal the tax the choice
+ * previewed before.
+ */
+describe('buildDispositionsProposal: the tax follows the choices on the cards', () => {
+  const period = { period_start: '2025-01-01', period_end: '2025-12-31' }
+  const slpProposal = {
+    kind: 'sarskild_loneskatt' as const,
+    label: 'Särskild löneskatt',
+    description: 'Särskild löneskatt på pensionskostnader.',
+    amount: 5_000,
+    lines: [],
+    warnings: [],
+  }
+
+  beforeEach(async () => {
+    const actual = await vi.importActual<
+      typeof import('@/lib/bokslut/tax-provision/bolagsskatt-calculator')
+    >('@/lib/bokslut/tax-provision/bolagsskatt-calculator')
+    vi.mocked(calculateBolagsskatt).mockImplementation(actual.calculateBolagsskatt)
+    vi.mocked(readYearResult).mockResolvedValue({ beforeDispositions: 100_000, beforeTax: 100_000 })
+  })
+
+  /** The ledger once the avsättning is booked: the result lowered, this year's cohort holding it. */
+  function avsattningBooked(amount: number) {
+    vi.mocked(readYearResult).mockResolvedValue({ beforeDispositions: 100_000, beforeTax: 100_000 - amount })
+    vi.mocked(listExistingPeriodiseringsfonder).mockResolvedValue([
+      { account_number: '2125', cohort_year: 2025, balance: amount, opening_balance: 0, must_return_this_year: false },
+    ])
+  }
+
+  const taxOf = (result: Awaited<ReturnType<typeof buildDispositionsProposal>>) =>
+    result.proposals.find((p) => p.kind === 'bolagsskatt')?.amount
+
+  it('previews the tax with the full avsättning when nothing is chosen, as before', async () => {
+    const result = await buildDispositionsProposal(supabaseFor(period), 'company-1', 'period-1')
+
+    expect(result.proposals.find((p) => p.kind === 'periodiseringsfond_avsattning')?.amount).toBe(25_000)
+    // 20,6 % of 75 000.
+    expect(taxOf(result)).toBe(15_450)
+  })
+
+  it('previews the tax without the avsättning when it is skipped, the tax the POST books', async () => {
+    const preview = await buildDispositionsProposal(supabaseFor(period), 'company-1', 'period-1', {
+      skip: ['periodiseringsfond_avsattning'],
+    })
+
+    expect(taxOf(preview)).toBe(20_600)
+    expect(preview.taxBasis?.pending).toEqual([])
+    expect(preview.taxBasis?.taxWithProposals).toBe(preview.taxBasis?.taxAsBooked)
+    // The card stays as proposed, so ticking it again needs no reload.
+    expect(preview.proposals.find((p) => p.kind === 'periodiseringsfond_avsattning')?.amount).toBe(25_000)
+  })
+
+  it('previews the tax on a typed avsättning, the tax the POST books after it', async () => {
+    const preview = await buildDispositionsProposal(supabaseFor(period), 'company-1', 'period-1', {
+      avsattningAmount: 10_000,
+    })
+    expect(preview.taxBasis?.pending).toEqual([
+      expect.objectContaining({ kind: 'periodiseringsfond_avsattning', resultEffect: -10_000 }),
+    ])
+
+    avsattningBooked(10_000)
+    const afterPost = await buildDispositionsProposal(supabaseFor(period), 'company-1', 'period-1')
+
+    // 20,6 % of 90 000.
+    expect(taxOf(preview)).toBe(18_540)
+    expect(taxOf(afterPost)).toBe(taxOf(preview))
+  })
+
+  it('caps a typed avsättning at the 25 % the POST books at most', async () => {
+    const preview = await buildDispositionsProposal(supabaseFor(period), 'company-1', 'period-1', {
+      avsattningAmount: 60_000,
+    })
+
+    expect(taxOf(preview)).toBe(15_450)
+  })
+
+  it('counts an avsättning of 0 kr as skipped', async () => {
+    const preview = await buildDispositionsProposal(supabaseFor(period), 'company-1', 'period-1', {
+      avsattningAmount: 0,
+    })
+
+    expect(taxOf(preview)).toBe(20_600)
+  })
+
+  it('finds a tax booked by hand without the avsättning correct once the avsättning is skipped', async () => {
+    vi.mocked(getBookedBolagsskatt).mockResolvedValue(20_600)
+
+    const proposed = await buildDispositionsProposal(supabaseFor(period), 'company-1', 'period-1')
+    expect(proposed.completedDispositions).toEqual([
+      expect.objectContaining({ kind: 'bolagsskatt', status: 'needs_correction' }),
+    ])
+
+    const skipped = await buildDispositionsProposal(supabaseFor(period), 'company-1', 'period-1', {
+      skip: ['periodiseringsfond_avsattning'],
+    })
+    expect(skipped.completedDispositions).toEqual([
+      expect.objectContaining({ kind: 'bolagsskatt', amount: 20_600, status: 'booked' }),
+    ])
+  })
+
+  it('raises the cap and the tax when the SLP is skipped', async () => {
+    vi.mocked(assessSarskildLoneskatt).mockResolvedValue({ proposal: slpProposal, completed: null })
+
+    const proposed = await buildDispositionsProposal(supabaseFor(period), 'company-1', 'period-1')
+    // 25 % of 95 000; the tax on 95 000 - 23 750.
+    expect(proposed.proposals.find((p) => p.kind === 'periodiseringsfond_avsattning')?.amount).toBe(23_750)
+    expect(taxOf(proposed)).toBe(14_678)
+
+    const skipped = await buildDispositionsProposal(supabaseFor(period), 'company-1', 'period-1', {
+      skip: ['sarskild_loneskatt'],
+    })
+    // The avsättning card keeps its 23 750 kr, and that is what the POST
+    // books (below the 25 000 kr cap without the SLP): the tax on 76 250.
+    expect(taxOf(skipped)).toBe(15_708)
+    expect(skipped.taxBasis?.pending.map((p) => p.kind)).toEqual(['periodiseringsfond_avsattning'])
+  })
+
+  it('takes a typed överavskrivning up to the proposed maximum, and none when skipped', async () => {
+    vi.mocked(calculateOveravskrivningar).mockResolvedValue({
+      status: 'ready',
+      proposal: {
+        kind: 'overavskrivningar',
+        label: 'Förändring av överavskrivningar',
+        description: 'Överavskrivning enligt 30-regeln.',
+        amount: 20_000,
+        signedAmount: 20_000,
+        lines: [],
+        warnings: [],
+      },
+      currentReserve: 0,
+      currentPeriodChange: 0,
+      targetReserve: 20_000,
+      maximumSignedChange: 20_000,
+    })
+    const choose = (choices: Parameters<typeof buildDispositionsProposal>[3]) =>
+      buildDispositionsProposal(supabaseFor(period), 'company-1', 'period-1', {
+        skip: ['periodiseringsfond_avsattning'],
+        ...choices,
+      })
+    const overavskrivningEffect = async (choices: Parameters<typeof buildDispositionsProposal>[3]) =>
+      (await choose(choices)).taxBasis?.pending.find((p) => p.kind === 'overavskrivningar')?.resultEffect
+
+    expect(await overavskrivningEffect({})).toBe(-20_000)
+    expect(await overavskrivningEffect({ overavskrivningarAmount: 5_000 })).toBe(-5_000)
+    expect(await overavskrivningEffect({ overavskrivningarAmount: 90_000 })).toBe(-20_000)
+    expect(taxOf(await choose({ overavskrivningarAmount: 5_000 }))).toBe(19_570)
+    expect(taxOf(await choose({ skip: ['overavskrivningar', 'periodiseringsfond_avsattning'] }))).toBe(20_600)
+  })
+})
+
+/**
  * crm#1726: a holding AB whose result is a dividend on 8210. The dividend is
  * taxed until the user confirms the shares are näringsbetingade, and the
  * proposal says so; once confirmed (with the prior year's underskott), a tax

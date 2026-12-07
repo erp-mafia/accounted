@@ -3,7 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { z } from 'zod'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { errorResponse, errorResponseFromCode, isPeriodLockRefusal } from '@/lib/errors/get-structured-error'
-import { validateBody } from '@/lib/api/validate'
+import { validateBody, validateQuery } from '@/lib/api/validate'
 import { resolveCompanyEntityType, supportsCorporateTaxDispositions } from '@/lib/company/entity-type'
 import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
 import { yearEndDispositionBusinessEvent } from '@/lib/bokslut/dispositions-business-event'
@@ -23,7 +23,7 @@ import {
   buildDispositionsProposal,
   loadDispositionState,
 } from '@/lib/bokslut/dispositions-proposal-builder'
-import type { ProposedDisposition } from '@/lib/bokslut/types'
+import { TAX_BASE_CHOICE_KINDS, type ProposedDisposition } from '@/lib/bokslut/types'
 import { closingDeficitOf, postDeferredTax } from '@/lib/bokslut/tax-provision/deferred-tax-service'
 import { buildDevelopmentFundProposal } from '@/lib/bokslut/development-fund'
 import type { JournalEntry } from '@/types'
@@ -83,17 +83,38 @@ async function dispositionsGate(
 }
 
 // ============================================================
-// GET: return proposal snapshot with defaults
+// GET: return proposal snapshot with defaults, the tax on the user's choices
 // ============================================================
+
+/**
+ * The choices the wizard will POST, so the previewed bolagsskatt is the one
+ * booked: `skip` lists the kinds left out, the amounts are the typed ones.
+ */
+const PreviewQuerySchema = z.object({
+  skip: z
+    .string()
+    .optional()
+    .transform((value) => (value ? value.split(',') : []))
+    .pipe(z.array(z.enum(TAX_BASE_CHOICE_KINDS))),
+  avsattning: z.coerce.number().nonnegative().optional(),
+  overavskrivningar: z.coerce.number().nonnegative().optional(),
+})
+
 export const GET = withRouteContext(
   'period.bokslutsdispositioner_preview',
-  async (_request, ctx, { params }: { params: Promise<{ id: string }> }) => {
+  async (request, ctx, { params }: { params: Promise<{ id: string }> }) => {
     const { id } = await params
     const { supabase, companyId, log, requestId } = ctx
     const opLog = log.child({ periodId: id })
+    const query = validateQuery(request, PreviewQuerySchema)
+    if (!query.success) return query.response
 
     try {
-      const data = await buildDispositionsProposal(supabase, companyId, id)
+      const data = await buildDispositionsProposal(supabase, companyId, id, {
+        skip: query.data.skip,
+        avsattningAmount: query.data.avsattning,
+        overavskrivningarAmount: query.data.overavskrivningar,
+      })
       return NextResponse.json({ data })
     } catch (err) {
       const message = err instanceof Error ? err.message : ''
