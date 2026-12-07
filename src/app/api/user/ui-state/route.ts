@@ -129,6 +129,10 @@ const BodySchema = z
     // Verifikat list row density (components/bookkeeping/JournalEntryList).
     // Plain top-level value, replaced by the spread.
     journal_density: z.enum(['compact', 'comfortable']).optional(),
+    // The Inkorg's "Så bokförs den" fold kept open or closed (components/
+    // inkorg/use-booking-fold-memory.ts). Plain top-level value, replaced by
+    // the spread.
+    inkorg_booking_open: z.boolean().optional(),
     // Startsida per company (lib/company/start-page.ts): companyId -> the
     // page a sign-in or a company switch lands on. Merged per key like
     // first_thing_closed, so choosing for one company keeps the others.
