@@ -14,8 +14,9 @@ import { linkBasisColumns } from '@/lib/links/stamp'
 import type { Logger } from '@/lib/logger'
 import type { OperationOutcome } from '@/lib/operations/types'
 import type { AccountingMethod, CreditNote, EntityType } from '@/types'
-import { equalOre, roundOre } from '@/lib/money'
-import { invoiceOpenAmount, issuedCreditsCoverInvoice, type CreditNoteAgainstInvoice } from '@/lib/bookkeeping/invoice-open-amount'
+import { equalOre } from '@/lib/money'
+import { issuedCreditsCoverInvoice, type CreditNoteAgainstInvoice } from '@/lib/bookkeeping/invoice-open-amount'
+import { ORIGINAL_STATUSES_A_CREDIT_SETTLES, settleOriginalAfterPartialCredit } from './settle-original-after-credit'
 
 export interface CreditNoteOriginalInvoice {
   id: string
@@ -251,9 +252,6 @@ async function findExistingCreditJournalEntry(
   return data?.id ?? null
 }
 
-/** The statuses of an original a credit moves: issued and not partly paid (creditNoteRefusal). */
-const ORIGINAL_STATUSES_A_CREDIT_SETTLES = ['sent', 'paid', 'overdue']
-
 /**
  * The kundreskontra side of a credit: the credited invoice moves to
  * 'credited', compare-and-set on the statuses a credit may leave. One write
@@ -318,69 +316,6 @@ export async function creditCoversOriginal(
     .eq('credited_invoice_id', original.id)
   if (error) throw new Error(`credit notes of the original could not be read: ${error.message}`)
   return issuedCreditsCoverInvoice(original, (data ?? []) as CreditNoteAgainstInvoice[])
-}
-
-/**
- * After a partial credit: the original keeps its payment state and its
- * remaining_amount becomes its open amount (invoice-open-amount.ts): what is
- * left once paid and every issued credit note are counted, floored at zero.
- * A compare-and-set on paid_amount, so a payment recorded meanwhile is not
- * overwritten (the call then fails and a retry reads it). A partly paid
- * original (a payment that reached it before the retry) is settled too, and
- * moves to 'paid' when payments and credits leave nothing open. `changed` is
- * false when the stored remaining already was the open amount (a repair).
- */
-export async function settleOriginalAfterPartialCredit(
-  supabase: SupabaseClient,
-  companyId: string,
-  originalInvoiceId: string,
-): Promise<{ moved: boolean; changed: boolean; error: { message: string; code?: string } | null }> {
-  const { data: original, error: readError } = await supabase
-    .from('invoices')
-    .select(
-      'id, status, total, paid_amount, remaining_amount, deduction_total, deduction_reclaimed_total, credit_notes:invoices!credited_invoice_id(status, creation_complete, total, deduction_total)',
-    )
-    .eq('id', originalInvoiceId)
-    .eq('company_id', companyId)
-    .maybeSingle()
-  if (readError || !original) {
-    return { moved: false, changed: false, error: readError ?? { message: 'original invoice not found' } }
-  }
-  const row = original as {
-    status: string
-    total: number
-    paid_amount: number | null
-    remaining_amount: number | null
-    deduction_total: number | null
-    deduction_reclaimed_total: number | null
-    credit_notes: CreditNoteAgainstInvoice[] | null
-  }
-  const paid = Number(row.paid_amount ?? 0)
-  const open = Math.max(
-    0,
-    invoiceOpenAmount(
-      { total: Number(row.total), deduction_total: row.deduction_total, deduction_reclaimed_total: row.deduction_reclaimed_total },
-      paid,
-      row.credit_notes,
-    ),
-  )
-  const settled = row.status === 'partially_paid' && open === 0
-  const changed = settled || !equalOre(Number(row.remaining_amount ?? 0), open)
-  const write = supabase
-    .from('invoices')
-    .update({
-      remaining_amount: roundOre(open),
-      ...(settled ? { status: 'paid', paid_at: new Date().toISOString() } : {}),
-    })
-    .eq('id', originalInvoiceId)
-    .eq('company_id', companyId)
-    .in('status', [...ORIGINAL_STATUSES_A_CREDIT_SETTLES, 'partially_paid'])
-  // paid_amount has no default: an invoice nobody has paid can still carry
-  // NULL, which paid_amount = 0 never matches. Compare it as it was read.
-  const { data, error } = await (
-    row.paid_amount == null ? write.is('paid_amount', null) : write.eq('paid_amount', row.paid_amount)
-  ).select('id')
-  return { moved: !error && !!data && data.length > 0, changed, error: error ?? null }
 }
 
 /**

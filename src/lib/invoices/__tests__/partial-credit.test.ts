@@ -524,6 +524,28 @@ describe('creditInvoice with lines', () => {
     expect(state.original).toMatchObject({ remaining_amount: 12500 })
   })
 
+  it('another partial credit settled between the read and the write: read again, both credit notes count', async () => {
+    // A credit of one hour (1 250), issued after this credit read the
+    // original, wrote 12 500 - 2 500 - 1 250 before this write landed.
+    const other = earlierNote('kr-9', [{ item: 'item-work', quantity: 1, net: 1000, vat: 250 }])
+    const harness: { state?: ReturnType<typeof books>['state'] } = {}
+    const { supabase, state } = books({
+      original: ROUND,
+      beforeOriginalWrite: (original) => {
+        if (harness.state!.notes.some((note) => note.id === other.id)) return
+        harness.state!.notes.push({ ...other })
+        Object.assign(original, { remaining_amount: 8750 })
+      },
+    })
+    harness.state = state
+
+    const result = await creditInvoice(ctx(supabase), ORIGINAL_ID, { lines: [{ line_id: 'item-work', quantity: 2 }] })
+
+    expect(result).toMatchObject({ ok: true, creditNoteId: CREDIT_ID, journalEntryId: 'je-credit' })
+    // Not the 10 000 this credit read before the other was issued.
+    expect(state.original).toMatchObject({ status: 'sent', paid_amount: 0, remaining_amount: 8750 })
+  })
+
   it('dry run: the would-be partial credit note and the original after it, nothing written', async () => {
     const { supabase, calls } = books({ original: ROUND })
 

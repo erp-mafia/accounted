@@ -7,13 +7,17 @@
  * amount back (neither credited nor written off since); after, it calls
  * syncCounterpartySetoffAfterReversal(), which has reverse_counterparty_setoff
  * (migration 20261022130100) restore both invoices, remove the two payment
- * rows and mark the set-off reversed, in one transaction.
+ * rows and mark the set-off reversed, in one transaction. A customer invoice
+ * an issued credit note stands against then gets its open amount written from
+ * the one definition, as the storno of a bank payment does (payment-sync.ts).
  *
  * Kept free of engine imports so the engine can reach it through the
  * composition seam without a cycle.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { isIssuedCreditNote, type CreditNoteAgainstInvoice } from '@/lib/bookkeeping/invoice-open-amount'
 import { createLogger } from '@/lib/logger'
+import { settleOriginalAfterPartialCredit } from '../settle-original-after-credit'
 import { SetoffReversalRefusedError } from './errors'
 
 const log = createLogger('counterparty-setoff/reversal')
@@ -91,6 +95,7 @@ export async function syncCounterpartySetoffAfterReversal(
     if (error) throw new Error(error.message)
     const result = data as { ok?: boolean; code?: string } | null
     if (!result?.ok) throw new Error(`reverse_counterparty_setoff refused: ${result?.code ?? 'no answer'}`)
+    await settleCreditedInvoice(supabase, companyId, setoff.invoice_id, storno.id)
   } catch (error) {
     // The storno stands (BFL); both invoices and their payment rows now
     // disagree with it until an operator runs the reversal again.
@@ -98,6 +103,43 @@ export async function syncCounterpartySetoffAfterReversal(
       companyId,
       originalEntryId,
       stornoEntryId: storno.id,
+    })
+  }
+}
+
+/**
+ * reverse_counterparty_setoff gives the invoice back what the set-off paid
+ * (remaining + applied). A partial credit issued after the set-off paid the
+ * invoice left nothing open (its open amount is floored at zero), so that sum
+ * brings the credited part back as owed. The open amount is written again
+ * from the one definition (settleOriginalAfterPartialCredit): what is paid and
+ * the issued credit notes. Without an issued credit note, remaining + applied
+ * already is it, and the invoice stays as the function wrote it. Never throws:
+ * the set-off is undone either way.
+ */
+async function settleCreditedInvoice(
+  supabase: SupabaseClient,
+  companyId: string,
+  invoiceId: string,
+  stornoEntryId: string,
+): Promise<void> {
+  try {
+    const { data, error } = await supabase
+      .from('invoices')
+      .select('status, creation_complete')
+      .eq('company_id', companyId)
+      .eq('credited_invoice_id', invoiceId)
+    if (error) throw new Error(`credit notes of the invoice could not be read: ${error.message}`)
+    if (!((data ?? []) as CreditNoteAgainstInvoice[]).some(isIssuedCreditNote)) return
+    const settle = await settleOriginalAfterPartialCredit(supabase, companyId, invoiceId)
+    if (!settle.moved) throw new Error(`open amount not written: ${settle.error?.message ?? 'the invoice changed meanwhile'}`)
+  } catch (error) {
+    // What the invoice asks for still includes the credited part until its
+    // open amount is written: a retry of its partial credit writes it.
+    log.error('open amount of a partly credited invoice not written after a set-off storno', error as Error, {
+      companyId,
+      invoiceId,
+      stornoEntryId,
     })
   }
 }
