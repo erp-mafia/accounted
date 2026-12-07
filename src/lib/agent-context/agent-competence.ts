@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { loadProfileKnowledge } from '@/lib/agent-skills/profile-knowledge'
 
 // Server-side read of the agent's competence (the domain-knowledge "atoms" it
 // ships with) and its top learned facts (memory), for the read-only overview
@@ -42,7 +43,7 @@ export async function buildAgentCompetence(
   supabase: SupabaseClient,
   companyId: string,
 ): Promise<AgentCompetence> {
-  const [atomsRes, profileRes, factsRes, factsCountRes] = await Promise.all([
+  const [atomsRes, profile, factsRes, factsCountRes] = await Promise.all([
     // The atom registry is global product content, not tenant data.
     supabase
       .from('agent_atom_registry')
@@ -52,11 +53,7 @@ export async function buildAgentCompetence(
       .is('parent_atom_id', null)
       .order('tier', { ascending: true })
       .order('title', { ascending: true }),
-    supabase
-      .from('agent_profiles')
-      .select('vertical_atoms, modifier_atoms')
-      .eq('company_id', companyId)
-      .maybeSingle(),
+    loadProfileKnowledge(supabase, companyId),
     supabase
       .from('agent_memory')
       .select('id, kind, content, source, is_pinned')
@@ -77,8 +74,8 @@ export async function buildAgentCompetence(
   if (atomsRes.error) throw new Error(`agent skills failed: ${atomsRes.error.message}`)
   if (factsRes.error) throw new Error(`agent memory failed: ${factsRes.error.message}`)
 
-  const verticalActive = new Set((profileRes.data?.vertical_atoms as string[] | null) ?? [])
-  const modifierActive = new Set((profileRes.data?.modifier_atoms as string[] | null) ?? [])
+  const verticalActive = new Set(profile.vertical_atoms)
+  const modifierActive = new Set(profile.modifier_atoms)
 
   const atoms: AgentAtom[] = (atomsRes.data ?? []).map((a) => {
     const tier = a.tier as AtomTier

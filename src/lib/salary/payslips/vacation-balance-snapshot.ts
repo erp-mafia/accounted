@@ -23,6 +23,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { deriveOpenVacationLedgerRows, type OpenVacationLedgerRow } from '@/lib/salary/vacation-ledger'
 import { openBalanceDays } from '@/lib/salary/vacation-balance'
+import { sumDays } from '@/lib/salary/vacation-category'
+import { cutoverFallsInVacationYear } from '@/lib/salary/vacation-year'
 import type { PayslipVacationBalance } from './vacation-balance-lines'
 
 interface SnapshotRosterRow {
@@ -44,27 +46,52 @@ function hasPaidVacationDays(rule: string | null | undefined): boolean {
   return rule !== 'none' && rule !== 'semesterersattning'
 }
 
+/** The employee's cutover opening balance, as far as the payslip reads it. */
+export interface SnapshotOpeningRow {
+  employee_id: string
+  cutover_date: string
+  vacation_days_taken_this_year: number | null
+}
+
 /**
  * The balance one employee's payslip prints: the latest open vacation year
  * that has begun by the payment date, through openBalanceDays.
+ *
+ * The year the cutover opening balance falls in knows the days taken before
+ * cutover only from that balance: paid days when it recorded some
+ * (vacation_days_taken_this_year, 0 by default), sparade dagar never. Without
+ * them the year's paid days would read as the days left at cutover and the
+ * days taken as those taken since, so that year gives the days taken (and the
+ * year's paid days) only when the paid ones were recorded, and never the
+ * sparade dagar taken. The days left are whole either way.
  */
 export function payslipBalanceFromLedger(
   rows: readonly OpenVacationLedgerRow[],
   employee: { vacation_days_per_year: number; workdays_per_week: number | null },
   paymentDate: string,
+  opening: Pick<SnapshotOpeningRow, 'cutover_date' | 'vacation_days_taken_this_year'> | null = null,
 ): PayslipVacationBalance | null {
   const year = rows
     .filter((row) => row.vacation_year_start <= paymentDate)
     .sort((a, b) => b.vacation_year_start.localeCompare(a.vacation_year_start))[0]
   if (!year) return null
   const days = openBalanceDays(year, employee)
-  return {
+  const balance: PayslipVacationBalance = {
     vacation_year_start: year.vacation_year_start,
     paid_days: days.remaining_days,
     paid_days_off: days.remaining_days_off,
     saved_days: days.saved_days_total,
     unpaid_days: days.unpaid_days,
   }
+  const cutoverYear = opening !== null && cutoverFallsInVacationYear(opening.cutover_date, year.vacation_year_start)
+  if (!cutoverYear || (opening.vacation_days_taken_this_year ?? 0) > 0) {
+    balance.paid_days_entitled = year.entitled_days
+    balance.paid_days_taken = year.taken_days
+  }
+  if (!cutoverYear) {
+    balance.saved_days_taken = sumDays(year.saved_days_taken)
+  }
+  return balance
 }
 
 function sameBalance(stored: unknown, next: PayslipVacationBalance | null): boolean {
@@ -76,7 +103,10 @@ function sameBalance(stored: unknown, next: PayslipVacationBalance | null): bool
     row.paid_days === next.paid_days &&
     row.paid_days_off === next.paid_days_off &&
     row.saved_days === next.saved_days &&
-    row.unpaid_days === next.unpaid_days
+    row.unpaid_days === next.unpaid_days &&
+    row.paid_days_entitled === next.paid_days_entitled &&
+    row.paid_days_taken === next.paid_days_taken &&
+    row.saved_days_taken === next.saved_days_taken
   )
 }
 
@@ -118,6 +148,19 @@ export async function snapshotRunVacationBalances(
     )
     if (!derived.ok) return derived
 
+    const openingByEmployee = new Map<string, SnapshotOpeningRow>()
+    if (withPaidDays.length > 0) {
+      const { data: openings, error: openingError } = await supabase
+        .from('employee_opening_balances')
+        .select('employee_id, cutover_date, vacation_days_taken_this_year')
+        .eq('company_id', companyId)
+        .in('employee_id', withPaidDays.map((row) => row.employee_id))
+      if (openingError) return { ok: false, message: openingError.message }
+      for (const opening of (openings ?? []) as SnapshotOpeningRow[]) {
+        openingByEmployee.set(opening.employee_id, opening)
+      }
+    }
+
     let updated = 0
     for (const row of roster) {
       const next =
@@ -126,6 +169,7 @@ export async function snapshotRunVacationBalances(
               derived.rows.filter((ledgerRow) => ledgerRow.employee_id === row.employee_id),
               row.employee,
               paymentDate,
+              openingByEmployee.get(row.employee_id) ?? null,
             )
           : null
       if (sameBalance(row.vacation_balance, next)) continue

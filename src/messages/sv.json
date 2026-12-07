@@ -10983,6 +10983,7 @@
     "combobox_load_failed": "Kunde inte hämta värden.",
     "combobox_no_match": "Hittade inget värde som matchar.",
     "combobox_create": "Skapa ny \"{code}\"",
+    "filter_remove_value": "Ta bort {code} ur filtret",
     "new_value_title": "Nytt värde: {dimension}",
     "edit_value_title": "Redigera värde",
     "search_placeholder": "Sök på kod eller namn…",

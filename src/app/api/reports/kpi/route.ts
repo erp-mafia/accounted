@@ -1,6 +1,6 @@
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { NextResponse } from 'next/server'
-import { parseDimensionFilterParams } from '@/lib/reports/dimension-filter'
+import { parseDimensionSelectionParams } from '@/lib/reports/dimension-filter'
 import { generateKpiReport } from '@/lib/reports/kpi-report'
 import { buildReportDataStatus } from '@/lib/reports/data-status'
 import { sessionFailureResponse } from '@/lib/operations/session'
@@ -19,7 +19,7 @@ export const GET = withRouteContext('report.kpi', async (request, { supabase, co
     return NextResponse.json({ error: 'period_id is required' }, { status: 400 })
   }
 
-  const dimFilter = parseDimensionFilterParams(searchParams)
+  const dimFilter = parseDimensionSelectionParams(searchParams)
   if (!dimFilter.ok) {
     return NextResponse.json({ error: dimFilter.error }, { status: 400 })
   }

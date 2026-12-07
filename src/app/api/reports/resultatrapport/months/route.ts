@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { generateResultatrapportMonths } from '@/lib/reports/resultatrapport-months'
-import { parseDimensionFilterParams } from '@/lib/reports/dimension-filter'
+import { parseDimensionSelectionParams } from '@/lib/reports/dimension-filter'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 
@@ -18,7 +18,7 @@ export const GET = withRouteContext('report.resultatrapport.months', async (requ
     return NextResponse.json({ error: 'period_id is required' }, { status: 400 })
   }
 
-  const dimFilter = parseDimensionFilterParams(searchParams)
+  const dimFilter = parseDimensionSelectionParams(searchParams)
   if (!dimFilter.ok) {
     return NextResponse.json({ error: dimFilter.error }, { status: 400 })
   }

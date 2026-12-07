@@ -2,8 +2,10 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { dbError } from '@/lib/errors/db-error'
 import { roundOre } from '@/lib/money'
+import { mapWithConcurrency } from '@/lib/concurrency'
 import type { EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
 import { getOpeningBalances } from './opening-balances'
+import { dimensionFilterBags, type DimensionSelection } from './dimension-filter'
 import { findUnlinkedOpeningBalance } from '@/lib/import/opening-balance/unlinked'
 import type { TrialBalanceRow } from '@/types'
 
@@ -23,7 +25,10 @@ import type { TrialBalanceRow } from '@/types'
  *
  * When `dimensions` is passed (map of SIE dim number → object code, e.g.
  * `{"6":"P001"}`, AND across keys), both line queries filter with jsonb
- * containment (`dimensions @> …`, served by idx_jel_dimensions_gin). The
+ * containment (`dimensions @> …`, served by idx_jel_dimensions_gin). Several
+ * codes of one dimension (`{"1":["F1","F2"]}`) are read one code at a time
+ * and added up: a line carries one code per dimension, so the codes' lines
+ * are disjoint and the sum is the union's. The
  * result is then a PARTIAL view: opening balances from year-end closing are
  * company-wide, so callers must only use the filter for P&L-style reports
  * (classes 3-8) where IB is immaterial: never for balance/statutory reports.
@@ -146,6 +151,30 @@ async function fetchActivityViaRpc(scope: ActivityScope): Promise<PeriodActivity
 }
 
 /**
+ * How many codes of a several-code filter are read at once. Each code is two
+ * reads (IB and activity), and the per-month resultatrapport runs a trial
+ * balance per month in parallel, so the pool stays small.
+ */
+const DIMENSION_BAG_CONCURRENCY = 3
+
+/**
+ * The IB and activity of several codes added into one: the codes' lines are
+ * disjoint (one code per dimension on a line), so the sums are the union's.
+ */
+function sumScopedReads(
+  parts: ReadonlyArray<readonly [{ balances: AccountSums; obEntryId: string | null }, PeriodActivity]>,
+): [{ balances: AccountSums; obEntryId: string | null }, PeriodActivity] {
+  const balances: AccountSums = new Map()
+  const activity: PeriodActivity = { rollforward: new Map(), period: new Map() }
+  for (const [ob, act] of parts) {
+    for (const [account, sums] of ob.balances) addActivity(balances, account, sums.debit, sums.credit)
+    for (const [account, sums] of act.rollforward) addActivity(activity.rollforward, account, sums.debit, sums.credit)
+    for (const [account, sums] of act.period) addActivity(activity.period, account, sums.debit, sums.credit)
+  }
+  return [{ balances, obEntryId: parts[0]?.[0].obEntryId ?? null }, activity]
+}
+
+/**
  * The entries of one fiscal period that 'exclude-all-year-end' leaves out,
  * from the year_end_chain_entry_ids SQL function: every source_type
  * 'year_end' entry, the storno and correction of a reversed one, and a
@@ -212,7 +241,7 @@ export interface TrialBalanceOptions {
   closingEntry: ClosingEntryMode
   fromDate?: string
   toDate?: string
-  dimensions?: Record<string, string>
+  dimensions?: DimensionSelection
   /**
    * The company's chart, already read (fetchTrialBalanceChart). Omitted,
    * the balance reads it itself. Only labels the rows: the amounts never
@@ -256,10 +285,8 @@ export async function generateTrialBalanceWithYearOpening(
   options: TrialBalanceOptions,
 ): Promise<TrialBalance & { yearOpening: AccountSums }> {
 
-  const dimensionFilter =
-    options.dimensions && Object.keys(options.dimensions).length > 0
-      ? options.dimensions
-      : undefined
+  // One read per code: one bag for a one-code filter, none without a filter.
+  const dimensionBags = dimensionFilterBags(options.dimensions)
   const excludeFinalOnly = options.closingEntry === 'exclude-final'
 
   // Wave 1: the period row (for opening balance computation) and the chart
@@ -319,18 +346,24 @@ export async function generateTrialBalanceWithYearOpening(
     fromDate: options.fromDate,
     toDate: options.toDate,
     obEntryId,
-    dimensionFilter,
   }
 
   // Wave 2: opening balances (IB) at period_start and the period activity
   // (roll-forward slice + period sums) are independent reads.
-  const [obResult, activity] = await Promise.all([
-    getOpeningBalances(supabase, companyId, period, {
-      dimensions: dimensionFilter,
-      unlinked: unlinkedOpeningBalance,
-    }),
-    fetchActivityViaRpc(scope),
-  ])
+  const readScoped = (dimensionFilter: Record<string, string> | undefined) =>
+    Promise.all([
+      getOpeningBalances(supabase, companyId, period, {
+        dimensions: dimensionFilter,
+        unlinked: unlinkedOpeningBalance,
+      }),
+      fetchActivityViaRpc({ ...scope, dimensionFilter }),
+    ])
+  const [obResult, activity] =
+    dimensionBags.length <= 1
+      ? await readScoped(dimensionBags[0])
+      : sumScopedReads(
+          await mapWithConcurrency(dimensionBags, DIMENSION_BAG_CONCURRENCY, readScoped),
+        )
 
   // Under a dimension filter the IB is scoped to it as well (issue #3313):
   // the IB entry's lines tagged with the object, or the prior-history

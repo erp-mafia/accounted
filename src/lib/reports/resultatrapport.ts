@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { generateTrialBalance, type TrialBalanceOptions } from './trial-balance'
+import type { DimensionSelection } from './dimension-filter'
 import { getLatestPostedVouchers } from './latest-vouchers'
 import { resolvePreviousFiscalPeriod } from '@/lib/core/bookkeeping/period-service'
 import type {
@@ -45,8 +46,8 @@ export async function generateResultatrapport(
   options?: {
     fromDate?: string
     toDate?: string
-    /** SIE dim → code filter ({"6":"P001"}). P&L-safe: see trial-balance.ts. */
-    dimensions?: Record<string, string>
+    /** SIE dim → code filter ({"6":"P001"}, or several codes summed). P&L-safe: see trial-balance.ts. */
+    dimensions?: DimensionSelection
     /**
      * Compare with this budget (accounted#134): Budget and Avvikelse figures
      * on every row, and rows for accounts budgeted but not booked. Whole
@@ -242,7 +243,7 @@ export async function resultatrapportRows(
   options?: {
     fromDate?: string
     toDate?: string
-    dimensions?: Record<string, string>
+    dimensions?: DimensionSelection
     /** The company's chart, already read: several windows of one report share one read. */
     chart?: TrialBalanceOptions['chart']
   }

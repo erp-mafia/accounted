@@ -15,9 +15,11 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { roundOre } from '@/lib/money'
+import { mapWithConcurrency } from '@/lib/concurrency'
 import { isUuid } from '@/lib/invariants/uuid'
 import { lastDayOf, monthOf } from './months'
 import { readBudgetSums } from './sums'
+import { dimensionFilterBags, type DimensionSelection } from '@/lib/reports/dimension-filter'
 import type { ReportBudget } from '@/types'
 
 export class ReportBudgetError extends Error {
@@ -77,8 +79,11 @@ export async function loadReportBudget(
     fiscalPeriodId: string
     period: { start: string; end: string }
     window: { from: string; to: string }
-    /** The report's dimension filter: budget lines match it by containment, as journal lines do. */
-    dimensions?: Record<string, string>
+    /**
+     * The report's dimension filter: budget lines match it by containment, as
+     * journal lines do. Several codes are read one at a time and added up.
+     */
+    dimensions?: DimensionSelection
     /** Split per code of this dimension (the per-dimension report). */
     groupDim?: string
   },
@@ -105,13 +110,18 @@ export async function loadReportBudget(
   const empty: LoadedReportBudget = { info, byAccount: new Map(), byAccountCode: new Map(), accountNames: new Map() }
   if (!window) return empty
 
-  const sums = await readBudgetSums(supabase, companyId, budget.id, {
-    fromMonth: window.fromMonth,
-    toMonth: window.toMonth,
-    dimensions: params.dimensions,
-    byMonth: false,
-    groupDim: params.groupDim,
-  })
+  // A budget line carries one code per dimension, as a journal line does, so
+  // the codes' sums are disjoint and add up to the filter's.
+  const bags = dimensionFilterBags(params.dimensions)
+  const sumsFor = (dimensions: Record<string, string> | undefined) =>
+    readBudgetSums(supabase, companyId, budget.id, {
+      fromMonth: window.fromMonth,
+      toMonth: window.toMonth,
+      dimensions,
+      byMonth: false,
+      groupDim: params.groupDim,
+    })
+  const sums = bags.length <= 1 ? await sumsFor(bags[0]) : (await mapWithConcurrency(bags, 3, sumsFor)).flat()
   const byAccount = new Map<string, number>()
   const byAccountCode = new Map<string, Map<string, number>>()
   for (const s of sums) {
@@ -123,6 +133,12 @@ export async function loadReportBudget(
       codes.set(code, roundOre((codes.get(code) ?? 0) + amount))
       byAccountCode.set(s.account_number, codes)
     }
+  }
+
+  // The database leaves out a zero sum; codes that cancel on an account add
+  // up to one here, and would show as a budgeted row of zeros.
+  if (bags.length > 1) {
+    for (const [account, amount] of byAccount) if (amount === 0) byAccount.delete(account)
   }
 
   const accountNames = new Map<string, string>()

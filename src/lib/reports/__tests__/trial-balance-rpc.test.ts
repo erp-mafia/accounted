@@ -358,6 +358,78 @@ describe('generateTrialBalance via get_trial_balance_aggregates', () => {
     expect(result.rows[0]).toMatchObject({ opening_debit: 1200, period_debit: 500, closing_debit: 1700 })
   })
 
+  it('sums several codes of one dimension: one read per code, the union of their lines', async () => {
+    mockResults = {
+      fiscal_periods: [
+        { data: { period_start: '2024-01-01', period_end: '2024-12-31', opening_balance_entry_id: null }, error: null },
+      ],
+      // The registry, read once per code: projekt accumulates across years.
+      dimensions: [
+        { data: [{ sie_dim_no: 6 }], error: null },
+        { data: [{ sie_dim_no: 6 }], error: null },
+      ],
+      chart_of_accounts: [CHART],
+    }
+    // Each code's own figures, answered by the filter the call carries.
+    const byCode: Record<string, { ib: unknown[]; activity: unknown[] }> = {
+      P001: {
+        ib: [{ account_number: '1930', debit: 1200, credit: 0 }],
+        activity: [
+          { bucket: 'period', account_number: '1930', debit: 500, credit: 0 },
+          { bucket: 'period', account_number: '3001', debit: 0, credit: 500 },
+        ],
+      },
+      P002: {
+        ib: [{ account_number: '1930', debit: 300, credit: 0 }],
+        activity: [
+          { bucket: 'period', account_number: '3001', debit: 0, credit: 250.5 },
+          { bucket: 'period', account_number: '1930', debit: 250.5, credit: 0 },
+        ],
+      },
+    }
+    supabase.rpc.mockImplementation(async (fn: string, args: { p_dimensions?: Record<string, string> }) => {
+      const code = args.p_dimensions?.['6']
+      if (!code) return { data: [], error: null }
+      if (fn === 'compute_prior_opening_balances') return { data: byCode[code].ib, error: null }
+      if (fn === 'get_trial_balance_aggregates') return { data: byCode[code].activity, error: null }
+      return { data: [], error: null }
+    })
+
+    const result = await generateTrialBalance(supabase, 'company-1', 'period-1', {
+      closingEntry: 'exclude-all-year-end',
+      // A repeated code counts once.
+      dimensions: { '6': ['P001', 'P002', 'P001'] },
+    })
+
+    const aggregateFilters = supabase.rpc.mock.calls
+      .filter((c: unknown[]) => c[0] === 'get_trial_balance_aggregates')
+      .map((c: unknown[]) => (c[1] as { p_dimensions: unknown }).p_dimensions)
+    expect(aggregateFilters).toEqual([{ '6': 'P001' }, { '6': 'P002' }])
+    expect(result.rows.find((r) => r.account_number === '1930')).toMatchObject({
+      opening_debit: 1500,
+      period_debit: 750.5,
+      closing_debit: 2250.5,
+    })
+    expect(result.rows.find((r) => r.account_number === '3001')).toMatchObject({ period_credit: 750.5 })
+  })
+
+  it('reads a one-code list exactly as the plain filter', async () => {
+    mockResults = {
+      fiscal_periods: [
+        { data: { period_start: '2026-01-01', period_end: '2026-12-31', opening_balance_entry_id: null }, error: null },
+      ],
+      dimensions: [{ data: [{ sie_dim_no: 1 }], error: null }],
+      chart_of_accounts: [CHART],
+    }
+
+    await generateTrialBalance(supabase, 'company-1', 'period-1', {
+      closingEntry: 'include',
+      dimensions: { '1': ['KS01'] },
+    })
+
+    expect(rpcArgs()).toMatchObject({ p_dimensions: { '1': 'KS01' } })
+  })
+
   it('treats an empty dimension object as no filter', async () => {
     mockResults = {
       fiscal_periods: [

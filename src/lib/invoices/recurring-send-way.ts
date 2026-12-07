@@ -20,6 +20,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { loadBulkSendCompanyFacts } from '@/lib/invoices/bulk-send-facts'
 import { planBulkSend } from '@/lib/invoices/bulk-send-plan'
 import type { BulkSendWay } from '@/lib/invoices/bulk-send-steps'
@@ -116,6 +117,13 @@ export function wayFailedWarning(way: RecurringOtherWay, messageSv?: string): st
 }
 
 /**
+ * The issue step's refusals of an invoice date no open fiscal year covers
+ * (markInvoiceSentAndBook): a refused verifikat as well, with its own
+ * sentence. Their details.reason is a machine reason, never the sentence.
+ */
+const INVOICE_DATE_REFUSALS = new Set(['INVOICE_BOOK_NO_FISCAL_PERIOD', 'PERIOD_LOCKED'])
+
+/**
  * Why the verifikat was refused, when that is what stopped the send: '' when
  * it was without a reason, null when the send stopped for something else.
  * Both sends book before the document leaves (markInvoiceSentAndBook), so a
@@ -123,6 +131,9 @@ export function wayFailedWarning(way: RecurringOtherWay, messageSv?: string): st
  */
 function bookingRefusalReason(failure: Failure): string | null {
   const bookingError = failure.bookingError ?? failure.error
+  if (bookingError === undefined && INVOICE_DATE_REFUSALS.has(failure.code)) {
+    return failure.messageSv ?? getErrorEntry(failure.code)?.message_sv ?? ''
+  }
   const refused = failure.code === 'INVOICE_MARK_SENT_BOOK_FAILED' || (bookingError !== undefined && isBookkeepingError(bookingError))
   if (!refused) return null
   const reason = failure.details?.reason

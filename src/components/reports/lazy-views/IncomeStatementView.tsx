@@ -30,7 +30,7 @@ const IncomeExpenseChart = dynamic(
   { ssr: false, loading: () => <ChartCardSkeleton titleKey="chart_income_expenses" /> },
 )
 
-export default function IncomeStatementView({ periodId, dateRange, dimensionFilter = null, drilldown }: { periodId: string; dateRange: DateRangeValue; dimensionFilter?: DimensionFilterValue | null; drilldown: AccountDrilldown }) {
+export default function IncomeStatementView({ periodId, dateRange, dimensionFilter = null, drilldown }: { periodId: string; dateRange: DateRangeValue; dimensionFilter?: DimensionFilterValue | null; drilldown?: AccountDrilldown }) {
   const reportQs = reportQuery(periodId, dateRange, dimensionFilter)
   const { data, dataStatus, loading, error, refetch } = useReportData<IncomeStatementReport>(
     `/api/reports/income-statement?${reportQs}`,
@@ -154,7 +154,7 @@ function ResultLine({ label, amount }: { label: string; amount: number }) {
   )
 }
 
-function Class8BlockCard({ block, drilldown }: { block: IncomeStatementClass8Block; drilldown: AccountDrilldown }) {
+function Class8BlockCard({ block, drilldown }: { block: IncomeStatementClass8Block; drilldown?: AccountDrilldown }) {
   return (
     <Card>
       <CardHeader>

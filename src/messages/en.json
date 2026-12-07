@@ -10983,6 +10983,7 @@
     "combobox_load_failed": "Could not load the values.",
     "combobox_no_match": "No value matches.",
     "combobox_create": "Create new \"{code}\"",
+    "filter_remove_value": "Remove {code} from the filter",
     "new_value_title": "New value: {dimension}",
     "edit_value_title": "Edit value",
     "search_placeholder": "Search by code or name…",
