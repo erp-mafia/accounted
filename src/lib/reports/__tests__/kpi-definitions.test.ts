@@ -31,6 +31,43 @@ describe('KPI preferences defaults', () => {
   })
 })
 
+describe('a KPI added after the layout was stored', () => {
+  // A layout saved before outstandingPayables existed: every save writes the
+  // complete kpiOrder, so the missing id is one the user never saw.
+  const before = {
+    visibleKpis: ['netResult', 'cashPosition', 'outstandingReceivables', 'vatLiability'],
+    kpiOrder: ['vatLiability', 'netResult', 'cashPosition', 'outstandingReceivables', 'grossMargin', 'expenseRatio', 'avgPaymentDays'],
+    accountOverrides: {},
+    showMonthlyTable: true,
+  }
+
+  it('shows it, last in the stored order, when it is visible by default', () => {
+    const merged = mergeWithDefaults(before)
+    expect(merged.kpiOrder).toEqual([...before.kpiOrder, 'outstandingPayables'])
+    expect(merged.visibleKpis).toEqual([...before.visibleKpis, 'outstandingPayables'])
+  })
+
+  it('keeps it hidden once the user has hidden it', () => {
+    const hidden = { ...before, kpiOrder: [...before.kpiOrder, 'outstandingPayables'] }
+    const merged = mergeWithDefaults(hidden)
+    expect(merged.visibleKpis).toEqual(before.visibleKpis)
+    expect(merged.kpiOrder).toEqual(hidden.kpiOrder)
+  })
+
+  it('never lists an id twice', () => {
+    for (const merged of [mergeWithDefaults({}), mergeWithDefaults({ kpiOrder: before.kpiOrder })]) {
+      expect(new Set(merged.kpiOrder).size).toBe(merged.kpiOrder.length)
+      expect(new Set(merged.visibleKpis).size).toBe(merged.visibleKpis.length)
+    }
+    expect(mergeWithDefaults({})).toEqual(getDefaultPreferences())
+  })
+
+  it('leaves a complete stored layout as it was', () => {
+    const complete = { ...before, kpiOrder: [...before.kpiOrder, 'outstandingPayables'], showMonthlyTable: false }
+    expect(mergeWithDefaults(complete)).toEqual(complete)
+  })
+})
+
 describe('dimensionScopedPreferences', () => {
   it('keeps only the P&L figures a dimension filter narrows', () => {
     // kpi-report.ts filters the income statement, the months and the expense
