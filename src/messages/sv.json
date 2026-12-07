@@ -24437,5 +24437,23 @@
     "requests_reject": "Avslå",
     "requests_reject_confirm_title": "Avslå frånvaroanmälan?",
     "requests_reject_confirm_body": "Ingen frånvaro registreras. Anmälan sparas som avslagen och den anställda ser beslutet."
+  },
+  "inbox_unsaved": {
+    "headline": "{count, plural, =1 {1 underlag från e-post sparades inte} other {# underlag från e-post sparades inte}}",
+    "show": "Visa vilka",
+    "collapse": "Fäll ihop",
+    "dismiss": "Dölj",
+    "open": "Öppna",
+    "unnamed": "En fil",
+    "had": "{name} fanns redan.",
+    "had_booked": "{name} fanns redan och är bokförd.",
+    "had_booked_voucher": "{name} fanns redan och är bokförd på <link>{voucher}</link>.",
+    "had_supplier_invoice": "{name} fanns redan som <link>leverantörsfaktura</link>.",
+    "had_arkiv": "{name} fanns redan och ligger i <link>Dokument</link>.",
+    "had_arkiv_unlinked": "{name} fanns redan och ligger i Dokument.",
+    "had_inbox": "{name} fanns redan och ligger i Inkommande.",
+    "over_cap": "{count, plural, =1 {1 bilaga sparades inte: mejlet hade för många bilagor. Skicka den i ett nytt mejl.} other {# bilagor sparades inte: mejlet hade för många bilagor. Skicka dem i ett nytt mejl.}}",
+    "rate_limited": "{count, plural, =1 {Ett mejl med 1 underlag togs inte emot: inkorgen fick för många underlag på kort tid. Skicka det igen.} other {Ett mejl med # underlag togs inte emot: inkorgen fick för många underlag på kort tid. Skicka det igen.}}",
+    "fan_out_capped": "Ett mejl lästes inte här: det gick till för många inkorgar på en gång. Skicka det till den här adressen för sig."
   }
 }
