@@ -166,6 +166,8 @@ describe('inbox convert: reverse charge follows createSupplierInvoice', () => {
     enqueue({ data: 42 })
     enqueue({ data: { id: 'invoice-1', status: 'registered', registration_journal_entry_id: null } })
     enqueue({ data: [{ id: 'item-1', sort_order: 0 }], error: null })
+    // The item claimed for the invoice.
+    enqueue({ data: [{ id: 'item-1' }] })
 
     const outcome = await convertInboxItemToSupplierInvoice(ctx(supabase), 'item-1', body(), { emit: vi.fn() })
 

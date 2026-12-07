@@ -805,7 +805,8 @@ describe('POST /inbox-items/:id/convert', () => {
   it('201 registers the invoice, books the registration verifikat and marks the item converted', async () => {
     const client = makeClient({
       company_members: MEMBER,
-      invoice_inbox_items: [{ data: itemRow({ extracted_data: null }), error: null }, { data: null, error: null }],
+      // The item read, then claimed for the invoice.
+      invoice_inbox_items: [{ data: itemRow({ extracted_data: null }), error: null }, { data: [{ id: ITEM_ID }], error: null }],
       suppliers: { data: { id: SUPPLIER_ID, name: 'Clas Ohlson AB', supplier_type: 'swedish_business' }, error: null },
       rpc: { data: 118, error: null },
       supplier_invoices: [
@@ -860,7 +861,8 @@ describe('POST /inbox-items/:id/convert', () => {
   it('201 carries default_dimensions onto the invoice and each line\'s bag onto its item and the verifikat', async () => {
     const client = makeClient({
       company_members: MEMBER,
-      invoice_inbox_items: [{ data: itemRow({ extracted_data: null }), error: null }, { data: null, error: null }],
+      // The item read, then claimed for the invoice.
+      invoice_inbox_items: [{ data: itemRow({ extracted_data: null }), error: null }, { data: [{ id: ITEM_ID }], error: null }],
       suppliers: { data: { id: SUPPLIER_ID, name: 'Clas Ohlson AB', supplier_type: 'swedish_business' }, error: null },
       rpc: { data: 118, error: null },
       supplier_invoices: [
