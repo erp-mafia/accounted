@@ -150,12 +150,24 @@ describe('resolvePaymentReference', () => {
     expect(reference).toEqual({ type: 'ocr', value: VALID_OCR })
   })
 
-  it('falls back to the invoice number with a warning on an invalid OCR', () => {
+  // A factored invoice asks the payer to quote the factoring company's own
+  // reference, which has no OCR check digit: the receiver matches the payment
+  // by that text, not by the supplier's invoice number.
+  it('sends a reference that fails the OCR check as the message, with a warning', () => {
     const { reference, ocrInvalid } = resolvePaymentReference({
       payment_reference: '1234568',
       supplier_invoice_number: 'F-1001',
     })
-    expect(reference).toEqual({ type: 'invoice_number', value: 'F-1001' })
+    expect(reference).toEqual({ type: 'invoice_number', value: '1234568' })
+    expect(ocrInvalid).toBe(true)
+  })
+
+  it('sends a reference with letters and spaces as it is written, trimmed', () => {
+    const { reference, ocrInvalid } = resolvePaymentReference({
+      payment_reference: '  Ref 86-72 077  ',
+      supplier_invoice_number: 'F-1001',
+    })
+    expect(reference).toEqual({ type: 'invoice_number', value: 'Ref 86-72 077' })
     expect(ocrInvalid).toBe(true)
   })
 
@@ -178,11 +190,16 @@ describe('resolvePaymentReference', () => {
     expect(ocrInvalid).toBe(false)
   })
 
-  it('has no reference without a valid OCR and without a number, never an empty message', () => {
+  it('has no reference without a payment reference and without a number, never an empty message', () => {
     expect(resolvePaymentReference({ payment_reference: null, supplier_invoice_number: null }))
       .toEqual({ reference: null, ocrInvalid: false })
+    expect(resolvePaymentReference({ payment_reference: '   ', supplier_invoice_number: null }))
+      .toEqual({ reference: null, ocrInvalid: false })
+  })
+
+  it('pays a number-less invoice by a reference that fails the OCR check', () => {
     expect(resolvePaymentReference({ payment_reference: '1234568', supplier_invoice_number: null }))
-      .toEqual({ reference: null, ocrInvalid: true })
+      .toEqual({ reference: { type: 'invoice_number', value: '1234568' }, ocrInvalid: true })
   })
 
   // crm#1875: a 27-character invoice number went to the bankgiro as is, and the
@@ -196,10 +213,10 @@ describe('resolvePaymentReference', () => {
     expect([...reference!.value].length).toBeLessThanOrEqual(GIRO_MESSAGE_MAX)
   })
 
-  it('cuts the same way after an invalid OCR, and never leaves a trailing space', () => {
+  it('cuts a reference that fails the OCR check the same way, and never leaves a trailing space', () => {
     const { reference, ocrInvalid } = resolvePaymentReference({
-      payment_reference: '1234568',
-      supplier_invoice_number: '  Faktura 2026 nummer 0001 2345  ',
+      payment_reference: '  Faktura 2026 nummer 0001 2345  ',
+      supplier_invoice_number: 'F-1001',
     })
     expect(reference).toEqual({ type: 'invoice_number', value: 'Faktura 2026 nummer 0001' })
     expect(ocrInvalid).toBe(true)

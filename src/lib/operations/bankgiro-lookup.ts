@@ -58,7 +58,7 @@ export const creditorLookupInputSchema = z.object({
     .trim()
     .max(40)
     .optional()
-    .describe("The payment's free reference (the invoice number) when it has no OCR. Ignored when ocr is given."),
+    .describe("The payment's free reference, sent as a message, when it has no OCR. Ignored when ocr is given."),
 })
 
 export const creditorLookupOutputSchema = z.object({
