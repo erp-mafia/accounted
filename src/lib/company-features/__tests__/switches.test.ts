@@ -22,6 +22,7 @@ import { isCompanyQuestionsEnabled } from '@/lib/env/company-questions-switch'
 import { isInboxSupplierInvoiceProposalsEnabled } from '@/lib/env/inbox-supplier-invoice-proposals-switch'
 import { lossCarryforwardEnabledFor } from '@/lib/env/loss-carryforward-switch'
 import { isSalaryExtraRunsEnabled } from '@/lib/env/salary-extra-runs-switch'
+import { isSupplierPaymentAutoBookEnabled } from '@/lib/env/supplier-payment-auto-book-switch'
 import { arsredovisningSigningEnabledFor, signingEnabledFor } from '@/lib/env/signing-switch'
 import { stockCountEnabledFor } from '@/lib/env/stock-count-switch'
 import { isInkorgV2Enabled } from '@/lib/inkorg/flag'
@@ -91,6 +92,7 @@ const simple: Array<[CompanyFeatureKey, (companyId: string) => boolean]> = [
   ['open_payments_reading', (id) => bankFeedPilotAdmits(id) === 'yes'],
   ['collections_pilot', (id) => isPilotCompany(readCollectionsEnv(), id)],
   ['inbox_supplier_invoice_proposals', (id) => isInboxSupplierInvoiceProposalsEnabled(id)],
+  ['supplier_payment_auto_book', (id) => isSupplierPaymentAutoBookEnabled(id)],
 ]
 
 describe('a company switched on in company_features', () => {
