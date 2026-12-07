@@ -476,25 +476,28 @@ async function attachDocument(
     }
   }
   const movedFrom = asCopy ? [] : holders.map((holder) => holder.transactionId)
+  // With copy, the live verifikat that books the row however it is anchored,
+  // a samlingsverifikat's link or a payment included (anchoredOn). A row
+  // split over several verifikat has more than one: a document already on
+  // one of them stays on that one, never linked onto a second.
+  const bookedOn = anchoredOn ? ((docJournalEntryId && !heldByOtherVerifikat ? docJournalEntryId : null) ?? anchoredOn) : null
   // The verifikat the document joins on a booked row: the pin's, beside it,
-  // or the row's own booking. Null while the row is unbooked.
-  const joinsEntryId = besidePinOn ?? (tx.journal_entry_id as string | null) ?? null
-  // A copy goes onto the live verifikat that books the row, a
-  // samlingsverifikat's link or a payment included (anchoredOn): only a row
-  // nothing books gets one on no verifikat, to follow its booking.
-  const copyEntryId = asCopy ? (joinsEntryId ?? anchoredOn) : null
-  const periodEntryId = asCopy ? copyEntryId : joinsEntryId
+  // or the row's own booking (bookedOn with copy), for the copy and for the
+  // document itself alike. Null while the row is unbooked: a copy is then on
+  // no verifikat, to follow its booking.
+  const joinsEntryId = besidePinOn ?? (tx.journal_entry_id as string | null) ?? bookedOn ?? null
+  const copyEntryId = asCopy ? joinsEntryId : null
 
   if (options.dryRun) {
     // A verifikat in a closed or locked period takes no new underlag, so the
     // write can only refuse: the dry run (a staged attach, a v1 dry_run) asks
     // the period first and refuses the same way, nothing written.
     if (
-      periodEntryId &&
-      docJournalEntryId !== periodEntryId &&
-      (await lockedJournalEntryIds(supabase, companyId, [periodEntryId])).has(periodEntryId)
+      joinsEntryId &&
+      docJournalEntryId !== joinsEntryId &&
+      (await lockedJournalEntryIds(supabase, companyId, [joinsEntryId])).has(joinsEntryId)
     ) {
-      return lockedYearRefusal(periodEntryId)
+      return lockedYearRefusal(joinsEntryId)
     }
     // What the document says (the hints the pairing was chosen on), and who
     // else already holds it: one document backs one purchase.
@@ -560,8 +563,8 @@ async function attachDocument(
         // The row is booked and its pin is the verifikat's underlag: the pin
         // stays and this document is added to that verifikat beside it.
         adds_to_verifikat: besidePinOn != null,
-        transaction_booked: tx.journal_entry_id != null,
-        journal_entry_id: (tx.journal_entry_id as string | null) ?? null,
+        transaction_booked: ((tx.journal_entry_id as string | null) ?? bookedOn) != null,
+        journal_entry_id: (tx.journal_entry_id as string | null) ?? bookedOn ?? null,
         // The unbooked rows the document leaves when this is approved.
         moves_from_transaction_ids: movedFrom,
         // Held elsewhere: approval pins a byte-identical copy here instead.
@@ -630,8 +633,10 @@ async function attachDocument(
 
   // Booked transaction: the verifikat references its underlag at once. The
   // period-lock trigger raises on ANY journal_entry_id write, even a
-  // same-value rewrite, so an idempotent re-attach skips it.
-  const journalEntryId = (postUpdate.journal_entry_id as string | null) ?? null
+  // same-value rewrite, so an idempotent re-attach skips it. A row only
+  // bank_row_anchors books (read with copy) has no pointer: bookedOn is its
+  // verifikat, so the answer and the inbox item's completion name it too.
+  const journalEntryId = (postUpdate.journal_entry_id as string | null) ?? bookedOn ?? null
   if (journalEntryId && docJournalEntryId !== journalEntryId) {
     // The caller pinned this document to the bank row its verifikat books.
     const linkErr = await linkToBookedEntry(supabase, companyId, documentId, journalEntryId, { rule_id: 'bank_row_document_pin' })

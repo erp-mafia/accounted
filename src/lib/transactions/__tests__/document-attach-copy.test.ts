@@ -22,6 +22,7 @@ const DOC = '4f1c2b3a-4d5e-4f60-8a9b-0c1d2e3f4a5b'
 const COPY = '5e2a0000-0000-4000-8000-000000000009'
 const HELD_BY = 'b0b0b0b0-0000-4000-8000-000000000002'
 const ROW_ENTRY = 'd0d0d0d0-0000-4000-8000-000000000004'
+const SECOND_ENTRY = 'e0e0e0e0-0000-4000-8000-000000000005'
 const READING = { supplier: { name: 'Banken AB' }, totals: { total: 29, vatAmount: 0 } }
 
 type Chain = Array<{ method: string; args: unknown[] }>
@@ -56,6 +57,8 @@ function books(
     voucherEntry?: string
     /** A payment books the row: only bank_row_anchors names the verifikat, no pointer and no voucher link. */
     paymentEntry?: string
+    /** Every verifikat bank_row_anchors names for the row, first by id: a row split over several. */
+    anchorsOn?: string[]
     /** Pinning the copy to the row fails. */
     pinFails?: boolean
     /** The read of what books the row fails. */
@@ -111,8 +114,8 @@ function books(
     bank_row_anchors: (chain: Chain) => {
       if (eqArg(chain, 'transaction_id') === TX) {
         if (options.anchorsFail) return { data: null, error: { message: 'read failed' } }
-        const anchoredOn = options.voucherEntry ?? options.paymentEntry
-        return { data: anchoredOn ? [{ transaction_id: TX, journal_entry_id: anchoredOn }] : [] }
+        const anchoredOn = options.anchorsOn ?? [options.voucherEntry ?? options.paymentEntry].filter((entry): entry is string => entry != null)
+        return { data: anchoredOn.map((entry) => ({ transaction_id: TX, journal_entry_id: entry })) }
       }
       return { data: options.bookedHolder ? [{ transaction_id: OTHER, journal_entry_id: HELD_BY }] : [] }
     },
@@ -211,9 +214,40 @@ describe('attachDocumentToTransaction with copy', () => {
     const { supabase, findCalls } = books({ docEntry: ROW_ENTRY, paymentEntry: ROW_ENTRY })
     const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
 
-    expect(result).toMatchObject({ ok: true, data: { document_id: DOC, copy_of_document_id: null } })
+    // The answer names the verifikat the payment books the row on, not null.
+    expect(result).toMatchObject({ ok: true, data: { document_id: DOC, copy_of_document_id: null, journal_entry_id: ROW_ENTRY } })
     expect(archive.link).not.toHaveBeenCalled()
     expect(findCalls('transactions', 'update')).toEqual([[{ document_id: DOC }]])
+    // Already that verifikat's underlag: no same-value rewrite of its link.
+    expect(findCalls('document_attachments', 'update')).toEqual([])
+
+    const { supabase: dry } = books({ docEntry: ROW_ENTRY, paymentEntry: ROW_ENTRY })
+    const preview = await attachDocumentToTransaction(ctxOf(dry), TX, DOC, { copy: true, dryRun: true })
+    expect(preview).toMatchObject({ ok: true, dryRun: true, preview: { transaction_booked: true, journal_entry_id: ROW_ENTRY } })
+  })
+
+  it('keeps a document on the verifikat it is already on when the row is split over several', async () => {
+    // The row is booked on two verifikat; the document is the second one's
+    // underlag. It is the row's own there and is never linked onto the first.
+    const { supabase, findCalls } = books({ docEntry: SECOND_ENTRY, voucherEntry: SECOND_ENTRY, anchorsOn: [ROW_ENTRY, SECOND_ENTRY] })
+    const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
+
+    expect(result).toMatchObject({ ok: true, data: { document_id: DOC, copy_of_document_id: null, journal_entry_id: SECOND_ENTRY } })
+    expect(findCalls('document_attachments', 'update')).toEqual([])
+  })
+
+  it('links a document nothing holds onto the verifikat a payment books the row on, or previews the locked period', async () => {
+    const { supabase, findCalls } = books({ paymentEntry: ROW_ENTRY })
+    const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
+
+    expect(result).toMatchObject({ ok: true, data: { document_id: DOC, copy_of_document_id: null, journal_entry_id: ROW_ENTRY } })
+    expect(archive.copy).not.toHaveBeenCalled()
+    expect(findCalls('document_attachments', 'update')).toContainEqual([expect.objectContaining({ journal_entry_id: ROW_ENTRY })])
+
+    const { supabase: locked, findCalls: lockedCalls } = books({ paymentEntry: ROW_ENTRY, locked: true })
+    const preview = await attachDocumentToTransaction(ctxOf(locked), TX, DOC, { copy: true, dryRun: true })
+    expect(preview).toMatchObject({ ok: false, code: 'PERIOD_LOCKED', details: { journal_entry_id: ROW_ENTRY } })
+    expect(lockedCalls('transactions', 'update')).toEqual([])
   })
 
   it('reads what books the row in a fixed order, so a retry picks the same verifikat', async () => {
