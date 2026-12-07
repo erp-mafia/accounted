@@ -9968,6 +9968,18 @@
     "bank_entered_aria": "Mark as entered at the bank",
     "bank_entered_failed_title": "Could not save the mark"
   },
+  "supplier_invoice_booking_lines": {
+    "title": "Posting",
+    "booked_on": "Booked on",
+    "reversed": "Reversed by a storno: the verifikat no longer books the invoice.",
+    "preview_caption": "Preview: this is how it will be booked, dated <d>{date}</d>.",
+    "preview_unbalanced": "The lines do not balance, so booking will be refused. Correct the invoice rows first.",
+    "preview_accruals": "The accrual schedule is set up when the invoice is booked.",
+    "load_failed": "The posting could not be read right now.",
+    "waiting_in_inbox": "Waiting in Incoming, where its posting is proposed before it is booked.",
+    "open_in_inbox": "Open in Incoming",
+    "open_invoice": "Open the supplier invoice"
+  },
   "supplier_detail": {
     "back": "Back to suppliers",
     "viewer_disabled_tooltip": "You only have read access in this company",

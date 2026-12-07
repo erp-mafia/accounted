@@ -58,6 +58,7 @@ import TemplatePicker from '@/components/transactions/TemplatePicker'
 import { DocumentViewButton } from '@/components/bookkeeping/DocumentViewButton'
 import JournalEntryAttachments from '@/components/bookkeeping/JournalEntryAttachments'
 import { AccrualLineInfo, useInvoiceAccrualSchedules } from '@/components/bookkeeping/AccrualLineInfo'
+import { SupplierInvoiceBookingLines, bookingLinesVersion } from '@/components/supplier-invoices/BookingLines'
 import { useCompanySettings } from '@/components/settings/useSettings'
 import useSWR from 'swr'
 import { StageSteps } from '@/components/supplier-invoices/StageSteps'
@@ -1524,6 +1525,12 @@ export default function SupplierInvoiceDetailPage() {
                 <span className="text-muted-foreground">{t('no_registration_voucher')}</span>
               )}
             </DefRow>
+            {/* The kontering, for every invoice: as posted (the registration
+                verifikat, or under kontantmetoden the payment's), what Bokför
+                above will post (its own dry run), or why nothing books now. */}
+            <div className="pb-2 pt-1">
+              <SupplierInvoiceBookingLines supplierInvoiceId={invoice.id} version={bookingLinesVersion(invoice)} />
+            </div>
             {invoice.payment_journal_entry_id && (
               <DefRow label={t('payment_voucher')}>
                 <Link href={`/bookkeeping/${invoice.payment_journal_entry_id}`} className="hover:underline">
