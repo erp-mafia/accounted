@@ -106,10 +106,11 @@ function readCiphertext(ciphertext: string): string | null {
 /**
  * The VIES columns for an EU business's VAT number, resolved before the write
  * so the stored row never shows a stale verdict. Best effort: a VIES error
- * leaves the number unverified, never fails the save.
+ * leaves the number unverified, never fails the save. Also used by Skapa
+ * faktura from a webshop order, for the customer it creates.
  */
-async function viesColumns(
-  ctx: OperationContext,
+export async function viesColumns(
+  ctx: Pick<OperationContext, 'log'>,
   vatNumber: string,
   previousVatNumber: string | null,
 ): Promise<{ vat_number_validated: boolean; vat_number_validated_at: string | null } | null> {

@@ -11,6 +11,9 @@ import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structure
 import { escapeLikePattern } from '@/lib/supabase/like-pattern'
 import { EU_COUNTRIES } from '@/lib/vat/eu-countries'
 import { normalizeCountryCode } from '@/lib/vat/country-codes'
+import { viesColumns } from '@/lib/customers/customer-commands'
+import { isNotVatRegistered, readVatRegistration } from '@/lib/bookkeeping/vat-registration'
+import { orderBuyerVatNumber, orderEuGoodsDestination } from '@/lib/webshop-orders/invoice-buyer-vat'
 import type { Currency, Customer, CustomerType, Invoice, WebshopOrder } from '@/types'
 import { todayIsoStockholm, invoiceDueDate } from '@/lib/dates/iso'
 import { consumerInvoiceTerms } from '@/lib/invoices/consumer-credit'
@@ -159,6 +162,9 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     // best-effort scraped data and is deliberately NOT written to a customer
     // the user did not review; the dialog shows it as a review hint.
     let customer: Customer | null = null
+    // Where the goods go, stated on the draft when the customer created
+    // below gets the buyer's VIES-confirmed VAT number (orderEuGoodsDestination).
+    let deliveryCountry: string | null = null
     if (customer_id) {
       const { data } = await supabase
         .from('customers')
@@ -207,18 +213,35 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
         // review hint.
         const defaultPaymentTerms = await resolveDefaultPaymentTerms(supabase, companyId, undefined)
         const customerCountry = customerCountryOf(order)
+        const customerType = customerTypeFromOrder(billingCompany, order)
+        // The billing country the type above was classified from; without
+        // it the column default SE would contradict an EU or non-EU type
+        // and the customer card could not be saved without a country pick.
+        const country = normalizeCountryCode(customerCountry)
+          ?? (customerCountry ? customerCountry.toUpperCase() : 'SE')
+        // The buyer's VAT number from the checkout goes on the card only when
+        // VIES confirms it, and then the draft states where the goods go, so
+        // the invoice rules decide between an unionsintern varuleverans and
+        // Swedish VAT. A number VIES rejects or cannot check, and a seller
+        // outside the VAT register, leave the card as before; the dialog
+        // shows the number for the user to check.
+        const candidate = orderBuyerVatNumber(order, customerType, country)
+        const sellerRegistered = candidate
+          ? !isNotVatRegistered(await readVatRegistration(supabase, companyId))
+          : false
+        const vies = candidate && sellerRegistered ? await viesColumns({ log }, candidate, null) : null
+        const vatNumber = vies?.vat_number_validated === true ? candidate : null
         const { data: created, error: createError } = await supabase
           .from('customers')
           .insert({
             company_id: companyId,
             user_id: user.id,
             name,
-            customer_type: customerTypeFromOrder(billingCompany, order),
-            // The billing country the type above was classified from; without
-            // it the column default SE would contradict an EU or non-EU type
-            // and the customer card could not be saved without a country pick.
-            country: normalizeCountryCode(customerCountry)
-              ?? (customerCountry ? customerCountry.toUpperCase() : 'SE'),
+            customer_type: customerType,
+            country,
+            vat_number: vatNumber,
+            vat_number_validated: vatNumber !== null,
+            vat_number_validated_at: vatNumber ? (vies?.vat_number_validated_at ?? null) : null,
             contact_person: billingCompany ? billingName : null,
             email: billingEmail,
             // The billing address the store sent with the order (WooCommerce
@@ -241,6 +264,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
           })
         }
         customer = created
+        if (vatNumber) deliveryCountry = orderEuGoodsDestination(order)
         try {
           await eventBus.emit({
             type: 'customer.created',
@@ -322,6 +346,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       // The card's Märkning (crm#1477).
       invoice_marking: customerInvoiceMarking(customer) ?? undefined,
       notes: `Webshoporder ${order.order_number} (${order.store_label || order.store_scope})`,
+      ...(deliveryCountry ? { delivery_country: deliveryCountry } : {}),
       items,
     }
 

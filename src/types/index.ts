@@ -5146,6 +5146,13 @@ export interface WebshopOrder {
   customer_postal_code: string | null
   customer_city: string | null
   /**
+   * The buyer's EU VAT number from the store's checkout, on WooCommerce order
+   * rows (null on the other platforms' rows, on refund rows and on rows
+   * synced before it was stored). A customer that the create-invoice route
+   * creates from the order gets it when VIES confirms it (orderBuyerVatNumber).
+   */
+  customer_vat_number: string | null
+  /**
    * Shopify: true when the store reported that no line of the order needs
    * shipping (digital products, services), on the order row and its refund
    * rows. The country rules then book a sale abroad as services

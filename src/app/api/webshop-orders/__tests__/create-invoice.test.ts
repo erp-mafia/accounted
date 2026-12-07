@@ -34,6 +34,12 @@ vi.mock('@/lib/invoices/build-invoice-write', () => ({
   buildInvoiceWriteData: (...args: unknown[]) => mockBuildInvoiceWriteData(...args),
 }))
 
+const mockValidateVatNumber = vi.fn()
+vi.mock('@/lib/vat/vies-client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/vat/vies-client')>()),
+  validateVatNumber: (...args: unknown[]) => mockValidateVatNumber(...args),
+}))
+
 import { POST } from '../[id]/create-invoice/route'
 
 function makeOrderRow(overrides: Record<string, unknown> = {}) {
@@ -821,6 +827,167 @@ describe('POST /api/webshop-orders/[id]/create-invoice: the billing address', ()
         customer: expect.objectContaining({ id: CHOSEN_ID, address_line1: 'Gamla vägen 5', city: 'Lund' }),
       }),
     )
+  })
+})
+
+/**
+ * The VAT number the buyer gave at the store's checkout goes onto an EU
+ * business customer the route creates once VIES confirms it, and the draft
+ * then states where the goods go (delivery_country), so the invoice rules
+ * make it an unionsintern varuleverans, or Swedish VAT for goods that stay in
+ * Sweden, never the customer card's services rule. A number VIES rejects or
+ * cannot check, a seller outside the VAT register, an order without an EU
+ * destination, any other customer, and a customer matched or chosen get
+ * nothing from it.
+ */
+describe("POST /api/webshop-orders/[id]/create-invoice: the buyer's VAT number", () => {
+  const germanRow = (overrides: Record<string, unknown> = {}) =>
+    makeOrderRow({
+      platform: 'woocommerce',
+      customer_company: 'Beispiel GmbH',
+      customer_orgnr: null,
+      customer_country: 'DE',
+      customer_country_taxed: true,
+      customer_address_country: 'DE',
+      customer_vat_number: 'DE123456789',
+      vat_breakdown: [{ rate: 0, net: 500, tax: 0 }],
+      line_items: [{ name: 'Produkt A', quantity: 2, total: 500, total_tax: 0, vat_rate: 0 }],
+      total_tax: 0,
+      ...overrides,
+    })
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    reset()
+    eventBus.clear()
+    requireAuthMock.mockResolvedValue({ user: { id: 'user-1', email: 'test@test.se' }, supabase: mockSupabase })
+    requireWriteMock.mockResolvedValue({ ok: true })
+    mockBuildInvoiceWriteData.mockResolvedValue(okBuild)
+    mockValidateVatNumber.mockResolvedValue({ valid: true, country_code: 'DE', vat_number: 'DE123456789' })
+  })
+
+  /** A new customer; `vatRegistered` queues the seller's VAT registration read, made only for a candidate number. */
+  function enqueueNewCustomer(row: Record<string, unknown>, vatRegistered?: boolean) {
+    enqueue({ data: row }) // order fetch
+    enqueue({ data: null }) // email match: none
+    enqueue({ data: null }) // the company default for the new card
+    if (vatRegistered !== undefined) enqueue({ data: { vat_registered: vatRegistered } }) // company_settings
+    enqueue({ data: { id: 'cust-new', name: 'Beispiel GmbH', customer_type: 'eu_business', default_payment_terms: 30 } }) // customers insert
+    enqueue({ data: { id: 'inv-1', status: 'draft', invoice_number: null } }) // invoices insert
+    enqueue({ data: null }) // invoice_items insert
+    enqueue({ data: [{ id: 'order-1' }] }) // order link-back matched
+  }
+
+  const builtInput = () => (mockBuildInvoiceWriteData.mock.calls[0][0] as { input: Record<string, unknown> }).input
+
+  it('puts a number VIES confirms on the EU business it creates and states where the goods go', async () => {
+    enqueueNewCustomer(germanRow(), true)
+
+    expect((await parseJsonResponse(await postCreate())).status).toBe(200)
+    expect(mockValidateVatNumber).toHaveBeenCalledWith('DE123456789')
+    const inserted = findCall('customers', 'insert')![0] as Record<string, unknown>
+    expect(inserted).toMatchObject({
+      customer_type: 'eu_business',
+      country: 'DE',
+      vat_number: 'DE123456789',
+      vat_number_validated: true,
+    })
+    expect(typeof inserted.vat_number_validated_at).toBe('string')
+    expect(builtInput().delivery_country).toBe('DE')
+  })
+
+  it('states Sweden for goods shipped here, so the draft carries Swedish VAT', async () => {
+    enqueueNewCustomer(germanRow({ customer_country: 'SE' }), true)
+
+    expect((await parseJsonResponse(await postCreate())).status).toBe(200)
+    expect(findCall('customers', 'insert')![0]).toMatchObject({ country: 'DE', vat_number: 'DE123456789' })
+    expect(builtInput().delivery_country).toBe('SE')
+  })
+
+  it.each([
+    ['VIES gives no verdict', { valid: false, unavailable: true, country_code: 'DE', vat_number: 'DE123456789' }],
+    ['VIES does not know it', { valid: false, country_code: 'DE', vat_number: 'DE123456789' }],
+  ])('leaves the number off when %s', async (_label, verdict) => {
+    mockValidateVatNumber.mockResolvedValue(verdict)
+    enqueueNewCustomer(germanRow(), true)
+
+    expect((await parseJsonResponse(await postCreate())).status).toBe(200)
+    expect(findCall('customers', 'insert')![0]).toMatchObject({
+      vat_number: null,
+      vat_number_validated: false,
+      vat_number_validated_at: null,
+    })
+    expect(builtInput()).not.toHaveProperty('delivery_country')
+  })
+
+  it('leaves it off for a seller outside the VAT register, without asking VIES', async () => {
+    enqueueNewCustomer(germanRow(), false)
+
+    expect((await parseJsonResponse(await postCreate())).status).toBe(200)
+    expect(mockValidateVatNumber).not.toHaveBeenCalled()
+    expect(findCall('customers', 'insert')![0]).toMatchObject({ vat_number: null, vat_number_validated: false })
+    expect(builtInput()).not.toHaveProperty('delivery_country')
+  })
+
+  it.each([
+    ['a local pickup (no destination)', { customer_country: null }],
+    ['a row synced before the destination was read', { customer_country_taxed: false }],
+    ['goods leaving the EU', { customer_country: 'NO' }],
+  ])('leaves it off for %s', async (_label, overrides) => {
+    enqueueNewCustomer(germanRow(overrides))
+
+    expect((await parseJsonResponse(await postCreate())).status).toBe(200)
+    expect(mockValidateVatNumber).not.toHaveBeenCalled()
+    expect(findCall('customers', 'insert')![0]).toMatchObject({ customer_type: 'eu_business', vat_number: null })
+    expect(builtInput()).not.toHaveProperty('delivery_country')
+  })
+
+  it("leaves it off when its prefix does not name the customer's country", async () => {
+    enqueueNewCustomer(germanRow({ customer_address_country: 'DK', customer_country: 'DK' }))
+
+    expect((await parseJsonResponse(await postCreate())).status).toBe(200)
+    expect(mockValidateVatNumber).not.toHaveBeenCalled()
+    expect(findCall('customers', 'insert')![0]).toMatchObject({
+      customer_type: 'eu_business',
+      country: 'DK',
+      vat_number: null,
+      vat_number_validated: false,
+    })
+  })
+
+  it('leaves it off a Swedish business', async () => {
+    enqueueNewCustomer(
+      germanRow({ customer_address_country: 'SE', customer_country: 'SE', customer_vat_number: 'SE556677889901' }),
+    )
+
+    expect((await parseJsonResponse(await postCreate())).status).toBe(200)
+    expect(mockValidateVatNumber).not.toHaveBeenCalled()
+    expect(findCall('customers', 'insert')![0]).toMatchObject({
+      customer_type: 'swedish_business',
+      vat_number: null,
+    })
+  })
+
+  it('leaves it off a private customer (no company on the order)', async () => {
+    enqueueNewCustomer(germanRow({ customer_company: null }))
+
+    expect((await parseJsonResponse(await postCreate())).status).toBe(200)
+    expect(mockValidateVatNumber).not.toHaveBeenCalled()
+    expect(findCall('customers', 'insert')![0]).toMatchObject({ customer_type: 'individual', vat_number: null })
+  })
+
+  it('leaves a customer matched by email as it is, and states nothing on the draft', async () => {
+    enqueue({ data: germanRow() }) // order fetch
+    enqueue({ data: { id: 'cust-1', name: 'Beispiel GmbH', email: 'kund@example.se', customer_type: 'eu_business', vat_number: null, default_payment_terms: 30 } }) // email match
+    enqueue({ data: { id: 'inv-1', status: 'draft', invoice_number: null } }) // invoices insert
+    enqueue({ data: null }) // invoice_items insert
+    enqueue({ data: [{ id: 'order-1' }] }) // order link-back matched
+
+    expect((await parseJsonResponse(await postCreate())).status).toBe(200)
+    expect(mockValidateVatNumber).not.toHaveBeenCalled()
+    expect(findCall('customers', 'insert')).toBeUndefined()
+    expect(findCall('customers', 'update')).toBeUndefined()
+    expect(builtInput()).not.toHaveProperty('delivery_country')
   })
 })
 

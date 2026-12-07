@@ -12782,6 +12782,7 @@
     "invoice_customer_required": "Ange kundens namn eller företag.",
     "invoice_customer_email_invalid": "Ange en giltig e-postadress.",
     "invoice_orgnr_hint": "Org.nr från butiken: {orgnr}. Kontrollera innan fakturan skickas.",
+    "invoice_vat_number_hint": "Momsnummer från butiken: {vatNumber}. Kontrollera innan fakturan skickas.",
     "invoice_col_item": "Rad",
     "invoice_col_amount": "Belopp",
     "invoice_total": "Totalt",

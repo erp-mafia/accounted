@@ -12782,6 +12782,7 @@
     "invoice_customer_required": "Enter the customer's name or company.",
     "invoice_customer_email_invalid": "Enter a valid email address.",
     "invoice_orgnr_hint": "Org. no. from the store: {orgnr}. Verify before sending the invoice.",
+    "invoice_vat_number_hint": "VAT no. from the store: {vatNumber}. Verify before sending the invoice.",
     "invoice_col_item": "Line",
     "invoice_col_amount": "Amount",
     "invoice_total": "Total",

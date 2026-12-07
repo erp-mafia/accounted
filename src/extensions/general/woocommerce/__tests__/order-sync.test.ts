@@ -25,6 +25,7 @@ import {
   buildRefundVatBreakdown,
   buildVatBreakdown,
   extractOrgnr,
+  extractVatNumber,
   mapOrderToWebshopRow,
   mapRefundToWebshopRow,
   orderImports,
@@ -527,6 +528,19 @@ describe('mapOrderToWebshopRow', () => {
     })
   })
 
+  it("captures the buyer's VAT number from the order meta, off refund rows", () => {
+    const order = makeOrder({ meta_data: [{ key: '_billing_vat_number', value: 'DE123456789' }] })
+    expect(mapOrderToWebshopRow(connection, 's', order)[0].customer_vat_number).toBe('DE123456789')
+    expect(mapOrderToWebshopRow(connection, 's', makeOrder())[0].customer_vat_number).toBeNull()
+    const [refundRow] = mapRefundToWebshopRow(connection, 's', order, {
+      id: 78,
+      amount: '250.00',
+      reason: 'Retur',
+      date_created_gmt: '2026-08-03T10:00:00',
+    })
+    expect(refundRow.customer_vat_number).toBeUndefined()
+  })
+
   it('keeps the billing address off refund rows: a refund never becomes an invoice', () => {
     const [refundRow] = mapRefundToWebshopRow(
       connection,
@@ -833,6 +847,59 @@ describe('extractOrgnr', () => {
   it('returns null when nothing matches', () => {
     expect(extractOrgnr(makeOrder())).toBeNull()
     expect(extractOrgnr(makeOrder({ billing: undefined, meta_data: undefined }))).toBeNull()
+  })
+})
+
+describe('extractVatNumber', () => {
+  const withMeta = (meta: Array<{ key: string; value: unknown }>) => makeOrder({ meta_data: meta })
+
+  it('reads _billing_vat_number, the key the EU VAT plugins write', () => {
+    expect(extractVatNumber(withMeta([{ key: '_billing_vat_number', value: 'DE123456789' }]))).toBe('DE123456789')
+  })
+
+  it('reads the other plugin keys', () => {
+    for (const key of ['_vat_number', 'vat_number', '_billing_vat_id', 'billing_vat_id', '_billing_eu_vat_number', 'VAT Number', 'billing_vat_no', '_billing_vat']) {
+      expect(extractVatNumber(withMeta([{ key, value: 'FR12345678901' }]))).toBe('FR12345678901')
+    }
+  })
+
+  it('compacts the value and writes a Greek number with the VIES prefix', () => {
+    expect(extractVatNumber(withMeta([{ key: '_billing_vat_number', value: ' de 123.456-789 ' }]))).toBe('DE123456789')
+    expect(extractVatNumber(withMeta([{ key: '_billing_vat_number', value: 'GR123456789' }]))).toBe('EL123456789')
+  })
+
+  it("skips a value that is not an EU member state's VAT number", () => {
+    for (const value of ['123456789', 'DE12345', 'NO123456789MVA', 'GB123456789', 'yes', '']) {
+      expect(extractVatNumber(withMeta([{ key: '_billing_vat_number', value }]))).toBeNull()
+    }
+    expect(extractVatNumber(withMeta([{ key: '_billing_vat_number', value: 123456789 }]))).toBeNull()
+  })
+
+  it('skips keys that only mention VAT: an exemption flag, a validation result', () => {
+    expect(
+      extractVatNumber(
+        withMeta([
+          { key: 'is_vat_exempt', value: 'DE123456789' },
+          { key: '_vat_number_is_valid', value: 'DE123456789' },
+          { key: '_billing_vat_number_validated', value: 'DE123456789' },
+          { key: '_vat_country', value: 'DE123456789' },
+          { key: '_shipping_vat_id', value: 'DE123456789' },
+          { key: 'vat', value: 'DE123456789' },
+        ]),
+      ),
+    ).toBeNull()
+  })
+
+  it('takes the first well-formed number and returns null without meta', () => {
+    expect(
+      extractVatNumber(
+        withMeta([
+          { key: '_billing_vat_number', value: 'nope' },
+          { key: '_vat_number', value: 'AT U12345678' },
+        ]),
+      ),
+    ).toBe('ATU12345678')
+    expect(extractVatNumber(makeOrder({ meta_data: undefined }))).toBeNull()
   })
 })
 

@@ -736,13 +736,14 @@ function OrderRow({
         </td>
       )}
       {/* One-line rows (design convention 4): the full beställningsuppgifter
-          (kontaktperson, orgnr, e-post) live in the native tooltip. */}
+          (kontaktperson, orgnr, momsnummer, e-post) live in the native tooltip. */}
       <td
         className={cn(TD_CLASS, 'max-w-[220px] truncate')}
         title={
           [
             order.customer_company ? order.customer_name : null,
             order.customer_orgnr,
+            order.customer_vat_number,
             order.customer_email,
           ]
             .filter(Boolean)
