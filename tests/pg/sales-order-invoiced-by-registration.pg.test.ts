@@ -212,36 +212,115 @@ describe('a registration linked to a kundorder', () => {
     }
   })
 
-  it('leaves the order open when its two registrations are credited at the same time', async () => {
-    const s = await seedOrder('confirmed', [5])
-    const first = await insertLinkedInvoice(s)
-    const second = await insertLinkedInvoice(s)
-    expect(await statusOf(s.orderId)).toBe('completed')
+  for (const [change, statement] of [
+    ['credited', `UPDATE public.invoices SET status = 'credited' WHERE id = $1`],
+    ['unlinked', `UPDATE public.invoices SET sales_order_id = NULL WHERE id = $1`],
+  ] as const) {
+    it(`leaves the order open when its two registrations are ${change} at the same time`, async () => {
+      const s = await seedOrder('confirmed', [5])
+      const first = await insertLinkedInvoice(s)
+      const second = await insertLinkedInvoice(s)
+      expect(await statusOf(s.orderId)).toBe('completed')
 
-    const a = await getClient()
-    const b = await getClient()
+      const a = await getClient()
+      const b = await getClient()
+      let waiting: Promise<unknown> | undefined
+      try {
+        const { rows } = await b.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
+        await a.query('BEGIN')
+        await b.query('BEGIN')
+        await a.query(statement, [first])
+        waiting = b.query(statement, [second])
+        // b waits on the order row a holds. Without that, each refresh would
+        // still count the other's registration and the order stay completed.
+        expect(await waitsOnLock(rows[0]!.pid)).toBe(true)
+        await a.query('COMMIT')
+        await waiting
+        await b.query('COMMIT')
+      } finally {
+        await a.query('ROLLBACK').catch(() => undefined)
+        await waiting?.catch(() => undefined)
+        await b.query('ROLLBACK').catch(() => undefined)
+        a.release()
+        b.release()
+      }
+
+      expect(await statusOf(s.orderId)).toBe('confirmed')
+    })
+  }
+
+  it('takes the two orders of a moved link in id order, so moves the opposite way wait instead of deadlocking', async () => {
+    const s = await seedOrder('confirmed', [5])
+    const other = await insertOrder(s.companyId, s.userId, s.customerId, 'confirmed')
+    await insertOrderItem(s.companyId, other, 0, 1)
+    const [low, high] = [s.orderId, other].sort() as [string, string]
+    const invoiceId = await insertLinkedInvoice(s, { salesOrderId: low })
+    expect(await statusOf(low)).toBe('completed')
+
+    const holder = await getClient()
+    const mover = await getClient()
     let waiting: Promise<unknown> | undefined
     try {
-      const { rows } = await b.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
-      await a.query('BEGIN')
-      await b.query('BEGIN')
-      await a.query(`UPDATE public.invoices SET status = 'credited' WHERE id = $1`, [first])
-      waiting = b.query(`UPDATE public.invoices SET status = 'credited' WHERE id = $1`, [second])
-      // b waits on the order row a holds. Without that, each refresh would
-      // still count the other's registration and the order stay completed.
+      const { rows } = await mover.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
+      await holder.query('BEGIN')
+      await holder.query(`SELECT 1 FROM public.sales_orders WHERE id = $1 FOR NO KEY UPDATE`, [high])
+      await mover.query('BEGIN')
+      // The link moves to the higher order and leaves the lower one: the
+      // mover takes the lower order first, then waits for the higher.
+      waiting = mover.query(`UPDATE public.invoices SET sales_order_id = $2 WHERE id = $1`, [invoiceId, high])
       expect(await waitsOnLock(rows[0]!.pid)).toBe(true)
-      await a.query('COMMIT')
+      await expect(
+        getPool().query(`SELECT 1 FROM public.sales_orders WHERE id = $1 FOR NO KEY UPDATE NOWAIT`, [low]),
+      ).rejects.toThrow(/could not obtain lock/)
+      await holder.query('COMMIT')
       await waiting
-      await b.query('COMMIT')
+      await mover.query('COMMIT')
     } finally {
-      await a.query('ROLLBACK').catch(() => undefined)
+      await holder.query('ROLLBACK').catch(() => undefined)
       await waiting?.catch(() => undefined)
-      await b.query('ROLLBACK').catch(() => undefined)
-      a.release()
-      b.release()
+      await mover.query('ROLLBACK').catch(() => undefined)
+      holder.release()
+      mover.release()
     }
 
-    expect(await statusOf(s.orderId)).toBe('confirmed')
+    expect(await statusOf(low)).toBe('confirmed')
+    expect(await statusOf(high)).toBe('completed')
+  })
+
+  it('takes the two orders of a re-linked invoice line in id order', async () => {
+    const s = await seedOrder('confirmed', [5])
+    const other = await insertOrder(s.companyId, s.userId, s.customerId, 'confirmed')
+    const otherItem = await insertOrderItem(s.companyId, other, 0, 5)
+    const itemOf = { [s.orderId]: s.itemIds[0]!, [other]: otherItem }
+    const [low, high] = [s.orderId, other].sort() as [string, string]
+    const draft = await insertLinkedInvoice(s, { status: 'draft', journalEntryId: null, salesOrderId: null })
+    const lineId = await insertInvoiceItem(draft, 2, itemOf[low]!)
+
+    const holder = await getClient()
+    const mover = await getClient()
+    let waiting: Promise<unknown> | undefined
+    try {
+      const { rows } = await mover.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
+      await holder.query('BEGIN')
+      await holder.query(`SELECT 1 FROM public.sales_orders WHERE id = $1 FOR NO KEY UPDATE`, [high])
+      await mover.query('BEGIN')
+      waiting = mover.query(`UPDATE public.invoice_items SET sales_order_item_id = $2 WHERE id = $1`, [lineId, itemOf[high]])
+      expect(await waitsOnLock(rows[0]!.pid)).toBe(true)
+      await expect(
+        getPool().query(`SELECT 1 FROM public.sales_orders WHERE id = $1 FOR NO KEY UPDATE NOWAIT`, [low]),
+      ).rejects.toThrow(/could not obtain lock/)
+      await holder.query('COMMIT')
+      await waiting
+      await mover.query('COMMIT')
+    } finally {
+      await holder.query('ROLLBACK').catch(() => undefined)
+      await waiting?.catch(() => undefined)
+      await mover.query('ROLLBACK').catch(() => undefined)
+      holder.release()
+      mover.release()
+    }
+
+    expect(await invoiced(high)).toEqual([2])
   })
 
   it('stops invoicing the order when it gets a line, and invoices it again when the line goes', async () => {

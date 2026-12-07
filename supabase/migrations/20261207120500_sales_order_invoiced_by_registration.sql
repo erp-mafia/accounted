@@ -39,13 +39,17 @@
 --   * sales_order_completion_from_invoice_items: a line added to or removed
 --     from an issued invoice also refreshes the order its header points at.
 --     The first line ends a registration and the loss of the last makes one.
+--     The orders a line touches are refreshed in id order, so two writes
+--     that touch the same orders take them in the same order and wait,
+--     where they could deadlock now that a refresh holds its order.
 --   * invoices_sales_order_company_fkey: new, the header link stays inside
 --     one company, as sales_order_items_order_company_fkey (20260902180000)
 --     does for order lines.
 --   * sales_order_completion_from_invoice_link: new trigger on invoices.
 --     Linking, moving, unlinking, booking, crediting, cancelling or deleting
---     refreshes the order; the status trigger finds orders through line
---     links only, and a registration has none.
+--     refreshes the order, and a moved link both orders in id order; the
+--     status trigger finds orders through line links only, and a
+--     registration has none.
 
 -- =============================================================================
 -- 1. The rule
@@ -285,31 +289,29 @@ SECURITY DEFINER
 SET search_path = ''
 AS $function$
 DECLARE
-  v_item uuid;
   v_order uuid;
 BEGIN
-  v_item := COALESCE(NEW.sales_order_item_id, OLD.sales_order_item_id);
-  IF v_item IS NOT NULL THEN
-    SELECT sales_order_id INTO v_order FROM public.sales_order_items WHERE id = v_item;
-    PERFORM public.refresh_sales_order_completion(v_order);
-    -- A re-link from one order line to another refreshes both orders.
-    IF TG_OP = 'UPDATE' AND NEW.sales_order_item_id IS DISTINCT FROM OLD.sales_order_item_id
-       AND OLD.sales_order_item_id IS NOT NULL THEN
-      SELECT sales_order_id INTO v_order FROM public.sales_order_items WHERE id = OLD.sales_order_item_id;
-      PERFORM public.refresh_sales_order_completion(v_order);
-    END IF;
-  END IF;
-
-  -- An issued invoice that points at an order by its header is a
-  -- registration only while it has no lines, so a line added to it or
-  -- removed from it refreshes that order too. A draft is never one.
-  IF TG_OP <> 'UPDATE' OR NEW.invoice_id IS DISTINCT FROM OLD.invoice_id THEN
-    PERFORM public.refresh_sales_order_completion(i.sales_order_id)
+  -- Every order the line touches: through its order line (both, on a
+  -- re-link from one order line to another) and, as it comes onto or leaves
+  -- an issued invoice, through that invoice's header. An issued invoice that
+  -- points at an order by its header is a registration only while it has no
+  -- lines; a draft is never one. In id order, so two writes touching the
+  -- same orders take them in the same order.
+  FOR v_order IN
+    SELECT soi.sales_order_id
+    FROM public.sales_order_items soi
+    WHERE soi.id IN (NEW.sales_order_item_id, OLD.sales_order_item_id)
+    UNION
+    SELECT i.sales_order_id
     FROM public.invoices i
-    WHERE i.id IN (NEW.invoice_id, OLD.invoice_id)
+    WHERE (TG_OP <> 'UPDATE' OR NEW.invoice_id IS DISTINCT FROM OLD.invoice_id)
+      AND i.id IN (NEW.invoice_id, OLD.invoice_id)
       AND i.sales_order_id IS NOT NULL
-      AND i.status <> 'draft';
-  END IF;
+      AND i.status <> 'draft'
+    ORDER BY 1
+  LOOP
+    PERFORM public.refresh_sales_order_completion(v_order);
+  END LOOP;
   RETURN NULL;
 END;
 $function$;
@@ -331,16 +333,24 @@ LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = ''
 AS $function$
+DECLARE
+  v_order uuid;
 BEGIN
-  IF TG_OP <> 'DELETE' AND NEW.sales_order_id IS NOT NULL THEN
-    PERFORM public.refresh_sales_order_completion(NEW.sales_order_id);
-  END IF;
-  -- A link moved or removed, or a linked invoice deleted, reopens the order
-  -- it left.
-  IF TG_OP <> 'INSERT' AND OLD.sales_order_id IS NOT NULL
-     AND (TG_OP = 'DELETE' OR OLD.sales_order_id IS DISTINCT FROM NEW.sales_order_id) THEN
-    PERFORM public.refresh_sales_order_completion(OLD.sales_order_id);
-  END IF;
+  -- The order the header points at, and the one a moved or removed link,
+  -- or a deleted invoice, left. In id order, so two links moved opposite
+  -- ways at once take the two orders in the same order and wait.
+  FOR v_order IN
+    SELECT DISTINCT o
+    FROM unnest(ARRAY[
+      CASE WHEN TG_OP <> 'DELETE' THEN NEW.sales_order_id END,
+      CASE WHEN TG_OP = 'DELETE' OR (TG_OP = 'UPDATE' AND OLD.sales_order_id IS DISTINCT FROM NEW.sales_order_id)
+           THEN OLD.sales_order_id END
+    ]) AS o
+    WHERE o IS NOT NULL
+    ORDER BY o
+  LOOP
+    PERFORM public.refresh_sales_order_completion(v_order);
+  END LOOP;
   RETURN NULL;
 END;
 $function$;
