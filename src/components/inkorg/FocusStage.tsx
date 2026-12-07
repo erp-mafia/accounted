@@ -18,6 +18,7 @@ import { inboxKindLabelKey, isOwnIssuedInvoice } from '@/lib/documents/inbox-kin
 import { formatAccountWithName } from '@/lib/bookkeeping/client-account-names'
 import { shortDate, shortDateTime } from '@/lib/inkorg/dates'
 import { bookedOnAccount, focusDecision, type DecisionQuestion, type InkorgStartable } from '@/lib/inkorg/decision'
+import type { InkorgPaymentAccount } from '@/lib/inkorg/payment-accounts'
 import { doorOf, itemHeadline, mailSenderOf, type InkorgItem } from '@/lib/inkorg/items'
 import type { SameFileOnEntry } from '@/lib/inkorg/same-file'
 import { formatCurrency, formatRowAmount } from '@/lib/utils'
@@ -141,6 +142,7 @@ export function FocusStage({
   onDone,
   startable,
   ownerAccount = null,
+  paymentAccounts = [],
   onBack,
   onBook,
   openEditor = null,
@@ -163,6 +165,8 @@ export function FocusStage({
   startable?: InkorgStartable
   /** The account a cost paid with the owner's own money is booked against (enskild firma: 2018). */
   ownerAccount?: string | null
+  /** The company's cards and other accounts no bank feed brings rows in for (lib/inkorg/payment-accounts.ts). */
+  paymentAccounts?: readonly InkorgPaymentAccount[]
   /** Back to the list, the item untouched: an answer that writes nothing. */
   onBack?: () => void
   /** One click: the page holds the booking a moment (Ångra), then sends it; registersOnly: it books nothing (one-click-words.ts). */
@@ -196,6 +200,7 @@ export function FocusStage({
     companion,
     canRead,
     sameFileOnEntry: detail?.same_file_on_entry ?? null,
+    paymentAccounts,
   })
   const suggestion = useSuggestion(item.id, item.matched_transaction_id, decision.question === 'book_purchase')
   // What one click books, read after the detail (whose read checks the bank first), and again for each answer.
@@ -364,6 +369,7 @@ export function FocusStage({
             bookingLine={bookingLine}
             onDone={onDone}
             ownerAccount={ownerAccount}
+            paymentAccounts={paymentAccounts}
             matchedSupplierId={detail?.matched_supplier_id ?? null}
             onBack={onBack}
             bookingPlan={bookingPlan}
