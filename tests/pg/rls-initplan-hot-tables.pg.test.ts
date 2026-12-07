@@ -36,7 +36,6 @@ const REWRITTEN: Array<{ table: string; policy: string; cmd: string; roles: stri
   { table: 'expense_claims', policy: 'expense_claims_update', cmd: 'UPDATE', roles: '{public}' },
   { table: 'expense_claims', policy: 'expense_claims_delete', cmd: 'DELETE', roles: '{public}' },
   { table: 'invoice_deliveries', policy: 'invoice_deliveries_select', cmd: 'SELECT', roles: '{authenticated}' },
-  { table: 'api_keys', policy: 'api_keys_insert', cmd: 'INSERT', roles: '{public}' },
   { table: 'api_keys', policy: 'api_keys_select', cmd: 'SELECT', roles: '{public}' },
   { table: 'user_preferences', policy: 'user_preferences_insert', cmd: 'INSERT', roles: '{public}' },
   { table: 'user_preferences', policy: 'user_preferences_select', cmd: 'SELECT', roles: '{public}' },

@@ -166,20 +166,25 @@ describe('function search_path: the pinned functions still run', () => {
     const ownerId = await insertAuthUser()
     const companyId = await insertCompany({ createdBy: ownerId })
     await insertCompanyMember({ companyId, userId: ownerId, role: 'owner' })
+    // A key is minted on the service role (20261207022000); the session's own
+    // write is a change to it.
+    const { rows: minted } = await getPool().query<{ id: string }>(
+      `INSERT INTO public.api_keys (user_id, company_id, key_hash, key_prefix, name, scopes)
+       VALUES ($1, $2, $3, 'gnubok_sk_audit000', 'Audited key', ARRAY['companies:read'])
+       RETURNING id`,
+      [ownerId, companyId, createHash('sha256').update(randomUUID()).digest('hex')],
+    )
+    const keyId = minted[0]!.id
     const audit = await withUserContext(ownerId, async (client) => {
-      const key = await client.query<{ id: string }>(
-        `INSERT INTO public.api_keys (user_id, company_id, key_hash, key_prefix, name, scopes)
-         VALUES ($1, $2, $3, 'gnubok_sk_audit000', 'Audited key', ARRAY['companies:read'])
-         RETURNING id`,
-        [ownerId, companyId, createHash('sha256').update(randomUUID()).digest('hex')],
-      )
+      await client.query('UPDATE public.api_keys SET unattended_commit_limit = 5000 WHERE id = $1', [keyId])
       const res = await client.query<{ action: string; user_id: string; company_id: string }>(
-        `SELECT action, user_id, company_id FROM public.audit_log WHERE table_name = 'api_keys' AND record_id = $1`,
-        [key.rows[0]!.id],
+        `SELECT action, user_id, company_id FROM public.audit_log
+          WHERE table_name = 'api_keys' AND record_id = $1 AND action = 'UPDATE'`,
+        [keyId],
       )
       return res.rows
     })
-    expect(audit).toEqual([{ action: 'INSERT', user_id: ownerId, company_id: companyId }])
+    expect(audit).toEqual([{ action: 'UPDATE', user_id: ownerId, company_id: companyId }])
   })
 
   it('derives an invoice remaining amount on insert', async () => {

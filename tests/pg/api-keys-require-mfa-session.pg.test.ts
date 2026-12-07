@@ -14,6 +14,11 @@ import { insertAuthUser, insertCompany, insertCompanyMember } from './fixtures'
  * INSERT and UPDATE whenever the session's user has a verified factor;
  * revoking stays open at AAL1, users without a factor are untouched, and the
  * service role (every app path that mints a key) is outside RLS.
+ *
+ * Since 20261207022000 no member session mints a key at all (the client roles
+ * lost INSERT) and a session changes a key only by revoking it or setting its
+ * unattended commit limit; tests/pg/api-keys-member-writes.pg.test.ts covers
+ * that. What stays here is the MFA step-up for the one change left.
  */
 
 function sha256(s: string): string {
@@ -121,7 +126,6 @@ describe('api_keys require an MFA-assured session (pg)', () => {
 
     await expect(withSession(owner, 'aal1', (client) => insertOwnKey(client, owner, companyId))).rejects.toMatchObject({
       code: '42501',
-      message: expect.stringMatching(/api_keys_insert_requires_mfa/),
     })
 
     const { rows } = await getPool().query(`SELECT 1 FROM public.api_keys WHERE user_id = $1`, [owner])
@@ -135,9 +139,15 @@ describe('api_keys require an MFA-assured session (pg)', () => {
     const revokedId = await seedKey(owner, companyId)
     await getPool().query(`UPDATE public.api_keys SET revoked_at = now() WHERE id = $1`, [revokedId])
 
+    // The unattended limit is the change a session may make, so the MFA policy
+    // is what refuses it. The rest no session may make at all (20261207022000).
+    await expect(
+      withSession(owner, 'aal1', (client) =>
+        client.query(`UPDATE public.api_keys SET unattended_commit_limit = 1000000 WHERE id = $1`, [keyId]),
+      ),
+    ).rejects.toMatchObject({ code: '42501', message: expect.stringMatching(/api_keys_update_requires_mfa/) })
     for (const [id, set] of [
       [keyId, `scopes = ARRAY['companies:read', 'bookkeeping:write', 'pending_operations:approve']`],
-      [keyId, `unattended_commit_limit = 1000000`],
       [keyId, `rate_limit_rpm = 100000`],
       // Bringing back a revoked (say, leaked) key is the change that matters most.
       [revokedId, `revoked_at = NULL`],
@@ -145,7 +155,7 @@ describe('api_keys require an MFA-assured session (pg)', () => {
       await expect(
         withSession(owner, 'aal1', (client) => client.query(`UPDATE public.api_keys SET ${set} WHERE id = $1`, [id])),
         set,
-      ).rejects.toMatchObject({ code: '42501', message: expect.stringMatching(/api_keys_update_requires_mfa/) })
+      ).rejects.toMatchObject({ code: '42501' })
     }
 
     const { rows } = await getPool().query<{ id: string; scopes: string[]; unattended_commit_limit: string | null; revoked: boolean }>(
@@ -173,14 +183,12 @@ describe('api_keys require an MFA-assured session (pg)', () => {
     expect(res.rows).toEqual([{ id: keyId }])
   })
 
-  it('lets an AAL2 session of a user with a verified factor mint and change keys', async () => {
+  it('lets an AAL2 session of a user with a verified factor change a key', async () => {
     const { owner, companyId } = await seedOwner()
     await enrolFactor(owner)
     const keyId = await seedKey(owner, companyId)
 
     await withSession(owner, 'aal2', async (client) => {
-      const inserted = await insertOwnKey(client, owner, companyId)
-      expect(inserted.rows).toHaveLength(1)
       const updated = await client.query(
         `UPDATE public.api_keys SET unattended_commit_limit = 5000 WHERE id = $1 RETURNING id`,
         [keyId],
@@ -196,8 +204,6 @@ describe('api_keys require an MFA-assured session (pg)', () => {
       const keyId = await seedKey(owner, companyId)
 
       await withSession(owner, 'aal1', async (client) => {
-        const inserted = await insertOwnKey(client, owner, companyId)
-        expect(inserted.rows, String(status)).toHaveLength(1)
         const updated = await client.query(
           `UPDATE public.api_keys SET unattended_commit_limit = 5000 WHERE id = $1 RETURNING id`,
           [keyId],
