@@ -9,6 +9,11 @@ import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { bookInvoice } from '@/lib/invoices/book-service'
+import {
+  invoiceDatePeriodRefusal,
+  invoiceDateVerdictRefusal,
+  type InvoiceDatePeriodRefusal,
+} from '@/lib/invoices/invoice-date-period-refusal'
 import { getDeductionShareBookedByPayout } from '@/lib/invoices/rot-rut-payout-recognition'
 import { linkBasisColumns } from '@/lib/links/stamp'
 import type { Logger } from '@/lib/logger'
@@ -40,6 +45,13 @@ export interface CreditNoteIssueFailure {
   /** A registered error code the doors answer with instead of the generic issue code. */
   code?: string
   details?: Record<string, unknown>
+  /**
+   * The refusal's own sentences, which the doors answer instead of the
+   * registry's for its code: a credit note dated where no fiscal year exists
+   * names the date (creditDateFailure).
+   */
+  messageSv?: string
+  messageEn?: string
 }
 
 interface IssueCreditNoteInput {
@@ -74,24 +86,79 @@ export type CreditIssueFailureCode =
   | 'INVOICE_CREDIT_ISSUE_INCOMPLETE'
   | 'INVOICE_CREDIT_ORIGINAL_PERIOD_LOCKED'
   | 'INVOICE_CREDIT_ORIGINAL_BOOK_FAILED'
+  /** No open fiscal year takes the credit note's own date (creditDateFailure). */
+  | InvoiceDatePeriodRefusal['errorCode']
 
 /**
  * The code a door answers an incomplete issue with: a refusal that carries
- * its own registered code (the original could not be booked, accounted#45)
- * names the fix; anything else is the generic incomplete or repair code.
+ * its own registered code (the original could not be booked, accounted#45;
+ * no open fiscal year on the credit note's date) names the fix, with the
+ * refusal's own sentences when it has them; anything else is the generic
+ * incomplete or repair code.
  */
 export function creditIssueFailureCode(issue: {
   repairRequired: boolean
   failures: CreditNoteIssueFailure[]
-}): { code: CreditIssueFailureCode; details: Record<string, unknown> } {
+}): { code: CreditIssueFailureCode; details: Record<string, unknown>; messageSv?: string; messageEn?: string } {
   const coded = issue.failures.find((failure) => failure.code)
   const failureSteps = issue.failures.map((failure) => failure.step)
   if (coded?.code === 'INVOICE_CREDIT_ORIGINAL_PERIOD_LOCKED' || coded?.code === 'INVOICE_CREDIT_ORIGINAL_BOOK_FAILED') {
     return { code: coded.code, details: { ...(coded.details ?? {}), failure_steps: failureSteps } }
   }
+  // The credit note's own date, answered as every issue door answers it.
+  if (coded?.code === 'INVOICE_BOOK_NO_FISCAL_PERIOD' || coded?.code === 'PERIOD_LOCKED') {
+    return {
+      code: coded.code,
+      details: coded.details ?? {},
+      ...(coded.messageSv && coded.messageEn ? { messageSv: coded.messageSv, messageEn: coded.messageEn } : {}),
+    }
+  }
   return {
     code: issue.repairRequired ? 'INVOICE_CREDIT_REPAIR_REQUIRED' : 'INVOICE_CREDIT_ISSUE_INCOMPLETE',
     details: { failure_steps: failureSteps },
+  }
+}
+
+/**
+ * A credit note keeps the day it was made (its draft cannot be edited), so
+ * the sentence for a date no fiscal year covers names the year as the only
+ * way on, never another date. Every credit door reads its date this way.
+ */
+export const CREDIT_NOTE_DATE = { dateCanChange: false } as const
+
+/**
+ * The failure for a credit note whose own date no open fiscal year takes,
+ * answered as every issue door answers that date (invoice-date-period-refusal.ts):
+ * no fiscal year, INVOICE_BOOK_NO_FISCAL_PERIOD with a sentence that names
+ * the date and the year to create; a closed year or a lock, PERIOD_LOCKED.
+ */
+function creditDateFailure(refusal: InvoiceDatePeriodRefusal): CreditNoteIssueFailure {
+  return {
+    step: 'journal_entry',
+    code: refusal.errorCode,
+    details: refusal.details,
+    reason: refusal.messageSv ?? getErrorEntry(refusal.errorCode)?.message_sv ?? refusal.errorCode,
+    ...(refusal.messageSv && refusal.messageEn ? { messageSv: refusal.messageSv, messageEn: refusal.messageEn } : {}),
+  }
+}
+
+/**
+ * Why no open fiscal period took the credit note's verifikat on its date,
+ * read after the entry builder found none. Never throws: the credit note is
+ * already sent at this point and its caller must get the result to put the
+ * draft back, so a read that fails is no refusal (null).
+ */
+async function creditDateRefusal(
+  supabase: SupabaseClient,
+  companyId: string,
+  creditNote: CreditNote,
+  log: Logger,
+): Promise<InvoiceDatePeriodRefusal | null> {
+  try {
+    return await invoiceDatePeriodRefusal(supabase, companyId, creditNote.invoice_date, CREDIT_NOTE_DATE)
+  } catch (error) {
+    log.warn('could not read the periods of the credit note date after its verifikat found none', error)
+    return null
   }
 }
 
@@ -154,13 +221,18 @@ async function bookOriginalBeforeCredit(input: {
   try {
     const creditLock = await checkPeriodLock(supabase, companyId, creditNote.invoice_date)
     if (creditLock.locked || creditLock.reason === 'no_fiscal_period') {
+      // Answered as the credit's own verifikat would be refused there; a
+      // lookup that failed keeps the server's failure.
+      const refusal = invoiceDateVerdictRefusal(creditLock, creditNote.invoice_date, CREDIT_NOTE_DATE)
       return {
         ok: false,
-        failure: {
-          step: 'journal_entry',
-          reason: 'Kreditfakturans datum ligger i en låst eller stängd period, eller utanför räkenskapsåren.',
-          details: { reason: creditLock.reason, invoice_date: creditNote.invoice_date },
-        },
+        failure: refusal
+          ? creditDateFailure(refusal)
+          : {
+              step: 'journal_entry',
+              reason: 'Kreditfakturans datum ligger i en låst eller stängd period, eller utanför räkenskapsåren.',
+              details: { reason: creditLock.reason, invoice_date: creditNote.invoice_date },
+            },
       }
     }
 
@@ -470,10 +542,17 @@ export async function issueCreditNote(input: IssueCreditNoteInput): Promise<Issu
 
     if (!journalEntryId) {
       if (failures.length === 0) {
-        failures.push({
-          step: 'journal_entry',
-          reason: 'Ingen öppen bokföringsperiod hittades för kreditfakturans datum.',
-        })
+        // The entry builder's one null: no open fiscal period covers the
+        // credit note's date. That is the person's to fix, so it is answered
+        // as every issue door answers the date. Periods that cannot be read,
+        // or an open year by now, keep the server's failure, and so does a
+        // call that booked the original first (its verifikat stands, below).
+        const refusal = bookedOriginalJournalEntryId ? null : await creditDateRefusal(supabase, companyId, creditNote, log)
+        failures.push(
+          refusal
+            ? creditDateFailure(refusal)
+            : { step: 'journal_entry', reason: 'Ingen öppen bokföringsperiod hittades för kreditfakturans datum.' },
+        )
       }
       if (bookedOriginalJournalEntryId) {
         // The original's verifikat stands (a sent invoice belongs in the

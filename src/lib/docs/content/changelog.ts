@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Invoices: a credit on a day no fiscal year covers names the date (2026-12)
+
+- **Behaviour change: a credit note dated a day no fiscal year covers answers \`400 INVOICE_BOOK_NO_FISCAL_PERIOD\`** (2026-12-07) on \`POST /invoices/{id}/credit\`, with \`details.invoiceDate\` and a \`message\` that names the date and the year to create, as \`POST /invoices/{id}/book\`, \`:mark-sent\` and \`:send\` answer that date. **Before**, it answered \`400 INVOICE_CREDIT_PERIOD_LOCKED\` with \`details.reason\` \`no_fiscal_period\`, which read as a locked period. A locked or closed period answers \`INVOICE_CREDIT_PERIOD_LOCKED\` as before. Create the fiscal year (\`POST /fiscal-periods\`) and send the request again with a new \`Idempotency-Key\`: a 4xx answer can be kept under its key for 24 hours. The API version date is unchanged.
+
 ### Recurring invoices: the automatic send goes the customer's way (2026-12)
 
 - **Behaviour change: \`auto_send\` sends the way the invoice list would** (2026-12-07). A schedule with \`auto_send: true\` sent every invoice by email. It now sends each one the way a send from the invoice list takes: the customer's \`invoice_send_way\`, then the company's send order, as an e-invoice or to Kivra or Billo where the invoice can go that way, otherwise by email. When that way refuses before the invoice is issued (the customer has no mailbox there or is not on Peppol, the company's sending there is off or its included sends are used up), the invoice goes by email as before and \`last_run_warning\` says why. A schedule still needs a customer with an email address for \`auto_send\`. The API version date is unchanged.

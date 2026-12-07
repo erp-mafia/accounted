@@ -603,8 +603,9 @@ function registeredOperationFailure(outcome: Extract<OperationOutcome<unknown>, 
 }
 
 /**
- * An invoice date no open fiscal year covers, as the issue step refuses it
- * (INVOICE_BOOK_NO_FISCAL_PERIOD, or PERIOD_LOCKED for a closed year): its
+ * An invoice or credit note date no open fiscal year covers, as the issue
+ * step refuses it (INVOICE_BOOK_NO_FISCAL_PERIOD, or PERIOD_LOCKED for a
+ * closed year; invoice-date-period-refusal.ts): its
  * Swedish as the error, its details and English in data, so the app's
  * Godkänn and v1 approve answer the sentence that names the date in both
  * languages (commitRefusalAnswer) and the agent reads the date.
@@ -4871,6 +4872,16 @@ async function commitCreditInvoice(
         status: entry?.httpStatus ?? 500,
         partialPostedIds: result.postedIds,
       }
+    }
+    // The credit note's date has no open fiscal year: refused as the send
+    // approvals refuse an invoice date, with the date in both languages.
+    if (result.code === 'INVOICE_BOOK_NO_FISCAL_PERIOD' || result.code === 'PERIOD_LOCKED') {
+      return invoiceDateRefusalResult({
+        errorCode: result.code,
+        details: result.details,
+        messageSv: result.messageSv,
+        messageEn: result.messageEn,
+      })
     }
     // The original was credited (or deleted) since staging: the staged op no
     // longer fits, so the dispatcher auto-rejects it.

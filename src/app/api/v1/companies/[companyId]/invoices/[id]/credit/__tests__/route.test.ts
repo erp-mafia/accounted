@@ -7,7 +7,7 @@
  * override-account fields from the credit items, numbered self-billed
  * originals after their id and answered 201 with an unbooked credit note.
  */
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 beforeAll(() => {
   if (process.env.NODE_ENV !== 'test') {
@@ -410,7 +410,7 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/credit', () => {
 
   it.each([
     [{ locked: true, reason: 'period_locked_at_set', fiscal_period_id: 'fp-locked' }, 'period_locked_at_set'],
-    [{ locked: false, reason: 'no_fiscal_period' }, 'no_fiscal_period'],
+    [{ locked: true, reason: 'period_is_closed', fiscal_period_id: 'fp-closed' }, 'period_is_closed'],
   ])('returns 400 INVOICE_CREDIT_PERIOD_LOCKED before writing anything (%o)', async (verdict, reason) => {
     mocks.checkPeriodLock.mockResolvedValue(verdict)
     const { supabase, calls } = creditSupabase(ORIGINAL_SENT_INVOICE)
@@ -424,6 +424,37 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/credit', () => {
     expect(body.error.details.reason).toBe(reason)
     expect(writes(calls)).toEqual([])
     expect(mocks.createJournalEntry).not.toHaveBeenCalled()
+  })
+
+  // No fiscal year for today answered INVOICE_CREDIT_PERIOD_LOCKED, as if the
+  // books were locked. It is answered as POST /invoices/{id}/book, :mark-sent
+  // and :send answer a date no fiscal year covers, with the date.
+  it('returns 400 INVOICE_BOOK_NO_FISCAL_PERIOD, naming the date, when no fiscal year covers today, before writing anything', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2027-01-07T09:00:00Z'))
+    try {
+      mocks.checkPeriodLock.mockResolvedValue({ locked: false, reason: 'no_fiscal_period' })
+      const { supabase, calls } = creditSupabase(ORIGINAL_SENT_INVOICE)
+      mockServiceClient.mockReturnValue(supabase)
+
+      const res = await creditInvoice(makeRequest(url()), detailParams(COMPANY_ID, INVOICE_ID))
+
+      expect(res.status).toBe(400)
+      const body = await res.json()
+      expect(body.error.code).toBe('INVOICE_BOOK_NO_FISCAL_PERIOD')
+      expect(body.error.details).toEqual({ invoiceDate: '2027-01-07' })
+      expect(body.error.message).toBe(
+        'Det finns inget räkenskapsår som täcker fakturadatumet 2027-01-07. Skapa räkenskapsåret under Inställningar → Bokföring → Räkenskapsår och försök igen.',
+      )
+      expect(body.error.message_en).toBe(
+        'No fiscal year covers the invoice date 2027-01-07. Create the fiscal year under Settings → Bookkeeping → Fiscal years and try again.',
+      )
+      expect(body.error.recovery_hint).toContain('gnubok_create_fiscal_period')
+      expect(writes(calls)).toEqual([])
+      expect(mocks.createJournalEntry).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   // Product decision 2026-10-13: fail closed. It used to answer 201 with the
@@ -631,6 +662,64 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/credit', () => {
     expect(body.error.code).toBe('INVOICE_CREDIT_PARTIAL_NOT_SUPPORTED')
     expect(body.error.details).toMatchObject({ reason: 'foreign_currency' })
     expect(writes(calls)).toEqual([])
+  })
+
+  describe('a partial credit on a day no fiscal year covers', () => {
+    const noYearSv =
+      'Det finns inget räkenskapsår som täcker fakturadatumet 2027-01-07. Skapa räkenskapsåret under Inställningar → Bokföring → Räkenskapsår och försök igen.'
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2027-01-07T09:00:00Z'))
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('returns 400 INVOICE_BOOK_NO_FISCAL_PERIOD naming the date, writing nothing', async () => {
+      mocks.checkPeriodLock.mockResolvedValue({ locked: false, reason: 'no_fiscal_period' })
+      const { supabase, calls } = partialCreditSupabase()
+      mockServiceClient.mockReturnValue(supabase)
+
+      const res = await creditInvoice(
+        makeRequest(url(), { lines: [{ line_id: ITEM_UUID, quantity: 4 }] }),
+        detailParams(COMPANY_ID, INVOICE_ID),
+      )
+
+      expect(res.status).toBe(400)
+      const body = await res.json()
+      expect(body.error.code).toBe('INVOICE_BOOK_NO_FISCAL_PERIOD')
+      expect(body.error.details).toEqual({ invoiceDate: '2027-01-07' })
+      expect(body.error.message).toBe(noYearSv)
+      expect(writes(calls)).toEqual([])
+    })
+
+    // The year was there when the credit was checked and gone when its
+    // verifikat was built: the issue step answers the same, and the credit
+    // note is a draft again for the retry that finishes it.
+    it('answers the issue step\'s refusal the same way, the credit note a draft again', async () => {
+      mocks.checkPeriodLock
+        .mockResolvedValueOnce({ locked: false, fiscal_period_id: 'fp-1' })
+        .mockResolvedValue({ locked: false, reason: 'no_fiscal_period' })
+      mocks.findFiscalPeriod.mockResolvedValue(null)
+      const { supabase, calls } = partialCreditSupabase()
+      mockServiceClient.mockReturnValue(supabase)
+
+      const res = await creditInvoice(
+        makeRequest(url(), { lines: [{ line_id: ITEM_UUID, quantity: 4 }] }),
+        detailParams(COMPANY_ID, INVOICE_ID),
+      )
+
+      expect(res.status).toBe(400)
+      const body = await res.json()
+      expect(body.error.code).toBe('INVOICE_BOOK_NO_FISCAL_PERIOD')
+      expect(body.error.details).toEqual({ invoiceDate: '2027-01-07' })
+      expect(body.error.message).toBe(noYearSv)
+      const updates = calls.filter((c) => c.table === 'invoices' && c.method === 'update').map((c) => c.args[0])
+      expect(updates).toContainEqual({ status: 'sent' })
+      expect(updates[updates.length - 1]).toEqual({ status: 'draft' })
+      expect(mocks.createJournalEntry).not.toHaveBeenCalled()
+    })
   })
 
   it('returns 404 for a partial credit of a missing invoice', async () => {

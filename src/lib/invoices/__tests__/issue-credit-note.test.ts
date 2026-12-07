@@ -45,6 +45,12 @@ const log: Logger = {
   child: vi.fn(),
 }
 
+/** What the issue answers for a credit note dated 2027-01-07 where no fiscal year covers it. */
+const NO_YEAR_SV =
+  'Det finns inget räkenskapsår som täcker fakturadatumet 2027-01-07. Skapa räkenskapsåret under Inställningar → Bokföring → Räkenskapsår och försök igen.'
+const NO_YEAR_EN =
+  'No fiscal year covers the invoice date 2027-01-07. Create the fiscal year under Settings → Bookkeeping → Fiscal years and try again.'
+
 function makeCreditNote(overrides: Partial<CreditNote> = {}) {
   return {
     ...makeInvoice({
@@ -283,6 +289,101 @@ describe('issueCreditNote', () => {
   })
 })
 
+// A kreditfaktura dated a day no open fiscal year covers: the verifikat
+// builder answers null. That is the person's to fix (create the year), not a
+// failure of the server, so the issue answers the date as every issue door
+// does. A credit note keeps the day it was made, so the year is the way on.
+describe('issueCreditNote: a credit note dated where no open fiscal year exists', () => {
+  function issueDated(invoiceDate: string) {
+    enqueue({ data: null, error: null }) // no credit verifikat yet
+    enqueue({ data: { voucher_series: 'A', voucher_number: 42 }, error: null }) // the original's verifikat
+    return issueCreditNote({
+      supabase: supabase as never,
+      companyId: 'company-1',
+      userId: 'user-1',
+      creditNote: makeCreditNote({ invoice_date: invoiceDate }),
+      originalInvoice: {
+        id: 'invoice-1',
+        invoice_number: 'F-100',
+        status: 'sent',
+        journal_entry_id: 'original-journal-1',
+      },
+      entityType: 'aktiebolag',
+      accountingMethod: 'accrual',
+      deferInvoiceBooking: false,
+      log,
+    })
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    reset()
+    eventBus.clear()
+    mockCreateCreditNoteJournalEntry.mockResolvedValue(null)
+  })
+
+  it('refuses with INVOICE_BOOK_NO_FISCAL_PERIOD, naming the date and the year to create', async () => {
+    mockCheckPeriodLock.mockResolvedValue({ locked: false, reason: 'no_fiscal_period' })
+
+    const result = await issueDated('2027-01-07')
+
+    expect(result).toEqual({
+      complete: false,
+      journalEntryId: null,
+      journalEntryRequired: true,
+      repairRequired: false,
+      failures: [
+        {
+          step: 'journal_entry',
+          code: 'INVOICE_BOOK_NO_FISCAL_PERIOD',
+          details: { invoiceDate: '2027-01-07' },
+          reason: NO_YEAR_SV,
+          messageSv: NO_YEAR_SV,
+          messageEn: NO_YEAR_EN,
+        },
+      ],
+    })
+    expect(mockCheckPeriodLock).toHaveBeenCalledWith(expect.anything(), 'company-1', '2027-01-07')
+    expect(creditIssueFailureCode(result)).toEqual({
+      code: 'INVOICE_BOOK_NO_FISCAL_PERIOD',
+      details: { invoiceDate: '2027-01-07' },
+      messageSv: NO_YEAR_SV,
+      messageEn: NO_YEAR_EN,
+    })
+    // The original is not touched.
+    expect(findCalls('invoices', 'update')).toEqual([])
+  })
+
+  it('refuses a date in a closed year with PERIOD_LOCKED, as the Bokför step does', async () => {
+    mockCheckPeriodLock.mockResolvedValue({ locked: true, reason: 'period_is_closed', fiscal_period_id: 'fp-2025' })
+
+    const result = await issueDated('2025-12-30')
+
+    const details = { reason: 'period_is_closed', fiscal_period_id: 'fp-2025', invoice_date: '2025-12-30' }
+    expect(result.failures).toEqual([
+      { step: 'journal_entry', code: 'PERIOD_LOCKED', details, reason: 'Bokföringen är låst för denna period.' },
+    ])
+    expect(creditIssueFailureCode(result)).toEqual({ code: 'PERIOD_LOCKED', details })
+  })
+
+  it.each([
+    [{ locked: true, reason: 'lookup_failed' }],
+    [{ locked: false, fiscal_period_id: 'fp-2027' }],
+  ])('keeps the server failure when the periods cannot be read, or the date has an open year by now (%o)', async (verdict) => {
+    mockCheckPeriodLock.mockResolvedValue(verdict)
+
+    const result = await issueDated('2027-01-07')
+
+    expect(result.failures).toEqual([
+      { step: 'journal_entry', reason: 'Ingen öppen bokföringsperiod hittades för kreditfakturans datum.' },
+    ])
+    expect(creditIssueFailureCode(result)).toEqual({
+      code: 'INVOICE_CREDIT_ISSUE_INCOMPLETE',
+      details: { failure_steps: ['journal_entry'] },
+    })
+  })
+})
+
 // accounted#45: under faktureringsmetoden with defer_invoice_booking a sent
 // invoice can still lack its verifikat. Its credit must not reverse a sale
 // the books never recorded: the original is booked first (the Bokför step),
@@ -420,6 +521,38 @@ describe('issueCreditNote: a deferred original that was never booked', () => {
     expect(result.failures).toEqual([expect.objectContaining({ step: 'journal_entry' })])
     expect(mockBookInvoice).not.toHaveBeenCalled()
     expect(mockCreateCreditNoteJournalEntry).not.toHaveBeenCalled()
+    // The lock on the credit's own date is named, as the Bokför step names it.
+    expect(creditIssueFailureCode(result)).toEqual({
+      code: 'PERIOD_LOCKED',
+      details: { reason: 'period_locked_at_set', fiscal_period_id: 'fp-1', invoice_date: '2026-07-14' },
+    })
+  })
+
+  it('names the date when no fiscal year covers the credit\'s own date, and books nothing', async () => {
+    enqueue({ data: null, error: null })
+    mockCheckPeriodLock.mockResolvedValue({ locked: false, reason: 'no_fiscal_period' })
+
+    const result = await issueDeferred({ creditNote: makeCreditNote({ invoice_date: '2027-01-07' }) })
+
+    expect(result.complete).toBe(false)
+    expect(mockBookInvoice).not.toHaveBeenCalled()
+    expect(mockCreateCreditNoteJournalEntry).not.toHaveBeenCalled()
+    expect(creditIssueFailureCode(result)).toEqual({
+      code: 'INVOICE_BOOK_NO_FISCAL_PERIOD',
+      details: { invoiceDate: '2027-01-07' },
+      messageSv: NO_YEAR_SV,
+      messageEn: NO_YEAR_EN,
+    })
+  })
+
+  it('keeps the server failure when the periods of the credit\'s date cannot be read', async () => {
+    enqueue({ data: null, error: null })
+    mockCheckPeriodLock.mockResolvedValue({ locked: true, reason: 'lookup_failed' })
+
+    const result = await issueDeferred()
+
+    expect(mockBookInvoice).not.toHaveBeenCalled()
+    expect(result.failures).toEqual([expect.objectContaining({ step: 'journal_entry' })])
     expect(creditIssueFailureCode(result).code).toBe('INVOICE_CREDIT_ISSUE_INCOMPLETE')
   })
 

@@ -477,8 +477,14 @@ export const POST = withRouteContext(
             .eq('status', 'sent')
             .is('journal_entry_id', null)
         }
+        // A credit-note date no fiscal year covers names the date and the
+        // year to create (invoice-date-period-refusal.ts).
         const failure = creditIssueFailureCode(issueResult)
-        return errorResponseFromCode(failure.code, opLog, { requestId, details: failure.details })
+        return errorResponseFromCode(failure.code, opLog, {
+          requestId,
+          details: failure.details,
+          ...(failure.messageSv ? { messageSv: failure.messageSv, messageEn: failure.messageEn } : {}),
+        })
       }
     }
 
