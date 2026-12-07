@@ -264,6 +264,28 @@ describe('completeDeadline: a moms deadline, the filing record once ticked off',
     }
   })
 
+  it('places a broken-year helårsmoms label on its own räkenskapsår when an omläggning ends another in December', async () => {
+    // Räkenskapsår 2025-07-01..2026-06-30, then the calendar year from 2026-07-01.
+    vi.setSystemTime(new Date('2026-07-01T10:00:00Z'))
+    const years = [
+      { name: '2025/2026', period_start: '2025-07-01', period_end: '2026-06-30' },
+      { name: '2026', period_start: '2026-07-01', period_end: '2026-12-31' },
+    ]
+    const calendar = { ...settings, moms_period: 'yearly' }
+    for (const [label, ok] of [
+      ['2025/2026', true],
+      ['2026', false],
+    ] as const) {
+      const yearly = moms({ title: `Momsdeklaration ${label}`, tax_deadline_type: 'moms_yearly', tax_period: label })
+      const { ctx, enqueueMany } = setup()
+      enqueueMany([{ data: yearly }, { data: calendar }, { data: years }, { data: { ...yearly, is_completed: true } }])
+
+      const outcome = await completeDeadline(ctx, { deadlineId: DEADLINE_ID, isCompleted: true }, { dryRun: false })
+
+      expect(outcome.ok).toBe(ok)
+    }
+  })
+
   it('is put back whatever its period, without reading the VAT settings', async () => {
     const { ctx, enqueueMany, findCall, findCalls } = setup()
     enqueueMany([{ data: moms({ is_completed: true, completed_at: '2026-10-29T18:01:00.000Z' }) }, { data: moms() }])

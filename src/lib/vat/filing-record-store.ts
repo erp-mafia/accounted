@@ -178,6 +178,8 @@ interface FilingSettings {
   years: FiscalPeriodRowForDeadlines[]
   /** Month (1-12) the räkenskapsår ending in a year ends: places yearly periods. */
   fiscalYearEndMonth: (year: number) => number
+  /** Month (1-12) the räkenskapsår a stored label names ends (vatFilingLabelFiscalYearEndMonth). */
+  labelFiscalYearEndMonth: (taxPeriod: string, year: number) => number
   /** First day of the räkenskapsår ending in that month of that year, when one does. */
   fiscalYearStart: (year: number, endMonth: number) => string | null
 }
@@ -207,6 +209,14 @@ async function loadFilingSettings(
     row,
     years: recorded,
     fiscalYearEndMonth: (year) => fiscalYearEndMonthIn(year, calendar),
+    labelFiscalYearEndMonth: (taxPeriod, year) =>
+      vatFilingLabelFiscalYearEndMonth(
+        taxPeriod,
+        fiscalYearEndMonthIn(year, calendar),
+        fiscalYearsEndingIn([year], calendar)
+          .map((fy) => fy.endMonth)
+          .filter((month) => month !== 12),
+      ),
     fiscalYearStart: (year, endMonth) =>
       fiscalYearsEndingIn([year], calendar).find((fy) => fy.endMonth === endMonth)?.start ?? null,
   }
@@ -260,7 +270,7 @@ function toRecord(row: DeadlineRow, settings: FilingSettings): VatFilingRecord |
     parsed.period_type,
     parsed.year,
     parsed.period,
-    vatFilingLabelFiscalYearEndMonth(taxPeriod, settings.fiscalYearEndMonth(parsed.year)),
+    settings.labelFiscalYearEndMonth(taxPeriod, parsed.year),
     settings,
   )
   return {
@@ -330,7 +340,7 @@ export async function vatDeadlineTickProblem(
   return vatFilingDateProblem(
     { periodType: parsed.period_type, year: parsed.year, period: parsed.period, filedOn: today },
     today,
-    vatFilingLabelFiscalYearEndMonth(deadline.tax_period, settings.fiscalYearEndMonth(parsed.year)),
+    settings.labelFiscalYearEndMonth(deadline.tax_period, parsed.year),
   )
 }
 

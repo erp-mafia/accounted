@@ -146,6 +146,14 @@ describe('vatFilingPeriodRange', () => {
     expect(vatFilingLabelFiscalYearEndMonth('2025/2026', 6)).toBe(6)
     expect(vatFilingLabelFiscalYearEndMonth('2026-Q2', 6)).toBe(6)
   })
+
+  it('reads a broken-year label by the broken räkenskapsår when an omläggning ends another in December', () => {
+    // Räkenskapsår 2025-07-01..2026-06-30, then 2026-07-01..2026-12-31.
+    expect(vatFilingLabelFiscalYearEndMonth('2025/2026', 12, [6])).toBe(6)
+    expect(vatFilingLabelFiscalYearEndMonth('2026', 12, [6])).toBe(12)
+    expect(vatFilingLabelFiscalYearEndMonth('2026-Q2', 12, [6])).toBe(12)
+    expect(vatFilingLabelFiscalYearEndMonth('2025/2026', 6, [3, 6])).toBe(6)
+  })
 })
 
 describe('vatFilingDateProblem', () => {
