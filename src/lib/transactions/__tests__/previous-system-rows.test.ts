@@ -64,16 +64,22 @@ interface Seed {
   /** The import's own columns beside its id (job state, imported_at, the bank sweep receipt). */
   importRow?: Row
   entries?: Row[]
+  /** The imported verifikat's lines: which ledger accounts the old books booked. */
+  lines?: Row[]
+  /** The company's cash accounts, by id and ledger account. */
+  cashAccounts?: Row[]
   links?: Partial<Record<'transaction_voucher_links' | 'invoice_payments' | 'supplier_invoice_payments', Row[]>>
 }
 
-function seed({ rows = [], imported = true, importRow = {}, entries, links = {} }: Seed) {
+function seed({ rows = [], imported = true, importRow = {}, entries, lines = [], cashAccounts = [], links = {} }: Seed) {
   const mock = createRowsMockSupabase({
     sie_imports: imported ? [{ id: 'import-1', company_id: COMPANY, status: 'completed', ...importRow }] : [],
     journal_entries: entries ?? [
       { id: 'e-1', company_id: COMPANY, entry_date: '2026-05-01', status: 'posted', source_type: 'import', description: 'Hyra' },
       { id: 'e-2', company_id: COMPANY, entry_date: CUTOFF, status: 'posted', source_type: 'import', description: 'Bankavgift' },
     ],
+    journal_entry_lines: lines,
+    cash_accounts: cashAccounts,
     open_bank_rows: openOf(rows),
     transaction_voucher_links: links.transaction_voucher_links ?? [],
     invoice_payments: links.invoice_payments ?? [],
@@ -230,6 +236,105 @@ describe('markPreviousSystemRows', () => {
     const outcome = await markPreviousSystemRows(client, COMPANY, CUTOFF)
     expect(outcome.ok && outcome.transaction_ids.length).toBe(205)
     expect(findCalls('transactions', 'in').map(([, ids]) => (ids as string[]).length)).toEqual([100, 100, 5])
+  })
+})
+
+describe('rows on a bank account the imported books never booked', () => {
+  const accounts = [
+    { id: 'ca-1930', company_id: COMPANY, ledger_account: '1930' },
+    { id: 'ca-1931', company_id: COMPANY, ledger_account: '1931' },
+    { id: 'ca-1940', company_id: COMPANY, ledger_account: '1940' },
+    { id: 'ca-1686', company_id: COMPANY, ledger_account: '1686' },
+  ]
+  const entries = [
+    { id: 'e-0', company_id: COMPANY, entry_date: '2026-03-01', status: 'posted', source_type: 'import', description: 'Sparkonto' },
+    { id: 'e-1', company_id: COMPANY, entry_date: '2026-05-01', status: 'posted', source_type: 'import', description: 'Hyra' },
+    { id: 'e-2', company_id: COMPANY, entry_date: CUTOFF, status: 'posted', source_type: 'import', description: 'Bankavgift' },
+  ]
+  // The old books booked 1930 through the cut-off, 1940 only in March, and never 1931 or 1686.
+  const lines = [
+    { id: 'l-0', journal_entry_id: 'e-0', account_number: '1940' },
+    { id: 'l-1', journal_entry_id: 'e-1', account_number: '1930' },
+    { id: 'l-2', journal_entry_id: 'e-1', account_number: '5010' },
+    { id: 'l-3', journal_entry_id: 'e-2', account_number: '1930' },
+    { id: 'l-4', journal_entry_id: 'e-2', account_number: '6570' },
+  ]
+
+  it('offers only the rows of an account the old books booked in their time, up to the cut-off', async () => {
+    const { client } = seed({
+      rows: [
+        tx('on-1930', '2026-06-01', { cash_account_id: 'ca-1930' }),
+        tx('on-1931', '2026-06-02', { cash_account_id: 'ca-1931' }),
+        tx('on-1940', '2026-06-03', { cash_account_id: 'ca-1940' }),
+        tx('also-1930', CUTOFF, { cash_account_id: 'ca-1930' }),
+      ],
+      entries,
+      lines,
+      cashAccounts: accounts,
+    })
+
+    await expect(findPreviousSystemRows(client, COMPANY)).resolves.toEqual({
+      cutoff: CUTOFF,
+      ids: ['on-1930', 'also-1930'],
+      first_date: '2026-06-01',
+      last_date: CUTOFF,
+    })
+  })
+
+  it('keeps a Stripe feed row and a row bound to no cash account on the company-wide cut-off', async () => {
+    const { client } = seed({
+      rows: [
+        tx('stripe', '2026-06-01', { cash_account_id: 'ca-1686', import_source: 'stripe' }),
+        tx('unbound', '2026-06-02', { cash_account_id: null }),
+        tx('on-1931', '2026-06-03', { cash_account_id: 'ca-1931', import_source: 'enable_banking' }),
+      ],
+      entries,
+      lines,
+      cashAccounts: accounts,
+    })
+
+    expect((await findPreviousSystemRows(client, COMPANY)).ids).toEqual(['stripe', 'unbound'])
+  })
+
+  it('passes over an imported voucher dated ahead of its import, as the cut-off does', async () => {
+    const { client } = seed({
+      rows: [tx('on-1931', '2026-06-02', { cash_account_id: 'ca-1931' })],
+      entries: [
+        ...entries,
+        // Planned in the old system for the end of September, imported in June.
+        { id: 'e-ahead', company_id: COMPANY, entry_date: '2026-09-15', created_at: '2026-06-10T08:00:00Z', status: 'posted', source_type: 'import', description: 'Avskrivning' },
+      ],
+      lines: [...lines, { id: 'l-ahead', journal_entry_id: 'e-ahead', account_number: '1931' }],
+      cashAccounts: accounts,
+    })
+
+    expect((await findPreviousSystemRows(client, COMPANY)).ids).toEqual([])
+  })
+
+  it('marks only the rows it offers', async () => {
+    const rows = [
+      tx('on-1930', '2026-06-01', { cash_account_id: 'ca-1930' }),
+      tx('on-1931', '2026-06-02', { cash_account_id: 'ca-1931' }),
+    ]
+    const { client } = seed({ rows, entries, lines, cashAccounts: accounts })
+
+    await expect(markPreviousSystemRows(client, COMPANY, CUTOFF)).resolves.toEqual({
+      ok: true,
+      cutoff: CUTOFF,
+      transaction_ids: ['on-1930'],
+    })
+    expect(rows.map((r) => [r.id, r.is_ignored])).toEqual([['on-1930', true], ['on-1931', false]])
+  })
+
+  it('fails when the cash accounts cannot be read: the selection would be a guess', async () => {
+    const { client, setTable } = seed({
+      rows: [tx('on-1930', '2026-06-01', { cash_account_id: 'ca-1930' })],
+      entries,
+      lines,
+    })
+    setTable('cash_accounts', { data: null, error: { message: 'boom', code: '57014' } })
+
+    await expect(findPreviousSystemRows(client, COMPANY)).rejects.toThrow('boom')
   })
 })
 
