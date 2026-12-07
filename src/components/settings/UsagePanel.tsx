@@ -72,9 +72,11 @@ export function UsagePanel() {
   }
 
   const month = monthName(usage.period, locale)
-  const lines = usage.lines.filter((line) => line.used > 0 || (line.unit_price_ore ?? 0) > 0)
+  // The Peppol add-on shows only while it is on, and is ordered on the
+  // Peppol page, not asked for here.
+  const lines = usage.lines.filter((line) => (line.kind === 'peppol_addon' ? line.used > 0 : line.used > 0 || (line.unit_price_ore ?? 0) > 0))
   const anyBilled = lines.some((line) => line.billed)
-  const offered = usage.lines.filter((line) => line.offered)
+  const offered = usage.lines.filter((line) => line.offered && line.kind !== 'peppol_addon')
 
   if (lines.length === 0) return <p className="text-[13px] text-muted-foreground">{t('usage_empty', { month })}</p>
 
@@ -185,7 +187,8 @@ function includedCell(line: CompanyUsageLine, t: Translate): string {
 function priceCell(line: CompanyUsageLine, t: Translate): string {
   if (line.unit_price_ore === null) return '–'
   if (line.unit_price_ore === 0) return t('usage_included')
-  return t('usage_unit_price', { price: formatCurrency(line.unit_price_ore / 100) })
+  const price = formatCurrency(line.unit_price_ore / 100)
+  return line.kind === 'peppol_addon' ? t('usage_unit_price_month', { price }) : t('usage_unit_price', { price })
 }
 
 /** "oktober" / "October" for 2026-10, in the viewer's language. */

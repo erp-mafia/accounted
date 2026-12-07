@@ -19,6 +19,7 @@ import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-m
 import { getErrorEntry, loadErrorTexts } from '@/lib/errors/structured-errors'
 import { peppolReceivingOn } from '@/lib/invoices/peppol-access'
 import { isSelfHosted } from '@/lib/env/public-flags'
+import { formatCurrency } from '@/lib/utils'
 import { useLocale } from 'next-intl'
 
 interface PeppolRegistrationView {
@@ -42,6 +43,8 @@ interface PeppolAccessView {
   max_sends: number | null
   sent_count: number
   remaining_sends: number | null
+  /** Peppol is part of the plan, not the add-on. */
+  included_in_plan: boolean
 }
 
 interface PeppolParticipantView {
@@ -55,6 +58,10 @@ interface PeppolSettingsPayload {
   access: PeppolAccessView
   /** No Peppol yet and no paid plan: it switches on by itself once the company pays. */
   plan_required: boolean
+  /** No Peppol yet, not part of the plan, and the add-on not open: it switches on once support opens it. */
+  addon_required: boolean
+  /** The add-on's price, from the server's price registry. */
+  addon: { monthly_ore: number; sends_included_per_month: number; send_price_ore: number }
   /** Whether the company can use Peppol at all: send, which is what access opens. */
   participant: PeppolParticipantView
   /** Whether it can also register to receive (a legal person only). */
@@ -78,9 +85,10 @@ function registryText(code: string, locale: UiLocale): string | null {
 }
 
 /**
- * E-invoicing via Peppol for one company. Peppol is part of the paid plans:
- * a paying company switches it on here and has it at once, one that does not
- * pay is told to choose a plan and gets Peppol by itself once it does. The
+ * E-invoicing via Peppol for one company. Peppol is an add-on to the paid
+ * plans, except for a company that had it before the add-on existed, where
+ * it is part of the plan: a company orders it here, support opens the
+ * add-on, and Peppol switches on by itself once the company also pays. The
  * first row is that access; receiving is the company's own choice, and its
  * switch publishes the company's 0007:orgnr through the Access Point.
  */
@@ -123,6 +131,12 @@ export function PeppolReceiveSettings() {
   // Receiving comes with access; the switch records the company's choice.
   const receivingAvailable = transportAvailable && !!state?.receiving_supported && !!access?.send_enabled
   const planRequired = !!state?.plan_required
+  const addonRequired = !!state?.addon_required
+  const addonPrice = {
+    price: formatCurrency((state?.addon.monthly_ore ?? 0) / 100),
+    sends: state?.addon.sends_included_per_month ?? 0,
+    sendPrice: formatCurrency((state?.addon.send_price_ore ?? 0) / 100),
+  }
   // The company cannot use Peppol at all (no org number, a sole trader
   // without its GLN, no name): the access request is refused. Say why where
   // the request would otherwise be.
@@ -161,13 +175,18 @@ export function PeppolReceiveSettings() {
         body: JSON.stringify({ wants_receiving: wantsReceiving }),
       })
       const body = await response.json().catch(() => null) as {
-        data?: { plan_required?: boolean }
+        data?: { plan_required?: boolean; addon_required?: boolean }
         error?: { code?: string; message?: string; message_en?: string }
       } | null
       if (!response.ok) throw body?.error ?? new Error()
       toast(body?.data?.plan_required
-        ? { title: t('request_plan_required_title'), description: t('request_plan_required_description') }
-        : { title: t('request_sent_title'), description: t('request_sent_description') })
+        ? {
+            title: t('request_plan_required_title'),
+            description: body.data.addon_required ? t('request_plan_required_addon_description') : t('request_plan_required_description'),
+          }
+        : body?.data?.addon_required
+          ? { title: t('request_addon_title'), description: t('request_addon_description') }
+          : { title: t('request_sent_title'), description: t('request_sent_description') })
       await load()
     } catch (error) {
       toast({
@@ -213,11 +232,15 @@ export function PeppolReceiveSettings() {
       case 'enabled':
         if (access.receive_enabled) return t('access_enabled_receiving')
         return receivingBlocked ? t('access_enabled_send') : t('access_enabled_send_only')
-      case 'requested': return planRequired || participantBlocked ? null : t('access_requested')
+      case 'requested':
+        if (planRequired || participantBlocked) return null
+        return addonRequired ? t('access_requested_addon') : t('access_requested')
       case 'disabled': return t('access_disabled')
-      default: return planRequired ? null : t('access_none')
+      default: return planRequired ? null : t('access_none', addonPrice)
     }
   })()
+  // What Peppol costs once it is on as the add-on; nothing when it is part of the plan.
+  const addonLine = access?.send_enabled && !access.included_in_plan ? t('access_addon_on', { price: addonPrice.price }) : null
   const sendsLine = access?.send_enabled
     ? access.max_sends === null
       ? t('sends_unlimited', { used: access.sent_count })
@@ -262,10 +285,13 @@ export function PeppolReceiveSettings() {
             <div className="space-y-1">
               {accessLine && <span className="block">{accessLine}</span>}
               {sendsLine && <SettingsRowNote className="block tabular-nums">{sendsLine}</SettingsRowNote>}
+              {addonLine && <SettingsRowNote className="block tabular-nums">{addonLine}</SettingsRowNote>}
             </div>
           )}
           {state !== null && transportAvailable && planRequired && !participantBlocked && (
-            <UpgradeNote linkLabel={t('upgrade_link')}>{t('access_plan_required')}</UpgradeNote>
+            <UpgradeNote linkLabel={t('upgrade_link')}>
+              {addonRequired ? t('access_plan_required_addon', { price: addonPrice.price }) : t('access_plan_required')}
+            </UpgradeNote>
           )}
           {/* The request controls live under the status text and wrap: a long
               checkbox label next to a button in a shrink-0 end slot pushed the

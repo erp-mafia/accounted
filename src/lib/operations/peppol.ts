@@ -491,13 +491,14 @@ export const peppolGetRegistration = defineOperation({
   docs: {
     summary: 'Read the company\'s Peppol receiving status: access grant, eligibility and registration.',
     description:
-      'Whether this environment has an access point and whether it supports receiving, the company\'s Peppol access (sending cap, whether receiving is chosen), whether it needs a paid plan first (plan_required), whether the company can use Peppol at all (participant: a 10-digit organisation number that is not a personnummer, or for a sole trader its own GLN, and a company name), whether it can also register to receive (receiving_participant: a legal person only), and the registration of its participant id (0007 + org number) with its status and last error.',
+      'Whether this environment has an access point and whether it supports receiving, the company\'s Peppol access (sending cap, whether receiving is chosen), whether it needs a paid plan first (plan_required), whether it needs the Peppol add-on opened first (addon_required) and what the add-on costs (addon), whether the company can use Peppol at all (participant: a 10-digit organisation number that is not a personnummer, or for a sole trader its own GLN, and a company name), whether it can also register to receive (receiving_participant: a legal person only), and the registration of its participant id (0007 + org number) with its status and last error.',
     useWhen: 'Before POST /peppol/registration, or to explain why the company does not receive e-invoices.',
     doNotUseFor: 'Sending (GET /invoices/{id}/peppol checks an invoice) or reading received e-invoices (they arrive in the invoice inbox).',
     pitfalls: [
       'participant.ok=false with PEPPOL_SENDER_GLN_REQUIRED means a sole trader (its org number is the owner\'s personnummer) without its own GLN: it sends e-invoices with the GLN as Peppol id, which Accounted support adds (peppol_gln, read-only in GET /settings) once it has checked that the GLN is the firm\'s. receiving_participant.ok=false with PEPPOL_REGISTRATION_PERSONAL_NUMBER means it cannot register to receive: that would publish the personnummer in the Peppol directory.',
       'registration.can_retry says whether registering again can help; a permanent verdict (e.g. CONNECTOR_PEPPOL_PARTICIPANT_TAKEN) needs support.',
-      'plan_required=true: the company has no Peppol yet and no paid plan. Peppol is switched on by itself within minutes of the company choosing a plan (or adding a card to its trial).',
+      'plan_required=true: the company has no Peppol yet and no paid plan. Peppol is switched on by itself within minutes of the company choosing a plan (or adding a card to its trial), once the add-on is open where it is needed.',
+      'addon_required=true: the company has no Peppol yet and Peppol is not part of its plan: it is an add-on (addon.monthly_ore a month, addon.sends_included_per_month sends included, then addon.send_price_ore each). Asking for access (POST /peppol/access-request) orders it; Accounted support opens the add-on and Peppol switches on by itself within minutes after that.',
     ],
     example: {
       response: {
@@ -506,6 +507,8 @@ export const peppolGetRegistration = defineOperation({
           receiving_supported: true,
           access: { status: 'enabled', send_enabled: true, receive_enabled: true, max_sends: 10, sent_count: 3, remaining_sends: 7 },
           plan_required: false,
+          addon_required: false,
+          addon: { monthly_ore: 4900, sends_included_per_month: 10, send_price_ore: 100 },
           participant: { ok: true, code: null },
           receiving_participant: { ok: true, code: null },
           registration: EXAMPLE_REGISTRATION,
@@ -520,6 +523,12 @@ export const peppolGetRegistration = defineOperation({
     receiving_supported: z.boolean(),
     access: Access,
     plan_required: z.boolean().describe('True when the company has no Peppol yet and no paid plan; it is switched on by itself once it pays.'),
+    addon_required: z.boolean().describe('True when the company has no Peppol yet, Peppol is not part of its plan and the add-on is not open: it switches on once support opens the add-on.'),
+    addon: z.object({
+      monthly_ore: z.number().describe('The add-on a month, öre exkl. moms.'),
+      sends_included_per_month: z.number().describe('Sent e-invoices a month includes.'),
+      send_price_ore: z.number().describe('Each sent e-invoice above that, öre exkl. moms.'),
+    }).describe('What the Peppol add-on costs.'),
     participant: z.object({ ok: z.boolean(), code: z.string().nullable() })
       .describe('Whether the company can use Peppol at all: send e-invoices, which is what access opens.'),
     receiving_participant: z.object({ ok: z.boolean(), code: z.string().nullable() })
@@ -531,13 +540,13 @@ export const peppolGetRegistration = defineOperation({
     name: 'gnubok_get_peppol_registration',
     title: 'Get Peppol Registration',
     description:
-      'Read whether the company can send and receive Peppol e-invoices: its access, whether it needs a paid plan first, whether its org number can be registered, and the registration of its participant id with status and last error.',
+      'Read whether the company can send and receive Peppol e-invoices: its access, whether it needs a paid plan or the Peppol add-on first, whether its org number can be registered, and the registration of its participant id with status and last error.',
     keywords: ['peppol', 'ta emot e-faktura', 'peppol-id', 'peppol registrering', 'mottagning'],
   },
   run: async (ctx) => {
     const outcome = await getPeppolRegistrationStatus(ctx)
     if (!outcome.ok || outcome.dryRun) return outcome
-    const { transport, receiving_supported, access, plan_required, participant, receiving_participant, registration } = outcome.data
+    const { transport, receiving_supported, access, plan_required, addon_required, addon, participant, receiving_participant, registration } = outcome.data
     return {
       ok: true,
       data: {
@@ -549,6 +558,8 @@ export const peppolGetRegistration = defineOperation({
         receiving_supported,
         access: toAccess(access),
         plan_required,
+        addon_required,
+        addon,
         participant: { ok: participant.ok, code: participant.code },
         receiving_participant: { ok: receiving_participant.ok, code: receiving_participant.code },
         registration: toRegistration(registration),
@@ -630,14 +641,15 @@ export const peppolRequestAccess = defineOperation({
   id: 'peppol.request-access',
   kind: 'write',
   scope: 'companies:write',
-  // Records the request; a company on a paid plan has Peppol (sending, and
-  // receiving when it chose it) as soon as this commits.
+  // Records the request; a company on a paid plan whose Peppol is part of
+  // it, or whose add-on is open, has Peppol (sending, and receiving when it
+  // chose it) as soon as this commits. Otherwise it orders the add-on.
   risk: 'medium',
   reversible: false,
   docs: {
-    summary: 'Switch on Peppol for the company (sending, and receiving when chosen); needs a paid plan.',
+    summary: 'Order Peppol for the company (sending, and receiving when chosen); needs a paid plan and, unless Peppol is part of it, the add-on.',
     description:
-      'Peppol is part of the paid plans. For a company on a paid plan (or a trial with a card on file) this switches Peppol on at once: sending, capped per calendar month, and receiving when wants_receiving is true. A company without a paid plan keeps its request, the answer says plan_required=true, the person who asked is mailed where to choose a plan, and Peppol is switched on by itself within minutes of the company starting to pay. Idempotent: a second request keeps the first. Dry-runnable.',
+      'Peppol is an add-on to the paid plans, except for a company whose Peppol is part of its plan (it had Peppol before the add-on existed). For a company on a paid plan (or a trial with a card on file) whose Peppol is part of the plan, or whose add-on is open, this switches Peppol on at once: sending, capped per calendar month, and receiving when wants_receiving is true. Otherwise the request is kept and the answer says what is still needed: addon_required=true orders the add-on (Accounted support opens it, then Peppol switches on by itself within minutes), plan_required=true means a paid plan is needed too (the person who asked is mailed where to choose one). Idempotent: a second request keeps the first. Dry-runnable.',
     useWhen: 'GET /invoices/{id}/peppol or GET /peppol/registration reports PEPPOL_ACCESS_REQUIRED and the user wants Peppol.',
     doNotUseFor: 'Registering the participant id once access is granted (POST /peppol/registration).',
     pitfalls: [
@@ -647,6 +659,7 @@ export const peppolRequestAccess = defineOperation({
       'A company that cannot send answers 422 with the code GET /peppol/registration reports in participant.code (PEPPOL_SENDER_GLN_REQUIRED for a sole trader without its own GLN: the user sends it to support, which adds it once it has checked that it is the firm\'s); nothing is recorded.',
       'wants_receiving=true for a company that cannot register to receive (a sole trader) answers 422 PEPPOL_REGISTRATION_PERSONAL_NUMBER; ask without it to switch on sending.',
       'plan_required=true means nothing was switched on: tell the user Peppol needs a paid plan (Inställningar > Abonnemang); it switches on by itself once they pay.',
+      'addon_required=true means nothing was switched on yet: tell the user Peppol is an add-on (price from GET /peppol/registration, addon) and that it switches on once support has opened it. Do not ask again: the order stands.',
     ],
     example: {
       request: { wants_receiving: true, note: 'Vi fakturerar kommuner.' },
@@ -655,6 +668,7 @@ export const peppolRequestAccess = defineOperation({
           access: { status: 'enabled', send_enabled: true, receive_enabled: true, max_sends: 10, sent_count: 0, remaining_sends: 10 },
           created: true,
           plan_required: false,
+          addon_required: false,
         },
         meta: META,
       },
@@ -665,6 +679,7 @@ export const peppolRequestAccess = defineOperation({
     access: Access,
     created: z.boolean().describe('False when an open request already existed.'),
     plan_required: z.boolean().describe('True when the company has no paid plan: the request is kept and Peppol switches on by itself once it pays.'),
+    addon_required: z.boolean().describe('True when Peppol is not part of the plan and the add-on is not open yet: the order is kept and Peppol switches on once support opens it.'),
   }),
   errorCodes: [
     'FORBIDDEN',
@@ -681,7 +696,7 @@ export const peppolRequestAccess = defineOperation({
     name: 'gnubok_request_peppol_access',
     title: 'Request Peppol Access',
     description:
-      'Stage switching on Peppol e-invoicing for the company (sending, and receiving when wants_receiving is true). On approval a company on a paid plan has Peppol at once; one without a paid plan is told it needs one (plan_required) and gets it by itself once it pays.',
+      'Stage ordering Peppol e-invoicing (sending, and receiving when wants_receiving is true). On approval it switches on at once on a paid plan that includes Peppol or with the add-on open; otherwise addon_required or plan_required says what is missing; it switches on by itself later.',
     keywords: ['peppol', 'aktivera peppol', 'e-faktura', 'begär åtkomst', 'slå på peppol'],
     stage: {
       pendingType: 'request_peppol_access',
@@ -698,6 +713,14 @@ export const peppolRequestAccess = defineOperation({
       service: createServiceClient(),
     })
     if (!outcome.ok || outcome.dryRun) return outcome
-    return { ...outcome, data: { access: toAccess(outcome.data.access), created: outcome.data.created, plan_required: outcome.data.plan_required } }
+    return {
+      ...outcome,
+      data: {
+        access: toAccess(outcome.data.access),
+        created: outcome.data.created,
+        plan_required: outcome.data.plan_required,
+        addon_required: outcome.data.addon_required,
+      },
+    }
   },
 })

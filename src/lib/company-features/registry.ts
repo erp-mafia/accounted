@@ -139,10 +139,6 @@ export const COMPANY_FEATURES = {
     env: 'INBOX_SUPPLIER_INVOICE_PROPOSALS_COMPANY_IDS',
     gates: 'A complete inbox reading of a supplier invoice staged as a proposal in Att godkänna',
   },
-  supplier_payment_auto_book: {
-    env: 'SUPPLIER_PAYMENT_AUTO_BOOK_COMPANY_IDS',
-    gates: 'An outgoing bank row naming one open supplier invoice by OCR, for exactly what is left, booked as its payment',
-  },
 } as const satisfies Record<string, CompanyFeature>
 
 export type CompanyFeatureKey = keyof typeof COMPANY_FEATURES
