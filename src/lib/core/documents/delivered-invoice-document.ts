@@ -9,6 +9,8 @@ import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js'
 
 /** A row of the masked delivery history, as far as its file is concerned. */
 export interface DeliveredFileRow {
+  /** 'email', 'manual' or 'import': an import is the previous system's original. */
+  channel?: string | null
   status: string
   document_attachment_id: string | null
   sent_at: string | null
@@ -23,12 +25,15 @@ export interface DeliveredFileRow {
  * lib/invoices/resend-invoice.ts) carries a render made afterwards, never the
  * issued document. Ordered by `created_at`, when each row was recorded: a
  * mark's `sent_at` can name an earlier day. A row without a readable time is
- * not judged a copy.
+ * not judged a copy. Nor is an import (channel 'import'): the previous
+ * system's PDF of a migrated invoice is its issued original, whenever the
+ * migration's document import recorded it.
  */
 export function isCopyAfterManualIssue(
   delivery: DeliveredFileRow,
   deliveries: readonly DeliveredFileRow[],
 ): boolean {
+  if (delivery.channel === 'import') return false
   const recordedAt = Date.parse(delivery.created_at ?? '')
   if (Number.isNaN(recordedAt)) return false
   return deliveries.some((other) => {

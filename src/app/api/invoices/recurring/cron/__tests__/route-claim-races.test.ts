@@ -872,3 +872,57 @@ describe('#206: a draft a run could not remove keeps the held warning about it',
     expect(skips(august)).toEqual(['held_for_a_person'])
   })
 })
+
+// The pause at the end date is decided on the end date the run read. A person
+// who moves the end date while a run is on its way keeps what they saved: the
+// run pauses the schedule only while its end date is still the one it read,
+// and the next run decides on the new one.
+describe('the end date a person moves while a run is on its way', () => {
+  function edit(body: Record<string, unknown>, instant: string): Promise<Response> {
+    vi.setSystemTime(new Date(instant))
+    return PATCH(createMockRequest('/api/invoices/recurring/s-1', { method: 'PATCH', body }), { params: Promise.resolve({ id: 's-1' }) })
+  }
+
+  it('extended while the hourly run bills what was its last date: the schedule runs on, and August is billed on its date', async () => {
+    // 6 July is the last run on or before the end (31 July): that run pauses the schedule.
+    db.schedule.end_date = '2026-07-31'
+    let extended: Response | undefined
+    // The hourly run has read the schedule; while its read is on its way, the person moves the end to December.
+    db.duringDueRead = async () => {
+      extended = await edit({ end_date: '2026-12-31' }, '2026-07-06T08:30:01Z')
+    }
+
+    await cronAt('2026-07-06T08:30:00Z')
+    await cronAt('2026-08-06T08:30:00Z')
+
+    expect(extended!.status).toBe(200)
+    expect(db.schedule.end_date).toBe('2026-12-31')
+    expect(db.schedule.status).toBe('active')
+    expect(periodsBilled()).toEqual(['2026-07-01', '2026-08-01'])
+  })
+
+  it('extended while the first run of the day handles a missed run past the old end: the schedule rolls on instead of pausing', async () => {
+    // 6 June was missed (a cron outage); with the end at 30 June the roll to 6 July would pass it.
+    Object.assign(db.schedule, {
+      next_run_date: '2026-06-06',
+      period_start: '2026-06-01',
+      last_run_at: '2026-05-06T06:30:00.000Z',
+      end_date: '2026-06-30',
+    })
+    let extended: Response | undefined
+    db.duringDueRead = async () => {
+      extended = await edit({ end_date: '2026-12-31' }, '2026-06-06T22:00:01Z')
+    }
+
+    await cronAt('2026-06-06T22:00:00Z') // just after midnight on 7 June
+    await cronAt('2026-06-06T23:00:00Z')
+    await cronAt('2026-07-06T08:30:00Z')
+
+    expect(extended!.status).toBe(200)
+    expect(db.schedule.status).toBe('active')
+    expect(db.schedule.end_date).toBe('2026-12-31')
+    // July's run bills the period the missed June run left (the stale roll keeps it), and the schedule goes on.
+    expect(periodsBilled()).toEqual(['2026-06-01'])
+    expect(db.schedule.next_run_date).toBe('2026-08-06')
+  })
+})
