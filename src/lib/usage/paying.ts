@@ -16,11 +16,13 @@
  * included the action stops until the company asks and an operator opens the
  * charge for it (gate.ts, consent.ts).
  *
- * A trial (trialing, or a trial grant without a subscription), a lapsed
- * subscription and a sandbox have no payer: such a company stops at what is
- * included until it subscribes, and is never billed for more. A subscription
- * started during the trial (subscriptionStarting) has no payer either until
- * its first charge; only what the company is told differs.
+ * A subscription started during the trial (subscriptionStarting: a card on
+ * file, the first charge deferred to the trial's end) is a payer like an
+ * active one: its lines go on that subscription and are charged with its
+ * first payment, never before it (close-period.ts). A trial without a
+ * subscription, a lapsed subscription and a sandbox have no payer: such a
+ * company stops at what is included until it subscribes, and is never billed
+ * for more.
  *
  * Imports nothing that reads the payments cap, so the cap
  * (lib/payments/usage.ts) can read it without a cycle.
@@ -39,7 +41,11 @@ export interface SubscriptionFacts {
   subscriptionId: string | null
 }
 
-export type CompanyPayer = { kind: 'subscription' } | { kind: 'byra'; teamName: string } | { kind: 'agreement' }
+export type CompanyPayer =
+  /** firstChargePending: started during the trial, so its lines wait for the first payment. */
+  | { kind: 'subscription'; firstChargePending?: true }
+  | { kind: 'byra'; teamName: string }
+  | { kind: 'agreement' }
 
 export function subscriptionPays(facts: SubscriptionFacts): boolean {
   return !facts.isSandbox && facts.status === 'active' && !!facts.customerId && !!facts.subscriptionId
@@ -48,9 +54,8 @@ export function subscriptionPays(facts: SubscriptionFacts): boolean {
 /**
  * A subscription started during the product trial: billing/checkout defers
  * its first charge to the trial's end, so Stripe holds it 'trialing' until
- * then. The company has a subscription (the billing page shows it as one)
- * but no payer yet: it stops at what is included until the first charge
- * makes the subscription active, and is told so rather than to start one.
+ * then. It pays for use above what is included like an active one, and its
+ * lines are charged with that first payment (readCompanyPayerState).
  */
 export function subscriptionStarting(facts: SubscriptionFacts): boolean {
   return !facts.isSandbox && facts.status === 'trialing' && !!facts.customerId && !!facts.subscriptionId
@@ -58,7 +63,11 @@ export function subscriptionStarting(facts: SubscriptionFacts): boolean {
 
 export interface CompanyPayerState {
   payer: CompanyPayer | null
-  /** No payer yet, but the company's subscription waits for its first charge (subscriptionStarting). */
+  /**
+   * No payer yet, but the company's subscription waits for its first charge.
+   * Always false since a subscription started during the trial is a payer
+   * (firstChargePending); kept for the readers that still branch on it.
+   */
   subscriptionStarting: boolean
 }
 
@@ -84,11 +93,12 @@ export async function readCompanyPayerState(db: SupabaseClient, companyId: strin
     subscriptionId: sub?.stripe_subscription_id ?? null,
   }
   if (subscriptionPays(facts)) return { payer: { kind: 'subscription' }, subscriptionStarting: false }
+  if (subscriptionStarting(facts)) return { payer: { kind: 'subscription', firstChargePending: true }, subscriptionStarting: false }
   if (isSandbox) return { payer: null, subscriptionStarting: false }
   const agreement = await getTeamAgreement(db, companyId)
   if (agreement) return { payer: { kind: 'byra', teamName: agreement.teamName }, subscriptionStarting: false }
   if (await readAgreementCover(db, companyId)) return { payer: { kind: 'agreement' }, subscriptionStarting: false }
-  return { payer: null, subscriptionStarting: subscriptionStarting(facts) }
+  return { payer: null, subscriptionStarting: false }
 }
 
 /** The grant columns grantCoverage reads, with the company. */
