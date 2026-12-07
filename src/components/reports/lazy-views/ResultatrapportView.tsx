@@ -16,7 +16,7 @@ import {
   useReportFilterSlot,
 } from '@/components/reports/report-view-shared'
 import { useReportData } from '@/lib/hooks/use-report-data'
-import { formatAmount } from '@/lib/utils'
+import { cn, formatAmount } from '@/lib/utils'
 import { formatLatestVouchers } from '@/lib/reports/latest-vouchers-format'
 import type { DateRangeValue } from '@/components/common/ReportDateRange'
 import type { DimensionFilterValue } from '@/components/reports/DimensionFilter'
@@ -63,7 +63,7 @@ function SumRow({ label, current, prior, budget, hasBudget, hasPrior }: {
   )
 }
 
-export default function ResultatrapportView({ periodId, dateRange, dimensionFilter = null, budgetId = null, drilldown }: { periodId: string; dateRange: DateRangeValue; dimensionFilter?: DimensionFilterValue | null; budgetId?: string | null; drilldown: AccountDrilldown }) {
+export default function ResultatrapportView({ periodId, dateRange, dimensionFilter = null, budgetId = null, drilldown }: { periodId: string; dateRange: DateRangeValue; dimensionFilter?: DimensionFilterValue | null; budgetId?: string | null; drilldown?: AccountDrilldown }) {
   const t = useTranslations('reports')
   // The budget rides in the same query, so the PDF and xlsx carry it too.
   const reportQs = `${reportQuery(periodId, dateRange, dimensionFilter)}${budgetId ? `&budget_id=${budgetId}` : ''}`
@@ -98,13 +98,16 @@ export default function ResultatrapportView({ periodId, dateRange, dimensionFilt
   const renderRow = (row: ResultatrapportRow) => (
     <tr
       key={row.account_number}
-      className="border-b last:border-0 cursor-pointer hover:bg-secondary/35 transition-colors"
-      onClick={accountDrilldownClick(drilldown, row.account_number)}
+      // No drill-down on a report over several dimension values (FocusedReport).
+      className={cn('border-b last:border-0', drilldown && 'cursor-pointer hover:bg-secondary/35 transition-colors')}
+      onClick={drilldown ? accountDrilldownClick(drilldown, row.account_number) : undefined}
     >
       <td className="px-4 py-1.5">
         <AccountNumber number={row.account_number} name={row.account_name} />
       </td>
-      <td className="px-4 py-1.5"><Link href={drilldown.href(row.account_number)} className="block">{row.account_name}</Link></td>
+      <td className="px-4 py-1.5">
+        {drilldown ? <Link href={drilldown.href(row.account_number)} className="block">{row.account_name}</Link> : row.account_name}
+      </td>
       <td className="px-4 py-1.5 text-right tabular-nums">{formatAmount(row.current_period)}</td>
       {hasBudget && <BudgetCells figures={row.budget} />}
       <td className="px-4 py-1.5 text-right tabular-nums text-muted-foreground">

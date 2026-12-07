@@ -14,6 +14,7 @@ import {
   buildIncomeStatementFromRows,
 } from '@/lib/reports/income-statement'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
+import type { DimensionSelection } from '@/lib/reports/dimension-filter'
 import { generateARLedger, type ARLedgerReport } from '@/lib/reports/ar-ledger'
 import {
   generateMonthlyBreakdown,
@@ -51,10 +52,11 @@ import type {
 export interface KpiReportInput {
   period_id: string
   /**
-   * Dimension filter {sie_dim_no: code}. Applies to the P&L-side KPIs only
-   * (net result, revenue/expenses, months, expense composition).
+   * Dimension filter {sie_dim_no: code}, or several codes of one dimension
+   * summed. Applies to the P&L-side KPIs only (net result, revenue/expenses,
+   * months, expense composition).
    */
-  dimensions?: Record<string, string>
+  dimensions?: DimensionSelection
 }
 
 export async function generateKpiReport(
@@ -92,7 +94,7 @@ async function buildReport(
     is_closed: boolean
     opening_balance_entry_id?: string | null
   },
-  dimensions: Record<string, string> | undefined,
+  dimensions: DimensionSelection | undefined,
 ): Promise<KPIReport> {
   const { supabase, companyId } = ctx
   const periodId = period.id

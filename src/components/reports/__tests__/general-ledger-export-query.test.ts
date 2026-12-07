@@ -84,7 +84,7 @@ describe('the huvudbok export', () => {
       periodId: 'p',
       initialAccountFilter: '1930',
       dateRange: { fromDate: '2026-03-01', toDate: '2026-03-31' },
-      dimensionFilter: { dimNo: '1', code: 'KS01' },
+      dimensionFilter: { dimNo: '1', codes: ['KS01'] },
     })
     expect(Object.fromEntries(exported)).toEqual(Object.fromEntries(fetched))
     expect(exported.get('from_date')).toBe('2026-03-01')

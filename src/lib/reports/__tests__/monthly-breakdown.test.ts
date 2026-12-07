@@ -145,6 +145,50 @@ describe('generateMonthlyBreakdown', () => {
     expect(mar.expenses).toBe(0)
   })
 
+  it('charts several codes of one dimension as their sum: one line read per code', async () => {
+    const lineFilters: unknown[] = []
+    const linesByCode: Record<string, unknown[]> = {
+      F1: [{ account_number: '3001', debit_amount: 0, credit_amount: 10000, journal_entry_id: 'e1' }],
+      F2: [
+        { account_number: '3001', debit_amount: 0, credit_amount: 2500, journal_entry_id: 'e1' },
+        { account_number: '5010', debit_amount: 4000, credit_amount: 0, journal_entry_id: 'e2' },
+      ],
+    }
+    supabase.from.mockImplementation((table: string) => {
+      if (table === 'fiscal_periods') {
+        return chain({ data: { period_start: '2024-01-01', period_end: '2024-02-29' }, error: null })
+      }
+      if (table === 'journal_entries') {
+        return chain({
+          data: [
+            { id: 'e1', entry_date: '2024-01-15', status: 'posted', company_id: 'company-1', fiscal_period_id: 'period-1' },
+            { id: 'e2', entry_date: '2024-02-10', status: 'posted', company_id: 'company-1', fiscal_period_id: 'period-1' },
+          ],
+          error: null,
+        })
+      }
+      // journal_entry_lines: answered by the code the read is filtered on.
+      let code = ''
+      const c = chain({ data: [], error: null })
+      c.contains = (_column: string, bag: Record<string, string>) => {
+        lineFilters.push(bag)
+        code = bag['1']
+        return c
+      }
+      c.range = () => Promise.resolve({ data: linesByCode[code] ?? [], error: null })
+      return c
+    })
+    supabase.rpc.mockResolvedValueOnce({ data: [], error: null })
+
+    const result = await generateMonthlyBreakdown(supabase as never, 'company-1', 'period-1', {
+      dimensions: { '1': ['F1', 'F2'] },
+    })
+
+    expect(lineFilters).toEqual([{ '1': 'F1' }, { '1': 'F2' }])
+    expect(result.months.find((m) => m.label === 'Jan')).toMatchObject({ income: 12500, expenses: 0 })
+    expect(result.months.find((m) => m.label === 'Feb')).toMatchObject({ income: 0, expenses: 4000 })
+  })
+
   it('ignores balance sheet accounts (class 1, 2) but includes class 8 financial items', async () => {
     // Two-step entry-lines fetch: call 1 = fiscal period, call 2 =
     // journal_entries, call 3 = lines by entry id.

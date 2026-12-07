@@ -1,5 +1,6 @@
 import { DimensionsBagSchema } from '@/lib/bookkeeping/dimension-resolver'
 import { isIsoDateShaped } from '@/lib/invariants/iso-date'
+import { MAX_DIMENSION_FILTER_CODES } from './dimension-filter'
 
 /**
  * The URL contract of a report drill-down. Clicking an account in a report
@@ -16,10 +17,13 @@ export interface DrilldownWindow {
   toDate?: string
 }
 
-/** The report's dimension filter: one SIE dimension number and one code. */
+/**
+ * The report's dimension filter: one SIE dimension number and its codes, one
+ * or more (a report over several sums them). The huvudbok takes one.
+ */
 export interface DrilldownDimension {
   dimNo: string
-  code: string
+  codes: string[]
 }
 
 /** /reports/huvudbok for one account, carrying the clicked report's window and filter. */
@@ -47,7 +51,8 @@ export function withReportState(
   write('from_date', state.fromDate)
   write('to_date', state.toDate)
   write('dim_no', state.dimension?.dimNo)
-  write('dim_code', state.dimension?.code)
+  next.delete('dim_code')
+  for (const code of state.dimension?.codes ?? []) next.append('dim_code', code)
   return next
 }
 
@@ -66,7 +71,7 @@ export function periodForWindow<P extends { period_start: string; period_end: st
  * Reads back what huvudbokDrilldownHref wrote. A malformed part is dropped,
  * never guessed: a bad date leaves the window to the page's own preset, and
  * a filter the report API would refuse (a half pair, a code that breaks SIE
- * framing) is not applied.
+ * framing, more codes than a report takes) is not applied.
  */
 export function parseDrilldownParams(params: URLSearchParams): {
   range: DrilldownWindow
@@ -79,10 +84,13 @@ export function parseDrilldownParams(params: URLSearchParams): {
   if (toDate && isIsoDateShaped(toDate)) range.toDate = toDate
 
   const dimNo = params.get('dim_no')
-  const code = params.get('dim_code')
+  const codes = [...new Set(params.getAll('dim_code'))]
   const dimension =
-    dimNo && code && DimensionsBagSchema.safeParse({ [dimNo]: code }).success
-      ? { dimNo, code }
+    dimNo &&
+    codes.length > 0 &&
+    codes.length <= MAX_DIMENSION_FILTER_CODES &&
+    codes.every((code) => DimensionsBagSchema.safeParse({ [dimNo]: code }).success)
+      ? { dimNo, codes }
       : null
 
   return { range, dimension }

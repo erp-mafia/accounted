@@ -1,7 +1,7 @@
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { NextResponse } from 'next/server'
 import { generateMonthlyBreakdown } from '@/lib/reports/monthly-breakdown'
-import { parseDimensionFilterParams } from '@/lib/reports/dimension-filter'
+import { parseDimensionSelectionParams } from '@/lib/reports/dimension-filter'
 import { toError } from '@/lib/errors/to-error'
 
 export const GET = withRouteContext('report.monthly_breakdown', async (request, { supabase, companyId, log }) => {
@@ -12,7 +12,7 @@ export const GET = withRouteContext('report.monthly_breakdown', async (request, 
     return NextResponse.json({ error: 'period_id is required' }, { status: 400 })
   }
 
-  const dimFilter = parseDimensionFilterParams(searchParams)
+  const dimFilter = parseDimensionSelectionParams(searchParams)
   if (!dimFilter.ok) {
     return NextResponse.json({ error: dimFilter.error }, { status: 400 })
   }
