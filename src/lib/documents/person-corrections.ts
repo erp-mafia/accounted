@@ -33,6 +33,8 @@ export const PERSON_FIELD_PATHS = [
   'supplier.address',
   'supplier.bankgiro',
   'supplier.plusgiro',
+  'supplier.iban',
+  'supplier.bic',
   'invoice.invoiceNumber',
   'invoice.invoiceDate',
   'invoice.dueDate',

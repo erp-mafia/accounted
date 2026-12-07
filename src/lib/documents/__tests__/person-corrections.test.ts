@@ -165,11 +165,13 @@ describe('saying the seller is the company itself (sellerIsOwnCompany, crm#2594)
       'supplier.address',
       'supplier.bankgiro',
       'supplier.plusgiro',
+      'supplier.iban',
+      'supplier.bic',
     ])
     const marked = mergeInboxItemFields(READ_AS_PURCHASE, { sellerIsOwnCompany: true })
-    const reread = keepPersonCorrections(marked, READ_AS_PURCHASE)
+    const reread = keepPersonCorrections(marked, { ...READ_AS_PURCHASE, supplier: { ...READ_AS_PURCHASE.supplier, bic: 'ESSESESS' } })
     expect(isOwnIssuedInvoice(reread)).toBe(true)
-    expect(reread.supplier.bankgiro).toBeNull()
+    expect(reread.supplier).toEqual({ name: null, orgNumber: null, vatNumber: null, address: null, bankgiro: null, plusgiro: null, iban: null, bic: null })
   })
 
   it('false only clears the mark', () => {
