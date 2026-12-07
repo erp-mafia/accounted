@@ -3434,6 +3434,7 @@
     "category_land": "Mark",
     "not_depreciated": "Skrivs inte av",
     "land_hint": "Mark skrivs inte av: den har obegränsad nyttjandeperiod (K2 10.29, K3 17.4). Den skrivs ned om värdet faller varaktigt (ÅRL 4 kap. 5 §).",
+    "leasehold_improvement_hint": "Byggnadsinventarier för verksamheten, till exempel hyllor eller särskild belysning, registreras som inventarier: de skrivs av enligt reglerna för inventarier, även när lokalen är hyrd (IL 19 kap. 27 §).",
     "start": {
       "label": "Tas i bruk",
       "help": "Avskrivningen börjar när tillgången kan tas i bruk, där och i det skick som behövs (K3 17.18). Lämna tomt när det är anskaffningsdagen. Låses när en avskrivning är bokförd."

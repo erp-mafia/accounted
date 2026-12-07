@@ -346,6 +346,9 @@ export function EditAssetDialog({
                 ))}
               </SelectContent>
             </Select>
+            {category === 'leasehold_improvement' && (
+              <p className="text-xs text-muted-foreground">{t('leasehold_improvement_hint')}</p>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-4">

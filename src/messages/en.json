@@ -3434,6 +3434,7 @@
     "category_land": "Land",
     "not_depreciated": "Not depreciated",
     "land_hint": "Land is not depreciated: its useful life is unlimited (K2 10.29, K3 17.4). It is written down if its value falls for good (ÅRL 4 kap. 5 §).",
+    "leasehold_improvement_hint": "Building fixtures for the business, such as shelving or special lighting, are registered as equipment: they are depreciated under the rules for equipment, also in rented premises (Income Tax Act 19:27).",
     "start": {
       "label": "In use from",
       "help": "Depreciation starts when the asset can be used, where and in the condition needed (K3 17.18). Leave empty when that is the acquisition date. Locked once depreciation is posted."
