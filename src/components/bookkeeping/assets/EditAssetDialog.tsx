@@ -42,6 +42,7 @@ import { ImpairAssetDialog } from './ImpairAssetDialog'
 import { TaxPlanSection } from './TaxPlanSection'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { netWrittenDown } from '@/lib/bokslut/assets/value-adjustments'
+import { takesTaxPlan } from '@/lib/bokslut/assets/building-tax'
 import {
   AssetIdentificationFields,
   identificationFrom,
@@ -345,6 +346,9 @@ export function EditAssetDialog({
                 ))}
               </SelectContent>
             </Select>
+            {category === 'leasehold_improvement' && (
+              <p className="text-xs text-muted-foreground">{t('leasehold_improvement_hint')}</p>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-4">
@@ -566,7 +570,7 @@ export function EditAssetDialog({
           </div>
           )}
 
-          {!asset.disposed_at && (asset.category === 'building' || asset.category === 'land_improvement') && (
+          {!asset.disposed_at && takesTaxPlan(asset.category) && (
             <TaxPlanSection asset={asset} disabled={!canWrite} onSaved={onSaved} />
           )}
 

@@ -17,7 +17,9 @@ import {
 vi.mock('@/lib/providers/resolve-consent', () => ({
   resolveConsent: vi.fn(),
 }))
-vi.mock('@/lib/bokslut/assets/asset-service', () => ({
+// The real BAS windows per category (mapFortnoxAsset reads them); only the write is mocked.
+vi.mock('@/lib/bokslut/assets/asset-service', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bokslut/assets/asset-service')>()),
   createAsset: vi.fn(),
 }))
 // The journal engine must never be touched by the asset import: the values
@@ -101,6 +103,13 @@ describe('categoryForAssetAccount', () => {
     expect(categoryForAssetAccount('1280')).toBe('other_tangible')
   })
 
+  it('puts 1120-1129 in förbättringsutgifter på annans fastighet and keeps 1110-1119 a building', () => {
+    expect(categoryForAssetAccount('1120')).toBe('leasehold_improvement')
+    expect(categoryForAssetAccount('1129')).toBe('leasehold_improvement')
+    expect(categoryForAssetAccount('1110')).toBe('building')
+    expect(categoryForAssetAccount('1119')).toBe('building')
+  })
+
   it('rejects non-asset accounts and malformed strings', () => {
     expect(categoryForAssetAccount('1930')).toBeNull()
     expect(categoryForAssetAccount('12')).toBeNull()
@@ -150,6 +159,49 @@ describe('mapFortnoxAsset', () => {
     })
     expect(mapped.input.notes).toContain('A-1')
     expect(mapped.input.notes).toContain('2026-06-30')
+  })
+
+  it('maps an asset on 1120 to förbättringsutgifter på annans fastighet, depreciated on 7840', () => {
+    const leaseholdType: FortnoxAssetType = {
+      Id: 2,
+      Number: 'FAF',
+      Description: 'Förbättringsutgifter på annans fastighet',
+      AccountAsset: 1120,
+      AccountDepreciation: 1129,
+      AccountValueLoss: 7840,
+    }
+    const mapped = mapFortnoxAsset({ ...LAPTOP, Description: 'Ombyggnad hyrd lokal', TypeId: 2 }, leaseholdType)
+    if (!('input' in mapped)) throw new Error('expected mapped input')
+    expect(mapped.input).toMatchObject({
+      category: 'leasehold_improvement',
+      bas_asset_account: '1120',
+      bas_accumulated_account: '1129',
+      bas_expense_account: '7840',
+    })
+    // A type without a cost account leaves 7840 to the category default.
+    const bare = mapFortnoxAsset(LAPTOP, { ...leaseholdType, AccountValueLoss: null })
+    if (!('input' in bare)) throw new Error('expected mapped input')
+    expect(bare.input.category).toBe('leasehold_improvement')
+    expect(bare.input.bas_expense_account).toBeUndefined()
+  })
+
+  it('gives a 1120 type with a building cost account (782x) the category default 7840', () => {
+    for (const AccountValueLoss of [7821, 7824]) {
+      const mapped = mapFortnoxAsset(LAPTOP, {
+        Id: 3,
+        AccountAsset: 1120,
+        AccountDepreciation: 1129,
+        AccountValueLoss,
+      })
+      if (!('input' in mapped)) throw new Error('expected mapped input')
+      expect(mapped.input).toMatchObject({ category: 'leasehold_improvement', bas_accumulated_account: '1129' })
+      // createAsset fills in the category default, 7840.
+      expect(mapped.input.bas_expense_account).toBeUndefined()
+    }
+    // A building keeps its own 782x.
+    const building = mapFortnoxAsset(LAPTOP, { Id: 4, AccountAsset: 1110, AccountDepreciation: 1119, AccountValueLoss: 7824 })
+    if (!('input' in building)) throw new Error('expected mapped input')
+    expect(building.input).toMatchObject({ category: 'building', bas_expense_account: '7824' })
   })
 
   it('falls back to the K2 schablon when no depreciation window exists', () => {

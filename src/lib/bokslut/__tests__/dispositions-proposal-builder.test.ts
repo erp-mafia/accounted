@@ -50,7 +50,8 @@ vi.mock('@/lib/bokslut/reserves/periodiseringsfond-service', async (importOrigin
 import { generateIncomeStatement } from '@/lib/reports/income-statement'
 import { calculateBolagsskatt, getBookedBolagsskatt } from '@/lib/bokslut/tax-provision/bolagsskatt-calculator'
 import { readYearResult } from '@/lib/bokslut/tax-provision/result-before-tax'
-import { loadTaxAdjustmentSnapshot } from '@/lib/bokslut/tax-provision/tax-adjustment-service'
+import { loadBuildingTaxAdjustment, loadTaxAdjustmentSnapshot } from '@/lib/bokslut/tax-provision/tax-adjustment-service'
+import { buildingTaxAdjustment } from '@/lib/bokslut/assets/building-tax'
 import { assessSarskildLoneskatt } from '@/lib/bokslut/tax-provision/sarskild-loneskatt-calculator'
 import { calculateOveravskrivningar } from '@/lib/bokslut/reserves/overavskrivningar-calculator'
 import {
@@ -60,6 +61,7 @@ import {
 import { priorYearDeficit } from '@/lib/reports/ink2/prior-year-deficit'
 import { bookedTaxCorrection, buildDispositionsProposal, dividendConfirmationWarning } from '../dispositions-proposal-builder'
 import type { TaxAdjustmentItem, TaxAdjustmentSnapshot } from '../types'
+import type { Asset } from '@/types'
 
 function supabaseFor(period: { period_start: string; period_end: string }, entityType = 'aktiebolag') {
   const periodBuilder = {
@@ -758,5 +760,48 @@ describe('buildDispositionsProposal: dividends on shares (crm#1726)', () => {
     expect(result.proposals.map((p) => p.kind)).not.toContain('periodiseringsfond_avsattning')
     expect(result.proposals.map((p) => p.kind)).not.toContain('bolagsskatt')
     expect(result.taxBasis?.taxAsBooked).toBe(0)
+  })
+})
+
+// IL 19 kap. 28 §: the bolagsskatt reads the INK2S 4.9 figure the
+// declaration files, so a förbättringsutgift på annans fastighet whose lease
+// ended in the year moves it exactly as it moves 4.9.
+describe('buildDispositionsProposal: a förbättringsutgift på annans fastighet at lease end', () => {
+  const Y2026 = { period_start: '2026-01-01', period_end: '2026-12-31' }
+  const lease = (tax_plan_applies_from: string) =>
+    ({
+      id: 'l-1',
+      name: 'Ombyggnad',
+      category: 'leasehold_improvement',
+      acquisition_date: '2024-01-01',
+      acquisition_cost: 100_000,
+      disposed_at: '2026-12-31',
+      components: [],
+      k3_components: null,
+      value_adjustments: [],
+      tax_depreciation_rate: 5,
+      tax_depreciation_from: null,
+      tax_primary_allowance: false,
+      tax_plan_applies_from,
+    }) as unknown as Asset
+
+  it('adds nothing when the plan came after two closed years whose book depreciation stood', async () => {
+    vi.mocked(loadBuildingTaxAdjustment).mockResolvedValueOnce(
+      buildingTaxAdjustment([{ asset: lease('2026-01-01'), book: 20_000, residual: 40_000, bookBeforePlan: 40_000 }], Y2026),
+    )
+    await buildDispositionsProposal(supabaseFor(Y2026), 'company-1', 'period-1')
+    expect(vi.mocked(calculateBolagsskatt)).toHaveBeenCalledWith(
+      expect.objectContaining({ manualAdjustments: expect.objectContaining({ other: 0 }) }),
+    )
+  })
+
+  it('deducts what the plan from acquisition left when it was stated then', async () => {
+    vi.mocked(loadBuildingTaxAdjustment).mockResolvedValueOnce(
+      buildingTaxAdjustment([{ asset: lease('2024-01-01'), book: 20_000, residual: 40_000 }], Y2026),
+    )
+    await buildDispositionsProposal(supabaseFor(Y2026), 'company-1', 'period-1')
+    expect(vi.mocked(calculateBolagsskatt)).toHaveBeenCalledWith(
+      expect.objectContaining({ manualAdjustments: expect.objectContaining({ other: -30_000 }) }),
+    )
   })
 })
