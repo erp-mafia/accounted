@@ -374,6 +374,38 @@ describe('commitPendingOperation: mark_invoice_sent issues fail closed', () => {
   })
 })
 
+// An invoice dated where the company has no fiscal year: the approval is
+// refused with the date and what to do, as the dashboard and v1 answer it.
+describe.each(['send_invoice', 'mark_invoice_sent'] as const)(
+  'commitPendingOperation: %s on an invoice date no fiscal year covers',
+  (operationType) => {
+    it('is refused 400 INVOICE_BOOK_NO_FISCAL_PERIOD naming the date: nothing emailed or recorded, the draft restored', async () => {
+      mocks.createInvoiceJournalEntry.mockResolvedValue(null)
+      const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+      enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+      enqueue({ data: { ...draftInvoice(), invoice_date: '2027-01-07' }, error: null })
+      enqueue({ data: SETTINGS, error: null })
+      enqueue({ data: [{ id: 'invoice-1' }], error: null }) // status flip draft -> sent
+      enqueue({ data: [{ id: 'invoice-1' }], error: null }) // rollback to draft
+      enqueue({ data: { bookkeeping_locked_through: null }, error: null }) // company lock date
+      enqueue({ data: null, error: null }) // no fiscal period covers the date
+      enqueue({ data: null, error: null }) // dispatcher reject
+
+      const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op(operationType))
+
+      expect(result.status).toBe('failed')
+      expect(result.http_status).toBe(400)
+      expect(result.code).toBe('INVOICE_BOOK_NO_FISCAL_PERIOD')
+      expect(result.error).toBe(
+        'Det finns inget räkenskapsår som täcker fakturadatumet 2027-01-07. Skapa räkenskapsåret under Inställningar → Bokföring → Räkenskapsår, eller ändra fakturadatumet.',
+      )
+      expect(findCalls('invoices', 'update')).toEqual([[{ status: 'sent' }], [{ status: 'draft' }]])
+      expect(mocks.sendTrackedInvoiceEmail).not.toHaveBeenCalled()
+      expect(mocks.recordManualInvoiceDelivery).not.toHaveBeenCalled()
+    })
+  },
+)
+
 // crm#1281: a mark_invoice_sent staged with paid_at_issue_account is approved
 // through the dashboard's issue step: one cash verifikat, the invoice paid.
 describe('commitPendingOperation: mark_invoice_sent with paid_at_issue (crm#1281)', () => {

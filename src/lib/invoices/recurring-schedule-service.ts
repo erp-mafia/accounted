@@ -69,6 +69,7 @@ import {
   resolveInvoiceReplyTo,
 } from '@/lib/invoices/email-recipients'
 import { snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { createLogger, type Logger } from '@/lib/logger'
 import { todayIsoStockholm, invoiceDueDate } from '@/lib/dates/iso'
 import { consumerCreditApplies, consumerInvoiceTerms, isInvoiceFeeLine } from '@/lib/invoices/consumer-credit'
@@ -1043,12 +1044,20 @@ async function sendInvoiceFromSchedule(
   })
   const label = invoice.invoice_number ?? ''
   if (!issued.ok) {
-    if (issued.errorCode === 'INVOICE_MARK_SENT_BOOK_FAILED') {
+    // The verifikat was refused: by the engine, or for an invoice date no
+    // open fiscal year covers (its sentence names the date and what to do).
+    if (
+      issued.errorCode === 'INVOICE_MARK_SENT_BOOK_FAILED' ||
+      issued.errorCode === 'INVOICE_BOOK_NO_FISCAL_PERIOD' ||
+      issued.errorCode === 'PERIOD_LOCKED'
+    ) {
+      const cause = issued.messageSv ?? issued.reason ?? getErrorEntry(issued.errorCode)?.message_sv
       log.warn('recurring invoice not sent: its verifikat was refused', {
         invoiceId: invoice.id,
-        reason: issued.reason,
+        errorCode: issued.errorCode,
+        reason: cause,
       })
-      const reason = issued.reason ? ` ${issued.reason}` : ''
+      const reason = cause ? ` ${cause}` : ''
       return {
         sent: false,
         warning: `Auto-utskick stoppades: faktura ${label} kunde inte bokföras och har inte skickats till kunden.${reason} Fakturan ligger kvar som utkast: åtgärda orsaken (i schemat om den kommer därifrån) och skicka fakturan manuellt.`,

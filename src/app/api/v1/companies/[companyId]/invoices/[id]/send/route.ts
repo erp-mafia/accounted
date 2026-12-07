@@ -674,9 +674,12 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       if (isBookkeepingError(issued.bookingError)) {
         return v1ErrorResponse(issued.bookingError, ctx.log, { requestId: ctx.requestId })
       }
+      // An invoice date without an open fiscal year: INVOICE_BOOK_NO_FISCAL_PERIOD
+      // (details.invoiceDate) or, in a closed year, PERIOD_LOCKED.
       return v1ErrorResponseFromCode(issued.errorCode, ctx.log, {
         requestId: ctx.requestId,
-        ...(issued.reason ? { details: { reason: issued.reason } } : {}),
+        ...(issued.details ? { details: issued.details } : issued.reason ? { details: { reason: issued.reason } } : {}),
+        ...(issued.messageSv ? { messageSv: issued.messageSv, messageEn: issued.messageEn } : {}),
       })
     }
     const journalEntryId = issued.journalEntryId

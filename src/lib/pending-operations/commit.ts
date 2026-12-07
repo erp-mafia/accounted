@@ -3162,10 +3162,13 @@ async function commitSendInvoice(
     }
     // The engine's own refusal: the dispatcher maps it with its Swedish text.
     if (isBookkeepingError(issued.bookingError)) throw issued.bookingError
+    // An invoice date without an open fiscal year: the sentence names the
+    // date and what to do (invoiceDatePeriodRefusal).
     return {
-      error: issued.reason ?? getErrorEntry(issued.errorCode)?.message_sv ?? 'Fakturan kunde inte bokföras.',
+      error: issued.messageSv ?? issued.reason ?? getErrorEntry(issued.errorCode)?.message_sv ?? 'Fakturan kunde inte bokföras.',
       errorCode: issued.errorCode,
       status: getErrorEntry(issued.errorCode)?.httpStatus ?? 500,
+      ...(issued.details ? { data: issued.details } : {}),
     }
   }
   const journalEntryId = issued.journalEntryId

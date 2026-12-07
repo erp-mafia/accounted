@@ -133,8 +133,10 @@ export function peppolPreconditionMessages(code: string | null | undefined): { m
 
 /**
  * The English sentence that goes with a send failure's Swedish override, for
- * the dashboard's bilingual envelope (the operation outcome carries Swedish
- * only; the v1 and MCP doors answer the registry's English).
+ * the dashboard's bilingual envelope (the operation outcome mostly carries
+ * Swedish only; the v1 and MCP doors answer the registry's English). A
+ * failure that carries both (the issue step's refusal of an invoice date
+ * without an open fiscal year) answers its own English.
  */
 export function peppolSendFailureMessageEn(
   outcome: Extract<OperationOutcome<unknown>, { ok: false }>,
@@ -150,6 +152,7 @@ export function peppolSendFailureMessageEn(
   }
   const notReachable = peppolRecipientNotReachableMessages(outcome.code, outcome.details)
   if (notReachable) return notReachable.messageEn
+  if (outcome.messageSv && outcome.messageEn) return outcome.messageEn
   return peppolAfterIssueMessages(outcome.code, outcome.details)?.messageEn
 }
 
@@ -722,10 +725,13 @@ async function submitStagedDocument(args: {
         if (isBookkeepingError(issue.bookingError)) {
           return { ok: false, code: (issue.bookingError as { code: string }).code, error: issue.bookingError }
         }
+        // An invoice date without an open fiscal year names the date and
+        // what to do (invoiceDatePeriodRefusal).
         return {
           ok: false,
           code: issue.errorCode,
-          ...(issue.reason ? { details: { reason: issue.reason } } : {}),
+          ...(issue.details ? { details: issue.details } : issue.reason ? { details: { reason: issue.reason } } : {}),
+          ...(issue.messageSv ? { messageSv: issue.messageSv, messageEn: issue.messageEn } : {}),
         }
       }
       issued = issue

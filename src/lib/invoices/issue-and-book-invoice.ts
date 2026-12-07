@@ -1,5 +1,6 @@
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { createInvoiceJournalEntry } from '@/lib/bookkeeping/invoice-entries'
 import { issueBooksDocument } from '@/lib/bookkeeping/booking-mode'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
@@ -306,18 +307,70 @@ export type MarkSentAndBookResult =
         | 'INVOICE_MARK_SENT_RACE'
         | 'INVOICE_MARK_SENT_BOOK_FAILED'
         | 'INVOICE_CUSTOMER_MISSING'
+        /** No open fiscal period on the invoice date (invoiceDatePeriodRefusal). */
+        | InvoiceDatePeriodRefusal['errorCode']
         /** paidAtIssue only: the payment at issue was refused (settleInvoicePayment's code). */
         | PaidAtIssueSettleFailureCode
+      /** INVOICE_BOOK_NO_FISCAL_PERIOD and PERIOD_LOCKED: the invoice date, as the Bokför step answers them. */
+      details?: Record<string, unknown>
+      /** INVOICE_BOOK_NO_FISCAL_PERIOD: the sentence that names the date and what to do. */
+      messageSv?: string
+      messageEn?: string
       /**
        * INVOICE_MARK_SENT_BOOK_FAILED only: why no verifikat was posted, in
        * Swedish (the engine's refusal, such as a required dimension or an
-       * archived dimension value, or no open fiscal period for the date), so
-       * the caller can show it where the user can fix it.
+       * archived dimension value), so the caller can show it where the user
+       * can fix it.
        */
       reason?: string
       /** INVOICE_MARK_SENT_BOOK_FAILED only: the engine's thrown refusal. */
       bookingError?: unknown
     }
+
+/** Why no open fiscal period covers an invoice date, as a refusal the person can act on. */
+export interface InvoiceDatePeriodRefusal {
+  errorCode: 'INVOICE_BOOK_NO_FISCAL_PERIOD' | 'PERIOD_LOCKED'
+  details: Record<string, unknown>
+  messageSv?: string
+  messageEn?: string
+}
+
+/**
+ * Why the invoice's verifikat found no open fiscal period on its invoice date
+ * (buildInvoiceJournalEntryInput answers null for that alone), read the way
+ * the Bokför step reads the same date (book-service.ts), so both answer it
+ * alike. No fiscal year covers the date: INVOICE_BOOK_NO_FISCAL_PERIOD, with
+ * a sentence that names the date and the two ways on, as the invoice is
+ * still a draft. A closed year, or a date on or before the company's lock
+ * date: PERIOD_LOCKED. Null when the periods cannot be read, or the date has
+ * an open period by now: the caller keeps its own failure.
+ */
+async function invoiceDatePeriodRefusal(
+  supabase: SupabaseClient,
+  companyId: string,
+  invoiceDate: string,
+): Promise<InvoiceDatePeriodRefusal | null> {
+  const verdict = await checkPeriodLock(supabase, companyId, invoiceDate)
+  if (verdict.reason === 'no_fiscal_period') {
+    return {
+      errorCode: 'INVOICE_BOOK_NO_FISCAL_PERIOD',
+      details: { invoiceDate },
+      messageSv: `Det finns inget räkenskapsår som täcker fakturadatumet ${invoiceDate}. Skapa räkenskapsåret under Inställningar → Bokföring → Räkenskapsår, eller ändra fakturadatumet.`,
+      messageEn: `No fiscal year covers the invoice date ${invoiceDate}. Create the fiscal year under Settings → Bookkeeping → Fiscal years, or change the invoice date.`,
+    }
+  }
+  if (verdict.locked && verdict.reason !== 'lookup_failed') {
+    return {
+      errorCode: 'PERIOD_LOCKED',
+      details: {
+        reason: verdict.reason,
+        ...(verdict.fiscal_period_id ? { fiscal_period_id: verdict.fiscal_period_id } : {}),
+        invoice_date: invoiceDate,
+      },
+    }
+  }
+  return null
+}
 
 /** The settleInvoicePayment refusals a kontantfaktura's payment at issue can answer with. */
 export type PaidAtIssueSettleFailureCode =
@@ -392,6 +445,7 @@ export async function markInvoiceSentAndBook(
   const partialFailures: IssuePartialFailure[] = []
   let bookingReason = 'Fakturans verifikat kunde inte skapas.'
   let bookingError: unknown
+  let noOpenPeriod = false
 
   // Custom lines only apply where issuance books inline; elsewhere they are
   // deliberately ignored (documented in MarkInvoiceSentSchema). Log it so the
@@ -497,6 +551,8 @@ export async function markInvoiceSentAndBook(
           })
         }
       } else {
+        // The generator's one null: no open fiscal period covers the date.
+        noOpenPeriod = true
         bookingReason = 'Ingen öppen bokföringsperiod hittades för fakturans datum.'
       }
     } catch (err) {
@@ -510,6 +566,10 @@ export async function markInvoiceSentAndBook(
   // (#967) and cash-method invoices are legitimately unbooked at this point.
   if (booksOnIssue && !journalEntryId) {
     await restoreUnbookedDraft(supabase, companyId, id, log)
+    // An invoice date without an open fiscal year is the person's to fix
+    // (create the year, or change the date), not a failure of the server.
+    const refusal = noOpenPeriod ? await invoiceDatePeriodRefusal(supabase, companyId, invoice.invoice_date) : null
+    if (refusal) return { ok: false, ...refusal }
     return {
       ok: false,
       errorCode: 'INVOICE_MARK_SENT_BOOK_FAILED',
@@ -703,6 +763,8 @@ export async function issueAndBookInvoice(
     return {
       ok: false,
       errorCode: issued.errorCode,
+      ...(issued.details ? { details: issued.details } : {}),
+      ...(issued.messageSv ? { messageSv: issued.messageSv, messageEn: issued.messageEn } : {}),
       ...(issued.reason !== undefined ? { reason: issued.reason } : {}),
       ...(issued.bookingError !== undefined ? { bookingError: issued.bookingError } : {}),
     }

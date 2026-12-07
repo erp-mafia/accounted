@@ -942,6 +942,32 @@ describe('POST /api/invoices/[id]/peppol/send', () => {
     expect(finishIssuedMock).not.toHaveBeenCalled()
   })
 
+  it('an invoice date no fiscal year covers transmits nothing and says so in both languages', async () => {
+    const transport = makeTransport()
+    unregister = registerPeppolTransport(transport)
+    realCompany()
+    grantAccess()
+    markSentMock.mockResolvedValue({
+      ok: false,
+      errorCode: 'INVOICE_BOOK_NO_FISCAL_PERIOD',
+      details: { invoiceDate: '2027-01-07' },
+      messageSv: 'Det finns inget räkenskapsår som täcker fakturadatumet 2027-01-07. Skapa räkenskapsåret under Inställningar → Bokföring → Räkenskapsår, eller ändra fakturadatumet.',
+      messageEn: 'No fiscal year covers the invoice date 2027-01-07. Create the fiscal year under Settings → Bookkeeping → Fiscal years, or change the invoice date.',
+    })
+    stageInvoice({ status: 'draft' })
+
+    const response = await send()
+    const body = await response.json()
+
+    expect(response.status).toBe(400)
+    expect(body.error.code).toBe('INVOICE_BOOK_NO_FISCAL_PERIOD')
+    expect(body.error.details).toEqual({ invoiceDate: '2027-01-07' })
+    expect(body.error.message).toContain('fakturadatumet 2027-01-07')
+    expect(body.error.message_en).toContain('the invoice date 2027-01-07')
+    expect(transport.submit).not.toHaveBeenCalled()
+    expect(finishIssuedMock).not.toHaveBeenCalled()
+  })
+
   it('replays idempotently when the exact XML was already handed to the network', async () => {
     const transport = makeTransport()
     unregister = registerPeppolTransport(transport)
