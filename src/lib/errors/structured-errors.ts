@@ -7293,7 +7293,7 @@ const DOCUMENT: Record<string, StructuredErrorEntry> = {
     message_en: 'The document is already the underlag of another journal entry.',
     remediation: {
       description:
-        'One document backing two purchases (an order paid in two charges, one agreement for two deposits): book this row, then link a byte-identical copy to its verifikat with copy: true. details.journal_entry_id is the verifikat that holds the document and details.transaction_journal_entry_id the one this row is booked on (null while unbooked); when the row is booked, details.next is that call with its arguments. details.held_by_transaction_id, when present, is the booked bank transaction the document sits on: attaching it elsewhere never takes a document off a booked transaction. Never re-upload or alter the file. A receipt for one purchase stays where it is.',
+        'One document backing two purchases (an order paid in two charges, one statement for several fees): attach it again with copy: true, and this row gets a byte-identical copy that follows it when it is booked (a booked row: link a copy to its verifikat with copy: true). details.journal_entry_id is the verifikat that holds the document and details.transaction_journal_entry_id the one this row is booked on (null while unbooked); details.next, when present, is that call with its arguments. No details.next on an unbooked row whose own pin is this document: that pin never gives way, so copy: true answers the same. details.held_by_transaction_id, when present, is the booked bank transaction the document sits on: attaching it elsewhere never takes a document off a booked transaction. Never re-upload or alter the file. A receipt for one purchase stays where it is.',
       tool: 'gnubok_link_document_to_voucher',
     },
   },
@@ -7310,6 +7310,16 @@ const DOCUMENT: Record<string, StructuredErrorEntry> = {
     remediation: {
       description: `${DOCUMENT_LOCKED_YEAR_WAY_OUT} A year that stays closed: the document is already stored and stays as it is, without a link to the verifikat (GET /documents?linked=false lists it); it needs no new upload.`,
       tool: DOCUMENT_LOCKED_YEAR.remediation.tool,
+    },
+  },
+  DOC_ATTACH_BOOKING_CHANGED: {
+    httpStatus: 409,
+    message_sv: 'Verifikationen som bokför transaktionen har backats eller rättats. Försök igen.',
+    message_en: 'The journal entry that books the transaction has been reversed or corrected. Retry.',
+    retryable: true,
+    remediation: {
+      description:
+        'With copy: true, the copy goes only onto a journal entry that still stands. details.journal_entry_id is the reversed one. Retry the same call: it reads the transaction\'s booking again. A copy this attempt linked before the reversal is named in details.document_id, and details.copy_journal_entry_id is the entry it is on: the correction, where it followed the rest of the reversed entry\'s underlag, or the reversed one when there is no single correction to follow.',
     },
   },
   DOC_ATTACH_PROPAGATION_FAILED: {

@@ -121,6 +121,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+/** A reading an agent supplied (AGENT_READING_CONFIDENCE): a machine reading, never a person's choice. */
+export function isAgentReading(reading: unknown): boolean {
+  return isRecord(reading) && reading.confidence === AGENT_READING_CONFIDENCE
+}
+
 /**
  * What the model was handed: text only for a mail body or a text file, the
  * file itself (pages it looks at) for a PDF or a photo. No document: a file.
@@ -151,7 +156,7 @@ function originsOf(inputs: ReadingInputs, xmlExtraction: Record<string, unknown>
   const ownReading = item ? item.extracted_data : undefined
   const current = isRecord(ownReading) ? ownReading : isRecord(document?.extracted_data) ? document.extracted_data : null
   const notes: ReadingNote[] = []
-  const agent = current !== null && current.confidence === AGENT_READING_CONFIDENCE
+  const agent = isAgentReading(current)
   if (agent) notes.push('agent_reading')
   const kept = modelReadingOf(document)?.extracted_data ?? null
 

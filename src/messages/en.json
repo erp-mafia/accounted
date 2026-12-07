@@ -1315,6 +1315,7 @@
       "deactivate_article": "Deactivate article: {0}",
       "deactivate_articles": "Deactivate {0} articles",
       "arkiv_propose_fact": "Fact: {0} = {1}",
+      "attach_document_copy_to_transaction": "Attach copy of document: {0} → {1}",
       "attach_document_to_transaction": "Attach document: {0} → {1}",
       "attach_hunted_document": "Attach document: {0} → {1}",
       "attach_invoice_underlag": "Add {0} documents to {1}",

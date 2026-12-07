@@ -567,6 +567,11 @@ const AttachOut = z.object({
   moved_from_transaction_ids: z
     .array(z.string().uuid())
     .describe('The unbooked transactions the document sat on and left: it sits on one transaction at a time. Empty when it moved from none.'),
+  copy_of_document_id: z
+    .string()
+    .uuid()
+    .nullable()
+    .describe('With copy: the document that stayed where it was; document_id is then the byte-identical copy on this transaction. Null when the document itself was attached.'),
 })
 
 export const transactionsAttachDocument = defineOperation({
@@ -578,14 +583,14 @@ export const transactionsAttachDocument = defineOperation({
   docs: {
     summary: 'Pin a document (receipt, invoice) to a bank transaction as its underlag.',
     description:
-      'Pins the document to the transaction. On an unbooked transaction the pin rides along when it is categorized; on a booked one the document becomes the verifikat\'s underlag at once (BFL 5 kap 6 §). The inbox item the document came from is marked matched. A document sits on one transaction at a time: one that another unbooked transaction holds (its pin, or its inbox item matched there) moves here, and that transaction lets go of it (moved_from_transaction_ids). Attaching another document replaces the pin and is logged as a rättelse; on a booked transaction whose pin is already its verifikat\'s underlag, the pin stays and the document is added to that verifikat as one more underlag. Idempotent. Dry-runnable.',
+      'Pins the document to the transaction. On an unbooked transaction the pin rides along when it is categorized; on a booked one the document becomes the verifikat\'s underlag at once (BFL 5 kap 6 §). The inbox item the document came from is marked matched. A document sits on one transaction at a time: one that another unbooked transaction holds (its pin, or its inbox item matched there) moves here, and that transaction lets go of it (moved_from_transaction_ids). Attaching another document replaces the pin and is logged as a rättelse; on a booked transaction whose pin is already its verifikat\'s underlag, the pin stays and the document is added to that verifikat as one more underlag. With copy: true, a document another transaction or verifikat holds stays there and this transaction gets a byte-identical copy of its own (copy_of_document_id), which follows it when it is booked: one statement as underlag for several fee lines. Idempotent. Dry-runnable.',
     useWhen: 'A receipt or invoice in the archive belongs to a bank transaction (same date, amount, counterparty).',
     doNotUseFor:
       'Linking a document to a verifikat with no bank transaction (POST /documents/{id}/link) or uploading a file (POST /documents).',
     pitfalls: [
       'A document that asks for more than the transaction paid AND names another seller, or that names its seller and whose money goes the other way (a purchase on money in, a refund or credit note on money out), returns 409 DOC_ROW_MISMATCH with both sides in details; send mismatch_reason when it belongs anyway (an invoice paid in parts, a statement covering several payments).',
-      'A document already underlag of ANOTHER verifikat, or held by another transaction that is booked (details.held_by_transaction_id), returns 409 DOC_ATTACH_OTHER_VERIFIKAT: it is never taken off a booked transaction. Details name that verifikat (journal_entry_id) and the one the transaction is booked on (transaction_journal_entry_id, null while unbooked). When one document backs both, link a copy to the transaction\'s verifikat: POST /documents/{id}/link with copy: true.',
-      'A dry run lists the transactions the document would leave in moves_from_transaction_ids. One invoice paid in several parts does not stay on two unbooked transactions: book them, then link a copy to the second verifikat.',
+      'A document already underlag of ANOTHER verifikat, or held by another transaction that is booked (details.held_by_transaction_id), returns 409 DOC_ATTACH_OTHER_VERIFIKAT: it is never taken off a booked transaction. Details name that verifikat (journal_entry_id) and the one the transaction is booked on (transaction_journal_entry_id, null while unbooked). When one document backs both, send copy: true.',
+      'A dry run lists the transactions the document would leave in moves_from_transaction_ids. One document behind several payments (a statement covering several fees, an invoice paid in parts) does not stay on two transactions: send copy: true, and each gets a byte-identical copy of its own (transactions already booked on one verifikat share the copy on it). A document nothing else holds, or already on the verifikat that books this transaction, is attached itself (copy_of_document_id null), so copy is safe on every call. Never re-upload or alter the file to get a second one. A copy is pinned like any document: one moved by hand to another unbooked transaction comes back when the same call is sent again while another transaction or verifikat still holds the source, named in moved_from_transaction_ids in the answer, not in the dry run; when nothing else holds the source, the source itself is pinned here and the copy stays where it is. The copy reads as its source did when it was attached (a correction on the source\'s inbox item before the source\'s own extracted_data, which can lag behind it), refreshed by a repeat call while the transaction is unbooked; a copy on a verifikat keeps the reading it has.',
       'A pinned document linked to a verifikat other than the transaction\'s own booking is never replaced: 409 DOC_ATTACH_REPLACES_POSTED. On the transaction\'s own verifikat the new document is added beside it (preview adds_to_verifikat; answer previous_document_id null).',
       'On a booked transaction in a locked period the pin is saved but the verifikat link is refused: 409 DOC_ATTACH_PERIOD_LOCKED. Adding beside a pin in a locked period writes nothing: PERIOD_LOCKED, as does a document that would have moved from another transaction (it stays where it is). A dry run, and so staging, answers PERIOD_LOCKED in all three cases.',
       'Check date, amount and counterparty on both sides first: once the transaction is booked the link is immutable.',
@@ -599,6 +604,7 @@ export const transactionsAttachDocument = defineOperation({
           previous_document_id: null,
           journal_entry_id: null,
           moved_from_transaction_ids: [],
+          copy_of_document_id: null,
         },
         meta: META,
       },
@@ -608,6 +614,7 @@ export const transactionsAttachDocument = defineOperation({
     transaction_id: TRANSACTION_ID,
     document_id: DOCUMENT_ID,
     mismatch_reason: MISMATCH_REASON,
+    copy: z.boolean().optional().describe('Held elsewhere: pin a copy'),
   }),
   output: AttachOut,
   errorCodes: [
@@ -619,6 +626,7 @@ export const transactionsAttachDocument = defineOperation({
     'DOC_ATTACH_PERIOD_LOCKED',
     'PERIOD_LOCKED',
     'DOC_ATTACH_PROPAGATION_FAILED',
+    'DOC_ATTACH_BOOKING_CHANGED',
     // The move off another transaction: a booking took the document at the
     // same moment, or its inbox item could not be released. Nothing is pinned.
     'DOC_DETACH_CONCURRENT',
@@ -635,8 +643,7 @@ export const transactionsAttachDocument = defineOperation({
     // tools/list is frozen (payload-size.bench.test.ts): that a document
     // moves off the transaction that held it is said in the answer (the
     // staged preview and its next step), never here (crm#1950).
-    description:
-      'Stage attaching a document to a bank transaction. Check that date, amount and counterparty match the document first.',
+    description: 'Stage pinning a document to a bank transaction; check date, amount, counterparty.',
     // mismatch_reason is listed: DOC_ROW_MISMATCH's remediation asks for it,
     // and a client that validates against the listed schema
     // (additionalProperties: false) cannot send a key it was not given (crm#1742).
@@ -646,7 +653,9 @@ export const transactionsAttachDocument = defineOperation({
     stage: {
       pendingType: 'attach_document_to_transaction',
       title: (input, preview = {}) =>
-        stagedTitle('attach_document_to_transaction')`Koppla bilaga: ${preview.document_file_name} → ${preview.transaction_description || input.transaction_id}`,
+        preview.copy_of_document_id
+          ? stagedTitle('attach_document_copy_to_transaction')`Koppla kopia av bilaga: ${preview.document_file_name} → ${preview.transaction_description || input.transaction_id}`
+          : stagedTitle('attach_document_to_transaction')`Koppla bilaga: ${preview.document_file_name} → ${preview.transaction_description || input.transaction_id}`,
       // AttachDocumentPreview's shape: both sides of the pairing, and what
       // it replaces or joins. A pinned document that is räkenskapsinformation
       // is never replaced: the new one is added beside it on the verifikat
@@ -668,6 +677,8 @@ export const transactionsAttachDocument = defineOperation({
         ...(Array.isArray(preview.moves_from_transaction_ids) && preview.moves_from_transaction_ids.length > 0
           ? { moves_from_transaction_ids: preview.moves_from_transaction_ids }
           : {}),
+        // Held elsewhere and copy asked for: the transaction gets a copy, the original stays.
+        ...(preview.copy_of_document_id ? { copy_of_document_id: preview.copy_of_document_id } : {}),
         // A pinned document whose inbox item is matched to the row stays
         // underlag: the new one is added beside it, nothing is overwritten.
         will_overwrite_existing: preview.replaces_document === true && preview.previous_document_stays !== true,
@@ -694,11 +705,16 @@ export const transactionsAttachDocument = defineOperation({
           typeof preview.shared_document_warning === 'string' ? preview.shared_document_warning : undefined,
         next: {
           // A document sits on one transaction at a time: the agent is told
-          // which ones lose it before the approval, in its own language.
+          // which ones lose it before the approval, in its own language, and
+          // that copy: true keeps it on both (one statement, several fees).
           description: `${
-            Array.isArray(preview.moves_from_transaction_ids) && preview.moves_from_transaction_ids.length > 0
-              ? 'Once approved, the document moves here: the transactions in preview.moves_from_transaction_ids held it and are left without it.'
-              : 'Once approved, the receipt is linked to the transaction.'
+            preview.copy_of_document_id
+              ? 'Once approved, this transaction gets a byte-identical copy of the document; the original stays where it is.'
+              : Array.isArray(preview.moves_from_transaction_ids) && preview.moves_from_transaction_ids.length > 0
+                ? 'Once approved, the document moves here: the transactions in preview.moves_from_transaction_ids held it and are left without it. If they need it too (one statement covering several payments), withdraw this proposal with gnubok_withdraw_pending_operation and stage it again with copy: true.'
+                : typeof preview.shared_document_warning === 'string'
+                  ? 'Once approved, the receipt is linked to the transaction. Another proposal holds the same document: if each transaction needs it (one statement covering several payments), every proposal attaching it to a transaction needs copy: true, since one without it that is approved later moves the document off the others. Withdraw such a proposal with gnubok_withdraw_pending_operation and stage it again with copy: true.'
+                  : 'Once approved, the receipt is linked to the transaction.'
           } If the transaction is still uncategorized, follow up with gnubok_categorize_transaction.`,
           tool: 'gnubok_categorize_transaction',
           args: { transaction_id: input.transaction_id },
@@ -708,11 +724,12 @@ export const transactionsAttachDocument = defineOperation({
   },
   // Every agent and API door compares the two sides (crm#1479); the
   // dashboard route keeps its own, unchecked call.
-  run: (ctx, { transaction_id, document_id, mismatch_reason }, { dryRun }) =>
+  run: (ctx, { transaction_id, document_id, mismatch_reason, copy }, { dryRun }) =>
     attachDocumentToTransaction(ctx, transaction_id, document_id, {
       dryRun,
       checkFit: true,
       mismatchReason: mismatch_reason ?? null,
+      copy: copy === true,
     }),
 })
 
