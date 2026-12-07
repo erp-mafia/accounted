@@ -1613,7 +1613,10 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     })
   }
 
-  function commitEntryArticle(articleId: string) {
+  // focus 'entry' leaves the caret in the entry row for the next article;
+  // 'quantity' (Tab) puts it in the new row's Antal with the 1 selected. The
+  // input mounts on the next commit, hence the timeout.
+  function commitEntryArticle(articleId: string, focus: 'entry' | 'quantity' = 'entry') {
     const index = fields.length
     appendProductRow('')
     // applyArticle drives the exact same side effects as picking the article
@@ -1624,6 +1627,10 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     setEntryOpen(false)
     setEntryActiveIdx(-1)
     markRowSettled(index)
+    if (focus === 'quantity') {
+      window.setTimeout(() => setFocus(`items.${index}.quantity`, { shouldSelect: true }), 0)
+      return
+    }
     entryInputRef.current?.focus()
   }
 
@@ -1712,7 +1719,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // keyboard handlers and the "Lägg till rad" button so there is one rule for
   // what a commit means, whatever triggered it.
   function runEntryAction(action: EntryKeyAction, matches: ArticleOption[]) {
-    if (action.kind === 'article') commitEntryArticle(matches[action.index].id)
+    if (action.kind === 'article') commitEntryArticle(matches[action.index].id, action.focus)
     else if (action.kind === 'free_text') commitEntryFreeText(action.text)
   }
 
