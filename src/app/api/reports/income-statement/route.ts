@@ -3,7 +3,7 @@ import { generateIncomeStatement } from '@/lib/reports/income-statement'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { parseReportDateRange } from '@/lib/reports/date-range'
-import { parseDimensionFilterParams } from '@/lib/reports/dimension-filter'
+import { parseDimensionSelectionParams } from '@/lib/reports/dimension-filter'
 import { buildReportDataStatus } from '@/lib/reports/data-status'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 
@@ -37,7 +37,7 @@ export const GET = withRouteContext(
       range = parsed.range
     }
 
-    const dimFilter = parseDimensionFilterParams(searchParams)
+    const dimFilter = parseDimensionSelectionParams(searchParams)
     if (!dimFilter.ok) {
       return NextResponse.json({ error: dimFilter.error }, { status: 400 })
     }

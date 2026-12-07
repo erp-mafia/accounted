@@ -15,7 +15,7 @@ describe('huvudbokDrilldownHref / parseDrilldownParams', () => {
     const href = huvudbokDrilldownHref('3001', {
       fromDate: '2026-07-01',
       toDate: '2026-09-30',
-      dimension: { dimNo: '6', code: 'P100' },
+      dimension: { dimNo: '6', codes: ['P100'] },
     })
 
     expect(href.startsWith('/reports/huvudbok?')).toBe(true)
@@ -23,13 +23,13 @@ describe('huvudbokDrilldownHref / parseDrilldownParams', () => {
     expect(params.get('account')).toBe('3001')
     expect(parseDrilldownParams(params)).toEqual({
       range: { fromDate: '2026-07-01', toDate: '2026-09-30' },
-      dimension: { dimNo: '6', code: 'P100' },
+      dimension: { dimNo: '6', codes: ['P100'] },
     })
   })
 
   it('encodes codes and accounts that need escaping', () => {
-    const href = huvudbokDrilldownHref('3001', { dimension: { dimNo: '20', code: 'Ö&Å +1' } })
-    expect(parseDrilldownParams(paramsOf(href)).dimension).toEqual({ dimNo: '20', code: 'Ö&Å +1' })
+    const href = huvudbokDrilldownHref('3001', { dimension: { dimNo: '20', codes: ['Ö&Å +1'] } })
+    expect(parseDrilldownParams(paramsOf(href)).dimension).toEqual({ dimNo: '20', codes: ['Ö&Å +1'] })
   })
 
   it('leaves out what the report did not have', () => {
@@ -84,12 +84,25 @@ describe('withReportState', () => {
     const next = withReportState(new URLSearchParams(), {
       fromDate: '2026-07-01',
       toDate: '2026-09-30',
-      dimension: { dimNo: '6', code: 'P100' },
+      dimension: { dimNo: '6', codes: ['P100'] },
     })
     expect(parseDrilldownParams(next)).toEqual({
       range: { fromDate: '2026-07-01', toDate: '2026-09-30' },
-      dimension: { dimNo: '6', code: 'P100' },
+      dimension: { dimNo: '6', codes: ['P100'] },
     })
+  })
+
+  it('writes every code of a filter over several values, and reads them back in order', () => {
+    const next = withReportState(new URLSearchParams({ dim_code: 'OLD' }), {
+      dimension: { dimNo: '1', codes: ['F1', 'F2'] },
+    })
+    expect(next.getAll('dim_code')).toEqual(['F1', 'F2'])
+    expect(parseDrilldownParams(next).dimension).toEqual({ dimNo: '1', codes: ['F1', 'F2'] })
+  })
+
+  it('drops a filter with one code the report API would refuse', () => {
+    const bad = new URLSearchParams([['dim_no', '1'], ['dim_code', 'F1'], ['dim_code', 'F{2}']])
+    expect(parseDrilldownParams(bad).dimension).toBeNull()
   })
 
   it('keeps the other params and removes a filter the report no longer has', () => {

@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server'
 import { generateResultatrapport } from '@/lib/reports/resultatrapport'
 import { parseReportDateRange } from '@/lib/reports/date-range'
 import type { CompanySettings } from '@/types'
-import { parseDimensionFilterParams, dimensionFilterDisclosure, dimensionFilterFileSuffix } from '@/lib/reports/dimension-filter'
+import { parseDimensionSelectionParams, dimensionFilterDisclosure, dimensionFilterFileSuffix } from '@/lib/reports/dimension-filter'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { fileResponse } from '@/lib/api/file-response'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
@@ -48,7 +48,7 @@ export const GET = withRouteContext('report.resultatrapport.pdf', async (request
     return NextResponse.json({ error: parsedRange.error }, { status: 400 })
   }
 
-  const dimFilter = parseDimensionFilterParams(searchParams)
+  const dimFilter = parseDimensionSelectionParams(searchParams)
   if (!dimFilter.ok) {
     return NextResponse.json({ error: dimFilter.error }, { status: 400 })
   }

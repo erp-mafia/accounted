@@ -2,7 +2,7 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import { NextResponse } from 'next/server'
 import { generateResultatrapport } from '@/lib/reports/resultatrapport'
 import { parseReportDateRange } from '@/lib/reports/date-range'
-import { parseDimensionFilterParams, dimensionFilterDisclosure, dimensionFilterFileSuffix } from '@/lib/reports/dimension-filter'
+import { parseDimensionSelectionParams, dimensionFilterDisclosure, dimensionFilterFileSuffix } from '@/lib/reports/dimension-filter'
 import {
   reportToWorkbook,
   textColumn,
@@ -76,7 +76,7 @@ export const GET = withRouteContext('report.resultatrapport.xlsx', async (reques
     return NextResponse.json({ error: parsed.error }, { status: 400 })
   }
 
-  const dimFilter = parseDimensionFilterParams(searchParams)
+  const dimFilter = parseDimensionSelectionParams(searchParams)
   if (!dimFilter.ok) {
     return NextResponse.json({ error: dimFilter.error }, { status: 400 })
   }
