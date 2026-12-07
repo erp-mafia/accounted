@@ -461,7 +461,7 @@ export const dividendsRecordFromLedger = defineOperation({
     pitfalls: [
       'payout_entry_id is journal_entry_id from ledger_payouts in gnubok_get_ku31_status for the payout\'s year.',
       'DIVIDEND_RECIPIENTS_MISMATCH: the amounts must add up to the payout to the öre.',
-      'BOLAGET_DATES_INVALID: paid_on is in another year than the payout verifikat, or before it (KU31 reports the dividend in the payment day\'s year); decided_on is after paid_on.',
+      'BOLAGET_DATES_INVALID: paid_on is in a later year than the payout verifikat (the dividend could be disposed of when it was paid out at the latest), or decided_on is after paid_on.',
       'VALIDATION_ERROR: a recipient is listed twice (the same party, a name the aktiebok already means, or the same organisationsnummer).',
       'DIVIDEND_ENTRY_TAKEN with details.register_dividend_unpaid: an unpaid dividend in the register has the amount; link the payout with gnubok_pay_dividend (journal_entry_id) instead.',
       'A recipient without a personnummer still blocks KU31 (KU31_PERSONNUMMER_MISSING): it is added in Accounted.',
@@ -479,7 +479,7 @@ export const dividendsRecordFromLedger = defineOperation({
       decided_on: saneIsoDateSchema.nullish().describe('The decision day; the payout\'s day when omitted.'),
       paid_on: saneIsoDateSchema
         .nullish()
-        .describe('The day it was paid, which decides the KU31 inkomstår: in the payout verifikat\'s year, on or after its day. The payout\'s day when omitted.'),
+        .describe('The day the dividend could be disposed of, which decides the KU31 inkomstår: the stämma day unless the stämma decided a later betalningsdag, so a dividend decided in December and paid out in January belongs to December\'s year. Not before decided_on, not in a later year than the payout verifikat. The payout\'s day when omitted.'),
       recipients: z
         .array(LedgerRecipientIn)
         .min(1)
