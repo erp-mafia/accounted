@@ -932,6 +932,31 @@ describe('POST /api/invoices/[id]/send', () => {
     expect(mockSendEmail).not.toHaveBeenCalled()
   })
 
+  it('refuses a draft dated where no fiscal year exists with 400 INVOICE_BOOK_NO_FISCAL_PERIOD, naming the date, and sends nothing', async () => {
+    enqueue({ data: { ...invoice, invoice_date: '2027-01-07' }, error: null })
+    enqueue({ data: company, error: null })
+    mockCreateInvoiceJournalEntry.mockResolvedValue(null)
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // status flip draft -> sent
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // rollback to draft
+    enqueue({ data: { bookkeeping_locked_through: null }, error: null }) // company lock date
+    enqueue({ data: null, error: null }) // no fiscal period covers the date
+
+    const request = createMockRequest('/api/invoices/inv-1/send', { method: 'POST' })
+    const response = await POST(request, createMockRouteParams({ id: 'inv-1' }))
+    const { status, body } = await parseJsonResponse<{
+      error: { code: string; message: string; message_en: string; details: Record<string, unknown> }
+    }>(response)
+
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('INVOICE_BOOK_NO_FISCAL_PERIOD')
+    expect(body.error.details).toEqual({ invoiceDate: '2027-01-07' })
+    expect(body.error.message).toContain('fakturadatumet 2027-01-07')
+    expect(body.error.message).toContain('Inställningar → Bokföring → Räkenskapsår')
+    expect(body.error.message_en).toContain('the invoice date 2027-01-07')
+    expect(mockSendEmail).not.toHaveBeenCalled()
+    expect(findCalls('invoices', 'update')).toEqual([[{ status: 'sent' }], [{ status: 'draft' }]])
+  })
+
   it.each([
     [{ review_shown: false }, true],
     [{}, undefined],

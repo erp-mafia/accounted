@@ -749,16 +749,21 @@ describe('executeRecurringSchedule auto-send', () => {
     expect(sentEvents).toEqual([])
   })
 
-  it('no open fiscal period for the invoice date stops the send the same way', async () => {
+  it('no fiscal year for the invoice date stops the send the same way, the date and what to do on the schedule', async () => {
     enqueueUntilSendPath()
     enqueue({ data: [{ id: 'inv-1' }], error: null }) // status flip draft -> sent
-    enqueue({ data: null, error: null }) // rollback to draft
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // rollback to draft
+    enqueue({ data: { bookkeeping_locked_through: null }, error: null }) // company lock date
+    enqueue({ data: null, error: null }) // no fiscal period covers the date
     mockCreateJE.mockResolvedValue(null)
 
     const result = await executeRecurringSchedule(client, makeSchedule(), today)
 
     expect(result.autoSent).toBe(false)
-    expect(result.warning).toContain('Ingen öppen bokföringsperiod')
+    expect(result.warning).toContain('Auto-utskick stoppades: faktura F-1 kunde inte bokföras')
+    expect(result.warning).toContain('Det finns inget räkenskapsår som täcker fakturadatumet 2026-07-06.')
+    expect(result.warning).toContain('Inställningar → Bokföring → Räkenskapsår')
+    expect(result.warning).toContain('ligger kvar som utkast')
     expect(mockSendEmail).not.toHaveBeenCalled()
   })
 
