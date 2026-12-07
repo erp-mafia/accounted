@@ -1,5 +1,6 @@
 import { netVat } from '@/lib/bookkeeping/gross-split'
 import { foldSellerVatIntoCost, sellerVatIsCost } from '@/lib/bookkeeping/vat-registration'
+import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
 import { roundOre, sumOre } from '@/lib/money'
 import { isLegalVatRate } from '@/lib/vat/supplier-invoice-line-checks'
 import { normalizeVatRateToFraction } from '@/lib/vat/vat-rate-unit'
@@ -18,6 +19,25 @@ export interface ReadingRow {
   description: string
   amount: number
   vat_rate: number
+  /**
+   * The account the read lines in this row name, when every one of them
+   * names the same one (lineItems[].accountSuggestion). Only a person or an
+   * agent puts one there (set_inbox_extracted_data): the AI extraction never
+   * does. Absent when a line names none or the lines differ.
+   */
+  account?: string
+}
+
+/** The account a read line names, when it is one. */
+function lineAccount(suggestion: unknown): Pick<ReadingRow, 'account'> {
+  const account = typeof suggestion === 'string' ? suggestion.trim() : ''
+  return ACCOUNT_NUMBER_RE.test(account) ? { account } : {}
+}
+
+/** The account every one of the lines names; nothing when one names none or they differ. */
+function namedAccount(lines: readonly ReadingRow[]): Pick<ReadingRow, 'account'> {
+  const account = lines[0]?.account
+  return account && lines.every((line) => line.account === account) ? { account } : {}
 }
 
 export interface ReadingRows {
@@ -77,7 +97,12 @@ function asCost(rows: ReadingRow[]): ReadingRow[] {
       vat_amount: netVat(row.amount, row.vat_rate),
     })),
   )
-  return lines.map((line) => ({ description: line.description, amount: line.line_total, vat_rate: line.vat_rate }))
+  return lines.map((line) => ({
+    description: line.description,
+    amount: line.line_total,
+    vat_rate: line.vat_rate,
+    ...(line.account ? { account: line.account } : {}),
+  }))
 }
 
 /**
@@ -140,7 +165,8 @@ function asCost(rows: ReadingRow[]): ReadingRow[] {
  *
  * A row takes the text of its largest read line, so it is never without a
  * text when its lines had one (the API requires one, and an account's name
- * is not always known).
+ * is not always known), and the account its read lines all name, the one
+ * create_supplier_invoice_from_inbox books them on.
  */
 export function rowsFromReading(
   reading: Pick<InvoiceExtractionResult, 'lineItems' | 'totals' | 'vatBreakdown' | 'invoice'> | null | undefined,
@@ -151,6 +177,7 @@ export function rowsFromReading(
     amount: typeof line.lineTotal === 'number' && Number.isFinite(line.lineTotal) ? line.lineTotal : 0,
     // A line without a sats starts on 25 %, as a row typed by hand does.
     vat_rate: vatRateFromAi(line.vatRate),
+    ...lineAccount(line.accountSuggestion),
   }))
   const rates = [...new Set(lines.map((line) => line.vat_rate))]
   const chargingRates = rates.filter((rate) => rate > 0)
@@ -202,6 +229,7 @@ export function rowsFromReading(
     description: textOf(at(rate)) || textOf(lines),
     amount,
     vat_rate: rate,
+    ...namedAccount(at(rate)),
   })
   const summed = rates.map((rate) => rowAt(rate, netAt(rate))).filter((row) => row.amount !== 0)
   const oppositeSigns = Math.sign(sumOre(lines.map((line) => line.amount))) === -Math.sign(total)
@@ -213,7 +241,7 @@ export function rowsFromReading(
   if (reverseCharge || oppositeSigns) {
     // Nothing is taken from the totals.
   } else if (!vatRegistered) {
-    rows = [{ description: textOf(lines), amount: total, vat_rate: 0 }]
+    rows = [{ description: textOf(lines), amount: total, vat_rate: 0, ...namedAccount(lines) }]
     linesNoWorse = addsUp(booked(lines))
   } else if (vat != null) {
     const mixed = chargingRates.length > 1
@@ -343,6 +371,20 @@ export function rowsStandAsPut(
 }
 
 /**
+ * Whether the editor opens a reading on the invoice's own lines instead of a
+ * row per sats: they are offered (invoiceRows) and a line names an account
+ * (ReadingRow.account) that the row it is summed into does not carry, because
+ * the lines there name different accounts or only some of them one. One row
+ * cannot carry two accounts, and create_supplier_invoice_from_inbox books
+ * each line on the account it names.
+ */
+export function opensOnInvoiceLines({ rows, invoiceRows }: Pick<ReadingRows, 'rows' | 'invoiceRows'>): boolean {
+  return (invoiceRows ?? []).some(
+    (line) => !!line.account && rows.find((row) => row.vat_rate === line.vat_rate)?.account !== line.account,
+  )
+}
+
+/**
  * The account a row of the reading starts on when it replaces the rows the
  * editor holds (a split into the invoice's lines, or back): the account its
  * moms sats has there, else the first account chosen there, else `fallback`.
@@ -355,4 +397,49 @@ export function accountCarriedFrom(
   const chosen = current.filter((item) => item.account_number)
   return (row) =>
     (chosen.find((item) => item.vat_rate === row.vat_rate) ?? chosen[0])?.account_number ?? fallback ?? ''
+}
+
+/**
+ * The account a row of the reading opens on: the one its read lines name
+ * (ReadingRow.account), else `fallback` (the account of what was bought in
+ * the Inkorg's plan), else empty for the person or the supplier default.
+ */
+export function accountOfReading(fallback: string | null): (row: ReadingRow) => string {
+  return (row) => row.account ?? fallback ?? ''
+}
+
+/**
+ * Whether every account on screen is still the one the reading put there
+ * (`put`, the same rows in the same order): no person's pick and no
+ * supplier default has landed since. rowsStandAsPut does not count an
+ * account as an edit, so this is asked apart.
+ */
+export function accountsStandAsPut(
+  onScreen: ReadonlyArray<{ account_number: string }>,
+  put: ReadonlyArray<{ account_number: string }>,
+): boolean {
+  return (
+    onScreen.length === put.length &&
+    onScreen.every((row, index) => (row.account_number || '') === (put[index].account_number || ''))
+  )
+}
+
+/**
+ * The account a row of the reading starts on when it replaces the rows the
+ * reading put (`put`: a split into the invoice's lines or back, a changed
+ * treatment). The reading's own (accountOfReading) while the accounts put
+ * were its own and every account on screen is still the one put there
+ * (accountsStandAsPut): a line that names no account takes no sibling's, and
+ * lines that name different accounts are not merged onto the first.
+ * Otherwise the accounts on screen travel (accountCarriedFrom): a person's
+ * pick, a supplier default, or accounts an earlier swap carried.
+ * `ownAccounts` says which, for the rows this puts.
+ */
+export function accountForRowsPutAgain(
+  onScreen: ReadonlyArray<{ account_number: string; vat_rate: number }>,
+  put: { rows: ReadonlyArray<{ account_number: string }>; accountsOfReading?: boolean },
+  fallback: string | null,
+): { accountFor: (row: ReadingRow) => string; ownAccounts: boolean } {
+  const ownAccounts = !!put.accountsOfReading && accountsStandAsPut(onScreen, put.rows)
+  return { accountFor: ownAccounts ? accountOfReading(fallback) : accountCarriedFrom(onScreen, fallback), ownAccounts }
 }

@@ -5,7 +5,10 @@ import { netVat, splitGrossVat } from '@/lib/bookkeeping/gross-split'
 import type { SupplierInvoiceLineItem } from '../form-payload'
 import {
   accountCarriedFrom,
+  accountForRowsPutAgain,
+  accountsStandAsPut,
   editorsOwnValue,
+  opensOnInvoiceLines,
   rowsFromReading,
   rowsStandAsPut,
   type ReadingRow,
@@ -649,6 +652,62 @@ describe('rowsFromReading', () => {
     })
   })
 
+  describe('the account of a row', () => {
+    const named = (lineTotal: number, vatRate: number | null, accountSuggestion: string | null, description = 'Rad') =>
+      ({ ...line(lineTotal, vatRate, description), accountSuggestion }) as unknown as ReturnType<typeof line>
+
+    it('is the account its read lines all name, the one create_supplier_invoice_from_inbox books them on', () => {
+      const membership = rowsFromReading(reading({ total: 200, vatAmount: 0 }, [named(200, 0, '6982', 'Membership Subscription 1 år')]), REGISTERED)
+      expect(membership.rows).toEqual([{ description: 'Membership Subscription 1 år', amount: 200, vat_rate: 0, account: '6982' }])
+      const summed = rowsFromReading(reading({ total: 1250, vatAmount: 250 }, [named(600, 25, '6212'), named(400, 25, '6212')]), REGISTERED)
+      expect(summed.rows).toEqual([expect.objectContaining({ amount: 1000, vat_rate: 0.25, account: '6212' })])
+      // A row per sats, each on what its own lines name.
+      const mixed = rowsFromReading(reading({ total: 1530, vatAmount: 230 }, [named(800, 25, '5460'), named(500, 6, '5800')]), REGISTERED)
+      expect(mixed.rows.map((r) => [r.vat_rate, r.account])).toEqual([[0.25, '5460'], [0.06, '5800']])
+    })
+
+    it('is none when the lines in the row name different accounts, or one names none or no account at all', () => {
+      for (const accounts of [['6212', '6211'], ['6212', null], ['6212', '62x2'], [null, null]]) {
+        const proposed = rowsFromReading(reading({ total: 1250, vatAmount: 250 }, [named(600, 25, accounts[0]), named(400, 25, accounts[1])]), REGISTERED)
+        expect(proposed.rows[0]).not.toHaveProperty('account')
+      }
+    })
+
+    it('stays on a row from the totals, on the whole total for a company that is not momsregistrerad, and on each split line', () => {
+      // The lines stop short of the total: one row from the totals, still on what the lines name.
+      const lost = rowsFromReading(reading({ total: 1136, vatAmount: 227.2 }, [named(299, 25, '6212'), named(250, 25, '6212')]), REGISTERED)
+      expect(lost.rows).toEqual([expect.objectContaining({ amount: 908.8, account: '6212' })])
+      const unregistered = rowsFromReading(reading({ total: 1250, vatAmount: 250 }, [named(600, 25, '6212'), named(400, 25, '6212')]), { vatRegistered: false, reverseCharge: false })
+      expect(unregistered.rows).toEqual([expect.objectContaining({ amount: 1250, vat_rate: 0, account: '6212' })])
+      const split = rowsFromReading(reading({ total: 1250, vatAmount: 250 }, [named(600, 25, '6212'), named(400, 25, '6211')]), { vatRegistered: false, reverseCharge: false })
+      expect(split.invoiceRows?.map((r) => [r.amount, r.vat_rate, r.account])).toEqual([[750, 0, '6212'], [500, 0, '6211']])
+    })
+
+    describe('opensOnInvoiceLines', () => {
+      const opens = (lines: ReturnType<typeof line>[], editor = REGISTERED) =>
+        opensOnInvoiceLines(rowsFromReading(reading({ total: 1530, vatAmount: 230 }, lines), editor))
+
+      it('opens on the lines where one names an account the row of its sats does not carry', () => {
+        expect(opens([named(500, 25, '6212'), named(300, 25, '6211'), named(500, 6, '5800')])).toBe(true)
+        expect(opens([named(500, 25, '6212'), named(300, 25, null), named(500, 6, null)])).toBe(true)
+        // Not momsregistrerad: every line is in the one row of the whole total.
+        expect(opens([named(500, 25, '5800'), named(300, 25, '5800'), named(500, 6, '6212')], { vatRegistered: false, reverseCharge: false })).toBe(true)
+      })
+
+      it('keeps a row per sats where each row carries what its lines name, or no line names one', () => {
+        expect(opens([named(500, 25, '6212'), named(300, 25, '6212'), named(500, 6, '5800')])).toBe(false)
+        expect(opens([named(500, 25, '6212'), named(300, 25, '6212'), named(500, 6, null)])).toBe(false)
+        expect(opens([named(500, 25, null), named(300, 25, null), named(500, 6, null)])).toBe(false)
+      })
+
+      it('never opens on lines that are not offered: lines that do not add up to the invoice', () => {
+        const lost = rowsFromReading(reading({ total: 1136, vatAmount: 227.2 }, [named(299, 25, '6212'), named(250, 25, '6211')]), REGISTERED)
+        expect(lost.invoiceRows).toBeNull()
+        expect(opensOnInvoiceLines(lost)).toBe(false)
+      })
+    })
+  })
+
   describe('a reading that proposes no rows', () => {
     it('offers no split either: there is nothing on screen to split', () => {
       const proposed = rowsFromReading(reading({ total: 500 }, [line(0, 25), line(0, 25)]), REGISTERED)
@@ -859,6 +918,46 @@ describe('accountCarriedFrom', () => {
   it('falls back to the plan account, else leaves the account for the person', () => {
     expect(accountCarriedFrom([{ account_number: '', vat_rate: 0.25 }], '5010')(row(0.25))).toBe('5010')
     expect(accountCarriedFrom([], null)(row(0.25))).toBe('')
+  })
+})
+
+describe('accountForRowsPutAgain', () => {
+  const row = (vat_rate: number, account?: string): ReadingRow => ({ description: '', amount: 100, vat_rate, ...(account ? { account } : {}) })
+  // The invoice's own lines as the reading opened them: one names 6212, the other none.
+  const opened = [{ account_number: '6212', vat_rate: 0.25 }, { account_number: '', vat_rate: 0.25 }]
+  const put = { rows: opened, accountsOfReading: true }
+
+  it('gives each row the reading\'s own account while the accounts on screen are the ones it put', () => {
+    const { accountFor, ownAccounts } = accountForRowsPutAgain(opened, put, null)
+    expect(ownAccounts).toBe(true)
+    // Split again: each line on the account it names, the other on none (not 6212).
+    expect([accountFor(row(0.25, '6212')), accountFor(row(0.25))]).toEqual(['6212', ''])
+    // Combined: the lines differ, so the row names none and the person picks.
+    expect(accountFor(row(0.25))).toBe('')
+    expect(accountForRowsPutAgain(opened, put, '6200').accountFor(row(0.25))).toBe('6200')
+  })
+
+  it('carries the accounts on screen once one has changed since', () => {
+    const onScreen = [{ account_number: '6540', vat_rate: 0.25 }, { account_number: '6540', vat_rate: 0.25 }]
+    const { accountFor, ownAccounts } = accountForRowsPutAgain(onScreen, put, null)
+    expect(ownAccounts).toBe(false)
+    expect(accountFor(row(0.25, '6212'))).toBe('6540')
+    expect(accountFor(row(0.06))).toBe('6540')
+  })
+
+  it('keeps carrying accounts an earlier swap carried, though they stand as that swap put them', () => {
+    // The person's 6540, carried by a combine: splitting again keeps it, not the reading's 6212 and none.
+    const combined = [{ account_number: '6540', vat_rate: 0.25 }]
+    const { accountFor, ownAccounts } = accountForRowsPutAgain(combined, { rows: combined, accountsOfReading: false }, null)
+    expect(ownAccounts).toBe(false)
+    expect([accountFor(row(0.25, '6212')), accountFor(row(0.25))]).toEqual(['6540', '6540'])
+    // Rows put without the flag carry, as every swap did before.
+    expect(accountForRowsPutAgain(opened, { rows: opened }, null).ownAccounts).toBe(false)
+  })
+
+  it('counts an absent account and an empty one as the same, and rows of another count as changed', () => {
+    expect(accountsStandAsPut([{ account_number: '' }], [{ account_number: undefined as unknown as string }])).toBe(true)
+    expect(accountsStandAsPut([{ account_number: '6212' }], [{ account_number: '6212' }, { account_number: '' }])).toBe(false)
   })
 })
 

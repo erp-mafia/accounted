@@ -225,8 +225,8 @@ export interface NewSupplierInvoiceFormProps {
   onCancel?: () => void
   /**
    * With an inbox item: the cost account of what was bought (the Inkorg's
-   * booking plan), put on every line the reading gives instead of leaving
-   * the account empty.
+   * booking plan), put on every line the reading gives that names no
+   * account of its own, instead of leaving the account empty.
    */
   prefillAccount?: string | null
   /**

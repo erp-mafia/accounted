@@ -11,7 +11,9 @@ import { countCalendarMonths } from '@/lib/bookkeeping/accruals/compute'
 import { accrualWorthOpening, K2_ACCRUAL_THRESHOLD_SEK } from '@/components/bookkeeping/accrual-k2-hint'
 import type { SupplierInvoiceFormData, SupplierInvoiceLineItem } from '@/lib/supplier-invoices/form-payload'
 import {
-  accountCarriedFrom,
+  accountForRowsPutAgain,
+  accountOfReading,
+  opensOnInvoiceLines,
   rowsFromReading,
   rowsStandAsPut,
   type ReadingRow,
@@ -84,9 +86,10 @@ interface UseInboxPrefillParams {
    */
   onInvoiceVat?: (vat: number | null) => void
   /**
-   * The cost account every row of the reading starts on (the Inkorg's
-   * booking plan: the account of what was bought). Without it a row's
-   * account stays empty for the person or the supplier default.
+   * The cost account a row of the reading starts on when its read lines name
+   * none (the Inkorg's booking plan: the account of what was bought).
+   * Without it such a row's account stays empty for the person or the
+   * supplier default.
    */
   prefillAccount?: string | null
   /**
@@ -181,10 +184,11 @@ function formRowsOf(
     return {
       description: row.description || accountNameForRow(account, chart),
       amount,
-      // Extraction never suggests accounts (forcibly nulled at parse
-      // time) and a silent default misbooks: leave empty so the user
-      // (or the supplier default) makes the call, unless the Inkorg's
-      // plan names the account of what was bought.
+      // The AI extraction never suggests an account (nulled at parse
+      // time) and a silent default misbooks: the account the read lines
+      // name (a person's or an agent's, ReadingRow.account), else the
+      // account of what was bought in the Inkorg's plan, else empty so the
+      // person (or the supplier default) makes the call.
       account_number: account,
       // The sats as the reading proposes it. For icke momsregistrerade
       // the rows arrive with their moms already in the cost, at 0 %,
@@ -227,10 +231,17 @@ export function readingFormRows(
   }
 }
 
-/** The rows a reading last put in the form, and whether they are its own lines. */
+/**
+ * The rows a reading last put in the form: whether they are its own lines,
+ * whether their accounts are the reading's own (accountOfReading) and not
+ * carried from the screen, and whether they are the reading as it opens,
+ * with no swap by the person since. An absent flag is false.
+ */
 interface PutRows {
   rows: SupplierInvoiceLineItem[]
   split: boolean
+  accountsOfReading?: boolean
+  opened?: boolean
 }
 
 /** Whether the rows on screen are still what the reading put there (rowsStandAsPut). */
@@ -241,9 +252,13 @@ function standAsPut(onScreen: SupplierInvoiceLineItem[], put: PutRows, chart: Ac
 /**
  * The rows to put when the treatment changes after a reading (a foreign
  * supplier picked later switches reverse charge on): the reading proposed
- * again for the new treatment, on the accounts the rows on screen have, so
- * the form shows the same rows whichever came first. Null when the person
- * has changed the rows: they stand as they are.
+ * again for the new treatment, so the form shows the same rows whichever
+ * came first. Rows that are still the reading as it opens, on its own
+ * accounts, are put as it opens under the new treatment: on the invoice's
+ * lines only where they name accounts a row per sats cannot carry
+ * (opensOnInvoiceLines). A swap the person made stands, and an account that
+ * has changed travels (accountForRowsPutAgain). Null when the person has
+ * changed the rows: they stand as they are.
  */
 export function readingRowsForNewTreatment(
   extracted: InvoiceExtractionResult,
@@ -253,10 +268,14 @@ export function readingRowsForNewTreatment(
   { prefillAccount, ...options }: Omit<ReadingRowsOptions, 'accountFor'> & { prefillAccount: string | null },
 ) {
   if (!standAsPut(onScreen, put, options.chart, treatment.vatRegistered)) return null
-  return readingFormRows(extracted, treatment, put.split, {
-    ...options,
-    accountFor: accountCarriedFrom(onScreen, prefillAccount),
-  })
+  const proposed = rowsFromReading(extracted, treatment)
+  const { accountFor, ownAccounts } = accountForRowsPutAgain(onScreen, put, prefillAccount)
+  const split = put.opened && ownAccounts ? opensOnInvoiceLines(proposed) : put.split
+  return {
+    ...readingFormRows(extracted, treatment, split, { ...options, accountFor }, proposed),
+    accountsOfReading: ownAccounts,
+    opened: !!put.opened,
+  }
 }
 
 /**
@@ -334,10 +353,10 @@ export function useInboxPrefill({
   // The one way a reading's rows reach the form: replaces the rows and
   // remembers them, so a later swap can tell whether the person changed any.
   const putRows = useCallback(
-    (next: ReturnType<typeof readingFormRows>, treatment: ReadingTreatment) => {
+    (next: ReturnType<typeof readingFormRows> & Omit<PutRows, 'rows' | 'split'>, treatment: ReadingTreatment) => {
       putTreatmentRef.current = treatment
       replace(next.rows, next.filledNet)
-      setPut({ rows: next.rows, split: next.split })
+      setPut({ rows: next.rows, split: next.split, accountsOfReading: next.accountsOfReading, opened: next.opened })
       // The rows are the reading's again: effects that follow every apply re-run.
       setApplyCount((c) => c + 1)
     },
@@ -388,13 +407,14 @@ export function useInboxPrefill({
 
       // Rows: keep what the form has if the reading proposes none, otherwise
       // replace it with the reading's rows, one per moms sats
-      // (rowsFromReading), and hand Fakturabelopp and Moms the invoice's own
-      // figures. The treatment is the one the form stands under once this
-      // reading is in: reverse charge is on already, or the supplier the
-      // reading selects is foreign and the form switches it on a render
-      // later. Proposed for anything else, the row would be the total-first
-      // fill's, and reverse charge would rewrite it to the whole
-      // Fakturabelopp.
+      // (rowsFromReading), or its own lines where they name accounts a row
+      // per sats cannot carry (opensOnInvoiceLines), and hand Fakturabelopp
+      // and Moms the invoice's own figures. The treatment is the one the
+      // form stands under once this reading is in: reverse charge is on
+      // already, or the supplier the reading selects is foreign and the form
+      // switches it on a render later. Proposed for anything else, the row
+      // would be the total-first fill's, and reverse charge would rewrite it
+      // to the whole Fakturabelopp.
       const treatment = {
         vatRegistered: vatRegisteredRef.current,
         reverseCharge:
@@ -405,12 +425,12 @@ export function useInboxPrefill({
       const opening = readingFormRows(
         extracted,
         treatment,
-        false,
-        { thresholdFor: accrualThresholdRef.current, accountFor: () => prefillAccount ?? '', chart: accountsRef.current },
+        opensOnInvoiceLines(proposed),
+        { thresholdFor: accrualThresholdRef.current, accountFor: accountOfReading(prefillAccount), chart: accountsRef.current },
         proposed,
       )
       if (opening.rows.length > 0) {
-        putRows(opening, treatment)
+        putRows({ ...opening, accountsOfReading: true, opened: true }, treatment)
         onFieldPrefilled?.('items')
       } else {
         setPut(null)
@@ -445,13 +465,13 @@ export function useInboxPrefill({
   const toggleReadingRows = () => {
     if (!extractedData || !put) return
     const treatment = { vatRegistered, reverseCharge }
-    const onScreen = getValues('items') ?? []
+    const { accountFor, ownAccounts } = accountForRowsPutAgain(getValues('items') ?? [], put, prefillAccount)
     putRows(
-      readingFormRows(extractedData, treatment, !put.split, {
-        thresholdFor: accrualThresholdRef.current,
-        accountFor: accountCarriedFrom(onScreen, prefillAccount),
-        chart: accounts,
-      }),
+      {
+        ...readingFormRows(extractedData, treatment, !put.split, { thresholdFor: accrualThresholdRef.current, accountFor, chart: accounts }),
+        accountsOfReading: ownAccounts,
+        opened: false,
+      },
       treatment,
     )
   }
