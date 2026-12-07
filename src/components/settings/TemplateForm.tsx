@@ -163,7 +163,9 @@ export function TemplateForm({
 
   // Ratio is only load-bearing when a template splits the amount across more
   // than one cost/revenue line. Hide it for the simple case to keep the form
-  // approachable for non-accountants; it stays 1.0 under the hood.
+  // approachable for non-accountants: a lone cost/revenue line keeps its
+  // share (1 unless saved otherwise), and beside one ordinary moms line on its
+  // side a share of 1 or the net's books the total less the moms (applyTemplate).
   // A reverse-charge basis pair (45xx / 4598) is no share of the cost: it
   // mirrors the cost line it belongs to, so its legs get no input and no part
   // in the sum check (templateShareLines).
