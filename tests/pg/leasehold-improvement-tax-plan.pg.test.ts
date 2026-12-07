@@ -4,7 +4,7 @@ import { getPool } from './setup'
 import { seedCompany } from './fixtures'
 
 /**
- * Migration 20261207200000_leasehold_improvement_tax_plan: the tax plan of a
+ * Migration 20261207233000_leasehold_improvement_tax_plan: the tax plan of a
  * förbättringsutgift på annans fastighet (IL 19 kap. 26 §).
  *
  * Pinned here (assets_tax_depreciation_check):
