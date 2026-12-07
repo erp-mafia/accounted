@@ -444,8 +444,15 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
                     if (dimensionsEnabled && dimRow === index) {
                       return (
                         <div className="mt-2">
+                          {/* Keyed by the mall and total: a new total starts
+                              the fields over, so a pick that came too late
+                              for the old lines never shows on the new ones.
+                              Locked while the lines are recomputed, as the
+                              account picker is. */}
                           <LineDimensionFields
+                            key={seed}
                             stacked
+                            disabled={linesPending}
                             dimensions={dimensions}
                             onChange={(dimNo, code) => {
                               if (dimFieldsRef.current !== `${seed}#${index}`) return
