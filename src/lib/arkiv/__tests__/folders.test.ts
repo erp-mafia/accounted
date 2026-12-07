@@ -18,6 +18,7 @@ describe('folderFor', () => {
     expect(folderFor('customer_invoice')).toBe('customer_invoices')
     expect(folderFor('bank_statement')).toBe('bank_statements')
     expect(folderFor('tax_account_statement')).toBe('bank_statements')
+    expect(folderFor('payslip')).toBe('payroll')
     expect(folderFor('other')).toBe('other')
     expect(folderFor(null)).toBe('untyped')
     expect(folderFor('')).toBe('untyped')
@@ -39,6 +40,7 @@ describe('openByDefault', () => {
 describe('folderQuery', () => {
   it('asks every folder for exactly its own types, the other folder for everything no folder names, the untyped for no type', () => {
     expect(folderQuery('receipts')).toEqual({ mode: 'in', types: ['receipt'] })
+    expect(folderQuery('payroll')).toEqual({ mode: 'in', types: ['payslip'] })
     expect(folderQuery('supplier_invoices').types).toEqual(expect.arrayContaining(['supplier_invoice', 'credit_note']))
     expect(folderQuery('untyped')).toEqual({ mode: 'untyped', types: null })
     expect(folderQuery('booked')).toEqual({ mode: 'booked', types: null })

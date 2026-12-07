@@ -82,8 +82,8 @@ describe('supplierInvoiceBankAppQr', () => {
     expect(result).toMatchObject({ account: 'PG 12345-5' })
   })
 
-  it('carries the invoice number when the OCR fails its check digit, as a payment file does', () => {
-    expect(payloadOf(code(invoice({ payment_reference: '102344' }), supplier())).iref).toBe('F-55012')
+  it('carries a reference that fails its check digit as written, and the invoice number without one, as a payment file does', () => {
+    expect(payloadOf(code(invoice({ payment_reference: '102344' }), supplier())).iref).toBe('102344')
     expect(payloadOf(code(invoice({ payment_reference: null }), supplier())).iref).toBe('F-55012')
   })
 

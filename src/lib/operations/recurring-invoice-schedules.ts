@@ -7,8 +7,8 @@
  *
  * The writes stage over MCP, and over v1 with ?stage=true: a key that may not
  * approve proposes the schedule or the change, and a person approves it in the
- * app. A schedule with auto_send emails every invoice it creates without any
- * further approval, so a proposal that sets auto_send true stages at high risk
+ * app. A schedule with auto_send sends every invoice it creates (the way the
+ * invoice list's send would, e-post at the least) without any further approval, so a proposal that sets auto_send true stages at high risk
  * (paramEscalatedRisk in risk-tiers.ts); any other proposal stages at medium.
  *
  * The field rules are the dashboard's (lib/api/schemas.ts); this module adds
@@ -73,7 +73,7 @@ const CreateInput = CreateRecurringScheduleObjectSchema.extend({
   currency: C.currency.describe('Default SEK.'),
   notes: C.notes.describe(`Printed on every invoice the schedule creates. ${PLACEHOLDERS}`),
   auto_send: C.auto_send.describe(
-    'Default false: every invoice is created as a draft for a person to send. true emails each invoice to the customer with no further approval; the customer needs an email address.',
+    "Default false: every invoice is created as a draft for a person to send. true sends each invoice to the customer with no further approval, the way the invoice list's send would: the customer's own way (invoice_send_way), then the company's send order, as an e-invoice or to Kivra or Billo where the invoice can go that way, else by email; by email too when that way refuses before the invoice is issued. The customer needs an email address.",
   ),
   default_dimensions: C.default_dimensions.describe(`${DIMENSIONS} Copied onto every invoice.`),
   start_date: C.start_date.describe(
@@ -112,7 +112,7 @@ const UpdateInput = UpdateRecurringScheduleObjectSchema.extend({
     'YYYY-MM-DD, the last day a run may create an invoice (inclusive); the run after it creates nothing and pauses the schedule. null removes the end. An active schedule may not end before its next run.',
   ),
   auto_send: U.auto_send.describe(
-    'true emails every invoice with no further approval (the customer needs an email address); false returns to drafts.',
+    "true sends every invoice with no further approval, the customer's way (invoice_send_way, then the company's send order) or by email (the customer needs an email address); false returns to drafts.",
   ),
   status: U.status.describe(
     'paused stops creating invoices; active resumes. Resuming from a date that has passed moves next_run_date to the next future run, never today.',
@@ -158,7 +158,7 @@ const ListedSchedule = z.object({
   send_hour: z.number().int().describe('Whole hour 0-23 in Europe/Stockholm time.'),
   payment_terms_days: z.number().int(),
   currency: z.string(),
-  auto_send: z.boolean().describe('true: every invoice is emailed with no further approval.'),
+  auto_send: z.boolean().describe("true: every invoice is sent with no further approval, the customer's way or by email."),
   next_run_date: z.string(),
   end_date: z.string().nullable().describe('Last day a run may create an invoice; the run after it pauses the schedule. null: no end.'),
   period_start: z.string().nullable().describe('First day of the billing period the next invoice covers; null: no period.'),
@@ -247,11 +247,11 @@ export const recurringInvoiceSchedulesCreate = defineOperation({
   docs: {
     summary: 'Create a recurring invoice schedule: a customer invoice from the same lines every interval_months months.',
     description:
-      'The schedule creates a customer invoice on day_of_month (29-31 clamp to the last day in shorter months) every interval_months months at send_hour, Europe/Stockholm, from its template lines, first on start_date or the next occurrence of day_of_month, last on or before end_date when one is given (the schedule then pauses itself). With auto_send false (the default) each invoice is a draft for a person to send; with auto_send true each one is numbered, issued and emailed to the customer with no further approval. ?stage=true proposes the schedule for a person to approve instead of creating it. Dry-runnable: the preview names the first run and what one run bills.',
+      'The schedule creates a customer invoice on day_of_month (29-31 clamp to the last day in shorter months) every interval_months months at send_hour, Europe/Stockholm, from its template lines, first on start_date or the next occurrence of day_of_month, last on or before end_date when one is given (the schedule then pauses itself). With auto_send false (the default) each invoice is a draft for a person to send; with auto_send true each one is numbered, issued and sent to the customer with no further approval, the customer\'s way (invoice_send_way, then the company\'s send order) or by email. ?stage=true proposes the schedule for a person to approve instead of creating it. Dry-runnable: the preview names the first run and what one run bills.',
     useWhen: 'The customer is invoiced the same thing on a fixed rhythm: a subscription, a retainer, rent or a support agreement.',
     doNotUseFor: 'A single invoice (POST /invoices), or changing a schedule that exists (PATCH /recurring-invoice-schedules/{id}).',
     pitfalls: [
-      'auto_send true needs a customer with an email address, else 400 VALIDATION_ERROR (details.field auto_send). Its proposal is high risk: approving it lets every run email an invoice.',
+      'auto_send true needs a customer with an email address, else 400 VALIDATION_ERROR (details.field auto_send). Its proposal is high risk: approving it lets every run send an invoice.',
       'start_date off the grid (not on day_of_month, clamped) or in the past answers 400 VALIDATION_ERROR (details.field start_date).',
       'A line\'s article_id must be one of the company\'s articles (400, details.field items); {periodstart}, {periodslut} and {nästa periodstart} need period_start.',
       'An end_date before the first run answers 400 VALIDATION_ERROR (details.field end_date).',
@@ -304,7 +304,7 @@ export const recurringInvoiceSchedulesCreate = defineOperation({
     name: 'gnubok_create_recurring_schedule',
     title: 'Create Recurring Invoice Schedule',
     description:
-      'Stage a new recurring invoice schedule: creates a customer invoice on day_of_month (clamps to the last day in shorter months) every interval_months months (default 1) at send_hour, Europe/Stockholm. auto_send defaults false; true emails each invoice without new approval.',
+      'Stage a new recurring invoice schedule: creates a customer invoice on day_of_month (clamps to the last day in shorter months) every interval_months months (default 1) at send_hour, Europe/Stockholm. auto_send defaults false; true sends each invoice without new approval.',
     keywords: ['återkommande faktura', 'stående faktura', 'abonnemang'],
     hints: { idempotent: true },
     stage: {

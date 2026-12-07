@@ -12,7 +12,7 @@ export interface KPIDefinition {
   colorLogic: 'positive-good' | 'negative-good' | 'neutral'
   /**
    * True for a figure computed from the P&L (classes 3-8), which a dimension
-   * filter narrows. The others (cash, VAT, receivables, payment days) stay
+   * filter narrows. The others (cash, VAT, receivables, payables, payment days) stay
    * company-wide under a filter (lib/reports/kpi-report.ts), so the KPI page
    * hides them while one is active instead of showing a company figure next
    * to a project's (dimensionScopedPreferences).
@@ -42,6 +42,17 @@ export const KPI_DEFINITIONS: KPIDefinition[] = [
   {
     id: 'outstandingReceivables',
     defaultAccounts: [resolveAccountRole(PINNED_JURISDICTION, 'accounts_receivable')],
+    customizableAccounts: false,
+    defaultVisible: true,
+    format: 'currency',
+    colorLogic: 'neutral',
+    followsDimensionFilter: false,
+  },
+  {
+    // Open supplier invoices (leverantörsreskontra), with the part past due,
+    // the payables twin of outstandingReceivables.
+    id: 'outstandingPayables',
+    defaultAccounts: [resolveAccountRole(PINNED_JURISDICTION, 'accounts_payable')],
     customizableAccounts: false,
     defaultVisible: true,
     format: 'currency',
@@ -109,11 +120,24 @@ export function getDefaultPreferences(): KPIPreferences {
   }
 }
 
+/**
+ * A stored layout over the defaults. Every save writes the complete kpiOrder,
+ * so an id missing from a stored kpiOrder is a KPI added after that save: the
+ * user never chose about it. It joins the end of the order, and the visible
+ * figures when it is visible by default. An id the stored order holds but
+ * visibleKpis does not is one the user hid, and stays hidden.
+ */
 export function mergeWithDefaults(prefs: Partial<KPIPreferences>): KPIPreferences {
   const defaults = getDefaultPreferences()
+  const storedOrder = prefs.kpiOrder ?? defaults.kpiOrder
+  const unseen = ALL_KPI_IDS.filter((id) => !storedOrder.includes(id))
+  const storedVisible = prefs.visibleKpis ?? defaults.visibleKpis
   return {
-    visibleKpis: prefs.visibleKpis ?? defaults.visibleKpis,
-    kpiOrder: prefs.kpiOrder ?? defaults.kpiOrder,
+    visibleKpis: [
+      ...storedVisible,
+      ...unseen.filter((id) => defaults.visibleKpis.includes(id) && !storedVisible.includes(id)),
+    ],
+    kpiOrder: [...storedOrder, ...unseen],
     accountOverrides: prefs.accountOverrides ?? defaults.accountOverrides,
     showMonthlyTable: prefs.showMonthlyTable ?? defaults.showMonthlyTable,
   }
