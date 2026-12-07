@@ -1,3 +1,5 @@
+import { DEAD_DELIVERIES_DISABLED_REASON, DEAD_DELIVERY_DISABLE_AFTER_DAYS } from '@/lib/webhooks/dead-streak'
+
 export const COOKBOOK_WEBHOOKS_MD = `# Cookbook: set up webhooks and verify signatures end-to-end
 
 > Subscribe a receiver to invoice events, verify HMAC signatures correctly, handle the at-least-once retry semantics, and build idempotency around the delivery id.
@@ -187,7 +189,8 @@ The retry creates a fresh delivery row pointing at the same payload: the origina
 After:
 - HTTP 410 Gone from your receiver, OR
 - HTTP 3xx redirect (refused to follow: SSRF policy), OR
-- The webhook URL resolves to a private/loopback/link-local/cloud-metadata IP at dispatch time
+- The webhook URL resolves to a private/loopback/link-local/cloud-metadata IP at dispatch time, OR
+- Every delivery has died for ${DEAD_DELIVERY_DISABLE_AFTER_DAYS} days with no change to the webhook (\`disabled_reason: "${DEAD_DELIVERIES_DISABLED_REASON}"\`)
 
 …the webhook is automatically disabled (\`active=false\`, \`disabled_reason\` set). Re-enable with:
 
