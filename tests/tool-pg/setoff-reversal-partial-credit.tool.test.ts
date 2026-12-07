@@ -3,16 +3,16 @@
  * set-off paid it, over a real PostgREST and Postgres: the set-off side of the
  * storno (syncCounterpartySetoffAfterReversal, reverse_counterparty_setoff)
  * gives the invoice back what the set-off paid, and the credit note still
- * takes its part off. What is open is the one definition's answer
- * (lib/bookkeeping/invoice-open-amount.ts): the total less what is paid less
- * the issued credit notes, the same as after the storno of a bank payment
- * (payment-sync.ts).
+ * takes its part off, unless its credit was paid back to the customer. What is
+ * open is the one definition's answer (lib/bookkeeping/invoice-open-amount.ts):
+ * the total less what is paid less the issued credit notes' credit not paid
+ * back, the same as after the storno of a bank payment (payment-sync.ts).
  */
 import { randomUUID } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { syncCounterpartySetoffAfterReversal } from '@/lib/invoices/counterparty-setoff/reversal'
-import { settleOriginalAfterPartialCredit } from '@/lib/invoices/settle-original-after-credit'
+import { settleOriginalAfterPartialCredit } from '@/lib/bookkeeping/settle-original-after-credit'
 import { insertPostedJournalEntry, seedCompany } from '@/tests/pg/fixtures'
 import { getPool, runAsServiceRole } from '@/tests/pg/setup'
 import { createToolPgClient } from './client'
@@ -142,7 +142,7 @@ describe('a set-off undone after a partial credit, over a real PostgREST', () =>
   }
 
   /** A partial credit of 2 500 (2 000 + 500 moms), issued with its verifikat, and the original settled as the credit leaves it. */
-  async function creditPart(original: { id: string; number: string }): Promise<string> {
+  async function creditPart(original: { id: string; number: string }): Promise<{ creditNoteId: string; entryId: string }> {
     const id = randomUUID()
     const entryId = await insertPostedJournalEntry({
       userId: s.userId,
@@ -165,6 +165,38 @@ describe('a set-off undone after a partial credit, over a real PostgREST', () =>
       [id, s.userId, s.companyId, customerId, `KR-${original.number}-1`, original.id, entryId],
     )
     expect(await settleOriginalAfterPartialCredit(supabase, s.companyId, original.id)).toMatchObject({ moved: true, error: null })
+    return { creditNoteId: id, entryId }
+  }
+
+  /**
+   * The 2 500 of a credit note paid back to the customer, as the refund door
+   * (lib/invoices/refund-credit-note.ts) leaves it: a payment verifikat on the
+   * credit note (Dr 1510 / Cr 1930), its payment row, negative like the
+   * credit note's total, and the credit note's paid_amount moved by it.
+   */
+  async function refund(creditNoteId: string): Promise<string> {
+    const entryId = await insertPostedJournalEntry({
+      userId: s.userId,
+      companyId: s.companyId,
+      fiscalPeriodId: s.fiscalPeriodId,
+      entryDate: '2026-11-22',
+      description: 'Återbetalning kreditfaktura',
+      sourceType: 'invoice_paid',
+      sourceId: creditNoteId,
+      lines: [
+        { accountNumber: '1510', debitAmount: 2500, creditAmount: 0 },
+        { accountNumber: '1930', debitAmount: 0, creditAmount: 2500 },
+      ],
+    })
+    await getPool().query(
+      `INSERT INTO public.invoice_payments (user_id, company_id, invoice_id, payment_date, amount, currency, journal_entry_id)
+       VALUES ($1, $2, $3, '2026-11-22', -2500, 'SEK', $4)`,
+      [s.userId, s.companyId, creditNoteId, entryId],
+    )
+    await getPool().query(
+      `UPDATE public.invoices SET paid_amount = -2500, paid_at = '2026-11-22T12:00:00Z' WHERE id = $1`,
+      [creditNoteId],
+    )
     return entryId
   }
 
@@ -230,7 +262,7 @@ describe('a set-off undone after a partial credit, over a real PostgREST', () =>
     expect(await stored(original.id)).toEqual({ status: 'paid', paid: 12500, remaining: 0 })
 
     // Credited in part once paid: nothing is open, 2 500 is the customer's to get back.
-    const creditEntryId = await creditPart(original)
+    const { entryId: creditEntryId } = await creditPart(original)
     expect(await stored(original.id)).toEqual({ status: 'paid', paid: 12500, remaining: 0 })
 
     const stornoId = await storno(setoffEntryId)
@@ -240,6 +272,25 @@ describe('a set-off undone after a partial credit, over a real PostgREST', () =>
     // 12 500 less the 2 500 the credit note took off; 1510 says the same.
     expect(await stored(original.id)).toEqual({ status: 'sent', paid: 0, remaining: 10000 })
     expect(await balance1510([original.entryId, setoffEntryId, creditEntryId, stornoId])).toBe(10000)
+  })
+
+  it('a set-off that paid the invoice, a partial credit paid back to the customer, the set-off undone: the invoice asks for all of it', async () => {
+    const original = await bookedInvoice()
+    const supplierInvoiceId = await registeredSupplierInvoice()
+    const setoffEntryId = await setOff(original.id, supplierInvoiceId, 12500)
+    const credit = await creditPart(original)
+    // The customer gets the 2 500 back.
+    const refundEntryId = await refund(credit.creditNoteId)
+    expect(await stored(original.id)).toEqual({ status: 'paid', paid: 12500, remaining: 0 })
+
+    const stornoId = await storno(setoffEntryId)
+    await syncCounterpartySetoffAfterReversal(supabase, s.companyId, s.userId, setoffEntryId, { id: stornoId })
+    expect(await setoffStatus(setoffEntryId)).toBe('reversed')
+
+    // The credit note took 2 500 off and the refund paid it out: nothing was
+    // paid for the 12 500, and 1510 says the same.
+    expect(await stored(original.id)).toEqual({ status: 'sent', paid: 0, remaining: 12500 })
+    expect(await balance1510([original.entryId, setoffEntryId, credit.entryId, refundEntryId, stornoId])).toBe(12500)
   })
 
   it('a set-off and a bank payment, a partial credit, the set-off undone: the payment and the credit note still settle it', async () => {
@@ -272,7 +323,7 @@ describe('a set-off undone after a partial credit, over a real PostgREST', () =>
       [original.id],
     )
 
-    const creditEntryId = await creditPart(original)
+    const { entryId: creditEntryId } = await creditPart(original)
     expect(await stored(original.id)).toEqual({ status: 'paid', paid: 12500, remaining: 0 })
 
     const stornoId = await storno(setoffEntryId)

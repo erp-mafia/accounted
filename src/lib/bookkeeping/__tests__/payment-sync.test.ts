@@ -431,6 +431,66 @@ describe('syncInvoiceStatusFromPaymentEntry', () => {
     expect(updatePayload('invoices')).toEqual({ paid_amount: -1000, paid_at: null })
   })
 
+  it('a storno of the payment after the partial credit was paid back reopens all of it', async () => {
+    // 12 500 paid, 2 500 credited and paid back to the customer; the payment is stornoed.
+    const { supabase, updatePayload } = createRecordingSupabase([
+      { data: [{ id: 'ip-1', amount: 12500, transaction_id: null }] },
+      { data: [] },
+      {
+        data: {
+          paid_amount: 12500,
+          total: 12500,
+          due_date: '2099-12-31',
+          credit_notes: [{ status: 'sent', creation_complete: true, total: -2500, deduction_total: 0, paid_amount: -2500 }],
+        },
+      },
+      { data: null },
+      { data: null },
+    ])
+
+    await syncInvoiceStatusFromPaymentEntry(supabase, 'co-1', entry({ source_type: 'invoice_paid', source_id: 'invoice-1' }))
+
+    expect(updatePayload('invoices')).toEqual({ status: 'sent', paid_at: null, paid_amount: 0, remaining_amount: 12500 })
+  })
+
+  it('a storno of the refund gives the credit back: the original\'s open amount is written again', async () => {
+    // The original's payment was undone after the refund (12 500 open); now
+    // the refund of its 2 500 credit note is stornoed too.
+    const { supabase, tablesUpdated } = createRecordingSupabase([
+      { data: [{ id: 'ip-9', amount: -2500, transaction_id: null }] }, // invoice_payments rows
+      { data: [] }, // transactions on the entry
+      { data: { paid_amount: -2500, total: -2500, due_date: '2026-11-20', credited_invoice_id: 'inv-7' } }, // the credit note
+      { data: [{ id: 'cn-1' }] }, // its paid_amount restored
+      { data: null }, // invoice_payments delete
+      {
+        data: {
+          id: 'inv-7',
+          status: 'sent',
+          total: 12500,
+          paid_amount: 0,
+          remaining_amount: 12500,
+          deduction_total: 0,
+          deduction_reclaimed_total: 0,
+          credit_notes: [{ status: 'sent', creation_complete: true, total: -2500, deduction_total: 0, paid_amount: 0 }],
+        },
+      }, // the original, read again
+      { data: [{ id: 'inv-7' }] }, // its open amount written
+    ])
+
+    await syncInvoiceStatusFromPaymentEntry(supabase, 'co-1', entry({ source_type: 'invoice_paid', source_id: 'cn-1' }))
+
+    const [creditNoteWrite, originalWrite] = tablesUpdated('invoices')
+    expect(creditNoteWrite.ops.find((o) => o.method === 'update')?.args[0]).toEqual({ paid_amount: 0, paid_at: null })
+    expect(originalWrite.ops).toEqual(
+      expect.arrayContaining([
+        { method: 'update', args: [{ remaining_amount: 10000 }] },
+        { method: 'eq', args: ['id', 'inv-7'] },
+        { method: 'eq', args: ['remaining_amount', 12500] },
+        { method: 'eq', args: ['paid_amount', 0] },
+      ]),
+    )
+  })
+
   // The collections rebook removes the payment the provider collected itself,
   // inside the window block_delete_collected_payment opens for it: the sync
   // reopens the invoice and leaves that row (deleting it would only be refused).

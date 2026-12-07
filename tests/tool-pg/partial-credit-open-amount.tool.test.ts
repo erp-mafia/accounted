@@ -1,7 +1,7 @@
 /**
  * What a partial credit leaves open on its original, written over a real
  * PostgREST and Postgres (settleOriginalAfterPartialCredit,
- * lib/invoices/settle-original-after-credit.ts). The write is a
+ * lib/bookkeeping/settle-original-after-credit.ts). The write is a
  * compare-and-set on paid_amount and remaining_amount, PostgREST filters, and
  * invoices.paid_amount has no default: an issued invoice nobody has paid can
  * carry NULL, and `paid_amount = 0` never matches a NULL in SQL. A mock
@@ -13,7 +13,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { settleOriginalAfterPartialCredit } from '@/lib/invoices/settle-original-after-credit'
+import { settleOriginalAfterPartialCredit } from '@/lib/bookkeeping/settle-original-after-credit'
 import { seedCompany } from '@/tests/pg/fixtures'
 import { getPool } from '@/tests/pg/setup'
 import { createToolPgClient } from './client'

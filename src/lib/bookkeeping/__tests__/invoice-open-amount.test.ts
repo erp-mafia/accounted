@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  creditNotePaidBack,
   creditsCoverInvoice,
   invoiceOpenAmount,
   isActiveCreditNote,
@@ -44,6 +45,45 @@ describe('invoiceOpenAmount', () => {
       ok: false,
       code: 'MATCH_AMOUNT_EXCEEDS_REMAINING',
     })
+  })
+})
+
+describe('a credit paid back to the customer lowers nothing any more', () => {
+  // The refund door (lib/invoices/refund-credit-note.ts) moves the credit
+  // note's paid_amount, negative like its total.
+  const refunded = (total: number, paidBack: number) => ({ ...sent(total), paid_amount: -paidBack })
+
+  it('paid back in full: once the payment is undone the invoice owes all of it again', () => {
+    // 12 500 paid, 2 500 credited and paid back, the payment undone: 1510 holds 12 500.
+    expect(invoiceOpenAmount({ total: 12500 }, 0, [refunded(-2500, 2500)])).toBe(12500)
+    // Not paid back: the credit note still takes its 2 500 off.
+    expect(invoiceOpenAmount({ total: 12500 }, 0, [sent(-2500)])).toBe(10000)
+  })
+
+  it('paid back in part: what the customer still has of the credit is taken off', () => {
+    expect(invoiceOpenAmount({ total: 12500 }, 0, [refunded(-2500, 1000)])).toBe(11000)
+  })
+
+  it('while the payment stands nothing is open either way', () => {
+    expect(Math.max(0, invoiceOpenAmount({ total: 12500 }, 12500, [refunded(-2500, 2500)]))).toBe(0)
+    expect(Math.max(0, invoiceOpenAmount({ total: 12500 }, 12500, [sent(-2500)]))).toBe(0)
+  })
+
+  it('never takes back more than the credit note credited, and a read without paid_amount pays back nothing', () => {
+    expect(invoiceOpenAmount({ total: 12500 }, 0, [refunded(-2500, 4000)])).toBe(12500)
+    expect(invoiceOpenAmount({ total: 12500 }, 0, [{ ...sent(-2500), paid_amount: null }])).toBe(10000)
+    expect(creditNotePaidBack({ paid_amount: -2500 })).toBe(2500)
+  })
+
+  it('a paid-back credit still credited the invoice: coverage and the credited amount read the credit notes as before', () => {
+    expect(issuedCreditedShare([refunded(-2500, 2500)])).toBe(2500)
+    expect(issuedCreditsCoverInvoice({ total: 2500 }, [refunded(-2500, 2500)])).toBe(true)
+  })
+
+  it('settledByCredits reads the same: the open amount written after the payment was undone is settled', () => {
+    const original = { status: 'sent', total: 12500, paid_amount: 0 }
+    expect(settledByCredits({ ...original, remaining_amount: 12500, credit_notes: [refunded(-2500, 2500)] })).toBe(true)
+    expect(settledByCredits({ ...original, remaining_amount: 10000, credit_notes: [refunded(-2500, 2500)] })).toBe(false)
   })
 })
 

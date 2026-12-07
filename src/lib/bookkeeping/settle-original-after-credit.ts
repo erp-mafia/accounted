@@ -1,13 +1,15 @@
 /**
  * The original's remaining_amount once its credit notes count: its open amount
- * (lib/bookkeeping/invoice-open-amount.ts) written back. The issue of a
- * partial credit writes it (issue-credit-note.ts), and so does the storno of a
- * kvittning on an invoice credited in part after the set-off paid it
- * (counterparty-setoff/reversal.ts). Its own module, with no engine import:
- * the engine reaches that storno through the composition seam.
+ * (invoice-open-amount.ts) written back. The issue of a partial credit writes
+ * it (lib/invoices/issue-credit-note.ts), and so do the storno of a kvittning
+ * on an invoice credited in part after the set-off paid it
+ * (lib/invoices/counterparty-setoff/reversal.ts) and the storno of a credit
+ * note's refund (payment-sync.ts), which gives the credit back. In the
+ * ledger's folder beside the rule, with no engine import: the engine reaches
+ * those stornos through the composition seam.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { invoiceOpenAmount, type CreditNoteAgainstInvoice } from '@/lib/bookkeeping/invoice-open-amount'
+import { invoiceOpenAmount, type CreditNoteAgainstInvoice } from './invoice-open-amount'
 import { equalOre, roundOre } from '@/lib/money'
 
 /** The statuses of an original a credit moves: issued and not partly paid (creditNoteRefusal). */
@@ -61,7 +63,7 @@ export async function settleOriginalAfterPartialCredit(
     const { data: original, error: readError } = await supabase
       .from('invoices')
       .select(
-        'id, status, total, paid_amount, remaining_amount, deduction_total, deduction_reclaimed_total, credit_notes:invoices!credited_invoice_id(status, creation_complete, total, deduction_total)',
+        'id, status, total, paid_amount, remaining_amount, deduction_total, deduction_reclaimed_total, credit_notes:invoices!credited_invoice_id(status, creation_complete, total, deduction_total, paid_amount)',
       )
       .eq('id', originalInvoiceId)
       .eq('company_id', companyId)
@@ -70,15 +72,14 @@ export async function settleOriginalAfterPartialCredit(
       return { moved: false, changed: false, error: readError ?? { message: 'original invoice not found' } }
     }
     const row = original as OriginalRow
-    // Read again for another credit's write only: the same payments, a status
-    // a credit settles, and a remaining amount that moved.
+    // An original a credit no longer settles (credited in full, cancelled)
+    // is left as it is.
+    if (!SETTLED_FROM.includes(row.status)) return { moved: false, changed: false, error: null }
+    // Read again for another credit's write only: the same payments and a
+    // remaining amount that moved.
     if (
       previous &&
-      !(
-        sameAmount(row.paid_amount, previous.paid_amount) &&
-        SETTLED_FROM.includes(row.status) &&
-        !sameAmount(row.remaining_amount, previous.remaining_amount)
-      )
+      !(sameAmount(row.paid_amount, previous.paid_amount) && !sameAmount(row.remaining_amount, previous.remaining_amount))
     ) {
       return { moved: false, changed: false, error: null }
     }
