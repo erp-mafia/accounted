@@ -140,7 +140,14 @@ import {
 import { checkInboxUploadRateLimit, type InboxLimitResult } from '@/lib/rate-limits/inbox'
 import type { InvoiceExtractionResult } from '@/types'
 
+/** Documents downloaded and extracted per mail. */
 const MAX_ATTACHMENTS_PER_EMAIL = 20
+/**
+ * Parts looked at per mail, signature images included. They cost no download,
+ * but each leaves an outcome in the mail's history event, so a mail of
+ * thousands of tiny images is bounded here.
+ */
+const MAX_PARTS_PER_EMAIL = 100
 
 /** POST /inbox/rotate: an empty body rotates; keep_previous renames. */
 const RotateInboxSchema = z.object({ keep_previous: z.boolean().optional() }).strict()
@@ -1534,12 +1541,14 @@ export const invoiceInboxExtension: Extension = {
         const bodyText = fullEmail.text ?? null
         const rawAttachments = fullEmail.attachments ?? []
 
-        // Per-email attachment cap. 20 covers any legitimate batched
+        // Per-email caps. 20 documents covers any legitimate batched
         // supplier email; an attacker stuffing 500 PDFs into one message
-        // gets truncated and a single history event records the drop.
+        // gets truncated and a single history event records the drop. The
+        // document cap is applied after the signature images below are set
+        // aside: they are never downloaded, and counting them let a mail's
+        // logos push its last receipts past the cap.
         const totalAttachments = rawAttachments.length
-        const attachments = rawAttachments.slice(0, MAX_ATTACHMENTS_PER_EMAIL)
-        const truncatedCount = totalAttachments - attachments.length
+        const attachments = rawAttachments.slice(0, MAX_PARTS_PER_EMAIL)
 
         // Signature-sized inline images (logos, tracking pixels, mail-client
         // decorations) are never underlag on their own (#2751). Resend lists
@@ -1569,7 +1578,11 @@ export const invoiceInboxExtension: Extension = {
         const isSignature = (att: (typeof attachments)[number]) =>
           isSignatureImage({ ...att, embedded: embeddedIds.has(normaliseContentId(att.content_id)) })
         const signatureImages = attachments.filter(isSignature)
-        const documentAttachments = attachments.filter((att) => !isSignature(att))
+        const documentAttachments = attachments
+          .filter((att) => !isSignature(att))
+          .slice(0, MAX_ATTACHMENTS_PER_EMAIL)
+        const processedCount = signatureImages.length + documentAttachments.length
+        const truncatedCount = totalAttachments - processedCount
 
         // The body rendering does not depend on the receiving inbox: one mail
         // addressed to several inboxes renders once.
@@ -1689,7 +1702,7 @@ export const invoiceInboxExtension: Extension = {
                 // Counts only, for the same reason as RateLimitedDropped above.
                 payload: {
                   total: totalAttachments,
-                  processed: attachments.length,
+                  processed: processedCount,
                   dropped: truncatedCount,
                 },
                 actor: { type: 'system', id: 'resend-inbound' },
