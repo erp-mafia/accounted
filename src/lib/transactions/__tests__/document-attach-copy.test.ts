@@ -268,14 +268,34 @@ describe('attachDocumentToTransaction with copy', () => {
     )
   })
 
-  it('links no copy onto a verifikat a storno has already taken', async () => {
-    const { supabase, findCalls } = books({ docEntry: HELD_BY, paymentEntry: ROW_ENTRY, statuses: ['reversed'] })
-    const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
+  it('leaves a document on the second verifikat of a split row where it is when the pin is on the first', async () => {
+    // The pin (the copy fixture) is the first verifikat's underlag, the
+    // document the second's: both are the row's own, and no link moves.
+    for (const dryRun of [false, true]) {
+      const { supabase, findCalls } = books({ docEntry: SECOND_ENTRY, paymentEntry: ROW_ENTRY, anchorsOn: [ROW_ENTRY, SECOND_ENTRY], rowDocument: COPY })
+      const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true, dryRun })
 
-    expect(result).toMatchObject({ ok: false, code: 'CONFLICT', details: { reason: 'booking_changed', journal_entry_id: ROW_ENTRY } })
-    expect(result).not.toHaveProperty('partialPostedIds')
+      expect(result).toMatchObject(
+        dryRun
+          ? { ok: true, dryRun: true, preview: { copy_of_document_id: null, journal_entry_id: SECOND_ENTRY, adds_to_verifikat: true } }
+          : { ok: true, data: { document_id: DOC, copy_of_document_id: null, journal_entry_id: SECOND_ENTRY } },
+      )
+      expect(findCalls('document_attachments', 'update')).toEqual([])
+      expect(findCalls('transactions', 'update')).toEqual([])
+    }
     expect(archive.link).not.toHaveBeenCalled()
-    expect(findCalls('transactions', 'update')).toEqual([])
+  })
+
+  it('links no copy onto a verifikat a storno has already taken, nor previews one', async () => {
+    for (const dryRun of [false, true]) {
+      const { supabase, findCalls } = books({ docEntry: HELD_BY, paymentEntry: ROW_ENTRY, statuses: ['reversed'] })
+      const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true, dryRun })
+
+      expect(result).toMatchObject({ ok: false, code: 'DOC_ATTACH_BOOKING_CHANGED', details: { journal_entry_id: ROW_ENTRY } })
+      expect(result).not.toHaveProperty('partialPostedIds')
+      expect(findCalls('transactions', 'update')).toEqual([])
+    }
+    expect(archive.link).not.toHaveBeenCalled()
   })
 
   it('pins nothing when a storno takes the verifikat while the copy is linked, and names the copy for failed_partial', async () => {
@@ -286,8 +306,8 @@ describe('attachDocumentToTransaction with copy', () => {
 
     expect(result).toMatchObject({
       ok: false,
-      code: 'CONFLICT',
-      details: { reason: 'booking_changed', journal_entry_id: ROW_ENTRY },
+      code: 'DOC_ATTACH_BOOKING_CHANGED',
+      details: { journal_entry_id: ROW_ENTRY },
       partialPostedIds: { document_id: COPY, journal_entry_id: ROW_ENTRY },
     })
     expect(findCalls('transactions', 'update')).toEqual([])

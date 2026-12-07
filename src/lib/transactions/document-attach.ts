@@ -340,7 +340,7 @@ async function attachDocument(
   // unbooked, the copy would miss its verifikat. attachCopy's pin passes the
   // one it linked the copy onto. A row split over several verifikat has them
   // all as its own (anchorEntryIds): a document or pin on any of them is the
-  // row's, and only a new copy goes onto the first.
+  // row's. A new copy goes onto the first, or beside a pin on another.
   let anchoredOn = copyOn
   let anchorEntryIds: string[] = copyOn ? [copyOn] : []
   if (options.copy === true && !tx.journal_entry_id) {
@@ -432,6 +432,13 @@ async function attachDocument(
     }
   }
 
+  // A document already on another verifikat the row is split over is the
+  // row's underlag there, beside a pin on the first: its link never moves,
+  // so it joins that verifikat, where it already is.
+  if (besidePinOn && docJournalEntryId && docJournalEntryId !== besidePinOn && anchorEntryIds.includes(docJournalEntryId)) {
+    besidePinOn = docJournalEntryId
+  }
+
   // The two sides are compared before anything is written (crm#1479): once
   // the row is booked the document is underlag for good. Re-attaching the
   // document already pinned changes nothing and is not judged again.
@@ -501,6 +508,12 @@ async function attachDocument(
       (await lockedJournalEntryIds(supabase, companyId, [joinsEntryId])).has(joinsEntryId)
     ) {
       return lockedYearRefusal(joinsEntryId)
+    }
+    // A copy goes only onto a verifikat that still stands, as attachCopy asks.
+    if (copyEntryId) {
+      const stands = await entryStands(supabase, companyId, copyEntryId)
+      if (stands instanceof Error) return failed(stands)
+      if (!stands) return bookingChanged(copyEntryId)
     }
     // What the document says (the hints the pairing was chosen on), and who
     // else already holds it: one document backs one purchase.
@@ -795,7 +808,8 @@ async function attachCopy(
   // (storno-service.ts), so one that still stands now has not moved its
   // underlag yet, and the copy goes where the rest goes. One that no longer
   // stands is refused before the pin, and a retry reads the row's booking
-  // again.
+  // again. An unmatch that unbooks the row while its verifikat stands is not
+  // seen here: the copy stays on that verifikat, as a plain attach's link does.
   if (joinsEntryId) {
     const stands = await entryStands(supabase, companyId, joinsEntryId)
     if (stands instanceof Error) return afterLink(failed(stands))
@@ -840,9 +854,9 @@ async function entryStands(
   return (data as { status?: string } | null)?.status === 'posted'
 }
 
-/** The row's booking changed while the copy was attached: retried, it reads the booking again. */
+/** The verifikat that books the row no longer stands: retried, the attach reads the booking again. */
 function bookingChanged(journalEntryId: string): Failure {
-  return { ok: false, code: 'CONFLICT', details: { reason: 'booking_changed', journal_entry_id: journalEntryId } }
+  return { ok: false, code: 'DOC_ATTACH_BOOKING_CHANGED', details: { journal_entry_id: journalEntryId } }
 }
 
 /** The columns a copy takes from its source to read as it does. */

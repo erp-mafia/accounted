@@ -7295,6 +7295,16 @@ const DOCUMENT: Record<string, StructuredErrorEntry> = {
       tool: DOCUMENT_LOCKED_YEAR.remediation.tool,
     },
   },
+  DOC_ATTACH_BOOKING_CHANGED: {
+    httpStatus: 409,
+    message_sv: 'Verifikationen som bokför transaktionen har backats eller rättats. Försök igen.',
+    message_en: 'The journal entry that books the transaction has been reversed or corrected. Retry.',
+    retryable: true,
+    remediation: {
+      description:
+        'With copy: true, the copy goes only onto a journal entry that still stands. details.journal_entry_id is the reversed one. Retry the same call: it reads the transaction\'s booking again. A copy this attempt linked before the reversal is named in details.document_id and stays on that entry.',
+    },
+  },
   DOC_ATTACH_PROPAGATION_FAILED: {
     httpStatus: 500,
     message_sv:
