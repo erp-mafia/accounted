@@ -263,6 +263,53 @@ describe('decideAbsenceRequest', () => {
     expect(service.supabase.rpc).toHaveBeenCalledTimes(2)
   })
 
+  describe('a claim that took over a lapsed one', () => {
+    const takenOver = { ...claimed, took_over: true }
+    const refusal = {
+      ok: false as const,
+      code: 'SALARY_REGISTER_DATES_LOCKED_BY_RUN',
+      details: { salary_run_id: 'run-1' },
+    }
+    const day = (absence_date: string) => ({ id: `day-${absence_date}`, absence_date, absence_type: 'sick', hours: 8 })
+
+    it('is never released: with every day of the request in the calendar it approves', async () => {
+      service.enqueue({ data: takenOver })
+      vi.mocked(upsertAbsenceRange).mockResolvedValueOnce(refusal)
+      mock.enqueue({ data: { id: EMPLOYEE_ID, hours_per_week: 40, workdays_per_week: 5 } })
+      mock.enqueue({ data: [day('2026-12-07'), day('2026-12-08')] })
+      service.enqueue({ data: { ...takenOver, status: 'approved' } })
+      const result = await decideAbsenceRequest(client, serviceClient, args('approve'))
+      expect(result).toEqual({ ok: true, data: { id: REQUEST_ID, status: 'approved', days_registered: 2 } })
+      expect(service.supabase.rpc).toHaveBeenCalledTimes(2)
+      expect(service.supabase.rpc).toHaveBeenNthCalledWith(2, ...step('approve', { p_claimed_at: CLAIMED_AT }))
+      // The days are read on the member session, this employee and type only.
+      const filters = mock.findCalls('salary_absence_days', 'eq')
+      expect(filters).toContainEqual(['company_id', COMPANY_ID])
+      expect(filters).toContainEqual(['employee_id', EMPLOYEE_ID])
+      expect(filters).toContainEqual(['absence_type', 'sick'])
+    })
+
+    it('is never released: with a day missing it stays approving and answers the refusal', async () => {
+      service.enqueue({ data: takenOver })
+      vi.mocked(upsertAbsenceRange).mockResolvedValueOnce(refusal)
+      mock.enqueue({ data: { id: EMPLOYEE_ID, hours_per_week: 40, workdays_per_week: 5 } })
+      mock.enqueue({ data: [day('2026-12-07')] })
+      const result = await decideAbsenceRequest(client, serviceClient, args('approve'))
+      expect(result).toEqual(refusal)
+      expect(service.supabase.rpc).toHaveBeenCalledTimes(1)
+      expect(service.supabase.rpc).toHaveBeenNthCalledWith(1, ...step('claim'))
+    })
+
+    it('registers the days and approves as any claim when its write goes through', async () => {
+      service.enqueue({ data: takenOver })
+      vi.mocked(upsertAbsenceRange).mockResolvedValueOnce({ ok: true, data: { count: 2, hours_per_day: 8, days: [] } })
+      service.enqueue({ data: { ...takenOver, status: 'approved' } })
+      const result = await decideAbsenceRequest(client, serviceClient, args('approve'))
+      expect(result).toEqual({ ok: true, data: { id: REQUEST_ID, status: 'approved', days_registered: 2 } })
+      expect(mock.supabase.from).not.toHaveBeenCalled()
+    })
+  })
+
   it('answers EMPLOYEE_ABSENCE_REQUEST_IN_PROGRESS when the claim lapsed and another approver took it', async () => {
     service.enqueue({ data: claimed })
     vi.mocked(upsertAbsenceRange).mockResolvedValueOnce({ ok: true, data: { count: 2, hours_per_day: 8, days: [] } })

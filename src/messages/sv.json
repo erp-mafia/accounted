@@ -5320,7 +5320,7 @@
     "show_swish_label": "Visa Swish",
     "show_swish_help": "Visa Swish-numret på fakturan. QR-koden kan bara bli en Swish-kod när numret visas.",
     "show_logo_label": "Visa logga",
-    "show_logo_help": "Visa uppladdad logga i fakturahuvudet",
+    "show_logo_help": "Visa uppladdad logga i fakturahuvudet och på lönebeskeden",
     "show_article_number_label": "Visa artikelnummer",
     "show_article_number_help": "Visa artikelnumret i en egen kolumn på fakturan och skicka det med e-fakturan. Rader utan artikel lämnas tomma.",
     "show_project_label": "Visa projekt",

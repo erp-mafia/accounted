@@ -200,8 +200,8 @@ describe('commitPendingOperation: create_supplier_invoice_from_inbox', () => {
       error: null,
     }) // supplier_invoices insert
     enqueue({ data: null, error: null }) // supplier_invoice_items insert
+    enqueue({ data: [{ id: 'inbox-1' }], error: null }) // invoice_inbox_items claim
     enqueue({ data: null, error: null }) // supplier_invoices update with JE id
-    enqueue({ data: null, error: null }) // invoice_inbox_items update
     enqueue({ data: [{ id: 'op-twin' }], error: null }) // still-pending twins of the same item, rejected
     enqueue({ data: null, error: null }) // dispatcher's commit update
 
@@ -268,8 +268,8 @@ describe('commitPendingOperation: create_supplier_invoice_from_inbox', () => {
     enqueue({ data: 42, error: null }) // get_next_arrival_number RPC
     enqueue({ data: makeSupplierInvoice({ id: 'inv-1', supplier_invoice_number: 'INV-100' }), error: null }) // supplier_invoices insert
     enqueue({ data: null, error: null }) // supplier_invoice_items insert
+    enqueue({ data: [{ id: 'inbox-1' }], error: null }) // invoice_inbox_items claim
     enqueue({ data: null, error: null }) // supplier_invoices update with JE id
-    enqueue({ data: null, error: null }) // invoice_inbox_items update
     enqueue({ data: [], error: null }) // still-pending twins of the same item
     enqueue({ data: { bankgiro: null, plusgiro: null, iban: null, bic: null }, error: null }) // supplier payment columns
     enqueue({ data: null, error: null }) // suppliers update
@@ -299,8 +299,8 @@ describe('commitPendingOperation: create_supplier_invoice_from_inbox', () => {
     enqueue({ data: 42, error: null }) // get_next_arrival_number RPC
     enqueue({ data: makeSupplierInvoice({ id: 'inv-1', supplier_invoice_number: 'INV-100' }), error: null }) // supplier_invoices insert
     enqueue({ data: null, error: null }) // supplier_invoice_items insert
+    enqueue({ data: [{ id: 'inbox-1' }], error: null }) // invoice_inbox_items claim
     enqueue({ data: null, error: null }) // supplier_invoices update with JE id
-    enqueue({ data: null, error: null }) // invoice_inbox_items update
     enqueue({ data: [], error: null }) // still-pending twins of the same item
     enqueue({ data: null, error: null }) // dispatcher's commit update
 
@@ -331,8 +331,8 @@ describe('commitPendingOperation: create_supplier_invoice_from_inbox', () => {
     enqueue({ data: 42, error: null }) // get_next_arrival_number RPC
     enqueue({ data: makeSupplierInvoice({ id: 'inv-1', supplier_invoice_number: 'INV-100' }), error: null }) // supplier_invoices insert
     enqueue({ data: null, error: null }) // supplier_invoice_items insert
+    enqueue({ data: [{ id: 'inbox-1' }], error: null }) // invoice_inbox_items claim
     enqueue({ data: null, error: null }) // supplier_invoices update with JE id
-    enqueue({ data: null, error: null }) // invoice_inbox_items update
     enqueue({ data: [], error: null }) // still-pending twins of the same item
     enqueue({ data: null, error: null }) // dispatcher's commit update
 
@@ -472,7 +472,7 @@ describe('commitPendingOperation: create_supplier_invoice_from_inbox', () => {
       error: null,
     }) // invoice insert
     enqueue({ data: null, error: null }) // items insert
-    enqueue({ data: null, error: null }) // invoice_inbox_items update
+    enqueue({ data: [{ id: 'inbox-1' }], error: null }) // invoice_inbox_items claim
     enqueue({ data: null, error: null }) // dispatcher's commit update
 
     const result = await commitPendingOperation(
@@ -517,8 +517,8 @@ describe('commitPendingOperation: create_supplier_invoice_from_inbox', () => {
       error: null,
     }) // invoice insert
     enqueue({ data: null, error: null }) // items insert
+    enqueue({ data: [{ id: 'inbox-1' }], error: null }) // invoice_inbox_items claim
     enqueue({ data: null, error: null }) // supplier_invoices update with JE id
-    enqueue({ data: null, error: null }) // invoice_inbox_items update
     enqueue({ data: null, error: null }) // dispatcher's commit update
 
     const result = await commitPendingOperation(
@@ -589,7 +589,7 @@ describe('commitPendingOperation: create_supplier_invoice_from_inbox', () => {
     enqueue({ data: 42, error: null }) // arrival number
     // supplier_invoices insert handled by the override above
     enqueue({ data: null, error: null }) // items insert
-    enqueue({ data: null, error: null }) // invoice_inbox_items update
+    enqueue({ data: [{ id: 'inbox-1' }], error: null }) // invoice_inbox_items claim
     enqueue({ data: null, error: null }) // dispatcher's commit update
 
     const result = await commitPendingOperation(
@@ -715,8 +715,8 @@ describe('commitPendingOperation: create_supplier_invoice_from_inbox', () => {
       error: null,
     })
     // supplier_invoice_items.insert handled by the override above
+    enqueue({ data: [{ id: 'inbox-1' }], error: null }) // invoice_inbox_items claim
     enqueue({ data: null, error: null }) // supplier_invoices update with JE id
-    enqueue({ data: null, error: null }) // invoice_inbox_items update
     enqueue({ data: null, error: null }) // dispatcher's commit update
 
     const result = await commitPendingOperation(
@@ -800,8 +800,8 @@ describe('commitPendingOperation: create_supplier_invoice_from_inbox', () => {
       error: null,
     })
     enqueue({ data: null, error: null }) // supplier_invoice_items insert
+    enqueue({ data: [{ id: 'inbox-1' }], error: null }) // invoice_inbox_items claim
     enqueue({ data: null, error: null }) // supplier_invoices update with JE id
-    enqueue({ data: null, error: null }) // invoice_inbox_items update
     enqueue({ data: null, error: null }) // dispatcher's commit update
 
     const result = await commitPendingOperation(
@@ -888,8 +888,8 @@ describe('commitPendingOperation: create_supplier_invoice_from_inbox', () => {
         error: null,
       })
       enqueue({ data: null, error: null }) // supplier_invoice_items insert
+      enqueue({ data: [{ id: 'inbox-1' }], error: null }) // invoice_inbox_items claim
       enqueue({ data: null, error: null }) // supplier_invoices update with JE id
-      enqueue({ data: null, error: null }) // invoice_inbox_items update
       enqueue({ data: null, error: null }) // dispatcher's commit update
 
       const result = await commitPendingOperation(
@@ -964,8 +964,8 @@ describe('commitPendingOperation: create_supplier_invoice_from_inbox', () => {
       error: null,
     })
     enqueue({ data: null, error: null }) // supplier_invoice_items insert
+    enqueue({ data: [{ id: 'inbox-1' }], error: null }) // invoice_inbox_items claim
     enqueue({ data: null, error: null }) // supplier_invoices update with JE id
-    enqueue({ data: null, error: null }) // invoice_inbox_items update
     enqueue({ data: null, error: null }) // dispatcher's commit update
 
     const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', makePendingOp())
@@ -1011,7 +1011,7 @@ describe('commitPendingOperation: create_supplier_invoice_from_inbox', () => {
       error: null,
     })
     // supplier_invoice_items.insert handled by the override above
-    enqueue({ data: null, error: null }) // invoice_inbox_items update
+    enqueue({ data: [{ id: 'inbox-1' }], error: null }) // invoice_inbox_items claim
     enqueue({ data: null, error: null }) // dispatcher's commit update
 
     const op = makePendingOp()
@@ -1104,7 +1104,9 @@ describe('commitPendingOperation: create_supplier_invoice_from_inbox', () => {
       error: null,
     })
     enqueue({ data: null, error: null }) // items insert succeeds
+    enqueue({ data: [{ id: 'inbox-1' }], error: null }) // invoice_inbox_items claim
     // JE throws: rollback path runs
+    enqueue({ data: null, error: null }) // invoice_inbox_items given back
     enqueue({ data: null, error: null }) // parent delete
     enqueue({ data: null, error: null }) // dispatcher's reject update
 
@@ -1201,7 +1203,7 @@ describe('commitPendingOperation: create_supplier_invoice_from_inbox: dimensions
     }) // supplier fetch
     enqueue({ data: { accounting_method: 'cash' }, error: null }) // company_settings
     enqueue({ data: 42, error: null }) // arrival number RPC
-    enqueue({ data: null, error: null }) // invoice_inbox_items update
+    enqueue({ data: [{ id: 'inbox-1' }], error: null }) // invoice_inbox_items claim
     enqueue({ data: null, error: null }) // dispatcher's commit update
   }
 
@@ -1312,7 +1314,7 @@ describe('commitPendingOperation: create_supplier_invoice_from_inbox honours def
       error: null,
     }) // invoice insert
     enqueue({ data: null, error: null }) // items insert
-    enqueue({ data: null, error: null }) // invoice_inbox_items update
+    enqueue({ data: [{ id: 'inbox-1' }], error: null }) // invoice_inbox_items claim
     enqueue({ data: null, error: null }) // dispatcher's commit update
 
     const result = await commitPendingOperation(
@@ -1533,8 +1535,8 @@ describe('commitPendingOperation: create_supplier_invoice_from_inbox for a non-V
     enqueue({ data: 60, error: null }) // arrival number
     enqueue({ data: makeSupplierInvoice({ id: 'inv-nr', supplier_invoice_number: '5571' }), error: null })
     enqueue({ data: null, error: null }) // supplier_invoice_items insert
+    enqueue({ data: [{ id: 'inbox-1' }], error: null }) // invoice_inbox_items claim
     enqueue({ data: null, error: null }) // supplier_invoices update with JE id
-    enqueue({ data: null, error: null }) // invoice_inbox_items update
     enqueue({ data: null, error: null }) // dispatcher's commit update
   }
 
@@ -1597,8 +1599,8 @@ describe('commitPendingOperation: create_supplier_invoice_from_inbox carries a s
     enqueue({ data: 61, error: null }) // arrival number
     enqueue({ data: makeSupplierInvoice({ id: 'inv-ore', supplier_invoice_number: '2026006' }), error: null })
     enqueue({ data: null, error: null }) // supplier_invoice_items insert
+    enqueue({ data: [{ id: 'inbox-1' }], error: null }) // invoice_inbox_items claim
     enqueue({ data: null, error: null }) // supplier_invoices update with JE id
-    enqueue({ data: null, error: null }) // invoice_inbox_items update
     enqueue({ data: null, error: null }) // dispatcher's commit update
 
     const line = { quantity: 1, unit: 'st', account_number: '4010' }
@@ -1721,8 +1723,8 @@ describe('commitPendingOperation: create_supplier_invoice_from_inbox refuses a h
     enqueue({ data: 70, error: null }) // arrival number
     enqueue({ data: makeSupplierInvoice({ id: 'inv-gross', supplier_invoice_number: 'EL-2001' }), error: null })
     enqueue({ data: null, error: null }) // supplier_invoice_items insert
+    enqueue({ data: [{ id: 'inbox-1' }], error: null }) // invoice_inbox_items claim
     enqueue({ data: null, error: null }) // supplier_invoices update with JE id
-    enqueue({ data: null, error: null }) // invoice_inbox_items update
     enqueue({ data: null, error: null }) // dispatcher's commit update
 
     const [gross, fee] = staleMismatch.items
@@ -1762,7 +1764,7 @@ describe('commitPendingOperation: create_supplier_invoice_from_inbox refuses a h
     enqueue({ data: 73, error: null }) // arrival number
     enqueue({ data: makeSupplierInvoice({ id: 'inv-many', supplier_invoice_number: 'EL-2001' }), error: null })
     enqueue({ data: null, error: null }) // supplier_invoice_items insert
-    enqueue({ data: null, error: null }) // invoice_inbox_items update
+    enqueue({ data: [{ id: 'inbox-1' }], error: null }) // invoice_inbox_items claim
     enqueue({ data: null, error: null }) // dispatcher's commit update
 
     const items = Array.from({ length: 120 }, (_, i) => ({
@@ -1791,8 +1793,8 @@ describe('commitPendingOperation: create_supplier_invoice_from_inbox refuses a h
     enqueue({ data: 71, error: null }) // arrival number
     enqueue({ data: makeSupplierInvoice({ id: 'inv-rc-gate', supplier_invoice_number: 'EL-2001' }), error: null })
     enqueue({ data: null, error: null }) // supplier_invoice_items insert
+    enqueue({ data: [{ id: 'inbox-1' }], error: null }) // invoice_inbox_items claim
     enqueue({ data: null, error: null }) // supplier_invoices update with JE id
-    enqueue({ data: null, error: null }) // invoice_inbox_items update
     enqueue({ data: null, error: null }) // dispatcher's commit update
 
     const result = await commitPendingOperation(
@@ -1817,7 +1819,7 @@ describe('commitPendingOperation: create_supplier_invoice_from_inbox writes the 
     enqueue({ data: 72, error: null }) // arrival number
     enqueue({ data: makeSupplierInvoice({ id: 'inv-ocr', supplier_invoice_number: 'INV-100' }), error: null })
     enqueue({ data: null, error: null }) // supplier_invoice_items insert
-    enqueue({ data: null, error: null }) // invoice_inbox_items update
+    enqueue({ data: [{ id: 'inbox-1' }], error: null }) // invoice_inbox_items claim
     enqueue({ data: null, error: null }) // dispatcher's commit update
   }
 

@@ -2905,7 +2905,7 @@ export function DocumentImportFollowUp({
       // leads, and only the counts above zero follow, each with its own way
       // forward.
       const { linked, skipped, unmatched, failed, failedSamples, customerInvoicePdfs } = state.result
-      // Customer invoice copies (Fortnox, Visma) say where they went: a copy on the
+      // Customer invoice copies (Fortnox, Visma, Bokio) say where they went: a copy on the
       // invoice only is archived but not on a verifikat, so the lead, which
       // counts what is on the verifikat, leaves it out.
       const invoiceOnly = customerInvoicePdfs?.invoiceOnly ?? 0
