@@ -137,6 +137,7 @@ import {
 import { linkInvoiceToVoucher, type LinkInvoiceToVoucherResult } from '@/lib/invoices/voucher-matching'
 import { RegisterBookedInvoiceParamsSchema, registerBookedInvoice } from '@/lib/invoices/register-booked-invoice'
 import { isRegisterBookedInvoiceParams } from '@/lib/invoices/register-booked-invoice-mode'
+import { isInboxProposal } from '@/lib/pending-operations/inbox-proposal-actor'
 import {
   RegisterBookedSupplierInvoiceParamsSchema,
   registerBookedSupplierInvoice,
@@ -4751,7 +4752,9 @@ async function commitCreateSupplierInvoiceFromInbox(
   supabase: SupabaseClient,
   userId: string,
   companyId: string,
-  params: Record<string, unknown>
+  params: Record<string, unknown>,
+  /** The inbox's own proposal: it registers only an item still waiting (convertInboxItemToSupplierInvoice's requireOpenItem). */
+  opts: { requireOpenItem?: boolean } = {},
 ): Promise<ExecutorResult> {
   const staged = stagedConversion(params)
   if (!staged.ok) {
@@ -4767,7 +4770,7 @@ async function commitCreateSupplierInvoiceFromInbox(
     { supabase, companyId, userId, log },
     staged.inboxItemId,
     staged.body,
-    { approvedTotal: staged.approvedTotal },
+    { approvedTotal: staged.approvedTotal, ...(opts.requireOpenItem ? { requireOpenItem: true } : {}) },
   )
   if (!outcome.ok) return inboxConversionFailure(outcome, staged.inboxItemId)
   if (outcome.dryRun) return { data: outcome.preview }
@@ -7279,7 +7282,9 @@ async function commitPendingOperationInner(
       case 'create_supplier_invoice_from_inbox':
         result = isRegisterBookedInvoiceParams(pendingOp.params)
           ? await commitRegisterBookedSupplierInvoice(supabase, userId, companyId, pendingOp.params)
-          : await commitCreateSupplierInvoiceFromInbox(supabase, userId, companyId, pendingOp.params)
+          : await commitCreateSupplierInvoiceFromInbox(supabase, userId, companyId, pendingOp.params, {
+              requireOpenItem: isInboxProposal(pendingOp),
+            })
         break
       case 'credit_supplier_invoice':
         result = await commitCreditSupplierInvoice(supabase, userId, companyId, pendingOp.params)

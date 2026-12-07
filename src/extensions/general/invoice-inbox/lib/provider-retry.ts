@@ -43,6 +43,7 @@ import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { keepPersonChoices } from '@/lib/documents/person-corrections'
 import { matchSupplierId } from '@/lib/suppliers/match-supplier'
 import { proposeBankMatchForInboxItem } from '@/lib/operations/inbox-bank-match'
+import { proposeSupplierInvoiceForInboxItem } from '@/lib/operations/inbox-supplier-invoice-proposal'
 import {
   extractionStamp,
   isReadOutcome,
@@ -336,6 +337,8 @@ async function retryOne(supabase: SupabaseClient, row: Candidate): Promise<Retry
   await mirrorExtractionToDocument(doc.id, outcome)
   await recordAttempt(row, doc.id, nextAttempt, 'read')
   await proposeBankMatchForInboxItem(supabase, row.company_id, row.id)
+  // The reading arrived late; a complete supplier invoice becomes a ready proposal. Never throws.
+  await proposeSupplierInvoiceForInboxItem(row.company_id, row.id)
   return 'read'
 }
 

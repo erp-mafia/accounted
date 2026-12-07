@@ -115,7 +115,7 @@ import { refuseWhenPairBooked } from './inbox-pair-guard'
 import { checkAccountingMethod } from '@/lib/company/accounting-method'
 import { linkToJournalEntry } from '@/lib/core/documents/document-service'
 import { bookingStateOfItem } from '@/lib/documents/inbox-item-claim'
-import { INBOX_ITEM_DOCUMENT_HOLD, type DocumentHoldRow } from '@/lib/documents/inbox-item-state'
+import { INBOX_ITEM_DOCUMENT_HOLD, isOpenInboxItem, type DocumentHoldRow } from '@/lib/documents/inbox-item-state'
 import {
   RELEASED_UNDERLAG_COPY_FAILED_WARNING,
   copyReleasedUnderlag,
@@ -281,6 +281,15 @@ export async function convertInboxItemToSupplierInvoice(
      * the commit's refusal of it, such as no open fiscal year.
      */
     withVerifikat?: boolean
+    /**
+     * Register only an item still waiting for its first decision: set for
+     * the approval of the inbox's own proposal
+     * (lib/operations/inbox-supplier-invoice-proposal.ts). An item a person
+     * booked, linked to a bank row or moved to Arkiv meanwhile is refused
+     * with INBOX_PROPOSAL_ITEM_HANDLED: registering it as well would put
+     * the purchase in the reskontra a second time.
+     */
+    requireOpenItem?: boolean
   } = {},
 ): Promise<OperationOutcome<ConvertInboxItemResult>> {
   const { supabase, companyId, userId, log } = ctx
@@ -308,6 +317,18 @@ export async function convertInboxItemToSupplierInvoice(
   const { item, release } = released
   if (item.created_supplier_invoice_id) {
     return { ok: false, code: 'INBOX_ITEM_ALREADY_CONVERTED', details: { supplier_invoice_id: item.created_supplier_invoice_id } }
+  }
+  if (options.requireOpenItem && !isOpenInboxItem(item)) {
+    return {
+      ok: false,
+      code: 'INBOX_PROPOSAL_ITEM_HANDLED',
+      details: {
+        inbox_item_id: inboxItemId,
+        journal_entry_id: item.created_journal_entry_id ?? item.document_journal_entry_id ?? null,
+        matched_transaction_id: item.matched_transaction_id ?? null,
+        routed_to_arkiv: !!(item as { routed_to_arkiv_at?: string | null }).routed_to_arkiv_at,
+      },
+    }
   }
   const creditNoteRefusal = async (): Promise<Failure> => ({
     ok: false,

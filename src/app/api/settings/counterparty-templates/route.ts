@@ -4,10 +4,10 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateBody } from '@/lib/api/validate'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
-import { findCounterpartyTemplate } from '@/lib/bookkeeping/counterparty-templates'
+import { findCounterpartyTemplateForName } from '@/lib/bookkeeping/counterparty-templates'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { renameCounterpartyTemplate } from '@/lib/rules/service'
-import type { CategorizationTemplate, Transaction } from '@/types'
+import type { CategorizationTemplate } from '@/types'
 
 const RenameCounterpartyTemplateSchema = z.object({
   id: z.string().uuid(),
@@ -19,17 +19,15 @@ export const GET = withRouteContext(
   async (request, { supabase, companyId }) => {
     // ?counterparty=<raw name> switches to single-match mode: run the same
     // tiered matcher (alias / normalized / token-subset / fuzzy) the booking
-    // flows use, against a name instead of a transaction. The matcher only
-    // reads `merchant_name || description` and `id` off the transaction, so a
-    // probe object is sufficient; building a name-based variant of the matcher
-    // here would just drift from the real one.
+    // flows use, against a name instead of a transaction
+    // (findCounterpartyTemplateForName); building a name-based variant of the
+    // matcher here would just drift from the real one.
     const counterparty = new URL(request.url).searchParams.get('counterparty')?.trim()
     if (counterparty) {
       if (counterparty.length > 200) {
         return NextResponse.json({ error: 'counterparty too long' }, { status: 400 })
       }
-      const probe = { id: 'probe', merchant_name: null, description: counterparty } as unknown as Transaction
-      const match = await findCounterpartyTemplate(supabase, companyId, probe)
+      const match = await findCounterpartyTemplateForName(supabase, companyId, counterparty)
       return NextResponse.json({
         data: match
           ? { template: match.template, match_method: match.matchMethod, confidence: match.confidence }

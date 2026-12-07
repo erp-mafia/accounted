@@ -2,6 +2,7 @@
 
 import { Fragment, useState, useEffect, useCallback, useRef, useSyncExternalStore, type ComponentProps, type ComponentType } from 'react'
 import { useCompanySettings } from '@/lib/reference-data/hooks'
+import { isInboxProposal } from '@/lib/pending-operations/inbox-proposal-actor'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
@@ -353,9 +354,10 @@ function originLabel(
       })
     case 'cron':
       return t('origin_cron')
-    // A suggestion a detector staged on its own (lib/suggestions).
+    // A suggestion a detector staged on its own (lib/suggestions), or the
+    // inbox's ready proposal from its reading of the document.
     case 'system':
-      return t('origin_system')
+      return isInboxProposal(op) ? t('origin_inbox_reading') : t('origin_system')
     default:
       return null
   }

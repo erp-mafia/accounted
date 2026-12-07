@@ -21,7 +21,7 @@ vi.mock('@/lib/auth/require-write', () => ({
 
 const findCounterpartyTemplateMock = vi.fn()
 vi.mock('@/lib/bookkeeping/counterparty-templates', () => ({
-  findCounterpartyTemplate: (...args: unknown[]) => findCounterpartyTemplateMock(...args),
+  findCounterpartyTemplateForName: (...args: unknown[]) => findCounterpartyTemplateMock(...args),
 }))
 
 import { GET, DELETE, PATCH } from '../route'
@@ -85,7 +85,7 @@ describe('GET /api/settings/counterparty-templates', () => {
     expect(response.status).toBe(500)
   })
 
-  it('runs the tiered matcher against a name probe in counterparty mode', async () => {
+  it('runs the tiered matcher against the name in counterparty mode', async () => {
     findCounterpartyTemplateMock.mockResolvedValue({
       template: { id: 't1', counterparty_name: 'circle k', debit_account: '5611', credit_account: '1930' },
       matchMethod: 'exact_normalized',
@@ -102,8 +102,7 @@ describe('GET /api/settings/counterparty-templates', () => {
     expect(body.data.template.debit_account).toBe('5611')
     expect(body.data.match_method).toBe('exact_normalized')
     expect(body.data.confidence).toBe(0.9)
-    const probe = findCounterpartyTemplateMock.mock.calls[0][2] as { description: string }
-    expect(probe.description).toBe('Circle K')
+    expect(findCounterpartyTemplateMock.mock.calls[0][2]).toBe('Circle K')
   })
 
   it('returns null data when the matcher finds nothing', async () => {

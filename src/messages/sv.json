@@ -2372,6 +2372,7 @@
     "skills_retrieved": "Hämtade instruktioner: {skills}",
     "origin_cron": "Skapat av automatiskt jobb",
     "origin_system": "Förslag från Accounted",
+    "origin_inbox_reading": "Förslag från Inkorgens läsning av underlaget",
     "badge_auto_expired": "Utgick automatiskt",
     "auto_expired_detail": "Utgick automatiskt efter 30 dagar utan åtgärd. Inget bokfördes.",
     "badge_failed_partial": "Delvis genomförd",
