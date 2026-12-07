@@ -436,6 +436,7 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   gnubok_remove_arsredovisning_signature: 'bookkeeping:write',
   gnubok_list_arsredovisning_signatories: 'reports:read',
   gnubok_validate_arsredovisning_ixbrl: 'reports:read',
+  gnubok_get_arsredovisning_status: 'reports:read',
   gnubok_set_opening_balances_manual: 'bookkeeping:write',
   gnubok_correct_opening_balances: 'bookkeeping:write',
   gnubok_preview_opening_balance_split: 'reports:read',

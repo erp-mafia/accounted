@@ -3726,6 +3726,167 @@ Example response `200`:
 
 ---
 
+### `GET /api/v1/companies/{companyId}/fiscal-periods/{id}/arsredovisning/status`
+
+**Where the årsredovisning stands and the one thing to do next, up to registrering at Bolagsverket.**
+`scope:reports:read · risk:low · idempotent`
+
+The steps of the årsredovisning for a räkenskapsår, derived from what is stored as the dashboard derives them: bokslut, scope, content, board, lock, signatures, agm, filing. Each step is done, current or upcoming. next is the one thing to do now: the step, the action, who acts (agent: the tool named stages it and a person approves; person: only a person can, such as a BankID signature or the fastställelseintyg at Bolagsverket; bolagsverket: wait), the tool, and an instruction. Within the signatures step, next also covers the revisor's påteckning once the board has signed (record_pateckning) and a signer who declined (resolve_decline). The filing step is staged with accounted_file_arsredovisning when Accounted files with Bolagsverket itself (filing.connected_filing) and the board signed with BankID in Accounted; otherwise a person files. After the upload, next follows the Bolagsverket submission, and the revisionsberättelse an årsredovisning filed as arsredovisning_kompletteras waits for, until the årsredovisning is registered; then next is null and registered is true. Also answers the errors that block a step with their remediation, the version locked for signing and who signs its fastställelseintyg, its signers and their status, the BankID signing request, the årsstämma's date and decision with the date it is due by, the filing deadline, the årsredovisning's submission and the revisionsberättelse's, and app_url, the page in the app. Read-only.
+
+**Use when:** Before each step of the årsredovisning, and to tell the user what happens next or what they must do themselves.
+**Do not use for:** The report content (accounted_preview_arsredovisning), the full compliance check per stage (accounted_validate_arsredovisning) or the version list (accounted_list_arsredovisning_versions).
+
+**Pitfalls:**
+- by person means no tool can do it for the user: tell them what to do and where, then read the status again to follow up.
+- next.tool names the door that starts the step; a write stages a proposal that a person approves in Accounted.
+- blockers are the draft-stage errors the steps count; accounted_validate_arsredovisning with stage signing answers every check the lock runs.
+- filing.submission.environment other than prod is a Bolagsverket test filing.
+- Only the styrelseledamot or VD in version.certificate_signer can approve the filing: tell the user who that is before staging it.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `id` | path | `string` | yes |  |
+
+Response `200`:
+```ts
+{
+  data: {
+    fiscal_period_id: string,
+    period: { start: string, end: string },
+    framework: string | null,
+    year_closed: boolean,
+    steps: { key: "bokslut" | "scope" | "content" | "board" | "lock" | "signatures" | "agm" | "filing", state: "done" | "current" | "upcoming", detail: { kind: "none" | "done" | "errors" | "unsaved" | "draft" | "version" | "progress" | "k3_draft_only" } }[],
+    next: { step: "bokslut" | "scope" | "content" | "board" | "lock" | "signatures" | "agm" | "filing" | "registration", action: "close_year" | "save_scope" | "fix_company" | "save_text" | "fix_content" | "confirm_content" | "add_signer" | "confirm_roster" | "fix_blockers" | "k3_draft_only" | "lock_version" | "register_signatures" | "save_agm" | "record_agm" | "file" | "record_pateckning" | "resolve_decline" | "check_upload" | "sign_certificate" | "file_revisionsberattelse" | "sign_revisionsberattelse" | "await_registration" | "answer_bolagsverket" | "closed_unregistered", by: "agent" | "person" | "bolagsverket", tool: string | null, instruction: string } | null,
+    registered: boolean,
+    blockers: { code: string, step: "bokslut" | "scope" | "content" | "board" | "lock" | "signatures" | "agm" | "filing", message: string, remediation: string | null }[],
+    version: { annual_report_version_id: string, version_number: number, status: "draft" | "ready_for_signature" | "signed" | "filed" | "registered" | "superseded", finalized_at: string | null, certificate_signer: { first_name: string, last_name: string, role: string } | null } | null,
+    signers: { signature_id: string, role: string, signer_name: string, status: "pending" | "signed" | "declined", signed_at: string | null, signing_method: "paper_original" | "advanced_e_signature" | "bankid" | "bolagsverket" | null }[],
+    signing_request: { signing_request_id: string, status: "open" | "completed" | "declined" | "cancelled" | "expired", expires_at: string | null } | null,
+    agm: { date: string | null, disposition_outcome: "proposal_approved" | "alternative_decision" | null, disposition_decision: string | null, recorded: boolean, due_by: string },
+    filing: { due_by: string, digital_filing_eligible: boolean, connected_filing: { enabled: boolean, reason: string | null }, submission: { submission_id: string, annual_report_version_id: string | null, status: string, environment: string, handling_typ: string | null, uploaded_at: string | null, registered_at: string | null, error_message: string | null, bolagsverket_url: string | null, created_at: string } | null, revisionsberattelse: { submission_id: string, annual_report_version_id: string | null, status: string, environment: string, handling_typ: string | null, uploaded_at: string | null, registered_at: string | null, error_message: string | null, bolagsverket_url: string | null, created_at: string } | null },
+    app_url: string
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "fiscal_period_id": "7c2b…",
+    "period": {
+      "start": "2026-01-01",
+      "end": "2026-12-31"
+    },
+    "framework": "k2",
+    "year_closed": true,
+    "steps": [
+      {
+        "key": "bokslut",
+        "state": "done",
+        "detail": {
+          "kind": "done"
+        }
+      },
+      {
+        "key": "lock",
+        "state": "done",
+        "detail": {
+          "kind": "version",
+          "number": 2
+        }
+      },
+      {
+        "key": "signatures",
+        "state": "current",
+        "detail": {
+          "kind": "progress",
+          "done": 1,
+          "total": 2
+        }
+      }
+    ],
+    "next": {
+      "step": "signatures",
+      "action": "register_signatures",
+      "by": "person",
+      "tool": "accounted_get_signing_request",
+      "instruction": "The board signs with BankID, each through their own link (1 of 2 signed). …"
+    },
+    "registered": false,
+    "blockers": [],
+    "version": {
+      "annual_report_version_id": "4e7d…",
+      "version_number": 2,
+      "status": "ready_for_signature",
+      "finalized_at": "2027-03-02T09:00:00Z",
+      "certificate_signer": {
+        "first_name": "Anna",
+        "last_name": "Andersson",
+        "role": "Styrelseledamot"
+      }
+    },
+    "signers": [
+      {
+        "signature_id": "5b1c…",
+        "role": "Styrelseledamot",
+        "signer_name": "Anna Andersson",
+        "status": "signed",
+        "signed_at": "2027-03-03T10:12:00Z",
+        "signing_method": "bankid"
+      },
+      {
+        "signature_id": "6c2d…",
+        "role": "Styrelseledamot",
+        "signer_name": "Bo Berg",
+        "status": "pending",
+        "signed_at": null,
+        "signing_method": null
+      }
+    ],
+    "signing_request": {
+      "signing_request_id": "8e1d…",
+      "status": "open",
+      "expires_at": "2027-03-16T09:00:00Z"
+    },
+    "agm": {
+      "date": null,
+      "disposition_outcome": null,
+      "disposition_decision": null,
+      "recorded": false,
+      "due_by": "2027-06-30"
+    },
+    "filing": {
+      "due_by": "2027-07-31",
+      "digital_filing_eligible": true,
+      "connected_filing": {
+        "enabled": true,
+        "reason": null
+      },
+      "submission": null,
+      "revisionsberattelse": null
+    },
+    "app_url": "https://app.accounted.se/bookkeeping/year-end/arsredovisning?period=7c2b…"
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
 ### `POST /api/v1/companies/{companyId}/fiscal-periods/{id}/arsredovisning/versions`
 
 **Freeze an immutable årsredovisning version: a draft snapshot, or the version that gets signed.**
