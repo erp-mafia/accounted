@@ -82,6 +82,7 @@ import { grantsEnabled } from '@/lib/grants/flag'
 import { runInOperationCommit } from './commit-scope'
 import { recordOperationDecision } from '@/lib/suggestion-log/operation'
 import type { ApprovalDoor } from '@/lib/suggestion-log/approval-door'
+import { APPROVER_KEY, approverRecord } from './approver'
 import {
   correctionBusinessEvents,
   manualVoucherBusinessEvent,
@@ -7720,7 +7721,9 @@ async function commitPendingOperationInner(
     .update({
       status: 'committed',
       resolved_at: now,
-      result_data: resultData,
+      // Who approved, on the operation itself (./approver.ts): the person, or
+      // the agent and the person it acted for, as the verifikat names them.
+      result_data: { ...resultData, [APPROVER_KEY]: approverRecord(opts.actor, userId, opts.approvalDoor) },
     })
     .eq('id', pendingOp.id)
 

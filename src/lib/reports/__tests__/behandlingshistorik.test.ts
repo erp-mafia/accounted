@@ -2911,33 +2911,47 @@ describe('decisionEvents', () => {
     })
   const mcpCtx = { ...ctx, operationsById: new Map([['op-9', { ...op, id: 'op-9' }]]) }
 
+  const anna = new Map([['user-1', 'Anna Andersson']])
+
   it("a click in the approval view: the person's approval, the client named and its word marked as such", () => {
     const [ev] = decisionEvents(buildDecisionReceipts([
       mcpApprovalRow('staged-approval.1;approver=person_in_client;unattended_limit=none;door=mcp_view', 'review'),
-    ], mcpCtx))
+    ], mcpCtx), anna)
     expect(ev).toMatchObject({
       event: 'Agentförslag godkänt i granskningsrutan',
       actor: { type: 'user', user_id: 'user-1', actor_label: null },
     })
     expect(ev.details).toContain(
-      'Godkännande: en person klickade Godkänn i granskningsrutan i Claude (intygat av klienten, inte en inloggning i Accounted)',
+      'Godkännande: Anna Andersson klickade Godkänn i granskningsrutan i Claude (intygat av klienten, inte en inloggning i Accounted)',
     )
     expect(ev.details).toContain(
       'Policy: staged-approval.1;approver=person_in_client;unattended_limit=none;door=mcp_view, bedömning: krävde granskning',
     )
   })
 
-  it('an approval the AI made itself: the AI named, and what the history cannot know said plainly', () => {
+  // Founder decision 2026-12-07: an AI's approval reads like its proposal,
+  // the AI åt the person whose connection it used, and never as that
+  // person's own click.
+  it('an approval the AI made itself: the AI for the person, never the person alone, and what the history cannot know said plainly', () => {
     const [ev] = decisionEvents(buildDecisionReceipts([
       mcpApprovalRow('staged-approval.1;approver=credential;unattended_limit=none;door=mcp_chat', 'direct'),
-    ], mcpCtx))
+    ], mcpCtx), anna)
     expect(ev).toMatchObject({
       event: 'Agentförslag godkänt av AI-assistenten',
       actor: { type: 'mcp_oauth', user_id: 'user-1', actor_label: 'Claude' },
     })
     expect(ev.details).toContain(
-      'Godkännande: AI-assistenten (Claude) godkände förslaget själv; om en person bad om det i chatten syns inte i Accounted',
+      'Godkännande: Claude åt Anna Andersson godkände förslaget, med anslutningens rätt att godkänna; Anna Andersson klickade inte Godkänn själv, och om det begärdes i chatten syns inte i Accounted',
     )
+    expect(ev.details.some((d) => d.startsWith('Godkännande: Anna Andersson'))).toBe(false)
+  })
+
+  it("an AI's approval through the reserved connection name reads as an AI-anslutning for the person", () => {
+    const reserved = new Map([['entry-1', { ...ctx.entries.get('entry-1')!, committed_actor_label: 'MCP-klient (OAuth)' }]])
+    const [ev] = decisionEvents(buildDecisionReceipts([
+      mcpApprovalRow('staged-approval.1;approver=credential;unattended_limit=none;door=mcp_chat', 'direct'),
+    ], { ...mcpCtx, entries: reserved }), anna)
+    expect(ev.details.find((d) => d.startsWith('Godkännande:'))).toMatch(/^Godkännande: AI-anslutning åt Anna Andersson godkände förslaget/)
   })
 
   it('an MCP approval recorded before the door reads as before', () => {

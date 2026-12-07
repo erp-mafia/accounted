@@ -559,7 +559,7 @@ describe('reviewHistory', () => {
 
   it('says how a resolved proposal ended', () => {
     const at = '2026-11-15T08:00:00.000Z'
-    expect(reviewHistory(op({ status: 'committed', resolved_at: at })).at(-1)).toEqual({ kind: 'approved', at })
+    expect(reviewHistory(op({ status: 'committed', resolved_at: at })).at(-1)).toEqual({ kind: 'approved', at, by: null })
     expect(
       reviewHistory(op({ status: 'rejected', resolved_at: at, rejection_category: 'wrong_amount', rejection_reason: 'Fel belopp ' })).at(-1),
     ).toEqual({ kind: 'rejected', at, category: 'wrong_amount', reason: 'Fel belopp' })
@@ -570,6 +570,29 @@ describe('reviewHistory', () => {
       reviewHistory(op({ status: 'rejected', resolved_at: at, result_data: { auto_rejected: true, reason: 'already_booked' } })).at(-1),
     ).toEqual({ kind: 'handled_elsewhere', at })
     expect(reviewHistory(op({ status: 'failed_partial', resolved_at: at })).at(-1)).toEqual({ kind: 'failed_partial', at })
+  })
+})
+
+describe('reviewHistory: who approved', () => {
+  const at = '2026-11-15T08:00:00.000Z'
+  const PERSON = '22222222-2222-4222-8222-222222222222'
+
+  it("an AI's approval in chat: the AI and the person whose connection it used", () => {
+    const committed = op({
+      status: 'committed',
+      resolved_at: at,
+      result_data: { approver: { actor_type: 'mcp_oauth', actor_label: 'Claude (Anthropic)', user_id: PERSON, door: 'mcp_chat' } },
+    })
+    expect(reviewHistory(committed).at(-1)).toEqual({
+      kind: 'approved',
+      at,
+      by: { kind: 'agent', actorType: 'mcp_oauth', actorLabel: 'Claude (Anthropic)', userId: PERSON },
+    })
+  })
+
+  it('a person approving in the app: the person alone', () => {
+    const committed = op({ status: 'committed', resolved_at: at, result_data: { approver: { actor_type: 'user', actor_label: null, user_id: PERSON } } })
+    expect(reviewHistory(committed).at(-1)).toEqual({ kind: 'approved', at, by: { kind: 'person', userId: PERSON } })
   })
 })
 
