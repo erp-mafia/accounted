@@ -305,15 +305,25 @@ function balanceOf(row: Pick<BalanceRow, 'balance_after'>): number | null {
  * a balance per row) gives one balance to many rows, so its balance cannot
  * tell a copy from another booking. A row whose day-mates were dropped as
  * copies of a bank file's rows is still caught: the file's last row of the
- * day carries the closing balance, so the check reads every channel. A row
- * without a cash account cannot be judged and does not count.
+ * day carries the closing balance, so the check reads every channel. Its
+ * account is the scans' own (sameCashAccount): a reconnect's twin row of
+ * the same IBAN and currency is the same bank account, so a bank file on
+ * one twin and the feed on the other read as one account here too
+ * (`physicalKeyById`, readPhysicalKeys). A row without a cash account cannot
+ * be judged and does not count.
  */
-function isOwnRunningBalance(row: BalanceRow, sameDayRows: readonly BalanceRow[]): boolean {
+function isOwnRunningBalance(
+  row: BalanceRow,
+  sameDayRows: readonly BalanceRow[],
+  physicalKeyById: ReadonlyMap<string, string>,
+): boolean {
   const balance = balanceOf(row)
-  if (balance === null || !row.cash_account_id) return false
+  const account = row.cash_account_id
+  if (balance === null || !account) return false
   const day = row.date.slice(0, 10)
   return !sameDayRows.some((other) => {
-    if (other.id === row.id || other.cash_account_id !== row.cash_account_id) return false
+    if (other.id === row.id || !other.cash_account_id) return false
+    if (!sameCashAccount(account, other.cash_account_id, physicalKeyById)) return false
     if ((other.date ?? '').slice(0, 10) !== day) return false
     const otherBalance = balanceOf(other)
     return otherBalance !== null && equalOre(otherBalance, balance)
@@ -325,7 +335,8 @@ function isOwnRunningBalance(row: BalanceRow, sameDayRows: readonly BalanceRow[]
  * balance the bank reports after them (`transactions.balance_after`), the
  * two differ by at least one öre, and each is a balance after that row alone
  * (isOwnRunningBalance over `sameDayRows`, the rows of both rows' account
- * and day carrying either balance). One booking at the bank has one balance
+ * and day carrying either balance; `physicalKeyById` makes a reconnect's
+ * twin row the same account). One booking at the bank has one balance
  * after it, so two such rows of one account are two bookings, never one
  * movement stored twice.
  *
@@ -341,11 +352,12 @@ export function balancesProveDistinctMovements(
   a: BalanceRow,
   b: BalanceRow,
   sameDayRows: readonly BalanceRow[],
+  physicalKeyById: ReadonlyMap<string, string> = new Map(),
 ): boolean {
   const balanceA = balanceOf(a)
   const balanceB = balanceOf(b)
   if (balanceA === null || balanceB === null || equalOre(balanceA, balanceB)) return false
-  return isOwnRunningBalance(a, sameDayRows) && isOwnRunningBalance(b, sameDayRows)
+  return isOwnRunningBalance(a, sameDayRows, physicalKeyById) && isOwnRunningBalance(b, sameDayRows, physicalKeyById)
 }
 
 /** Rows per read of the balance check: two short values each travel in the GET query string. */
@@ -393,8 +405,16 @@ export async function balancesTellApart(
         continue
       }
       const sameDayRows = data as BalanceRow[]
+      // A reconnect's twin rows are one bank account, as the scans' account
+      // test reads them (sameCashAccount): read only when the rows name a
+      // second cash account.
+      const physicalKeyById = await readPhysicalKeys(supabase, companyId, [
+        target.cash_account_id,
+        ...slice.map((row) => row.cash_account_id),
+        ...sameDayRows.map((row) => row.cash_account_id),
+      ])
       for (const row of slice) {
-        if (balancesProveDistinctMovements(target, row, sameDayRows)) apart.add(row.id)
+        if (balancesProveDistinctMovements(target, row, sameDayRows, physicalKeyById)) apart.add(row.id)
       }
     } catch (err) {
       log.warn('same-day balances unreadable: the rows are judged on content', err)

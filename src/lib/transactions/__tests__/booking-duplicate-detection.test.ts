@@ -1536,6 +1536,21 @@ describe('balancesProveDistinctMovements', () => {
   it('cannot judge a row without a cash account', () => {
     expect(balancesProveDistinctMovements(row('a', 10_000, { cash_account_id: null }), row('b', 10_249), [])).toBe(false)
   })
+
+  it("reads a reconnect's twin row as the same account: the closing balance a bank file shows there counts", () => {
+    // One bank account on two cash_accounts rows (same IBAN and currency): the
+    // feed on one, the bank file on the other, as the scans' account test
+    // (sameCashAccount) already reads them.
+    const twins = new Map([
+      ['ca-feed', 'SE4550000000058398257466|SEK'],
+      ['ca-file', 'SE4550000000058398257466|SEK'],
+    ])
+    const feedRow = row('feed', 10_000, { cash_account_id: 'ca-feed' })
+    const fileRow = row('file', 10_249, { cash_account_id: 'ca-file' })
+    const fileLastOfDay = row('file-last', '10000.00', { cash_account_id: 'ca-file' })
+    expect(balancesProveDistinctMovements(feedRow, fileRow, [fileLastOfDay], twins)).toBe(false)
+    expect(balancesProveDistinctMovements(fileRow, feedRow, [fileLastOfDay], twins)).toBe(false)
+  })
 })
 
 const BANK_FEED = { import_source: 'enable_banking', bank_connection_id: 'bc-1' }
@@ -1644,6 +1659,24 @@ describe('bank balance: detectBookedDuplicateTransaction', () => {
     expect(result?.transaction_id).toBe('sib-card')
   })
 
+  it("still flags it when the bank file sits on the reconnect twin of the feed's account", async () => {
+    // One bank account on two cash_accounts rows (same IBAN and currency): the
+    // feed on ca-bank, the bank file on ca-file. The file's last row of the
+    // day, on the twin, carries the closing balance the feed row shows.
+    const twins: CashRow[] = [
+      { id: 'ca-bank', iban: 'SE4550000000058398257466', currency: 'SEK' },
+      { id: 'ca-file', iban: 'SE4550000000058398257466', currency: 'SEK' },
+    ]
+    const fileLastOfDay: TxRow = {
+      id: 'file-last', date: '2026-11-20', amount: -1_000, description: 'Annan betalning', cash_account_id: 'ca-file',
+      journal_entry_id: 'je-other', import_source: 'csv_nordea_business', bank_connection_id: null,
+      external_id: 'nordea_y', bank_file_import_id: 'file-1', balance_after: '10000.00',
+    }
+    const supabase = makeSupabase([fileCopy({ cash_account_id: 'ca-file' }), fileLastOfDay], undefined, {}, twins)
+    const result = await detectBookedDuplicateTransaction(supabase, COMPANY, cardTarget(dayBalanceFeed))
+    expect(result?.transaction_id).toBe('sib-card')
+  })
+
   it("still flags a pair when the day's rows cannot be read: content decides as before", async () => {
     const base = makeSupabase([bookedCard()]) as unknown as { from: (table: string) => Record<string, unknown> }
     const supabase = {
@@ -1706,6 +1739,29 @@ describe('bank balance: detectLedgerDuplicateVoucher', () => {
       txLinks: [
         linkedCard({ date: '2026-11-20', import_source: 'csv_nordea_business', bank_connection_id: null, external_id: 'nordea_x', balance_after: 10_249 }),
         { id: 'feed-2', date: '2026-11-20', amount: -1_000, currency: 'SEK', cash_account_id: 'ca-bank', journal_entry_id: 'je-other', balance_after: 10_000 },
+      ],
+    })
+    const result = await detectLedgerDuplicateVoucher(supabase, COMPANY, switchedTarget())
+    expect(result?.journal_entry_id).toBe('je-card')
+    expect(result?.transaction_id).toBe('sib-card')
+  })
+
+  it("still returns the linked twin when the bank file's rows sit on the reconnect twin of this row's account", async () => {
+    // The linked row is the bank file's copy on the twin cash account (same
+    // IBAN and currency); the file's last row of the day there carries the
+    // closing balance this feed row shows.
+    const supabase = makeLedgerSupabase({
+      ledgerAccount: '1930', lines: [cardLeg()],
+      cashAccounts: [
+        { id: 'ca-bank', iban: 'SE4550000000058398257466', currency: 'SEK' },
+        { id: 'ca-file', iban: 'SE4550000000058398257466', currency: 'SEK' },
+      ],
+      txLinks: [
+        linkedCard({
+          date: '2026-11-20', cash_account_id: 'ca-file', import_source: 'csv_nordea_business', bank_connection_id: null,
+          external_id: 'nordea_x', balance_after: 10_249,
+        }),
+        { id: 'file-last', date: '2026-11-20', amount: -1_000, currency: 'SEK', cash_account_id: 'ca-file', journal_entry_id: 'je-other', balance_after: 10_000 },
       ],
     })
     const result = await detectLedgerDuplicateVoucher(supabase, COMPANY, switchedTarget())
