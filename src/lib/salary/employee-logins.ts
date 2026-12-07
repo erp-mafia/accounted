@@ -167,12 +167,39 @@ async function lastInviteSentAt(
   return { ok: true, data: (data as { invite_sent_at: string } | null)?.invite_sent_at ?? null }
 }
 
+/** Whether an invite mail sent at `sentAt` is still inside the resend cooldown at `now`. */
+function inCooldown(sentAt: string | null, now: Date): boolean {
+  return sentAt !== null && now.getTime() - new Date(sentAt).getTime() < INVITE_RESEND_COOLDOWN_MINUTES * 60_000
+}
+
+/**
+ * The answer for an invite write that found the employee's link changed
+ * under it: the cooldown when another invite mail has just gone out (two
+ * invites at once), else CONFLICT (accepted or revoked meanwhile).
+ */
+async function inviteWriteRefusal(
+  service: SupabaseClient,
+  companyId: string,
+  employeeId: string,
+  now: Date,
+): Promise<{ ok: false; code: string }> {
+  const lastSent = await lastInviteSentAt(service, companyId, employeeId)
+  if (!lastSent.ok) return lastSent
+  return { ok: false, code: inCooldown(lastSent.data, now) ? 'EMPLOYEE_LOGIN_INVITE_COOLDOWN' : 'CONFLICT' }
+}
+
 /**
  * Invite the employee, or send a waiting invite again with a fresh token.
  * The raw token is returned once, for the mail; only its hash is stored.
  * Refused for an inactive employee, and within INVITE_RESEND_COOLDOWN_MINUTES
  * of the employee's last invite mail. Runs on the service client after the
  * route's write gate.
+ *
+ * The cooldown is also part of the write, so of two invites at once exactly
+ * one goes out and the other answers the cooldown: a waiting invite is
+ * renewed only while its last mail is older than the cooldown (one
+ * conditional update), and a new link is one insert the one-live-link index
+ * lets through once.
  */
 export async function inviteEmployeeLogin(
   service: SupabaseClient,
@@ -193,10 +220,9 @@ export async function inviteEmployeeLogin(
   const now = args.now ?? new Date()
   const lastSent = await lastInviteSentAt(service, args.companyId, args.employeeId)
   if (!lastSent.ok) return lastSent
-  if (lastSent.data && now.getTime() - new Date(lastSent.data).getTime() < INVITE_RESEND_COOLDOWN_MINUTES * 60_000) {
-    return { ok: false, code: 'EMPLOYEE_LOGIN_INVITE_COOLDOWN' }
-  }
+  if (inCooldown(lastSent.data, now)) return { ok: false, code: 'EMPLOYEE_LOGIN_INVITE_COOLDOWN' }
   const sentAt = now.toISOString()
+  const cooldownStart = new Date(now.getTime() - INVITE_RESEND_COOLDOWN_MINUTES * 60_000).toISOString()
 
   const { token, hash } = generateInviteToken()
   const expiresAt = getInviteExpiry().toISOString()
@@ -217,10 +243,13 @@ export async function inviteEmployeeLogin(
       .eq('company_id', args.companyId)
       .is('accepted_at', null)
       .is('revoked_at', null)
+      // The cooldown in the write itself: a simultaneous invite that renewed
+      // the link first leaves nothing for this one to match.
+      .lte('invite_sent_at', cooldownStart)
       .select('id')
       .maybeSingle()
     if (error) return { ok: false, code: 'INTERNAL_ERROR' }
-    if (!data) return { ok: false, code: 'CONFLICT' }
+    if (!data) return inviteWriteRefusal(service, args.companyId, args.employeeId, now)
     return { ok: true, data: { loginId: (data as { id: string }).id, token, email, employeeName, expiresAt } }
   }
 
@@ -237,7 +266,11 @@ export async function inviteEmployeeLogin(
     })
     .select('id')
     .single()
-  if (error) return { ok: false, code: error.code === '23505' ? 'CONFLICT' : 'INTERNAL_ERROR' }
+  if (error) {
+    // A live link appeared since the read: a simultaneous invite made it.
+    if (error.code === '23505') return inviteWriteRefusal(service, args.companyId, args.employeeId, now)
+    return { ok: false, code: 'INTERNAL_ERROR' }
+  }
   return { ok: true, data: { loginId: (data as { id: string }).id, token, email, employeeName, expiresAt } }
 }
 

@@ -120,6 +120,8 @@ async function convert(
   enqueue({ data: 42 })
   enqueue({ data: { id: 'invoice-1', status: 'registered', registration_journal_entry_id: null } })
   enqueue({ data: [{ id: 'item-1', sort_order: 0 }], error: null })
+  // The item claimed for the invoice.
+  enqueue({ data: [{ id: 'item-1' }] })
 
   mockCreateClient.mockImplementation(async () => subscriberClient(settings) as never)
   mockServiceClient.mockImplementation(() => subscriberClient(settings) as never)

@@ -42,9 +42,17 @@
  *     dimensions are stored on the invoice and its items, the same columns the MCP door
  *     (create_supplier_invoice_from_inbox) writes, so the registration
  *     verifikat, its periodisering and the later payment carry the tags;
+ *   - the item is claimed for the new invoice once its rows are written,
+ *     before a verifikat is posted, and only while it names no supplier
+ *     invoice (or still the credited one it is registered again from): of
+ *     this and an attach of its document to a registered invoice
+ *     (lib/supplier-invoices/attach-underlag.ts) or a second conversion at
+ *     the same instant, one wins and the other is refused as already
+ *     converted, its invoice taken out again;
  *   - a company that books on issue gets the registration verifikat through
- *     the engine at once; if that fails the invoice is removed again, so the
- *     item is never marked converted against an unbooked invoice;
+ *     the engine at once; if that fails the invoice is removed again and the
+ *     item given back, so it is never marked converted against an unbooked
+ *     invoice;
  *   - a duplicate supplier invoice number answers the existing invoice.
  *
  * A dry run resolves the item, the supplier, the rules and the rate, and
@@ -716,7 +724,22 @@ export async function convertInboxItemToSupplierInvoice(
 
   // Taken out again when the invoice cannot stand: its items go with it
   // (ON DELETE CASCADE), and the item is never marked converted against it.
+  // An item this conversion claimed (below) gets back what it named before
+  // (nothing, or the credited invoice it is registered again from), only
+  // while it still names this invoice.
+  let itemClaimed = false
   const removeInvoice = async () => {
+    if (itemClaimed) {
+      const { error: giveBackError } = await supabase
+        .from('invoice_inbox_items')
+        .update({ created_supplier_invoice_id: release.supplier_invoice_id })
+        .eq('id', inboxItemId)
+        .eq('company_id', companyId)
+        .eq('created_supplier_invoice_id', invoice.id)
+      if (giveBackError) {
+        log.warn('inbox convert: item not given back after a failed registration', { inboxItemId, supplierInvoiceId: invoice.id, error: giveBackError.message })
+      }
+    }
     const { error } = await supabase.from('supplier_invoices').delete().eq('id', invoice.id).eq('company_id', companyId)
     if (error) log.error('inbox convert: invoice left behind after a failed registration', error, { supplierInvoiceId: invoice.id })
   }
@@ -735,6 +758,45 @@ export async function convertInboxItemToSupplierInvoice(
     await removeInvoice()
     return failed(itemsError)
   }
+
+  // The item names its invoice before a verifikat is posted or a document
+  // copied for it, and only while its pointer still holds what was read: no
+  // supplier invoice (whereInboxItemOpen's condition on the column), or the
+  // credited invoice the new one takes the pointer over from. Of two doors
+  // taking the item at once (its document attached to a registered invoice,
+  // attach-underlag.ts, or a second conversion), one wins; this one, losing,
+  // takes its invoice out again and is refused as already converted. The
+  // other columns that reading checks were never this door's to refuse on: a
+  // conversion that posts nothing registers an item a verifikat books.
+  const claimBase = supabase
+    .from('invoice_inbox_items')
+    .update({ created_supplier_invoice_id: invoice.id })
+    .eq('id', inboxItemId)
+    .eq('company_id', companyId)
+  const { data: claimed, error: claimError } = await (
+    release.supplier_invoice_id
+      ? claimBase.eq('created_supplier_invoice_id', release.supplier_invoice_id)
+      : claimBase.is('created_supplier_invoice_id', null)
+  ).select('id')
+  if (claimError) {
+    // It may have landed: the give-back is keyed on this invoice.
+    itemClaimed = true
+    await removeInvoice()
+    return failed(claimError)
+  }
+  if (!claimed || (claimed as unknown[]).length === 0) {
+    await removeInvoice()
+    const { data: holder } = await supabase
+      .from('invoice_inbox_items')
+      .select('created_supplier_invoice_id')
+      .eq('id', inboxItemId)
+      .eq('company_id', companyId)
+      .maybeSingle()
+    const takenBy = (holder as { created_supplier_invoice_id?: string | null } | null)?.created_supplier_invoice_id ?? null
+    log.warn('inbox convert: another door took the item first; its invoice is taken out again', { inboxItemId, supplierInvoiceId: invoice.id, takenBy })
+    return { ok: false, code: 'INBOX_ITEM_ALREADY_CONVERTED', details: { supplier_invoice_id: takenBy } }
+  }
+  itemClaimed = true
 
   let registrationJournalEntryId: string | null = null
   // A periodisering month that could not be posted after the registration.
@@ -803,21 +865,30 @@ export async function convertInboxItemToSupplierInvoice(
             ((insertedItems ?? []) as Array<{ id: string; sort_order: number }>).map((row) => [row.sort_order, row.id]),
           )
           const itemsWithIds = items.map((line) => ({ ...line, id: idBySortOrder.get(line.sort_order) ?? null }))
-          const scheduleResult = await createSchedulesForSupplierInvoice(
-            supabase,
-            companyId,
-            userId,
-            invoice as SupplierInvoice,
-            itemsWithIds as unknown as SupplierInvoiceItem[],
-            journalEntry.id,
-          )
-          if (scheduleResult.failed > 0) {
-            log.error('accrual schedule creation failed on inbox convert', {
+          try {
+            const scheduleResult = await createSchedulesForSupplierInvoice(
+              supabase,
+              companyId,
+              userId,
+              invoice as SupplierInvoice,
+              itemsWithIds as unknown as SupplierInvoiceItem[],
+              journalEntry.id,
+            )
+            if (scheduleResult.failed > 0) {
+              log.error('accrual schedule creation failed on inbox convert', {
+                supplierInvoiceId: invoice.id,
+                failed: scheduleResult.failed,
+              })
+            }
+            if ((scheduleResult.releasesFailed ?? 0) > 0) releaseFailed = true
+          } catch (err) {
+            // The registration verifikat is posted: a throw here must never
+            // reach the outer catch, which removes the invoice.
+            log.error('accrual schedule creation threw on inbox convert', err as Error, {
               supplierInvoiceId: invoice.id,
-              failed: scheduleResult.failed,
             })
+            releaseFailed = true
           }
-          if ((scheduleResult.releasesFailed ?? 0) > 0) releaseFailed = true
         }
       } else {
         // null means no fiscal period covers invoice_date (every other
@@ -860,16 +931,6 @@ export async function convertInboxItemToSupplierInvoice(
     }
   }
 
-  // The item names its invoice. Registered again after a credit, the new
-  // invoice takes the pointer over from the credited one.
-  const { error: stampError } = await supabase
-    .from('invoice_inbox_items')
-    .update({ created_supplier_invoice_id: invoice.id })
-    .eq('id', inboxItemId)
-    .eq('company_id', companyId)
-  if (stampError) {
-    log.warn('inbox convert: item not marked converted (the invoice stands)', { inboxItemId, supplierInvoiceId: invoice.id, error: stampError.message })
-  }
   // An agent's staged registration of the same item is now moot (crm#1074).
   await rejectSupersededInboxConversions(supabase, companyId, inboxItemId, invoice.id as string)
 

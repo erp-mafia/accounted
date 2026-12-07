@@ -2981,13 +2981,13 @@ Example response `200`:
 **Business KPIs (nyckeltal) for a fiscal period, as the dashboard shows them.**
 `scope:reports:read · risk:low · idempotent`
 
-Net result, cash position, outstanding and overdue receivables, VAT liability, revenue and expenses, gross margin, expense ratio, average payment days, the monthly trend, the expense composition by BAS class 4-7, the five largest expense accounts and the largest suppliers in SEK. The company's KPI preferences (account overrides for cash and VAT) apply. dim_no + dim_code filter the P&L-side figures to one cost centre or project; balance-side figures stay company-wide. Read-only.
+Net result, cash position, outstanding and overdue receivables, outstanding and overdue payables (open supplier invoices), VAT liability, revenue and expenses, gross margin, expense ratio, average payment days, the monthly trend, the expense composition by BAS class 4-7, the five largest expense accounts and the largest suppliers in SEK. The company's KPI preferences (account overrides for cash and VAT) apply. dim_no + dim_code filter the P&L-side figures to one cost centre or project; balance-side figures stay company-wide. Read-only.
 
 **Use when:** A dashboard or monthly summary needs the same nyckeltal the Accounted overview shows.
 **Do not use for:** The full income statement or balance sheet (GET /reports/income-statement, /reports/balance-sheet).
 
 **Pitfalls:**
-- With a dimension filter, cashPosition, receivables, vatLiability and topSuppliers are still company-wide: do not present them as the dimension's.
+- With a dimension filter, cashPosition, receivables, payables, vatLiability and topSuppliers are still company-wide: do not present them as the dimension's.
 - topSuppliersUnconvertedFxCount counts foreign-currency invoices left out of topSuppliers for lack of a SEK amount.
 - vatLiability is the moms on the 26xx accounts that no momsredovisning has moved to 2650 or 1650 yet, not ruta 49: moms a booked momsredovisning moved is no longer in it. The declared figure is the vat_payable measure.
 - dim_no and dim_code must be sent together.
@@ -3007,6 +3007,8 @@ Response `200`:
     cashPosition: number,
     outstandingReceivables: number,
     overdueReceivables: number,
+    outstandingPayables: number,
+    overduePayables: number,
     vatLiability: number,
     totalRevenue: number,
     totalExpenses: number,
@@ -3037,6 +3039,8 @@ Example response `200`:
     "cashPosition": 312000,
     "outstandingReceivables": 45000,
     "overdueReceivables": 5000,
+    "outstandingPayables": 27400,
+    "overduePayables": 3100,
     "vatLiability": 18750,
     "totalRevenue": 980000,
     "totalExpenses": 795800,

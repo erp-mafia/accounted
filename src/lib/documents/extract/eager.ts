@@ -19,6 +19,7 @@ const MAP_FIELDS: Record<string, string[]> = {
   customer_invoice: ['customer_name', 'invoice_number', 'invoice_date', 'total_amount', 'currency'],
   bank_statement: ['bank_name', 'period_start', 'period_end', 'closing_balance', 'currency'],
   tax_account_statement: ['period_start', 'period_end', 'closing_balance'],
+  payslip: ['employee_name', 'period_end', 'pay_date'],
   'registration.bolagsverket': ['company_name', 'issued_on', 'registration_date'],
   'filing.bolagsverket': ['filing_type', 'filed_on'],
   'decision.skatteverket': ['decision_type', 'decision_date', 'amount'],
