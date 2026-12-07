@@ -44,6 +44,11 @@ describe('invoiceMailboxBlock', () => {
     expect(invoiceMailboxBlock(makeInvoice({ status: 'paid' }))).toBe('DIGITAL_MAILBOX_INVOICE_NOT_SENDABLE')
     expect(invoiceMailboxBlock(makeInvoice({ currency: 'EUR' }))).toBe('DIGITAL_MAILBOX_CURRENCY_UNSUPPORTED')
   })
+
+  it('refuses a självfaktura: the customer issued it, so it goes to no mailbox from any door', () => {
+    expect(invoiceMailboxBlock(makeInvoice({ status: 'sent', is_self_billed: true }))).toBe('DIGITAL_MAILBOX_INVOICE_NOT_SENDABLE')
+    expect(invoiceMailboxBlock(makeInvoice({ status: 'sent', is_self_billed: false }))).toBeNull()
+  })
 })
 
 describe('invoiceMailboxRecipient', () => {

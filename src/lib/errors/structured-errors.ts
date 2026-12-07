@@ -4074,8 +4074,8 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   },
   DIGITAL_MAILBOX_INVOICE_NOT_SENDABLE: {
     httpStatus: 409,
-    message_sv: 'Bara fakturor kan skickas till en digital brevlåda: inte kreditfakturor, offerter, proformafakturor eller följesedlar, och inte makulerade fakturor.',
-    message_en: 'Only invoices can be sent to a digital mailbox: not credit notes, quotes, proformas or delivery notes, and not cancelled invoices.',
+    message_sv: 'Bara fakturor kan skickas till en digital brevlåda: inte kreditfakturor, självfakturor, offerter, proformafakturor eller följesedlar, och inte makulerade fakturor.',
+    message_en: 'Only invoices can be sent to a digital mailbox: not credit notes, self-billed invoices, quotes, proformas or delivery notes, and not cancelled invoices.',
   },
   DIGITAL_MAILBOX_CURRENCY_UNSUPPORTED: {
     httpStatus: 422,
