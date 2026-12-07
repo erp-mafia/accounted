@@ -134,6 +134,21 @@ export async function waitForExecutionTurn<T>(turn: Promise<T>): Promise<T> {
   })
 }
 
+/**
+ * Run `operation` under its own response byte quota instead of the request's,
+ * keeping the request's deadline and signal. For responses that are not what
+ * the request's quota measures (WINT's voucher JSON, from which smaller SIE
+ * files are rendered and counted).
+ */
+export async function withResponseByteQuota<T>(
+  limits: { response: number; total: number },
+  operation: () => Promise<T>,
+): Promise<T> {
+  const parent = budgets.getStore()
+  if (!parent) return operation()
+  return budgets.run({ ...parent, bytes: { ...limits, used: 0 } }, operation)
+}
+
 /** Enforce declared and streamed response sizes before a provider client buffers the body. */
 async function byteBoundResponse(
   response: Response,

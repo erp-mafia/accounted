@@ -1798,7 +1798,7 @@ export function PreviewStep({
           </div>
           {preview?.sieTooLarge && <AttnLine>{preview.sourceYears?.some((y) => y.inDefaultSelection) ? t('ext_arcim_year_select_too_large') : t('ext_arcim_year_select_too_large_none')}</AttnLine>}
           {preview?.sieTooLarge && !preview.sourceYears?.some((y) => y.inDefaultSelection) && (
-            <SieFallbackLine message="Du kan också importera din bokföringsdata manuellt via en SIE-fil." />
+            <SieFallbackLine message={t('ext_arcim_year_select_too_large_upload')} label={t('ext_arcim_upload_sie_file')} />
           )}
           {noYearSelected && <AttnLine>{t('ext_arcim_year_select_none')}</AttnLine>}
           {tooManySelected && maxSelectable != null && (

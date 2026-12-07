@@ -1,4 +1,3 @@
-vi.mock('@/lib/auth/require-write',()=>({requireWritePermission:vi.fn().mockResolvedValue({ok:true})}))
 import { BokioApiError } from '@/lib/providers/bokio/client'
 import { providerSupportsSie, fetchProviderSieFiles } from '../lib/sie-fetcher'
 import { describe, it, expect, beforeEach, vi, type Mock } from 'vitest'
@@ -44,13 +43,14 @@ vi.mock('../lib/provider-client', () => ({
 
 // Visma serves no SIE over the API, but keep the fetcher stubbed so no test
 // here can reach a provider over the network.
-vi.mock('../lib/sie-fetcher', () => ({
+vi.mock('../lib/sie-fetcher', async (importOriginal) => ({
   providerSupportsSie: vi.fn().mockReturnValue(false),
   fetchProviderSieFiles: vi.fn(),
   getAllowedFiscalYears: vi.fn().mockReturnValue([]),
   FiscalYearSelectionError: class FiscalYearSelectionError extends Error {},
   MAX_SELECTED_FISCAL_YEARS: 32,
-  classifySieFetchFailure: vi.fn().mockReturnValue({code:'PROVIDER_FETCH_FAILED'}),
+  // The real classification: the preview's sieError is what the wizard reads.
+  classifySieFetchFailure: (await importOriginal<typeof import('../lib/sie-fetcher')>()).classifySieFetchFailure,
 }))
 
 vi.mock('@/lib/supabase/server', () => ({
@@ -138,17 +138,19 @@ describe('GET /preview: Bokio SIE permissions', () => {
     ;(providerSupportsSie as Mock).mockReturnValue(true)
   })
 
-  it('explains sie:read when every export is forbidden', async () => {
+  it('keeps the preview when every export is forbidden, with the refusal in sieError', async () => {
+    // A token without the SIE scopes still syncs customers, suppliers,
+    // invoices and underlag ("Synka igen"): the refusal is named in the
+    // answer (SieFetchErrorNotice shows the Bokio scope message) instead of
+    // refusing the whole preview.
+    // The company card answered on this token, so the 403 is the missing scope.
+    ;(fetchCompanyInfoDirect as Mock).mockResolvedValue({ name: 'Bolaget AB', orgNumber: '556677-8899' })
     ;(fetchProviderSieFiles as Mock).mockRejectedValue(new BokioApiError('Forbidden', 403))
     const response = await previewHandler(previewRequest(), buildCtx())
-    const { status, body } = await parseJsonResponse<{ error: { code: string; message: string; message_en: string } }>(response)
-    expect(status).toBe(403)
-    expect(body.error.code).toBe('PROVIDER_RESOURCE_FORBIDDEN')
-    expect(body.error.message).toContain('sie:read')
-    expect(body.error.message).toContain('fiscal-years:read')
-    expect(body.error.message_en).toContain('sie:read')
-    expect(body.error.message_en).toContain('fiscal-years:read')
-    expect((body.error as unknown as { details?: { provider?: string } }).details?.provider).toBe('bokio')
+    const { status, body } = await parseJsonResponse<{ sieAvailable: boolean; sieError: { code: string; reason?: string } | null }>(response)
+    expect(status).toBe(200)
+    expect(body.sieAvailable).toBe(false)
+    expect(body.sieError).toMatchObject({ code: 'PROVIDER_RESOURCE_FORBIDDEN' })
   })
 
   it('keeps transient export failures soft', async () => {

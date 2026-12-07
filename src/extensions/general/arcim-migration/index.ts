@@ -1,4 +1,3 @@
-import { requireWritePermission } from '@/lib/auth/require-write'
 import { checkExecutionBudget, ExecutionBudgetExceeded, ResponseByteLimitExceeded, withExecutionDeadline } from '@/lib/http/execution-budget'
 import { SIE_REQUEST_LIMITS, SieRequestLimitError } from './lib/sie-request-limits'
 import { BokioApiError } from '@/lib/providers/bokio/client'
@@ -46,7 +45,6 @@ import {
   FiscalYearSelectionError,
   MAX_SELECTED_FISCAL_YEARS,
   type SieFetchFailure,
-
   type SourceFiscalYear,
 } from './lib/sie-fetcher'
 import { mapCompanyInfo } from './lib/entity-mapper'
@@ -338,16 +336,6 @@ function isConsentGone(error: unknown): boolean {
   return status === 404 && message === 'Consent not found'
 }
 
-/**
- * Answer a failed provider call with its classified code, falling back to the
- * caller's own code when the failure is not provider-shaped.
- *
- * PROVIDER_RESOURCE_FORBIDDEN carries its message here instead of from the
- * shared registry: the useful half is the provider's own sentence naming the
- * register it refused ("Saknar behörighet för leverantörsregister."), which
- * only the error itself holds. Without the override the code would fall
- * through entryFor() to INTERNAL_ERROR and answer 500.
- */
 /** Keep SIE permission failures consistent across preview and year selection. */
 function bokioSiePermissionResponse(error: unknown): NextResponse | null {
   if (!(error instanceof BokioApiError) || error.statusCode !== 403) return null
@@ -360,6 +348,16 @@ function bokioSiePermissionResponse(error: unknown): NextResponse | null {
   })
 }
 
+/**
+ * Answer a failed provider call with its classified code, falling back to the
+ * caller's own code when the failure is not provider-shaped.
+ *
+ * PROVIDER_RESOURCE_FORBIDDEN carries its message here instead of from the
+ * shared registry: the useful half is the provider's own sentence naming the
+ * register it refused ("Saknar behörighet för leverantörsregister."), which
+ * only the error itself holds. Without the override the code would fall
+ * through entryFor() to INTERNAL_ERROR and answer 500.
+ */
 function providerFailureResponse(error: unknown, fallbackCode: string): NextResponse {
   if (isConsentGone(error)) return errorResponseFromCode('PROVIDER_CONSENT_NOT_FOUND', moduleLog)
   const classified = classifyProviderError(error)
@@ -1221,9 +1219,9 @@ export const arcimMigrationExtension: Extension = {
     {
       method: 'GET',
       path: '/preview',
+      // Reads the provider's books for an import only a writer may run.
+      requireWrite: true,
       handler: async (request: Request, ctx: ExtensionContext) => withExecutionDeadline(Date.now() + SIE_REQUEST_LIMITS.durationMs, 'provider-sie-preview', async () => {
-        const permission = await requireWritePermission(ctx.supabase,ctx.userId,{companyId:ctx.companyId})
-        if (!permission.ok) return permission.response
         const log = ctx.log
         const supabase = ctx.supabase
 
@@ -1341,7 +1339,6 @@ export const arcimMigrationExtension: Extension = {
                   // wizard shows the counts only while exactly these years
                   // are ticked (previewCountsForSelection, crm#1037).
                   fiscalYears: files.map((f) => f.fiscalYear),
-
                 }
               } else if (failedYears.length > 0) {
                 // The year list came back, but no year's export did: the
@@ -1363,10 +1360,6 @@ export const arcimMigrationExtension: Extension = {
               if (err instanceof SieRequestLimitError) return sieRequestLimitResponse(err)
               sieError = classifySieFetchFailure(err, { grantProven: mapped !== null })
               log.info(`SIE export failed (${sieError.code}):`, err instanceof Error ? err.message : String(err))
-              const denied = bokioSiePermissionResponse(err)
-              if (denied) return denied
-              log.info('SIE export failed:', err instanceof Error ? err.message : String(err))
-
             }
           }
 
@@ -1381,7 +1374,6 @@ export const arcimMigrationExtension: Extension = {
               log.info('Asset preview failed:', err instanceof Error ? err.message : String(err))
             }
           }
-
 
           return NextResponse.json({
             consent: {
@@ -1402,7 +1394,6 @@ export const arcimMigrationExtension: Extension = {
             // Start years of the completed imports, oldest first: the picker
             // skips them when the source has more years than one run takes.
             importedFiscalYears,
-
             assetStats,
             hasSieData: (sieImportCount ?? 0) > 0,
           })
@@ -1421,7 +1412,7 @@ export const arcimMigrationExtension: Extension = {
           // reconnect / retry instead of a generic "preview failed".
           return providerFailureResponse(error, 'PROVIDER_PREVIEW_FAILED')
         }
-      },{ response: SIE_REQUEST_LIMITS.fileBytes, total: SIE_REQUEST_LIMITS.bytes }),
+      }, { response: SIE_REQUEST_LIMITS.fileBytes, total: SIE_REQUEST_LIMITS.bytes }),
     },
 
     // ── Fetch + parse SIE data for mapping step ───────────────────
@@ -1433,8 +1424,6 @@ export const arcimMigrationExtension: Extension = {
       // may import only: a viewer is refused here, before any provider call.
       requireWrite: true,
       handler: async (request: Request, ctx: ExtensionContext) => {
-        const permission = await requireWritePermission(ctx.supabase,ctx.userId,{companyId:ctx.companyId})
-        if (!permission.ok) return permission.response
         return withExecutionDeadline(Date.now() + SIE_REQUEST_LIMITS.durationMs, 'provider-sie-data', async () => {
         const log = ctx.log
         const supabase = ctx.supabase
@@ -1628,6 +1617,9 @@ export const arcimMigrationExtension: Extension = {
               log.info(`Account mapping: ${codesByAccount.size} ${provider} VAT codes fetched, ${translated} translated to a treatment`)
             }
           } catch (err) {
+            // A request limit spent by the exports is the request's, not the
+            // chart's: answering on would hide it behind label suggestions.
+            if (err instanceof ExecutionBudgetExceeded || err instanceof ResponseByteLimitExceeded || err instanceof SieRequestLimitError) throw err
             log.warn(`Account mapping: ${provider} chart fetch failed, VAT codes fall back to label suggestions`, err as Error)
           }
 
@@ -1667,7 +1659,6 @@ export const arcimMigrationExtension: Extension = {
             filename: string
             bytes: number
             voucherCount: number
-
             previousImport: {
               id: string
               importedAt: string | null
@@ -1740,7 +1731,6 @@ export const arcimMigrationExtension: Extension = {
               filename: f.filename,
               bytes: f.bytes,
               voucherCount: f.voucherCount,
-
               previousImport: f.previousImport,
               // Back-compat for older wizard builds: an `alreadyImported`
               // boolean. The new wizard reads `previousImport` directly.
@@ -1762,7 +1752,9 @@ export const arcimMigrationExtension: Extension = {
           if (Buffer.byteLength(serialized, 'utf8') > SIE_REQUEST_LIMITS.bytes) throw new SieRequestLimitError('bytes', SIE_REQUEST_LIMITS.bytes)
           return new NextResponse(serialized, { headers: { 'Content-Type': 'application/json' } })
         } catch (error) {
-          if (error instanceof ExecutionBudgetExceeded)return errorResponseFromCode('TRANSIENT_ERROR',moduleLog,{requestId:ctx.requestId})
+          // The selection did not finish inside the request: the same years
+          // time out again, so the answer asks for fewer, not for a retry.
+          if (error instanceof ExecutionBudgetExceeded) return sieRequestLimitResponse(new SieRequestLimitError('duration', SIE_REQUEST_LIMITS.durationMs))
           if (error instanceof ResponseByteLimitExceeded) return sieRequestLimitResponse(new SieRequestLimitError('bytes', error.limit))
           if (error instanceof SieRequestLimitError) return sieRequestLimitResponse(error)
           // A file the archive refuses (over 50 MB) names itself.
@@ -1775,10 +1767,9 @@ export const arcimMigrationExtension: Extension = {
           }
           const denied = bokioSiePermissionResponse(error)
           if (denied) return denied
-
           return providerFailureResponse(error, 'PROVIDER_SIE_FETCH_FAILED')
         }
-        },{ response: SIE_REQUEST_LIMITS.fileBytes, total: SIE_REQUEST_LIMITS.bytes })
+        }, { response: SIE_REQUEST_LIMITS.fileBytes, total: SIE_REQUEST_LIMITS.bytes })
       },
     },
 
@@ -1805,10 +1796,8 @@ export const arcimMigrationExtension: Extension = {
             importTransactions: boolean
             voucherSeries?: string
             updateAccountNames?: boolean
-            markImportedNoDocRequired?: boolean
             supersedesImportId?: string
             onlyUsedAccounts?: boolean
-
           }
         } | null
         const { storagePath, filename = 'migration.se', mappings, options } = body ?? {}
@@ -2688,10 +2677,14 @@ function sieRequestLimitResponse(error: SieRequestLimitError) {
   return errorResponseFromCode('VALIDATION_ERROR', moduleLog, {
     messageSv: error.field === 'years'
       ? `Välj högst ${error.limit} räkenskapsår per omgång. Importera övriga år i nästa omgång.`
-      : 'SIE-filerna är för stora för en omgång. Välj färre år eller importera filen separat.',
+      : error.field === 'duration'
+        ? 'SIE-exporterna hann inte hämtas inom en omgång. Välj färre år eller importera filen separat.'
+        : 'SIE-filerna är för stora för en omgång. Välj färre år eller importera filen separat.',
     messageEn: error.field === 'years'
       ? `Select at most ${error.limit} fiscal years per batch. Import the remaining years in the next batch.`
-      : 'The SIE exports are too large for one batch. Select fewer years or import the file separately.',
+      : error.field === 'duration'
+        ? 'The SIE exports could not be fetched within one batch. Select fewer years or import the file separately.'
+        : 'The SIE exports are too large for one batch. Select fewer years or import the file separately.',
     details: { field: error.field, limit: error.limit },
   })
 }

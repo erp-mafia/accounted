@@ -10,7 +10,7 @@ export const SIE_REQUEST_LIMITS = {
 
 /** An explicit refusal: never report an oversized or partial selection as a complete export. */
 export class SieRequestLimitError extends Error {
-  constructor(readonly field: 'years' | 'bytes', readonly limit: number) {
+  constructor(readonly field: 'years' | 'bytes' | 'duration', readonly limit: number) {
     super(`SIE request exceeds ${field} limit ${limit}`)
     this.name = 'SieRequestLimitError'
   }

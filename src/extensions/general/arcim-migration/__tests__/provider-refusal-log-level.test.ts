@@ -13,10 +13,6 @@ import { ProviderCallError } from '@/lib/providers/with-provider-call'
  * days to 2026-11-22. They are warnings; anything else stays an error.
  */
 
-vi.mock('@/lib/auth/require-write', () => ({
-  requireWritePermission: vi.fn().mockResolvedValue({ ok: true }),
-}))
-
 vi.mock('../lib/migration-orchestrator', () => ({
   executeMigration: vi.fn(),
 }))

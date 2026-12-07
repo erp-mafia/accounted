@@ -1,4 +1,3 @@
-vi.mock('@/lib/auth/require-write',()=>({requireWritePermission:vi.fn().mockResolvedValue({ok:true})}))
 /**
  * A source-system account (0xxx) that carries amounts reaches the mapping
  * page, and the year is not imported until it has a target.

@@ -49,7 +49,7 @@ import { readLiveMembership } from '@/lib/company/company-access'
 import { isBookkeepingWriterRole } from '@/lib/auth/invoicer-role'
 import { resolveConsent } from '@/lib/providers/resolve-consent'
 import { classifyProviderError, isProviderRefusal, ProviderCallError } from '@/lib/providers/with-provider-call'
-import { ExecutionBudgetExceeded, withExecutionDeadline } from '@/lib/http/execution-budget'
+import { ExecutionBudgetExceeded, ResponseByteLimitExceeded, withExecutionDeadline } from '@/lib/http/execution-budget'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { userFacingCode } from '@/lib/errors/user-facing'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -70,6 +70,7 @@ import {
 } from '@/lib/import/sie-jobs'
 import type { ParsedSIEFile, SIEVoucher } from '@/lib/import/types'
 import { FiscalYearSelectionError, fetchProviderSieFiles, type ProviderSieFile } from './sie-fetcher'
+import { SieRequestLimitError } from './sie-request-limits'
 
 const log = createLogger('extensions/arcim-migration/fortnox-topup')
 
@@ -167,6 +168,11 @@ const OWN_REASONS = {
     code: 'FORTNOX_TOPUP_IMPORT_FAILED',
     message: 'Importen av de nya verifikationerna misslyckades. Den finns i importhistoriken.',
     message_en: 'The import of the new vouchers failed. It is in the import history.',
+  },
+  tooLarge: {
+    code: 'FORTNOX_TOPUP_SIE_TOO_LARGE',
+    message: 'Fortnox SIE-export för ett räkenskapsår är större än en hämtning tar. Importera året som SIE-fil i stället.',
+    message_en: 'Fortnox\'s SIE export for one fiscal year is larger than one fetch takes. Import the year as a SIE file instead.',
   },
   unexpected: {
     code: 'FORTNOX_TOPUP_UNEXPECTED',
@@ -266,6 +272,9 @@ export function fortnoxTopupErrorVerdict(error: unknown): { stop: boolean; reaso
   const providerCode = classifyProviderError(error)
   if (providerCode && isProviderRefusal(error)) return { stop: true, reason: registryReason(providerCode) }
   if (error instanceof ExecutionBudgetExceeded) return { stop: false, reason: OWN_REASONS.unfinished }
+  // One year's export alone passes the SIE request limit (the top-up fetches
+  // a year per request): it will not shrink by the next night.
+  if (error instanceof SieRequestLimitError || error instanceof ResponseByteLimitExceeded) return { stop: true, reason: OWN_REASONS.tooLarge }
   if (providerCode) return { stop: false, reason: OWN_REASONS.providerDown }
   return { stop: false, reason: OWN_REASONS.unexpected }
 }
