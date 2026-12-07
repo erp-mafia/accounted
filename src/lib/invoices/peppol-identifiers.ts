@@ -66,8 +66,8 @@ export const CUSTOMER_PEPPOL_ID_MESSAGES: Record<CustomerPeppolIdIssue, { sv: st
     en: "A personal identity number cannot be a Peppol id. Use the customer's GLN (0088).",
   },
   gln: {
-    sv: 'Ett GLN (0088) har 13 siffror.',
-    en: 'A GLN (0088) has 13 digits.',
+    sv: 'Ett GLN (0088) har 13 siffror, där den sista är en kontrollsiffra. Kontrollera numret.',
+    en: 'A GLN (0088) has 13 digits, the last a check digit. Check the number.',
   },
 }
 
@@ -85,8 +85,9 @@ export type CustomerPeppolIdResult =
  *   person, stored as its ten digits. A personnummer is refused, as on the
  *   0007 endpoint derived from the org number: a sole trader receives on a
  *   GLN, which DIGG recommends for that reason;
- * - 0088: a GLN, 13 digits. Its check digit is not verified here; the
- *   recipient lookup before every send confirms the participant exists;
+ * - 0088: a GLN, 13 digits whose last is the GS1 check digit (isValidGln,
+ *   the rule the company's own GLN follows): a mistyped GLN is refused where
+ *   it is typed, not answered at the send as a buyer missing from Peppol;
  * - any other scheme: whitespace removed, within the contract's 64 characters.
  */
 export function parseCustomerPeppolId(value: string): CustomerPeppolIdResult {
@@ -104,7 +105,7 @@ export function parseCustomerPeppolId(value: string): CustomerPeppolIdResult {
     if (!orgNumber) return { ok: false, issue: 'org_number' }
     if (!isLegalPersonOrgNumber(orgNumber)) return { ok: false, issue: 'personal_number' }
     identifier = orgNumber
-  } else if (scheme === '0088' && !/^\d{13}$/.test(identifier)) {
+  } else if (scheme === '0088' && !isValidGln(identifier)) {
     return { ok: false, issue: 'gln' }
   }
 
