@@ -1,8 +1,8 @@
 /**
  * A proposal whose bank row got booked another way is closed, not left to fail.
  *
- * A staged categorize_transaction, bulk_book_transactions or
- * ignore_transaction waits for an approval. Meanwhile the person books the
+ * A staged categorize_transaction, bulk_book_transactions,
+ * match_ready_supplier_payments or ignore_transaction waits for an approval. Meanwhile the person books the
  * same row by hand, accepts the system's own suggestion for it, or matches it
  * to an invoice. The proposal then stays in the queue, approvable but dead:
  * the commit refuses a booked row (TRANSACTION_ALREADY_CATEGORIZED,
@@ -41,6 +41,13 @@ const log = createLogger('pending-operations/resolve-handled')
 const READ_CHUNK = 200
 
 type Candidate = Pick<PendingOperation, 'id' | 'operation_type' | 'params' | 'status' | 'risk_level'>
+
+/**
+ * Types that book each row on its own and answer a row booked meanwhile on
+ * that row (lib/invoices/ready-supplier-payments.ts): one is dead only when
+ * every row it would book is booked.
+ */
+const CLOSED_WHEN_EVERY_ROW_IS_BOOKED: ReadonlySet<string> = new Set(['match_ready_supplier_payments'])
 
 /** The bank rows an open proposal needs unbooked in order to commit. */
 function rowsItNeedsUnbooked(operation: Candidate): string[] {
@@ -85,8 +92,13 @@ export async function resolveHandledProposals(
       }
     }
 
+    const typeOf = new Map(operations.map((operation) => [operation.id, operation.operation_type]))
     const handled = [...needs.entries()]
-      .filter(([, rows]) => rows.some((row) => booked.has(row)))
+      .filter(([id, rows]) =>
+        CLOSED_WHEN_EVERY_ROW_IS_BOOKED.has(typeOf.get(id) ?? '')
+          ? rows.every((row) => booked.has(row))
+          : rows.some((row) => booked.has(row)),
+      )
       .map(([id]) => id)
     if (handled.length === 0) return []
 

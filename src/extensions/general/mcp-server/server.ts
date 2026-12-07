@@ -9742,7 +9742,7 @@ export const tools: McpTool[] = [
     // restated what every paginated tool's limit and offset are. The
     // date_from/date_to/text filters (bare, named here): paid for by the
     // limit note and the paging example (has_more and next_offset say it pages).
-    description: 'Unbooked bank rows, newest first. Filters: cash_account_id, date_from/date_to, text (description, merchant, reference). batch_suggestion feeds gnubok_match_batch_allocate. suggested_match is Accounted\'s own: the user approves it in Att göra.',
+    description: 'Unbooked bank rows, newest first. Filters: cash_account_id, date_from/date_to, text (description, merchant, reference). batch_suggestion feeds gnubok_match_batch_allocate. suggested_match is Accounted\'s own; exact supplier ones: gnubok_match_ready_supplier_payments.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -16824,7 +16824,7 @@ export const tools: McpTool[] = [
       if (transaction.amount <= 0) {
         throw codedRefusal(
           'MATCH_INVOICE_NOT_INCOME',
-          'Only income transactions (amount > 0) can be matched to customer invoices. An outgoing payment of a supplier invoice: gnubok_match_batch_allocate with one supplier_invoice allocation, kontantmetoden included; from a foreign-currency account the user matches it in Accounted (Att göra; suggested_match in gnubok_list_uncategorized_transactions).',
+          'Only income transactions (amount > 0) can be matched to customer invoices. An outgoing payment of a supplier invoice: when it pays Accounted\'s own suggested_match exactly, gnubok_match_ready_supplier_payments (many rows, one approval); otherwise gnubok_match_batch_allocate with one supplier_invoice allocation, kontantmetoden included; from a foreign-currency account the user matches it in Accounted (Att göra; suggested_match in gnubok_list_uncategorized_transactions).',
         )
       }
 

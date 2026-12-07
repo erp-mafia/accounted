@@ -1899,6 +1899,21 @@ const MATCH_SI: Record<string, StructuredErrorEntry> = {
     message_sv: 'Transaktionen är redan kopplad till en leverantörsfaktura.',
     message_en: 'Transaction is already linked to a supplier invoice.',
   },
+  // Att bokföra's ready-made supplier payments (lib/invoices/
+  // ready-supplier-payments.ts) where no row is ready, or, at approval, none of
+  // the pinned pairs could be booked.
+  SUPPLIER_READY_PAYMENTS_NONE: {
+    httpStatus: 409,
+    message_sv:
+      'Ingen bankrad har ett färdigt förslag att matcha mot en leverantörsfaktura: beloppet skiljer sig från det som är kvar att betala, två rader pekar på samma faktura, banken har en betalning för fakturan eller så har förslaget ändrats.',
+    message_en:
+      'No bank row has a ready suggestion to match against a supplier invoice: the amount differs from what is left to pay, two rows point at the same invoice, the bank holds a payment for the invoice, or the suggestion has changed.',
+    remediation: {
+      description:
+        'details.payments answers each bank row: outcome left_out with code stale, amount_differs, shared, held_payment, unchecked, changed or not_ready; outcome refused with the match door\'s own code. Match those rows one by one with gnubok_match_batch_allocate, or in Accounted on the row.',
+    },
+    retryable: false,
+  },
   // accounted#58: a supplier match on a booked bank row posted a second
   // payment verifikat. The envelope names the verifikat
   // (matchSiTxAlreadyBookedMessages, match-si-tx-already-booked.ts); details

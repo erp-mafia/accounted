@@ -1,8 +1,9 @@
 /**
  * One bank row, one open proposal (crm#1264).
  *
- * A staged categorize_transaction or bulk_book_transactions claims the bank
- * rows it would book until it is approved, rejected or expires. Before this,
+ * A staged categorize_transaction, bulk_book_transactions or
+ * match_ready_supplier_payments claims the bank rows it would book until it
+ * is approved, rejected or expires. Before this,
  * staging only deduplicated on a caller-supplied idempotency_key, so an agent
  * that staged the same rows again without one (it saw them still listed as
  * unbooked, since an open proposal books nothing) put a second approvable
@@ -58,6 +59,9 @@ export const TRANSACTION_ALREADY_STAGED = 'TRANSACTION_ALREADY_STAGED'
 const CLAIMED_ROWS: Record<string, (params: Record<string, unknown>) => unknown> = {
   categorize_transaction: (params) => [params.transaction_id],
   bulk_book_transactions: (params) => params.tx_ids,
+  // The pairs the staging pinned (lib/invoices/ready-supplier-payments.ts).
+  match_ready_supplier_payments: (params) =>
+    Array.isArray(params.matches) ? params.matches.map((m) => (m as { transaction_id?: unknown } | null)?.transaction_id) : [],
 }
 
 const CLAIMING_TYPES = Object.keys(CLAIMED_ROWS)

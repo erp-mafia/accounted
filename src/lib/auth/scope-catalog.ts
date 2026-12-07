@@ -313,6 +313,8 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   gnubok_match_transaction_to_invoice:        'transactions:write',
   gnubok_link_transaction_to_journal_entry:   'transactions:write',
   gnubok_match_batch_allocate:                'transactions:write',
+  // Att bokföra's ready-made supplier payments under one approval (lib/invoices/ready-supplier-payments.ts).
+  gnubok_match_ready_supplier_payments:       'transactions:write',
   // Reconciliation (account-keyed). gnubok_get_reconciliation_status keeps its
   // historical reports:read so existing keys are not cut off.
   gnubok_list_reconciliation_items:           'reconciliation:read',
