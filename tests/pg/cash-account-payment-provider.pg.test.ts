@@ -10,7 +10,7 @@ import { getPool, withUserContext } from './setup'
  * in the same UPDATE as the new number (lib/cash-accounts/ledger-change.ts),
  * as the owner or admin who makes the change.
  *
- * Migration 20261206213100: one marked account per provider, currency and
+ * Migration 20261207030000: one marked account per provider, currency and
  * company, so a balance in another currency has an account of its own.
  */
 

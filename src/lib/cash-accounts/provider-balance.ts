@@ -30,7 +30,7 @@ import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/accou
  * A balance in another currency (a Stripe account that also, or only, holds
  * USD) is a cash account of its own in that currency, marked with the
  * provider as well (one per provider, currency and company, migration
- * 20261206213100): a cash account has one currency, and Stripe states each
+ * 20261207030000): a cash account has one currency, and Stripe states each
  * balance transaction in its balance's currency. The feed creates it on the
  * first free-use bank account the chart does not have yet
  * (providerCurrencyBalanceSlot); its rows carry the Riksbank rate of their
