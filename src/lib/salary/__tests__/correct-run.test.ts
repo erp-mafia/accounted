@@ -381,6 +381,43 @@ describe('correctSalaryRun live', () => {
     expect(calls.filter((c) => c.method === 'insert')).toHaveLength(1)
   })
 
+  it('keeps given pay lines on the correction run, in the preview and the insert', async () => {
+    const preview = trackedSupabase()
+    preview.enqueueMany([
+      { data: makeBookedRun({ external_pay_lines: true }) },
+      { data: [{ id: 'je-salary', status: 'posted' }] },
+    ])
+    const dry = await correctSalaryRun(preview.supabase as never, { ...ARGS, dryRun: true })
+    expect(dry).toMatchObject({ ok: true, preview: { correction_run: { external_pay_lines: true } } })
+
+    const { supabase, enqueueMany, calls } = trackedSupabase()
+    enqueueMany([
+      { data: makeBookedRun({ status: 'corrected', vacation_entry_id: null, external_pay_lines: true }) },
+      { data: null }, // no correction child yet
+      { data: { ...CORRECTION_ROW, external_pay_lines: true } },
+      { data: [] },
+    ])
+    const result = await correctSalaryRun(supabase as never, ARGS)
+
+    expect(result.ok).toBe(true)
+    const insert = calls.find((c) => c.table === 'salary_runs' && c.method === 'insert')
+    expect(insert?.args[0]).toMatchObject({ is_correction: true, external_pay_lines: true })
+  })
+
+  it('writes no external_pay_lines column on the correction of an ordinary run', async () => {
+    const { supabase, enqueueMany, calls } = trackedSupabase()
+    enqueueMany([
+      { data: makeBookedRun({ status: 'corrected', vacation_entry_id: null }) },
+      { data: null },
+      { data: CORRECTION_ROW },
+      { data: [] },
+    ])
+    await correctSalaryRun(supabase as never, ARGS)
+
+    const insert = calls.find((c) => c.table === 'salary_runs' && c.method === 'insert')
+    expect(insert?.args[0]).not.toHaveProperty('external_pay_lines')
+  })
+
   it('resumes past entries an earlier attempt already reversed', async () => {
     // An earlier call reversed je-salary and then failed further down: that
     // entry is now in status 'reversed', which reverseEntry reports as

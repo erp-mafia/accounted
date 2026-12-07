@@ -7,5 +7,6 @@ export default {
   sanctioned: ['lib/salary/line-item-roles.ts'],
   allowed: {
     'lib/salary/vacation-days-pay.ts': 'The calculation refines these two flags per derived row: which vacation pay rows replace salary is not in the type.',
+    'lib/salary/external-pay-lines.ts': 'The calculation refines the vacation flag on the engine copy of a sent VAB or föräldraledighet row: which part lies past the 120 days of Semesterlagen 17 a § is not in the type. The stored row keeps its type\'s flags.',
   },
 }

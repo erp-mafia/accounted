@@ -12,6 +12,7 @@ import {
 } from './deviation-period'
 import { isSalaryExtraRunsEnabled } from '@/lib/env/salary-extra-runs-switch'
 import { findRosterClashes, nextRunNumber, readSiblingRuns } from './extra-runs'
+import { externalPayLinesInsertColumns, isExternalPayLinesRun } from './external-pay-lines'
 
 export interface CreateSalaryRunResult {
   run: Record<string, unknown>
@@ -135,6 +136,12 @@ export async function createSalaryRunWithEmployees(
      * company outside the list or one with regionalt stöd.
      */
     extraRun?: boolean
+    /**
+     * The run's pay lines come finished from another system
+     * (external-pay-lines.ts): no Grundlön or Timlön row is seeded, since the
+     * lines the caller sends are the whole payslip. Set here only, never later.
+     */
+    externalPayLines?: boolean
   },
 ): Promise<CreateSalaryRunResult> {
   // A company in the list seeds no employee a sibling run already has (one
@@ -190,6 +197,7 @@ export async function createSalaryRunWithEmployees(
       voucher_series: voucherSeries,
       ...(params.notes ? { notes: params.notes } : {}),
       ...(runNumber !== null ? { run_number: runNumber } : {}),
+      ...externalPayLinesInsertColumns(params.externalPayLines),
     })
     .select()
     .single()
@@ -279,6 +287,9 @@ export async function createSalaryRunWithEmployees(
       if (sreErr || !sre) {
         throw new Error(`Failed to add employee ${emp.id}: ${sreErr?.message ?? 'unknown error'}`)
       }
+      // Given lines: the caller's rows are the whole payslip, a seeded
+      // Grundlön would be paid on top of the one it sends.
+      if (isExternalPayLinesRun(run)) continue
 
       const itemType = baseSalaryLineType(emp.salary_type)
       const { error: liErr } = await supabase.from('salary_line_items').insert({

@@ -181,6 +181,23 @@ describe('GET /api/v1/companies/:companyId/salary-runs/:id', () => {
     expect(body.data.id).toBe(RUN_ID)
   })
 
+  it('says whether the run takes its pay lines as given', async () => {
+    const mock = createTableMockSupabase({
+      company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+      salary_runs: { data: { ...SAMPLE_RUN, external_pay_lines: true }, error: null },
+    })
+    mockServiceClient.mockReturnValue(mock.supabase)
+
+    const res = await getSalaryRun(
+      makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/salary-runs/${RUN_ID}`),
+      detailParams(COMPANY_ID, RUN_ID),
+    )
+
+    expect(res.status).toBe(200)
+    expect((await res.json()).data.external_pay_lines).toBe(true)
+    expect(String(mock.findCall('salary_runs', 'select')?.[0])).toContain('external_pay_lines')
+  })
+
   it('returns 404 SALARY_RUN_NOT_FOUND when missing', async () => {
     mockServiceClient.mockReturnValue(
       createTableMockSupabase({
@@ -284,6 +301,87 @@ describe('POST /api/v1/companies/:companyId/salary-runs', () => {
     } finally {
       emitSpy.mockRestore()
     }
+  })
+
+  it('creates a run whose pay lines are given and answers external_pay_lines', async () => {
+    const emitSpy = vi.spyOn(eventBus, 'emit').mockResolvedValue()
+    try {
+      const mock = createTableMockSupabase({
+        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+        salary_runs: [
+          { data: [], error: null },
+          { data: [], error: null },
+          { data: { ...SAMPLE_RUN, external_pay_lines: true }, error: null },
+        ],
+        idempotency_keys: { data: null, error: null },
+      })
+      mockServiceClient.mockReturnValue(mock.supabase)
+
+      const res = await createSalaryRun(
+        makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/salary-runs`, {
+          method: 'POST',
+          body: JSON.stringify({ ...validBody, external_pay_lines: true }),
+        }),
+        companyParams(COMPANY_ID),
+      )
+
+      expect(res.status).toBe(201)
+      expect(mock.payloads('salary_runs', 'insert')[0]).toMatchObject({ external_pay_lines: true })
+      const body = await res.json()
+      expect(body.data.external_pay_lines).toBe(true)
+    } finally {
+      emitSpy.mockRestore()
+    }
+  })
+
+  it('answers external_pay_lines false for an ordinary run, also when the column is not on the row', async () => {
+    const emitSpy = vi.spyOn(eventBus, 'emit').mockResolvedValue()
+    try {
+      const mock = createTableMockSupabase({
+        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+        salary_runs: [
+          { data: [], error: null },
+          { data: [], error: null },
+          { data: SAMPLE_RUN, error: null },
+        ],
+        idempotency_keys: { data: null, error: null },
+      })
+      mockServiceClient.mockReturnValue(mock.supabase)
+
+      const res = await createSalaryRun(
+        makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/salary-runs`, {
+          method: 'POST',
+          body: JSON.stringify(validBody),
+        }),
+        companyParams(COMPANY_ID),
+      )
+
+      expect(res.status).toBe(201)
+      expect(mock.payloads('salary_runs', 'insert')[0]).not.toHaveProperty('external_pay_lines')
+      expect((await res.json()).data.external_pay_lines).toBe(false)
+    } finally {
+      emitSpy.mockRestore()
+    }
+  })
+
+  it('returns 400 for an external_pay_lines that is not a boolean', async () => {
+    mockServiceClient.mockReturnValue(
+      createTableMockSupabase({
+        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+        idempotency_keys: { data: null, error: null },
+      }).supabase,
+    )
+
+    const res = await createSalaryRun(
+      makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/salary-runs`, {
+        method: 'POST',
+        body: JSON.stringify({ ...validBody, external_pay_lines: 'yes' }),
+      }),
+      companyParams(COMPANY_ID),
+    )
+
+    expect(res.status).toBe(400)
+    expect((await res.json()).error.code).toBe('VALIDATION_ERROR')
   })
 
   it('returns 400 for a voucher_series that is not a single A-Z letter', async () => {
@@ -471,7 +569,7 @@ describe('POST /api/v1/companies/:companyId/salary-runs', () => {
     expect(res.status).toBe(400)
   })
 
-  it('returns a dry-run preview without committing when ?dry_run=true', async () => {
+  it.each([false, true])('returns a dry-run preview without committing when ?dry_run=true (external_pay_lines %s)', async (given) => {
     // Records every builder method per table so the assertion can separate
     // the read the avvikelseperiod overlap guard makes from a write.
     const calls: Array<{ table: string; method: string }> = []
@@ -496,7 +594,7 @@ describe('POST /api/v1/companies/:companyId/salary-runs', () => {
     const res = await createSalaryRun(
       makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/salary-runs?dry_run=true`, {
         method: 'POST',
-        body: JSON.stringify(validBody),
+        body: JSON.stringify(given ? { ...validBody, external_pay_lines: true } : validBody),
       }),
       companyParams(COMPANY_ID),
     )
@@ -508,6 +606,7 @@ describe('POST /api/v1/companies/:companyId/salary-runs', () => {
     // No settings row in this mock → same_month → the pay month itself.
     expect(body.data.preview.deviation_period_start).toBe('2026-05-01')
     expect(body.data.preview.deviation_period_end).toBe('2026-05-31')
+    expect(body.data.preview.external_pay_lines).toBe(given)
   })
 })
 

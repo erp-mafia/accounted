@@ -8,6 +8,7 @@ import {
   calculateVabDeduction,
   calculateParentalLeaveDeduction,
   AbsenceInputError,
+  deriveEmployeeAbsence,
   type AbsenceDay,
   type DeriveInput,
 } from '../derive-absence-line-items'
@@ -1155,6 +1156,43 @@ describe('deriveAbsenceLineItems: hourly pay', () => {
       expect(run).toThrow(AbsenceInputError)
       expect(run).toThrow('Timlön saknas')
     }
+  })
+
+  it('needs no timlön when the amounts go unused (a run whose pay lines are given)', () => {
+    for (const hourlyRate of [null, 0, undefined]) {
+      const result = deriveAbsenceLineItems(
+        hourlyInput({ hourlyRate, amountsUnused: true, periodDays: sickRows([['2026-04-06', 8], ['2026-04-07', 8]]) }),
+      )
+      // The days are still counted: the AGI and the notices read them.
+      expect(result.lineItems.map(li => li.item_type)).toEqual(expect.arrayContaining(['sick_day2_14']))
+    }
+  })
+
+  it('refuses no late day when the amounts go unused: nothing is repriced, the money was sent', () => {
+    const late: AbsenceDay[] = [{ absence_date: '2026-04-13', absence_type: 'sick', hours: 8 }]
+    const rows = {
+      periodDays: late,
+      lateDays: late,
+      contextDays: [],
+      // An earlier run priced the next day of the same sjuklöneperiod.
+      lookbackSickDays: [
+        { absence_date: '2026-04-14', absence_type: 'sick' as const, hours: 8 },
+        { absence_date: '2026-04-15', absence_type: 'sick' as const, hours: 8 },
+      ],
+      vabDaysYtd: 0,
+      parentalDaysPregnancyYtd: 0,
+    }
+    const derive = (amountsUnused: boolean) => () =>
+      deriveEmployeeAbsence({
+        rows,
+        monthlySalary: 30000,
+        amountsUnused,
+        payrollConfig: config,
+        periodStart: '2026-05-01',
+        periodEnd: '2026-05-31',
+      })
+    expect(derive(false)).toThrow(AbsenceInputError)
+    expect(derive(true)).not.toThrow()
   })
 
   it('needs no timlön when the period has no sick days', () => {

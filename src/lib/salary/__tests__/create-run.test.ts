@@ -183,6 +183,36 @@ describe('createSalaryRunWithEmployees', () => {
     expect(inserts.salary_line_items).toBeUndefined()
   })
 
+  it('marks a run whose pay lines are given and seeds its roster without a Grundlön row', async () => {
+    const { client, inserts } = mockDb({ employees: [monthlyEmployee] })
+
+    const result = await createSalaryRunWithEmployees(client, 'company-1', 'user-1', {
+      periodYear: 2026,
+      periodMonth: 6,
+      paymentDate: '2026-06-25',
+      externalPayLines: true,
+    })
+
+    expect(inserts.salary_runs[0]).toMatchObject({ external_pay_lines: true })
+    expect(result.employeeCount).toBe(1)
+    expect(inserts.salary_run_employees).toHaveLength(1)
+    expect(inserts.salary_line_items).toBeUndefined()
+  })
+
+  it('writes no external_pay_lines column for an ordinary run', async () => {
+    const { client, inserts } = mockDb({ employees: [monthlyEmployee] })
+
+    await createSalaryRunWithEmployees(client, 'company-1', 'user-1', {
+      periodYear: 2026,
+      periodMonth: 6,
+      paymentDate: '2026-06-25',
+      externalPayLines: false,
+    })
+
+    expect(inserts.salary_runs[0]).not.toHaveProperty('external_pay_lines')
+    expect(inserts.salary_line_items).toHaveLength(1)
+  })
+
   it('emits salary_run.created once, whatever door created the run', async () => {
     const { client } = mockDb({ employees: [monthlyEmployee] })
 
