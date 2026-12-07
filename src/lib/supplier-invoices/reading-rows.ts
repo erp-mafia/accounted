@@ -398,3 +398,48 @@ export function accountCarriedFrom(
   return (row) =>
     (chosen.find((item) => item.vat_rate === row.vat_rate) ?? chosen[0])?.account_number ?? fallback ?? ''
 }
+
+/**
+ * The account a row of the reading opens on: the one its read lines name
+ * (ReadingRow.account), else `fallback` (the account of what was bought in
+ * the Inkorg's plan), else empty for the person or the supplier default.
+ */
+export function accountOfReading(fallback: string | null): (row: ReadingRow) => string {
+  return (row) => row.account ?? fallback ?? ''
+}
+
+/**
+ * Whether every account on screen is still the one the reading put there
+ * (`put`, the same rows in the same order): no person's pick and no
+ * supplier default has landed since. rowsStandAsPut does not count an
+ * account as an edit, so this is asked apart.
+ */
+export function accountsStandAsPut(
+  onScreen: ReadonlyArray<{ account_number: string }>,
+  put: ReadonlyArray<{ account_number: string }>,
+): boolean {
+  return (
+    onScreen.length === put.length &&
+    onScreen.every((row, index) => (row.account_number || '') === (put[index].account_number || ''))
+  )
+}
+
+/**
+ * The account a row of the reading starts on when it replaces the rows the
+ * reading put (`put`: a split into the invoice's lines or back, a changed
+ * treatment). The reading's own (accountOfReading) while the accounts put
+ * were its own and every account on screen is still the one put there
+ * (accountsStandAsPut): a line that names no account takes no sibling's, and
+ * lines that name different accounts are not merged onto the first.
+ * Otherwise the accounts on screen travel (accountCarriedFrom): a person's
+ * pick, a supplier default, or accounts an earlier swap carried.
+ * `ownAccounts` says which, for the rows this puts.
+ */
+export function accountForRowsPutAgain(
+  onScreen: ReadonlyArray<{ account_number: string; vat_rate: number }>,
+  put: { rows: ReadonlyArray<{ account_number: string }>; accountsOfReading?: boolean },
+  fallback: string | null,
+): { accountFor: (row: ReadingRow) => string; ownAccounts: boolean } {
+  const ownAccounts = !!put.accountsOfReading && accountsStandAsPut(onScreen, put.rows)
+  return { accountFor: ownAccounts ? accountOfReading(fallback) : accountCarriedFrom(onScreen, fallback), ownAccounts }
+}

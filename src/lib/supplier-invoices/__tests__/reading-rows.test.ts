@@ -5,6 +5,8 @@ import { netVat, splitGrossVat } from '@/lib/bookkeeping/gross-split'
 import type { SupplierInvoiceLineItem } from '../form-payload'
 import {
   accountCarriedFrom,
+  accountForRowsPutAgain,
+  accountsStandAsPut,
   editorsOwnValue,
   opensOnInvoiceLines,
   rowsFromReading,
@@ -916,6 +918,46 @@ describe('accountCarriedFrom', () => {
   it('falls back to the plan account, else leaves the account for the person', () => {
     expect(accountCarriedFrom([{ account_number: '', vat_rate: 0.25 }], '5010')(row(0.25))).toBe('5010')
     expect(accountCarriedFrom([], null)(row(0.25))).toBe('')
+  })
+})
+
+describe('accountForRowsPutAgain', () => {
+  const row = (vat_rate: number, account?: string): ReadingRow => ({ description: '', amount: 100, vat_rate, ...(account ? { account } : {}) })
+  // The invoice's own lines as the reading opened them: one names 6212, the other none.
+  const opened = [{ account_number: '6212', vat_rate: 0.25 }, { account_number: '', vat_rate: 0.25 }]
+  const put = { rows: opened, accountsOfReading: true }
+
+  it('gives each row the reading\'s own account while the accounts on screen are the ones it put', () => {
+    const { accountFor, ownAccounts } = accountForRowsPutAgain(opened, put, null)
+    expect(ownAccounts).toBe(true)
+    // Split again: each line on the account it names, the other on none (not 6212).
+    expect([accountFor(row(0.25, '6212')), accountFor(row(0.25))]).toEqual(['6212', ''])
+    // Combined: the lines differ, so the row names none and the person picks.
+    expect(accountFor(row(0.25))).toBe('')
+    expect(accountForRowsPutAgain(opened, put, '6200').accountFor(row(0.25))).toBe('6200')
+  })
+
+  it('carries the accounts on screen once one has changed since', () => {
+    const onScreen = [{ account_number: '6540', vat_rate: 0.25 }, { account_number: '6540', vat_rate: 0.25 }]
+    const { accountFor, ownAccounts } = accountForRowsPutAgain(onScreen, put, null)
+    expect(ownAccounts).toBe(false)
+    expect(accountFor(row(0.25, '6212'))).toBe('6540')
+    expect(accountFor(row(0.06))).toBe('6540')
+  })
+
+  it('keeps carrying accounts an earlier swap carried, though they stand as that swap put them', () => {
+    // The person's 6540, carried by a combine: splitting again keeps it, not the reading's 6212 and none.
+    const combined = [{ account_number: '6540', vat_rate: 0.25 }]
+    const { accountFor, ownAccounts } = accountForRowsPutAgain(combined, { rows: combined, accountsOfReading: false }, null)
+    expect(ownAccounts).toBe(false)
+    expect([accountFor(row(0.25, '6212')), accountFor(row(0.25))]).toEqual(['6540', '6540'])
+    // Rows put without the flag carry, as every swap did before.
+    expect(accountForRowsPutAgain(opened, { rows: opened }, null).ownAccounts).toBe(false)
+  })
+
+  it('counts an absent account and an empty one as the same, and rows of another count as changed', () => {
+    expect(accountsStandAsPut([{ account_number: '' }], [{ account_number: undefined as unknown as string }])).toBe(true)
+    expect(accountsStandAsPut([{ account_number: '6212' }], [{ account_number: '6212' }, { account_number: '' }])).toBe(false)
   })
 })
 
