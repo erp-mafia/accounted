@@ -252,8 +252,6 @@ export default function JournalEntryForm({
   // expects (matches BookingTemplatesPanel); the form itself already pulls its
   // copy from this namespace.
   const tTpl = useTranslations('settings_booking_templates')
-  // The words of the verifikat list's own "Inget underlag krävs" switch
-  // (NoDocRequiredToggle), so both places say the same thing.
   const locale = useLocale()
   // Session-cached reference data (lib/reference-data): seeded by the
   // dashboard layout, so the period select, the account picker and the
