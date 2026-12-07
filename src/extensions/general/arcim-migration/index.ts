@@ -58,11 +58,13 @@ import {
   documentImportRunFacts,
   documentImportRunStatus,
   documentImportRunStillCurrent,
+  isBrowserSliceLease,
   readDocumentImportRun,
   recordDocumentImportNeedsReconnect,
   recordDocumentImportSlice,
   type DocumentImportRunSummary,
 } from './lib/document-import-run'
+import { holdDocumentImportSlice, releaseDocumentImportSlice } from './lib/document-import-slice-hold'
 import { fetchFortnoxAssetPreview } from './lib/import-assets'
 import { countUnderlagOnReplacedCopies } from './lib/replaced-copy-underlag'
 import { supportsUnderlagImport } from '@/lib/providers/underlag-import'
@@ -2343,6 +2345,28 @@ export const arcimMigrationExtension: Extension = {
         // another tab moved meanwhile is not counted twice.
         const ownRun = cursor !== null && run !== null && kept?.startedAt === run ? kept : null
 
+        // One slice at a time (document-import-slice-hold.ts): a second tab,
+        // or this tab's retry of a slice the server is still running, would
+        // walk the same files beside it and store each one twice. Discovery
+        // downloads and writes nothing. A hold that cannot be read lets the
+        // slice run as it always has.
+        const hold = dryRun
+          ? null
+          : await holdDocumentImportSlice(companyId, {
+              // A worker's lease the check above did not refuse on: this
+              // request starts a run of its own, which the server lets go of.
+              letGoOf: kept?.lease && !isBrowserSliceLease(kept.lease) ? kept.lease.owner : null,
+            }).catch((holdError: unknown) => {
+              log.warn('arcim import-documents could not hold the run for its slice', {
+                reason: holdError instanceof Error ? holdError.message : 'unknown',
+              })
+              return { ok: true as const, owner: null }
+            })
+        if (hold && !hold.ok) {
+          log.info('arcim import-documents refused: another slice of the run is running', { cursor, run })
+          return errorResponseFromCode('PROVIDER_IMPORT_DOCUMENTS_RUNNING_ON_SERVER', moduleLog)
+        }
+
         try {
           const result = await importProviderDocuments({
             supabase,
@@ -2501,6 +2525,16 @@ export const arcimMigrationExtension: Extension = {
               ...(providerMessage ? { providerMessage } : {}),
             },
           })
+        } finally {
+          // A stored fold already let go; a slice that kept nothing, or
+          // ended in an error, lets go here.
+          if (hold?.ok && hold.owner) {
+            await releaseDocumentImportSlice(companyId, hold.owner).catch((releaseError: unknown) =>
+              log.warn('arcim import-documents could not let go of the run after its slice', {
+                reason: releaseError instanceof Error ? releaseError.message : 'unknown',
+              }),
+            )
+          }
         }
       },
     },
