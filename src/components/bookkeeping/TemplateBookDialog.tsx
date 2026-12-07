@@ -38,6 +38,7 @@ import { useAccounts, useFiscalPeriods } from '@/lib/reference-data/hooks'
 import type { FormLine } from '@/components/bookkeeping/JournalEntryForm'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import VoucherWarningsDialog from '@/components/bookkeeping/VoucherWarningsDialog'
+import NoDocRequiredChoice from '@/components/bookkeeping/NoDocRequiredChoice'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 
 interface Props {
@@ -65,7 +66,8 @@ function isOtherSide(line: DialogLine | undefined, field: 'debit_amount' | 'cred
 /**
  * "Bokför från mall" (UI-migration plan PR 4, scene 9): a centered modal
  * with the same picker every other surface uses (catalog, standard and own
- * library templates, by family), then date + editable amount that recomputes
+ * library templates, by family), then date, verifikationstext (the mall's
+ * name until changed) + editable amount that recomputes
  * the kontering live, a "Balanserar" row, and direct booking (user action, so
  * no Granskning detour).
  *
@@ -96,6 +98,14 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
   // The warnings a refused booking came back with (VOUCHER_NEEDS_CONFIRMATION),
   // shown for the person to confirm or go back and correct the lines.
   const [voucherWarnings, setVoucherWarnings] = useState<VoucherWarning[] | null>(null)
+  // "Inget underlag krävs", as in Ny verifikation: off until the person turns
+  // it on, sent with a posting only, never with a draft. The route marks the
+  // verifikat it posts and answers beside it whether the mark stuck.
+  const [noDocRequired, setNoDocRequired] = useState(false)
+  const [noDocReason, setNoDocReason] = useState('')
+  // The verifikationstext as typed; null until the person changes it, so it
+  // starts as the mall's name and follows a newly picked mall.
+  const [descriptionInput, setDescriptionInput] = useState<string | null>(null)
 
   // Reset per open so yesterday's half-typed amount never leaks into today.
   useEffect(() => {
@@ -103,7 +113,10 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
     setSelected(null)
     setAmountInput('')
     setEdits(null)
+    setDescriptionInput(null)
     setEntryDate(todayIsoStockholm())
+    setNoDocRequired(false)
+    setNoDocReason('')
   }, [open])
 
   const amount = useMemo(() => {
@@ -142,6 +155,9 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
   // Never book lines computed for an amount the field no longer shows.
   const linesPending = selected?.kind === 'static' && staticPreview.loading
   const selectedName = selected ? (selected.kind === 'library' ? selected.raw.name : selected.template.name_sv) : null
+  // A mall booked every day (a dagskassa) gets its date or a changed heading
+  // here instead of one mall per variant, as Ny verifikation allows.
+  const description = (descriptionInput ?? selectedName ?? '').trim()
   const seed = templateLinesSeed(
     selected ? (selected.kind === 'library' ? selected.raw.id : selected.template.id) : '',
     perLine ? 0 : amount,
@@ -169,7 +185,7 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
   // `acknowledged`: the warning codes the person confirmed in the warnings
   // dialog. The server checks again and refuses anything new.
   const handleBook = async (asDraft = false, acknowledged?: string[]) => {
-    if (!selected || !balanced) return
+    if (!selected || !balanced || !description) return
     if (!periodForDate) {
       toast({ title: t('tpl_no_period'), variant: 'destructive' })
       return
@@ -184,9 +200,12 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
         body: JSON.stringify({
           fiscal_period_id: periodForDate.id,
           entry_date: entryDate,
-          description: selectedName,
+          description,
           lines: check.postLines,
           ...(acknowledged ? { acknowledged_warnings: acknowledged } : {}),
+          ...(noDocRequired && !asDraft
+            ? { no_document_required: { reason: noDocReason.trim() || null } }
+            : {}),
         }),
         },
       )
@@ -213,14 +232,26 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
           method: 'POST',
         }).catch(() => {})
       }
-      toast({
-        title: asDraft ? t('tpl_toast_draft_saved_title') : t('toast_posted_title'),
-        description: asDraft
-          ? t('tpl_toast_draft_saved_description')
-          : t('toast_posted_description', {
-              voucher: formatVoucher(result.data ?? {}),
-            }),
-      })
+      if (!asDraft && result.no_document_required === false) {
+        // Posted, but "Inget underlag krävs" did not stick: the verifikat
+        // shows as missing underlag until it is marked in the list.
+        toast({
+          title: tLines('toast_created_no_doc_mark_failed_title'),
+          description: tLines('toast_created_no_doc_mark_failed_description', {
+            voucher: formatVoucher(result.data ?? {}),
+          }),
+          variant: 'destructive',
+        })
+      } else {
+        toast({
+          title: asDraft ? t('tpl_toast_draft_saved_title') : t('toast_posted_title'),
+          description: asDraft
+            ? t('tpl_toast_draft_saved_description')
+            : t('toast_posted_description', {
+                voucher: formatVoucher(result.data ?? {}),
+              }),
+        })
+      }
       onOpenChange(false)
       onCreated()
     } catch {
@@ -266,7 +297,10 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
           <div className="space-y-4">
             <button
               type="button"
-              onClick={() => setSelected(null)}
+              onClick={() => {
+                setSelected(null)
+                setDescriptionInput(null)
+              }}
               className="inline-flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
             >
               <ArrowLeftIcon className="h-3.5 w-3.5" />
@@ -296,6 +330,22 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
                     className="tabular-nums"
                   />
                 </div>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="tpl-description">{tLines('description')}</Label>
+              {/* data-ph-mask: the verifikationstext is user data */}
+              <Input
+                id="tpl-description"
+                data-ph-mask=""
+                value={descriptionInput ?? selectedName ?? ''}
+                onChange={(e) => setDescriptionInput(e.target.value)}
+                placeholder={tLines('description_placeholder')}
+                aria-invalid={!description}
+              />
+              {!description && (
+                <p className="text-xs text-destructive">{tLines('validation_description')}</p>
               )}
             </div>
 
@@ -381,6 +431,14 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
               </div>
             )}
 
+            <NoDocRequiredChoice
+              checked={noDocRequired}
+              onCheckedChange={setNoDocRequired}
+              reason={noDocReason}
+              onReasonChange={setNoDocReason}
+              disabled={submitting !== null}
+            />
+
             <div className="flex justify-end gap-2">
               <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={submitting !== null}>
                 {t('tpl_cancel')}
@@ -388,7 +446,7 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
               <Button
                 variant="outline"
                 onClick={() => void handleBook(true)}
-                disabled={!balanced || submitting !== null}
+                disabled={!balanced || !description || submitting !== null}
                 loading={submitting === 'draft'}
                 title={t('tpl_save_draft_tooltip')}
               >
@@ -396,7 +454,7 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
               </Button>
               <Button
                 onClick={() => void handleBook()}
-                disabled={!balanced || submitting !== null}
+                disabled={!balanced || !description || submitting !== null}
                 loading={submitting === 'book'}
               >
                 {t('tpl_book')}

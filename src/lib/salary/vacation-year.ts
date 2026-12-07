@@ -83,6 +83,12 @@ export function getVacationYearBounds(yearStartIso: string): { start: string; en
   }
 }
 
+/** Whether an opening balance's cutover date falls in the vacation year
+ * starting at `yearStartIso`: the year whose ledger row is seeded from it. */
+export function cutoverFallsInVacationYear(cutoverDateIso: string, yearStartIso: string): boolean {
+  return cutoverDateIso >= yearStartIso && cutoverDateIso < getVacationYearBounds(yearStartIso).end
+}
+
 /** The vacation year that has ENDED most recently as of `asOfIso`: the one a
  * year-close would target. Returns null while the first-ever year is still
  * running (nothing closable). */

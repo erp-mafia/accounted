@@ -425,8 +425,12 @@ export async function bulkBookInvoices(
         settings: settings as CompanySettings,
         log,
       })
+      // A refusal with its own sentence (an invoice date without an open
+      // fiscal year names the date) answers with it.
       results.push(
-        result.ok ? { id, status: 'booked', journal_entry_id: result.journalEntryId } : failItem(id, result.errorCode),
+        result.ok
+          ? { id, status: 'booked', journal_entry_id: result.journalEntryId }
+          : { ...failItem(id, result.errorCode), ...(result.messageSv ? { error: result.messageSv } : {}) },
       )
       if (!result.ok && (await companySwitched(result))) {
         leftAtSwitch = uniqueIds.length - index - 1

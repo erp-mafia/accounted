@@ -289,7 +289,13 @@ export interface EntryKeyInput {
 }
 
 export type EntryKeyAction =
-  | { kind: 'article'; index: number }
+  /**
+   * focus: where the caret goes once the article row is added. 'entry' keeps
+   * it in the entry row for the next article (the line keeps quantity 1);
+   * 'quantity' puts it in the new row's Antal, for a line whose quantity
+   * differs.
+   */
+  | { kind: 'article'; index: number; focus: 'entry' | 'quantity' }
   | { kind: 'free_text'; text: string }
   | { kind: 'none' }
 
@@ -309,7 +315,10 @@ export function isComposingKey(event: {
 
 /**
  * What Enter and Tab do in the unified entry row. Both commit: a highlighted
- * article wins, otherwise the typed text becomes a free-text row. With nothing
+ * article wins, otherwise the typed text becomes a free-text row. On an
+ * article Enter stays in the entry row for the next one and Tab goes on to
+ * the new row's quantity, so a line whose quantity is not 1 costs no click
+ * (a rental invoice with a number of days on every row). With nothing
  * typed neither commits: Enter is swallowed by the caller (never submits the
  * form) and Tab passes through so the row is not a focus trap.
  *
@@ -322,7 +331,7 @@ export function resolveEntryKey(input: EntryKeyInput): EntryKeyAction {
   if (input.key !== 'Enter' && input.key !== 'Tab') return { kind: 'none' }
   if (input.key === 'Tab' && input.shiftKey) return { kind: 'none' }
   if (input.open && input.activeIdx >= 0 && input.activeIdx < input.matchCount) {
-    return { kind: 'article', index: input.activeIdx }
+    return { kind: 'article', index: input.activeIdx, focus: input.key === 'Tab' ? 'quantity' : 'entry' }
   }
   const text = input.query.trim()
   if (text) return { kind: 'free_text', text }

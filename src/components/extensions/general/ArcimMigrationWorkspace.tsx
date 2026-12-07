@@ -366,7 +366,10 @@ import type {
   AssetSkipReasons,
 } from '@/extensions/general/arcim-migration/types'
 import type { SieFetchFailure } from '@/extensions/general/arcim-migration/lib/sie-fetcher'
-import type { DocumentImportRunStatus } from '@/extensions/general/arcim-migration/lib/document-import-run'
+import type {
+  DocumentImportRunStatus,
+  FailedUnderlagSample,
+} from '@/extensions/general/arcim-migration/lib/document-import-run'
 import type { FortnoxTopupView } from '@/extensions/general/arcim-migration/lib/fortnox-topup'
 import {
   buildMigrateRequests,
@@ -897,12 +900,14 @@ export function DocumentImportRunLine({ run }: { run: DocumentImportRunStatus })
     )
   }
   const left = documentRunLeftOut(note, t)
+  const provider = ARCIM_PROVIDERS.find(p => p.id === run.provider)?.name ?? run.provider
   return (
     <>
       <p className={line}>
         {t('ext_arcim_documents_last_run_complete', { date: formatDate(note.date), present: note.present, total: note.total })}
       </p>
       {left.length > 0 && <p className={line}>{t('ext_arcim_documents_last_run_left', { items: left.join(', ') })}</p>}
+      <FailedUnderlagList samples={note.failedSamples} failed={note.failed} provider={provider} />
     </>
   )
 }
@@ -2509,6 +2514,59 @@ function DocumentDisclosure({ summary, children }: { summary: string; children: 
   )
 }
 
+/** How a failed file is named: by the verifikat it was meant for, or by its invoice. */
+const FAILED_UNDERLAG_ITEM = {
+  voucher: 'ext_arcim_documents_failed_item_voucher',
+  supplier_invoice: 'ext_arcim_documents_failed_item_supplier_invoice',
+  customer_invoice: 'ext_arcim_documents_failed_item_customer_invoice',
+} as const satisfies Record<FailedUnderlagSample['kind'], string>
+
+/**
+ * Which files "Kunde inte hämtas" counts, one click down: each by its
+ * verifikat (a link when the verifikat is here) or its invoice, in the
+ * source's own numbering. A count alone left a byrå unable to find the few
+ * among thousands of verifikat without underlag before cancelling the old
+ * system. Runs stored before the names were kept show nothing here.
+ */
+function FailedUnderlagList({
+  samples,
+  failed,
+  provider,
+}: {
+  samples: FailedUnderlagSample[]
+  failed: number
+  provider: string
+}) {
+  const t = useTranslations('extensions')
+  if (samples.length === 0) return null
+  const more = failed - samples.length
+  return (
+    <DocumentDisclosure summary={t('ext_arcim_documents_failed_show')}>
+      <ul className="space-y-0.5 tabular-nums">
+        {samples.map((sample) => {
+          const name = t(FAILED_UNDERLAG_ITEM[sample.kind], { label: sample.label, provider })
+          const text = sample.date ? `${name}, ${formatDate(sample.date)}` : name
+          return (
+            <li key={sample.uploadId}>
+              {sample.journalEntryId ? (
+                <Link
+                  href={`/bookkeeping/${sample.journalEntryId}`}
+                  className="underline decoration-foreground/25 underline-offset-4 transition-colors duration-150 hover:text-foreground"
+                >
+                  {text}
+                </Link>
+              ) : (
+                text
+              )}
+            </li>
+          )
+        })}
+        {more > 0 && <li>{t('ext_arcim_documents_failed_more', { count: more })}</li>}
+      </ul>
+    </DocumentDisclosure>
+  )
+}
+
 /** The icon column of a documents state, aligned with the first line of its lead. */
 const DOCUMENT_STATE_ICON = 'mt-1 h-4 w-4 shrink-0'
 
@@ -2568,6 +2626,7 @@ function DocumentOutcomeRow({
   label,
   hint,
   tone = 'muted',
+  detail,
   children,
 }: {
   count: number
@@ -2575,6 +2634,8 @@ function DocumentOutcomeRow({
   hint: string
   /** `failed` is the one count that is a failure, so the one in the failure colour. */
   tone?: 'muted' | 'failed'
+  /** Under the hint: which items the count is, one click down. */
+  detail?: React.ReactNode
   children?: React.ReactNode
 }) {
   return (
@@ -2591,6 +2652,7 @@ function DocumentOutcomeRow({
         <div className="min-w-0 flex-1">
           <p className="text-[13px] leading-5">{label}</p>
           <p className="text-xs leading-5 text-muted-foreground">{hint}</p>
+          {detail}
         </div>
         {children && <div className="flex shrink-0 flex-wrap items-center gap-2">{children}</div>}
       </div>
@@ -2776,7 +2838,12 @@ export function DocumentImportFollowUp({
           present: finished.present,
           total: finished.total,
         })}
-        sub={leftOut.length > 0 ? t('ext_arcim_documents_last_run_left', { items: leftOut.join(', ') }) : undefined}
+        sub={leftOut.length > 0 ? (
+          <>
+            {t('ext_arcim_documents_last_run_left', { items: leftOut.join(', ') })}
+            <FailedUnderlagList samples={finished.failedSamples} failed={finished.failed} provider={provider} />
+          </>
+        ) : undefined}
       >
         {notes.length > 0 && <ul className="space-y-2">{notes}</ul>}
         <div className="space-y-2">
@@ -2837,8 +2904,8 @@ export function DocumentImportFollowUp({
       // The run is a success with exceptions, never a scoreboard: what landed
       // leads, and only the counts above zero follow, each with its own way
       // forward.
-      const { linked, skipped, unmatched, failed, customerInvoicePdfs } = state.result
-      // Customer invoice copies (Fortnox, Visma) say where they went: a copy on the
+      const { linked, skipped, unmatched, failed, failedSamples, customerInvoicePdfs } = state.result
+      // Customer invoice copies (Fortnox, Visma, Bokio) say where they went: a copy on the
       // invoice only is archived but not on a verifikat, so the lead, which
       // counts what is on the verifikat, leaves it out.
       const invoiceOnly = customerInvoicePdfs?.invoiceOnly ?? 0
@@ -2878,6 +2945,7 @@ export function DocumentImportFollowUp({
                   tone="failed"
                   label={t('ext_arcim_documents_failed')}
                   hint={t('ext_arcim_documents_partial_failure')}
+                  detail={<FailedUnderlagList samples={failedSamples ?? []} failed={failed} provider={provider} />}
                 >
                   <Button variant="outline" onClick={onImport}>
                     <ArrowUturnLeftIcon className="h-3.5 w-3.5" />

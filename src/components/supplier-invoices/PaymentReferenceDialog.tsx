@@ -12,7 +12,7 @@ import { useHeaderFieldSave, type HeaderFieldDialogProps } from './use-header-fi
 /**
  * The OCR number of a supplier invoice not yet paid, added or corrected after
  * it was registered. A bankgiro under hard OCR control takes nothing else: a
- * payment referenced by invoice number is refused (OCR_REF_REQUIRED). The
+ * payment with a message instead is refused (OCR_REF_REQUIRED). The
  * reference is metadata, so PUT /api/supplier-invoices/[id] takes it on any
  * unsettled invoice without touching the verifikat. Mounted per opening, so
  * the field starts from the stored value each time.
@@ -24,8 +24,8 @@ export function PaymentReferenceDialog(props: HeaderFieldDialogProps) {
   const [value, setValue] = useState(current ?? '')
   const { saving, save: saveFields } = useHeaderFieldSave(props, t('ocr_save_failed'))
   const reference = value.trim()
-  // A reference that fails the check digit is still kept, but the payment
-  // carries the invoice number instead (resolvePaymentReference): say so.
+  // A reference that fails the check digit is still kept, and the payment
+  // carries it as a message instead of an OCR (resolvePaymentReference): say so.
   const notOcr = reference !== '' && !validateOcrReference(reference.replace(/[\s-]/g, ''))
 
   const save = () => saveFields({ payment_reference: reference })

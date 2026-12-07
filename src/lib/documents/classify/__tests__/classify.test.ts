@@ -292,10 +292,11 @@ describe('classifyDocument', () => {
     expect(system).toMatch(/- supplier_invoice: .*recurring invoices for a subscription/)
   })
 
-  it('tells the model that a payslip is not an employment contract', () => {
+  it('tells the model that a payslip is its own type, not an employment contract', () => {
     // A payslip names the employee and the salary, as a contract does: without this line the model's choice between the two flipped with unrelated changes to the prompt.
     const system = buildClassifySystem({ name: 'Arcim Technology AB', orgNumber: '559538-6219' })
-    expect(system).toMatch(/- agreement\.employment: .*A payslip \(lönebesked, lönespecifikation\) for a pay period is not the agreement.*: classify it as other\./)
+    expect(system).toMatch(/- agreement\.employment: .*A payslip \(lönebesked, lönespecifikation\) for a pay period is not the agreement.*: classify it as payslip\./)
+    expect(system).toMatch(/- payslip: A payslip \(lönebesked, lönespecifikation\) for one employee and one pay period.*Not an employment contract/)
   })
 })
 
