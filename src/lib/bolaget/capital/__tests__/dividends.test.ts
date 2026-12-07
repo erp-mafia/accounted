@@ -752,7 +752,7 @@ describe('recordLedgerPayout (who received, by the payout verifikat)', () => {
     })
   })
 
-  describe('the payment day stays in the payout verifikat\'s year (the KU31 year follows payment_date)', () => {
+  describe('the payment day is the day the dividend could be disposed of, never in a year after the payout (the KU31 year follows payment_date)', () => {
     const december = { ...payoutLine, journal_entries: { ...payoutLine.journal_entries, entry_date: '2025-12-20' } }
 
     it('refuses a payment day in the next year, which would move the payout to that year\'s KU31', async () => {
@@ -763,12 +763,26 @@ describe('recordLedgerPayout (who received, by the payout verifikat)', () => {
       expect((outcome as { messageSv?: string }).messageSv).toContain('KU31')
     })
 
-    it('refuses a payment day before the payout verifikat', async () => {
+    it('refuses a payment day before the decision, and takes one between the decision and the payout', async () => {
       ledgerWithPayout([december])
       dividends()
       expect(
-        await recordLedgerPayout(ctx, { payout_entry_id: 'je-pay', decided_by: 'arsstamma', decided_on: '2025-12-01', paid_on: '2025-12-19' }, { dryRun: true }),
+        await recordLedgerPayout(ctx, { payout_entry_id: 'je-pay', decided_by: 'arsstamma', decided_on: '2025-12-01', paid_on: '2025-11-30' }, { dryRun: true }),
       ).toMatchObject({ ok: false, code: 'BOLAGET_DATES_INVALID' })
+      expect(
+        await recordLedgerPayout(ctx, { payout_entry_id: 'je-pay', decided_by: 'arsstamma', decided_on: '2025-12-01', paid_on: '2025-12-19' }, { dryRun: true }),
+      ).toMatchObject({ ok: true, dryRun: true, preview: { decided_on: '2025-12-01', paid_on: '2025-12-19' } })
+    })
+
+    it('takes the stämma day of a dividend decided in December and paid out in January: KU31 reports it in the year it could be disposed of', async () => {
+      // Skatteverket, KU31: "För kupongbolag är utdelningen disponibel på bolagsstämmodagen om inget annat har beslutats",
+      // and the KU31 follows the year the recipient is taxed (IL 42 kap. 12 §: when the dividend kan disponeras).
+      const january = { ...payoutLine, journal_entries: { ...payoutLine.journal_entries, entry_date: '2026-01-08' } }
+      ledgerWithPayout([january])
+      dividends()
+      expect(
+        await recordLedgerPayout(ctx, { payout_entry_id: 'je-pay', decided_by: 'extra_stamma', decided_on: '2025-12-18', paid_on: '2025-12-18' }, { dryRun: true }),
+      ).toMatchObject({ ok: true, dryRun: true, preview: { decided_on: '2025-12-18', paid_on: '2025-12-18' } })
     })
 
     it('takes a payment day later in the same year, and the payout\'s day when none is given', async () => {
