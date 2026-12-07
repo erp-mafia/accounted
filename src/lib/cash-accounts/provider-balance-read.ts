@@ -162,7 +162,7 @@ export async function readProviderBalanceRows(
   companyId: string,
 ): Promise<ProviderBalanceRow[]> {
   // payment_provider (20261204141500) and payment_provider_account
-  // (20261207160000) may apply after the code that reads them deploys: until
+  // (20261207190000) may apply after the code that reads them deploys: until
   // then no account is marked, or none names a provider account.
   let result: { data: unknown; error: { code?: string; message: string } | null } = await supabase
     .from('cash_accounts')
@@ -327,7 +327,7 @@ export async function assertProviderBalanceOwner(
     .eq('company_id', companyId)
     .eq('id', id)
     .maybeSingle()
-  // Before migration 20261207160000 no balance names an account.
+  // Before migration 20261207190000 no balance names an account.
   if (isMissingColumnError(error)) return
   if (error) throw new Error(`cash account unreadable: ${error.message}`)
   const named = (data as { payment_provider_account?: string | null } | null)?.payment_provider_account ?? null

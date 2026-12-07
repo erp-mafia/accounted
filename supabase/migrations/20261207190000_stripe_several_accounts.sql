@@ -1,6 +1,13 @@
 -- Several Stripe accounts per company.
 -- pg-test: tests/pg/stripe-several-accounts.pg.test.ts
 --
+-- First merged as 20261207160000, a version the kontantmetod store-account
+-- migration already held, so production refused it on the
+-- schema_migrations key and never ran it. Renamed to 20261207190000 and
+-- written to run on a database that already ran it under the old name
+-- (a development or CI database): the column and the CHECK are added only
+-- when missing, and both indexes were already dropped and remade.
+--
 -- WHY
 -- ---
 -- A company with one Stripe account per shop or line of business could
@@ -40,7 +47,10 @@
 DROP INDEX IF EXISTS public.stripe_connections_one_active_per_company;
 
 ALTER TABLE public.cash_accounts
-  ADD COLUMN payment_provider_account text;
+  ADD COLUMN IF NOT EXISTS payment_provider_account text;
+
+ALTER TABLE public.cash_accounts
+  DROP CONSTRAINT IF EXISTS cash_accounts_provider_account_needs_provider;
 
 ALTER TABLE public.cash_accounts
   ADD CONSTRAINT cash_accounts_provider_account_needs_provider
