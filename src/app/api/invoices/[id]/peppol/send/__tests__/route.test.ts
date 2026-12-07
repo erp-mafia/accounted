@@ -418,6 +418,14 @@ describe('POST /api/invoices/[id]/peppol/send', () => {
     const body = await response.json()
     expect(body.error.code).toBe('PEPPOL_FISCAL_PERIOD_MISSING')
     expect(body.error.details).toMatchObject({ invoice_date: '2026-08-13' })
+    // The date and the way on, as every send door says it. An issued
+    // invoice keeps its date, so the year is its only way on.
+    expect(body.error.message).toBe(
+      'Det finns inget räkenskapsår som täcker fakturadatumet 2026-08-13. Skapa räkenskapsåret under Inställningar → Bokföring → Räkenskapsår och försök igen.',
+    )
+    expect(body.error.message_en).toBe(
+      'No fiscal year covers the invoice date 2026-08-13. Create the fiscal year under Settings → Bookkeeping → Fiscal years and try again.',
+    )
     expect(transport.lookupRecipient).not.toHaveBeenCalled()
     expect(serviceRpcMock).not.toHaveBeenCalled()
     expectRefusalLogged('PEPPOL_FISCAL_PERIOD_MISSING')
@@ -938,6 +946,30 @@ describe('POST /api/invoices/[id]/peppol/send', () => {
 
     expect(response.status).toBe(400)
     expect(body.error.code).toBe('MANDATORY_DIMENSION_MISSING')
+    expect(transport.submit).not.toHaveBeenCalled()
+    expect(finishIssuedMock).not.toHaveBeenCalled()
+  })
+
+  // A closed year still gives the delivery its retention basis, so the stage
+  // passes and the issue step is what refuses the date.
+  it('a draft dated in a closed year transmits nothing: the issue step\'s PERIOD_LOCKED comes back with the date', async () => {
+    const transport = makeTransport()
+    unregister = registerPeppolTransport(transport)
+    realCompany()
+    grantAccess()
+    markSentMock.mockResolvedValue({
+      ok: false,
+      errorCode: 'PERIOD_LOCKED',
+      details: { reason: 'period_is_closed', fiscal_period_id: 'fp-2025', invoice_date: '2025-12-20' },
+    })
+    stageInvoice({ status: 'draft' })
+
+    const response = await send()
+    const body = await response.json()
+
+    expect(response.status).toBe(400)
+    expect(body.error.code).toBe('PERIOD_LOCKED')
+    expect(body.error.details).toEqual({ reason: 'period_is_closed', fiscal_period_id: 'fp-2025', invoice_date: '2025-12-20' })
     expect(transport.submit).not.toHaveBeenCalled()
     expect(finishIssuedMock).not.toHaveBeenCalled()
   })

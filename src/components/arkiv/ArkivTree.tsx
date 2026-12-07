@@ -16,6 +16,7 @@ import {
   PaperClipIcon,
   PencilSquareIcon,
   ShoppingBagIcon,
+  UsersIcon,
   type Icon as AppIcon,
 } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
@@ -55,6 +56,7 @@ const ICONS: Record<FolderKey, AppIcon> = {
   supplier_invoices: DocumentTextIcon,
   customer_invoices: DocumentArrowDownIcon,
   bank_statements: BanknotesIcon,
+  payroll: UsersIcon,
   other: DocumentIcon,
   booked: PaperClipIcon,
   untyped: DocumentMagnifyingGlassIcon,

@@ -120,8 +120,9 @@ export type CoreEvent =
   // relied that the credit note never reached the customer.
   | { type: 'invoice.uncredited'; payload: { invoice: Invoice; creditNoteId: string; reversalEntryId: string | null; deliveryBasis: 'no_delivery' | 'attested_not_delivered'; userId: string; companyId: string } }
   // Recurring invoices: emitted by the daily cron after a schedule spawns
-  // an invoice. `autoSent` tells observers whether the email also went out
-  // (false means it was created as draft for manual review).
+  // an invoice. `autoSent` tells observers whether it also went out to the
+  // customer, by email, e-faktura, Kivra or Billo (false: a draft for manual
+  // review, or a send that was not confirmed).
   | { type: 'recurring_invoice.executed'; payload: {
       scheduleId: string
       invoice: Invoice

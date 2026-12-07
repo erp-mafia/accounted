@@ -93,7 +93,7 @@ function setUp(options: { creditedStatus?: string; creditVerifikat?: string; set
   db = createTableMockSupabase({
     invoice_inbox_items: (chain) =>
       has(chain, 'update')
-        ? { data: null }
+        ? { data: [{ id: 'item-1' }] }
         : {
             data: {
               ...makeInvoiceInboxItem({ id: 'item-1', document_id: 'doc-1', created_supplier_invoice_id: 'si-credited' }),
@@ -144,6 +144,8 @@ describe('an inbox item whose supplier invoice was credited', () => {
     expect(linkToJournalEntry).not.toHaveBeenCalled()
     expect(db.payloads('supplier_invoices', 'update')).toContainEqual({ document_id: 'copy-1' })
     expect(db.payloads('invoice_inbox_items', 'update')).toEqual([{ created_supplier_invoice_id: 'si-new' }])
+    // The pointer is taken over only while it still names the credited invoice.
+    expect(db.findCalls('invoice_inbox_items', 'eq')).toContainEqual(['created_supplier_invoice_id', 'si-credited'])
   })
 
   it('a copy that cannot be made leaves the registration standing, and says so', async () => {
@@ -163,6 +165,19 @@ describe('an inbox item whose supplier invoice was credited', () => {
     expect(archiveDocumentCopy).toHaveBeenCalledWith(db.supabase, 'company-1', 'user-1', 'doc-1', 'supplier-invoice:si-new')
     expect(linkDocumentCopyToVoucher).not.toHaveBeenCalled()
     expect(db.payloads('supplier_invoices', 'update')).toContainEqual({ document_id: 'copy-floating' })
+  })
+
+  it('a registration whose verifikat cannot post gives the item back to the credited invoice, and takes its own invoice out', async () => {
+    vi.mocked(createSupplierInvoiceRegistrationEntry).mockResolvedValueOnce(null as never)
+    setUp()
+    expect(await convert()).toMatchObject({ ok: false, code: 'SI_CREATE_NO_FISCAL_PERIOD' })
+    expect(db.payloads('invoice_inbox_items', 'update')).toEqual([
+      { created_supplier_invoice_id: 'si-new' },
+      { created_supplier_invoice_id: 'si-credited' },
+    ])
+    // Given back only while it still names the invoice taken out.
+    expect(db.findCalls('invoice_inbox_items', 'eq')).toContainEqual(['created_supplier_invoice_id', 'si-new'])
+    expect(db.findCalls('supplier_invoices', 'delete')).toHaveLength(1)
   })
 
   it('the dry run says it registers the underlag again, with a copy, and writes nothing', async () => {

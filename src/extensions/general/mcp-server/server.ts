@@ -5296,8 +5296,9 @@ function fitsOneAnswer(result: unknown): boolean {
   return toolResultWireBytes(result) <= MCP_ANSWER_BUDGET_BYTES
 }
 
-// A page of 100 customers is about 42 000 characters of text, under the
-// 25 000 tokens at which some MCP hosts cut a tool result.
+// A page of 100 customers, with their address and phone, is about 56 000
+// characters of text, under the 25 000 tokens at which some MCP hosts cut a
+// tool result.
 const REGISTER_PAGE_SIZE = 100
 
 /**
@@ -10611,7 +10612,7 @@ export const tools: McpTool[] = [
         rows = await fetchAllRows<ListedCustomer>(({ from, to }) => {
           const query = supabase
             .from('customers')
-            .select('id, name, customer_type, email, org_number, vat_number, personal_number, default_payment_terms, city, country, party_id, archived_at')
+            .select('id, name, customer_type, email, phone, org_number, vat_number, personal_number, default_payment_terms, address_line1, address_line2, postal_code, city, country, party_id, archived_at')
             .eq('company_id', companyId)
           return (includeArchived ? query : query.is('archived_at', null))
             .order('id', { ascending: true })

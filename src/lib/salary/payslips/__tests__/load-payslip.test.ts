@@ -18,6 +18,8 @@ import { loadPayslip, preparePayslip } from '../load-payslip'
 import { issuePayslipSections } from '@/lib/salary/payslips/section-snapshot'
 
 const ARGS = { companyId: 'company-1', salaryRunId: 'run-1', employeeId: 'emp-1' }
+// A data URL passes the shared logo resolver unchanged (lib/pdf/logo.ts).
+const LOGO = 'data:image/png;base64,iVBORw0KGgo='
 const RUN = { id: 'run-1', status: 'approved', period_year: 2026, period_month: 6, payment_date: '2026-06-25' }
 const SRE = {
   gross_salary: 30000,
@@ -73,6 +75,22 @@ describe('loadPayslip', () => {
     if (result.ok) expect(result.payslip.company.name).toBe('Onboarding AB')
   })
 
+  it('carries the logo the company shows on its invoices, and none when it switched it off', async () => {
+    const withLogo = await loadPayslip(
+      tables({ company_settings: { data: { company_name: 'Nytt Namn AB', logo_url: LOGO }, error: null } }).supabase as never,
+      ARGS,
+    )
+    const switchedOff = await loadPayslip(
+      tables({ company_settings: { data: { logo_url: LOGO, invoice_show_logo: false }, error: null } }).supabase as never,
+      ARGS,
+    )
+    const none = await loadPayslip(tables().supabase as never, ARGS)
+
+    expect(withLogo.ok && withLogo.payslip.logoUrl).toBe(LOGO)
+    expect(switchedOff.ok && switchedOff.payslip.logoUrl).toBeNull()
+    expect(none.ok && none.payslip.logoUrl).toBeNull()
+  })
+
   it('names what is missing', async () => {
     expect(await loadPayslip(tables({ salary_runs: { data: null, error: null } }).supabase as never, ARGS)).toEqual({
       ok: false,
@@ -106,6 +124,17 @@ describe('preparePayslip', () => {
 
     await preparePayslip({} as never, await loaded(), { companyId: 'company-1', audience: 'employee', mayIssue: true })
     expect(issuePayslipSections).toHaveBeenCalledTimes(1)
+  })
+
+  it('hands the logo to both copies, and none without one', async () => {
+    const payslip = await loaded({ company_settings: { data: { logo_url: LOGO }, error: null } })
+    for (const audience of ['employer', 'employee'] as const) {
+      const result = await preparePayslip({} as never, payslip, { companyId: 'company-1', audience, mayIssue: false })
+      expect(result.ok && result.data.companyLogoUrl).toBe(LOGO)
+    }
+
+    const without = await preparePayslip({} as never, await loaded(), { companyId: 'company-1', audience: 'employer', mayIssue: false })
+    expect(without.ok && without.data.companyLogoUrl).toBeNull()
   })
 
   it('refuses the employee copy when the switches could not be read, instead of printing the defaults', async () => {

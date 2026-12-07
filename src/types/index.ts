@@ -312,6 +312,11 @@ export interface UserUiState {
   // 0.3 to 0.7, once the person has dragged; null or absent is the automatic
   // layout. Per person, for every company and device.
   document_split?: number | null
+  // The order of the byrå's client list (Klienter, lib/clients/aggregate.ts
+  // CLIENT_SORTS): urgency, the byrå's customer number, or name. Per person,
+  // for every byrå and device. Read through readClientSort: a value this build
+  // does not know reads as urgency.
+  client_sort?: 'urgent' | 'client_number' | 'name'
 }
 
 export type AgentPanelMode = 'docked' | 'floating'
@@ -5398,6 +5403,8 @@ export interface KPIReport {
   cashPosition: number             // SEK (sum of 19xx account balances)
   outstandingReceivables: number   // SEK
   overdueReceivables: number       // SEK
+  outstandingPayables: number      // SEK, open supplier invoices (leverantörsreskontra)
+  overduePayables: number          // SEK, the part of outstandingPayables past its due date
   vatLiability: number             // SEK, moms on 26xx not yet moved by a momsredovisning (positive = owe, negative = refund); not ruta 49
   totalRevenue: number             // SEK
   totalExpenses: number            // SEK

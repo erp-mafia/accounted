@@ -400,8 +400,8 @@ describe('employee absence logins (pg)', () => {
   async function decide(
     client: PoolClient,
     args: { request: string; actor: string; action: string; claimedAt?: string | null; company?: string },
-  ): Promise<{ status: string; decided_at: string }> {
-    const { rows } = await client.query<{ result: { status: string; decided_at: string } }>(
+  ): Promise<{ status: string; decided_at: string; took_over: boolean }> {
+    const { rows } = await client.query<{ result: { status: string; decided_at: string; took_over: boolean } }>(
       `SELECT public.decide_employee_absence_request($1, $2, $3, $4, $5::timestamptz) AS result`,
       [args.company ?? seed.companyId, args.request, args.actor, args.action, args.claimedAt ?? null],
     )
@@ -518,6 +518,84 @@ describe('employee absence logins (pg)', () => {
     })
     expect(outcome.oldApprove).toMatch(/EMPLOYEE_ABSENCE_REQUEST_IN_PROGRESS/)
     expect(outcome.approved).toBe('approved')
+  })
+
+  // 20261207140000: the lapsed claim may have registered the days, so the
+  // claim that takes it over is never released back to pending.
+  it('a claim that takes over a lapsed one says so, and is never released, rejected or withdrawn', async () => {
+    const id = await freshRequest()
+    const lapse = () =>
+      getPool().query(
+        `UPDATE public.employee_absence_requests SET decided_at = decided_at - interval '3 minutes' WHERE id = $1`,
+        [id],
+      )
+    const takenOverAt = async () =>
+      (
+        await getPool().query<{ taken_over_at: string | null }>(
+          `SELECT taken_over_at::text FROM public.employee_absence_requests WHERE id = $1`,
+          [id],
+        )
+      ).rows[0].taken_over_at
+
+    const first = await runAsServiceRole((client) => decide(client, { request: id, actor: seed.member, action: 'claim' }))
+    await lapse()
+    const outcome = await runAsServiceRole(async (client) => {
+      const retaken = await decide(client, { request: id, actor: seed.owner, action: 'claim' })
+      const release = await expectRefused(
+        client,
+        `SELECT public.decide_employee_absence_request($1, $2, $3, 'release', $4::timestamptz)`,
+        [seed.companyId, id, seed.owner, retaken.decided_at],
+      )
+      const reject = await expectRefused(
+        client,
+        `SELECT public.decide_employee_absence_request($1, $2, $3, 'reject')`,
+        [seed.companyId, id, seed.member],
+      )
+      // The employee's withdraw (the server's conditional update) finds nothing pending.
+      const withdrawn = await client.query(
+        `UPDATE public.employee_absence_requests SET status = 'withdrawn' WHERE id = $1 AND status = 'pending'`,
+        [id],
+      )
+      // Nor does a direct write put it back in pending.
+      const pendingAgain = await expectRefused(
+        client,
+        `UPDATE public.employee_absence_requests SET status = 'pending', decided_by = NULL, decided_at = NULL WHERE id = $1`,
+        [id],
+      )
+      return { retaken, release, reject, withdrawn: withdrawn.rowCount, pendingAgain }
+    })
+    expect(first).toMatchObject({ status: 'approving', took_over: false })
+    expect(outcome.retaken).toMatchObject({ status: 'approving', took_over: true })
+    expect(outcome.release).toMatch(/EMPLOYEE_ABSENCE_REQUEST_IN_PROGRESS/)
+    expect(outcome.reject).toMatch(/EMPLOYEE_ABSENCE_REQUEST_IN_PROGRESS/)
+    expect(outcome.withdrawn).toBe(0)
+    expect(outcome.pendingAgain).toMatch(/employee_absence_requests_taken_over_kept/)
+    expect(await statusOf(id)).toMatchObject({ status: 'approving', decided_by: seed.owner })
+    const firstTakeover = await takenOverAt()
+    expect(firstTakeover).not.toBeNull()
+
+    // A takeover that lapses too is taken over again, keeps the first
+    // takeover's time, and is approved once the days are registered.
+    await lapse()
+    const approved = await runAsServiceRole(async (client) => {
+      const again = await decide(client, { request: id, actor: seed.member, action: 'claim' })
+      const done = await decide(client, { request: id, actor: seed.member, action: 'approve', claimedAt: again.decided_at })
+      return { tookOver: again.took_over, status: done.status }
+    })
+    expect(approved).toEqual({ tookOver: true, status: 'approved' })
+    expect(await takenOverAt()).toBe(firstTakeover)
+    expect(await statusOf(id)).toMatchObject({ status: 'approved', decided_by: seed.member })
+  })
+
+  it('a claim of a pending request is no takeover and is still released', async () => {
+    const id = await freshRequest()
+    const outcome = await runAsServiceRole(async (client) => {
+      const claimed = await decide(client, { request: id, actor: seed.member, action: 'claim' })
+      const released = await decide(client, { request: id, actor: seed.member, action: 'release', claimedAt: claimed.decided_at })
+      return { claimed: claimed.took_over, released }
+    })
+    expect(outcome.claimed).toBe(false)
+    expect(outcome.released).toMatchObject({ status: 'pending', took_over: false })
   })
 
   it('refuses a person who does not write in the company, another company and a direct caller', async () => {

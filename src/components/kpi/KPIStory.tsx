@@ -191,7 +191,28 @@ type MetricPane = {
   tooltip?: React.ReactNode
   destructive?: boolean
   warn?: boolean
-  aging?: { ok: number; overdue: number }
+  /** The not-yet-due and overdue split of a ledger figure; `ariaKey` reads it aloud. */
+  aging?: { ok: number; overdue: number; ariaKey: string }
+}
+
+/** A reskontra figure (receivables or payables): the open total, the part past due as the note and the aging bar. */
+function ledgerPane(
+  id: string,
+  outstanding: number,
+  overdue: number,
+  ariaKey: string,
+  tooltip: React.ReactNode,
+  t: TFn,
+): MetricPane {
+  return {
+    id,
+    title: t(`def_${id}_label`),
+    value: formatCurrency(outstanding),
+    note: overdue > 0 ? t('sub_overdue', { amount: formatCurrency(overdue) }) : t('sub_utestaende'),
+    tooltip,
+    warn: overdue > 0,
+    aging: outstanding > 0 ? { ok: Math.max(0, outstanding - overdue), overdue, ariaKey } : undefined,
+  }
 }
 
 /** Days of expenses the cash covers, from the period's daily burn so far. */
@@ -250,23 +271,10 @@ function metricPane(id: string, report: KPIReport, t: TFn): MetricPane | null {
               : t('sub_jamnt'),
         tooltip,
       }
-    case 'outstandingReceivables': {
-      const overdue = report.overdueReceivables
-      const ok = Math.max(0, report.outstandingReceivables - overdue)
-      return {
-        id,
-        title: t('def_outstandingReceivables_label'),
-        value: formatCurrency(report.outstandingReceivables),
-        note:
-          overdue > 0
-            ? t('sub_overdue', { amount: formatCurrency(overdue) })
-            : t('sub_utestaende'),
-        tooltip,
-        warn: overdue > 0,
-        aging:
-          report.outstandingReceivables > 0 ? { ok, overdue } : undefined,
-      }
-    }
+    case 'outstandingReceivables':
+      return ledgerPane(id, report.outstandingReceivables, report.overdueReceivables, 'aging_aria', tooltip, t)
+    case 'outstandingPayables':
+      return ledgerPane(id, report.outstandingPayables, report.overduePayables, 'payables_aging_aria', tooltip, t)
     case 'grossMargin':
       return report.grossMargin === null
         ? null
@@ -341,7 +349,7 @@ export function KPIPanes({
             <div
               className="mt-3 flex h-1.5 gap-[2px] overflow-hidden rounded-full"
               role="img"
-              aria-label={t('aging_aria', {
+              aria-label={t(pane.aging.ariaKey, {
                 ok: formatCurrency(pane.aging.ok),
                 overdue: formatCurrency(pane.aging.overdue),
               })}
