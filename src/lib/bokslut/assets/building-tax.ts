@@ -1,35 +1,56 @@
 /**
- * Tax depreciation of buildings and markanläggningar (IL 19 kap. 4-5 a §§,
- * 20 kap. 4-5 §§) and the INK2S punkt 4.9 adjustment it gives. Pure.
+ * Tax depreciation of buildings, förbättringsutgifter på annans fastighet
+ * and markanläggningar (IL 19 kap. 4-5 a §§ and 26 §, 20 kap. 4-5 §§) and
+ * the INK2S punkt 4.9 adjustment it gives. Pure.
  *
  * The tax plan is straight-line on the tax basis: a percentage a year (set
  * by the building's economic life, IL 19:5; at most five percent for a
- * markanläggning, ten for täckdiken and skogsvägar, IL 20:5) from the day
- * the building was completed or acquired, pro rata for the part of a fiscal
- * year it is held, scaled by the year's length in months. A hyreshus newly
- * built, extended or rebuilt adds the primäravdrag (IL 19:5 a): two
- * percentage points a year for the six years from completion. The plan never
- * deducts more than the basis.
+ * förbättringsutgift på annans fastighet, ten for täckdiken, IL 19:26; at
+ * most five percent for a markanläggning, ten for täckdiken and
+ * skogsvägar, IL 20:5) from the day the building was completed or
+ * acquired, pro rata for the part of a fiscal year it is held, scaled by
+ * the year's length in months. A hyreshus newly built, extended or
+ * rebuilt adds the primäravdrag (IL 19:5 a): two percentage points a year
+ * for the six years from completion. The plan never deducts more than the
+ * basis.
  *
  * The tax basis is the acquisition value: for a K3 component asset the
  * depreciable components, never the mark component (mark is never written
  * off, for tax either).
  *
  * INK2S 4.9 corrects the books to the tax plan: the year's book
- * depreciation and net write-down on buildings, markanläggningar and mark
- * are added back (7666), the year's tax depreciation deducted (7765), filed
- * net in whichever field it falls.
+ * depreciation and net write-down on buildings, förbättringsutgifter på
+ * annans fastighet, markanläggningar and mark are added back (7666), the
+ * year's tax depreciation deducted (7765), filed net in whichever field it
+ * falls.
  */
 import { roundOre } from '@/lib/money'
 import { activeComponentsOf, hasComponents } from './component-depreciation'
 import { addDaysIso, addMonthsIso, earlierIso, laterIso, monthsBetween } from './plan-calendar'
-import type { Asset, FiscalPeriod } from '@/types'
+import type { Asset, AssetCategory, FiscalPeriod } from '@/types'
 
 type Period = Pick<FiscalPeriod, 'period_start' | 'period_end'>
 
-/** The categories IL 19 and 20 kap. cover in the register. */
+/**
+ * The categories IL 19 and 20 kap. cover in the register: buildings,
+ * förbättringsutgifter på annans fastighet (19:26), markanläggningar and
+ * mark. Byggnadsinventarier, also a tenant's (19:27), follow 18 kap. and
+ * belong in an inventarier category.
+ */
 export function isTaxRealProperty(asset: Pick<Asset, 'category'>): boolean {
-  return asset.category === 'building' || asset.category === 'land_improvement' || asset.category === 'land'
+  return takesTaxPlan(asset.category) || asset.category === 'land'
+}
+
+/** The categories that carry a tax plan of their own: every one above but mark. */
+export function takesTaxPlan(category: AssetCategory): boolean {
+  return category === 'building' || category === 'leasehold_improvement' || category === 'land_improvement'
+}
+
+/** The paragraph a category's tax plan follows, for the messages that name it. */
+function taxPlanParagraph(category: AssetCategory): string {
+  if (category === 'leasehold_improvement') return 'IL 19 kap. 26 §'
+  if (category === 'land_improvement') return 'IL 20 kap. 5 §'
+  return 'IL 19 kap. 5 §'
 }
 
 /** The asset's tax plan, or null when none is stated (or it is mark). */
@@ -179,7 +200,7 @@ export function buildingTaxAdjustment(
     if (!plan) {
       if (Math.abs(book) >= 0.005) {
         warnings.push(
-          `${asset.name}: ange skattemässig avskrivning (procent per år, IL 19 kap. 5 § eller 20 kap. 5 §) i anläggningsregistret. Utan den görs ingen justering i INK2S 4.9 och den bokförda avskrivningen står som avdrag.`,
+          `${asset.name}: ange skattemässig avskrivning (procent per år, ${taxPlanParagraph(asset.category)}) i anläggningsregistret. Utan den görs ingen justering i INK2S 4.9 och den bokförda avskrivningen står som avdrag.`,
         )
       }
       lines.push({ assetId: asset.id, name: asset.name, book, tax: null })

@@ -3469,6 +3469,7 @@
       "title": "Tax depreciation",
       "help_building": "Tax depreciation on buildings is a percentage a year of the acquisition value set by the building's economic life, from completion or acquisition (Income Tax Act 19:5). The difference from book depreciation is adjusted on INK2S 4.9. The primäravdrag (two percentage points a year for six years) applies to a rental building that is built, extended or rebuilt (19:5 a). Land is never depreciated.",
       "help_land_improvement": "Tax depreciation on land improvements is at most five percent a year of the acquisition value, ten percent for drainage and forest roads, from completion (Income Tax Act 20:5). The difference from book depreciation is adjusted on INK2S 4.9.",
+      "help_leasehold_improvement": "Tax depreciation on improvements to a property you hold under a lease follows a plan of at most five percent a year of the expense, ten percent for drainage (Income Tax Act 19:26). The difference from book depreciation is adjusted on INK2S 4.9.",
       "rate": "Percent a year",
       "from": "From (completed or acquired)",
       "primary": "Primäravdrag for a rental building (Income Tax Act 19:5 a)",

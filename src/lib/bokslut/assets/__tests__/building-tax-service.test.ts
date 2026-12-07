@@ -89,6 +89,30 @@ describe('setAssetTaxPlan', () => {
     expect(tables()).not.toContain('fiscal_periods')
   })
 
+  it('states a plan on a förbättringsutgift på annans fastighet, at most 10 percent (IL 19 kap. 26 §)', async () => {
+    const leasehold = building({ category: 'leasehold_improvement', name: 'Ombyggnad hyrd lokal' })
+    const { supabase } = client(leasehold)
+    await expect(
+      setAssetTaxPlan(supabase as never, 'co', 'b-1', { ...PLAN, tax_depreciation_rate: 5 }, { dryRun: true }),
+    ).resolves.toMatchObject({ tax_depreciation_rate: 5, tax_plan_applies_from: '2026-01-01' })
+    const over = client(leasehold)
+    await expect(
+      setAssetTaxPlan(over.supabase as never, 'co', 'b-1', { ...PLAN, tax_depreciation_rate: 12 }),
+    ).rejects.toMatchObject({ code: 'INVALID_TAX_PLAN', message: expect.stringContaining('IL 19 kap. 26 §') })
+    const primary = client(leasehold)
+    await expect(
+      setAssetTaxPlan(primary.supabase as never, 'co', 'b-1', { ...PLAN, tax_depreciation_rate: 5, tax_primary_allowance: true }),
+    ).rejects.toMatchObject({ code: 'INVALID_TAX_PLAN' })
+    expect(over.findCall('assets', 'update')).toBeUndefined()
+  })
+
+  it('refuses a plan on machinery and on mark', async () => {
+    for (const category of ['machinery', 'land'] as const) {
+      const { supabase } = client(building({ category }))
+      await expect(setAssetTaxPlan(supabase as never, 'co', 'b-1', PLAN)).rejects.toMatchObject({ code: 'INVALID_TAX_PLAN' })
+    }
+  })
+
   it('reads the database\'s refusal as the same error', async () => {
     const asset = building({ tax_depreciation_rate: 2, tax_plan_applies_from: '2026-01-01' })
     const { supabase } = client(asset, [new Error('TAX_PLAN_USED_BY_CLOSED_YEAR')])

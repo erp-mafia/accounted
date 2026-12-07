@@ -3469,6 +3469,7 @@
       "title": "Skattemässig avskrivning",
       "help_building": "Värdeminskningsavdrag på byggnader görs med en procentsats per år av anskaffningsvärdet som bestäms av byggnadens ekonomiska livslängd, från det att den färdigställs eller förvärvas (IL 19 kap. 5 §). Skillnaden mot den bokförda avskrivningen justeras i INK2S 4.9. Primäravdrag (två procentenheter per år i sex år) görs för hyreshus som byggs, byggs till eller byggs om (IL 19 kap. 5 a §). Mark skrivs aldrig av.",
       "help_land_improvement": "Värdeminskningsavdrag på markanläggningar görs med högst fem procent per år av anskaffningsvärdet, tio procent för täckdiken och skogsvägar, från det att anläggningen färdigställs (IL 20 kap. 5 §). Skillnaden mot den bokförda avskrivningen justeras i INK2S 4.9.",
+      "help_leasehold_improvement": "Värdeminskningsavdrag på förbättringsutgifter på annans fastighet görs enligt en avskrivningsplan med högst fem procent per år av utgiften, tio procent för täckdiken (IL 19 kap. 26 §). Skillnaden mot den bokförda avskrivningen justeras i INK2S 4.9.",
       "rate": "Procent per år",
       "from": "Från (färdigställd eller förvärvad)",
       "primary": "Primäravdrag för hyreshus (IL 19 kap. 5 a §)",

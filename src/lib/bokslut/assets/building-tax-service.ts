@@ -1,8 +1,8 @@
 /**
  * The INK2S 4.9 adjustment for one fiscal year, read from the register:
  * the year's posted depreciation and net write-down on buildings,
- * markanläggningar and mark against each asset's tax plan
- * (building-tax.ts). Read by the INK2 declaration and by the bolagsskatt
+ * förbättringsutgifter på annans fastighet, markanläggningar and mark
+ * against each asset's tax plan (building-tax.ts). Read by the INK2 declaration and by the bolagsskatt
  * computation, so the tax booked and the tax declared agree.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -15,6 +15,7 @@ import { AssetNotFoundError, getAsset, listAssets } from './asset-service'
 import {
   buildingTaxAdjustment,
   isTaxRealProperty,
+  takesTaxPlan,
   taxPlanForYear,
   taxValueAt,
   type BuildingTaxAdjustment,
@@ -169,8 +170,9 @@ async function taxPlanReachesFrom(supabase: SupabaseClient, companyId: string): 
 }
 
 /**
- * State a building's or markanläggning's tax plan (IL 19 kap. 5-5 a §§,
- * 20 kap. 5 §). Not part of the book basis. It reaches only fiscal years
+ * State the tax plan of a building, a förbättringsutgift på annans
+ * fastighet or a markanläggning (IL 19 kap. 5-5 a §§ and 26 §, 20 kap.
+ * 5 §). Not part of the book basis. It reaches only fiscal years
  * that are still open when it is stated (tax_plan_applies_from, set by the
  * database), so INK2S 4.9 and the deferred tax of a closed or locked year
  * never move; once a year it reached is closed or locked, the plan is
@@ -186,12 +188,19 @@ export async function setAssetTaxPlan(
 ): Promise<Asset> {
   const asset = await getAsset(supabase, companyId, assetId)
   if (!asset) throw new AssetNotFoundError()
-  if (asset.category !== 'building' && asset.category !== 'land_improvement') {
-    throw new AssetTaxPlanInvalidError('En skattemässig avskrivningsplan anges för byggnader och markanläggningar (IL 19 och 20 kap.).')
+  if (!takesTaxPlan(asset.category)) {
+    throw new AssetTaxPlanInvalidError(
+      'En skattemässig avskrivningsplan anges för byggnader, förbättringsutgifter på annans fastighet och markanläggningar (IL 19 och 20 kap.).',
+    )
   }
   const rate = input.tax_depreciation_rate
   if (asset.category === 'land_improvement' && rate !== null && rate > 10) {
     throw new AssetTaxPlanInvalidError('En markanläggning skrivs av med högst fem procent per år, tio för täckdiken och skogsvägar (IL 20 kap. 5 §).')
+  }
+  if (asset.category === 'leasehold_improvement' && rate !== null && rate > 10) {
+    throw new AssetTaxPlanInvalidError(
+      'En förbättringsutgift på annans fastighet skrivs av med högst fem procent per år, tio för täckdiken (IL 19 kap. 26 §).',
+    )
   }
   const from = input.tax_depreciation_from ?? null
   if (from && from < asset.acquisition_date) {

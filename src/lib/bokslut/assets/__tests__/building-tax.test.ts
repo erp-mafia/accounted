@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildingTaxAdjustment,
+  isTaxRealProperty,
+  takesTaxPlan,
   taxDepreciationForYear,
   taxPlanForYear,
   taxPlanOf,
@@ -64,6 +66,18 @@ function component(id: string, cost: number, life: number | null): AssetComponen
     updated_at: '2020-01-01T00:00:00Z',
   }
 }
+
+describe('the categories', () => {
+  it('cover buildings, förbättringsutgifter på annans fastighet, markanläggningar and mark; mark takes no plan', () => {
+    expect((['building', 'leasehold_improvement', 'land_improvement'] as const).every((category) => takesTaxPlan(category))).toBe(true)
+    expect(takesTaxPlan('land')).toBe(false)
+    expect(isTaxRealProperty({ category: 'land' })).toBe(true)
+    expect(isTaxRealProperty({ category: 'leasehold_improvement' })).toBe(true)
+    // Byggnadsinventarier follow 18 kap. (IL 19 kap. 27 §), as every inventarie.
+    expect(isTaxRealProperty({ category: 'equipment' })).toBe(false)
+    expect(takesTaxPlan('machinery')).toBe(false)
+  })
+})
 
 describe('the tax plan', () => {
   it('needs a rate, never applies to mark, and leaves a mark component out of the basis', () => {
@@ -132,6 +146,32 @@ describe('INK2S 4.9', () => {
     expect(buildingTaxAdjustment([{ asset: planned, book: 30_000 }], Y2026).net).toBe(10_000)
     expect(taxPlanForYear(planned, '2025-01-01')).toBeNull()
     expect(taxPlanForYear(planned, '2026-01-01')).not.toBeNull()
+  })
+
+  it('adjusts a förbättringsutgift på annans fastighet on its tax plan (IL 19 kap. 26 §)', () => {
+    // 400 000 booked over a five-year lease (80 000 a year), 5 % a year for tax.
+    const leasehold = building({
+      id: 'l-1',
+      name: 'Ombyggnad hyrd lokal',
+      category: 'leasehold_improvement',
+      acquisition_date: '2025-01-01',
+      acquisition_cost: 400_000,
+      bas_asset_account: '1120',
+      bas_accumulated_account: '1129',
+      bas_expense_account: '7840',
+      tax_depreciation_rate: 5,
+    })
+    const adjustment = buildingTaxAdjustment([{ asset: leasehold, book: 80_000 }], Y2026)
+    expect(adjustment.lines).toEqual([{ assetId: 'l-1', name: 'Ombyggnad hyrd lokal', book: 80_000, tax: 20_000 }])
+    expect(adjustment.net).toBe(60_000)
+    expect(adjustment.warnings).toEqual([])
+  })
+
+  it('names IL 19 kap. 26 § when a förbättringsutgift på annans fastighet has no tax plan', () => {
+    const leasehold = building({ name: 'Ombyggnad', category: 'leasehold_improvement', tax_depreciation_rate: null })
+    const adjustment = buildingTaxAdjustment([{ asset: leasehold, book: 80_000 }], Y2026)
+    expect(adjustment.net).toBe(0)
+    expect(adjustment.warnings).toEqual([expect.stringContaining('IL 19 kap. 26 §')])
   })
 
   it('leaves machinery out', () => {

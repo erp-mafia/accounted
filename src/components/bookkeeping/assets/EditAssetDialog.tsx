@@ -42,6 +42,7 @@ import { ImpairAssetDialog } from './ImpairAssetDialog'
 import { TaxPlanSection } from './TaxPlanSection'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { netWrittenDown } from '@/lib/bokslut/assets/value-adjustments'
+import { takesTaxPlan } from '@/lib/bokslut/assets/building-tax'
 import {
   AssetIdentificationFields,
   identificationFrom,
@@ -566,7 +567,7 @@ export function EditAssetDialog({
           </div>
           )}
 
-          {!asset.disposed_at && (asset.category === 'building' || asset.category === 'land_improvement') && (
+          {!asset.disposed_at && takesTaxPlan(asset.category) && (
             <TaxPlanSection asset={asset} disabled={!canWrite} onSaved={onSaved} />
           )}
 
