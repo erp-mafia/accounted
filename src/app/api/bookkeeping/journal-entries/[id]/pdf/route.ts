@@ -6,6 +6,7 @@ import { getJournalEntryRattelseLog } from '@/lib/core/bookkeeping/journal-entry
 import { buildVerifikatPdf, verifikatPdfFileName } from '@/lib/bookkeeping/verifikat-pdf'
 import { fileResponse } from '@/lib/api/file-response'
 import { isUuid } from '@/lib/invariants/uuid'
+import { resolveUserLabelsFromProfiles } from '@/lib/reports/behandlingshistorik'
 
 /**
  * GET /api/bookkeeping/journal-entries/[id]/pdf
@@ -31,7 +32,11 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
     if (!rattelse.ok) return sessionFailureResponse(rattelse, log, requestId)
     const rattelseLog = rattelse.dryRun ? [] : rattelse.data
 
-    const result = await buildVerifikatPdf(supabase, companyId, id, rattelseLog)
+    // Who struck a link to a file: the same reader, for exactly the people
+    // this company's own document rows name (the strike route's precedent).
+    const result = await buildVerifikatPdf(supabase, companyId, id, rattelseLog, new Date(), (userIds) =>
+      resolveUserLabelsFromProfiles(createServiceClient(), userIds, companyId),
+    )
     if (!result.ok) return errorResponseFromCode(result.code, log, { requestId })
 
     const [{ renderToBuffer }, { VerifikatPDF }] = await Promise.all([

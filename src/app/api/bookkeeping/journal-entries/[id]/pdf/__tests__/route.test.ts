@@ -24,6 +24,11 @@ vi.mock('@/lib/core/bookkeeping/journal-entry-corrections', () => ({
   getJournalEntryRattelseLog: (...args: unknown[]) => rattelseLogMock(...args),
 }))
 
+const labelsMock = vi.fn()
+vi.mock('@/lib/reports/behandlingshistorik', () => ({
+  resolveUserLabelsFromProfiles: (...args: unknown[]) => labelsMock(...args),
+}))
+
 const buildMock = vi.fn()
 vi.mock('@/lib/bookkeeping/verifikat-pdf', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/bookkeeping/verifikat-pdf')>()),
@@ -98,8 +103,14 @@ describe('GET /api/bookkeeping/journal-entries/[id]/pdf', () => {
     expect(response.headers.get('Content-Type')).toBe('application/pdf')
     expect(response.headers.get('Content-Disposition')).toContain('verifikation_A12_2026-03-04.pdf')
     expect(response.headers.get('Cache-Control')).toBe('private, no-store')
-    expect(buildMock).toHaveBeenCalledWith(mockSupabase, 'company-1', ID, log)
+    expect(buildMock).toHaveBeenCalledWith(mockSupabase, 'company-1', ID, log, expect.any(Date), expect.any(Function))
     expect(rattelseLogMock.mock.calls[0][0]).toMatchObject({ companyId: 'company-1', userId: 'user-1' })
+
+    // Who struck a link to a file is read for the active company only.
+    labelsMock.mockResolvedValue(new Map([['user-2', 'Anna Ek']]))
+    const userLabels = buildMock.mock.calls[0][5] as (ids: string[]) => Promise<Map<string, string>>
+    await expect(userLabels(['user-2'])).resolves.toEqual(new Map([['user-2', 'Anna Ek']]))
+    expect(labelsMock).toHaveBeenCalledWith(mockSupabase, ['user-2'], 'company-1')
     expect(renderToBufferMock).toHaveBeenCalledTimes(1)
   })
 })

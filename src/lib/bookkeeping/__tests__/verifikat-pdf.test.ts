@@ -95,14 +95,31 @@ describe('buildVerifikatPdf', () => {
         { dimension_id: 'd6', code: 'P001', name: 'P001' },
       ],
       document_attachments: [
-        { file_name: 'kvitto.pdf', link_struck_at: null },
-        { file_name: 'fel-kvitto.pdf', link_struck_at: '2026-03-05T10:00:00Z' },
+        { file_name: 'kvitto.pdf', link_struck_at: null, link_struck_by: null, link_struck_reason: null },
+        {
+          file_name: 'fel-kvitto.pdf',
+          link_struck_at: '2026-03-05T10:00:00Z',
+          link_struck_by: 'user-2',
+          link_struck_reason: ' Fel kvitto ',
+        },
       ],
     })
     const rattelseLog: VerifikatPdfRattelseLogRow[] = [
       {
         rattelse_type: 'lines',
-        struck_lines: [{ account_number: '4010', debit_amount: 800, credit_amount: 0, line_description: null, sort_order: 0 }],
+        struck_lines: [
+          {
+            account_number: '4010',
+            debit_amount: 800,
+            credit_amount: 0,
+            line_description: null,
+            currency: 'EUR',
+            amount_in_currency: 72,
+            dimensions: { '1': 'KS01' },
+            sort_order: 0,
+          },
+        ],
+        added_lines: [{ account_number: '6110', debit_amount: 800, credit_amount: 0, line_description: 'Papper', sort_order: 0 }],
         actor_label: 'Anna Ek',
         created_at: '2026-03-05T09:00:00Z',
         source: 'user',
@@ -119,7 +136,8 @@ describe('buildVerifikatPdf', () => {
       },
     ]
 
-    const result = await buildVerifikatPdf(asClient(supabase), 'company-1', 'je-1', rattelseLog, NOW)
+    const userLabels = vi.fn().mockResolvedValue(new Map([['user-2', 'Bo Ek']]))
+    const result = await buildVerifikatPdf(asClient(supabase), 'company-1', 'je-1', rattelseLog, NOW, userLabels)
     if (!result.ok) throw new Error(result.code)
     const data = result.data
 
@@ -137,6 +155,9 @@ describe('buildVerifikatPdf', () => {
       ['1930', 'Företagskonto', false],
     ])
     expect(data.lines[0].struck).toEqual({ at: '2026-03-05T09:00:00Z', by: 'Anna Ek', imported: false })
+    // The struck line keeps its own currency and dimensions from the log.
+    expect(data.lines[0].foreign_amount).toBe('72,00 EUR')
+    expect(data.lines[0].dimensions).toBe('Kostnadsställe: Butik')
     expect(data.lines[1].dimensions).toBe('Kostnadsställe: Butik · Projekt: P001')
     expect(data.lines[1].text).toBe('Papper')
     expect(data.lines[3].foreign_amount).toMatch(/90,00 EUR$/)
@@ -144,12 +165,18 @@ describe('buildVerifikatPdf', () => {
     expect(data.totalCredit).toBe(1000)
 
     expect(data.documents).toEqual([
-      { fileName: 'kvitto.pdf', struck: false },
-      { fileName: 'fel-kvitto.pdf', struck: true },
+      { fileName: 'kvitto.pdf', struck: null },
+      { fileName: 'fel-kvitto.pdf', struck: { at: '2026-03-05T10:00:00Z', by: 'Bo Ek', reason: 'Fel kvitto' } },
     ])
+    expect(userLabels).toHaveBeenCalledWith(['user-2'])
     expect(data.references).toEqual(['Leverantörsfaktura F-88', 'Kundfaktura 1043', 'Lönekörning 2026-02'])
 
     expect(data.rattelser).toHaveLength(2)
+    expect(data.rattelser[0]).toMatchObject({
+      kind: 'lines',
+      struckLines: [{ account_number: '4010', debit: 800, credit: 0 }],
+      addedLines: [{ account_number: '6110', debit: 800, credit: 0 }],
+    })
     expect(data.rattelser[1]).toMatchObject({
       kind: 'metadata',
       description: { from: 'Inköp', to: 'Inköp kontorsmaterial' },
@@ -167,15 +194,38 @@ describe('buildVerifikatPdf', () => {
     const { supabase } = createPagedMockSupabase({
       journal_entries: [
         { ...ENTRY, status: 'reversed', reverses_id: 'je-5', correction_of_id: 'je-6', reversed_by_id: 'je-9' },
-        { id: 'je-5', voucher_series: 'A', voucher_number: 5 },
-        { id: 'je-6', voucher_series: 'A', voucher_number: 6 },
-        { id: 'je-9', voucher_series: 'A', voucher_number: 9 },
+        { id: 'je-5', voucher_series: 'A', voucher_number: 5, entry_date: '2025-11-02' },
+        { id: 'je-6', voucher_series: 'A', voucher_number: 6, entry_date: '2025-11-03' },
+        // The storno that reversed it also points back: named once.
+        { id: 'je-9', voucher_series: 'A', voucher_number: 9, entry_date: '2026-03-10', status: 'posted', reverses_id: 'je-1' },
       ],
     })
     const result = await buildVerifikatPdf(asClient(supabase), 'company-1', 'je-1', [], NOW)
     if (!result.ok) throw new Error(result.code)
     expect(result.data.status).toBe('reversed')
-    expect(result.data.links).toEqual(['Stornerar A5', 'Rättelse av A6', 'Stornerad genom A9'])
+    expect(result.data.links).toEqual([
+      'Stornerar A5 (2025-11-02)',
+      'Rättelse av A6 (2025-11-03)',
+      'Stornerad genom A9 (2026-03-10)',
+    ])
+  })
+
+  it('names a storno and a correction moved past a lock, which leave the original untouched', async () => {
+    const { supabase, findCalls } = createPagedMockSupabase({
+      journal_entries: [
+        ENTRY,
+        { id: 'je-20', voucher_series: 'A', voucher_number: 3, entry_date: '2027-01-10', status: 'posted', reverses_id: 'je-1', correction_of_id: null },
+        { id: 'je-21', voucher_series: 'A', voucher_number: 4, entry_date: '2027-01-10', status: 'posted', reverses_id: null, correction_of_id: 'je-1' },
+        // A storno cancelled when its posting failed is no hänvisning.
+        { id: 'je-22', voucher_series: 'A', voucher_number: 2, entry_date: '2027-01-09', status: 'cancelled', reverses_id: 'je-1', correction_of_id: null },
+      ],
+    })
+    const result = await buildVerifikatPdf(asClient(supabase), 'company-1', 'je-1', [], NOW)
+    if (!result.ok) throw new Error(result.code)
+    expect(result.data.status).toBe('posted')
+    expect(result.data.links).toEqual(['Stornerad genom A3 (2027-01-10)', 'Rättad genom A4 (2027-01-10)'])
+    expect(findCalls('journal_entries', 'or')).toContainEqual(['reverses_id.eq.je-1,correction_of_id.eq.je-1'])
+    expect(findCalls('journal_entries', 'eq').filter(([column]) => column === 'company_id')).toHaveLength(2)
   })
 
   it('says who struck a line in the source system for imported rättelse history', async () => {
@@ -198,7 +248,13 @@ describe('buildVerifikatPdf', () => {
     )
     if (!result.ok) throw new Error(result.code)
     expect(result.data.lines[0].struck).toEqual({ at: '2026-01-10T00:00:00Z', by: 'EK', imported: true })
-    expect(result.data.rattelser[0]).toMatchObject({ imported: true, by: 'EK', kind: 'lines' })
+    expect(result.data.rattelser[0]).toMatchObject({
+      imported: true,
+      by: 'EK',
+      kind: 'lines',
+      struckLines: [{ account_number: '3001', debit: 0, credit: 50 }],
+      addedLines: [],
+    })
     expect(result.data.totalCredit).toBe(0)
   })
 

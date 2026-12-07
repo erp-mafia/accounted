@@ -49,6 +49,13 @@ export interface VerifikatPdfLine {
   struck: VerifikatPdfStruck | null
 }
 
+/** A line as a rättelse struck or added it, for the history (the page's "1930 800,00 D"). */
+export interface VerifikatPdfRattelseLine {
+  account_number: string
+  debit: number
+  credit: number
+}
+
 export interface VerifikatPdfRattelse {
   at: string
   by: string | null
@@ -58,6 +65,16 @@ export interface VerifikatPdfRattelse {
   description: { from: string | null; to: string | null } | null
   /** Metadata rättelse: the date before and after, when it changed. */
   date: { from: string | null; to: string | null } | null
+  /** Lines rättelse: the lines it struck and the lines it added. */
+  struckLines: VerifikatPdfRattelseLine[]
+  addedLines: VerifikatPdfRattelseLine[]
+}
+
+/** A struck link to a file: when, by whom and why (the page's "Kopplingen ströks ..."). */
+export interface VerifikatPdfDocumentStrike {
+  at: string
+  by: string | null
+  reason: string | null
 }
 
 export interface VerifikatPdfData {
@@ -77,10 +94,14 @@ export interface VerifikatPdfData {
   totalDebit: number
   totalCredit: number
   /** Files attached to the verifikation, oldest first. */
-  documents: Array<{ fileName: string; struck: boolean }>
+  documents: Array<{ fileName: string; struck: VerifikatPdfDocumentStrike | null }>
   /** "Kundfaktura 1043", "Leverantörsfaktura F-88", "Lönekörning 2026-08". */
   references: string[]
-  /** "Stornerar A5", "Rättelse av A5", "Stornerad genom A9". */
+  /**
+   * "Stornerar A5 (2025-03-04)", "Rättelse av A5 (...)", "Stornerad genom A9
+   * (...)", "Rättad genom A10 (...)": the date tells two A5 of different years
+   * apart, since series numbers restart each year.
+   */
   links: string[]
   rattelser: VerifikatPdfRattelse[]
   /** ISO timestamp the document was produced. */
@@ -99,6 +120,7 @@ export interface VerifikatPdfRattelseLogRow {
   old_entry_date?: unknown
   new_entry_date?: unknown
   struck_lines?: unknown
+  added_lines?: unknown
   actor_label: string | null
   created_at?: unknown
   source?: unknown
@@ -131,12 +153,26 @@ interface LineRow {
   sort_order: number | null
 }
 
+/** A line as the rättelse log stores it (the whole journal_entry_lines row). */
 interface StruckSnapshot {
   account_number: string
   debit_amount: number | string | null
   credit_amount: number | string | null
   line_description: string | null
+  currency?: string | null
+  amount_in_currency?: number | string | null
+  dimensions?: Record<string, string> | null
   sort_order: number | null
+}
+
+interface LinkedEntryRow {
+  id: string
+  voucher_series: string | null
+  voucher_number: number | null
+  entry_date: string | null
+  status?: JournalEntryStatus
+  reverses_id?: string | null
+  correction_of_id?: string | null
 }
 
 const asText = (value: unknown): string | null => (typeof value === 'string' && value !== '' ? value : null)
@@ -157,6 +193,22 @@ function rattelseActor(row: VerifikatPdfRattelseLogRow): { by: string | null; im
   return { by: imported ? asText(row.external_signature) : row.actor_label, imported }
 }
 
+const snapshots = (value: unknown): StruckSnapshot[] => (Array.isArray(value) ? (value as StruckSnapshot[]) : [])
+
+const rattelseLines = (value: unknown): VerifikatPdfRattelseLine[] =>
+  snapshots(value).map((s) => ({
+    account_number: s.account_number,
+    debit: amount(s.debit_amount),
+    credit: amount(s.credit_amount),
+  }))
+
+/** "A5 (2025-03-04)". */
+const linkedVoucher = (row: LinkedEntryRow): string =>
+  row.entry_date ? `${formatVoucher(row)} (${row.entry_date})` : formatVoucher(row)
+
+/** Reads the labels of the given users; best-effort, as on the page. */
+export type VerifikatPdfUserLabels = (userIds: string[]) => Promise<Map<string, string>>
+
 /**
  * Everything the PDF of one verifikation prints. `rattelseLog` is the entry's
  * log as getJournalEntryRattelseLog answers it (newest first, actor labels
@@ -169,6 +221,7 @@ export async function buildVerifikatPdf(
   entryId: string,
   rattelseLog: readonly VerifikatPdfRattelseLogRow[],
   now: Date = new Date(),
+  userLabels: VerifikatPdfUserLabels = async () => new Map(),
 ): Promise<VerifikatPdfResult> {
   const { data: entryData, error: entryError } = await supabase
     .from('journal_entries')
@@ -198,13 +251,22 @@ export async function buildVerifikatPdf(
   const struckRows = rattelseLog
     .filter((row) => row.rattelse_type === 'lines')
     .flatMap((row) => {
-      const snapshots = Array.isArray(row.struck_lines) ? (row.struck_lines as StruckSnapshot[]) : []
       const struck: VerifikatPdfStruck = { at: String(row.created_at ?? ''), ...rattelseActor(row) }
-      return snapshots.map((s) => ({ snapshot: s, struck }))
+      // The log keeps the whole row: the struck line prints with its own
+      // currency and dimensions, as on the page.
+      return snapshots(row.struck_lines).map((s) => ({
+        row: {
+          ...s,
+          currency: s.currency ?? null,
+          amount_in_currency: s.amount_in_currency ?? null,
+          dimensions: s.dimensions ?? null,
+        } satisfies LineRow,
+        struck,
+      }))
     })
 
   const accountNumbers = [
-    ...new Set([...lineRows.map((l) => l.account_number), ...struckRows.map((s) => s.snapshot.account_number)]),
+    ...new Set([...lineRows.map((l) => l.account_number), ...struckRows.map((s) => s.row.account_number)]),
   ]
   // An opening balance verifikat can name a few hundred accounts: read in slices.
   const accounts = await readInSlices<{ account_number: string; account_name: string }>(accountNumbers, (slice) =>
@@ -217,16 +279,16 @@ export async function buildVerifikatPdf(
   if (accounts.error) throw accounts.error
   const accountNames = new Map(accounts.data.map((a) => [a.account_number, a.account_name]))
 
-  const dimensionText = await dimensionTextReader(supabase, companyId, lineRows)
+  const dimensionText = await dimensionTextReader(supabase, companyId, [...lineRows, ...struckRows.map((s) => s.row)])
 
   // Live and struck lines interleaved by original position; on a tie the
   // struck original sits above its replacement, as on the verifikat page.
   const ordered = [
     ...lineRows.map((l) => ({ order: l.sort_order ?? 0, struckFirst: 1, line: toLine(l, null) })),
-    ...struckRows.map(({ snapshot, struck }) => ({
-      order: snapshot.sort_order ?? 0,
+    ...struckRows.map(({ row, struck }) => ({
+      order: row.sort_order ?? 0,
       struckFirst: 0,
-      line: toLine({ ...snapshot, currency: null, amount_in_currency: null, dimensions: null }, struck),
+      line: toLine(row, struck),
     })),
   ].sort((a, b) => a.order - b.order || a.struckFirst - b.struckFirst)
 
@@ -248,12 +310,29 @@ export async function buildVerifikatPdf(
 
   const { data: documentRows, error: documentsError } = await supabase
     .from('document_attachments')
-    .select('file_name, link_struck_at')
+    .select('file_name, link_struck_at, link_struck_by, link_struck_reason')
     .eq('company_id', companyId)
     .eq('journal_entry_id', entryId)
     .eq('is_current_version', true)
     .order('created_at', { ascending: true })
   if (documentsError) throw documentsError
+  const documents = (documentRows ?? []) as Array<{
+    file_name: string
+    link_struck_at: string | null
+    link_struck_by: string | null
+    link_struck_reason: string | null
+  }>
+  // Who struck a link: the person this company's own row names. Best-effort,
+  // as on the page: the strike still prints with its date and reason.
+  const strikerIds = [...new Set(documents.map((d) => d.link_struck_by).filter((v): v is string => !!v))]
+  let strikerLabels = new Map<string, string>()
+  if (strikerIds.length > 0) {
+    try {
+      strikerLabels = await userLabels(strikerIds)
+    } catch {
+      strikerLabels = new Map()
+    }
+  }
 
   const references = await getJournalEntryUnderlagReferences(supabase, companyId, entryId)
 
@@ -262,14 +341,28 @@ export async function buildVerifikatPdf(
   if (linkIds.length > 0) {
     const { data: linked, error: linkedError } = await supabase
       .from('journal_entries')
-      .select('id, voucher_series, voucher_number')
+      .select('id, voucher_series, voucher_number, entry_date')
       .eq('company_id', companyId)
       .in('id', linkIds)
     if (linkedError) throw linkedError
-    for (const row of (linked ?? []) as Array<{ id: string; voucher_series: string | null; voucher_number: number | null }>) {
-      linkVouchers.set(row.id, formatVoucher(row))
+    for (const row of (linked ?? []) as LinkedEntryRow[]) {
+      linkVouchers.set(row.id, linkedVoucher(row))
     }
   }
+  // The verifikat that point at this one. A storno moved past a lock writes
+  // nothing to the original (storno-service), so its storno and correction
+  // are found only this way, as the page's correction chain finds them.
+  const { data: referencingRows, error: referencingError } = await supabase
+    .from('journal_entries')
+    .select('id, voucher_series, voucher_number, entry_date, status, reverses_id, correction_of_id')
+    .eq('company_id', companyId)
+    .in('status', ['posted', 'reversed'])
+    .or(`reverses_id.eq.${entry.id},correction_of_id.eq.${entry.id}`)
+    .order('voucher_number', { ascending: true })
+  if (referencingError) throw referencingError
+  const referencing = ((referencingRows ?? []) as LinkedEntryRow[]).filter(
+    (row) => row.id !== entry.id && (row.status === 'posted' || row.status === 'reversed'),
+  )
   const links = [
     entry.reverses_id && linkVouchers.has(entry.reverses_id) ? `Stornerar ${linkVouchers.get(entry.reverses_id)}` : null,
     entry.correction_of_id && linkVouchers.has(entry.correction_of_id)
@@ -278,6 +371,10 @@ export async function buildVerifikatPdf(
     entry.reversed_by_id && linkVouchers.has(entry.reversed_by_id)
       ? `Stornerad genom ${linkVouchers.get(entry.reversed_by_id)}`
       : null,
+    ...referencing
+      .filter((row) => row.reverses_id === entry.id && row.id !== entry.reversed_by_id)
+      .map((row) => `Stornerad genom ${linkedVoucher(row)}`),
+    ...referencing.filter((row) => row.correction_of_id === entry.id).map((row) => `Rättad genom ${linkedVoucher(row)}`),
   ].filter((v): v is string => v !== null)
 
   const rattelser: VerifikatPdfRattelse[] = rattelseLog.map((row) => {
@@ -292,6 +389,8 @@ export async function buildVerifikatPdf(
       kind: metadata ? 'metadata' : 'lines',
       description: metadata && oldDescription !== newDescription ? { from: oldDescription, to: newDescription } : null,
       date: metadata && oldDate !== newDate ? { from: oldDate, to: newDate } : null,
+      struckLines: metadata ? [] : rattelseLines(row.struck_lines),
+      addedLines: metadata ? [] : rattelseLines(row.added_lines),
     }
   })
 
@@ -315,9 +414,15 @@ export async function buildVerifikatPdf(
       lines,
       totalDebit: roundOre(live.reduce((sum, l) => sum + l.debit, 0)),
       totalCredit: roundOre(live.reduce((sum, l) => sum + l.credit, 0)),
-      documents: ((documentRows ?? []) as Array<{ file_name: string; link_struck_at: string | null }>).map((d) => ({
+      documents: documents.map((d) => ({
         fileName: d.file_name,
-        struck: !!d.link_struck_at,
+        struck: d.link_struck_at
+          ? {
+              at: d.link_struck_at,
+              by: d.link_struck_by ? (strikerLabels.get(d.link_struck_by) ?? null) : null,
+              reason: asText(d.link_struck_reason?.trim()),
+            }
+          : null,
       })),
       references: references.map(referenceLabel),
       links,

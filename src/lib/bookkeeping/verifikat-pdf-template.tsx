@@ -1,16 +1,23 @@
 import { Document, Page, Text, View, StyleSheet } from '@react-pdf/renderer'
 import { ledgerTableStyles } from '@/lib/pdf/ledger-table-styles'
-import { pdfAmount } from '@/lib/pdf/number-text'
+import { pdfAmount, pdfTextDeep } from '@/lib/pdf/number-text'
 import { formatOrgNumberDisplay } from '@/lib/invariants/org-number'
 import { getBranding } from '@/lib/branding/service'
 import { todayIsoStockholm } from '@/lib/dates/iso'
-import type { VerifikatPdfData, VerifikatPdfStruck } from '@/lib/bookkeeping/verifikat-pdf'
+import type {
+  VerifikatPdfData,
+  VerifikatPdfDocumentStrike,
+  VerifikatPdfRattelseLine,
+  VerifikatPdfStruck,
+} from '@/lib/bookkeeping/verifikat-pdf'
 
 /**
  * One verifikation as a PDF, built by buildVerifikatPdf. Swedish in both
  * locales, like the verifikat page itself. Built-in Helvetica, like the
  * lönesammanställning: no font files to load for a one-page document, so the
- * text keeps to its character set (no arrows).
+ * text keeps to its character set (no arrows). Every text goes through
+ * pdfTextDeep first: a negative foreign amount or a typed minus is written
+ * with U+2212, which Helvetica has no glyph for (issue #1982).
  */
 
 const styles = StyleSheet.create({
@@ -115,6 +122,15 @@ function struckText(s: VerifikatPdfStruck): string {
   return s.by ? `Struken ${day(s.at)} av ${s.by}` : `Struken ${day(s.at)}`
 }
 
+function strikeText(s: VerifikatPdfDocumentStrike): string {
+  return `Kopplingen ströks ${day(s.at)}${s.by ? ` av ${s.by}` : ''}${s.reason ? `: ${s.reason}` : ''}.`
+}
+
+/** "4010 800,00 D", as the page's Rättelsehistorik lists a line. */
+function rattelseLineText(l: VerifikatPdfRattelseLine): string {
+  return l.debit > 0 ? `${l.account_number} ${pdfAmount(l.debit)} D` : `${l.account_number} ${pdfAmount(l.credit)} K`
+}
+
 function Fact({ label, value }: { label: string; value: string }) {
   return (
     <View style={styles.factRow}>
@@ -124,7 +140,8 @@ function Fact({ label, value }: { label: string; value: string }) {
   )
 }
 
-export function VerifikatPDF({ data }: { data: VerifikatPdfData }) {
+export function VerifikatPDF({ data: input }: { data: VerifikatPdfData }) {
+  const data = pdfTextDeep(input)
   const status = STATUS_LABEL[data.status]
   const appName = getBranding().appName
 
@@ -193,17 +210,26 @@ export function VerifikatPDF({ data }: { data: VerifikatPdfData }) {
           </View>
         </View>
 
-        <View style={styles.section} wrap={false}>
-          <Text style={styles.sectionTitle}>Underlag</Text>
+        {/* Not wrap={false}: a verifikat matched against hundreds of
+            invoices lists more than a page holds, and react-pdf cuts an
+            unbreakable block taller than a page. The title keeps its first
+            item with it. */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle} minPresenceAhead={30}>
+            Underlag
+          </Text>
           {data.documents.length === 0 && data.references.length === 0 ? (
             <Text style={styles.listItem}>Inget underlag kopplat.</Text>
           ) : (
             <>
               {data.documents.map((d, i) => (
-                <Text key={`d${i}`} style={[styles.listItem, d.struck ? styles.struck : {}]}>
-                  {d.fileName}
-                  {d.struck ? ' (struken)' : ''}
-                </Text>
+                <View key={`d${i}`} style={styles.listItem} wrap={false}>
+                  <Text style={d.struck ? styles.struck : {}}>
+                    {d.fileName}
+                    {d.struck ? ' (struken)' : ''}
+                  </Text>
+                  {d.struck && <Text style={styles.note}>{strikeText(d.struck)}</Text>}
+                </View>
               ))}
               {data.references.map((r) => (
                 <Text key={r} style={styles.listItem}>
@@ -224,7 +250,11 @@ export function VerifikatPDF({ data }: { data: VerifikatPdfData }) {
                     ? `Från källsystemet (SIE)${r.by ? `, signatur ${r.by}` : ''}`
                     : `${day(r.at)}${r.by ? `, ${r.by}` : ''}`}
                   {': '}
-                  {r.kind === 'metadata' ? 'text/datum rättat' : 'rader strukna och ersatta'}
+                  {r.kind === 'metadata'
+                    ? 'text/datum rättat'
+                    : r.addedLines.length > 0 || r.imported
+                      ? 'rader strukna och ersatta'
+                      : 'rader strukna'}
                 </Text>
                 {r.description && (
                   <Text style={styles.note}>
@@ -236,6 +266,16 @@ export function VerifikatPDF({ data }: { data: VerifikatPdfData }) {
                     Datum ändrat från {r.date.from ?? ''} till {r.date.to ?? ''}
                   </Text>
                 )}
+                {r.struckLines.map((l, j) => (
+                  <Text key={`s${j}`} style={styles.note}>
+                    Struken: {rattelseLineText(l)}
+                  </Text>
+                ))}
+                {r.addedLines.map((l, j) => (
+                  <Text key={`a${j}`} style={styles.note}>
+                    Ny: {rattelseLineText(l)}
+                  </Text>
+                ))}
               </View>
             ))}
           </View>
