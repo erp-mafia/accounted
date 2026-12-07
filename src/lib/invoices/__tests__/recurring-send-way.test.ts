@@ -158,6 +158,37 @@ describe('sendRecurringInvoiceByWay: a refused verifikat', () => {
       warning: expect.stringContaining('kunde inte bokföras'),
     })
   })
+
+  // The issue step refuses an invoice date no open fiscal year covers under
+  // its own codes, with the date in its sentence: a refused verifikat, the
+  // draft untouched, as the e-post send says it.
+  it('says the issue step\'s sentence when no fiscal year covers the invoice date', async () => {
+    const dated =
+      'Det finns inget räkenskapsår som täcker fakturadatumet 2027-01-07. Skapa räkenskapsåret under Inställningar → Bokföring → Räkenskapsår, eller ändra fakturadatumet.'
+    mockSendToMailbox.mockResolvedValue({
+      ok: false,
+      code: 'INVOICE_BOOK_NO_FISCAL_PERIOD',
+      details: { invoiceDate: '2027-01-07' },
+      messageSv: dated,
+      messageEn: 'No fiscal year covers the invoice date 2027-01-07.',
+    })
+    await expect(sendRecurringInvoiceByWay(ctx, 'inv-1', 'kivra')).resolves.toEqual({
+      kind: 'failed',
+      warning: `${STOPPED} ${dated} ${FIX}`,
+    })
+  })
+
+  it('says the lock, never its machine reason, when the invoice date is in a closed year', async () => {
+    mockSendViaPeppol.mockResolvedValue({
+      ok: false,
+      code: 'PERIOD_LOCKED',
+      details: { reason: 'period_is_closed', fiscal_period_id: 'fp-2025', invoice_date: '2025-12-20' },
+    })
+    await expect(sendRecurringInvoiceByWay(ctx, 'inv-1', 'peppol')).resolves.toEqual({
+      kind: 'failed',
+      warning: `${STOPPED} Bokföringen är låst för denna period. ${FIX}`,
+    })
+  })
 })
 
 describe('sendRecurringInvoiceByWay: e-faktura', () => {
