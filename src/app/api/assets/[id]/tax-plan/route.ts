@@ -7,9 +7,9 @@ import { TaxPlanSchema, setAssetTaxPlan } from '@/lib/bokslut/assets/building-ta
 type Params = { params: Promise<{ id: string }> }
 
 /**
- * State the tax depreciation plan of a building or markanläggning (IL 19
- * kap. 5-5 a §§, 20 kap. 5 §): the percentage a year, the day it starts and
- * the primäravdrag. It drives INK2S 4.9 and the K3 deferred tax; a null rate
+ * State the tax depreciation plan of a building, a förbättringsutgift på
+ * annans fastighet or a markanläggning (IL 19 kap. 5-5 a §§ and 26 §, 20
+ * kap. 5 §): the percentage a year, the day it starts and the primäravdrag. It drives INK2S 4.9 and the K3 deferred tax; a null rate
  * clears it.
  */
 export const PUT = withRouteContext<Params>(
