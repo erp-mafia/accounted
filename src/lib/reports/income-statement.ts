@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { generateTrialBalance } from './trial-balance'
+import type { DimensionSelection } from './dimension-filter'
 import { roundOre } from '@/lib/money'
 import { isAretsResultatAccount } from '@/lib/bookkeeping/bas-data/result-accounts'
 import type { IncomeStatementReport, IncomeStatementSection, TrialBalanceRow } from '@/types'
@@ -31,8 +32,8 @@ export async function generateIncomeStatement(
   options?: {
     fromDate?: string
     toDate?: string
-    /** SIE dim → code filter ({"6":"P001"}). P&L-safe: see trial-balance.ts. */
-    dimensions?: Record<string, string>
+    /** SIE dim → code filter ({"6":"P001"}, or several codes summed). P&L-safe: see trial-balance.ts. */
+    dimensions?: DimensionSelection
   }
 ): Promise<IncomeStatementReport> {
   // Exclude year-end closing entries: after closing, P&L accounts (3-8) are

@@ -18,6 +18,12 @@ import { companyMembersChain, createPagedMockSupabase, manyRows } from '@/tests/
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { NOT_STRUCTURED_MIME_FILTER, STRUCTURED_MIME_TYPES } from '@/lib/documents/read/types'
 
+// The aktiebok's fåmansföretag reading has its own tests (profile-knowledge); here every register is empty.
+vi.mock('@/lib/bolaget/capital/famans', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bolaget/capital/famans')>()),
+  aktiebokSuggestsFamansforetag: vi.fn(async () => false),
+}))
+
 vi.mock('@/lib/supabase/server', () => ({
   createClient: vi.fn(),
   createServiceClient: vi.fn(),

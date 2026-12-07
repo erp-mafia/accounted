@@ -42,6 +42,8 @@ export interface RecurringRunOptions {
   now: Date
   /** The route-level sandbox flag (ASVS V2.3), passed on to the service. */
   suppressAutoSend: boolean
+  /** The service-role client an automatic send as e-faktura or to Kivra or Billo needs, passed on to the service. */
+  service?: SupabaseClient
   /**
    * Written with the record. Absent, the record leaves next_run_date as it
    * is. Past the schedule's end_date (runDateAfterEnd), the run pauses the
@@ -73,7 +75,7 @@ export async function runRecurringSchedule(
   schedule: RecurringInvoiceSchedule & { items: RecurringInvoiceScheduleItem[] },
   options: RecurringRunOptions,
 ): Promise<RecurringRunOutcome> {
-  const { now, suppressAutoSend, nextRunDate, givenBackWarning, log } = options
+  const { now, suppressAutoSend, service, nextRunDate, givenBackWarning, log } = options
   const day = getStockholmDateHour(now).date
 
   // Atomic claim (claimRecurringScheduleRun): of two runs that read the same
@@ -203,6 +205,7 @@ export async function runRecurringSchedule(
   try {
     result = await executeRecurringSchedule(supabase, schedule, now, {
       suppressAutoSend,
+      service,
       onInvoiceCreated: recordInvoice,
     })
   } catch (err) {

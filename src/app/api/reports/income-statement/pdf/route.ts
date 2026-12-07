@@ -4,7 +4,7 @@ import { buildIncomeStatementPdfModel } from '@/lib/reports/financial-statement-
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { parseReportDateRange } from '@/lib/reports/date-range'
 import type { CompanySettings } from '@/types'
-import { parseDimensionFilterParams, dimensionFilterDisclosure, dimensionFilterFileSuffix } from '@/lib/reports/dimension-filter'
+import { parseDimensionSelectionParams, dimensionFilterDisclosure, dimensionFilterFileSuffix } from '@/lib/reports/dimension-filter'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { fileResponse } from '@/lib/api/file-response'
 
@@ -50,7 +50,7 @@ export const GET = withRouteContext('report.income_statement.pdf', async (reques
   const effectiveStart = range.fromDate ?? period.period_start
   const effectiveEnd = range.toDate ?? period.period_end
 
-  const dimFilter = parseDimensionFilterParams(searchParams)
+  const dimFilter = parseDimensionSelectionParams(searchParams)
   if (!dimFilter.ok) {
     return NextResponse.json({ error: dimFilter.error }, { status: 400 })
   }

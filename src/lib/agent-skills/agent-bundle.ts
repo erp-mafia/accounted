@@ -7,6 +7,7 @@ import { toSummary } from './atoms'
 import { workflowSkills } from './workflows'
 import { kvittojaktenSkills } from './workflows/kvittojakten'
 import { loadCompanySkillRows, ownSkill } from './company-skills'
+import { loadProfileKnowledge } from './profile-knowledge'
 import type { Skill } from './types'
 import { buildArkivMap, type ArkivMap } from '@/lib/arkiv/map'
 import { loadRememberedFacts, type RememberedFact } from '@/lib/agent-context/remembered-facts'
@@ -158,9 +159,8 @@ async function loadOwnKnowledge(supabase: SupabaseClient, companyId: string, ids
 }
 
 async function loadProfileAtoms(supabase: SupabaseClient, companyId: string): Promise<string[]> {
-  const { data, error } = await supabase.from('agent_profiles').select('vertical_atoms, modifier_atoms').eq('company_id', companyId).maybeSingle()
-  if (error) throw error
-  return [...(data?.vertical_atoms ?? []), ...(data?.modifier_atoms ?? [])]
+  const profile = await loadProfileKnowledge(supabase, companyId)
+  return [...profile.vertical_atoms, ...profile.modifier_atoms]
 }
 
 interface SectionRow extends AtomRow { areas: Area[] }

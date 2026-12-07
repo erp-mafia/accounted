@@ -699,7 +699,8 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     summary: 'The in-product AI assistant: chat, categorization reads, the ledger context it reasons over and its skills.',
     dependsOn: [],
     layer: 'surface',
-    uses: ['bank-feed', 'deadlines', 'inbox', 'transactions'],
+    // capital: the aktiebok's fåmansföretag reading turns the Fåmansbolag knowledge on (agent-skills/profile-knowledge).
+    uses: ['bank-feed', 'capital', 'deadlines', 'inbox', 'transactions'],
     libFolders: ['agent', 'agent-context', 'agent-panel', 'agent-skills', 'ai-handoff', 'context-graph'],
     operationPrefixes: [],
     v1Segments: [],
@@ -715,7 +716,9 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     dependsOn: [],
     layer: 'surface',
     // supplier-invoices: the client list's Väntar på kund and Redo att betala read its attest queues (crm#1569).
-    uses: ['bank-feed', 'deadlines', 'supplier-invoices'],
+    // invoicing: the client list sorts by the byrå's customer number with the customer register's
+    // Kundnr collation (lib/customers/sort.ts). Code only: a pure compare, no invoicing data.
+    uses: ['bank-feed', 'deadlines', 'invoicing', 'supplier-invoices'],
     // byra-billing: the firm chooses which clients keep full access and who pays.
     libFolders: ['byra', 'byra-billing', 'clients', 'portfolio'],
     // The firm's recurring tasks for agents (#4166): the writes per client, the week across them.

@@ -65,7 +65,7 @@ export function reportQuery(
   if (range?.toDate) params.set('to_date', range.toDate)
   if (dimensionFilter) {
     params.set('dim_no', dimensionFilter.dimNo)
-    params.set('dim_code', dimensionFilter.code)
+    for (const code of dimensionFilter.codes) params.append('dim_code', code)
   }
   return params.toString()
 }

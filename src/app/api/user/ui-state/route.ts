@@ -8,6 +8,7 @@ import { START_PAGE_IDS } from '@/lib/company/start-page'
 import { DOCUMENT_SPLIT_MAX, DOCUMENT_SPLIT_MIN } from '@/lib/documents/viewer/split'
 import { BOOKS_MOVE_STEPS } from '@/lib/onboarding-books/move-stop'
 import { MIGRATION_PROVIDER_IDS } from '@/lib/providers/catalog'
+import { CLIENT_SORTS } from '@/lib/clients/aggregate'
 import { toError } from '@/lib/errors/to-error'
 import { createLogger } from '@/lib/logger'
 
@@ -130,6 +131,9 @@ const BodySchema = z
     // (lib/documents/viewer/split.ts). Plain top-level value, replaced by
     // the spread; null goes back to the automatic layout.
     document_split: z.number().min(DOCUMENT_SPLIT_MIN).max(DOCUMENT_SPLIT_MAX).nullable().optional(),
+    // The client list's order (Klienter, lib/clients/aggregate.ts). Plain
+    // top-level value, replaced by the spread.
+    client_sort: z.enum(CLIENT_SORTS).optional(),
   })
   .strict()
 

@@ -1213,7 +1213,7 @@ export function createArkivTools(deps: Deps): McpTool[] {
         properties: {
           type: {
             type: 'string',
-            description: 'A doc_type (receipt, supplier_invoice, agreement.loan...) or a folder: agreements, authority, corporate, receipts, supplier_invoices, customer_invoices, bank_statements, other, untyped.',
+            description: 'A doc_type (receipt, supplier_invoice, agreement.loan...) or a folder: agreements, authority, corporate, receipts, supplier_invoices, customer_invoices, bank_statements, payroll, other, untyped.',
           },
           uploaded_from: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$', description: 'Uploaded on or after this date.' },
           uploaded_to: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$', description: 'Uploaded on or before this date.' },

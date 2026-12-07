@@ -2,6 +2,8 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { hasEnded, todayIsoStockholm } from '@/lib/dates/iso'
 import { firstDayOf, fiscalYearMonths, lastDayOf } from '@/lib/budgets/months'
 import { fetchTrialBalanceChart, fetchYearEndEntryIds } from './trial-balance'
+import { dimensionFilterBags, type DimensionSelection } from './dimension-filter'
+import { mapWithConcurrency } from '@/lib/concurrency'
 import {
   alignedResultatrapportWindows,
   resultatrapportRows,
@@ -180,8 +182,8 @@ export async function generateResultatrapportMonths(
   companyId: string,
   fiscalPeriodId: string,
   options?: {
-    /** SIE dim → code filter ({"6":"P001"}), as on the resultatrapport. */
-    dimensions?: Record<string, string>
+    /** SIE dim → code filter ({"6":"P001"}, or several codes summed), as on the resultatrapport. */
+    dimensions?: DimensionSelection
     /** YYYY-MM-DD; today in Sweden by default. */
     today?: string
   },
@@ -207,10 +209,15 @@ export async function generateResultatrapportMonths(
       chart,
     })
 
+  // Several codes are read one code at a time in every window
+  // (generateTrialBalance), so the months then take turns, a few at once,
+  // instead of all reading together.
+  const severalCodes = dimensionFilterBags(options?.dimensions).length > 1
+  const monthRowsFor = (m: { start: string; end: string }) => rowsFor({ fromDate: m.start, toDate: m.end })
   const [yearRows, leftOutEntryIds, monthRows] = await Promise.all([
     rowsFor(),
     fetchYearEndEntryIds(supabase, companyId, fiscalPeriodId),
-    Promise.all(months.map((m) => rowsFor({ fromDate: m.start, toDate: m.end }))),
+    severalCodes ? mapWithConcurrency(months, 3, monthRowsFor) : Promise.all(months.map(monthRowsFor)),
   ])
 
   return assembleResultatrapportMonths({

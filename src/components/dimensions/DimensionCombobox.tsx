@@ -30,6 +30,12 @@ interface DimensionComboboxBaseProps {
    * report filter only reads the registry, so it passes false.
    */
   allowCreate?: boolean
+  /**
+   * Empty the field after a pick instead of showing the picked code: a
+   * picker that adds values to a list elsewhere (the report filter's chips)
+   * passes `value={null}` and this.
+   */
+  clearOnSelect?: boolean
 }
 
 /**
@@ -65,6 +71,7 @@ export default function DimensionCombobox({
   includeArchived = false,
   archivedLabel,
   allowCreate = true,
+  clearOnSelect = false,
   value,
   onChange,
   disabled,
@@ -149,10 +156,10 @@ export default function DimensionCombobox({
   const selectValue = useCallback(
     (code: string) => {
       onChange(code)
-      setSearch(code)
+      setSearch(clearOnSelect ? '' : code)
       setIsOpen(false)
     },
-    [onChange],
+    [onChange, clearOnSelect],
   )
 
   const createValue = useCallback(

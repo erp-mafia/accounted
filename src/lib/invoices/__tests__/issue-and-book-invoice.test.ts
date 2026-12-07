@@ -65,6 +65,7 @@ import {
   lacksMomsRuta,
   markInvoiceSentAndBook,
 } from '../issue-and-book-invoice'
+import { noFiscalYearMessages } from '../no-fiscal-year-messages'
 import { AccountsNotInChartError } from '@/lib/bookkeeping/errors'
 import { InvoicePDF } from '@/lib/invoices/pdf-template'
 import type { CompanySettings, VatTreatment } from '@/types'
@@ -870,6 +871,129 @@ describe('markInvoiceSentAndBook', () => {
     // Refused before the status flip: the draft is untouched.
     expect(findCalls('invoices', 'update')).toEqual([])
     expect(mockCreateInvoiceJournalEntry).not.toHaveBeenCalled()
+  })
+})
+
+// An invoice dated after the company's last fiscal year (dated in 2027 with
+// years up to 2026) has no open period for its verifikat: the generator
+// answers null. That is the person's to fix, so the issue says so, by the
+// date, instead of a 500 that names no cause.
+describe('an invoice date without an open fiscal period', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    reset()
+    eventBus.clear()
+    mockEnsureInvoiceNumber.mockResolvedValue(undefined)
+    mockCreateInvoiceJournalEntry.mockResolvedValue(null)
+  })
+
+  const nextYear = () => makeDraft({ invoice_date: '2027-01-07' })
+
+  it('refuses with INVOICE_BOOK_NO_FISCAL_PERIOD when no fiscal year covers the date, and the invoice stays a draft', async () => {
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // restore to draft
+    enqueue({ data: { bookkeeping_locked_through: null }, error: null }) // company lock date
+    enqueue({ data: null, error: null }) // no fiscal period covers 2027-01-07
+
+    const result = await issue(nextYear())
+
+    expect(result).toEqual({
+      ok: false,
+      errorCode: 'INVOICE_BOOK_NO_FISCAL_PERIOD',
+      details: { invoiceDate: '2027-01-07' },
+      messageSv:
+        'Det finns inget räkenskapsår som täcker fakturadatumet 2027-01-07. Skapa räkenskapsåret under Inställningar → Bokföring → Räkenskapsår, eller ändra fakturadatumet.',
+      messageEn:
+        'No fiscal year covers the invoice date 2027-01-07. Create the fiscal year under Settings → Bookkeeping → Fiscal years, or change the invoice date.',
+    })
+    // The flip and its undo: nothing is issued, booked or delivered.
+    expect(findCalls('invoices', 'update')).toEqual([[{ status: 'sent' }], [{ status: 'draft' }]])
+    // The period is read for the invoice date, not today.
+    expect(findCalls('fiscal_periods', 'lte')).toEqual([['period_start', '2027-01-07']])
+    expect(mockUploadDocument).not.toHaveBeenCalled()
+    expect(mockRecordManualInvoiceDelivery).not.toHaveBeenCalled()
+  })
+
+  it('answers a date in a closed year with PERIOD_LOCKED, as the Bokför step does', async () => {
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // restore to draft
+    enqueue({ data: { bookkeeping_locked_through: null }, error: null })
+    enqueue({ data: { id: 'fp-2025', is_closed: true, locked_at: '2026-02-01T00:00:00Z' }, error: null })
+
+    const result = await issue(makeDraft({ invoice_date: '2025-12-20' }))
+
+    expect(result).toEqual({
+      ok: false,
+      errorCode: 'PERIOD_LOCKED',
+      details: { reason: 'period_is_closed', fiscal_period_id: 'fp-2025', invoice_date: '2025-12-20' },
+    })
+    expect(findCalls('invoices', 'update')).toEqual([[{ status: 'sent' }], [{ status: 'draft' }]])
+  })
+
+  it('keeps INVOICE_MARK_SENT_BOOK_FAILED when the draft could not be put back: it is no draft to fix', async () => {
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip
+    enqueue({ data: null, error: { message: 'connection reset' } }) // restore to draft fails
+
+    const result = await issue(nextYear())
+
+    expect(result).toEqual({
+      ok: false,
+      errorCode: 'INVOICE_MARK_SENT_BOOK_FAILED',
+      reason: 'Ingen öppen bokföringsperiod hittades för fakturans datum.',
+    })
+    // No period was read for a refusal it would not give.
+    expect(findCalls('fiscal_periods', 'select')).toEqual([])
+  })
+
+  it('keeps INVOICE_MARK_SENT_BOOK_FAILED when the periods cannot be read', async () => {
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // restore to draft
+    enqueue({ data: null, error: { message: 'connection reset' } }) // company lock date unreadable
+
+    const result = await issue(nextYear())
+
+    expect(result).toEqual({
+      ok: false,
+      errorCode: 'INVOICE_MARK_SENT_BOOK_FAILED',
+      reason: 'Ingen öppen bokföringsperiod hittades för fakturans datum.',
+    })
+  })
+
+  it('offers another date only for a draft: an issued invoice keeps its date', () => {
+    expect(noFiscalYearMessages('2027-01-07', true)).toEqual({
+      messageSv:
+        'Det finns inget räkenskapsår som täcker fakturadatumet 2027-01-07. Skapa räkenskapsåret under Inställningar → Bokföring → Räkenskapsår, eller ändra fakturadatumet.',
+      messageEn:
+        'No fiscal year covers the invoice date 2027-01-07. Create the fiscal year under Settings → Bookkeeping → Fiscal years, or change the invoice date.',
+    })
+    expect(noFiscalYearMessages('2027-01-07', false)).toEqual({
+      messageSv:
+        'Det finns inget räkenskapsår som täcker fakturadatumet 2027-01-07. Skapa räkenskapsåret under Inställningar → Bokföring → Räkenskapsår och försök igen.',
+      messageEn:
+        'No fiscal year covers the invoice date 2027-01-07. Create the fiscal year under Settings → Bookkeeping → Fiscal years and try again.',
+    })
+  })
+
+  it('gives every door of the issue step the same refusal (markInvoiceSentAndBook)', async () => {
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // restore to draft
+
+    const result = await markInvoiceSentAndBook({
+      supabase: mockSupabase as never,
+      companyId: 'company-1',
+      userId: 'user-1',
+      invoice: nextYear() as never,
+      settings,
+      log,
+    })
+
+    expect(result).toMatchObject({
+      ok: false,
+      errorCode: 'INVOICE_BOOK_NO_FISCAL_PERIOD',
+      details: { invoiceDate: '2027-01-07' },
+      messageSv: expect.stringContaining('2027-01-07'),
+      messageEn: expect.stringContaining('2027-01-07'),
+    })
   })
 })
 

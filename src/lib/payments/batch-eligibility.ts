@@ -53,8 +53,8 @@ export type BatchExclusionReason =
   | 'foreign_currency'
   | 'payee_missing'
   | 'payee_invalid'
-  // No valid OCR and no supplier invoice number: the payment would reach the
-  // supplier with nothing to match it by (resolvePaymentReference).
+  // No payment reference and no supplier invoice number: the payment would
+  // reach the supplier with nothing to match it by (resolvePaymentReference).
   | 'reference_missing'
   // The attest policy requires attest for the invoice and it has not been given.
   | 'attest_required'

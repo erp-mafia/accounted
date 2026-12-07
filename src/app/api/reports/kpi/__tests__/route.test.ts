@@ -28,6 +28,9 @@ vi.mock('@/lib/reports/trial-balance', async (importOriginal) => ({
 vi.mock('@/lib/reports/ar-ledger', () => ({
   generateARLedger: vi.fn(),
 }))
+vi.mock('@/lib/reports/supplier-ledger', () => ({
+  generateSupplierLedger: vi.fn(),
+}))
 vi.mock('@/lib/reports/income-statement', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/reports/income-statement')>()
   return { ...actual, generateIncomeStatement: vi.fn() }
@@ -45,12 +48,14 @@ vi.mock('@/lib/reports/data-status', () => ({ buildReportDataStatus: vi.fn() }))
 import { GET } from '../route'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { generateARLedger } from '@/lib/reports/ar-ledger'
+import { generateSupplierLedger } from '@/lib/reports/supplier-ledger'
 import { generateIncomeStatement } from '@/lib/reports/income-statement'
 import { generateMonthlyBreakdown } from '@/lib/reports/monthly-breakdown'
 import { buildReportDataStatus, type ReportDataStatus } from '@/lib/reports/data-status'
 
 const mockTrialBalance = vi.mocked(generateTrialBalance)
 const mockARLedger = vi.mocked(generateARLedger)
+const mockSupplierLedger = vi.mocked(generateSupplierLedger)
 const mockIncomeStatement = vi.mocked(generateIncomeStatement)
 const mockMonthlyBreakdown = vi.mocked(generateMonthlyBreakdown)
 const mockDataStatus = vi.mocked(buildReportDataStatus)
@@ -192,6 +197,7 @@ beforeEach(() => {
   reset()
   authed()
   mockARLedger.mockResolvedValue({ total_outstanding: 1500, total_overdue: 500 } as never)
+  mockSupplierLedger.mockResolvedValue({ total_outstanding: 800, total_overdue: 300 } as never)
   mockDataStatus.mockResolvedValue(DATA_STATUS)
 })
 
@@ -242,6 +248,8 @@ describe('GET /api/reports/kpi', () => {
       cashPosition: 17500, // 5000 IB + 12500 period debit on 1930
       outstandingReceivables: 1500,
       overdueReceivables: 500,
+      outstandingPayables: 800,
+      overduePayables: 300,
       vatLiability: 2500,
       totalRevenue: 10000,
       totalExpenses: 3000,
@@ -340,6 +348,8 @@ describe('GET /api/reports/kpi', () => {
     expect(body.data.cashPosition).toBe(0)
     // The period (2026-01-01..03-31) has ended: receivables as they stood then.
     expect(mockARLedger).toHaveBeenCalledWith(supabase, 'company-1', '2026-03-31')
+    // The payables on the same date, and a failed read is an error, never 0 kr.
+    expect(mockSupplierLedger).toHaveBeenCalledWith(supabase, 'company-1', '2026-03-31', { strict: true })
   })
 
   it('skips the prior-balance RPC when the period has an opening balance entry', async () => {
@@ -419,6 +429,42 @@ describe('GET /api/reports/kpi', () => {
       dimensions,
     })
     expect(supabase.rpc).not.toHaveBeenCalledWith('get_kpi_report_aggregates', expect.anything())
+    // Payables are a balance-side figure: company-wide, never the dimension's.
+    expect(mockSupplierLedger).toHaveBeenCalledWith(supabase, 'company-1', '2026-03-31', { strict: true })
+  })
+
+  it('sums several values of one dimension: the filtered generators get every code', async () => {
+    enqueue({ data: makePeriod() }) // fiscal_periods
+    enqueue({ data: null }) // extension_data prefs
+    enqueue({ data: { invoice_count: 0, total_days: 0 } }) // rpc get_paid_invoice_days
+    enqueue({ data: [] }) // rpc get_kpi_supplier_invoices
+
+    mockIncomeStatement.mockResolvedValue({
+      revenue_sections: [],
+      total_revenue: 0,
+      expense_sections: [],
+      total_expenses: 0,
+      financial_sections: [],
+      total_financial: 0,
+      net_result: 0,
+      period: { start: '', end: '' },
+    })
+    mockTrialBalance.mockResolvedValue({ rows: [], totalDebit: 0, totalCredit: 0, isBalanced: true })
+    mockMonthlyBreakdown.mockResolvedValue({ months: [] })
+
+    const res = await GET(
+      createMockRequest('/api/reports/kpi?period_id=period-1&dim_no=1&dim_code=F1&dim_code=F2'),
+      noParams,
+    )
+    expect(res.status).toBe(200)
+
+    const dimensions = { '1': ['F1', 'F2'] }
+    expect(mockIncomeStatement).toHaveBeenCalledWith(supabase, 'company-1', 'period-1', { dimensions })
+    expect(mockMonthlyBreakdown).toHaveBeenCalledWith(supabase, 'company-1', 'period-1', { dimensions })
+    expect(mockTrialBalance).toHaveBeenNthCalledWith(2, supabase, 'company-1', 'period-1', {
+      closingEntry: 'include',
+      dimensions,
+    })
   })
 
   it('populates Största leverantörer for a SEK-only company whose total_sek is NULL', async () => {
@@ -496,6 +542,15 @@ describe('GET /api/reports/kpi', () => {
       { supplier_id: 'sup-1', supplier_name: 'Svensk Lev AB', total: 1000 },
     ])
     expect(body.data.topSuppliersUnconvertedFxCount).toBe(1)
+  })
+
+  it('returns 500 rather than 0 kr payables when the supplier ledger cannot be read', async () => {
+    enqueue({ data: makePeriod() }) // fiscal_periods
+    enqueueHotPath([])
+    mockSupplierLedger.mockRejectedValueOnce(new Error('supplier ledger read failed'))
+
+    const res = await GET(kpiRequest(), noParams)
+    expect(res.status).toBe(500)
   })
 
   it('returns 500 when the aggregates RPC fails', async () => {

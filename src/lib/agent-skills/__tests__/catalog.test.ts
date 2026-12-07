@@ -9,6 +9,12 @@ import { loadCatalogSkill, loadSkillCatalog } from '@/lib/agent-skills/catalog'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 
+// The aktiebok's fåmansföretag reading has its own tests (profile-knowledge); here every register is empty.
+vi.mock('@/lib/bolaget/capital/famans', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bolaget/capital/famans')>()),
+  aktiebokSuggestsFamansforetag: vi.fn(async () => false),
+}))
+
 const supabase = {
   from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }) }),
 } as unknown as SupabaseClient

@@ -522,7 +522,7 @@ describe('a consent sentence for every high-tier operation (accounted#22)', () =
     }
   })
 
-  it('warns that a recurring schedule with auto_send emails every run, exactly when that raises it to high', () => {
+  it('warns that a recurring schedule with auto_send sends every run, exactly when that raises it to high', () => {
     for (const lang of ['sv', 'en'] as const) {
       const t = translator(lang)
       const expected = messages(lang).pending.warning_recurring_schedule_auto_send
@@ -540,7 +540,7 @@ describe('a consent sentence for every high-tier operation (accounted#22)', () =
         expect(singleActionWarning(type, { auto_send: false }, t)).toBe(own)
       }
     }
-    expect(messages('sv').pending.warning_recurring_schedule_auto_send).toContain('mejlas till kunden')
+    expect(messages('sv').pending.warning_recurring_schedule_auto_send).toContain('utfärdas och skickas till kunden')
   })
 })
 

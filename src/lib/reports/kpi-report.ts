@@ -14,7 +14,9 @@ import {
   buildIncomeStatementFromRows,
 } from '@/lib/reports/income-statement'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
+import type { DimensionSelection } from '@/lib/reports/dimension-filter'
 import { generateARLedger, type ARLedgerReport } from '@/lib/reports/ar-ledger'
+import { generateSupplierLedger, type SupplierLedgerReport } from '@/lib/reports/supplier-ledger'
 import {
   generateMonthlyBreakdown,
   assembleMonthlyBreakdown,
@@ -51,10 +53,11 @@ import type {
 export interface KpiReportInput {
   period_id: string
   /**
-   * Dimension filter {sie_dim_no: code}. Applies to the P&L-side KPIs only
-   * (net result, revenue/expenses, months, expense composition).
+   * Dimension filter {sie_dim_no: code}, or several codes of one dimension
+   * summed. Applies to the P&L-side KPIs only (net result, revenue/expenses,
+   * months, expense composition).
    */
-  dimensions?: Record<string, string>
+  dimensions?: DimensionSelection
 }
 
 export async function generateKpiReport(
@@ -92,14 +95,14 @@ async function buildReport(
     is_closed: boolean
     opening_balance_entry_id?: string | null
   },
-  dimensions: Record<string, string> | undefined,
+  dimensions: DimensionSelection | undefined,
 ): Promise<KPIReport> {
   const { supabase, companyId } = ctx
   const periodId = period.id
 
   // Dimension filter applies to the P&L-side KPIs only (net result, revenue/
   // expenses, months, expense composition). Balance-side KPIs (cash, VAT,
-  // receivables) and supplier/invoice aggregates stay company-wide: a
+  // receivables, payables) and supplier/invoice aggregates stay company-wide: a
   // dimension-scoped "cash position" would be silently wrong, not filtered.
   // The KPI view hides those tiles when a filter is active.
 
@@ -113,6 +116,10 @@ async function buildReport(
   // Receivables as they stood at period end for a past period (live state
   // for the current one), never today's for last year's report.
   const receivablesAsOf = kpiReceivablesAsOf(period.period_end)
+  // The payables on the same date as the receivables. Strict: a failed read
+  // fails the report instead of showing 0 kr owed to suppliers.
+  const payablesQuery = () =>
+    generateSupplierLedger(supabase, companyId, receivablesAsOf, { strict: true })
   // One read of every row (kpi.ts): awaiting a bare query capped the rows at
   // PostgREST's 1000 default and silently corrupted the supplier totals for
   // large companies.
@@ -123,6 +130,7 @@ async function buildReport(
   let incomeStatement: IncomeStatementReport
   let trialBalanceResult: { rows: TrialBalanceRow[] }
   let arLedger: ARLedgerReport
+  let apLedger: SupplierLedgerReport
   let monthlyBreakdown: MonthlyBreakdown
   let paymentDays: PaymentDaysTotals
   let topSuppliersResult: { data: unknown[] | null; error: unknown }
@@ -132,7 +140,7 @@ async function buildReport(
     // Dimension-filtered path: the legacy generators, unchanged. The second,
     // dimension-scoped TB feeds the expense composition (classes 4-7, P&L)
     // without touching the unfiltered TB the balance-side KPIs read.
-    const [prefsRes, is, tb, ar, mb, paid, sup, filteredTb] = await Promise.all([
+    const [prefsRes, is, tb, ar, ap, mb, paid, sup, filteredTb] = await Promise.all([
       prefsQuery(),
       generateIncomeStatement(supabase, companyId, periodId, { dimensions }),
       // 'include' keeps this fallback path agreeing with the RPC path below,
@@ -142,6 +150,7 @@ async function buildReport(
       // (DECISIONS.md archive 2026-07-29), so it is recorded as a follow-up rather than done here.
       generateTrialBalance(supabase, companyId, periodId, { closingEntry: 'include' }),
       generateARLedger(supabase, companyId, receivablesAsOf),
+      payablesQuery(),
       generateMonthlyBreakdown(supabase, companyId, periodId, { dimensions }),
       paymentDaysQuery(),
       topSuppliersQuery(),
@@ -151,6 +160,7 @@ async function buildReport(
     incomeStatement = is
     trialBalanceResult = tb
     arLedger = ar
+    apLedger = ap
     monthlyBreakdown = mb
     paymentDays = paid
     topSuppliersResult = sup
@@ -161,7 +171,7 @@ async function buildReport(
     // (unfiltered TB, income-statement TB, monthly breakdown) with a single
     // SQL pass; the pure builders below reproduce the legacy merge/rounding.
     const obEntryId: string | null = period.opening_balance_entry_id ?? null
-    const [agg, priorResult, accounts, prefsRes, ar, paid, sup] = await Promise.all([
+    const [agg, priorResult, accounts, prefsRes, ar, ap, paid, sup] = await Promise.all([
       fetchKpiAggregates(supabase, companyId, periodId, obEntryId),
       // Opening balances without an OB entry fall back to the server-side
       // prior-period aggregate, exactly like getOpeningBalances.
@@ -185,6 +195,7 @@ async function buildReport(
       ),
       prefsQuery(),
       generateARLedger(supabase, companyId, receivablesAsOf),
+      payablesQuery(),
       paymentDaysQuery(),
       topSuppliersQuery(),
     ])
@@ -221,6 +232,7 @@ async function buildReport(
     )
     accountOverrides = prefsRes
     arLedger = ar
+    apLedger = ap
     paymentDays = paid
     topSuppliersResult = sup
     filteredTrialBalance = null
@@ -287,6 +299,8 @@ async function buildReport(
     cashPosition,
     outstandingReceivables: arLedger.total_outstanding,
     overdueReceivables: arLedger.total_overdue,
+    outstandingPayables: apLedger.total_outstanding,
+    overduePayables: apLedger.total_overdue,
     vatLiability,
     totalRevenue: incomeStatement.total_revenue,
     totalExpenses: incomeStatement.total_expenses,

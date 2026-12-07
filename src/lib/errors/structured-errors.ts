@@ -2976,10 +2976,17 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_en:
       'This company books invoices in a separate step. Send or mark the draft as sent first, then book it.',
   },
+  // The Bokför step, and the issue of a draft (mark-sent, every send door),
+  // whose answer names the date (invoiceDatePeriodRefusal). details.invoiceDate.
   INVOICE_BOOK_NO_FISCAL_PERIOD: {
     httpStatus: 400,
     message_sv: 'Inget öppet räkenskapsår täcker fakturadatumet. Skapa räkenskapsåret först.',
     message_en: 'No open fiscal period covers the invoice date. Create the fiscal year first.',
+    remediation: {
+      description:
+        'No fiscal year covers details.invoiceDate. Create it once the user has confirmed its dates (gnubok_create_fiscal_period, POST /fiscal-periods), then send the request again, on /api/v1 with a new Idempotency-Key. A draft can instead be given another invoice date (gnubok_update_invoice, PATCH /invoices/{id}).',
+      tool: 'gnubok_create_fiscal_period',
+    },
   },
   INVOICE_BOOK_CONFLICT: {
     httpStatus: 409,
