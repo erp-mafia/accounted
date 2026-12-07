@@ -1214,7 +1214,10 @@ export async function runBulkBookDuplicateGuard(
   return { ok: true, verdicts }
 }
 
-/** btl_select: system templates, the company's own, and the user's teams'. */
+/**
+ * btl_select: system templates, the company's own, and the templates of the
+ * teams the user is a member of (user_team_ids() reads team_members only).
+ */
 async function templateVisible(
   ctx: OperationContext,
   tpl: { is_system: boolean | null; company_id: string | null; team_id: string | null },
@@ -1228,12 +1231,5 @@ async function templateVisible(
     .eq('team_id', tpl.team_id)
     .eq('user_id', ctx.userId)
     .limit(1)
-  if ((member ?? []).length > 0) return true
-  const { data: owned } = await ctx.supabase
-    .from('teams')
-    .select('id')
-    .eq('id', tpl.team_id)
-    .eq('created_by', ctx.userId)
-    .limit(1)
-  return (owned ?? []).length > 0
+  return (member ?? []).length > 0
 }

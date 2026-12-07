@@ -684,6 +684,45 @@ describe('POST /transactions/bulk-book', () => {
     expect(routeRpcCalls(client.rpc)).toEqual([])
   })
 
+  // btl_select reads team membership only (user_team_ids()): creating the
+  // team does not make its templates visible.
+  const TEAM_ID = 'f1f1f1f1-ffff-4fff-8fff-ffffffffffff'
+  const teamTemplate = (extra: Record<string, unknown> = {}) => ({
+    data: { id: JE_ID, lines: [], is_active: true, is_system: false, company_id: null, team_id: TEAM_ID, ...extra },
+    error: null,
+  })
+
+  it('refuses a team template to a caller who is not on the team, even its creator', async () => {
+    const client = makeClient({
+      company_members: OWNER,
+      transactions: rows,
+      booking_template_library: teamTemplate(),
+      team_members: { data: [], error: null },
+      // What a created_by lookup would find: never asked.
+      teams: { data: [{ id: TEAM_ID }], error: null },
+    })
+    mockServiceClient.mockReturnValue(client)
+    const res = await post({ tx_ids: [TX_ID, TX2_ID], template_id: JE_ID, mode: 'sum_per_account', entry_description: 'x' })
+    expect((await res.json()).error.code).toBe('BULK_BOOK_TEMPLATE_NOT_FOUND')
+    expect(client.calls.some((c) => c.table === 'teams')).toBe(false)
+    expect(routeRpcCalls(client.rpc)).toEqual([])
+  })
+
+  it('shows a team template to a member of the team', async () => {
+    // A per-line template is refused right after the visibility check, so
+    // reaching that refusal proves the template was visible.
+    const client = makeClient({
+      company_members: OWNER,
+      transactions: rows,
+      booking_template_library: teamTemplate({ amount_mode: 'per_line' }),
+      team_members: { data: [{ team_id: TEAM_ID }], error: null },
+    })
+    mockServiceClient.mockReturnValue(client)
+    const res = await post({ tx_ids: [TX_ID, TX2_ID], template_id: JE_ID, mode: 'sum_per_account', entry_description: 'x' })
+    expect((await res.json()).error.code).toBe('BULK_BOOK_TEMPLATE_PER_LINE')
+    expect(routeRpcCalls(client.rpc)).toEqual([])
+  })
+
   it('409 TRANSACTION_BOOK_POSSIBLE_DUPLICATE names the flagged row', async () => {
     detectDuplicateMock.mockResolvedValueOnce({ transaction_id: 'x', journal_entry_id: JE_ID })
     mockServiceClient.mockReturnValue(makeClient({ company_members: OWNER, transactions: rows }))
