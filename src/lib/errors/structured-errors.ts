@@ -15835,12 +15835,51 @@ const REGISTRY: Record<string, StructuredErrorEntry> = {
   ...COMPANY_FORMATION,
 }
 
+/**
+ * The codes whose entries the browser has as the page loads: the ones client
+ * code reads while it renders or throws, not through getErrorMessage(). The
+ * browser loads every other entry just after the page (loadErrorTexts), so a
+ * page does not wait for about 100 kB of sentences it shows only on an error
+ * (scripts/build/structured-errors-browser-loader.js). The database conflict
+ * codes (conflictCode) are in the first load as well.
+ *
+ * scripts/__tests__/structured-errors-browser-loader.test.ts fails a client
+ * module that reads another code by name: add it here, read the sentence
+ * through getErrorMessage(), which answers with the server's sentence while
+ * the rest is on its way, or read it only once loadErrorTexts() has resolved.
+ */
+export const FIRST_LOAD_ERROR_CODES = [
+  // getErrorMessage(): the locked-year document refusal and a provider's
+  // refusal of one register.
+  'DOC_UPLOAD_PERIOD_LOCKED',
+  'PROVIDER_RESOURCE_FORBIDDEN',
+  // The re-date dialog's answer for a closed year.
+  'TARGET_PERIOD_CLOSED',
+  // FilingIdentityError, which the Skatteverket panel throws in the browser.
+  'FILING_IDENTITY_REFUSED',
+] as const
+
+/**
+ * In the browser, undefined for a code outside FIRST_LOAD_ERROR_CODES and the
+ * conflict codes until loadErrorTexts() has resolved; hasErrorEntry() says
+ * whether the code exists. On the server every entry is always there.
+ */
 export function getErrorEntry(code: string): StructuredErrorEntry | undefined {
   return REGISTRY[code]
 }
 
 export function hasErrorEntry(code: string): boolean {
   return code in REGISTRY
+}
+
+/**
+ * Resolves once every entry is in this runtime: at once on the server and in
+ * tests, which read this module. The browser copy loads the entries outside
+ * FIRST_LOAD_ERROR_CODES after the page, and a call starts that load at once.
+ * Never rejects: a failed load is tried again on the next call.
+ */
+export function loadErrorTexts(): Promise<void> {
+  return Promise.resolve()
 }
 
 /**

@@ -82,6 +82,7 @@ Ranked from a week of traffic: API calls by the page they came from (`vercel met
 - **JavaScript per page**: `node scripts/perf/page-js.mjs --check` in the `build` job of every merge request pipeline fails when a page ships more than its budget in `scripts/perf/page-budgets.json`, or has none. It counts every script the page's document references before any interaction; chunks behind `next/dynamic` are not counted, which is how a page gets back under its budget.
 - **The read each page waits on**: the `page.*` cases in `bench/cases.ts`, timed nightly with the report benchmark below against the 150 000-verifikat company and held to `bench/budgets.json`. A page whose first read changes shape changes its case in the same merge request.
 - **The PostHog SDK out of the first load**: the `posthog-sdk-import` rule in `scripts/checks/one-definition/` (`npm run check:guards`) fails a static import of `posthog-js` anywhere but `lib/analytics/client.ts`, which loads it once analytics starts.
+- **The error registry's sentences out of the first load**: the first load carries every code's name and only the entries of `FIRST_LOAD_ERROR_CODES` (`src/lib/errors/structured-errors.ts`); the other sentences load after the page (`scripts/build/structured-errors-browser-loader.js`). `scripts/__tests__/structured-errors-browser-loader.test.ts` fails a client module that reads another code's entry by name.
 
 Not checked: the number of requests a page makes (no browser runs in CI), and anything after the first view.
 

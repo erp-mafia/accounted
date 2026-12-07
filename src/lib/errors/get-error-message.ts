@@ -16,6 +16,11 @@
  * Specific domain phrases (locked period, unbalanced voucher, etc.) remain
  * Swedish for now: those refer to statutory accounting concepts and English
  * users will still see them on Skatteverket-bound surfaces.
+ *
+ * In the browser the registry's sentences arrive just after the page
+ * (loadErrorTexts in ./structured-errors). Until then a registered code
+ * answers with the sentence the server sent, or the fallback chain, never
+ * with the raw text: see awaitingRegistryText.
  */
 
 import { formatCurrency } from '@/lib/utils'
@@ -25,7 +30,13 @@ import {
   describeMissingInvoicePaymentAccount,
   isInvoicePaymentAccountCurrency,
 } from '@/lib/cash-accounts/invoice-payment-accounts'
-import { conflictCode, getErrorEntry, hasErrorEntry, siCreateInvalidInputMessages } from './structured-errors'
+import {
+  conflictCode,
+  getErrorEntry,
+  hasErrorEntry,
+  loadErrorTexts,
+  siCreateInvalidInputMessages,
+} from './structured-errors'
 import { bankRowAlreadyBookedMessages } from './match-si-tx-already-booked'
 import { FOREIGN_KEY_REFUSAL_CODES, foreignKeyRefusal } from './foreign-key-refusal'
 import { DOCUMENT_PERIOD_LOCK_REFUSAL } from './document-period-lock-refusal'
@@ -321,11 +332,30 @@ function isDatabaseAuthoredCode(code: string): boolean {
   return code.startsWith('PGRST') || ['22', '23', '42'].includes(code.slice(0, 2))
 }
 
+/**
+ * Whether `code` is registered but its entry is not in this runtime yet: in
+ * the browser, a code outside FIRST_LOAD_ERROR_CODES in the moment before
+ * the registry's sentences have arrived. The caller then answers with the
+ * server's own sentence or the fallback chain, never the raw text, and this
+ * starts the load, so the next error has them. Always false on the server.
+ */
+function awaitingRegistryText(code: unknown): code is string {
+  if (typeof code !== 'string' || !hasErrorEntry(code) || getErrorEntry(code)) return false
+  void loadErrorTexts()
+  return true
+}
+
+/** The server's English sentence for a code whose registry entry is on its way, else the fallback chain's. */
+function sentEnglish(message_en: unknown, options: GetErrorMessageOptions): string {
+  return typeof message_en === 'string' && message_en.trim() ? message_en : fallbackMessage(options)
+}
+
 /** A message that opens with a registered code ("CODE" or "CODE: detail"). */
-function registeredCodeMessage(message: string, locale: ErrorLocale): string | null {
+function registeredCodeMessage(message: string, options: GetErrorMessageOptions): string | null {
   const code = /^([A-Z][A-Z0-9_]*)(?::|$)/.exec(message)?.[1]
+  if (awaitingRegistryText(code)) return fallbackMessage(options)
   const entry = code ? getErrorEntry(code) : undefined
-  return entry ? pick({ sv: entry.message_sv, en: entry.message_en }, locale) : null
+  return entry ? pick({ sv: entry.message_sv, en: entry.message_en }, options.locale ?? 'sv') : null
 }
 
 /**
@@ -356,7 +386,7 @@ function databaseErrorMessage(
   if (text) {
     const refusal = matchForeignKeyRefusal(code, text, locale)
     if (refusal) return refusal
-    const registered = registeredCodeMessage(text, locale)
+    const registered = registeredCodeMessage(text, options)
     if (registered) return registered
     if (isSwedishDatabaseMessage(text)) return text
     const known = tryMatchKnownError(text)
@@ -801,7 +831,9 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
               return typeof sv === 'string' && sv.trim() ? [sv.trim()] : []
             })
           : []
-        return [getErrorEntry(structured.code)?.message_en ?? '', ...named].join(' ').trim()
+        const sentLead = typeof structured.message_en === 'string' ? structured.message_en : ''
+        const lead = awaitingRegistryText(structured.code) ? sentLead : (getErrorEntry(structured.code)?.message_en ?? '')
+        return [lead, ...named].join(' ').trim() || fallbackMessage(options)
       }
 
       // Vacation days the calculation cannot price (issue #85), and a
@@ -834,6 +866,7 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       // fall through. The dynamic branches (amounts / lock date / reason) keep
       // owning Swedish display.
       if (locale === 'en' && typeof structured.code === 'string') {
+        if (awaitingRegistryText(structured.code)) return sentEnglish(structured.message_en, options)
         const entry = getErrorEntry(structured.code)
         if (entry?.message_en) return entry.message_en
       }
@@ -1040,6 +1073,7 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
         // A code flagged thrown_message_sv composes its Swedish text at the
         // throw site (a date, an amount): that text wins over the static entry.
         if (locale === 'sv' && typeof structured.code === 'string' && !isSwedishUserMessage(structured.message)) {
+          if (awaitingRegistryText(structured.code)) return fallbackMessage(options)
           const entry = getErrorEntry(structured.code)
           if (entry?.message_sv && !entry.thrown_message_sv) return entry.message_sv
         }

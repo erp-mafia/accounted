@@ -113,9 +113,12 @@ const nextConfig: NextConfig = {
   turbopack: {
     root: projectRoot,
     // Browser bundles get a copy of the error registry without the
-    // agent-facing remediation texts; server code, tests and tsc read the
-    // real module. Rationale in the loader. The leading **/ is needed: a
-    // project-relative glob did not match in Next 16.3 (checked on a build).
+    // agent-facing remediation texts, in two parts: the code names in the
+    // first load, the sentences in a chunk fetched after the page (the same
+    // file imported with ?texts, which this rule also matches). Server code,
+    // tests and tsc read the real module. Rationale in the loader. The
+    // leading **/ is needed: a project-relative glob did not match in Next
+    // 16.3 (checked on a build).
     rules: {
       '**/src/lib/errors/structured-errors.ts': {
         condition: { all: ['browser', { not: 'foreign' }] },

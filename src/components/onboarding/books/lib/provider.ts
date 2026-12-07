@@ -5,7 +5,7 @@ import type { SIEJob } from '@/lib/import/sie-job-contract'
 import type { RefObject } from 'react'
 import { useOAuthPopup } from '@/lib/hooks/use-oauth-popup'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
-import { getErrorEntry } from '@/lib/errors/structured-errors'
+import { getErrorEntry, loadErrorTexts } from '@/lib/errors/structured-errors'
 import { failureEndsPolling } from '@/lib/http/failed-request'
 import type { ProviderPreviewCounts } from '@/lib/providers/preview-counts'
 import type { TheaterModel } from '@/lib/import/theater-model'
@@ -113,7 +113,11 @@ export function providerBooksRefused(preview: Pick<ProviderPreview, 'sieAvailabl
   return preview !== null && preview.sieAvailable === false && !preview.hasSieData
 }
 
-/** Why the books were refused, in the error registry's words; no classified cause asks for the books first. */
+/**
+ * Why the books were refused, in the error registry's words; no classified
+ * cause asks for the books first. The browser has those entries once
+ * loadErrorTexts() has resolved, which providerPreview() waits for.
+ */
 export function providerBooksRefusedMessage(preview: Pick<ProviderPreview, 'sieError'>, locale: 'sv' | 'en'): string {
   const entry = getErrorEntry(preview.sieError?.code ?? '') ?? getErrorEntry('PROVIDER_SIE_IMPORT_REQUIRED')!
   return locale === 'en' ? entry.message_en : entry.message_sv
@@ -152,8 +156,9 @@ export async function providerSubmitToken(consentId: string, provider: string, a
   if (!res.ok) throw fail(await res.json().catch(() => ({})), `HTTP ${res.status}`)
 }
 
+/** The preview, once the registry's sentences are in the browser too: providerBooksRefusedMessage reads them. */
 export async function providerPreview(consentId: string): Promise<ProviderPreview> {
-  const res = await fetch(`${ARCIM}/preview?consentId=${encodeURIComponent(consentId)}`)
+  const [res] = await Promise.all([fetch(`${ARCIM}/preview?consentId=${encodeURIComponent(consentId)}`), loadErrorTexts()])
   const json = await res.json().catch(() => ({}))
   if (!res.ok) throw fail(json, `HTTP ${res.status}`)
   return json as ProviderPreview
