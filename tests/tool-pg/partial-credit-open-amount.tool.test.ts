@@ -1,14 +1,19 @@
 /**
  * What a partial credit leaves open on its original, written over a real
  * PostgREST and Postgres (settleOriginalAfterPartialCredit,
- * lib/invoices/issue-credit-note.ts). The write is a compare-and-set on
- * paid_amount, a PostgREST filter, and invoices.paid_amount has no default:
- * an issued invoice nobody has paid can carry NULL, and `paid_amount = 0`
- * never matches a NULL in SQL. A mock cannot vouch for that.
+ * lib/invoices/settle-original-after-credit.ts). The write is a
+ * compare-and-set on paid_amount and remaining_amount, PostgREST filters, and
+ * invoices.paid_amount has no default: an issued invoice nobody has paid can
+ * carry NULL, and `paid_amount = 0` never matches a NULL in SQL. A mock
+ * cannot vouch for that.
+ *
+ * Two partial credits of one original issued at the same moment each read
+ * the credit notes, then write: the writes are played here in the orders
+ * that matter, one request held back between its read and its write.
  */
 import { randomUUID } from 'node:crypto'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { settleOriginalAfterPartialCredit } from '@/lib/invoices/issue-credit-note'
+import { settleOriginalAfterPartialCredit } from '@/lib/invoices/settle-original-after-credit'
 import { seedCompany } from '@/tests/pg/fixtures'
 import { getPool } from '@/tests/pg/setup'
 import { createToolPgClient } from './client'
@@ -74,5 +79,94 @@ describe('the open amount a partial credit writes to its original, over a real P
 
     expect(result).toMatchObject({ moved: true, changed: true, error: null })
     expect(await stored(originalId)).toEqual({ status: 'sent', paid: 0, remaining: 10000 })
+  })
+
+  /** A second partial credit note of 1 000 against the original, still a draft: its issue flips it to sent. */
+  async function secondCreditDraft(originalId: string): Promise<string> {
+    const id = randomUUID()
+    await getPool().query(
+      `INSERT INTO public.invoices (id, user_id, company_id, customer_id, invoice_number, invoice_date, due_date, status,
+         document_type, currency, subtotal, vat_amount, total, vat_treatment, credited_invoice_id, creation_complete)
+       VALUES ($1, $2, $3, $4, $5, '2026-12-04', '2026-12-04', 'draft', 'invoice', 'SEK', -800, -200, -1000, 'standard_25', $6, true)`,
+      [id, userId, companyId, customerId, `KR-${id.slice(0, 8)}-2`, originalId],
+    )
+    return id
+  }
+
+  /** issueCreditNoteDraft's compare-and-set: the second credit note is issued and now counts. */
+  async function issue(creditNoteId: string): Promise<void> {
+    const { rowCount } = await getPool().query(
+      `UPDATE public.invoices SET status = 'sent' WHERE id = $1 AND status = 'draft'`,
+      [creditNoteId],
+    )
+    expect(rowCount).toBe(1)
+  }
+
+  /** A writer whose first write to invoices waits until released: stopped between its read and its write. */
+  function heldWriter() {
+    let reachedWrite!: () => void
+    const atWrite = new Promise<void>((resolve) => {
+      reachedWrite = resolve
+    })
+    let release!: () => void
+    const released = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let holding = true
+    const client = createToolPgClient({
+      beforeRequest: async (method, url) => {
+        if (holding && method === 'PATCH' && new URL(url).pathname === '/invoices') {
+          holding = false
+          reachedWrite()
+          await released
+        }
+      },
+    })
+    return { client, atWrite, release }
+  }
+
+  it('two partial credits at the same moment: the write of the one that read before the other was issued does not win', async () => {
+    const originalId = await partlyCredited(0)
+    const secondId = await secondCreditDraft(originalId)
+
+    // The first credit has read its original: only its own credit note is issued.
+    const first = heldWriter()
+    const firstSettle = settleOriginalAfterPartialCredit(first.client, companyId, originalId)
+    await first.atWrite
+
+    // The second is issued and settles in full meanwhile: both credit notes count.
+    await issue(secondId)
+    const second = await settleOriginalAfterPartialCredit(supabase, companyId, originalId)
+    expect(second).toMatchObject({ moved: true, error: null })
+    expect((await stored(originalId)).remaining).toBe(9000)
+
+    // The first write lands last.
+    first.release()
+    expect(await firstSettle).toMatchObject({ moved: true, error: null })
+
+    // 12 500 less the two credit notes, 2 500 and 1 000.
+    expect(await stored(originalId)).toEqual({ status: 'sent', paid: 0, remaining: 9000 })
+  })
+
+  it('two partial credits at the same moment: the one that read both writes last and is not refused', async () => {
+    const originalId = await partlyCredited(0)
+    const secondId = await secondCreditDraft(originalId)
+
+    const first = heldWriter()
+    const firstSettle = settleOriginalAfterPartialCredit(first.client, companyId, originalId)
+    await first.atWrite
+
+    // The second reads both credit notes, then waits at its write.
+    await issue(secondId)
+    const second = heldWriter()
+    const secondSettle = settleOriginalAfterPartialCredit(second.client, companyId, originalId)
+    await second.atWrite
+
+    first.release()
+    expect(await firstSettle).toMatchObject({ moved: true, error: null })
+    second.release()
+    expect(await secondSettle).toMatchObject({ moved: true, error: null })
+
+    expect(await stored(originalId)).toEqual({ status: 'sent', paid: 0, remaining: 9000 })
   })
 })

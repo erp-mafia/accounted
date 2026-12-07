@@ -77,7 +77,15 @@ class UnusedRealtimeTransport {
   }
 }
 
-export function createToolPgClient(): SupabaseClient {
+export function createToolPgClient(
+  options: {
+    /**
+     * Awaited before each request is sent: a test holds one request back to
+     * play two writers in a chosen order.
+     */
+    beforeRequest?: (method: string, url: string) => Promise<void>
+  } = {},
+): SupabaseClient {
   const key = signServiceRoleJwt()
   return createClient(TOOL_PG_REST_URL, key, {
     auth: { persistSession: false, autoRefreshToken: false },
@@ -95,9 +103,10 @@ export function createToolPgClient(): SupabaseClient {
       // as "Database error: undefined", and the suite passed green while
       // exercising nothing at all. The self-test in query-grammar.tool.test.ts
       // exists to make that failure mode loud.
-      fetch: (input: RequestInfo | URL, init?: RequestInit) => {
+      fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
         const rewritten = url.replace('/rest/v1/', '/').replace(/\/rest\/v1$/, '')
+        await options.beforeRequest?.(init?.method ?? 'GET', rewritten)
         return fetch(rewritten, init)
       },
     },

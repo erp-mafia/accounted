@@ -1,7 +1,8 @@
 /**
  * The set-off side of a storno: refused before the storno while an invoice of
  * the set-off has been credited or written off since; afterwards
- * reverse_counterparty_setoff is called with the storno, and a failure is
+ * reverse_counterparty_setoff is called with the storno, an invoice an issued
+ * credit note stands against gets its open amount written, and a failure is
  * logged, never thrown (the storno stands).
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -86,5 +87,82 @@ describe('syncCounterpartySetoffAfterReversal', () => {
     const failed = client({ counterparty_setoffs: SETOFF }, { data: null, error: { message: 'down' } })
     await expect(syncCounterpartySetoffAfterReversal(failed as never, 'c-1', 'user-1', 'je-1', { id: 'storno-1' })).resolves.toBeUndefined()
     expect(logError).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('syncCounterpartySetoffAfterReversal on an invoice credited in part after the set-off paid it', () => {
+  type Calls = { method: string; args: unknown[] }[]
+
+  /**
+   * The invoice as reverse_counterparty_setoff leaves it: the 12 500 the
+   * set-off paid given back, nothing paid; a credit note of 2 500 against it.
+   */
+  function books(options: { creditNoteStatus?: string; writeMatches?: boolean } = {}) {
+    const writes: Calls[] = []
+    const creditNote = { status: options.creditNoteStatus ?? 'sent', creation_complete: true, total: -2500, deduction_total: 0 }
+    const invoices = (calls: Calls) => {
+      if (calls.some((c) => c.method === 'update')) {
+        writes.push(calls)
+        return { data: options.writeMatches === false ? [] : [{ id: 'inv-1' }], error: null }
+      }
+      if (calls.some((c) => c.method === 'eq' && c.args[0] === 'credited_invoice_id')) return { data: [creditNote], error: null }
+      return {
+        data: {
+          id: 'inv-1',
+          status: 'overdue',
+          total: 12500,
+          paid_amount: 0,
+          remaining_amount: 12500,
+          deduction_total: 0,
+          deduction_reclaimed_total: 0,
+          credit_notes: [creditNote],
+        },
+        error: null,
+      }
+    }
+    const { supabase } = createTableMockSupabase({
+      counterparty_setoffs: SETOFF,
+      invoices,
+      'rpc:reverse_counterparty_setoff': { data: { ok: true }, error: null },
+    })
+    return { supabase, writes }
+  }
+
+  it('writes what is open once the credit note counts: 12 500 less 2 500, compared with the row as read', async () => {
+    const { supabase, writes } = books()
+
+    await syncCounterpartySetoffAfterReversal(supabase as never, 'c-1', 'user-1', 'je-1', { id: 'storno-1' })
+
+    expect(writes).toHaveLength(1)
+    expect(writes[0]).toEqual(
+      expect.arrayContaining([
+        { method: 'update', args: [{ remaining_amount: 10000 }] },
+        { method: 'eq', args: ['company_id', 'c-1'] },
+        { method: 'eq', args: ['remaining_amount', 12500] },
+        { method: 'eq', args: ['paid_amount', 0] },
+      ]),
+    )
+    expect(logError).not.toHaveBeenCalled()
+  })
+
+  it('leaves the invoice as the set-off storno wrote it when no issued credit note stands against it', async () => {
+    const { supabase, writes } = books({ creditNoteStatus: 'draft' })
+
+    await syncCounterpartySetoffAfterReversal(supabase as never, 'c-1', 'user-1', 'je-1', { id: 'storno-1' })
+
+    expect(writes).toHaveLength(0)
+    expect(logError).not.toHaveBeenCalled()
+  })
+
+  it('logs a write that found the invoice changed, and never throws', async () => {
+    const { supabase, writes } = books({ writeMatches: false })
+
+    await expect(
+      syncCounterpartySetoffAfterReversal(supabase as never, 'c-1', 'user-1', 'je-1', { id: 'storno-1' }),
+    ).resolves.toBeUndefined()
+
+    expect(writes).toHaveLength(1)
+    expect(logError).toHaveBeenCalledTimes(1)
+    expect(logError.mock.calls[0][0]).toMatch(/open amount of a partly credited invoice not written/)
   })
 })
