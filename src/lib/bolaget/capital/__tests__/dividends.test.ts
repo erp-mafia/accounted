@@ -854,4 +854,38 @@ describe('recordLedgerPayout (who received, by the payout verifikat)', () => {
     expect(outcome).toMatchObject({ ok: false, code: 'DIVIDEND_ENTRY_TAKEN', details: { register_dividend_unpaid: true } })
     expect(mock.payloads('dividends', 'insert')).toEqual([])
   })
+
+  it('sends the second transfer of a register dividend paid with a transfer to each holder to that dividend: never reported twice', async () => {
+    const transfer = (id: string, amount: number) => ({
+      journal_entry_id: id,
+      account_number: '2898',
+      debit_amount: String(amount),
+      journal_entries: { id, voucher_series: 'A', voucher_number: id === 'je-anna' ? 7 : 8, entry_date: '2026-04-30', description: 'Utdelning' },
+    })
+    const lines = [transfer('je-anna', 30_000), transfer('je-bo', 20_000)]
+    // The ledger as the reads filter it: one verifikat by its id, else the year's.
+    vi.mocked(fetchEntryLines).mockImplementation((async (args: { lineColumns?: string; filterEntries: (q: unknown) => unknown }) => {
+      let id: string | null = null
+      const query: Record<string, (column: string, value: unknown) => unknown> = {}
+      for (const method of ['eq', 'neq', 'gte', 'lte', 'in']) {
+        query[method] = (column, value) => {
+          if (method === 'eq' && column === 'id') id = String(value)
+          return query
+        }
+      }
+      args.filterEntries(query)
+      const found = id ? lines.filter((l) => l.journal_entry_id === id) : lines
+      return String(args.lineColumns).includes('credit_amount') ? found.map((l) => ({ journal_entry_id: l.journal_entry_id, account_number: '1930' })) : found
+    }) as never)
+    // Paid, marked against Anna's transfer: the verifikat reads see it name je-anna only.
+    const paid = decidedRow({ status: 'paid', decided_on: '2026-04-01', total_amount: '50000.00', decision_entry_id: 'je-d', payout_entry_id: 'je-anna', paid_on: '2026-04-30' })
+    mock.setTable('dividends', (chain) => {
+      const or = chain.find((c) => c.method === 'or')
+      if (!or) return { data: [paid] }
+      const named = /payout_entry_id\.eq\.([\w-]+)/.exec(String(or.args[0]))?.[1]
+      return { data: named && named !== 'je-anna' ? [] : [paid] }
+    })
+    const outcome = await recordLedgerPayout(ctx, { payout_entry_id: 'je-bo', decided_by: 'arsstamma' }, { dryRun: true })
+    expect(outcome).toMatchObject({ ok: false, code: 'DIVIDEND_ENTRY_TAKEN', details: { register_dividend_unpaid: true } })
+  })
 })
