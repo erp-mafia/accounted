@@ -215,14 +215,14 @@ describe('evaluateInvoiceForBatch', () => {
     expect(result.eligible && result.activeBatchId).toBe('batch-9')
   })
 
-  it('warns on an invalid OCR and falls back to the invoice number', () => {
+  it('warns on an invalid OCR and sends the reference as the message', () => {
     const result = evaluateInvoiceForBatch(invoice({ payment_reference: '1234568' }), supplier, {
       today: TODAY,
     })
     expect(result.eligible && result.warnings).toContain('ocr_invalid')
     expect(result.eligible && result.reference).toEqual({
       type: 'invoice_number',
-      value: 'CD3014794407',
+      value: '1234568',
     })
   })
 
@@ -247,8 +247,8 @@ describe('evaluateInvoiceForBatch', () => {
     expect(result.eligible && result.reference).toEqual({ type: 'ocr', value: VALID_OCR })
   })
 
-  it('leaves out an invoice with neither a valid OCR nor a number (reference_missing)', () => {
-    for (const payment_reference of [null, '1234568']) {
+  it('leaves out an invoice with neither a payment reference nor a number (reference_missing)', () => {
+    for (const payment_reference of [null, '  ']) {
       const result = evaluateInvoiceForBatch(
         invoice({ supplier_invoice_number: null, payment_reference }),
         supplier,

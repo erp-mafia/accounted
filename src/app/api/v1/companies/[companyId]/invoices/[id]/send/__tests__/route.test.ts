@@ -954,6 +954,38 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/send', () => {
     expect(mock.payloads('invoices', 'update')).toEqual([{ status: 'sent' }, { status: 'draft' }])
   })
 
+  it('never emails an invoice dated where no fiscal year exists: 400 INVOICE_BOOK_NO_FISCAL_PERIOD naming the date', async () => {
+    const { createInvoiceJournalEntry } = await import('@/lib/bookkeeping/invoice-entries')
+    vi.mocked(createInvoiceJournalEntry).mockResolvedValueOnce(null)
+    const mock = createTableMockSupabase({
+      company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+      invoices: [
+        { data: DRAFT_INVOICE, error: null },
+        { data: { invoice_number: '2026-0042' }, error: null },
+        { data: [{ id: INVOICE_ID }], error: null }, // issue: status flip draft -> sent
+        { data: [{ id: INVOICE_ID }], error: null }, // rollback to draft
+      ],
+      company_settings: { data: COMPANY_SETTINGS, error: null },
+      fiscal_periods: { data: null, error: null },
+    })
+    mockServiceClient.mockReturnValue(mock.supabase)
+
+    const res = await sendInvoice(
+      makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/invoices/${INVOICE_ID}/send`),
+      detailParams(COMPANY_ID, INVOICE_ID),
+    )
+
+    expect(res.status).toBe(400)
+    const body = await res.json()
+    expect(body.error.code).toBe('INVOICE_BOOK_NO_FISCAL_PERIOD')
+    expect(body.error.details).toEqual({ invoiceDate: '2026-05-12' })
+    expect(body.error.message).toContain('fakturadatumet 2026-05-12')
+    expect(body.error.message_en).toContain('the invoice date 2026-05-12')
+    expect(mockSendTrackedInvoiceEmail).not.toHaveBeenCalled()
+    expect(mockSendEmail).not.toHaveBeenCalled()
+    expect(mock.payloads('invoices', 'update')).toEqual([{ status: 'sent' }, { status: 'draft' }])
+  })
+
   it('dry-run validates the pipeline without sending email or allocating a number', async () => {
     mockServiceClient.mockReturnValue(
       createTableMockSupabase({

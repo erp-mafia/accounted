@@ -112,6 +112,30 @@ describe('/api/salary/employees/[id]/absence-login', () => {
     expect(sendMailMock).not.toHaveBeenCalled()
   })
 
+  it('of two invites at once, one sends the mail and the other answers 429', async () => {
+    const stale = new Date(Date.now() - 60 * 60_000).toISOString()
+    // The first renews the waiting invite and mails it.
+    enqueue({ data: employee })
+    enqueue({ data: { id: 'login-1', accepted_at: null } })
+    enqueue({ data: { invite_sent_at: stale } })
+    enqueue({ data: { id: 'login-1' } }) // conditional update matched
+    enqueue({ data: { name: 'Exempel AB' } })
+    // The second read the same stale mail time before the first wrote.
+    enqueue({ data: employee })
+    enqueue({ data: { id: 'login-1', accepted_at: null } })
+    enqueue({ data: { invite_sent_at: stale } })
+    enqueue({ data: null }) // conditional update matched nothing
+    enqueue({ data: { invite_sent_at: new Date().toISOString() } })
+    const first = await POST(createMockRequest(url, { method: 'POST' }), params)
+    const second = await parseJsonResponse<{ error: { code: string } }>(
+      await POST(createMockRequest(url, { method: 'POST' }), params),
+    )
+    expect(first.status).toBe(200)
+    expect(second.status).toBe(429)
+    expect(second.body.error.code).toBe('EMPLOYEE_LOGIN_INVITE_COOLDOWN')
+    expect(sendMailMock).toHaveBeenCalledTimes(1)
+  })
+
   it('invites the employee and returns the link beside the mail outcome', async () => {
     enqueue({ data: employee }) // employee
     enqueue({ data: null }) // no live login

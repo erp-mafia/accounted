@@ -154,6 +154,7 @@ describe('POST /import-documents', () => {
       dryRun: true,
       customerInvoicePdfs: { scanned: 2, linked: 1, invoiceOnly: 1, skipped: 0, locked: 0, failed: 0, refused: 0 },
       unmatchedSamples: [],
+      failedSamples: [],
     })
 
     const response = await handler(request(true), buildContext())
@@ -194,6 +195,7 @@ describe('POST /import-documents', () => {
       failed: 0,
       dryRun: false,
       unmatchedSamples: [],
+      failedSamples: [],
       total: 113,
       partial: true,
       nextCursor: 'file-18',
@@ -274,6 +276,7 @@ describe('POST /import-documents keeps the run outcome (crm#1410)', () => {
     lockedPeriods: [],
     dryRun: false,
     unmatchedSamples: [],
+    failedSamples: [],
     total: 3003,
     partial: true,
     nextCursor: 'file-40',
@@ -405,7 +408,7 @@ describe('POST /import-documents while the server carries the run on (crm#1581)'
   /** A first slice of a run started from the top. */
   const freshSlice = {
     provider: 'fortnox', scanned: 300, linked: 90, skipped: 0, unmatched: 210, failed: 0, locked: 0,
-    lockedPeriods: [], dryRun: false, unmatchedSamples: [], total: 17219, partial: true,
+    lockedPeriods: [], dryRun: false, unmatchedSamples: [], failedSamples: [], total: 17219, partial: true,
     nextCursor: 'file-300', unreachableSources: [],
   }
 
@@ -506,7 +509,7 @@ describe('POST /import-documents while the server carries the run on (crm#1581)'
     const stored = kept({ updatedAt: minutesAgo(30) })
     ;(importProviderDocuments as Mock).mockResolvedValue({
       provider: 'fortnox', scanned: 200, linked: 60, skipped: 0, unmatched: 140, failed: 0, locked: 0,
-      lockedPeriods: [], dryRun: false, unmatchedSamples: [], total: 17219, partial: true,
+      lockedPeriods: [], dryRun: false, unmatchedSamples: [], failedSamples: [], total: 17219, partial: true,
       nextCursor: 'file-7940', unreachableSources: [],
     })
     const { ctx, set } = contextWithRun(stored)
@@ -580,6 +583,7 @@ describe('POST /import-documents continues from the point the saved run reached 
     lockedPeriods: [],
     dryRun: false,
     unmatchedSamples: [],
+    failedSamples: [],
     total: 17219,
     partial: true,
     nextCursor: 'file-2940',

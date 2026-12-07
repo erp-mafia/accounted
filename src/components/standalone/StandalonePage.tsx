@@ -146,10 +146,11 @@ export function StandaloneOr({ children }: { children: ReactNode }) {
 }
 
 /**
- * Who sent a link page: the sender's initials tile and name, and the quiet
- * "via Accounted" on the right. Takes the place of the brand mark.
+ * Who sent a link page: the sender's logo when the page has it, else its
+ * initials tile, then its name and the quiet "via Accounted" on the right.
+ * Takes the place of the brand mark.
  */
-export function StandaloneFrom({ name, via }: { name: string; via?: ReactNode }) {
+export function StandaloneFrom({ name, via, logo }: { name: string; via?: ReactNode; logo?: string | null }) {
   const initials = name
     .split(/\s+/)
     .filter(Boolean)
@@ -159,12 +160,19 @@ export function StandaloneFrom({ name, via }: { name: string; via?: ReactNode })
     .toUpperCase()
   return (
     <div className="flex items-center gap-2.5 border-b-hairline pb-4" data-ph-mask="">
-      <span
-        aria-hidden="true"
-        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-primary text-xs font-semibold text-primary-foreground"
-      >
-        {initials}
-      </span>
+      {logo ? (
+        // The sender's own logo in place of its initials: a data URL from the
+        // shared logo resolver (lib/pdf/logo.ts), so next/image has nothing to do.
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={logo} alt="" className="h-7 w-auto max-w-28 shrink-0 object-contain" />
+      ) : (
+        <span
+          aria-hidden="true"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-primary text-xs font-semibold text-primary-foreground"
+        >
+          {initials}
+        </span>
+      )}
       <span className="min-w-0 flex-1 truncate font-medium text-strong">{name}</span>
       {via && <span className="shrink-0 text-xs text-muted-foreground">{via}</span>}
     </div>

@@ -13,8 +13,8 @@
  * What a code pays is what the app's own payment would pay:
  *   - a supplier invoice: what is left to pay, in kronor, to the giro on the
  *     supplier card, with the reference a payment file sends (the OCR when
- *     it is valid, else the supplier's invoice number,
- *     resolvePaymentReference), on the day a payment file pays it
+ *     it is valid, else the reference as a message, else the supplier's
+ *     invoice number, resolvePaymentReference), on the day a payment file pays it
  *     (defaultPaymentDate: the due date, today for an overdue invoice). Only
  *     the card's account, and none while the invoice is held for its bank
  *     details: bank details the invoice states that nobody has confirmed, or
@@ -62,7 +62,7 @@ export const BANK_APP_QR_PROBLEMS = [
   'payee_bank_account',
   /** The card has no organisation number, which the code must name. */
   'no_org_number',
-  /** No valid OCR and no invoice number to pay with. */
+  /** No payment reference and no invoice number to pay with. */
   'reference_missing',
   /** No OCR number for the skattekonto (the company's organisation number is missing). */
   'ocr_missing',

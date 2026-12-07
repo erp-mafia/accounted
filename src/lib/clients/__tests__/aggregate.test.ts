@@ -5,6 +5,8 @@ import {
   deadlineUrgency,
   pickNextDeadlines,
   sortClientRows,
+  sortClientRowsBy,
+  readClientSort,
   filterClientRows,
   type ClientOverviewRow,
 } from '../aggregate'
@@ -185,6 +187,86 @@ describe('sortClientRows', () => {
     const before = rows.map((r) => r.companyId)
     sortClientRows(rows)
     expect(rows.map((r) => r.companyId)).toEqual(before)
+  })
+})
+
+describe('sortClientRowsBy', () => {
+  const overdue = {
+    title: 'Moms',
+    dueDate: isoDaysFromNow(-3),
+    taxDeadlineType: null,
+    urgency: 'overdue' as const,
+  }
+  // A byrå that numbered its clients in groups (01-03, 10-11, 20, 30), with
+  // the urgent ones spread across the groups and one client not numbered.
+  const rows = [
+    makeRow({ companyId: 'g3', name: 'Cedra AB', clientNumber: '20', unbookedCount: 40 }),
+    makeRow({ companyId: 'g1b', name: 'Bjork AB', clientNumber: '02' }),
+    makeRow({ companyId: 'none', name: 'Ankar AB' }),
+    makeRow({ companyId: 'g2b', name: 'Dala AB', clientNumber: '11', nextDeadline: overdue }),
+    makeRow({ companyId: 'g4', name: 'Eke AB', clientNumber: '30' }),
+    makeRow({ companyId: 'g1a', name: 'Fura AB', clientNumber: '01' }),
+    makeRow({ companyId: 'g2a', name: 'Gran AB', clientNumber: '10' }),
+    makeRow({ companyId: 'g1c', name: 'Hassel AB', clientNumber: '3' }),
+  ]
+
+  it('keeps the groups together by customer number, numbers collated as numbers, unnumbered last', () => {
+    expect(sortClientRowsBy(rows, 'client_number').map((r) => r.companyId)).toEqual([
+      'g1a',
+      'g1b',
+      'g1c',
+      'g2a',
+      'g2b',
+      'g3',
+      'g4',
+      'none',
+    ])
+  })
+
+  it('sorts by name', () => {
+    expect(sortClientRowsBy(rows, 'name').map((r) => r.name)).toEqual([
+      'Ankar AB',
+      'Bjork AB',
+      'Cedra AB',
+      'Dala AB',
+      'Eke AB',
+      'Fura AB',
+      'Gran AB',
+      'Hassel AB',
+    ])
+  })
+
+  it('breaks a shared customer number by name', () => {
+    const shared = [
+      makeRow({ companyId: 'b', name: 'Beta AB', clientNumber: '5' }),
+      makeRow({ companyId: 'a', name: 'Alfa AB', clientNumber: '5' }),
+    ]
+    expect(sortClientRowsBy(shared, 'client_number').map((r) => r.companyId)).toEqual(['a', 'b'])
+  })
+
+  it('urgent is the urgency sort', () => {
+    expect(sortClientRowsBy(rows, 'urgent')).toEqual(sortClientRows(rows))
+    expect(sortClientRowsBy(rows, 'urgent').slice(0, 2).map((r) => r.companyId)).toEqual(['g2b', 'g3'])
+  })
+
+  it('does not mutate the input array', () => {
+    const before = rows.map((r) => r.companyId)
+    sortClientRowsBy(rows, 'client_number')
+    sortClientRowsBy(rows, 'name')
+    expect(rows.map((r) => r.companyId)).toEqual(before)
+  })
+})
+
+describe('readClientSort', () => {
+  it('keeps a known choice', () => {
+    expect(readClientSort('client_number')).toBe('client_number')
+    expect(readClientSort('name')).toBe('name')
+  })
+
+  it('reads anything else as urgent', () => {
+    expect(readClientSort(undefined)).toBe('urgent')
+    expect(readClientSort('kundnr')).toBe('urgent')
+    expect(readClientSort(3)).toBe('urgent')
   })
 })
 

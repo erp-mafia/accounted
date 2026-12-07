@@ -17,6 +17,7 @@ export type FolderKey =
   | 'supplier_invoices'
   | 'customer_invoices'
   | 'bank_statements'
+  | 'payroll'
   | 'other'
   | 'booked'
   | 'untyped'
@@ -29,6 +30,7 @@ export const FOLDER_ORDER: readonly FolderKey[] = [
   'supplier_invoices',
   'customer_invoices',
   'bank_statements',
+  'payroll',
   'other',
   'booked',
   'untyped',
@@ -47,6 +49,7 @@ export function folderFor(docType: string | null | undefined, booked = false): F
   if (docType === 'supplier_invoice' || docType === 'credit_note') return 'supplier_invoices'
   if (docType === 'customer_invoice') return 'customer_invoices'
   if (docType === 'bank_statement' || docType === 'tax_account_statement') return 'bank_statements'
+  if (docType === 'payslip') return 'payroll'
   return 'other'
 }
 
