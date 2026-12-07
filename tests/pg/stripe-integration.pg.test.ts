@@ -109,7 +109,7 @@ describe('stripe_connections RLS', () => {
   })
 
   // Several ACTIVE connections per company, one per Stripe account
-  // (20261207160000): tests/pg/stripe-several-accounts.pg.test.ts.
+  // (20261207190000): tests/pg/stripe-several-accounts.pg.test.ts.
 })
 
 describe('stripe event/payout ledgers: member-read, service-write', () => {

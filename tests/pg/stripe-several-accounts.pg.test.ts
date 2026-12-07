@@ -4,7 +4,7 @@ import { insertAuthUser, insertCashAccount, insertCompany, insertCompanyMember, 
 import { getPool } from './setup'
 
 /**
- * Migration 20261207160000: a company connects several Stripe accounts, and
+ * Migration 20261207190000: a company connects several Stripe accounts, and
  * each account's balance is a cash account of its own per currency
  * (cash_accounts.payment_provider_account).
  */
