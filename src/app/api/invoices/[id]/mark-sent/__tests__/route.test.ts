@@ -475,6 +475,74 @@ describe('POST /api/invoices/[id]/mark-sent: PDF archival', () => {
     expect(mockUploadDocument).not.toHaveBeenCalled()
   })
 
+  // A credit-note draft made on a day no fiscal year covers answered 500
+  // INVOICE_CREDIT_ISSUE_INCOMPLETE, asking to try again. The issue step says
+  // what is missing, for which date, and the door answers it in both languages.
+  it('answers 400 INVOICE_BOOK_NO_FISCAL_PERIOD, naming the date, for a credit note dated where no fiscal year exists', async () => {
+    const noYearSv =
+      'Det finns inget räkenskapsår som täcker fakturadatumet 2027-01-07. Skapa räkenskapsåret under Inställningar → Bokföring → Räkenskapsår och försök igen.'
+    const noYearEn =
+      'No fiscal year covers the invoice date 2027-01-07. Create the fiscal year under Settings → Bookkeeping → Fiscal years and try again.'
+    const creditNote = makeInvoice({
+      id: 'credit-1',
+      invoice_number: 'KR-F-2026010',
+      invoice_date: '2027-01-07',
+      status: 'draft',
+      credited_invoice_id: 'inv-1',
+      customer,
+      items: invoice.items,
+    })
+    enqueue({ data: creditNote, error: null })
+    enqueue({ data: company, error: null })
+    enqueue({
+      data: {
+        id: 'inv-1',
+        invoice_number: 'F-2026010',
+        status: 'sent',
+        journal_entry_id: 'original-je-1',
+        paid_at: null,
+        paid_amount: null,
+        total: 12500,
+      },
+      error: null,
+    })
+    enqueue({ data: [{ id: 'credit-1' }], error: null }) // compare-and-set to sent
+    mockIssueCreditNote.mockResolvedValue({
+      complete: false,
+      journalEntryId: null,
+      journalEntryRequired: true,
+      repairRequired: false,
+      failures: [{
+        step: 'journal_entry',
+        code: 'INVOICE_BOOK_NO_FISCAL_PERIOD',
+        details: { invoiceDate: '2027-01-07' },
+        reason: noYearSv,
+        messageSv: noYearSv,
+        messageEn: noYearEn,
+      }],
+    })
+    enqueue({ data: [{ id: 'credit-1' }], error: null }) // restored to draft
+
+    const response = await POST(
+      createMockRequest('/api/invoices/credit-1/mark-sent', { method: 'POST' }),
+      createMockRouteParams({ id: 'credit-1' }),
+    )
+    const { status, body } = await parseJsonResponse<{
+      error: { code: string; message: string; message_en: string; details: Record<string, unknown> }
+    }>(response)
+
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('INVOICE_BOOK_NO_FISCAL_PERIOD')
+    expect(body.error.details).toEqual({ invoiceDate: '2027-01-07' })
+    expect(body.error.message).toBe(noYearSv)
+    expect(body.error.message_en).toBe(noYearEn)
+    // What the credit note's page shows, in either language.
+    expect(getErrorMessage(body, { locale: 'sv' })).toBe(noYearSv)
+    expect(getErrorMessage(body, { locale: 'en' })).toBe(noYearEn)
+    expect(mockUploadDocument).not.toHaveBeenCalled()
+    expect(mockRecordManualInvoiceDelivery).not.toHaveBeenCalled()
+  })
+
   // accounted#45: under deferred booking an unbooked original is booked
   // first by the shared issue step; the dashboard door passes the flag and
   // answers with both verifikat, or the refusal that names the fix.

@@ -17,6 +17,7 @@ vi.mock('@/lib/invoices/credit-invoice', async (importOriginal) => ({
 }))
 
 import { commitPendingOperation } from '../commit'
+import { commitRefusalAnswer } from '../refusal-answer'
 
 function makePendingOp(params: Record<string, unknown>): PendingOperation {
   return {
@@ -134,6 +135,33 @@ describe('commitPendingOperation: credit_invoice through creditInvoice', () => {
     expect(result.status).toBe('failed')
     expect(result.http_status).toBe(status)
     expect(result.code).toBe(code)
+  })
+
+  // A credit dated a day no fiscal year covers: the approval is refused with
+  // the date and the year to create, as the dashboard and v1 answer it.
+  it('refuses INVOICE_BOOK_NO_FISCAL_PERIOD with the sentence that names the date, in both languages', async () => {
+    const messageSv =
+      'Det finns inget räkenskapsår som täcker fakturadatumet 2027-01-07. Skapa räkenskapsåret under Inställningar → Bokföring → Räkenskapsår och försök igen.'
+    const messageEn =
+      'No fiscal year covers the invoice date 2027-01-07. Create the fiscal year under Settings → Bookkeeping → Fiscal years and try again.'
+    mockCreditInvoice.mockResolvedValue({
+      ok: false,
+      code: 'INVOICE_BOOK_NO_FISCAL_PERIOD',
+      details: { invoiceDate: '2027-01-07' },
+      messageSv,
+      messageEn,
+    })
+
+    const result = await commit({ invoice_id: 'inv-1' })
+
+    expect(result.status).toBe('failed')
+    expect(result.http_status).toBe(400)
+    expect(result.code).toBe('INVOICE_BOOK_NO_FISCAL_PERIOD')
+    expect(result.error).toBe(messageSv)
+    // The date and the English beside it: the app's Godkänn and v1 approve
+    // answer both languages from them (commitRefusalAnswer).
+    expect(result.data).toEqual({ invoiceDate: '2027-01-07', message_en: messageEn })
+    expect(commitRefusalAnswer(result)).toEqual({ messageSv, messageEn })
   })
 
   // accounted#45: a deferred original that was never booked is booked first.

@@ -51,6 +51,7 @@ import {
 } from './build-credit-note'
 import { buildCreditNoteItem } from './build-credit-note-item'
 import {
+  CREDIT_NOTE_DATE,
   creditIssueFailureCode,
   creditNoteNeedsJournalEntry,
   issueCreditNote,
@@ -60,7 +61,8 @@ import {
   type CreditNoteOriginalInvoice,
 } from './issue-credit-note'
 import { bookInvoice } from './book-service'
-import { archiveIssuedInvoicePdf, type IssuePartialFailure } from './issue-and-book-invoice'
+import { noFiscalYearRefusal } from './invoice-date-period-refusal'
+import { archiveIssuedInvoicePdf, restoreUnbookedDraft, type IssuePartialFailure } from './issue-and-book-invoice'
 import { recordManualInvoiceDelivery } from './invoice-deliveries'
 import { isCreditableInvoiceStatus } from '@/lib/bookkeeping/creditable-statuses'
 import {
@@ -104,6 +106,9 @@ type CreditRow = CreditNote & {
 export interface CreditRefusal {
   code: string
   details?: Record<string, unknown>
+  /** The refusal's own sentences (a date no fiscal year covers names it), answered instead of the registry's. */
+  messageSv?: string
+  messageEn?: string
 }
 
 /**
@@ -395,6 +400,9 @@ export type IssueCreditNoteDraftResult =
         | 'INVOICE_MARK_SENT_RACE'
         | CreditIssueFailureCode
       details?: Record<string, unknown>
+      /** INVOICE_BOOK_NO_FISCAL_PERIOD: the sentence that names the date and the year to create. */
+      messageSv?: string
+      messageEn?: string
       failures?: CreditNoteIssueFailure[]
       /** INVOICE_CREDIT_REPAIR_REQUIRED: the verifikat that posted. */
       journalEntryId?: string | null
@@ -492,18 +500,13 @@ export async function issueCreditNoteDraft(
   if (!issueResult.complete) {
     // If no immutable entry was created, restoring the draft is safe and
     // lets the user fix the period/account issue before trying again.
-    if (statusFlipped && issueResult.journalEntryRequired && !issueResult.journalEntryId) {
-      await supabase
-        .from('invoices')
-        .update({ status: 'draft' })
-        .eq('id', creditNote.id)
-        .eq('company_id', companyId)
-        .eq('status', 'sent')
-        .is('journal_entry_id', null)
-    }
+    const draftRestored =
+      statusFlipped && issueResult.journalEntryRequired && !issueResult.journalEntryId
+        ? await restoreUnbookedDraft(supabase, companyId, creditNote.id, log)
+        : false
     return {
       ok: false,
-      ...creditIssueFailureCode(issueResult),
+      ...creditIssueFailureCode(issueResult, { draftRestored }),
       failures: issueResult.failures,
       journalEntryId,
       ...(originalJournalEntryId ? { originalJournalEntryId } : {}),
@@ -570,6 +573,9 @@ export type CreditInvoiceResult =
       ok: false
       code: string
       details?: Record<string, unknown>
+      /** INVOICE_BOOK_NO_FISCAL_PERIOD: the sentence that names the date and the year to create. */
+      messageSv?: string
+      messageEn?: string
       /** A database failure behind UNKNOWN_ERROR / the insert codes. */
       error?: unknown
       /** The issue steps that failed (INVOICE_CREDIT_ISSUE_INCOMPLETE / _REPAIR_REQUIRED). */
@@ -930,6 +936,7 @@ async function issueCreated(
       ok: false,
       code: issued.code,
       ...(issued.details ? { details: issued.details } : {}),
+      ...(issued.messageSv && issued.messageEn ? { messageSv: issued.messageSv, messageEn: issued.messageEn } : {}),
       ...(issued.failures ? { failures: issued.failures } : {}),
       ...(issued.code === 'INVOICE_CREDIT_REPAIR_REQUIRED' && issued.journalEntryId
         ? {
@@ -965,14 +972,24 @@ async function issueCreated(
   }
 }
 
-/** INVOICE_CREDIT_PERIOD_LOCKED when `date` cannot take the reversing verifikat. */
+/**
+ * Why `date` cannot take the reversing verifikat, or null. No fiscal year
+ * covers it: INVOICE_BOOK_NO_FISCAL_PERIOD, the refusal every issue door
+ * answers for that date, naming it and the year to create (a credit note is
+ * dated the day it is made, so another date is no way on). A locked or
+ * closed period, or the company lock date: INVOICE_CREDIT_PERIOD_LOCKED.
+ */
 async function creditPeriodRefusal(
   supabase: SupabaseClient,
   companyId: string,
   date: string,
 ): Promise<CreditRefusal | null> {
   const verdict = await checkPeriodLock(supabase, companyId, date)
-  if (!verdict.locked && verdict.reason !== 'no_fiscal_period') return null
+  if (verdict.reason === 'no_fiscal_period') {
+    const { errorCode, details, messageSv, messageEn } = noFiscalYearRefusal(date, CREDIT_NOTE_DATE)
+    return { code: errorCode, details, messageSv, messageEn }
+  }
+  if (!verdict.locked) return null
   return {
     code: 'INVOICE_CREDIT_PERIOD_LOCKED',
     details: {

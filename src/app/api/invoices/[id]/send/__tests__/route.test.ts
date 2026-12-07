@@ -745,6 +745,124 @@ describe('POST /api/invoices/[id]/send', () => {
     expect(mockSendEmail).not.toHaveBeenCalled()
   })
 
+  // A credit-note draft made on a day no fiscal year covers answered 500
+  // INVOICE_CREDIT_ISSUE_INCOMPLETE. The issue step names the date and the
+  // year to create, the send passes it on, and nothing is emailed.
+  it('answers 400 INVOICE_BOOK_NO_FISCAL_PERIOD, naming the date, for a credit note dated where no fiscal year exists', async () => {
+    const noYearSv =
+      'Det finns inget räkenskapsår som täcker fakturadatumet 2027-01-07. Skapa räkenskapsåret under Inställningar → Bokföring → Räkenskapsår och försök igen.'
+    const noYearEn =
+      'No fiscal year covers the invoice date 2027-01-07. Create the fiscal year under Settings → Bookkeeping → Fiscal years and try again.'
+    const creditNote = makeInvoice({
+      id: 'credit-1',
+      invoice_number: 'KR-F-2024001',
+      invoice_date: '2027-01-07',
+      status: 'draft',
+      credited_invoice_id: 'inv-1',
+      customer,
+      items: invoice.items,
+    })
+    enqueue({ data: creditNote, error: null })
+    enqueue({ data: company, error: null })
+    enqueue({
+      data: {
+        id: 'inv-1',
+        invoice_number: 'F-2024001',
+        status: 'sent',
+        journal_entry_id: 'original-je-1',
+        paid_at: null,
+        paid_amount: null,
+        total: 12500,
+      },
+      error: null,
+    })
+    enqueue({ data: [{ id: 'credit-1' }], error: null }) // compare-and-set to sent
+    mockIssueCreditNote.mockResolvedValue({
+      complete: false,
+      journalEntryId: null,
+      journalEntryRequired: true,
+      repairRequired: false,
+      failures: [{
+        step: 'journal_entry',
+        code: 'INVOICE_BOOK_NO_FISCAL_PERIOD',
+        details: { invoiceDate: '2027-01-07' },
+        reason: noYearSv,
+        messageSv: noYearSv,
+        messageEn: noYearEn,
+      }],
+    })
+    enqueue({ data: [{ id: 'credit-1' }], error: null }) // restored to draft
+
+    const response = await POST(
+      createMockRequest('/api/invoices/credit-1/send', { method: 'POST' }),
+      createMockRouteParams({ id: 'credit-1' }),
+    )
+    const { status, body } = await parseJsonResponse<{
+      error: { code: string; message: string; message_en: string; details: Record<string, unknown> }
+    }>(response)
+
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('INVOICE_BOOK_NO_FISCAL_PERIOD')
+    expect(body.error.details).toEqual({ invoiceDate: '2027-01-07' })
+    expect(body.error.message).toBe(noYearSv)
+    expect(body.error.message_en).toBe(noYearEn)
+    expect(mockSendEmail).not.toHaveBeenCalled()
+  })
+
+  // Only a draft is the person's to fix: when the restore did not put the
+  // credit note back, the send keeps the server's failure.
+  it('keeps 500 INVOICE_CREDIT_ISSUE_INCOMPLETE for that date when the draft could not be put back', async () => {
+    const creditNote = makeInvoice({
+      id: 'credit-1',
+      invoice_number: 'KR-F-2024001',
+      invoice_date: '2027-01-07',
+      status: 'draft',
+      credited_invoice_id: 'inv-1',
+      customer,
+      items: invoice.items,
+    })
+    enqueue({ data: creditNote, error: null })
+    enqueue({ data: company, error: null })
+    enqueue({
+      data: {
+        id: 'inv-1',
+        invoice_number: 'F-2024001',
+        status: 'sent',
+        journal_entry_id: 'original-je-1',
+        paid_at: null,
+        paid_amount: null,
+        total: 12500,
+      },
+      error: null,
+    })
+    enqueue({ data: [{ id: 'credit-1' }], error: null }) // compare-and-set to sent
+    mockIssueCreditNote.mockResolvedValue({
+      complete: false,
+      journalEntryId: null,
+      journalEntryRequired: true,
+      repairRequired: false,
+      failures: [{
+        step: 'journal_entry',
+        code: 'INVOICE_BOOK_NO_FISCAL_PERIOD',
+        details: { invoiceDate: '2027-01-07' },
+        reason: 'x',
+        messageSv: 'x',
+        messageEn: 'x',
+      }],
+    })
+    enqueue({ data: null, error: { message: 'connection reset' } }) // the restore to draft fails
+
+    const response = await POST(
+      createMockRequest('/api/invoices/credit-1/send', { method: 'POST' }),
+      createMockRouteParams({ id: 'credit-1' }),
+    )
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
+
+    expect(status).toBe(500)
+    expect(body.error.code).toBe('INVOICE_CREDIT_ISSUE_INCOMPLETE')
+    expect(mockSendEmail).not.toHaveBeenCalled()
+  })
+
   // accounted#45: the email door passes the defer flag to the shared issue
   // step and answers its refusal (the original could not be booked first)
   // with the code that names the fix, before any email is sent.
