@@ -86,6 +86,9 @@ const SERVICE_ROLE_ONLY = [
   // A number with no verifikat is a gap in the series (20261207053000):
   // commit_journal_entry draws it when it posts; no session calls this.
   'next_voucher_number(uuid,uuid,text)',
+  // The ops action that sets up a byrå account (20261207181500): the service
+  // role and the SQL editor only; tests/pg/create-byra-account.pg.test.ts.
+  'create_byra_account(text,text)',
 ]
 
 // Called on the user's session client by the app, so authenticated keeps

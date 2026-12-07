@@ -247,6 +247,25 @@ Good to know:
 - A service account is not a login. If a customer also needs to sign in, invite them as a member (see above).
 - Every request and response shape is in the OpenAPI document at `$BASE/api/v1/openapi.json`.
 
+## Byrå Accounts
+
+A byrå account is a team of kind `byra` with the byrå's capability grants on it. The operator sets it up: the app refuses a byrå team from a user session. The owner signs up first, then the operator runs one call, in the Supabase SQL editor:
+
+```sql
+select * from public.create_byra_account('owner@example.com', 'Byrå AB');
+```
+
+or over the Data API with the service role key:
+
+```bash
+curl -sS -X POST "$NEXT_PUBLIC_SUPABASE_URL/rest/v1/rpc/create_byra_account" \
+  -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"p_owner_email":"owner@example.com","p_name":"Byrå AB"}'
+```
+
+In one transaction it creates the team, makes the person its owner and gives the team the grants in `BYRA_ACCOUNT_CAPABILITIES` (`src/lib/entitlements/keys.ts`) with no end date. It answers `byra_team_id`, `owner_user_id` and `created`; `created` is false when the person already owns a byrå team, which is returned unchanged. The person's own company stays where it is; client companies come into the byrå from its client list.
+
 ## Scheduled Jobs
 
 The cron sidecar runs the schedule in [`docker/crontab.self-hosted`](../docker/crontab.self-hosted). That file is generated from the `crons` array in `vercel.json` (the single source of truth, shared with the hosted service) by `npm run crontabs:generate`, and a test fails CI if it drifts, so this guide does not repeat the table: open the file for the exact jobs and times. They fall into these groups:
