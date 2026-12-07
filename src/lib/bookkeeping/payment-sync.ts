@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { invoiceOpenAmount, type CreditNoteAgainstInvoice } from '@/lib/bookkeeping/invoice-open-amount'
+import { settleOriginalAfterPartialCredit } from '@/lib/bookkeeping/settle-original-after-credit'
 import type { JournalEntry } from '@/types'
 import { scheduleCollectionForwardDrain } from '@/lib/collections/forward-hook'
 import { isPastDue, todayIsoStockholm } from '@/lib/dates/iso'
@@ -253,7 +254,7 @@ export async function syncInvoiceStatusFromPaymentEntry(
     const { data: customerInvoice, error: customerInvoiceError } = await supabase
       .from('invoices')
       .select(
-        'paid_amount, total, due_date, deduction_total, deduction_reclaimed_total, credited_invoice_id, credit_notes:invoices!credited_invoice_id(status, creation_complete, total, deduction_total)',
+        'paid_amount, total, due_date, deduction_total, deduction_reclaimed_total, credited_invoice_id, credit_notes:invoices!credited_invoice_id(status, creation_complete, total, deduction_total, paid_amount)',
       )
       .eq('id', entry.source_id)
       .eq('company_id', companyId)
@@ -270,6 +271,8 @@ export async function syncInvoiceStatusFromPaymentEntry(
       return
     }
 
+    // The original of a credit note whose refund this storno undid.
+    let creditBackTo: string | null = null
     if (customerInvoice && (customerInvoice as { credited_invoice_id?: string | null }).credited_invoice_id) {
       // A refund of a kreditfaktura (lib/invoices/refund-credit-note.ts): the
       // credit note keeps its status, and its paid_amount (negative, like its
@@ -292,6 +295,7 @@ export async function syncInvoiceStatusFromPaymentEntry(
           })
           return
         }
+        creditBackTo = (customerInvoice as { credited_invoice_id: string }).credited_invoice_id
       }
     } else if (customerInvoice) {
       // For a partial reversal we take the exact amount from the payment row.
@@ -393,6 +397,20 @@ export async function syncInvoiceStatusFromPaymentEntry(
     if (removedPaymentRowIds.length > 0) scheduleCollectionForwardDrain(companyId)
 
     await releaseLinkedTransactions(supabase, companyId, entryId, releaseTransactionIds, 'invoice_id')
+
+    // The credit is the customer's again, so it lowers what is open on the
+    // original again (invoice-open-amount.ts). Nothing moves while payments
+    // cover the original; after a payment storno it does.
+    if (creditBackTo) {
+      const settle = await settleOriginalAfterPartialCredit(supabase, companyId, creditBackTo)
+      if (settle.error) {
+        log.error('Failed to write the open amount of the original after a refund reversal', settle.error, {
+          companyId,
+          journalEntryId: entryId,
+          invoiceId: creditBackTo,
+        })
+      }
+    }
   }
 }
 

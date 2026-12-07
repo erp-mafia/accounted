@@ -8,7 +8,14 @@
  * payment, so it never moves paid_amount; it lowers what is open instead.
  *
  *   open amount = the customer's share (customer-share.ts) - paid
- *                 - the customer's share of each issued credit note
+ *                 - the customer's share of each issued credit note,
+ *                   less what was paid back to the customer on it
+ *
+ * Credit paid back to the customer (lib/invoices/refund-credit-note.ts moves
+ * the credit note's paid_amount, negative like its total) is no longer the
+ * customer's to set against the invoice. While the payments it exceeded
+ * stand, nothing is open either way; once one is undone, the invoice owes
+ * that part again, as 1510 does (the refund's debit stands).
  *
  * Two readings of "a credit note against the invoice":
  *   - active (not cancelled, not half created): a draft counts. The payment
@@ -44,6 +51,11 @@ export interface CreditNoteAgainstInvoice {
   total?: number | string | null
   /** Its ROT/RUT deduction, a positive magnitude like the original's. */
   deduction_total?: number | string | null
+  /**
+   * What was paid back to the customer on it, negative like its total (the
+   * refund door moves it). A read without it counts nothing paid back.
+   */
+  paid_amount?: number | string | null
 }
 
 /** A credit note that counts for the payment doors: not cancelled and not half-created. */
@@ -114,17 +126,43 @@ export function issuedCreditedShare(creditNotes: readonly CreditNoteAgainstInvoi
 }
 
 /**
- * The invoice's open amount after `paid` and its issued credit notes, signed
- * and unfloored: positive is still owed by the customer, negative is credit
- * the customer has to come (a credit of an invoice already paid). A writer of
- * remaining_amount floors it at zero, as the column's insert guard does.
+ * What was paid back to the customer on a credit note linked to its original,
+ * positive: the refund door (lib/invoices/refund-credit-note.ts) moves the
+ * credit note's paid_amount, negative like its total.
+ */
+export function creditNotePaidBack(creditNote: Pick<CreditNoteAgainstInvoice, 'paid_amount'>): number {
+  return roundOre(-amount(creditNote.paid_amount))
+}
+
+/**
+ * What the issued credit notes still take off the invoice, positive: each
+ * one's customer share (issuedCreditedShare's reading) less what was paid back
+ * to the customer on it (creditNotePaidBack), never more than it credited.
+ */
+function issuedCreditStillOff(creditNotes: readonly CreditNoteAgainstInvoice[] | null | undefined): number {
+  const off = (creditNotes ?? [])
+    .filter(isIssuedCreditNote)
+    .reduce((sum, creditNote) => {
+      const credited = -invoiceCustomerShare({ total: amount(creditNote.total), deduction_total: amount(creditNote.deduction_total) })
+      const paidBack = Math.min(Math.max(0, creditNotePaidBack(creditNote)), Math.max(0, credited))
+      return sum + credited - paidBack
+    }, 0)
+  return roundOre(off) + 0
+}
+
+/**
+ * The invoice's open amount after `paid` and its issued credit notes, less
+ * what was paid back on them, signed and unfloored: positive is still owed
+ * by the customer, negative is credit the customer has to come (a credit of
+ * an invoice already paid). A writer of remaining_amount floors it at zero,
+ * as the column's insert guard does.
  */
 export function invoiceOpenAmount(
   invoice: CustomerShareInvoice,
   paid: number,
   creditNotes: readonly CreditNoteAgainstInvoice[] | null | undefined,
 ): number {
-  return roundOre(invoiceCustomerOutstanding(invoice, paid) - issuedCreditedShare(creditNotes))
+  return roundOre(invoiceCustomerOutstanding(invoice, paid) - issuedCreditStillOff(creditNotes))
 }
 
 /** The original as settledByCredits reads it, with its credit notes embedded. */

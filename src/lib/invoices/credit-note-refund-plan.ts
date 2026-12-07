@@ -1,6 +1,7 @@
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { bookedOreRounding } from '@/lib/bookkeeping/ore-rounding'
+import { creditNotePaidBack } from '@/lib/bookkeeping/invoice-open-amount'
 import { ORE_ROUNDING_ACCOUNT, ORE_TOLERANCE, roundOre } from '@/lib/money'
 
 /**
@@ -84,14 +85,15 @@ export const REFUNDABLE_CREDIT_NOTE_STATUSES = ['sent', 'overdue'] as const
 const num = (value: number | string | null | undefined): number => Number(value ?? 0) || 0
 
 /**
- * What was paid back on a credit note, in kronor. Only the refund door pays
- * one back and it takes linked notes only: the paid_amount of a note imported
- * without a link is the provider's netting, no refund anyone made.
+ * What was paid back on a credit note, in kronor (creditNotePaidBack). Only
+ * the refund door pays one back and it takes linked notes only: the
+ * paid_amount of a note imported without a link is the provider's netting,
+ * no refund anyone made.
  */
 export function creditNoteRefundedAmount(
   creditNote: { credited_invoice_id?: string | null; paid_amount?: number | null },
 ): number {
-  return creditNote.credited_invoice_id ? roundOre(-(Number(creditNote.paid_amount) || 0)) : 0
+  return creditNote.credited_invoice_id ? creditNotePaidBack(creditNote) : 0
 }
 
 /**
@@ -127,7 +129,7 @@ export function planCreditNoteRefund(
   if (!original) return unsupported('no_original')
 
   // + 0 turns a -0 (nothing refunded) into 0.
-  const refunded = roundOre(-num(creditNote.paid_amount)) + 0
+  const refunded = creditNotePaidBack(creditNote) + 0
   const creditOpen = roundOre(num(creditNote.total) - num(creditNote.paid_amount) + creditUsed)
   const originalOpen = roundOre(num(original.total) - num(original.paid_amount))
   const owed = roundOre(Math.min(-creditOpen, -(originalOpen + creditOpen)))

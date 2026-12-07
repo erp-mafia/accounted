@@ -92,6 +92,8 @@ export interface EarlierCreditNote {
   status: string
   creation_complete?: boolean | null
   total?: number | string | null
+  /** What was paid back to the customer on it (creditNotePaidBack). */
+  paid_amount?: number | string | null
   invoice_number?: string | null
   journal_entry_id?: string | null
   created_at?: string | null
@@ -213,7 +215,7 @@ export async function readEarlierCreditNotes(
   const { data, error } = await supabase
     .from('invoices')
     .select(
-      'id, status, creation_complete, total, invoice_number, journal_entry_id, created_at, items:invoice_items(credited_item_id, quantity, line_total, vat_amount, line_type)',
+      'id, status, creation_complete, total, paid_amount, invoice_number, journal_entry_id, created_at, items:invoice_items(credited_item_id, quantity, line_total, vat_amount, line_type)',
     )
     .eq('company_id', companyId)
     .eq('credited_invoice_id', originalId)

@@ -6,7 +6,7 @@ import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structure
 import { getActor } from '@/lib/bookkeeping/actor-context'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import type { PeppolDeliverySummary } from '@/lib/invoices/peppol-delivery'
-import { peppolSendFailureMessageEn, sendInvoiceViaPeppol } from '@/lib/invoices/peppol-send-service'
+import { peppolSendFailureMessageEn, peppolSendFailureMessageSv, sendInvoiceViaPeppol } from '@/lib/invoices/peppol-send-service'
 import { createServiceClient } from '@/lib/supabase/server'
 
 // The connector transport waits up to 25 s for the lookup and 50 s for the
@@ -85,11 +85,12 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
         : await send()
     if (!outcome.ok) {
       if (outcome.error) return privateNoStore(errorResponse(outcome.error, log, { requestId }))
+      const messageSv = peppolSendFailureMessageSv(outcome)
       const messageEn = peppolSendFailureMessageEn(outcome)
       return privateNoStore(errorResponseFromCode(outcome.code, log, {
         requestId,
         details: outcome.details,
-        ...(outcome.messageSv ? { messageSv: outcome.messageSv } : {}),
+        ...(messageSv ? { messageSv } : {}),
         ...(messageEn ? { messageEn } : {}),
       }))
     }
