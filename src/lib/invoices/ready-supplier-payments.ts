@@ -41,6 +41,7 @@
  */
 import { MATCHABLE_INVOICE_STATUSES, MATCHABLE_SUPPLIER_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import type { ToBookBankRow } from '@/lib/bookkeeping/to-book'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { bookSupplierBankMatch } from '@/lib/invoices/book-supplier-bank-match'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { checkBankHeldPayments } from '@/lib/payments/orders/signed-payment'
@@ -159,7 +160,9 @@ type Read<T> = { ok: true; value: T } | { ok: false; error: unknown }
  */
 async function selectReadySupplierPayments(
   { supabase, companyId, log }: Pick<Ctx, 'supabase' | 'companyId' | 'log'>,
-): Promise<Read<{ rows: Map<string, OpenRow>; ready: ReadyMatch[]; leftOut: Map<string, ReadyMatchLeftOut> }>> {
+): Promise<
+  Read<{ rows: Map<string, OpenRow>; ready: ReadyMatch[]; leftOut: Map<string, ReadyMatchLeftOut>; heldUnread: boolean }>
+> {
   let rows: OpenRow[]
   try {
     rows = await fetchAllRows<OpenRow>(({ from, to }) =>
@@ -247,6 +250,7 @@ async function selectReadySupplierPayments(
       rows: new Map(rows.map((r) => [r.id, r])),
       ready,
       leftOut: new Map(checked.leftOut.map((l) => [l.transactionId, l.reason])),
+      heldUnread: held.failed,
     },
   }
 }
@@ -305,15 +309,22 @@ async function bookPair(ctx: Ctx, match: ReadyMatch): Promise<PairOutcome> {
     linkBasis: { basis: 'user_confirmed' },
   })
   if (outcome.ok) return { ok: true, journalEntryId: outcome.journalEntryId }
-  // An error beside the code is a failure (a read or a write that did not
-  // answer, a review rule, an account missing from the chart), not the door's
-  // judgment on the pair.
-  if (outcome.error !== undefined) {
+  // An error beside the code (a review rule, an account missing from the
+  // chart, a write that threw), or a code the registry answers with a 5xx (a
+  // read or a write that did not answer, which the door undid), is a failure,
+  // not the door's judgment on the pair.
+  if (outcome.error !== undefined || (getErrorEntry(outcome.code)?.httpStatus ?? 500) >= 500) {
     pairLog.error('ready supplier payment: booking failed', outcome.error, { code: outcome.code })
-    return { ok: false, code: outcome.code, failed: true, error: outcome.error }
+    return { ok: false, code: outcome.code, failed: true, ...(outcome.error !== undefined ? { error: outcome.error } : {}) }
   }
   return { ok: false, code: outcome.code }
 }
+
+/**
+ * A read before any write failed at approval: nothing was booked, so the
+ * proposal goes back to pending and the same approval can be given again.
+ */
+const readFailedAtApproval = { ok: false, code: 'UNKNOWN_ERROR', returnToPending: true } as const
 
 export async function matchReadySupplierPayments(
   ctx: Ctx,
@@ -322,8 +333,15 @@ export async function matchReadySupplierPayments(
 ): Promise<OperationOutcome<ReadySupplierPaymentsResult>> {
   const { log } = ctx
   const selected = await selectReadySupplierPayments(ctx)
-  if (!selected.ok) return { ok: false, code: 'UNKNOWN_ERROR', error: selected.error }
-  const { rows, ready, leftOut } = selected.value
+  if (!selected.ok) {
+    if (dryRun) return { ok: false, code: 'UNKNOWN_ERROR', error: selected.error }
+    log.error('ready supplier payments: the selection could not be read at approval', selected.error)
+    return readFailedAtApproval
+  }
+  const { rows, ready, leftOut, heldUnread } = selected.value
+  // At approval every pair would be left out unchecked, and the approver told
+  // that no row has a ready proposal: the read failed, not the proposal.
+  if (heldUnread && !dryRun) return readFailedAtApproval
   const readyByRow = new Map(ready.map((m) => [m.transactionId, m]))
 
   // The rows asked about: the pinned pairs, the named rows, or every row with a proposal.
@@ -381,7 +399,7 @@ export async function matchReadySupplierPayments(
 
   const budget = createStartBudget(START_BUDGET_MS)
   let matched = 0
-  let firstRefusal: Extract<PairOutcome, { ok: false }> | null = null
+  const refusals: Extract<PairOutcome, { ok: false }>[] = []
   for (const match of toBook) {
     const answer = answers.get(match.transactionId)!
     if (!budget.tryStart()) {
@@ -394,24 +412,29 @@ export async function matchReadySupplierPayments(
         matched += 1
         answers.set(match.transactionId, { ...answer, outcome: 'matched', journal_entry_id: booked.journalEntryId })
       } else {
-        firstRefusal ??= booked
+        refusals.push(booked)
         answers.set(match.transactionId, { ...answer, outcome: booked.failed ? 'failed' : 'refused', code: booked.code })
       }
     } catch (error) {
       log.error('ready supplier payment: booking threw', error, { transactionId: match.transactionId })
-      firstRefusal ??= { ok: false, code: 'UNKNOWN_ERROR', failed: true, error }
+      refusals.push({ ok: false, code: 'UNKNOWN_ERROR', failed: true, error })
       answers.set(match.transactionId, { ...answer, outcome: 'failed', code: 'UNKNOWN_ERROR' })
     }
   }
 
   const payments = order.map((id) => answers.get(id)!)
-  // Nothing booked: the approval answers as the first pair did, so a review
-  // rule or an account missing from the chart hands the proposal back to
-  // pending (lib/pending-operations/commit.ts), as it does a single match.
-  if (matched === 0 && firstRefusal) {
-    return firstRefusal.error !== undefined
-      ? { ok: false, code: firstRefusal.code, error: firstRefusal.error }
-      : { ok: false, code: firstRefusal.code, details: { payments } }
+  // Nothing booked. A pair that failed decides before one the door refused,
+  // whichever came first: an error is handed on, so a review rule or an
+  // account missing from the chart hands the proposal back to pending
+  // (lib/pending-operations/commit.ts) as it does a single match; a read or a
+  // write that did not answer, undone by the door, gives it back too. Only
+  // when the door refused every pair is the proposal answered as refused.
+  if (matched === 0 && refusals.length > 0) {
+    const withError = refusals.find((r) => r.error !== undefined)
+    if (withError) return { ok: false, code: withError.code, error: withError.error }
+    const failed = refusals.find((r) => r.failed)
+    if (failed) return { ok: false, code: failed.code, details: { payments }, returnToPending: true }
+    return { ok: false, code: refusals[0].code, details: { payments } }
   }
   return { ok: true, data: { matched_count: matched, skipped_count: toBook.length - matched + notBooking.length, payments } }
 }

@@ -363,6 +363,57 @@ describe('an approval that books no pair', () => {
     expect(outcome).toEqual({ ok: false, code: 'INTERNAL_ERROR', error: review })
   })
 
+  it('hands on the error of a later pair over the refusal of an earlier one', async () => {
+    const rows = [bankRow(TX.exact, '2026-11-03', -1250, SI.exact), bankRow(TX.twinA, '2026-11-04', -400, SI.twin)]
+    const { ctx } = setup({ rows, supplierInvoices: [owed(SI.exact, 1250), owed(SI.twin, 400)] })
+    const missing = new Error('accounts missing from the chart')
+    vi.mocked(bookSupplierBankMatch)
+      .mockResolvedValueOnce({ ok: false, code: 'MATCH_SI_POSSIBLE_DUPLICATE' } as never)
+      .mockResolvedValueOnce({ ok: false, code: 'ACCOUNTS_NOT_IN_CHART', error: missing } as never)
+
+    const outcome = await matchReadySupplierPayments(
+      ctx,
+      { matches: [...pinned.matches, { transaction_id: TX.twinA, supplier_invoice_id: SI.twin }] },
+      { dryRun: false },
+    )
+
+    expect(outcome).toEqual({ ok: false, code: 'ACCOUNTS_NOT_IN_CHART', error: missing })
+  })
+
+  it('gives the proposal back when a write did not answer, with each row\'s answer', async () => {
+    const { ctx } = setup({ rows: [bankRow(TX.exact, '2026-11-03', -1250, SI.exact)], supplierInvoices: [owed(SI.exact, 1250)] })
+    // The door undoes its own writes and answers with a 5xx code, no error.
+    vi.mocked(bookSupplierBankMatch).mockResolvedValueOnce({ ok: false, code: 'MATCH_SI_LINK_TX_FAILED' } as never)
+
+    const outcome = await matchReadySupplierPayments(ctx, pinned, { dryRun: false })
+
+    expect(outcome).toMatchObject({ ok: false, code: 'MATCH_SI_LINK_TX_FAILED', returnToPending: true })
+    if (outcome.ok) return
+    expect((outcome.details?.payments as Array<Record<string, unknown>>).map((p) => [p.transaction_id, p.outcome])).toEqual([
+      [TX.exact, 'failed'],
+    ])
+  })
+
+  it('gives the proposal back when the bank rows cannot be read at approval', async () => {
+    const { ctx, setTable } = setup()
+    setTable('open_bank_rows', () => ({ data: null, error: { message: 'timeout' } }))
+
+    const outcome = await matchReadySupplierPayments(ctx, pinned, { dryRun: false })
+
+    expect(outcome).toEqual({ ok: false, code: 'UNKNOWN_ERROR', returnToPending: true })
+    expect(bookSupplierBankMatch).not.toHaveBeenCalled()
+  })
+
+  it('gives the proposal back when the payment orders cannot be read at approval, and books nothing', async () => {
+    const { ctx } = setup()
+    vi.mocked(checkBankHeldPayments).mockResolvedValue({ payments: [], warnings: [], failed: true, error: new Error('down') })
+
+    const outcome = await matchReadySupplierPayments(ctx, pinned, { dryRun: false })
+
+    expect(outcome).toEqual({ ok: false, code: 'UNKNOWN_ERROR', returnToPending: true })
+    expect(bookSupplierBankMatch).not.toHaveBeenCalled()
+  })
+
   it('answers a pair whose booking failed with an error as failed when another books', async () => {
     const rows = [bankRow(TX.exact, '2026-11-03', -1250, SI.exact), bankRow(TX.twinA, '2026-11-04', -400, SI.twin)]
     const { ctx } = setup({ rows, supplierInvoices: [owed(SI.exact, 1250), owed(SI.twin, 400)] })
@@ -379,6 +430,26 @@ describe('an approval that books no pair', () => {
     if (!outcome.ok || outcome.dryRun) throw new Error('expected a booking')
     expect(outcome.data.payments.map((p) => [p.transaction_id, p.outcome, p.code])).toEqual([
       [TX.exact, 'failed', 'INTERNAL_ERROR'],
+      [TX.twinA, 'matched', null],
+    ])
+  })
+
+  it('answers a write the door undid as failed, not refused, when another books', async () => {
+    const rows = [bankRow(TX.exact, '2026-11-03', -1250, SI.exact), bankRow(TX.twinA, '2026-11-04', -400, SI.twin)]
+    const { ctx } = setup({ rows, supplierInvoices: [owed(SI.exact, 1250), owed(SI.twin, 400)] })
+    vi.mocked(bookSupplierBankMatch)
+      .mockResolvedValueOnce({ ok: false, code: 'MATCH_SI_RECORD_PAYMENT_FAILED' } as never)
+      .mockResolvedValueOnce({ ok: true, journalEntryId: uuid(953) } as never)
+
+    const outcome = await matchReadySupplierPayments(
+      ctx,
+      { matches: [...pinned.matches, { transaction_id: TX.twinA, supplier_invoice_id: SI.twin }] },
+      { dryRun: false },
+    )
+
+    if (!outcome.ok || outcome.dryRun) throw new Error('expected a booking')
+    expect(outcome.data.payments.map((p) => [p.transaction_id, p.outcome, p.code])).toEqual([
+      [TX.exact, 'failed', 'MATCH_SI_RECORD_PAYMENT_FAILED'],
       [TX.twinA, 'matched', null],
     ])
   })
