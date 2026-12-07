@@ -17,7 +17,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { FortnoxClient, isFortnoxPermissionError } from '@/lib/providers/fortnox/client'
 import { resolveConsent } from '@/lib/providers/resolve-consent'
-import { createAsset } from '@/lib/bokslut/assets/asset-service'
+import { BAS_RANGES_BY_CATEGORY, createAsset, inBasRange } from '@/lib/bokslut/assets/asset-service'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { roundOre } from '@/lib/money'
 import { isAccountNumber, isIsoDateShaped } from '@/lib/invariants'
@@ -251,9 +251,18 @@ export function mapFortnoxAsset(
   // account the column expects; anything else falls back to the category
   // defaults inside createAsset. AccountDepreciation is the 1xx9 accumulated-
   // depreciation account and AccountValueLoss the 78xx cost account in
-  // Fortnox's model.
+  // Fortnox's model. The cost account must also be one the category books
+  // on (BAS_RANGES_BY_CATEGORY): a 1120 type left on a building's 7821
+  // would give a förbättringsutgift på annans fastighet an account every
+  // later edit of its accounts refuses, so it takes the category's own
+  // (7840). It holds no balance, so the register still ties to the ledger;
+  // the accumulated account does, and stays the type's.
   const accumulated = accountString(type?.AccountDepreciation)
-  const expense = accountString(type?.AccountValueLoss)
+  const typeExpense = accountString(type?.AccountValueLoss)
+  const expense =
+    typeExpense?.startsWith('78') && inBasRange(typeExpense, BAS_RANGES_BY_CATEGORY[category].expense)
+      ? typeExpense
+      : null
 
   const name =
     asset.Description?.trim() ||
@@ -279,7 +288,7 @@ export function mapFortnoxAsset(
       useful_life_months: usefulLifeMonths,
       bas_asset_account: assetAccount ?? undefined,
       bas_accumulated_account: accumulated?.startsWith('1') ? accumulated : undefined,
-      bas_expense_account: expense?.startsWith('78') ? expense : undefined,
+      bas_expense_account: expense ?? undefined,
       notes: noteParts.join(' '),
     },
   }

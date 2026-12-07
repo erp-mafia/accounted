@@ -12,7 +12,9 @@
  * the year's length in months. A hyreshus newly built, extended or
  * rebuilt adds the primäravdrag (IL 19:5 a): two percentage points a year
  * for the six years from completion. The plan never deducts more than the
- * basis.
+ * basis. A plan stated after a year was closed did not reach the years
+ * before it: their book charge stood as the deduction and counts as
+ * deducted (DeductedBeforePlan), so the total never passes the basis.
  *
  * The tax basis is the acquisition value: for a K3 component asset the
  * depreciable components, never the mark component (mark is never written
@@ -147,18 +149,54 @@ export function taxDepreciationBefore(plan: TaxPlan, day: string): number {
   return roundOre(Math.min(plan.basis, planned(plan, plan.from, addDaysIso(day, -1))))
 }
 
-/** The year's tax depreciation (whole kronor), never past the basis. */
-export function taxDepreciationForYear(plan: TaxPlan, period: Period): number {
-  const before = taxDepreciationBefore(plan, period.period_start)
+/**
+ * The deduction taken before a plan reached its asset. A plan stated after a
+ * year was closed (tax_plan_applies_from later than the plan's start) never
+ * reached the years before: they were declared without a 4.9 adjustment, so
+ * their book charge stood as the deduction. bookBeforePlan is that charge:
+ * the opening accumulated depreciation, the depreciation posted and the net
+ * write-down before appliesFrom.
+ */
+export interface DeductedBeforePlan {
+  appliesFrom: string
+  bookBeforePlan: number
+}
+
+/** The asset's DeductedBeforePlan, given the book charge before its plan; none without one. */
+export function deductedBeforePlanOf(
+  asset: Pick<Asset, 'tax_plan_applies_from'>,
+  bookBeforePlan: number | undefined,
+): DeductedBeforePlan | undefined {
+  return bookBeforePlan !== undefined && asset.tax_plan_applies_from
+    ? { appliesFrom: asset.tax_plan_applies_from, bookBeforePlan }
+    : undefined
+}
+
+/**
+ * What has been deducted for tax before a day the plan reaches: the plan
+ * from its start, or, for a plan that reached the asset late, the book
+ * charge that stood until then and the plan from there. Never past the
+ * basis: nothing is deducted twice (IL 19 kap. 28 §: the part "som inte har
+ * dragits av tidigare").
+ */
+export function taxDeductedBefore(plan: TaxPlan, day: string, prior?: DeductedBeforePlan): number {
+  if (!prior || prior.appliesFrom <= plan.from) return taxDepreciationBefore(plan, day)
+  const sincePlan = Math.max(0, taxDepreciationBefore(plan, day) - taxDepreciationBefore(plan, prior.appliesFrom))
+  return roundOre(Math.min(plan.basis, Math.max(0, prior.bookBeforePlan) + sincePlan))
+}
+
+/** The year's tax depreciation (whole kronor), never past what is left of the basis. */
+export function taxDepreciationForYear(plan: TaxPlan, period: Period, prior?: DeductedBeforePlan): number {
+  const before = taxDeductedBefore(plan, period.period_start, prior)
   const left = roundOre(plan.basis - before)
   if (left <= 0) return 0
   const amount = Math.round(planned(plan, period.period_start, period.period_end))
   return roundOre(Math.min(amount, left))
 }
 
-/** The tax value at the end of a day: the basis less the tax depreciation through it. */
-export function taxValueAt(plan: TaxPlan, day: string): number {
-  return roundOre(Math.max(0, plan.basis - taxDepreciationBefore(plan, addDaysIso(day, 1))))
+/** The tax value at the end of a day: the basis less what was deducted through it. */
+export function taxValueAt(plan: TaxPlan, day: string, prior?: DeductedBeforePlan): number {
+  return roundOre(Math.max(0, plan.basis - taxDeductedBefore(plan, addDaysIso(day, 1), prior)))
 }
 
 /** One asset's part of INK2S 4.9. */
@@ -192,16 +230,18 @@ export interface BuildingTaxAdjustment {
  * its book depreciation stands as the deduction, as before this existed.
  * `residual` is the book residual a disposal in the year wrote off (its
  * carrying amount as it left the books), read only for a förbättringsutgift
- * på annans fastighet.
+ * på annans fastighet. `bookBeforePlan` is the book charge before a plan
+ * stated late reached the asset (DeductedBeforePlan); without it the plan
+ * is taken to have run from its start.
  */
 export function buildingTaxAdjustment(
-  inputs: ReadonlyArray<{ asset: Asset; book: number; residual?: number }>,
+  inputs: ReadonlyArray<{ asset: Asset; book: number; residual?: number; bookBeforePlan?: number }>,
   period: Period,
 ): BuildingTaxAdjustment {
   const lines: BuildingTaxLine[] = []
   const warnings: string[] = []
   let net = 0
-  for (const { asset, book, residual } of inputs) {
+  for (const { asset, book, residual, bookBeforePlan } of inputs) {
     if (!isTaxRealProperty(asset)) continue
     if (asset.disposed_at && asset.disposed_at < period.period_start) continue
     const plan = taxPlanForYear(asset, period.period_start)
@@ -222,13 +262,14 @@ export function buildingTaxAdjustment(
       lines.push({ assetId: asset.id, name: asset.name, book, tax: null })
       continue
     }
-    const tax = taxDepreciationForYear(plan, period)
+    const prior = deductedBeforePlanOf(asset, bookBeforePlan)
+    const tax = taxDepreciationForYear(plan, period, prior)
     const disposed = Boolean(asset.disposed_at && asset.disposed_at <= period.period_end)
     if (disposed && asset.category === 'leasehold_improvement') {
       // IL 19 kap. 28 § andra stycket: the year the nyttjanderätt ends, what
       // has not been deducted of the cost is. The book residual written off
       // (7972 or netted in the gain) is added back, as the book charge is.
-      const remaining = roundOre(Math.max(0, plan.basis - taxDepreciationBefore(plan, period.period_start) - tax))
+      const remaining = roundOre(Math.max(0, plan.basis - taxDeductedBefore(plan, period.period_start, prior) - tax))
       const writtenOff = roundOre(residual ?? 0)
       lines.push({ assetId: asset.id, name: asset.name, book: roundOre(book + writtenOff), tax: roundOre(tax + remaining) })
       net = roundOre(net + book + writtenOff - tax - remaining)

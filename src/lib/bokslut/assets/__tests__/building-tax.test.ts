@@ -203,6 +203,65 @@ describe('INK2S 4.9', () => {
     expect(roundOre(first.net + adjustment.net)).toBe(0)
   })
 
+  // A plan stated in 2026 after 2024 and 2025 were closed: those years were
+  // declared without 4.9, so their book depreciation stood as the deduction.
+  describe('a plan stated after closed years', () => {
+    const Y2025 = { period_start: '2025-01-01', period_end: '2025-12-31' }
+    const lease = (overrides: Partial<Asset> = {}) =>
+      building({
+        id: 'l-2',
+        name: 'Ombyggnad',
+        category: 'leasehold_improvement',
+        acquisition_date: '2024-01-01',
+        acquisition_cost: 100_000,
+        tax_depreciation_rate: 5,
+        ...overrides,
+      })
+
+    it('deducts at lease end only what the book did not (IL 19 kap. 28 §)', () => {
+      // Book 20 000 a year; 40 000 deducted in 2024-2025 as book depreciation.
+      const late = lease({ tax_plan_applies_from: '2026-01-01', disposed_at: '2026-12-31' })
+      const adjustment = buildingTaxAdjustment([{ asset: late, book: 20_000, residual: 40_000, bookBeforePlan: 40_000 }], Y2026)
+      // 5 000 on the plan and the 55 000 left of 100 000; the book 20 000 and 40 000 back.
+      expect(adjustment.lines).toEqual([{ assetId: 'l-2', name: 'Ombyggnad', book: 60_000, tax: 60_000 }])
+      expect(adjustment.net).toBe(0)
+    })
+
+    it('deducts the plan from acquisition when the plan was stated then, netting to zero', () => {
+      const early = lease({ tax_plan_applies_from: '2024-01-01' })
+      const years = [
+        buildingTaxAdjustment([{ asset: early, book: 20_000 }], { period_start: '2024-01-01', period_end: '2024-12-31' }),
+        buildingTaxAdjustment([{ asset: early, book: 20_000 }], Y2025),
+        buildingTaxAdjustment(
+          [{ asset: { ...early, disposed_at: '2026-12-31' }, book: 20_000, residual: 40_000 }],
+          Y2026,
+        ),
+      ]
+      expect(years.map((year) => year.net)).toEqual([15_000, 15_000, -30_000])
+      // 5 000 + 5 000 + 5 000 + 85 000 deducted: the cost, no more.
+      expect(years[2].lines[0].tax).toBe(90_000)
+    })
+
+    it('stops the yearly plan once book and plan together reach the basis', () => {
+      const late = lease({ tax_plan_applies_from: '2026-01-01' })
+      const year = (start: number) =>
+        buildingTaxAdjustment([{ asset: late, book: 0, bookBeforePlan: 40_000 }], {
+          period_start: `${start}-01-01`,
+          period_end: `${start}-12-31`,
+        }).lines[0].tax
+      // 40 000 + 12 x 5 000 = 100 000 by the end of 2037.
+      expect(year(2037)).toBe(5_000)
+      expect(year(2038)).toBe(0)
+    })
+
+    it('gives the tax value net of the book charge before the plan', () => {
+      const plan = taxPlanOf(lease())!
+      expect(taxValueAt(plan, '2026-12-31', { appliesFrom: '2026-01-01', bookBeforePlan: 40_000 })).toBe(55_000)
+      // The plan from acquisition: three years at 5 %.
+      expect(taxValueAt(plan, '2026-12-31')).toBe(85_000)
+    })
+  })
+
   it('still points a building sold in the year to INK2S 4.10', () => {
     const sold = building({ disposed_at: '2026-06-30' })
     const adjustment = buildingTaxAdjustment([{ asset: sold, book: 10_000, residual: 500_000 }], Y2026)

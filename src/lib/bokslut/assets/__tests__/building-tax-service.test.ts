@@ -8,7 +8,9 @@ vi.mock('../asset-chart-accounts', () => ({
   unusableAssetAccounts: vi.fn(async () => []),
 }))
 
-const { AssetTaxPlanLockedError, loadBuildingTaxAdjustment, setAssetTaxPlan } = await import('../building-tax-service')
+const { AssetTaxPlanLockedError, loadBuildingTaxAdjustment, loadBuildingTemporaryDifferences, setAssetTaxPlan } = await import(
+  '../building-tax-service'
+)
 
 /**
  * F6: INK2 is computed afresh, never stored, so a tax plan stated or changed
@@ -164,5 +166,50 @@ describe('loadBuildingTaxAdjustment: a förbättringsutgift på annans fastighet
     const adjustment = await loadBuildingTaxAdjustment(supabase as never, 'co', Y2026)
     expect(adjustment.lines).toEqual([{ assetId: 'l-1', name: 'Ombyggnad hyrd lokal', book: 40_000, tax: 20_000 }])
     expect(calls.filter((call) => call.method === 'select' && String(call.args[0]).includes('fiscal_period:'))).toEqual([])
+  })
+})
+
+// A plan stated in 2026 after 2024 and 2025 were closed and declared without
+// it: their posted book depreciation stood as the deduction.
+describe('a plan stated after closed years', () => {
+  const Y2026 = { id: 'fp-2026', period_start: '2026-01-01', period_end: '2026-12-31' }
+  const lease = building({
+    id: 'l-2',
+    name: 'Ombyggnad',
+    category: 'leasehold_improvement',
+    acquisition_date: '2024-01-01',
+    acquisition_cost: 100_000,
+    tax_depreciation_rate: 5,
+    tax_plan_applies_from: '2026-01-01',
+  })
+  const history = ['2024', '2025', '2026'].map((year) => ({
+    id: `s-${year}`,
+    asset_id: 'l-2',
+    planned_depreciation: '20000',
+    fiscal_period: { period_end: `${year}-12-31` },
+  }))
+
+  function ledger(asset: Asset) {
+    return createTableMockSupabase({
+      assets: { data: [asset] },
+      depreciation_schedules: (calls) => {
+        const select = String(calls.find((call) => call.method === 'select')?.args[0] ?? '')
+        return { data: select.includes('fiscal_period:') ? history : [history[2]] }
+      },
+    })
+  }
+
+  it('deducts at lease end only what the posted book depreciation did not (IL 19 kap. 28 §)', async () => {
+    const { supabase } = ledger({ ...lease, disposed_at: '2026-12-31' })
+    const adjustment = await loadBuildingTaxAdjustment(supabase as never, 'co', Y2026)
+    // 40 000 stood in 2024-2025; 5 000 on the plan and the 55 000 left.
+    expect(adjustment.lines).toEqual([{ assetId: 'l-2', name: 'Ombyggnad', book: 60_000, tax: 60_000 }])
+    expect(adjustment.net).toBe(0)
+  })
+
+  it('gives the K3 tax value net of the book depreciation before the plan', async () => {
+    const { supabase } = ledger(lease)
+    const [difference] = await loadBuildingTemporaryDifferences(supabase as never, 'co', Y2026)
+    expect(difference).toMatchObject({ carryingAmount: 40_000, taxValue: 55_000 })
   })
 })

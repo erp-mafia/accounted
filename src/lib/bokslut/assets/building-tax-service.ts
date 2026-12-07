@@ -2,8 +2,9 @@
  * The INK2S 4.9 adjustment for one fiscal year, read from the register:
  * the year's posted depreciation and net write-down on buildings,
  * förbättringsutgifter på annans fastighet, markanläggningar and mark
- * against each asset's tax plan (building-tax.ts). Read by the INK2 declaration and by the bolagsskatt
- * computation, so the tax booked and the tax declared agree.
+ * against each asset's tax plan (building-tax.ts). Read by the INK2
+ * declaration and by the bolagsskatt computation, so the tax booked and the
+ * tax declared agree.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { z } from 'zod'
@@ -14,16 +15,52 @@ import { chunk } from '@/lib/utils'
 import { AssetNotFoundError, getAsset, listAssets } from './asset-service'
 import {
   buildingTaxAdjustment,
+  deductedBeforePlanOf,
   isTaxRealProperty,
   takesTaxPlan,
   taxPlanForYear,
   taxValueAt,
   type BuildingTaxAdjustment,
 } from './building-tax'
+import { bookCostAt } from './carrying-amount'
 import { addDaysIso } from './plan-calendar'
 import { loadCarryingAmountsAt } from './register-carrying-amounts'
 import { effectiveAdjustments } from './value-adjustments'
 import type { Asset, FiscalPeriod } from '@/types'
+
+/**
+ * The book charge that stood as the tax deduction before each plan reached
+ * its asset (DeductedBeforePlan in building-tax.ts), for the assets whose
+ * plan reaches the year starting yearStart but was stated after an earlier
+ * year was closed (tax_plan_applies_from later than the plan's start). Those years were
+ * declared without a 4.9 adjustment: the cost on the books the day before
+ * tax_plan_applies_from less the carrying amount then, which is the opening
+ * accumulated depreciation, the depreciation posted and the net write-down.
+ * One carrying-amount read per such day, none when no plan was stated late.
+ */
+async function loadBookChargeBeforePlans(
+  supabase: SupabaseClient,
+  companyId: string,
+  assets: readonly Asset[],
+  yearStart: string,
+): Promise<Map<string, number>> {
+  const byDay = new Map<string, Asset[]>()
+  for (const asset of assets) {
+    const plan = taxPlanForYear(asset, yearStart)
+    const appliesFrom = asset.tax_plan_applies_from ?? null
+    if (!plan || !appliesFrom || appliesFrom <= plan.from) continue
+    const day = addDaysIso(appliesFrom, -1)
+    byDay.set(day, [...(byDay.get(day) ?? []), asset])
+  }
+  const charges = new Map<string, number>()
+  for (const [day, group] of byDay) {
+    const carrying = await loadCarryingAmountsAt(supabase, companyId, group, day)
+    for (const asset of group) {
+      charges.set(asset.id, roundOre(Math.max(0, bookCostAt(asset, day) - (carrying.get(asset.id) ?? 0))))
+    }
+  }
+  return charges
+}
 
 export async function loadBuildingTaxAdjustment(
   supabase: SupabaseClient,
@@ -72,6 +109,8 @@ export async function loadBuildingTaxAdjustment(
     ),
     period.period_end,
   )
+  // A plan stated after a closed year: the book charge that stood before it.
+  const bookBeforePlans = await loadBookChargeBeforePlans(supabase, companyId, assets, period.period_start)
 
   return buildingTaxAdjustment(
     assets.map((asset) => {
@@ -79,10 +118,12 @@ export async function loadBuildingTaxAdjustment(
         .filter((row) => row.adjustment_date >= period.period_start && row.adjustment_date <= period.period_end)
         .reduce((sum, row) => sum + (row.kind === 'impairment' ? 1 : -1) * (Number(row.amount) || 0), 0)
       const residual = residuals.get(asset.id)
+      const bookBeforePlan = bookBeforePlans.get(asset.id)
       return {
         asset,
         book: roundOre((depreciation.get(asset.id) ?? 0) + writtenDown),
         ...(residual !== undefined ? { residual } : {}),
+        ...(bookBeforePlan !== undefined ? { bookBeforePlan } : {}),
       }
     }),
     period,
@@ -120,7 +161,10 @@ export async function loadBuildingTemporaryDifferences(
       taxPlanForYear(asset, yearStart) !== null,
   )
   if (assets.length === 0) return []
-  const carrying = await loadCarryingAmountsAt(supabase, companyId, assets, period.period_end)
+  const [carrying, bookBeforePlans] = await Promise.all([
+    loadCarryingAmountsAt(supabase, companyId, assets, period.period_end),
+    loadBookChargeBeforePlans(supabase, companyId, assets, yearStart),
+  ])
   return assets.map((asset) => {
     const plan = taxPlanForYear(asset, yearStart)!
     const cost = roundOre(Number(asset.acquisition_cost))
@@ -129,7 +173,9 @@ export async function loadBuildingTemporaryDifferences(
       name: asset.name,
       carryingAmount: carrying.get(asset.id) ?? 0,
       // The mark part is held at cost for tax as in the books.
-      taxValue: roundOre(cost - plan.basis + taxValueAt(plan, period.period_end)),
+      taxValue: roundOre(
+        cost - plan.basis + taxValueAt(plan, period.period_end, deductedBeforePlanOf(asset, bookBeforePlans.get(asset.id))),
+      ),
     }
   })
 }
