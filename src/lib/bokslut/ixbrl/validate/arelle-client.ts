@@ -24,6 +24,9 @@ interface ArelleValidatorResponse {
  * Validate exact iXBRL bytes through the configured Arelle service. The
  * service boundary keeps the Vercel application free from a Python runtime
  * while still making taxonomy validation mandatory for connected filing.
+ *
+ * The service is services/arelle-validator/: its README has the contract, and
+ * its tests run this client, unchanged, against it.
  */
 export async function validateIxbrlWithArelle(
   xhtml: string,
