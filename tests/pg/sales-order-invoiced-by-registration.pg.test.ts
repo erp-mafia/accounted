@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import type { Pool, PoolClient } from 'pg'
 import { describe, it, expect } from 'vitest'
 import { getClient, getPool, withUserContext } from './setup'
 import { seedCompany, insertPostedJournalEntry } from './fixtures'
@@ -104,9 +105,14 @@ async function insertLinkedInvoice(
   return id
 }
 
-async function insertInvoiceItem(invoiceId: string, quantity: number, salesOrderItemId: string | null): Promise<string> {
+async function insertInvoiceItem(
+  invoiceId: string,
+  quantity: number,
+  salesOrderItemId: string | null,
+  db: Pool | PoolClient = getPool(),
+): Promise<string> {
   const id = randomUUID()
-  await getPool().query(
+  await db.query(
     `INSERT INTO public.invoice_items
        (id, invoice_id, sort_order, description, quantity, unit, unit_price, line_total, vat_rate, vat_amount, sales_order_item_id)
      VALUES ($1, $2, 0, 'Konsulttimmar', $3, 'tim', 1000, $4, 25, $5, $6)`,
@@ -292,6 +298,65 @@ describe('a registration linked to a kundorder', () => {
     await getPool().query(`UPDATE public.invoices SET sales_order_id = $2 WHERE id = $1`, [unlinked, s.orderId])
     expect(await invoiced(s.orderId)).toEqual([5])
     expect(await statusOf(s.orderId)).toBe('completed')
+  })
+
+  it('refuses a line written for the order while a registration is linked to it at the same time', async () => {
+    const s = await seedOrder('confirmed', [5])
+    const registration = await insertLinkedInvoice(s, { salesOrderId: null })
+    const draft = await insertLinkedInvoice(s, { status: 'draft', journalEntryId: null })
+
+    const a = await getClient()
+    const b = await getClient()
+    let waiting: Promise<unknown> | undefined
+    try {
+      const { rows } = await b.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
+      await a.query('BEGIN')
+      await b.query('BEGIN')
+      await a.query(`UPDATE public.invoices SET sales_order_id = $2 WHERE id = $1`, [registration, s.orderId])
+      // b's guard cannot see a's link yet; its refresh waits on the order
+      // row a holds and then reads the link a committed.
+      waiting = insertInvoiceItem(draft, 2, s.itemIds[0]!, b)
+      expect(await waitsOnLock(rows[0]!.pid)).toBe(true)
+      await a.query('COMMIT')
+      await expect(waiting).rejects.toThrow(/SALES_ORDER_INVOICED_BY_LINES/)
+    } finally {
+      await a.query('ROLLBACK').catch(() => undefined)
+      await waiting?.catch(() => undefined)
+      await b.query('ROLLBACK').catch(() => undefined)
+      a.release()
+      b.release()
+    }
+
+    expect(await invoiced(s.orderId)).toEqual([5])
+    expect(await statusOf(s.orderId)).toBe('completed')
+  })
+
+  it('refuses to take the last line off a linked invoice while the order has invoice lines', async () => {
+    const s = await seedOrder('confirmed', [5])
+    const header = await insertLinkedInvoice(s)
+    const lineId = await insertInvoiceItem(header, 1, null)
+    const other = await insertLinkedInvoice(s, { status: 'draft', journalEntryId: null })
+    await insertInvoiceItem(other, 2, s.itemIds[0]!)
+
+    await expect(getPool().query(`DELETE FROM public.invoice_items WHERE id = $1`, [lineId])).rejects.toThrow(
+      /SALES_ORDER_INVOICED_BY_LINES/,
+    )
+    expect(await invoiced(s.orderId)).toEqual([2])
+    expect(await statusOf(s.orderId)).toBe('confirmed')
+  })
+
+  it('refuses to book a linked invoice without lines while the order has invoice lines', async () => {
+    const s = await seedOrder('confirmed', [5])
+    const header = await insertLinkedInvoice(s, { status: 'sent', journalEntryId: null })
+    const other = await insertLinkedInvoice(s, { status: 'draft', journalEntryId: null })
+    await insertInvoiceItem(other, 2, s.itemIds[0]!)
+    const entry = await bookedEntry(s)
+
+    await expect(
+      getPool().query(`UPDATE public.invoices SET journal_entry_id = $2 WHERE id = $1`, [header, entry]),
+    ).rejects.toThrow(/SALES_ORDER_INVOICED_BY_LINES/)
+    expect(await invoiced(s.orderId)).toEqual([2])
+    expect(await statusOf(s.orderId)).toBe('confirmed')
   })
 
   it('is not linked to an order of another company', async () => {

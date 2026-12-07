@@ -19,9 +19,10 @@
 -- A draft never counts: the order's own "create invoice" writes its draft
 -- header before the draft's lines.
 --
--- Lines or registrations invoice an order, never both: a registration is
--- not linked to an order that has live invoice lines, and an order a
--- registration invoices refuses new ones.
+-- Lines or registrations invoice an order, never both: an order a
+-- registration invoices refuses new invoice lines, and any change that
+-- would leave an order with both (a link, a verifikat, a status, a line
+-- removed) is refused by the completion refresh every such change runs.
 --
 -- Bodies as in 20260902130000 except:
 --   * sales_order_registrations(orders): new, the rule in SQL. Set-based, so
@@ -30,7 +31,11 @@
 --     invoiced in full.
 --   * enforce_sales_order_item_invoiced_qty: a covered order has nothing
 --     left to invoice.
---   * refresh_sales_order_completion: a covered order is complete.
+--   * refresh_sales_order_completion: a covered order is complete. It takes
+--     the order row before it reads (FOR NO KEY UPDATE, the lock its status
+--     update took anyway), so changes to one order's invoicing take turns
+--     and each reads what the one before it committed, and it refuses an
+--     order invoiced both by lines and by a registration.
 --   * sales_order_completion_from_invoice_items: a line added to or removed
 --     from an issued invoice also refreshes the order its header points at.
 --     The first line ends a registration and the loss of the last makes one.
@@ -38,7 +43,7 @@
 --     one company, as sales_order_items_order_company_fkey (20260902180000)
 --     does for order lines.
 --   * sales_order_completion_from_invoice_link: new trigger on invoices.
---     Linking, moving, unlinking, crediting or cancelling a registration
+--     Linking, moving, unlinking, booking, crediting, cancelling or deleting
 --     refreshes the order; the status trigger finds orders through line
 --     links only, and a registration has none.
 
@@ -189,6 +194,7 @@ DECLARE
   v_trusted boolean;
   v_has_lines boolean;
   v_open_lines boolean;
+  v_registered boolean;
   v_complete boolean;
 BEGIN
   IF p_order_id IS NULL THEN
@@ -216,6 +222,10 @@ BEGIN
       USING ERRCODE = '42501';
   END IF;
 
+  -- Refreshes of one order take turns, so each reads what the one before it
+  -- committed: two changes at once cannot each miss the other.
+  PERFORM 1 FROM public.sales_orders WHERE id = p_order_id FOR NO KEY UPDATE;
+
   SELECT EXISTS (
     SELECT 1 FROM public.sales_order_items soi
     WHERE soi.sales_order_id = p_order_id AND soi.line_type = 'product' AND soi.quantity > 0
@@ -237,10 +247,24 @@ BEGIN
       )
   ) INTO v_open_lines;
 
-  v_complete := v_has_lines AND (
-    NOT v_open_lines
-    OR EXISTS (SELECT 1 FROM public.sales_order_registrations(ARRAY[p_order_id]))
-  );
+  v_registered := EXISTS (SELECT 1 FROM public.sales_order_registrations(ARRAY[p_order_id]));
+
+  -- Lines or registrations invoice an order, never both: the change that
+  -- would leave it with both is refused.
+  IF v_registered AND EXISTS (
+    SELECT 1
+    FROM public.sales_order_items soi
+    JOIN public.invoice_items ii ON ii.sales_order_item_id = soi.id
+    JOIN public.invoices i ON i.id = ii.invoice_id
+    WHERE soi.sales_order_id = p_order_id
+      AND i.status NOT IN ('cancelled', 'credited')
+      AND i.credited_invoice_id IS NULL
+  ) THEN
+    RAISE EXCEPTION 'SALES_ORDER_INVOICED_BY_LINES: order % has invoice lines, so an invoice registered from the books cannot also invoice it', p_order_id
+      USING ERRCODE = 'check_violation';
+  END IF;
+
+  v_complete := v_has_lines AND (NOT v_open_lines OR v_registered);
 
   UPDATE public.sales_orders so
   SET status = CASE WHEN v_complete THEN 'completed' ELSE 'confirmed' END,
@@ -309,36 +333,8 @@ SET search_path = ''
 AS $function$
 BEGIN
   IF TG_OP <> 'DELETE' AND NEW.sales_order_id IS NOT NULL THEN
-    -- Changes to one order's invoices take turns here, so each refresh reads
-    -- what the change before it committed: two registrations credited at
-    -- once cannot each still count the other. NO KEY UPDATE, not UPDATE:
-    -- the foreign key checks of two invoices written for one order at once
-    -- hold KEY SHARE on it, which UPDATE would wait on from both sides.
-    PERFORM 1 FROM public.sales_orders so WHERE so.id = NEW.sales_order_id FOR NO KEY UPDATE;
-
-    -- Lines or registrations invoice an order, never both.
-    IF (TG_OP = 'INSERT' OR OLD.sales_order_id IS DISTINCT FROM NEW.sales_order_id)
-       AND EXISTS (
-         SELECT 1 FROM public.sales_order_registrations(ARRAY[NEW.sales_order_id]) reg
-         WHERE reg.invoice_id = NEW.id
-       )
-       AND EXISTS (
-         SELECT 1
-         FROM public.sales_order_items soi
-         JOIN public.invoice_items ii ON ii.sales_order_item_id = soi.id
-         JOIN public.invoices i ON i.id = ii.invoice_id
-         WHERE soi.sales_order_id = NEW.sales_order_id
-           AND i.status NOT IN ('cancelled', 'credited')
-           AND i.credited_invoice_id IS NULL
-       )
-    THEN
-      RAISE EXCEPTION 'SALES_ORDER_INVOICED_BY_LINES: order % has invoice lines, so an invoice registered from the books cannot also invoice it', NEW.sales_order_id
-        USING ERRCODE = 'check_violation';
-    END IF;
-
     PERFORM public.refresh_sales_order_completion(NEW.sales_order_id);
   END IF;
-
   -- A link moved or removed, or a linked invoice deleted, reopens the order
   -- it left.
   IF TG_OP <> 'INSERT' AND OLD.sales_order_id IS NOT NULL
@@ -350,7 +346,7 @@ END;
 $function$;
 
 COMMENT ON FUNCTION public.sales_order_completion_from_invoice_link() IS
-  'AFTER trigger on invoices: refreshes the completion of the order an invoice header points at (and of the one it left), and refuses to link a registration from the books to an order that has live invoice lines (SALES_ORDER_INVOICED_BY_LINES).';
+  'AFTER trigger on invoices: refreshes the completion of the order an invoice header points at, and of the one it left. The refresh refuses an order invoiced both by lines and by a registration from the books (SALES_ORDER_INVOICED_BY_LINES).';
 
 REVOKE EXECUTE ON FUNCTION public.sales_order_completion_from_invoice_link() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.sales_order_completion_from_invoice_link() TO authenticated, service_role;
@@ -368,7 +364,8 @@ CREATE TRIGGER sales_order_completion_from_invoice_link
 -- =============================================================================
 -- Before this migration the only writer of the header link was "create
 -- invoice" on an order, whose invoices carry lines, so this should find
--- none. It completes any that a database got by hand.
+-- none. It completes any that a database got by hand, and leaves one that
+-- also has invoice lines as it was, with a warning.
 DO $$
 DECLARE
   v_order uuid;
@@ -379,7 +376,11 @@ BEGIN
       ARRAY(SELECT DISTINCT i.sales_order_id FROM public.invoices i WHERE i.sales_order_id IS NOT NULL)
     ) reg
   LOOP
-    PERFORM public.refresh_sales_order_completion(v_order);
+    BEGIN
+      PERFORM public.refresh_sales_order_completion(v_order);
+    EXCEPTION WHEN check_violation THEN
+      RAISE WARNING 'sales order % has invoice lines and a registration from the books; left as it was', v_order;
+    END;
   END LOOP;
 END $$;
 
