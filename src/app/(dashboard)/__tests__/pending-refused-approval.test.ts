@@ -15,6 +15,14 @@ import { FIXABLE_REFUSALS } from '@/lib/pending-operations/fixable-refusals'
 
 const page = fs.readFileSync(path.resolve(__dirname, '../pending/page.tsx'), 'utf8')
 
+/** Fixable refusals the person answers in a dialog of their own, not with a note. */
+const DIALOG_ANSWERED = new Set([
+  'VOUCHER_NEEDS_CONFIRMATION',
+  'SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED',
+  'BOLAGSVERKET_AVTAL_REQUIRED',
+  'BOLAGSVERKET_KONTROLLERA_WARNINGS',
+])
+
 describe('/pending, a refused approval', () => {
   it('says the proposal was closed and drops its row before the generic failure', () => {
     const closedAt = page.indexOf('if (refusal?.closed) return closeRefusedRow(op, refusal)')
@@ -64,10 +72,40 @@ describe('/pending, a refused approval', () => {
     // Through the same queue as every other approval.
     expect(dialog).toContain('void queueApproval(op, undefined, warnings.map((warning) => warning.code))')
     expect(page).toContain('...(acknowledgedWarnings ? { acknowledged_warnings: acknowledgedWarnings } : {}),')
-    // The only callers that pass codes are the confirms of the two dialogs:
-    // the voucher warnings, and a salary run's pay that may already have left.
+    // The only callers that pass codes are the confirms of the four dialogs:
+    // the voucher warnings, a salary run's pay that may already have left, and
+    // for a filing with Bolagsverket its terms and the warnings of its kontroll.
     // (The lookbehind leaves out the function's own declaration.)
-    expect(page.match(/(?<!function )queueApproval\([^()]*,[^()]*,/g)).toEqual(['queueApproval(op, undefined,', 'queueApproval(op, undefined,'])
+    expect(page.match(/(?<!function )queueApproval\([^()]*,[^()]*,/g)).toEqual([
+      'queueApproval(op, undefined,',
+      'queueApproval(op, undefined,',
+      'queueApproval(prompt.op, undefined,',
+      'queueApproval(prompt.op, undefined,',
+    ])
+  })
+
+  it('asks the person filing with Bolagsverket, never the agent, to accept its terms and to read the warnings of its kontroll', () => {
+    const ask = page.slice(page.indexOf('function askToFixRefusal('), page.indexOf('function openRejectDialog('))
+    // The texts come from the refusal; one prompt at a time per kind, queued.
+    expect(ask).toContain("if (refusal.code === 'BOLAGSVERKET_AVTAL_REQUIRED' && typeof avtalstext === 'string' && typeof avtalChanged === 'string') {")
+    expect(ask).toContain('setFilingTerms((prev) => [...prev.filter((waiting) => waiting.op.id !== op.id), prompt])')
+    expect(ask).toContain('if (refusal.code === KONTROLL_WARNINGS_CONFIRMED && Array.isArray(utfall)) {')
+    expect(ask).toContain('setFilingWarnings((prev) => [...prev.filter((waiting) => waiting.op.id !== op.id), prompt])')
+    const dialogs = page.slice(page.indexOf('{/* Filing the årsredovisning with Bolagsverket'), page.indexOf('{/* Bulk commit confirmation dialog */}'))
+    // Each answer goes only once the box is ticked, by the names the filing reads
+    // (lib/bokslut/arsredovisning/bolagsverket-filing-types.ts), with the
+    // version of the terms the person read.
+    expect(dialogs).toContain('confirmDisabled={!filingTermsChecked}')
+    expect(dialogs).toContain('void queueApproval(prompt.op, undefined, [`${AVTAL_ACCEPTED_PREFIX}${prompt.changed}`])')
+    expect(dialogs).toContain('confirmDisabled={!filingWarningsChecked}')
+    expect(dialogs).toContain('void queueApproval(prompt.op, undefined, [KONTROLL_WARNINGS_CONFIRMED])')
+    expect(dialogs).toContain('{filingTermsPrompt?.text}')
+    expect(dialogs).toContain("title={t('filing_terms_title')}")
+    expect(dialogs).toContain("title={t('filing_warnings_title')}")
+    for (const key of ['filing_terms_title', 'filing_terms_body', 'filing_terms_label', 'filing_warnings_title', 'filing_warnings_body', 'filing_warnings_label'] as const) {
+      expect(sv.pending[key]).toBeTruthy()
+      expect(en.pending[key]).toBeTruthy()
+    }
   })
 
   it("asks the person, never the agent, whether a salary run's pay already left, and sends the answer only once it is ticked", () => {
@@ -96,7 +134,7 @@ describe('/pending, a refused approval', () => {
 
   it('has words for every code on the list of fixable refusals but the ones answered in a dialog', () => {
     for (const code of Object.keys(FIXABLE_REFUSALS)) {
-      if (code === 'VOUCHER_NEEDS_CONFIRMATION' || code === 'SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED') continue
+      if (DIALOG_ANSWERED.has(code)) continue
       expect(page, code).toContain(`  ${code}: { note: '`)
     }
   })
@@ -113,6 +151,9 @@ describe('/pending, a refused approval', () => {
       'refusal_fix_tax_link',
       'refusal_fix_disabled_payee',
       'refusal_fix_bookkeeping_link',
+      'refusal_fix_filing_personnummer',
+      'refusal_fix_filing_signer',
+      'refusal_fix_security_link',
     ] as const
     for (const key of keys) {
       expect(sv.pending[key]).toBeTruthy()

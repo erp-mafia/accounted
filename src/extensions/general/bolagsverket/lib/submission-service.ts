@@ -247,11 +247,87 @@ async function avtalGate(
   return null
 }
 
-export async function submitArsredovisning(
-  deps: ServiceDeps,
-  params: SubmitParams,
-): Promise<SubmitResult> {
-  const { supabase, client, log } = deps
+/** A signer slot of the version with the evidence of its signature. */
+export interface VersionSignatureEvidence {
+  signer_name: string
+  role: string
+  signed_at: string | null
+  status: string
+  signing_method: string | null
+  evidence_reference: string | null
+}
+
+/**
+ * The version's signer slots with their evidence. Refuses unless every slot,
+ * the revisor's påteckning included, is signed with evidence: the version is
+ * signed only when all of them are (trigger
+ * complete_annual_report_version_signing). submitArsredovisning reads them
+ * to render; the filing preview runs the same check.
+ */
+export async function loadVersionSignatureEvidence(
+  supabase: SupabaseClient,
+  params: Pick<SubmitParams, 'companyId' | 'fiscalPeriodId' | 'annualReportVersionId'>,
+): Promise<VersionSignatureEvidence[]> {
+  const { data: signatureRows, error: signatureError } = await supabase
+    .from('arsredovisning_signature_requests')
+    .select('signer_name, role, signed_at, status, signing_method, evidence_reference, pateckning_opinion, pateckning_firm_name')
+    .eq('company_id', params.companyId)
+    .eq('fiscal_period_id', params.fiscalPeriodId)
+    .eq('annual_report_version_id', params.annualReportVersionId)
+  if (signatureError) {
+    throw new Error(`Failed to load signature evidence: ${signatureError.message}`)
+  }
+  const signatures = (signatureRows ?? []) as VersionSignatureEvidence[]
+  // Every slot, the revisor's påteckning included, must carry evidence: the
+  // version is signed only when all of them are (trigger
+  // complete_annual_report_version_signing).
+  if (
+    signatures.length === 0 ||
+    signatures.some(
+      (signature) =>
+        signature.status !== 'signed' ||
+        !signature.signed_at ||
+        !signature.signing_method ||
+        !signature.evidence_reference,
+    )
+  ) {
+    throw new BolagsverketSubmissionError(
+      'BOLAGSVERKET_SIGNATURE_EVIDENCE_INCOMPLETE',
+      'Every required signer must have version-bound signature evidence.',
+      { annual_report_version_id: params.annualReportVersionId },
+    )
+  }
+  return signatures
+}
+
+/** The signed version a filing renders from, as checkArsredovisningFilable loaded it. */
+export interface FilableVersionRow {
+  id: string
+  status: string
+  content_hash: string
+  ixbrl_data: unknown
+  entry_point: string | null
+  /**
+   * Written with the iXBRL at the lock (version-service.ts takes it from the
+   * entry point), so a version that passed the iXBRL check carries it.
+   */
+  taxonomy_version: string
+  validation_summary: unknown
+}
+
+/**
+ * The checks a filing makes before Bolagsverket is called: the org number, a
+ * signed version with iXBRL that is eligible for connected filing, the K3
+ * switch, and no årsredovisning already open with Bolagsverket for the
+ * period. submitArsredovisning runs them first; a door that previews a
+ * filing (the MCP door's staging, services.previewArsredovisningFiling) runs
+ * the same ones, so it refuses what the filing would refuse without calling
+ * Bolagsverket.
+ */
+export async function checkArsredovisningFilable(
+  supabase: SupabaseClient,
+  params: Pick<SubmitParams, 'companyId' | 'fiscalPeriodId' | 'annualReportVersionId'>,
+): Promise<{ orgnr: string; versionRow: FilableVersionRow }> {
   const orgnr = await getOrgnr(supabase, params.companyId)
 
   const { data: versionRow, error: versionError } = await supabase
@@ -322,6 +398,15 @@ export async function submitArsredovisning(
       { submission_id: active.id, status: active.status },
     )
   }
+  return { orgnr, versionRow: versionRow as FilableVersionRow }
+}
+
+export async function submitArsredovisning(
+  deps: ServiceDeps,
+  params: SubmitParams,
+): Promise<SubmitResult> {
+  const { supabase, client, log } = deps
+  const { orgnr, versionRow } = await checkArsredovisningFilable(supabase, params)
 
   // 1. Token (also carries the avtalstext we must gate on).
   const token = await client.createInlamningToken(params.avsandarePnr, orgnr)
@@ -333,42 +418,7 @@ export async function submitArsredovisning(
   // 3. Render from the immutable, signed version. Signature evidence is
   //    stored separately from the content snapshot and overlaid here.
   const input = structuredClone(versionRow.ixbrl_data) as IxbrlArsredovisningInput
-  const { data: signatureRows, error: signatureError } = await supabase
-    .from('arsredovisning_signature_requests')
-    .select('signer_name, role, signed_at, status, signing_method, evidence_reference, pateckning_opinion, pateckning_firm_name')
-    .eq('company_id', params.companyId)
-    .eq('fiscal_period_id', params.fiscalPeriodId)
-    .eq('annual_report_version_id', params.annualReportVersionId)
-  if (signatureError) {
-    throw new Error(`Failed to load signature evidence: ${signatureError.message}`)
-  }
-  const signatures = (signatureRows ?? []) as Array<{
-    signer_name: string
-    role: string
-    signed_at: string | null
-    status: string
-    signing_method: string | null
-    evidence_reference: string | null
-  }>
-  // Every slot, the revisor's påteckning included, must carry evidence: the
-  // version is signed only when all of them are (trigger
-  // complete_annual_report_version_signing).
-  if (
-    signatures.length === 0 ||
-    signatures.some(
-      (signature) =>
-        signature.status !== 'signed' ||
-        !signature.signed_at ||
-        !signature.signing_method ||
-        !signature.evidence_reference,
-    )
-  ) {
-    throw new BolagsverketSubmissionError(
-      'BOLAGSVERKET_SIGNATURE_EVIDENCE_INCOMPLETE',
-      'Every required signer must have version-bound signature evidence.',
-      { annual_report_version_id: params.annualReportVersionId },
-    )
-  }
+  const signatures = await loadVersionSignatureEvidence(supabase, params)
   // Every signature was checked above: the version is fully signed.
   overlayVersionSignatures(input, signatures, { complete: true })
   const normalizeSignerText = (value: string) => value.trim().replace(/\s+/g, ' ').toLocaleLowerCase('sv')

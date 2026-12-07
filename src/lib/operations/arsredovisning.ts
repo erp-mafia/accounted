@@ -30,9 +30,11 @@
  *     roster housekeeping, reachable over v1; the roster names are also in
  *     gnubok_preview_arsredovisning.
  *
- * Deliberately NOT here: filing with Bolagsverket. The fastställelseintyg is
- * signed with BankID by a board member at Bolagsverket; that stays a
- * dashboard-only flow (the bolagsverket extension).
+ * Filing with Bolagsverket is arsredovisning.file (./arsredovisning-filing.ts):
+ * an agent stages it and the styrelseledamot or VD who signs the
+ * fastställelseintyg approves it in Accounted, through the bolagsverket extension's own filing
+ * path. They then sign the fastställelseintyg at Bolagsverket with BankID;
+ * no door does that for them.
  */
 import { z } from 'zod'
 import type { SignatureRequest } from '@/lib/bokslut/arsredovisning/signature-service'
@@ -358,7 +360,7 @@ export const arsredovisningCreateVersion = defineOperation({
       'Builds the årsredovisning from a complete read of the books (refused while an SIE import is unfinished) and stores it as an immutable version with its content hash. action snapshot stores a draft; action finalize requires every signing-stage check to pass, marks the version ready_for_signature, supersedes an earlier ready or signed version and binds the signer roster to it. certificate_signer names who signs the fastställelseintyg. expected_content_hash (from a dry run) makes the call refuse when the content has changed since. Answers 201 with the version. Idempotent. Dry-runnable: the dry run answers the content hash and the validation counts.',
     useWhen: 'The texts, compliance answers and signer roster are done and the document is to be signed (finalize), or a checkpoint of the draft is wanted (snapshot).',
     doNotUseFor:
-      'Filing with Bolagsverket (dashboard only, BankID), recording signatures (PATCH .../signatures/{signatureId}) or reading the document (GET .../arsredovisning/pdf).',
+      'Filing with Bolagsverket (gnubok_file_arsredovisning, approved by the styrelseledamot or VD who signs the fastställelseintyg), recording signatures (PATCH .../signatures/{signatureId}) or reading the document (GET .../arsredovisning/pdf).',
     pitfalls: [
       'Statements that do not tie, or (finalize) any signing-stage error, answer 409 ARSREDOVISNING_INCOMPLETE with the validation in details: run gnubok_validate_arsredovisning with stage signing first.',
       'finalize needs a confirmed signer roster (PATCH .../compliance {"signer_roster_confirmed": true}) and at least one signer.',

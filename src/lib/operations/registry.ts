@@ -264,6 +264,7 @@ import {
   arsredovisningUpdateNarrative,
   arsredovisningValidateIxbrl,
 } from './arsredovisning'
+import { arsredovisningFile } from './arsredovisning-filing'
 import { reportsForenklatArsbokslut } from './forenklat-arsbokslut'
 import { MEASURE_OPERATIONS } from './measures'
 import { CASH_FORECAST_OPERATIONS } from './cash-forecast'
@@ -604,6 +605,7 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   arsredovisningRequestSignatures,
   arsredovisningRemoveSignatory,
   arsredovisningValidateIxbrl,
+  arsredovisningFile,
   // forenklat-arsbokslut (ideell förening, BFNAR 2010:1)
   reportsForenklatArsbokslut,
   // measures: defined figures equal to their report, explained down to every line (lib/measures)

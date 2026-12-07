@@ -11721,6 +11721,87 @@ const BOLAGSVERKET: Record<string, StructuredErrorEntry> = {
       'The file is not an audit report in iXBRL (XHTML referencing the Bolagsverket audit report taxonomy, at most 5 MB).',
     retryable: false,
   },
+  // The MCP filing door (lib/bokslut/arsredovisning/bolagsverket-filing.ts).
+  BOLAGSVERKET_AVTAL_REQUIRED: {
+    httpStatus: 409,
+    message_sv:
+      'Bolagsverkets villkor för att lämna in genom Accounted behöver godkännas av dig innan inlämningen. Läs villkoren och godkänn förslaget igen.',
+    message_en:
+      "Bolagsverket's terms for filing through Accounted must be accepted by the person filing before the filing. details.avtalstext is the text, details.avtalstext_andrad its version.",
+    remediation: {
+      description:
+        'Only the person approving can accept the terms: they read details.avtalstext on the approvals page in Accounted and approve again. The proposal stays pending meanwhile.',
+    },
+    retryable: false,
+  },
+  BOLAGSVERKET_KONTROLLERA_WARNINGS: {
+    httpStatus: 409,
+    message_sv:
+      'Bolagsverkets kontroll gav varningar. Läs dem och godkänn igen för att lämna in ändå, eller rätta årsredovisningen och lås en ny version.',
+    message_en:
+      "Bolagsverket's check returned warnings (details.utfall). The person approving may read them and file anyway, or the content is corrected in a new version.",
+    remediation: {
+      description:
+        'Show details.utfall. Only the person approving can file past them, on the approvals page in Accounted; the proposal stays pending meanwhile.',
+    },
+    retryable: false,
+  },
+  BOLAGSVERKET_KONTROLLERA_STOPPED: {
+    httpStatus: 409,
+    message_sv:
+      'Bolagsverkets kontroll hittade fel som stoppar inlämningen. Rätta årsredovisningen, lås en ny version och skriv under den igen.',
+    message_en:
+      "Bolagsverket's check found errors that stop the filing (details.utfall). Correct the årsredovisning, lock a new version and have it signed again.",
+    retryable: false,
+  },
+  BOLAGSVERKET_PREFLIGHT_FAILED: {
+    httpStatus: 409,
+    message_sv:
+      'Årsredovisningen klarar inte kontrollen före inlämning. Rätta felen, lås en ny version och skriv under den igen.',
+    message_en:
+      'The årsredovisning fails the checks run before filing (details.issues). Correct them, lock a new version and have it signed again.',
+    retryable: false,
+  },
+  ARSREDOVISNING_FILING_NO_CERTIFICATE_SIGNER: {
+    httpStatus: 409,
+    message_sv:
+      'Versionen anger inte vem som undertecknar fastställelseintyget. Lås en ny version och ange vilken styrelseledamot eller VD som skriver under det.',
+    message_en:
+      'The version names nobody to sign the fastställelseintyg. Lock a new version with certificate_signer, the styrelseledamot or VD who signs it at Bolagsverket.',
+    retryable: false,
+  },
+  ARSREDOVISNING_FILING_SIGNER_UNVERIFIED: {
+    httpStatus: 409,
+    message_sv:
+      'Den som undertecknar fastställelseintyget har inte skrivit under versionen med BankID i Accounted. Lämna in från årsredovisningssidan, där personnumret anges.',
+    message_en:
+      'The styrelseledamot or VD who signs the fastställelseintyg has not signed the version with BankID in Accounted, so Accounted cannot tell whose personnummer goes to Bolagsverket. File from the årsredovisning page (details.app_url).',
+    retryable: false,
+  },
+  ARSREDOVISNING_FILING_PERSONNUMMER_MISSING: {
+    httpStatus: 409,
+    message_sv:
+      'Du har inte kopplat BankID till din inloggning i Accounted, så Accounted vet inte ditt personnummer. Koppla BankID under Inställningar › Säkerhet och godkänn igen, eller lämna in från årsredovisningssidan.',
+    message_en:
+      'The person approving has no BankID linked to their Accounted login, so Accounted holds no proven personnummer for them. They link BankID under Settings › Security and approve again, or file from the årsredovisning page.',
+    retryable: false,
+  },
+  ARSREDOVISNING_FILING_NOT_CERTIFICATE_SIGNER: {
+    httpStatus: 403,
+    message_sv:
+      'Den som undertecknar fastställelseintyget godkänner själv inlämningen, inloggad i Accounted.',
+    message_en:
+      'The styrelseledamot or VD who signs the fastställelseintyg approves the filing themselves, signed in to Accounted. The proposal stays pending for them.',
+    retryable: false,
+  },
+  ARSREDOVISNING_FILING_ENVIRONMENT_CHANGED: {
+    httpStatus: 409,
+    message_sv:
+      'Förslaget gällde en annan av Bolagsverkets miljöer än den Accounted nu lämnar in till. Inget har lämnats in. Lägg ett nytt förslag.',
+    message_en:
+      'The proposal was staged for another Bolagsverket environment than the one Accounted now files to (details.staged_for, details.files_to). Nothing was filed. Stage a new proposal.',
+    retryable: false,
+  },
   ARSREDOVISNING_INCOMPLETE: {
     httpStatus: 409,
     message_sv: 'Årsredovisningen har blockerande kontrollfel och kan inte versionssparas ännu.',

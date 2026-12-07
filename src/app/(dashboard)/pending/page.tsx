@@ -146,6 +146,7 @@ import { REMINDER_BATCH_TYPE } from '@/lib/reminders/batch'
 import { reminderRunItems, wantsReminderBatchReview } from '@/lib/reminders/batch-dialog'
 import { dailyBatchTypeOf, pendingDailyBatchTypeOf, type DailyBatchType } from '@/lib/pending-operations/daily-batches'
 import { isHandledElsewhere } from '@/lib/pending-operations/handled-elsewhere'
+import { AVTAL_ACCEPTED_PREFIX, KONTROLL_WARNINGS_CONFIRMED } from '@/lib/bokslut/arsredovisning/bolagsverket-filing-types'
 import { matchedRuleId, walkDecisionOf, walkStreak } from '@/lib/pending-operations/walk-streak'
 import {
   readWalkDecisions,
@@ -203,6 +204,8 @@ const FIXABLE_REFUSAL_COPY: Record<string, { note: string; link: string; noteInT
   INVOICE_SEND_VAT_NUMBER_MISSING: { note: 'refusal_fix_vat_number', link: 'refusal_fix_tax_link' },
   SIE_IMPORT_UNFINISHED: { note: 'refusal_fix_sie_import', link: 'refusal_fix_sie_import_link', noteInToast: true },
   CASH_ACCOUNT_DISABLED_PAYEE: { note: 'refusal_fix_disabled_payee', link: 'refusal_fix_bookkeeping_link' },
+  ARSREDOVISNING_FILING_PERSONNUMMER_MISSING: { note: 'refusal_fix_filing_personnummer', link: 'refusal_fix_security_link', noteInToast: true },
+  ARSREDOVISNING_FILING_NOT_CERTIFICATE_SIGNER: { note: 'refusal_fix_filing_signer', link: 'refusal_fix_security_link' },
 }
 
 function bulkActionKey(op: PendingOperation): string {
@@ -708,6 +711,14 @@ export default function PendingOperationsPage() {
   // answer. One prompt at a time, in the order the approvals answered.
   const [unpaidPayConfirms, setUnpaidPayConfirms] = useState<PendingOperation[]>([])
   const [unpaidPayChecked, setUnpaidPayChecked] = useState(false)
+  // Filing the årsredovisning with Bolagsverket (file_arsredovisning): the
+  // terms Bolagsverket asks the person filing to accept, and the warnings of
+  // its kontroll. Only the person approving answers them, here; the approval
+  // goes again with the answer. One prompt at a time.
+  const [filingTerms, setFilingTerms] = useState<Array<{ op: PendingOperation; text: string; changed: string }>>([])
+  const [filingTermsChecked, setFilingTermsChecked] = useState(false)
+  const [filingWarnings, setFilingWarnings] = useState<Array<{ op: PendingOperation; utfall: Array<{ kod: string; text: string; typ: string }> }>>([])
+  const [filingWarningsChecked, setFilingWarningsChecked] = useState(false)
   const { toast } = useToast()
   // Whether the "Bokför utkasten" toast CTA leads anywhere: bulk Bokför on
   // /invoices only selects drafts when the company books at issue. Under
@@ -1125,6 +1136,16 @@ export default function PendingOperationsPage() {
     setUnpaidPayChecked(false)
     setUnpaidPayConfirms((prev) => prev.slice(1))
   }
+  const filingTermsPrompt = filingTerms[0] ?? null
+  const closeFilingTerms = () => {
+    setFilingTermsChecked(false)
+    setFilingTerms((prev) => prev.slice(1))
+  }
+  const filingWarningsPrompt = filingWarnings[0] ?? null
+  const closeFilingWarnings = () => {
+    setFilingWarningsChecked(false)
+    setFilingWarnings((prev) => prev.slice(1))
+  }
   const duplicatePrompt = duplicatePrompts[0] ?? null
   const closeDuplicatePrompt = () => setDuplicatePrompts((prev) => prev.slice(1))
   const duplicatePromptTransactionId =
@@ -1303,6 +1324,17 @@ export default function PendingOperationsPage() {
     }
     if (refusal.code === 'SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED') {
       setUnpaidPayConfirms((prev) => [...prev.filter((waiting) => waiting.id !== op.id), op])
+      return true
+    }
+    const { avtalstext, avtalstext_andrad: avtalChanged, utfall } = refusal.details
+    if (refusal.code === 'BOLAGSVERKET_AVTAL_REQUIRED' && typeof avtalstext === 'string' && typeof avtalChanged === 'string') {
+      const prompt = { op, text: avtalstext, changed: avtalChanged }
+      setFilingTerms((prev) => [...prev.filter((waiting) => waiting.op.id !== op.id), prompt])
+      return true
+    }
+    if (refusal.code === KONTROLL_WARNINGS_CONFIRMED && Array.isArray(utfall)) {
+      const prompt = { op, utfall: utfall as Array<{ kod: string; text: string; typ: string }> }
+      setFilingWarnings((prev) => [...prev.filter((waiting) => waiting.op.id !== op.id), prompt])
       return true
     }
     const copy = FIXABLE_REFUSAL_COPY[refusal.code]
@@ -2594,6 +2626,75 @@ export default function PendingOperationsPage() {
               className="mt-0.5"
             />
             <span>{t('salary_unpaid_label')}</span>
+          </label>
+        </div>
+      </ConfirmationDialog>
+
+      {/* Filing the årsredovisning with Bolagsverket: Bolagsverket's terms
+          for filing through Accounted, which the person filing accepts once
+          per version of the text, and the warnings of Bolagsverket's
+          kontroll. The approval goes again with the answer; a text changed
+          meanwhile is asked again. */}
+      <ConfirmationDialog
+        open={filingTermsPrompt !== null}
+        onOpenChange={(open) => {
+          if (!open) closeFilingTerms()
+        }}
+        title={t('filing_terms_title')}
+        warningText={t('filing_terms_body')}
+        confirmLabel={t('approve')}
+        confirmDisabled={!filingTermsChecked}
+        isSubmitting={false}
+        onConfirm={() => {
+          const prompt = filingTermsPrompt
+          closeFilingTerms()
+          if (prompt) void queueApproval(prompt.op, undefined, [`${AVTAL_ACCEPTED_PREFIX}${prompt.changed}`])
+        }}
+      >
+        <div className="space-y-3">
+          <div className="max-h-64 overflow-y-auto whitespace-pre-wrap rounded-lg border p-3 text-[13px]">{filingTermsPrompt?.text}</div>
+          <label className="flex items-start gap-2 text-[13px]">
+            <Checkbox
+              checked={filingTermsChecked}
+              onCheckedChange={(v) => setFilingTermsChecked(v === true)}
+              className="mt-0.5"
+            />
+            <span>{t('filing_terms_label')}</span>
+          </label>
+        </div>
+      </ConfirmationDialog>
+
+      <ConfirmationDialog
+        open={filingWarningsPrompt !== null}
+        onOpenChange={(open) => {
+          if (!open) closeFilingWarnings()
+        }}
+        title={t('filing_warnings_title')}
+        warningText={t('filing_warnings_body')}
+        confirmLabel={t('approve')}
+        confirmDisabled={!filingWarningsChecked}
+        isSubmitting={false}
+        onConfirm={() => {
+          const prompt = filingWarningsPrompt
+          closeFilingWarnings()
+          if (prompt) void queueApproval(prompt.op, undefined, [KONTROLL_WARNINGS_CONFIRMED])
+        }}
+      >
+        <div className="space-y-3">
+          <ul className="max-h-64 list-disc space-y-1 overflow-y-auto pl-5 text-[13px]">
+            {filingWarningsPrompt?.utfall.map((item, index) => (
+              <li key={`${item.kod}-${index}`}>
+                {item.text} <span className="text-muted-foreground">({item.kod})</span>
+              </li>
+            ))}
+          </ul>
+          <label className="flex items-start gap-2 text-[13px]">
+            <Checkbox
+              checked={filingWarningsChecked}
+              onCheckedChange={(v) => setFilingWarningsChecked(v === true)}
+              className="mt-0.5"
+            />
+            <span>{t('filing_warnings_label')}</span>
           </label>
         </div>
       </ConfirmationDialog>
