@@ -78,12 +78,15 @@ export interface AssetsStepResult {
  * BAS account class → asset category, mirroring the ranges documented on the
  * assets table (migration 20260516120000). The account is the TYPE's
  * acquisition account (anskaffningskonto) as configured in Fortnox, which is the most reliable
- * category signal the API exposes.
+ * category signal the API exposes. 1120-1129 is förbättringsutgifter på
+ * annans fastighet (depreciated on 7840, its tax plan IL 19 kap. 26 §), not
+ * a building.
  */
 export function categoryForAssetAccount(account: string | null): AssetCategory | null {
   if (!account || !isAccountNumber(account)) return null
   const n = Number(account)
   if (n >= 1010 && n <= 1099) return 'immaterial'
+  if (n >= 1120 && n <= 1129) return 'leasehold_improvement'
   if (n >= 1150 && n <= 1159) return 'land_improvement'
   if (n >= 1110 && n <= 1149) return 'building'
   if (n >= 1160 && n <= 1199) return 'building'
