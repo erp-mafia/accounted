@@ -56,13 +56,34 @@ export async function loadBuildingTaxAdjustment(
   for (const row of schedules) {
     depreciation.set(row.asset_id, roundOre((depreciation.get(row.asset_id) ?? 0) + (Number(row.planned_depreciation) || 0)))
   }
+  // A förbättringsutgift på annans fastighet on a tax plan that left the
+  // register this year: the book residual its disposal wrote off, its
+  // carrying amount with the year's depreciation posted (IL 19 kap. 28 §,
+  // building-tax.ts). No read when there is none.
+  const residuals = await loadCarryingAmountsAt(
+    supabase,
+    companyId,
+    assets.filter(
+      (asset) =>
+        asset.category === 'leasehold_improvement' &&
+        asset.disposed_at &&
+        asset.disposed_at <= period.period_end &&
+        taxPlanForYear(asset, period.period_start) !== null,
+    ),
+    period.period_end,
+  )
 
   return buildingTaxAdjustment(
     assets.map((asset) => {
       const writtenDown = effectiveAdjustments(asset)
         .filter((row) => row.adjustment_date >= period.period_start && row.adjustment_date <= period.period_end)
         .reduce((sum, row) => sum + (row.kind === 'impairment' ? 1 : -1) * (Number(row.amount) || 0), 0)
-      return { asset, book: roundOre((depreciation.get(asset.id) ?? 0) + writtenDown) }
+      const residual = residuals.get(asset.id)
+      return {
+        asset,
+        book: roundOre((depreciation.get(asset.id) ?? 0) + writtenDown),
+        ...(residual !== undefined ? { residual } : {}),
+      }
     }),
     period,
   )

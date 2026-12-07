@@ -23,6 +23,11 @@
  * annans fastighet, markanläggningar and mark are added back (7666), the
  * year's tax depreciation deducted (7765), filed net in whichever field it
  * falls.
+ *
+ * A förbättringsutgift på annans fastighet that leaves the register (the
+ * nyttjanderätt ends) has what is left of its tax basis deducted that year
+ * (IL 19 kap. 28 § andra stycket), and the book residual the disposal wrote
+ * off is added back in its place: over the asset's life 4.9 nets to zero.
  */
 import { roundOre } from '@/lib/money'
 import { activeComponentsOf, hasComponents } from './component-depreciation'
@@ -160,9 +165,17 @@ export function taxValueAt(plan: TaxPlan, day: string): number {
 export interface BuildingTaxLine {
   assetId: string
   name: string
-  /** The year's book depreciation and net write-down (added back). */
+  /**
+   * The year's book depreciation and net write-down (added back); for a
+   * förbättringsutgift på annans fastighet disposed of in the year, with
+   * the book residual the disposal wrote off.
+   */
   book: number
-  /** The year's tax depreciation (deducted); null without a tax plan. */
+  /**
+   * The year's tax depreciation (deducted); null without a tax plan. For a
+   * förbättringsutgift på annans fastighet disposed of in the year, with
+   * what was left of its tax basis (IL 19 kap. 28 §).
+   */
   tax: number | null
 }
 
@@ -177,15 +190,18 @@ export interface BuildingTaxAdjustment {
  * INK2S 4.9 for the year from each asset's book charge and tax plan. An
  * asset without a tax plan (and not mark) makes no adjustment and a warning:
  * its book depreciation stands as the deduction, as before this existed.
+ * `residual` is the book residual a disposal in the year wrote off (its
+ * carrying amount as it left the books), read only for a förbättringsutgift
+ * på annans fastighet.
  */
 export function buildingTaxAdjustment(
-  inputs: ReadonlyArray<{ asset: Asset; book: number }>,
+  inputs: ReadonlyArray<{ asset: Asset; book: number; residual?: number }>,
   period: Period,
 ): BuildingTaxAdjustment {
   const lines: BuildingTaxLine[] = []
   const warnings: string[] = []
   let net = 0
-  for (const { asset, book } of inputs) {
+  for (const { asset, book, residual } of inputs) {
     if (!isTaxRealProperty(asset)) continue
     if (asset.disposed_at && asset.disposed_at < period.period_start) continue
     const plan = taxPlanForYear(asset, period.period_start)
@@ -207,9 +223,23 @@ export function buildingTaxAdjustment(
       continue
     }
     const tax = taxDepreciationForYear(plan, period)
+    const disposed = Boolean(asset.disposed_at && asset.disposed_at <= period.period_end)
+    if (disposed && asset.category === 'leasehold_improvement') {
+      // IL 19 kap. 28 § andra stycket: the year the nyttjanderätt ends, what
+      // has not been deducted of the cost is. The book residual written off
+      // (7972 or netted in the gain) is added back, as the book charge is.
+      const remaining = roundOre(Math.max(0, plan.basis - taxDepreciationBefore(plan, period.period_start) - tax))
+      const writtenOff = roundOre(residual ?? 0)
+      lines.push({ assetId: asset.id, name: asset.name, book: roundOre(book + writtenOff), tax: roundOre(tax + remaining) })
+      net = roundOre(net + book + writtenOff - tax - remaining)
+      warnings.push(
+        `${asset.name} har avyttrats under året: det som inte har dragits av skattemässigt dras av och det bokförda restvärdet återförs i INK2S 4.9, eftersom nyttjanderätten upphör (IL 19 kap. 28 § andra stycket). Löper nyttjanderätten vidare får restvärdet bara dras av upp till en ersättning från fastighetsägaren (28 § första stycket): justera då INK2S 4.9.`,
+      )
+      continue
+    }
     lines.push({ assetId: asset.id, name: asset.name, book, tax })
     net = roundOre(net + book - tax)
-    if (asset.disposed_at && asset.disposed_at <= period.period_end) {
+    if (disposed) {
       warnings.push(
         `${asset.name} har avyttrats under året: fyll i den skattemässiga vinsten eller förlusten (INK2S 4.10, fastighetsförsäljning) separat.`,
       )

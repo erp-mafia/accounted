@@ -8,7 +8,7 @@ vi.mock('../asset-chart-accounts', () => ({
   unusableAssetAccounts: vi.fn(async () => []),
 }))
 
-const { AssetTaxPlanLockedError, setAssetTaxPlan } = await import('../building-tax-service')
+const { AssetTaxPlanLockedError, loadBuildingTaxAdjustment, setAssetTaxPlan } = await import('../building-tax-service')
 
 /**
  * F6: INK2 is computed afresh, never stored, so a tax plan stated or changed
@@ -119,5 +119,50 @@ describe('setAssetTaxPlan', () => {
     await expect(
       setAssetTaxPlan(supabase as never, 'co', 'b-1', { ...PLAN, tax_depreciation_rate: 3 }),
     ).rejects.toMatchObject({ code: 'TAX_PLAN_USED_BY_CLOSED_YEAR' })
+  })
+})
+
+describe('loadBuildingTaxAdjustment: a förbättringsutgift på annans fastighet at the end of the lease', () => {
+  const Y2026 = { id: 'fp-2026', period_start: '2026-01-01', period_end: '2026-12-31' }
+  const leasehold = building({
+    id: 'l-1',
+    name: 'Ombyggnad hyrd lokal',
+    category: 'leasehold_improvement',
+    acquisition_date: '2025-01-01',
+    acquisition_cost: 400_000,
+    disposed_at: '2026-06-30',
+    tax_depreciation_rate: 5,
+    tax_plan_applies_from: '2025-01-01',
+  })
+  // Book 80 000 a year: 2025 in full, 2026 up to the disposal.
+  const history = [
+    { id: 's-2025', asset_id: 'l-1', planned_depreciation: '80000', fiscal_period: { period_end: '2025-12-31' } },
+    { id: 's-2026', asset_id: 'l-1', planned_depreciation: '40000', fiscal_period: { period_end: '2026-12-31' } },
+  ]
+
+  function ledger(asset: Asset) {
+    return createTableMockSupabase({
+      assets: { data: [asset] },
+      depreciation_schedules: (calls) => {
+        const select = String(calls.find((call) => call.method === 'select')?.args[0] ?? '')
+        // The carrying amount reads every posted year; the year's charge only 2026.
+        return { data: select.includes('fiscal_period:') ? history : [history[1]] }
+      },
+    })
+  }
+
+  it('adds back the residual the disposal wrote off and deducts what was left of the tax basis (IL 19 kap. 28 §)', async () => {
+    const { supabase } = ledger(leasehold)
+    const adjustment = await loadBuildingTaxAdjustment(supabase as never, 'co', Y2026)
+    // Book 40 000 + 280 000 written off; tax 10 000 + 370 000 not deducted before.
+    expect(adjustment.lines).toEqual([{ assetId: 'l-1', name: 'Ombyggnad hyrd lokal', book: 320_000, tax: 380_000 }])
+    expect(adjustment.net).toBe(-60_000)
+  })
+
+  it('reads no carrying amount for one still held', async () => {
+    const { supabase, calls } = ledger({ ...leasehold, disposed_at: null })
+    const adjustment = await loadBuildingTaxAdjustment(supabase as never, 'co', Y2026)
+    expect(adjustment.lines).toEqual([{ assetId: 'l-1', name: 'Ombyggnad hyrd lokal', book: 40_000, tax: 20_000 }])
+    expect(calls.filter((call) => call.method === 'select' && String(call.args[0]).includes('fiscal_period:'))).toEqual([])
   })
 })

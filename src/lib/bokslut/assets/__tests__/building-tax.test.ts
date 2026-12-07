@@ -8,6 +8,7 @@ import {
   taxPlanOf,
   taxValueAt,
 } from '../building-tax'
+import { roundOre } from '@/lib/money'
 import type { Asset, AssetComponent } from '@/types'
 
 /**
@@ -172,6 +173,41 @@ describe('INK2S 4.9', () => {
     const adjustment = buildingTaxAdjustment([{ asset: leasehold, book: 80_000 }], Y2026)
     expect(adjustment.net).toBe(0)
     expect(adjustment.warnings).toEqual([expect.stringContaining('IL 19 kap. 26 §')])
+  })
+
+  // IL 19 kap. 28 § andra stycket: the year the nyttjanderätt ends, what was
+  // not deducted is; the book residual written off is added back.
+  it('deducts what is left of a förbättringsutgift på annans fastighet the year it leaves the register', () => {
+    // 400 000 from 2025: book 80 000 a year, tax 5 %. Disposed 2026-06-30:
+    // book 40 000 for the half year and 280 000 written off; tax 10 000 for
+    // the half year and the 370 000 not deducted.
+    const leasehold = building({
+      id: 'l-1',
+      name: 'Ombyggnad hyrd lokal',
+      category: 'leasehold_improvement',
+      acquisition_date: '2025-01-01',
+      acquisition_cost: 400_000,
+      disposed_at: '2026-06-30',
+      tax_depreciation_rate: 5,
+    })
+    const adjustment = buildingTaxAdjustment([{ asset: leasehold, book: 40_000, residual: 280_000 }], Y2026)
+    expect(adjustment.lines).toEqual([{ assetId: 'l-1', name: 'Ombyggnad hyrd lokal', book: 320_000, tax: 380_000 }])
+    expect(adjustment.net).toBe(-60_000)
+    expect(adjustment.warnings).toEqual([expect.stringContaining('IL 19 kap. 28 §')])
+    expect(adjustment.warnings[0]).not.toMatch(/4\.10/)
+    // 2025 added 60 000 back (80 000 booked, 20 000 deducted): over the life, nothing.
+    const first = buildingTaxAdjustment(
+      [{ asset: { ...leasehold, disposed_at: null }, book: 80_000 }],
+      { period_start: '2025-01-01', period_end: '2025-12-31' },
+    )
+    expect(roundOre(first.net + adjustment.net)).toBe(0)
+  })
+
+  it('still points a building sold in the year to INK2S 4.10', () => {
+    const sold = building({ disposed_at: '2026-06-30' })
+    const adjustment = buildingTaxAdjustment([{ asset: sold, book: 10_000, residual: 500_000 }], Y2026)
+    expect(adjustment.net).toBe(0)
+    expect(adjustment.warnings).toEqual([expect.stringContaining('INK2S 4.10')])
   })
 
   it('leaves machinery out', () => {
