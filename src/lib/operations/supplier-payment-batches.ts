@@ -66,7 +66,7 @@ const PAYING_ACCOUNT = z.object({
 const WARNING = z
   .enum(['unattested', 'already_batched', 'ocr_invalid', 'payee_city_missing'])
   .describe(
-    'unattested: not attested yet; already_batched: sits in another active batch; ocr_invalid: the OCR fails its check digit, so the invoice number is sent as a message instead; payee_city_missing: the supplier has no city, which some banks (Swedbank) reject.',
+    'unattested: not attested yet; already_batched: sits in another active batch; ocr_invalid: the OCR fails its check digit, so it is sent as written as a message instead; payee_city_missing: the supplier has no city, which some banks (Swedbank) reject.',
   )
 
 const Payee = z.object({

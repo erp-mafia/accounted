@@ -491,7 +491,7 @@ const PrepareWarning = z.object({
   code: z
     .enum(['unattested', 'ocr_invalid', 'payee_changed', 'payee_new', 'date_moved'])
     .describe(
-      'unattested: the invoice is not attested; ocr_invalid: the OCR fails its check digit, so the invoice number goes as a message; ' +
+      'unattested: the invoice is not attested; ocr_invalid: the OCR fails its check digit, so it goes as written as a message; ' +
         'payee_changed: the account differs from the supplier card; payee_new: never confirmed for this supplier. The payee warnings ' +
         'need a person\'s confirmation at approval. date_moved: the day asked for was no banking day; from and to say which.',
     ),

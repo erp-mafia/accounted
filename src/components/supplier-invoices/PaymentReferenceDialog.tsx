@@ -24,8 +24,8 @@ export function PaymentReferenceDialog(props: HeaderFieldDialogProps) {
   const [value, setValue] = useState(current ?? '')
   const { saving, save: saveFields } = useHeaderFieldSave(props, t('ocr_save_failed'))
   const reference = value.trim()
-  // A reference that fails the check digit is still kept, but the payment
-  // carries the invoice number instead (resolvePaymentReference): say so.
+  // A reference that fails the check digit is still kept, and the payment
+  // carries it as a message instead of an OCR (resolvePaymentReference): say so.
   const notOcr = reference !== '' && !validateOcrReference(reference.replace(/[\s-]/g, ''))
 
   const save = () => saveFields({ payment_reference: reference })
