@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { cn, formatCurrency } from '@/lib/utils'
 import {
@@ -190,11 +190,21 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
   const check = useMemo(() => checkTemplateLines(lines), [lines])
   const balanced = !linesPending && check.bookable
 
-  // Every change starts from the lines on screen and belongs to this mall and total.
+  // Every change starts from the lines as they are when it lands and belongs
+  // to this mall and total.
   const editLines = (change: (current: DialogLine[]) => DialogLine[]) => {
     if (linesPending) return
-    setEdits({ seed, lines: change(lines) })
+    setEdits((current) => ({ seed, lines: change(shownTemplateLines(computedLines, current, seed)) }))
   }
+
+  // The mall, total and line the open dimension fields belong to. A new code
+  // is created by a request, and its pick lands when the request answers:
+  // only while the same fields are still open, so it never reaches another
+  // line, another total or a closed dialog.
+  const dimFieldsRef = useRef<string | null>(null)
+  useEffect(() => {
+    dimFieldsRef.current = dimRow === null ? null : `${seed}#${dimRow}`
+  }, [seed, dimRow])
 
   const periodForDate = periods.find(
     (p) => p.period_start <= entryDate && entryDate <= p.period_end,
@@ -437,9 +447,10 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
                           <LineDimensionFields
                             stacked
                             dimensions={dimensions}
-                            onChange={(dimNo, code) =>
+                            onChange={(dimNo, code) => {
+                              if (dimFieldsRef.current !== `${seed}#${index}`) return
                               editLines((current) => withLineDimension(current, index, dimNo, code))
-                            }
+                            }}
                             inputClassName="h-8"
                           />
                         </div>
