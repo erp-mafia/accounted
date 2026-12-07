@@ -111,7 +111,13 @@ export async function POST(request: Request) {
     client_id: clientId,
     client_name: (body.client_name as string) || 'MCP Client',
     redirect_uris: redirectUris,
-    grant_types: ['authorization_code'],
+    // The grants the token endpoint honours for this client, as the
+    // discovery document advertises them (grant_types_supported). The code
+    // exchange always returns a refresh token; a client that reads its
+    // registered metadata (RFC 7591 section 3.2.1) and saw only
+    // authorization_code would never use it, and would drop the connection
+    // once expires_in runs out.
+    grant_types: ['authorization_code', 'refresh_token'],
     response_types: ['code'],
     token_endpoint_auth_method: 'none',
   }, { status: 201 })
