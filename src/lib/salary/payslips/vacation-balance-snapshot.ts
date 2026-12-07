@@ -23,6 +23,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { deriveOpenVacationLedgerRows, type OpenVacationLedgerRow } from '@/lib/salary/vacation-ledger'
 import { openBalanceDays } from '@/lib/salary/vacation-balance'
+import { sumDays } from '@/lib/salary/vacation-category'
 import type { PayslipVacationBalance } from './vacation-balance-lines'
 
 interface SnapshotRosterRow {
@@ -64,6 +65,9 @@ export function payslipBalanceFromLedger(
     paid_days_off: days.remaining_days_off,
     saved_days: days.saved_days_total,
     unpaid_days: days.unpaid_days,
+    paid_days_entitled: year.entitled_days,
+    paid_days_taken: year.taken_days,
+    saved_days_taken: sumDays(year.saved_days_taken),
   }
 }
 
@@ -76,7 +80,10 @@ function sameBalance(stored: unknown, next: PayslipVacationBalance | null): bool
     row.paid_days === next.paid_days &&
     row.paid_days_off === next.paid_days_off &&
     row.saved_days === next.saved_days &&
-    row.unpaid_days === next.unpaid_days
+    row.unpaid_days === next.unpaid_days &&
+    row.paid_days_entitled === next.paid_days_entitled &&
+    row.paid_days_taken === next.paid_days_taken &&
+    row.saved_days_taken === next.saved_days_taken
   )
 }
 
