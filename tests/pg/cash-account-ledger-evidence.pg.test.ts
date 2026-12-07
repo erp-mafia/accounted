@@ -11,9 +11,11 @@ import {
 } from './fixtures'
 
 // pg-real coverage for 20261010210000_cash_account_ledger_evidence (crm#1066),
-// replaced by 20261031110900 (the balance kind reads the ledger summaries) and
-// last by 20261125130000 (a verifikat line a booked bank row already carries
-// is no evidence):
+// replaced by 20261031110900 (the balance kind reads the ledger summaries),
+// 20261125130000 (a verifikat line a booked bank row already carries is no
+// evidence) and last by 20261207113000 (with the summaries built, the
+// transactions kind reads only the verifikat the locator says an open row can
+// fit):
 // what the books say about which 19xx ledger account a connected bank account
 // belongs on. cash_account_ledger_evidence returns two kinds of row:
 // 'transactions' (unbooked bank rows matching a posted line by date and signed
@@ -348,6 +350,84 @@ describe('cash_account_ledger_evidence: bank rows against posted lines', () => {
     await foreignBankVoucher(owner, '1935', { sek: 1050, foreign: 100, currency: 'USD' }, '2026-06-01')
 
     expect(of(await evidence(owner.companyId), account, 'transactions')).toEqual({ '1933': 1 })
+  })
+
+  // 20261207113000: with the summaries built, the verifikat come from the
+  // locator, and a verifikat with one line on an account whose amount no open
+  // row has is not read. evidence() compares every case with the line read.
+  it('reads each line of a verifikat with several lines on the account, whatever their sum', async () => {
+    const owner = await seedCompany()
+    const account = await connectedAccount(owner, '1940')
+    const voucher = (day: string, lines: Array<[string, number, number]>) =>
+      insertPostedJournalEntry({
+        ...owner,
+        entryDate: day,
+        sourceType: 'manual',
+        lines: lines.map(([accountNumber, debitAmount, creditAmount]) => ({ accountNumber, debitAmount, creditAmount })),
+      })
+    // One of two lines on 1920 fits the row; their sum (70,00) does not.
+    await voucher('2026-08-03', [['1920', 100, 0], ['1920', 0, 30], ['2999', 0, 70]])
+    await bankRow(owner, account, 100, '2026-08-03')
+    // The sum of two lines on 1921 fits the row, no line does: no hit.
+    await voucher('2026-08-04', [['1921', 60, 0], ['1921', 40, 0], ['2999', 0, 100]])
+    await bankRow(owner, account, 100, '2026-08-04')
+
+    expect(of(await evidence(owner.companyId), account, 'transactions')).toEqual({ '1920': 1 })
+  })
+
+  it('reads a verifikat whose locator row has no sums yet (written before 20261201170100)', async () => {
+    const owner = await seedCompany()
+    const account = await connectedAccount(owner, '1940')
+    const entry = await bankVoucher(owner, '1920', -45, '2026-08-05')
+    await bankRow(owner, account, -45, '2026-08-05')
+    await getPool().query(
+      `UPDATE public.ledger_account_entries SET debit = NULL, credit = NULL WHERE company_id = $1 AND journal_entry_id = $2`,
+      [owner.companyId, entry],
+    )
+
+    expect(of(await evidence(owner.companyId), account, 'transactions')).toEqual({ '1920': 1 })
+  })
+
+  it('reads the lines of only the verifikat an open row can fit once the summaries are built', async () => {
+    const owner = await seedCompany()
+    const account = await connectedAccount(owner, '1940')
+    // A busy day: 40 verifikat on 1920 that no open row fits, and one that fits.
+    for (let i = 0; i < 40; i += 1) await bankVoucher(owner, '1920', 1000 + i, '2026-08-06')
+    await bankVoucher(owner, '1920', -77, '2026-08-06')
+    await bankRow(owner, account, -77, '2026-08-06')
+
+    // journal_entry_lines rows one call fetches, in this session's own
+    // counters (pg_stat_xact_user_tables), with sequential and bitmap reads
+    // priced out so that every read is an index fetch. Planning the call
+    // fetches a few rows of its own, the same for both calls.
+    const client = await getPool().connect()
+    try {
+      await client.query('BEGIN')
+      await client.query('SET LOCAL enable_seqscan = off')
+      await client.query('SET LOCAL enable_bitmapscan = off')
+      const fetched = async (): Promise<number> => {
+        const { rows } = await client.query<{ n: string }>(
+          `SELECT coalesce(idx_tup_fetch, 0) + coalesce(seq_tup_read, 0) AS n
+           FROM pg_stat_xact_user_tables WHERE relid = 'public.journal_entry_lines'::regclass`,
+        )
+        return Number(rows[0]?.n ?? 0)
+      }
+      const linesRead = async (): Promise<number> => {
+        const before = await fetched()
+        const { rows } = await client.query<Evidence>(EVIDENCE, [owner.companyId])
+        expect(of(rows, account, 'transactions')).toEqual({ '1920': 1 })
+        return (await fetched()) - before
+      }
+      // Built: the line of the one verifikat that fits.
+      const built = await linesRead()
+      // Not built: a line of every verifikat of the day, as before.
+      await client.query('DELETE FROM public.ledger_account_days_companies WHERE company_id = $1', [owner.companyId])
+      const lineRead = await linesRead()
+      expect(lineRead - built).toBeGreaterThanOrEqual(40)
+    } finally {
+      await client.query('ROLLBACK').catch(() => {})
+      client.release()
+    }
   })
 
   it('is scoped to the company: no other tenant is read, and no outsider can read', async () => {
