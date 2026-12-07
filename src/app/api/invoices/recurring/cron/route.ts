@@ -40,7 +40,10 @@ export const maxDuration = 300
  *  - Never bill after the schedule's end_date, the last day a run may create
  *    an invoice (runDateAfterEnd): a run dated after it creates nothing and
  *    pauses the schedule. The run that bills the last date on or before it
- *    pauses the schedule in its record (recurring-schedule-run.ts).
+ *    pauses the schedule once its record has landed (recurring-schedule-run.ts).
+ *    Every pause is decided on the end date this run read, and lands only
+ *    while the schedule still has it: a person who moved the end date since
+ *    keeps the schedule running, and the next run decides on the new one.
  *
  * Each schedule runs in isolated try/catch so a failure on one doesn't block
  * the rest. Once the invoice exists: bump next_run_date one interval_months
@@ -178,19 +181,24 @@ export const GET = withCronContext('cron.recurring_invoices', async (_request, c
       // run inside the agreement, and the warning says it was not billed.
       if (runDateAfterEnd(rolledNext, schedule.end_date)) {
         const missedInside = !runDateAfterEnd(schedule.next_run_date, schedule.end_date)
-        const stop = await writeUnlessRunSince(supabase, schedule, {
-          status: 'paused',
-          ...(missedInside
-            ? {
-                last_run_warning: `Ingen faktura skapades den ${schedule.next_run_date}. Schemat har pausats eftersom slutdatumet ${schedule.end_date} har passerats. Använd "Skapa faktura nu" om fakturan fortfarande behövs.`,
-              }
-            : {}),
-        })
+        const stop = await writeUnlessRunSince(
+          supabase,
+          schedule,
+          {
+            status: 'paused',
+            ...(missedInside
+              ? {
+                  last_run_warning: `Ingen faktura skapades den ${schedule.next_run_date}. Schemat har pausats eftersom slutdatumet ${schedule.end_date} har passerats. Använd "Skapa faktura nu" om fakturan fortfarande behövs.`,
+                }
+              : {}),
+          },
+          { endDate: schedule.end_date ?? null },
+        )
         if (stop.error) {
           throw new Error(`failed to pause ended schedule: ${stop.error}`)
         }
         if (!stop.written) {
-          itemCtx.log.info('ended schedule not paused: a run claimed or recorded it after this run read it')
+          itemCtx.log.info('ended schedule not paused: a run claimed or recorded it, or a person moved its end date, after this run read it')
           results.push({ scheduleId: schedule.id, skipped: true, skipReason: 'claimed_by_concurrent_run' })
           return
         }
@@ -237,7 +245,7 @@ export const GET = withCronContext('cron.recurring_invoices', async (_request, c
     //     schedule): nothing is billed and the schedule pauses. A schedule a
     //     run left for a person stays as it is: the held check below says it.
     if (runDateAfterEnd(schedule.next_run_date, schedule.end_date) && !isHeldForAPerson(schedule.last_run_warning)) {
-      const stop = await writeUnlessRunSince(supabase, schedule, { status: 'paused' })
+      const stop = await writeUnlessRunSince(supabase, schedule, { status: 'paused' }, { endDate: schedule.end_date ?? null })
       if (stop.error) {
         throw new Error(`failed to pause ended schedule: ${stop.error}`)
       }

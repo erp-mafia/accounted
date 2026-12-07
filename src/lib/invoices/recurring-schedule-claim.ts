@@ -54,19 +54,23 @@ export function isHeldForAPerson(warning: string | null | undefined): boolean {
  * row locking serialises two writers, so of two writes made from one read
  * only the first matches. `written` says whether the row was written;
  * `error` is the write's own failure, after which it may or may not have
- * landed.
+ * landed. `endDate`, when given, is the end_date the write was decided on (a
+ * pause at the end): it lands only while the schedule still has that end
+ * date, so a person who moved it since keeps what they saved.
  */
 export async function writeUnlessRunSince(
   supabase: SupabaseClient,
   schedule: ClaimableSchedule,
   fields: Record<string, unknown>,
+  { endDate }: { endDate?: string | null } = {},
 ): Promise<{ written: boolean; error: string | null }> {
   const base = supabase
     .from('recurring_invoice_schedules')
     .update(fields)
     .eq('id', schedule.id)
     .eq('company_id', schedule.company_id)
-  const gated = schedule.last_run_at ? base.eq('last_run_at', schedule.last_run_at) : base.is('last_run_at', null)
+  let gated = schedule.last_run_at ? base.eq('last_run_at', schedule.last_run_at) : base.is('last_run_at', null)
+  if (endDate !== undefined) gated = endDate === null ? gated.is('end_date', null) : gated.eq('end_date', endDate)
   const { data, error } = await gated.select('id')
   if (error) return { written: false, error: error.message }
   return { written: Array.isArray(data) && data.length > 0, error: null }
