@@ -79,9 +79,22 @@ describe('loadProfileKnowledge', () => {
     expect((await loadProfileKnowledge(books(events), 'company-1')).modifier_atoms).toEqual([])
   })
 
-  it('throws when the profile or the aktiebok cannot be read: what the agent gets is then not known', async () => {
+  it('throws when the profile cannot be read: what the agent gets is then not known', async () => {
     const down = { data: null, error: { message: 'pg-down' } }
     await expect(loadProfileKnowledge(client({ agent_profiles: down }), 'company-1')).rejects.toThrow(/Failed to load agent profile: pg-down/)
-    await expect(loadProfileKnowledge(client({ share_classes: down }), 'company-1')).rejects.toThrow(/share_classes read failed/)
+  })
+
+  it('keeps the profile when the aktiebok cannot be read, and leaves Fåmansbolag to the profile', async () => {
+    const down = { data: null, error: { message: 'pg-down' } }
+    const profile = { horizontal_atoms: [], vertical_atoms: ['vertical/konsult-it'], modifier_atoms: ['modifier/holding-ab'] }
+    for (const table of ['share_classes', 'share_register_events'] as const) {
+      const knowledge = await loadProfileKnowledge(client({
+        agent_profiles: { data: profile, error: null },
+        share_classes: { data: [shareClass], error: null },
+        share_register_events: { data: founded(2, 500), error: null },
+        [table]: down,
+      }), 'company-1')
+      expect(knowledge).toEqual(profile)
+    }
   })
 })
