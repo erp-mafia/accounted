@@ -205,14 +205,14 @@ export const assetsTaxPlanSet = defineOperation({
   risk: 'low',
   reversible: true,
   docs: {
-    summary: 'State the tax depreciation plan of a building or markanläggning: percent a year, the day it starts, the primäravdrag.',
+    summary: 'State the tax depreciation plan of a building, förbättringsutgift på annans fastighet or markanläggning: percent a year, the day it starts, the primäravdrag.',
     description:
-      'IL 19 kap. 5 § (buildings: a percentage a year of the acquisition value set by the economic life, from completion or acquisition), 5 a § (primäravdrag, two percentage points a year for six years on a new, extended or rebuilt hyreshus) and 20 kap. 5 § (markanläggningar: at most 5 %, 10 % for täckdiken and skogsvägar). The plan drives INK2S punkt 4.9 (the book depreciation added back, the tax plan deducted) and, under K3, the deferred tax on the building, for the fiscal years still open when it is stated. A null rate clears it. No verifikat. Dry-runnable.',
-    useWhen: 'A building or markanläggning is registered, or its tax depreciation rate is known or changes.',
+      'IL 19 kap. 5 § (buildings: a percentage a year of the acquisition value set by the economic life, from completion or acquisition), 5 a § (primäravdrag, two percentage points a year for six years on a new, extended or rebuilt hyreshus), 26 § (förbättringsutgifter på annans fastighet: at most 5 %, 10 % for täckdiken) and 20 kap. 5 § (markanläggningar: at most 5 %, 10 % for täckdiken and skogsvägar). The plan drives INK2S punkt 4.9 (the book depreciation added back, the tax plan deducted) and, under K3, the deferred tax on the building, for the fiscal years still open when it is stated. A null rate clears it. No verifikat. Dry-runnable.',
+    useWhen: 'A building, förbättringsutgift på annans fastighet or markanläggning is registered, or its tax depreciation rate is known or changes.',
     doNotUseFor: 'Machinery and equipment (räkenskapsenlig avskrivning, IL 18 kap.) or the book depreciation plan (update the asset).',
     pitfalls: [
-      'Only buildings and markanläggningar; mark is never depreciated: 400 INVALID_TAX_PLAN.',
-      'A markanläggning takes at most 10 %, the primäravdrag only a building.',
+      'Only buildings, förbättringsutgifter på annans fastighet and markanläggningar; mark is never depreciated: 400 INVALID_TAX_PLAN.',
+      'A förbättringsutgift på annans fastighet and a markanläggning take at most 10 %, the primäravdrag only a building.',
       'The plan reaches only fiscal years still open when it is stated, so a declared INK2 never moves; once a year it reached is closed or locked, it cannot be changed or cleared: 409 TAX_PLAN_USED_BY_CLOSED_YEAR.',
     ],
     example: {
@@ -220,7 +220,7 @@ export const assetsTaxPlanSet = defineOperation({
       response: { data: { asset_id: '7d1e…', tax_depreciation_rate: 2, tax_depreciation_from: '2020-01-01', tax_primary_allowance: false }, meta: META },
     },
   },
-  input: z.object({ asset_id: z.string().uuid().describe('The building or markanläggning.'), ...TaxPlanSchema.shape }),
+  input: z.object({ asset_id: z.string().uuid().describe('The building, förbättringsutgift på annans fastighet or markanläggning.'), ...TaxPlanSchema.shape }),
   output: TaxPlanView,
   errorCodes: ['ASSET_NOT_FOUND', 'INVALID_TAX_PLAN', 'TAX_PLAN_USED_BY_CLOSED_YEAR'],
   http: { method: 'PUT', path: `${V}/assets/:id/tax-plan`, pathParams: { id: 'asset_id' } },
@@ -228,7 +228,7 @@ export const assetsTaxPlanSet = defineOperation({
     name: 'gnubok_set_asset_tax_plan',
     title: 'Set Building Tax Depreciation Plan',
     description:
-      'Stage a building\'s or markanläggning\'s tax depreciation plan (IL 19-20 kap.): percent a year, start date, primäravdrag. Drives INK2S 4.9 and K3 deferred tax; no verifikat.',
+      'Stage the tax depreciation plan of a building, förbättringsutgift på annans fastighet or markanläggning (IL 19-20 kap.): percent a year, start date, primäravdrag. Drives INK2S 4.9 and K3 deferred tax; no verifikat.',
     keywords: ['värdeminskningsavdrag byggnad', 'skattemässig avskrivning', 'primäravdrag', 'markanläggning', 'ink2s 4.9'],
     stage: { pendingType: 'set_asset_tax_plan', title: () => stagedTitle('set_asset_tax_plan')`Ange skattemässig avskrivningsplan` },
   },

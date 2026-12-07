@@ -28,6 +28,27 @@ export interface PostedThrough {
   byComponent: ReadonlyMap<string, number>
 }
 
+/** A component asset's components on the books at the end of a day: acquired by it, not derecognised by it. */
+function componentsOnBooksAt(asset: Pick<Asset, 'acquisition_date' | 'k3_components' | 'components'>, day: string) {
+  return componentsOf(asset).filter(
+    (component) => component.acquisitionDate <= day && !(component.derecognisedAt !== null && component.derecognisedAt <= day),
+  )
+}
+
+/**
+ * The cost carryingAmountAt starts from at the end of a day: the
+ * acquisition cost, for a component asset the cost of the components on
+ * the books that day. Less the carrying amount, it is the book charge to
+ * that day (opening, posted depreciation and net write-down).
+ */
+export function bookCostAt(
+  asset: Pick<Asset, 'acquisition_date' | 'acquisition_cost' | 'k3_components' | 'components'>,
+  day: string,
+): number {
+  if (!hasComponents(asset)) return roundOre(Number(asset.acquisition_cost) || 0)
+  return roundOre(componentsOnBooksAt(asset, day).reduce((sum, component) => sum + component.cost, 0))
+}
+
 export function carryingAmountAt(
   asset: Pick<
     Asset,
@@ -49,9 +70,7 @@ export function carryingAmountAt(
     return roundOre(cost - opening - posted.total - (writtenDown.get(asset.id) ?? 0))
   }
   let carrying = 0
-  for (const component of componentsOf(asset)) {
-    if (component.acquisitionDate > day) continue
-    if (component.derecognisedAt !== null && component.derecognisedAt <= day) continue
+  for (const component of componentsOnBooksAt(asset, day)) {
     carrying = roundOre(
       carrying +
         component.cost -

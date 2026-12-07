@@ -32,9 +32,18 @@
  * a payment order never does, so it waits for a person (accounted#58).
  *
  * Callers: a person confirming a suggestion (the dashboard match route and
- * its v1 twin, action 'matched'), the Inkorg's register-and-settle, and the
+ * its v1 twin, action 'matched'), the Inkorg's register-and-settle, the
  * debit of a bank payment order the owner already BankID-signed
- * (lib/payments/orders/auto-settle.ts, action 'auto_matched').
+ * (lib/payments/orders/auto-settle.ts, action 'auto_matched'), and a row
+ * whose OCR number names its invoice exactly
+ * (lib/invoices/supplier-payment-auto-book.ts, action 'auto_matched').
+ *
+ * A match nobody confirmed (`unattended`) has one refusal more, as on the
+ * customer side: a verifikat it posts that would move a ruta of a
+ * momsdeklaration already filed is left for a person
+ * (MATCH_SI_UNATTENDED_FILED_VAT_PERIOD). Under kontantmetoden the payment
+ * books the cost and the ingående moms, and a deferring company's Bokför
+ * books the registration first, so both are read.
  *
  * A deferring company's unbooked invoice (defer_invoice_booking) is booked
  * first by the Bokför step, once every check has run, and the payment then
@@ -92,6 +101,8 @@ import {
 } from '@/lib/supplier-invoices/registration-first'
 import { checkAccountingMethod } from '@/lib/company/accounting-method'
 import { fetchExchangeRate } from '@/lib/currency/riksbanken'
+import { fetchChartVatTreatments } from '@/lib/bookkeeping/chart-vat-treatments'
+import { filedPeriodVoucherWarning } from '@/lib/vat/voucher-filed-period-warning'
 
 /**
  * The transactions row as the doors read it (`select('*')`): the fields the
@@ -153,6 +164,14 @@ export interface BookSupplierBankMatchArgs {
    */
   force?: boolean
   expectedJournalEntryId?: string | null
+  /**
+   * Nobody confirmed this match (supplier-payment-auto-book.ts): refused
+   * before anything posts when a verifikat it posts, the payment's or a
+   * registration booked first, would move a ruta of a momsdeklaration
+   * already filed (MATCH_SI_UNATTENDED_FILED_VAT_PERIOD). A check that
+   * cannot be made refuses too.
+   */
+  unattended?: boolean
 }
 
 export type BookSupplierBankMatchResult =
@@ -403,6 +422,32 @@ export async function bookSupplierBankMatch(
     const paymentLines = customLines ?? buildSupplierBankMatchLines(invoice, plan.booking, paymentAccount).lines
     const overCeiling = unattendedCeilingRefusal(debitTotal(paymentLines))
     if (overCeiling) return { ok: false, code: overCeiling.code, error: overCeiling }
+  }
+
+  // A match nobody confirmed never changes a filed momsdeklaration: under
+  // kontantmetoden the payment books the cost and its moms, and a deferring
+  // company's registration booked first books them on its own date.
+  if (args.unattended) {
+    const postings: Array<{ entry_date: string; lines: ReadonlyArray<Pick<CreateJournalEntryLineInput, 'account_number' | 'debit_amount' | 'credit_amount'>> }> = []
+    try {
+      const chart = await fetchChartVatTreatments(supabase, companyId)
+      postings.push({
+        entry_date: transaction.date,
+        lines: customLines ?? buildSupplierBankMatchLines(invoice, plan.booking, paymentAccount, chart).lines,
+      })
+      if (registrationPlan.required) {
+        postings.push({ entry_date: registrationPlan.entry.entry_date, lines: registrationPlan.entry.lines })
+      }
+      for (const posting of postings) {
+        const filed = await filedPeriodVoucherWarning(supabase, companyId, posting, 'bank_row')
+        if (filed) {
+          return { ok: false, code: 'MATCH_SI_UNATTENDED_FILED_VAT_PERIOD', details: { entry_date: posting.entry_date, ...filed.details } }
+        }
+      }
+    } catch (err) {
+      log.warn('supplier bank match: filed VAT period check failed; left for a person', err as Error)
+      return { ok: false, code: 'MATCH_SI_UNATTENDED_FILED_VAT_PERIOD', details: { check_failed: true } }
+    }
   }
 
   const registration = await bookRegistrationBeforeSettlement(opCtx, registrationPlan)

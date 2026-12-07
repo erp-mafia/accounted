@@ -14,9 +14,10 @@ import { formatDate } from '@/lib/utils'
 import type { Asset } from '@/types'
 
 /**
- * The tax depreciation plan of a building or markanläggning (IL 19 kap.
- * 5-5 a §§, 20 kap. 5 §): its own save, since it is no part of the book
- * basis. It drives INK2S 4.9 and the K3 deferred tax.
+ * The tax depreciation plan of a building, a förbättringsutgift på annans
+ * fastighet or a markanläggning (IL 19 kap. 5-5 a §§ and 26 §, 20 kap.
+ * 5 §): its own save, since it is no part of the book basis. It drives
+ * INK2S 4.9 and the K3 deferred tax.
  */
 export function TaxPlanSection({
   asset,
@@ -78,7 +79,13 @@ export function TaxPlanSection({
     <div className="space-y-3 rounded-lg p-4 bg-control shadow-raised">
       <div className="flex items-center gap-2">
         <p className="text-sm font-medium">{t('title')}</p>
-        <HelpPopover>{building ? t('help_building') : t('help_land_improvement')}</HelpPopover>
+        <HelpPopover>
+          {building
+            ? t('help_building')
+            : asset.category === 'leasehold_improvement'
+              ? t('help_leasehold_improvement')
+              : t('help_land_improvement')}
+        </HelpPopover>
       </div>
       <div className="grid grid-cols-2 gap-4">
         <div className="space-y-1.5">
