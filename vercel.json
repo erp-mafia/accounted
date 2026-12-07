@@ -1,6 +1,11 @@
 {
   "buildCommand": "NODE_OPTIONS=--max-old-space-size=12288 npm run build",
   "regions": ["arn1"],
+  "git": {
+    "deploymentEnabled": {
+      "gh-readonly-queue/**": false
+    }
+  },
   "crons": [
     {
       "path": "/api/import/sie/invariants/cron",
