@@ -17,7 +17,9 @@ type PaymentMethodAccountMap = Record<string, WebshopPaymentMethodPolicy> | null
  * (webshop_store_settings.payment_method_account_map, mode 'book'): the
  * accounts a kontantfaktura may be paid to besides 19xx and 1686. Sorted,
  * once each. Throws when the read fails, so a door refuses instead of
- * guessing.
+ * guessing. The links of a kontantmetod invoice or kreditfaktura to the
+ * verifikat that booked its card sale or refund read the same accounts
+ * (cardAcquirerReceivableAccounts in invoice-settlement-side.ts).
  */
 export async function loadPaidAtIssueProviderAccounts(supabase: SupabaseClient, companyId: string): Promise<string[]> {
   const { data, error } = await supabase
