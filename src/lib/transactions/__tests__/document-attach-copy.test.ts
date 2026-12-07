@@ -23,6 +23,7 @@ const COPY = '5e2a0000-0000-4000-8000-000000000009'
 const HELD_BY = 'b0b0b0b0-0000-4000-8000-000000000002'
 const ROW_ENTRY = 'd0d0d0d0-0000-4000-8000-000000000004'
 const SECOND_ENTRY = 'e0e0e0e0-0000-4000-8000-000000000005'
+const CORRECTION = 'f0f0f0f0-0000-4000-8000-000000000006'
 const READING = { supplier: { name: 'Banken AB' }, totals: { total: 29, vatAmount: 0 } }
 
 type Chain = Array<{ method: string; args: unknown[] }>
@@ -73,6 +74,10 @@ function books(
     itemReadFails?: boolean
     /** What the verifikat's status reads, one per read (posted once these run out): a storno landing between them. */
     statuses?: string[]
+    /** The posted verifikat that correct the row's booking (their correction_of_id): two while corrections race. */
+    correctedBy?: string[]
+    /** The storno's move of the underlag to the correction fails. */
+    moveFails?: boolean
   } = {},
 ) {
   const rowEntry = options.rowEntry ?? null
@@ -123,8 +128,11 @@ function books(
       return { data: options.bookedHolder ? [{ transaction_id: OTHER, journal_entry_id: HELD_BY }] : [] }
     },
     pending_operations: { data: [] }, // no waiting proposal names the document
+    'rpc:relink_documents_to_correction': options.moveFails ? { data: null, error: { message: 'move failed' } } : { data: 1 },
     transaction_voucher_links: { data: options.voucherEntry ? [{ transaction_id: TX, journal_entry_id: options.voucherEntry }] : [] },
     journal_entries: (chain: Chain) => {
+      // The correction a copy linked onto a reversed verifikat follows.
+      if (eqArg(chain, 'correction_of_id') !== undefined) return { data: (options.correctedBy ?? []).map((id) => ({ id })) }
       // Whether the verifikat still stands, read around the copy's link.
       if (chain.some((c) => c.method === 'select' && c.args[0] === 'status')) return { data: { status: statuses.shift() ?? 'posted' } }
       return { data: bookedOn ? [{ id: bookedOn, fiscal_period: { is_closed: options.locked === true, locked_at: null } }] : [] }
@@ -312,6 +320,57 @@ describe('attachDocumentToTransaction with copy', () => {
     })
     expect(findCalls('transactions', 'update')).toEqual([])
     expect(findCalls('document_attachments', 'update')).toEqual([])
+    // A reversal with no correction: the copy stays with the verifikat the row was booked on.
+    expect(findCalls('rpc:relink_documents_to_correction', 'rpc')).toEqual([])
+  })
+
+  it('sends a copy linked onto a verifikat a correction took after the rest of its underlag, and names it there', async () => {
+    // The storno moved the underlag to the correction before the copy landed
+    // on the reversed verifikat: the copy goes the same way, by the storno's own move.
+    const { supabase, findCalls } = books({ docEntry: HELD_BY, paymentEntry: ROW_ENTRY, statuses: ['posted', 'reversed'], correctedBy: [CORRECTION] })
+    const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'DOC_ATTACH_BOOKING_CHANGED',
+      details: { journal_entry_id: ROW_ENTRY, document_id: COPY, copy_journal_entry_id: CORRECTION },
+      partialPostedIds: { document_id: COPY, journal_entry_id: CORRECTION },
+    })
+    expect(findCalls('rpc:relink_documents_to_correction', 'rpc')).toEqual([
+      [{ p_user_id: 'user-1', p_from_entry_id: ROW_ENTRY, p_to_entry_id: CORRECTION }],
+    ])
+    expect(findCalls('transactions', 'update')).toEqual([])
+  })
+
+  it('names the copy on the reversed verifikat when the move to the correction fails', async () => {
+    const { supabase } = books({ docEntry: HELD_BY, paymentEntry: ROW_ENTRY, statuses: ['posted', 'reversed'], correctedBy: [CORRECTION], moveFails: true })
+    const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'DOC_ATTACH_BOOKING_CHANGED',
+      details: { journal_entry_id: ROW_ENTRY, copy_journal_entry_id: ROW_ENTRY },
+      partialPostedIds: { document_id: COPY, journal_entry_id: ROW_ENTRY },
+    })
+  })
+
+  it('follows no correction while two race for the reversed verifikat', async () => {
+    // The one that lost is cancelled: moving the underlag onto it would strand it there.
+    const { supabase, findCalls } = books({ docEntry: HELD_BY, paymentEntry: ROW_ENTRY, statuses: ['posted', 'reversed'], correctedBy: [CORRECTION, SECOND_ENTRY] })
+    const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
+
+    expect(result).toMatchObject({ ok: false, code: 'DOC_ATTACH_BOOKING_CHANGED', partialPostedIds: { document_id: COPY, journal_entry_id: ROW_ENTRY } })
+    expect(findCalls('rpc:relink_documents_to_correction', 'rpc')).toEqual([])
+  })
+
+  it('moves nothing when the copy was already on the reversed verifikat before this attempt', async () => {
+    archive.link.mockResolvedValue({ ok: true, document: { id: COPY }, source_document_id: DOC, reused: true })
+    const { supabase, findCalls } = books({ docEntry: HELD_BY, paymentEntry: ROW_ENTRY, statuses: ['posted', 'reversed'], correctedBy: [CORRECTION] })
+    const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
+
+    expect(result).toMatchObject({ ok: false, code: 'DOC_ATTACH_BOOKING_CHANGED' })
+    expect(result).not.toHaveProperty('partialPostedIds')
+    expect(findCalls('rpc:relink_documents_to_correction', 'rpc')).toEqual([])
   })
 
   it('links a document nothing holds onto the verifikat a payment books the row on, or previews the locked period', async () => {
@@ -503,12 +562,34 @@ describe('attachDocumentToTransaction with copy', () => {
     expect(findCalls('transactions', 'update')).toEqual([[{ document_id: DOC }]])
   })
 
-  it('leaves a row that already holds the document as it is, and takes it from no other row', async () => {
-    const { supabase, findCalls } = books({ pinnedOn: [OTHER], rowDocument: DOC })
+  it('leaves a row that already holds the document alone as it is', async () => {
+    const { supabase, findCalls } = books({ rowDocument: DOC })
     const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
 
     expect(result).toMatchObject({ ok: true, data: { document_id: DOC, copy_of_document_id: null, moved_from_transaction_ids: [] } })
     expect(archive.copy).not.toHaveBeenCalled()
+    expect(findCalls('transactions', 'update')).not.toContainEqual([{ document_id: null }])
+  })
+
+  it('gives the row a copy in place of a pin another unbooked row holds too, and takes it from neither', async () => {
+    // Two rows sharing one document: only one verifikat could take it, so
+    // this row gets bytes of its own and the other keeps the document.
+    const { supabase, findCalls } = books({ pinnedOn: [OTHER], rowDocument: DOC })
+    const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
+
+    expect(result).toMatchObject({ ok: true, data: { document_id: COPY, copy_of_document_id: DOC, moved_from_transaction_ids: [] } })
+    expect(archive.copy).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', DOC, `transaction:${TX}`)
+    expect(findCalls('transactions', 'update')).toEqual([[{ document_id: COPY }]])
+  })
+
+  it('links a copy, not the shared pin, onto a booked row\'s verifikat when another unbooked row holds the document too', async () => {
+    const { supabase, findCalls } = books({ pinnedOn: [OTHER], rowDocument: DOC, rowEntry: ROW_ENTRY })
+    const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
+
+    expect(result).toMatchObject({ ok: true, data: { document_id: COPY, copy_of_document_id: DOC } })
+    expect(archive.link).toHaveBeenCalledWith(
+      supabase, 'company-1', 'user-1', { document_id: DOC, journal_entry_id: ROW_ENTRY }, expect.anything(),
+    )
     expect(findCalls('transactions', 'update')).not.toContainEqual([{ document_id: null }])
   })
 

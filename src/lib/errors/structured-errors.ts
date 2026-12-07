@@ -7302,7 +7302,7 @@ const DOCUMENT: Record<string, StructuredErrorEntry> = {
     retryable: true,
     remediation: {
       description:
-        'With copy: true, the copy goes only onto a journal entry that still stands. details.journal_entry_id is the reversed one. Retry the same call: it reads the transaction\'s booking again. A copy this attempt linked before the reversal is named in details.document_id and stays on that entry.',
+        'With copy: true, the copy goes only onto a journal entry that still stands. details.journal_entry_id is the reversed one. Retry the same call: it reads the transaction\'s booking again. A copy this attempt linked before the reversal is named in details.document_id, and details.copy_journal_entry_id is the entry it is on: the correction, where it followed the rest of the reversed entry\'s underlag, or the reversed one when there is no single correction to follow.',
     },
   },
   DOC_ATTACH_PROPAGATION_FAILED: {

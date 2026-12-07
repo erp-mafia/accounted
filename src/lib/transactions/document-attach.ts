@@ -459,13 +459,14 @@ async function attachDocument(
     : await otherRowsHolding(supabase, companyId, transactionId, documentId)
   if (found instanceof Error) return failed(found)
   // With copy nothing is taken from another row, so a row that already holds
-  // the document keeps it as it is: the re-attach stays a no-op. Unless a
-  // booked row holds it too: it is that row's underlag, so this row gets a
-  // copy in its place.
+  // the document keeps it as it is: the re-attach stays a no-op. Unless
+  // another row holds it too, booked or not: the two would share one
+  // document that only one verifikat can take, so this row gets a copy in
+  // its place and the other keeps the document.
   const alreadyHere =
     options.copy === true &&
     previousDocumentId === documentId &&
-    !found.some((holder) => holder.journalEntryId != null)
+    found.length === 0
   const holders = alreadyHere ? [] : found
   // Held elsewhere and a copy asked for: nothing moves and nothing is
   // refused; this row gets a copy of its own (attachCopy).
@@ -791,29 +792,42 @@ async function attachCopy(
     log.error('attach document: archiving the copy failed', { cause: errorCauseTag(error) })
     return failed(error)
   }
+  // The verifikat the linked copy is on: the row's booking, or its
+  // correction when a storno took that booking while the copy was linked.
+  let copyOnEntryId = joinsEntryId
   // A link onto a verifikat is never undone, so a write that fails after it
   // leaves that copy unread: the attach fails, and a retry reuses the copy
   // and fills it (onlyIfUnread). A failure after this attempt linked the copy
   // names it (partialPostedIds), so a staged approval lands in failed_partial,
   // not rejected (#842); the error was logged here or where it happened.
   const afterLink = (failure: Failure): Failure => {
-    if (!linkedNow || !joinsEntryId) return failure
+    if (!linkedNow || !copyOnEntryId) return failure
     const { error: _logged, ...refusal } = failure
-    const linkedCopy = { journal_entry_id: joinsEntryId, document_id: copyId }
+    const linkedCopy = { journal_entry_id: copyOnEntryId, document_id: copyId }
     return { ...refusal, details: { ...(failure.details ?? {}), ...linkedCopy }, partialPostedIds: linkedCopy }
   }
   // A correction that took the verifikat between the check above and this
-  // link moved its underlag to the corrected one without this copy. A storno
-  // marks the verifikat reversed before it moves anything
+  // link may have moved its underlag to the corrected one without this copy.
+  // A storno marks the verifikat reversed before it moves anything
   // (storno-service.ts), so one that still stands now has not moved its
   // underlag yet, and the copy goes where the rest goes. One that no longer
-  // stands is refused before the pin, and a retry reads the row's booking
-  // again. An unmatch that unbooks the row while its verifikat stands is not
-  // seen here: the copy stays on that verifikat, as a plain attach's link does.
+  // stands is refused before the pin, and a copy this attempt linked onto it
+  // is sent after the rest by the storno's own move (followCorrection); a
+  // retry reads the row's booking again and reuses that copy. A reversal with
+  // no correction has nowhere to send it: the copy stays with the verifikat
+  // the row was booked on. An unmatch that unbooks the row while its
+  // verifikat stands is not seen here: the copy stays on that verifikat, as
+  // a plain attach's link does.
   if (joinsEntryId) {
     const stands = await entryStands(supabase, companyId, joinsEntryId)
     if (stands instanceof Error) return afterLink(failed(stands))
-    if (!stands) return afterLink(bookingChanged(joinsEntryId))
+    if (!stands) {
+      if (!linkedNow) return bookingChanged(joinsEntryId)
+      copyOnEntryId = await followCorrection(ctx, joinsEntryId)
+      const refusal = afterLink(bookingChanged(joinsEntryId))
+      // details.journal_entry_id stays the reversed one; the copy is named where it is now.
+      return { ...refusal, details: { ...refusal.details, journal_entry_id: joinsEntryId, copy_journal_entry_id: copyOnEntryId } }
+    }
   }
   const readingError = reading && source.reading
     ? await writeCopyReading(supabase, companyId, copyId, source.reading, reading)
@@ -852,6 +866,44 @@ async function entryStands(
     .maybeSingle()
   if (error) return new Error(error.message)
   return (data as { status?: string } | null)?.status === 'posted'
+}
+
+/**
+ * A copy linked onto a verifikat a correction has just reversed goes to the
+ * corrected verifikat the way the rest of its underlag did: the storno's own
+ * move (relink_documents_to_correction), which checks the chain (source
+ * reversed, target posted and its correction) and moves whatever is still on
+ * the reversed one. Run twice, the second moves nothing. Only one posted
+ * correction is followed: two are a pair of corrections racing, and the one
+ * that lost is cancelled. Returns the verifikat the copy is on; a failed
+ * move is logged and leaves it where it is.
+ */
+async function followCorrection(ctx: OperationContext, reversedEntryId: string): Promise<string> {
+  const { supabase, companyId, userId, log } = ctx
+  const { data: corrections, error } = await supabase
+    .from('journal_entries')
+    .select('id')
+    .eq('company_id', companyId)
+    .eq('correction_of_id', reversedEntryId)
+    .eq('status', 'posted')
+    .limit(2)
+  if (error) {
+    log.error('attach document: reading the correction failed', { cause: errorCauseTag(error) })
+    return reversedEntryId
+  }
+  const found = (corrections ?? []) as Array<{ id: string }>
+  if (found.length !== 1) return reversedEntryId
+  const correctionId = found[0].id
+  const { error: moveError } = await supabase.rpc('relink_documents_to_correction', {
+    p_user_id: userId,
+    p_from_entry_id: reversedEntryId,
+    p_to_entry_id: correctionId,
+  })
+  if (moveError) {
+    log.error('attach document: moving the copy to the correction failed', { cause: errorCauseTag(moveError) })
+    return reversedEntryId
+  }
+  return correctionId
 }
 
 /** The verifikat that books the row no longer stands: retried, the attach reads the booking again. */
