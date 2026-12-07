@@ -51,6 +51,9 @@ function order(id: string, overrides: Partial<OssOrder> = {}): OssOrder {
     currency: 'SEK',
     exchange_rate: 1,
     vat_breakdown: [{ rate: 19, net: 1000, tax: 190 }],
+    total: 1190,
+    total_tax: 190,
+    line_items: [],
     journal_entry_id: null,
     manually_booked_journal_entry_id: null,
     manually_booked_at: null,
@@ -62,6 +65,9 @@ function order(id: string, overrides: Partial<OssOrder> = {}): OssOrder {
     ...overrides,
   }
 }
+
+/** The order's lines: 1000 net at 19 %, which make up its 1190 and 190. */
+const LINES_19 = [{ name: 'Vara', quantity: 1, total: 1000, total_tax: 190, vat_rate: 19 }]
 
 function input(overrides: Partial<OssClassifyInput> = {}): OssClassifyInput {
   return {
@@ -275,18 +281,51 @@ describe('classifyOssBookings + finalizeOssUnderlag', () => {
     expect(result.nil_return).toBe(false)
   })
 
-  it('answers no nil return when the ledger holds OSS VAT that no row and no warning explains', () => {
-    // Marked as booked on a verifikat with OSS VAT, but the order row itself carries no VAT to place.
+  it('lists the verifikat of an order whose row and lines carry no VAT split, and answers no nil return', () => {
+    // Marked as booked on a verifikat with OSS VAT, but neither the order's
+    // split nor its lines name a rate: the verifikat is placed like one that
+    // books no order, never counted as if the order explained it.
     const result = underlag(input({
       entries: [entry('e5')],
       orders: [order('o1', { manually_booked_journal_entry_id: 'e5', manually_booked_at: '2026-08-16T10:00:00Z', vat_breakdown: [] })],
     }))
 
     expect(result.rows).toEqual([])
-    expect(result.unaccounted).toEqual([])
-    expect(result.warnings).toEqual([])
+    expect(result.unaccounted.map((voucher) => [voucher.journal_entry_id, voucher.net_sek, voucher.vat_sek])).toEqual([['e5', 1000, 190]])
+    expect(result.warnings.map((w) => [w.code, w.order_numbers])).toEqual([['vouchers_without_order', []]])
     expect(result.ledger_vat_sek).toBe(190)
     expect(result.nil_return).toBe(false)
+  })
+
+  it('takes the VAT split the booking was built from for an order the store sent no split for', () => {
+    // The Bokför dialog and the API book such an order by its lines
+    // (bookingBreakdown); the underlag reads the same split. It used to read
+    // only the store's split and left the order out with no row and no warning.
+    const result = underlag(input({
+      entries: [entry('e1')],
+      orders: [order('o1', { journal_entry_id: 'e1', vat_breakdown: [], line_items: LINES_19 })],
+    }))
+
+    expect(result.rows.map((row) => [row.country, row.vat_rate, row.net_sek, row.vat_sek, row.order_count])).toEqual([
+      ['DE', 19, 1000, 190, 1],
+    ])
+    expect(result.totals.vat_sek).toBe(result.ledger_vat_sek)
+    expect(result.unaccounted).toEqual([])
+    expect(result.warnings).toEqual([])
+  })
+
+  it('names an order without a VAT split whose verifikat another order\'s split counts through', () => {
+    // Two orders marked as booked on one verifikat: o1 is counted by its
+    // split, so the verifikat is accounted and o2 cannot be left to it.
+    const marked = { manually_booked_journal_entry_id: 'e5', manually_booked_at: '2026-08-16T10:00:00Z' }
+    const result = underlag(input({
+      entries: [entry('e5', { net: 2000, vat: 380 })],
+      orders: [order('o1', marked), order('o2', { ...marked, vat_breakdown: [] })],
+    }))
+
+    expect(result.rows.map((row) => [row.country, row.vat_rate, row.vat_sek])).toEqual([['DE', 19, 190]])
+    expect(result.unaccounted).toEqual([])
+    expect(result.warnings.map((w) => [w.code, w.order_numbers])).toEqual([['orders_not_placeable', ['#o2']]])
   })
 
   it('counts an order marked as booked on a verifikat that carries OSS lines', () => {
@@ -329,13 +368,16 @@ describe('classifyOssBookings + finalizeOssUnderlag', () => {
         order('u2', { is_paid: false }),
         order('u3', { manually_booked_at: '2026-08-20T08:00:00Z' }),
         order('u4', { vat_breakdown: [{ rate: 0, net: 100, tax: 0 }] }),
+        // No split from the store: its lines give the VAT, as in the booking.
+        order('u5', { vat_breakdown: [], line_items: LINES_19 }),
         order('b1', { journal_entry_id: 'elsewhere' }),
         order('b2', { journal_entry_id: 'elsewhere', customer_country: 'DK', vat_breakdown: [{ rate: 25, net: 100, tax: 25 }] }),
+        order('b3', { journal_entry_id: 'elsewhere', vat_breakdown: [], line_items: LINES_19 }),
       ],
     }))
     expect(result.warnings.map((w) => [w.code, w.order_numbers])).toEqual([
-      ['unbooked_orders', ['#u1']],
-      ['foreign_vat_not_oss', ['#b1']],
+      ['unbooked_orders', ['#u1', '#u5']],
+      ['foreign_vat_not_oss', ['#b1', '#b3']],
     ])
     expect(result.warnings[0].message_sv).toContain('inte bokförda')
     expect(result.warnings[0].message_en).toContain('not booked')
