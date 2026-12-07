@@ -439,7 +439,8 @@ describe('mapOrderToWebshopRow', () => {
   it('never takes the copied address of an order picked up with WooCommerce\'s pickup method', () => {
     // The classic checkout copies billing into shipping, so a German billing
     // address shows up as the shipping country of a pickup in Sweden.
-    for (const method_id of ['local_pickup', 'pickup_location']) {
+    // legacy_local_pickup: core's own list (woocommerce_local_pickup_methods) names it too.
+    for (const method_id of ['local_pickup', 'pickup_location', 'legacy_local_pickup']) {
       const [row] = mapOrderToWebshopRow(
         connection,
         's',
