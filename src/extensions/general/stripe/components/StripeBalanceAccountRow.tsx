@@ -20,7 +20,17 @@ import type { StripeBalanceAccountView } from '../lib/balance-account-routes'
  * change every account has; it can be made before the first sync, so that
  * sync already reads the balance the chosen account carries.
  */
-export function StripeBalanceAccountRow({ connectionId }: { connectionId: string }) {
+export function StripeBalanceAccountRow({
+  connectionId,
+  refreshKey,
+  onChanged,
+}: {
+  connectionId: string
+  /** Changes when any card's sync, backfill or change may have moved the numbers: the row reads again. */
+  refreshKey?: string
+  /** After this card's change: the other cards read again, a further account's planned number may be taken. */
+  onChanged?: () => void
+}) {
   const balanceAccountUrl = `/api/extensions/ext/stripe/balance-account?connection_id=${encodeURIComponent(connectionId)}`
   const t = useTranslations('settings_payments')
   const locale = useLocale() as ErrorLocale
@@ -45,7 +55,7 @@ export function StripeBalanceAccountRow({ connectionId }: { connectionId: string
     return () => {
       cancelled = true
     }
-  }, [balanceAccountUrl, locale, reads])
+  }, [balanceAccountUrl, locale, reads, refreshKey])
 
   const account = view
     ? view.ledger_account
@@ -81,7 +91,10 @@ export function StripeBalanceAccountRow({ connectionId }: { connectionId: string
       <ChangeAccountLedgerDialog
         account={open && view && ledger ? { id: view.cash_account_id ?? `stripe-balance-${connectionId}`, label: t('balance_account_label'), ledger } : null}
         onClose={() => setOpen(false)}
-        onChanged={() => setReads((n) => n + 1)}
+        onChanged={() => {
+          setReads((n) => n + 1)
+          onChanged?.()
+        }}
         range={{ allows: isProviderBalanceLedger, hint: t('balance_account_range') }}
         change={(toLedger, options) => changeLedgerThrough(balanceAccountUrl, toLedger, options)}
       />

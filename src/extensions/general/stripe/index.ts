@@ -21,6 +21,7 @@ import {
   type StripeTransactionSyncSummary,
 } from './lib/transaction-sync'
 import { balanceAccountRoutes } from './lib/balance-account-routes'
+import { claimAfterConnect } from './lib/balance-claim'
 import { feedConnectorRoutes, type FeedConnectorSpec } from '@/lib/feed-sync/connector-routes'
 import { MAX_BACKFILL_YEARS } from './types'
 import { stockholmWallTimeToUtc } from '@/lib/dates/iso'
@@ -112,6 +113,9 @@ export const stripeExtension: Extension = {
     // A settled or credited invoice must stop accepting money through its link.
     { eventType: 'invoice.paid', handler: handleInvoicePaid },
     { eventType: 'credit_note.created', handler: handleCreditNoteCreated },
+    // Two accounts connected at once: the first's balance accounts are named
+    // after it once both are active (lib/balance-claim.ts).
+    { eventType: 'stripe.connected', handler: claimAfterConnect },
   ],
 
   apiRoutes: [

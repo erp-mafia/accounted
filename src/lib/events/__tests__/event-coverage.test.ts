@@ -46,8 +46,8 @@ const UNCONSUMED: readonly CoreEventType[] = [
   'skattekonto.transaction.upcoming',
   'skattekonto.connection.expired',
   // Connection lifecycle of Stripe and the sales channels (a till or webshop
-  // connected wakes a suggestion detector; these wake nothing).
-  'stripe.connected',
+  // connected wakes a suggestion detector, Stripe's the balance claim; these
+  // wake nothing).
   'stripe.disconnected',
   'shopify.disconnected',
   'woocommerce.disconnected',

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('@/lib/cash-accounts/provider-balance-read', () => ({ claimProviderBalanceAccounts: vi.fn() }))
 
 import { claimProviderBalanceAccounts } from '@/lib/cash-accounts/provider-balance-read'
-import { claimFirstAccountBalances } from '../lib/balance-claim'
+import { claimAfterConnect, claimFirstAccountBalances } from '../lib/balance-claim'
 import { createTableMockSupabase } from '@/tests/helpers'
 
 beforeEach(() => {
@@ -33,9 +33,33 @@ describe('claimFirstAccountBalances', () => {
     expect(claimProviderBalanceAccounts).not.toHaveBeenCalled()
   })
 
-  it('leaves them when several accounts are already active: they were named when the second came', async () => {
-    await claimFirstAccountBalances(active('acct_a', 'acct_b').supabase as never, 'company-1', 'acct_c')
+  it('names them after the earliest active account when several are active already', async () => {
+    // Named when the second came, the claim writes nothing; left over from two connections at once, it names them now.
+    const { supabase, findCalls } = active('acct_a', 'acct_b')
+    await claimFirstAccountBalances(supabase as never, 'company-1', 'acct_c')
+    expect(claimProviderBalanceAccounts).toHaveBeenCalledWith(supabase, 'company-1', 'stripe', 'acct_a')
+    expect(findCalls('stripe_connections', 'order')).toEqual([['connected_at', { ascending: true }]])
+  })
+
+  it('after an activation, names them once two accounts are active, never for one', async () => {
+    // Two callbacks at once: each saw no other before its activation, the later one sees both after.
+    const both = active('acct_a', 'acct_b')
+    await claimFirstAccountBalances(both.supabase as never, 'company-1')
+    expect(claimProviderBalanceAccounts).toHaveBeenCalledWith(both.supabase, 'company-1', 'stripe', 'acct_a')
+
+    vi.mocked(claimProviderBalanceAccounts).mockClear()
+    await claimFirstAccountBalances(active('acct_a').supabase as never, 'company-1')
     expect(claimProviderBalanceAccounts).not.toHaveBeenCalled()
+  })
+
+  it('stripe.connected: claims after the activation and only logs a failure', async () => {
+    const both = active('acct_a', 'acct_b')
+    const payload = { connectionId: 'conn-1', stripeAccountId: 'acct_b', livemode: true, userId: 'user-1', companyId: 'company-1' }
+    await claimAfterConnect(payload, { supabase: both.supabase } as never)
+    expect(claimProviderBalanceAccounts).toHaveBeenCalledWith(both.supabase, 'company-1', 'stripe', 'acct_a')
+
+    vi.mocked(claimProviderBalanceAccounts).mockRejectedValueOnce(new Error('stripe balance accounts not claimed: timeout'))
+    await expect(claimAfterConnect(payload, { supabase: active('acct_a', 'acct_b').supabase } as never)).resolves.toBeUndefined()
   })
 
   it('throws when the connections cannot be read, and when the claim fails', async () => {

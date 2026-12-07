@@ -138,8 +138,9 @@ export async function createInvoicePaymentLink(
  * holds it. The invoice names only the link, and a company may have several
  * accounts, of which the first may have changed since the link was made: each
  * active account is asked, in the order they were connected, until one has
- * it. Throws when the connections cannot be read, and when no account has
- * the link.
+ * it. Throws when the connections cannot be read, and when no account
+ * deactivates the link (the first failure other than "no such link", else
+ * that one).
  */
 export async function deactivatePaymentLink(
   supabase: SupabaseClient,
@@ -159,17 +160,21 @@ export async function deactivatePaymentLink(
     .filter((account): account is string => !!account)
   if (accounts.length === 0) return false
   let missing: unknown = null
+  let failed: unknown = null
   for (const account of accounts) {
     try {
       await getStripe().paymentLinks.update(paymentLinkId, { active: false }, connectedAccountOptions(account))
       return true
     } catch (err) {
-      // Another account's link: Stripe does not know it on this one.
-      if ((err as { code?: string }).code !== 'resource_missing') throw err
-      missing = err
+      // Another account's link: Stripe does not know it on this one. Any
+      // other failure (an account whose access was revoked at Stripe, a
+      // timeout) says nothing about the rest: they are still asked, and that
+      // failure is the one thrown when none of them deactivates the link.
+      if ((err as { code?: string }).code === 'resource_missing') missing = err
+      else failed ??= err
     }
   }
-  throw missing
+  throw failed ?? missing
 }
 
 /**

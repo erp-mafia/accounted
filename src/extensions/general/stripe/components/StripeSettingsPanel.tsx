@@ -33,6 +33,16 @@ function linksConnectionId(connections: readonly ConnectionInfo[]): string | nul
   return active[0]?.id ?? null
 }
 
+/**
+ * Changes when any card's balance number may have moved: a sync or backfill
+ * on any account (its cursor), or a change on any card. Further accounts
+ * take free numbers in turn, so one account's first sync can take the
+ * number another card planned.
+ */
+function balanceRefreshKey(connections: readonly ConnectionInfo[], changes: number): string {
+  return `${changes}:${connections.map((c) => c.last_balance_txn_synced_at ?? '').join(',')}`
+}
+
 /** Error codes the Connect callback appends as ?stripe_error, the rest are generic. */
 const GENERIC_CONNECT_ERRORS = ['invalid_state', 'missing_parameters', 'connection_failed', 'activation_failed']
 
@@ -47,6 +57,8 @@ export default function StripeSettingsPanel() {
   const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
   const [connecting, setConnecting] = useState(false)
+  // Bumped after a balance-account change on any card (balanceRefreshKey).
+  const [balanceChanges, setBalanceChanges] = useState(0)
 
   return (
     <FeedConnectorPanel<ConnectionInfo, StripeSyncPayload>
@@ -96,7 +108,11 @@ export default function StripeSettingsPanel() {
       renderExtras={(c, { connections }) =>
         c.status === 'active' ? (
           <>
-            <StripeBalanceAccountRow connectionId={c.id} />
+            <StripeBalanceAccountRow
+              connectionId={c.id}
+              refreshKey={balanceRefreshKey(connections, balanceChanges)}
+              onChanged={() => setBalanceChanges((n) => n + 1)}
+            />
             {linksConnectionId(connections) === c.id && <InvoicePaymentLinksRow />}
           </>
         ) : null

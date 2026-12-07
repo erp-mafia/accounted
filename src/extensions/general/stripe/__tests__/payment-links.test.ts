@@ -295,7 +295,7 @@ describe('stripe payment links', () => {
       expect(paymentLinksUpdate.mock.calls.map((call) => call[2])).toEqual([{ stripeAccount: 'acct_1' }, { stripeAccount: 'acct_2' }])
     })
 
-    it('throws when no connected account has the link, and on any other Stripe failure at once', async () => {
+    it('throws when no connected account deactivates the link, a failure other than "no such link" first', async () => {
       const missing = Object.assign(new Error('No such payment link'), { code: 'resource_missing' })
       const twoAccounts = [ACTIVE_CONNECTION, { ...ACTIVE_CONNECTION, id: 'conn-2', stripe_account_id: 'acct_2' }]
       const first = createQueuedMockSupabase()
@@ -306,9 +306,20 @@ describe('stripe payment links', () => {
       paymentLinksUpdate.mockClear()
       const second = createQueuedMockSupabase()
       second.enqueue({ data: twoAccounts })
-      paymentLinksUpdate.mockRejectedValueOnce(new Error('rate limited'))
+      paymentLinksUpdate.mockRejectedValueOnce(new Error('rate limited')).mockRejectedValueOnce(missing)
       await expect(deactivatePaymentLink(second.supabase as unknown as SupabaseClient, 'company-1', 'plink_1')).rejects.toThrow('rate limited')
-      expect(paymentLinksUpdate).toHaveBeenCalledTimes(1)
+      expect(paymentLinksUpdate).toHaveBeenCalledTimes(2)
+    })
+
+    it('goes on past an account whose access was revoked to the account that holds the link', async () => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: [ACTIVE_CONNECTION, { ...ACTIVE_CONNECTION, id: 'conn-2', stripe_account_id: 'acct_2' }] })
+      paymentLinksUpdate.mockRejectedValueOnce(
+        Object.assign(new Error('The provided key does not have access to account'), { code: 'account_invalid' }),
+      )
+      const ok = await deactivatePaymentLink(supabase as unknown as SupabaseClient, 'company-1', 'plink_1')
+      expect(ok).toBe(true)
+      expect(paymentLinksUpdate.mock.calls.map((call) => call[2])).toEqual([{ stripeAccount: 'acct_1' }, { stripeAccount: 'acct_2' }])
     })
 
     it('invoice.paid handler is a no-op without a stripe link id', async () => {

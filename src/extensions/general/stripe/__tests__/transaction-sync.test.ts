@@ -792,6 +792,7 @@ describe('syncStripeBalanceTransactions', () => {
     expect(vi.mocked(ensureManualCashAccount)).toHaveBeenCalledWith(
       supabase, 'company-1', STRIPE_LEDGER_ACCOUNT, 'SEK', 'Stripe-saldo',
       { payment_provider: 'stripe', payment_provider_account: 'acct_1' },
+      expect.any(Function),
     )
     const [, companyId, userId, rows, options] =
       vi.mocked(ingestTransactions).mock.calls[0]

@@ -67,6 +67,7 @@ import {
   type ProviderBalanceRow,
 } from '@/lib/cash-accounts/provider-balance'
 import {
+  assertProviderBalanceOwner,
   ensureProviderBalanceAccount,
   isProviderOwnBalanceAccount,
   readOrPlanProviderBalance,
@@ -768,14 +769,28 @@ export async function changeProviderBalanceLedger(
   // The rules and the counts without writing, also before a real change.
   const preview = await changeUnconnectedAccountLedger(ctx, unborn, toLedger, { dryRun: true, balanceOf: provider })
   if (!preview.ok || options.dryRun) return preview
-  if (toLedger === startLedger) return { ok: true, data: { connection_id: null, moves: [] } }
-  let created: string
+  // 1686 is the first account's by the rule, so keeping it stores nothing. A
+  // further account's planned free number is held by nothing until its
+  // account exists: confirming it makes the account now, so a later balance
+  // cannot take the number before the first sync.
+  const kept = { ok: true as const, data: { connection_id: null, moves: [] } }
+  if (toLedger === startLedger && (!owner || startLedger === PROVIDER_BALANCE_DEFAULT_LEDGER)) return kept
+  let created: { id: string; ledger: string }
   try {
-    created = owner
-      ? (await ensureProviderBalanceAccount(ctx.supabase, ctx.companyId, { provider, ...owner, userId: ctx.userId }, currency, ctx.log)).id
-      : await ensureManualCashAccount(ctx.supabase, ctx.companyId, PROVIDER_BALANCE_DEFAULT_LEDGER, currency, name)
+    if (owner) {
+      created = await ensureProviderBalanceAccount(ctx.supabase, ctx.companyId, { provider, ...owner, userId: ctx.userId }, currency, ctx.log)
+    } else {
+      // With no balance that names none, an account found on 1686 that names
+      // a Stripe account is that account's balance, not this one.
+      const id = await ensureManualCashAccount(
+        ctx.supabase, ctx.companyId, PROVIDER_BALANCE_DEFAULT_LEDGER, currency, name, {},
+        (found) => assertProviderBalanceOwner(ctx.supabase, ctx.companyId, found, null),
+      )
+      created = { id, ledger: PROVIDER_BALANCE_DEFAULT_LEDGER }
+    }
   } catch (error) {
     return saveFailure(error)
   }
-  return changeCashAccountLedgers(ctx, { accounts: [{ cash_account_id: created, ledger_account: toLedger }] }, moveOptions)
+  if (created.ledger === toLedger) return kept
+  return changeCashAccountLedgers(ctx, { accounts: [{ cash_account_id: created.id, ledger_account: toLedger }] }, moveOptions)
 }

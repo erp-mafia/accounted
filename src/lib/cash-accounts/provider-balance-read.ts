@@ -41,27 +41,34 @@ async function hasProviderFeed(supabase: SupabaseClient, companyId: string, prov
 }
 
 /**
- * Whether `account` is the company's first connected provider account (the
- * earliest active connection), or the company has none active: its kronor
- * balance may start on 1686 (providerBalanceStartLedger). Throws when the
- * read fails.
+ * Whether `account` is the company's first connected provider account, or
+ * the company has none: its kronor balance may start on 1686
+ * (providerBalanceStartLedger). The first is the earliest connection that is
+ * active, or whose account has a balance that names it (a disconnected
+ * account's history stays on its numbers, 1686 included, also when its cash
+ * account moved off 1686): a later account never becomes first by the first
+ * one leaving. Throws when the read fails.
  */
 async function isFirstProviderAccount(
   supabase: SupabaseClient,
   companyId: string,
+  rows: readonly ProviderBalanceRow[],
   provider: PaymentProvider,
   account: string,
 ): Promise<boolean> {
   if (provider !== 'stripe') return true
+  const named = new Set(rows
+    .filter((row) => row.payment_provider === provider && row.payment_provider_account)
+    .map((row) => row.payment_provider_account as string))
   const { data, error } = await supabase
     .from('stripe_connections')
-    .select('stripe_account_id')
+    .select('stripe_account_id, status')
     .eq('company_id', companyId)
-    .eq('status', 'active')
     .order('connected_at', { ascending: true })
-    .limit(1)
   if (error) throw new Error(`stripe connections unreadable: ${error.message}`)
-  const firstAccount = ((data ?? []) as Array<{ stripe_account_id: string | null }>)[0]?.stripe_account_id
+  const firstAccount = ((data ?? []) as Array<{ stripe_account_id: string | null; status: string | null }>)
+    .find((row) => !!row.stripe_account_id && (row.status === 'active' || named.has(row.stripe_account_id)))
+    ?.stripe_account_id
   return !firstAccount || firstAccount === account
 }
 
@@ -79,7 +86,7 @@ async function startLedgerFor(
   account: string,
 ): Promise<string | null> {
   if (!providerBalanceStartLedger(rows, provider, currency, true)) return null
-  return providerBalanceStartLedger(rows, provider, currency, await isFirstProviderAccount(supabase, companyId, provider, account))
+  return providerBalanceStartLedger(rows, provider, currency, await isFirstProviderAccount(supabase, companyId, rows, provider, account))
 }
 
 /** Every cash account of the company as the rule reads it. Throws when the read fails. */
@@ -221,6 +228,39 @@ export async function providerBalanceLedgers(
 /** Every free-use bank account (1931-1959) is taken: a balance that needs one cannot be had. */
 export class NoFreeProviderBalanceNumberError extends Error {}
 
+/** The cash account found on a balance's number is another provider account's balance. */
+export class ProviderBalanceOwnedElsewhereError extends Error {
+  readonly code = 'CASH_ACCOUNT_LEDGER_TAKEN'
+}
+
+/**
+ * Throws ProviderBalanceOwnedElsewhereError when the cash account `id`, found
+ * by its number, names another provider account than `account` (without
+ * `account`: names any): a balance that moved onto the number after it was
+ * read as free is that account's, and rows bound to it would mix two
+ * accounts' money. Throws when the read fails.
+ */
+export async function assertProviderBalanceOwner(
+  supabase: SupabaseClient,
+  companyId: string,
+  id: string,
+  account: string | null,
+): Promise<void> {
+  const { data, error } = await supabase
+    .from('cash_accounts')
+    .select('payment_provider_account')
+    .eq('company_id', companyId)
+    .eq('id', id)
+    .maybeSingle()
+  // Before migration 20261207160000 no balance names an account.
+  if (isMissingColumnError(error)) return
+  if (error) throw new Error(`cash account unreadable: ${error.message}`)
+  const named = (data as { payment_provider_account?: string | null } | null)?.payment_provider_account ?? null
+  if (named !== null && named !== account) {
+    throw new ProviderBalanceOwnedElsewhereError(`cash account ${id} is the balance of another provider account`)
+  }
+}
+
 /** The provider account whose balance is made. */
 export interface ProviderBalanceOwner {
   provider: PaymentProvider
@@ -244,9 +284,12 @@ interface BalancePlacement {
 /**
  * Where the owner's balance in `currency` is made (see
  * ensureProviderBalanceAccount): 1686 for the company's first connected
- * account's own currency, else a 19xx number the chart names after it, else
- * the first free-use bank account no cash account holds and the chart does
- * not name.
+ * account's own currency, else, in another currency, a 19xx number the chart
+ * names after it, else the first free-use bank account no cash account holds
+ * and the chart does not name. A further account's kronor balance never
+ * takes a number the chart already has: the feed reads such a balance as
+ * starting from nothing (startLedgerOf), and a named number may carry
+ * another account's history (one whose balance moved on).
  */
 async function placeProviderBalance(
   supabase: SupabaseClient,
@@ -268,7 +311,10 @@ async function placeProviderBalance(
   if (chartError) throw new Error(`chart of accounts unreadable: ${chartError.message}`)
   const chart = (chartRows ?? []) as Array<{ account_number: string; account_name: string | null }>
   const taken = new Set(rows.map((row) => row.ledger_account))
-  const named = chart.find((row) => row.account_name === name && !taken.has(row.account_number))?.account_number
+  const own = currencyKey(currency) === PROVIDER_BALANCE_ACCOUNT[provider].currency
+  const named = own
+    ? undefined
+    : chart.find((row) => row.account_name === name && !taken.has(row.account_number))?.account_number
   return {
     ledger: named ?? providerCurrencyBalanceSlot(taken, chart.map((row) => row.account_number)),
     named: !!named,
@@ -300,10 +346,11 @@ export async function readOrPlanProviderBalance(
  * (payment_provider_account) so no other account reads it as its own. The
  * company's first account's balance in its own currency goes on 1686
  * (providerBalanceStartLedger), made the way every manual account on a
- * number is; every other on a 19xx number the chart already names after it
- * ("Stripe-saldo USD") and no cash account holds, else on the first free-use
- * bank account (1931-1959) that no cash account holds and the chart does not
- * name (placeProviderBalance). Never an invoice payee and never primary. The
+ * number is, and refused when the account found there names another provider
+ * account; one in another currency on a 19xx number the chart already names
+ * after it ("Stripe-saldo USD") and no cash account holds; every other on the
+ * first free-use bank account (1931-1959) that no cash account holds and the
+ * chart does not name (placeProviderBalance). Never an invoice payee and never primary. The
  * cash account is written before its chart row, so a refused write leaves
  * nothing behind; a failed chart write is logged and the account stands. Two
  * runs that make it at once meet on the unique indexes: the loser reads the
@@ -328,7 +375,12 @@ export async function ensureProviderBalanceAccount(
   const { ledger, named, name } = await placeProviderBalance(supabase, companyId, rows, owner, currency)
   const marks = { payment_provider: provider, payment_provider_account: account }
   if (ledger === PROVIDER_BALANCE_DEFAULT_LEDGER) {
-    const id = await ensureManualCashAccount(supabase, companyId, ledger, currencyKey(currency), name, marks)
+    // One found on the number instead of made: another account's balance may
+    // have moved onto it since the read.
+    const id = await ensureManualCashAccount(
+      supabase, companyId, ledger, currencyKey(currency), name, marks,
+      (found) => assertProviderBalanceOwner(supabase, companyId, found, account),
+    )
     return { id, ledger }
   }
   if (!ledger) {

@@ -499,4 +499,42 @@ describe('stripe POST /backfill', () => {
     expect((await res.json()).booked_through).toBe('2026-10-20')
     expect(service.findCalls('journal_entry_lines', 'in')).toContainEqual(['account_number', ['1943']])
   })
+
+  it('reads the books on the chosen connection\'s own balance account, not the first account\'s', async () => {
+    // Two accounts: the first keeps 1686, the second's balance is on 1931. A
+    // backfill of the second reads only 1931, so the first's vouchers on 1686
+    // never say which days the second's books hold.
+    const SECOND = { ...ACTIVE, id: 'conn-2', stripe_account_id: 'acct_2' }
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    supabase.auth.getUser.mockResolvedValue({ data: { user: USER }, error: null })
+    const service = serviceReturning(
+      { data: [SECOND] }, // the connection connection_id names
+      {
+        data: [
+          { id: 'cash-1', ledger_account: '1686', bank_connection_id: null, payment_provider: 'stripe', payment_provider_account: 'acct_1' },
+          { id: 'cash-2', ledger_account: '1931', bank_connection_id: null, payment_provider: 'stripe', payment_provider_account: 'acct_2' },
+        ],
+      },
+      { data: null }, // no SIE migration
+      { data: [{ id: 'je-21', entry_date: '2026-10-21' }] }, // a hand-entered voucher from the 17th on
+      { data: [{ id: 'line-1', journal_entry_id: 'je-21', account_number: '1931' }] }, // its 1931 leg
+    )
+    enqueue({ data: [] }) // cursor update (session client)
+    vi.mocked(syncStripeBalanceTransactions).mockResolvedValue({
+      fetched: 0,
+      imported: 0,
+      duplicates: 0,
+      errors: 0,
+      foreignCurrency: 0, foreignCurrencyLeftOut: 0,
+    })
+    const res = await findRoute('POST', '/backfill').handler(
+      makeRequest('POST', { from: '2026-10-17', connection_id: 'conn-2' }),
+      makeContext(supabase),
+    )
+    expect(res.status).toBe(200)
+    expect((await res.json()).booked_through).toBe('2026-10-21')
+    expect(service.findCalls('stripe_connections', 'eq')).toContainEqual(['id', 'conn-2'])
+    expect(service.findCalls('journal_entry_lines', 'in')).toContainEqual(['account_number', ['1931']])
+    expect(vi.mocked(syncStripeBalanceTransactions).mock.calls[0][1].stripe_account_id).toBe('acct_2')
+  })
 })

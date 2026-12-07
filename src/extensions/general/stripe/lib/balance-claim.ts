@@ -1,33 +1,69 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import type { CoreEvent } from '@/lib/events/types'
+import type { ExtensionContext } from '@/lib/extensions/types'
+import { createLogger } from '@/lib/logger'
+import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { claimProviderBalanceAccounts } from '@/lib/cash-accounts/provider-balance-read'
 
+const log = createLogger('ext:stripe:balance-claim')
+
 /**
- * Before a Stripe account becomes active in a company beside another one,
- * the balance accounts made while the company had one Stripe account are
- * named after that account (claimProviderBalanceAccounts), so the new account
- * never reads them as its own and makes its own instead. Nothing to do when
- * no other account is active (the new one is then the company's only, and
- * keeps the balance accounts, as reconnecting always has), or when several
- * are (theirs were named when the second came). Runs on the service role in
- * the Connect callback, before the activation. Throws when a read or the
- * write fails: the activation then fails, and connecting again retries it.
+ * The balance accounts made while the company had one Stripe account name
+ * none (lib/cash-accounts/provider-balance.ts). As soon as two accounts are
+ * active, those are named after the earliest connected one
+ * (claimProviderBalanceAccounts), so no other account ever reads them as its
+ * own and each makes its own instead.
+ *
+ * With `joining` (the account the Connect callback is about to activate):
+ * runs before the activation, and claims when another account is active
+ * already. Without it: runs after an activation, and claims when two or more
+ * are active. The second covers two callbacks that ran at once, each before
+ * the other's activation, so that neither saw the other: the later of the
+ * two reads after both activations and claims (claimAfterConnect). Nothing
+ * to do with one account active (it keeps the balance accounts, as
+ * reconnecting always has), and nothing is written when every balance names
+ * an account already. Runs on the service role. Throws when a read or the
+ * write fails: before the activation, the activation then fails, and
+ * connecting again retries it.
  */
 export async function claimFirstAccountBalances(
   supabase: SupabaseClient,
   companyId: string,
-  newAccount: string,
+  joining?: string,
 ): Promise<void> {
   const { data, error } = await supabase
     .from('stripe_connections')
     .select('stripe_account_id')
     .eq('company_id', companyId)
     .eq('status', 'active')
+    .order('connected_at', { ascending: true })
   if (error) throw new Error(`stripe connections unreadable: ${error.message}`)
-  const others = new Set(
+  const active = [...new Set(
     ((data ?? []) as Array<{ stripe_account_id: string | null }>)
       .map((row) => row.stripe_account_id)
-      .filter((account): account is string => !!account && account !== newAccount),
-  )
-  if (others.size !== 1) return
-  await claimProviderBalanceAccounts(supabase, companyId, 'stripe', [...others][0])
+      .filter((account): account is string => !!account && account !== joining),
+  )]
+  if (active.length === 0 || (!joining && active.length < 2)) return
+  await claimProviderBalanceAccounts(supabase, companyId, 'stripe', active[0])
+}
+
+/**
+ * stripe.connected handler: the claim after an activation
+ * (claimFirstAccountBalances without `joining`). Best effort: a failure is
+ * logged; the claim before the activation is the one that holds for a
+ * connection made while no other was being made.
+ */
+export async function claimAfterConnect(
+  payload: Extract<CoreEvent, { type: 'stripe.connected' }>['payload'],
+  ctx?: ExtensionContext,
+): Promise<void> {
+  try {
+    await claimFirstAccountBalances(ctx?.supabase ?? createServiceClientNoCookies(), payload.companyId)
+  } catch (err) {
+    log.error('stripe balance accounts not claimed after a connection', {
+      companyId: payload.companyId,
+      connectionId: payload.connectionId,
+      reason: err instanceof Error ? err.message : String(err),
+    })
+  }
 }

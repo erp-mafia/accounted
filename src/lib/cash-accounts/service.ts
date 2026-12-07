@@ -1166,6 +1166,8 @@ export async function findCashAccountCurrencyMismatch(
  * ledger account holds one currency by that same constraint. `marks` are
  * written on a row this makes, never on one it finds (a payment provider's
  * balance names its provider and account: lib/cash-accounts/provider-balance-read.ts).
+ * `acceptFound` sees the id of a row this finds (up front or as a race's
+ * winner) before it is returned, and refuses it by throwing.
  */
 export async function ensureManualCashAccount(
   supabase: SupabaseClient,
@@ -1174,6 +1176,7 @@ export async function ensureManualCashAccount(
   currency: string,
   name?: string | null,
   marks: { payment_provider?: string; payment_provider_account?: string } = {},
+  acceptFound?: (id: string) => Promise<void>,
 ): Promise<string> {
   const existing = await supabase
     .from('cash_accounts')
@@ -1204,6 +1207,7 @@ export async function ensureManualCashAccount(
       invoice_payee: boolean | null
     }
     const id = idIfSameCurrency(row)
+    await acceptFound?.(id)
     await reenableIfUnused(supabase, companyId, { ...row, id })
     return id
   }
@@ -1234,7 +1238,9 @@ export async function ensureManualCashAccount(
         .eq('ledger_account', ledgerAccount)
         .maybeSingle()
       if (reread.data) {
-        return idIfSameCurrency(reread.data as { id: string; currency: string | null })
+        const id = idIfSameCurrency(reread.data as { id: string; currency: string | null })
+        await acceptFound?.(id)
+        return id
       }
     }
     log.error('ensureManualCashAccount insert failed', {

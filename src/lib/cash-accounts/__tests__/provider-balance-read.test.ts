@@ -7,6 +7,7 @@ import { ensureManualCashAccount } from '@/lib/cash-accounts/service'
 import { ensureChartAccount } from '@/lib/cash-accounts/invoice-payee'
 import {
   NoFreeProviderBalanceNumberError,
+  ProviderBalanceOwnedElsewhereError,
   claimProviderBalanceAccounts,
   ensureProviderBalanceAccount,
   readOrPlanProviderBalance,
@@ -45,6 +46,32 @@ describe('ensureProviderBalanceAccount', () => {
     expect(ensureManualCashAccount).toHaveBeenCalledWith(supabase, 'company-1', '1686', 'SEK', 'Stripe-saldo', {
       payment_provider: 'stripe',
       payment_provider_account: 'acct_a',
+    }, expect.any(Function))
+  })
+
+  it('refuses an account found on 1686 that names another Stripe account, and takes one that names its own', async () => {
+    // Another account's balance moved onto 1686 between the read and the write.
+    const foundOn1686 = (id: string) => async (...args: unknown[]) => {
+      await (args[6] as (found: string) => Promise<void>)(id)
+      return id
+    }
+    vi.mocked(ensureManualCashAccount).mockImplementationOnce(foundOn1686('b-moved'))
+    const moved = createTableMockSupabase({
+      cash_accounts: [{ data: [] }, { data: { payment_provider_account: 'acct_b' } }],
+      stripe_connections: { data: [{ stripe_account_id: 'acct_a', status: 'active' }] },
+    })
+    await expect(ensureProviderBalanceAccount(moved.supabase as never, 'company-1', OWNER_A, 'SEK', log)).rejects.toBeInstanceOf(
+      ProviderBalanceOwnedElsewhereError,
+    )
+
+    vi.mocked(ensureManualCashAccount).mockImplementationOnce(foundOn1686('a-made'))
+    const own = createTableMockSupabase({
+      cash_accounts: [{ data: [] }, { data: { payment_provider_account: 'acct_a' } }],
+      stripe_connections: { data: [{ stripe_account_id: 'acct_a', status: 'active' }] },
+    })
+    expect(await ensureProviderBalanceAccount(own.supabase as never, 'company-1', OWNER_A, 'SEK', log)).toEqual({
+      id: 'a-made',
+      ledger: '1686',
     })
   })
 
@@ -77,7 +104,7 @@ describe('ensureProviderBalanceAccount', () => {
     // Both accounts' first runs at once: only the one connected first may take 1686.
     const first = createTableMockSupabase({
       cash_accounts: { data: [] },
-      stripe_connections: { data: [{ stripe_account_id: 'acct_a' }] },
+      stripe_connections: { data: [{ stripe_account_id: 'acct_a', status: 'active' }] },
     })
     expect(await ensureProviderBalanceAccount(first.supabase as never, 'company-1', OWNER_A, 'SEK', log)).toEqual({
       id: 'cash-1686',
@@ -88,7 +115,7 @@ describe('ensureProviderBalanceAccount', () => {
     const further = createTableMockSupabase({
       cash_accounts: [{ data: [] }, { data: { id: 'cash-b' } }],
       chart_of_accounts: { data: [] },
-      stripe_connections: { data: [{ stripe_account_id: 'acct_a' }] },
+      stripe_connections: { data: [{ stripe_account_id: 'acct_a', status: 'active' }] },
     })
     vi.mocked(ensureManualCashAccount).mockClear()
     expect(await ensureProviderBalanceAccount(further.supabase as never, 'company-1', OWNER_B, 'SEK', log)).toEqual({
@@ -96,6 +123,48 @@ describe('ensureProviderBalanceAccount', () => {
       ledger: '1931',
     })
     expect(ensureManualCashAccount).not.toHaveBeenCalled()
+  })
+
+  it('keeps a later account off 1686 when the first one left with a balance that names it, moved off 1686', async () => {
+    // The first account's history stays on 1686 though its cash account moved to 1935.
+    const aMoved = { ...A_SEK, id: 'a-moved', ledger_account: '1935' }
+    const left = createTableMockSupabase({
+      cash_accounts: [{ data: [aMoved] }, { data: { id: 'cash-b' } }],
+      chart_of_accounts: { data: [] },
+      stripe_connections: {
+        data: [{ stripe_account_id: 'acct_a', status: 'revoked' }, { stripe_account_id: 'acct_b', status: 'active' }],
+      },
+    })
+    expect(await ensureProviderBalanceAccount(left.supabase as never, 'company-1', OWNER_B, 'SEK', log)).toEqual({
+      id: 'cash-b',
+      ledger: '1931',
+    })
+    expect(ensureManualCashAccount).not.toHaveBeenCalled()
+
+    // One that left with no balance does not count: the later account is first.
+    const never = createTableMockSupabase({
+      cash_accounts: { data: [] },
+      stripe_connections: {
+        data: [{ stripe_account_id: 'acct_a', status: 'revoked' }, { stripe_account_id: 'acct_b', status: 'active' }],
+      },
+    })
+    expect(await ensureProviderBalanceAccount(never.supabase as never, 'company-1', OWNER_B, 'SEK', log)).toEqual({
+      id: 'cash-1686',
+      ledger: '1686',
+    })
+  })
+
+  it('never makes a further account\'s kronor balance on a number the chart already names after it', async () => {
+    // Such a number may carry history, and the feed reads a new balance as starting from nothing.
+    const { supabase, payloads } = createTableMockSupabase({
+      cash_accounts: [{ data: [A_SEK] }, { data: { id: 'cash-b' } }],
+      chart_of_accounts: { data: [{ account_number: '1937', account_name: 'Stripe-saldo Butik B' }] },
+    })
+    expect(await ensureProviderBalanceAccount(supabase as never, 'company-1', OWNER_B, 'SEK', log)).toEqual({
+      id: 'cash-b',
+      ledger: '1931',
+    })
+    expect(payloads('cash_accounts', 'insert')[0]).toMatchObject({ ledger_account: '1931', name: 'Stripe-saldo Butik B' })
   })
 
   it('answers the account\'s own balance where it has one', async () => {

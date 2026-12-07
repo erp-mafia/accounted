@@ -108,7 +108,7 @@ describe('GET /balance-account', () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: [FURTHER] })
     enqueue({ data: [] })
-    enqueue({ data: [FIRST] }) // the first connected account is another
+    enqueue({ data: [{ ...FIRST, status: 'active' }, { ...FURTHER, status: 'active' }] }) // the first connected account is another
     enqueue({ data: [] })
     enqueue({ data: null })
     const res = await route('GET').handler(get(`?connection_id=${CONNECTION_ID}`), context(supabase))

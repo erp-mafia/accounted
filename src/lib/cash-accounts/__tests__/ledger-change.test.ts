@@ -874,8 +874,31 @@ describe('changeProviderBalanceLedger', () => {
       ok: true,
       data: { moves: [{ cash_account_id: 'cash-new', from_ledger: '1686', to_ledger: '1943' }] },
     })
-    expect(ensureManualCashAccount).toHaveBeenCalledWith(ctx.supabase, COMPANY, '1686', 'SEK', 'Stripe-saldo')
+    expect(ensureManualCashAccount).toHaveBeenCalledWith(ctx.supabase, COMPANY, '1686', 'SEK', 'Stripe-saldo', {}, expect.any(Function))
     expect(updates()).toEqual([{ ledger_account: '1943', payment_provider: 'stripe' }])
+  })
+
+  it('moves no account found on 1686 that is a Stripe account\'s balance when none is connected', async () => {
+    // Every balance names its account, none is active: the one on 1686 is that account's, not "the" balance.
+    ensureManualCashAccount.mockImplementationOnce(async (...args: unknown[]) => {
+      await (args[6] as (found: string) => Promise<void>)('cash-a')
+      return 'cash-a'
+    })
+    const mock = setup({ accounts: [], cash: [] })
+    mock.setTable('stripe_connections', { data: [] })
+    mock.setTable('cash_accounts', (chain) => {
+      if (chain.some((c) => c.method === 'update')) return { data: [{ id: 'cash-a' }] }
+      if (chain.some((c) => c.method === 'maybeSingle')) {
+        const byId = chain.some((c) => c.method === 'eq' && c.args[0] === 'id')
+        return { data: byId ? { payment_provider_account: 'acct_a' } : null }
+      }
+      return { data: [] }
+    })
+    await expect(changeProviderBalanceLedger(mock.ctx, 'stripe', '1943')).resolves.toMatchObject({
+      ok: false,
+      code: 'CASH_ACCOUNT_LEDGER_TAKEN',
+    })
+    expect(mock.findCalls('cash_accounts', 'update')).toEqual([])
   })
 
   it('creates nothing for a number it may not book on, or one another account holds', async () => {
@@ -970,13 +993,16 @@ describe('changeProviderBalanceLedger', () => {
       expect(ensureManualCashAccount).not.toHaveBeenCalled()
     })
 
-    it('makes nothing to stay where the balance would be made', async () => {
-      const { ctx, inserts } = setupFurther()
+    it('makes the balance on the planned number when it is confirmed, so no other balance takes it first', async () => {
+      const { ctx, inserts, updates } = setupFurther()
       await expect(changeProviderBalanceLedger(ctx, 'stripe', '1931', { owner: OWNER })).resolves.toEqual({
         ok: true,
         data: { connection_id: null, moves: [] },
       })
-      expect(inserts()).toEqual([])
+      expect(inserts()).toEqual([expect.objectContaining({
+        ledger_account: '1931', payment_provider: 'stripe', payment_provider_account: 'acct_b',
+      })])
+      expect(updates()).toEqual([])
     })
 
     it('says so when every free-use bank account is taken', async () => {
