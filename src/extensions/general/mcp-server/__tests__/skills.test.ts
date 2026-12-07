@@ -107,6 +107,12 @@ vi.mock('@/lib/auth/api-keys', async (importOriginal) => {
 import { handleMcpRequest } from '../server'
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
 
+// The aktiebok's fåmansföretag reading has its own tests (profile-knowledge); here every register is empty.
+vi.mock('@/lib/bolaget/capital/famans', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bolaget/capital/famans')>()),
+  aktiebokSuggestsFamansforetag: vi.fn(async () => false),
+}))
+
 /** Alias for the legacy workflow-only array. New code reads `workflowSkills`. */
 const skills = workflowSkills
 

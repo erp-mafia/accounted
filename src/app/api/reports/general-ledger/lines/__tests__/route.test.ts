@@ -101,6 +101,15 @@ describe('GET /api/reports/general-ledger/lines', () => {
     })
   })
 
+  it('returns 400 for a second dimension value: the huvudbok pages one value\'s lines', async () => {
+    const res = await GET(
+      createMockRequest('/api/reports/general-ledger/lines?period_id=period-1&account=1930&dim_no=1&dim_code=F1&dim_code=F2'),
+      noParams,
+    )
+    expect(res.status).toBe(400)
+    expect(mockPage).not.toHaveBeenCalled()
+  })
+
   describe('without sort, search or offset: the ledger page, as before', () => {
     it('reads the first page with exactly the arguments it always had, and answers it unchanged', async () => {
       enqueue({ data: PERIOD })

@@ -27,6 +27,7 @@ import {
   type VacationLineLike,
 } from './vacation-category'
 import {
+  cutoverFallsInVacationYear,
   getVacationYearBounds,
   getVacationYearStart,
   type VacationYearBasis,
@@ -152,8 +153,7 @@ export interface VacationLedgerDerivationInput {
 export function deriveVacationLedgerRow(input: VacationLedgerDerivationInput): DerivedVacationLedgerRow {
   const { basis, yearStart, asOfDate, employee, opening } = input
   const bounds = getVacationYearBounds(yearStart)
-  const cutover =
-    opening && opening.cutover_date >= yearStart && opening.cutover_date < bounds.end ? opening : null
+  const cutover = opening && cutoverFallsInVacationYear(opening.cutover_date, yearStart) ? opening : null
   const openingAsOf = opening ? effectiveVacationAsOfDate(opening) : null
   const runs: BookedRunRow[] = []
   for (const row of input.bookedRuns) {

@@ -104,7 +104,7 @@ export default function KpiPage() {
       const params = new URLSearchParams({ period_id: periodId })
       if (dimensionFilter) {
         params.set('dim_no', dimensionFilter.dimNo)
-        params.set('dim_code', dimensionFilter.code)
+        for (const code of dimensionFilter.codes) params.append('dim_code', code)
       }
       const res = await fetch(`/api/reports/kpi?${params}`)
       if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
@@ -271,8 +271,9 @@ export default function KpiPage() {
       </div>
 
       {/* Renders nothing unless the company uses dimensions; when a value is
-          picked it shows the partial-view chip the filtered reports carry. */}
-      <DimensionFilter value={dimensionFilter} onChange={setDimensionFilter} />
+          picked it shows the partial-view chip the filtered reports carry.
+          Several values are summed (a group of kostnadsställen). */}
+      <DimensionFilter value={dimensionFilter} onChange={setDimensionFilter} multiple />
 
       {fyReady && !selectedPeriod && <EmptyNoFiscalYear />}
 

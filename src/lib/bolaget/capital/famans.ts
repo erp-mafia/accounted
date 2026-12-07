@@ -7,7 +7,11 @@
  * aktiebok only suggests an answer; the person confirms it per inkomstår,
  * and the confirmed answer is what KU31 field 061 or 062 uses.
  */
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 import { roundOre } from '@/lib/money'
+import { replayShareRegister, ShareRegisterError, summarizeHoldings } from '../register-state'
+import { loadShareClasses, loadShareEvents } from '../share-register'
 
 export interface FamansHolder {
   party_id: string
@@ -28,4 +32,25 @@ export function deriveFamansforetag(holders: readonly FamansHolder[]): FamansDer
   const topFour = [...holders].sort((a, b) => b.votes - a.votes).slice(0, 4).reduce((n, h) => n + h.votes, 0)
   const pct = roundOre((topFour / total) * 100)
   return { derived: topFour * 2 > total, top_four_votes_pct: pct, holders: holders.length }
+}
+
+/**
+ * Whether the aktiebok as it stands today suggests a fåmansföretag, read with
+ * the caller's client: the company's AI is given the Fåmansbolag knowledge on
+ * it (agent-skills/profile-knowledge). An empty register suggests nothing, and
+ * so does one whose entries do not replay: the share register page names that
+ * problem. A failed read throws.
+ */
+export async function aktiebokSuggestsFamansforetag(supabase: SupabaseClient, companyId: string): Promise<boolean> {
+  const [classes, events] = await Promise.all([loadShareClasses(supabase, companyId), loadShareEvents(supabase, companyId)])
+  if (events.length === 0) return false
+  let replay: ReturnType<typeof replayShareRegister>
+  try {
+    replay = replayShareRegister(events, todayIsoStockholm(), { notes: 'collect' })
+  } catch (error) {
+    if (error instanceof ShareRegisterError) return false
+    throw error
+  }
+  const { holders } = summarizeHoldings(replay.ranges, classes)
+  return deriveFamansforetag(holders.map((h) => ({ party_id: h.party_id, votes: h.votes }))).derived
 }

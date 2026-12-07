@@ -3,7 +3,9 @@ import { noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
 import { supportsUnderlagImport, type UnderlagImportProvider } from '@/lib/providers/underlag-import'
 import {
   documentImportRunStartedAfter,
+  MAX_FAILED_SAMPLES,
   type DocumentImportRunStatus,
+  type FailedUnderlagSample,
 } from '@/extensions/general/arcim-migration/lib/document-import-run'
 import type { CustomerInvoiceCopyCounts } from '@/extensions/general/arcim-migration/lib/import-documents'
 
@@ -118,6 +120,8 @@ export interface ArcimDocumentImportResult {
   lockedPeriods: string[]
   dryRun: boolean
   unmatchedSamples: { uploadId: string; voucher: string; date: string }[]
+  /** The files behind `failed`, up to MAX_FAILED_SAMPLES. Absent from older servers. */
+  failedSamples?: FailedUnderlagSample[]
   /** Attachments in the provider's whole list (not just this call). */
   total: number
   /** The server stopped at its time budget; continue after nextCursor. */
@@ -193,6 +197,10 @@ export function mergeArcimDocumentImportResults(
     unmatchedSamples: [...accumulated.unmatchedSamples, ...next.unmatchedSamples].slice(
       0,
       MAX_UNMATCHED_SAMPLES,
+    ),
+    failedSamples: [...(accumulated.failedSamples ?? []), ...(next.failedSamples ?? [])].slice(
+      0,
+      MAX_FAILED_SAMPLES,
     ),
     total: next.total,
     partial: next.partial,
@@ -510,6 +518,7 @@ function keptRunTotals(run: DocumentImportRunStatus): ArcimDocumentImportResult 
     lockedPeriods: run.lockedPeriods,
     dryRun: false,
     unmatchedSamples: run.unmatchedSamples,
+    failedSamples: run.failedSamples ?? [],
     total: run.total,
     partial: !run.complete,
     nextCursor: run.complete ? null : run.nextCursor,
@@ -794,7 +803,22 @@ function normalizeDocumentImportResult(
         ? result.nextCursor
         : null,
     run: typeof result.run === 'string' && result.run.length > 0 ? result.run : undefined,
+    failedSamples: Array.isArray(result.failedSamples) ? result.failedSamples.filter(isFailedSample) : [],
   }
+}
+
+const FAILED_SAMPLE_KINDS: readonly FailedUnderlagSample['kind'][] = ['voucher', 'supplier_invoice', 'customer_invoice']
+
+function isFailedSample(value: unknown): value is FailedUnderlagSample {
+  if (!value || typeof value !== 'object') return false
+  const sample = value as Record<string, unknown>
+  return (
+    typeof sample.uploadId === 'string' &&
+    FAILED_SAMPLE_KINDS.includes(sample.kind as FailedUnderlagSample['kind']) &&
+    typeof sample.label === 'string' &&
+    typeof sample.date === 'string' &&
+    (sample.journalEntryId === null || typeof sample.journalEntryId === 'string')
+  )
 }
 
 /**
@@ -979,6 +1003,8 @@ export type DocumentImportRunNote =
       locked: number
       lockedYears: string
       failed: number
+      /** The files behind `failed`, up to MAX_FAILED_SAMPLES. */
+      failedSamples: FailedUnderlagSample[]
       /** The sources the provider held back, each named once. */
       unreachable: ArcimUnreachableDocumentSource['source'][]
     }
@@ -1023,6 +1049,7 @@ export function documentImportRunNote(
     locked: run.locked,
     lockedYears: run.lockedPeriods.join(', '),
     failed: run.failed,
+    failedSamples: run.failedSamples ?? [],
     unreachable: [...new Set(run.unreachableSources.map((entry) => entry.source))],
   }
 }

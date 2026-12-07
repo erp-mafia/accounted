@@ -11,6 +11,10 @@ import {
 import { replyLanguageRule } from '@/lib/agent/reply-language'
 import { uiLabelGlossary } from '@/lib/agent/ask/ui-map'
 import type { Locale } from '@/i18n/config'
+import { loadProfileKnowledge } from '@/lib/agent-skills/profile-knowledge'
+import { createLogger } from '@/lib/logger'
+
+const log = createLogger('agent.chat.system-prompt')
 
 // Builds the system prompt the chat loop sends to Anthropic.
 //
@@ -173,17 +177,17 @@ async function resolveDeclarativeAtomIds(
   const ids: string[] = intent.atoms.horizontal.map((slug) => `horizontal/${slug}`)
 
   if (intent.atoms.includeCompanyVertical || intent.atoms.includeCompanyModifiers) {
-    const { data: profile } = await supabase
-      .from('agent_profiles')
-      .select('vertical_atoms, modifier_atoms')
-      .eq('company_id', companyId)
-      .maybeSingle()
+    // Best-effort like the rest of this block: a failed read loads no company items, and is logged.
+    const profile = await loadProfileKnowledge(supabase, companyId).catch((error: unknown) => {
+      log.warn('company knowledge read failed; the prompt loads no company items', { companyId, error: error instanceof Error ? error.message : String(error) })
+      return null
+    })
     if (profile) {
       if (intent.atoms.includeCompanyVertical) {
-        ids.push(...((profile.vertical_atoms as string[] | null) ?? []))
+        ids.push(...profile.vertical_atoms)
       }
       if (intent.atoms.includeCompanyModifiers) {
-        ids.push(...((profile.modifier_atoms as string[] | null) ?? []))
+        ids.push(...profile.modifier_atoms)
       }
     }
   }
