@@ -835,10 +835,11 @@ describe('POST /api/webshop-orders/[id]/create-invoice: the billing address', ()
  * business customer the route creates once VIES confirms it, and the draft
  * then states where the goods go (delivery_country), so the invoice rules
  * make it an unionsintern varuleverans, or Swedish VAT for goods that stay in
- * Sweden, never the customer card's services rule. A number VIES rejects or
- * cannot check, a seller outside the VAT register, an order without an EU
- * destination, any other customer, and a customer matched or chosen get
- * nothing from it.
+ * Sweden, never the customer card's services rule. The same buyer's card on
+ * a later order, matched or chosen, gets the destination stated too. A number
+ * VIES rejects or cannot check, a seller outside the VAT register, an order
+ * without an EU destination, goods sent abroad that the store charged Swedish
+ * VAT on, and any other customer get nothing from it.
  */
 describe("POST /api/webshop-orders/[id]/create-invoice: the buyer's VAT number", () => {
   const germanRow = (overrides: Record<string, unknown> = {}) =>
@@ -866,13 +867,35 @@ describe("POST /api/webshop-orders/[id]/create-invoice: the buyer's VAT number",
     mockValidateVatNumber.mockResolvedValue({ valid: true, country_code: 'DE', vat_number: 'DE123456789' })
   })
 
-  /** A new customer; `vatRegistered` queues the seller's VAT registration read, made only for a candidate number. */
-  function enqueueNewCustomer(row: Record<string, unknown>, vatRegistered?: boolean) {
+  /** The same order where the store charged Swedish VAT (its plugin did not accept the number). */
+  const swedishVat = {
+    vat_breakdown: [{ rate: 25, net: 500, tax: 125 }],
+    line_items: [{ name: 'Produkt A', quantity: 2, total: 500, total_tax: 125, vat_rate: 25 }],
+    total_tax: 125,
+  }
+  /** The card as the insert returns it when it got the confirmed number. */
+  const confirmedCard = { vat_number: 'DE123456789', vat_number_validated: true }
+
+  /**
+   * A new customer; `vatRegistered` queues the seller's VAT registration read,
+   * made only for a candidate number, and `card` is what the insert returns.
+   */
+  function enqueueNewCustomer(row: Record<string, unknown>, vatRegistered?: boolean, card: Record<string, unknown> = {}) {
     enqueue({ data: row }) // order fetch
     enqueue({ data: null }) // email match: none
     enqueue({ data: null }) // the company default for the new card
     if (vatRegistered !== undefined) enqueue({ data: { vat_registered: vatRegistered } }) // company_settings
-    enqueue({ data: { id: 'cust-new', name: 'Beispiel GmbH', customer_type: 'eu_business', default_payment_terms: 30 } }) // customers insert
+    enqueue({
+      data: {
+        id: 'cust-new',
+        name: 'Beispiel GmbH',
+        customer_type: 'eu_business',
+        default_payment_terms: 30,
+        vat_number: null,
+        vat_number_validated: false,
+        ...card,
+      },
+    }) // customers insert
     enqueue({ data: { id: 'inv-1', status: 'draft', invoice_number: null } }) // invoices insert
     enqueue({ data: null }) // invoice_items insert
     enqueue({ data: [{ id: 'order-1' }] }) // order link-back matched
@@ -881,7 +904,7 @@ describe("POST /api/webshop-orders/[id]/create-invoice: the buyer's VAT number",
   const builtInput = () => (mockBuildInvoiceWriteData.mock.calls[0][0] as { input: Record<string, unknown> }).input
 
   it('puts a number VIES confirms on the EU business it creates and states where the goods go', async () => {
-    enqueueNewCustomer(germanRow(), true)
+    enqueueNewCustomer(germanRow(), true, confirmedCard)
 
     expect((await parseJsonResponse(await postCreate())).status).toBe(200)
     expect(mockValidateVatNumber).toHaveBeenCalledWith('DE123456789')
@@ -896,8 +919,8 @@ describe("POST /api/webshop-orders/[id]/create-invoice: the buyer's VAT number",
     expect(builtInput().delivery_country).toBe('DE')
   })
 
-  it('states Sweden for goods shipped here, so the draft carries Swedish VAT', async () => {
-    enqueueNewCustomer(germanRow({ customer_country: 'SE' }), true)
+  it('states Sweden for goods shipped here that the store charged Swedish VAT on', async () => {
+    enqueueNewCustomer(germanRow({ ...swedishVat, customer_country: 'SE' }), true, confirmedCard)
 
     expect((await parseJsonResponse(await postCreate())).status).toBe(200)
     expect(findCall('customers', 'insert')![0]).toMatchObject({ country: 'DE', vat_number: 'DE123456789' })
@@ -935,6 +958,15 @@ describe("POST /api/webshop-orders/[id]/create-invoice: the buyer's VAT number",
     ['goods leaving the EU', { customer_country: 'NO' }],
   ])('leaves it off for %s', async (_label, overrides) => {
     enqueueNewCustomer(germanRow(overrides))
+
+    expect((await parseJsonResponse(await postCreate())).status).toBe(200)
+    expect(mockValidateVatNumber).not.toHaveBeenCalled()
+    expect(findCall('customers', 'insert')![0]).toMatchObject({ customer_type: 'eu_business', vat_number: null })
+    expect(builtInput()).not.toHaveProperty('delivery_country')
+  })
+
+  it('leaves it off goods sent abroad that the store charged Swedish VAT on, without asking VIES', async () => {
+    enqueueNewCustomer(germanRow(swedishVat))
 
     expect((await parseJsonResponse(await postCreate())).status).toBe(200)
     expect(mockValidateVatNumber).not.toHaveBeenCalled()
@@ -987,6 +1019,72 @@ describe("POST /api/webshop-orders/[id]/create-invoice: the buyer's VAT number",
     expect(mockValidateVatNumber).not.toHaveBeenCalled()
     expect(findCall('customers', 'insert')).toBeUndefined()
     expect(findCall('customers', 'update')).toBeUndefined()
+    expect(builtInput()).not.toHaveProperty('delivery_country')
+  })
+
+  const repeatCard = {
+    id: 'cust-1',
+    name: 'Beispiel GmbH',
+    email: 'kund@example.se',
+    customer_type: 'eu_business',
+    country: 'DE',
+    vat_number: 'DE 123 456 789',
+    vat_number_validated: true,
+    default_payment_terms: 30,
+  }
+  const CHOSEN_ID = '7c9e6679-7425-40de-944b-e07fc1f90ae7'
+
+  it("states where the goods go on the same buyer's later order, matched by email", async () => {
+    enqueue({ data: germanRow() }) // order fetch
+    enqueue({ data: repeatCard }) // email match
+    enqueue({ data: { vat_registered: true } }) // company_settings
+    enqueue({ data: { id: 'inv-1', status: 'draft', invoice_number: null } }) // invoices insert
+    enqueue({ data: null }) // invoice_items insert
+    enqueue({ data: [{ id: 'order-1' }] }) // order link-back matched
+
+    expect((await parseJsonResponse(await postCreate())).status).toBe(200)
+    expect(mockValidateVatNumber).not.toHaveBeenCalled()
+    expect(findCall('customers', 'insert')).toBeUndefined()
+    expect(findCall('customers', 'update')).toBeUndefined()
+    expect(builtInput().delivery_country).toBe('DE')
+  })
+
+  it('states it for a card chosen in the dialog with the same confirmed number', async () => {
+    enqueue({ data: germanRow() }) // order fetch
+    enqueue({ data: { ...repeatCard, id: CHOSEN_ID } }) // customer by id
+    enqueue({ data: { vat_registered: true } }) // company_settings
+    enqueue({ data: { id: 'inv-1', status: 'draft', invoice_number: null } }) // invoices insert
+    enqueue({ data: null }) // invoice_items insert
+    enqueue({ data: [{ id: 'order-1' }] }) // order link-back matched
+
+    expect((await parseJsonResponse(await postCreate({ customer_id: CHOSEN_ID }))).status).toBe(200)
+    expect(findCall('customers', 'update')).toBeUndefined()
+    expect(builtInput().delivery_country).toBe('DE')
+  })
+
+  it('states nothing for a seller outside the VAT register: its draft stays momsfri', async () => {
+    enqueue({ data: germanRow() }) // order fetch
+    enqueue({ data: repeatCard }) // email match
+    enqueue({ data: { vat_registered: false } }) // company_settings
+    enqueue({ data: { id: 'inv-1', status: 'draft', invoice_number: null } }) // invoices insert
+    enqueue({ data: null }) // invoice_items insert
+    enqueue({ data: [{ id: 'order-1' }] }) // order link-back matched
+
+    expect((await parseJsonResponse(await postCreate())).status).toBe(200)
+    expect(builtInput()).not.toHaveProperty('delivery_country')
+  })
+
+  it.each([
+    ['another confirmed number', { vat_number: 'DE999999999' }],
+    ['an unconfirmed number', { vat_number_validated: false }],
+  ])('states nothing for a matched card with %s', async (_label, cardOverrides) => {
+    enqueue({ data: germanRow() }) // order fetch
+    enqueue({ data: { ...repeatCard, ...cardOverrides } }) // email match
+    enqueue({ data: { id: 'inv-1', status: 'draft', invoice_number: null } }) // invoices insert
+    enqueue({ data: null }) // invoice_items insert
+    enqueue({ data: [{ id: 'order-1' }] }) // order link-back matched
+
+    expect((await parseJsonResponse(await postCreate())).status).toBe(200)
     expect(builtInput()).not.toHaveProperty('delivery_country')
   })
 })

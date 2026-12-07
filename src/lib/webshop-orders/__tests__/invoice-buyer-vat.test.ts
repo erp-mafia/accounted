@@ -1,18 +1,38 @@
 import { describe, expect, it } from 'vitest'
-import { orderBuyerVatNumber, orderEuGoodsDestination } from '../invoice-buyer-vat'
+import { orderBuyerVatNumber, orderEuGoodsDestination, orderInvoiceDeliveryCountry } from '../invoice-buyer-vat'
 import { EU_GOODS_SUPPLY_NOTICE, resolveInvoiceVatRules } from '@/lib/invoices/vat-rules'
 import { getRevenueAccount } from '@/lib/bookkeeping/invoice-accounts'
 import type { WebshopOrder } from '@/types'
 
-type OrderFields = Pick<WebshopOrder, 'platform' | 'customer_country' | 'customer_country_taxed' | 'customer_vat_number'>
+type OrderFields = Pick<
+  WebshopOrder,
+  | 'platform'
+  | 'customer_country'
+  | 'customer_country_taxed'
+  | 'customer_vat_number'
+  | 'total_tax'
+  | 'line_items'
+  | 'vat_breakdown'
+>
 
+/** A WooCommerce order to a German business, which the store's VAT plugin sold without VAT. */
 const wooOrder = (overrides: Partial<OrderFields> = {}): OrderFields => ({
   platform: 'woocommerce',
   customer_country: 'DE',
   customer_country_taxed: true,
   customer_vat_number: 'DE123456789',
+  total_tax: 0,
+  line_items: [{ name: 'Produkt A', quantity: 2, total: 500, total_tax: 0, vat_rate: 0 }],
+  vat_breakdown: [{ rate: 0, net: 500, tax: 0 }],
   ...overrides,
 })
+
+/** The same order where the store charged Swedish VAT (its plugin did not accept the number). */
+const swedishVat = {
+  total_tax: 125,
+  line_items: [{ name: 'Produkt A', quantity: 2, total: 500, total_tax: 125, vat_rate: 25 }],
+  vat_breakdown: [{ rate: 25, net: 500, tax: 125 }],
+}
 
 describe('orderEuGoodsDestination', () => {
   it('is the taxed country of a WooCommerce row that carries it, Sweden included', () => {
@@ -33,8 +53,8 @@ describe('orderBuyerVatNumber', () => {
   it("offers the number for an EU business whose billing country its prefix names", () => {
     expect(orderBuyerVatNumber(wooOrder(), 'eu_business', 'DE')).toBe('DE123456789')
     expect(orderBuyerVatNumber(wooOrder({ customer_vat_number: 'EL123456789', customer_country: 'GR' }), 'eu_business', 'GR')).toBe('EL123456789')
-    // Billed in Germany, shipped to Sweden: the number is the buyer's all the same.
-    expect(orderBuyerVatNumber(wooOrder({ customer_country: 'SE' }), 'eu_business', 'DE')).toBe('DE123456789')
+    // Billed in Germany, shipped to Sweden with Swedish VAT: the number is the buyer's all the same.
+    expect(orderBuyerVatNumber(wooOrder({ ...swedishVat, customer_country: 'SE' }), 'eu_business', 'DE')).toBe('DE123456789')
   })
 
   it('offers nothing to anyone else, or without an EU destination', () => {
@@ -44,6 +64,52 @@ describe('orderBuyerVatNumber', () => {
     expect(orderBuyerVatNumber(wooOrder(), 'swedish_business', 'SE')).toBeNull()
     expect(orderBuyerVatNumber(wooOrder({ customer_country: null }), 'eu_business', 'DE')).toBeNull()
     expect(orderBuyerVatNumber(wooOrder({ customer_country: 'NO' }), 'eu_business', 'DE')).toBeNull()
+  })
+
+  it("offers nothing when the store's charge does not fit the destination", () => {
+    // Swedish VAT on goods sent abroad, or on a line of them.
+    expect(orderBuyerVatNumber(wooOrder(swedishVat), 'eu_business', 'DE')).toBeNull()
+    expect(orderBuyerVatNumber(wooOrder({ ...swedishVat, total_tax: 0 }), 'eu_business', 'DE')).toBeNull()
+    // No VAT on goods kept in Sweden.
+    expect(orderBuyerVatNumber(wooOrder({ customer_country: 'SE' }), 'eu_business', 'DE')).toBeNull()
+  })
+})
+
+describe('orderInvoiceDeliveryCountry', () => {
+  const card = {
+    customer_type: 'eu_business' as const,
+    vat_number: 'DE123456789',
+    vat_number_validated: true,
+  }
+
+  it("states the destination for an EU business whose confirmed number is the order's, spaced or in lower case", () => {
+    expect(orderInvoiceDeliveryCountry(wooOrder(), card)).toBe('DE')
+    expect(orderInvoiceDeliveryCountry(wooOrder(), { ...card, vat_number: 'de 123 456 789' })).toBe('DE')
+    const greekOrder = wooOrder({ customer_country: 'GR', customer_vat_number: 'EL123456789' })
+    expect(orderInvoiceDeliveryCountry(greekOrder, { ...card, vat_number: 'EL123456789' })).toBe('GR')
+  })
+
+  it('states nothing for a card whose prefix the invoice rules would refuse as it is written', () => {
+    const greekOrder = wooOrder({ customer_country: 'GR', customer_vat_number: 'EL123456789' })
+    expect(orderInvoiceDeliveryCountry(greekOrder, { ...card, vat_number: 'GR123456789' })).toBeNull()
+    const swedishNumber = wooOrder({ customer_vat_number: 'SE556677889901' })
+    expect(orderInvoiceDeliveryCountry(swedishNumber, { ...card, vat_number: 'SE556677889901' })).toBeNull()
+  })
+
+  it("states Sweden for goods kept here with Swedish VAT, and nothing when the store's charge does not fit", () => {
+    expect(orderInvoiceDeliveryCountry(wooOrder({ ...swedishVat, customer_country: 'SE' }), card)).toBe('SE')
+    expect(orderInvoiceDeliveryCountry(wooOrder({ customer_country: 'SE' }), card)).toBeNull()
+    expect(orderInvoiceDeliveryCountry(wooOrder(swedishVat), card)).toBeNull()
+  })
+
+  it('states nothing for any other customer or order', () => {
+    expect(orderInvoiceDeliveryCountry(wooOrder(), { ...card, vat_number_validated: false })).toBeNull()
+    expect(orderInvoiceDeliveryCountry(wooOrder(), { ...card, vat_number: null })).toBeNull()
+    expect(orderInvoiceDeliveryCountry(wooOrder(), { ...card, vat_number: 'DE999999999' })).toBeNull()
+    expect(orderInvoiceDeliveryCountry(wooOrder(), { ...card, customer_type: 'swedish_business' })).toBeNull()
+    expect(orderInvoiceDeliveryCountry(wooOrder({ customer_vat_number: null }), card)).toBeNull()
+    expect(orderInvoiceDeliveryCountry(wooOrder({ customer_country: null }), card)).toBeNull()
+    expect(orderInvoiceDeliveryCountry(wooOrder({ customer_country: 'NO' }), card)).toBeNull()
   })
 })
 
@@ -61,7 +127,10 @@ describe('the draft for a VIES-confirmed EU business, with the real invoice rule
   }
 
   it('is an unionsintern varuleverans when the goods go to another member state (ruta 35, 3108)', () => {
-    const resolved = resolveInvoiceVatRules(customer, { vat_treatment: null, delivery_country: orderEuGoodsDestination(wooOrder()) })
+    const resolved = resolveInvoiceVatRules(customer, {
+      vat_treatment: null,
+      delivery_country: orderInvoiceDeliveryCountry(wooOrder(), customer),
+    })
     expect(resolved.ok).toBe(true)
     if (!resolved.ok) return
     expect(resolved.rules).toMatchObject({ treatment: 'reverse_charge', rate: 0, momsRuta: '35' })
@@ -69,17 +138,17 @@ describe('the draft for a VIES-confirmed EU business, with the real invoice rule
     expect(getRevenueAccount(resolved.rules.treatment, 'aktiebolag', { goods: true })).toBe('3108')
   })
 
-  it('carries Swedish VAT when the goods stay in Sweden', () => {
+  it('carries Swedish VAT when the goods stay in Sweden (ruta 05)', () => {
     const resolved = resolveInvoiceVatRules(customer, {
       vat_treatment: null,
-      delivery_country: orderEuGoodsDestination(wooOrder({ customer_country: 'SE' })),
+      delivery_country: orderInvoiceDeliveryCountry(wooOrder({ ...swedishVat, customer_country: 'SE' }), customer),
     })
     expect(resolved.ok).toBe(true)
     if (!resolved.ok) return
-    expect(resolved.rules).toMatchObject({ treatment: 'standard_25', momsRuta: '05' })
+    expect(resolved.rules).toMatchObject({ treatment: 'standard_25', rate: 25, momsRuta: '05' })
   })
 
-  it('would be a sale of services without the stated destination (ruta 39), which the route avoids', () => {
+  it('would be a sale of services without the stated destination (ruta 39), which orderInvoiceDeliveryCountry avoids', () => {
     const resolved = resolveInvoiceVatRules(customer, null)
     expect(resolved.ok).toBe(true)
     if (!resolved.ok) return

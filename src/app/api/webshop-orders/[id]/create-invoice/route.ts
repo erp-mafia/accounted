@@ -13,7 +13,7 @@ import { EU_COUNTRIES } from '@/lib/vat/eu-countries'
 import { normalizeCountryCode } from '@/lib/vat/country-codes'
 import { viesColumns } from '@/lib/customers/customer-commands'
 import { isNotVatRegistered, readVatRegistration } from '@/lib/bookkeeping/vat-registration'
-import { orderBuyerVatNumber, orderEuGoodsDestination } from '@/lib/webshop-orders/invoice-buyer-vat'
+import { orderBuyerVatNumber, orderInvoiceDeliveryCountry } from '@/lib/webshop-orders/invoice-buyer-vat'
 import type { Currency, Customer, CustomerType, Invoice, WebshopOrder } from '@/types'
 import { todayIsoStockholm, invoiceDueDate } from '@/lib/dates/iso'
 import { consumerInvoiceTerms } from '@/lib/invoices/consumer-credit'
@@ -162,9 +162,12 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     // best-effort scraped data and is deliberately NOT written to a customer
     // the user did not review; the dialog shows it as a review hint.
     let customer: Customer | null = null
-    // Where the goods go, stated on the draft when the customer created
-    // below gets the buyer's VIES-confirmed VAT number (orderEuGoodsDestination).
-    let deliveryCountry: string | null = null
+    // The seller's VAT registration, read at most once and only when a VAT
+    // number from the checkout could matter: a seller outside the register
+    // gives no customer the number and states no destination.
+    let vatRegistration: ReturnType<typeof readVatRegistration> | null = null
+    const sellerOutsideVatRegister = async () =>
+      isNotVatRegistered(await (vatRegistration ??= readVatRegistration(supabase, companyId)))
     if (customer_id) {
       const { data } = await supabase
         .from('customers')
@@ -220,15 +223,12 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
         const country = normalizeCountryCode(customerCountry)
           ?? (customerCountry ? customerCountry.toUpperCase() : 'SE')
         // The buyer's VAT number from the checkout goes on the card only when
-        // VIES confirms it, and then the draft states where the goods go, so
-        // the invoice rules decide between an unionsintern varuleverans and
-        // Swedish VAT. A number VIES rejects or cannot check, and a seller
-        // outside the VAT register, leave the card as before; the dialog
-        // shows the number for the user to check.
+        // VIES confirms it (orderBuyerVatNumber says when it may). A number
+        // VIES rejects or cannot check, and a seller outside the VAT
+        // register, leave the card as before; the dialog shows the number
+        // for the user to check.
         const candidate = orderBuyerVatNumber(order, customerType, country)
-        const sellerRegistered = candidate
-          ? !isNotVatRegistered(await readVatRegistration(supabase, companyId))
-          : false
+        const sellerRegistered = candidate ? !(await sellerOutsideVatRegister()) : false
         const vies = candidate && sellerRegistered ? await viesColumns({ log }, candidate, null) : null
         const vatNumber = vies?.vat_number_validated === true ? candidate : null
         const { data: created, error: createError } = await supabase
@@ -264,7 +264,6 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
           })
         }
         customer = created
-        if (vatNumber) deliveryCountry = orderEuGoodsDestination(order)
         try {
           await eventBus.emit({
             type: 'customer.created',
@@ -275,6 +274,15 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
         }
       }
     }
+
+    // Where the goods go, stated on the draft when the customer is an EU
+    // business whose VIES-confirmed number is the one the buyer gave at this
+    // order's checkout: the card created above, or the same buyer's card on
+    // a later order. The invoice rules then decide between an unionsintern
+    // varuleverans and Swedish VAT, never the card's services rule. A seller
+    // outside the VAT register states none: the draft is momsfri, as before.
+    const statedCountry = customer ? orderInvoiceDeliveryCountry(order, customer) : null
+    const deliveryCountry = statedCountry && !(await sellerOutsideVatRegister()) ? statedCountry : null
 
     // Items from the order's line snapshot (products + shipping + fees; the
     // sync stores everything inside order.total). Where the net does not
