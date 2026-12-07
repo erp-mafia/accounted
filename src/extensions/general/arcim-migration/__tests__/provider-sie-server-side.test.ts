@@ -1,4 +1,3 @@
-vi.mock('@/lib/auth/require-write',()=>({requireWritePermission:vi.fn().mockResolvedValue({ok:true})}))
 /**
  * Provider SIE files stay on the server.
  *

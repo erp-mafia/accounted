@@ -35,7 +35,7 @@ vi.mock('@/lib/import/sie-import', async (importOriginal) => ({
 import { readLiveMembership } from '@/lib/company/company-access'
 import { resolveConsent } from '@/lib/providers/resolve-consent'
 import { ProviderCallError } from '@/lib/providers/with-provider-call'
-import { ExecutionBudgetExceeded } from '@/lib/http/execution-budget'
+import { ExecutionBudgetExceeded, ResponseByteLimitExceeded } from '@/lib/http/execution-budget'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { appendableSIEYears, appendConflictRefusal, appendNothingNewRefusal } from '@/lib/import/sie-append'
 import {
@@ -537,9 +537,16 @@ describe('fortnoxTopupErrorVerdict', () => {
     ['a register Fortnox closed', new ProviderCallError('PROVIDER_RESOURCE_FORBIDDEN', 'fortnox', 'Saknar behörighet'), true],
     ['a year Fortnox no longer has', new FiscalYearSelectionError([2025]), true],
     ['a run out of time', new ExecutionBudgetExceeded('fortnox-topup'), false],
+    // One year alone passes the SIE request limit: it will not shrink by the next night.
+    ['a year too large for one fetch', new SieRequestLimitError('bytes', 64 * 1024 * 1024), true],
+    ['a year whose response passed the byte quota', new ResponseByteLimitExceeded(64 * 1024 * 1024), true],
     ['an error nobody expected', new Error('boom'), false],
   ])('%s: stop %s', (_label, error, stop) => {
     expect(fortnoxTopupErrorVerdict(error).stop).toBe(stop)
+  })
+
+  it('names a year too large for one fetch instead of an unexpected error', () => {
+    expect(fortnoxTopupErrorVerdict(new SieRequestLimitError('bytes', 1)).reason.code).toBe('FORTNOX_TOPUP_SIE_TOO_LARGE')
   })
 
   it('names the year Fortnox no longer has', () => {

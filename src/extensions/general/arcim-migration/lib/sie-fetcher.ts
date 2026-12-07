@@ -12,7 +12,7 @@
  */
 
 import { SIE_REQUEST_LIMITS, SieRequestLimitError } from './sie-request-limits'
-import { checkExecutionBudget, currentExecutionBudget, ExecutionBudgetExceeded, ResponseByteLimitExceeded, withExecutionDeadline } from '@/lib/http/execution-budget'
+import { checkExecutionBudget, currentExecutionBudget, ExecutionBudgetExceeded, ResponseByteLimitExceeded, withExecutionDeadline, withResponseByteQuota } from '@/lib/http/execution-budget'
 import { BokioClient, BokioApiError } from '@/lib/providers/bokio/client'
 import { FortnoxClient } from '@/lib/providers/fortnox/client'
 import { BrioxClient } from '@/lib/providers/briox/client'
@@ -39,6 +39,13 @@ import { createLogger } from '@/lib/logger'
 import { todayIsoStockholm, stockholmYearMonth } from '@/lib/dates/iso'
 
 const log = createLogger('extensions/arcim-migration/sie-fetcher')
+
+/**
+ * WINT's voucher JSON, which the SIE files are rendered from: one page at most
+ * a SIE file's size, and the whole load bounded so a huge ledger still stops
+ * instead of running the function out of memory.
+ */
+export const WINT_VOUCHER_JSON_LIMITS = { response: SIE_REQUEST_LIMITS.fileBytes, total: 4 * SIE_REQUEST_LIMITS.bytes } as const
 
 /**
  * Why a SIE fetch failed, in the classification /sie-data answers with and
@@ -105,7 +112,6 @@ export interface ProviderSieFetchResult {
    * export failed is in `failedYears` instead. (An `availableYears` list of
    * the attempted years used to sit beside this; /preview labelled its
    * counts with it, failed years included, crm#1037.)
-
    */
   availableYears?: number[]
   files: ProviderSieFile[]
@@ -203,7 +209,8 @@ interface FiscalYearRef {
 /**
  * Fetch SIE type-4 exports from the provider, one file per selected fiscal
  * year (oldest first). The selection is `opts.years` (start years, as the
- * preview step's picker sends them) or, when absent, the oldest bounded batch of available years.
+ * preview step's picker sends them) or, when absent, the default window
+ * (getAllowedFiscalYears: the newest three).
  * Years whose export fails do not block the rest of the migration, but they
  * are reported in `failedYears` so the caller can warn the user before
  * importing a gap (IB/UB continuity). Years at the source outside the
@@ -234,14 +241,13 @@ export async function fetchProviderSieFiles(
     if (unknownYears.length > 0) throw new FiscalYearSelectionError(unknownYears)
   }
   checkExecutionBudget()
-  // `skipYears` (the preview: the years the books hold already). A history
-  // longer than one run reads the oldest years not imported yet, the years
-  // the picker ticks (defaultFiscalYearSelection), and every run reads those
-  // years first, so a byte or time limit stops on years the books still need.
+  // The default window is the newest three years, as before Bokio's SIE
+  // exports: a longer default history only made /sie-data slower and more
+  // likely to time out. `skipYears` (the preview: the years the books hold
+  // already) are read last, so a byte or time limit stops on years the books
+  // still need.
   const skip = new Set(opts?.skipYears ?? [])
-  const notHeld = allYears.filter((fy) => !skip.has(fy.year))
-  const windowSource = allYears.length > MAX_SELECTED_FISCAL_YEARS && notHeld.length > 0 ? notHeld : allYears
-  const defaultYears = new Set(windowSource.slice(0, MAX_SELECTED_FISCAL_YEARS).map(fy => fy.year))
+  const defaultYears = getAllowedFiscalYears()
   const selection = selectedFiscalYears ?? defaultYears
   const allowedYears = allYears.filter(fy => selection.has(fy.year))
   // WINT renders every year from one voucher load: it loads the years chosen
@@ -266,7 +272,10 @@ export async function fetchProviderSieFiles(
   const files: ProviderSieFile[] = []
   const failedYears: ProviderSieFetchResult['failedYears'] = []
   const deniedBokioExports: BokioApiError[] = []
-  const deadline = Date.now() + SIE_REQUEST_LIMITS.durationMs - (opts?.stopAtByteLimit ? PREVIEW_ANSWER_RESERVE_MS : 0)
+  // Counted from the request's own deadline when there is one, not from this
+  // call: the request already spent time on the year list and before it.
+  const requestDeadline = currentExecutionBudget()?.deadline ?? Date.now() + SIE_REQUEST_LIMITS.durationMs
+  const deadline = requestDeadline - (opts?.stopAtByteLimit ? PREVIEW_ANSWER_RESERVE_MS : 0)
   let totalBytes = 0
   let byteLimited = false
   let timeLimited = false
@@ -334,7 +343,6 @@ export async function fetchProviderSieFiles(
     return { files, availableYears, sourceYears, failedYears, omittedYears, ...(byteLimited ? { byteLimited } : { timeLimited }) }
   }
   return { files, availableYears, sourceYears, failedYears, omittedYears }
-
 }
 
 interface SieFetcher {
@@ -480,7 +488,12 @@ function getSieFetcher(
     }
 
     const loadContext = (accessToken: string): Promise<WintSieContext> => {
-      contextPromise ??= (async () => {
+      // The voucher JSON is several times the SIE rendered from it, and an
+      // older year's chain runs to the anchor year: counted against the
+      // request's SIE quota, a large ledger fit not even one year. The JSON
+      // gets its own quota; the rendered files count against the request's
+      // limit in fetchProviderSieFiles, as every provider's export does.
+      contextPromise ??= withResponseByteQuota(WINT_VOUCHER_JSON_LIMITS, async () => {
         const { company, allYears } = await loadYears(accessToken)
         const allowed = chosenYears ? new Set(chosenYears) : null
         const years = allYears.filter((fy) => !allowed || allowed.has(fy.year))
@@ -551,7 +564,7 @@ function getSieFetcher(
           ibByYear,
           fetchErrors,
         }
-      })()
+      })
       return contextPromise
     }
 

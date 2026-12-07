@@ -1,4 +1,3 @@
-vi.mock('@/lib/auth/require-write',()=>({requireWritePermission:vi.fn().mockResolvedValue({ok:true})}))
 /**
  * Issue #2585: a Fortnox user saw the mapping step propose momskoder that
  * differed from the ones on their own kontoplan. The SIE export the guided
@@ -14,6 +13,7 @@ vi.mock('@/lib/auth/require-write',()=>({requireWritePermission:vi.fn().mockReso
 import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest'
 import type { ExtensionContext } from '@/lib/extensions/types'
 import { createMockSupabase, createMockRequest, parseJsonResponse } from '@/tests/helpers'
+import { ResponseByteLimitExceeded } from '@/lib/http/execution-budget'
 
 vi.mock('../lib/migration-orchestrator', () => ({
   executeMigration: vi.fn(),
@@ -176,6 +176,16 @@ describe('GET /sie-data: momskod from the source system (#2585)', () => {
       expect(mapping.providerVatCode).toBeUndefined()
       expect(mapping.providerVatTreatment).toBeUndefined()
     }
+  })
+
+  it('ends the request on a request limit the chart fetch hits, instead of falling back to labels', async () => {
+    ;(fetchAccountingAccountsDirect as Mock).mockRejectedValue(new ResponseByteLimitExceeded(64 * 1024 * 1024))
+
+    const response = await sieData(request(), buildCtx())
+    const { status, body } = await parseJsonResponse<{ error: { details?: { field?: string } } }>(response)
+
+    expect(status).toBe(400)
+    expect(body.error.details?.field).toBe('bytes')
   })
 
   it('changes nothing for a provider that reports no codes', async () => {

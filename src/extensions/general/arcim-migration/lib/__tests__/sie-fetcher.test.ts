@@ -1,6 +1,6 @@
 import { BokioClient } from '@/lib/providers/bokio/client'
 import { WintClient } from '@/lib/providers/wint/client'
-import { ExecutionBudgetExceeded, ResponseByteLimitExceeded, withExecutionDeadline } from '@/lib/http/execution-budget'
+import { checkExecutionBudget, ExecutionBudgetExceeded, ResponseByteLimitExceeded, withExecutionDeadline } from '@/lib/http/execution-budget'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
   providerSupportsSie,
@@ -8,6 +8,7 @@ import {
   getAllowedFiscalYears,
   FiscalYearSelectionError,
   MAX_SELECTED_FISCAL_YEARS,
+  PREVIEW_ANSWER_RESERVE_MS,
 } from '../sie-fetcher'
 
 // The allowed window is rolling (current year and the two before it): derive
@@ -78,7 +79,11 @@ describe('getAllowedFiscalYears (the default selection)', () => {
   })
 })
 
-describe('MAX_SELECTED_FISCAL_YEARS',()=>{it('bounds one request while allowing more than six years',()=>{expect(MAX_SELECTED_FISCAL_YEARS).toBe(32)})})
+describe('MAX_SELECTED_FISCAL_YEARS', () => {
+  it('bounds one request while allowing more than six years', () => {
+    expect(MAX_SELECTED_FISCAL_YEARS).toBe(32)
+  })
+})
 
 describe('providerSupportsSie', () => {
   it('is true for providers with SIE-over-API, false otherwise', () => {
@@ -109,15 +114,15 @@ describe('fetchProviderSieFiles', () => {
   })
 
   describe('bokio', () => {
-    it('bounds the default batch and explicitly lists years left for the next request',async()=>{
-      const years=Array.from({length:33},(_,i)=>CY-32+i)
-      routeFetch(fetchSpy,[{match:'/fiscal-years',respond:()=>jsonResponse({items:years.map(year=>({id:`fy-${year}`,startDate:`${year}-01-01`,endDate:`${year}-12-31`})),currentPage:1,totalPages:1,totalItems:33})},{match:'/sie/',respond:()=>new Response('#FLAGGA 0\n',{status:200})}])
-      const download=vi.spyOn(BokioClient.prototype,'getBytes').mockResolvedValue({bytes:new TextEncoder().encode('#FLAGGA 0\n').buffer,contentType:'text/plain'})
+    it('defaults to the newest three years and lists the rest for a later request', async () => {
+      const years = Array.from({ length: 33 }, (_, i) => CY - 32 + i)
+      routeFetch(fetchSpy, [{ match: '/fiscal-years', respond: () => jsonResponse({ items: years.map((year) => ({ id: `fy-${year}`, startDate: `${year}-01-01`, endDate: `${year}-12-31` })), currentPage: 1, totalPages: 1, totalItems: 33 }) }])
+      const download = vi.spyOn(BokioClient.prototype, 'getBytes').mockResolvedValue({ bytes: new TextEncoder().encode('#FLAGGA 0\n').buffer, contentType: 'text/plain' })
       let result
-      try {result=await fetchProviderSieFiles('bokio','token','company-1')}finally{download.mockRestore()}
-      expect(result.files).toHaveLength(32)
-      expect(result.omittedYears.map(row=>row.year)).toEqual([CY])
-      expect(result.sourceYears.filter(row=>row.inDefaultSelection)).toHaveLength(32)
+      try { result = await fetchProviderSieFiles('bokio', 'token', 'company-1') } finally { download.mockRestore() }
+      expect(result.files.map((file) => file.fiscalYear)).toEqual([CY - 2, CY - 1, CY])
+      expect(result.omittedYears.map((row) => row.year)).toEqual(years.slice(0, 30))
+      expect(result.sourceYears.filter((row) => row.inDefaultSelection).map((row) => row.year)).toEqual([CY - 2, CY - 1, CY])
     })
     it('rejects oversized explicit selections before contacting the provider',async()=>{
       await expect(fetchProviderSieFiles('bokio','token','company-1',{years:Array.from({length:33},(_,i)=>CY-i)})).rejects.toThrow(/years limit/)
@@ -161,6 +166,25 @@ describe('fetchProviderSieFiles', () => {
       expect(result.sourceYears.map(row=>[row.year,row.inDefaultSelection])).toEqual([[CY-2,true],[CY-1,false],[CY,false]])
       expect(downloads).toBe(2)
     })
+    it('counts the preview\'s export deadline from the request\'s deadline, not from the fetch start', async () => {
+      const years = [CY - 1, CY]
+      routeFetch(fetchSpy, [{ match: '/fiscal-years', respond: () => jsonResponse({ items: years.map((year) => ({ id: `fy-${year}`, startDate: `${year}-01-01`, endDate: `${year}-12-31` })), currentPage: 1, totalPages: 1, totalItems: 2 }) }])
+      const bytes = { bytes: new TextEncoder().encode('#FLAGGA 0\n').buffer, contentType: 'text/plain' }
+      // A slow export that notices its own deadline, as the clients' fetches do.
+      const download = vi.spyOn(BokioClient.prototype, 'getBytes').mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 150))
+        checkExecutionBudget()
+        return bytes
+      })
+      let result
+      try {
+        // The request has the answer reserve plus 50 ms left: the exports get 50 ms, not 240 s.
+        result = await withExecutionDeadline(Date.now() + PREVIEW_ANSWER_RESERVE_MS + 50, 'route', () =>
+          fetchProviderSieFiles('bokio', 'token', 'company-1', { stopAtByteLimit: true }))
+      } finally { download.mockRestore() }
+      expect(result.timeLimited).toBe(true)
+      expect(result.files).toEqual([])
+    })
     it('still ends /sie-data and a spent request on the deadline', async () => {
       const years=[CY-1,CY]
       routeFetch(fetchSpy,[{match:'/fiscal-years',respond:()=>jsonResponse({items:years.map(year=>({id:`fy-${year}`,startDate:`${year}-01-01`,endDate:`${year}-12-31`})),currentPage:1,totalPages:1,totalItems:2})}])
@@ -174,19 +198,6 @@ describe('fetchProviderSieFiles', () => {
         })).rejects.toBeInstanceOf(ExecutionBudgetExceeded)
       } finally {download.mockRestore()}
     })
-    it('reads the years the books do not hold first, and past one run starts from them (skipYears)', async () => {
-      const years=Array.from({length:34},(_,i)=>CY-33+i)
-      routeFetch(fetchSpy,[{match:'/fiscal-years',respond:()=>jsonResponse({items:years.map(year=>({id:`fy-${year}`,startDate:`${year}-01-01`,endDate:`${year}-12-31`})),currentPage:1,totalPages:1,totalItems:34})}])
-      const seen:string[]=[]
-      const download=vi.spyOn(BokioClient.prototype,'getBytes').mockImplementation(async(...args)=>{seen.push(args.map(String).join(' '));return {bytes:new TextEncoder().encode('#FLAGGA 0\n').buffer,contentType:'text/plain'}})
-      let result
-      try {result=await fetchProviderSieFiles('bokio','token','company-1',{stopAtByteLimit:true,skipYears:[CY-33,CY-32]})}finally{download.mockRestore()}
-      // 34 years, two held: the window is the 32 years after them, not the oldest 32.
-      expect(result.sourceYears.filter(row=>row.inDefaultSelection).map(row=>row.year)).toEqual(years.slice(2))
-      expect(result.files.map(file=>file.fiscalYear)).toEqual(years.slice(2))
-      expect(seen).toHaveLength(32)
-      expect(seen.some(path=>path.includes(`fy-${CY-33}/`)||path.includes(`fy-${CY-32}/`))).toBe(false)
-    })
     it('reads held years last in a run that fits, so the limit falls on them', async () => {
       const years=[CY-2,CY-1,CY]
       routeFetch(fetchSpy,[{match:'/fiscal-years',respond:()=>jsonResponse({items:years.map(year=>({id:`fy-${year}`,startDate:`${year}-01-01`,endDate:`${year}-12-31`})),currentPage:1,totalPages:1,totalItems:3})}])
@@ -197,19 +208,18 @@ describe('fetchProviderSieFiles', () => {
       expect(order).toEqual([CY-1,CY,CY-2])
       expect(result.files.map(file=>file.fiscalYear)).toEqual(years)
     })
-    it('fetches all nine source years by default and preserves an explicit subset', async () => {
-      const years=Array.from({length:9},(_,i)=>CY-8+i)
-      routeFetch(fetchSpy,[
-        {match:'/fiscal-years',respond:()=>jsonResponse({items:years.map(year=>({id:`fy-${year}`,startDate:`${year}-01-01`,endDate:`${year}-12-31`})),currentPage:1,totalPages:1,totalItems:9})},
-        {match:'/sie/',respond:()=>new Response('#FLAGGA 0\n#KONTO 1930 "Bank"\n',{status:200})},
+    it('fetches the newest three of nine source years by default and preserves an explicit subset', async () => {
+      const years = Array.from({ length: 9 }, (_, i) => CY - 8 + i)
+      routeFetch(fetchSpy, [
+        { match: '/fiscal-years', respond: () => jsonResponse({ items: years.map((year) => ({ id: `fy-${year}`, startDate: `${year}-01-01`, endDate: `${year}-12-31` })), currentPage: 1, totalPages: 1, totalItems: 9 }) },
+        { match: '/sie/', respond: () => new Response('#FLAGGA 0\n#KONTO 1930 "Bank"\n', { status: 200 }) },
       ])
-      const all=await fetchProviderSieFiles('bokio','token','company-1')
-      expect(all.availableYears).toEqual(years)
-      expect(all.files).toHaveLength(9)
-      expect(all.omittedYears).toEqual([])
-      expect(all.sourceYears.every(year=>year.inDefaultSelection)).toBe(true)
-      const subset=await fetchProviderSieFiles('bokio','token','company-1',{years:[CY,CY-8]})
-      expect(subset.files.map(file=>file.fiscalYear)).toEqual([CY-8,CY])
+      const all = await fetchProviderSieFiles('bokio', 'token', 'company-1')
+      expect(all.availableYears).toEqual([CY - 2, CY - 1, CY])
+      expect(all.files).toHaveLength(3)
+      expect(all.omittedYears.map((row) => row.year)).toEqual(years.slice(0, 6))
+      const subset = await fetchProviderSieFiles('bokio', 'token', 'company-1', { years: [CY, CY - 8] })
+      expect(subset.files.map((file) => file.fiscalYear)).toEqual([CY - 8, CY])
       expect(subset.omittedYears).toHaveLength(7)
     })
 
@@ -321,30 +331,31 @@ describe('fetchProviderSieFiles', () => {
     it('fetches one decoded SIE file per allowed fiscal year', async () => {
       routeFetch(fetchSpy, [
         yearRoutes,
-        { match: '/sie/8/4', respond: () => octetResponse(cp437SieBytes(String(CY - 3))) },
         { match: '/sie/9/4', respond: () => octetResponse(cp437SieBytes(String(CY - 2))) },
         { match: '/sie/10/4', respond: () => octetResponse(cp437SieBytes(String(CY - 1))) },
       ])
 
       const result = await fetchProviderSieFiles('briox', 'token', undefined)
 
-      expect(result.availableYears).toEqual([CY - 3, CY - 2, CY - 1])
-      expect(result.files.map((f) => f.fiscalYear)).toEqual([CY - 3, CY - 2, CY - 1])
-
+      // CY-3 is outside the allowed window and must not be fetched
+      expect(getAllowedFiscalYears().has(CY - 3)).toBe(false)
+      expect(result.files.map((f) => f.fiscalYear)).toEqual([CY - 2, CY - 1])
       expect(result.failedYears).toEqual([])
       // Every source year is NAMED with the provider's own bounds and its
       // default-selection flag (the picker), and the one outside the
       // selection is reported as omitted (#2211): nothing is left out silently.
       expect(result.sourceYears).toEqual([
-        { year: CY - 3, fromDate: `${CY - 3}-01-01`, toDate: `${CY - 3}-12-31`, inDefaultSelection: true },
+        { year: CY - 3, fromDate: `${CY - 3}-01-01`, toDate: `${CY - 3}-12-31`, inDefaultSelection: false },
         { year: CY - 2, fromDate: `${CY - 2}-01-01`, toDate: `${CY - 2}-12-31`, inDefaultSelection: true },
         { year: CY - 1, fromDate: `${CY - 1}-01-01`, toDate: `${CY - 1}-12-31`, inDefaultSelection: true },
       ])
-      expect(result.omittedYears).toEqual([])
+      expect(result.omittedYears).toEqual([
+        { year: CY - 3, fromDate: `${CY - 3}-01-01`, toDate: `${CY - 3}-12-31`, inDefaultSelection: false },
+      ])
       // CP437 bytes decoded into proper Swedish characters
-      expect(result.files[0].rawContent).toContain(`Företagskonto ${CY - 3}`)
-      expect(result.files[2].rawContent).toContain(`Företagskonto ${CY - 1}`)
-      expect(fetchSpy.mock.calls.map((c: unknown[]) => String(c[0]))).toContainEqual(
+      expect(result.files[0].rawContent).toContain(`Företagskonto ${CY - 2}`)
+      expect(result.files[1].rawContent).toContain(`Företagskonto ${CY - 1}`)
+      expect(fetchSpy.mock.calls.map((c: unknown[]) => String(c[0]))).not.toContainEqual(
         expect.stringContaining('/sie/8/4'),
       )
     })
@@ -352,7 +363,6 @@ describe('fetchProviderSieFiles', () => {
     it('latestOnly fetches just the most recent year but reports all years', async () => {
       routeFetch(fetchSpy, [
         yearRoutes,
-        { match: '/sie/8/4', respond: () => octetResponse(cp437SieBytes(String(CY - 3))) },
         { match: '/sie/10/4', respond: () => octetResponse(cp437SieBytes(String(CY - 1))) },
       ])
 
@@ -362,8 +372,6 @@ describe('fetchProviderSieFiles', () => {
       expect(result.files[0].fiscalYear).toBe(CY - 1)
       // Every source year is still named for the picker; only the newest is fetched.
       expect(result.sourceYears.map((fy) => fy.year)).toEqual([CY - 3, CY - 2, CY - 1])
-      expect(result.availableYears).toEqual([CY - 3, CY - 2, CY - 1])
-
       const sieCalls = fetchSpy.mock.calls.filter((c: unknown[]) => String(c[0]).includes('/sie/'))
       expect(sieCalls).toHaveLength(1)
     })
@@ -371,7 +379,6 @@ describe('fetchProviderSieFiles', () => {
     it('reports a year whose export fails in failedYears and keeps the rest', async () => {
       routeFetch(fetchSpy, [
         yearRoutes,
-        { match: '/sie/8/4', respond: () => octetResponse(cp437SieBytes(String(CY - 3))) },
         // 404 is non-retryable, so the bad year fails fast
         { match: '/sie/9/4', respond: () => new Response('gone', { status: 404 }) },
         { match: '/sie/10/4', respond: () => octetResponse(cp437SieBytes(String(CY - 1))) },
@@ -379,9 +386,7 @@ describe('fetchProviderSieFiles', () => {
 
       const result = await fetchProviderSieFiles('briox', 'token', undefined)
 
-      expect(result.files.map((f) => f.fiscalYear)).toEqual([CY - 3, CY - 1])
-      expect(result.availableYears).toEqual([CY - 3, CY - 2, CY - 1])
-
+      expect(result.files.map((f) => f.fiscalYear)).toEqual([CY - 1])
       // The failed year must NOT be dropped silently: importing only the
       // surviving years would break IB/UB continuity unnoticed.
       expect(result.failedYears).toEqual([
@@ -401,7 +406,6 @@ describe('fetchProviderSieFiles', () => {
 
       expect(result.files).toEqual([])
       expect(result.failedYears).toEqual([
-        { year: CY - 3, error: expect.stringContaining('403'), code: 'PROVIDER_RESOURCE_FORBIDDEN', reason: 'permission' },
         { year: CY - 2, error: expect.stringContaining('403'), code: 'PROVIDER_RESOURCE_FORBIDDEN', reason: 'permission' },
         { year: CY - 1, error: expect.stringContaining('403'), code: 'PROVIDER_RESOURCE_FORBIDDEN', reason: 'permission' },
       ])
@@ -434,17 +438,16 @@ describe('fetchProviderSieFiles', () => {
 
       const result = await fetchProviderSieFiles('fortnox', 'token', undefined)
 
-      expect(result.availableYears).toEqual([CY - 4, CY - 2, CY - 1])
-      expect(result.files).toHaveLength(3)
-
+      expect(result.files.map((f) => f.fiscalYear)).toEqual([CY - 2, CY - 1])
+      expect(result.files).toHaveLength(2)
       expect(result.failedYears).toEqual([])
       expect(result.files[0].rawContent).toContain('#KONTO 1930 "Företagskonto"')
       const sieUrls = fetchSpy.mock.calls
         .map((c: unknown[]) => String(c[0]))
         .filter((u: string) => u.includes('/sie/4'))
-      expect(sieUrls).toHaveLength(3)
-      expect(sieUrls[0]).toContain('financialyear=4')
-      expect(sieUrls[2]).toContain('financialyear=6')
+      expect(sieUrls).toHaveLength(2)
+      expect(sieUrls[0]).toContain('financialyear=5')
+      expect(sieUrls[1]).toContain('financialyear=6')
     })
 
     it('names the broken first year outside the default selection, with the bounds Fortnox reports (#2211)', async () => {
@@ -460,13 +463,13 @@ describe('fetchProviderSieFiles', () => {
 
       // Derived from the /financialyears list already fetched: no extra call,
       // and no SIE export for the year outside the selection.
-      const broken = { year: CY - 4, fromDate: `${CY - 4}-09-01`, toDate: `${CY - 3}-12-31`, inDefaultSelection: true }
+      const broken = { year: CY - 4, fromDate: `${CY - 4}-09-01`, toDate: `${CY - 3}-12-31`, inDefaultSelection: false }
       expect(result.sourceYears[0]).toEqual(broken)
-      expect(result.sourceYears.map((fy) => fy.inDefaultSelection)).toEqual([true, true, true])
-      expect(result.omittedYears).toEqual([])
+      expect(result.sourceYears.map((fy) => fy.inDefaultSelection)).toEqual([false, true, true])
+      expect(result.omittedYears).toEqual([broken])
       const fyListCalls = fetchSpy.mock.calls.filter((c: unknown[]) => String(c[0]).includes('/financialyears'))
       expect(fyListCalls).toHaveLength(1)
-      expect(fetchSpy.mock.calls.map((c: unknown[]) => String(c[0]))).toContainEqual(
+      expect(fetchSpy.mock.calls.map((c: unknown[]) => String(c[0]))).not.toContainEqual(
         expect.stringContaining('financialyear=4'),
       )
     })
@@ -533,7 +536,7 @@ describe('fetchProviderSieFiles', () => {
 
       const result = await fetchProviderSieFiles('fortnox', 'token', undefined)
 
-      expect(result.files).toHaveLength(3)
+      expect(result.files).toHaveLength(2)
       expect(result.files[1].rawContent).toContain(`Företagskonto ${CY - 1}`)
       expect(result.files[1].rawContent).not.toContain('�')
     })
@@ -557,7 +560,6 @@ describe('fetchProviderSieFiles', () => {
 
       expect(result.files).toEqual([])
       expect(result.failedYears.map(({ year, code, reason }) => ({ year, code, reason }))).toEqual([
-        { year: CY - 4, code: 'PROVIDER_RESOURCE_FORBIDDEN', reason: 'license' },
         { year: CY - 2, code: 'PROVIDER_RESOURCE_FORBIDDEN', reason: 'license' },
         { year: CY - 1, code: 'PROVIDER_RESOURCE_FORBIDDEN', reason: 'license' },
       ])
@@ -597,13 +599,13 @@ describe('fetchProviderSieFiles', () => {
         },
       ])
 
-      const result = await fetchProviderSieFiles('bjornlunden', 'token', 'user-key-guid', {years:[CY - 1]})
+      const result = await fetchProviderSieFiles('bjornlunden', 'token', 'user-key-guid')
 
       expect(result.files).toHaveLength(1)
       expect(result.files[0].fiscalYear).toBe(CY - 1)
       expect(result.files[0].rawContent).toContain(`Företagskonto ${CY - 1}`)
       expect(result.omittedYears).toEqual([
-        { year: CY - 5, fromDate: `${CY - 5}-01-01`, toDate: `${CY - 5}-12-31`, inDefaultSelection: true },
+        { year: CY - 5, fromDate: `${CY - 5}-01-01`, toDate: `${CY - 5}-12-31`, inDefaultSelection: false },
       ])
       expect(fetchSpy.mock.calls.map((c: unknown[]) => String(c[0]))).not.toContainEqual(
         expect.stringContaining(`/sie/export/${CY - 5}`),
@@ -647,7 +649,7 @@ describe('fetchProviderSieFiles', () => {
         },
       ])
 
-      const result = await fetchProviderSieFiles('bjornlunden', 'token', 'user-key-guid', {years:[CY - 1]})
+      const result = await fetchProviderSieFiles('bjornlunden', 'token', 'user-key-guid')
 
       expect(result.files).toHaveLength(1)
       expect(result.files[0].rawContent).toContain(`Företagskonto ${CY - 1}`)
@@ -672,7 +674,6 @@ describe('fetchProviderSieFiles: wint (SIE rendered from voucher data)', () => {
 
   function routeWint() {
     routeFetch(fetchSpy, [
-      {match:`BookingDateStart=${CY - 3}-01-01`,respond:()=>wintList([])},
       {
         match: '/api/Auth',
         respond: () =>
@@ -740,12 +741,12 @@ describe('fetchProviderSieFiles: wint (SIE rendered from voucher data)', () => {
 
     const result = await fetchProviderSieFiles('wint', 'jwt-token', undefined)
 
-    expect(result.failedYears).toEqual([expect.objectContaining({year:CY-3,error:expect.stringContaining('could not be derived')})])
-    expect(result.availableYears).toEqual([CY - 3, CY - 1, CY])
-
+    expect(result.failedYears).toEqual([])
     expect(result.files.map((f) => f.fiscalYear)).toEqual([CY - 1, CY])
-    expect(result.omittedYears).toEqual([])
-    expect(fetchSpy.mock.calls.map((c: unknown[]) => String(c[0]))).toContainEqual(
+    expect(result.omittedYears).toEqual([
+      { year: CY - 3, fromDate: `${CY - 3}-01-01`, toDate: `${CY - 3}-12-31`, inDefaultSelection: false },
+    ])
+    expect(fetchSpy.mock.calls.map((c: unknown[]) => String(c[0]))).not.toContainEqual(
       expect.stringContaining(`BookingDateStart=${CY - 3}`),
     )
 
@@ -769,8 +770,6 @@ describe('fetchProviderSieFiles: wint (SIE rendered from voucher data)', () => {
     const result = await fetchProviderSieFiles('wint', 'jwt-token', undefined, { latestOnly: true })
 
     expect(result.sourceYears.map((fy) => fy.year)).toEqual([CY - 3, CY - 1, CY])
-    expect(result.availableYears).toEqual([CY - 3, CY - 1, CY])
-
     expect(result.files.map((f) => f.fiscalYear)).toEqual([CY])
   })
 
@@ -874,12 +873,34 @@ describe('fetchProviderSieFiles: wint (SIE rendered from voucher data)', () => {
       return realPaginated.apply(this, args as never)
     } as never)
     try {
-      await fetchProviderSieFiles('wint', 'jwt-token', undefined, { stopAtByteLimit: true, skipYears: [CY - 33, CY - 32] })
+      await fetchProviderSieFiles('wint', 'jwt-token', undefined, { stopAtByteLimit: true })
     } finally {
       paginated.mockRestore()
     }
-    // The two held years are outside the window and outside the chain to the current-year anchor.
-    expect(voucherYears.sort((a, b) => a - b)).toEqual(years.slice(2))
+    // The newest three: the older years are outside the window and outside the chain to the current-year anchor.
+    expect(voucherYears.sort((a, b) => a - b)).toEqual([CY - 2, CY - 1, CY])
+  })
+
+  it('counts the voucher JSON against its own quota, not the request\'s SIE quota', async () => {
+    // Every response under the request's quota alone, the voucher JSON over
+    // it: the rendered SIE file is what the request's limit measures.
+    const pad = 'x'.repeat(8_000)
+    routeFetch(fetchSpy, [
+      {
+        match: '/api/Auth',
+        respond: () => jsonResponse({
+          Id: 123, Name: 'Bolaget AB', Org: '556699-0011',
+          FinancialYears: [{ Id: 2, Start: `${CY}-01-01T00:00:00`, End: `${CY}-12-31T00:00:00` }],
+        }),
+      },
+      { match: '/api/Account', respond: () => wintList([]) },
+      { match: '/api/Voucher', respond: () => jsonResponse({ Items: [], Page: 1, NumPerPage: 200, TotalItems: 0, Pad: pad }) },
+    ])
+    const result = await withExecutionDeadline(Date.now() + 60_000, 'test', () =>
+      fetchProviderSieFiles('wint', 'jwt-token', undefined, { stopAtByteLimit: true }),
+    { response: 6_000, total: 6_000 })
+    expect(result.byteLimited).toBeUndefined()
+    expect(result.files.map((f) => f.fiscalYear)).toEqual([CY])
   })
 
   it('lists the years without loading vouchers, so the preview stops at the byte limit with the year picker', async () => {
