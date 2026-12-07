@@ -23,7 +23,9 @@
  *     banken refuse it; once nothing holds it, a bank payment pays the card
  *     where the two differ (lib/payments/orders/payee.ts);
  *   - the skattekonto: Skatteverket's bankgiro 5050-1055 with the company's
- *     OCR number, the amount and the day the dialog shows.
+ *     OCR number, the amount and the day the dialog shows, except a day the
+ *     bank connection can only place late: a bank app still pays in time
+ *     then (skattekontoPaymentQrDay).
  *
  * Pure and isomorphic: the dialogs build the code in the browser from what
  * they already show.
@@ -212,6 +214,30 @@ export function supplierInvoiceBankAppQr(
 export function skattekontoBankAppQrDay(dueDate: string, today: string): string {
   const day = previousBankDayIso(dueDate)
   return day < today ? today : day
+}
+
+/**
+ * The day the code beside a skattekonto bank payment (Betala via banken)
+ * asks the bank app to pay. The bank payment's own day comes from a provider
+ * that pays from the next banking day on, so on the last banking day before
+ * the due date it is the due date itself, and the preview warns that it is
+ * late. A bank app can still pay in time that day: when the person picked no
+ * day and the bank payment's day is late (`lateDue`, the due date the
+ * preview's late warning names), the code asks for the bank-app day towards
+ * that due date (skattekontoBankAppQrDay). Otherwise the bank payment's day.
+ */
+export function skattekontoPaymentQrDay(input: {
+  /** The bank payment's day (the preview's requested_execution_date). */
+  paymentDay: string
+  /** The due date the preview's late warning names; absent when the day is in time. */
+  lateDue: string | null | undefined
+  /** The person picked the day themselves: it stands. */
+  picked: boolean
+  /** YYYY-MM-DD in Stockholm. */
+  today: string
+}): string {
+  if (input.picked || !input.lateDue) return input.paymentDay
+  return skattekontoBankAppQrDay(input.lateDue, input.today)
 }
 
 /** The name the skattekonto's payee carries (as a skattekonto payment order names it). */

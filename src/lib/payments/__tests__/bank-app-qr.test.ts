@@ -9,6 +9,7 @@ import {
   BANK_APP_QR_FIXABLE,
   skattekontoBankAppQr,
   skattekontoBankAppQrDay,
+  skattekontoPaymentQrDay,
   supplierInvoiceBankAppQr,
   type BankAppQrSupplier,
   type BankAppQrSupplierInvoice,
@@ -180,5 +181,31 @@ describe('skattekontoBankAppQrDay', () => {
 
   it('never asks for a day before today: a bank app pays the same day', () => {
     expect(skattekontoBankAppQrDay('2026-12-14', '2026-12-14')).toBe('2026-12-14')
+  })
+})
+
+describe('skattekontoPaymentQrDay', () => {
+  it("asks for the bank payment's day while that day is in time", () => {
+    expect(
+      skattekontoPaymentQrDay({ paymentDay: '2026-12-11', lateDue: undefined, picked: false, today: '2026-12-01' }),
+    ).toBe('2026-12-11')
+  })
+
+  it('asks for today on the last banking day before the due date, where the bank payment can only pay on it', () => {
+    // Friday 11 December, due Monday the 14th: the bank payment's earliest day
+    // is the due date itself (late), a bank app still pays on Friday.
+    expect(
+      skattekontoPaymentQrDay({ paymentDay: '2026-12-14', lateDue: '2026-12-14', picked: false, today: '2026-12-11' }),
+    ).toBe('2026-12-11')
+    // Past the due date: today, not the bank payment's next banking day.
+    expect(
+      skattekontoPaymentQrDay({ paymentDay: '2026-12-16', lateDue: '2026-12-14', picked: false, today: '2026-12-15' }),
+    ).toBe('2026-12-15')
+  })
+
+  it('keeps a day the person picked, late or not', () => {
+    expect(
+      skattekontoPaymentQrDay({ paymentDay: '2026-12-14', lateDue: '2026-12-14', picked: true, today: '2026-12-11' }),
+    ).toBe('2026-12-14')
   })
 })
