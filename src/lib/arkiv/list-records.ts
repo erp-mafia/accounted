@@ -39,7 +39,7 @@ export interface ListRecordsResult {
 }
 
 export interface ListRecordsOptions {
-  /** A doc_type (receipt, agreement.loan...) or a folder (agreements, authority, corporate, receipts, supplier_invoices, customer_invoices, bank_statements, other, untyped). */
+  /** A doc_type (receipt, agreement.loan...) or a folder (agreements, authority, corporate, receipts, supplier_invoices, customer_invoices, bank_statements, payroll, other, untyped). */
   type?: string | null
   uploadedFrom?: string | null
   uploadedTo?: string | null

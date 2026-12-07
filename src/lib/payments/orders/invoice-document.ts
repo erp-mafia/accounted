@@ -136,7 +136,8 @@ function checkReference(
 /**
  * Whether a payment pays the account and the reference the document states.
  * `paid.payee` is the payment's account label, `paid.reference` the value the
- * bank gets (the OCR digits, or the invoice number as a message), and
+ * bank gets (the OCR digits, or a message: the reference the invoice
+ * states, else the invoice number), and
  * `paid.referenceType` which of the two it is.
  */
 export function checkAgainstDocument(

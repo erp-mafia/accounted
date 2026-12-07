@@ -23,6 +23,7 @@ import {
 import { effectiveOrgNumber } from '@/lib/company/org-number'
 import { issuePayslipSections } from '@/lib/salary/payslips/section-snapshot'
 import type { PayslipData } from '@/lib/salary/pdf/payslip-template'
+import { embeddableLogoUrl } from '@/lib/pdf/logo'
 
 export interface LoadedPayslip {
   run: Record<string, unknown> & { id: string; status: string; period_year: number; period_month: number; payment_date: string }
@@ -30,6 +31,12 @@ export interface LoadedPayslip {
   employee: PayslipEmployeeSource
   /** The employer as printed: company_settings.company_name, else the onboarding name. */
   company: { name: string; org_number: string | null }
+  /**
+   * The company's stored logo, null when it has none or turned the logo off
+   * for its invoices (invoice_show_logo): the payslip follows that switch.
+   * Tenant input: draw it only through companyLogo().
+   */
+  logoUrl: string | null
   /** The employee-copy switches; null without a settings row (column defaults). */
   settings: PayslipSectionSettings | null
   /** A failed settings read: the employee copy must not fall back to defaults. */
@@ -57,7 +64,7 @@ export async function loadPayslip(
     supabase.from('companies').select('name, org_number').eq('id', args.companyId).maybeSingle(),
     supabase
       .from('company_settings')
-      .select('company_name, org_number, salary_payslip_show_employer_cost, salary_payslip_show_breakdown')
+      .select('company_name, org_number, salary_payslip_show_employer_cost, salary_payslip_show_breakdown, logo_url, invoice_show_logo')
       .eq('company_id', args.companyId)
       .maybeSingle(),
   ])
@@ -73,7 +80,14 @@ export async function loadPayslip(
 
   const sre = sreRes.data as unknown as LoadedPayslip['sre'] & { employee: PayslipEmployeeSource }
   const company = companyRes.data as { name: string; org_number: string | null }
-  const settings = (settingsRes.data ?? null) as (PayslipSectionSettings & { company_name?: string | null; org_number?: string | null }) | null
+  const settings = (settingsRes.data ?? null) as
+    | (PayslipSectionSettings & {
+        company_name?: string | null
+        org_number?: string | null
+        logo_url?: string | null
+        invoice_show_logo?: boolean | null
+      })
+    | null
   return {
     ok: true,
     payslip: {
@@ -83,6 +97,8 @@ export async function loadPayslip(
       // Truthiness, so an empty company_name falls through to the onboarding
       // name (getCompanyDisplayName's rule).
       company: { name: settings?.company_name || company.name, org_number: effectiveOrgNumber(settings?.org_number, company.org_number) },
+      // Shown unless switched off, as on the company's own invoices.
+      logoUrl: (settings?.invoice_show_logo ?? true) ? (settings?.logo_url ?? null) : null,
       settings,
       settingsError: settingsRes.error ?? null,
     },
@@ -129,7 +145,21 @@ export async function preparePayslip(
     company: payslip.company,
     audience,
   })
-  return { ok: true, data, fileName: payslipFileName(payslip.run, payslip.employee) }
+  return {
+    ok: true,
+    data: { ...data, companyLogoUrl: await companyLogo(payslip) },
+    fileName: payslipFileName(payslip.run, payslip.employee),
+  }
+}
+
+/**
+ * The company logo as the payslip draws it, in the PDF and on the link page:
+ * an embedded PNG data URL through the shared logo resolver (lib/pdf/logo.ts,
+ * the outbound URL guard and the re-encode), or null when there is none, the
+ * company turned it off, or it cannot be read.
+ */
+export async function companyLogo(payslip: Pick<LoadedPayslip, 'logoUrl'>): Promise<string | null> {
+  return embeddableLogoUrl(payslip.logoUrl)
 }
 
 /** The PDF of a prepared payslip (the renderer loads on first use). */

@@ -9,11 +9,12 @@ import {
 } from '@/lib/invoices/recurring-schedule-service'
 import { runRecurringSchedule } from '@/lib/invoices/recurring-schedule-run'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
+import { createServiceClient } from '@/lib/supabase/server'
 import type { RecurringInvoiceSchedule, RecurringInvoiceScheduleItem } from '@/types'
 
 /**
  * POST /api/invoices/recurring/[id]/run: manually generate (and, when the
- * schedule has auto_send, email) an invoice from a recurring schedule right
+ * schedule has auto_send, send) an invoice from a recurring schedule right
  * now, on demand.
  *
  * Why this exists: the cron never sends for a past date, and all schedules
@@ -79,6 +80,9 @@ export const POST = withRouteContext(
       outcome = await runRecurringSchedule(supabase, typed, {
         now,
         suppressAutoSend,
+        // An automatic send as e-faktura or to Kivra or Billo reads the
+        // company's connection and access with it, as their send routes do.
+        service: typed.auto_send && !suppressAutoSend ? createServiceClient() : undefined,
         // The run that was due is this one: the next is one interval past it,
         // as the cron's own record moves it.
         nextRunDate:

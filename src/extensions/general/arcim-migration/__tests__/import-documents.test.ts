@@ -6,6 +6,7 @@ import {
   fetchBokioUploads,
   fetchBokioVoucherIndex,
   downloadBokioUpload,
+  downloadBokioSalesDocumentPdf,
   type BokioVoucherRef,
 } from '@/lib/providers/bokio/attachments'
 import { FortnoxApiError } from '@/lib/providers/fortnox/client'
@@ -39,6 +40,7 @@ import {
   importProviderDocuments,
   ProviderConnectionRefusedError,
 } from '../lib/import-documents'
+import { MAX_FAILED_SAMPLES } from '../lib/document-import-run'
 import { ExecutionBudgetExceeded } from '@/lib/http/execution-budget'
 import { dbError } from '@/lib/errors/db-error'
 
@@ -66,6 +68,7 @@ vi.mock('@/lib/providers/bokio/attachments', () => ({
   fetchBokioUploads: vi.fn(),
   fetchBokioVoucherIndex: vi.fn(),
   downloadBokioUpload: vi.fn(),
+  downloadBokioSalesDocumentPdf: vi.fn(),
 }))
 vi.mock('@/lib/providers/fortnox/attachments', () => ({
   fetchFortnoxFinancialYears: vi.fn(),
@@ -111,6 +114,7 @@ const mockDeleteDocument = vi.mocked(deleteDocument)
 const mockInvoicesWithImportedCopy = vi.mocked(fetchInvoicesWithImportedCopy)
 const mockRecordImportedDelivery = vi.mocked(recordImportedInvoiceDelivery)
 const mockVismaInvoicePdf = vi.mocked(fetchVismaInvoicePdf)
+const mockBokioSalesDocumentPdf = vi.mocked(downloadBokioSalesDocumentPdf)
 
 const COMPANY = 'company-1'
 const USER = 'user-1'
@@ -1106,6 +1110,24 @@ describe('importProviderDocuments', () => {
 
       expect(result).toMatchObject({ scanned: 3, linked: 2, failed: 1 })
       expect(mockResolveConsent).toHaveBeenCalledTimes(1)
+      // Named by the verifikat it was meant for, so the page can say which.
+      expect(result.failedSamples).toEqual([
+        { uploadId: expect.any(String), kind: 'voucher', label: 'A12', date: '2021-03-01', journalEntryId: 'je-1' },
+      ])
+    })
+
+    it('names no more failed files than the cap, while the count goes on', async () => {
+      const many: FortnoxFileConnection[] = Array.from({ length: MAX_FAILED_SAMPLES + 3 }, (_, i) => ({
+        ...FORTNOX_CONNECTION,
+        fileId: `f-${String(i).padStart(4, '0')}`,
+      }))
+      const supabase = wireFortnox({ connections: many })
+      mockDownloadFortnoxArchiveFile.mockRejectedValue(new FortnoxApiError('not found', 404))
+
+      const result = await run(supabase)
+
+      expect(result.failed).toBe(MAX_FAILED_SAMPLES + 3)
+      expect(result.failedSamples).toHaveLength(MAX_FAILED_SAMPLES)
     })
 
     it('stops at a Bokio token the provider refuses: it cannot be refreshed', async () => {
@@ -1902,6 +1924,8 @@ describe('Fortnox customer invoice copies (#165)', () => {
     status: string
     journal_entry_id: string | null
     invoice_number?: string
+    total?: number
+    credited_invoice_id?: string | null
   }
 
   /**
@@ -2285,6 +2309,10 @@ describe('Fortnox customer invoice copies (#165)', () => {
     expect(mockDeleteDocument).toHaveBeenCalledWith(supabase, COMPANY, 'doc-1')
     expect(result.customerInvoicePdfs).toMatchObject({ failed: 1, linked: 0 })
     expect(anchors).toEqual([])
+    // Named by its invoice number, with the verifikat that booked it.
+    expect(result.failedSamples).toEqual([
+      { uploadId: expect.any(String), kind: 'customer_invoice', label: '1001', date: '2021-03-05', journalEntryId: 'je-b7' },
+    ])
   })
 
   it('keeps a held copy on the invoice when the verifikat link is refused', async () => {
@@ -2385,6 +2413,9 @@ describe('Fortnox customer invoice copies (#165)', () => {
       expect(mockInvoiceBookingVoucher).not.toHaveBeenCalled()
       expect(result).toMatchObject({ failed: 1, linked: 0 })
       expect(result.customerInvoicePdfs).toMatchObject({ scanned: 1, failed: 1, refused: 1 })
+      expect(result.failedSamples).toEqual([
+        { uploadId: expect.any(String), kind: 'customer_invoice', label: '1001', date: '2021-03-05', journalEntryId: 'je-b7' },
+      ])
       expect(kept.writes).toBe(0)
       expect(errorSpy).not.toHaveBeenCalled()
     })
@@ -2622,6 +2653,110 @@ describe('Fortnox customer invoice copies (#165)', () => {
 
       expect(error).toBeInstanceOf(ProviderConnectionRefusedError)
       expect(error).toMatchObject({ provider: 'visma', code: 'PROVIDER_AUTH_EXPIRED' })
+    })
+  })
+
+  describe('from a Bokio connection', () => {
+    // Bokio keys an invoice and a credit note by its own id: the source
+    // record holds it, the printed number is the invoice's own.
+    const BOKIO_PAID: ImportedInvoiceRow = { id: 'inv-1', status: 'paid', journal_entry_id: 'je-b7', invoice_number: '1042', total: 12500 }
+    const BOKIO_CREDIT: ImportedInvoiceRow = {
+      id: 'inv-2', status: 'credited', journal_entry_id: null, invoice_number: '1043', total: -2500, credited_invoice_id: 'inv-1',
+    }
+    // An imported credit note the pairing pass could not link: its total says what it is.
+    const BOKIO_UNPAIRED_CREDIT: ImportedInvoiceRow = { id: 'inv-3', status: 'credited', journal_entry_id: null, invoice_number: '1044', total: -900 }
+    const BOKIO_IDS = { 'inv-1': 'bokio-inv-guid', 'inv-2': 'bokio-cn-guid', 'inv-3': 'bokio-cn-guid-2' }
+
+    /** The Bokio wiring (one upload on V33) plus the migration's records. */
+    function wireBokioCopies(invoices: ImportedInvoiceRow[]): SupabaseClient {
+      wireBokio()
+      mockResolveConsent.mockResolvedValue({
+        consent: { provider: 'bokio', org_number: '559123-4567' },
+        accessToken: 'bokio-token',
+        providerCompanyId: 'bokio-co',
+      } as never)
+      const { supabase } = withCustomerInvoices(
+        rangeMockSupabase({ fiscal_periods: PERIODS, journal_entries: [...GNUBOK_VOUCHERS, ENTRY_B7], document_attachments: [] }),
+        invoices,
+        { documentNumbers: BOKIO_IDS },
+      )
+      return supabase
+    }
+
+    beforeEach(() => {
+      mockBokioSalesDocumentPdf.mockResolvedValue({ bytes: bytesOf('BOKIO-PDF'), contentType: 'application/pdf' })
+    })
+
+    it("archives Bokio's PDF on the invoice and the verifikat the migration linked, beside the uploads", async () => {
+      const result = await run(wireBokioCopies([BOKIO_PAID]))
+
+      expect(result.customerInvoicePdfs).toEqual({ scanned: 1, linked: 1, invoiceOnly: 0, skipped: 0, locked: 0, failed: 0, refused: 0 })
+      expect(mockBokioSalesDocumentPdf).toHaveBeenCalledWith(expect.anything(), 'bokio-token', 'bokio-co', 'bokio-inv-guid', false)
+      expect(mockRecordImportedDelivery).toHaveBeenCalledWith({
+        companyId: COMPANY,
+        userId: USER,
+        invoiceId: 'inv-1',
+        provider: 'bokio',
+        providerMessageId: 'invoice:1042:inv-1',
+        documentId: 'doc-1',
+      })
+      const names = mockUpload.mock.calls.map(([, , , file]) => (file as { name: string }).name)
+      expect(names).toEqual(expect.arrayContaining(['Faktura 1042.pdf', 'Kvitto.pdf']))
+      // The upload still lands on its own verifikat.
+      expect(mockDownload).toHaveBeenCalledWith(expect.anything(), 'bokio-token', 'bokio-co', 'up-1')
+      expect(result.linked).toBe(2)
+    })
+
+    it("asks for a credit note's PDF from Bokio's credit-note register, linked or not", async () => {
+      const result = await run(wireBokioCopies([BOKIO_CREDIT, BOKIO_UNPAIRED_CREDIT]))
+
+      expect(mockBokioSalesDocumentPdf).toHaveBeenCalledWith(expect.anything(), 'bokio-token', 'bokio-co', 'bokio-cn-guid', true)
+      expect(mockBokioSalesDocumentPdf).toHaveBeenCalledWith(expect.anything(), 'bokio-token', 'bokio-co', 'bokio-cn-guid-2', true)
+      // No verifikat linked by the migration: on the credit note only, no guess.
+      expect(result.customerInvoicePdfs).toMatchObject({ scanned: 2, linked: 0, invoiceOnly: 2, failed: 0 })
+    })
+
+    it('counts the copies in the dry run without a download', async () => {
+      const result = await run(wireBokioCopies([BOKIO_PAID, BOKIO_CREDIT]), true)
+
+      expect(result.customerInvoicePdfs).toMatchObject({ scanned: 2, linked: 1, invoiceOnly: 1 })
+      expect(mockBokioSalesDocumentPdf).not.toHaveBeenCalled()
+      expect(mockUpload).not.toHaveBeenCalled()
+    })
+
+    it('reports refused invoice registers once and still brings the uploads', async () => {
+      mockBokioSalesDocumentPdf.mockRejectedValue(new BokioApiError('forbidden', 403))
+
+      const result = await run(wireBokioCopies([BOKIO_PAID, BOKIO_CREDIT]))
+
+      expect(mockBokioSalesDocumentPdf).toHaveBeenCalledTimes(1)
+      expect(result.unreachableSources).toEqual([
+        { source: 'customer_invoice_files', scope: 'invoice', reason: 'permission', providerMessage: null },
+      ])
+      expect(mockRecordImportedDelivery).not.toHaveBeenCalled()
+      expect(mockDownload).toHaveBeenCalledTimes(1)
+      expect(result).toMatchObject({ linked: 1, failed: 0 })
+    })
+
+    it('counts an invoice Bokio will not render (not published) as one failed copy and carries on', async () => {
+      mockBokioSalesDocumentPdf.mockImplementation(async (_client, _token, _company, documentId) => {
+        if (documentId === 'bokio-inv-guid') throw new BokioApiError('Bokio API error: 400 Bad Request', 400)
+        return { bytes: bytesOf('BOKIO-PDF'), contentType: 'application/pdf' }
+      })
+
+      const result = await run(wireBokioCopies([BOKIO_PAID, BOKIO_CREDIT]))
+
+      expect(result.customerInvoicePdfs).toMatchObject({ scanned: 2, failed: 1, invoiceOnly: 1, refused: 0 })
+      expect(result.unreachableSources).toEqual([])
+    })
+
+    it('stops the sweep at a token Bokio no longer accepts', async () => {
+      mockBokioSalesDocumentPdf.mockRejectedValue(new BokioApiError('unauthorized', 401))
+
+      const error = await run(wireBokioCopies([BOKIO_PAID])).catch((e) => e)
+
+      expect(error).toBeInstanceOf(ProviderConnectionRefusedError)
+      expect(error).toMatchObject({ provider: 'bokio', code: 'PROVIDER_AUTH_EXPIRED' })
     })
   })
 })

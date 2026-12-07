@@ -472,6 +472,23 @@ export const SCHEMAS: Record<string, ExtractionSchemaDef> = {
       { name: 'closing_balance', kind: 'amount', description: 'Closing balance; negative when a debt.' },
     ],
   },
+  payslip: {
+    schemaType: 'payslip',
+    version: 1,
+    subject: 'a payslip (lönebesked, lönespecifikation) for one employee and one pay period',
+    keywords: ['lönebesked', 'lönespecifikation', 'löneperiod', 'bruttolön', 'skatteavdrag', 'nettolön', 'utbetalning', 'semester'],
+    fields: [
+      { name: 'employee_name', kind: 'text', description: 'Name of the employee the payslip is for. Never a personal identity number.', required: true },
+      { name: 'employer_name', kind: 'text', description: 'Name of the employer.' },
+      { name: 'period_start', kind: 'date', description: 'First day of the pay period, YYYY-MM-DD.' },
+      { name: 'period_end', kind: 'date', description: 'Last day of the pay period, YYYY-MM-DD.' },
+      { name: 'pay_date', kind: 'date', description: 'Date the net pay is paid out (utbetalningsdag), YYYY-MM-DD.' },
+      { name: 'gross_pay', kind: 'amount', description: 'Gross pay for the period before tax (bruttolön).' },
+      { name: 'tax_deducted', kind: 'amount', description: 'Preliminary tax deducted for the period (skatteavdrag), as a positive number.' },
+      { name: 'net_pay', kind: 'amount', description: 'Net pay paid out for the period (nettolön, att utbetala).' },
+      { name: 'currency', kind: 'text', description: 'Currency, ISO code.' },
+    ],
+  },
   generic: {
     schemaType: 'generic',
     version: 1,

@@ -1,4 +1,4 @@
-import type { BokioClient } from './client';
+import { BokioApiError, type BokioClient } from './client';
 
 /**
  * Bokio document (upload) resource config + fetchers.
@@ -149,4 +149,36 @@ export function downloadBokioUpload(
   uploadId: string,
 ): Promise<{ bytes: ArrayBuffer; contentType: string | null }> {
   return client.getBytes(accessToken, companyId, `${UPLOADS_PATH}/${uploadId}/download`);
+}
+
+/**
+ * A sales document's own PDF, as Bokio renders it, for the migration's
+ * document import (extensions/general/arcim-migration/lib/import-documents.ts),
+ * which keeps it as the imported invoice's archived copy. Bokio's company API
+ * (api-specification/company-api.yaml, branch v1):
+ *   - GET /companies/{cid}/invoices/{id}/download      scope invoices:read
+ *   - GET /companies/{cid}/credit-notes/{id}/download  scope credit-notes:read
+ * Both answer application/pdf, and only for a published document (400
+ * otherwise). The migration reads both registers with the same scopes.
+ *
+ * A credit note that the /credit-notes register does not know (404) is asked
+ * on /invoices: /invoices lists credit documents under their own id too, and
+ * the migration takes them from there when /credit-notes is unavailable.
+ */
+export async function downloadBokioSalesDocumentPdf(
+  client: BokioClient,
+  accessToken: string,
+  companyId: string,
+  documentId: string,
+  creditNote: boolean,
+): Promise<{ bytes: ArrayBuffer; contentType: string | null }> {
+  const id = encodeURIComponent(documentId);
+  if (creditNote) {
+    try {
+      return await client.getBytes(accessToken, companyId, `/credit-notes/${id}/download`);
+    } catch (error) {
+      if (!(error instanceof BokioApiError) || error.statusCode !== 404) throw error;
+    }
+  }
+  return client.getBytes(accessToken, companyId, `/invoices/${id}/download`);
 }
