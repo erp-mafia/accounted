@@ -19455,6 +19455,7 @@
     "hint": "Skanna koden med din bankapp. Kontrollera mottagare, belopp och datum i appen innan du godkänner betalningen.",
     "failed": "QR-koden gick inte att visa.",
     "reason_payee_held": "Fakturan anger bankuppgifter som inte är godkända. Granska dem på fakturan innan den betalas.",
+    "reason_attest_required": "Fakturan väntar på attest. QR-koden visas när den är attesterad.",
     "reason_payee_missing": "Leverantören saknar bankgiro och plusgiro. Lägg till det på leverantören så får du en QR-kod.",
     "reason_payee_invalid": "Leverantörens bankgiro eller plusgiro har fel kontrollsiffra. Rätta det på leverantören så får du en QR-kod.",
     "reason_payee_bank_account": "Leverantören har bara ett bankkonto. Bankappar betalar QR-koden till bankgiro eller plusgiro.",

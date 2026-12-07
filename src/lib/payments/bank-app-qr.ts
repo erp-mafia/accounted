@@ -21,7 +21,9 @@
  *     that a person rejected, hold every payment of it
  *     (lib/payments/payee-alerts.ts), and the payment file and Betala via
  *     banken refuse it; once nothing holds it, a bank payment pays the card
- *     where the two differ (lib/payments/orders/payee.ts);
+ *     where the two differ (lib/payments/orders/payee.ts). None either while
+ *     the company's attest policy holds the invoice back from payment
+ *     (paymentWaitsForAttest, the payment file's attest_required);
  *   - the skattekonto: Skatteverket's bankgiro 5050-1055 with the company's
  *     OCR number, the amount and the day the dialog shows, except a day the
  *     bank connection can only place late: a bank app still pays in time
@@ -50,6 +52,8 @@ export const BANK_APP_QR_PROBLEMS = [
   'not_sek',
   /** The invoice states bank details nobody has confirmed, or a person rejected: no payment until a person decides. */
   'payee_held',
+  /** The attest policy holds the invoice back from payment until it is attested (paymentWaitsForAttest). */
+  'attest_required',
   /** The supplier card has no bankgiro or plusgiro. */
   'payee_missing',
   /** The card's bankgiro or plusgiro has a wrong check digit. */
@@ -86,6 +90,7 @@ export type BankAppQr = ({ ok: true } & BankAppQrPayment) | { ok: false; reason:
 /** The problems a person can fix (on the supplier card or the invoice): said; the rest hide the code. */
 export const BANK_APP_QR_FIXABLE: ReadonlySet<BankAppQrProblem> = new Set([
   'payee_held',
+  'attest_required',
   'payee_missing',
   'payee_invalid',
   'payee_bank_account',
@@ -150,6 +155,12 @@ export interface SupplierInvoiceBankAppQrContext {
    * read and nothing holds it. A caller that could not read it offers no code.
    */
   payeeHold: PayeeHold | null
+  /**
+   * The attest policy holds the invoice back from payment (waits_for_attest
+   * on GET /api/supplier-invoices/:id: paymentWaitsForAttest, the payment
+   * file's attest_required). A caller that could not read it offers no code.
+   */
+  waitsForAttest: boolean
   /** YYYY-MM-DD in Stockholm. */
   today: string
 }
@@ -158,7 +169,7 @@ export interface SupplierInvoiceBankAppQrContext {
 export function supplierInvoiceBankAppQr(
   invoice: BankAppQrSupplierInvoice,
   supplier: BankAppQrSupplier | null | undefined,
-  { payeeHold, today }: SupplierInvoiceBankAppQrContext,
+  { payeeHold, waitsForAttest, today }: SupplierInvoiceBankAppQrContext,
 ): BankAppQr {
   // Never a second payment: a credit note, an invoice the supplier debits
   // itself, or one the person already entered at the bank by hand.
@@ -174,8 +185,11 @@ export function supplierInvoiceBankAppQr(
   const amount = roundOre(Number(invoice.remaining_amount ?? 0))
   if (!(amount > 0)) return { ok: false, reason: 'nothing_due' }
 
-  // The hold the payment file and Betala via banken refuse on
-  // (payee_unconfirmed, payee_rejected): the code waits for the same decision.
+  // The holds the payment file and Betala via banken refuse on: attest the
+  // policy still waits for (attest_required), and bank details nobody has
+  // decided on (payee_unconfirmed, payee_rejected). The code waits for the
+  // same decisions. Marking the invoice paid by hand is not held.
+  if (waitsForAttest) return { ok: false, reason: 'attest_required' }
   if (payeeHold) return { ok: false, reason: 'payee_held' }
   if (!supplier) return { ok: false, reason: 'payee_missing' }
   const card = resolveSupplierPayee(supplier)

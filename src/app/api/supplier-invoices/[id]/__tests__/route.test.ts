@@ -33,6 +33,13 @@ vi.mock('@/lib/supabase/server', async (importOriginal) => ({
   createServiceClient: () => service.supabase,
 }))
 
+// The attest hold (paymentWaitsForAttest through readAttestHold), read for an
+// unsettled invoice: its own reads are attest-hold's, not this route's.
+const readAttestHoldMock = vi.fn()
+vi.mock('@/lib/supplier-invoices/attest-hold', () => ({
+  readAttestHold: (...args: unknown[]) => readAttestHoldMock(...args),
+}))
+
 import { DELETE, GET } from '../route'
 
 describe('DELETE /api/supplier-invoices/[id]', () => {
@@ -363,6 +370,7 @@ describe('GET /api/supplier-invoices/[id]', () => {
     vi.clearAllMocks()
     reset()
     requireAuthMock.mockResolvedValue({ user: mockUser, supabase: mockSupabase, error: null })
+    readAttestHoldMock.mockResolvedValue(() => false)
   })
 
   function getRequest(id: string) {
@@ -446,5 +454,43 @@ describe('GET /api/supplier-invoices/[id]', () => {
     expect(status).toBe(200)
     expect(body.data.credited_original).toBeNull()
     expect(mockSupabase.from).toHaveBeenCalledTimes(1)
+  })
+
+  it('says whether the attest policy holds an unsettled invoice back from payment, read strictly', async () => {
+    // The payment file's attest_required (paymentWaitsForAttest): the page's
+    // bank-app code waits for the same attest.
+    enqueue({
+      data: { id: 'si-1', status: 'overdue', approved_at: null, is_credit_note: false, credited_invoice_id: null, items: [], payments: [] },
+      error: null,
+    })
+    readAttestHoldMock.mockResolvedValue((invoice: { approved_at: string | null }) => invoice.approved_at === null)
+
+    const { status, body } = await parseJsonResponse<{ data: { waits_for_attest: boolean | null } }>(await getRequest('si-1'))
+    expect(status).toBe(200)
+    expect(body.data.waits_for_attest).toBe(true)
+    expect(readAttestHoldMock).toHaveBeenCalledWith(mockSupabase, 'company-1', { strict: true })
+  })
+
+  it('answers null when the attest policy cannot be read, so the page offers no code', async () => {
+    enqueue({
+      data: { id: 'si-1', status: 'registered', approved_at: null, is_credit_note: false, credited_invoice_id: null, items: [], payments: [] },
+      error: null,
+    })
+    readAttestHoldMock.mockRejectedValue(new Error('attest policy read failed'))
+
+    const { status, body } = await parseJsonResponse<{ data: { waits_for_attest: boolean | null } }>(await getRequest('si-1'))
+    expect(status).toBe(200)
+    expect(body.data.waits_for_attest).toBeNull()
+  })
+
+  it('holds no settled invoice and reads no policy for it', async () => {
+    enqueue({
+      data: { id: 'si-1', status: 'paid', approved_at: null, is_credit_note: false, credited_invoice_id: null, items: [], payments: [] },
+      error: null,
+    })
+
+    const { body } = await parseJsonResponse<{ data: { waits_for_attest: boolean | null } }>(await getRequest('si-1'))
+    expect(body.data.waits_for_attest).toBe(false)
+    expect(readAttestHoldMock).not.toHaveBeenCalled()
   })
 })
