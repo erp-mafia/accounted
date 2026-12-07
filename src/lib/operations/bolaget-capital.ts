@@ -463,7 +463,7 @@ export const dividendsRecordFromLedger = defineOperation({
       'DIVIDEND_RECIPIENTS_MISMATCH: the amounts must add up to the payout to the öre.',
       'BOLAGET_DATES_INVALID: paid_on is in another year than the payout verifikat, or before it (KU31 reports the dividend in the payment day\'s year); decided_on is after paid_on.',
       'VALIDATION_ERROR: a recipient is listed twice (the same party, a name the aktiebok already means, or the same organisationsnummer).',
-      'DIVIDEND_ENTRY_TAKEN with details.register_dividend_unpaid: an unpaid dividend in the register has the amount; link the payout with gnubok_pay_dividend (journal_entry_id) instead.',
+      'DIVIDEND_ENTRY_TAKEN with details.register_dividend_unpaid: the payout pays a dividend in the register (its amount, alone or with other payouts after its decision, as a transfer to each holder) and KU31 reports it from there; one not yet marked paid links it with gnubok_pay_dividend (journal_entry_id).',
       'A recipient without a personnummer still blocks KU31 (KU31_PERSONNUMMER_MISSING): it is added in Accounted.',
       'A record made by mistake is withdrawn with gnubok_cancel_dividend; the verifikat stay.',
     ],
