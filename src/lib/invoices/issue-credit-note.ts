@@ -16,7 +16,7 @@ import type { OperationOutcome } from '@/lib/operations/types'
 import type { AccountingMethod, CreditNote, EntityType } from '@/types'
 import { equalOre } from '@/lib/money'
 import { issuedCreditsCoverInvoice, type CreditNoteAgainstInvoice } from '@/lib/bookkeeping/invoice-open-amount'
-import { ORIGINAL_STATUSES_A_CREDIT_SETTLES, settleOriginalAfterPartialCredit } from './settle-original-after-credit'
+import { ORIGINAL_STATUSES_A_CREDIT_SETTLES, settleOriginalAfterPartialCredit } from '@/lib/bookkeeping/settle-original-after-credit'
 
 export interface CreditNoteOriginalInvoice {
   id: string

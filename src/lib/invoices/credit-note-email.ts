@@ -98,7 +98,7 @@ export async function readCreditNoteEmailOriginal(
   const { data, error } = await supabase
     .from('invoices')
     .select(
-      'id, invoice_number, external_invoice_number, status, journal_entry_id, paid_at, paid_amount, total, remaining_amount, deduction_total, deduction_reclaimed_total, credit_notes:invoices!credited_invoice_id(status, creation_complete, total, deduction_total)',
+      'id, invoice_number, external_invoice_number, status, journal_entry_id, paid_at, paid_amount, total, remaining_amount, deduction_total, deduction_reclaimed_total, credit_notes:invoices!credited_invoice_id(status, creation_complete, total, deduction_total, paid_amount)',
     )
     .eq('id', originalId)
     .eq('company_id', companyId)

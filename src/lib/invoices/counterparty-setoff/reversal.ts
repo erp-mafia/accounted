@@ -17,7 +17,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { isIssuedCreditNote, type CreditNoteAgainstInvoice } from '@/lib/bookkeeping/invoice-open-amount'
 import { createLogger } from '@/lib/logger'
-import { settleOriginalAfterPartialCredit } from '../settle-original-after-credit'
+import { settleOriginalAfterPartialCredit } from '@/lib/bookkeeping/settle-original-after-credit'
 import { SetoffReversalRefusedError } from './errors'
 
 const log = createLogger('counterparty-setoff/reversal')
