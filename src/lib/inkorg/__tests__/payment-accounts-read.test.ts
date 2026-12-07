@@ -60,10 +60,25 @@ describe('readInkorgPaymentAccounts', () => {
     const { client, reads } = fakeSupabase({ card: 3 })
     const accounts = await readInkorgPaymentAccounts(client, 'co-1')
     expect(accounts.map((a) => a.id)).toEqual(['tank'])
-    expect(listForCompany).toHaveBeenCalledWith(client, 'co-1', { enabledOnly: true })
+    expect(listForCompany).toHaveBeenCalledWith(client, 'co-1')
     // The primary is never a candidate, so its rows are never read.
     expect(reads).toHaveLength(2)
     for (const read of reads) expect(read).toMatchObject({ table: 'transactions', company_id: 'co-1', limit: 1 })
+  })
+
+  it('counts a switched-off card\'s numbers: a number it shares with a card offered here picks neither', async () => {
+    const rows = [
+      account({ id: 'bank', is_primary: true }),
+      account({ id: 'card', name: 'Företagskort', ledger_account: '2890', kind: 'card', card_last4: ['5511', '7702'] }),
+      account({ id: 'old', name: 'Gamla kortet', ledger_account: '2891', kind: 'card', card_last4: ['5511'], enabled: false }),
+    ]
+    // As the service reads: enabledOnly leaves the switched-off card out.
+    listForCompany.mockImplementation(async (_client: unknown, _company: unknown, opts?: { enabledOnly?: boolean }) =>
+      rows.filter((r) => !opts?.enabledOnly || r.enabled),
+    )
+    const { client } = fakeSupabase({})
+    const accounts = await readInkorgPaymentAccounts(client, 'co-1')
+    expect(accounts.map((a) => [a.id, a.card_last4])).toEqual([['card', ['7702']]])
   })
 
   it('reads nothing more when the company has no candidate', async () => {

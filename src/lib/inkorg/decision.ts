@@ -266,13 +266,16 @@ function privatelyPaid(startable: InkorgStartable): DecisionAction {
  * Who paid a purchase no bank row was found for: the company account (its
  * row is picked), another payment account of the company when it has one,
  * and someone privately. That account leads when the card read off the
- * document, or off the receipt it came with, is one of its registered cards.
- * `rest` are the answers after these, the first of them the third answer
- * when no such account exists; what falls off the three is a quiet link.
+ * document, or off the receipt it came with, is one of its registered cards:
+ * the card the evidence line shows when it shows one, so the answer never
+ * names another card than the line beside it. `rest` are the answers after
+ * these, the first of them the third answer when no such account exists;
+ * what falls off the three is a quiet link.
  */
 function whoPaidAnswers(
   item: InkorgItem,
   companion: InkorgItem | null | undefined,
+  evidence: DecisionEvidence | null,
   startable: InkorgStartable,
   paymentAccounts: readonly InkorgPaymentAccount[],
   rest: readonly DecisionAction[],
@@ -281,7 +284,8 @@ function whoPaidAnswers(
   if (paymentAccounts.length === 0) {
     return { actions: ['match_purchase', privately, ...rest.slice(0, 1)], quietActions: rest.slice(1) }
   }
-  const card = item.extracted_data?.payment?.cardLast4 ?? companion?.extracted_data?.payment?.cardLast4 ?? null
+  const shown = evidence?.kind === 'paid_with' ? evidence.cardLast4 : null
+  const card = shown ?? item.extracted_data?.payment?.cardLast4 ?? companion?.extracted_data?.payment?.cardLast4 ?? null
   return {
     actions: paymentAccountOfCard(paymentAccounts, card)
       ? ['paid_from_account', 'match_purchase', privately]
@@ -557,10 +561,11 @@ export function focusDecision(
     // Paid, by the receipt it came with, and no bank row found for it: who
     // paid decides the booking, as for the receipt itself. The company's
     // account means picking the bank row; never "pay it" or "not paid yet".
+    const evidence = receiptEvidence(item, context.companion ?? null)
     return {
       question: 'who_paid',
-      evidence: receiptEvidence(item, context.companion ?? null),
-      ...whoPaidAnswers(item, context.companion, startable, paymentAccounts, ['not_underlag']),
+      evidence,
+      ...whoPaidAnswers(item, context.companion, evidence, startable, paymentAccounts, ['not_underlag']),
       editorEscape: true,
     }
   }
@@ -610,17 +615,19 @@ export function focusDecision(
   // never becomes one.
   const canRegister = startable.supplierInvoices && !item.pairing
   if (canRegister && kind !== 'receipt') {
+    const evidence = firstDecisionEvidence(item, kind, today)
     return {
       question: 'who_paid',
-      evidence: firstDecisionEvidence(item, kind, today),
-      ...whoPaidAnswers(item, context.companion, startable, paymentAccounts, ['register_invoice', 'not_underlag']),
+      evidence,
+      ...whoPaidAnswers(item, context.companion, evidence, startable, paymentAccounts, ['register_invoice', 'not_underlag']),
       editorEscape: true,
     }
   }
+  const evidence = firstDecisionEvidence(item, kind, today)
   return {
     question: 'who_paid',
-    evidence: firstDecisionEvidence(item, kind, today),
-    ...whoPaidAnswers(item, context.companion, startable, paymentAccounts, canRegister ? ['not_underlag', 'register_invoice'] : ['not_underlag']),
+    evidence,
+    ...whoPaidAnswers(item, context.companion, evidence, startable, paymentAccounts, canRegister ? ['not_underlag', 'register_invoice'] : ['not_underlag']),
     editorEscape: true,
   }
 }

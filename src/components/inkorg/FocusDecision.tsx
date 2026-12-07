@@ -515,7 +515,8 @@ export function FocusDecision({
         }
         if (lead) {
           return (
-            <Button key={action} variant={variant} className={width} onClick={() => payFrom(lead)}>
+            // data-ph-mask: the label carries the account's own name, user data in a replay.
+            <Button key={action} variant={variant} className={width} data-ph-mask="" onClick={() => payFrom(lead)}>
               {paymentAccountLabel(lead)}
             </Button>
           )

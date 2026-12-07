@@ -142,6 +142,24 @@ describe('focusDecision: paid with a card or another account without a bank feed
     expect(d.paymentAccount).toBe(CARD)
   })
 
+  it('names the card the evidence line shows when the invoice and its receipt read different cards', () => {
+    const OTHER: InkorgPaymentAccount = { id: 'other', name: 'Kort två', ledger_account: '2891', kind: 'card', card_last4: ['4400'] }
+    const invoice = makeItem({
+      id: 'invoice',
+      extracted_data: reading({ documentKind: 'supplier_invoice', invoice: { dueDate: '2026-10-30' }, payment: { method: 'card', cardLast4: '4400' } }),
+      pairing: { role: 'invoice', receipt_item_id: 'receipt', basis: 'invoice_number' },
+    })
+    const companion = makeItem({
+      id: 'receipt',
+      extracted_data: reading({ documentKind: 'receipt', payment: { method: 'card', cardLast4: '7702' } }),
+      pairing: { role: 'receipt', invoice_item_id: 'invoice', basis: 'invoice_number' },
+    })
+    const d = focusDecision(invoice, { companion, paymentAccounts: [CARD, OTHER] })
+    expect(d.evidence).toMatchObject({ kind: 'paid_with', cardLast4: '7702' })
+    expect(d.actions[0]).toBe('paid_from_account')
+    expect(d.paymentAccount).toBe(CARD)
+  })
+
   it('keeps "nobody yet" for a document not read as a receipt, as a quiet link beside the removal', () => {
     const d = focusDecision(makeItem({ extracted_data: reading({ totals: { total: 99 } }) }), { paymentAccounts: [TANK] })
     expect(d.actions).toEqual(['match_purchase', 'paid_from_account', 'expense'])
