@@ -829,7 +829,12 @@ async function writeCopyReading(
 ): Promise<unknown> {
   const update = supabase
     .from('document_attachments')
-    .update(reading)
+    .update({
+      extracted_data: reading.extracted_data,
+      extracted_at: reading.extracted_at,
+      extraction_model: reading.extraction_model,
+      model_reading: reading.model_reading,
+    })
     .eq('id', copyId)
     .eq('company_id', companyId)
   const { error } = await (onlyIfUnread ? update.is('extracted_data', null) : update.is('journal_entry_id', null))
