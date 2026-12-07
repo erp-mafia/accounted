@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Recurring invoices: the automatic send goes the customer's way (2026-12)
+
+- **Behaviour change: \`auto_send\` sends the way the invoice list would** (2026-12-07). A schedule with \`auto_send: true\` sent every invoice by email. It now sends each one the way a send from the invoice list takes: the customer's \`invoice_send_way\`, then the company's send order, as an e-invoice or to Kivra or Billo where the invoice can go that way, otherwise by email. When that way refuses before the invoice is issued (the customer has no mailbox there or is not on Peppol, the company's sending there is off or its included sends are used up), the invoice goes by email as before and \`last_run_warning\` says why. A schedule still needs a customer with an email address for \`auto_send\`. The API version date is unchanged.
+
 ### Reports: one dimension filter value, a second is refused (2026-12)
 
 - **Behaviour change: a second \`dim_no\`, or a second and different \`dim_code\`, answers \`400 VALIDATION_ERROR\`** (2026-12-07) on \`GET /reports/income-statement\`, \`GET /reports/general-ledger\` and \`GET /reports/monthly-breakdown\`, with \`details.fields\` \`["dim_no", "dim_code"]\`. These reports filter on one dimension value. **Before**, the first value was used and the rest dropped without a word, so a request for several values got the report for one. The same \`dim_code\` repeated still counts once. The API version date is unchanged.

@@ -606,7 +606,46 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/mark-sent', () => {
     expect(updates).toEqual([{ status: 'sent' }, { status: 'draft' }])
   })
 
-  it('fails closed when no open period takes the verifikat', async () => {
+  // No fiscal year covers the invoice date: the person's to fix (create the
+  // year, or change the date), answered as the :book step answers it, not as
+  // a 500. The draft is restored with its number.
+  it('fails closed with 400 INVOICE_BOOK_NO_FISCAL_PERIOD when no fiscal year covers the invoice date', async () => {
+    const { supabase, calls } = createTableMockSupabase({
+      company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+      invoices: [
+        { data: DRAFT_INVOICE, error: null },
+        { data: DRAFT_INVOICE, error: null },
+        { data: [{ id: INVOICE_ID }], error: null },
+        { data: [{ id: INVOICE_ID }], error: null },
+      ],
+      company_settings: {
+        data: { accounting_method: 'accrual', entity_type: 'enskild_firma', bankgiro: '123-4567', ...SELLER },
+        error: null,
+      },
+      fiscal_periods: { data: null, error: null },
+    })
+    mockServiceClient.mockReturnValue(supabase)
+    mockCreateJournalEntry.mockResolvedValueOnce(null)
+
+    const res = await markSent(
+      makeMarkSentRequest(
+        `https://x.test/api/v1/companies/${COMPANY_ID}/invoices/${INVOICE_ID}/mark-sent`,
+      ),
+      detailParams(COMPANY_ID, INVOICE_ID),
+    )
+
+    expect(res.status).toBe(400)
+    const body = await res.json()
+    expect(body.error.code).toBe('INVOICE_BOOK_NO_FISCAL_PERIOD')
+    expect(body.error.details).toEqual({ invoiceDate: '2026-05-12' })
+    expect(body.error.message).toContain('fakturadatumet 2026-05-12')
+    expect(body.error.message_en).toContain('the invoice date 2026-05-12')
+    expect(body.error.recovery_hint).toContain('gnubok_create_fiscal_period')
+    const updates = calls.filter((c) => c.table === 'invoices' && c.method === 'update').map((c) => c.args[0])
+    expect(updates).toEqual([{ status: 'sent' }, { status: 'draft' }])
+  })
+
+  it('answers PERIOD_LOCKED when the invoice date is in a closed year', async () => {
     mockServiceClient.mockReturnValue(
       createTableMockSupabase({
         company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
@@ -620,6 +659,7 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/mark-sent', () => {
           data: { accounting_method: 'accrual', entity_type: 'enskild_firma', bankgiro: '123-4567', ...SELLER },
           error: null,
         },
+        fiscal_periods: { data: { id: 'fp-2026', is_closed: true, locked_at: null }, error: null },
       }).supabase,
     )
     mockCreateJournalEntry.mockResolvedValueOnce(null)
@@ -631,10 +671,10 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/mark-sent', () => {
       detailParams(COMPANY_ID, INVOICE_ID),
     )
 
-    expect(res.status).toBe(500)
+    expect(res.status).toBe(400)
     const body = await res.json()
-    expect(body.error.code).toBe('INVOICE_MARK_SENT_BOOK_FAILED')
-    expect(body.error.details.reason).toMatch(/period/i)
+    expect(body.error.code).toBe('PERIOD_LOCKED')
+    expect(body.error.details).toEqual({ reason: 'period_is_closed', fiscal_period_id: 'fp-2026', invoice_date: '2026-05-12' })
   })
 
   it('books from the full row: ROT/RUT items reach the entry builder and periodised lines get their schedule', async () => {

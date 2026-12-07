@@ -561,6 +561,31 @@ function customerMissingResult(): ExecutorResult {
 }
 
 /**
+ * An invoice date no open fiscal year covers, as the issue step refuses it
+ * (INVOICE_BOOK_NO_FISCAL_PERIOD, or PERIOD_LOCKED for a closed year): its
+ * Swedish as the error, its details and English in data, so the app's
+ * Godkänn and v1 approve answer the sentence that names the date in both
+ * languages (commitRefusalAnswer) and the agent reads the date.
+ */
+function invoiceDateRefusalResult(refusal: {
+  errorCode: string
+  details?: Record<string, unknown>
+  messageSv?: string
+  messageEn?: string
+}): ExecutorResult {
+  const entry = getErrorEntry(refusal.errorCode)
+  return {
+    error: refusal.messageSv ?? entry?.message_sv ?? refusal.errorCode,
+    errorCode: refusal.errorCode,
+    status: entry?.httpStatus ?? 400,
+    data: {
+      ...(refusal.details ?? {}),
+      ...(refusal.messageSv && refusal.messageEn ? { message_en: refusal.messageEn } : {}),
+    },
+  }
+}
+
+/**
  * Executor for an operation from the registry: re-validates the staged input
  * at the commit boundary (a tampered pending_operations row must not reach
  * the books with fields the staging tool never accepted) and runs it for
@@ -2736,11 +2761,15 @@ async function commitSendInvoiceToMailbox(
   if (isBookkeepingError(outcome.bookingError)) throw outcome.bookingError
   const entry = getErrorEntry(outcome.code)
   const journalEntryId = outcome.details?.journal_entry_id
+  // A refusal with its own sentences (an invoice date no fiscal year covers
+  // names the date) keeps its English beside them, so the app's Godkänn and
+  // v1 approve answer both languages (commitRefusalAnswer).
+  const ownEnglish = outcome.messageSv && outcome.messageEn ? { message_en: outcome.messageEn } : null
   return {
     error: outcome.messageSv ?? entry?.message_sv ?? outcome.code,
     errorCode: outcome.code,
     status: entry?.httpStatus ?? 400,
-    ...(outcome.details ? { data: outcome.details } : {}),
+    ...(outcome.details || ownEnglish ? { data: { ...(outcome.details ?? {}), ...(ownEnglish ?? {}) } } : {}),
     ...(typeof journalEntryId === 'string' ? { partialPostedIds: { journal_entry_id: journalEntryId } } : {}),
   }
 }
@@ -3162,6 +3191,9 @@ async function commitSendInvoice(
     }
     // The engine's own refusal: the dispatcher maps it with its Swedish text.
     if (isBookkeepingError(issued.bookingError)) throw issued.bookingError
+    if (issued.errorCode === 'INVOICE_BOOK_NO_FISCAL_PERIOD' || issued.errorCode === 'PERIOD_LOCKED') {
+      return invoiceDateRefusalResult(issued)
+    }
     return {
       error: issued.reason ?? getErrorEntry(issued.errorCode)?.message_sv ?? 'Fakturan kunde inte bokföras.',
       errorCode: issued.errorCode,
@@ -3516,6 +3548,9 @@ async function commitMarkInvoiceSent(
           errorCode: issued.errorCode,
           status: getErrorEntry(issued.errorCode)?.httpStatus ?? 500,
         }
+      case 'INVOICE_BOOK_NO_FISCAL_PERIOD':
+      case 'PERIOD_LOCKED':
+        return invoiceDateRefusalResult(issued)
       default: {
         // A payee that can no longer be used, a repair-required link, and
         // the other registered refusals.

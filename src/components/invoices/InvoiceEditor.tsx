@@ -1587,33 +1587,42 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
 
   // Byte-identical to the previous "Lägg till rad" append defaults: the
   // DEFAULT VAT rate, never the widest permitted one (0% for a
-  // reverse-charge / export customer, 25% domestically).
+  // reverse-charge / export customer, 25% domestically). shouldFocus off:
+  // every caller places the caret itself, and react-hook-form's default would
+  // move it into the new row's description after render, so the next article
+  // typed after Enter landed in the row just added instead of the entry row.
   function appendProductRow(description: string) {
-    append({
-      line_type: 'product',
-      description,
-      quantity: 1,
-      unit: 'st',
-      unit_price: 0,
-      discount_percent: null,
-      vat_rate: vatRegistered ? vatRatePlan.defaultRate : 0,
-      article_id: null,
-      sales_order_item_id: null,
-      revenue_account: null,
-      deduction_type: null,
-      labor_hours: null,
-      work_type: null,
-      housing_designation: null,
-      apartment_number: null,
-      brf_org_number: null,
-      accrual_period_start: null,
-      accrual_period_end: null,
-      accrual_balance_account: null,
-      dimensions: null,
-    })
+    append(
+      {
+        line_type: 'product',
+        description,
+        quantity: 1,
+        unit: 'st',
+        unit_price: 0,
+        discount_percent: null,
+        vat_rate: vatRegistered ? vatRatePlan.defaultRate : 0,
+        article_id: null,
+        sales_order_item_id: null,
+        revenue_account: null,
+        deduction_type: null,
+        labor_hours: null,
+        work_type: null,
+        housing_designation: null,
+        apartment_number: null,
+        brf_org_number: null,
+        accrual_period_start: null,
+        accrual_period_end: null,
+        accrual_balance_account: null,
+        dimensions: null,
+      },
+      { shouldFocus: false },
+    )
   }
 
-  function commitEntryArticle(articleId: string) {
+  // focus 'entry' leaves the caret in the entry row for the next article;
+  // 'quantity' (Tab) puts it in the new row's Antal with the 1 selected. The
+  // input mounts on the next commit, hence the timeout.
+  function commitEntryArticle(articleId: string, focus: 'entry' | 'quantity' = 'entry') {
     const index = fields.length
     appendProductRow('')
     // applyArticle drives the exact same side effects as picking the article
@@ -1624,6 +1633,10 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     setEntryOpen(false)
     setEntryActiveIdx(-1)
     markRowSettled(index)
+    if (focus === 'quantity') {
+      window.setTimeout(() => setFocus(`items.${index}.quantity`, { shouldSelect: true }), 0)
+      return
+    }
     entryInputRef.current?.focus()
   }
 
@@ -1712,7 +1725,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // keyboard handlers and the "Lägg till rad" button so there is one rule for
   // what a commit means, whatever triggered it.
   function runEntryAction(action: EntryKeyAction, matches: ArticleOption[]) {
-    if (action.kind === 'article') commitEntryArticle(matches[action.index].id)
+    if (action.kind === 'article') commitEntryArticle(matches[action.index].id, action.focus)
     else if (action.kind === 'free_text') commitEntryFreeText(action.text)
   }
 

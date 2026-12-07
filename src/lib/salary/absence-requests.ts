@@ -7,8 +7,9 @@
  * calendar. Approving writes the days through upsertAbsenceRange
  * (./absence.ts), the same path the calendar uses, so the register locks,
  * late days and run invalidation all apply; a refusal there leaves the
- * request waiting. Rejecting keeps the row, with the decision. The employee
- * may withdraw a request while it waits.
+ * request waiting (being approved, when the claim took over a lapsed one:
+ * see decideAbsenceRequest). Rejecting keeps the row, with the decision.
+ * The employee may withdraw a request while it waits.
  *
  * The employee's side runs on the service client, pinned to the link
  * resolveEmploymentForUser found from the signed-in user id, and reads and
@@ -19,7 +20,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { packageStartRefusal } from '@/lib/modules/package-gate'
-import { expandDateRange, upsertAbsenceRange } from './absence'
+import { expandDateRange, listAbsenceDays, upsertAbsenceRange } from './absence'
 import type { AbsenceType } from './absence-types'
 import type { ResolvedEmployment } from './employee-logins'
 
@@ -199,6 +200,8 @@ interface DecidedRequest {
   note: string | null
   status: AbsenceRequestStatus
   decided_at: string | null
+  /** The claim took over a lapsed one, whose days may be registered: it is never released. */
+  took_over?: boolean
 }
 
 /** The registry code a refusal of decide_employee_absence_request names first in its message. */
@@ -248,6 +251,12 @@ async function decisionStep(
  * only then is the request approved. A calendar refusal (a run already read
  * the dates) releases the claim, so the request waits again and keeps no
  * days. Rejecting takes a pending request only and writes no days.
+ *
+ * A claim that took over a lapsed one is never released: the lapsed claim
+ * may have registered the days before its server stopped, or may still be
+ * writing them. On a refusal it approves when every day of the request is in
+ * the calendar, and otherwise leaves the request approving and answers the
+ * refusal.
  */
 export async function decideAbsenceRequest(
   supabase: SupabaseClient,
@@ -281,11 +290,21 @@ export async function decideAbsenceRequest(
     hoursPerDay: request.hours_per_day ?? undefined,
     notes: request.note,
   })
-  if (!written.ok) {
-    // No day was written (the upsert is one statement): the request waits
-    // again. Should the release itself fail, the claim lapses on its own.
+  let daysRegistered: number
+  if (written.ok) {
+    daysRegistered = written.data.count
+  } else if (!request.took_over) {
+    // This claim wrote no day (the upsert is one statement): the request
+    // waits again. Should the release itself fail, the claim lapses on its own.
     await decisionStep(service, { ...step, action: 'release', claimedAt: request.decided_at })
     return written
+  } else {
+    // A takeover: the lapsed claim's days may be in the calendar, so the
+    // request is never released. Approved when every day is there; otherwise
+    // it stays approving and the person sees the refusal.
+    const present = await registeredRequestDays(supabase, args.companyId, request)
+    if (present === null) return written
+    daysRegistered = present
   }
 
   const approved = await decisionStep(service, {
@@ -295,5 +314,29 @@ export async function decideAbsenceRequest(
     note: args.note,
   })
   if (!approved.ok) return approved
-  return { ok: true, data: { id: request.id, status: 'approved', days_registered: written.data.count } }
+  return { ok: true, data: { id: request.id, status: 'approved', days_registered: daysRegistered } }
+}
+
+/**
+ * How many days the request has in the calendar when every one of them is
+ * there (its type, on each weekday of its range, as upsertAbsenceRange
+ * writes them); null when any is missing or the read fails. Member's session.
+ */
+async function registeredRequestDays(
+  supabase: SupabaseClient,
+  companyId: string,
+  request: DecidedRequest,
+): Promise<number | null> {
+  const dates = expandDateRange(request.date_from, request.date_to)
+  if (!dates || dates.length === 0) return null
+  const listed = await listAbsenceDays(supabase, {
+    companyId,
+    employeeId: request.employee_id,
+    from: request.date_from,
+    to: request.date_to,
+    absenceType: request.absence_type,
+  })
+  if (!listed.ok) return null
+  const registered = new Set(listed.data.map((day) => day.absence_date))
+  return dates.every((date) => registered.has(date)) ? dates.length : null
 }

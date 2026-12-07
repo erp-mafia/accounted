@@ -467,7 +467,8 @@ describe('preparePaymentOrders', () => {
     expect(lines.map((l) => l.supplier_invoice_id)).toEqual(['a', 'b', 'c'])
     expect(lines[0]).toMatchObject({
       payee: { label: 'BG 5050-1055' },
-      reference: { type: 'message', value: 'F-a' },
+      // The reference that fails the OCR check is paid as the message, so it is the one the document states.
+      reference: { type: 'message', value: '4400112234' },
       document: {
         document_id: DOC,
         mime_type: 'application/pdf',
@@ -477,7 +478,7 @@ describe('preparePaymentOrders', () => {
         amount: 737.5,
         currency: 'SEK',
         due_date: '2026-10-20',
-        checks: { payee: 'differs', reference: 'differs' },
+        checks: { payee: 'differs', reference: 'same' },
       },
     })
     expect(lines[1]).toMatchObject({ document: { payee: 'BG 5050-1055', checks: { payee: 'same', reference: 'same' } } })

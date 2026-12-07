@@ -365,6 +365,29 @@ describe('POST /api/invoices/bulk-book', () => {
     expect(body.data.summary).toEqual({ total: 2, booked: 1, failed: 1 })
   })
 
+  it('fails a draft dated where no fiscal year exists per item with the sentence that names the date', async () => {
+    enqueue({ data: accrualSettings, error: null })
+    enqueue({ data: [makeDraft(UUID_1)], error: null })
+    const messageSv =
+      'Det finns inget räkenskapsår som täcker fakturadatumet 2027-01-07. Skapa räkenskapsåret under Inställningar → Bokföring → Räkenskapsår, eller ändra fakturadatumet.'
+    mockIssueAndBook.mockResolvedValueOnce({
+      ok: false,
+      errorCode: 'INVOICE_BOOK_NO_FISCAL_PERIOD',
+      details: { invoiceDate: '2027-01-07' },
+      messageSv,
+      messageEn: 'No fiscal year covers the invoice date 2027-01-07.',
+    })
+
+    const { status, body } = await parseJsonResponse<{
+      data: { results: Array<{ id: string; status: string; error_code?: string; error?: string }> }
+    }>(await bulkRequest([UUID_1]))
+
+    expect(status).toBe(200)
+    expect(body.data.results).toEqual([
+      { id: UUID_1, status: 'failed', error_code: 'INVOICE_BOOK_NO_FISCAL_PERIOD', error: messageSv },
+    ])
+  })
+
   // The active company is one per user, shared by every tab. The invoice
   // writes go through the session, whose policies admit only its active
   // company, so after a switch in another tab every invoice left fails.

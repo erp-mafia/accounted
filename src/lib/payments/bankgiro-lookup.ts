@@ -90,7 +90,7 @@ export interface CreditorLookupInput {
   type: GiroType
   /** The payment's OCR reference, when it has one: the creditor's OCR check runs on it. */
   ocr?: string | null
-  /** The payment's free reference (the invoice number) when it has no OCR. */
+  /** The payment's free reference, sent as a message, when it has no OCR. */
   invoiceRef?: string | null
 }
 

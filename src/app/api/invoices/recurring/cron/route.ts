@@ -331,6 +331,7 @@ export const GET = withCronContext('cron.recurring_invoices', async (_request, c
     const outcome = await runRecurringSchedule(supabase, schedule, {
       now,
       suppressAutoSend,
+      service: supabase,
       nextRunDate: computeNextRunDate(stockholmToday, schedule.day_of_month, schedule.interval_months),
       givenBackWarning: (reason) => retryWarning(todayStockholm, reason),
       log: itemCtx.log,
