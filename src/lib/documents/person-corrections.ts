@@ -26,6 +26,7 @@ export const PERSON_FIELDS_KEY = 'personFields'
  */
 export const PERSON_FIELD_PATHS = [
   'documentKind',
+  'sellerIsOwnCompany',
   'supplier.name',
   'supplier.orgNumber',
   'supplier.vatNumber',
@@ -62,16 +63,23 @@ export function personFieldPaths(reading: unknown): PersonFieldPath[] {
 
 /**
  * The paths a field correction writes: every key it names, a null (a cleared
- * field) included.
+ * field) included. Saying the seller is the company itself (ownSalesReading)
+ * writes the kind and empties the seller too, so those are the person's as well.
  */
 export function correctionPaths(body: {
   documentKind?: unknown
+  sellerIsOwnCompany?: unknown
   supplier?: Record<string, unknown>
   invoice?: Record<string, unknown>
   totals?: Record<string, unknown>
 }): PersonFieldPath[] {
   const named = new Set<string>()
   if (body.documentKind !== undefined) named.add('documentKind')
+  if (body.sellerIsOwnCompany !== undefined) named.add('sellerIsOwnCompany')
+  if (body.sellerIsOwnCompany === true) {
+    named.add('documentKind')
+    for (const path of PERSON_FIELD_PATHS) if (path.startsWith('supplier.')) named.add(path)
+  }
   for (const group of ['supplier', 'invoice', 'totals'] as const) {
     const fields = body[group]
     if (!isRecord(fields)) continue

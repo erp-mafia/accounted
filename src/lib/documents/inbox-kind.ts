@@ -83,6 +83,32 @@ export function isOwnIssuedInvoice(extracted: InboxKindSource['extracted_data'] 
   return !(typeof name === 'string' && name.trim() !== '')
 }
 
+/** A seller block with nothing in it: no name, no number, no giro or account to pay. */
+const NO_SELLER = {
+  name: null,
+  orgNumber: null,
+  vatNumber: null,
+  address: null,
+  bankgiro: null,
+  plusgiro: null,
+  iban: null,
+  bic: null,
+} as const
+
+/**
+ * The reading as the company's own sales document, the shape
+ * isOwnIssuedInvoice reads: not a purchase to any reader (documentKind
+ * 'other'), the seller the company itself, and an empty seller block, so
+ * nothing offers a supplier to create or a payee to pay. Written by the
+ * reader when it finds the company as the seller (stripOwnCompanyAsSupplier)
+ * and by a person who says so (mergeInboxItemFields, sellerIsOwnCompany).
+ */
+export function ownSalesReading<T extends object>(
+  data: T,
+): T & { documentKind: 'other'; sellerIsOwnCompany: true; supplier: { [K in keyof typeof NO_SELLER]: null } } {
+  return { ...data, documentKind: 'other', sellerIsOwnCompany: true, supplier: { ...NO_SELLER } }
+}
+
 /** The label key of an item's kind: the company's own invoice says so, everything else is its kind. */
 export function inboxKindLabelKey(
   kind: InboxDocumentKind | null,
