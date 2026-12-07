@@ -165,6 +165,47 @@ describe('inviteEmployeeLogin', () => {
     expect(mock.findCall('employee_logins', 'insert')).toBeUndefined()
     expect(mock.findCalls('employee_logins', 'is')).toContainEqual(['accepted_at', null])
   })
+
+  describe('two invites at once', () => {
+    const invite = () =>
+      inviteEmployeeLogin(client, { companyId: COMPANY_ID, employeeId: EMPLOYEE_ID, invitedBy: EMPLOYER_ID, now: NOW })
+
+    it('renews a waiting invite only while its last mail is older than the cooldown, in the write itself', async () => {
+      mock.enqueue({ data: employee })
+      mock.enqueue({ data: { id: LOGIN_ID, accepted_at: null } })
+      mock.enqueue({ data: { invite_sent_at: '2026-12-07T09:00:00Z' } })
+      mock.enqueue({ data: { id: LOGIN_ID } })
+      expect(await invite()).toMatchObject({ ok: true, data: { loginId: LOGIN_ID } })
+      expect(mock.findCalls('employee_logins', 'lte')).toEqual([['invite_sent_at', '2026-12-07T09:50:00.000Z']])
+    })
+
+    it('the renewal that finds the other one done changes nothing and answers the cooldown', async () => {
+      mock.enqueue({ data: employee })
+      mock.enqueue({ data: { id: LOGIN_ID, accepted_at: null } })
+      mock.enqueue({ data: { invite_sent_at: '2026-12-07T09:00:00Z' } }) // read before the other invite wrote
+      mock.enqueue({ data: null }) // the conditional update matches nothing
+      mock.enqueue({ data: { invite_sent_at: NOW.toISOString() } }) // the other invite's mail
+      expect(await invite()).toEqual({ ok: false, code: 'EMPLOYEE_LOGIN_INVITE_COOLDOWN' })
+    })
+
+    it('the first invite that loses the insert to the one-live-link index answers the cooldown', async () => {
+      mock.enqueue({ data: employee })
+      mock.enqueue({ data: null }) // no live link when read
+      mock.enqueue({ data: null }) // never invited before
+      mock.enqueue({ data: null, error: { code: '23505', message: 'duplicate key' } })
+      mock.enqueue({ data: { invite_sent_at: NOW.toISOString() } })
+      expect(await invite()).toEqual({ ok: false, code: 'EMPLOYEE_LOGIN_INVITE_COOLDOWN' })
+    })
+
+    it('a waiting invite accepted or revoked under the renewal still answers CONFLICT', async () => {
+      mock.enqueue({ data: employee })
+      mock.enqueue({ data: { id: LOGIN_ID, accepted_at: null } })
+      mock.enqueue({ data: { invite_sent_at: '2026-12-07T09:00:00Z' } })
+      mock.enqueue({ data: null })
+      mock.enqueue({ data: { invite_sent_at: '2026-12-07T09:00:00Z' } }) // no new mail since
+      expect(await invite()).toEqual({ ok: false, code: 'CONFLICT' })
+    })
+  })
 })
 
 describe('revokeEmployeeLogin', () => {

@@ -25,7 +25,8 @@ const REGISTER_REFUSALS = new Set(['SALARY_REGISTER_DATES_LOCKED_BY_RUN', 'SALAR
  * Approving claims the request, registers the days on the member's own
  * session (the calendar's write path: RLS, register locks and late days
  * apply) and only then approves; a refusal releases the claim and keeps no
- * days. Rejecting writes no days. See lib/salary/absence-requests.ts.
+ * days, except after taking over a lapsed claim, which is never released.
+ * Rejecting writes no days. See lib/salary/absence-requests.ts.
  */
 export const POST = withRouteContext<Params>(
   'salary.absence_requests.decide',
