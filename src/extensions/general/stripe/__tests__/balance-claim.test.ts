@@ -1,14 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('@/lib/cash-accounts/provider-balance-read', () => ({ claimProviderBalanceAccounts: vi.fn() }))
+vi.mock('@/lib/cash-accounts/provider-balance-read', () => ({
+  claimProviderBalanceAccounts: vi.fn(),
+  readFirstProviderAccount: vi.fn(),
+}))
 
-import { claimProviderBalanceAccounts } from '@/lib/cash-accounts/provider-balance-read'
+import { claimProviderBalanceAccounts, readFirstProviderAccount } from '@/lib/cash-accounts/provider-balance-read'
 import { claimAfterConnect, claimFirstAccountBalances } from '../lib/balance-claim'
 import { createTableMockSupabase } from '@/tests/helpers'
 
 beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(claimProviderBalanceAccounts).mockResolvedValue(1)
+  // No first account by the reader's rule: the earliest active one.
+  vi.mocked(readFirstProviderAccount).mockResolvedValue(null)
 })
 
 function active(...accounts: Array<string | null>) {
@@ -39,6 +44,15 @@ describe('claimFirstAccountBalances', () => {
     await claimFirstAccountBalances(supabase as never, 'company-1', 'acct_c')
     expect(claimProviderBalanceAccounts).toHaveBeenCalledWith(supabase, 'company-1', 'stripe', 'acct_a')
     expect(findCalls('stripe_connections', 'order')).toEqual([['connected_at', { ascending: true }]])
+  })
+
+  it('names them after the company\'s first account by the balance reader\'s rule, also one that left with its own balance', async () => {
+    // acct_a left with a balance that names it; acct_b is active, acct_a comes back: the old balances stay acct_a's.
+    vi.mocked(readFirstProviderAccount).mockResolvedValueOnce('acct_a')
+    const { supabase } = active('acct_b')
+    await claimFirstAccountBalances(supabase as never, 'company-1', 'acct_a')
+    expect(readFirstProviderAccount).toHaveBeenCalledWith(supabase, 'company-1', 'stripe')
+    expect(claimProviderBalanceAccounts).toHaveBeenCalledWith(supabase, 'company-1', 'stripe', 'acct_a')
   })
 
   it('after an activation, names them once two accounts are active, never for one', async () => {

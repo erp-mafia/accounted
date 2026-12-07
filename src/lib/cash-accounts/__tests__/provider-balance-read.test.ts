@@ -154,6 +154,30 @@ describe('ensureProviderBalanceAccount', () => {
     })
   })
 
+  it('keeps a further account off the balance that names none before the claim names it, and leaves it to the first', async () => {
+    // Two accounts connected at once: both active, the old balance not yet claimed.
+    const old = row({ id: 'old-sek', ledger_account: '1686', payment_provider: 'stripe' })
+    const both = { data: [{ stripe_account_id: 'acct_a', status: 'active' }, { stripe_account_id: 'acct_b', status: 'active' }] }
+    const further = createTableMockSupabase({
+      cash_accounts: [{ data: [old] }, { data: { id: 'cash-b' } }],
+      chart_of_accounts: { data: [] },
+      stripe_connections: both,
+    })
+    expect(await ensureProviderBalanceAccount(further.supabase as never, 'company-1', OWNER_B, 'SEK', log)).toEqual({
+      id: 'cash-b',
+      ledger: '1931',
+    })
+    expect(further.payloads('cash_accounts', 'insert')[0]).toMatchObject({ ledger_account: '1931', payment_provider_account: 'acct_b' })
+
+    // The first account still reads it after the further one has made its own.
+    const firstRun = createTableMockSupabase({ cash_accounts: { data: [old, B_SEK] }, stripe_connections: both })
+    expect(await ensureProviderBalanceAccount(firstRun.supabase as never, 'company-1', OWNER_A, 'SEK', log)).toEqual({
+      id: 'old-sek',
+      ledger: '1686',
+    })
+    expect(firstRun.payloads('cash_accounts', 'insert')).toEqual([])
+  })
+
   it('never makes a further account\'s kronor balance on a number the chart already names after it', async () => {
     // Such a number may carry history, and the feed reads a new balance as starting from nothing.
     const { supabase, payloads } = createTableMockSupabase({

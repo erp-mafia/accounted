@@ -93,6 +93,8 @@ export interface FeedConnectorPanelProps<C extends FeedPanelConnection, P extend
   syncNote?: (outcome: FeedSyncOutcome) => string | null
   /** Sees every sync answer and the connection it ran on (Shopify learns whether the store withholds addresses). */
   onSyncPayload?: (payload: P | null, connectionId: string) => void
+  /** Told when a sync or backfill request has ended, answered or failed (Stripe re-reads every card's balance account). */
+  onSyncSettled?: (connectionId: string) => void
 }
 
 const STATUS_VARIANT: Record<FeedPanelConnection['status'], 'secondary' | 'destructive' | 'warning' | null> = {
@@ -255,6 +257,7 @@ export function FeedConnectorPanel<C extends FeedPanelConnection, P extends Feed
       await loadStatus()
     } finally {
       setBusyId(null)
+      props.onSyncSettled?.(connectionId)
     }
   }
 
@@ -314,6 +317,7 @@ export function FeedConnectorPanel<C extends FeedPanelConnection, P extends Feed
     } finally {
       setBackfillingId(null)
       setBusyId(null)
+      props.onSyncSettled?.(connectionId)
     }
   }
 

@@ -41,22 +41,22 @@ async function hasProviderFeed(supabase: SupabaseClient, companyId: string, prov
 }
 
 /**
- * Whether `account` is the company's first connected provider account, or
- * the company has none: its kronor balance may start on 1686
- * (providerBalanceStartLedger). The first is the earliest connection that is
- * active, or whose account has a balance that names it (a disconnected
- * account's history stays on its numbers, 1686 included, also when its cash
- * account moved off 1686): a later account never becomes first by the first
- * one leaving. Throws when the read fails.
+ * The company's first connected provider account, null when it has none: the
+ * earliest connection that is active, or whose account has a balance that
+ * names it (a disconnected account's history stays on its numbers, 1686
+ * included, also when its cash account moved off 1686), so a later account
+ * never becomes first by the first one leaving. Its kronor balance is the one
+ * that may book on 1686, the balances that name none are its, and the claim
+ * names them after it (claimProviderBalanceAccounts). Throws when the read
+ * fails.
  */
-async function isFirstProviderAccount(
+async function firstProviderAccount(
   supabase: SupabaseClient,
   companyId: string,
   rows: readonly ProviderBalanceRow[],
   provider: PaymentProvider,
-  account: string,
-): Promise<boolean> {
-  if (provider !== 'stripe') return true
+): Promise<string | null> {
+  if (provider !== 'stripe') return null
   const named = new Set(rows
     .filter((row) => row.payment_provider === provider && row.payment_provider_account)
     .map((row) => row.payment_provider_account as string))
@@ -66,10 +66,77 @@ async function isFirstProviderAccount(
     .eq('company_id', companyId)
     .order('connected_at', { ascending: true })
   if (error) throw new Error(`stripe connections unreadable: ${error.message}`)
-  const firstAccount = ((data ?? []) as Array<{ stripe_account_id: string | null; status: string | null }>)
+  return ((data ?? []) as Array<{ stripe_account_id: string | null; status: string | null }>)
     .find((row) => !!row.stripe_account_id && (row.status === 'active' || named.has(row.stripe_account_id)))
-    ?.stripe_account_id
-  return !firstAccount || firstAccount === account
+    ?.stripe_account_id ?? null
+}
+
+/**
+ * Whether `account` is the company's first connected provider account
+ * (firstProviderAccount), or the company has none: its kronor balance may
+ * start on 1686 (providerBalanceStartLedger). Throws when the read fails.
+ */
+async function isFirstProviderAccount(
+  supabase: SupabaseClient,
+  companyId: string,
+  rows: readonly ProviderBalanceRow[],
+  provider: PaymentProvider,
+  account: string,
+): Promise<boolean> {
+  const first = await firstProviderAccount(supabase, companyId, rows, provider)
+  return !first || first === account
+}
+
+/** The company's first connected provider account (firstProviderAccount), read. Throws when a read fails. */
+export async function readFirstProviderAccount(
+  supabase: SupabaseClient,
+  companyId: string,
+  provider: PaymentProvider,
+): Promise<string | null> {
+  return firstProviderAccount(supabase, companyId, await readProviderBalanceRows(supabase, companyId), provider)
+}
+
+/**
+ * Whether a balance may book on 1686: the company's first connected
+ * provider account's alone, since 1686 may carry its history and a further
+ * account's balance read from it would start from another account's money.
+ * The balance is the cash account `id`, else the one `account` would make
+ * (without either: the balance that names none, the first's). A cash account
+ * that names none is the first's too. Throws when a read fails.
+ */
+export async function mayBookOnDefaultLedger(
+  supabase: SupabaseClient,
+  companyId: string,
+  provider: PaymentProvider,
+  balance: { id?: string | null; account?: string | null },
+): Promise<boolean> {
+  const rows = await readProviderBalanceRows(supabase, companyId)
+  const owner = balance.id
+    ? rows.find((row) => row.id === balance.id)?.payment_provider_account ?? null
+    : balance.account ?? null
+  return !owner || isFirstProviderAccount(supabase, companyId, rows, provider, owner)
+}
+
+/**
+ * Whether `account` may read a balance that names no account as its own
+ * (provider-balance.ts stampsOf): only the company's first connected account
+ * (isFirstProviderAccount), whose balances those are, also while two accounts
+ * connected at once wait for the claim to name them
+ * (claimProviderBalanceAccounts). Undefined where it decides nothing: no
+ * `account`, or no balance that names none. Throws when the read fails.
+ */
+async function readsUnnamed(
+  supabase: SupabaseClient,
+  companyId: string,
+  rows: readonly ProviderBalanceRow[],
+  provider: PaymentProvider,
+  account: string | null | undefined,
+): Promise<boolean | undefined> {
+  if (!account) return undefined
+  const unnamed = rows.some((row) => !row.bank_connection_id && (row.payment_provider === provider
+    ? !row.payment_provider_account
+    : !row.payment_provider && row.ledger_account === PROVIDER_BALANCE_DEFAULT_LEDGER))
+  return unnamed ? isFirstProviderAccount(supabase, companyId, rows, provider, account) : undefined
 }
 
 /**
@@ -130,15 +197,22 @@ export async function readProviderBalanceAccount(
   return ownBalanceOf(supabase, companyId, provider, await readProviderBalanceRows(supabase, companyId), account)
 }
 
-/** The rule's answer for the provider's own currency, confirmed against its feed when unmarked. */
+/**
+ * The rule's answer for the provider's own currency, confirmed against its
+ * feed when unmarked. `first` as readsUnnamed answers it, read here when not
+ * given.
+ */
 async function ownBalanceOf(
   supabase: SupabaseClient,
   companyId: string,
   provider: PaymentProvider,
   rows: readonly ProviderBalanceRow[],
   account?: string | null,
+  first?: boolean,
 ): Promise<ProviderBalanceRow | null> {
-  const found = providerBalanceAccount(rows, provider, undefined, account)
+  const found = providerBalanceAccount(
+    rows, provider, undefined, account, first ?? (await readsUnnamed(supabase, companyId, rows, provider, account)),
+  )
   if (!found || found.payment_provider === provider) return found
   return (await hasProviderFeed(supabase, companyId, provider)) ? found : null
 }
@@ -219,9 +293,10 @@ export async function providerBalanceLedgers(
   account?: string | null,
 ): Promise<string[]> {
   const rows = await readProviderBalanceRows(supabase, companyId)
-  const own = (await ownBalanceOf(supabase, companyId, provider, rows, account))?.ledger_account
+  const first = await readsUnnamed(supabase, companyId, rows, provider, account)
+  const own = (await ownBalanceOf(supabase, companyId, provider, rows, account, first))?.ledger_account
     ?? (await startLedgerOf(supabase, companyId, rows, provider, account))
-  const others = providerCurrencyBalanceAccounts(rows, provider, account).map((row) => row.ledger_account)
+  const others = providerCurrencyBalanceAccounts(rows, provider, account, first).map((row) => row.ledger_account)
   return [...(own ? [own] : []), ...others.filter((ledger) => ledger !== own)]
 }
 
@@ -367,9 +442,10 @@ export async function ensureProviderBalanceAccount(
   const { provider, account } = owner
   const rows = await readProviderBalanceRows(supabase, companyId)
   const own = currencyKey(currency) === PROVIDER_BALANCE_ACCOUNT[provider].currency
+  const first = await readsUnnamed(supabase, companyId, rows, provider, account)
   const existing = own
-    ? await ownBalanceOf(supabase, companyId, provider, rows, account)
-    : providerBalanceAccount(rows, provider, currency, account)
+    ? await ownBalanceOf(supabase, companyId, provider, rows, account, first)
+    : providerBalanceAccount(rows, provider, currency, account, first)
   if (existing) return { id: existing.id, ledger: existing.ledger_account }
 
   const { ledger, named, name } = await placeProviderBalance(supabase, companyId, rows, owner, currency)
@@ -410,7 +486,7 @@ export async function ensureProviderBalanceAccount(
   if (insertError || !created) {
     if (insertError?.code === '23505') {
       // Another run made it first, or took the number: the account is read again.
-      const winner = providerBalanceAccount(await readProviderBalanceRows(supabase, companyId), provider, currency, account)
+      const winner = providerBalanceAccount(await readProviderBalanceRows(supabase, companyId), provider, currency, account, first)
       if (winner) return { id: winner.id, ledger: winner.ledger_account }
     }
     throw new Error(`${provider} balance account in ${currencyKey(currency)} not created: ${insertError?.message ?? 'no row'}`)

@@ -83,6 +83,7 @@ describe('GET /balance-account', () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: [FIRST] })
     enqueue({ data: [{ id: 'cash-stripe', ledger_account: '1943', bank_connection_id: null, payment_provider: 'stripe' }] })
+    enqueue({ data: [{ ...FIRST, status: 'active' }] }) // the connections: a balance that names none is the first account's
     enqueue({ data: { account_name: 'Stripe' } })
     const res = await route('GET').handler(get(), context(supabase))
     expect((await res.json()).data).toEqual({ cash_account_id: 'cash-stripe', ledger_account: '1943', account_name: 'Stripe' })

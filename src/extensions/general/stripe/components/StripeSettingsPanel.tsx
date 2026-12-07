@@ -35,9 +35,10 @@ function linksConnectionId(connections: readonly ConnectionInfo[]): string | nul
 
 /**
  * Changes when any card's balance number may have moved: a sync or backfill
- * on any account (its cursor), or a change on any card. Further accounts
- * take free numbers in turn, so one account's first sync can take the
- * number another card planned.
+ * on any account (its cursor, and every request that ended, also one that
+ * failed after its balance account was made), or a change on any card.
+ * Further accounts take free numbers in turn, so one account's first sync can
+ * take the number another card planned.
  */
 function balanceRefreshKey(connections: readonly ConnectionInfo[], changes: number): string {
   return `${changes}:${connections.map((c) => c.last_balance_txn_synced_at ?? '').join(',')}`
@@ -57,7 +58,8 @@ export default function StripeSettingsPanel() {
   const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
   const [connecting, setConnecting] = useState(false)
-  // Bumped after a balance-account change on any card (balanceRefreshKey).
+  // Bumped after a balance-account change on any card and after every sync or
+  // backfill request (balanceRefreshKey).
   const [balanceChanges, setBalanceChanges] = useState(0)
 
   return (
@@ -69,6 +71,7 @@ export default function StripeSettingsPanel() {
       syncTimeoutMs={STRIPE_SYNC_TIMEOUT_MS}
       maxBackfillYears={MAX_BACKFILL_YEARS}
       summarize={syncSummary}
+      onSyncSettled={() => setBalanceChanges((n) => n + 1)}
       multiple
       identity={(c) => ({
         name: c.display_name || c.stripe_account_id || t('unnamed_account'),

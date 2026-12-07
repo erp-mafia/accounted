@@ -41,9 +41,10 @@ import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/accou
  * the feed makes names its Stripe account (payment_provider_account). One
  * made before names none: it is the company's one account's, and the
  * connection of a second account names it after the first before the second
- * is active (claimProviderBalanceAccounts), and an account never reads one
- * that names none while another account has one that names it, so an unnamed
- * one never belongs to two accounts. The company's first connected account
+ * is active (claimProviderBalanceAccounts). Until then only the company's
+ * first connected account reads one that names none as its own, so an
+ * unnamed one never belongs to two accounts, also when two accounts were
+ * connected at once and the claim has not run yet. The company's first connected account
  * keeps 1686 for its kronor balance; a further account's goes on a free-use
  * bank account, so it never starts on a number that carries the first
  * account's history, and its accounts carry its name.
@@ -97,12 +98,20 @@ const stampOf = (row: ProviderBalanceRow): string | null => row.payment_provider
 
 /**
  * The stamps a marked row may carry to be `account`'s balance: the account's
- * own, and none (made while the company had one account) unless another
- * account has a balance that names it: then the company has several, and one
- * that names none is no account's to take.
+ * own, and none (made while the company had one account) for the company's
+ * first connected account alone (`first`, read from its connections:
+ * provider-balance-read.ts), whose balances those are. Without `first`, none
+ * unless another account has a balance that names it: then the company has
+ * several, and one that names none is not this account's to take.
  */
-function stampsOf(rows: readonly ProviderBalanceRow[], provider: PaymentProvider, account: string | null | undefined): Array<string | null> {
+function stampsOf(
+  rows: readonly ProviderBalanceRow[],
+  provider: PaymentProvider,
+  account: string | null | undefined,
+  first?: boolean,
+): Array<string | null> {
   if (!account) return [null]
+  if (first !== undefined) return first ? [account, null] : [account]
   return hasOtherProviderAccountBalance(rows, provider, account) ? [account] : [account, null]
 }
 
@@ -114,8 +123,9 @@ function stampsOf(rows: readonly ProviderBalanceRow[], provider: PaymentProvider
  * the company had one account), else, for the default currency only, the
  * unmarked one on 1686 that no bank connection holds (where the feed created
  * it: the reader confirms the company has the provider's feed before it takes
- * that one). The last two only while no other account has a balance that
- * names it (stampsOf). Without `account`, only a balance that names none. Never an
+ * that one). The last two only for the company's first account (`first`), or
+ * without it while no other account has a balance that names it (stampsOf).
+ * Without `account`, only a balance that names none. Never an
  * account a bank connection holds (the database refuses such a mark too).
  * Null when there is none yet: the feed creates it when its first row in that
  * currency arrives.
@@ -125,9 +135,10 @@ export function providerBalanceAccount<R extends ProviderBalanceRow>(
   provider: PaymentProvider,
   currency: string = PROVIDER_BALANCE_ACCOUNT[provider].currency,
   account?: string | null,
+  first?: boolean,
 ): R | null {
   const wanted = currencyKey(currency)
-  const stamps = stampsOf(rows, provider, account)
+  const stamps = stampsOf(rows, provider, account, first)
   const markedFor = (stamp: string | null) => rows.find(
     (row) => row.payment_provider === provider && !row.bank_connection_id && currencyKey(row.currency) === wanted
       && stampOf(row) === stamp,
@@ -140,19 +151,23 @@ export function providerBalanceAccount<R extends ProviderBalanceRow>(
 
 /**
  * The provider account's balances in other currencies than its own: each
- * marked account that names it, or names none (stampsOf), in any order.
+ * marked account that names it, or names none (stampsOf) in a currency it
+ * has no balance of its own in, in any order.
  */
 export function providerCurrencyBalanceAccounts<R extends ProviderBalanceRow>(
   rows: readonly R[],
   provider: PaymentProvider,
   account?: string | null,
+  first?: boolean,
 ): R[] {
   const own = PROVIDER_BALANCE_ACCOUNT[provider].currency
-  const stamps = stampsOf(rows, provider, account)
-  return rows.filter(
+  const stamps = stampsOf(rows, provider, account, first)
+  const found = rows.filter(
     (row) => row.payment_provider === provider && !row.bank_connection_id && currencyKey(row.currency) !== own
       && stamps.includes(stampOf(row)),
   )
+  const named = new Set(found.filter((row) => stampOf(row) === (account ?? null)).map((row) => currencyKey(row.currency)))
+  return found.filter((row) => stampOf(row) === (account ?? null) || !named.has(currencyKey(row.currency)))
 }
 
 /**

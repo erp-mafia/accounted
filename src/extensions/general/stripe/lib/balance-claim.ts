@@ -3,14 +3,17 @@ import type { CoreEvent } from '@/lib/events/types'
 import type { ExtensionContext } from '@/lib/extensions/types'
 import { createLogger } from '@/lib/logger'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
-import { claimProviderBalanceAccounts } from '@/lib/cash-accounts/provider-balance-read'
+import { claimProviderBalanceAccounts, readFirstProviderAccount } from '@/lib/cash-accounts/provider-balance-read'
 
 const log = createLogger('ext:stripe:balance-claim')
 
 /**
  * The balance accounts made while the company had one Stripe account name
  * none (lib/cash-accounts/provider-balance.ts). As soon as two accounts are
- * active, those are named after the earliest connected one
+ * active, those are named after the company's first connected account, by
+ * the rule the balance reader uses (readFirstProviderAccount: the earliest
+ * that is active or has a balance that names it, so an account that left
+ * keeps its history; the earliest active one when none qualifies)
  * (claimProviderBalanceAccounts), so no other account ever reads them as its
  * own and each makes its own instead.
  *
@@ -44,14 +47,18 @@ export async function claimFirstAccountBalances(
       .filter((account): account is string => !!account && account !== joining),
   )]
   if (active.length === 0 || (!joining && active.length < 2)) return
-  await claimProviderBalanceAccounts(supabase, companyId, 'stripe', active[0])
+  const first = (await readFirstProviderAccount(supabase, companyId, 'stripe')) ?? active[0]
+  await claimProviderBalanceAccounts(supabase, companyId, 'stripe', first)
 }
 
 /**
  * stripe.connected handler: the claim after an activation
  * (claimFirstAccountBalances without `joining`). Best effort: a failure is
- * logged; the claim before the activation is the one that holds for a
- * connection made while no other was being made.
+ * logged. Until a claim names them, only the company's first connected
+ * account reads the balances that name none (provider-balance-read.ts
+ * readsUnnamed), so a sync that runs before it, or a claim that failed,
+ * never puts a further account's rows on them; the next connection's claim
+ * names them.
  */
 export async function claimAfterConnect(
   payload: Extract<CoreEvent, { type: 'stripe.connected' }>['payload'],

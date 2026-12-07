@@ -141,6 +141,21 @@ describe('several provider accounts in one company', () => {
     expect(providerBalanceAccount([A_SEK, leftover], 'stripe', undefined, 'acct_a')?.id).toBe('a-sek')
   })
 
+  it('gives a balance that names no account to the company\'s first account alone, when the caller knows which is first', () => {
+    // Two accounts connected at once, before the claim named the old balances.
+    const leftover = row({ id: 'leftover', ledger_account: '1943', payment_provider: 'stripe' })
+    const leftoverUsd = row({ id: 'leftover-usd', ledger_account: '1936', payment_provider: 'stripe', currency: 'USD' })
+    expect(providerBalanceAccount([leftover], 'stripe', undefined, 'acct_b', false)).toBeNull()
+    expect(providerBalanceAccount([UNMARKED_1686], 'stripe', undefined, 'acct_b', false)).toBeNull()
+    expect(providerCurrencyBalanceAccounts([leftoverUsd], 'stripe', 'acct_b', false)).toEqual([])
+    // The first keeps them, also once the further account has made its own.
+    expect(providerBalanceAccount([leftover, B_SEK], 'stripe', undefined, 'acct_a', true)?.id).toBe('leftover')
+    expect(providerCurrencyBalanceAccounts([leftoverUsd, B_SEK], 'stripe', 'acct_a', true).map((r) => r.id)).toEqual(['leftover-usd'])
+    // Its own balance in a currency comes before one that names none.
+    expect(providerBalanceAccount([leftover, A_SEK], 'stripe', undefined, 'acct_a', true)?.id).toBe('a-sek')
+    expect(providerCurrencyBalanceAccounts([leftoverUsd, A_USD], 'stripe', 'acct_a', true).map((r) => r.id)).toEqual(['a-usd'])
+  })
+
   it('knows another account has a balance only from a balance that names it', () => {
     expect(hasOtherProviderAccountBalance([A_SEK], 'stripe', 'acct_b')).toBe(true)
     expect(hasOtherProviderAccountBalance([A_SEK], 'stripe', 'acct_a')).toBe(false)

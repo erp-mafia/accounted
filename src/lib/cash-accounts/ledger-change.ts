@@ -70,6 +70,7 @@ import {
   assertProviderBalanceOwner,
   ensureProviderBalanceAccount,
   isProviderOwnBalanceAccount,
+  mayBookOnDefaultLedger,
   readOrPlanProviderBalance,
   readProviderBalanceAccount,
 } from '@/lib/cash-accounts/provider-balance-read'
@@ -485,8 +486,9 @@ type NamedCashRow = CashRow & { name: string | null }
  * found by its own number and never moves. The one clearing account that
  * moves is a payment provider's balance (`balanceOf`, the Stripe balance):
  * between 1686 and the bank accounts, marked with its provider in the same
- * UPDATE so its feed follows it (lib/cash-accounts/provider-balance.ts).
- * Feed rows the books hold on the old number keep any account from moving,
+ * UPDATE so its feed follows it (lib/cash-accounts/provider-balance.ts);
+ * onto 1686 only the company's first Stripe account's (`owner` names the
+ * provider account of a balance not made yet). Feed rows the books hold on the old number keep any account from moving,
  * also a Stripe balance in another currency, which moves as a bank account.
  * A number any other row holds is taken; nothing is merged. The UPDATE carries
  * what was read, so an account a bank connection took over meanwhile, or one
@@ -496,7 +498,7 @@ async function changeUnconnectedAccountLedger(
   ctx: OperationContext,
   account: NamedCashRow,
   toLedger: string,
-  options: { dryRun?: boolean; balanceOf?: PaymentProvider },
+  options: { dryRun?: boolean; balanceOf?: PaymentProvider; owner?: string | null },
 ): Promise<OperationOutcome<CashAccountLedgerChangeView>> {
   const { balanceOf } = options
   if (balanceOf) {
@@ -507,6 +509,23 @@ async function changeUnconnectedAccountLedger(
         messageSv: 'Stripe-saldot kan bokföras på 1686 eller på ett bankkonto i 1920-1999.',
         messageEn: 'The Stripe balance can be booked on 1686 or on a bank account in 1920-1999.',
         details: { field: 'ledger_account', reason: 'not_a_provider_balance_account' },
+      }
+    }
+    if (toLedger === PROVIDER_BALANCE_DEFAULT_LEDGER && account.ledger_account !== toLedger) {
+      let first: boolean
+      try {
+        first = await mayBookOnDefaultLedger(ctx.supabase, ctx.companyId, balanceOf, { id: account.id || null, account: options.owner })
+      } catch (readError) {
+        return saveFailure(readError)
+      }
+      if (!first) {
+        return {
+          ok: false,
+          code: 'VALIDATION_ERROR',
+          messageSv: '1686 är saldokontot för företagets första Stripe-konto. Välj ett bankkonto i 1920-1999 för det här Stripe-kontots saldo.',
+          messageEn: '1686 is the balance account of the company\'s first Stripe account. Choose a bank account in 1920-1999 for this Stripe account\'s balance.',
+          details: { field: 'ledger_account', reason: 'provider_balance_default_ledger_taken' },
+        }
       }
     }
   } else if (!isBankCashAccount(account) || !isBankCashAccount({ ledger_account: toLedger })) {
@@ -767,14 +786,17 @@ export async function changeProviderBalanceLedger(
     currency,
   }
   // The rules and the counts without writing, also before a real change.
-  const preview = await changeUnconnectedAccountLedger(ctx, unborn, toLedger, { dryRun: true, balanceOf: provider })
+  const preview = await changeUnconnectedAccountLedger(ctx, unborn, toLedger, {
+    dryRun: true, balanceOf: provider, owner: owner?.account ?? null,
+  })
   if (!preview.ok || options.dryRun) return preview
-  // 1686 is the first account's by the rule, so keeping it stores nothing. A
-  // further account's planned free number is held by nothing until its
-  // account exists: confirming it makes the account now, so a later balance
-  // cannot take the number before the first sync.
+  // A planned number (1686 for the company's first Stripe account, a free one
+  // for a further account) is held by nothing until the account exists:
+  // confirming it makes the account now, so another account's balance cannot
+  // move onto the number before the first sync. Without `owner` the balance
+  // that names none keeps 1686 as it always has, storing nothing.
   const kept = { ok: true as const, data: { connection_id: null, moves: [] } }
-  if (toLedger === startLedger && (!owner || startLedger === PROVIDER_BALANCE_DEFAULT_LEDGER)) return kept
+  if (!owner && toLedger === startLedger) return kept
   let created: { id: string; ledger: string }
   try {
     if (owner) {

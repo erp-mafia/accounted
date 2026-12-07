@@ -479,6 +479,7 @@ describe('stripe POST /backfill', () => {
     const service = serviceReturning(
       { data: [ACTIVE] }, // the connection
       { data: [{ id: 'cash-stripe', ledger_account: '1943', bank_connection_id: null, payment_provider: 'stripe' }] },
+      { data: [ACTIVE] }, // the connections: a balance that names none is the first account's
       { data: null }, // no SIE migration
       { data: [{ id: 'je-20', entry_date: '2026-10-20' }] }, // a hand-entered voucher from the 17th on
       { data: [{ id: 'line-1', journal_entry_id: 'je-20', account_number: '1943' }] }, // its 1943 leg

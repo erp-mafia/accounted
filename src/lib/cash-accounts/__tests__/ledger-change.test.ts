@@ -919,6 +919,17 @@ describe('changeProviderBalanceLedger', () => {
     expect(updates()).toEqual([])
   })
 
+  it('makes the first Stripe account\'s balance on 1686 when 1686 is confirmed, so no further balance moves onto it first', async () => {
+    const { ctx, updates } = setupUnborn()
+    await expect(changeProviderBalanceLedger(ctx, 'stripe', '1686', { owner: { account: 'acct_a', label: 'Butik A' } }))
+      .resolves.toEqual({ ok: true, data: { connection_id: null, moves: [] } })
+    expect(ensureManualCashAccount).toHaveBeenCalledWith(ctx.supabase, COMPANY, '1686', 'SEK', 'Stripe-saldo', {
+      payment_provider: 'stripe',
+      payment_provider_account: 'acct_a',
+    }, expect.any(Function))
+    expect(updates()).toEqual([])
+  })
+
   it('moves an account the feed has created through the account\'s own door', async () => {
     const mock = setup({ accounts: [], cash: [] })
     mock.setTable('stripe_connections', { data: [{ id: 'stripe-conn' }] })
@@ -1014,6 +1025,39 @@ describe('changeProviderBalanceLedger', () => {
         details: { reason: 'no_free_provider_balance_account' },
       })
       expect(inserts()).toEqual([])
+    })
+
+    it('keeps a further account\'s balance off 1686, also while the first account has no balance yet', async () => {
+      // 1686 is free, but it is the first account's: a further balance read from it would start from another account's money.
+      const refused = { ok: false, code: 'VALIDATION_ERROR', details: { reason: 'provider_balance_default_ledger_taken' } }
+      const bothActive = {
+        data: [
+          { id: 'conn-a', stripe_account_id: 'acct_a', status: 'active' },
+          { id: 'conn-b', stripe_account_id: 'acct_b', status: 'active' },
+        ],
+      }
+      const withBalance = (cash: unknown[]) => {
+        const mock = setup({ accounts: [], cash: [] })
+        mock.setTable('stripe_connections', bothActive)
+        mock.setTable('chart_of_accounts', { data: [] })
+        mock.setTable('cash_accounts', (chain) => (chain.some((c) => c.method === 'maybeSingle') ? { data: null } : { data: cash }))
+        return mock
+      }
+
+      // Its balance exists on a free bank account.
+      const made = withBalance([further])
+      await expect(changeProviderBalanceLedger(made.ctx, 'stripe', '1686', { owner: OWNER })).resolves.toMatchObject(refused)
+      expect(made.findCalls('cash_accounts', 'update')).toEqual([])
+
+      // Not made yet: refused on the preview, and nothing is made.
+      const unborn = withBalance([])
+      await expect(changeProviderBalanceLedger(unborn.ctx, 'stripe', '1686', { owner: OWNER })).resolves.toMatchObject(refused)
+      expect(unborn.findCalls('cash_accounts', 'insert')).toEqual([])
+
+      // The first account's own balance still moves onto 1686.
+      const firstMoved = withBalance([{ ...first, ledger_account: '1940' }])
+      await expect(changeProviderBalanceLedger(firstMoved.ctx, 'stripe', '1686', { owner: { account: 'acct_a', label: 'Butik A' } }))
+        .resolves.toMatchObject({ ok: true, data: { moves: [{ cash_account_id: 'cash-a', from_ledger: '1940', to_ledger: '1686' }] } })
     })
   })
 })
