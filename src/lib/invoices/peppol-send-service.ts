@@ -48,6 +48,7 @@ import {
   restoreUnbookedDraft,
   type MarkSentAndBookResult,
 } from '@/lib/invoices/issue-and-book-invoice'
+import { noFiscalYearMessages } from '@/lib/invoices/no-fiscal-year-messages'
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { hasRequiredInvoicePaymentAccount } from '@/lib/cash-accounts/invoice-payment-accounts'
 import { snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
@@ -581,8 +582,13 @@ async function submitStagedDocument(args: {
         ? await stagePeppolDelivery({ supabase, companyId, invoiceId, document })
         : await stagePeppolDeliveryAsActor({ supabase: service, companyId, invoiceId, actorId: userId, document })
     } catch (err) {
+      // No fiscal year covers the invoice date: the date and the way on, as
+      // the issue step says it on every other send door.
       if (isFiscalPeriodMissingError(err)) {
-        return refuse('PEPPOL_FISCAL_PERIOD_MISSING', { details: { invoice_date: invoice.invoice_date } })
+        return refuse('PEPPOL_FISCAL_PERIOD_MISSING', {
+          details: { invoice_date: invoice.invoice_date },
+          ...noFiscalYearMessages(invoice.invoice_date, invoice.status === 'draft'),
+        })
       }
       throw err
     }

@@ -854,6 +854,7 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
           structured.code === 'DIGITAL_MAILBOX_SENDING_NOT_ACTIVE' ||
           structured.code === 'UNDERLAG_ALREADY_ELSEWHERE' ||
           structured.code === 'INVOICE_BOOK_NO_FISCAL_PERIOD' ||
+          structured.code === 'PEPPOL_FISCAL_PERIOD_MISSING' ||
           structured.code === 'FORBIDDEN') &&
         typeof structured.message_en === 'string' &&
         structured.message_en.trim()

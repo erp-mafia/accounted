@@ -561,6 +561,31 @@ function customerMissingResult(): ExecutorResult {
 }
 
 /**
+ * An invoice date no open fiscal year covers, as the issue step refuses it
+ * (INVOICE_BOOK_NO_FISCAL_PERIOD, or PERIOD_LOCKED for a closed year): its
+ * Swedish as the error, its details and English in data, so the app's
+ * Godkänn and v1 approve answer the sentence that names the date in both
+ * languages (commitRefusalAnswer) and the agent reads the date.
+ */
+function invoiceDateRefusalResult(refusal: {
+  errorCode: string
+  details?: Record<string, unknown>
+  messageSv?: string
+  messageEn?: string
+}): ExecutorResult {
+  const entry = getErrorEntry(refusal.errorCode)
+  return {
+    error: refusal.messageSv ?? entry?.message_sv ?? refusal.errorCode,
+    errorCode: refusal.errorCode,
+    status: entry?.httpStatus ?? 400,
+    data: {
+      ...(refusal.details ?? {}),
+      ...(refusal.messageSv && refusal.messageEn ? { message_en: refusal.messageEn } : {}),
+    },
+  }
+}
+
+/**
  * Executor for an operation from the registry: re-validates the staged input
  * at the commit boundary (a tampered pending_operations row must not reach
  * the books with fields the staging tool never accepted) and runs it for
@@ -3162,13 +3187,13 @@ async function commitSendInvoice(
     }
     // The engine's own refusal: the dispatcher maps it with its Swedish text.
     if (isBookkeepingError(issued.bookingError)) throw issued.bookingError
-    // An invoice date without an open fiscal year: the sentence names the
-    // date and what to do (invoiceDatePeriodRefusal).
+    if (issued.errorCode === 'INVOICE_BOOK_NO_FISCAL_PERIOD' || issued.errorCode === 'PERIOD_LOCKED') {
+      return invoiceDateRefusalResult(issued)
+    }
     return {
-      error: issued.messageSv ?? issued.reason ?? getErrorEntry(issued.errorCode)?.message_sv ?? 'Fakturan kunde inte bokföras.',
+      error: issued.reason ?? getErrorEntry(issued.errorCode)?.message_sv ?? 'Fakturan kunde inte bokföras.',
       errorCode: issued.errorCode,
       status: getErrorEntry(issued.errorCode)?.httpStatus ?? 500,
-      ...(issued.details ? { data: issued.details } : {}),
     }
   }
   const journalEntryId = issued.journalEntryId
@@ -3519,6 +3544,9 @@ async function commitMarkInvoiceSent(
           errorCode: issued.errorCode,
           status: getErrorEntry(issued.errorCode)?.httpStatus ?? 500,
         }
+      case 'INVOICE_BOOK_NO_FISCAL_PERIOD':
+      case 'PERIOD_LOCKED':
+        return invoiceDateRefusalResult(issued)
       default: {
         // A payee that can no longer be used, a repair-required link, and
         // the other registered refusals.

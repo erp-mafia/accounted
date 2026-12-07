@@ -65,6 +65,7 @@ import {
   lacksMomsRuta,
   markInvoiceSentAndBook,
 } from '../issue-and-book-invoice'
+import { noFiscalYearMessages } from '../no-fiscal-year-messages'
 import { AccountsNotInChartError } from '@/lib/bookkeeping/errors'
 import { InvoicePDF } from '@/lib/invoices/pdf-template'
 import type { CompanySettings, VatTreatment } from '@/types'
@@ -940,6 +941,21 @@ describe('an invoice date without an open fiscal period', () => {
       ok: false,
       errorCode: 'INVOICE_MARK_SENT_BOOK_FAILED',
       reason: 'Ingen öppen bokföringsperiod hittades för fakturans datum.',
+    })
+  })
+
+  it('offers another date only for a draft: an issued invoice keeps its date', () => {
+    expect(noFiscalYearMessages('2027-01-07', true)).toEqual({
+      messageSv:
+        'Det finns inget räkenskapsår som täcker fakturadatumet 2027-01-07. Skapa räkenskapsåret under Inställningar → Bokföring → Räkenskapsår, eller ändra fakturadatumet.',
+      messageEn:
+        'No fiscal year covers the invoice date 2027-01-07. Create the fiscal year under Settings → Bookkeeping → Fiscal years, or change the invoice date.',
+    })
+    expect(noFiscalYearMessages('2027-01-07', false)).toEqual({
+      messageSv:
+        'Det finns inget räkenskapsår som täcker fakturadatumet 2027-01-07. Skapa räkenskapsåret under Inställningar → Bokföring → Räkenskapsår och försök igen.',
+      messageEn:
+        'No fiscal year covers the invoice date 2027-01-07. Create the fiscal year under Settings → Bookkeeping → Fiscal years and try again.',
     })
   })
 

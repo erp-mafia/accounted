@@ -102,6 +102,7 @@ vi.mock('@/lib/company/context', async (importOriginal) => ({
 }))
 
 import { commitPendingOperation } from '../commit'
+import { commitRefusalAnswer } from '../refusal-answer'
 import { ensureInvoiceNumber } from '@/lib/invoices/ensure-invoice-number'
 import { getActor, type CommitActor } from '@/lib/bookkeeping/actor-context'
 import { getActiveCompanyId } from '@/lib/company/context'
@@ -399,6 +400,17 @@ describe.each(['send_invoice', 'mark_invoice_sent'] as const)(
       expect(result.error).toBe(
         'Det finns inget räkenskapsår som täcker fakturadatumet 2027-01-07. Skapa räkenskapsåret under Inställningar → Bokföring → Räkenskapsår, eller ändra fakturadatumet.',
       )
+      // The date and the English beside it: the app's Godkänn and v1 approve
+      // answer both languages from them (commitRefusalAnswer).
+      expect(result.data).toEqual({
+        invoiceDate: '2027-01-07',
+        message_en:
+          'No fiscal year covers the invoice date 2027-01-07. Create the fiscal year under Settings → Bookkeeping → Fiscal years, or change the invoice date.',
+      })
+      expect(commitRefusalAnswer(result)).toEqual({
+        messageSv: result.error,
+        messageEn: (result.data as { message_en: string }).message_en,
+      })
       expect(findCalls('invoices', 'update')).toEqual([[{ status: 'sent' }], [{ status: 'draft' }]])
       expect(mocks.sendTrackedInvoiceEmail).not.toHaveBeenCalled()
       expect(mocks.recordManualInvoiceDelivery).not.toHaveBeenCalled()
