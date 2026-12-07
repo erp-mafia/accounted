@@ -128,6 +128,51 @@ describe('gnubok_list_pending_operations', () => {
     expect(findCalls('profiles', 'in')[0]).toEqual(['id', ['user-1', 'user-gone']])
   })
 
+  it('names who approved a committed one the same way: an AI for the person, a person alone, no raw user id', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({
+      data: [
+        {
+          id: 'op-1',
+          status: 'committed',
+          actor_type: 'mcp_oauth',
+          actor_label: 'Claude (Anthropic)',
+          user_id: 'user-1',
+          result_data: {
+            journal_entry_id: 'entry-1',
+            approver: { actor_type: 'mcp_oauth', actor_label: 'Claude (Anthropic)', user_id: 'user-1', door: 'mcp_chat' },
+          },
+        },
+        {
+          id: 'op-2',
+          status: 'committed',
+          actor_type: 'mcp_oauth',
+          actor_label: 'Claude (Anthropic)',
+          user_id: 'user-1',
+          result_data: { approver: { actor_type: 'user', actor_label: null, user_id: 'user-2' } },
+        },
+        { id: 'op-3', status: 'committed', actor_type: 'user', actor_label: null, user_id: 'user-1', result_data: { journal_entry_id: 'entry-3' } },
+      ],
+      error: null,
+      count: 3,
+    })
+    enqueue({
+      data: [
+        { id: 'user-1', email: 'jonas@example.com', full_name: 'Jonas Ek' },
+        { id: 'user-2', email: 'anna@example.com', full_name: 'Anna Andersson' },
+      ],
+      error: null,
+    })
+
+    const result = (await listTool.execute({ status: 'committed' }, 'company-1', 'user-1', supabase as never, { type: 'api_key' })) as {
+      operations: Array<Record<string, unknown>>
+    }
+
+    expect(result.operations.map((op) => op.approved_by)).toEqual(['Claude åt Jonas Ek', 'Anna Andersson', undefined])
+    expect(result.operations.map((op) => op.result_data)).toEqual([{ journal_entry_id: 'entry-1' }, {}, { journal_entry_id: 'entry-3' }])
+    expect(findCalls('profiles', 'in')[0]).toEqual(['id', ['user-1', 'user-2']])
+  })
+
   it("returns each operation's agent_reason, why its stager proposes it", async () => {
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     enqueue({

@@ -20,6 +20,7 @@ import { isUuid } from '@/lib/invariants/uuid'
 import { isRegisterBookedInvoiceParams } from '@/lib/invoices/register-booked-invoice-mode'
 import { isHandledElsewhere } from '@/lib/pending-operations/handled-elsewhere'
 import { closedByRefusalReason } from '@/lib/pending-operations/approval-refusal'
+import { approvalOf, type Approval } from '@/lib/pending-operations/approver'
 import { batchInOneCurrency } from '@/lib/payments/orders/batch-currency'
 import { currencyForField } from './preview-facts'
 import { bankRowDocumentRef, proposalDocumentRef, type DocumentFileRef, type ProposalDocumentRef } from './proposal-document'
@@ -773,7 +774,8 @@ export function isAutoExpired(op: Pick<PendingOperation, 'status' | 'result_data
 export type HistoryEvent =
   | { kind: 'staged'; at: string }
   | { kind: 'instructions'; slugs: string[] }
-  | { kind: 'approved'; at: string | null }
+  /** `by`: who approved it, as the commit recorded it (lib/pending-operations/approver.ts); null on one approved before that. */
+  | { kind: 'approved'; at: string | null; by: Approval | null }
   | { kind: 'rejected'; at: string | null; category: PendingOperation['rejection_category']; reason: string | null }
   | { kind: 'expired'; at: string | null }
   | { kind: 'handled_elsewhere'; at: string | null }
@@ -783,8 +785,9 @@ export type HistoryEvent =
 
 /**
  * Who did what to a proposal, oldest first, from what the row stores: when it
- * was staged, the instructions the agent retrieved, and how it was resolved.
- * A pending operation cannot be edited, so there are no edits to list.
+ * was staged, the instructions the agent retrieved, and how it was resolved
+ * and by whom. A pending operation cannot be edited, so there are no edits to
+ * list.
  */
 export function reviewHistory(
   op: Pick<
@@ -797,7 +800,7 @@ export function reviewHistory(
   if (slugs.length > 0) events.push({ kind: 'instructions', slugs })
   const at = op.resolved_at
   const refusal = closedByRefusalReason(op)
-  if (op.status === 'committed') events.push({ kind: 'approved', at })
+  if (op.status === 'committed') events.push({ kind: 'approved', at, by: approvalOf(op.result_data) })
   else if (op.status === 'failed_partial') events.push({ kind: 'failed_partial', at })
   else if (op.status === 'unknown') events.push({ kind: 'unknown', at })
   else if (op.status === 'rejected') {

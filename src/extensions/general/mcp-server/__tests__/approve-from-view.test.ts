@@ -270,9 +270,9 @@ describe('what the AI can reach', () => {
     expect(other.result._meta?.[VIEW_APPROVAL_META_KEY]).toBeUndefined()
   })
 
-  it("tells the AI that its own approvals are recorded as its own", async () => {
+  it("tells the AI that its own approvals are recorded as its own, for the person, never as the person's click", async () => {
     const res = await (await handleMcpRequest(mcp('initialize', { protocolVersion: '2025-06-18' }))).json()
-    expect(res.result.instructions).toContain('recorded as yours (the AI)')
+    expect(res.result.instructions).toContain('recorded as yours for the person whose connection this is ("<you> åt <person>"), never as their own click')
     expect(res.result.instructions).toContain('open the widget instead of approving')
   })
 })

@@ -116,7 +116,9 @@ export const PendingOperationView = z.object({
   result: z
     .record(z.string(), z.unknown())
     .nullable()
-    .describe('The outcome once resolved: the committed ids, or why it was not done. null while pending.'),
+    .describe(
+      'The outcome once resolved: the committed ids, or why it was not done. null while pending. A committed one names who approved it in approver: actor_type user (a person in Accounted) or the credential that approved it (api_key, mcp_oauth, service_account, with actor_label), and user_id, the person who approved or the one the credential acted for.',
+    ),
   agent_reason: z
     .string()
     .nullable()

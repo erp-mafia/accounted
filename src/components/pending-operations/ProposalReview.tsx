@@ -27,6 +27,8 @@ import { operationNumberOf } from '@/lib/pending-operations/operation-number'
 import { foldReason } from '@/lib/pending-operations/reason-fold'
 import { resolveWalkKey, walkKeyLegend, type WalkLegendAction } from '@/lib/pending-operations/review-walk-keys'
 import { SECOND_PRESS_IDLE, SECOND_PRESS_WINDOW_MS, pressSecond, type SecondPressState } from '@/lib/pending-operations/second-press'
+import { approvalLine } from '@/lib/pending-operations/approver'
+import { useAttribution } from '@/lib/attribution/use-attribution'
 import type { PendingOperation, PendingOperationRejectionCategory } from '@/types'
 import { OperationPreview, useComplianceWarningText } from './OperationPreview'
 import { ProposalDocument } from './ProposalDocument'
@@ -399,7 +401,8 @@ export function ReviewAttention({ op }: { op: PendingOperation }) {
 
 /**
  * Who did what, closed until asked for: when the proposal was staged and by
- * whom, the instructions the agent retrieved, and how it was resolved.
+ * whom, the instructions the agent retrieved, and how it was resolved and by
+ * whom.
  * `origin` is the page's attribution line ("Föreslaget av Claude åt Jonas
  * Ek"), `retrieved` its instruction names; `trailing` a quiet link that
  * belongs with the trail (the conversation the proposal came from).
@@ -417,9 +420,25 @@ export function ReviewHistory({
 }) {
   const t = useTranslations('pending')
   const locale = useLocale()
+  const { words, personName } = useAttribution()
   const [open, setOpen] = useState(false)
   const events = reviewHistory(op)
   const when = (at: string | null) => (at ? formatDateLong(at, locale) : null)
+  // Who approved: the person, or the agent and the person it acted for,
+  // never the person alone for an agent's approval (approver.ts).
+  const approved = (by: Extract<HistoryEvent, { kind: 'approved' }>['by']): string => {
+    const approval = approvalLine(by, personName, words)
+    switch (approval.key) {
+      case 'approved':
+        return t('badge_approved')
+      case 'approved_by_rule':
+        return t('review_history_approved_by_rule')
+      case 'approved_by':
+        return t('review_history_approved_by', { who: approval.who })
+      case 'approved_in_view':
+        return t('review_history_approved_in_view', { who: approval.who, client: approval.client })
+    }
+  }
   const line = (event: HistoryEvent): { text: string; sub: string | null } | null => {
     switch (event.kind) {
       case 'staged':
@@ -427,7 +446,7 @@ export function ReviewHistory({
       case 'instructions':
         return retrieved ? { text: t('skills_retrieved', { skills: retrieved }), sub: null } : null
       case 'approved':
-        return { text: t('badge_approved'), sub: when(event.at) }
+        return { text: approved(event.by), sub: when(event.at) }
       case 'rejected':
         return {
           text: [
