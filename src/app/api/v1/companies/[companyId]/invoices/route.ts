@@ -234,7 +234,7 @@ registerEndpoint({
     'Draft invoices have invoice_number=null until they are sent.',
     PAYMENT_REFERENCE_PITFALL,
     'remaining_amount is what the customer still owes after payments (paid_amount) and the invoice\'s issued credit notes, never below 0; use status=paid or remaining_amount=0 to filter for closed invoices. A full credit sets it to 0 and the status to credited. A partial credit (POST /invoices/{id}/credit with lines) lowers it by what it credits and keeps the invoice\'s status; the credit that covers the rest of the total moves it to credited.',
-    'Credit notes appear with status=credited and a credited_invoice_id field on the detail endpoint.',
+    'A credit note is a row of its own with a total below zero. One issued in Accounted stays at status=sent (one imported from another system can be credited), and credited_invoice_id on the detail endpoint names the invoice it credits. status=credited marks the invoice its credit notes cover in full.',
     'Ordering is by created_at (registration time), not invoice_date. Backdated invoices therefore appear where they were created, not where their date falls: filter on ?date_from / ?date_to when you care about the business date.',
     'Cursor pagination: pass ?cursor=<next_cursor> from the previous response. A stale or tampered cursor is ignored and the first page is returned again.',
     'Quotes (document_type=quote, offert) carry valid_until and quote_status (open | accepted | declined | expired). "expired" is derived: an open quote past valid_until; filter with ?quote_status=expired. Quotes never book and are never payable: convert an accepted quote to an invoice in the dashboard first.',
