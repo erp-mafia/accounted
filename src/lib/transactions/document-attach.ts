@@ -690,8 +690,18 @@ async function attachCopy(
   if (joinsEntryId && (await lockedJournalEntryIds(supabase, companyId, [joinsEntryId])).has(joinsEntryId)) {
     return lockedYearRefusal(joinsEntryId)
   }
+  // The copy reads as its source does: categorizing the row (again after a
+  // storno) checks the seller's VAT on the row's document, a reverse charge
+  // on an invoice that charged moms is refused, and nothing extracts a copy.
+  // Read before anything is written, so a failed read leaves no copy on a
+  // verifikat, where it would stay for good.
+  const source = await readSourceReading(supabase, companyId, documentId)
+  if ('error' in source) {
+    log.error('attach document: reading the source failed', { cause: errorCauseTag(source.error) })
+    return failed(source.error)
+  }
   let copyId: string
-  // How the copy takes its source's reading (copyReading), or not at all.
+  // How the copy takes its source's reading (writeCopyReading), or not at all.
   let reading: { onlyIfUnread: boolean } | null
   try {
     if (joinsEntryId) {
@@ -724,10 +734,12 @@ async function attachCopy(
     log.error('attach document: archiving the copy failed', { cause: errorCauseTag(error) })
     return failed(error)
   }
-  // The copy reads as its source does: categorizing the row (again after a
-  // storno) checks the seller's VAT on the row's document, a reverse charge
-  // on an invoice that charged moms is refused, and nothing extracts a copy.
-  const readingError = reading ? await copyReading(supabase, companyId, documentId, copyId, reading) : null
+  // A link onto a verifikat is never undone, so a write that fails after it
+  // leaves that copy unread: the attach fails, and a retry reuses the copy
+  // and fills it (onlyIfUnread).
+  const readingError = reading && source.reading
+    ? await writeCopyReading(supabase, companyId, copyId, source.reading, reading)
+    : null
   if (readingError) {
     log.error('attach document: copying the reading failed', { cause: errorCauseTag(readingError) })
     return failed(readingError)
@@ -740,8 +752,16 @@ async function attachCopy(
   return { ok: true, data: { ...outcome.data, copy_of_document_id: documentId } }
 }
 
+/** The columns a copy takes from its source to read as it does. */
+interface CopyReading {
+  extracted_data: unknown
+  extracted_at: unknown
+  extraction_model: unknown
+  model_reading: unknown
+}
+
 /**
- * The source's reading (extracted_data and what it came from) onto its copy:
+ * The source's reading (extracted_data and what it came from), for its copy:
  * the same bytes say the same thing. A correction (a person's marked fields,
  * or an agent's reading) lands on the source's inbox item first and reaches
  * the document only when its mirror can write
@@ -751,18 +771,13 @@ async function attachCopy(
  * it. Any other item reading (the model's, or an unread item's skeleton) is
  * the document's too, so the document's is taken. The item is the newest
  * carrying the document, as a document's reading is loaded
- * (lib/documents/reading/load.ts). A source not read gives nothing, and with
- * `onlyIfUnread` a copy that reads something keeps it. Not
- * räkenskapsinformation, so no immutability trigger guards it; a verifikat
- * in a locked period was refused before the copy was made.
+ * (lib/documents/reading/load.ts). A source not read gives null.
  */
-async function copyReading(
+async function readSourceReading(
   supabase: OperationContext['supabase'],
   companyId: string,
   sourceId: string,
-  copyId: string,
-  { onlyIfUnread }: { onlyIfUnread: boolean },
-): Promise<unknown> {
+): Promise<{ reading: CopyReading | null } | { error: unknown }> {
   const [{ data: source, error }, { data: item, error: itemError }] = await Promise.all([
     supabase
       .from('document_attachments')
@@ -779,26 +794,46 @@ async function copyReading(
       .limit(1)
       .maybeSingle(),
   ])
-  if (error) return error
-  if (itemError) return itemError
-  if (!source) return null
+  if (error) return { error }
+  if (itemError) return { error: itemError }
+  if (!source) return { reading: null }
   const itemReading = (item as { extracted_data?: unknown } | null)?.extracted_data ?? null
   const corrected = carriedPersonFields(itemReading) || isAgentReading(itemReading) ? itemReading : null
-  const reading = corrected ?? source.extracted_data
-  if (reading == null) return null
+  const extracted = corrected ?? source.extracted_data
+  if (extracted == null) return { reading: null }
   const kept = corrected != null ? modelReadingToKeep(source as DocumentReadingRow) : undefined
-  const update = supabase
-    .from('document_attachments')
-    .update({
-      extracted_data: reading,
+  return {
+    reading: {
+      extracted_data: extracted,
       extracted_at: source.extracted_at,
       extraction_model: source.extraction_model,
       model_reading: kept ?? source.model_reading,
-    })
+    },
+  }
+}
+
+/**
+ * The source's reading onto its copy. With `onlyIfUnread` a copy that reads
+ * something keeps it; otherwise the copy takes it only while it is on no
+ * verifikat, so a row booked between the archive and this write keeps the
+ * reading its verifikat was booked with. Not räkenskapsinformation, so no
+ * immutability trigger guards it; a verifikat in a locked period was refused
+ * before the copy was made.
+ */
+async function writeCopyReading(
+  supabase: OperationContext['supabase'],
+  companyId: string,
+  copyId: string,
+  reading: CopyReading,
+  { onlyIfUnread }: { onlyIfUnread: boolean },
+): Promise<unknown> {
+  const update = supabase
+    .from('document_attachments')
+    .update(reading)
     .eq('id', copyId)
     .eq('company_id', companyId)
-  const { error: updateError } = await (onlyIfUnread ? update.is('extracted_data', null) : update)
-  return updateError ?? null
+  const { error } = await (onlyIfUnread ? update.is('extracted_data', null) : update.is('journal_entry_id', null))
+  return error ?? null
 }
 
 /**

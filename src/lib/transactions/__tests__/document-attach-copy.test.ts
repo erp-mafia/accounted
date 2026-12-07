@@ -202,8 +202,10 @@ describe('attachDocumentToTransaction with copy', () => {
       extracted_data: READING, extracted_at: '2026-12-01T10:00:00Z', extraction_model: 'model-1', model_reading: null,
     }]])
     expect(findCalls('document_attachments', 'eq')).toContainEqual(['id', COPY])
-    // Only ever read from its source, so a retry brings a corrected reading along.
-    expect(findCalls('document_attachments', 'is')).toEqual([])
+    // Only ever read from its source, so a retry brings a corrected reading
+    // along, but only while the copy is on no verifikat: a row booked
+    // meanwhile keeps the reading its verifikat was booked with.
+    expect(findCalls('document_attachments', 'is')).toEqual([['journal_entry_id', null]])
   })
 
   it('gives a booked row\'s copy the source\'s reading only when it reads nothing, for a categorize after a storno', async () => {
@@ -255,6 +257,20 @@ describe('attachDocumentToTransaction with copy', () => {
     expect(result).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR' })
     expect(findCalls('document_attachments', 'update')).toEqual([])
     expect(findCalls('transactions', 'update')).toEqual([])
+  })
+
+  it('makes no copy, and links none to a booked row\'s verifikat, when the source\'s reading cannot be read', async () => {
+    for (const options of [{ pinnedOn: [OTHER] }, { docEntry: HELD_BY, rowEntry: ROW_ENTRY }]) {
+      vi.clearAllMocks()
+      const { supabase, findCalls } = books({ ...options, reading: READING, itemReadFails: true })
+      const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
+
+      expect(result).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR' })
+      // A link onto a verifikat is never undone: nothing is archived or linked first.
+      expect(archive.copy).not.toHaveBeenCalled()
+      expect(archive.link).not.toHaveBeenCalled()
+      expect(findCalls('transactions', 'update')).toEqual([])
+    }
   })
 
   it('fails the attach, pinning nothing, when the reading cannot be copied', async () => {
