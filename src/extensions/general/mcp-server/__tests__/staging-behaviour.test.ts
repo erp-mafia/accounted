@@ -32,6 +32,36 @@ vi.mock('@/lib/supabase/server', () => ({
   createServiceClient: vi.fn(),
 }))
 
+// The bolagsverket extension is not in extensions.config.json, so this build
+// registers no services for gnubok_file_arsredovisning's staging to find
+// (lib/bokslut/arsredovisning/bolagsverket-filing.ts). A wired extension
+// whose local checks pass lets it reach its staging insert; the filing itself
+// throws, since staging never files.
+vi.mock('@/lib/extensions/registry', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/extensions/registry')>()
+  const bolagsverket = {
+    id: 'bolagsverket',
+    services: {
+      previewArsredovisningFiling: async () => ({ ok: true, data: { environment: 'test' } }),
+      fileArsredovisning: async () => {
+        throw new Error('staging never files with Bolagsverket')
+      },
+    },
+  }
+  return {
+    ...actual,
+    extensionRegistry: new Proxy(actual.extensionRegistry, {
+      get(target, prop, receiver) {
+        if (prop === 'get') {
+          return async (id: string) => (id === 'bolagsverket' ? bolagsverket : target.get(id))
+        }
+        const value = Reflect.get(target, prop, receiver)
+        return typeof value === 'function' ? value.bind(target) : value
+      },
+    }),
+  }
+})
+
 // gnubok_bulk_send_invoices refuses at staging when no mail provider is
 // configured, which the test environment never is: a configured one lets it
 // reach its staging insert. Nothing is sent: staging never calls the service.
@@ -1727,6 +1757,25 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   gnubok_add_arsredovisning_signature: {
     args: { role: 'Styrelseledamot', signer_name: 'Anna Andersson' },
     empty: ['arsredovisning_signature_requests'],
+  },
+  // Filing with Bolagsverket: a signed version whose certificate signer
+  // signed it with BankID in Accounted (the slot, its signer row and the
+  // BankID evidence). The staging reads them and never resolves a
+  // personnummer or files.
+  gnubok_file_arsredovisning: {
+    args: {},
+    rows: {
+      annual_report_versions: {
+        status: 'signed',
+        version_number: 2,
+        ixbrl_data: { faststallelseintyg: { signerFirstName: 'Anna', signerLastName: 'Andersson', signerRole: 'Styrelseledamot' } },
+        validation_summary: { digital_filing_eligible: true },
+      },
+      arsredovisning_signature_requests: { status: 'signed', signing_method: 'bankid', role: 'Styrelseledamot', signer_name: 'Anna Andersson' },
+      signing_request_signers: { status: 'signed', email: 'anna@example.se' },
+      // The evidence row of the signer row (both answer SOME_UUID as their id).
+      signing_signer_private: { signer_id: SOME_UUID, bankid_personnummer_hash: 'a'.repeat(64) },
+    },
   },
   // A locked version with one pending slot and no open signing request, in a
   // plan that holds signing: the preview checks the slots and the signers,

@@ -14,14 +14,22 @@ import {
 import {
   applyHandelse,
   BolagsverketSubmissionError,
+  checkArsredovisningFilable,
   handleWebhook,
+  loadVersionSignatureEvidence,
   MAX_HANDLING_BYTES,
   getOrgnr,
   submitArsredovisning,
   submitRevisionsberattelse,
+  type SubmitResult,
 } from './lib/submission-service'
 import type { BolagsverketEnvironment, HandelseMeddelande } from './types'
 import { stockholmYearMonth } from '@/lib/dates/iso'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
+import type {
+  ArsredovisningFilingFailure,
+  BolagsverketFilingServices,
+} from '@/lib/bokslut/arsredovisning/bolagsverket-filing-types'
 
 /**
  * Bolagsverket integration: digital inlämning av årsredovisning.
@@ -58,6 +66,9 @@ const ENV_ORDER: Record<BolagsverketEnvironment, number> = { test: 0, accept: 1,
 /** Logger for the unauthenticated webhook path (no ExtensionContext there). */
 const webhookLog = createLogger('ext:bolagsverket')
 
+/** What a filing needs of the caller: the dashboard route's context or the MCP door's approval. */
+type FilingContext = Pick<ExtensionContext, 'supabase' | 'companyId' | 'userId' | 'log'>
+
 /**
  * Platform ceiling for the per-company environment setting. Operator-set
  * BOLAGSVERKET_ENV caps what tenants may select; unset/invalid → 'test'.
@@ -83,7 +94,7 @@ function filingReleaseEnabled(): boolean {
  * the BOLAGSVERKET_ENV ceiling (a member with settings access must not be
  * able to point a hosted tenant at prod and ride the platform certificate).
  */
-async function resolveEnvironment(ctx: ExtensionContext): Promise<BolagsverketEnvironment> {
+async function resolveEnvironment(ctx: Pick<ExtensionContext, 'supabase' | 'companyId'>): Promise<BolagsverketEnvironment> {
   const { data, error } = await ctx.supabase
     .from('extension_data')
     .select('value')
@@ -124,7 +135,7 @@ async function resolveEnvironment(ctx: ExtensionContext): Promise<BolagsverketEn
  * are readable by every company member through the extension_data SELECT RLS
  * policy, which would hand the mTLS private key to any viewer.
  */
-async function clientFor(ctx: ExtensionContext): Promise<BolagsverketClient> {
+async function clientFor(ctx: Pick<ExtensionContext, 'supabase' | 'companyId'>): Promise<BolagsverketClient> {
   const environment = await resolveEnvironment(ctx)
   return new BolagsverketClient(configFromEnv({ environment }))
 }
@@ -138,6 +149,18 @@ async function clientFor(ctx: ExtensionContext): Promise<BolagsverketClient> {
  * Returns null on success, a 403/500 NextResponse on failure.
  */
 async function requireWriteRole(ctx: ExtensionContext): Promise<NextResponse | null> {
+  const refusal = await writeRoleRefusal(ctx)
+  if (!refusal) return null
+  return errorResponseFromCode(refusal.code, ctx.log, {
+    requestId: ctx.requestId,
+    ...(refusal.reason ? { reason: refusal.reason } : {}),
+  })
+}
+
+/** Why the member may not file or poll, as a registry code; null when they may. */
+async function writeRoleRefusal(
+  ctx: Pick<ExtensionContext, 'supabase' | 'companyId' | 'userId'>,
+): Promise<{ code: 'INTERNAL_ERROR' | 'BOLAGSVERKET_FORBIDDEN'; reason?: string } | null> {
   const { data, error } = await ctx.supabase
     .from('company_members')
     .select('role')
@@ -145,40 +168,43 @@ async function requireWriteRole(ctx: ExtensionContext): Promise<NextResponse | n
     .eq('user_id', ctx.userId)
     .maybeSingle()
   if (error) {
-    return errorResponseFromCode('INTERNAL_ERROR', ctx.log, {
-      requestId: ctx.requestId,
-      reason: `company_members role lookup failed: ${error.message}`,
-    })
+    return { code: 'INTERNAL_ERROR', reason: `company_members role lookup failed: ${error.message}` }
   }
   if (!data?.role || !WRITE_ROLES.has(data.role as string)) {
-    return errorResponseFromCode('BOLAGSVERKET_FORBIDDEN', ctx.log, {
-      requestId: ctx.requestId,
-    })
+    return { code: 'BOLAGSVERKET_FORBIDDEN' }
   }
   return null
 }
 
-function apiErrorResponse(err: unknown, ctx: ExtensionContext): NextResponse {
+/** A failure as a registry code with its reason, HTTP status and details: the route's envelope and the services' alike. */
+function describeError(err: unknown): {
+  code: string
+  reason: string
+  status?: number
+  details?: Record<string, unknown>
+} {
   if (err instanceof BolagsverketSubmissionError) {
-    return errorResponseFromCode(err.code, ctx.log, {
-      requestId: ctx.requestId,
-      reason: err.message,
-      details: err.details,
-    })
+    return { code: err.code, reason: err.message, details: err.details }
   }
   if (err instanceof BolagsverketApiError) {
-    return errorResponseFromCode('BOLAGSVERKET_API_ERROR', ctx.log, {
-      requestId: ctx.requestId,
+    return {
+      code: 'BOLAGSVERKET_API_ERROR',
       reason: err.message,
       status: err.status >= 400 && err.status < 600 ? err.status : 502,
       details: { upstream_message: err.message, upstream_status: err.status },
-    })
+    }
   }
   const message = err instanceof Error ? err.message : 'Okänt fel'
-  return errorResponseFromCode('INTERNAL_ERROR', ctx.log, {
+  return { code: 'INTERNAL_ERROR', reason: message, details: { message } }
+}
+
+function apiErrorResponse(err: unknown, ctx: ExtensionContext): NextResponse {
+  const { code, reason, status, details } = describeError(err)
+  return errorResponseFromCode(code, ctx.log, {
     requestId: ctx.requestId,
-    reason: message,
-    details: { message },
+    reason,
+    ...(status !== undefined ? { status } : {}),
+    details,
   })
 }
 
@@ -264,6 +290,131 @@ function appUrlOrNull(): string | null {
   return /^https?:\/\//.test(appUrl) ? appUrl : null
 }
 
+type SubmitBody = z.infer<typeof SubmitSchema>
+
+/**
+ * Why a filing may not start, before its input is read: the release switch
+ * and the member's write role. The route answers the same refusals.
+ */
+async function filingRefusal(ctx: FilingContext): Promise<{ code: string; reason?: string } | null> {
+  if (!filingReleaseEnabled()) return { code: 'BOLAGSVERKET_NOT_RELEASED' }
+  return writeRoleRefusal(ctx)
+}
+
+/**
+ * File a validated submission with Bolagsverket: the POST /submissions route
+ * and the MCP door's approval (services.fileArsredovisning) both come here,
+ * so the install's URL, the environment ceiling and submitArsredovisning,
+ * with every check it makes, are one filing path.
+ */
+async function submitParsedArsredovisning(ctx: FilingContext, parsed: SubmitBody): Promise<SubmitResult> {
+  // The webhook subscription registers this URL with Bolagsverket: a
+  // missing/relative base would register a broken endpoint externally.
+  const appUrl = appUrlOrNull()
+  if (!appUrl) {
+    throw new BolagsverketSubmissionError(
+      'BOLAGSVERKET_CONFIG_MISSING',
+      'NEXT_PUBLIC_APP_URL is missing or not an absolute URL',
+      { missing: 'NEXT_PUBLIC_APP_URL' },
+    )
+  }
+  const client = await clientFor(ctx)
+  return submitArsredovisning(
+    { supabase: ctx.supabase, client, appUrl, log: ctx.log },
+    {
+      companyId: ctx.companyId,
+      userId: ctx.userId,
+      fiscalPeriodId: parsed.fiscal_period_id,
+      annualReportVersionId: parsed.annual_report_version_id,
+      avsandarePnr: parsed.avsandare_pnr,
+      undertecknare: parsed.undertecknare,
+      kvittensEpost: parsed.kvittens_epost,
+      notifieringEpost: parsed.notifiering_epost,
+      acceptedAvtalstextAndrad: parsed.accepted_avtalstext_andrad,
+      ignoreWarnings: parsed.ignore_warnings,
+    },
+  )
+}
+
+/**
+ * Bolagsverket marks idnummer as a technical correlation value that must not
+ * be shown to end users: kept in the server-side filing record for webhook
+ * matching, left out of every answer.
+ */
+function publicSubmitResult(result: SubmitResult) {
+  if (result.outcome === 'uploaded' || result.outcome === 'state_unknown') {
+    const { idnummer: _idnummer, ...publicResult } = result
+    return publicResult
+  }
+  return result
+}
+
+/** Logger for the services: the MCP door's approval has no ExtensionContext. */
+const servicesLog = createLogger('ext:bolagsverket')
+
+function filingFailure(described: { code: string; reason?: string; status?: number; details?: Record<string, unknown> }): ArsredovisningFilingFailure {
+  const entry = getErrorEntry(described.code)
+  return {
+    ok: false,
+    code: described.code,
+    http_status: described.status ?? entry?.httpStatus ?? 500,
+    error: entry?.message_sv ?? described.reason ?? described.code,
+    ...(described.details ? { details: described.details } : {}),
+  }
+}
+
+/**
+ * The filing door other than the dashboard's form: the MCP door stages a
+ * filing (gnubok_file_arsredovisning, lib/bokslut/arsredovisning/
+ * bolagsverket-filing.ts) and a person's approval files it. Core reaches
+ * these through the registry; both run the route's own path.
+ */
+const filingServices: BolagsverketFilingServices = {
+  // The staging dry run: every local check the filing makes, in the route's
+  // order, and the environment it would go to. Nothing is sent.
+  previewArsredovisningFiling: async (supabase, userId, companyId, input) => {
+    const ctx: FilingContext = { supabase: supabase as FilingContext['supabase'], userId, companyId, log: servicesLog }
+    try {
+      const refusal = await filingRefusal(ctx)
+      if (refusal) return filingFailure(refusal)
+      if (!appUrlOrNull()) {
+        return filingFailure({ code: 'BOLAGSVERKET_CONFIG_MISSING', details: { missing: 'NEXT_PUBLIC_APP_URL' } })
+      }
+      const environment = await resolveEnvironment(ctx)
+      const params = {
+        companyId,
+        fiscalPeriodId: input.fiscal_period_id,
+        annualReportVersionId: input.annual_report_version_id,
+      }
+      await checkArsredovisningFilable(ctx.supabase, params)
+      await loadVersionSignatureEvidence(ctx.supabase, params)
+      return { ok: true, data: { environment } }
+    } catch (err) {
+      return filingFailure(describeError(err))
+    }
+  },
+  // The approval: the body the route takes, through the same gate and path.
+  fileArsredovisning: async (supabase, userId, companyId, body) => {
+    const ctx: FilingContext = { supabase: supabase as FilingContext['supabase'], userId, companyId, log: servicesLog }
+    try {
+      const refusal = await filingRefusal(ctx)
+      if (refusal) return filingFailure(refusal)
+      const parsed = SubmitSchema.safeParse(body)
+      if (!parsed.success) {
+        return filingFailure({
+          code: 'VALIDATION_ERROR',
+          details: { message: parsed.error.issues.map((issue) => issue.message).join('; ') },
+        })
+      }
+      const result = await submitParsedArsredovisning(ctx, parsed.data)
+      return { ok: true, data: publicSubmitResult(result) }
+    } catch (err) {
+      servicesLog.error('bolagsverket submission failed', err)
+      return filingFailure(describeError(err))
+    }
+  },
+}
+
 const PollSchema = z.object({
   fromtidpunkt: z.string().optional(),
 })
@@ -272,6 +423,7 @@ export const bolagsverketExtension: Extension = {
   id: 'bolagsverket',
   name: 'Bolagsverket: digital årsredovisning',
   version: '1.0.0',
+  services: { ...filingServices },
   apiRoutes: [
     {
       method: 'GET',
@@ -358,7 +510,7 @@ export const bolagsverketExtension: Extension = {
         }
         const forbidden = await requireWriteRole(ctx)
         if (forbidden) return forbidden
-        let parsed: z.infer<typeof SubmitSchema>
+        let parsed: SubmitBody
         try {
           parsed = SubmitSchema.parse(await request.json())
         } catch (err) {
@@ -370,41 +522,9 @@ export const bolagsverketExtension: Extension = {
             details: { message },
           })
         }
-        // The webhook subscription registers this URL with Bolagsverket: a
-        // missing/relative base would register a broken endpoint externally.
-        const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? ''
-        if (!/^https?:\/\//.test(appUrl)) {
-          return errorResponseFromCode('BOLAGSVERKET_CONFIG_MISSING', ctx.log, {
-            requestId: ctx.requestId,
-            reason: 'NEXT_PUBLIC_APP_URL is missing or not an absolute URL',
-            details: { missing: 'NEXT_PUBLIC_APP_URL' },
-          })
-        }
         try {
-          const client = await clientFor(ctx)
-          const result = await submitArsredovisning(
-            { supabase: ctx.supabase, client, appUrl, log: ctx.log },
-            {
-              companyId: ctx.companyId,
-              userId: ctx.userId,
-              fiscalPeriodId: parsed.fiscal_period_id,
-              annualReportVersionId: parsed.annual_report_version_id,
-              avsandarePnr: parsed.avsandare_pnr,
-              undertecknare: parsed.undertecknare,
-              kvittensEpost: parsed.kvittens_epost,
-              notifieringEpost: parsed.notifiering_epost,
-              acceptedAvtalstextAndrad: parsed.accepted_avtalstext_andrad,
-              ignoreWarnings: parsed.ignore_warnings,
-            },
-          )
-          // Bolagsverket marks idnummer as a technical correlation value that
-          // must not be shown to end users. Keep it in the server-side filing
-          // record for webhook matching, but omit it from browser responses.
-          if (result.outcome === 'uploaded' || result.outcome === 'state_unknown') {
-            const { idnummer: _idnummer, ...publicResult } = result
-            return NextResponse.json({ data: publicResult })
-          }
-          return NextResponse.json({ data: result })
+          const result = await submitParsedArsredovisning(ctx, parsed)
+          return NextResponse.json({ data: publicSubmitResult(result) })
         } catch (err) {
           ctx.log.error('bolagsverket submission failed', err)
           return apiErrorResponse(err, ctx)

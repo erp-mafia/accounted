@@ -65,6 +65,10 @@ const RISK_TIERS = {
   update_arsredovisning_narrative: 'medium',
   update_arsredovisning_compliance: 'medium',
   create_arsredovisning_version: 'high',
+  // Filing the årsredovisning with Bolagsverket (lib/bokslut/arsredovisning/
+  // bolagsverket-filing.ts): an authority filing that cannot be taken back,
+  // made with the approver's own personnummer. Web-only below.
+  file_arsredovisning: 'high',
   add_arsredovisning_signature: 'medium',
   set_opening_balances_manual: 'high',
   correct_opening_balances: 'high',
@@ -757,6 +761,11 @@ export const WEB_ONLY_APPROVAL_TYPES: ReadonlySet<string> = new Set([
   // agent only proposes it (gnubok_strike_document_link, the v1 strike with
   // ?stage=true), and the person who approves it in the app makes it.
   'strike_document_link',
+  // Filing the årsredovisning with Bolagsverket goes up in the approver's own
+  // name, with the personnummer Accounted holds for them, and only the board
+  // member who signs the fastställelseintyg may approve it: a person, in the
+  // app, never a key or an agent.
+  'file_arsredovisning',
 ])
 
 /**

@@ -92,6 +92,27 @@ export const FIXABLE_REFUSALS: Readonly<Record<string, FixableRefusal>> = {
   // the same proposal is right. The link opens the bookkeeping settings,
   // where the account is listed under Avstängda bankkonton.
   CASH_ACCOUNT_DISABLED_PAYEE: { operationTypes: ['create_transaction'], fixHref: '/settings/bookkeeping' },
+  // file_arsredovisning (lib/bokslut/arsredovisning/bolagsverket-filing.ts):
+  // four answers that are the approver's, never the proposal's. The first two
+  // come after reads only, before Bolagsverket is called. The approver has
+  // no personnummer on file: they link BankID under Säkerhet and approve
+  // again. The approver is not the board member who signs the
+  // fastställelseintyg: the same proposal is right once that person approves.
+  ARSREDOVISNING_FILING_PERSONNUMMER_MISSING: { operationTypes: ['file_arsredovisning'], fixHref: '/settings/security' },
+  ARSREDOVISNING_FILING_NOT_CERTIFICATE_SIGNER: { operationTypes: ['file_arsredovisning'] },
+  // Bolagsverket's avtalstext, which the person filing accepts once per
+  // version of the text: answered by Bolagsverket's token call, before
+  // anything is stored or sent. The page shows the text; accepting sends the
+  // approval again with BOLAGSVERKET_AVTAL_ACCEPTED:<avtalstext_andrad>, so a
+  // text changed meanwhile is shown again.
+  BOLAGSVERKET_AVTAL_REQUIRED: { operationTypes: ['file_arsredovisning'] },
+  // Bolagsverket's kontroll answered warnings only. Written before it: the
+  // filing attempt's row (draft, then kontrollerad) and the validation
+  // evidence, no booking and nothing sent for registration. The second
+  // approval resumes the same row by its request key, as the page's "lämna
+  // in ändå" does; the page lists the warnings and the approval goes again
+  // with this code.
+  BOLAGSVERKET_KONTROLLERA_WARNINGS: { operationTypes: ['file_arsredovisning'] },
 }
 
 /** The fix for a refusal of this operation type, or null when the refusal is not one a person fixes around the proposal. */
