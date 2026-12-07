@@ -139,13 +139,18 @@ export async function applyCompanyGrant(
   // Hard blocks (accounted#130 step 2): a booking a booking review rule
   // matches is never let through by a grant. Asked before the claim, so no
   // use is claimed; the approval gate and commit_journal_entry refuse it too.
-  const { data: staged } = await supabase
+  const { data: staged, error: stagedError } = await supabase
     .from('pending_operations')
     .select('operation_type, params, preview_data')
     .eq('id', operationId)
     .eq('company_id', companyId)
     .maybeSingle()
-  if (staged && (await stagedBookingReview(supabase, companyId, staged as Pick<PendingOperation, 'operation_type' | 'params' | 'preview_data'>))) {
+  // Unread, the blocks below cannot be asked: the operation waits for a person.
+  if (stagedError) {
+    log.warn('grant not applied: the staged operation could not be read; the operation waits for a person', { operationId, code: stagedError.code })
+    return { applied: false, reason: 'claim_failed' }
+  }
+  if (staged &&(await stagedBookingReview(supabase, companyId, staged as Pick<PendingOperation, 'operation_type' | 'params' | 'preview_data'>))) {
     log.info('grant did not apply: a booking review rule matches', { operationId })
     return { applied: false, reason: 'booking_review_rule' }
   }

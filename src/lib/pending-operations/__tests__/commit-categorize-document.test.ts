@@ -150,6 +150,22 @@ describe('commitPendingOperation: categorize_transaction with document_id', () =
     expect(result.status).not.toBe('committed')
   })
 
+  it("pins and books nothing when the pin's dry run fails: a replace or a move it would have shown cannot be ruled out", async () => {
+    attach.mockImplementation(async (_ctx: unknown, _tx: unknown, _doc: unknown, options: { dryRun?: boolean }) =>
+      options.dryRun ? { ok: false, code: 'UNKNOWN_ERROR' } : { ok: true, data: PINNED },
+    )
+    const { supabase } = client()
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op({ document_id: DOC }))
+
+    expect(attach).toHaveBeenCalledTimes(1)
+    expect(attach.mock.calls[0][3]).toMatchObject({ dryRun: true })
+    expect(refusal).not.toHaveBeenCalled()
+    expect(categorize).not.toHaveBeenCalled()
+    expect(result).toMatchObject({ code: 'UNKNOWN_ERROR' })
+    expect(result.status).not.toBe('committed')
+  })
+
   it('refuses a tampered document id before anything is checked, pinned or booked', async () => {
     const { supabase } = client()
 

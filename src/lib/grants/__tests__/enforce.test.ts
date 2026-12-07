@@ -100,6 +100,16 @@ describe('applyCompanyGrant', () => {
     expect(commitMock).not.toHaveBeenCalled()
   })
 
+  it('never asks the gate when the staged operation cannot be read: its blocks cannot be checked', async () => {
+    const mock = db({ data: MATCH }, {
+      pending_operations: { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } },
+    })
+    const outcome = await applyCompanyGrant(mock.supabase as never, { companyId: COMPANY, userId: USER, operationId: OP, credential, log })
+    expect(outcome).toEqual({ applied: false, reason: 'claim_failed' })
+    expect(mock.findCall('rpc:claim_company_grant', 'rpc')).toBeUndefined()
+    expect(commitMock).not.toHaveBeenCalled()
+  })
+
   it('treats a database without the grant functions as no grant (deploy order)', async () => {
     for (const code of ['42883', 'PGRST202']) {
       const mock = db({ error: { code, message: 'function claim_company_grant does not exist' } })
