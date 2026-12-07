@@ -2761,11 +2761,15 @@ async function commitSendInvoiceToMailbox(
   if (isBookkeepingError(outcome.bookingError)) throw outcome.bookingError
   const entry = getErrorEntry(outcome.code)
   const journalEntryId = outcome.details?.journal_entry_id
+  // A refusal with its own sentences (an invoice date no fiscal year covers
+  // names the date) keeps its English beside them, so the app's Godkänn and
+  // v1 approve answer both languages (commitRefusalAnswer).
+  const ownEnglish = outcome.messageSv && outcome.messageEn ? { message_en: outcome.messageEn } : null
   return {
     error: outcome.messageSv ?? entry?.message_sv ?? outcome.code,
     errorCode: outcome.code,
     status: entry?.httpStatus ?? 400,
-    ...(outcome.details ? { data: outcome.details } : {}),
+    ...(outcome.details || ownEnglish ? { data: { ...(outcome.details ?? {}), ...(ownEnglish ?? {}) } } : {}),
     ...(typeof journalEntryId === 'string' ? { partialPostedIds: { journal_entry_id: journalEntryId } } : {}),
   }
 }
