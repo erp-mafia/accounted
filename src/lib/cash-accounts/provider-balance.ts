@@ -35,6 +35,18 @@ import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/accou
  * first free-use bank account the chart does not have yet
  * (providerCurrencyBalanceSlot); its rows carry the Riksbank rate of their
  * day, as every row on a currency account does.
+ *
+ * A company may connect several Stripe accounts (migration 20261207160000),
+ * and each one's balances are accounts of their own: every balance account
+ * the feed makes names its Stripe account (payment_provider_account). One
+ * made before names none: it is the company's one account's, and the
+ * connection of a second account names it after the first before the second
+ * is active (claimProviderBalanceAccounts), and an account never reads one
+ * that names none while another account has one that names it, so an unnamed
+ * one never belongs to two accounts. The company's first connected account
+ * keeps 1686 for its kronor balance; a further account's goes on a free-use
+ * bank account, so it never starts on a number that carries the first
+ * account's history, and its accounts carry its name.
  */
 
 /** The providers a cash account can be the balance of (the column's CHECK). */
@@ -72,41 +84,123 @@ export interface ProviderBalanceRow {
   payment_provider?: string | null
   /** The account's one currency; absent or empty reads as SEK, the column default. */
   currency?: string | null
+  /**
+   * The provider account (Stripe's acct_ id) whose balance a marked account
+   * is; null on one made while a company could connect one account. Absent
+   * on rows read before migration 20261207160000 ran: none names one.
+   */
+  payment_provider_account?: string | null
+}
+
+/** The provider account a marked row names, null when it names none. */
+const stampOf = (row: ProviderBalanceRow): string | null => row.payment_provider_account ?? null
+
+/**
+ * The stamps a marked row may carry to be `account`'s balance: the account's
+ * own, and none (made while the company had one account) unless another
+ * account has a balance that names it: then the company has several, and one
+ * that names none is no account's to take.
+ */
+function stampsOf(rows: readonly ProviderBalanceRow[], provider: PaymentProvider, account: string | null | undefined): Array<string | null> {
+  if (!account) return [null]
+  return hasOtherProviderAccountBalance(rows, provider, account) ? [account] : [account, null]
 }
 
 /**
- * Which of the company's cash accounts is the provider's balance in
- * `currency` (default: the balance's own, SEK), from all of them: the one
- * marked with the provider in that currency, else, for the default currency
- * only, the unmarked one on 1686 that no bank connection holds (where the
- * feed creates it: the reader confirms the company has the provider's feed
- * before it takes that one). Never an account a bank connection holds (the
- * database refuses such a mark too). Null when there is none yet: the feed
- * creates it when its first row in that currency arrives.
+ * Which of the company's cash accounts is the balance of the provider
+ * account `account` (Stripe's acct_ id) in `currency` (default: the
+ * balance's own, SEK), from all of them: the one marked with the provider in
+ * that currency that names the account, else one that names none (made while
+ * the company had one account), else, for the default currency only, the
+ * unmarked one on 1686 that no bank connection holds (where the feed created
+ * it: the reader confirms the company has the provider's feed before it takes
+ * that one). The last two only while no other account has a balance that
+ * names it (stampsOf). Without `account`, only a balance that names none. Never an
+ * account a bank connection holds (the database refuses such a mark too).
+ * Null when there is none yet: the feed creates it when its first row in that
+ * currency arrives.
  */
 export function providerBalanceAccount<R extends ProviderBalanceRow>(
   rows: readonly R[],
   provider: PaymentProvider,
   currency: string = PROVIDER_BALANCE_ACCOUNT[provider].currency,
+  account?: string | null,
 ): R | null {
   const wanted = currencyKey(currency)
-  const marked = rows.find(
-    (row) => row.payment_provider === provider && !row.bank_connection_id && currencyKey(row.currency) === wanted,
+  const stamps = stampsOf(rows, provider, account)
+  const markedFor = (stamp: string | null) => rows.find(
+    (row) => row.payment_provider === provider && !row.bank_connection_id && currencyKey(row.currency) === wanted
+      && stampOf(row) === stamp,
   )
-  if (marked || wanted !== PROVIDER_BALANCE_ACCOUNT[provider].currency) return marked ?? null
+  const marked = stamps.map(markedFor).find(Boolean)
+  if (marked || wanted !== PROVIDER_BALANCE_ACCOUNT[provider].currency || !stamps.includes(null)) return marked ?? null
   return rows.find((row) => !row.payment_provider && row.ledger_account === PROVIDER_BALANCE_DEFAULT_LEDGER && !row.bank_connection_id)
     ?? null
 }
 
-/** The provider's balances in other currencies than its own: each marked account, in any order. */
+/**
+ * The provider account's balances in other currencies than its own: each
+ * marked account that names it, or names none (stampsOf), in any order.
+ */
 export function providerCurrencyBalanceAccounts<R extends ProviderBalanceRow>(
   rows: readonly R[],
   provider: PaymentProvider,
+  account?: string | null,
 ): R[] {
   const own = PROVIDER_BALANCE_ACCOUNT[provider].currency
+  const stamps = stampsOf(rows, provider, account)
   return rows.filter(
-    (row) => row.payment_provider === provider && !row.bank_connection_id && currencyKey(row.currency) !== own,
+    (row) => row.payment_provider === provider && !row.bank_connection_id && currencyKey(row.currency) !== own
+      && stamps.includes(stampOf(row)),
   )
+}
+
+/**
+ * Whether the cash account `id` is a provider balance in the provider's own
+ * currency, of any of its accounts: it moves between 1686 and the bank
+ * accounts (lib/cash-accounts/ledger-change.ts), where a balance in another
+ * currency moves as a bank account.
+ */
+export function isProviderOwnCurrencyBalance(
+  rows: readonly ProviderBalanceRow[],
+  provider: PaymentProvider,
+  id: string,
+): boolean {
+  const row = rows.find((candidate) => candidate.id === id)
+  if (!row || row.bank_connection_id) return false
+  if (row.payment_provider === provider) return currencyKey(row.currency) === PROVIDER_BALANCE_ACCOUNT[provider].currency
+  return providerBalanceAccount(rows, provider)?.id === id
+}
+
+/** Whether another provider account than `account` has a balance account that names it. */
+export function hasOtherProviderAccountBalance(
+  rows: readonly ProviderBalanceRow[],
+  provider: PaymentProvider,
+  account: string,
+): boolean {
+  return rows.some((row) => row.payment_provider === provider && stampOf(row) !== null && stampOf(row) !== account)
+}
+
+/**
+ * Where a provider account's balance in `currency` is made when it has no
+ * account yet, as far as the rows decide it: the default (1686) for the own
+ * currency of the company's first connected provider account (`first`, read
+ * from its connections), when no cash account holds that number. Null for
+ * every other balance (another currency, or a further account's): it goes on
+ * a free-use bank account (providerCurrencyBalanceSlot), never on a number
+ * that carries another account's history. Decided by when the accounts were
+ * connected, not by which one's feed runs first, so two feeds that start at
+ * once never both take 1686.
+ */
+export function providerBalanceStartLedger(
+  rows: readonly ProviderBalanceRow[],
+  provider: PaymentProvider,
+  currency: string,
+  first: boolean,
+): string | null {
+  if (!first || currencyKey(currency) !== PROVIDER_BALANCE_ACCOUNT[provider].currency) return null
+  if (rows.some((row) => row.ledger_account === PROVIDER_BALANCE_DEFAULT_LEDGER)) return null
+  return PROVIDER_BALANCE_DEFAULT_LEDGER
 }
 
 /**
@@ -125,5 +219,15 @@ export function providerCurrencyBalanceSlot(taken: Iterable<string>, chart: Iter
 
 /** The name a provider's balance in another currency is created with: "Stripe-saldo USD". */
 export function providerCurrencyBalanceName(provider: PaymentProvider, currency: string): string {
-  return `${PROVIDER_BALANCE_ACCOUNT[provider].name} ${currencyKey(currency)}`
+  return providerBalanceName(provider, currency)
+}
+
+/**
+ * The name a provider's balance is created with: "Stripe-saldo", "Stripe-saldo
+ * USD", and with `label` (the provider account's name, for a company with
+ * several) "Stripe-saldo Butik", "Stripe-saldo Butik USD".
+ */
+export function providerBalanceName(provider: PaymentProvider, currency: string, label?: string | null): string {
+  const base = [PROVIDER_BALANCE_ACCOUNT[provider].name, label?.trim() || null].filter(Boolean).join(' ')
+  return currencyKey(currency) === PROVIDER_BALANCE_ACCOUNT[provider].currency ? base : `${base} ${currencyKey(currency)}`
 }

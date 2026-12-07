@@ -83,8 +83,12 @@ export interface FeedConnectorPanelProps<C extends FeedPanelConnection, P extend
   renderBadges?: (connection: C) => ReactNode
   /** Lines under the connection's name (a pending note, a permission notice). */
   renderNotes?: (connection: C) => ReactNode
-  /** Blocks at the end of a connection's card; `reload` re-reads the status after an action there. */
-  renderExtras?: (connection: C, args: { reload: () => Promise<void> }) => ReactNode
+  /**
+   * Blocks at the end of a connection's card; `reload` re-reads the status
+   * after an action there, and `connections` is every connection the panel
+   * lists (Stripe shows its company-wide invoice-link switch on one card).
+   */
+  renderExtras?: (connection: C, args: { reload: () => Promise<void>; connections: readonly C[] }) => ReactNode
   /** A sentence appended to the sync toast (WooCommerce's unusable-currency orders). */
   syncNote?: (outcome: FeedSyncOutcome) => string | null
   /** Sees every sync answer and the connection it ran on (Shopify learns whether the store withholds addresses). */
@@ -576,7 +580,7 @@ export function FeedConnectorPanel<C extends FeedPanelConnection, P extends Feed
                 </div>
               )}
 
-              {props.renderExtras?.(connection, { reload: loadStatus })}
+              {props.renderExtras?.(connection, { reload: loadStatus, connections })}
             </div>
           )
         })}

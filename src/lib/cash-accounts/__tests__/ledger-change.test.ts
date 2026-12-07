@@ -917,4 +917,77 @@ describe('changeProviderBalanceLedger', () => {
     await expect(changeProviderBalanceLedger(ctx, 'stripe', '1943', { dryRun: true })).resolves.toMatchObject({ ok: false, code: 'FORBIDDEN' })
     expect(updates()).toEqual([])
   })
+
+  describe('of a further Stripe account', () => {
+    const OWNER = { account: 'acct_b', label: 'Butik B' }
+    const first = cashRow('cash-a', null, '1686', { name: 'Stripe-saldo', payment_provider: 'stripe', payment_provider_account: 'acct_a' })
+    const further = cashRow('cash-b', null, '1931', {
+      name: 'Stripe-saldo Butik B', payment_provider: 'stripe', payment_provider_account: 'acct_b',
+    })
+
+    /** The company's first Stripe account has its balance on 1686; the further one has none yet. */
+    function setupFurther(options: { chart?: unknown[] } = {}) {
+      let exists = false
+      const mock = setup({ accounts: [], cash: [] })
+      mock.setTable('stripe_connections', { data: [{ id: 'stripe-conn' }] })
+      mock.setTable('chart_of_accounts', { data: options.chart ?? [] })
+      mock.setTable('cash_accounts', (chain) => {
+        if (chain.some((c) => c.method === 'insert')) {
+          exists = true
+          return { data: { id: 'cash-b' } }
+        }
+        if (chain.some((c) => c.method === 'update')) return { data: [{ id: 'cash-b' }] }
+        if (chain.some((c) => c.method === 'maybeSingle')) return { data: null }
+        return { data: exists ? [first, further] : [first] }
+      })
+      return {
+        ...mock,
+        updates: () => mock.findCalls('cash_accounts', 'update').map(([values]) => values),
+        inserts: () => mock.findCalls('cash_accounts', 'insert').map(([values]) => values),
+      }
+    }
+
+    it('previews a move from the free bank account the balance would be made on, never from 1686', async () => {
+      const { ctx, inserts } = setupFurther()
+      await expect(changeProviderBalanceLedger(ctx, 'stripe', '1940', { dryRun: true, owner: OWNER })).resolves.toMatchObject({
+        ok: true,
+        dryRun: true,
+        preview: { moves: [{ name: 'Stripe-saldo Butik B', cash_account_id: null, from_ledger: '1931', to_ledger: '1940' }] },
+      })
+      expect(inserts()).toEqual([])
+    })
+
+    it('makes the balance marked with its account, then moves it', async () => {
+      const { ctx, inserts, updates } = setupFurther()
+      await expect(changeProviderBalanceLedger(ctx, 'stripe', '1940', { owner: OWNER })).resolves.toMatchObject({
+        ok: true,
+        data: { moves: [{ cash_account_id: 'cash-b', from_ledger: '1931', to_ledger: '1940' }] },
+      })
+      expect(inserts()).toEqual([expect.objectContaining({
+        ledger_account: '1931', payment_provider: 'stripe', payment_provider_account: 'acct_b', name: 'Stripe-saldo Butik B',
+      })])
+      expect(updates()).toEqual([{ ledger_account: '1940', payment_provider: 'stripe' }])
+      expect(ensureManualCashAccount).not.toHaveBeenCalled()
+    })
+
+    it('makes nothing to stay where the balance would be made', async () => {
+      const { ctx, inserts } = setupFurther()
+      await expect(changeProviderBalanceLedger(ctx, 'stripe', '1931', { owner: OWNER })).resolves.toEqual({
+        ok: true,
+        data: { connection_id: null, moves: [] },
+      })
+      expect(inserts()).toEqual([])
+    })
+
+    it('says so when every free-use bank account is taken', async () => {
+      const chart = Array.from({ length: 29 }, (_, i) => ({ account_number: String(1931 + i), account_name: 'Bank' }))
+      const { ctx, inserts } = setupFurther({ chart })
+      await expect(changeProviderBalanceLedger(ctx, 'stripe', '1686', { owner: OWNER })).resolves.toMatchObject({
+        ok: false,
+        code: 'VALIDATION_ERROR',
+        details: { reason: 'no_free_provider_balance_account' },
+      })
+      expect(inserts()).toEqual([])
+    })
+  })
 })

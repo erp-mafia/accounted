@@ -12,16 +12,16 @@ import { isProviderBalanceLedger } from '@/lib/cash-accounts/provider-balance'
 import { stripeRequest } from '../lib/settings-actions'
 import type { StripeBalanceAccountView } from '../lib/balance-account-routes'
 
-const BALANCE_ACCOUNT_URL = '/api/extensions/ext/stripe/balance-account'
-
 /**
- * Which account the Stripe balance books on, on the connected Stripe card:
- * 1686 unless the company keeps Stripe on an account of its own (a number
- * its earlier system used). Byt konto opens the ledger change every account
- * has; it can be made before the first sync, so that sync already reads the
- * balance the chosen account carries.
+ * Which account a Stripe account's balance books on, on its card: 1686 for
+ * the company's first Stripe account unless the company keeps Stripe on an
+ * account of its own (a number its earlier system used), a bank account of
+ * its own in 1931-1959 for each further one. Byt konto opens the ledger
+ * change every account has; it can be made before the first sync, so that
+ * sync already reads the balance the chosen account carries.
  */
-export function StripeBalanceAccountRow() {
+export function StripeBalanceAccountRow({ connectionId }: { connectionId: string }) {
+  const balanceAccountUrl = `/api/extensions/ext/stripe/balance-account?connection_id=${encodeURIComponent(connectionId)}`
   const t = useTranslations('settings_payments')
   const locale = useLocale() as ErrorLocale
   const { canWrite, lockedTitle } = useViewerLock()
@@ -33,7 +33,7 @@ export function StripeBalanceAccountRow() {
 
   useEffect(() => {
     let cancelled = false
-    void stripeRequest<{ data?: StripeBalanceAccountView }>({ url: BALANCE_ACCOUNT_URL, method: 'GET', locale }).then((result) => {
+    void stripeRequest<{ data?: StripeBalanceAccountView }>({ url: balanceAccountUrl, method: 'GET', locale }).then((result) => {
       if (cancelled) return
       if (result.ok && result.data?.data) {
         setView(result.data.data)
@@ -45,9 +45,14 @@ export function StripeBalanceAccountRow() {
     return () => {
       cancelled = true
     }
-  }, [locale, reads])
+  }, [balanceAccountUrl, locale, reads])
 
-  const account = view ? [view.ledger_account, view.account_name].filter(Boolean).join(' ') : null
+  const account = view
+    ? view.ledger_account
+      ? [view.ledger_account, view.account_name].filter(Boolean).join(' ')
+      : t('balance_account_no_free')
+    : null
+  const ledger = view?.ledger_account ?? null
 
   return (
     <div className="flex items-center justify-between gap-4 border-t-hairline pt-4">
@@ -68,17 +73,17 @@ export function StripeBalanceAccountRow() {
         variant="outline"
         className="shrink-0"
         onClick={() => setOpen(true)}
-        disabled={!view || !canWrite}
+        disabled={!ledger || !canWrite}
         title={lockedTitle}
       >
         {t('balance_account_change')}
       </Button>
       <ChangeAccountLedgerDialog
-        account={open && view ? { id: view.cash_account_id ?? 'stripe-balance', label: t('balance_account_label'), ledger: view.ledger_account } : null}
+        account={open && view && ledger ? { id: view.cash_account_id ?? `stripe-balance-${connectionId}`, label: t('balance_account_label'), ledger } : null}
         onClose={() => setOpen(false)}
         onChanged={() => setReads((n) => n + 1)}
         range={{ allows: isProviderBalanceLedger, hint: t('balance_account_range') }}
-        change={(ledger, options) => changeLedgerThrough(BALANCE_ACCOUNT_URL, ledger, options)}
+        change={(toLedger, options) => changeLedgerThrough(balanceAccountUrl, toLedger, options)}
       />
     </div>
   )

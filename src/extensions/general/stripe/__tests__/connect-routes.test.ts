@@ -158,18 +158,20 @@ describe('stripe extension routes', () => {
       expect(res.status).toBe(503)
     })
 
-    it('returns 409 when an active connection already exists', async () => {
+    it('starts a further Stripe account beside an active one: a company may connect several', async () => {
       const { supabase, enqueue } = createQueuedMockSupabase()
       supabase.auth.getUser.mockResolvedValue({ data: { user: USER }, error: null })
       enqueue({ data: { is_sandbox: false } })
       enqueue({
         data: [{ id: 'conn-1', status: 'active', created_at: new Date().toISOString() }],
       })
+      enqueue({ data: { id: 'conn-new' } }) // insert
       const res = await findRoute('POST', '/connect').handler(
         makeRequest('POST', {}),
         makeContext(supabase),
       )
-      expect(res.status).toBe(409)
+      expect(res.status).toBe(200)
+      expect(((await res.json()) as { url: string }).url).toContain('connect.stripe.com')
     })
 
     it('returns 409 when a fresh pending connection exists (double-click guard)', async () => {
@@ -319,6 +321,36 @@ describe('stripe extension routes', () => {
       expect(body.configured).toBe(true)
       expect(body.connection?.id).toBe('conn-1')
     })
+
+    it('lists each Stripe account once, and a failed attempt only when it came after the last connection', async () => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({
+        data: [
+          { id: 'retry-b', status: 'error', stripe_account_id: null },
+          { id: 'live-b', status: 'active', stripe_account_id: 'acct_b' },
+          { id: 'live-a', status: 'active', stripe_account_id: 'acct_a' },
+          { id: 'old-failed', status: 'error', stripe_account_id: null },
+        ],
+      })
+      const res = await findRoute('GET', '/status').handler(makeRequest('GET'), makeContext(supabase))
+      const body = (await res.json()) as { connection: { id: string }; connections: { id: string }[] }
+      expect(body.connections.map((c) => c.id)).toEqual(['retry-b', 'live-b', 'live-a'])
+      expect(body.connection.id).toBe('live-b')
+    })
+
+    it('drops a failed attempt once a connection made after it is active', async () => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({
+        data: [
+          { id: 'live-b', status: 'active', stripe_account_id: 'acct_b' },
+          { id: 'failed', status: 'error', stripe_account_id: null },
+          { id: 'live-a', status: 'active', stripe_account_id: 'acct_a' },
+        ],
+      })
+      const res = await findRoute('GET', '/status').handler(makeRequest('GET'), makeContext(supabase))
+      const body = (await res.json()) as { connections: { id: string }[] }
+      expect(body.connections.map((c) => c.id)).toEqual(['live-b', 'live-a'])
+    })
   })
 })
 
@@ -410,6 +442,7 @@ describe('stripe POST /backfill', () => {
     const service = serviceReturning(
       { data: [ACTIVE] }, // the connection
       { data: [] }, // the company's cash accounts: the balance was never moved, so 1686
+      { data: [ACTIVE] }, // the company's first connected Stripe account: this one
       { data: null }, // no SIE migration
       { data: [{ id: 'je-13', entry_date: '2026-10-17' }] }, // hand-entered vouchers from the 17th
       { data: [{ id: 'line-1', journal_entry_id: 'je-13', account_number: '1686' }] }, // its 1686 leg

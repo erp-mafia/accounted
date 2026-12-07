@@ -208,7 +208,7 @@ interface CapturedQuery {
   ops: Array<{ method: string; args: unknown[] }>
 }
 
-function createCaptureSupabase(resultsByTable: Record<string, unknown[]> = {}) {
+function createCaptureSupabase(resultsByTable: Record<string, unknown[]> = {}, firstAccounts: unknown[] = []) {
   const queries: CapturedQuery[] = []
   const queues = new Map<string, unknown[]>(
     Object.entries(resultsByTable).map(([table, results]) => [table, [...results]]),
@@ -218,7 +218,20 @@ function createCaptureSupabase(resultsByTable: Record<string, unknown[]> = {}) {
       const captured: CapturedQuery = { table, ops: [] }
       queries.push(captured)
       const queue = queues.get(table)
-      const result = queue && queue.length > 0 ? queue.shift() : { data: null, error: null }
+      // Answered when awaited, so a read can be told by its chain: the read of
+      // the company's first connected Stripe account (where a balance with no
+      // account yet starts) finds none unless a test passes firstAccounts, and
+      // is kept out of `queries`, which the tests read for the connection's
+      // own reads and writes.
+      const answer = () => {
+        const firstAccountRead = table === 'stripe_connections'
+          && captured.ops.some((o) => o.method === 'order' && o.args[0] === 'connected_at')
+        if (firstAccountRead) {
+          queries.splice(queries.indexOf(captured), 1)
+          return firstAccounts.shift() ?? { data: [], error: null }
+        }
+        return queue && queue.length > 0 ? queue.shift() : { data: null, error: null }
+      }
       const chain: Record<string, unknown> = {}
       const recorder =
         (method: string) =>
@@ -232,7 +245,7 @@ function createCaptureSupabase(resultsByTable: Record<string, unknown[]> = {}) {
       ]) {
         chain[method] = recorder(method)
       }
-      chain.then = (resolve: (v: unknown) => unknown) => Promise.resolve(result).then(resolve)
+      chain.then = (resolve: (v: unknown) => unknown) => Promise.resolve(answer()).then(resolve)
       return chain
     },
   }
@@ -778,6 +791,7 @@ describe('syncStripeBalanceTransactions', () => {
     expect(summary).toMatchObject({ fetched: 1, imported: 2, duplicates: 0, errors: 0 })
     expect(vi.mocked(ensureManualCashAccount)).toHaveBeenCalledWith(
       supabase, 'company-1', STRIPE_LEDGER_ACCOUNT, 'SEK', 'Stripe-saldo',
+      { payment_provider: 'stripe', payment_provider_account: 'acct_1' },
     )
     const [, companyId, userId, rows, options] =
       vi.mocked(ingestTransactions).mock.calls[0]
@@ -903,6 +917,7 @@ describe('syncStripeBalanceTransactions', () => {
         invoice_payee: false,
         source: 'manual',
         payment_provider: 'stripe',
+        payment_provider_account: 'acct_1',
       })
       expect(vi.mocked(syncMappedAccounts)).toHaveBeenCalledWith(
         supabase,

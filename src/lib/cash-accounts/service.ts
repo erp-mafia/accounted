@@ -1163,7 +1163,9 @@ export async function findCashAccountCurrencyMismatch(
  * Keyed on the (company_id, ledger_account) UNIQUE constraint: a concurrent
  * insert surfaces as 23505, which we treat as "someone else won the race" and
  * re-read. The row's currency follows the first transaction that created it; a
- * ledger account holds one currency by that same constraint.
+ * ledger account holds one currency by that same constraint. `marks` are
+ * written on a row this makes, never on one it finds (a payment provider's
+ * balance names its provider and account: lib/cash-accounts/provider-balance-read.ts).
  */
 export async function ensureManualCashAccount(
   supabase: SupabaseClient,
@@ -1171,6 +1173,7 @@ export async function ensureManualCashAccount(
   ledgerAccount: string,
   currency: string,
   name?: string | null,
+  marks: { payment_provider?: string; payment_provider_account?: string } = {},
 ): Promise<string> {
   const existing = await supabase
     .from('cash_accounts')
@@ -1215,6 +1218,7 @@ export async function ensureManualCashAccount(
       enabled: true,
       is_primary: false,
       source: 'manual' as CashAccountSource,
+      ...marks,
     })
     .select('id')
     .single()
