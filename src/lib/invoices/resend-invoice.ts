@@ -22,7 +22,7 @@ import {
   reserveInvoiceDelivery,
   sendTrackedInvoiceEmail,
 } from '@/lib/invoices/invoice-deliveries'
-import { isFreshCopyEligible, isInvoiceResendEligible } from '@/lib/invoices/resend-eligibility'
+import { invoiceCopyEmail, isInvoiceResendEligible } from '@/lib/invoices/resend-eligibility'
 import { renderStoredInvoicePdf } from '@/lib/invoices/stored-invoice-pdf'
 import type { CompanySettings, Customer, Invoice } from '@/types'
 
@@ -126,7 +126,7 @@ export async function resendInvoiceEmail(args: {
     }
   } else if (
     archive.code === 'INVOICE_RESEND_NO_ARCHIVED_COPY' &&
-    isFreshCopyEligible(invoice as Invoice, (invoice as Invoice).items, archive.history)
+    invoiceCopyEmail(invoice as Invoice, (invoice as Invoice).items, archive.history)?.source === 'rendered'
   ) {
     // Marked sent by hand, never emailed from here: the PDF the download
     // gives, rendered now.

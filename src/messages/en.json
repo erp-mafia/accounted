@@ -13086,6 +13086,7 @@
     "bulk_send_skip_not_found": "Not sent: not in this company",
     "bulk_send_skip_not_sendable": "Not sent: neither a draft nor an unpaid invoice",
     "bulk_send_skip_no_way": "Not sent: the customer has no email address",
+    "bulk_send_skip_no_copy": "Not sent: no copy can be emailed from here",
     "bulk_send_skip_already_emailed": "Not sent: emailed {date}",
     "bulk_send_skip_already_sent": "Not sent: already sent ({way})",
     "bulk_send_resend_label": "{count, plural, one {Also email a copy to the one already emailed} other {Also email a copy to the # already emailed}}",

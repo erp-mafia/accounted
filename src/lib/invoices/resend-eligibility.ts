@@ -1,5 +1,9 @@
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
-import { INVOICE_DELIVERY_HISTORY_START } from '@/lib/invoices/invoice-pdf-source'
+import {
+  findArchivedInvoiceDelivery,
+  INVOICE_DELIVERY_HISTORY_START,
+  type InvoicePdfDelivery,
+} from '@/lib/invoices/invoice-pdf-source'
 import { hasOwnInvoicePdf } from '@/lib/invoices/own-invoice-pdf'
 import type { Invoice, InvoiceDocumentType } from '@/types'
 
@@ -79,4 +83,33 @@ export function isFreshCopyEligible(
     deliveries.some((delivery) => delivery.status === 'marked_sent') &&
     !deliveries.some((delivery) => delivery.status === 'sent' || delivery.status === 'pending')
   )
+}
+
+/** What the copy email of an issued invoice carries: the file Accounted emailed, or a fresh render. */
+export type InvoiceCopyEmail<T extends InvoicePdfDelivery = InvoicePdfDelivery> =
+  | { source: 'archived'; delivery: T & { status: 'sent'; document_attachment_id: string } }
+  | { source: 'rendered' }
+
+/**
+ * The copy email of an issued invoice ("Skicka igen" and "Mejla fakturan",
+ * POST /api/invoices/[id]/resend), or null when that send refuses it. The
+ * file Accounted emailed and archived goes again as it was
+ * (`findArchivedInvoiceDelivery`); without one, an unpaid faktura marked sent
+ * by hand gets a fresh render (`isFreshCopyEligible`); anything else gets no
+ * copy.
+ *
+ * `lines` and `deliveries` as `isFreshCopyEligible` takes them, the history
+ * newest first, as list_invoice_delivery_summaries lists it. The copy send,
+ * the invoice page's menu and the invoice list's send plan all read this, so
+ * none of them offers a copy another refuses.
+ */
+export function invoiceCopyEmail<T extends InvoicePdfDelivery>(
+  invoice: Parameters<typeof isFreshCopyEligible>[0],
+  lines: readonly unknown[] | null | undefined,
+  deliveries: readonly T[],
+): InvoiceCopyEmail<T> | null {
+  if (!isInvoiceResendEligible(invoice)) return null
+  const archived = findArchivedInvoiceDelivery([...deliveries])
+  if (archived) return { source: 'archived', delivery: archived }
+  return isFreshCopyEligible(invoice, lines, deliveries) ? { source: 'rendered' } : null
 }

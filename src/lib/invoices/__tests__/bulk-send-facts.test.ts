@@ -152,6 +152,13 @@ describe('loadBulkSendInvoiceFacts', () => {
       mailboxSent: ['billo'],
     })
     expect(facts[2]).toMatchObject({ peppolDelivered: true, mailboxSent: [] })
+    // The history as the copy send reads it (list_invoice_delivery_summaries), with what its rule needs.
+    expect(serviceMock.findCall('invoice_deliveries', 'select')?.[0]).toContain('document_attachment_id')
+    expect(serviceMock.findCall('invoice_deliveries', 'neq')).toEqual(['status', 'preparing'])
+    expect(serviceMock.findCall('invoice_deliveries', 'order')).toEqual(['created_at', { ascending: false }])
+    for (const column of ['invoice_number', 'journal_entry_id', 'created_at', 'items:invoice_items(id)']) {
+      expect(String(mock.findCall('invoices', 'select')?.[0]), column).toContain(column)
+    }
     for (const table of ['invoice_deliveries', 'peppol_deliveries', 'digital_mailbox_dispatches']) {
       expect(serviceMock.findCall(table, 'eq'), table).toEqual(['company_id', 'company-1'])
       expect(serviceMock.findCall(table, 'in'), table).toEqual(['invoice_id', ['sent-1', 'sent-2']])

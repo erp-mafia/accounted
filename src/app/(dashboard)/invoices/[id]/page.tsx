@@ -64,7 +64,6 @@ import {
 import type { QuoteStatus } from '@/types'
 import {
   deliveryHistoryEmptyState,
-  findArchivedInvoiceDelivery,
   invoiceDocumentCaveat,
   invoiceRerenderUrl,
   paymentConfirmationPdfSource,
@@ -73,7 +72,7 @@ import {
   type InvoicePdfSource,
 } from '@/lib/invoices/invoice-pdf-source'
 import { isPaymentConfirmationEligible } from '@/lib/invoices/payment-confirmation'
-import { isFreshCopyEligible, isInvoiceResendEligible } from '@/lib/invoices/resend-eligibility'
+import { invoiceCopyEmail } from '@/lib/invoices/resend-eligibility'
 import { hasOwnInvoicePdf } from '@/lib/invoices/own-invoice-pdf'
 import { downloadFile, RENDERED_DOWNLOAD_TIMEOUT_MS } from '@/lib/browser/download-file'
 import { hasRequiredInvoicePaymentAccount } from '@/lib/cash-accounts/invoice-payment-accounts'
@@ -1999,10 +1998,10 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // be sent again as it was, and an unpaid faktura never emailed from here
   // (marked sent by hand) with the PDF the download gives; both marked as a
   // copy. The route reads the same rules; an unreadable history offers neither.
-  const resendDelivery = deliveriesUnreadable ? null : findArchivedInvoiceDelivery(deliveries)
-  const resendFresh =
-    !deliveriesUnreadable && resendDelivery === null && isFreshCopyEligible(invoice, invoice.items, deliveries)
-  const canResend = isInvoiceResendEligible(invoice) && (resendDelivery !== null || resendFresh)
+  const copyEmail = deliveriesUnreadable ? null : invoiceCopyEmail(invoice, invoice.items, deliveries)
+  const resendDelivery = copyEmail?.source === 'archived' ? copyEmail.delivery : null
+  const resendFresh = copyEmail?.source === 'rendered'
+  const canResend = copyEmail !== null
   // Paid header but no payment row (#2213): the row must state where the
   // payment lives instead of implying none happened. When vouchers settled
   // the invoice here without a row, they stand in for the rows.
