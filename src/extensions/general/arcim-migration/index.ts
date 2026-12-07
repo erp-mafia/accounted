@@ -1370,6 +1370,10 @@ export const arcimMigrationExtension: Extension = {
     {
       method: 'GET',
       path: '/sie-data',
+      // A read by method, but it archives each fetched file in the
+      // company's sie-files folder, whose upload policy takes the roles that
+      // may import only: a viewer is refused here, before any provider call.
+      requireWrite: true,
       handler: async (request: Request, ctx: ExtensionContext) => {
         const log = ctx.log
         const supabase = ctx.supabase
