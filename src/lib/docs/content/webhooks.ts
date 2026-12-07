@@ -2,6 +2,7 @@ import {
   PUBLIC_WEBHOOK_EVENT_GROUPS,
   type PublicWebhookEventGroup,
 } from '@/lib/webhooks/public-events'
+import { DEAD_DELIVERIES_DISABLED_REASON, DEAD_DELIVERY_DISABLE_AFTER_DAYS } from '@/lib/webhooks/dead-streak'
 
 /**
  * The "Event types" section, rendered from the same catalogue the fan-out
@@ -30,7 +31,7 @@ If you've used [Stripe webhooks](https://docs.stripe.com/webhooks), the model is
 3. **Accounted emits events** internally (e.g. an invoice is marked paid via the dashboard or another API call). The webhook handler enqueues a delivery row.
 4. **The dispatcher runs immediately after the event**, signs the payload with HMAC-SHA256, and POSTs to your URL with a 10-second timeout. A cron sweep every minute picks up anything the immediate pass did not get to, so first-attempt latency is normally a second or two but is never guaranteed to be: treat delivery as prompt, not synchronous.
 5. **Your receiver verifies the signature**, processes the event idempotently, and returns 2xx.
-6. **Failed deliveries retry** at \`1m / 5m / 30m / 2h / 12h / 24h / 48h\` (7 retries, ~87 hours total, about 3.6 days). After all attempts the delivery is marked \`dead\`. HTTP 410 from your receiver short-circuits to \`dead\` immediately and **auto-disables** the webhook.
+6. **Failed deliveries retry** at \`1m / 5m / 30m / 2h / 12h / 24h / 48h\` (7 retries, ~87 hours total, about 3.6 days). After all attempts the delivery is marked \`dead\`. HTTP 410 from your receiver short-circuits to \`dead\` immediately and **auto-disables** the webhook; so do ${DEAD_DELIVERY_DISABLE_AFTER_DAYS} days in which every delivery died.
 
 ## Endpoint verification
 
@@ -269,6 +270,7 @@ The dispatcher disables a webhook (sets \`active=false\` + \`disabled_reason\`) 
 - The receiver returns **HTTP 410 Gone**: explicit "stop sending"
 - The receiver returns **HTTP 3xx redirect**: refusing to follow redirects to internal IPs is a security policy; a stable receiver should not return 3xx
 - The webhook URL **resolves to a private/loopback/link-local/cloud-metadata IP** at dispatch time (DNS rebinding refusal)
+- **Every delivery has died for ${DEAD_DELIVERY_DISABLE_AFTER_DAYS} days**: nothing was delivered in that time, the last delivery before it used up its retries and died within it, and the webhook was not changed in it (\`disabled_reason: "${DEAD_DELIVERIES_DISABLED_REASON}"\`). A new URL, a new secret or switching it back on starts a fresh ${DEAD_DELIVERY_DISABLE_AFTER_DAYS} days
 
 Re-enable with [\`PATCH /api/v1/companies/{companyId}/webhooks/{webhookId}\`](/docs/api/reference/webhooks#patch-webhooks-update) setting \`active: true\`. This clears \`disabled_at\` + \`disabled_reason\` but does NOT replay the deliveries that died while disabled: replay them individually with the retry endpoint.
 

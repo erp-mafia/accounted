@@ -92,7 +92,9 @@ export async function requestMoreUsage(
       ? `byrån ${payer.teamName}, faktureras för hand`
       : payer.kind === 'agreement'
         ? 'eget avtal utan abonnemang, faktureras företaget för hand'
-        : 'eget abonnemang'
+        : payer.firstChargePending
+          ? 'eget abonnemang, dras med första betalningen när provperioden slutar'
+          : 'eget abonnemang'
   const lines: Array<[string, string]> = [
     ['Företag', company?.name ?? '(namn saknas)'],
     ['Organisationsnummer', company?.org_number ?? '(saknas)'],

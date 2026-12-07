@@ -31,6 +31,7 @@ import { readV1JsonBody } from '@/lib/api/v1/body'
 import { validateWebhookUrl } from '@/lib/webhooks/url-guard'
 import { hasScope } from '@/lib/auth/api-keys'
 import { refusedEventFamily } from '@/lib/webhooks/public-events'
+import { DEAD_DELIVERY_DISABLE_AFTER_DAYS } from '@/lib/webhooks/dead-streak'
 import {
   WebhookEventTypeListSchema,
   WebhookEventTypeSchema,
@@ -168,7 +169,7 @@ registerEndpoint({
   path: '/api/v1/companies/:companyId/webhooks/:id',
   summary: 'Update a webhook subscription.',
   description:
-    'Update the URL, name, description, active flag, or the event types the webhook receives (event_types replaces the list; a single event_type is still accepted). api_version_pinned is kept. Setting active=false manually pauses delivery without deleting; setting active=true clears any disabled_at/disabled_reason set by the auto-disable on HTTP 410. A new webhook_url resets verification to \'pending\' (and ends any grace window): nothing is delivered to the new URL until it passes the ownership handshake, which Accounted attempts within a minute; POST /webhooks/{id}/verify runs it immediately.',
+    `Update the URL, name, description, active flag, or the event types the webhook receives (event_types replaces the list; a single event_type is still accepted). api_version_pinned is kept. Setting active=false manually pauses delivery without deleting; setting active=true clears any disabled_at/disabled_reason set by an auto-disable (HTTP 410, or ${DEAD_DELIVERY_DISABLE_AFTER_DAYS} days in which every delivery died). A new webhook_url resets verification to 'pending' (and ends any grace window): nothing is delivered to the new URL until it passes the ownership handshake, which Accounted attempts within a minute; POST /webhooks/{id}/verify runs it immediately.`,
   useWhen: 'You need to point an existing webhook at a new URL or temporarily pause delivery.',
   doNotUseFor:
     'Rotating the signing secret: use POST /webhooks/{id}/rotate-secret, which issues a fresh secret in place and keeps the webhook id and delivery history.',

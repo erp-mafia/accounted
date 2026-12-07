@@ -130,9 +130,14 @@ function makeSupabase(opts: {
               }),
             }
           },
+          // update(...).eq('id').eq('company_id'): the disable write.
           update: (row: Record<string, unknown>) => {
             recorded.webhookUpdates.push(row)
-            return { eq: async () => ({ error: null }) }
+            const filtered = {
+              eq: () => filtered,
+              then: (resolve: (v: { error: null }) => unknown) => resolve({ error: null }),
+            }
+            return filtered
           },
         }
       }

@@ -2,8 +2,9 @@
  * Peppol access per company: locked by default, requested by the company,
  * switched on (with a monthly sending cap, and receiving when the company
  * chose it) by the plan rule in lib/invoices/peppol-plan-rule.ts as soon as
- * the company pays. Operators can still grant, adjust or disable a row by
- * hand (scripts/peppol/access.ts).
+ * the company pays and, where Peppol is not part of its plan
+ * (included_in_plan), the add-on is open. Operators can still grant, adjust
+ * or disable a row by hand (scripts/peppol/access.ts).
  *
  * Why a gate at all: every transmission through the Access Point is billed
  * per document and every receiving identifier consumes a contracted tenant
@@ -29,8 +30,20 @@ export interface PeppolAccessRow {
   enabled_by: string | null
   disabled_at: string | null
   note: string | null
+  /**
+   * Peppol is part of the company's plan (it had Peppol switched on before
+   * the add-on existed) rather than the add-on (usage kind peppol_addon).
+   * Absent a few minutes before its migration runs: read as true then
+   * (peppolIncludedInPlan).
+   */
+  included_in_plan?: boolean
   created_at: string
   updated_at: string
+}
+
+/** Whether Peppol is part of the company's plan; a row read before the column exists is. */
+export function peppolIncludedInPlan(row: Pick<PeppolAccessRow, 'included_in_plan'> | null | undefined): boolean {
+  return row?.included_in_plan !== false
 }
 
 /**
@@ -47,6 +60,8 @@ export interface PeppolAccessSummary {
   remaining_sends: number | null
   requested_at: string | null
   enabled_at: string | null
+  /** Peppol is part of the plan, not the add-on; false for a company that has no row yet. */
+  included_in_plan: boolean
 }
 
 export async function getPeppolAccess(
@@ -119,6 +134,7 @@ export function summarizePeppolAccess(row: PeppolAccessRow | null, sentCount: nu
     remaining_sends: maxSends === null ? null : Math.max(0, maxSends - sentCount),
     requested_at: row?.requested_at ?? null,
     enabled_at: row?.enabled_at ?? null,
+    included_in_plan: row ? peppolIncludedInPlan(row) : false,
   }
 }
 
@@ -222,6 +238,8 @@ export async function setPeppolAccess(args: {
   status: 'enabled' | 'disabled'
   maxSends?: number | null
   receiveEnabled?: boolean
+  /** Peppol as part of the company's plan rather than the add-on; omitted leaves the stored value. */
+  includedInPlan?: boolean
   by: string
   note?: string | null
 }): Promise<PeppolAccessRow> {
@@ -236,6 +254,7 @@ export async function setPeppolAccess(args: {
       status: args.status,
       max_sends: args.maxSends,
       receive_enabled: args.receiveEnabled,
+      included_in_plan: args.includedInPlan,
       note: args.note,
       enabled_at: enabling ? now : undefined,
       enabled_by: enabling ? args.by : undefined,

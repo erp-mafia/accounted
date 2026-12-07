@@ -4,9 +4,9 @@
  * other dead delivery in the 24 hours before (a streak starts) and a warning
  * while the streak goes on, so an endpoint that stays down is one error per
  * streak, not one per event. A cycle that disables a webhook (410, unsafe
- * URL) is always an error. A webhook is never disabled for dead deliveries
- * (that is the operators' decision); the HTTP 410 and unsafe-URL auto-disable
- * stays as it was.
+ * URL) is always an error. Dead deliveries switch a webhook off only after
+ * 7 days in which every delivery died (dispatcher-dead-streak.test.ts); the
+ * HTTP 410 and unsafe-URL auto-disable stays as it was.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -144,7 +144,7 @@ describe('dispatcher: deliveries given up on for good', () => {
     expect(logError).toHaveBeenCalledWith('webhook deliveries given up on', expect.objectContaining({ dead: 1 }))
   })
 
-  it('never disables a webhook because its deliveries die', async () => {
+  it('keeps a webhook on when its dead deliveries have no 7-day streak behind them', async () => {
     const mock = setup({ claimed: [delivery('d1', WEBHOOK_A, LAST_ATTEMPT)] })
 
     await run(mock, 500)

@@ -378,16 +378,22 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/send-peppol', () => {
       expect(transport.submit).toHaveBeenCalled()
     })
 
-    it('409 USAGE_SUBSCRIPTION_STARTING for a subscription waiting for its first charge at the included amount, accepted or not, before the invoice is read', async () => {
+    it('a subscription waiting for its first charge pays like an active one: stopped at the included amount until the charge is open, then sends', async () => {
       vi.stubEnv('USAGE_BILLING_KINDS', 'peppol_send')
       const trial = { data: { status: 'trialing', stripe_customer_id: 'cus_1', stripe_subscription_id: 'sub_1' }, error: null }
-      const client = sendClient({ peppol_deliveries: atIncluded(), usage_consents: accepted, company_subscriptions: trial })
-      mockServiceClient.mockReturnValue(client)
-      const res = await send()
-      expect(res.status).toBe(409)
-      expect((await res.json()).error.code).toBe('USAGE_SUBSCRIPTION_STARTING')
-      expect(client.calls.some((c) => c.table === 'invoices')).toBe(false)
+      const closed = sendClient({ peppol_deliveries: atIncluded(), company_subscriptions: trial })
+      mockServiceClient.mockReturnValue(closed)
+      const stopped = await send()
+      expect(stopped.status).toBe(409)
+      expect((await stopped.json()).error.code).toBe('USAGE_LIMIT_REACHED')
       expect(transport.submit).not.toHaveBeenCalled()
+
+      mockServiceClient.mockReturnValue(
+        sendClient({ peppol_deliveries: [SENT_COUNT, UNSTAMPED_COUNT, { data: null, error: null, count: 10 }], usage_consents: accepted, company_subscriptions: trial }),
+      )
+      const res = await send()
+      expect(res.status).toBe(201)
+      expect(transport.submit).toHaveBeenCalled()
     })
 
     it('does not stop an invoice the network already has: sending it again is no new e-invoice', async () => {

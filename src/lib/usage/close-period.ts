@@ -22,7 +22,9 @@
  * kind ("Betalningar via banken, oktober 2026: 4 st à 2,00 kr", Stripe Tax,
  * prices exkl. moms). A monthly plan's lines wait for its next subscription
  * invoice; a yearly plan renews once a year, so its lines get an invoice for
- * the subscription each month instead of waiting.
+ * the subscription each month instead of waiting. A subscription started
+ * during the trial gets no invoice of its own: its lines wait for its first
+ * payment, at the trial's end, whatever the plan.
  *
  * A rerun is safe: a statement that is billed or manual is never touched again, the
  * Stripe calls carry idempotency keys, and a company left billing or failed
@@ -38,7 +40,7 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { consentCovers, readOpenConsentsByCompany, type UsageConsent } from './consent'
 import { countUsageByCompany } from './counters'
 import { formatOre, includedThisMonth, USAGE_INVOICE_LABELS, USAGE_KINDS, USAGE_PRICES, usageLine, type UsageKind, type UsageLine } from './kinds'
-import { readAgreementCovered, readByraAgreements, subscriptionPays } from './paying'
+import { readAgreementCovered, readByraAgreements, subscriptionPays, subscriptionStarting } from './paying'
 
 export type StatementStatus = 'preview' | 'billing' | 'billed' | 'failed' | 'manual'
 export type PreviewReason = 'no_price' | 'nothing_billable' | 'billing_off' | 'no_consent' | 'not_paying'
@@ -219,7 +221,8 @@ export class UsageBillingError extends Error {
  * One company's lines on its subscription: one pending item per kind for the
  * subscription, then, for a yearly plan, an invoice for the subscription that
  * takes them and is charged at once. A monthly plan's items wait for its next
- * subscription invoice.
+ * subscription invoice, and so do the items of a subscription started during
+ * the trial, whatever its plan: they are charged with its first payment.
  */
 async function billCompany(input: {
   service: SupabaseClient
@@ -262,7 +265,8 @@ async function billCompany(input: {
       items.set(line.kind, item.id)
     }
 
-    if (context.plan === 'yearly') {
+    const firstChargePending = context.subscriptionStatus === 'trialing'
+    if (context.plan === 'yearly' && !firstChargePending) {
       // With `subscription`, the invoice takes every item pending on that
       // subscription, these among them. Stripe refuses it together with
       // pending_invoice_items_behavior, which only an invoice without one takes.
@@ -349,12 +353,14 @@ export async function closeUsagePeriod(service: SupabaseClient, period: string, 
       const status = existing.get(`${companyId}:${line.kind}`)
       return status !== 'billed' && status !== 'manual'
     })
-    const subscribed = subscriptionPays({
+    const facts = {
       isSandbox: context.isSandbox,
       status: context.subscriptionStatus,
       customerId: context.customerId,
       subscriptionId: context.subscriptionId,
-    })
+    }
+    // A subscription started during the trial pays too: its lines wait for its first payment (billCompany).
+    const subscribed = subscriptionPays(facts) || subscriptionStarting(facts)
     const ownSubscription = !!deps.stripe && subscribed
     const byra = ownSubscription || context.isSandbox ? null : context.byra
     // Never beside a subscription that pays, even where Stripe is not configured here.

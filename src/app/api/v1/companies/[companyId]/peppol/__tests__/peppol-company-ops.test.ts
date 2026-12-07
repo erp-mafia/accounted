@@ -421,7 +421,9 @@ describe('POST /api/v1/companies/:companyId/peppol/access-request', () => {
     accessRequestPost(request(`${BASE}/access-request${query}`, { method: 'POST', body: JSON.stringify(body) }), params)
 
   const requestedRow = { company_id: COMPANY_ID, status: 'requested', max_sends: null, receive_enabled: true, requested_at: '2026-09-26T10:00:00.000Z' }
-  const RULE_ROW = { company_id: COMPANY_ID, status: 'requested', max_sends: null, receive_enabled: true, request_note: null, enabled_at: null }
+  // Part of the plan: the add-on cases use ADDON_RULE_ROW.
+  const RULE_ROW = { company_id: COMPANY_ID, status: 'requested', max_sends: null, receive_enabled: true, request_note: null, enabled_at: null, included_in_plan: true }
+  const ADDON_RULE_ROW = { ...RULE_ROW, included_in_plan: false }
   const ENABLED_ROW = { ...requestedRow, status: 'enabled', max_sends: 10, enabled_at: '2026-09-26T10:00:01.000Z', enabled_by: 'automatic: paid plan' }
   const PARTICIPANT = { company_id: COMPANY_ID, ...SETTINGS.data, entity_type: 'aktiebolag' }
   const STRIPE_GRANT = { company_id: COMPANY_ID, team_id: null, expires_at: null, source: 'stripe' }
@@ -573,6 +575,47 @@ describe('POST /api/v1/companies/:companyId/peppol/access-request', () => {
     expect(session.calls.filter((c) => c.table === 'peppol_access' && WRITES.has(c.method))).toEqual([])
     expect(service.calls).toContainEqual(expect.objectContaining({ table: 'peppol_access', method: 'upsert' }))
     expect(sendEmailMock).not.toHaveBeenCalled()
+  })
+
+  it('orders the add-on for a paying company whose Peppol is not part of its plan, and asks support to open it', async () => {
+    const newRow = { ...requestedRow, included_in_plan: false }
+    const client = makeClient({
+      company_members: role('owner'),
+      company_settings: [SETTINGS, SETTINGS, { data: [PARTICIPANT], error: null }],
+      peppol_access: [
+        { data: null, error: null },                  // no row yet
+        { data: newRow, error: null },                // upsert
+        { data: [ADDON_RULE_ROW], error: null },      // the plan rule reads the open row
+        { data: newRow, error: null },                // summary
+      ],
+      companies: { data: [{ id: COMPANY_ID, team_id: null }], error: null },
+      capability_grants: { data: [STRIPE_GRANT], error: null },
+      usage_consents: { data: [], error: null },
+      usage_requests: [
+        { data: [], error: null },                    // no open request today
+        { data: { id: 'request-1', created_at: '2026-12-07T10:00:00.000Z' }, error: null },
+      ],
+      profiles: { data: { email: 'owner@example.test' }, error: null },
+    })
+    mockServiceClient.mockReturnValue(client)
+    const res = await post({ wants_receiving: true })
+    expect(res.status).toBe(201)
+    expect((await res.json()).data).toMatchObject({
+      created: true,
+      plan_required: false,
+      addon_required: true,
+      access: { status: 'requested', send_enabled: false },
+    })
+    expect(client.calls.some((c) => c.table === 'peppol_access' && c.method === 'update')).toBe(false)
+    expect(client.calls).toContainEqual(expect.objectContaining({
+      table: 'usage_requests',
+      method: 'insert',
+      args: [expect.objectContaining({ company_id: COMPANY_ID, kind: 'peppol_addon' })],
+    }))
+    expect(sendEmailMock).toHaveBeenCalledTimes(1)
+    const mail = sendEmailMock.mock.calls[0][0] as { subject: string; text: string }
+    expect(mail.subject).toContain('E-faktura via Peppol, tillägg')
+    expect(mail.text).toContain("'peppol_addon', 4900, 0")
   })
 
   it('keeps the request of a company on the seeded trial and mails the person who asked', async () => {

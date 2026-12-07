@@ -30,6 +30,7 @@ import { useBookingPlan, type OneClickBooking } from './use-booking-plan'
 import { FocusDocumentFields } from './FocusDocumentFields'
 import { FocusDocumentPreview, useDocumentMeta } from './FocusDocumentPreview'
 import { Fold } from './motion'
+import { useBookingFoldMemory } from './use-booking-fold-memory'
 import { useDoorName } from './door-icon'
 
 const ITEM_URL = (id: string) => `/api/extensions/ext/invoice-inbox/items/${id}`
@@ -180,6 +181,8 @@ export function FocusStage({
   const tWork = useTranslations('inbox_workspace')
   const doorName = useDoorName(item.channel_context?.mail_provider ?? null)
   const locale = useLocale()
+  // "Så bokförs den" stays as the person last left it, on every document.
+  const toggleBookingFold = useBookingFoldMemory(finePrint.booking, (booking) => onFinePrint((current) => ({ ...current, booking })))
   const [docGeneration, setDocGeneration] = useState(0)
   // The sheet shows the invoice; with a receipt beside it, the person can turn to the receipt.
   const [receiptShownFor, setReceiptShownFor] = useState<string | null>(null)
@@ -385,7 +388,7 @@ export function FocusStage({
               className="border-b-hairline"
               label={t('fine_booking')}
               open={finePrint.booking}
-              onToggle={(booking) => onFinePrint((current) => ({ ...current, booking }))}
+              onToggle={toggleBookingFold}
             >
               <div className="space-y-3 pb-4">
                 {plan && plan.lines.length > 0 ? (

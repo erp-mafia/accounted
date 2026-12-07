@@ -30,18 +30,23 @@
  * cycle reports them per webhook and reason (reportGivenUp): an error when
  * the webhook had no other dead delivery in the 24 hours before (a streak
  * starts), a warning while the streak goes on, and always an error when the
- * cycle disabled the webhook (410, unsafe URL, redirect). Nobody reads a
- * warning and the customer is told nothing (the delivery list of the API is
- * the only place it shows), but an error per dead delivery, or per cycle,
- * would be an alert per event for an endpoint that stays down. An endpoint
- * that stays down is NOT disabled here: that changes what API users see and
- * is the operators' decision.
+ * cycle disabled the webhook (410, unsafe URL, redirect, a dead streak).
+ * Nobody reads a warning, but an error per dead delivery, or per cycle, would
+ * be an alert per event for an endpoint that stays down.
+ *
+ * An endpoint that stays down is disabled once every delivery to it has died
+ * for DEAD_DELIVERY_DISABLE_AFTER_DAYS days (disableDeadStreaks, reason
+ * deliveries_dead_<N>_days), through the same path and audit row as the 410
+ * disable, so events stop piling up as dead deliveries nobody receives. The
+ * API shows it on the webhook (active=false, disabled_at, disabled_reason) and
+ * PATCH active=true switches it back on.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { signPayload } from './signing'
 import { pinnedHttpsFetch } from './pinned-fetch'
 import { verificationAllowsDelivery } from './verification'
+import { DEAD_DELIVERIES_DISABLED_REASON, DEAD_DELIVERY_DISABLE_AFTER_DAYS } from './dead-streak'
 import { createLogger } from '@/lib/logger'
 
 const log = createLogger('webhooks/dispatcher')
@@ -382,6 +387,8 @@ export async function dispatchDueDeliveries(args: {
     }
   }
 
+  // Before the report, so a webhook switched off here is reported as an error.
+  await disableDeadStreaks(args.supabase, givenUp, now)
   await report()
   return summary
 }
@@ -394,7 +401,7 @@ interface GivenUp {
   reasons: Record<string, number>
   /** The deliveries this cycle took dead, so the 24-hour look-back leaves them out. */
   deliveryIds: string[]
-  /** This cycle disabled the webhook (410, unsafe URL, redirect): always an error. */
+  /** This cycle disabled the webhook (410, unsafe URL, redirect, a dead streak): always an error. */
   disabled: boolean
 }
 
@@ -488,6 +495,117 @@ async function reportGivenUp(
       webhooks: shape(again),
     })
   }
+}
+
+const DEAD_STREAK_MS = DEAD_DELIVERY_DISABLE_AFTER_DAYS * 24 * 60 * 60 * 1000
+
+/**
+ * Switch off each webhook this cycle gave up on whose deliveries have all
+ * died for DEAD_DELIVERY_DISABLE_AFTER_DAYS days, with reason
+ * deliveries_dead_<N>_days, through the 410 path (disableWebhook: the
+ * SECURITY_EVENT audit row included), and mark it disabled for the report.
+ *
+ * Only a delivery that used up its whole retry schedule (attempts_exhausted)
+ * starts the check: the receiver was asked on every attempt and never
+ * answered 2xx. A delivery withheld because the endpoint is unverified, or one
+ * the stuck sweep took dead, says nothing about the receiver. What the check
+ * then asks is in deadStreakReached. Any read that fails leaves the webhook
+ * on: it is never switched off on a guess.
+ */
+async function disableDeadStreaks(
+  supabase: SupabaseClient,
+  givenUp: ReadonlyMap<string, GivenUp>,
+  now: Date,
+): Promise<void> {
+  const cutoff = new Date(now.getTime() - DEAD_STREAK_MS)
+  for (const entry of givenUp.values()) {
+    if (entry.disabled || !entry.reasons.attempts_exhausted) continue
+    let reached = false
+    try {
+      reached = await deadStreakReached(supabase, entry.webhookId, entry.companyId, cutoff)
+    } catch {
+      // Never break the cycle over the check; the webhook stays on.
+    }
+    if (!reached) continue
+    const disabled = await disableWebhook(
+      supabase,
+      entry.webhookId,
+      entry.companyId,
+      DEAD_DELIVERIES_DISABLED_REASON,
+      { onlyWhileOn: true },
+    )
+    if (disabled) {
+      entry.disabled = true
+      log.warn('webhook auto-disabled', {
+        webhookId: entry.webhookId,
+        companyId: entry.companyId,
+        reason: DEAD_DELIVERIES_DISABLED_REASON,
+      })
+    }
+  }
+}
+
+/**
+ * Whether every delivery to the webhook has died since the cutoff. All of:
+ *   - the webhook is on and nobody changed it since the cutoff: created, a
+ *     new URL, a new secret or switched back on within the window starts a
+ *     fresh one (the table's updated_at trigger stamps every change);
+ *   - nothing was delivered to it since the cutoff: one delivered row ends
+ *     the streak;
+ *   - its newest delivery created at or before the cutoff used up its retries
+ *     on the receiver (attempts_exhausted) and died inside the window, so the
+ *     same outage was already failing at the cutoff. A webhook with no
+ *     delivery that old, a quiet one whose last event before the window
+ *     arrived or died in an earlier outage, and a delivery withheld from an
+ *     unverified endpoint or taken dead by the stuck sweep do not count: a
+ *     webhook whose events are further apart than the window is never
+ *     switched off by this rule.
+ * Every read names the company too: the dispatcher's client is service-role.
+ */
+async function deadStreakReached(
+  supabase: SupabaseClient,
+  webhookId: string,
+  companyId: string,
+  cutoff: Date,
+): Promise<boolean> {
+  const cutoffIso = cutoff.toISOString()
+
+  const { data: webhook, error: webhookError } = await supabase
+    .from('webhooks')
+    .select('active, disabled_at, updated_at')
+    .eq('id', webhookId)
+    .eq('company_id', companyId)
+    .maybeSingle()
+  if (webhookError || !webhook) return false
+  const state = webhook as { active: boolean; disabled_at: string | null; updated_at: string | null }
+  if (!state.active || state.disabled_at) return false
+  const changedAt = state.updated_at ? Date.parse(state.updated_at) : Number.NaN
+  if (!(changedAt <= cutoff.getTime())) return false
+
+  const { data: delivered, error: deliveredError } = await supabase
+    .from('webhook_deliveries')
+    .select('id')
+    .eq('webhook_id', webhookId)
+    .eq('company_id', companyId)
+    .eq('status', 'delivered')
+    .gte('delivered_at', cutoffIso)
+    .limit(1)
+  if (deliveredError || ((delivered ?? []) as unknown[]).length > 0) return false
+
+  const { data: before, error: beforeError } = await supabase
+    .from('webhook_deliveries')
+    .select('status, error, updated_at')
+    .eq('webhook_id', webhookId)
+    .eq('company_id', companyId)
+    .lte('created_at', cutoffIso)
+    .order('created_at', { ascending: false })
+    .limit(1)
+  if (beforeError) return false
+  const last = ((before ?? []) as Array<{ status: string; error: string | null; updated_at: string | null }>)[0]
+  if (!last || last.status !== 'dead' || last.error !== 'attempts_exhausted') return false
+  // Died inside the window (updated_at is the terminal write): the streak spans it.
+  const diedAt = last.updated_at ? Date.parse(last.updated_at) : Number.NaN
+  return diedAt >= cutoff.getTime()
 }
 
 // ──────────────────────────────────────────────────────────────────────
@@ -765,12 +883,18 @@ async function markDead(
   if (error) log.warn('mark dead update failed', { id, code: error.code })
 }
 
+/**
+ * Answers whether the webhook was switched off. With onlyWhileOn the write
+ * matches only a webhook still on, so one someone switched off in the
+ * meantime keeps its own disabled_reason and gets no audit row from here.
+ */
 async function disableWebhook(
   supabase: SupabaseClient,
   webhookId: string,
   companyId: string,
   reason: string,
-): Promise<void> {
+  opts: { onlyWhileOn?: boolean } = {},
+): Promise<boolean> {
   // Snapshot before the disable so the audit entry can record the prior
   // state. Service-role read; bypasses RLS.
   //
@@ -790,7 +914,7 @@ async function disableWebhook(
     log.warn('webhook prior-state snapshot failed', { webhookId, code: priorErr.code })
   }
 
-  const { error } = await supabase
+  const update = supabase
     .from('webhooks')
     .update({
       disabled_at: new Date().toISOString(),
@@ -798,10 +922,15 @@ async function disableWebhook(
       active: false,
     })
     .eq('id', webhookId)
+    .eq('company_id', companyId)
+  const { data: switchedOff, error } = opts.onlyWhileOn
+    ? await update.eq('active', true).is('disabled_at', null).select('id')
+    : await update
   if (error) {
     log.warn('webhook auto-disable failed', { webhookId, code: error.code })
-    return
+    return false
   }
+  if (opts.onlyWhileOn && ((switchedOff ?? []) as unknown[]).length === 0) return false
 
   // V16 security event log. Auto-disable is a privileged action taken by
   // the dispatcher cron itself, not by a human caller or a credential:
@@ -820,9 +949,10 @@ async function disableWebhook(
   // because the SECURITY_EVENT must produce a durable record
   // (A.8.15 / V16.1.1 / CC7.2).
   //
-  // The reason discriminates between the three auto-disable paths
-  // (http_410_gone / redirect_blocked / url_unsafe:<class>) so SIEM
-  // tooling can alert on systematic patterns.
+  // The reason discriminates between the auto-disable paths
+  // (http_410_gone / redirect_blocked / url_unsafe:<class> /
+  // deliveries_dead_<N>_days) so SIEM tooling can alert on systematic
+  // patterns.
   const p = prior as {
     company_id: string | null
     name: string
@@ -864,6 +994,7 @@ async function disableWebhook(
       { webhookId, companyId, reason, code: auditErr.code },
     )
   }
+  return true
 }
 
 // ──────────────────────────────────────────────────────────────────────

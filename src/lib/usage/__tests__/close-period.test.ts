@@ -217,8 +217,41 @@ describe('closeUsagePeriod', () => {
     ])
   })
 
+  it.each([['monthly', monthly], ['yearly', yearly]])(
+    'puts the lines of a %s subscription started during the trial on it, with no invoice: they are charged with its first payment',
+    async (_plan, plan) => {
+      counts({ bank_payment: { c1: 14 } })
+      const { service, upserts } = fakeService({
+        company_subscriptions: [{ ...plan, status: 'trialing' }],
+        usage_consents: [consent('bank_payment', 200)],
+      })
+      const s = fakeStripe()
+
+      const result = await closeUsagePeriod(service, PERIOD, { stripe: s.stripe, billed: BILLED, log })
+
+      expect(s.invoiceItemsCreate).toHaveBeenCalledWith(
+        expect.objectContaining({ customer: 'cus_1', subscription: 'sub_1', amount: 800 }),
+        { idempotencyKey: `usage-item:c1:${PERIOD}:bank_payment` },
+      )
+      expect(s.invoicesCreate).not.toHaveBeenCalled()
+      expect(s.finalizeInvoice).not.toHaveBeenCalled()
+      expect(result.billed).toEqual([{ companyId: 'c1', amountOre: 800, invoiceId: null }])
+      expect(upserts.at(-1)).toMatchObject({ status: 'billed', stripe_invoice_item_id: 'ii_1', stripe_invoice_id: null })
+    },
+  )
+
+  it('never charges a trial whose subscription was started without the charge opened', async () => {
+    counts({ bank_payment: { c1: 14 } })
+    const { service, upserts } = fakeService({ company_subscriptions: [{ ...monthly, status: 'trialing' }] })
+    const s = fakeStripe()
+
+    await closeUsagePeriod(service, PERIOD, { stripe: s.stripe, billed: BILLED, log })
+
+    expect(s.invoiceItemsCreate).not.toHaveBeenCalled()
+    expect(upserts).toEqual([expect.objectContaining({ status: 'preview', reason: 'no_consent' })])
+  })
+
   it.each([
-    ['a trial', { ...monthly, status: 'trialing' }, []],
     ['a past-due card', { ...monthly, status: 'past_due' }, []],
     ['a company without a subscription of its own', null, []],
     ['a demo company', monthly, [{ company_id: 'c1', is_sandbox: true }]],

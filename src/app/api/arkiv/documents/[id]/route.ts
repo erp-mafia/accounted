@@ -12,6 +12,8 @@ import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { needsReadOnDemand, readLaneFor, type ReadLane } from '@/lib/documents/read/lanes'
 import { hasStoredPages, isBookedRow } from '@/lib/documents/locked-period'
 import { canDeleteDocument, offersDocumentDelete, readDocumentDeletePins, type DocumentDeletePins } from '@/lib/documents/deletion'
+import { whereInboxItemOpen } from '@/lib/documents/inbox-item-state'
+import { INKORG_FOCUS_QUERY, INKORG_HREF, LEGACY_INBOX_HREF, isInkorgV2Enabled } from '@/lib/inkorg/flag'
 
 /**
  * GET /api/arkiv/documents/[id]
@@ -32,6 +34,13 @@ export interface DocumentRecordView {
   /** How far the reading got (phase 9f): history the lanes left for a question says so. */
   read: { state: 'read' | 'partial' | 'unread' | 'skipped'; lane: ReadLane }
   journal_entry: { id: string; voucher: string } | null
+  /**
+   * The supplier invoice whose file this is (supplier_invoices.document_id): the record shows its kontering,
+   * as posted or as Bokför would post it (GET /api/supplier-invoices/[id]/booking-lines).
+   */
+  supplier_invoice: { id: string; supplier_invoice_number: string | null; arrival_number: number | null; is_credit_note: boolean } | null
+  /** Where the document still waits in the inbox for its first decision, the address that opens it there; else null. */
+  inbox_href: string | null
   /**
    * Whether the record offers the delete (offersDocumentDelete): exactly where DELETE /api/documents/[id] would take it,
    * by the same rule (documentDeleteRefusal) over the same pins (readDocumentDeletePins).
@@ -85,7 +94,7 @@ export const GET = withRouteContext('arkiv.document', async (_request, ctx, { pa
   const brain = isArkivBrainEnabled(ctx.companyId)
   const none = Promise.resolve({ data: null, error: null })
   const noneList = Promise.resolve({ data: [], error: null })
-  const [classification, extraction, facts, links, agreement, entry] = await Promise.all([
+  const [classification, extraction, facts, links, agreement, entry, invoice] = await Promise.all([
     ctx.supabase.from('document_classifications').select('summary, confidence, decided_by, signals, suggested_type, doc_type').eq('document_id', id).eq('is_current', true).maybeSingle(),
     brain ? ctx.supabase.from('document_extractions').select('id, schema_type, pass, payload, review_fields').eq('document_id', id).eq('is_current', true).maybeSingle() : none,
     brain ? ctx.supabase
@@ -101,8 +110,26 @@ export const GET = withRouteContext('arkiv.document', async (_request, ctx, { pa
     brain ? ctx.supabase.from('document_links').select('id, target_kind, target_id, party_id, agreement_id, asset_id, basis, method').eq('document_id', id).is('retired_at', null) : noneList,
     brain ? ctx.supabase.from('agreements').select('id, title').eq('source_document_id', id).maybeSingle() : none,
     d.journal_entry_id ? ctx.supabase.from('journal_entries').select('id, voucher_series, voucher_number').eq('id', d.journal_entry_id).maybeSingle() : none,
+    // The oldest when two name the file: the invoice it was registered as first.
+    ctx.supabase
+      .from('supplier_invoices')
+      .select('id, supplier_invoice_number, arrival_number, is_credit_note')
+      .eq('company_id', ctx.companyId)
+      .eq('document_id', id)
+      .order('created_at', { ascending: true })
+      .limit(1),
   ])
-  for (const r of [classification, extraction, facts, links, agreement, entry]) if (r.error) throw dbError(r.error)
+  for (const r of [classification, extraction, facts, links, agreement, entry, invoice]) if (r.error) throw dbError(r.error)
+  const invoiceRow = ((invoice.data ?? []) as Array<NonNullable<DocumentRecordView['supplier_invoice']>>)[0] ?? null
+  // Neither booked nor an invoice yet: still in the inbox, where its kontering is proposed (isOpenInboxItem).
+  let inboxItemId: string | null = null
+  if (!d.journal_entry_id && !invoiceRow) {
+    const waiting = await whereInboxItemOpen(
+      ctx.supabase.from('invoice_inbox_items').select('id').eq('company_id', ctx.companyId).eq('document_id', id),
+    ).limit(1)
+    if (waiting.error) throw dbError(waiting.error)
+    inboxItemId = ((waiting.data ?? []) as Array<{ id: string }>)[0]?.id ?? null
+  }
 
   const ext = extraction.data as { id: string; schema_type: string; pass: string; payload: Payload; review_fields: string[] } | null
   const labels = new Map(schemaForType(ext?.schema_type).fields.map((f) => [f.name, f.name]))
@@ -149,6 +176,12 @@ export const GET = withRouteContext('arkiv.document', async (_request, ctx, { pa
       lane: readLaneFor(d),
     },
     journal_entry: e ? { id: e.id, voucher: formatVoucher(e) } : null,
+    supplier_invoice: invoiceRow,
+    inbox_href: inboxItemId
+      ? isInkorgV2Enabled(ctx.companyId)
+        ? `${INKORG_HREF}?${INKORG_FOCUS_QUERY}=${inboxItemId}`
+        : LEGACY_INBOX_HREF
+      : null,
     deletable: pins != null && offersDocumentDelete(d, pins),
     classification: classification.data ? (classification.data as DocumentRecordView['classification']) : null,
     line_items: (d.extracted_data?.lineItems ?? [])

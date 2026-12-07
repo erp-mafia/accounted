@@ -42,12 +42,15 @@ export interface UsageLimitDetails {
  * "Månadens 10 skickade e-fakturor som ingår är använda. Fler kostar 1,00 kr
  * st", for a kind included once "De 3 signeringar som ingår är använda. Fler
  * kostar 10,00 kr st", for live bank accounts "De 2 kopplade bankkonton som
- * ingår är använda. Fler kostar 20,00 kr st i månaden", and for a kind with
- * none included "Utskick till Kivra kostar 3,00 kr st".
+ * ingår är använda. Fler kostar 20,00 kr st i månaden", for a kind with
+ * none included "Utskick till Kivra kostar 3,00 kr st", and for the Peppol
+ * add-on "E-faktura via Peppol, tillägg kostar 49,00 kr i månaden".
  */
 function priceSentence(details: UsageLimitDetails): string {
   const price = formatOre(details.unit_price_ore)
-  if (details.included <= 0) return `${USAGE_INVOICE_LABELS[details.kind]} kostar ${price} st`
+  if (details.included <= 0) {
+    return `${USAGE_INVOICE_LABELS[details.kind]} kostar ${price} ${USAGE_GAUGE_KINDS.has(details.kind) ? 'i månaden' : 'st'}`
+  }
   const units = USAGE_UNITS_SV[details.kind]
   if (USAGE_GAUGE_KINDS.has(details.kind)) return `De ${details.included} ${units} som ingår är använda. Fler kostar ${price} st i månaden`
   if (USAGE_PRICES[details.kind].includedOnce !== undefined) return `De ${details.included} ${units} som ingår är använda. Fler kostar ${price} st`

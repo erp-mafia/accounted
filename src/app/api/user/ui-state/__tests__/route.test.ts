@@ -542,6 +542,28 @@ describe('POST /api/user/ui-state', () => {
     expect(res.status).toBe(400)
   })
 
+  it('keeps the Inkorg booking fold open or closed beside the existing keys', async () => {
+    enqueue({ data: { ui_state: { journal_density: 'compact' } } })
+    enqueue({ data: null })
+    const open = await parseJsonResponse<{ data: { ui_state: Record<string, unknown> } }>(
+      await POST(request({ inkorg_booking_open: true })),
+    )
+    expect(open.status).toBe(200)
+    expect(open.body.data.ui_state).toEqual({ journal_density: 'compact', inkorg_booking_open: true })
+
+    enqueue({ data: { ui_state: { journal_density: 'compact', inkorg_booking_open: true } } })
+    enqueue({ data: null })
+    const closed = await parseJsonResponse<{ data: { ui_state: Record<string, unknown> } }>(
+      await POST(request({ inkorg_booking_open: false })),
+    )
+    expect(closed.body.data.ui_state).toEqual({ journal_density: 'compact', inkorg_booking_open: false })
+  })
+
+  it('returns 400 when inkorg_booking_open is not a boolean', async () => {
+    const res = await POST(request({ inkorg_booking_open: 'open' }))
+    expect(res.status).toBe(400)
+  })
+
   it('stores the client list order beside the existing keys, and changes it', async () => {
     enqueue({ data: { ui_state: { journal_density: 'compact' } } })
     enqueue({ data: null })
