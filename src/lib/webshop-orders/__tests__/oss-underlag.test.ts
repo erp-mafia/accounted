@@ -314,6 +314,26 @@ describe('classifyOssBookings + finalizeOssUnderlag', () => {
     expect(result.warnings).toEqual([])
   })
 
+  it("keeps a discount bucket of an order's lines against the sale, as the booking books it", () => {
+    // 100 + 19 at 19 % and a -20 - 1,40 discount at 7 %: the order is 97,60
+    // with 17,60 VAT, and the booking books the 7 % bucket on the opposite side.
+    const lines = [
+      { name: 'Vara', quantity: 1, total: 100, total_tax: 19, vat_rate: 19 },
+      { name: 'Rabatt', quantity: 1, total: -20, total_tax: -1.4, vat_rate: 7 },
+    ]
+    const result = underlag(input({
+      entries: [entry('e1', { net: 80, vat: 17.6 })],
+      orders: [order('o1', { journal_entry_id: 'e1', vat_breakdown: [], total: 97.6, total_tax: 17.6, line_items: lines })],
+    }))
+
+    expect(result.rows.map((row) => [row.country, row.vat_rate, row.net_sek, row.vat_sek])).toEqual([
+      ['DE', 7, -20, -1.4],
+      ['DE', 19, 100, 19],
+    ])
+    expect(result.totals.vat_sek).toBe(17.6)
+    expect(result.totals.vat_sek).toBe(result.ledger_vat_sek)
+  })
+
   it('keeps an order whose split is 0 % only as the explanation of its verifikat: nothing to declare, no warning', () => {
     const result = underlag(input({
       entries: [entry('e1', { net: 1000, vat: 0 })],

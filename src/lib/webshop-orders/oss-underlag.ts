@@ -440,21 +440,26 @@ function addAmounts(
 /**
  * The buckets of an order that carry VAT, signed: a refund row takes the
  * amounts back. Platforms disagree on the sign of a refund's buckets
- * (Shopify stores them positive, Zettle negative), so the row type decides.
- * The split is the one the booking books from (bookingBreakdown): the
- * store's own, else the split of the order's lines. SEK per bucket the way
- * the booking builds its lines (booking-lines.ts: round(|amount| × rate)).
+ * (Shopify stores them positive, Zettle negative), so for the store's own
+ * split the row type decides. The split is the one the booking books from
+ * (bookingBreakdown): the store's own, else the split of the order's lines,
+ * which is already in the row's direction with a discount bucket against it
+ * (negative), the way the booking books it on the opposite side. SEK per
+ * bucket the way the booking builds its lines (booking-lines.ts:
+ * round(|amount| × rate)).
  */
 function signedBuckets(order: OssOrder, sekRate: number) {
   const sign = order.row_type === 'refund' ? -1 : 1
+  const fromLines = order.vat_breakdown.length === 0
+  const inDirection = (amount: number) => (fromLines && amount < 0 ? -1 : 1)
   return bookingBreakdown(order)
     .filter((bucket) => bucket.rate > 0)
     .map((bucket) => ({
       rate: rateKey(bucket.rate),
-      net: sign * Math.abs(bucket.net),
-      vat: sign * Math.abs(bucket.tax),
-      net_sek: sign * sekOfForeign(Math.abs(bucket.net), sekRate),
-      vat_sek: sign * sekOfForeign(Math.abs(bucket.tax), sekRate),
+      net: sign * inDirection(bucket.net) * Math.abs(bucket.net),
+      vat: sign * inDirection(bucket.tax) * Math.abs(bucket.tax),
+      net_sek: sign * inDirection(bucket.net) * sekOfForeign(Math.abs(bucket.net), sekRate),
+      vat_sek: sign * inDirection(bucket.tax) * sekOfForeign(Math.abs(bucket.tax), sekRate),
     }))
 }
 
