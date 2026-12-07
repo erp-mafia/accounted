@@ -90,8 +90,9 @@ describe('gnubok_attach_document_to_transaction: registration', () => {
     expect(tool.annotations).toMatchObject({ readOnlyHint: false, idempotentHint: true, destructiveHint: false })
     const schema = tool.inputSchema as { properties: Record<string, unknown>; required?: string[] }
     expect(Object.keys(schema.properties).sort()).toEqual([
-      'document_id', 'dry_run', 'idempotency_key', 'mismatch_reason', 'reason', 'transaction_id',
+      'copy', 'document_id', 'dry_run', 'idempotency_key', 'mismatch_reason', 'reason', 'transaction_id',
     ])
+    expect(schema.properties.copy).toMatchObject({ type: 'boolean' })
     // Listed with the operation's own bound, never accepted unlisted: a
     // client that validates against this schema (additionalProperties:
     // false) could not follow DOC_ROW_MISMATCH's remediation (crm#1742).
@@ -223,11 +224,16 @@ describe('gnubok_attach_document_to_transaction: staging', () => {
       tool.execute({ transaction_id: TX, document_id: DOC }, 'company-1', 'user-1', supabase as never),
     ).rejects.toMatchObject({
       code: 'DOC_ATTACH_OTHER_VERIFIKAT',
-      // An unbooked row has no verifikat to link a copy to yet: the ids, no call.
+      // An unbooked row has no verifikat to link a copy to yet: the same
+      // attach with copy: true pins a copy that follows its booking.
       details: {
         journal_entry_id: 'b0b0b0b0-0000-4000-8000-000000000002',
         document_id: DOC,
         transaction_journal_entry_id: null,
+        next: {
+          tool: 'gnubok_attach_document_to_transaction',
+          args: { transaction_id: TX, document_id: DOC, copy: true },
+        },
       },
     })
     expect(supabase.from).not.toHaveBeenCalledWith('pending_operations')
@@ -401,6 +407,8 @@ describe('gnubok_attach_document_to_transaction: staging', () => {
     expect(result.preview.moves_from_transaction_ids).toEqual([OTHER])
     // tools/list is frozen, so the answer says it, not the listed description.
     expect(result.next?.description).toMatch(/^Once approved, the document moves here: the transactions in preview\.moves_from_transaction_ids /)
+    // One statement behind several fees: the agent learns the copy here.
+    expect(result.next?.description).toContain('copy: true')
     expect(result.next).toMatchObject({ tool: 'gnubok_categorize_transaction', args: { transaction_id: TX } })
     expect(tool.description).not.toMatch(/moves/)
     expect(findCalls('pending_operations', 'insert')[0]?.[0]).toMatchObject({
@@ -429,6 +437,66 @@ describe('gnubok_attach_document_to_transaction: staging', () => {
     expect(warning).not.toContain('flyttas underlaget hit')
     // Nothing holds it yet, so nothing is listed as leaving.
     expect(result.preview.moves_from_transaction_ids).toBeUndefined()
+    // The agent learns that each row can get its own copy.
+    expect(result.next?.description).toContain('copy: true')
+  })
+
+  // One bank statement as underlag for several fee lines: the document stays
+  // on the row that holds it and this row gets a byte-identical copy, which
+  // follows it when it is booked. Only one row could hold it before, so the
+  // agent had to book every row, then link a copy to each verifikat.
+  it('stages a copy, titled as one, when copy is asked and another transaction holds the document', async () => {
+    const OTHER = 'c0c0c0c0-0000-4000-8000-000000000003'
+    const { supabase, findCalls } = db({
+      transactions: [{ data: TX_ROW }, { data: [{ id: OTHER, document_id: DOC }] }],
+      invoice_inbox_items: inboxItems([OTHER]),
+      bank_row_anchors: { data: [] },
+    })
+    const result = (await tool.execute(
+      { transaction_id: TX, document_id: DOC, copy: true },
+      'company-1', 'user-1', supabase as never,
+    )) as Staged
+
+    expect(result.staged).toBe(true)
+    expect(result.preview.copy_of_document_id).toBe(DOC)
+    // Nothing moves and nobody is left without it, so no shared-document warning.
+    expect(result.preview.moves_from_transaction_ids).toBeUndefined()
+    expect(result.preview.compliance_warning).toBeUndefined()
+    expect(result.next?.description).toMatch(/^Once approved, this transaction gets a byte-identical copy/)
+    expect(findCalls('pending_operations', 'insert')[0]?.[0]).toMatchObject({
+      operation_type: 'attach_document_to_transaction',
+      title: 'Koppla kopia av bilaga: kvitto.pdf → Clas Ohlson',
+      params: { transaction_id: TX, document_id: DOC, copy: true },
+      preview_data: expect.objectContaining({ copy_of_document_id: DOC }),
+    })
+  })
+
+  it('stages a copy instead of refusing a document another verifikat holds', async () => {
+    const { supabase } = db({
+      document_attachments: { data: { ...DOC_ROW, journal_entry_id: 'b0b0b0b0-0000-4000-8000-000000000002' } },
+      transaction_voucher_links: { data: [] },
+    })
+    const result = (await tool.execute(
+      { transaction_id: TX, document_id: DOC, copy: true },
+      'company-1', 'user-1', supabase as never,
+    )) as Staged
+
+    expect(result.staged).toBe(true)
+    expect(result.preview.copy_of_document_id).toBe(DOC)
+  })
+
+  it('stages the document itself when copy is asked and nothing else holds it', async () => {
+    const { supabase, findCalls } = db()
+    const result = (await tool.execute(
+      { transaction_id: TX, document_id: DOC, copy: true },
+      'company-1', 'user-1', supabase as never,
+    )) as Staged
+
+    expect(result.preview.copy_of_document_id).toBeUndefined()
+    expect(findCalls('pending_operations', 'insert')[0]?.[0]).toMatchObject({
+      title: 'Koppla bilaga: kvitto.pdf → Clas Ohlson',
+      params: { copy: true },
+    })
   })
 
   it('refuses at staging a document that a booked transaction holds, naming it and its verifikat', async () => {

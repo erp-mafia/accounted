@@ -29,6 +29,12 @@
  *     (crm#1950). A row a verifikat books never loses its document this way:
  *     the attach is refused like a document on another verifikat. Nor does a
  *     document leave its row for a verifikat in a closed or locked period;
+ *   - with copy, a document another row or verifikat holds stays where it is
+ *     and this row gets a byte-identical copy of its own (archiveDocumentCopy,
+ *     the same bytes checked against the source's SHA-256), pinned like any
+ *     document, so it follows the row when it is booked: one bank statement
+ *     as underlag for several fee lines. A document nothing else holds is
+ *     pinned itself, so the flag is safe on every call;
  *   - on a booked transaction the link propagates to
  *     document_attachments.journal_entry_id at once (BFL 5 kap 6 §: the
  *     verifikat must reference its underlag), and a failed propagation is an
@@ -62,6 +68,7 @@ import {
 import { linkBasisColumns } from '@/lib/links/stamp'
 import type { LinkEvidence } from '@/lib/links/link-basis'
 import { documentFitGate, type DocumentFitDeps } from '@/lib/documents/bank-match/fit'
+import { archiveDocumentCopy, linkDocumentCopyToVoucher } from '@/lib/documents/link-document'
 
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
 
@@ -83,6 +90,8 @@ export interface AttachDocumentResult {
   journal_entry_id: string | null
   /** The bank rows the document sat on and left: it sits on one at a time. */
   moved_from_transaction_ids: string[]
+  /** With copy: the document that stayed where it was; document_id is the copy on this row. */
+  copy_of_document_id: string | null
 }
 
 export interface DetachDocumentResult {
@@ -123,12 +132,14 @@ async function previousDocumentStays(
  * byte-identical copy there and leaves the original where it is. An agent
  * without the row's verifikat id re-uploaded the file and then altered a byte
  * to get past the content dedupe. An unbooked row has no verifikat to link
- * yet, so it gets no call, only the ids.
+ * yet: its call is the same attach with copy: true, which pins a copy that
+ * follows the row when it is booked (without `transactionId`, only the ids).
  */
 export function otherVerifikatDetails(
   documentId: string,
   heldByJournalEntryId: string,
   transactionJournalEntryId: string | null,
+  transactionId?: string,
 ): Record<string, unknown> {
   return {
     journal_entry_id: heldByJournalEntryId,
@@ -143,7 +154,16 @@ export function otherVerifikatDetails(
             args: { document_id: documentId, journal_entry_id: transactionJournalEntryId, copy: true },
           },
         }
-      : {}),
+      : transactionId
+        ? {
+            next: {
+              description:
+                'If this row needs the same underlag too (one statement or invoice covering several payments), attach it again with copy: true: approval pins a byte-identical copy to this row, which follows it when it is booked, and the original stays where it is. Do not re-upload or alter the file. On the v1 API: POST /transactions/{transaction_id}/attach-document with copy: true.',
+              tool: 'gnubok_attach_document_to_transaction',
+              args: { transaction_id: transactionId, document_id: documentId, copy: true },
+            },
+          }
+        : {}),
   }
 }
 
@@ -257,7 +277,8 @@ async function releaseFromOtherRows(
  * Pin document_id to the transaction. Idempotent: attaching the document
  * already pinned is a no-op success; attaching another replaces the pin
  * (logged as a rättelse) unless the current one is räkenskapsinformation.
- * A document another unbooked row holds moves here.
+ * A document another unbooked row holds moves here; with `copy`, it stays
+ * there and this row gets a copy (attachCopy).
  */
 export async function attachDocumentToTransaction(
   ctx: OperationContext,
@@ -270,6 +291,11 @@ export async function attachDocumentToTransaction(
     /** Why the document belongs here anyway; lets a mismatch through. */
     mismatchReason?: string | null
     fitDeps?: DocumentFitDeps
+    /**
+     * A document another row or verifikat holds stays there, and this row
+     * gets a byte-identical copy instead of the move or the refusal.
+     */
+    copy?: boolean
   } = {},
 ): Promise<OperationOutcome<AttachDocumentResult>> {
   const { supabase, companyId, userId, log } = ctx
@@ -333,18 +359,23 @@ export async function attachDocumentToTransaction(
   // (a bulk-booked transaction is anchored through transaction_voucher_links)
   // is an idempotent re-attach.
   const docJournalEntryId = (document.journal_entry_id as string | null) ?? null
+  let heldByOtherVerifikat = false
   if (docJournalEntryId && docJournalEntryId !== tx.journal_entry_id) {
     const voucherLinked = await resolveVoucherLinkedEntryIds(supabase, companyId, [transactionId])
     if (docJournalEntryId !== voucherLinked.get(transactionId)) {
-      return {
-        ok: false,
-        code: 'DOC_ATTACH_OTHER_VERIFIKAT',
-        details: otherVerifikatDetails(
-          documentId,
-          docJournalEntryId,
-          (tx.journal_entry_id as string | null) ?? voucherLinked.get(transactionId) ?? null,
-        ),
+      if (!options.copy) {
+        return {
+          ok: false,
+          code: 'DOC_ATTACH_OTHER_VERIFIKAT',
+          details: otherVerifikatDetails(
+            documentId,
+            docJournalEntryId,
+            (tx.journal_entry_id as string | null) ?? voucherLinked.get(transactionId) ?? null,
+            transactionId,
+          ),
+        }
       }
+      heldByOtherVerifikat = true
     }
   }
 
@@ -363,11 +394,18 @@ export async function attachDocumentToTransaction(
   // is that verifikat's underlag even when the link itself never landed (a
   // locked period), so the answer is the one for a document on another
   // verifikat, with the row named.
-  const holders: OtherHolder[] | Error = docJournalEntryId
+  const found: OtherHolder[] | Error = docJournalEntryId
     ? []
     : await otherRowsHolding(supabase, companyId, transactionId, documentId)
-  if (holders instanceof Error) return failed(holders)
-  const bookedHolder = holders.find((holder) => holder.journalEntryId != null)
+  if (found instanceof Error) return failed(found)
+  // With copy nothing is taken from another row, so a row that already holds
+  // the document keeps it as it is: the re-attach stays a no-op.
+  const alreadyHere = options.copy === true && previousDocumentId === documentId
+  const holders = alreadyHere ? [] : found
+  // Held elsewhere and a copy asked for: nothing moves and nothing is
+  // refused; this row gets a copy of its own (attachCopy).
+  const asCopy = options.copy === true && !alreadyHere && (heldByOtherVerifikat || holders.length > 0)
+  const bookedHolder = asCopy ? undefined : holders.find((holder) => holder.journalEntryId != null)
   if (bookedHolder?.journalEntryId) {
     const rowEntryId =
       (tx.journal_entry_id as string | null) ??
@@ -377,12 +415,12 @@ export async function attachDocumentToTransaction(
       ok: false,
       code: 'DOC_ATTACH_OTHER_VERIFIKAT',
       details: {
-        ...otherVerifikatDetails(documentId, bookedHolder.journalEntryId, rowEntryId),
+        ...otherVerifikatDetails(documentId, bookedHolder.journalEntryId, rowEntryId, transactionId),
         held_by_transaction_id: bookedHolder.transactionId,
       },
     }
   }
-  const movedFrom = holders.map((holder) => holder.transactionId)
+  const movedFrom = asCopy ? [] : holders.map((holder) => holder.transactionId)
   // The verifikat the document joins on a booked row: the pin's, beside it,
   // or the row's own booking. Null while the row is unbooked.
   const joinsEntryId = besidePinOn ?? (tx.journal_entry_id as string | null) ?? null
@@ -414,11 +452,13 @@ export async function attachDocumentToTransaction(
     ])
     if (claims instanceof Error) return failed(claims)
     if (previousStays instanceof Error) return failed(previousStays)
+    // A copy takes the document from nobody, so who else holds it is no
+    // warning here: the row gets bytes of its own.
     // Those rows, and the proposals still waiting for the same document: a
     // proposal by its number. The rows keep their id prefix: this door needs
     // transactions:write, not transactions:read, and does not know the
     // caller's key, so it never names another bank row by date, amount and text.
-    const sharedWarning = await sharedDocumentWarningFor(
+    const sharedWarning = asCopy ? null : await sharedDocumentWarningFor(
       supabase,
       companyId,
       [
@@ -464,12 +504,16 @@ export async function attachDocumentToTransaction(
         journal_entry_id: (tx.journal_entry_id as string | null) ?? null,
         // The unbooked rows the document leaves when this is approved.
         moves_from_transaction_ids: movedFrom,
+        // Held elsewhere: approval pins a byte-identical copy here instead.
+        copy_of_document_id: asCopy ? documentId : null,
         shared_document_warning: sharedWarning,
         // The caller's reason for a document that may look like another purchase's.
         ...(options.checkFit && options.mismatchReason ? { mismatch_reason: options.mismatchReason } : {}),
       },
     }
   }
+
+  if (asCopy) return attachCopy(ctx, transactionId, documentId, joinsEntryId)
 
   // The rows the document leaves let go before it is pinned or linked here:
   // once it is a verifikat's underlag no pin on it can be cleared.
@@ -583,8 +627,66 @@ export async function attachDocumentToTransaction(
       previous_document_id: previousDocumentId,
       journal_entry_id: effectiveJournalEntryId,
       moved_from_transaction_ids: movedFrom,
+      copy_of_document_id: null,
     },
   }
+}
+
+/**
+ * The same underlag on a second bank row (crm#1207 for bank rows): a
+ * statement covering several fees, an agreement behind several deposits. A
+ * document sits on one row and one verifikat, so this row gets a
+ * byte-identical copy of its own, checked against the source's SHA-256, and
+ * the source stays where it is. On an unbooked row the copy is archived on no
+ * verifikat (archiveDocumentCopy, its id derived from source and row) and
+ * pinned, so it follows the booking. On a booked row it goes straight onto
+ * the verifikat, as a copy link does (linkDocumentCopyToVoucher), which
+ * reuses a copy of these bytes already there: a copy that followed its row's
+ * booking, or the one an earlier approval made. Either way a retry converges
+ * on one copy. A verifikat in a closed or locked period is asked first, so
+ * no copy is archived that could never be linked.
+ */
+async function attachCopy(
+  ctx: OperationContext,
+  transactionId: string,
+  documentId: string,
+  joinsEntryId: string | null,
+): Promise<OperationOutcome<AttachDocumentResult>> {
+  const { supabase, companyId, userId, log } = ctx
+  if (joinsEntryId && (await lockedJournalEntryIds(supabase, companyId, [joinsEntryId])).has(joinsEntryId)) {
+    return lockedYearRefusal(joinsEntryId)
+  }
+  let copyId: string
+  try {
+    if (joinsEntryId) {
+      const linked = await linkDocumentCopyToVoucher(
+        supabase,
+        companyId,
+        userId,
+        { document_id: documentId, journal_entry_id: joinsEntryId },
+        // The caller pinned this document to the bank row its verifikat books.
+        { linkBasis: linkBasisColumns('user_confirmed', { rule_id: 'bank_row_document_pin' }) },
+      )
+      if (!linked.ok) {
+        if (linked.code === 'PERIOD_LOCKED') return lockedYearRefusal(joinsEntryId)
+        return linked.code === 'NOT_FOUND' ? DOC_NOT_FOUND : { ok: false, code: 'UNKNOWN_ERROR', details: { reason: linked.code } }
+      }
+      copyId = linked.document.id
+    } else {
+      const copy = await archiveDocumentCopy(supabase, companyId, userId, documentId, `transaction:${transactionId}`)
+      if (!copy) return DOC_NOT_FOUND
+      copyId = copy.id
+    }
+  } catch (error) {
+    log.error('attach document: archiving the copy failed', { cause: errorCauseTag(error) })
+    return failed(error)
+  }
+  // The copy is held by nothing else, so it is pinned the ordinary way (on a
+  // booked row beside a pin that is already the verifikat's underlag); it was
+  // judged against the row as the source it is a copy of.
+  const outcome = await attachDocumentToTransaction(ctx, transactionId, copyId)
+  if (!outcome.ok || outcome.dryRun) return outcome
+  return { ok: true, data: { ...outcome.data, copy_of_document_id: documentId } }
 }
 
 /**
@@ -678,6 +780,7 @@ async function attachBesidePin(
       previous_document_id: null,
       journal_entry_id: journalEntryId,
       moved_from_transaction_ids: movedFrom,
+      copy_of_document_id: null,
     },
   }
 }

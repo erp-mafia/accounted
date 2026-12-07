@@ -1313,6 +1313,7 @@
       "deactivate_article": "Inaktivera artikel: {0}",
       "deactivate_articles": "Inaktivera {0} artiklar",
       "arkiv_propose_fact": "Faktum: {0} = {1}",
+      "attach_document_copy_to_transaction": "Koppla kopia av bilaga: {0} → {1}",
       "attach_document_to_transaction": "Koppla bilaga: {0} → {1}",
       "attach_hunted_document": "Koppla underlag: {0} → {1}",
       "attach_invoice_underlag": "Lägg till {0} underlag på {1}",
