@@ -388,6 +388,23 @@ describe('cash_account_ledger_evidence: bank rows against posted lines', () => {
     expect(of(await evidence(owner.companyId), account, 'transactions')).toEqual({ '1920': 1 })
   })
 
+  it('reads every verifikat of a day whose locator misses a row the day summaries count', async () => {
+    // A locator row gone (what ledger_account_days_drift reports): the day's
+    // summaries still count the line, so the day is read as before and the
+    // verifikat the locator no longer names still counts.
+    const owner = await seedCompany()
+    const account = await connectedAccount(owner, '1940')
+    const entry = await bankVoucher(owner, '1920', -55, '2026-08-07')
+    await bankRow(owner, account, -55, '2026-08-07')
+    await bankVoucher(owner, '1921', -56, '2026-08-07')
+    await getPool().query(
+      `DELETE FROM public.ledger_account_entries WHERE company_id = $1 AND journal_entry_id = $2 AND account_number = '1920'`,
+      [owner.companyId, entry],
+    )
+
+    expect(of(await evidence(owner.companyId), account, 'transactions')).toEqual({ '1920': 1 })
+  })
+
   it('reads the lines of only the verifikat an open row can fit once the summaries are built', async () => {
     const owner = await seedCompany()
     const account = await connectedAccount(owner, '1940')

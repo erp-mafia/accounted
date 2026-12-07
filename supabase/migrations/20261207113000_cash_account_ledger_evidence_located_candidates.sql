@@ -22,14 +22,16 @@
 -- always read. Only the verifikat left are read, each by its id; the amount
 -- rule, the linked-row exclusion and the count after them are unchanged.
 -- Foreign-currency accounts (their amount is the line's amount_in_currency,
--- which the locator does not sum) and companies whose summaries are not
--- built read every verifikat of the day, as before. The 'balance' kind is
--- unchanged.
+-- which the locator does not sum), companies whose summaries are not built,
+-- and any day whose locator rows count fewer 19xx lines than the day
+-- summaries do (a locator row missing) read every verifikat of the day, as
+-- before. The 'balance' kind is unchanged.
 --
 -- Same rows out: every case in tests/pg/cash-account-ledger-evidence.pg.test.ts
 -- compares the built company (the locator read) with the same company not
 -- built (the line read); new cases cover several lines on the account, a
--- locator row without its sums and a day where nothing fits.
+-- locator row without its sums, a locator row missing, and a day where
+-- nothing fits.
 --
 -- Everything else in the body is copied from 20261125130000, the latest
 -- migration that defines the function. SECURITY INVOKER, the grants and the
@@ -90,7 +92,8 @@ AS $$
     SELECT
       a.entry_date AS day,
       array_agg(a.journal_entry_id) AS entry_ids,
-      array_agg(CASE WHEN a.line_count = 1 THEN round(a.debit - a.credit, 2) END) AS amounts
+      array_agg(CASE WHEN a.line_count = 1 THEN round(a.debit - a.credit, 2) END) AS amounts,
+      sum(a.line_count) AS line_count
     FROM public.ledger_account_entries a
     WHERE public.ledger_account_days_ready(p_company_id)
       AND a.company_id = p_company_id
@@ -102,12 +105,31 @@ AS $$
       AND a.entry_date <= (SELECT max(d.day) FROM row_days d WHERE d.currency = 'SEK' AND d.unbooked IS NOT NULL)
     GROUP BY a.entry_date
   ),
-  -- Per SEK account and day with open rows, the verifikat whose lines those
-  -- rows can fit (an empty list when none can): a verifikat left out here
-  -- has one line on each of its 19xx accounts, for an amount no open row of
-  -- the day has, so the line read below would drop all its lines. An
-  -- account and day without a row here (a foreign-currency account, or the
-  -- summaries not built) reads every verifikat of the day, as before.
+  -- The 19xx lines the day summaries count on the same days. Both are kept
+  -- by the same writes (ledger_days_apply_lines); a day whose locator rows
+  -- count fewer lines has a locator row missing (ledger_account_days_drift
+  -- shows it), and a verifikat could be missed there, so that day reads
+  -- every verifikat as before.
+  summary_days AS MATERIALIZED (
+    SELECT s.entry_date AS day, sum(s.line_count) AS line_count
+    FROM public.ledger_account_days s
+    WHERE public.ledger_account_days_ready(p_company_id)
+      AND s.company_id = p_company_id
+      AND s.fiscal_period_id IN (SELECT fp.id FROM public.fiscal_periods fp WHERE fp.company_id = p_company_id)
+      AND s.account_number >= '1900'
+      AND s.account_number < '2000'
+      AND s.account_number ~ '^19[0-9]{2}$'
+      AND s.entry_date >= (SELECT min(d.day) FROM row_days d WHERE d.currency = 'SEK' AND d.unbooked IS NOT NULL)
+      AND s.entry_date <= (SELECT max(d.day) FROM row_days d WHERE d.currency = 'SEK' AND d.unbooked IS NOT NULL)
+    GROUP BY s.entry_date
+  ),
+  -- Per SEK account and day with open rows whose locator rows are whole,
+  -- the verifikat whose lines those rows can fit (an empty list when none
+  -- can): a verifikat left out here has one line on each of its 19xx
+  -- accounts, for an amount no open row of the day has, so the line read
+  -- below would drop all its lines. An account and day without a row here (a
+  -- foreign-currency account, the summaries not built, or a locator row
+  -- missing that day) reads every verifikat of the day, as before.
   day_candidates AS MATERIALIZED (
     SELECT
       d.cash_account_id,
@@ -115,6 +137,7 @@ AS $$
       coalesce(array_agg(DISTINCT c.journal_entry_id) FILTER (WHERE c.journal_entry_id IS NOT NULL), '{}'::uuid[]) AS entry_ids
     FROM row_days d
     LEFT JOIN located_days l ON l.day = d.day
+    LEFT JOIN summary_days s ON s.day = d.day
     LEFT JOIN LATERAL (
       SELECT u.journal_entry_id
       FROM unnest(l.entry_ids, l.amounts) AS u(journal_entry_id, amount)
@@ -123,6 +146,7 @@ AS $$
     WHERE public.ledger_account_days_ready(p_company_id)
       AND d.currency = 'SEK'
       AND d.unbooked IS NOT NULL
+      AND coalesce(l.line_count, 0) = coalesce(s.line_count, 0)
     GROUP BY d.cash_account_id, d.day
   ),
   overlap AS (
