@@ -1587,30 +1587,36 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
 
   // Byte-identical to the previous "Lägg till rad" append defaults: the
   // DEFAULT VAT rate, never the widest permitted one (0% for a
-  // reverse-charge / export customer, 25% domestically).
+  // reverse-charge / export customer, 25% domestically). shouldFocus off:
+  // every caller places the caret itself, and react-hook-form's default would
+  // move it into the new row's description after render, so the next article
+  // typed after Enter landed in the row just added instead of the entry row.
   function appendProductRow(description: string) {
-    append({
-      line_type: 'product',
-      description,
-      quantity: 1,
-      unit: 'st',
-      unit_price: 0,
-      discount_percent: null,
-      vat_rate: vatRegistered ? vatRatePlan.defaultRate : 0,
-      article_id: null,
-      sales_order_item_id: null,
-      revenue_account: null,
-      deduction_type: null,
-      labor_hours: null,
-      work_type: null,
-      housing_designation: null,
-      apartment_number: null,
-      brf_org_number: null,
-      accrual_period_start: null,
-      accrual_period_end: null,
-      accrual_balance_account: null,
-      dimensions: null,
-    })
+    append(
+      {
+        line_type: 'product',
+        description,
+        quantity: 1,
+        unit: 'st',
+        unit_price: 0,
+        discount_percent: null,
+        vat_rate: vatRegistered ? vatRatePlan.defaultRate : 0,
+        article_id: null,
+        sales_order_item_id: null,
+        revenue_account: null,
+        deduction_type: null,
+        labor_hours: null,
+        work_type: null,
+        housing_designation: null,
+        apartment_number: null,
+        brf_org_number: null,
+        accrual_period_start: null,
+        accrual_period_end: null,
+        accrual_balance_account: null,
+        dimensions: null,
+      },
+      { shouldFocus: false },
+    )
   }
 
   // focus 'entry' leaves the caret in the entry row for the next article;
