@@ -270,7 +270,7 @@ The dispatcher disables a webhook (sets \`active=false\` + \`disabled_reason\`) 
 - The receiver returns **HTTP 410 Gone**: explicit "stop sending"
 - The receiver returns **HTTP 3xx redirect**: refusing to follow redirects to internal IPs is a security policy; a stable receiver should not return 3xx
 - The webhook URL **resolves to a private/loopback/link-local/cloud-metadata IP** at dispatch time (DNS rebinding refusal)
-- **Every delivery has died for ${DEAD_DELIVERY_DISABLE_AFTER_DAYS} days**: nothing was delivered in that time, the last delivery before it died too, and the webhook was not changed in it (\`disabled_reason: "${DEAD_DELIVERIES_DISABLED_REASON}"\`). A new URL, a new secret or switching it back on starts a fresh ${DEAD_DELIVERY_DISABLE_AFTER_DAYS} days
+- **Every delivery has died for ${DEAD_DELIVERY_DISABLE_AFTER_DAYS} days**: nothing was delivered in that time, the last delivery before it used up its retries and died within it, and the webhook was not changed in it (\`disabled_reason: "${DEAD_DELIVERIES_DISABLED_REASON}"\`). A new URL, a new secret or switching it back on starts a fresh ${DEAD_DELIVERY_DISABLE_AFTER_DAYS} days
 
 Re-enable with [\`PATCH /api/v1/companies/{companyId}/webhooks/{webhookId}\`](/docs/api/reference/webhooks#patch-webhooks-update) setting \`active: true\`. This clears \`disabled_at\` + \`disabled_reason\` but does NOT replay the deliveries that died while disabled: replay them individually with the retry endpoint.
 

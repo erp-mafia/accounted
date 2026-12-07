@@ -522,7 +522,7 @@ async function disableDeadStreaks(
     if (entry.disabled || !entry.reasons.attempts_exhausted) continue
     let reached = false
     try {
-      reached = await deadStreakReached(supabase, entry.webhookId, cutoff)
+      reached = await deadStreakReached(supabase, entry.webhookId, entry.companyId, cutoff)
     } catch {
       // Never break the cycle over the check; the webhook stays on.
     }
@@ -552,14 +552,20 @@ async function disableDeadStreaks(
  *     fresh one (the table's updated_at trigger stamps every change);
  *   - nothing was delivered to it since the cutoff: one delivered row ends
  *     the streak;
- *   - its newest delivery created at or before the cutoff died too, so the
- *     failing had begun by the cutoff. A webhook with no delivery that old,
- *     or a quiet one whose last event before the window arrived, is not
- *     switched off for a few days of failures.
+ *   - its newest delivery created at or before the cutoff used up its retries
+ *     on the receiver (attempts_exhausted) and died inside the window, so the
+ *     same outage was already failing at the cutoff. A webhook with no
+ *     delivery that old, a quiet one whose last event before the window
+ *     arrived or died in an earlier outage, and a delivery withheld from an
+ *     unverified endpoint or taken dead by the stuck sweep do not count: a
+ *     webhook whose events are further apart than the window is never
+ *     switched off by this rule.
+ * Every read names the company too: the dispatcher's client is service-role.
  */
 async function deadStreakReached(
   supabase: SupabaseClient,
   webhookId: string,
+  companyId: string,
   cutoff: Date,
 ): Promise<boolean> {
   const cutoffIso = cutoff.toISOString()
@@ -568,6 +574,7 @@ async function deadStreakReached(
     .from('webhooks')
     .select('active, disabled_at, updated_at')
     .eq('id', webhookId)
+    .eq('company_id', companyId)
     .maybeSingle()
   if (webhookError || !webhook) return false
   const state = webhook as { active: boolean; disabled_at: string | null; updated_at: string | null }
@@ -579,6 +586,7 @@ async function deadStreakReached(
     .from('webhook_deliveries')
     .select('id')
     .eq('webhook_id', webhookId)
+    .eq('company_id', companyId)
     .eq('status', 'delivered')
     .gte('delivered_at', cutoffIso)
     .limit(1)
@@ -586,13 +594,18 @@ async function deadStreakReached(
 
   const { data: before, error: beforeError } = await supabase
     .from('webhook_deliveries')
-    .select('status')
+    .select('status, error, updated_at')
     .eq('webhook_id', webhookId)
+    .eq('company_id', companyId)
     .lte('created_at', cutoffIso)
     .order('created_at', { ascending: false })
     .limit(1)
   if (beforeError) return false
-  return ((before ?? []) as Array<{ status: string }>)[0]?.status === 'dead'
+  const last = ((before ?? []) as Array<{ status: string; error: string | null; updated_at: string | null }>)[0]
+  if (!last || last.status !== 'dead' || last.error !== 'attempts_exhausted') return false
+  // Died inside the window (updated_at is the terminal write): the streak spans it.
+  const diedAt = last.updated_at ? Date.parse(last.updated_at) : Number.NaN
+  return diedAt >= cutoff.getTime()
 }
 
 // ──────────────────────────────────────────────────────────────────────
@@ -909,6 +922,7 @@ async function disableWebhook(
       active: false,
     })
     .eq('id', webhookId)
+    .eq('company_id', companyId)
   const { data: switchedOff, error } = opts.onlyWhileOn
     ? await update.eq('active', true).is('disabled_at', null).select('id')
     : await update

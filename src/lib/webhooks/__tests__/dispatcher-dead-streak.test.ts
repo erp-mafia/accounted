@@ -35,30 +35,47 @@ const respond = (status: number) => async (): Promise<PinnedFetchResult> => ({
   pinnedAddress: '93.184.216.34',
 })
 
-type DeliveryRow = { id: string; webhook_id: string; status: string; created_at: string; delivered_at: string | null; updated_at: string }
+type DeliveryRow = {
+  id: string
+  webhook_id: string
+  company_id: string
+  status: string
+  error: string | null
+  created_at: string
+  delivered_at: string | null
+  updated_at: string
+}
 
-const dead = (date: string): DeliveryRow => ({
+/** The retry schedule's span: a delivery dies this long after it was created. */
+const RETRY_SPAN_MS = __TESTING__.RETRY_BACKOFF_SECONDS.reduce((sum, s) => sum + s, 0) * 1000
+
+/** A delivery created on `date` that died after its whole retry schedule. */
+const dead = (date: string, error = 'attempts_exhausted'): DeliveryRow => ({
   id: `dead-${date}`,
   webhook_id: WEBHOOK_ID,
+  company_id: COMPANY_ID,
   status: 'dead',
+  error,
   created_at: day(date),
   delivered_at: null,
-  updated_at: day(date),
+  updated_at: new Date(Date.parse(day(date)) + RETRY_SPAN_MS).toISOString(),
 })
 
 const delivered = (date: string): DeliveryRow => ({
   id: `delivered-${date}`,
   webhook_id: WEBHOOK_ID,
+  company_id: COMPANY_ID,
   status: 'delivered',
+  error: null,
   created_at: day(date),
   delivered_at: day(date),
   updated_at: day(date),
 })
 
-/** Everything since the last success on 10-20 died, a delivery a day. */
+/** Everything since the last success on 10-20 died, a delivery a day or two. */
 const DEAD_SINCE_OCTOBER = [
   delivered('2026-10-20'),
-  ...['2026-10-29', '2026-11-01', '2026-11-03', '2026-11-04', '2026-11-06', '2026-11-08', '2026-11-09'].map(dead),
+  ...['2026-10-29', '2026-11-01', '2026-11-03', '2026-11-04', '2026-11-06', '2026-11-08'].map((date) => dead(date)),
 ]
 
 function setup(opts: {
@@ -147,6 +164,13 @@ describe('dispatcher: a webhook whose deliveries keep dying', () => {
     // The window is the 7 days before now.
     expect(mock.findCalls('webhook_deliveries', 'gte')).toContainEqual(['delivered_at', CUTOFF])
     expect(mock.findCalls('webhook_deliveries', 'lte')).toEqual([['created_at', CUTOFF]])
+    // The dispatcher's client is service-role: every read and the write name the company.
+    expect(mock.findCalls('webhooks', 'eq').filter(([column]) => column === 'company_id')).toHaveLength(2)
+    expect(mock.findCalls('webhooks', 'eq')).toContainEqual(['company_id', COMPANY_ID])
+    expect(mock.findCalls('webhook_deliveries', 'eq').filter(([column]) => column === 'company_id')).toEqual([
+      ['company_id', COMPANY_ID],
+      ['company_id', COMPANY_ID],
+    ])
     expect(auditInserts(writes)).toEqual([
       expect.objectContaining({
         action: 'SECURITY_EVENT',
@@ -174,7 +198,7 @@ describe('dispatcher: a webhook whose deliveries keep dying', () => {
 
   it('keeps a new webhook on before it has 7 days of history, however its deliveries die', async () => {
     const { mock, writes } = setup({
-      deliveries: ['2026-11-08', '2026-11-09', '2026-11-10'].map(dead),
+      deliveries: ['2026-11-07', '2026-11-08'].map((date) => dead(date)),
       webhook: { updated_at: '2026-11-08T08:00:00.000Z' },
     })
 
@@ -186,7 +210,7 @@ describe('dispatcher: a webhook whose deliveries keep dying', () => {
   })
 
   it('keeps a webhook on when its first delivery is younger than 7 days', async () => {
-    const { mock, writes } = setup({ deliveries: ['2026-11-06', '2026-11-08', '2026-11-09'].map(dead) })
+    const { mock, writes } = setup({ deliveries: ['2026-11-06', '2026-11-08'].map((date) => dead(date)) })
 
     await run(mock)
 
@@ -195,6 +219,28 @@ describe('dispatcher: a webhook whose deliveries keep dying', () => {
 
   it('keeps a quiet webhook on when its last delivery before the 7 days arrived', async () => {
     const { mock, writes } = setup({ deliveries: [delivered('2026-10-20'), dead('2026-11-08')] })
+
+    await run(mock)
+
+    expect(webhookUpdates(writes)).toEqual([])
+  })
+
+  it('keeps a quiet webhook on whose last delivery before the 7 days died in an earlier outage', async () => {
+    // Down in October for one schedule, healthy in between with no events, down again now.
+    const { mock, writes } = setup({ deliveries: [delivered('2026-10-01'), dead('2026-10-10'), dead('2026-11-08')] })
+
+    await run(mock)
+
+    expect(webhookUpdates(writes)).toEqual([])
+  })
+
+  it.each([
+    ['taken dead by the stuck sweep', 'attempts_exhausted:in_flight_timeout'],
+    ['withheld from an unverified endpoint', 'endpoint_unverified'],
+  ])('keeps a webhook on when its last delivery before the 7 days was %s: it says nothing about the receiver', async (_label, error) => {
+    const { mock, writes } = setup({
+      deliveries: [delivered('2026-10-20'), ...['2026-11-01', '2026-11-03'].map((date) => dead(date)), dead('2026-11-04', error), dead('2026-11-08')],
+    })
 
     await run(mock)
 
