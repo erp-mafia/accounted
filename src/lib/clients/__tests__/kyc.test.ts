@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createTableMockSupabase } from '@/tests/helpers'
-import { KycCreateSchema, createClientKyc, loadFormerKycClients, loadLatestKycByCompany } from '../kyc'
+import { KycCreateSchema, createClientKyc, hasFormerKycClients, loadFormerKycClients, loadLatestKycByCompany } from '../kyc'
 
 const VALID = {
   risk_level: 'low',
@@ -54,6 +54,36 @@ describe('loadLatestKycByCompany', () => {
   it('throws when the read fails, so the page leaves the column out', async () => {
     const mock = createTableMockSupabase({ byra_client_kyc: { data: null, error: { code: 'PGRST205', message: 'no table' } } })
     await expect(loadLatestKycByCompany(mock.supabase as unknown as SupabaseClient, 'team-1', ['company-a'])).rejects.toBeTruthy()
+  })
+})
+
+/** The team's records whose company embed, kept only for a live client of the team, is null: the anti-join. */
+function expectFormerRecordsRead(session: ReturnType<typeof createTableMockSupabase>) {
+  expect(session.findCall('byra_client_kyc', 'select')?.[0]).toContain('companies(id)')
+  expect(session.findCalls('byra_client_kyc', 'eq')).toEqual([
+    ['team_id', 'team-1'],
+    ['companies.team_id', 'team-1'],
+  ])
+  expect(session.findCalls('byra_client_kyc', 'is')).toEqual([
+    ['companies.archived_at', null],
+    ['companies', null],
+  ])
+}
+
+describe('hasFormerKycClients', () => {
+  it('asks for one record of a former client of the team, on the caller session', async () => {
+    const session = createTableMockSupabase({ byra_client_kyc: { data: [{ id: 'a1', company_id: 'company-a', companies: null }] } })
+    expect(await hasFormerKycClients(session.supabase as unknown as SupabaseClient, 'team-1')).toBe(true)
+    expectFormerRecordsRead(session)
+    expect(session.findCall('byra_client_kyc', 'limit')).toEqual([1])
+
+    const none = createTableMockSupabase({ byra_client_kyc: { data: [] } })
+    expect(await hasFormerKycClients(none.supabase as unknown as SupabaseClient, 'team-1')).toBe(false)
+  })
+
+  it('throws when the read fails, so the page leaves the link out', async () => {
+    const broken = createTableMockSupabase({ byra_client_kyc: { data: null, error: { code: 'PGRST205', message: 'no table' } } })
+    await expect(hasFormerKycClients(broken.supabase as unknown as SupabaseClient, 'team-1')).rejects.toThrow('byra_client_kyc read failed')
   })
 })
 
@@ -112,7 +142,7 @@ describe('loadFormerKycClients', () => {
       },
     ])
     // The records on the caller's session, the team's only; the names on the service role, for those ids alone.
-    expect(session.findCall('byra_client_kyc', 'eq')).toEqual(['team_id', 'team-1'])
+    expectFormerRecordsRead(session)
     expect(session.tables()).toEqual(['byra_client_kyc'])
     expect(service.findCall('companies', 'in')).toEqual(['id', ['company-a', 'company-b', 'company-c', 'company-d']])
     expect(service.findCall('company_settings', 'in')).toEqual(['company_id', ['company-a', 'company-b', 'company-c', 'company-d']])

@@ -3,12 +3,14 @@ import { describe, expect, it } from 'vitest'
 import { getPool, runAsServiceRole, withUserContext } from '@/tests/pg/setup'
 import { insertAuthUser } from '@/tests/pg/fixtures'
 
-// Tests for 20261207120000_byra_client_kyc_former_clients.sql: a byrå team's
+// Tests for 20261207150000_byra_client_kyc_former_clients.sql: a byrå team's
 // owners and admins keep reading the team's kundkännedom records of a client
 // that left the team or was deleted (Lag 2017:630 5 kap. 3 §), with the
-// beneficial owner assessment each record links to. A plain member, another
-// byrå and the client company's own users read none of them, and nobody adds
-// a record to a former client.
+// beneficial owner assessment each record links to. Owner and admin are read
+// from the person's own team_members row: the account that created the team
+// without being on it, a removed admin and an admin made a plain member read
+// none of them. A plain member, another byrå and the client company's own
+// users read none either, and nobody adds a record to a former client.
 
 interface Byra {
   teamId: string
@@ -21,9 +23,10 @@ interface Byra {
   clientB: string
 }
 
-async function insertByraTeam(ownerId: string): Promise<string> {
+/** A byrå team whose owner is `ownerId`; created by `createdBy`, the owner unless said otherwise. */
+async function insertByraTeam(ownerId: string, createdBy: string = ownerId): Promise<string> {
   const id = randomUUID()
-  await getPool().query(`INSERT INTO public.teams (id, name, created_by, kind) VALUES ($1, 'Byrå', $2, 'byra')`, [id, ownerId])
+  await getPool().query(`INSERT INTO public.teams (id, name, created_by, kind) VALUES ($1, 'Byrå', $2, 'byra')`, [id, createdBy])
   await getPool().query(`INSERT INTO public.team_members (team_id, user_id, role) VALUES ($1, $2, 'owner')`, [id, ownerId])
   return id
 }
@@ -51,9 +54,9 @@ async function insertClient(teamId: string, clientUserId: string): Promise<strin
   return id
 }
 
-async function seedByra(): Promise<Byra> {
+async function seedByra(createdBy?: string): Promise<Byra> {
   const ownerId = await insertAuthUser()
-  const teamId = await insertByraTeam(ownerId)
+  const teamId = await insertByraTeam(ownerId, createdBy)
   const adminId = await insertAuthUser()
   await insertTeamMember(teamId, adminId, 'admin')
   const memberId = await insertAuthUser()
@@ -168,6 +171,55 @@ describe("who reads a former client's kundkännedom", () => {
     }
     expect(await visibleRecords(b.limitedId, b.teamId)).toEqual([b.clientA])
     expect(await visibleRecords(b.clientUserId, b.teamId)).toEqual([])
+  })
+})
+
+describe("an owner or admin is one by their own team_members row", () => {
+  it("the account that created the team, with no membership of it, reads none of the team's records", async () => {
+    const creatorId = await insertAuthUser()
+    const b = await seedByra(creatorId)
+    const linked = await seedAssessment(b.clientA, '2026-10-29')
+    await seedRecord(b, b.clientA)
+    await seedRecord(b, b.clientB)
+    await deleteCompany(b.clientA)
+
+    // The team's own owner reads both: the deleted client and the live one.
+    expect(await visibleRecords(b.ownerId, b.teamId)).toEqual([b.clientA, b.clientB].sort())
+    expect(await visibleRecords(creatorId, b.teamId)).toEqual([])
+    expect(await visibleAssessments(creatorId, b.clientA)).toEqual([])
+    expect(await visibleAssessments(b.ownerId, b.clientA)).toEqual([linked])
+  })
+
+  it('an admin who was removed from the team reads nothing, nor the linked assessment', async () => {
+    const b = await seedByra()
+    const linked = await seedAssessment(b.clientA, '2026-10-29')
+    await seedRecord(b, b.clientA)
+    await seedRecord(b, b.clientB)
+    await deleteCompany(b.clientA)
+    expect(await visibleRecords(b.adminId, b.teamId)).toEqual([b.clientA, b.clientB].sort())
+    expect(await visibleAssessments(b.adminId, b.clientA)).toEqual([linked])
+
+    await getPool().query(`DELETE FROM public.team_members WHERE team_id = $1 AND user_id = $2`, [b.teamId, b.adminId])
+
+    expect(await visibleRecords(b.adminId, b.teamId)).toEqual([])
+    expect(await visibleAssessments(b.adminId, b.clientA)).toEqual([])
+  })
+
+  it("an admin made a plain member reads the live clients they reach, and no former client's records", async () => {
+    const b = await seedByra()
+    await seedRecord(b, b.clientA)
+    await seedRecord(b, b.clientB)
+    await deleteCompany(b.clientA)
+    expect(await visibleRecords(b.adminId, b.teamId)).toEqual([b.clientA, b.clientB].sort())
+
+    await getPool().query(`UPDATE public.team_members SET role = 'member' WHERE team_id = $1 AND user_id = $2`, [b.teamId, b.adminId])
+
+    expect(await visibleRecords(b.adminId, b.teamId)).toEqual([b.clientB])
+    expect(await visibleAssessments(b.adminId, b.clientA)).toEqual([])
+
+    // With the live client gone too, they read nothing.
+    await moveCompany(b.clientB, null)
+    expect(await visibleRecords(b.adminId, b.teamId)).toEqual([])
   })
 })
 

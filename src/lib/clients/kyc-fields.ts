@@ -57,7 +57,7 @@ export interface KycRecord {
 /** A client's kundkännedom: the records newest first (the first is in force) and what a new one would link to. */
 export interface ClientKycView {
   records: KycRecord[]
-  /** The company's latest beneficial owner assessment now, null when it has none. */
+  /** The company's latest beneficial owner assessment now, null when it has none and for a former client, which takes no new record. */
   beneficial_owners: KycBeneficialOwners | null
   /** The caller may make a new record: a viewer of the client reads only. */
   can_write: boolean

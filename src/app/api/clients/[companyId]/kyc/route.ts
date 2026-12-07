@@ -22,7 +22,8 @@ type RouteContext = { params: Promise<{ companyId: string }> }
  * record links to. It also answers for a former client, one that left the team
  * or that its owner deleted, to the team's owners and admins, from Tidigare
  * klienter: the records stay readable for five years after the relationship
- * ended (Lag 2017:630 5 kap. 3 §), and can_write is false.
+ * ended (Lag 2017:630 5 kap. 3 §); can_write is false and beneficial_owners
+ * null, as a former client takes no new record.
  *
  * POST /api/clients/:companyId/kyc: a new record, which supersedes the one in
  * force; the earlier stay. Body `{ risk_level: 'low' | 'normal' | 'high',
@@ -40,8 +41,8 @@ type RouteContext = { params: Promise<{ companyId: string }> }
  * the byrå team (Lag 2017:630 4 kap. 9 §).
  */
 export async function GET(_request: Request, context: RouteContext) {
-  return run(context, { former: true }, async (supabase, scope) =>
-    NextResponse.json({ data: await loadClientKyc(supabase, createServiceClient(), scope) }),
+  return run(context, { former: true }, async (supabase, scope, _requestId, former) =>
+    NextResponse.json({ data: await loadClientKyc(supabase, createServiceClient(), scope, { former }) }),
   )
 }
 
@@ -60,7 +61,8 @@ export async function POST(request: Request, context: RouteContext) {
 async function run(
   context: RouteContext,
   options: { former: boolean },
-  handler: (supabase: SupabaseClient, scope: KycScope, requestId: string) => Promise<Response>,
+  /** `former`: the company is no longer a live client of the team, only read (GET). */
+  handler: (supabase: SupabaseClient, scope: KycScope, requestId: string, former: boolean) => Promise<Response>,
 ): Promise<Response> {
   const requestId = `req_${crypto.randomUUID()}`
   try {
@@ -106,7 +108,7 @@ async function run(
       if (!records || records.length === 0) return errorResponseFromCode('NOT_FOUND', log, { requestId })
     }
 
-    return await handler(supabase, { teamId: membership.teamId, companyId }, requestId)
+    return await handler(supabase, { teamId: membership.teamId, companyId }, requestId, !client)
   } catch (error) {
     // The code shipped before its migration: the table is not there yet.
     if (isMissingTableError(error as { code?: string })) {

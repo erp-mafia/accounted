@@ -134,6 +134,9 @@ describe('/api/clients/:companyId/kyc', () => {
       expect(body.data.can_write).toBe(false)
       expect(body.data.records.map((r) => r.id)).toEqual(['kyc-2'])
       expect(body.data.records[0]?.beneficial_owners?.names).toEqual(['Anna Ägare'])
+      // What the company has now is not asked: it takes no new record, and the caller reads only the linked ones.
+      expect(body.data.beneficial_owners).toBeNull()
+      expect(session.findCall('beneficial_owner_assessments', 'limit')).toBeUndefined()
       // Whether the caller reads a record of the team about it, asked on their own session.
       expect(session.findCall('byra_client_kyc', 'limit')).toEqual([1])
       expect(session.findCalls('byra_client_kyc', 'eq')).toEqual(expect.arrayContaining([['team_id', 'team-1'], ['company_id', CLIENT]]))

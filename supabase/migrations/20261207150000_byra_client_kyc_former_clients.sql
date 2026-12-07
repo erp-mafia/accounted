@@ -16,13 +16,18 @@
 --
 -- WHAT
 -- ----
--- 1. byra_client_kyc_select_team_admin: a byrå team's owner or admin
---    (user_is_team_admin, the one home of that rule) reads every record of the
---    team, whatever became of the company. Owners and admins have every
---    client of the team already (set_team_member_companies), so for a live
---    client this adds nothing; a plain member still reads only the live
---    clients they reach. Reading only: the insert policy and the guard keep a
---    new record to a live client of the team.
+-- 1. byra_client_kyc_select_team_admin: a byrå team's owner or admin, by
+--    their own team_members row, reads every record of the team, whatever
+--    became of the company. Not user_is_team_admin(): it also answers yes to
+--    the account that created the team (teams.created_by) with no membership,
+--    and so to a creator who left, was removed or was made a plain member.
+--    Owners and admins have every client of the team already
+--    (set_team_member_companies), so for a live client this adds nothing; a
+--    plain member still reads only the live clients they reach. Reading only:
+--    the insert policy and the guard keep a new record to a live client of the
+--    team. The subquery reads team_members under its own RLS
+--    (user_team_ids(), a definer function), which shows the caller their own
+--    row and never reads byra_client_kyc.
 -- 2. "view kyc-linked beneficial_owner_assessments": the company's beneficial
 --    owner assessment a record links to (3 kap. 8 §) is read with the record.
 --    The subquery runs under byra_client_kyc's own RLS, so a person reads an
@@ -44,7 +49,14 @@
 
 CREATE POLICY byra_client_kyc_select_team_admin ON public.byra_client_kyc
   FOR SELECT TO authenticated
-  USING (public.user_is_team_admin(team_id));
+  USING (
+    team_id IN (
+      SELECT tm.team_id
+      FROM public.team_members tm
+      WHERE tm.user_id = (SELECT auth.uid())
+        AND tm.role IN ('owner', 'admin')
+    )
+  );
 
 -- =============================================================================
 -- 2. A linked beneficial owner assessment is read with its record
