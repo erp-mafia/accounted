@@ -81,8 +81,12 @@ export async function loadBulkSendCompanyFacts(args: {
   // The sandbox sends nothing out: no email, no e-faktura, no mailbox.
   if (isSandbox) return { canEmail: false, isSandbox, peppol: null, mailboxProviders: [], sendOrder, sendsIssued }
 
+  // The plan is read with the service client, filtered by the company: the
+  // invoicing role's own session reads no plan rows (company_capability_grant_rows
+  // refuses it), so its drafts would be planned no way at all. The dashboard
+  // layout reads the plan for that role the same way, not through its session.
   const canEmail =
-    (await hasCapability(supabase, companyId, CAPABILITY.email_send)) && (await getEmailService()).isConfigured()
+    (await hasCapability(service, companyId, CAPABILITY.email_send)) && (await getEmailService()).isConfigured()
 
   let peppol: PeppolSending | null = null
   try {
