@@ -10609,7 +10609,9 @@
     "strike_done": "The link is struck and {voucher} has a copy.",
     "strike_failed": "The link could not be struck.",
     "download_failed": "Could not open the document",
-    "load_failed": "Could not load the documents"
+    "load_failed": "Could not load the documents",
+    "show_preview": "Show preview",
+    "hide_preview": "Hide preview"
   },
   "journal_status": {
     "status_draft": "Draft",
@@ -10751,9 +10753,8 @@
   "journal_detail": {
     "refresh_failed": "The voucher could not be refreshed. The last retrieved data is shown.",
     "dimension_edit": "Edit dimensions",
-    "dimension_edit_hint": "Edit dimensions (affects internal accounting only)",
+    "dimension_edit_hint": "Edit dimensions (affects internal reporting only)",
     "corrected_label": "Corrected",
-    "dimension_history": "Dimension change history",
     "owned_by_field": "Belongs to",
     "owner_name_invoice": "Invoice",
     "owner_name_credit_note": "Credit note",
