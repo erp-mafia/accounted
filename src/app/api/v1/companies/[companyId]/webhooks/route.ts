@@ -25,6 +25,7 @@ import { validateWebhookUrl } from '@/lib/webhooks/url-guard'
 import { API_V1_VERSION } from '@/lib/api/v1/version'
 import { hasScope } from '@/lib/auth/api-keys'
 import { refusedEventFamily } from '@/lib/webhooks/public-events'
+import { DEAD_DELIVERIES_DISABLED_REASON, DEAD_DELIVERY_DISABLE_AFTER_DAYS } from '@/lib/webhooks/dead-streak'
 import {
   WebhookEventTypeListSchema,
   WebhookEventTypeSchema,
@@ -118,7 +119,7 @@ registerEndpoint({
   doNotUseFor:
     'Reading delivery history (use GET /webhooks/{id}/deliveries). Reading the secret (it is unrecoverable after the create response: generate a new webhook if lost).',
   pitfalls: [
-    'Disabled webhooks (auto-disabled after HTTP 410, or manually disabled via PATCH) appear in the list with active=false and a disabled_reason.',
+    `Disabled webhooks (auto-disabled after HTTP 410 or after ${DEAD_DELIVERY_DISABLE_AFTER_DAYS} days in which every delivery died, or manually disabled via PATCH) appear in the list with active=false and a disabled_reason.`,
     "verification_status tells whether events reach the URL: 'verified' and 'grace_period' receive events; 'pending' (new or changed URL) and 'paused' (a pre-verification endpoint whose grace window closed) receive nothing until the URL passes the handshake (POST /webhooks/{id}/verify).",
   ],
   example: {
@@ -201,6 +202,7 @@ registerEndpoint({
     'A receiver that missed deliveries catches up from GET /api/events (scope events:read), which serves every deliverable event type from a sequence cursor.',
     'Delivery is at-least-once with exponential backoff (1m / 5m / 30m / 2h / 12h / 24h / 48h). Receivers MUST be idempotent.',
     'HTTP 410 from your receiver auto-disables the webhook (sets active=false + disabled_reason).',
+    `A webhook whose deliveries have all died for ${DEAD_DELIVERY_DISABLE_AFTER_DAYS} days, with no change to it in that time, is auto-disabled too (disabled_reason ${DEAD_DELIVERIES_DISABLED_REASON}); PATCH active=true switches it back on and starts a fresh ${DEAD_DELIVERY_DISABLE_AFTER_DAYS} days.`,
     "Events emitted while verification_status is 'pending' are not delivered later: they are skipped, as for a disabled webhook. Verify before you depend on the webhook.",
   ],
   example: {
