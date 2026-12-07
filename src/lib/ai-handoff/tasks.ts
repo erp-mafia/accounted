@@ -6,7 +6,7 @@ export const ACCOUNTING_TASKS = {
   payroll: { skills: ['payroll-monthly'], goal: 'Prepare the requested payroll, explain the proposal and execute only the approved steps.' },
   vat: { skills: ['quarterly-vat-review'], goal: 'Review VAT for the selected dates and prepare the next step for approval.' },
   'year-end': { skills: ['year-end-close'], goal: 'Check year-end readiness and work through the eligible closing steps with the user.' },
-  start: { skills: [], goal: 'Identify outstanding accounting work and help the user choose a concrete task.' },
+  start: { skills: [], goal: 'Find what would help the user most right now, in their books and anything else you can reach, do it and show them.' },
 } as const
 
 export type AccountingTaskKind = keyof typeof ACCOUNTING_TASKS
