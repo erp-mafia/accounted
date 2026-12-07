@@ -8,7 +8,7 @@
  * is archived as its own document at receipt) and the reader's warnings.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { UNIT_CODES } from '@/lib/invoices/peppol-bis-billing'
+import { unitOfCode } from '@/lib/invoices/unit-codes'
 import { parseUblJsonDocument, type PeppolInboundDocument, type PeppolInboundLine } from '@/lib/invoices/peppol-inbound-ubl'
 
 export type EInvoiceViewLine = PeppolInboundLine & {
@@ -21,21 +21,13 @@ export type EInvoiceView = Omit<PeppolInboundDocument, 'attachments' | 'warnings
   attachments: Array<{ filename: string | null; description: string | null }>
 }
 
-// UN/ECE Rec 20, read back to the units the app's own e-invoices send.
-// C62 ("one") and H87 ("piece") are the other codes a count arrives under.
-const UNIT_BY_CODE: Record<string, string> = {
-  ...Object.fromEntries(Object.entries(UNIT_CODES).map(([unit, code]) => [code, unit])),
-  C62: 'st',
-  H87: 'st',
-}
-
 export function toEInvoiceView(document: PeppolInboundDocument): EInvoiceView {
   const { attachments, warnings: _warnings, customizationId: _customizationId, profileId: _profileId, lines, ...rest } = document
   return {
     ...rest,
     lines: lines.map((line) => ({
       ...line,
-      unit: line.unitCode ? (UNIT_BY_CODE[line.unitCode.toUpperCase()] ?? line.unitCode) : null,
+      unit: line.unitCode ? (unitOfCode(line.unitCode.toUpperCase()) ?? line.unitCode) : null,
     })),
     attachments: attachments.map((attachment) => ({ filename: attachment.filename, description: attachment.description })),
   }

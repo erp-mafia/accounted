@@ -14,7 +14,7 @@
  *
  * Adding an entry here is enough for every surface. Three things must follow
  * it, and __tests__/units.test.ts pins all three:
- * - lib/invoices/peppol-bis-billing.ts needs a UN/ECE Rec 20 code for the
+ * - lib/invoices/unit-codes.ts needs a UN/ECE Rec 20 code for the
  *   unit, or a unit we suggested would fail the Peppol export with
  *   UNIT_UNSUPPORTED;
  * - UNIT_NAMES below needs its plain name, which the picker prints beside it;

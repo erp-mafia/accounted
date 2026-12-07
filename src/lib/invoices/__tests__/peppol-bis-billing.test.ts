@@ -171,6 +171,32 @@ describe('generatePeppolBisBillingInvoice', () => {
     expect(result.xml).toContain('<cbc:InvoicedQuantity unitCode="HUR">2</cbc:InvoicedQuantity>')
   })
 
+  it('sends a line whose stored unit is already a UN/ECE code', () => {
+    const input = makeValidInput()
+    input.items = [
+      makeItem({ unit: 'DAY' }),
+      makeItem({ id: 'item-2', sort_order: 1, description: 'Lunch', quantity: 1, unit: 'PCE', unit_price: 100, line_total: 100, vat_rate: 12, vat_amount: 12 }),
+    ]
+
+    const result = generatePeppolBisBillingInvoice(input)
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.xml).toContain('<cbc:InvoicedQuantity unitCode="DAY">2</cbc:InvoicedQuantity>')
+    expect(result.xml).toContain('<cbc:InvoicedQuantity unitCode="EA">1</cbc:InvoicedQuantity>')
+  })
+
+  it('refuses a line whose unit only names a property every object inherits', () => {
+    const input = makeValidInput()
+    input.items = [makeItem({ unit: 'constructor' })]
+
+    const result = generatePeppolBisBillingInvoice(input)
+
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.issues.map(({ code }) => code)).toContain('UNIT_UNSUPPORTED')
+  })
+
   // amount_only changes what the PDF prints, nothing else: the e-invoice
   // still carries the row as one unit at its price.
   it('sends a row that prints its amount only exactly as the same row without the mark', () => {

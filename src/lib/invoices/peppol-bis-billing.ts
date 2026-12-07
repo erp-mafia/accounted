@@ -12,6 +12,7 @@ import { resolveInvoicePaymentAccount } from '@/lib/cash-accounts/invoice-paymen
 import { computeLineAmounts, computeLineVat, hasLineDiscount } from '@/lib/bookkeeping/invoice-line-amounts'
 import { getDisplayTotal } from '@/lib/bookkeeping/invoice-rounding'
 import { invoiceOcrReference } from '@/lib/invoices/ocr-reference'
+import { unitCodeOf } from '@/lib/invoices/unit-codes'
 import { buyerPeppolParticipant, CUSTOMER_PEPPOL_ID_MESSAGES, peppolSenderParticipant } from '@/lib/invoices/peppol-identifiers'
 import { isPeppolInvoiceLine } from '@/lib/invoices/peppol-lines'
 import { toSingleLine } from '@/lib/utils'
@@ -33,27 +34,6 @@ export const PEPPOL_BIS_BILLING_INVOICE_DOCUMENT_TYPE_ID =
   'urn:oasis:names:specification:ubl:schema:xsd:Invoice-2::Invoice##urn:cen.eu:en16931:2017#compliant#urn:fdc:peppol.eu:2017:poacc:billing:3.0::2.1'
 
 const SUPPORTED_VAT_RATES = new Set([6, 12, 25])
-/**
- * UN/ECE Rec 20 codes for the units the editors suggest. Exported so
- * lib/invoices/__tests__/units.test.ts can pin the pairing: a unit offered in
- * UNIT_SUGGESTIONS with no code here would fail the Peppol export with
- * UNIT_UNSUPPORTED. A unit the user typed themselves can still be unmapped,
- * which is what that validation issue is for.
- */
-export const UNIT_CODES: Record<string, string> = {
-  st: 'EA',
-  tim: 'HUR',
-  dag: 'DAY',
-  'månad': 'MON',
-  km: 'KMT',
-  kg: 'KGM',
-  m: 'MTR',
-  kvm: 'MTK',
-  'år': 'ANN',
-  l: 'LTR',
-  m3: 'MTQ',
-  vecka: 'WEE',
-}
 
 export interface PeppolValidationIssue {
   code: string
@@ -561,7 +541,7 @@ function prepareInvoice(input: PeppolInvoiceInput):
         `Invoice line ${index + 1} must have a description, a quantity, a price that is not negative, and valid amounts.`,
       ))
     }
-    if (!UNIT_CODES[item.unit]) {
+    if (!unitCodeOf(item.unit)) {
       issues.push(validationIssue(
         'UNIT_UNSUPPORTED', `${lineField}.unit`,
         `Enheten på fakturarad ${index + 1} stöds inte av Peppol-exporten.`,
@@ -838,7 +818,7 @@ function renderInvoiceXml(input: PeppolInvoiceInput, prepared: PreparedInvoice):
     return [
     '  <cac:InvoiceLine>',
     `    <cbc:ID>${index + 1}</cbc:ID>`,
-    `    <cbc:InvoicedQuantity unitCode="${UNIT_CODES[item.unit]}">${formatDecimal(item.quantity)}</cbc:InvoicedQuantity>`,
+    `    <cbc:InvoicedQuantity unitCode="${unitCodeOf(item.unit)}">${formatDecimal(item.quantity)}</cbc:InvoicedQuantity>`,
     `    <cbc:LineExtensionAmount currencyID="SEK">${formatMoney(item.line_total)}</cbc:LineExtensionAmount>`,
     ...allowance,
     '    <cac:Item>',

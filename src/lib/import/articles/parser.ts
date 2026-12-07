@@ -6,6 +6,7 @@ import { parseSwedishAmount } from '@/lib/money'
 import { readBestSheet } from '../shared/workbook-reader'
 import type { DetectedArticleColumns, ParsedArticleRow } from './types'
 import { deductionTypeForWorkType, normalizeHouseworkType } from '@/lib/bookkeeping/rot-rut-rules'
+import { unitFromCode } from '@/lib/invoices/unit-codes'
 
 const VALID_VAT_RATES = [0, 6, 12, 25] as const
 
@@ -167,7 +168,8 @@ export async function parseArticlesFile(
     const nameEn = cell(row, columns.name_en_col)
     const type = normalizeArticleType(cell(row, columns.type_col))
     const unitRaw = cell(row, columns.unit_col)
-    const unit = unitRaw ?? 'st'
+    // A UN/ECE code from another system ("DAY") imports as the unit the editor offers ("dag").
+    const unit = unitRaw ? unitFromCode(unitRaw) : 'st'
 
     const priceRaw = cell(row, columns.price_col)
     const price = priceRaw !== null ? parseAmount(priceRaw) : 0
