@@ -759,6 +759,47 @@ describe('POST /api/import/bank-file/execute (a file in several currencies)', ()
     expect(ingestMock).not.toHaveBeenCalled()
   })
 
+  // One PayPal account picked for every currency: the USD and EUR rows would
+  // land on the SEK account. The same pick is refused in a month the file
+  // holds more USD rows than SEK rows, so the row counts must not decide it.
+  it('refuses one account named for two currencies, also when the file holds more rows in the account\'s own currency', async () => {
+    const rows = [
+      { date: '2026-10-03', description: 'Payment', amount: 250, currency: 'SEK', raw_line: 'TEST0000000000011:SEK' },
+      { date: '2026-10-04', description: 'Payment', amount: 300, currency: 'SEK', raw_line: 'TEST0000000000012:SEK' },
+      { date: '2026-10-05', description: 'Payment', amount: 120, currency: 'SEK', raw_line: 'TEST0000000000013:SEK' },
+      { date: '2026-10-06', description: 'Payment', amount: 47.1, currency: 'USD', raw_line: 'TEST0000000000014:USD' },
+      { date: '2026-10-07', description: 'Subscription', amount: -29, currency: 'EUR', raw_line: 'TEST0000000000015:EUR' },
+    ]
+    // What the import reads if it gets past the check: 1935 is a SEK account.
+    enqueue({ data: { account_number: '1935' } }) // chart_of_accounts: 1935
+    enqueue({ data: { currency: 'SEK' } }) // cash_accounts: 1935 is in SEK
+    enqueue({ data: { id: 'import-1' } }) // upsert
+    enqueue({ data: null }) // sie_imports overlap: none
+    enqueue({ data: null }) // status update
+
+    const request = createMockRequest('/api/import/bank-file/execute', {
+      method: 'POST',
+      body: makeBody({
+        format: 'paypal',
+        transactions: rows,
+        settlement_account: '1930',
+        currency_accounts: { SEK: '1935', USD: '1935', EUR: '1935' },
+      }),
+    })
+    const response = await POST(request, emptyParams)
+    const { status, body } = await parseJsonResponse<{ error?: { code: string; message: string } }>(response)
+
+    // Never a USD or EUR row on the SEK account.
+    const landed = ingestMock.mock.calls.flatMap((call) =>
+      (call[3] as Array<{ currency: string }>).map((row) => [(call[4] as { settlementAccount?: string }).settlementAccount, row.currency]))
+    expect(landed.filter(([, currency]) => currency !== 'SEK')).toEqual([])
+    expect(status).toBe(409)
+    expect(body.error?.code).toBe('BANK_FILE_SETTLEMENT_ACCOUNT_UNAVAILABLE')
+    expect(body.error?.message).toContain('SEK och USD har samma konto 1935')
+    expect(ensureCashAccountMock).not.toHaveBeenCalled()
+    expect(supabase.from).not.toHaveBeenCalledWith('bank_file_imports')
+  })
+
   it('returns 400 naming the currencies of a PayPal file that have no account, before any read', async () => {
     const request = createMockRequest('/api/import/bank-file/execute', {
       method: 'POST',

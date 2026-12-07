@@ -599,6 +599,21 @@ describe('POST /api/v1/companies/:companyId/imports/bank (a PayPal download)', (
     expect(ingestMock).not.toHaveBeenCalled()
   })
 
+  // currency_accounts names each ledger "in that currency": SEK:1933 on the
+  // USD account is that only for the USD rows.
+  it('refuses one ledger named for two currencies, and imports nothing', async () => {
+    const res = await callPayPal(
+      [usdRow('10/15/2026', 'TESTV1000000000U'), usdRow('10/17/2026', 'TESTV1000000000V'), sekRow],
+      '?currency_accounts=USD:1933,SEK:1933',
+    )
+
+    const landed = ingestMock.mock.calls.flatMap((call) => (call[3] as RawTransaction[]).map((row) => row.currency))
+    expect(landed).not.toContain('SEK')
+    expect(res.status).toBe(409)
+    expect((await res.json()).error.code).toBe('BANK_FILE_SETTLEMENT_ACCOUNT_UNAVAILABLE')
+    expect(startOperationMock).not.toHaveBeenCalled()
+  })
+
   it('imports each currency onto the account named for it', async () => {
     const res = await callPayPal([usdRow('10/15/2026', 'TESTV1000000000U')], '?currency_accounts=USD:1933')
 
