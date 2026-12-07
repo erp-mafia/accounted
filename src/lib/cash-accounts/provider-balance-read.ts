@@ -90,15 +90,21 @@ export async function readProviderBalanceRows(
   // payment_provider (20261204141500) and payment_provider_account
   // (20261207160000) may apply after the code that reads them deploys: until
   // then no account is marked, or none names a provider account.
-  const columns = [
-    'id, ledger_account, bank_connection_id, payment_provider, payment_provider_account, currency',
-    'id, ledger_account, bank_connection_id, payment_provider, currency',
-    'id, ledger_account, bank_connection_id, currency',
-  ]
-  let result: { data: unknown; error: { code?: string; message: string } | null } = { data: null, error: null }
-  for (const select of columns) {
-    result = await supabase.from('cash_accounts').select(select).eq('company_id', companyId)
-    if (!isMissingColumnError(result.error)) break
+  let result: { data: unknown; error: { code?: string; message: string } | null } = await supabase
+    .from('cash_accounts')
+    .select('id, ledger_account, bank_connection_id, payment_provider, payment_provider_account, currency')
+    .eq('company_id', companyId)
+  if (isMissingColumnError(result.error)) {
+    result = await supabase
+      .from('cash_accounts')
+      .select('id, ledger_account, bank_connection_id, payment_provider, currency')
+      .eq('company_id', companyId)
+  }
+  if (isMissingColumnError(result.error)) {
+    result = await supabase
+      .from('cash_accounts')
+      .select('id, ledger_account, bank_connection_id, currency')
+      .eq('company_id', companyId)
   }
   if (result.error) throw new Error(`cash accounts unreadable: ${result.error.message}`)
   return (result.data ?? []) as ProviderBalanceRow[]
@@ -344,7 +350,8 @@ export async function ensureProviderBalanceAccount(
       is_primary: false,
       invoice_payee: false,
       source: 'manual',
-      ...marks,
+      payment_provider: provider,
+      payment_provider_account: account,
     })
     .select('id')
     .single()

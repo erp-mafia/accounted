@@ -1218,7 +1218,8 @@ export async function ensureManualCashAccount(
       enabled: true,
       is_primary: false,
       source: 'manual' as CashAccountSource,
-      ...marks,
+      payment_provider: marks.payment_provider,
+      payment_provider_account: marks.payment_provider_account,
     })
     .select('id')
     .single()
