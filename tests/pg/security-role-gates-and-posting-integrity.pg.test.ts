@@ -68,13 +68,13 @@ describe('A. viewer role cannot write (pg)', () => {
       ),
     ).rejects.toMatchObject({ code: '42501' })
 
-    await withUserContext(member, async (c) => {
-      const res = await c.query<{ n: number }>(
-        `SELECT public.next_voucher_number($1, $2, 'A') AS n`,
-        [companyId, fiscalPeriodId],
-      )
-      expect(res.rows[0]!.n).toBe(1)
-    })
+    // Since 20261207053000 no session draws a number without posting, a
+    // member's included: tests/pg/next-voucher-number-not-session-callable.pg.test.ts.
+    await expect(
+      withUserContext(member, (c) =>
+        c.query(`SELECT public.next_voucher_number($1, $2, 'A')`, [companyId, fiscalPeriodId]),
+      ),
+    ).rejects.toMatchObject({ code: '42501' })
   })
 })
 
@@ -333,11 +333,13 @@ describe('C. posting integrity for direct statements (pg)', () => {
 
   it('keeps the engine reversal shape: sequence-issued number, lines while draft, then post', async () => {
     const { userId, companyId, fiscalPeriodId } = await seedCompany()
+    // Drawn outside the session: next_voucher_number is service-role only
+    // (20261207053000).
+    const n = await getPool().query<{ n: number }>(`SELECT public.next_voucher_number($1, $2, 'A') AS n`, [
+      companyId,
+      fiscalPeriodId,
+    ])
     await withUserContext(userId, async (c) => {
-      const n = await c.query<{ n: number }>(`SELECT public.next_voucher_number($1, $2, 'A') AS n`, [
-        companyId,
-        fiscalPeriodId,
-      ])
       const header = await c.query<{ id: string }>(
         `INSERT INTO public.journal_entries (user_id, company_id, fiscal_period_id, voucher_number, voucher_series, entry_date, description, source_type, status)
          VALUES ($1, $2, $3, $4, 'A', '2026-06-01', 'reversal', 'manual', 'draft') RETURNING id`,

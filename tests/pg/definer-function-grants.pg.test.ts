@@ -83,6 +83,9 @@ const SERVICE_ROLE_ONLY = [
   // Allowlist team roles (20261103231023): called by the auth.users and
   // allowlist triggers; a session never joins itself to a byrå team.
   'join_byra_teams_for_user(uuid)',
+  // A number with no verifikat is a gap in the series (20261207053000):
+  // commit_journal_entry draws it when it posts; no session calls this.
+  'next_voucher_number(uuid,uuid,text)',
 ]
 
 // Called on the user's session client by the app, so authenticated keeps
