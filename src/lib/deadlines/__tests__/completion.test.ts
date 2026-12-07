@@ -52,7 +52,7 @@ describe('setDeadlineCompletion', () => {
       { data: deadline({ is_completed: true, completed_at: '2026-11-13T10:00:00.000Z' }) },
     ])
 
-    const outcome = await setDeadlineCompletion(ctx, { deadlineId: DEADLINE_ID, isCompleted: true }, { dryRun: false })
+    const outcome = await setDeadlineCompletion(ctx, { deadlineId: DEADLINE_ID, isCompleted: true }, { dryRun: false, tickRule: null })
 
     expect(outcome).toMatchObject({ ok: true, data: { changed: true, deadline: { is_completed: true } } })
     expect(findCall('deadlines', 'update')).toEqual([
@@ -72,7 +72,7 @@ describe('setDeadlineCompletion', () => {
       { data: deadline() },
     ])
 
-    const outcome = await setDeadlineCompletion(ctx, { deadlineId: DEADLINE_ID, isCompleted: false }, { dryRun: false })
+    const outcome = await setDeadlineCompletion(ctx, { deadlineId: DEADLINE_ID, isCompleted: false }, { dryRun: false, tickRule: null })
 
     expect(outcome).toMatchObject({ ok: true, data: { changed: true, deadline: { is_completed: false } } })
     expect(findCall('deadlines', 'update')).toEqual([{ is_completed: false, completed_at: null }])
@@ -83,7 +83,7 @@ describe('setDeadlineCompletion', () => {
     const done = deadline({ is_completed: true, completed_at: '2026-11-10T09:00:00.000Z' })
     enqueue({ data: done })
 
-    const outcome = await setDeadlineCompletion(ctx, { deadlineId: DEADLINE_ID, isCompleted: true }, { dryRun: false })
+    const outcome = await setDeadlineCompletion(ctx, { deadlineId: DEADLINE_ID, isCompleted: true }, { dryRun: false, tickRule: null })
 
     expect(outcome).toEqual({ ok: true, data: { deadline: done, changed: false } })
     expect(findCall('deadlines', 'update')).toBeUndefined()
@@ -93,7 +93,7 @@ describe('setDeadlineCompletion', () => {
     const { ctx, enqueueMany, findCall } = setup()
     enqueueMany([{ data: deadline() }, { data: deadline({ is_completed: true }) }])
 
-    await setDeadlineCompletion(ctx, { deadlineId: DEADLINE_ID }, { dryRun: false })
+    await setDeadlineCompletion(ctx, { deadlineId: DEADLINE_ID }, { dryRun: false, tickRule: null })
 
     expect(findCall('deadlines', 'update')).toMatchObject([{ is_completed: true }])
   })
@@ -102,7 +102,7 @@ describe('setDeadlineCompletion', () => {
     const { ctx, enqueue, findCall, findCalls } = setup()
     enqueue({ data: null })
 
-    const outcome = await setDeadlineCompletion(ctx, { deadlineId: DEADLINE_ID, isCompleted: true }, { dryRun: false })
+    const outcome = await setDeadlineCompletion(ctx, { deadlineId: DEADLINE_ID, isCompleted: true }, { dryRun: false, tickRule: null })
 
     expect(outcome).toEqual({ ok: false, code: 'DEADLINE_NOT_FOUND', details: { deadline_id: DEADLINE_ID } })
     // The read is what keeps another company's and a dismissed deadline out.
@@ -114,7 +114,7 @@ describe('setDeadlineCompletion', () => {
   it('answers DEADLINE_NOT_FOUND for an id that is not a uuid, before any read', async () => {
     const { ctx, calls } = setup()
 
-    const outcome = await setDeadlineCompletion(ctx, { deadlineId: 'deadline-1', isCompleted: true }, { dryRun: false })
+    const outcome = await setDeadlineCompletion(ctx, { deadlineId: 'deadline-1', isCompleted: true }, { dryRun: false, tickRule: null })
 
     expect(outcome).toMatchObject({ ok: false, code: 'DEADLINE_NOT_FOUND' })
     expect(calls).toEqual([])
@@ -124,7 +124,7 @@ describe('setDeadlineCompletion', () => {
     const { ctx, enqueueMany } = setup()
     enqueueMany([{ data: deadline() }, { data: null }])
 
-    const outcome = await setDeadlineCompletion(ctx, { deadlineId: DEADLINE_ID, isCompleted: true }, { dryRun: false })
+    const outcome = await setDeadlineCompletion(ctx, { deadlineId: DEADLINE_ID, isCompleted: true }, { dryRun: false, tickRule: null })
 
     expect(outcome).toMatchObject({ ok: false, code: 'DEADLINE_NOT_FOUND' })
   })
@@ -134,7 +134,7 @@ describe('setDeadlineCompletion', () => {
     const error = { code: '57014', message: 'canceling statement due to statement timeout' }
     enqueue({ error })
 
-    const outcome = await setDeadlineCompletion(ctx, { deadlineId: DEADLINE_ID, isCompleted: true }, { dryRun: false })
+    const outcome = await setDeadlineCompletion(ctx, { deadlineId: DEADLINE_ID, isCompleted: true }, { dryRun: false, tickRule: null })
 
     expect(outcome).toEqual({ ok: false, code: 'UNKNOWN_ERROR', error })
   })
@@ -143,7 +143,7 @@ describe('setDeadlineCompletion', () => {
     const { ctx, enqueue, findCall } = setup()
     enqueue({ data: deadline() })
 
-    const outcome = await setDeadlineCompletion(ctx, { deadlineId: DEADLINE_ID, isCompleted: true }, { dryRun: true })
+    const outcome = await setDeadlineCompletion(ctx, { deadlineId: DEADLINE_ID, isCompleted: true }, { dryRun: true, tickRule: null })
 
     expect(outcome).toEqual({
       ok: true,
@@ -166,9 +166,74 @@ describe('setDeadlineCompletion', () => {
     const { ctx, enqueue } = setup()
     enqueue({ data: deadline({ is_completed: true, completed_at: '2026-11-10T09:00:00.000Z' }) })
 
-    const outcome = await setDeadlineCompletion(ctx, { deadlineId: DEADLINE_ID, isCompleted: true }, { dryRun: true })
+    const outcome = await setDeadlineCompletion(ctx, { deadlineId: DEADLINE_ID, isCompleted: true }, { dryRun: true, tickRule: null })
 
     expect(outcome).toMatchObject({ ok: true, dryRun: true, preview: { effect: 'unchanged' } })
+  })
+
+  describe('a rule the door hands in (tickRule)', () => {
+    it('refuses a tick off with its code, on the dry run too, and nothing is written', async () => {
+      for (const dryRun of [true, false]) {
+        const { ctx, enqueue, findCall } = setup()
+        enqueue({ data: deadline({ tax_period: '2026-Q4' }) })
+        const tickRule = vi.fn().mockResolvedValue('VAT_FILING_PERIOD_NOT_ENDED')
+
+        const outcome = await setDeadlineCompletion(ctx, { deadlineId: DEADLINE_ID, isCompleted: true }, { dryRun, tickRule })
+
+        expect(outcome).toEqual({
+          ok: false,
+          code: 'VAT_FILING_PERIOD_NOT_ENDED',
+          details: { deadline_id: DEADLINE_ID, tax_period: '2026-Q4' },
+        })
+        expect(tickRule).toHaveBeenCalledWith(expect.objectContaining({ id: DEADLINE_ID }))
+        expect(findCall('deadlines', 'update')).toBeUndefined()
+      }
+    })
+
+    it('lets the tick through when it has nothing against it', async () => {
+      const { ctx, enqueueMany, findCall } = setup()
+      enqueueMany([{ data: deadline() }, { data: deadline({ is_completed: true }) }])
+
+      const outcome = await setDeadlineCompletion(
+        ctx,
+        { deadlineId: DEADLINE_ID, isCompleted: true },
+        { dryRun: false, tickRule: async () => null },
+      )
+
+      expect(outcome).toMatchObject({ ok: true, data: { changed: true } })
+      expect(findCall('deadlines', 'update')).toEqual([
+        { is_completed: true, completed_at: '2026-11-13T10:00:00.000Z' },
+      ])
+    })
+
+    it('is not asked when a deadline is put back, or already has the state asked for', async () => {
+      const tickRule = vi.fn().mockResolvedValue('VAT_FILING_PERIOD_NOT_ENDED')
+      const back = setup()
+      back.enqueueMany([{ data: deadline({ is_completed: true, completed_at: '2026-10-29T18:01:00.000Z' }) }, { data: deadline() }])
+      const already = setup()
+      already.enqueue({ data: deadline({ is_completed: true, completed_at: '2026-10-29T18:01:00.000Z' }) })
+
+      const putBack = await setDeadlineCompletion(back.ctx, { deadlineId: DEADLINE_ID, isCompleted: false }, { dryRun: false, tickRule })
+      const unchanged = await setDeadlineCompletion(already.ctx, { deadlineId: DEADLINE_ID, isCompleted: true }, { dryRun: false, tickRule })
+
+      expect(putBack).toMatchObject({ ok: true, data: { changed: true } })
+      expect(unchanged).toMatchObject({ ok: true, data: { changed: false } })
+      expect(tickRule).not.toHaveBeenCalled()
+    })
+
+    it('hands a rule that cannot be read on as UNKNOWN_ERROR, and writes nothing', async () => {
+      const { ctx, enqueue, findCall } = setup()
+      enqueue({ data: deadline() })
+
+      const outcome = await setDeadlineCompletion(
+        ctx,
+        { deadlineId: DEADLINE_ID, isCompleted: true },
+        { dryRun: false, tickRule: async () => { throw new Error('settings read failed') } },
+      )
+
+      expect(outcome).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR' })
+      expect(findCall('deadlines', 'update')).toBeUndefined()
+    })
   })
 
   describe('a deadline Skatteverket confirmed through the connection', () => {
@@ -189,7 +254,7 @@ describe('setDeadlineCompletion', () => {
         const outcome = await setDeadlineCompletion(
           ctx,
           { deadlineId: DEADLINE_ID, isCompleted: false },
-          { dryRun, protectConfirmed: true },
+          { dryRun, protectConfirmed: true, tickRule: null },
         )
 
         expect(outcome).toEqual({
@@ -205,7 +270,7 @@ describe('setDeadlineCompletion', () => {
       const { ctx, enqueueMany, findCall } = setup()
       enqueueMany([{ data: confirmed }, { data: { ...confirmed, is_completed: false, completed_at: null } }])
 
-      const outcome = await setDeadlineCompletion(ctx, { deadlineId: DEADLINE_ID, isCompleted: false }, { dryRun: false })
+      const outcome = await setDeadlineCompletion(ctx, { deadlineId: DEADLINE_ID, isCompleted: false }, { dryRun: false, tickRule: null })
 
       expect(outcome).toMatchObject({ ok: true, data: { changed: true } })
       expect(findCall('deadlines', 'update')).toEqual([{ is_completed: false, completed_at: null }])
@@ -218,7 +283,7 @@ describe('setDeadlineCompletion', () => {
       const outcome = await setDeadlineCompletion(
         ctx,
         { deadlineId: DEADLINE_ID, isCompleted: true },
-        { dryRun: false, protectConfirmed: true },
+        { dryRun: false, protectConfirmed: true, tickRule: null },
       )
 
       expect(outcome).toMatchObject({ ok: true, data: { changed: false } })

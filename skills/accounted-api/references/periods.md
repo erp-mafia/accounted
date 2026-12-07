@@ -1709,7 +1709,7 @@ Example response `200`:
 **Tick a deadline off, or put it back on the list.**
 `scope:bookkeeping:write · risk:low · idempotent · dry-run · reversible`
 
-Sets one deadline completed (is_completed true) or open again (false), as the checkbox under Deadlines in the app does. Only the tick changes: no verifikat, period or filing is touched and nothing is sent to Skatteverket. Asking for the state the deadline already has changes nothing (changed false). Dry-runnable.
+Sets one deadline completed (is_completed true) or open again (false), as the checkbox under Deadlines in the app does. Only the tick changes: no verifikat or period is touched and nothing is sent to Skatteverket. A ticked moms deadline is the filing record of its period, filed the day of the tick, so it can be ticked off only once its period has ended. Asking for the state the deadline already has changes nothing (changed false). Dry-runnable.
 
 **Use when:** The work a deadline stands for is done (or was ticked off by mistake) and it should leave (or return to) the open list.
 **Do not use for:** A moms or AGI filing made outside Accounted: record the filing instead (moms: POST /reports/vat-declaration/filings or accounted_mark_vat_period_filed; AGI: accounted_mark_agi_period_filed), which completes the deadline with the filing date. A deadline for an obligation the company does not have: remove it (accounted_delete_deadline).
@@ -1717,6 +1717,7 @@ Sets one deadline completed (is_completed true) or open again (false), as the ch
 **Pitfalls:**
 - DEADLINE_NOT_FOUND for an id that is not one of the company's listed deadlines (GET /deadlines, accounted_list_deadlines), including one the company removed.
 - DEADLINE_CONFIRMED_BY_SKATTEVERKET when is_completed false targets a deadline whose filing Skatteverket confirmed through the connection.
+- VAT_FILING_PERIOD_NOT_ENDED when is_completed true targets a moms deadline whose period has not ended yet.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|

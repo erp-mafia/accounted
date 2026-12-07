@@ -20,9 +20,15 @@
  *   - a machine door (`protectConfirmed`) never puts back a deadline whose
  *     filing Skatteverket confirmed through the connection (status
  *     'confirmed'), the rule vat-filings.unmark already holds. A person in
- *     the dashboard still may, as before.
+ *     the dashboard still may, as before;
+ *   - a tick off answers to the rule the door hands in (`tickRule`). A
+ *     ticked moms deadline is the period's filing record, and that rule is
+ *     the VAT block's, which this block cannot read (vat depends on
+ *     deadlines): every door ticks through completeDeadline in
+ *     lib/operations/deadlines.ts, which hands it in. Putting a deadline
+ *     back is never refused by it.
  *
- * No verifikat, period or filing is touched: a deadline is a reminder.
+ * No verifikat or period is touched, and nothing is sent to Skatteverket.
  */
 import { isUuid } from '@/lib/invariants/uuid'
 import { daysBetweenIso, isPastDue, todayIsoStockholm } from '@/lib/dates/iso'
@@ -119,6 +125,13 @@ export function deadlinePreviewHead(
   }
 }
 
+/**
+ * A rule from outside this block over ticking a deadline off: the refusal
+ * code when the tick cannot stand, or null. Asked only when a deadline is
+ * about to be ticked off, on the dry run too.
+ */
+export type DeadlineTickRule = (deadline: Deadline) => Promise<string | null>
+
 export interface DeadlineCompletion {
   deadline: Deadline
   /** False when the deadline already had the requested state and nothing was written. */
@@ -133,7 +146,11 @@ export interface DeadlineCompletion {
 export async function setDeadlineCompletion(
   ctx: Ctx,
   input: { deadlineId: string; isCompleted?: boolean },
-  { dryRun, protectConfirmed = false }: { dryRun: boolean; protectConfirmed?: boolean },
+  {
+    dryRun,
+    protectConfirmed = false,
+    tickRule,
+  }: { dryRun: boolean; protectConfirmed?: boolean; tickRule: DeadlineTickRule | null },
 ): Promise<OperationOutcome<DeadlineCompletion>> {
   const { supabase, companyId } = ctx
   const found = await findListedDeadline<Deadline>(ctx, input.deadlineId, DEADLINE_SELECT)
@@ -145,6 +162,17 @@ export async function setDeadlineCompletion(
   const changed = target !== wasCompleted
   if (protectConfirmed && changed && !target && existing.status === 'confirmed') {
     return { ok: false, code: 'DEADLINE_CONFIRMED_BY_SKATTEVERKET', details: { deadline_id: existing.id } }
+  }
+  if (changed && target && tickRule) {
+    let problem: string | null
+    try {
+      problem = await tickRule(existing)
+    } catch (error) {
+      return failed(error)
+    }
+    if (problem) {
+      return { ok: false, code: problem, details: { deadline_id: existing.id, tax_period: existing.tax_period ?? null } }
+    }
   }
 
   if (dryRun) {

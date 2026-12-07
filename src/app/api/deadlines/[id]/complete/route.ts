@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateBody } from '@/lib/api/validate'
 import { sessionFailureResponse } from '@/lib/operations/session'
-import { setDeadlineCompletion } from '@/lib/deadlines/completion'
+import { completeDeadline } from '@/lib/operations/deadlines'
 
 // Strict: `is_completed` must be a genuine boolean or absent. The hand-rolled
 // parser this replaces silently degraded { is_completed: "false" } (a string)
@@ -59,9 +59,10 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       requestedState = validation.data.is_completed ?? null
     }
 
-    // The rule (which deadline, which state, what is written) is
-    // lib/deadlines/completion.ts, shared with gnubok_complete_deadline.
-    const outcome = await setDeadlineCompletion(
+    // The rule (which deadline, which state, what is written, and that a
+    // moms deadline is ticked off only once its period has ended) is
+    // completeDeadline, shared with gnubok_complete_deadline.
+    const outcome = await completeDeadline(
       { supabase, companyId },
       { deadlineId: id, isCompleted: requestedState ?? undefined },
       { dryRun: false },

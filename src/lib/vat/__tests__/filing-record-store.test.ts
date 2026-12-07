@@ -255,6 +255,18 @@ describe('a helårsmoms period is the räkenskapsår itself', () => {
     })
   })
 
+  it('places a filed broken label on its own räkenskapsår when an omläggning ends another in December', async () => {
+    const { supabase } = createStoreSupabase(
+      [CALENDAR_AB, { data: [{ ...filedYear, tax_period: '2025/2026' }] }],
+      [
+        { period_start: '2025-07-01', period_end: '2026-06-30' },
+        { period_start: '2026-07-01', period_end: '2026-12-31' },
+      ],
+    )
+    const [record] = await listVatFilings(supabase, COMPANY)
+    expect(record).toMatchObject({ tax_period: '2025/2026', period_start: '2025-07-01', period_end: '2026-06-30' })
+  })
+
   it('keeps twelve months when no year ends in that month', async () => {
     const { supabase } = createStoreSupabase(
       [CALENDAR_AB, { data: [{ ...filedYear, tax_period: '2024' }] }],
@@ -318,6 +330,15 @@ describe('an enskild firma on recorded broken years', () => {
       deadline_id: 'd-ef',
     })
     expect(captured.find((c) => c.table === 'deadlines')?.filters).toContainEqual(['eq', 'tax_period', '2025'])
+  })
+
+  it('keeps an old broken label on the calendar year it declares', async () => {
+    const { supabase } = createStoreSupabase(
+      [ENSKILD_FIRMA, { data: [{ ...filedRow, tax_period: '2025/2026' }] }],
+      RECORDED,
+    )
+    const [record] = await listVatFilings(supabase, COMPANY)
+    expect(record).toMatchObject({ tax_period: '2025/2026', period_start: '2026-01-01', period_end: '2026-12-31' })
   })
 
   it('labels the period for the Skatteverket panel the same way', async () => {

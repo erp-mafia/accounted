@@ -20,6 +20,7 @@ import {
   fiscalYearForDeadlines,
   fiscalYearsEndingIn,
   getVatDeadlineForPeriod,
+  helarsmomsPeriodOf,
   type FiscalPeriodRowForDeadlines,
   type VatDeadlineCalculationSettings,
 } from '@/lib/tax/deadline-config'
@@ -45,6 +46,7 @@ import {
   vatPeriodsOfBooks,
   vatSubmissionStateKey,
   withVatFilingReference,
+  type VatFilingDateProblem,
   type VatFilingPeriodType,
   type VatFilingRecord,
   type VatPeriodKey,
@@ -177,6 +179,8 @@ interface FilingSettings {
   years: FiscalPeriodRowForDeadlines[]
   /** Month (1-12) the räkenskapsår ending in a year ends: places yearly periods. */
   fiscalYearEndMonth: (year: number) => number
+  /** Month (1-12) the räkenskapsår a stored label names ends (vatFilingLabelFiscalYearEndMonth). */
+  labelFiscalYearEndMonth: (taxPeriod: string, year: number) => number
   /** First day of the räkenskapsår ending in that month of that year, when one does. */
   fiscalYearStart: (year: number, endMonth: number) => string | null
 }
@@ -206,6 +210,14 @@ async function loadFilingSettings(
     row,
     years: recorded,
     fiscalYearEndMonth: (year) => fiscalYearEndMonthIn(year, calendar),
+    labelFiscalYearEndMonth: (taxPeriod, year) =>
+      vatFilingLabelFiscalYearEndMonth(
+        taxPeriod,
+        fiscalYearEndMonthIn(year, calendar),
+        fiscalYearsEndingIn([year], calendar)
+          .map((fy) => helarsmomsPeriodOf(fy, calendar).endMonth)
+          .filter((month) => month !== 12),
+      ),
     fiscalYearStart: (year, endMonth) =>
       fiscalYearsEndingIn([year], calendar).find((fy) => fy.endMonth === endMonth)?.start ?? null,
   }
@@ -259,7 +271,7 @@ function toRecord(row: DeadlineRow, settings: FilingSettings): VatFilingRecord |
     parsed.period_type,
     parsed.year,
     parsed.period,
-    vatFilingLabelFiscalYearEndMonth(taxPeriod, settings.fiscalYearEndMonth(parsed.year)),
+    settings.labelFiscalYearEndMonth(taxPeriod, parsed.year),
     settings,
   )
   return {
@@ -306,6 +318,31 @@ export async function listVatFilings(
     if (record) records.push(record)
   }
   return records
+}
+
+/**
+ * Why ticking a deadline off today cannot stand, or null when it can. A
+ * ticked moms deadline is the period's filing record, filed the day of the
+ * tick (toRecord), so the tick holds the date rule every other way of
+ * recording a filing holds: a declaration is filed after its period ends.
+ * Any other deadline, and a moms deadline whose label names no period (it
+ * never reads as a filing), is never refused here.
+ */
+export async function vatDeadlineTickProblem(
+  supabase: SupabaseClient,
+  companyId: string,
+  deadline: { tax_deadline_type: string | null | undefined; tax_period: string | null | undefined },
+  today: string = todayIsoStockholm(),
+): Promise<VatFilingDateProblem | null> {
+  if (!(VAT_FILING_DEADLINE_TYPES as readonly string[]).includes(deadline.tax_deadline_type ?? '')) return null
+  const parsed = vatFilingPeriodFromTaxPeriod(deadline.tax_period)
+  if (!parsed || !deadline.tax_period) return null
+  const settings = await loadFilingSettings(supabase, companyId)
+  return vatFilingDateProblem(
+    { periodType: parsed.period_type, year: parsed.year, period: parsed.period, filedOn: today },
+    today,
+    settings.labelFiscalYearEndMonth(deadline.tax_period, parsed.year),
+  )
 }
 
 /**

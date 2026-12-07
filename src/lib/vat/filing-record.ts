@@ -116,13 +116,20 @@ export function vatFilingPeriodFromTaxPeriod(
  * The fiscal-year end month a stored yearly label was written under. A
  * `YYYY` label is a calendar räkenskapsår whatever the company says today;
  * a `YYYY-1/YYYY` label takes the end month of the year it names, the only
- * source there is (the label does not carry it).
+ * source there is (the label does not carry it). Such a label is never
+ * written under December, so when the year it names ends in December (an
+ * omläggning ends two räkenskapsår in one calendar year), it takes the last
+ * of `brokenEndMonths`: the end months, other than December, of the
+ * helårsmoms periods that end in that calendar year (helarsmomsPeriodOf).
  */
 export function vatFilingLabelFiscalYearEndMonth(
   taxPeriod: string,
   fiscalYearEndMonth: number,
+  brokenEndMonths: readonly number[] = [],
 ): number {
-  return FISCAL_YEAR_RE.test(taxPeriod) ? 12 : fiscalYearEndMonth
+  if (FISCAL_YEAR_RE.test(taxPeriod)) return 12
+  if (fiscalYearEndMonth !== 12 || !/^\d{4}\/\d{4}$/.test(taxPeriod)) return fiscalYearEndMonth
+  return brokenEndMonths.at(-1) ?? fiscalYearEndMonth
 }
 
 /** Map key for a period: `${periodType}:${year}:${period}`. */
