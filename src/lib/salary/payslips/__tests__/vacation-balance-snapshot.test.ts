@@ -71,6 +71,49 @@ describe('payslipBalanceFromLedger', () => {
     expect(balance?.paid_days_off).toBe(20)
   })
 
+  it('leaves out the year\'s and taken days in a cutover year whose opening balance recorded none taken', () => {
+    // 18 left at a September cutover, nothing recorded as taken before it, 2 taken since.
+    const balance = payslipBalanceFromLedger(
+      [ledgerRow({ entitled_days: 18, taken_days: 2, saved_days_taken: { '2025': 1 } })],
+      fullWeek,
+      '2026-11-25',
+      { cutover_date: '2026-09-01', vacation_days_taken_this_year: 0 },
+    )
+    expect(balance).toEqual({ vacation_year_start: '2026-01-01', paid_days: 16, paid_days_off: 16, saved_days: 7, unpaid_days: 0 })
+    expect(
+      payslipBalanceFromLedger([ledgerRow({ entitled_days: 18, taken_days: 2 })], fullWeek, '2026-11-25', {
+        cutover_date: '2026-09-01',
+        vacation_days_taken_this_year: null,
+      }),
+    ).not.toHaveProperty('paid_days_entitled')
+  })
+
+  it('gives the year\'s and taken paid days in a cutover year whose opening balance recorded the days taken, never the sparade taken', () => {
+    const balance = payslipBalanceFromLedger(
+      [ledgerRow({ entitled_days: 25, taken_days: 17, saved_days_taken: { '2025': 1 } })],
+      fullWeek,
+      '2026-11-25',
+      { cutover_date: '2026-09-01', vacation_days_taken_this_year: 15 },
+    )
+    expect(balance).toEqual({
+      vacation_year_start: '2026-01-01',
+      paid_days: 8,
+      paid_days_off: 8,
+      saved_days: 7,
+      unpaid_days: 0,
+      paid_days_entitled: 25,
+      paid_days_taken: 17,
+    })
+  })
+
+  it('gives every figure in a year after the cutover year', () => {
+    const balance = payslipBalanceFromLedger([ledgerRow({ vacation_year_start: '2026-04-01' })], fullWeek, '2026-11-25', {
+      cutover_date: '2025-10-01',
+      vacation_days_taken_this_year: 0,
+    })
+    expect(balance).toMatchObject({ paid_days_entitled: 25, paid_days_taken: 7, saved_days_taken: 3 })
+  })
+
   it('has nothing to print without a year by the payment date', () => {
     expect(payslipBalanceFromLedger([ledgerRow({ vacation_year_start: '2027-01-01' })], fullWeek, '2026-12-25')).toBeNull()
     expect(payslipBalanceFromLedger([], fullWeek, '2026-12-25')).toBeNull()
@@ -97,6 +140,7 @@ describe('snapshotRunVacationBalances', () => {
           },
         ],
       },
+      { data: [] }, // no opening balances
       { data: null }, // update sre-1
       { data: null }, // update sre-2
     ])
@@ -129,6 +173,7 @@ describe('snapshotRunVacationBalances', () => {
           },
         ],
       },
+      { data: [] }, // no opening balances
     ])
     vi.mocked(deriveOpenVacationLedgerRows).mockResolvedValue({ ok: true, rows: [ledgerRow()] })
 
@@ -152,6 +197,7 @@ describe('snapshotRunVacationBalances', () => {
           },
         ],
       },
+      { data: [] }, // no opening balances
       { data: null }, // update sre-1
     ])
     vi.mocked(deriveOpenVacationLedgerRows).mockResolvedValue({ ok: true, rows: [ledgerRow()] })
@@ -160,6 +206,28 @@ describe('snapshotRunVacationBalances', () => {
 
     expect(result).toEqual({ ok: true, updated: 1 })
     expect(findCalls('salary_run_employees', 'update')).toEqual([[{ vacation_balance: { vacation_year_start: '2026-01-01', paid_days: 18, paid_days_off: 18, saved_days: 5, unpaid_days: 0, paid_days_entitled: 25, paid_days_taken: 7, saved_days_taken: 3 } }]])
+  })
+
+  it('reads the employee\'s cutover opening balance for the year\'s and taken days', async () => {
+    const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: { id: RUN_ID, payment_date: '2026-11-25' } },
+      { data: [{ id: 'sre-1', employee_id: 'e1', vacation_balance: null, employee: { vacation_rule: 'procentregeln', ...fullWeek } }] },
+      { data: [{ employee_id: 'e1', cutover_date: '2026-09-01', vacation_days_taken_this_year: 0 }] },
+      { data: null }, // update sre-1
+    ])
+    vi.mocked(deriveOpenVacationLedgerRows).mockResolvedValue({
+      ok: true,
+      rows: [ledgerRow({ entitled_days: 18, taken_days: 2, saved_days_taken: {} })],
+    })
+
+    const result = await snapshotRunVacationBalances(supabase as never, { companyId: COMPANY_ID, salaryRunId: RUN_ID })
+
+    expect(result).toEqual({ ok: true, updated: 1 })
+    expect(findCalls('employee_opening_balances', 'in')).toEqual([['employee_id', ['e1']]])
+    expect(findCalls('salary_run_employees', 'update')).toEqual([
+      [{ vacation_balance: { vacation_year_start: '2026-01-01', paid_days: 16, paid_days_off: 16, saved_days: 8, unpaid_days: 0 } }],
+    ])
   })
 
   it('reports a ledger failure without writing, for the caller to log', async () => {
