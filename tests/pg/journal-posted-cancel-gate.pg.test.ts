@@ -351,14 +351,16 @@ describe('cancel_orphaned_entry: the sanctioned cleanup door', () => {
     // stamp committed_at on that path, or the 15-minute check would strand
     // every such orphan posted and double-counted.
     const s = await seed()
-    // Outside the sequence range the user draws from below.
+    // Outside the sequence range the number is drawn from below.
     const originalId = await postEntry(s, { voucherNumber: 100 })
+    // Drawn outside the session: next_voucher_number is service-role only
+    // (20261207053000).
+    const n = await getPool().query<{ n: number }>(
+      `SELECT public.next_voucher_number($1, $2, 'A') AS n`,
+      [s.companyId, s.fiscalPeriodId],
+    )
 
     await withUserContext(s.userId, async (client) => {
-      const n = await client.query<{ n: number }>(
-        `SELECT public.next_voucher_number($1, $2, 'A') AS n`,
-        [s.companyId, s.fiscalPeriodId],
-      )
       const header = await client.query<{ id: string }>(
         `INSERT INTO public.journal_entries
            (user_id, company_id, fiscal_period_id, voucher_number, voucher_series, entry_date,
@@ -496,14 +498,16 @@ describe('cancel_orphaned_entry: the sanctioned cleanup door', () => {
       await client.query(`SELECT set_config('request.jwt.claim.sub', $1, true)`, [userId])
       await client.query('SET LOCAL ROLE authenticated')
     }
+    // Drawn outside the session: next_voucher_number is service-role only
+    // (20261207053000).
+    const n = await getPool().query<{ n: number }>(
+      `SELECT public.next_voucher_number($1, $2, 'A') AS n`,
+      [s.companyId, s.fiscalPeriodId],
+    )
     const client = await getClient()
     try {
       await client.query('BEGIN')
       await actAs(client, s.userId)
-      const n = await client.query<{ n: number }>(
-        `SELECT public.next_voucher_number($1, $2, 'A') AS n`,
-        [s.companyId, s.fiscalPeriodId],
-      )
       const header = await client.query<{ id: string }>(
         `INSERT INTO public.journal_entries
            (user_id, company_id, fiscal_period_id, voucher_number, voucher_series, entry_date,

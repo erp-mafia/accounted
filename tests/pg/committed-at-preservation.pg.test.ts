@@ -53,6 +53,19 @@ async function seedBackdatedDraft(): Promise<{ entryId: string; userId: string }
   return { entryId, userId }
 }
 
+// A direct draft -> posted flip from a user session must carry a number the
+// sequence issued (20260902093000). A session no longer draws one itself
+// (next_voucher_number is service-role only since 20261207053000), so the
+// number is drawn here, outside the session.
+async function drawVoucherNumber(entryId: string): Promise<number> {
+  const { rows } = await getPool().query<{ n: number }>(
+    `SELECT public.next_voucher_number(company_id, fiscal_period_id, voucher_series) AS n
+       FROM public.journal_entries WHERE id = $1`,
+    [entryId],
+  )
+  return rows[0]!.n
+}
+
 describe('set_committed_at trusted-writer preservation', () => {
   it('preserves a backdated committed_at when posting as postgres', async () => {
     const { entryId } = await seedBackdatedDraft()
@@ -84,16 +97,14 @@ describe('set_committed_at trusted-writer preservation', () => {
 
   it('overwrites a preset committed_at when an authenticated member posts', async () => {
     const { entryId, userId } = await seedBackdatedDraft()
+    const voucherNumber = await drawVoucherNumber(entryId)
     const before = Date.now()
     const committedAt = await withUserContext(userId, async (client) => {
-      // Direct draft -> posted flips from a user session must carry a
-      // sequence-issued voucher number (20260902093000); take one inline.
       const updated = await client.query(
         `UPDATE public.journal_entries
-            SET status = 'posted',
-                voucher_number = public.next_voucher_number(company_id, fiscal_period_id, voucher_series)
+            SET status = 'posted', voucher_number = $2
           WHERE id = $1 RETURNING id`,
-        [entryId],
+        [entryId, voucherNumber],
       )
       // RLS must actually let the member's UPDATE through; 0 rows would make
       // the assertion below pass vacuously against the seeded value.
@@ -235,15 +246,13 @@ describe('committed_at override audit trail', () => {
 
   it('writes no override row when an authenticated member posts (stamp path)', async () => {
     const { entryId, userId } = await seedBackdatedDraft()
+    const voucherNumber = await drawVoucherNumber(entryId)
     await withUserContext(userId, async (client) => {
-      // Direct draft -> posted flips from a user session must carry a
-      // sequence-issued voucher number (20260902093000); take one inline.
       const updated = await client.query(
         `UPDATE public.journal_entries
-            SET status = 'posted',
-                voucher_number = public.next_voucher_number(company_id, fiscal_period_id, voucher_series)
+            SET status = 'posted', voucher_number = $2
           WHERE id = $1 RETURNING id`,
-        [entryId],
+        [entryId, voucherNumber],
       )
       expect(updated.rowCount).toBe(1)
     })
