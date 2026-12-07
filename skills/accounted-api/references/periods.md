@@ -3676,13 +3676,14 @@ Example response `200`:
 **Remove a signer from the årsredovisning roster before a version binds it.**
 `scope:bookkeeping:write · risk:low · idempotent · dry-run · reversible`
 
-Deletes a pending signer slot that no version has bound yet. Slots bound to a finalized version stay (they are part of what gets signed): finalize a new version with the corrected roster instead. Any roster change clears the signer roster confirmation. Idempotent. Dry-runnable.
+Deletes a pending signer slot that no version has bound yet. A slot bound to a finalized version cannot be deleted: it is part of what gets signed. To drop that person, add every remaining signer again (POST .../signatures), confirm the roster (PATCH .../compliance {"signer_roster_confirmed": true}) and finalize a new version: finalizing binds the unbound pending slots, and copies the previous version's roster only when there are none. Any roster change clears the signer roster confirmation. Idempotent. Dry-runnable.
 
 **Use when:** A signer was added by mistake or has left the board before the version is finalized.
 **Do not use for:** Declining a bound slot (PATCH .../signatures/{signatureId} {"status": "declined"}).
 
 **Pitfalls:**
-- A bound, signed or declined slot answers 409 ARSREDOVISNING_SIGNER_ROSTER_LOCKED.
+- Any signature_id other than a pending slot of this period that no version has bound (bound to a finalized version, signed, declined, already removed, of another period, or unknown) answers 409 ARSREDOVISNING_SIGNER_ROSTER_LOCKED. GET .../signatures lists the current roster with each slot's status and annual_report_version_id (null while unbound).
+- Finalizing again without adding the remaining signers first keeps the previous version's roster (a new version gets a copy of it), the person to drop included.
 - Takes no body.
 
 | Parameter | In | Type | Required | Notes |
@@ -3691,6 +3692,7 @@ Deletes a pending signer slot that no version has bound yet. Slots bound to a fi
 | `id` | path | `string` | yes |  |
 | `signatureId` | path | `string` | yes |  |
 | `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+| `stage` | query | `string` | no | true stages the write for approval instead of committing it: 202 with the pending operation to approve via POST /pending-operations/{id}/approve. Absent or false commits; other values are 400. A `reason` in the body (why you propose it, at most 500 characters) is shown to the approver as agent_reason and kept with the decision. |
 
 Response `200`:
 ```ts

@@ -88,6 +88,18 @@ const mockServiceClient = createServiceClientNoCookies as ReturnType<typeof vi.f
 interface TableResp {
   data?: unknown
   error?: unknown
+  /** Answer only the columns the chain's select names, as PostgREST does. */
+  projectSelect?: boolean
+}
+
+/** A row cut to the columns of a plain select list ('id, role'); '*' or no select keeps it whole. */
+function projected(resp: TableResp, selected: string | undefined): TableResp {
+  const row = resp.data
+  if (!resp.projectSelect || !selected || selected.trim() === '*' || !row || typeof row !== 'object' || Array.isArray(row)) {
+    return resp
+  }
+  const columns = new Set(selected.split(',').map((column) => column.trim()))
+  return { ...resp, data: Object.fromEntries(Object.entries(row).filter(([column]) => columns.has(column))) }
 }
 
 /**
@@ -98,7 +110,7 @@ function makeClient(byTable: Record<string, TableResp | TableResp[]>) {
   const queues = new Map<string, TableResp[]>()
   for (const [t, val] of Object.entries(byTable)) queues.set(t, Array.isArray(val) ? [...val] : [val])
   const calls: Array<{ table: string; method: string; args: unknown[] }> = []
-  const buildChain = (key: string): unknown =>
+  const buildChain = (key: string, selected?: string): unknown =>
     new Proxy(
       {},
       {
@@ -106,12 +118,12 @@ function makeClient(byTable: Record<string, TableResp | TableResp[]>) {
           if (prop === 'then') {
             return (resolve: (v: unknown) => void) => {
               const q = queues.get(key)
-              resolve(q && q.length > 1 ? q.shift()! : (q?.[0] ?? { data: null, error: null }))
+              resolve(projected(q && q.length > 1 ? q.shift()! : (q?.[0] ?? { data: null, error: null }), selected))
             }
           }
           return (...args: unknown[]) => {
             calls.push({ table: key, method: String(prop), args })
-            return buildChain(key)
+            return buildChain(key, prop === 'select' && typeof args[0] === 'string' ? args[0] : selected)
           }
         },
       },
@@ -779,12 +791,21 @@ describe('PATCH/DELETE .../arsredovisning/signatures/:signatureId', () => {
   })
 
   it('DELETE removes an unbound pending slot; a dry run writes nothing; a bound slot is 409', async () => {
-    const dry = use({ arsredovisning_signature_requests: { data: { id: SIGNATURE_ID }, error: null } })
+    // The whole row, cut to the columns the service selects: the preview names
+    // the person only when the dry run asks for role and signer_name.
+    const dry = use({ arsredovisning_signature_requests: { data: signatureRow(), error: null, projectSelect: true } })
     const preview = await del('?dry_run=true')
     expect(preview.status).toBe(200)
     expect(wrote(dry)).toBe(false)
+    // The preview names who is removed: the approver of a staged removal reads a name, not a slot id.
+    expect((await preview.json()).data.preview).toMatchObject({
+      signature_id: SIGNATURE_ID,
+      role: 'Styrelseledamot',
+      signer_name: 'Anna Andersson',
+      clears_signer_roster_confirmation: true,
+    })
 
-    const client = use({ arsredovisning_signature_requests: { data: { id: SIGNATURE_ID }, error: null } })
+    const client = use({ arsredovisning_signature_requests: { data: signatureRow(), error: null, projectSelect: true } })
     const res = await del()
     expect(res.status).toBe(200)
     expect((await res.json()).data).toEqual({ signature_id: SIGNATURE_ID, deleted: true })
@@ -793,7 +814,10 @@ describe('PATCH/DELETE .../arsredovisning/signatures/:signatureId', () => {
     use({ arsredovisning_signature_requests: NONE })
     const locked = await del()
     expect(locked.status).toBe(409)
-    expect((await locked.json()).error.code).toBe('ARSREDOVISNING_SIGNER_ROSTER_LOCKED')
+    // v1 keeps the registry's answer; the reworded refusal is the MCP staging door's alone.
+    const lockedError = (await locked.json()).error
+    expect(lockedError.code).toBe('ARSREDOVISNING_SIGNER_ROSTER_LOCKED')
+    expect(JSON.stringify(lockedError)).not.toContain('gnubok_list_arsredovisning_signatories')
   })
 })
 

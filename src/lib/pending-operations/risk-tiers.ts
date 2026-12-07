@@ -70,6 +70,9 @@ const RISK_TIERS = {
   // made with the approver's own personnummer. Web-only below.
   file_arsredovisning: 'high',
   add_arsredovisning_signature: 'medium',
+  // Removing an unbound slot from the årsredovisning roster: no version, no
+  // signature and no books change, and the slot is added again in one step.
+  remove_arsredovisning_signature: 'low',
   set_opening_balances_manual: 'high',
   correct_opening_balances: 'high',
   // Inline rättelse of the IB verifikat (#3313): same tier as correct_entry_lines_inline.
