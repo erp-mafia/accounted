@@ -97,3 +97,17 @@ describe('PayslipPDF semestersaldo', () => {
     expect(out).not.toContain('Betalda semesterdagar kvar')
   }, RENDER_TIMEOUT)
 })
+
+describe('PayslipPDF company logo', () => {
+  it('draws the logo in the header when the data carries one, and no image without it', async () => {
+    const { default: sharp } = await import('sharp')
+    const png = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#336699' } }).png().toBuffer()
+    const withLogo = await renderToBuffer(PayslipPDF({ data: payslip({ companyLogoUrl: `data:image/png;base64,${png.toString('base64')}` }) }))
+    const without = await renderToBuffer(PayslipPDF({ data: payslip() }))
+
+    expect(withLogo.toString('latin1')).toContain('/Subtype /Image')
+    expect(without.toString('latin1')).not.toContain('/Subtype /Image')
+    // The employer's name still prints beside the logo.
+    expect(pdfTextStrings(withLogo).join('\n')).toContain('Testbolaget AB')
+  }, RENDER_TIMEOUT)
+})

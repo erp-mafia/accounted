@@ -315,6 +315,20 @@ describe('POST /api/mcp-oauth/register', () => {
     expect(body.redirect_uris).toEqual([])
   })
 
+  it('registers the refresh_token grant the token endpoint honours', async () => {
+    // A client that reads its registered grant_types (RFC 7591 section
+    // 3.2.1) only refreshes when refresh_token is among them.
+    const response = await POST(createRequest({
+      client_name: 'Strict Client',
+      redirect_uris: ['https://claude.ai/api/oauth/callback'],
+      grant_types: ['authorization_code', 'refresh_token'],
+      token_endpoint_auth_method: 'none',
+    }))
+    expect(response.status).toBe(201)
+    const body = await response.json()
+    expect(body.grant_types).toEqual(['authorization_code', 'refresh_token'])
+  })
+
   it('defaults client_name to MCP Client', async () => {
     const response = await POST(createRequest({}))
     expect(response.status).toBe(201)
