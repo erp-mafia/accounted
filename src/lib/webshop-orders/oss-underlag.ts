@@ -12,6 +12,7 @@ import { isVatBoxAccount } from '@/lib/vat/account-vat-box'
 import { EU_COUNTRIES, isOtherEuCountry } from '@/lib/vat/eu-countries'
 import { OSS_ALL_EU_COUNTRIES, suggestOssAccount, type OssAccountKind } from '@/lib/vat/oss-accounts'
 import type { WebshopCountryAccountRule, WebshopOrder } from '@/types'
+import { bookingBreakdown } from './booking-lines'
 import {
   COUNTRY_RULE_PLATFORMS,
   OSS_VAT_ACCOUNT,
@@ -256,6 +257,9 @@ export type OssOrder = Pick<
   | 'currency'
   | 'exchange_rate'
   | 'vat_breakdown'
+  | 'total'
+  | 'total_tax'
+  | 'line_items'
   | 'journal_entry_id'
   | 'manually_booked_journal_entry_id'
   | 'manually_booked_at'
@@ -357,16 +361,16 @@ const WARNING_TEXT: Record<string, { sv: string; en: string }> = {
     en: 'Orders with foreign VAT are booked without OSS accounts and are not in the report. Choose OSS accounts under Accounts per country and correct the vouchers.',
   },
   orders_not_placeable: {
-    sv: 'Ordrar bokförda på OSS-konton saknar ett annat EU-land eller växelkurs och finns inte med i underlaget.',
-    en: 'Orders booked on OSS accounts have no other EU country or exchange rate and are not in the report.',
+    sv: 'Ordrar bokförda på OSS-konton saknar ett annat EU-land, en växelkurs eller en momsuppdelning och finns inte med i underlaget.',
+    en: 'Orders booked on OSS accounts have no other EU country, exchange rate or VAT split and are not in the report.',
   },
   refund_parent_not_oss: {
     sv: 'Återbetalningar vars order inte är bokförd som OSS-försäljning finns inte med i underlaget. Redovisa dem som rättelse för det kvartal ordern deklarerades i.',
     en: 'Refunds whose order is not booked as an OSS sale are not in the report. Declare them as a correction of the quarter the order was declared in.',
   },
   vouchers_without_order: {
-    sv: 'Verifikat på OSS-konton i kvartalet har ingen order bakom sig, och kontona anger inte vilket land och vilken momssats de gäller, så de finns inte med i beloppen. Bokför du försäljningen på ett konto per land och momssats anger du landet och satsen på kontot under Konton per land, så räknas verifikaten med. Annars lägger du till försäljningen, eller återbetalningen, i deklarationen själv: land, momssats och belopp tar du ur ditt eget försäljningsunderlag. Försäljning räknas om till euro med ECB:s kurs för kvartalets sista dag.',
-    en: 'Vouchers on OSS accounts in the quarter have no order behind them, and the accounts do not say which country and VAT rate they are for, so they are left out of the amounts. If you book the sales on one account per country and VAT rate, set the country and the rate on the account under Accounts per country and the vouchers are counted. Otherwise add the sale, or the refund, to the return yourself: take the country, VAT rate and amounts from your own sales records. Sales are converted to euro at the ECB rate for the last day of the quarter.',
+    sv: 'Verifikat på OSS-konton i kvartalet har ingen order med momsuppdelning bakom sig, och kontona anger inte vilket land och vilken momssats de gäller, så de finns inte med i beloppen. Bokför du försäljningen på ett konto per land och momssats anger du landet och satsen på kontot under Konton per land, så räknas verifikaten med. Annars lägger du till försäljningen, eller återbetalningen, i deklarationen själv: land, momssats och belopp tar du ur ditt eget försäljningsunderlag. Försäljning räknas om till euro med ECB:s kurs för kvartalets sista dag.',
+    en: 'Vouchers on OSS accounts in the quarter have no order with a VAT split behind them, and the accounts do not say which country and VAT rate they are for, so they are left out of the amounts. If you book the sales on one account per country and VAT rate, set the country and the rate on the account under Accounts per country and the vouchers are counted. Otherwise add the sale, or the refund, to the return yourself: take the country, VAT rate and amounts from your own sales records. Sales are converted to euro at the ECB rate for the last day of the quarter.',
   },
   refund_vouchers_netted: {
     sv: 'Verifikat som minskar OSS-försäljningen är avräknade från kvartalets försäljning i samma land. Gäller ett av dem en försäljning i ett tidigare kvartal ska det i stället redovisas som rättelse av det kvartalet. Ett tidigare kvartals verifikat som rättas med storno redovisas redan som rättelse.',
@@ -436,20 +440,26 @@ function addAmounts(
 /**
  * The buckets of an order that carry VAT, signed: a refund row takes the
  * amounts back. Platforms disagree on the sign of a refund's buckets
- * (Shopify stores them positive, Zettle negative), so the row type decides.
- * SEK per bucket the way the booking builds its lines
- * (booking-lines.ts: round(|amount| × rate)).
+ * (Shopify stores them positive, Zettle negative), so for the store's own
+ * split the row type decides. The split is the one the booking books from
+ * (bookingBreakdown): the store's own, else the split of the order's lines,
+ * which is already in the row's direction with a discount bucket against it
+ * (negative), the way the booking books it on the opposite side. SEK per
+ * bucket the way the booking builds its lines (booking-lines.ts:
+ * round(|amount| × rate)).
  */
 function signedBuckets(order: OssOrder, sekRate: number) {
   const sign = order.row_type === 'refund' ? -1 : 1
-  return order.vat_breakdown
+  const fromLines = order.vat_breakdown.length === 0
+  const inDirection = (amount: number) => (fromLines && amount < 0 ? -1 : 1)
+  return bookingBreakdown(order)
     .filter((bucket) => bucket.rate > 0)
     .map((bucket) => ({
       rate: rateKey(bucket.rate),
-      net: sign * Math.abs(bucket.net),
-      vat: sign * Math.abs(bucket.tax),
-      net_sek: sign * sekOfForeign(Math.abs(bucket.net), sekRate),
-      vat_sek: sign * sekOfForeign(Math.abs(bucket.tax), sekRate),
+      net: sign * inDirection(bucket.net) * Math.abs(bucket.net),
+      vat: sign * inDirection(bucket.tax) * Math.abs(bucket.tax),
+      net_sek: sign * inDirection(bucket.net) * sekOfForeign(Math.abs(bucket.net), sekRate),
+      vat_sek: sign * inDirection(bucket.tax) * sekOfForeign(Math.abs(bucket.tax), sekRate),
     }))
 }
 
@@ -572,7 +582,9 @@ function byVoucher(a: OssUnaccountedVoucher, b: OssUnaccountedVoucher): number {
  *
  * - A verifikat and its storno in the same quarter cancel: neither counts.
  * - An order counts through the verifikat linked to it, or, when that one
- *   was reversed in the quarter, through the rättelse that replaced it.
+ *   was reversed in the quarter, through the rättelse that replaced it, with
+ *   the VAT split its booking was built from. An order with no split at
+ *   all counts as no order: its verifikat is handled like one that books none.
  * - A verifikat reversed in a LATER quarter still counts here: in this
  *   quarter the books held it, and the storno is that later quarter's matter.
  * - A verifikat that books no order counts through its accounts when they
@@ -647,12 +659,15 @@ export function classifyOssBookings(input: OssClassifyInput): OssClassification 
   const notPlaceable: string[] = []
   const refundsWithoutOssParent: string[] = []
   const accounted = new Set<string>()
+  // Orders with no VAT split at all: neither the store's split nor the
+  // order's lines give one (bookingBreakdown is empty).
+  const withoutSplit: Array<{ order: OssOrder; entryId: string }> = []
 
   for (const { order, entry } of booked.values()) {
-    accounted.add(entry.id)
     const country = destinationOf(order)
     const sekRate = order.exchange_rate
     if (!country || !sekRate) {
+      accounted.add(entry.id)
       notPlaceable.push(order.order_number)
       continue
     }
@@ -666,6 +681,7 @@ export function classifyOssBookings(input: OssClassifyInput): OssClassification 
       if (!parentId || !booked.has(parentId)) {
         const parentDate = parentId ? parentBookingDates.get(parentId) ?? null : null
         if (!parentDate || parentDate >= bounds.start) {
+          accounted.add(entry.id)
           refundsWithoutOssParent.push(order.order_number)
           continue
         }
@@ -673,10 +689,24 @@ export function classifyOssBookings(input: OssClassifyInput): OssClassification 
       }
     }
 
+    // No split at all: the verifikat is never counted as if the order
+    // explained it. A split at 0 % only is a split, with no VAT to declare.
+    if (bookingBreakdown(order).length === 0) {
+      withoutSplit.push({ order, entryId: entry.id })
+      continue
+    }
+    accounted.add(entry.id)
     for (const bucket of signedBuckets(order, sekRate)) {
       if (!corrects) addAmounts(rowFor(country, bucket.rate), { orderId: order.id }, currency, bucket)
       else addAmounts(correctionFor(country, corrects), { orderId: order.id }, currency, bucket)
     }
+  }
+  // Never left out in silence: the verifikat of an order without a split
+  // stays unaccounted, so it is placed by its accounts or listed under
+  // vouchers_without_order. When another order already accounts for the
+  // same verifikat, the order is named as not placeable instead.
+  for (const { order, entryId } of withoutSplit) {
+    if (accounted.has(entryId)) notPlaceable.push(order.order_number)
   }
 
   /** What a verifikat books on the OSS accounts, credit minus debit. */
@@ -763,7 +793,7 @@ export function classifyOssBookings(input: OssClassifyInput): OssClassification 
   for (const order of input.quarterOrders) {
     if (!destinationOf(order)) continue
     const linked = linkedEntryId(order)
-    const vatBuckets = order.vat_breakdown.filter((bucket) => bucket.tax !== 0)
+    const vatBuckets = bookingBreakdown(order).filter((bucket) => bucket.tax !== 0)
     // A verifikat reversed in a later quarter still books the order here.
     const released = !!linked && !!input.releasedEntryIds?.has(linked) && !booked.has(order.id)
     if (!linked || released) {
@@ -1179,13 +1209,13 @@ async function loadLinkedOrders(supabase: SupabaseClient, companyId: string, ent
   for (const chunk of chunks(entryIds, ID_CHUNK)) {
     const booked = await supabase
       .from('webshop_orders')
-      .select('id, platform, row_type, parent_order_id, order_number, customer_country, currency, exchange_rate, vat_breakdown, journal_entry_id, manually_booked_journal_entry_id, manually_booked_at, invoice_id, legacy_transaction_id, is_paid, paid_date, order_date')
+      .select('id, platform, row_type, parent_order_id, order_number, customer_country, currency, exchange_rate, vat_breakdown, total, total_tax, line_items, journal_entry_id, manually_booked_journal_entry_id, manually_booked_at, invoice_id, legacy_transaction_id, is_paid, paid_date, order_date')
       .eq('company_id', companyId)
       .in('journal_entry_id', chunk)
     keep(booked.data, booked.error)
     const marked = await supabase
       .from('webshop_orders')
-      .select('id, platform, row_type, parent_order_id, order_number, customer_country, currency, exchange_rate, vat_breakdown, journal_entry_id, manually_booked_journal_entry_id, manually_booked_at, invoice_id, legacy_transaction_id, is_paid, paid_date, order_date')
+      .select('id, platform, row_type, parent_order_id, order_number, customer_country, currency, exchange_rate, vat_breakdown, total, total_tax, line_items, journal_entry_id, manually_booked_journal_entry_id, manually_booked_at, invoice_id, legacy_transaction_id, is_paid, paid_date, order_date')
       .eq('company_id', companyId)
       .in('manually_booked_journal_entry_id', chunk)
     keep(marked.data, marked.error)
@@ -1258,7 +1288,7 @@ async function loadQuarterOrders(supabase: SupabaseClient, companyId: string, st
     fetchAllRows<QuarterOrder>(({ from, to }) =>
       supabase
         .from('webshop_orders')
-        .select('id, platform, row_type, parent_order_id, order_number, customer_country, customer_country_taxed, currency, exchange_rate, vat_breakdown, journal_entry_id, manually_booked_journal_entry_id, manually_booked_at, invoice_id, legacy_transaction_id, is_paid, paid_date, order_date')
+        .select('id, platform, row_type, parent_order_id, order_number, customer_country, customer_country_taxed, currency, exchange_rate, vat_breakdown, total, total_tax, line_items, journal_entry_id, manually_booked_journal_entry_id, manually_booked_at, invoice_id, legacy_transaction_id, is_paid, paid_date, order_date')
         .eq('company_id', companyId)
         .in('platform', [...COUNTRY_RULE_PLATFORMS])
         .in('customer_country', EU_DESTINATIONS)
@@ -1270,7 +1300,7 @@ async function loadQuarterOrders(supabase: SupabaseClient, companyId: string, st
     fetchAllRows<QuarterOrder>(({ from, to }) =>
       supabase
         .from('webshop_orders')
-        .select('id, platform, row_type, parent_order_id, order_number, customer_country, customer_country_taxed, currency, exchange_rate, vat_breakdown, journal_entry_id, manually_booked_journal_entry_id, manually_booked_at, invoice_id, legacy_transaction_id, is_paid, paid_date, order_date')
+        .select('id, platform, row_type, parent_order_id, order_number, customer_country, customer_country_taxed, currency, exchange_rate, vat_breakdown, total, total_tax, line_items, journal_entry_id, manually_booked_journal_entry_id, manually_booked_at, invoice_id, legacy_transaction_id, is_paid, paid_date, order_date')
         .eq('company_id', companyId)
         .in('platform', [...COUNTRY_RULE_PLATFORMS])
         .in('customer_country', EU_DESTINATIONS)
