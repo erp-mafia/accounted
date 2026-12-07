@@ -710,8 +710,8 @@ export const transactionsAttachDocument = defineOperation({
               ? 'Once approved, this transaction gets a byte-identical copy of the document; the original stays where it is.'
               : Array.isArray(preview.moves_from_transaction_ids) && preview.moves_from_transaction_ids.length > 0
                 ? 'Once approved, the document moves here: the transactions in preview.moves_from_transaction_ids held it and are left without it. If they need it too (one statement covering several payments), withdraw this proposal with gnubok_withdraw_pending_operation and stage it again with copy: true.'
-                : typeof preview.shared_document_warning === 'string' && input.copy !== true
-                  ? 'Once approved, the receipt is linked to the transaction. Another proposal holds the same document: if each transaction needs it (one statement covering several payments), withdraw this proposal with gnubok_withdraw_pending_operation and stage it again with copy: true.'
+                : typeof preview.shared_document_warning === 'string'
+                  ? 'Once approved, the receipt is linked to the transaction. Another proposal holds the same document: if each transaction needs it (one statement covering several payments), every proposal attaching it to a transaction needs copy: true, since one without it that is approved later moves the document off the others. Withdraw such a proposal with gnubok_withdraw_pending_operation and stage it again with copy: true.'
                   : 'Once approved, the receipt is linked to the transaction.'
           } If the transaction is still uncategorized, follow up with gnubok_categorize_transaction.`,
           tool: 'gnubok_categorize_transaction',

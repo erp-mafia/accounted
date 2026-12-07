@@ -22,6 +22,7 @@ const DOC = '4f1c2b3a-4d5e-4f60-8a9b-0c1d2e3f4a5b'
 const COPY = '5e2a0000-0000-4000-8000-000000000009'
 const HELD_BY = 'b0b0b0b0-0000-4000-8000-000000000002'
 const ROW_ENTRY = 'd0d0d0d0-0000-4000-8000-000000000004'
+const READING = { supplier: { name: 'Banken AB' }, totals: { total: 29, vatAmount: 0 } }
 
 type Chain = Array<{ method: string; args: unknown[] }>
 const eqArg = (chain: Chain, column: string) => chain.find((c) => c.method === 'eq' && c.args[0] === column)?.args[1]
@@ -51,9 +52,18 @@ function books(
     locked?: boolean
     rowDocument?: string
     bookedHolder?: boolean
+    /** A bulk booking's samlingsverifikat books the row through its link (bank_row_anchors). */
+    voucherEntry?: string
+    /** The read of what books the row fails. */
+    anchorsFail?: boolean
+    /** Writing the reading onto the copy fails. */
+    readingWriteFails?: boolean
+    /** What the source document reads (extracted_data). */
+    reading?: Record<string, unknown>
   } = {},
 ) {
   const rowEntry = options.rowEntry ?? null
+  const bookedOn = rowEntry ?? options.voucherEntry ?? null
   return createTableMockSupabase({
     transactions: (chain: Chain) => {
       if (has(chain, 'update')) return { data: { journal_entry_id: rowEntry } }
@@ -64,20 +74,35 @@ function books(
       return { data: { ...TX_ROW, journal_entry_id: rowEntry, document_id: options.rowDocument ?? null } }
     },
     document_attachments: (chain: Chain) => {
-      if (has(chain, 'update')) return { data: null }
+      if (has(chain, 'update')) return options.readingWriteFails ? { data: null, error: { message: 'write failed' } } : { data: null }
       const id = eqArg(chain, 'id')
-      if (id === DOC) return { data: { id: DOC, file_name: 'kontoutdrag.pdf', mime_type: 'application/pdf', journal_entry_id: options.docEntry ?? null } }
-      // On a booked row the copy is archived onto the row's verifikat.
-      if (id === COPY) return { data: { id: COPY, file_name: 'kontoutdrag.pdf', mime_type: 'application/pdf', journal_entry_id: rowEntry } }
+      if (id === DOC) {
+        return {
+          data: {
+            id: DOC, file_name: 'kontoutdrag.pdf', mime_type: 'application/pdf', journal_entry_id: options.docEntry ?? null,
+            extracted_data: options.reading ?? null, extracted_at: options.reading ? '2026-12-01T10:00:00Z' : null,
+            extraction_model: options.reading ? 'model-1' : null, model_reading: null,
+          },
+        }
+      }
+      // On a booked row the copy is archived onto the verifikat that books it.
+      if (id === COPY) return { data: { id: COPY, file_name: 'kontoutdrag.pdf', mime_type: 'application/pdf', journal_entry_id: bookedOn } }
       return { data: null }
     },
     invoice_inbox_items: (chain: Chain) => (has(chain, 'update') ? { data: null } : { data: [] }),
-    // The other rows are unbooked, or the first is booked on HELD_BY.
-    bank_row_anchors: { data: options.bookedHolder ? [{ transaction_id: OTHER, journal_entry_id: HELD_BY }] : [] },
+    // The other rows are unbooked, or the first is booked on HELD_BY; this
+    // row is booked through a link on `voucherEntry`, or not.
+    bank_row_anchors: (chain: Chain) => {
+      if (eqArg(chain, 'transaction_id') === TX) {
+        if (options.anchorsFail) return { data: null, error: { message: 'read failed' } }
+        return { data: options.voucherEntry ? [{ transaction_id: TX, journal_entry_id: options.voucherEntry }] : [] }
+      }
+      return { data: options.bookedHolder ? [{ transaction_id: OTHER, journal_entry_id: HELD_BY }] : [] }
+    },
     pending_operations: { data: [] }, // no waiting proposal names the document
-    transaction_voucher_links: { data: [] },
+    transaction_voucher_links: { data: options.voucherEntry ? [{ transaction_id: TX, journal_entry_id: options.voucherEntry }] : [] },
     journal_entries: {
-      data: rowEntry ? [{ id: rowEntry, fiscal_period: { is_closed: options.locked === true, locked_at: null } }] : [],
+      data: bookedOn ? [{ id: bookedOn, fiscal_period: { is_closed: options.locked === true, locked_at: null } }] : [],
     },
   })
 }
@@ -120,6 +145,77 @@ describe('attachDocumentToTransaction with copy', () => {
     expect(archive.copy).not.toHaveBeenCalled()
     // The copy is pinned to the row; the source's link is never touched.
     expect(findCalls('transactions', 'update')).toEqual([[{ document_id: COPY }]])
+    expect(findCalls('document_attachments', 'update')).toEqual([])
+  })
+
+  it('archives the copy onto the samlingsverifikat that books the row through a voucher link', async () => {
+    const { supabase } = books({ pinnedOn: [OTHER], voucherEntry: ROW_ENTRY })
+    const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
+
+    expect(result).toMatchObject({ ok: true, data: { document_id: COPY, copy_of_document_id: DOC } })
+    expect(archive.link).toHaveBeenCalledWith(
+      supabase, 'company-1', 'user-1', { document_id: DOC, journal_entry_id: ROW_ENTRY }, expect.anything(),
+    )
+    expect(archive.copy).not.toHaveBeenCalled()
+  })
+
+  it('archives no copy for a row a voucher link books in a locked period, nor previews one', async () => {
+    for (const dryRun of [false, true]) {
+      const { supabase, findCalls } = books({ pinnedOn: [OTHER], voucherEntry: ROW_ENTRY, locked: true })
+      const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true, dryRun })
+
+      expect(result).toMatchObject({ ok: false, code: 'PERIOD_LOCKED', details: { journal_entry_id: ROW_ENTRY } })
+      expect(findCalls('transactions', 'update')).toEqual([])
+    }
+    expect(archive.copy).not.toHaveBeenCalled()
+    expect(archive.link).not.toHaveBeenCalled()
+  })
+
+  it('refuses the copy when what books the row cannot be read', async () => {
+    const { supabase, findCalls } = books({ pinnedOn: [OTHER], anchorsFail: true })
+    const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
+
+    expect(result).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR' })
+    expect(archive.copy).not.toHaveBeenCalled()
+    expect(archive.link).not.toHaveBeenCalled()
+    expect(findCalls('transactions', 'update')).toEqual([])
+  })
+
+  it('gives an unbooked row\'s copy the source\'s reading as it is now, which categorizing checks the seller\'s VAT on', async () => {
+    const { supabase, findCalls } = books({ pinnedOn: [OTHER], reading: READING })
+    const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
+
+    expect(result).toMatchObject({ ok: true, data: { document_id: COPY, copy_of_document_id: DOC } })
+    expect(findCalls('document_attachments', 'update')).toEqual([[{
+      extracted_data: READING, extracted_at: '2026-12-01T10:00:00Z', extraction_model: 'model-1', model_reading: null,
+    }]])
+    expect(findCalls('document_attachments', 'eq')).toContainEqual(['id', COPY])
+    // Only ever read from its source, so a retry brings a corrected reading along.
+    expect(findCalls('document_attachments', 'is')).toEqual([])
+  })
+
+  it('gives a booked row\'s copy the source\'s reading only when it reads nothing, for a categorize after a storno', async () => {
+    const { supabase, findCalls } = books({ docEntry: HELD_BY, rowEntry: ROW_ENTRY, reading: READING })
+    const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
+
+    expect(result).toMatchObject({ ok: true, data: { document_id: COPY, journal_entry_id: ROW_ENTRY } })
+    expect(findCalls('document_attachments', 'update')).toEqual([[expect.objectContaining({ extracted_data: READING })]])
+    // A document of these bytes already on the verifikat keeps its own reading.
+    expect(findCalls('document_attachments', 'is')).toContainEqual(['extracted_data', null])
+  })
+
+  it('fails the attach, pinning nothing, when the reading cannot be copied', async () => {
+    const { supabase, findCalls } = books({ pinnedOn: [OTHER], reading: READING, readingWriteFails: true })
+    const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
+
+    expect(result).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR' })
+    expect(findCalls('transactions', 'update')).toEqual([])
+  })
+
+  it('copies no reading from a source that has none', async () => {
+    const { supabase, findCalls } = books({ pinnedOn: [OTHER] })
+    await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
+
     expect(findCalls('document_attachments', 'update')).toEqual([])
   })
 

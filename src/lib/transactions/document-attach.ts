@@ -434,17 +434,38 @@ export async function attachDocumentToTransaction(
   // The verifikat the document joins on a booked row: the pin's, beside it,
   // or the row's own booking. Null while the row is unbooked.
   const joinsEntryId = besidePinOn ?? (tx.journal_entry_id as string | null) ?? null
+  // A copy goes onto the live verifikat that books the row, a
+  // samlingsverifikat's link included (bank_row_anchors): only a row nothing
+  // books gets one on no verifikat, to follow its booking. A failed read
+  // refuses: read as unbooked, the copy would miss its verifikat.
+  let copyEntryId: string | null = null
+  if (asCopy) {
+    copyEntryId = joinsEntryId
+    if (!copyEntryId) {
+      const { data: anchors, error: anchorError } = await supabase
+        .from('bank_row_anchors')
+        .select('transaction_id, journal_entry_id')
+        .eq('company_id', companyId)
+        .eq('transaction_id', transactionId)
+      if (anchorError) return failed(anchorError)
+      copyEntryId =
+        ((anchors ?? []) as Array<{ transaction_id: string; journal_entry_id: string | null }>)
+          .find((anchor) => anchor.transaction_id === transactionId && anchor.journal_entry_id != null)
+          ?.journal_entry_id ?? null
+    }
+  }
+  const periodEntryId = asCopy ? copyEntryId : joinsEntryId
 
   if (options.dryRun) {
     // A verifikat in a closed or locked period takes no new underlag, so the
     // write can only refuse: the dry run (a staged attach, a v1 dry_run) asks
     // the period first and refuses the same way, nothing written.
     if (
-      joinsEntryId &&
-      docJournalEntryId !== joinsEntryId &&
-      (await lockedJournalEntryIds(supabase, companyId, [joinsEntryId])).has(joinsEntryId)
+      periodEntryId &&
+      docJournalEntryId !== periodEntryId &&
+      (await lockedJournalEntryIds(supabase, companyId, [periodEntryId])).has(periodEntryId)
     ) {
-      return lockedYearRefusal(joinsEntryId)
+      return lockedYearRefusal(periodEntryId)
     }
     // What the document says (the hints the pairing was chosen on), and who
     // else already holds it: one document backs one purchase.
@@ -523,7 +544,7 @@ export async function attachDocumentToTransaction(
     }
   }
 
-  if (asCopy) return attachCopy(ctx, transactionId, documentId, joinsEntryId)
+  if (asCopy) return attachCopy(ctx, transactionId, documentId, copyEntryId)
 
   // The rows the document leaves let go before it is pinned or linked here:
   // once it is a verifikat's underlag no pin on it can be cleared.
@@ -667,6 +688,8 @@ async function attachCopy(
     return lockedYearRefusal(joinsEntryId)
   }
   let copyId: string
+  // How the copy takes its source's reading (copyReading), or not at all.
+  let reading: { onlyIfUnread: boolean } | null
   try {
     if (joinsEntryId) {
       const linked = await linkDocumentCopyToVoucher(
@@ -682,14 +705,29 @@ async function attachCopy(
         return linked.code === 'NOT_FOUND' ? DOC_NOT_FOUND : { ok: false, code: 'UNKNOWN_ERROR', details: { reason: linked.code } }
       }
       copyId = linked.document.id
+      // A document of these bytes already on the verifikat keeps its own reading.
+      reading = { onlyIfUnread: true }
     } else {
       const copy = await archiveDocumentCopy(supabase, companyId, userId, documentId, `transaction:${transactionId}`)
       if (!copy) return DOC_NOT_FOUND
       copyId = copy.id
+      // This row's copy is only ever read from its source, so it takes the
+      // reading as it is now and a retry brings a corrected one along. One
+      // that followed an earlier booking of the row is that verifikat's, and
+      // the pin below refuses it.
+      reading = copy.journal_entry_id ? null : { onlyIfUnread: false }
     }
   } catch (error) {
     log.error('attach document: archiving the copy failed', { cause: errorCauseTag(error) })
     return failed(error)
+  }
+  // The copy reads as its source does: categorizing the row (again after a
+  // storno) checks the seller's VAT on the row's document, a reverse charge
+  // on an invoice that charged moms is refused, and nothing extracts a copy.
+  const readingError = reading ? await copyReading(supabase, companyId, documentId, copyId, reading) : null
+  if (readingError) {
+    log.error('attach document: copying the reading failed', { cause: errorCauseTag(readingError) })
+    return failed(readingError)
   }
   // The copy is held by nothing else, so it is pinned the ordinary way (on a
   // booked row beside a pin that is already the verifikat's underlag); it was
@@ -697,6 +735,42 @@ async function attachCopy(
   const outcome = await attachDocumentToTransaction(ctx, transactionId, copyId)
   if (!outcome.ok || outcome.dryRun) return outcome
   return { ok: true, data: { ...outcome.data, copy_of_document_id: documentId } }
+}
+
+/**
+ * The source's reading (extracted_data and what it came from) onto its copy:
+ * the same bytes say the same thing. A source not read gives nothing, and
+ * with `onlyIfUnread` a copy that reads something keeps it. Not
+ * räkenskapsinformation, so no immutability trigger guards it; a verifikat
+ * in a locked period was refused before the copy was made.
+ */
+async function copyReading(
+  supabase: OperationContext['supabase'],
+  companyId: string,
+  sourceId: string,
+  copyId: string,
+  { onlyIfUnread }: { onlyIfUnread: boolean },
+): Promise<unknown> {
+  const { data: source, error } = await supabase
+    .from('document_attachments')
+    .select('extracted_data, extracted_at, extraction_model, model_reading')
+    .eq('id', sourceId)
+    .eq('company_id', companyId)
+    .maybeSingle()
+  if (error) return error
+  if (source?.extracted_data == null) return null
+  const update = supabase
+    .from('document_attachments')
+    .update({
+      extracted_data: source.extracted_data,
+      extracted_at: source.extracted_at,
+      extraction_model: source.extraction_model,
+      model_reading: source.model_reading,
+    })
+    .eq('id', copyId)
+    .eq('company_id', companyId)
+  const { error: updateError } = await (onlyIfUnread ? update.is('extracted_data', null) : update)
+  return updateError ?? null
 }
 
 /**
