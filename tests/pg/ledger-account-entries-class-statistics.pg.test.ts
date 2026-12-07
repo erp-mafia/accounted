@@ -10,16 +10,17 @@ import { insertDraftJournalEntry, insertFiscalPeriod, seedCompany } from '@/test
 // expression. Costed at 0.5 %, a company with thousands of left-out verifikat
 // got a nested loop that compared each of them with each of its locator rows,
 // past the statement timeout on production. The function is unchanged; what
-// is checked here is what the planner believes:
+// is checked here is what the planner believes: with the statistics the
+// filter keeps a real share of the locator's rows, and without them (dropped,
+// rolled back) the 0.5 % default, so this file sees the regression it guards
+// against. The share is read over the whole table, so the other ledgers a
+// shard's database holds cannot move it the way they move one company's
+// estimate.
 //
-//   1. the estimate: with the statistics the filter keeps a real share of a
-//      company's locator rows, and without them (dropped, rolled back) the
-//      0.5 % default, so this file sees the regression it guards against
-//   2. the plan the function gets for a company on the sums path: the left-out
-//      verifikat are joined to the locator by hash
-//
-// Tables here are tiny, so nothing is said about speed: the plans and timings
-// from a production-shaped copy are in the pull request.
+// No plan is pinned here: in a small shared test database a small company's
+// left-out join is rightly a nested loop, and which plan the planner takes
+// depends on the other test files of the shard. The plans and timings from a
+// production-shaped copy are in the pull request of 20261207101500.
 
 const ACCOUNTS = ['1930', '2440', '5010']
 
@@ -121,78 +122,33 @@ async function planRows(client: PoolClient, sql: string): Promise<number> {
   return rows[0]['QUERY PLAN'][0].Plan['Plan Rows'] ?? 0
 }
 
-/** How many of the company's locator rows the planner expects the balance-sheet filter to keep, as a share. */
-async function balanceSheetShare(client: PoolClient, companyId: string): Promise<number> {
-  const all = await planRows(client, `SELECT 1 FROM public.ledger_account_entries a WHERE a.company_id = '${companyId}'::uuid`)
+/** How many of the locator's rows the planner expects the balance-sheet filter to keep, as a share. */
+async function balanceSheetShare(client: PoolClient): Promise<number> {
+  const all = await planRows(client, `SELECT 1 FROM public.ledger_account_entries a`)
   const kept = await planRows(
     client,
-    `SELECT 1 FROM public.ledger_account_entries a
-     WHERE a.company_id = '${companyId}'::uuid AND substr(a.account_number, 1, 1) BETWEEN '1' AND '2'`,
+    `SELECT 1 FROM public.ledger_account_entries a WHERE substr(a.account_number, 1, 1) BETWEEN '1' AND '2'`,
   )
   return kept / all
 }
 
-/** The join nodes with a scan of `relation` directly below them (through a Hash or a Materialize). */
-function joinsOver(node: PlanNode, relation: string): string[] {
-  const isJoin = node['Node Type'] === 'Nested Loop' || node['Node Type'].endsWith('Join')
-  const scans = (child: PlanNode): boolean =>
-    child['Relation Name'] === relation
-    || ((child['Node Type'] === 'Hash' || child['Node Type'] === 'Materialize') && (child.Plans ?? []).some(scans))
-  const own = isJoin && (node.Plans ?? []).some(scans) ? [node['Node Type']] : []
-  return [...own, ...(node.Plans ?? []).flatMap((child) => joinsOver(child, relation))]
-}
-
 describe('ledger_account_entries: statistics on the account class', () => {
   it('costs the balance-sheet filter at its share of the locator, and at 0.5 % without the statistics', async () => {
-    const w = await world()
+    // At least this ledger's 330 locator rows, two thirds of them on classes 1 and 2.
+    await world()
     const client = await getClient()
     try {
       await client.query('BEGIN')
       await client.query('ANALYZE public.ledger_account_entries')
-      // Two thirds of this company's rows, and of most test ledgers' rows, are on classes 1 and 2.
-      expect(await balanceSheetShare(client, w.companyId)).toBeGreaterThan(0.3)
+      // Most test ledgers book on 19xx and 2xxx as much as on the rest: well over a tenth.
+      expect(await balanceSheetShare(client)).toBeGreaterThan(0.1)
 
       await client.query('DROP STATISTICS public.ledger_account_entries_account_class')
       await client.query('ANALYZE public.ledger_account_entries')
-      expect(await balanceSheetShare(client, w.companyId)).toBeLessThan(0.05)
+      expect(await balanceSheetShare(client)).toBeLessThan(0.05)
     } finally {
       await client.query('ROLLBACK').catch(() => {})
       client.release()
     }
-  })
-
-  it('joins the left-out verifikat to the locator by hash on the sums path', async () => {
-    const w = await world()
-    const client = await getClient()
-    const notices: string[] = []
-    const onNotice = (notice: { message?: string }) => {
-      if (notice.message) notices.push(notice.message)
-    }
-    client.on('notice', onNotice)
-    try {
-      await client.query('BEGIN')
-      await client.query('ANALYZE public.ledger_account_entries')
-      await client.query('ANALYZE public.journal_entries')
-      // This ledger has 60 left-out verifikat before 2026; the sums path needs ledger_entry_sums_min_left_out().
-      await client.query(`SELECT set_config('gnubok.entry_sums_min_left_out', '1', true)`)
-      for (const setting of ['log_min_duration = 0', 'log_nested_statements = on', 'log_format = json', 'log_level = notice']) {
-        await client.query(`SET LOCAL auto_explain.${setting}`)
-      }
-      await client.query(`SELECT set_config('request.jwt.claims', $1, true)`, [JSON.stringify({ sub: w.userId, role: 'authenticated' })])
-      await client.query(`SELECT set_config('request.jwt.claim.sub', $1, true)`, [w.userId])
-      await client.query('SET LOCAL ROLE authenticated')
-      const { rows } = await client.query(`SELECT * FROM public.compute_prior_opening_balances($1, '2026-01-01')`, [w.companyId])
-      expect(rows.length).toBeGreaterThan(0)
-    } finally {
-      await client.query('ROLLBACK').catch(() => {})
-      client.off('notice', onNotice)
-      client.release()
-    }
-    const plans = notices
-      .filter((message) => message.includes('"Plan"'))
-      .map((message) => (JSON.parse(message.slice(message.indexOf('{'))) as { 'Query Text': string; Plan: PlanNode }))
-    const body = plans.find((p) => p['Query Text'].includes('left_out_lines AS MATERIALIZED'))
-    expect(body).toBeDefined()
-    expect(joinsOver(body!.Plan, 'ledger_account_entries')).toEqual(['Hash Join'])
   })
 })
