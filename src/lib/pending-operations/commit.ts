@@ -82,6 +82,7 @@ import { grantsEnabled } from '@/lib/grants/flag'
 import { runInOperationCommit } from './commit-scope'
 import { recordOperationDecision } from '@/lib/suggestion-log/operation'
 import type { ApprovalDoor } from '@/lib/suggestion-log/approval-door'
+import { APPROVER_KEY, approverRecord } from './approver'
 import {
   correctionBusinessEvents,
   manualVoucherBusinessEvent,
@@ -137,6 +138,7 @@ import {
 import { linkInvoiceToVoucher, type LinkInvoiceToVoucherResult } from '@/lib/invoices/voucher-matching'
 import { RegisterBookedInvoiceParamsSchema, registerBookedInvoice } from '@/lib/invoices/register-booked-invoice'
 import { isRegisterBookedInvoiceParams } from '@/lib/invoices/register-booked-invoice-mode'
+import { isInboxProposal } from '@/lib/pending-operations/inbox-proposal-actor'
 import {
   RegisterBookedSupplierInvoiceParamsSchema,
   registerBookedSupplierInvoice,
@@ -4752,7 +4754,9 @@ async function commitCreateSupplierInvoiceFromInbox(
   supabase: SupabaseClient,
   userId: string,
   companyId: string,
-  params: Record<string, unknown>
+  params: Record<string, unknown>,
+  /** The inbox's own proposal: it registers only an item still waiting (convertInboxItemToSupplierInvoice's requireOpenItem). */
+  opts: { requireOpenItem?: boolean } = {},
 ): Promise<ExecutorResult> {
   const staged = stagedConversion(params)
   if (!staged.ok) {
@@ -4768,7 +4772,7 @@ async function commitCreateSupplierInvoiceFromInbox(
     { supabase, companyId, userId, log },
     staged.inboxItemId,
     staged.body,
-    { approvedTotal: staged.approvedTotal },
+    { approvedTotal: staged.approvedTotal, ...(opts.requireOpenItem ? { requireOpenItem: true } : {}) },
   )
   if (!outcome.ok) return inboxConversionFailure(outcome, staged.inboxItemId)
   if (outcome.dryRun) return { data: outcome.preview }
@@ -7290,7 +7294,9 @@ async function commitPendingOperationInner(
       case 'create_supplier_invoice_from_inbox':
         result = isRegisterBookedInvoiceParams(pendingOp.params)
           ? await commitRegisterBookedSupplierInvoice(supabase, userId, companyId, pendingOp.params)
-          : await commitCreateSupplierInvoiceFromInbox(supabase, userId, companyId, pendingOp.params)
+          : await commitCreateSupplierInvoiceFromInbox(supabase, userId, companyId, pendingOp.params, {
+              requireOpenItem: isInboxProposal(pendingOp),
+            })
         break
       case 'credit_supplier_invoice':
         result = await commitCreditSupplierInvoice(supabase, userId, companyId, pendingOp.params)
@@ -7731,7 +7737,9 @@ async function commitPendingOperationInner(
     .update({
       status: 'committed',
       resolved_at: now,
-      result_data: resultData,
+      // Who approved, on the operation itself (./approver.ts): the person, or
+      // the agent and the person it acted for, as the verifikat names them.
+      result_data: { ...resultData, [APPROVER_KEY]: approverRecord(opts.actor, userId, opts.approvalDoor) },
     })
     .eq('id', pendingOp.id)
 

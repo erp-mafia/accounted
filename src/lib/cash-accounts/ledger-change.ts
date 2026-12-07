@@ -66,7 +66,14 @@ import {
   type PaymentProvider,
   type ProviderBalanceRow,
 } from '@/lib/cash-accounts/provider-balance'
-import { readProviderBalanceAccount } from '@/lib/cash-accounts/provider-balance-read'
+import {
+  assertProviderBalanceOwner,
+  ensureProviderBalanceAccount,
+  isProviderOwnBalanceAccount,
+  mayBookOnDefaultLedger,
+  readOrPlanProviderBalance,
+  readProviderBalanceAccount,
+} from '@/lib/cash-accounts/provider-balance-read'
 import { ensureManualCashAccount } from '@/lib/cash-accounts/service'
 import { coveredFeedRows, FEED_CONNECTOR_IMPORT_SOURCES } from '@/lib/bookkeeping/feed-row-coverage'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
@@ -479,8 +486,9 @@ type NamedCashRow = CashRow & { name: string | null }
  * found by its own number and never moves. The one clearing account that
  * moves is a payment provider's balance (`balanceOf`, the Stripe balance):
  * between 1686 and the bank accounts, marked with its provider in the same
- * UPDATE so its feed follows it (lib/cash-accounts/provider-balance.ts).
- * Feed rows the books hold on the old number keep any account from moving,
+ * UPDATE so its feed follows it (lib/cash-accounts/provider-balance.ts);
+ * onto 1686 only the company's first Stripe account's (`owner` names the
+ * provider account of a balance not made yet). Feed rows the books hold on the old number keep any account from moving,
  * also a Stripe balance in another currency, which moves as a bank account.
  * A number any other row holds is taken; nothing is merged. The UPDATE carries
  * what was read, so an account a bank connection took over meanwhile, or one
@@ -490,7 +498,7 @@ async function changeUnconnectedAccountLedger(
   ctx: OperationContext,
   account: NamedCashRow,
   toLedger: string,
-  options: { dryRun?: boolean; balanceOf?: PaymentProvider },
+  options: { dryRun?: boolean; balanceOf?: PaymentProvider; owner?: string | null },
 ): Promise<OperationOutcome<CashAccountLedgerChangeView>> {
   const { balanceOf } = options
   if (balanceOf) {
@@ -501,6 +509,23 @@ async function changeUnconnectedAccountLedger(
         messageSv: 'Stripe-saldot kan bokföras på 1686 eller på ett bankkonto i 1920-1999.',
         messageEn: 'The Stripe balance can be booked on 1686 or on a bank account in 1920-1999.',
         details: { field: 'ledger_account', reason: 'not_a_provider_balance_account' },
+      }
+    }
+    if (toLedger === PROVIDER_BALANCE_DEFAULT_LEDGER && account.ledger_account !== toLedger) {
+      let first: boolean
+      try {
+        first = await mayBookOnDefaultLedger(ctx.supabase, ctx.companyId, balanceOf, { id: account.id || null, account: options.owner })
+      } catch (readError) {
+        return saveFailure(readError)
+      }
+      if (!first) {
+        return {
+          ok: false,
+          code: 'VALIDATION_ERROR',
+          messageSv: '1686 är saldokontot för företagets första Stripe-konto. Välj ett bankkonto i 1920-1999 för det här Stripe-kontots saldo.',
+          messageEn: '1686 is the balance account of the company\'s first Stripe account. Choose a bank account in 1920-1999 for this Stripe account\'s balance.',
+          details: { field: 'ledger_account', reason: 'provider_balance_default_ledger_taken' },
+        }
       }
     }
   } else if (!isBankCashAccount(account) || !isBankCashAccount({ ledger_account: toLedger })) {
@@ -672,11 +697,11 @@ export async function changeCashAccountLedgers(
   const unconnected = ids.find((id) => !rows.get(id)!.bank_connection_id)
   if (unconnected) {
     if (ids.length > 1) return invalid('unconnected_account_alone', { cash_account_id: unconnected })
-    // The Stripe balance moves by the provider's rule and keeps its feed.
+    // A Stripe balance in kronor, of any of the company's Stripe accounts,
+    // moves by the provider's rule and keeps its feed.
     let balanceOf: PaymentProvider | undefined
     try {
-      const stripeBalance = await readProviderBalanceAccount(ctx.supabase, ctx.companyId, 'stripe')
-      if (stripeBalance?.id === unconnected) balanceOf = 'stripe'
+      if (await isProviderOwnBalanceAccount(ctx.supabase, ctx.companyId, 'stripe', unconnected)) balanceOf = 'stripe'
     } catch (readError) {
       return saveFailure(readError)
     }
@@ -704,47 +729,90 @@ export async function changeCashAccountLedgers(
  * panel, which shows the choice before the feed has created the account. An
  * account that exists moves as changeCashAccountLedgers moves it. One the
  * feed has not created yet (no row has arrived) is answered on a dry run as
- * a move from 1686 with nothing on it, and the change creates it where the
- * feed would and then moves it, so the very first sync reads the balance the
- * chosen account carries. Owner/admin only, on a dry run too.
+ * a move from where the feed would create it (1686 for the company's first
+ * Stripe account, a free-use bank account for a further one) with nothing on
+ * it, and the change creates it there and then moves it, so the very first
+ * sync reads the balance the chosen account carries. `owner` names the
+ * provider account (Stripe's acct_ id) whose balance it is, for a company
+ * that may connect several; without it, the balance that names none.
+ * Owner/admin only, on a dry run too.
  */
 export async function changeProviderBalanceLedger(
   ctx: OperationContext,
   provider: PaymentProvider,
   toLedger: string,
-  options: { dryRun?: boolean } = {},
+  options: { dryRun?: boolean; owner?: { account: string; label: string | null } } = {},
 ): Promise<OperationOutcome<CashAccountLedgerChangeView>> {
   const denied = await requireCompanyAdmin(ctx, LEDGER_ADMIN_MESSAGE)
   if (denied) return denied
+  const { owner } = options
+  const moveOptions = { dryRun: options.dryRun }
   let account: ProviderBalanceRow | null
+  let { name } = PROVIDER_BALANCE_ACCOUNT[provider]
+  const { currency } = PROVIDER_BALANCE_ACCOUNT[provider]
+  let startLedger: string | null = PROVIDER_BALANCE_DEFAULT_LEDGER
   try {
-    account = await readProviderBalanceAccount(ctx.supabase, ctx.companyId, provider)
+    if (owner) {
+      const read = await readOrPlanProviderBalance(ctx.supabase, ctx.companyId, { provider, ...owner })
+      account = read.account
+      startLedger = read.ledger
+      name = read.name ?? name
+    } else {
+      account = await readProviderBalanceAccount(ctx.supabase, ctx.companyId, provider)
+    }
   } catch (error) {
     return saveFailure(error)
   }
   if (account) {
-    return changeCashAccountLedgers(ctx, { accounts: [{ cash_account_id: account.id, ledger_account: toLedger }] }, options)
+    return changeCashAccountLedgers(ctx, { accounts: [{ cash_account_id: account.id, ledger_account: toLedger }] }, moveOptions)
+  }
+  if (!startLedger) {
+    return {
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      messageSv: 'Stripe-saldot behöver ett eget konto, men alla konton 1931-1959 används redan.',
+      messageEn: 'The Stripe balance needs an account of its own, but every account in 1931-1959 is taken.',
+      details: { field: 'ledger_account', reason: 'no_free_provider_balance_account' },
+    }
   }
 
-  const { name, currency } = PROVIDER_BALANCE_ACCOUNT[provider]
   const unborn: NamedCashRow = {
     id: '',
     name,
-    ledger_account: PROVIDER_BALANCE_DEFAULT_LEDGER,
+    ledger_account: startLedger,
     bank_connection_id: null,
     external_uid: null,
     iban: null,
     currency,
   }
   // The rules and the counts without writing, also before a real change.
-  const preview = await changeUnconnectedAccountLedger(ctx, unborn, toLedger, { dryRun: true, balanceOf: provider })
+  const preview = await changeUnconnectedAccountLedger(ctx, unborn, toLedger, {
+    dryRun: true, balanceOf: provider, owner: owner?.account ?? null,
+  })
   if (!preview.ok || options.dryRun) return preview
-  if (toLedger === PROVIDER_BALANCE_DEFAULT_LEDGER) return { ok: true, data: { connection_id: null, moves: [] } }
-  let created: string
+  // A planned number (1686 for the company's first Stripe account, a free one
+  // for a further account) is held by nothing until the account exists:
+  // confirming it makes the account now, so another account's balance cannot
+  // move onto the number before the first sync. Without `owner` the balance
+  // that names none keeps 1686 as it always has, storing nothing.
+  const kept = { ok: true as const, data: { connection_id: null, moves: [] } }
+  if (!owner && toLedger === startLedger) return kept
+  let created: { id: string; ledger: string }
   try {
-    created = await ensureManualCashAccount(ctx.supabase, ctx.companyId, PROVIDER_BALANCE_DEFAULT_LEDGER, currency, name)
+    if (owner) {
+      created = await ensureProviderBalanceAccount(ctx.supabase, ctx.companyId, { provider, ...owner, userId: ctx.userId }, currency, ctx.log)
+    } else {
+      // With no balance that names none, an account found on 1686 that names
+      // a Stripe account is that account's balance, not this one.
+      const id = await ensureManualCashAccount(
+        ctx.supabase, ctx.companyId, PROVIDER_BALANCE_DEFAULT_LEDGER, currency, name, {},
+        (found) => assertProviderBalanceOwner(ctx.supabase, ctx.companyId, found, null),
+      )
+      created = { id, ledger: PROVIDER_BALANCE_DEFAULT_LEDGER }
+    }
   } catch (error) {
     return saveFailure(error)
   }
-  return changeCashAccountLedgers(ctx, { accounts: [{ cash_account_id: created, ledger_account: toLedger }] }, options)
+  if (created.ledger === toLedger) return kept
+  return changeCashAccountLedgers(ctx, { accounts: [{ cash_account_id: created.id, ledger_account: toLedger }] }, moveOptions)
 }

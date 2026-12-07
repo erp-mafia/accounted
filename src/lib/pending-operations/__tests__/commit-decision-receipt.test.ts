@@ -12,6 +12,9 @@
  * registered operation whose run posts one voucher. The SQL side (the
  * CHECKs, the reader through PostgREST) is pinned in
  * tests/pg/phase1-exit-check.pg.test.ts.
+ *
+ * The same commit names the approver on the operation itself
+ * (result_data.approver, ./approver.ts), tested at the end.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
@@ -219,5 +222,43 @@ describe('commitPendingOperation: the decision receipt', () => {
     expect(retry).toMatchObject({ status: 'failed', http_status: 409 })
     expect(executor.run).toHaveBeenCalledTimes(1)
     expect(db.receipts).toHaveLength(1)
+  })
+})
+
+describe('commitPendingOperation: the approver on the operation', () => {
+  it('records an AI approving in chat as the connection, for the person whose connection it is', async () => {
+    const db = tableDouble()
+    const result = await commitPendingOperation(db.client, 'user-1', 'company-1', pendingOperation(), {
+      commitMethod: 'api_key',
+      actor: { type: 'mcp_oauth', label: 'Claude (Anthropic)', unattendedCommitLimit: null },
+      approvalDoor: 'mcp_chat',
+    })
+    expect(result.status).toBe('committed')
+    expect((db.operation as Record<string, unknown>).result_data).toEqual({
+      journal_entry_id: ENTRY,
+      approver: { actor_type: 'mcp_oauth', actor_label: 'Claude (Anthropic)', user_id: 'user-1', door: 'mcp_chat' },
+    })
+    // The answer to the approving caller is the executor's own, unchanged.
+    expect(result.data).toEqual({ journal_entry_id: ENTRY })
+  })
+
+  it('records a person approving in the app as the person alone, without their e-mail', async () => {
+    const db = tableDouble()
+    await commitPendingOperation(db.client, 'user-1', 'company-1', pendingOperation(), {
+      commitMethod: 'user_accept',
+      actor: { type: 'user', label: 'anna@example.se' },
+    })
+    expect((db.operation as Record<string, unknown>).result_data).toMatchObject({
+      approver: { actor_type: 'user', actor_label: null, user_id: 'user-1' },
+    })
+  })
+
+  it('records a service account approving through the v1 door for its sponsor, with no door', async () => {
+    const db = tableDouble()
+    await commitPendingOperation(db.client, 'user-1', 'company-1', pendingOperation(), { commitMethod: 'api_key', actor: approver })
+    expect((db.operation as Record<string, unknown>).result_data).toMatchObject({
+      approver: { actor_type: 'service_account', actor_label: 'Attestharness', user_id: 'user-1' },
+    })
+    expect(((db.operation as Record<string, unknown>).result_data as { approver: object }).approver).not.toHaveProperty('door')
   })
 })

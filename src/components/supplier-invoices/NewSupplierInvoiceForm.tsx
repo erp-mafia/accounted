@@ -19,7 +19,7 @@ import { ConfirmationDialog } from '@/components/ui/confirmation-dialog'
 import { HOVER_REVEAL_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { SupplierInvoiceReviewContent } from '@/components/suppliers/SupplierInvoiceReviewContent'
 import { chartVatTreatmentsOf } from '@/lib/bookkeeping/vat-entries'
-import { isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
+import { historyExpenseAccount } from '@/lib/supplier-invoices/history-expense-account'
 import { supplierInvoiceBookingMoment, supplierInvoiceRegistrationDate } from '@/lib/bookkeeping/booking-mode'
 import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
 import { accountNameForRow } from '@/lib/bookkeeping/account-descriptions'
@@ -847,11 +847,10 @@ export default function NewSupplierInvoiceForm({
           const json = await res.json()
           if (cancelled) return
           const match = json?.data
-          const debit: string | undefined = match?.template?.debit_account
-          const credit: string | undefined = match?.template?.credit_account
-          if (!match || (match.confidence ?? 0) < 0.5) return
-          // Settled on a bank or on a company card's liability account.
-          if (!debit || !/^[4-8]/.test(debit) || !credit || !(credit.startsWith('19') || isCardLedgerAccount(credit))) return
+          // Settled on a bank or on a company card's liability account: the
+          // one rule the inbox's ready proposal takes its account by too.
+          const debit = historyExpenseAccount(match)
+          if (!debit) return
           requestAccountFill(debit, match.template.counterparty_name)
         } catch {
           // Prefill is best-effort; the rows stay blank.

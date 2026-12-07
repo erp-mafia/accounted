@@ -3256,18 +3256,28 @@ function decisionEventLabel(r: DecisionReceipt): string {
 }
 
 /**
- * Who approved, by the door: what the server knows and what it does not. It
- * never sees the chat, so an AI's approval cannot say whether a person asked
- * for it there; a click in the approval view is the client's word for it.
+ * Who approved, by the door: what the server knows and what it does not. An
+ * AI's own approval is the AI's, made for the person whose connection it
+ * used (the key's owner, a service account's sponsor: decided_by.user_id),
+ * and is never written as that person's click. The server never sees the
+ * chat, so it cannot say whether the person asked for it there. A click in
+ * the approval view is the person's, on the client's word.
  */
-function approvalDoorDetails(r: DecisionReceipt): string[] {
+function approvalDoorDetails(r: DecisionReceipt, userLabels: Map<string, string>): string[] {
   const door = receiptDoor(r)
-  const client = r.decided_by.label ? agentDisplayName(r.decided_by.actor_type, r.decided_by.label) : 'AI-klienten'
+  const person = formatActorLabel({ type: 'user', user_id: r.decided_by.user_id, actor_label: null }, userLabels)
   if (door === 'mcp_view') {
-    return [`Godkännande: en person klickade Godkänn i granskningsrutan i ${client} (intygat av klienten, inte en inloggning i Accounted)`]
+    const client = r.decided_by.label ? agentDisplayName(r.decided_by.actor_type, r.decided_by.label) : 'AI-klienten'
+    return [`Godkännande: ${person} klickade Godkänn i granskningsrutan i ${client} (intygat av klienten, inte en inloggning i Accounted)`]
   }
   if (door === 'mcp_chat') {
-    return [`Godkännande: AI-assistenten (${client}) godkände förslaget själv; om en person bad om det i chatten syns inte i Accounted`]
+    const agent = formatActorLabel(
+      { type: normaliseActorType(r.decided_by.actor_type), user_id: r.decided_by.user_id, actor_label: r.decided_by.label ?? null },
+      userLabels,
+    )
+    return [
+      `Godkännande: ${agent} godkände förslaget, med anslutningens rätt att godkänna; ${person} klickade inte Godkänn själv, och om det begärdes i chatten syns inte i Accounted`,
+    ]
   }
   return []
 }
@@ -3320,7 +3330,7 @@ export function decisionDetails(r: DecisionReceipt, userLabels: Map<string, stri
   if (grant) {
     details.push(`Bokfört utan godkännande av en person, enligt regel ${grant.grantId} version ${grant.grantVersion}`)
   }
-  details.push(...approvalDoorDetails(r))
+  details.push(...approvalDoorDetails(r, userLabels))
   details.push(...decisionProvenanceDetails(r))
   return details
 }
@@ -4167,12 +4177,14 @@ export async function generateBehandlingshistorik(
   }
   // Beslut och förslag: each decision read as its receipt (suggestions on
   // offer, the one taken, who decided, the agent proposal that carried it
-  // and the person the agent staged it for, named before the details are
-  // written).
+  // and the person the agent staged it for, and the person an approving
+  // agent acted for, named before the details are written).
   const userLabels = new Map<string, string>()
   if (decisions.rows.length > 0) {
     const receipts = await withProposalSponsors(supabase, companyId, buildDecisionReceipts(decisions.rows, decisions.context))
-    const sponsorIds = [...new Set(receipts.map((r) => r.proposed_by?.user_id).filter((id): id is string => !!id))]
+    const sponsorIds = [
+      ...new Set(receipts.flatMap((r) => [r.proposed_by?.user_id, r.decided_by.user_id]).filter((id): id is string => !!id)),
+    ]
     if (options.resolveUserLabels && sponsorIds.length > 0) {
       for (const [id, label] of await options.resolveUserLabels(sponsorIds)) userLabels.set(id, label)
     }

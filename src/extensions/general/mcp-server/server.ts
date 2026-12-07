@@ -582,6 +582,7 @@ import {
 } from '@/lib/suppliers/match-supplier'
 import { assertNoPlaintextPersonnummer } from '@/lib/pending-operations/staging-pii-guard'
 import { pendingOperationTaskState, type TaskStateSource } from '@/lib/pending-operations/task-state'
+import { approvalOf, approvalUserId, approverAttribution, withoutApprover } from '@/lib/pending-operations/approver'
 import {
   checkTransactionClaims,
   openTransactionClaims,
@@ -5949,7 +5950,8 @@ function partialCommitWarning(result: { status: string; data?: Record<string, un
 function settledApprovalOutcome(
   operation: Pick<PendingOperation, 'id' | 'status' | 'result_data'>,
 ): Record<string, unknown> | null {
-  const stored = operation.result_data ?? {}
+  // The stored outcome without the approver's id (lib/pending-operations/approver.ts).
+  const stored = withoutApprover(operation.result_data ?? {})
   const storedError = typeof stored.error === 'string' ? stored.error : typeof stored.reason === 'string' ? stored.reason : undefined
   switch (operation.status) {
     case 'committed':
@@ -30544,19 +30546,34 @@ export const tools: McpTool[] = [
       // pending-operations endpoints answer it (lib/pending-operations/
       // task-state.ts). proposed_by: who staged it, named with the person it
       // acted for ("Claude åt Jonas Ek", lib/attribution), which the approval
-      // widget prints; the person's user id itself stays out. Data only: the
-      // item schema is an open object, so tools/list does not grow.
+      // widget prints; the person's user id itself stays out. approved_by: who
+      // approved a committed one, named the same way (an agent's approval is
+      // the agent åt the person, lib/pending-operations/approver.ts), with the
+      // approver's id taken out of result_data. Data only: the item schema is
+      // an open object, so tools/list does not grow.
       const listedRows = (data ?? []) as Array<Record<string, unknown>>
-      const personNames = await resolvePersonNames(supabase, listedRows.map((row) => row.user_id as string | null))
-      const rows = listedRows.map(({ user_id: personId, ...row }): Record<string, unknown> => ({
-        ...row,
-        proposed_by: formatActorAttribution({
-          actorType: row.actor_type as string | null,
-          actorLabel: row.actor_label as string | null,
-          personName: typeof personId === 'string' ? personNames.get(personId) : null,
-        }),
-        task_state: pendingOperationTaskState(row as unknown as TaskStateSource),
-      }))
+      const approvals = new Map(listedRows.map((row) => [row, approvalOf(row.result_data)]))
+      const personNames = await resolvePersonNames(supabase, [
+        ...listedRows.map((row) => row.user_id as string | null),
+        ...[...approvals.values()].map(approvalUserId),
+      ])
+      const rows = listedRows.map((listed): Record<string, unknown> => {
+        const { user_id: personId, ...row } = listed
+        const approval = approvals.get(listed) ?? null
+        const approverId = approvalUserId(approval)
+        const approvedBy = approval ? approverAttribution(approval, approverId ? personNames.get(approverId) : null) : null
+        return {
+          ...row,
+          result_data: withoutApprover(row.result_data as Record<string, unknown> | null),
+          proposed_by: formatActorAttribution({
+            actorType: row.actor_type as string | null,
+            actorLabel: row.actor_label as string | null,
+            personName: typeof personId === 'string' ? personNames.get(personId) : null,
+          }),
+          ...(approvedBy ? { approved_by: approvedBy } : {}),
+          task_state: pendingOperationTaskState(row as unknown as TaskStateSource),
+        }
+      })
       const operations = acrossCompanies
         ? rows.map((row) => ({
             ...row,

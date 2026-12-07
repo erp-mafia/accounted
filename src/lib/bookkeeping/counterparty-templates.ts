@@ -457,6 +457,22 @@ export async function findCounterpartyTemplate(
 }
 
 /**
+ * The counterparty template a name matches, by the same tiers a bank row is
+ * matched by: the matcher reads only `merchant_name || description` and `id`
+ * off the row, so the name goes in as a probe row's description. What the
+ * supplier invoice form's history prefill and the inbox's ready proposal
+ * read for a supplier without a default account.
+ */
+export async function findCounterpartyTemplateForName(
+  supabase: SupabaseClient,
+  companyId: string,
+  name: string,
+): Promise<CounterpartyTemplateMatch | null> {
+  const probe = { id: 'probe', merchant_name: null, description: name } as unknown as Transaction
+  return findCounterpartyTemplate(supabase, companyId, probe)
+}
+
+/**
  * Batch counterparty template matching for multiple transactions.
  * One DB query, all matching done in memory.
  */

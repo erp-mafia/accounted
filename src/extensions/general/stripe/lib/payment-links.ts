@@ -20,6 +20,11 @@ const log = createLogger('stripe/payment-links')
 
 type ActiveConnection = Pick<StripeConnection, 'id' | 'stripe_account_id' | 'livemode'>
 
+/**
+ * The Stripe account an invoice's payment link is made on: the company's
+ * first connected one, when it has several (the Stripe panel shows the
+ * switch on that account's card).
+ */
 async function getActiveConnection(
   supabase: SupabaseClient,
   companyId: string,
@@ -29,6 +34,8 @@ async function getActiveConnection(
     .select('id, stripe_account_id, livemode')
     .eq('company_id', companyId)
     .eq('status', 'active')
+    .order('connected_at', { ascending: true })
+    .limit(1)
     .maybeSingle()
   if (!data?.stripe_account_id) return null
   return data as ActiveConnection
@@ -126,21 +133,48 @@ export async function createInvoicePaymentLink(
   return { url: link.url, externalId: link.id }
 }
 
-/** Deactivate a payment link on the company's connected account. */
+/**
+ * Deactivate a payment link on the company's connected Stripe account that
+ * holds it. The invoice names only the link, and a company may have several
+ * accounts, of which the first may have changed since the link was made: each
+ * active account is asked, in the order they were connected, until one has
+ * it. Throws when the connections cannot be read, and when no account
+ * deactivates the link (the first failure other than "no such link", else
+ * that one).
+ */
 export async function deactivatePaymentLink(
   supabase: SupabaseClient,
   companyId: string,
   paymentLinkId: string,
 ): Promise<boolean> {
   if (!isStripeConnectConfigured()) return false
-  const connection = await getActiveConnection(supabase, companyId)
-  if (!connection) return false
-  await getStripe().paymentLinks.update(
-    paymentLinkId,
-    { active: false },
-    connectedAccountOptions(connection.stripe_account_id!),
-  )
-  return true
+  const { data, error } = await supabase
+    .from('stripe_connections')
+    .select('id, stripe_account_id, livemode')
+    .eq('company_id', companyId)
+    .eq('status', 'active')
+    .order('connected_at', { ascending: true })
+  if (error) throw new Error(`stripe connections unreadable: ${error.message}`)
+  const accounts = ((data ?? []) as ActiveConnection[])
+    .map((connection) => connection.stripe_account_id)
+    .filter((account): account is string => !!account)
+  if (accounts.length === 0) return false
+  let missing: unknown = null
+  let failed: unknown = null
+  for (const account of accounts) {
+    try {
+      await getStripe().paymentLinks.update(paymentLinkId, { active: false }, connectedAccountOptions(account))
+      return true
+    } catch (err) {
+      // Another account's link: Stripe does not know it on this one. Any
+      // other failure (an account whose access was revoked at Stripe, a
+      // timeout) says nothing about the rest: they are still asked, and that
+      // failure is the one thrown when none of them deactivates the link.
+      if ((err as { code?: string }).code === 'resource_missing') missing = err
+      else failed ??= err
+    }
+  }
+  throw failed ?? missing
 }
 
 /**
