@@ -19,7 +19,9 @@
  *
  * The card number read off the receipt picks the account when it is one of a
  * registered card's numbers, and only then: a read number is never snapped to
- * a card it resembles (lib/documents/bank-match/known-cards.ts).
+ * a card it resembles (lib/documents/bank-match/known-cards.ts). A number two
+ * of the company's cards carry picks neither, also when the other card is not
+ * offered here (it holds rows): the purchase may be that card's row.
  *
  * Pure: the page reads the rows once, the focus view decides from these.
  */
@@ -35,7 +37,7 @@ export interface InkorgPaymentAccount {
   name: string | null
   ledger_account: string
   kind: 'bank' | 'card'
-  /** A card's own numbers (last four digits); none for a bank account. */
+  /** A card's own numbers (last four digits) that no other card of the company carries; none for a bank account. */
   card_last4: string[]
 }
 
@@ -54,6 +56,11 @@ export function inkorgPaymentAccounts(
   withRows: ReadonlySet<string>,
 ): InkorgPaymentAccount[] {
   const companyAccount = paymentBankRow(rows)
+  // Each number counted over every registered card, the ones left out below included.
+  const holders = new Map<string, number>()
+  for (const row of rows) {
+    for (const card of new Set(cardNumbers(row))) holders.set(card, (holders.get(card) ?? 0) + 1)
+  }
   return rows
     .filter(
       (row) =>
@@ -70,11 +77,15 @@ export function inkorgPaymentAccounts(
       name: row.name?.trim() || null,
       ledger_account: row.ledger_account,
       kind: isCardCashAccount(row) ? ('card' as const) : ('bank' as const),
-      card_last4: isCardCashAccount(row)
-        ? (row.card_last4 ?? []).map(normaliseCardLast4).filter((c): c is string => c !== null)
-        : [],
+      card_last4: cardNumbers(row).filter((card) => holders.get(card) === 1),
     }))
     .sort((a, b) => (a.kind === b.kind ? a.ledger_account.localeCompare(b.ledger_account) : a.kind === 'card' ? -1 : 1))
+}
+
+/** A card's own numbers, normalised; none for a bank account. */
+function cardNumbers(row: PaymentAccountRow): string[] {
+  if (!isCardCashAccount(row)) return []
+  return (row.card_last4 ?? []).map(normaliseCardLast4).filter((c): c is string => c !== null)
 }
 
 /**

@@ -60,6 +60,19 @@ describe('inkorgPaymentAccounts', () => {
   it('a bank account carries no card numbers', () => {
     expect(inkorgPaymentAccounts([row({ is_primary: true }), row({ id: 'b', ledger_account: '1939', card_last4: ['5511'] })], NO_ROWS)[0].card_last4).toEqual([])
   })
+
+  it('drops a number another card carries, also a card left out for its rows: the purchase may be that card\'s row', () => {
+    const rows = [
+      row({ id: 'primary', is_primary: true }),
+      row({ id: 'fed-card', ledger_account: '2890', kind: 'card', card_last4: ['5511'] }),
+      row({ id: 'card', ledger_account: '2899', kind: 'card', card_last4: ['5511', '7702'] }),
+    ]
+    const accounts = inkorgPaymentAccounts(rows, new Set(['fed-card']))
+    expect(accounts.map((a) => [a.id, a.card_last4])).toEqual([['card', ['7702']]])
+    expect(paymentAccountOfCard(accounts, '5511')).toBeNull()
+    expect(namedPaymentAccount(accounts, '5511')).toBeNull()
+    expect(paymentAccountOfCard(accounts, '7702')?.id).toBe('card')
+  })
 })
 
 describe('paymentAccountOfCard', () => {

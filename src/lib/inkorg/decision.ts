@@ -603,8 +603,11 @@ export function focusDecision(
   // road to the supplier ledger here (crm#1799). Anything not read as a
   // receipt gets it as the third answer, and dropping the item falls to the
   // quiet link as it does for an invoice; a receipt says it is paid, so
-  // there it is only a quiet link, for the reading that got it wrong. The
-  // receipt half of a pair follows its invoice and never becomes one.
+  // there it is only a quiet link, for the reading that got it wrong. When
+  // the company has a card or another account no bank row comes in for,
+  // that account takes the third answer and nobody yet is a quiet link here
+  // too (whoPaidAnswers). The receipt half of a pair follows its invoice and
+  // never becomes one.
   const canRegister = startable.supplierInvoices && !item.pairing
   if (canRegister && kind !== 'receipt') {
     return {
