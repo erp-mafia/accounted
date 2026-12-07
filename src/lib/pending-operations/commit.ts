@@ -21,6 +21,8 @@ import { commitArkivProposeFact } from '@/lib/arkiv/facts/propose'
 import { commitRememberFact } from '@/lib/agent-context/save-fact'
 import { parseEntityType, resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { eventBus } from '@/lib/events'
+import { createSelfBilledSaleInvoice, type SelfBilledSaleFailure } from '@/lib/invoices/self-billed-sale'
+import { CreateSelfBilledInvoiceParamsSchema, selfBilledInvoiceFailure } from './schemas/create-self-billed-invoice'
 import { emitInvoiceSent } from '@/lib/invoices/invoice-sent-event'
 import {
   bulkBookMatchedInboxItems,
@@ -82,6 +84,7 @@ import { grantsEnabled } from '@/lib/grants/flag'
 import { runInOperationCommit } from './commit-scope'
 import { recordOperationDecision } from '@/lib/suggestion-log/operation'
 import type { ApprovalDoor } from '@/lib/suggestion-log/approval-door'
+import { APPROVER_KEY, approverRecord } from './approver'
 import {
   correctionBusinessEvents,
   manualVoucherBusinessEvent,
@@ -137,6 +140,7 @@ import {
 import { linkInvoiceToVoucher, type LinkInvoiceToVoucherResult } from '@/lib/invoices/voucher-matching'
 import { RegisterBookedInvoiceParamsSchema, registerBookedInvoice } from '@/lib/invoices/register-booked-invoice'
 import { isRegisterBookedInvoiceParams } from '@/lib/invoices/register-booked-invoice-mode'
+import { isInboxProposal } from '@/lib/pending-operations/inbox-proposal-actor'
 import {
   RegisterBookedSupplierInvoiceParamsSchema,
   registerBookedSupplierInvoice,
@@ -313,6 +317,7 @@ import { linkBasisColumns } from '@/lib/links/stamp'
 import {
   ACCOUNTING_METHOD_MISSING,
   ACCOUNTING_METHOD_UNREADABLE,
+  AccountingMethodUnavailableError,
   checkAccountingMethod,
   type AccountingMethodUnavailableCode,
 } from '@/lib/company/accounting-method'
@@ -603,8 +608,9 @@ function registeredOperationFailure(outcome: Extract<OperationOutcome<unknown>, 
 }
 
 /**
- * An invoice date no open fiscal year covers, as the issue step refuses it
- * (INVOICE_BOOK_NO_FISCAL_PERIOD, or PERIOD_LOCKED for a closed year): its
+ * An invoice or credit note date no open fiscal year covers, as the issue
+ * step refuses it (INVOICE_BOOK_NO_FISCAL_PERIOD, or PERIOD_LOCKED for a
+ * closed year; invoice-date-period-refusal.ts): its
  * Swedish as the error, its details and English in data, so the app's
  * Godkänn and v1 approve answer the sentence that names the date in both
  * languages (commitRefusalAnswer) and the agent reads the date.
@@ -2058,6 +2064,55 @@ async function commitCreateTransaction(
   }
 
   return { error: result.first_error?.message ?? 'The transaction could not be stored.', status: 500 }
+}
+
+function selfBilledInvoiceRefusal(failure: SelfBilledSaleFailure): ExecutorResult {
+  const { code, message } = selfBilledInvoiceFailure(failure)
+  const entry = getErrorEntry(code)
+  return {
+    error: entry?.message_sv ?? message,
+    errorCode: code,
+    status: entry?.httpStatus ?? 400,
+    returnToPending: failure.code === 'fx_rate_unavailable',
+  }
+}
+
+async function commitCreateSelfBilledInvoice(
+  supabase: SupabaseClient,
+  userId: string,
+  companyId: string,
+  operation: PendingOperation,
+): Promise<ExecutorResult> {
+  const parsed = CreateSelfBilledInvoiceParamsSchema.safeParse(operation.params)
+  if (!parsed.success) {
+    return { error: 'Ogiltiga uppgifter för självfakturan.', errorCode: 'VALIDATION_ERROR', status: 400 }
+  }
+
+  const totalSek = operation.preview_data?.total_sek
+  const postsOnApproval = operation.preview_data?.posts_on_approval
+  if (typeof totalSek !== 'number' || !Number.isFinite(totalSek) || typeof postsOnApproval !== 'boolean') {
+    return selfBilledInvoiceRefusal({ code: 'review_changed' })
+  }
+  let result: Awaited<ReturnType<typeof createSelfBilledSaleInvoice>>
+  try {
+    result = await createSelfBilledSaleInvoice(supabase, companyId, userId, parsed.data, { totalSek, postsOnApproval })
+  } catch (err) {
+    // The method is read before anything is written: an unreadable one keeps
+    // the proposal pending for another approval.
+    if (err instanceof AccountingMethodUnavailableError) return accountingMethodRefusal(err)
+    throw err
+  }
+  if (!result.ok) return selfBilledInvoiceRefusal(result.failure)
+  return {
+    data: {
+      invoice_id: result.invoice.id,
+      external_invoice_number: result.invoice.external_invoice_number,
+      journal_entry_id: result.journalEntryId,
+      status: result.invoice.status,
+      total: result.invoice.total,
+      currency: result.invoice.currency,
+    },
+  }
 }
 
 async function commitCreateInvoice(
@@ -4751,7 +4806,9 @@ async function commitCreateSupplierInvoiceFromInbox(
   supabase: SupabaseClient,
   userId: string,
   companyId: string,
-  params: Record<string, unknown>
+  params: Record<string, unknown>,
+  /** The inbox's own proposal: it registers only an item still waiting (convertInboxItemToSupplierInvoice's requireOpenItem). */
+  opts: { requireOpenItem?: boolean } = {},
 ): Promise<ExecutorResult> {
   const staged = stagedConversion(params)
   if (!staged.ok) {
@@ -4767,7 +4824,7 @@ async function commitCreateSupplierInvoiceFromInbox(
     { supabase, companyId, userId, log },
     staged.inboxItemId,
     staged.body,
-    { approvedTotal: staged.approvedTotal },
+    { approvedTotal: staged.approvedTotal, ...(opts.requireOpenItem ? { requireOpenItem: true } : {}) },
   )
   if (!outcome.ok) return inboxConversionFailure(outcome, staged.inboxItemId)
   if (outcome.dryRun) return { data: outcome.preview }
@@ -4871,6 +4928,16 @@ async function commitCreditInvoice(
         status: entry?.httpStatus ?? 500,
         partialPostedIds: result.postedIds,
       }
+    }
+    // The credit note's date has no open fiscal year: refused as the send
+    // approvals refuse an invoice date, with the date in both languages.
+    if (result.code === 'INVOICE_BOOK_NO_FISCAL_PERIOD' || result.code === 'PERIOD_LOCKED') {
+      return invoiceDateRefusalResult({
+        errorCode: result.code,
+        details: result.details,
+        messageSv: result.messageSv,
+        messageEn: result.messageEn,
+      })
     }
     // The original was credited (or deleted) since staging: the staged op no
     // longer fits, so the dispatcher auto-rejects it.
@@ -7200,6 +7267,9 @@ async function commitPendingOperationInner(
       case 'retag_line_dimensions':
         result = await commitRetagLineDimensions(supabase, userId, companyId, pendingOp.params)
         break
+      case 'create_self_billed_invoice':
+        result = await commitCreateSelfBilledInvoice(supabase, userId, companyId, pendingOp)
+        break
       case 'create_invoice':
         result = isRegisterBookedInvoiceParams(pendingOp.params)
           ? await commitRegisterBookedInvoice(supabase, userId, companyId, pendingOp.params)
@@ -7279,7 +7349,9 @@ async function commitPendingOperationInner(
       case 'create_supplier_invoice_from_inbox':
         result = isRegisterBookedInvoiceParams(pendingOp.params)
           ? await commitRegisterBookedSupplierInvoice(supabase, userId, companyId, pendingOp.params)
-          : await commitCreateSupplierInvoiceFromInbox(supabase, userId, companyId, pendingOp.params)
+          : await commitCreateSupplierInvoiceFromInbox(supabase, userId, companyId, pendingOp.params, {
+              requireOpenItem: isInboxProposal(pendingOp),
+            })
         break
       case 'credit_supplier_invoice':
         result = await commitCreditSupplierInvoice(supabase, userId, companyId, pendingOp.params)
@@ -7720,7 +7792,9 @@ async function commitPendingOperationInner(
     .update({
       status: 'committed',
       resolved_at: now,
-      result_data: resultData,
+      // Who approved, on the operation itself (./approver.ts): the person, or
+      // the agent and the person it acted for, as the verifikat names them.
+      result_data: { ...resultData, [APPROVER_KEY]: approverRecord(opts.actor, userId, opts.approvalDoor) },
     })
     .eq('id', pendingOp.id)
 

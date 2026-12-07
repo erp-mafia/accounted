@@ -116,8 +116,10 @@ interface ClientKycDrawerProps {
   /** The client the drawer is open for, null while closed. */
   target: { companyId: string; name: string } | null
   onOpenChange: (open: boolean) => void
-  /** A new record was saved: the list shows it as the one in force. */
-  onSaved: (companyId: string, summary: KycSummary) => void
+  /** A new record was saved: the list shows it as the one in force. Absent where none can be made. */
+  onSaved?: (companyId: string, summary: KycSummary) => void
+  /** The footer's sentence when the caller may not make a new record; the viewer's by default. */
+  readOnlyNote?: string
 }
 
 type Load = { state: 'loading' } | { state: 'failed' } | { state: 'ready'; view: ClientKycView }
@@ -127,9 +129,10 @@ type Load = { state: 'loading' } | { state: 'failed' } | { state: 'ready'; view:
  * record in force (risk, PEP answer, purpose, identity check, the company's
  * beneficial owners as it assessed them, who and when), the earlier records
  * folded under it, and a new assessment, which supersedes the one in force.
- * A client without a record opens on the form.
+ * A client without a record opens on the form. Tidigare klienter opens it on
+ * a former client, read only.
  */
-export function ClientKycDrawer({ target, onOpenChange, onSaved }: ClientKycDrawerProps) {
+export function ClientKycDrawer({ target, onOpenChange, onSaved, readOnlyNote }: ClientKycDrawerProps) {
   const t = useTranslations('clients')
   const tCommon = useTranslations('common')
   const locale = useLocale() as ErrorLocale
@@ -188,7 +191,7 @@ export function ClientKycDrawer({ target, onOpenChange, onSaved }: ClientKycDraw
       setEditing(false)
       setForm(EMPTY_FORM)
       const current = body.data.records[0]
-      if (current) onSaved(target.companyId, { created_at: current.created_at, made_on: current.made_on, risk_level: current.risk_level, pep: current.pep })
+      if (current) onSaved?.(target.companyId, { created_at: current.created_at, made_on: current.made_on, risk_level: current.risk_level, pep: current.pep })
     } catch (error) {
       setSaveError(`${t('kyc_save_failed')} ${getErrorMessage(error, { locale })}`)
     } finally {
@@ -265,7 +268,7 @@ export function ClientKycDrawer({ target, onOpenChange, onSaved }: ClientKycDraw
             ) : view.can_write ? (
               <Button onClick={() => setEditing(true)}>{t('kyc_new')}</Button>
             ) : (
-              <DialogConsequence>{t('kyc_read_only')}</DialogConsequence>
+              <DialogConsequence>{readOnlyNote ?? t('kyc_read_only')}</DialogConsequence>
             )}
           </SlideOverFooter>
         )}

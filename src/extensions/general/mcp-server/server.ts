@@ -582,6 +582,7 @@ import {
 } from '@/lib/suppliers/match-supplier'
 import { assertNoPlaintextPersonnummer } from '@/lib/pending-operations/staging-pii-guard'
 import { pendingOperationTaskState, type TaskStateSource } from '@/lib/pending-operations/task-state'
+import { approvalOf, approvalUserId, approverAttribution, withoutApprover } from '@/lib/pending-operations/approver'
 import {
   checkTransactionClaims,
   openTransactionClaims,
@@ -859,7 +860,7 @@ import { createFormationTools } from './formation-tools'
 import { createPurchaseCategoryTools } from './purchase-category-tools'
 import { createFeedTools } from './feed-tools'
 import { OPEN_QUESTIONS_HOW, answerQuestionWithFact, briefingQuestion, createQuestionTools } from './question-tools'
-import { createOperationTools, toolOutputSchema } from './operation-tools'
+import { createOperationTools, toolInputSchema, toolOutputSchema } from './operation-tools'
 import { ALL_OPERATIONS, OPERATIONS } from '@/lib/operations/registry'
 import { transactionsAttachDocument } from '@/lib/operations/documents'
 import type { DoorRule } from '@/lib/permissions/doors'
@@ -927,6 +928,8 @@ import { commitPendingOperation } from '@/lib/pending-operations/commit'
 import { resolveUserEmail } from '@/lib/pending-operations/api-approval'
 import type { ApprovalDoor } from '@/lib/suggestion-log/approval-door'
 import { buildStagedInvoice, describeInvoiceBuildRefusal } from '@/lib/pending-operations/build-staged-invoice'
+import { resolveSelfBilledSaleDraft } from '@/lib/invoices/self-billed-sale'
+import { CreateSelfBilledInvoiceParamsSchema, selfBilledInvoiceFailure } from '@/lib/pending-operations/schemas/create-self-billed-invoice'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { getUserCompanies } from '@/lib/company/context'
 import { CURRENCIES, INVOICE_QR_MODES, SUPPLIER_INVOICE_REVERSE_CHARGE_KINDS } from '@/types'
@@ -1380,6 +1383,8 @@ const SUPPLIER_INVOICE_VOUCHER_REF_SCHEMA = {
 } as const
 // dry_run and idempotency_key: the staging arguments every write tool takes
 // (stagingOptions turns them into staging options).
+const SELF_BILLED_INVOICE_INPUT_SCHEMA = toolInputSchema(CreateSelfBilledInvoiceParamsSchema)
+
 const STAGING_ARGS_PROPERTIES = {
   dry_run: {
     type: 'boolean',
@@ -2687,6 +2692,8 @@ interface StageOptions {
    * IDEMPOTENCY_KEY_REUSE. Must itself be free of plaintext PII.
    */
   idempotencyParams?: Record<string, unknown>
+  /** Replay the stored proposal's reviewed fields, even when a new calculation differs. */
+  replayStoredPreview?: boolean
   /**
    * ISO yyyy-MM-dd date used to look up period_status before staging. When
    * provided, the response includes a `period_status` envelope so agents and
@@ -2695,9 +2702,10 @@ interface StageOptions {
    * the DB triggers remain the authoritative gate. When the operation posts
    * a verifikat on this date, list its type in
    * lib/pending-operations/period-lock.ts: the staged message and the
-   * approval queue then say when the date is locked.
+   * approval queue then say when the date is locked. Use false to skip the
+   * check when the dates are informational.
    */
-  dateForPeriodCheck?: string
+  dateForPeriodCheck?: string | false
   /**
    * Advisory compliance warning. Appended to the staged message and echoed as
    * preview.compliance_warning, which persists into preview_data so the
@@ -2917,7 +2925,9 @@ async function stagePendingOperation(
   // field so every date-bearing operation surfaces a period_status envelope
   // without each tool having to opt in. Failure is non-fatal: DB triggers
   // are the authoritative gate; a missing envelope just degrades preview UX.
-  const dateForPeriodCheck = options.dateForPeriodCheck ?? autoExtractDateForPeriodCheck(params)
+  const dateForPeriodCheck = options.dateForPeriodCheck === false
+    ? undefined
+    : options.dateForPeriodCheck ?? autoExtractDateForPeriodCheck(params)
   let periodLock: PeriodLockForDate | undefined
   if (dateForPeriodCheck) {
     try {
@@ -2985,6 +2995,10 @@ async function stagePendingOperation(
     if (cached) {
       const cachedBody = cached.body as Record<string, unknown>
       const cachedOpId = typeof cachedBody.operation_id === 'string' ? cachedBody.operation_id : undefined
+      const storedPreview = cachedBody.preview
+      const replayPreview = options.replayStoredPreview && storedPreview && typeof storedPreview === 'object'
+        ? storedPreview
+        : previewData
       return {
         ...cachedBody,
         idempotency_replay: true,
@@ -2994,7 +3008,7 @@ async function stagePendingOperation(
           ? `Replayed cached response for idempotency_key "${options.idempotencyKey}": already staged as pending_operation ${cachedOpId}. No new side-effects. ${buildApprovalGuidance(cachedOpId, riskLevel, actor.canApprove)}`
           : `Replayed cached response for idempotency_key "${options.idempotencyKey}". No new side-effects.`,
         ...(cachedOpId ? approveHint(cachedOpId, companyId, actor) : {}),
-        preview: periodStatus ? { ...previewData, period_status: periodStatus } : previewData,
+        preview: periodStatus ? { ...replayPreview, period_status: periodStatus } : replayPreview,
         ...(periodStatus ? { period_status: periodStatus } : {}),
       } as Awaited<ReturnType<typeof stagePendingOperation>>
     }
@@ -5949,7 +5963,8 @@ function partialCommitWarning(result: { status: string; data?: Record<string, un
 function settledApprovalOutcome(
   operation: Pick<PendingOperation, 'id' | 'status' | 'result_data'>,
 ): Record<string, unknown> | null {
-  const stored = operation.result_data ?? {}
+  // The stored outcome without the approver's id (lib/pending-operations/approver.ts).
+  const stored = withoutApprover(operation.result_data ?? {})
   const storedError = typeof stored.error === 'string' ? stored.error : typeof stored.reason === 'string' ? stored.reason : undefined
   switch (operation.status) {
     case 'committed':
@@ -11660,6 +11675,66 @@ export const tools: McpTool[] = [
         items,
         item_count: items.length,
       }
+    },
+  },
+
+  {
+    name: 'gnubok_create_self_billed_invoice',
+    title: 'Register a Received Self-Billed Invoice',
+    description: 'Stage a received self-billed invoice issued by your customer on your behalf. Use the customer’s invoice number and actual dates. Approval registers the sale and can post a voucher. There is no send step.',
+    keywords: ['självfaktura', 'självfakturering', 'mottagen självfaktura', 'self-billing'],
+    catalogVisibility: 'search',
+    inputSchema: {
+      ...SELF_BILLED_INVOICE_INPUT_SCHEMA,
+      properties: {
+        ...(SELF_BILLED_INVOICE_INPUT_SCHEMA.properties as Record<string, unknown>),
+        ...STAGING_ARGS_PROPERTIES,
+      },
+    },
+    outputSchema: STAGED_OPERATION_SCHEMA,
+    annotations: ANNOTATIONS_STAGED_WRITE,
+    async execute(args, companyId, userId, supabase, actor) {
+      const { dry_run, idempotency_key, ...raw } = args
+      const parsed = CreateSelfBilledInvoiceParamsSchema.safeParse(raw)
+      if (!parsed.success) {
+        throw fieldValidationError('Invalid self-billed invoice', zodFieldIssues(parsed.error, raw))
+      }
+
+      const input = parsed.data
+      const resolved = await resolveSelfBilledSaleDraft(supabase, companyId, input)
+      if (!resolved.ok) {
+        const { code, message } = selfBilledInvoiceFailure(resolved.failure)
+        throw codedRefusal(code, message)
+      }
+
+      const settings = await supabase.from('company_settings')
+        .select('accounting_method').eq('company_id', companyId).maybeSingle()
+      const postsOnApproval = requireAccountingMethod(settings) === 'accrual'
+      const { draft } = resolved
+      return stage({
+        supabase,
+        companyId,
+        userId,
+        type: 'create_self_billed_invoice',
+        title: stagedTitle('create_self_billed_invoice')`Registrera självfaktura ${input.external_invoice_number}: ${draft.customer.name} ${formatAmount(draft.total)} ${input.currency}`,
+        params: input,
+        preview: {
+          ...input,
+          customer_name: draft.customer.name,
+          items: draft.items,
+          subtotal: roundOre(draft.subtotal),
+          vat_amount: roundOre(draft.vatAmount),
+          total: draft.total,
+          total_sek: draft.totalSek ?? draft.total,
+          vat_treatment: draft.vatTreatment,
+          posts_on_approval: postsOnApproval,
+          ...(draft.exchangeRate === null ? {} : { exchange_rate: draft.exchangeRate }),
+        },
+        actor,
+        dateForPeriodCheck: postsOnApproval ? input.invoice_date : false,
+        replayStoredPreview: true,
+        ...stagingOptions({ dry_run, idempotency_key }),
+      })
     },
   },
 
@@ -30544,19 +30619,34 @@ export const tools: McpTool[] = [
       // pending-operations endpoints answer it (lib/pending-operations/
       // task-state.ts). proposed_by: who staged it, named with the person it
       // acted for ("Claude åt Jonas Ek", lib/attribution), which the approval
-      // widget prints; the person's user id itself stays out. Data only: the
-      // item schema is an open object, so tools/list does not grow.
+      // widget prints; the person's user id itself stays out. approved_by: who
+      // approved a committed one, named the same way (an agent's approval is
+      // the agent åt the person, lib/pending-operations/approver.ts), with the
+      // approver's id taken out of result_data. Data only: the item schema is
+      // an open object, so tools/list does not grow.
       const listedRows = (data ?? []) as Array<Record<string, unknown>>
-      const personNames = await resolvePersonNames(supabase, listedRows.map((row) => row.user_id as string | null))
-      const rows = listedRows.map(({ user_id: personId, ...row }): Record<string, unknown> => ({
-        ...row,
-        proposed_by: formatActorAttribution({
-          actorType: row.actor_type as string | null,
-          actorLabel: row.actor_label as string | null,
-          personName: typeof personId === 'string' ? personNames.get(personId) : null,
-        }),
-        task_state: pendingOperationTaskState(row as unknown as TaskStateSource),
-      }))
+      const approvals = new Map(listedRows.map((row) => [row, approvalOf(row.result_data)]))
+      const personNames = await resolvePersonNames(supabase, [
+        ...listedRows.map((row) => row.user_id as string | null),
+        ...[...approvals.values()].map(approvalUserId),
+      ])
+      const rows = listedRows.map((listed): Record<string, unknown> => {
+        const { user_id: personId, ...row } = listed
+        const approval = approvals.get(listed) ?? null
+        const approverId = approvalUserId(approval)
+        const approvedBy = approval ? approverAttribution(approval, approverId ? personNames.get(approverId) : null) : null
+        return {
+          ...row,
+          result_data: withoutApprover(row.result_data as Record<string, unknown> | null),
+          proposed_by: formatActorAttribution({
+            actorType: row.actor_type as string | null,
+            actorLabel: row.actor_label as string | null,
+            personName: typeof personId === 'string' ? personNames.get(personId) : null,
+          }),
+          ...(approvedBy ? { approved_by: approvedBy } : {}),
+          task_state: pendingOperationTaskState(row as unknown as TaskStateSource),
+        }
+      })
       const operations = acrossCompanies
         ? rows.map((row) => ({
             ...row,

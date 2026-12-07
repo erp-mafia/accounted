@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server'
 import { withCronContext } from '@/lib/api/with-cron-context'
+import { companyFeatureRollout } from '@/lib/company-features/rollout'
 import { createServiceClient } from '@/lib/supabase/server'
-import { huntCompany, resolveAllowlist } from '@/lib/receipt-hunt/hunt'
+import { huntCompany } from '@/lib/receipt-hunt/hunt'
 
 /**
  * GET /api/receipt-hunt/cron, daily 05:30 UTC.
@@ -15,12 +16,15 @@ import { huntCompany, resolveAllowlist } from '@/lib/receipt-hunt/hunt'
  * `attach_document_to_transaction` pending operation, and the document only
  * reaches a verifikat later, when the user books the transaction.
  *
- * Scoped to `RECEIPT_HUNT_COMPANY_IDS` while the feature is piloted. Unset
- * means the hunt runs for nobody, so a deploy cannot silently start staging
- * proposals in every company at once.
+ * Scoped to `RECEIPT_HUNT_COMPANY_IDS` while the feature is piloted, with
+ * the companies an enabled `receipt_hunt` row in company_features names
+ * (lib/company-features). Unset means the hunt runs for nobody, so a deploy
+ * cannot silently start staging proposals in every company at once; the list
+ * has no "every company" value.
  */
 export const GET = withCronContext('cron.receipt_hunt', async (_request, ctx) => {
-  const companyIds = resolveAllowlist(process.env.RECEIPT_HUNT_COMPANY_IDS)
+  const rollout = companyFeatureRollout('receipt_hunt')
+  const companyIds = rollout === 'all' ? [] : rollout
   if (companyIds.length === 0) {
     ctx.log.info('receipt hunt skipped: no companies allowlisted')
     return NextResponse.json({

@@ -136,7 +136,7 @@ describe('stripe payment links', () => {
     })
 
     it('creates a single-use link for the payable amount in öre on the connected account', async () => {
-      const { supabase, enqueue } = createQueuedMockSupabase()
+      const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
       enqueue({ data: ACTIVE_CONNECTION })
       const invoice = makeEligibleInvoice()
       // ROT/RUT: the customer pays the total less the deduction
@@ -169,6 +169,9 @@ describe('stripe payment links', () => {
         },
         { stripeAccount: 'acct_1', idempotencyKey: 'acc_inv_plink_inv-1_123456' },
       )
+      // With several Stripe accounts connected, links are made on the first one.
+      expect(findCalls('stripe_connections', 'order')).toEqual([['connected_at', { ascending: true }]])
+      expect(findCalls('stripe_connections', 'limit')).toEqual([[1]])
     })
 
     it('derives fresh idempotency keys when the payable amount changes', async () => {
@@ -271,7 +274,7 @@ describe('stripe payment links', () => {
   describe('deactivation', () => {
     it('deactivates via the connected account', async () => {
       const { supabase, enqueue } = createQueuedMockSupabase()
-      enqueue({ data: ACTIVE_CONNECTION })
+      enqueue({ data: [ACTIVE_CONNECTION] })
       const ok = await deactivatePaymentLink(
         supabase as unknown as SupabaseClient, 'company-1', 'plink_1',
       )
@@ -281,6 +284,42 @@ describe('stripe payment links', () => {
         { active: false },
         { stripeAccount: 'acct_1' },
       )
+    })
+
+    it('deactivates the link on the account that holds it when several are connected', async () => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: [ACTIVE_CONNECTION, { ...ACTIVE_CONNECTION, id: 'conn-2', stripe_account_id: 'acct_2' }] })
+      paymentLinksUpdate.mockRejectedValueOnce(Object.assign(new Error('No such payment link'), { code: 'resource_missing' }))
+      const ok = await deactivatePaymentLink(supabase as unknown as SupabaseClient, 'company-1', 'plink_1')
+      expect(ok).toBe(true)
+      expect(paymentLinksUpdate.mock.calls.map((call) => call[2])).toEqual([{ stripeAccount: 'acct_1' }, { stripeAccount: 'acct_2' }])
+    })
+
+    it('throws when no connected account deactivates the link, a failure other than "no such link" first', async () => {
+      const missing = Object.assign(new Error('No such payment link'), { code: 'resource_missing' })
+      const twoAccounts = [ACTIVE_CONNECTION, { ...ACTIVE_CONNECTION, id: 'conn-2', stripe_account_id: 'acct_2' }]
+      const first = createQueuedMockSupabase()
+      first.enqueue({ data: twoAccounts })
+      paymentLinksUpdate.mockRejectedValueOnce(missing).mockRejectedValueOnce(missing)
+      await expect(deactivatePaymentLink(first.supabase as unknown as SupabaseClient, 'company-1', 'plink_1')).rejects.toBe(missing)
+
+      paymentLinksUpdate.mockClear()
+      const second = createQueuedMockSupabase()
+      second.enqueue({ data: twoAccounts })
+      paymentLinksUpdate.mockRejectedValueOnce(new Error('rate limited')).mockRejectedValueOnce(missing)
+      await expect(deactivatePaymentLink(second.supabase as unknown as SupabaseClient, 'company-1', 'plink_1')).rejects.toThrow('rate limited')
+      expect(paymentLinksUpdate).toHaveBeenCalledTimes(2)
+    })
+
+    it('goes on past an account whose access was revoked to the account that holds the link', async () => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: [ACTIVE_CONNECTION, { ...ACTIVE_CONNECTION, id: 'conn-2', stripe_account_id: 'acct_2' }] })
+      paymentLinksUpdate.mockRejectedValueOnce(
+        Object.assign(new Error('The provided key does not have access to account'), { code: 'account_invalid' }),
+      )
+      const ok = await deactivatePaymentLink(supabase as unknown as SupabaseClient, 'company-1', 'plink_1')
+      expect(ok).toBe(true)
+      expect(paymentLinksUpdate.mock.calls.map((call) => call[2])).toEqual([{ stripeAccount: 'acct_1' }, { stripeAccount: 'acct_2' }])
     })
 
     it('invoice.paid handler is a no-op without a stripe link id', async () => {
@@ -294,7 +333,7 @@ describe('stripe payment links', () => {
 
     it('invoice.paid handler deactivates the link and swallows failures', async () => {
       const { supabase, enqueue } = createQueuedMockSupabase()
-      enqueue({ data: ACTIVE_CONNECTION })
+      enqueue({ data: [ACTIVE_CONNECTION] })
       paymentLinksUpdate.mockRejectedValue(new Error('gone'))
       await expect(
         handleInvoicePaid(
@@ -324,7 +363,7 @@ describe('stripe payment links', () => {
     it('credit_note.created handler deactivates the ORIGINAL invoice link', async () => {
       const { supabase, enqueue } = createQueuedMockSupabase()
       enqueue({ data: { id: 'inv-orig', stripe_payment_link_id: 'plink_9' } }) // original invoice
-      enqueue({ data: ACTIVE_CONNECTION })
+      enqueue({ data: [ACTIVE_CONNECTION] })
       await handleCreditNoteCreated(
         {
           creditNote: { credited_invoice_id: 'inv-orig' } as never,

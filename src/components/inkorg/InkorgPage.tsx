@@ -51,6 +51,7 @@ import { FetchWithAiButton } from './FetchWithAiButton'
 import { followCompanion } from './follow-companion'
 import { WORK_AREA_CLASS } from './frame'
 import { UploadButton, useInboxUpload } from './UploadButton'
+import { UnsavedArrivalsLine } from './UnsavedArrivalsLine'
 import { useAttachUnderlag } from './use-attach-underlag'
 import { PayInBankDialog, type PayInBankTarget } from './PayInBankDialog'
 import { useInkorgData } from './use-inkorg-data'
@@ -873,6 +874,9 @@ function InkorgPageInner({
         )}
 
         <div className="min-w-0">
+          {/* Mailed files that were not saved, and why: above every view, the inbox's own news. Kept
+              mounted under a review, so going back neither reads it again nor opens a closed list. */}
+          <UnsavedArrivalsLine className={cn('mb-4', focused && 'hidden')} onOpenItem={open} canOpenItem={(id) => queueIds.includes(id)} />
           {focused && focusId ? (
             <InkorgFocus
               ids={queueIds}

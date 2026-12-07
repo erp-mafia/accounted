@@ -71,6 +71,7 @@ import { fetchWithTimeout } from '@/lib/http/fetch-with-timeout'
 import { copyInboxAddress, type AddressCopyState } from '@/components/extensions/general/inbox-address-copy'
 import { useAssistantAvailable, useAssistantChatEnabled, useCapability, useCompanyOptional } from '@/contexts/CompanyContext'
 import { RemovedItemsLink } from '@/components/inkorg/RemovedItems'
+import { UnsavedArrivalsLine } from '@/components/inkorg/UnsavedArrivalsLine'
 import { useUndoRemoval } from '@/components/inkorg/use-undo-removal'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import { useBranding } from '@/lib/branding/brand-context'
@@ -1557,6 +1558,8 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
         </div>
       </header>
 
+      {/* Mailed files that were not saved, and why (the Inkorg page shows the same line). */}
+      <UnsavedArrivalsLine className="mx-4 mt-3" onOpenItem={(id) => void handleSelect(id)} />
       {routedToArkiv.length > 0 && (
         <div className="mx-4 mt-3">
           <AttnLine action={arkivSection ? { label: tArkiv('underlag_routed_open'), href: '/arkiv' } : undefined}>

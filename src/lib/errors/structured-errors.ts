@@ -2028,6 +2028,22 @@ const MATCH_SI: Record<string, StructuredErrorEntry> = {
 }
 
 const INVOICE: Record<string, StructuredErrorEntry> = {
+  SELF_BILLED_INVOICE_DUPLICATE: {
+    httpStatus: 409,
+    message_sv: 'En självfaktura med det fakturanumret finns redan för kunden.',
+    message_en: 'A self-billed invoice with that invoice number already exists for the customer.',
+  },
+  SELF_BILLED_INVOICE_REVIEW_CHANGED: {
+    httpStatus: 409,
+    message_sv: 'Beloppet i SEK eller bokföringsmetoden stämmer inte längre med förslaget. Lägg fram självfakturan på nytt för granskning.',
+    message_en: 'The SEK amount or accounting method no longer matches the proposal. Stage the self-billed invoice again for review.',
+  },
+  SELF_BILLED_INVOICE_FX_RATE_UNAVAILABLE: {
+    httpStatus: 502,
+    message_sv: 'Kunde inte hämta växelkursen för självfakturans fakturadatum. Försök igen senare.',
+    message_en: 'Could not retrieve the exchange rate for the self-billed invoice date. Try again later.',
+    retryable: true,
+  },
   INVOICE_CUSTOMER_NOT_FOUND: {
     httpStatus: 404,
     message_sv: 'Kunden kunde inte hittas.',
@@ -2753,7 +2769,7 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_en: 'Bookkeeping is locked for today\'s date; the credit note cannot be created.',
     remediation: {
       description:
-        'The credit note is dated today (Europe/Stockholm) and that date falls in a closed or locked period, on/before the company lock date, or in no fiscal period at all (details.reason: no_fiscal_period; create the fiscal year first). Unlock the period in the dashboard or wait for the next open period; the API cannot backdate or forward-date a credit note.',
+        'The credit note is dated today (Europe/Stockholm) and that date falls in a closed or locked period, or on/before the company lock date (details.reason). A day no fiscal year covers answers INVOICE_BOOK_NO_FISCAL_PERIOD instead. Unlock the period in the dashboard or wait for the next open period; the API cannot backdate or forward-date a credit note.',
     },
   },
   // accounted#45: a deferred-booking original that was never booked is booked
@@ -2907,7 +2923,7 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   INVOICE_UNCREDIT_NOT_REVERSIBLE: {
     httpStatus: 409,
     message_sv: 'Krediteringen kan inte ångras här. Skapa en ny faktura som kopia av originalet i stället.',
-    message_en: 'The credit cannot be undone here; details.reason says why (accrual_schedules, customer_loss or credit_note_state). Create a new invoice as a copy of the original instead.',
+    message_en: 'The credit cannot be undone here; details.reason says why (accrual_schedules, customer_loss, credit_note_state or self_billed_number_registered_again). Create a new invoice as a copy of the original instead.',
   },
   INVOICE_MARK_SENT_INVALID_STATUS: {
     httpStatus: 400,
@@ -2997,15 +3013,16 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_en:
       'This company books invoices in a separate step. Send or mark the draft as sent first, then book it.',
   },
-  // The Bokför step, and the issue of a draft (mark-sent, every send door),
-  // whose answer names the date (invoiceDatePeriodRefusal). details.invoiceDate.
+  // The Bokför step, and the issue of a draft (mark-sent, every send door)
+  // or a credit note (every credit door), whose answer names the date
+  // (invoice-date-period-refusal.ts). details.invoiceDate.
   INVOICE_BOOK_NO_FISCAL_PERIOD: {
     httpStatus: 400,
     message_sv: 'Inget öppet räkenskapsår täcker fakturadatumet. Skapa räkenskapsåret först.',
     message_en: 'No open fiscal period covers the invoice date. Create the fiscal year first.',
     remediation: {
       description:
-        'No fiscal year covers details.invoiceDate. Create it once the user has confirmed its dates (gnubok_create_fiscal_period, POST /fiscal-periods), then send the request again, on /api/v1 with a new Idempotency-Key. A draft can instead be given another invoice date (gnubok_update_invoice, PATCH /invoices/{id}).',
+        'No fiscal year covers details.invoiceDate. Create it once the user has confirmed its dates (gnubok_create_fiscal_period, POST /fiscal-periods), then send the request again, on /api/v1 with a new Idempotency-Key. A draft invoice can instead be given another invoice date (gnubok_update_invoice, PATCH /invoices/{id}); a credit note keeps the day it was made.',
       tool: 'gnubok_create_fiscal_period',
     },
   },
@@ -7428,6 +7445,19 @@ const DOCUMENT: Record<string, StructuredErrorEntry> = {
     httpStatus: 409,
     message_sv: 'Posten är redan kopplad till en leverantörsfaktura.',
     message_en: 'The inbox item is already linked to a supplier invoice.',
+  },
+  // The inbox's own proposal (lib/operations/inbox-supplier-invoice-proposal.ts)
+  // registers only an item still waiting for its first decision.
+  INBOX_PROPOSAL_ITEM_HANDLED: {
+    httpStatus: 409,
+    message_sv:
+      'Underlaget har redan hanterats på annat sätt: det är bokfört, kopplat till en banktransaktion eller flyttat till Arkiv. Förslaget registrerar därför ingen leverantörsfaktura. Avvisa förslaget.',
+    message_en:
+      'The document has already been handled another way: it is booked, linked to a bank transaction or moved to Arkiv, so the proposal registers no supplier invoice. Reject the proposal.',
+    remediation: {
+      description:
+        'Nothing was registered. details names what holds the item (journal_entry_id, matched_transaction_id, routed_to_arkiv). Reject the proposal; do not retry. To put an invoice booked already into the reskontra, register it from the item by hand.',
+    },
   },
   // Issue #2980: a credit note never becomes a payable of its own.
   INBOX_ITEM_IS_CREDIT_NOTE: {

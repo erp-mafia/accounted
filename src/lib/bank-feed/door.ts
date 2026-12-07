@@ -16,7 +16,9 @@
  *      a Stripe subscription, including a card entered during the trial, or
  *      an operator grant. The seeded 30-day trial counts only when
  *      OPENPAYMENTS_READING_TRIALS=true; the cron stops reading once the
- *      trial grant has expired.
+ *      trial grant has expired. An enabled `open_payments_reading` row in
+ *      company_features (lib/company-features) admits a company the way a
+ *      place on the list does.
  *      Read on every call so a redeploy with a new value needs no restart.
  *
  * Polling, syncing on the cron and disconnecting a connection that already
@@ -25,6 +27,7 @@
  * getBankFeedConnect() directly.
  */
 
+import { companyFeatureInTable, companyFeatureOn, envCompanyRollout } from '@/lib/company-features/rollout'
 import { hasCapability, type CapabilityGrantOptions } from '@/lib/entitlements/has-capability'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import type { OperationContext } from '@/lib/operations/types'
@@ -40,18 +43,13 @@ export type BankFeedDoor =
   | { ok: true; connect: BankFeedConnect }
   | { ok: false; reason: BankFeedUnavailableReason }
 
-/** The pilot switch, parsed: null = off, 'all' = every company on a paid plan, or the listed company ids. */
+/** The pilot switch, parsed: null = off, 'all' = every company on a paid plan, or the listed company ids (lowercased). */
 export type BankFeedPilot = null | 'all' | ReadonlySet<string>
 
 export function bankFeedPilot(env: BankFeedEnv = process.env): BankFeedPilot {
-  const raw = env.OPENPAYMENTS_READING_COMPANY_IDS?.trim()
-  if (!raw) return null
-  if (raw === '*') return 'all'
-  const ids = raw
-    .split(',')
-    .map((v) => v.trim())
-    .filter(Boolean)
-  return ids.length ? new Set(ids) : null
+  const rollout = envCompanyRollout('open_payments_reading', env)
+  if (rollout === 'all') return 'all'
+  return rollout.length ? new Set(rollout) : null
 }
 
 /** Paid grants only: the seeded trial left out. */
@@ -71,14 +69,13 @@ export function startingGrants(env: BankFeedEnv = process.env): CapabilityGrantO
 export async function openBankFeedDoor(ctx: Pick<OperationContext, 'supabase' | 'companyId'>): Promise<BankFeedDoor> {
   const connect = getBankFeedConnect()
   if (!connect) return { ok: false, reason: 'no_connector' }
+  if (companyFeatureInTable('open_payments_reading', ctx.companyId)) return { ok: true, connect }
   const pilot = bankFeedPilot()
   if (!pilot) return { ok: false, reason: 'not_in_pilot' }
-  if (pilot !== 'all') return pilot.has(ctx.companyId) ? { ok: true, connect } : { ok: false, reason: 'not_in_pilot' }
+  if (pilot !== 'all') return pilot.has(ctx.companyId.toLowerCase()) ? { ok: true, connect } : { ok: false, reason: 'not_in_pilot' }
   if (await hasCapability(ctx.supabase, ctx.companyId, CAPABILITY.bank_sync, startingGrants())) return { ok: true, connect }
   return { ok: false, reason: 'subscription' }
 }
-
-export const UNCOVERED_PILOT_ENV = 'OPENPAYMENTS_UNCOVERED_PILOT_COMPANY_IDS'
 
 /**
  * Whether a company may connect a bank the coverage list holds back
@@ -87,14 +84,12 @@ export const UNCOVERED_PILOT_ENV = 'OPENPAYMENTS_UNCOVERED_PILOT_COMPANY_IDS'
  * when unset. A fix at such a bank is proven with a company that has nothing
  * to lose before the bank comes off the list for everyone (Svea's consent,
  * 2026-10-26: the one company whose Svea feed is already gone).
+ * The list has no "every company" value; an enabled
+ * `open_payments_uncovered_banks` row in company_features
+ * (lib/company-features) admits the company too.
  */
 export function reachesUncoveredBanks(companyId: string, env: BankFeedEnv = process.env): boolean {
-  const raw = env[UNCOVERED_PILOT_ENV]?.trim()
-  if (!raw) return false
-  return raw
-    .split(',')
-    .map((v) => v.trim())
-    .includes(companyId)
+  return companyFeatureOn('open_payments_uncovered_banks', companyId, env)
 }
 
 /**
@@ -106,8 +101,9 @@ export function reachesUncoveredBanks(companyId: string, env: BankFeedEnv = proc
  * is left.
  */
 export function bankFeedPilotAdmits(companyId: string, env: BankFeedEnv = process.env): 'yes' | 'no' | 'with_capability' {
+  if (companyFeatureInTable('open_payments_reading', companyId)) return 'yes'
   const pilot = bankFeedPilot(env)
   if (!pilot) return 'no'
   if (pilot === 'all') return 'with_capability'
-  return pilot.has(companyId) ? 'yes' : 'no'
+  return pilot.has(companyId.toLowerCase()) ? 'yes' : 'no'
 }

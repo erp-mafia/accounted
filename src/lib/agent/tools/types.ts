@@ -5,9 +5,10 @@ import type { AgentReasonArg } from '@/lib/pending-operations/agent-reason'
 // ActorContext type uses (extensions/general/mcp-server/server.ts:70) so a
 // registered handler receives the same actor object regardless of which
 // caller wired it. The chat agent always passes `type: 'agent_chat'` with
-// the conversation id as `id`.
+// the conversation id as `id`; the inbox's ready proposals stage as
+// `type: 'system'` (lib/pending-operations/inbox-proposal-actor.ts).
 export interface AgentActorContext {
-  type: 'user' | 'api_key' | 'mcp_oauth' | 'cron' | 'agent_chat'
+  type: 'user' | 'api_key' | 'mcp_oauth' | 'cron' | 'agent_chat' | 'system'
   id?: string
   label?: string
 }

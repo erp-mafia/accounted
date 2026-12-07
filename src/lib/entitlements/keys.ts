@@ -137,6 +137,19 @@ export const TRIAL_CAPABILITIES: readonly CapabilityKey[] = PAID_CAPABILITIES.fi
 )
 
 /**
+ * What a byrå account is set up with (create_byra_account, migration
+ * 20261207181500): every paid capability plus the own sending domain, as
+ * open-ended manual grants on the byrå team, which cover every client
+ * company in it. multi_user is in the list but written by the team insert
+ * itself (trg_seed_byra_team_multi_user). The ARRAY in create_byra_account()
+ * must match this list; tests/pg/create-byra-account.pg.test.ts pins it.
+ */
+export const BYRA_ACCOUNT_CAPABILITIES: readonly CapabilityKey[] = [
+  ...PAID_CAPABILITIES,
+  CAPABILITY.custom_sender_domain,
+] as const
+
+/**
  * Capabilities that a SELF-HOSTED instance cannot provide on its own because
  * they run on services Accounted operates (the PSD2/AISP bank connection,
  * the Skatteverket API client, the TIC lookup contract, the migration

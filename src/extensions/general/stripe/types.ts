@@ -44,20 +44,26 @@ export interface StripeConnection {
   updated_at: string
 }
 
+/** One connection as GET /api/extensions/ext/stripe/status lists it. */
+export type StripeConnectionStatus = Pick<
+  StripeConnection,
+  | 'id'
+  | 'status'
+  | 'stripe_account_id'
+  | 'livemode'
+  | 'display_name'
+  | 'error_message'
+  | 'connected_at'
+  | 'last_event_created_at'
+  | 'transaction_sync_enabled'
+  | 'last_balance_txn_synced_at'
+>
+
 /** Status payload returned by GET /api/extensions/ext/stripe/status. */
 export interface StripeStatusResponse {
   configured: boolean
-  connection: Pick<
-    StripeConnection,
-    | 'id'
-    | 'status'
-    | 'stripe_account_id'
-    | 'livemode'
-    | 'display_name'
-    | 'error_message'
-    | 'connected_at'
-    | 'last_event_created_at'
-    | 'transaction_sync_enabled'
-    | 'last_balance_txn_synced_at'
-  > | null
+  /** First entry of `connections`; kept for the single-account shape. */
+  connection: StripeConnectionStatus | null
+  /** Each Stripe account's current connection (or the last disconnected one). */
+  connections: StripeConnectionStatus[]
 }

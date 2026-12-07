@@ -22,11 +22,18 @@ import { redactRequestPath, redactedError } from '@/lib/observability/redact'
  * lazy-init-reach).
  *
  * Node.js runtime only: the edge build of this file never sees lib/init.
+ *
+ * It also reads the per-company feature switches (company_features) once,
+ * waiting at most a second, and hands the switches their background refresh
+ * (lib/company-features/load.ts): the first request already sees a feature an
+ * operator switched on in the table.
  */
 export async function register() {
   if (process.env.NEXT_RUNTIME === 'nodejs') {
     const { registerInitLoader } = await import('@/lib/initialized')
     registerInitLoader(() => import('@/lib/init').then((m) => m.ensureInitialized()))
+    const { startCompanyFeatures } = await import('@/lib/company-features/load')
+    await startCompanyFeatures()
   }
 }
 

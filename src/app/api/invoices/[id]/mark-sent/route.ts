@@ -223,9 +223,12 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     recordDelivery: true,
   })
   if (!issued.ok) {
+    // A credit-note date no fiscal year covers names the date and the year
+    // to create (invoice-date-period-refusal.ts).
     return errorResponseFromCode(issued.code, log, {
       requestId,
       ...(issued.details ? { details: issued.details } : {}),
+      ...(issued.messageSv ? { messageSv: issued.messageSv, messageEn: issued.messageEn } : {}),
     })
   }
   const { journalEntryId, partialFailures, originalJournalEntryId } = issued

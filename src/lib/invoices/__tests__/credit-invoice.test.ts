@@ -46,10 +46,10 @@ vi.mock('@/lib/collections/forward-hook', () => ({
   scheduleCollectionForwardDrain: vi.fn(),
 }))
 
-import { creditInvoice, creditNoteRefusal } from '../credit-invoice'
+import { creditInvoice, creditNoteRefusal, issueCreditNoteDraft } from '../credit-invoice'
 import { buildCreditNoteFields } from '../build-credit-note'
 import { buildCreditNoteItem } from '../build-credit-note-item'
-import type { Invoice, InvoiceItem } from '@/types'
+import type { CompanySettings, CreditNote, Invoice, InvoiceItem } from '@/types'
 
 const log: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: () => log }
 
@@ -375,7 +375,6 @@ describe('creditInvoice', () => {
   it.each([
     [{ locked: true, reason: 'period_locked_at_set', fiscal_period_id: 'fp-locked' }, 'period_locked_at_set'],
     [{ locked: true, reason: 'period_is_closed', fiscal_period_id: 'fp-closed' }, 'period_is_closed'],
-    [{ locked: false, reason: 'no_fiscal_period' }, 'no_fiscal_period'],
   ])('refuses before any write when today cannot take the verifikat (%o)', async (verdict, reason) => {
     mocks.checkPeriodLock.mockResolvedValue(verdict)
     const { supabase, calls } = setup()
@@ -385,6 +384,36 @@ describe('creditInvoice', () => {
     expect(result).toMatchObject({ ok: false, code: 'INVOICE_CREDIT_PERIOD_LOCKED', details: { reason } })
     expect(calls.filter((c) => c.method === 'insert' || c.method === 'update')).toEqual([])
     expect(mocks.createJournalEntry).not.toHaveBeenCalled()
+  })
+
+  // No fiscal year for today is no lock: it answered INVOICE_CREDIT_PERIOD_LOCKED
+  // ("Bokföringen är låst för dagens datum"). It is answered as every issue
+  // door answers a date no fiscal year covers, with the date and the year to
+  // create (a credit note is dated today, so another date is no way on).
+  it('refuses a day no fiscal year covers with INVOICE_BOOK_NO_FISCAL_PERIOD, naming the date, before any write', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2027-01-07T09:00:00Z'))
+    try {
+      mocks.checkPeriodLock.mockResolvedValue({ locked: false, reason: 'no_fiscal_period' })
+      const { supabase, calls } = setup()
+
+      const result = await creditInvoice(ctx(supabase), ORIGINAL_ID, {})
+
+      expect(result).toEqual({
+        ok: false,
+        code: 'INVOICE_BOOK_NO_FISCAL_PERIOD',
+        details: { invoiceDate: '2027-01-07' },
+        messageSv:
+          'Det finns inget räkenskapsår som täcker fakturadatumet 2027-01-07. Skapa räkenskapsåret under Inställningar → Bokföring → Räkenskapsår och försök igen.',
+        messageEn:
+          'No fiscal year covers the invoice date 2027-01-07. Create the fiscal year under Settings → Bookkeeping → Fiscal years and try again.',
+      })
+      expect(mocks.checkPeriodLock).toHaveBeenCalledWith(expect.anything(), COMPANY_ID, '2027-01-07')
+      expect(calls.filter((c) => c.method === 'insert' || c.method === 'update')).toEqual([])
+      expect(mocks.createJournalEntry).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('keeps the draft and leaves the original untouched when the verifikat is refused', async () => {
@@ -706,5 +735,98 @@ describe('creditInvoice: a deferred original that was never booked', () => {
     expect(result).not.toHaveProperty('originalJournalEntryId')
     expect(mocks.createJournalEntry).toHaveBeenCalledOnce()
     expect((mocks.createJournalEntry.mock.calls[0][3] as EntryInput).source_type).toBe('credit_note')
+  })
+})
+
+// The issue step behind the dashboard's Markera som skickad: a credit-note
+// draft is made on the day it is credited, with no check of that day's year,
+// so the issue is where a missing year shows. It answered 500
+// INVOICE_CREDIT_ISSUE_INCOMPLETE ("Försök igen"), which could not help.
+describe('issueCreditNoteDraft on a date no open fiscal year covers', () => {
+  const issue = (supabase: unknown, invoiceDate: string) =>
+    issueCreditNoteDraft({
+      supabase: supabase as never,
+      companyId: COMPANY_ID,
+      userId: USER_ID,
+      creditNote: draftOf(ORIGINAL, { invoice_date: invoiceDate, due_date: invoiceDate }) as unknown as CreditNote,
+      settings: SETTINGS as unknown as CompanySettings,
+      log,
+      recordDelivery: true,
+    })
+
+  const issueSupabase = () =>
+    createTableMockSupabase({
+      invoices: [
+        { data: ORIGINAL }, // the original's booked-ness
+        { data: [{ id: CREDIT_ID }] }, // compare-and-set to sent
+        { data: [{ id: CREDIT_ID }] }, // restored to draft
+      ],
+      journal_entries: { data: null },
+    })
+
+  it('answers INVOICE_BOOK_NO_FISCAL_PERIOD naming the date, and puts the draft back', async () => {
+    mocks.findFiscalPeriod.mockResolvedValue(null)
+    mocks.checkPeriodLock.mockResolvedValue({ locked: false, reason: 'no_fiscal_period' })
+    const { supabase, calls } = issueSupabase()
+
+    const result = await issue(supabase, '2027-01-07')
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'INVOICE_BOOK_NO_FISCAL_PERIOD',
+      details: { invoiceDate: '2027-01-07' },
+      messageSv:
+        'Det finns inget räkenskapsår som täcker fakturadatumet 2027-01-07. Skapa räkenskapsåret under Inställningar → Bokföring → Räkenskapsår och försök igen.',
+      messageEn:
+        'No fiscal year covers the invoice date 2027-01-07. Create the fiscal year under Settings → Bookkeeping → Fiscal years and try again.',
+      journalEntryId: null,
+    })
+    expect(mocks.checkPeriodLock).toHaveBeenCalledWith(expect.anything(), COMPANY_ID, '2027-01-07')
+    const updates = calls.filter((c) => c.table === 'invoices' && c.method === 'update').map((c) => c.args[0])
+    expect(updates).toEqual([{ status: 'sent' }, { status: 'draft' }])
+    expect(mocks.createJournalEntry).not.toHaveBeenCalled()
+    expect(mocks.uploadDocument).not.toHaveBeenCalled()
+    expect(mocks.recordManualInvoiceDelivery).not.toHaveBeenCalled()
+  })
+
+  it('answers PERIOD_LOCKED for a date in a closed year, and puts the draft back', async () => {
+    mocks.findFiscalPeriod.mockResolvedValue(null)
+    mocks.checkPeriodLock.mockResolvedValue({ locked: true, reason: 'period_is_closed', fiscal_period_id: 'fp-2025' })
+    const { supabase, calls } = issueSupabase()
+
+    const result = await issue(supabase, '2025-12-30')
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'PERIOD_LOCKED',
+      details: { reason: 'period_is_closed', fiscal_period_id: 'fp-2025', invoice_date: '2025-12-30' },
+    })
+    expect(result).not.toHaveProperty('messageSv')
+    const updates = calls.filter((c) => c.table === 'invoices' && c.method === 'update').map((c) => c.args[0])
+    expect(updates).toEqual([{ status: 'sent' }, { status: 'draft' }])
+  })
+
+  // The date is the person's to fix only on a draft: a credit note the
+  // restore did not put back keeps the server's failure, as an invoice does.
+  it('keeps INVOICE_CREDIT_ISSUE_INCOMPLETE when the draft could not be put back', async () => {
+    mocks.findFiscalPeriod.mockResolvedValue(null)
+    mocks.checkPeriodLock.mockResolvedValue({ locked: false, reason: 'no_fiscal_period' })
+    const { supabase } = createTableMockSupabase({
+      invoices: [
+        { data: ORIGINAL }, // the original's booked-ness
+        { data: [{ id: CREDIT_ID }] }, // compare-and-set to sent
+        { data: null, error: { message: 'connection reset' } }, // the restore to draft fails
+      ],
+      journal_entries: { data: null },
+    })
+
+    const result = await issue(supabase, '2027-01-07')
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'INVOICE_CREDIT_ISSUE_INCOMPLETE',
+      details: { failure_steps: ['journal_entry'] },
+    })
+    expect(result).not.toHaveProperty('messageSv')
   })
 })

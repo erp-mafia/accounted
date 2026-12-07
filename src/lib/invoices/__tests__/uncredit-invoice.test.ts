@@ -68,6 +68,7 @@ interface Setup {
   forwarded?: boolean
   schedules?: boolean
   decisions?: boolean
+  selfBilledSiblings?: Record<string, unknown>[]
 }
 
 /** The invoices table read by shape: the original by id, its credit notes, and the two writes. */
@@ -79,6 +80,9 @@ function setup(opts: Setup = {}) {
       const payload = update.args[0] as Record<string, unknown>
       if (payload.status === 'cancelled') return { data: [{ id: CREDIT_ID }] }
       return { data: [{ ...original, ...payload }] }
+    }
+    if (chain.some((c) => c.method === 'eq' && c.args[0] === 'is_self_billed')) {
+      return { data: opts.selfBilledSiblings ?? [] }
     }
     if (chain.some((c) => c.method === 'eq' && c.args[0] === 'credited_invoice_id')) {
       return { data: opts.creditNotes ?? [CREDIT_NOTE] }
@@ -320,6 +324,28 @@ describe('uncreditInvoice', () => {
       expect(result).toMatchObject({ ok: false, code: 'INVOICE_UNCREDIT_NOT_REVERSIBLE', details: { reason } })
     }
     expect(mocks.reverseJournalEntry).not.toHaveBeenCalled()
+  })
+
+  it('refuses a self-billed original whose number was registered again, before anything is written, dry run too', async () => {
+    const selfBilled = { ...ORIGINAL, invoice_number: null, is_self_billed: true, external_invoice_number: 'SF-1', customer_id: 'customer-1' }
+    for (const dryRun of [false, true]) {
+      const { supabase, payloads } = setup({ original: selfBilled, selfBilledSiblings: [{ id: 'again-1', external_invoice_number: ' SF-1 ' }] })
+      const result = await uncreditInvoice(ctx(supabase), ORIGINAL_ID, {}, { dryRun })
+      expect(result).toMatchObject({
+        ok: false,
+        code: 'INVOICE_UNCREDIT_NOT_REVERSIBLE',
+        details: { reason: 'self_billed_number_registered_again', registered_invoice_id: 'again-1' },
+      })
+      expect(invoiceUpdates(payloads)).toEqual([])
+    }
+    expect(mocks.reverseJournalEntry).not.toHaveBeenCalled()
+  })
+
+  it('undoes the credit of a self-billed original whose number is not registered again', async () => {
+    const selfBilled = { ...ORIGINAL, invoice_number: null, is_self_billed: true, external_invoice_number: 'SF-1', customer_id: 'customer-1' }
+    const { supabase } = setup({ original: selfBilled, selfBilledSiblings: [{ id: 'other-1', external_invoice_number: 'SF-2' }] })
+    const result = await uncreditInvoice(ctx(supabase), ORIGINAL_ID)
+    expect(result).toMatchObject({ ok: true, data: { changed: true, reversal_entry_id: 'je-storno' } })
   })
 
   it('refuses an original whose credit is not one issued credit note', async () => {

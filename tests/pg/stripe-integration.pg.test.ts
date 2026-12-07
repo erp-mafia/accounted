@@ -108,21 +108,8 @@ describe('stripe_connections RLS', () => {
     })
   })
 
-  it('only one ACTIVE connection per company is allowed', async () => {
-    const { userId, companyId } = await seedCompany()
-    await getPool().query(
-      `INSERT INTO public.stripe_connections (company_id, user_id, status, stripe_account_id)
-       VALUES ($1, $2, 'active', 'acct_pg_one')`,
-      [companyId, userId],
-    )
-    await expect(
-      getPool().query(
-        `INSERT INTO public.stripe_connections (company_id, user_id, status, stripe_account_id)
-         VALUES ($1, $2, 'active', 'acct_pg_two')`,
-        [companyId, userId],
-      ),
-    ).rejects.toMatchObject({ code: '23505' }) // unique_violation
-  })
+  // Several ACTIVE connections per company, one per Stripe account
+  // (20261207190000): tests/pg/stripe-several-accounts.pg.test.ts.
 })
 
 describe('stripe event/payout ledgers: member-read, service-write', () => {

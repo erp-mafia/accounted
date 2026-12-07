@@ -87,6 +87,7 @@ const INDEX: Partial<Record<CoreEventType, readonly string[]>> = {
   'signing.declined': ['event-log', 'webhooks'],
   'signing.requested': ['event-log'],
   'signing.signer_signed': ['event-log', 'webhooks'],
+  'stripe.connected': ['ext:stripe'],
   'supplier.created': ['event-log', 'webhooks'],
   'supplier_invoice.approved': ['supplier-invoice-retro-match', 'event-log', 'webhooks'],
   'supplier_invoice.confirmed': ['event-log'],

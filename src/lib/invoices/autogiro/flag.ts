@@ -7,17 +7,16 @@
  * everyone); unset means nobody, so a deploy never turns it on for anyone.
  * What a company already holds (its mandates, its debits, the reports on
  * them) stays readable whatever the flag says; the flag gates starting.
+ * An enabled `autogiro` row in company_features (lib/company-features) opens
+ * it for that company too.
  */
+import { companyFeatureOn, companyFeatureRollout } from '@/lib/company-features/rollout'
+
 export function autogiroRollout(): 'all' | string[] {
-  const raw = process.env.AUTOGIRO_COMPANY_IDS?.trim()
-  if (!raw) return []
-  if (raw === '*') return 'all'
-  return [...new Set(raw.split(',').map((s) => s.trim()).filter(Boolean))]
+  return companyFeatureRollout('autogiro')
 }
 
 /** Whether this company can set up Autogiro and write files for Bankgirot. */
 export function isAutogiroEnabled(companyId: string | null | undefined): boolean {
-  if (!companyId) return false
-  const rollout = autogiroRollout()
-  return rollout === 'all' || rollout.includes(companyId)
+  return companyFeatureOn('autogiro', companyId)
 }

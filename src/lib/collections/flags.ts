@@ -8,6 +8,7 @@ import {
   type CollectionsOperation,
   type DeliveryOperation,
 } from '@accounted/connect-contract'
+import { companyFeatureInTable, envCompanyRollout } from '@/lib/company-features/rollout'
 import { COLLECTIONS_DISABLED, COLLECTIONS_NOT_ACTIVE } from './errors'
 import type { CollectionsRoute } from './port'
 
@@ -46,7 +47,12 @@ import type { CollectionsRoute } from './port'
 export interface CollectionsEnv {
   /** COLLECTIONS_ENABLED: the installation kill switch for start work. Unset = off. */
   enabled: boolean
-  /** COLLECTIONS_PILOT_COMPANIES: comma-separated company ids, or `*` for every company. Unset = nobody. */
+  /**
+   * COLLECTIONS_PILOT_COMPANIES: comma-separated company ids (lowercased), or
+   * `*` for every company. Unset = nobody. An enabled `collections_pilot` row
+   * in company_features (lib/company-features) puts a company on it too
+   * (isPilotCompany).
+   */
   pilot: '*' | ReadonlySet<string>
   /** COLLECTIONS_LADDER_ENABLED: the daily batch and its settings. Unset = off. */
   ladderEnabled: boolean
@@ -62,16 +68,8 @@ function flagOn(value: string | undefined): boolean {
 }
 
 export function readCollectionsEnv(env: Record<string, string | undefined> = process.env): CollectionsEnv {
-  const rawPilot = env.COLLECTIONS_PILOT_COMPANIES?.trim() ?? ''
-  const pilot: CollectionsEnv['pilot'] =
-    rawPilot === '*'
-      ? '*'
-      : new Set(
-          rawPilot
-            .split(',')
-            .map((id) => id.trim())
-            .filter(Boolean),
-        )
+  const rollout = envCompanyRollout('collections_pilot', env)
+  const pilot: CollectionsEnv['pilot'] = rollout === 'all' ? '*' : new Set(rollout)
   return {
     enabled: flagOn(env.COLLECTIONS_ENABLED),
     pilot,
@@ -82,7 +80,7 @@ export function readCollectionsEnv(env: Record<string, string | undefined> = pro
 }
 
 export function isPilotCompany(env: CollectionsEnv, companyId: string): boolean {
-  return env.pilot === '*' || env.pilot.has(companyId)
+  return env.pilot === '*' || env.pilot.has(companyId.toLowerCase()) || companyFeatureInTable('collections_pilot', companyId)
 }
 
 /** The kill switch and the pilot list: may this company start new work at all? */

@@ -1,0 +1,323 @@
+import { describe, expect, it } from 'vitest'
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { createTableMockSupabase } from '@/tests/helpers'
+
+import { readUnsavedArrivals } from '../unsaved-arrivals'
+
+const COMPANY = 'company-1'
+const client = (supabase: unknown) => supabase as SupabaseClient
+
+type Call = { method: string; args: unknown[] }
+const eventTypeOf = (calls: Call[]) => calls.find((c) => c.method === 'eq' && c.args[0] === 'event_type')?.args[1]
+
+/** One InboundMailReceived row as processing_history holds it. */
+function mailEvent(eventId: string, emailId: string, occurredAt: string, payload: Record<string, unknown>) {
+  return {
+    event_id: eventId,
+    correlation_id: emailId,
+    occurred_at: occurredAt,
+    payload: { inbox_id: 'inbox-1', tags: [], outcome: 'attachments', attachment_count: 1, inbox_item_id: null, attachments: [], ...payload },
+  }
+}
+
+/** processing_history answered per event type: the mails (newest first, as the history reads them) and the cap's drops. */
+function history(mails: unknown[], truncated: unknown[] = []) {
+  return (calls: Call[]) => ({ data: eventTypeOf(calls) === 'AttachmentsTruncated' ? truncated : mails })
+}
+
+function item(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'item-earlier',
+    document_id: 'doc-earlier',
+    resend_email_id: 'email-old',
+    status: 'received',
+    matched_transaction_id: null,
+    created_supplier_invoice_id: null,
+    created_journal_entry_id: null,
+    routed_to_arkiv_at: null,
+    ...overrides,
+  }
+}
+
+const arrival = (emailId: string, attachments: Array<{ id: string; filename: string }>) => ({
+  source_ref: emailId,
+  source_meta: { message_id: '<m@x>', attachments: attachments.map((a) => ({ ...a, content_type: 'application/pdf', size: 1000 })) },
+})
+
+describe('readUnsavedArrivals', () => {
+  it('names a mailed file the company already had, with the verifikat that books the earlier copy', async () => {
+    const { supabase, findCalls } = createTableMockSupabase({
+      processing_history: history([
+        mailEvent('ev-1', 'email-1', '2026-12-05T14:32:07.123456+00:00', {
+          attachments: [{ id: 'att-1', outcome: 'duplicate', inbox_item_id: 'item-earlier', reason: 'duplicate_content' }],
+        }),
+      ]),
+      invoice_inbox_items: { data: [item()] },
+      document_attachments: { data: [{ id: 'doc-earlier', file_name: 'skannad-1.pdf', journal_entry_id: 'je-158' }] },
+      journal_entries: { data: [{ id: 'je-158', voucher_series: 'A', voucher_number: 158, status: 'posted' }] },
+      arrivals: { data: [arrival('email-1', [{ id: 'att-1', filename: 'Faktura 4412.pdf' }])] },
+    })
+
+    const result = await readUnsavedArrivals(client(supabase), COMPANY)
+
+    expect(result.count).toBe(1)
+    expect(result.newest_at).toBe('2026-12-05T14:32:07.123456+00:00')
+    expect(result.arrivals).toEqual([
+      {
+        key: 'ev-1:0',
+        email_id: 'email-1',
+        occurred_at: '2026-12-05T14:32:07.123456+00:00',
+        reason: 'already_had',
+        count: 1,
+        // As the mail named it, not as the earlier copy was named.
+        file_names: ['Faktura 4412.pdf'],
+        earlier: {
+          inbox_item_id: 'item-earlier',
+          state: 'booked',
+          document_id: 'doc-earlier',
+          journal_entry_id: 'je-158',
+          voucher: 'A158',
+          supplier_invoice_id: null,
+        },
+      },
+    ])
+    // Every read is the company's own.
+    for (const table of ['processing_history', 'invoice_inbox_items', 'document_attachments', 'journal_entries', 'arrivals']) {
+      expect(findCalls(table, 'eq')).toContainEqual(['company_id', COMPANY])
+    }
+    expect(findCalls('arrivals', 'eq')).toContainEqual(['source', 'intake_email'])
+    expect(findCalls('arrivals', 'in')).toEqual([['source_ref', ['email-1']]])
+  })
+
+  it('says where an earlier copy that books nothing yet is: in the inbox, in Arkiv, or a supplier invoice', async () => {
+    const { supabase } = createTableMockSupabase({
+      processing_history: history([
+        mailEvent('ev-1', 'email-1', '2026-12-05T10:00:00+00:00', {
+          attachment_count: 3,
+          attachments: [
+            { id: 'att-a', outcome: 'duplicate', inbox_item_id: 'item-inbox', reason: 'duplicate_content' },
+            { id: 'att-b', outcome: 'duplicate', inbox_item_id: 'item-arkiv', reason: 'duplicate_content' },
+            { id: 'att-c', outcome: 'duplicate', inbox_item_id: 'item-si', reason: 'duplicate_content' },
+          ],
+        }),
+      ]),
+      invoice_inbox_items: {
+        data: [
+          item({ id: 'item-inbox', document_id: 'doc-a' }),
+          item({ id: 'item-arkiv', document_id: 'doc-b', routed_to_arkiv_at: '2026-11-02T09:00:00Z' }),
+          item({ id: 'item-si', document_id: 'doc-c', created_supplier_invoice_id: 'si-9' }),
+        ],
+      },
+      document_attachments: {
+        data: [
+          { id: 'doc-a', file_name: 'a.pdf', journal_entry_id: null },
+          { id: 'doc-b', file_name: 'b.pdf', journal_entry_id: null },
+          { id: 'doc-c', file_name: 'c.pdf', journal_entry_id: null },
+        ],
+      },
+      arrivals: { data: [] },
+    })
+
+    const { arrivals } = await readUnsavedArrivals(client(supabase), COMPANY)
+
+    expect(arrivals.map((a) => [a.file_names, a.earlier?.state, a.earlier?.supplier_invoice_id, a.earlier?.voucher])).toEqual([
+      // No arrival record: the earlier copy's document names the file.
+      [['a.pdf'], 'inbox', null, null],
+      [['b.pdf'], 'arkiv', null, null],
+      // A supplier invoice booked with deferred booking has no verifikat yet.
+      [['c.pdf'], 'booked', 'si-9', null],
+    ])
+  })
+
+  it('reads a reversed verifikat as no longer booking the earlier copy', async () => {
+    const { supabase } = createTableMockSupabase({
+      processing_history: history([
+        mailEvent('ev-1', 'email-1', '2026-12-05T10:00:00+00:00', {
+          attachments: [{ id: 'att-1', outcome: 'duplicate', inbox_item_id: 'item-earlier', reason: 'duplicate_content' }],
+        }),
+      ]),
+      invoice_inbox_items: { data: [item()] },
+      document_attachments: { data: [{ id: 'doc-earlier', file_name: 'kvitto.pdf', journal_entry_id: 'je-7' }] },
+      journal_entries: { data: [{ id: 'je-7', voucher_series: 'A', voucher_number: 7, status: 'reversed' }] },
+      arrivals: { data: [] },
+    })
+
+    const { arrivals } = await readUnsavedArrivals(client(supabase), COMPANY)
+    expect(arrivals[0].earlier).toMatchObject({ state: 'inbox', voucher: null, journal_entry_id: null })
+  })
+
+  it('leaves out what is no news: a delivery again, a copy that joined its own mail, a redelivered attachment', async () => {
+    const { supabase, findCalls } = createTableMockSupabase({
+      processing_history: history([
+        // Newest first. Resend delivered email-1 again: its copy joined the item its first delivery filed.
+        mailEvent('ev-2', 'email-1', '2026-12-05T10:05:00+00:00', {
+          attachments: [{ id: 'att-1', outcome: 'duplicate', inbox_item_id: 'item-own', reason: 'duplicate_content' }],
+        }),
+        mailEvent('ev-1', 'email-1', '2026-12-05T10:00:00+00:00', {
+          attachments: [{ id: 'att-1', outcome: 'filed', inbox_item_id: 'item-own' }],
+        }),
+        // One file attached twice: the second joined the first, from this same mail.
+        mailEvent('ev-3', 'email-2', '2026-12-04T09:00:00+00:00', {
+          attachment_count: 2,
+          attachments: [
+            { id: 'att-x', outcome: 'filed', inbox_item_id: 'item-twice' },
+            { id: 'att-y', outcome: 'duplicate', inbox_item_id: 'item-twice', reason: 'duplicate_content' },
+          ],
+        }),
+        // A redelivery the webhook caught by its attachment id: no reason, nothing to tell.
+        mailEvent('ev-4', 'email-3', '2026-12-03T09:00:00+00:00', {
+          attachments: [{ id: 'att-z', outcome: 'duplicate', inbox_item_id: 'item-z' }],
+        }),
+        // The mail text, rendered with the mail's own time and id: its copy is the same mail.
+        mailEvent('ev-5', 'email-4', '2026-12-02T09:00:00+00:00', { outcome: 'email_body_duplicate', inbox_item_id: 'item-body', attachment_count: 0 }),
+      ]),
+      invoice_inbox_items: { data: [item({ id: 'item-twice', resend_email_id: 'email-2' })] },
+    })
+
+    const result = await readUnsavedArrivals(client(supabase), COMPANY)
+    expect(result).toEqual({ days: 30, arrivals: [], count: 0, newest_at: null })
+    // Only the copy of email-2 had an item to look at; nothing was named.
+    expect(findCalls('invoice_inbox_items', 'in')).toEqual([['id', ['item-twice']]])
+    expect(findCalls('arrivals', 'select')).toEqual([])
+  })
+
+  it('counts the attachments past the cap and names them from the mail, once however often it was delivered', async () => {
+    const { supabase, findCalls } = createTableMockSupabase({
+      processing_history: history(
+        [
+          mailEvent('ev-1', 'email-1', '2026-12-05T10:00:00+00:00', {
+            attachment_count: 4,
+            attachments: [
+              { id: 'att-1', outcome: 'filed', inbox_item_id: 'item-1' },
+              { id: 'att-logo', outcome: 'ignored', reason: 'signature_image' },
+            ],
+          }),
+        ],
+        [
+          { correlation_id: 'email-1', payload: { total: 4, processed: 2, dropped: 2 } },
+          { correlation_id: 'email-1', payload: { total: 4, processed: 2, dropped: 2 } },
+          // Another mail outside the list.
+          { correlation_id: 'email-other', payload: { total: 30, processed: 20, dropped: 10 } },
+        ],
+      ),
+      arrivals: {
+        data: [
+          arrival('email-1', [
+            { id: 'att-1', filename: 'faktura.pdf' },
+            { id: 'att-logo', filename: 'logo.png' },
+            { id: 'att-3', filename: 'kvitto-3.pdf' },
+            { id: 'att-4', filename: 'kvitto-4.pdf' },
+          ]),
+        ],
+      },
+    })
+
+    const { arrivals, count } = await readUnsavedArrivals(client(supabase), COMPANY)
+    // The cap's events are read by the listed mails' ids, not the whole window (PostgREST stops at 1000 rows).
+    expect(findCalls('processing_history', 'in')).toContainEqual(['correlation_id', ['email-1']])
+    expect(count).toBe(2)
+    expect(arrivals).toEqual([
+      {
+        key: 'ev-1:over_cap',
+        email_id: 'email-1',
+        occurred_at: '2026-12-05T10:00:00+00:00',
+        reason: 'over_cap',
+        count: 2,
+        file_names: ['kvitto-3.pdf', 'kvitto-4.pdf'],
+        earlier: null,
+      },
+    ])
+  })
+
+  it('counts a mail refused whole by the upload limit, or sent to too many inboxes, by its attachments', async () => {
+    const { supabase, findCalls } = createTableMockSupabase({
+      processing_history: history([
+        mailEvent('ev-2', 'email-2', '2026-12-05T11:00:00+00:00', { outcome: 'fan_out_capped', attachment_count: 0 }),
+        mailEvent('ev-1', 'email-1', '2026-12-05T10:00:00+00:00', { outcome: 'rate_limited', attachment_count: 3 }),
+      ]),
+    })
+
+    const { arrivals, count } = await readUnsavedArrivals(client(supabase), COMPANY)
+    expect(arrivals.map((a) => [a.key, a.reason, a.count, a.file_names])).toEqual([
+      // A mail without attachments was refused all the same: its text counts as one.
+      ['ev-2:mail', 'fan_out_capped', 1, []],
+      ['ev-1:mail', 'rate_limited', 3, []],
+    ])
+    expect(count).toBe(4)
+    // Refused mails have no arrival record to name anything from.
+    expect(findCalls('arrivals', 'select')).toEqual([])
+  })
+
+  it('shows only what arrived after the seen mark, read to the millisecond the mark was stored with', async () => {
+    const { supabase } = createTableMockSupabase({
+      processing_history: history([
+        mailEvent('ev-2', 'email-2', '2026-12-06T08:00:00+00:00', { outcome: 'rate_limited', attachment_count: 1 }),
+        // The mark was stored from this arrival's time, cut to milliseconds.
+        mailEvent('ev-1', 'email-1', '2026-12-05T14:32:07.123456+00:00', { outcome: 'rate_limited', attachment_count: 1 }),
+      ]),
+    })
+
+    const result = await readUnsavedArrivals(client(supabase), COMPANY, { seenUntil: '2026-12-05T14:32:07.123Z' })
+    expect(result.arrivals.map((a) => a.key)).toEqual(['ev-2:mail'])
+    expect(result.newest_at).toBe('2026-12-06T08:00:00+00:00')
+
+    const none = await readUnsavedArrivals(client(supabase), COMPANY, { seenUntil: '2026-12-06T08:00:00.000Z' })
+    expect(none.arrivals).toEqual([])
+
+    // A mark that cannot be read hides nothing.
+    const unreadable = await readUnsavedArrivals(client(supabase), COMPANY, { seenUntil: 'yesterday' })
+    expect(unreadable.arrivals).toHaveLength(2)
+  })
+
+  it('names a part read out of a forwarded mail from the earlier copy, the mail itself listing only the .eml', async () => {
+    const { supabase } = createTableMockSupabase({
+      processing_history: history([
+        mailEvent('ev-1', 'email-1', '2026-12-05T10:00:00+00:00', {
+          attachments: [{ id: 'att-eml#0', outcome: 'duplicate', inbox_item_id: 'item-earlier', reason: 'duplicate_content' }],
+        }),
+      ]),
+      invoice_inbox_items: { data: [item()] },
+      document_attachments: { data: [{ id: 'doc-earlier', file_name: 'kvitto-mars.pdf', journal_entry_id: null }] },
+      arrivals: { data: [arrival('email-1', [{ id: 'att-eml', filename: 'Vidarebefordrat.eml' }])] },
+    })
+
+    const { arrivals } = await readUnsavedArrivals(client(supabase), COMPANY)
+    expect(arrivals[0].file_names).toEqual(['kvitto-mars.pdf'])
+  })
+
+  it('keeps a file whose earlier item is gone, without a place', async () => {
+    const { supabase } = createTableMockSupabase({
+      processing_history: history([
+        mailEvent('ev-1', 'email-1', '2026-12-05T10:00:00+00:00', {
+          attachments: [{ id: 'att-1', outcome: 'duplicate', inbox_item_id: 'item-gone', reason: 'duplicate_content' }],
+        }),
+      ]),
+      invoice_inbox_items: { data: [] },
+      arrivals: { data: [arrival('email-1', [{ id: 'att-1', filename: 'faktura.pdf' }])] },
+    })
+
+    const { arrivals } = await readUnsavedArrivals(client(supabase), COMPANY)
+    expect(arrivals).toEqual([expect.objectContaining({ reason: 'already_had', file_names: ['faktura.pdf'], earlier: null })])
+  })
+
+  it('reads nothing more when no mail arrived', async () => {
+    const { supabase, findCalls } = createTableMockSupabase({ processing_history: history([]) })
+    expect(await readUnsavedArrivals(client(supabase), COMPANY)).toEqual({ days: 30, arrivals: [], count: 0, newest_at: null })
+    expect(findCalls('processing_history', 'select')).toHaveLength(1)
+  })
+
+  it('throws when a read fails, so the line says nothing rather than something wrong', async () => {
+    const failing = createTableMockSupabase({ processing_history: { error: { message: 'boom' } } })
+    await expect(readUnsavedArrivals(client(failing.supabase), COMPANY)).rejects.toMatchObject({ message: 'boom' })
+
+    const items = createTableMockSupabase({
+      processing_history: history([
+        mailEvent('ev-1', 'email-1', '2026-12-05T10:00:00+00:00', {
+          attachments: [{ id: 'att-1', outcome: 'duplicate', inbox_item_id: 'item-earlier', reason: 'duplicate_content' }],
+        }),
+      ]),
+      invoice_inbox_items: { error: { message: 'timeout' } },
+    })
+    await expect(readUnsavedArrivals(client(items.supabase), COMPANY)).rejects.toThrow('unsaved arrivals read: item read failed: timeout')
+  })
+})

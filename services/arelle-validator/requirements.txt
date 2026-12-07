@@ -1,0 +1,26 @@
+# Arelle and everything it installs, each at an exact version, so that two
+# deployments of the same commit validate with the same code. Made with
+# `uv pip install arelle-release==<version>` in an empty Python 3.12 environment,
+# then `uv pip freeze`. Upgrade by the steps in README.md, never by loosening a pin.
+arelle-release==2.48.0
+attrs==26.1.0
+bottle==0.13.5
+certifi==2026.11.20
+et-xmlfile==2.0.0
+filelock==4.3.3
+isodate==0.7.2
+jaconv==0.5.0
+jsonschema==4.26.0
+jsonschema-specifications==2025.9.1
+lxml==6.2.1
+numpy==2.5.5
+openpyxl==3.1.5
+pillow==13.0.0
+pyparsing==3.3.3
+python-dateutil==4.0.0
+referencing==0.37.0
+regex==2026.12.6
+rpds-py==2026.9.1
+truststore==0.10.5
+typing-extensions==4.16.0
+tzdata==2026.6

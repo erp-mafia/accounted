@@ -22,7 +22,7 @@ const { stripeUpdate, cookieMode } = vi.hoisted(() => ({
 // The company's rows, as the service role (or a session under RLS) sees them.
 const service = createTableMockSupabase({
   invoices: { data: { id: 'inv-orig', stripe_payment_link_id: 'plink_9' } },
-  stripe_connections: { data: { id: 'conn-1', stripe_account_id: 'acct_1', livemode: false } },
+  stripe_connections: { data: [{ id: 'conn-1', stripe_account_id: 'acct_1', livemode: false }] },
 })
 // The anon role: every table answers no rows.
 const anon = createTableMockSupabase()

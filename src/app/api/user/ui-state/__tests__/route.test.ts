@@ -314,6 +314,28 @@ describe('POST /api/user/ui-state', () => {
     expect((await POST(request({ agent_questions_not_now: { '11111111-1111-4111-8111-111111111111': true } }))).status).toBe(400)
   })
 
+  it('merges inbox_unsaved_seen per company: seeing one company\'s unsaved mail keeps the mark of another', async () => {
+    enqueue({
+      data: { ui_state: { inbox_unsaved_seen: { '11111111-1111-4111-8111-111111111111': '2026-12-01T10:00:00.000Z' } } },
+    })
+    enqueue({ data: null })
+
+    const { status, body } = await parseJsonResponse<{ data: { ui_state: { inbox_unsaved_seen: Record<string, string> } } }>(
+      await POST(request({ inbox_unsaved_seen: { '22222222-2222-4222-8222-222222222222': '2026-12-05T14:32:07.123Z' } })),
+    )
+
+    expect(status).toBe(200)
+    expect(body.data.ui_state.inbox_unsaved_seen).toEqual({
+      '11111111-1111-4111-8111-111111111111': '2026-12-01T10:00:00.000Z',
+      '22222222-2222-4222-8222-222222222222': '2026-12-05T14:32:07.123Z',
+    })
+  })
+
+  it('returns 400 when inbox_unsaved_seen has a key that is not a company UUID, or a value that is not a timestamp', async () => {
+    expect((await POST(request({ inbox_unsaved_seen: { 'not-a-uuid': '2026-12-05T14:32:07.123Z' } }))).status).toBe(400)
+    expect((await POST(request({ inbox_unsaved_seen: { '11111111-1111-4111-8111-111111111111': 'today' } }))).status).toBe(400)
+  })
+
   it('returns 400 when hem_questions_passed has a key that is not a company UUID', async () => {
     const res = await POST(request({ hem_questions_passed: { 'not-a-uuid': '2026-11-25T09:00:00.000Z' } }))
     expect(res.status).toBe(400)

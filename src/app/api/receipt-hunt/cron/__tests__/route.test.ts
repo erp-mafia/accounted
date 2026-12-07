@@ -20,8 +20,7 @@ vi.mock('@/lib/supabase/server', () => ({
 
 const mockHuntCompany = vi.fn()
 vi.mock('@/lib/receipt-hunt/hunt', async () => {
-  // resolveAllowlist is pure and part of what this route's behaviour depends
-  // on, so it stays real; only the database-touching half is faked.
+  // Only the database-touching half is faked; the rest stays real.
   const actual = await vi.importActual<typeof import('@/lib/receipt-hunt/hunt')>(
     '@/lib/receipt-hunt/hunt',
   )
