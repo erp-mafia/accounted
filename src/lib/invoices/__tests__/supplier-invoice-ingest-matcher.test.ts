@@ -1,12 +1,20 @@
 /**
  * The supplier invoice ingest matcher: the hint a new expense row gets
- * (potential_supplier_invoice_id), and when it gets none.
+ * (potential_supplier_invoice_id), and when it gets none; and for a company
+ * on SUPPLIER_PAYMENT_AUTO_BOOK_COMPANY_IDS, the exact OCR payment it books.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeSupplier, makeSupplierInvoice, makeTransaction } from '@/tests/helpers'
 import { createIngestClaims, type IngestBatch } from '@/lib/transactions/ingest-matcher'
 import type { IngestResult, RawTransaction, SupplierInvoice } from '@/types'
-import { supplierInvoiceIngestMatcher } from '../supplier-invoice-ingest-matcher'
+
+const { mockAutoBook } = vi.hoisted(() => ({ mockAutoBook: vi.fn() }))
+vi.mock('../supplier-payment-auto-book', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../supplier-payment-auto-book')>()),
+  autoBookSupplierPayment: mockAutoBook,
+}))
+
+const { supplierInvoiceIngestMatcher } = await import('../supplier-invoice-ingest-matcher')
 
 const log = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {}, child: () => log } as never
 
@@ -118,5 +126,83 @@ describe('supplierInvoiceIngestMatcher', () => {
 
     expect(outcome).toBe('none')
     expect(updates).toEqual([])
+  })
+})
+
+describe('supplierInvoiceIngestMatcher, exact OCR payments (SUPPLIER_PAYMENT_AUTO_BOOK_COMPANY_IDS)', () => {
+  const OCR = '400123456789'
+  const ocrInvoice = (id: string, overrides: Partial<SupplierInvoice> = {}) =>
+    invoice(id, { payment_reference: OCR, total: 1250, remaining_amount: 1250, ...overrides })
+  const ocrRow = (overrides: Parameters<typeof makeTransaction>[0] = {}) =>
+    row('Bg-betalning', { amount: -1250, reference: '4001 2345 6789', ...overrides })
+
+  beforeEach(() => {
+    vi.stubEnv('SUPPLIER_PAYMENT_AUTO_BOOK_COMPANY_IDS', 'company-1')
+    mockAutoBook.mockResolvedValue({ ok: true, journalEntryId: 'je-1', invoiceStatus: 'paid' })
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('books the one invoice the OCR number names for exactly what is left, and writes no hint', async () => {
+    const pool = [ocrInvoice('si-a'), invoice('si-other', { total: 99, remaining_amount: 99 })]
+    const { batch, updates, result, logMatch } = setup(pool)
+
+    expect(await supplierInvoiceIngestMatcher.match(batch, undefined, ocrRow())).toBe('explained')
+
+    expect(mockAutoBook).toHaveBeenCalledWith(
+      expect.objectContaining({ companyId: 'company-1', userId: 'user-1' }),
+      'tx-1',
+      'si-a',
+      0.98,
+    )
+    expect(updates).toEqual([])
+    expect(logMatch).not.toHaveBeenCalled()
+    expect(result.auto_matched_invoices).toBe(1)
+    expect(batch.claims.has('supplier_invoice', 'si-a')).toBe(true)
+    expect(batch.pools.supplierInvoices.map((inv) => inv.id)).toEqual(['si-other'])
+  })
+
+  it('leaves the hint when the booking is refused, as without the switch', async () => {
+    mockAutoBook.mockResolvedValue({ ok: false, code: 'MATCH_SI_UNATTENDED_FILED_VAT_PERIOD' })
+    const { batch, updates, logMatch } = setup([ocrInvoice('si-a')])
+
+    expect(await supplierInvoiceIngestMatcher.match(batch, undefined, ocrRow())).toBe('explained')
+
+    expect(updates).toEqual([{ potential_supplier_invoice_id: 'si-a' }])
+    expect(logMatch).toHaveBeenCalledWith('tx-1', 'auto_suggested', {
+      supplierInvoiceId: 'si-a',
+      matchConfidence: 0.98,
+      matchMethod: 'payment_reference',
+    })
+  })
+
+  it('only suggests anything less than exact: another amount, two invoices with the OCR, amount and giro', async () => {
+    const partial = setup([ocrInvoice('si-a')])
+    await supplierInvoiceIngestMatcher.match(partial.batch, undefined, ocrRow({ amount: -1000 }))
+    expect(partial.updates).toEqual([{ potential_supplier_invoice_id: 'si-a' }])
+
+    // Two open invoices print the same OCR number; the giro the row was paid
+    // to tells them apart for the hint, but not for a booking.
+    const giroSupplier = makeSupplier({ name: 'Fönsterputsarna AB', bankgiro: '5555-1234' })
+    const twins = setup([ocrInvoice('si-a'), ocrInvoice('si-b', { supplier: giroSupplier })])
+    await supplierInvoiceIngestMatcher.match(twins.batch, undefined, ocrRow({ description: 'BG 55551234', original_description: 'BG 55551234' }))
+    expect(twins.updates).toEqual([{ potential_supplier_invoice_id: 'si-b' }])
+
+    const giro = setup([invoice('si-a', { total: 1250, remaining_amount: 1250, supplier: giroSupplier })])
+    await supplierInvoiceIngestMatcher.match(giro.batch, undefined, ocrRow({ reference: null, description: 'BG 55551234', original_description: 'BG 55551234' }))
+    expect(giro.updates).toEqual([{ potential_supplier_invoice_id: 'si-a' }])
+
+    expect(mockAutoBook).not.toHaveBeenCalled()
+  })
+
+  it('books nothing for a company off the switch', async () => {
+    vi.stubEnv('SUPPLIER_PAYMENT_AUTO_BOOK_COMPANY_IDS', 'another-company')
+    const { batch, updates } = setup([ocrInvoice('si-a')])
+
+    expect(await supplierInvoiceIngestMatcher.match(batch, undefined, ocrRow())).toBe('explained')
+
+    expect(mockAutoBook).not.toHaveBeenCalled()
+    expect(updates).toEqual([{ potential_supplier_invoice_id: 'si-a' }])
   })
 })
