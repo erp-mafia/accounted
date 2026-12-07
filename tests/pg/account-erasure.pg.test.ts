@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import type { PoolClient } from 'pg'
 import { describe, expect, it } from 'vitest'
 import { getPool, withUserContext } from './setup'
 import { insertAuthUser, insertCompany, insertCompanyMember, insertFiscalPeriod } from './fixtures'
@@ -17,6 +18,21 @@ import { insertAuthUser, insertCompany, insertCompanyMember, insertFiscalPeriod 
  * from public to auth.users must be classified here, so a new user-keyed table
  * fails CI until someone decides whether account deletion erases it.
  */
+
+/**
+ * A bank connection's session and accounts are written by the server only
+ * (20261207021000): seed them under service-role claims, then give the
+ * transaction the user's claims back.
+ */
+async function seedAsServer<T>(client: PoolClient, seed: () => Promise<T>): Promise<T> {
+  const { rows } = await client.query<{ claims: string | null }>(
+    `SELECT current_setting('request.jwt.claims', true) AS claims`,
+  )
+  await client.query(`SELECT set_config('request.jwt.claims', '{"role":"service_role"}', true)`)
+  const seeded = await seed()
+  await client.query(`SELECT set_config('request.jwt.claims', $1, true)`, [rows[0]?.claims ?? ''])
+  return seeded
+}
 
 /** Removed, or revoked and shredded, by public.erase_user_personal_data. */
 const ERASED = new Set([
@@ -594,11 +610,13 @@ describe('account erasure (pg)', () => {
         userId,
       ])
       await client.query(`INSERT INTO public.user_preferences (user_id) VALUES ($1)`, [userId])
-      const { rows: bankRows } = await client.query<{ id: string }>(
-        `INSERT INTO public.bank_connections (user_id, company_id, provider, status, session_id, authorization_id, oauth_state, accounts_data)
-         VALUES ($1, $2, 'seb-se', 'active', 'session-1', 'authorization-1', 'state-1', '[{"iban": "SE0000000000000000000000"}]'::jsonb)
-         RETURNING id`,
-        [userId, companyId],
+      const { rows: bankRows } = await seedAsServer(client, () =>
+        client.query<{ id: string }>(
+          `INSERT INTO public.bank_connections (user_id, company_id, provider, status, session_id, authorization_id, oauth_state, accounts_data)
+           VALUES ($1, $2, 'seb-se', 'active', 'session-1', 'authorization-1', 'state-1', '[{"iban": "SE0000000000000000000000"}]'::jsonb)
+           RETURNING id`,
+          [userId, companyId],
+        ),
       )
       const { rows: mailRows } = await client.query<{ id: string }>(
         `INSERT INTO public.mail_connections (company_id, provider, email_address, encrypted_refresh_token, encrypted_access_token, connected_by, status)
@@ -718,10 +736,12 @@ describe('account erasure (pg)', () => {
     await withUserContext(userId, async (client) => {
       await client.query('RESET ROLE')
       const connection = async (owner: string) => {
-        const { rows } = await client.query<{ id: string }>(
-          `INSERT INTO public.bank_connections (user_id, company_id, provider, status, session_id)
-           VALUES ($1, $2, 'seb-se', 'active', $3) RETURNING id`,
-          [owner, companyId, randomUUID()],
+        const { rows } = await seedAsServer(client, () =>
+          client.query<{ id: string }>(
+            `INSERT INTO public.bank_connections (user_id, company_id, provider, status, session_id)
+             VALUES ($1, $2, 'seb-se', 'active', $3) RETURNING id`,
+            [owner, companyId, randomUUID()],
+          ),
         )
         await client.query(
           `INSERT INTO public.bank_connection_psus (connection_id, company_id, psu_id_enc, source) VALUES ($1, $2, '\\xc0ffee', 'typed')`,
@@ -769,11 +789,13 @@ describe('account erasure (pg)', () => {
     await withUserContext(userId, async (client) => {
       await client.query('RESET ROLE')
       // The connection goes in before the reset row: the archive refuses inserts too.
-      const { rows: bankRows } = await client.query<{ id: string }>(
-        `INSERT INTO public.bank_connections (user_id, company_id, provider, status, session_id, authorization_id, oauth_state, accounts_data)
-         VALUES ($1, $2, 'seb-se', 'active', 'session-1', 'authorization-1', 'state-1', '[{"iban": "SE0000000000000000000000"}]'::jsonb)
-         RETURNING id`,
-        [userId, sourceCompanyId],
+      const { rows: bankRows } = await seedAsServer(client, () =>
+        client.query<{ id: string }>(
+          `INSERT INTO public.bank_connections (user_id, company_id, provider, status, session_id, authorization_id, oauth_state, accounts_data)
+           VALUES ($1, $2, 'seb-se', 'active', 'session-1', 'authorization-1', 'state-1', '[{"iban": "SE0000000000000000000000"}]'::jsonb)
+           RETURNING id`,
+          [userId, sourceCompanyId],
+        ),
       )
       const bankId = bankRows[0]!.id
       await client.query(

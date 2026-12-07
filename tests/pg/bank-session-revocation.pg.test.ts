@@ -103,9 +103,13 @@ describe('provider session revocation claims', () => {
       .rejects.toMatchObject({ code: 'PT409', message: 'BANK_SESSION_REVOCATION_STARTED' })
   })
 
-  it('allows authenticated normal attachment through the narrow trigger', async () => {
+  it('allows an authenticated Open Payments attachment through the narrow trigger', async () => {
+    // An Enable Banking session is attached by the server only (20261207021000);
+    // a member session stores the Open Payments consent the server just created.
     await asRole('authenticated')
-    expect(await connection()).toEqual(expect.any(String))
+    const { rows } = await client.query(`INSERT INTO bank_connections(company_id,user_id,provider,bic,aggregator,session_id,status)
+      VALUES($1,$2,'open-payments','ESSESESS','open_payments',$3,'pending') RETURNING id`, [owner.companyId, owner.userId, sessionId])
+    expect(rows[0].id).toEqual(expect.any(String))
   })
 
   it.each(['authenticated', 'anon'] as const)('denies %s access to claims and completion', async role => {
