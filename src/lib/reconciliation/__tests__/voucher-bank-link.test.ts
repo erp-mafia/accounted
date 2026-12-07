@@ -164,8 +164,8 @@ describe('linkOpenBankRowsToVoucher', () => {
       expect(args).toMatchObject({
         p_company_id: 'company-1',
         p_account_number: '1930',
-        p_date_from: '2026-08-29',
-        p_date_to: '2026-09-04',
+        p_date_from: '2026-08-27',
+        p_date_to: '2026-09-06',
       })
     }
   })
@@ -393,7 +393,7 @@ describe('linkOpenBankRowsToCorrectedVoucher', () => {
     expect(wroteRow(db, ROW_ID)).toBe(true)
     // The verifikat's date as the rättelse left it sets the window.
     for (const [args] of db.findCalls('rpc:bank_account_unlinked_entries', 'rpc')) {
-      expect(args).toMatchObject({ p_account_number: '1930', p_date_from: '2026-08-29', p_date_to: '2026-09-04' })
+      expect(args).toMatchObject({ p_account_number: '1930', p_date_from: '2026-08-27', p_date_to: '2026-09-06' })
     }
   })
 
