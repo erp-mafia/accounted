@@ -81,8 +81,10 @@ export interface BankFileLedgerGroup {
 /**
  * The file's rows grouped by the ledger each goes to: its currency's own
  * ledger when `currencyAccounts` names one, else `settlementAccount`. Rows of
- * two currencies sent to one ledger are one group, checked as one account
- * as a file of one account always was. In the order the ledgers first appear.
+ * two currencies sent to one ledger are one group: chooseBankFileLedgers
+ * refuses it on a ledger `currencyAccounts` names, and checks the settlement
+ * account's as a file of one account always was. In the order the ledgers
+ * first appear.
  */
 export function groupRowsByLedger(
   transactions: ParsedBankTransaction[],
@@ -299,6 +301,32 @@ function settlementAccountUnavailable(ledger: string, err: unknown): BankFileRef
 }
 
 /**
+ * Two currencies of the file on a ledger `currencyAccounts` names, as the
+ * first two its rows state, or null. A ledger holds one cash account and so
+ * one currency (cashAccountCurrencyMismatch), and its group is checked in the
+ * currency most of its rows state: the rows of the other would land on an
+ * account in another currency, or the same pick be refused in a month with
+ * more of them.
+ */
+function twoCurrenciesOnNamedLedger(
+  groups: BankFileLedgerGroup[],
+  currencyAccounts: BankFileCurrencyAccounts | undefined,
+): BankFileRefusal | null {
+  const named = new Set(Object.values(currencyAccounts ?? {}))
+  for (const { ledger, rows } of groups) {
+    if (ledger === undefined || !named.has(ledger)) continue
+    const [first, second] = [...new Set(rows.flatMap((tx) => (tx.currency ? [tx.currency.toUpperCase()] : [])))]
+    if (second === undefined) continue
+    return {
+      ...settlementAccountUnavailable(ledger, cashAccountCurrencyMismatch(ledger, first, second)),
+      messageSv: `${first} och ${second} har samma konto ${ledger}, men ett konto har bara en valuta. Välj ett eget konto för varje valuta. Inget importerades.`,
+      messageEn: `${first} and ${second} have the same account ${ledger}, but an account holds one currency. Choose an account of its own for each currency. Nothing was imported.`,
+    }
+  }
+  return null
+}
+
+/**
  * The ledgers a file's rows go to, each checked as planBankFileLedger does:
  * the settlement account for its rows, and each currency's own account for a
  * file holding several. Every ledger is checked before any cash account is
@@ -318,6 +346,8 @@ export async function chooseBankFileLedgers(
 ): Promise<{ ok: true; settlementAccount: string | undefined } | BankFileRefusal> {
   const { supabase, companyId, log } = ctx
   const groups = groupRowsByLedger(input.transactions, input.settlementAccount, input.currencyAccounts)
+  const shared = twoCurrenciesOnNamedLedger(groups, input.currencyAccounts)
+  if (shared) return shared
   const plans: Array<{ group: BankFileLedgerGroup; plan: BankFileLedgerPlan }> = []
   for (const group of groups) {
     const plan = await planBankFileLedger(
