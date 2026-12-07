@@ -7,10 +7,22 @@ vi.mock('@/lib/auth/require-auth', () => ({ requireAuth: () => requireAuthMock()
 vi.mock('@/lib/company/context', () => ({ getActiveCompanyId: vi.fn().mockResolvedValue('company-1') }))
 const guardSandbox = vi.fn()
 vi.mock('@/lib/sandbox/guard', () => ({ guardSandbox: () => guardSandbox() }))
+vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => serviceClient }))
 
 import { POST } from '../route'
 
+// The samples the service role writes: the corpus takes no insert from a session.
 const inserts: Record<string, unknown>[] = []
+const serviceClient = {
+  from: (table: string) => ({
+    insert: async (payload: Record<string, unknown>) => {
+      if (table === 'categorize_calibration_samples') inserts.push(payload)
+      return { error: null }
+    },
+  }),
+}
+// What the person's own session tried to write there: always nothing.
+const sessionInserts: Record<string, unknown>[] = []
 // company_members.maybeSingle() feeds the membership check. Default: a member.
 function makeSupabase(membership: unknown = { user_id: 'user-1' }) {
   return {
@@ -20,7 +32,7 @@ function makeSupabase(membership: unknown = { user_id: 'user-1' }) {
         eq: () => chain,
         maybeSingle: async () => ({ data: membership, error: null }),
         insert: async (payload: Record<string, unknown>) => {
-          if (table === 'categorize_calibration_samples') inserts.push(payload)
+          if (table === 'categorize_calibration_samples') sessionInserts.push(payload)
           return { error: null }
         },
       }
@@ -35,6 +47,7 @@ const body = (o: Record<string, unknown> = {}) => ({ confidence: 0.9, booked_acc
 beforeEach(() => {
   vi.clearAllMocks()
   inserts.length = 0
+  sessionInserts.length = 0
   requireAuthMock.mockResolvedValue({ user: { id: 'user-1' }, supabase, error: null })
   guardSandbox.mockResolvedValue(null)
 })
@@ -78,6 +91,13 @@ describe('POST /api/agent/categorize/outcome', () => {
       was_correct: true,
       source: 'counterparty_template',
     })
+  })
+
+  it('writes the sample with the service role, never through the session', async () => {
+    const res = await POST(createMockRequest('/x', { method: 'POST', body: body({ proposed_account: '5410' }) }))
+    expect(res.status).toBe(204)
+    expect(inserts).toHaveLength(1)
+    expect(sessionInserts).toHaveLength(0)
   })
 
   it('writes an anonymous row: no company_id and no amount', async () => {

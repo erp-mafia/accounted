@@ -5,6 +5,7 @@ import { getActiveCompanyId } from '@/lib/company/context'
 import { isInvoicerRole } from '@/lib/auth/invoicer-role'
 import { guardSandbox } from '@/lib/sandbox/guard'
 import { isPoolingOn } from '@/lib/legal/data-choices-store'
+import { createServiceClient } from '@/lib/supabase/server'
 
 /**
  * POST /api/agent/categorize/outcome: log one calibration sample.
@@ -25,6 +26,10 @@ import { isPoolingOn } from '@/lib/legal/data-choices-store'
  * was_correct, dropping the identifier removed the reason for the gate
  * (20260922173222). company_id is still resolved here because membership and
  * the sandbox skip are checked against it; it is simply never written.
+ *
+ * The checks bind only this route, so the row is written with the service
+ * role: no session may write the corpus (20261207090100), or any signed-in
+ * user could add samples past them through the Data API.
  */
 
 const Schema = z.object({
@@ -78,7 +83,7 @@ export async function POST(request: Request): Promise<Response> {
 
   // Best-effort: a failed telemetry insert must never surface to the user.
   try {
-    await supabase.from('categorize_calibration_samples').insert({
+    await createServiceClient().from('categorize_calibration_samples').insert({
       confidence: parsed.data.confidence,
       agreement: parsed.data.agreement ?? null,
       model_confidence: parsed.data.model_confidence ?? null,
