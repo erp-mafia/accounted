@@ -24437,5 +24437,23 @@
     "requests_reject": "Reject",
     "requests_reject_confirm_title": "Reject the absence report?",
     "requests_reject_confirm_body": "No absence is registered. The report is kept as rejected and the employee sees the decision."
+  },
+  "inbox_unsaved": {
+    "headline": "{count, plural, =1 {1 document from e-mail was not saved} other {# documents from e-mail were not saved}}",
+    "show": "Show them",
+    "collapse": "Collapse",
+    "dismiss": "Hide",
+    "open": "Open",
+    "unnamed": "A file",
+    "had": "{name} was already here.",
+    "had_booked": "{name} was already here and is booked.",
+    "had_booked_voucher": "{name} was already here and is booked on <link>{voucher}</link>.",
+    "had_supplier_invoice": "{name} was already here as a <link>supplier invoice</link>.",
+    "had_arkiv": "{name} was already here and is in <link>Documents</link>.",
+    "had_arkiv_unlinked": "{name} was already here and is in Documents.",
+    "had_inbox": "{name} was already here and is waiting in Incoming.",
+    "over_cap": "{count, plural, =1 {1 attachment was not saved: the mail had too many attachments. Send it in a new mail.} other {# attachments were not saved: the mail had too many attachments. Send them in a new mail.}}",
+    "rate_limited": "{count, plural, =1 {A mail with 1 document was not received: the inbox got too many documents in a short time. Send it again.} other {A mail with # documents was not received: the inbox got too many documents in a short time. Send it again.}}",
+    "fan_out_capped": "A mail was not read here: it went to too many inboxes at once. Send it to this address on its own."
   }
 }

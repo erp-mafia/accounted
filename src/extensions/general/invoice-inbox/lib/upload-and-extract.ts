@@ -18,7 +18,7 @@ import { matchSupplierId } from '@/lib/suppliers/match-supplier'
 import { proposeBankMatchForInboxItem } from '@/lib/operations/inbox-bank-match'
 import { proposeSupplierInvoiceForInboxItem } from '@/lib/operations/inbox-supplier-invoice-proposal'
 import { adoptQueuedInboxItem } from '@/lib/documents/queued-inbox-item'
-import { isInboxItemTaken, itemStage, whereInboxItemFree } from '@/lib/documents/inbox-item-state'
+import { duplicateItemState, isInboxItemTaken, whereInboxItemFree, type DuplicateItemState } from '@/lib/documents/inbox-item-state'
 import { stampNewInboxItemIfDocumentLinked } from '@/lib/transactions/inbox-underlag'
 import type { InboxChannelContext, InvoiceExtractionResult } from '@/types'
 import path from 'node:path'
@@ -264,22 +264,10 @@ function filedDeliveryResult(docId: string, item: FiledDeliveryItem) {
   }
 }
 
-/**
- * Where an inbox item a duplicate upload was folded into stands: booked
- * (a supplier invoice or a verifikat holds it), taken by Arkiv (not
- * underlag, it lives in Dokument) or still in the inbox.
- */
-export type DuplicateItemState = 'booked' | 'arkiv' | 'inbox'
-
-export function duplicateItemState(item: {
-  created_supplier_invoice_id: string | null
-  created_journal_entry_id: string | null
-  routed_to_arkiv_at?: string | null
-}): DuplicateItemState {
-  if (itemStage(item) === 'booked') return 'booked'
-  if (item.routed_to_arkiv_at) return 'arkiv'
-  return 'inbox'
-}
+// Where the item a duplicate upload was folded into stands: one reading,
+// shared with the Inkorg's line about mailed files that were not saved.
+export { duplicateItemState }
+export type { DuplicateItemState }
 
 // ── Shared helper: upload + extract + create inbox item ──────
 

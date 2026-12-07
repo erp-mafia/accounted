@@ -89,6 +89,22 @@ export function removalCanBePutBack(item: StageFields & { document_id?: string |
   return !!item.document_id && !isInboxItemTaken(item)
 }
 
+/**
+ * Where an item that a later copy of the same file joined stands: booked (a
+ * supplier invoice or a verifikat holds it), taken by Arkiv (no underlag, it
+ * lives in Dokument) or still in the inbox. What a door that received the
+ * copy tells the person instead of promising a new item (PH 225): the upload
+ * answer, and the Inkorg's line about mailed files that were not saved
+ * (lib/inkorg/unsaved-arrivals.ts).
+ */
+export type DuplicateItemState = 'booked' | 'arkiv' | 'inbox'
+
+export function duplicateItemState(item: StageFields): DuplicateItemState {
+  if (itemStage(item) === 'booked') return 'booked'
+  if (item.routed_to_arkiv_at) return 'arkiv'
+  return 'inbox'
+}
+
 /** Nothing books it yet, a bank row it is matched to included: it can still follow its other half, or be booked. */
 export function isInboxItemUnbooked(item: StageFields): boolean {
   return !item.routed_to_arkiv_at && itemStage(item) !== 'booked'
