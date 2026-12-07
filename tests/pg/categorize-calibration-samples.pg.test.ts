@@ -1,19 +1,16 @@
 import { describe, it, expect } from 'vitest'
-import { getPool, withUserContext } from './setup'
+import { getPool, runAsServiceRole, withUserContext } from './setup'
 import { seedCompany } from './fixtures'
 
 // categorize_calibration_samples after 20260922173222: the corpus is anonymous.
 // company_id and amount are gone, so there is no tenant scoping left to test.
-// What must hold instead: any authenticated user may insert, no tenant can read
-// the corpus back (service role only), it stays append-only, and the confidence
-// CHECK [0,1] still bites.
+// Since 20261207090100 the server writes it: POST /api/agent/categorize/outcome
+// inserts with the service role after its own checks, and no session role
+// holds a privilege on the table. What must hold: a session can neither write
+// nor read the corpus, the service role inserts, and the confidence CHECK
+// [0,1] still bites.
 
-/**
- * Insert as a tenant. Deliberately no RETURNING: with no SELECT policy on the
- * table, RETURNING would have to pass a read check that does not exist, and
- * Postgres rejects the whole statement. The route inserts without .select()
- * for the same reason, so this matches production.
- */
+/** Insert as a tenant's session, as the Data API would run it. */
 async function insertAsTenant(
   client: { query: (q: string, p: unknown[]) => Promise<{ rows: unknown[]; rowCount: number | null }> },
   confidence = 0.9,
@@ -49,55 +46,53 @@ describe('categorize_calibration_samples', () => {
     expect(columns).not.toContain('amount')
   })
 
-  it('lets any authenticated user insert a sample', async () => {
+  it("refuses a signed-in session's insert: only the route adds samples", async () => {
     const { userId } = await seedCompany()
-    await withUserContext(userId, async (client) => {
-      const res = await insertAsTenant(client)
-      expect(res.rowCount).toBe(1)
+    await expect(withUserContext(userId, (client) => insertAsTenant(client))).rejects.toMatchObject({
+      code: '42501',
     })
   })
 
-  it('refuses to hand the inserted row back (no SELECT policy to satisfy RETURNING)', async () => {
-    const { userId } = await seedCompany()
-    await withUserContext(userId, async (client) => {
-      await expect(
-        client.query(
-          `INSERT INTO public.categorize_calibration_samples
-             (confidence, booked_account, was_correct)
-           VALUES (0.9, '5410', true) RETURNING id`,
-          [],
-        ),
-      ).rejects.toThrow()
-    })
+  it('takes the service role insert the route makes', async () => {
+    const res = await runAsServiceRole((client) => insertAsTenant(client))
+    expect(res.rowCount).toBe(1)
   })
 
-  it('hides the corpus from every tenant (no SELECT policy)', async () => {
-    const { userId } = await seedCompany()
-    await insertAsService()
-    await withUserContext(userId, async (client) => {
-      const { rows } = await client.query(
-        `SELECT id FROM public.categorize_calibration_samples`,
-        [],
-      )
-      expect(rows.length).toBe(0)
-    })
+  it('is for the service role alone: RLS on, no policy, no privilege for a session role', async () => {
+    const { rows: rls } = await getPool().query<{ relrowsecurity: boolean }>(
+      `SELECT relrowsecurity FROM pg_class WHERE oid = 'public.categorize_calibration_samples'::regclass`,
+    )
+    expect(rls[0]?.relrowsecurity).toBe(true)
+    const { rows: policies } = await getPool().query(
+      `SELECT policyname FROM pg_policies WHERE schemaname = 'public' AND tablename = 'categorize_calibration_samples'`,
+    )
+    expect(policies).toHaveLength(0)
+    const { rows: privileges } = await getPool().query<{ role: string; any_privilege: boolean }>(
+      `SELECT r AS role,
+              has_table_privilege(r, 'public.categorize_calibration_samples',
+                'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AS any_privilege
+         FROM unnest(ARRAY['anon', 'authenticated']) AS r`,
+    )
+    for (const row of privileges) expect(row, row.role).toMatchObject({ any_privilege: false })
   })
 
-  it('is append-only: UPDATE and DELETE affect zero rows', async () => {
+  it('hides the corpus from every tenant and keeps it append-only for them', async () => {
     const { userId } = await seedCompany()
     const id = await insertAsService()
-    await withUserContext(userId, async (client) => {
-      const upd = await client.query(
-        `UPDATE public.categorize_calibration_samples SET was_correct = false WHERE id = $1`,
-        [id],
-      )
-      expect(upd.rowCount).toBe(0)
-      const del = await client.query(
-        `DELETE FROM public.categorize_calibration_samples WHERE id = $1`,
-        [id],
-      )
-      expect(del.rowCount).toBe(0)
-    })
+    for (const sql of [
+      `SELECT id FROM public.categorize_calibration_samples WHERE id = $1`,
+      `UPDATE public.categorize_calibration_samples SET was_correct = false WHERE id = $1`,
+      `DELETE FROM public.categorize_calibration_samples WHERE id = $1`,
+    ]) {
+      await expect(withUserContext(userId, (client) => client.query(sql, [id]))).rejects.toMatchObject({
+        code: '42501',
+      })
+    }
+    const { rows } = await getPool().query<{ was_correct: boolean }>(
+      `SELECT was_correct FROM public.categorize_calibration_samples WHERE id = $1`,
+      [id],
+    )
+    expect(rows).toEqual([{ was_correct: true }])
   })
 
   it('enforces the confidence CHECK [0,1]', async () => {
