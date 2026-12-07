@@ -16,7 +16,7 @@ describe('Att bokföra: rows the previous system already booked', () => {
     expect(TO_BOOK).toContain('usePreviousSystemRowsNotice({')
     // The hook is the one door: it reads and marks through the route that
     // selects only rows on or before the imported books' last day.
-    expect(NOTICE).toContain("fetch('/api/transactions/previous-system')")
+    expect(NOTICE).toContain('fetch(`/api/transactions/previous-system${query}`)')
     expect(TO_BOOK).not.toContain('/api/transactions/previous-system')
   })
 

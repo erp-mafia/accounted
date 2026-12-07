@@ -19872,7 +19872,10 @@
     "done_title": "{count, plural, one {# bank row marked as booked in your previous system} other {# bank rows marked as booked in your previous system}}",
     "show_ignored": "Show ignored",
     "show_ignored_alt": "Show ignored transactions",
-    "failed": "The rows could not be marked. Try again."
+    "failed": "The rows could not be marked. Try again.",
+    "line_on_accounts": "{count, plural, one {# bank row} other {# bank rows}} on {accounts} {count, plural, one {is} other {are}} from before {date}, already in the books from your previous system.",
+    "unknown_account": "rows on an unknown bank account",
+    "unassigned_account": "rows without a bank account"
   },
   "pos_sales": {
     "title": "POS reports",

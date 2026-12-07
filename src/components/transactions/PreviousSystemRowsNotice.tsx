@@ -23,10 +23,14 @@ import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-messag
 
 interface PreviousSystemRowsSummary {
   companyId: string
+  /** The bank account the page is narrowed to, or null for all accounts. */
+  cashAccountId: string | null
   cutoff: string
   count: number
   first_date: string
   last_date: string
+  /** The bank accounts the rows belong to (named in the line when no account is chosen). */
+  accounts: Array<{ cash_account_id: string | null; count: number }>
 }
 
 interface PreviousSystemRowsNoticeOptions {
@@ -36,6 +40,12 @@ interface PreviousSystemRowsNoticeOptions {
    * a row that has left.
    */
   openRowCount: number
+  /** The bank account the page is narrowed to: the line counts and marks only its rows. */
+  cashAccountId?: string | null
+  /** Names of the company's bank accounts by id, for the line without a chosen account. */
+  accountNames?: Record<string, string>
+  /** Changes when rows move between bank accounts: the per-account count is read again. */
+  refreshKey?: number
   /** The rows just marked: the page folds them out of the list. */
   onMarked: (transactionIds: string[]) => void
   /** Opens Alla, Ignorerade, where each marked row can be restored. */
@@ -64,6 +74,9 @@ export function usePreviousSystemRowsNotice({
   openRowCount,
   onMarked,
   onShowIgnored,
+  cashAccountId = null,
+  accountNames = {},
+  refreshKey = 0,
 }: PreviousSystemRowsNoticeOptions): React.ReactNode | null {
   const t = useTranslations('previous_system_rows')
   const tCommon = useTranslations('common')
@@ -91,16 +104,20 @@ export function usePreviousSystemRowsNotice({
       return
     }
     try {
-      const response = await fetch('/api/transactions/previous-system')
+      const query = cashAccountId ? `?cash_account_id=${encodeURIComponent(cashAccountId)}` : ''
+      const response = await fetch(`/api/transactions/previous-system${query}`)
       if (!response.ok) return
       const payload = (await response.json()) as {
-        data?: { cutoff: string | null; count: number; first_date: string | null; last_date: string | null }
+        data?: {
+          cutoff: string | null; count: number; first_date: string | null; last_date: string | null
+          accounts?: Array<{ cash_account_id: string | null; count: number }>
+        }
       }
       if (generation !== generationRef.current) return
       const data = payload.data
       const next =
         data?.cutoff && data.count > 0 && data.first_date && data.last_date
-          ? { companyId, cutoff: data.cutoff, count: data.count, first_date: data.first_date, last_date: data.last_date }
+          ? { companyId, cashAccountId, cutoff: data.cutoff, count: data.count, first_date: data.first_date, last_date: data.last_date, accounts: data.accounts ?? [] }
           : null
       setSummary(next)
       if (!next) {
@@ -113,11 +130,12 @@ export function usePreviousSystemRowsNotice({
       // Advisory: without an answer the line is not shown, and the rows stay
       // in the list as they were.
     }
-  }, [companyId, canWrite, openRowCount])
+  }, [companyId, canWrite, openRowCount, cashAccountId])
 
+  // refreshKey: a row moved between bank accounts leaves every dependency of load as it was.
   useEffect(() => {
     void load()
-  }, [load])
+  }, [load, refreshKey])
 
   const mark = useCallback(async () => {
     if (!summary || inFlight.current) return
@@ -128,7 +146,7 @@ export function usePreviousSystemRowsNotice({
       const response = await fetch('/api/transactions/previous-system', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cutoff: summary.cutoff }),
+        body: JSON.stringify({ cutoff: summary.cutoff, ...(summary.cashAccountId ? { cash_account_id: summary.cashAccountId } : {}) }),
       })
       const body = (await response.json().catch(() => null)) as { data?: { transaction_ids?: string[] } } | null
       if (!response.ok) {
@@ -164,7 +182,14 @@ export function usePreviousSystemRowsNotice({
     }
   }, [summary, locale, t, load, onMarked, onShowIgnored, toast])
 
-  if (!summary || summary.companyId !== companyId) return null
+  if (!summary || summary.companyId !== companyId || summary.cashAccountId !== cashAccountId) return null
+
+  // Without a chosen account the line says which account(s) the rows are on.
+  const where = summary.cashAccountId
+    ? null
+    : summary.accounts
+        .map((a) => (a.cash_account_id ? accountNames[a.cash_account_id] ?? t('unknown_account') : t('unassigned_account')))
+        .join(', ')
 
   // "före 1 oktober": the day after the imported books end, with the year
   // only when it is not this year.
@@ -188,7 +213,9 @@ export function usePreviousSystemRowsNotice({
           },
         }}
       >
-        {t('line', { count: summary.count, date: dateLabel })}
+        {where
+          ? t('line_on_accounts', { count: summary.count, date: dateLabel, accounts: where })
+          : t('line', { count: summary.count, date: dateLabel })}
       </AttnLine>
       <Dialog
         open={confirming}
