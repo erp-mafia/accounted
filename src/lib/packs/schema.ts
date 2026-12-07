@@ -33,8 +33,8 @@ import { accountNumberSchema } from '@/lib/invariants/zod'
  *   and the amount is `total * vat_rate` on top.
  * - `business` and `settlement`: amount is `total * ratio`, so they carry
  *   `ratio` and never `vat_rate`. One exception: a lone business line beside
- *   one ordinary vat line on its side, with ratio 1 or the net's share, books
- *   the total less that vat line (the net of the gross split).
+ *   one vat line, ordinary and on its side, with ratio 1 or the net's share,
+ *   books the total less that vat line (the net of the gross split).
  *
  * That split is enforced below rather than left as a convention, because a
  * `vat` line with a `ratio` silently computes the wrong amount.

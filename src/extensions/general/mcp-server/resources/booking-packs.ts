@@ -72,7 +72,7 @@ export const bookingPacksResource: McpResource = {
       how_to_apply: {
         input: 'The user enters ONE total amount. Every line is derived from it.',
         vat_line: 'amount = total * vat_rate / (1 + vat_rate). The total is VAT-inclusive.',
-        business_line: 'amount = total * ratio. The cost or revenue leg. One exception: a template with exactly one business line and one ordinary (not reverse-charge) vat line on the same side, ratio 1 or 1 / (1 + vat_rate), books that line at total minus the vat line.',
+        business_line: 'amount = total * ratio. The cost or revenue leg. One exception: a template with exactly one business line and exactly one vat line, ordinary (not reverse-charge) and on the same side, whose ratio is 1 or the net share of the total, books that line at total minus the vat line.',
         settlement_line: 'amount = total * ratio. The money leg (bank account, reskontra).',
         balance: 'Debits and credits always sum equal. If your computed lines do not balance, you have applied the template wrong: do not adjust an amount to force it.',
       },

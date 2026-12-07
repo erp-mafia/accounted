@@ -593,6 +593,27 @@ describe('applyTemplate: a mall with one cost/revenue line and ordinary moms boo
       { account: '2610', label: '', side: 'credit', type: 'vat', vat_rate: 0.25 },
     ]
     expect(amountsOf(zeroShare, 1250)).toEqual([['1930', '1250.00'], ['3001', '0.00'], ['2610', '250.00']])
+    // One unit off the net's share in the fourth decimal is a part without moms
+    // too: D 5010 80 010, D 2641 19 990, K 1930 100 000 saves 0,8001.
+    const nearNet = deriveTemplateLinesFromBooking([
+      { account_number: '5010', debit_amount: '80010.00', credit_amount: '' },
+      { account_number: '2641', debit_amount: '19990.00', credit_amount: '' },
+      { account_number: '1930', debit_amount: '', credit_amount: '100000.00' },
+    ])
+    expect(nearNet[0].ratio).toBe(0.8001)
+    expect(applyTemplate(nearNet, 100000)[0].debit_amount).toBe('80010.00')
+    expect(lineBalance(applyTemplate(nearNet, 100000)).balanced).toBe(false)
+  })
+
+  it('keeps total x share beside a second moms line without a rate, so a mall that balanced still does', () => {
+    const lines: BookingTemplateLibraryLine[] = [
+      { account: '5410', label: '', side: 'debit', type: 'business', ratio: 1 },
+      { account: '2641', label: '', side: 'debit', type: 'vat', vat_rate: 0.25 },
+      { account: '2618', label: '', side: 'credit', type: 'vat', vat_rate: 0, ratio: 0.2 },
+      { account: '1930', label: '', side: 'credit', type: 'settlement', ratio: 1 },
+    ]
+    expect(amountsOf(lines, 1000)).toEqual([['5410', '1000.00'], ['2641', '200.00'], ['2618', '200.00'], ['1930', '1000.00']])
+    expect(lineBalance(applyTemplate(lines, 1000)).balanced).toBe(true)
   })
 
   it('keeps total x share when a reverse-charge or import basis account sits beside ordinary moms', () => {

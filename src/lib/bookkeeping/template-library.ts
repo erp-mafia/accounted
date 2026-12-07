@@ -247,7 +247,9 @@ export function applyTemplate(
 
   // One cost/revenue line beside one ordinary moms line books the net (step 5).
   const shares = templateShareLines(lines)
-  const moms = lines.filter((line) => line.type === 'vat' && (templateLineVatRate(line) ?? 0) > 0)
+  // Every moms line counts: one without a rate books total × share like a
+  // business line, and the net beside it would unbalance a mall that balanced.
+  const moms = lines.filter((line) => line.type === 'vat')
   const rate = moms.length === 1 ? (templateLineVatRate(moms[0]) ?? 0) : 0
   const share = shares[0]?.ratio
   if (
@@ -256,10 +258,11 @@ export function applyTemplate(
     !isReverseChargeVatAccount(moms[0].account) &&
     moms[0].side === shares[0].side &&
     !lines.some((line) => isReverseChargeBasisAccount(line.account) || isImportBasisAccount(line.account) || isBasisOffsetAccount(line.account)) &&
-    // Unset or 1 is the editor's hidden default; the net's share of the gross
-    // is what a mall saved from a balanced verifikat stores. Any other share
-    // records a part without moms, which the full rate's moms would overstate.
-    (share === undefined || share === 1 || sameShare(share, 1 - rate / (1 + rate), 1))
+    // Unset or 1 is the editor's hidden default; the net's share of the gross,
+    // as a mall saved from a balanced verifikat stores it to four decimals, is
+    // the other. Any other share, 0.8001 at 25 % too, records a part without
+    // moms, which the full rate's moms would overstate.
+    (share === undefined || share === 1 || Math.round(share * 10000) === Math.round((1 - rate / (1 + rate)) * 10000))
   ) {
     amounts[lines.indexOf(shares[0])] = splitGrossVat(totalAmount, rate).net
   }
