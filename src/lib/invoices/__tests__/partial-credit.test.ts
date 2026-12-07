@@ -158,6 +158,8 @@ function books(
     paymentRaces?: number
     /** Runs when the credit note's header is inserted: a concurrent credit can add its own then. */
     onHeaderInsert?: (notes: Array<Record<string, unknown>>) => void
+    /** Runs right before a write to the original is matched: a concurrent payment can land then. */
+    beforeOriginalWrite?: (original: Record<string, unknown>) => void
   } = {},
 ) {
   const state = {
@@ -169,6 +171,16 @@ function books(
   let racesLeft = options.paymentRaces ?? 0
   const value = (calls: { method: string; args: unknown[] }[], column: string) =>
     calls.find((c) => c.method === 'eq' && c.args[0] === column)?.args[1]
+  // A write's filters as PostgREST applies them: eq and in never match NULL.
+  const matches = (row: Record<string, unknown>, calls: { method: string; args: unknown[] }[]) =>
+    calls.every(({ method, args }) => {
+      const [column, expected] = args as [string, unknown]
+      const cell = row[column] ?? null
+      if (method === 'eq') return cell !== null && String(cell) === String(expected)
+      if (method === 'is') return cell === expected
+      if (method === 'in') return cell !== null && (expected as unknown[]).map(String).includes(String(cell))
+      return true
+    })
   const invoices = (calls: { method: string; args: unknown[] }[]) => {
     const insert = calls.find((c) => c.method === 'insert')
     if (insert) {
@@ -204,6 +216,8 @@ function books(
           racesLeft--
           return { data: [] }
         }
+        options.beforeOriginalWrite?.(state.original)
+        if (!matches(state.original, calls)) return { data: [] }
         Object.assign(state.original, patch)
       }
       return { data: [{ id }] }
@@ -468,6 +482,32 @@ describe('creditInvoice with lines', () => {
 
     expect(result).toMatchObject({ ok: true })
     expect(state.original).toMatchObject({ status: 'paid', remaining_amount: 0, paid_amount: 12500 })
+  })
+
+  it('an original whose paid_amount was never written (NULL: nothing paid) has its open amount lowered', async () => {
+    // invoices.paid_amount has no default: an issued invoice nobody has paid
+    // can carry NULL there, and paid_amount = 0 never matches a NULL.
+    const { supabase, state } = books({ original: { ...ROUND, paid_amount: null } })
+
+    const result = await creditInvoice(ctx(supabase), ORIGINAL_ID, { lines: [{ line_id: 'item-work', quantity: 2 }] })
+
+    expect(result).toMatchObject({ ok: true, creditNoteId: CREDIT_ID, journalEntryId: 'je-credit' })
+    expect(state.original).toMatchObject({ status: 'sent', remaining_amount: 10000 })
+  })
+
+  it('an original read with paid_amount NULL still loses to a payment recorded meanwhile', async () => {
+    // 7 500 paid between the credit's read of the original and its write.
+    const { supabase, state } = books({
+      original: { ...ROUND, paid_amount: null },
+      beforeOriginalWrite: (original) => {
+        if (original.paid_amount === null) Object.assign(original, { status: 'partially_paid', paid_amount: 7500, remaining_amount: 5000 })
+      },
+    })
+
+    const result = await creditInvoice(ctx(supabase), ORIGINAL_ID, { lines: [{ line_id: 'item-work', quantity: 2 }] })
+
+    expect(result).toMatchObject({ ok: false, code: 'INVOICE_CREDIT_REPAIR_REQUIRED' })
+    expect(state.original).toMatchObject({ status: 'partially_paid', paid_amount: 7500, remaining_amount: 5000 })
   })
 
   it('a payment recorded meanwhile is not overwritten: the credit reports the original for repair', async () => {
