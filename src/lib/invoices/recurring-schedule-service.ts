@@ -46,6 +46,7 @@ import {
   restoreUnbookedDraft,
 } from '@/lib/invoices/issue-and-book-invoice'
 import { renderInvoicePdfBuffer } from '@/lib/invoices/render-invoice-pdf'
+import { recurringSendWay, sendRecurringInvoiceByWay, wayFailedWarning } from '@/lib/invoices/recurring-send-way'
 import { applyPaymentLinkToInvoice } from '@/lib/extensions/payment-links'
 import { getEmailService } from '@/lib/email/service'
 import { resolveInvoiceSender } from '@/lib/email/invoice-sender'
@@ -251,6 +252,13 @@ export interface ExecuteScheduleOptions {
    * and the caller must not retry the run.
    */
   onInvoiceCreated?: (invoiceId: string) => Promise<void>
+  /**
+   * A service-role client for an automatic send that goes as e-faktura or to
+   * Kivra or Billo (recurring-send-way.ts): those sends read the company's
+   * connection and access and write their delivery rows with it. The cron's
+   * client is one; "Skapa faktura nu" passes its own. Absent: `supabase`.
+   */
+  service?: SupabaseClient
 }
 
 /**
@@ -759,11 +767,13 @@ export async function executeRecurringSchedule(
       warning = MANUAL_SEND_WARNING
     } else if (schedule.auto_send) {
       try {
-        const outcome = await sendInvoiceFromSchedule(
+        const outcome = await autoSendRecurringInvoice(
           supabase,
+          options.service ?? supabase,
           schedule.company_id,
           schedule.user_id,
           completeInvoice as Invoice & { customer: Customer; items: InvoiceItem[] },
+          opLog,
         )
         autoSent = outcome.sent
         warning = outcome.warning ?? (outcome.sent ? null : MANUAL_SEND_WARNING)
@@ -853,6 +863,88 @@ async function loadActivePostingAccounts(
     .in('account_number', unique)
   if (error) throw new Error(`chart of accounts read failed: ${error.message}`)
   return new Set(((data ?? []) as Array<{ account_number: string }>).map((row) => row.account_number))
+}
+
+/**
+ * The automatic send of a run's draft: the way the invoice list's send would
+ * take for it (recurringSendWay: the customer's Skickas som, then the
+ * company's send order, then e-post). E-faktura, Kivra and Billo go through
+ * the send the invoice page uses for them; e-post through
+ * sendInvoiceFromSchedule, as before.
+ *
+ * A way that refused before anything was issued or delivered leaves the
+ * draft as it was, numbered at most: the run then sends by e-post and the
+ * schedule says why it did not go the customer's way. A way that issued the
+ * invoice, or may have handed it on, gets no e-post as well.
+ *
+ * The number is taken before the other way's send, and invoice.created fires
+ * with it: those sends emit invoice.sent when they issue, and a receiver sees
+ * the invoice created before it is sent, as with e-post. So a run whose way
+ * refuses and whose e-post cannot go either (the customer's address removed
+ * since) leaves a numbered draft. Those sends issue the invoice in the
+ * database, so it is read back and the run's copy brought up to date (the
+ * result, the executed event, the e-post that may follow).
+ */
+async function autoSendRecurringInvoice(
+  supabase: SupabaseClient,
+  service: SupabaseClient,
+  companyId: string,
+  userId: string,
+  invoice: Invoice & { customer: Customer; items: InvoiceItem[] },
+  opLog: Logger,
+): Promise<AutoSendOutcome> {
+  const way = await recurringSendWay({ supabase, service, companyId, invoice, log: opLog })
+  if (way === 'email') return sendInvoiceFromSchedule(supabase, companyId, userId, invoice)
+
+  try {
+    await ensureInvoiceNumber(supabase, companyId, invoice)
+  } catch (err) {
+    opLog.error('failed to assign invoice number for recurring auto-send', err as Error, { invoiceId: invoice.id, way })
+    return {
+      sent: false,
+      ...(err instanceof InvoiceNumberSeriesBehindError ? { warning: `${MANUAL_SEND_WARNING} ${err.message}` } : {}),
+    }
+  }
+  await eventBus.emit({ type: 'invoice.created', payload: { invoice, companyId, userId } })
+
+  let attempt: Awaited<ReturnType<typeof sendRecurringInvoiceByWay>>
+  try {
+    attempt = await sendRecurringInvoiceByWay({ supabase, service, companyId, userId, log: opLog }, invoice.id, way)
+  } catch (err) {
+    // A read inside the send failed: how far it got is not known, so no e-post.
+    opLog.error('recurring send threw', err as Error, { invoiceId: invoice.id, way })
+    attempt = { kind: 'failed', warning: wayFailedWarning(way) }
+  }
+  const { data: current, error: readError } = await supabase
+    .from('invoices')
+    .select('*, customer:customers(*), items:invoice_items(*)')
+    .eq('id', invoice.id)
+    .eq('company_id', companyId)
+    .maybeSingle()
+  if (readError || !current) {
+    // Whether the way issued it is unknown, so no e-post either.
+    opLog.error('recurring invoice could not be read back after its send', new Error(readError?.message ?? 'not found'), {
+      invoiceId: invoice.id,
+      way,
+      attempt: attempt.kind,
+    })
+    return attempt.kind === 'sent'
+      ? { sent: true, ...(attempt.warning ? { warning: attempt.warning } : {}) }
+      : { sent: false, warning: attempt.kind === 'failed' ? attempt.warning : wayFailedWarning(way) }
+  }
+  Object.assign(invoice, current)
+
+  if (attempt.kind === 'sent') return { sent: true, ...(attempt.warning ? { warning: attempt.warning } : {}) }
+  if (attempt.kind === 'failed') return { sent: false, warning: attempt.warning }
+  // A refusal the way makes before it issues anything, yet the invoice is
+  // issued: something else did it meanwhile. Nothing more is sent.
+  if (invoice.status !== 'draft') return { sent: false, warning: wayFailedWarning(way) }
+
+  const byEmail = await sendInvoiceFromSchedule(supabase, companyId, userId, invoice)
+  if (byEmail.sent) {
+    return { sent: true, warning: [attempt.reason, 'Fakturan skickades med e-post i stället.', byEmail.warning].filter(Boolean).join(' ') }
+  }
+  return { sent: false, warning: `${attempt.reason} ${byEmail.warning ?? MANUAL_SEND_WARNING}` }
 }
 
 /**
@@ -971,6 +1063,9 @@ async function sendInvoiceFromSchedule(
   // (after the delivery reservation, before the payment link, PDF and email
   // that print it): every stop above leaves an unnumbered draft that can be
   // deleted with no gap (crm#1285). Mutates invoice.invoice_number.
+  // A number taken before the run's e-faktura or mailbox try was announced
+  // there (autoSendRecurringInvoice).
+  const numberedBefore = Boolean(invoice.invoice_number)
   try {
     await ensureInvoiceNumber(supabase, companyId, invoice)
   } catch (err) {
@@ -988,10 +1083,12 @@ async function sendInvoiceFromSchedule(
   }
   // Numbered from here on: invoice.created, the event that drives webhooks
   // and the audit log, fires now, as it does at finalize.
-  await eventBus.emit({
-    type: 'invoice.created',
-    payload: { invoice, companyId, userId },
-  })
+  if (!numberedBefore) {
+    await eventBus.emit({
+      type: 'invoice.created',
+      payload: { invoice, companyId, userId },
+    })
+  }
 
   const items = (invoice.items || []).slice().sort((a, b) => a.sort_order - b.sort_order)
 
