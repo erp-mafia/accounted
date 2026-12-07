@@ -480,6 +480,8 @@ type NamedCashRow = CashRow & { name: string | null }
  * moves is a payment provider's balance (`balanceOf`, the Stripe balance):
  * between 1686 and the bank accounts, marked with its provider in the same
  * UPDATE so its feed follows it (lib/cash-accounts/provider-balance.ts).
+ * Feed rows the books hold on the old number keep any account from moving,
+ * also a Stripe balance in another currency, which moves as a bank account.
  * A number any other row holds is taken; nothing is merged. The UPDATE carries
  * what was read, so an account a bank connection took over meanwhile, or one
  * already moved, is refused. audit_cash_accounts_routing logs the change.
@@ -522,7 +524,10 @@ async function changeUnconnectedAccountLedger(
     if (holderError) return saveFailure(holderError)
     if (holder) return taken
 
-    if (balanceOf && account.id) {
+    // Every account, not only the own-currency balance: a Stripe balance in
+    // another currency moves by the bank-account rule above and carries the
+    // same feed rows. An account without feed rows answers after one read.
+    if (account.id) {
       let freed: string[]
       try {
         freed = await feedRowsTheMoveFrees(ctx, account.id, account.ledger_account, toLedger)
@@ -597,7 +602,7 @@ async function changeUnconnectedAccountLedger(
 }
 
 /**
- * The provider balance's unbooked feed rows the booking guard refuses on the
+ * The account's unbooked feed rows the booking guard refuses on the
  * number the account leaves but would let through on the one it moves to:
  * their days are in the books on the old number (a hand-entered
  * samlingsverifikat there), and nothing on the new one says so. Moved, they

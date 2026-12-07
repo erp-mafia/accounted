@@ -783,6 +783,41 @@ describe('the Stripe balance, a payment provider\'s balance', () => {
     expect(ensureChartAccount).not.toHaveBeenCalled()
   })
 
+  it('refuses the same for a Stripe balance in another currency, which moves as a bank account', async () => {
+    // The USD balance is not the company's own-currency balance, so it moves
+    // through the bank-account rule; its feed rows are held the same way.
+    const usd = stripeRow('1935', { currency: 'USD', payment_provider: 'stripe', name: 'Stripe-saldo USD' })
+    const { ctx, updates, setTable } = setupStripe({ row: usd, company: [usd] })
+    setTable('open_bank_rows', (chain: Array<{ method: string }>) =>
+      chain.some((c) => c.method === 'range')
+        ? { data: [
+            { id: 'tx-1', date: '2026-11-02', import_source: 'stripe' },
+            { id: 'tx-2', date: '2026-11-03', import_source: 'stripe' },
+          ] }
+        : { count: 2 })
+    coveredOn.mockImplementation((ledger) => (ledger === '1935' ? ['tx-1', 'tx-2'] : ['tx-2']))
+
+    for (const dryRun of [true, false]) {
+      await expect(changeCashAccountLedgers(ctx, ask('1937'), { dryRun })).resolves.toMatchObject({
+        ok: false,
+        code: 'VALIDATION_ERROR',
+        details: { reason: 'rows_held_on_old_account', transaction_ids: ['tx-1'] },
+      })
+    }
+    expect(updates()).toEqual([])
+    expect(ensureChartAccount).not.toHaveBeenCalled()
+  })
+
+  it('moves an account without feed rows as before, after looking for them', async () => {
+    const usd = stripeRow('1935', { currency: 'USD', payment_provider: 'stripe', name: 'Stripe-saldo USD' })
+    const { ctx, updates } = setupStripe({ row: usd, company: [usd] })
+    await expect(changeCashAccountLedgers(ctx, ask('1937'))).resolves.toMatchObject({
+      ok: true,
+      data: { connection_id: null, moves: [{ from_ledger: '1935', to_ledger: '1937' }] },
+    })
+    expect(updates()).toEqual([{ ledger_account: '1937' }])
+  })
+
   it('says another account became the balance when the one-per-company index refuses the mark', async () => {
     const { ctx, setTable } = setupStripe()
     setTable('cash_accounts', (chain: Array<{ method: string; args: unknown[] }>) => {
