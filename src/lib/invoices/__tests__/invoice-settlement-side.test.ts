@@ -4,9 +4,14 @@ import {
   BANK_DEBIT_SIDE,
   CARD_ACQUIRER_RECEIVABLE_ACCOUNTS,
   SETTLEMENT_ACCOUNTS_BEYOND_PREFIX,
+  cardAcquirerReceivableAccounts,
+  cardAcquirerReceivableAccountsFor,
   invoiceSettlementSideFor,
+  isStoreProviderClaimAccount,
+  loadCardAcquirerReceivableAccounts,
   refundLeavesFromAccount,
   resolveInvoiceSettlementSide,
+  settlementAccountsBeyondPrefix,
   settlesOnAccount,
   voucherBooksSale,
   voucherReversesSale,
@@ -65,6 +70,89 @@ describe('settlesOnAccount (the TypeScript twin of invoice_settlement_line)', ()
     expect(SETTLEMENT_ACCOUNTS_BEYOND_PREFIX.bank_debit).toEqual(['2013', '1686', '1580'])
     expect(SETTLEMENT_ACCOUNTS_BEYOND_PREFIX.ar_credit).toEqual([])
   })
+
+  it('settles on the company\'s own claim accounts when given, on the bank_debit side only', () => {
+    const claims = ['1686', '1580', '1687']
+    expect(settlesOnAccount(BANK_DEBIT_SIDE, '1687', claims)).toBe(true)
+    expect(settlesOnAccount(BANK_DEBIT_SIDE, '1686', claims)).toBe(true)
+    expect(settlesOnAccount(BANK_DEBIT_SIDE, '1688', claims)).toBe(false)
+    expect(settlesOnAccount(BANK_DEBIT_SIDE, '1687')).toBe(false)
+    expect(settlesOnAccount(AR_CREDIT_SIDE, '1687', claims)).toBe(false)
+    expect(settlementAccountsBeyondPrefix('bank_debit', claims)).toEqual(['2013', '1686', '1580', '1687'])
+    expect(settlementAccountsBeyondPrefix('ar_credit', claims)).toEqual([])
+  })
+})
+
+describe('the company\'s own claim on a payment provider (a webshop store\'s account)', () => {
+  it.each([
+    // 168x: 1686 and the company's own account per provider.
+    ['1687', true],
+    ['1680', true],
+    ['1681', true],
+    ['1686', true],
+    // 158x: 1580's group in a BAS 2025 ledger.
+    ['1580', true],
+    ['1581', true],
+    ['1589', true],
+    // Liquid funds settle on their own; kundfordringar is the customer's.
+    ['1930', false],
+    ['1999', false],
+    ['1510', false],
+    ['1517', false],
+    // The rest of class 1 holds no provider's money.
+    ['1630', false],
+    ['1650', false],
+    ['1385', false],
+    ['1690', false],
+    // Not class 1, or not a BAS account number.
+    ['2013', false],
+    ['3001', false],
+    ['168', false],
+    ['16870', false],
+    [null, false],
+  ] as const)('%s is a store claim account: %s', (account, expected) => {
+    expect(isStoreProviderClaimAccount(account)).toBe(expected)
+  })
+
+  it('adds the store accounts that are claims to 1686 and 1580, once each', () => {
+    expect(cardAcquirerReceivableAccounts([])).toEqual(['1686', '1580'])
+    expect(cardAcquirerReceivableAccounts(['1517', '1580', '1581', '1630', '1650', '1680', '1687', '1930'])).toEqual(['1686', '1580', '1581', '1680', '1687'])
+    expect(cardAcquirerReceivableAccounts(['1687', '1687'])).toEqual(['1686', '1580', '1687'])
+  })
+
+  it('reads the stores as the kontantfaktura rule does: book-mode accounts only', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({
+      data: [
+        { payment_method_account_map: { klarna: { mode: 'book', account: '1687' }, swish: { mode: 'book', account: '1930' } } },
+        { payment_method_account_map: { faktura: { mode: 'invoice' }, kort: { mode: 'book', account: '1517' } } },
+        { payment_method_account_map: null },
+      ],
+    })
+
+    expect(await loadCardAcquirerReceivableAccounts(supabase as never, 'company-1')).toEqual(['1686', '1580', '1687'])
+    expect(findCalls('webshop_store_settings', 'eq')).toEqual([['company_id', 'company-1']])
+  })
+
+  it('reads the stores only for lines on an account they could name', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    const plain = lines([['1930', 1000, 0], ['1686', 250, 0], ['1510', 0, 1250], ['2013', 0, 0]])
+    expect(await cardAcquirerReceivableAccountsFor(supabase as never, 'company-1', plain)).toEqual(['1686', '1580'])
+    expect(findCalls('webshop_store_settings', 'select')).toEqual([])
+
+    enqueue({ data: [{ payment_method_account_map: { klarna: { mode: 'book', account: '1687' } } }] })
+    const store = lines([['1687', 1250, 0], ['3001', 0, 1250]])
+    expect(await cardAcquirerReceivableAccountsFor(supabase as never, 'company-1', store)).toEqual(['1686', '1580', '1687'])
+    expect(findCalls('webshop_store_settings', 'select')).toHaveLength(1)
+  })
+
+  it('throws when the stores cannot be read', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null, error: { message: 'boom' } })
+    await expect(
+      cardAcquirerReceivableAccountsFor(supabase as never, 'company-1', lines([['1687', 1250, 0]])),
+    ).rejects.toThrow('boom')
+  })
 })
 
 type Line = [account: string, debit: number, credit: number]
@@ -96,6 +184,18 @@ describe('voucherBooksSale (the TypeScript twin of invoice_voucher_books_sale)',
     expect(voucherBooksSale(lines(rows as unknown as Line[]), lineAccounts)).toBe(expected)
   })
 
+  it('holds the card guard for the company\'s own claim account', () => {
+    const claims = ['1686', '1580', '1687']
+    const sale: Line[] = [['1687', 1250, 0], ['3001', 0, 1000], ['2611', 0, 250]]
+    const saleAndPayout: Line[] = [...sale, ['1930', 1220, 0], ['6570', 30, 0], ['1687', 0, 1250]]
+    const toOwner: Line[] = [['2013', 2500, 0], ['3001', 0, 1000], ['2611', 0, 250], ['1687', 0, 1250]]
+    expect(voucherBooksSale(lines(sale), [], claims)).toBe(true)
+    expect(voucherBooksSale(lines(saleAndPayout), [], claims)).toBe(false)
+    expect(voucherBooksSale(lines(toOwner), [], claims)).toBe(false)
+    // Without the company's accounts the 1687 credit is no claim.
+    expect(voucherBooksSale(lines(saleAndPayout), [])).toBe(true)
+  })
+
   it('reads account numbers as strings, by prefix', () => {
     expect(voucherBooksSale([{ account_number: null, debit_amount: 0, credit_amount: 100 }], [])).toBe(false)
     expect(voucherBooksSale([{ account_number: '1930', debit_amount: 0, credit_amount: '100' }], [])).toBe(false)
@@ -124,6 +224,15 @@ describe('writtenOffRemainder (the TypeScript twin of the write-off check in lin
     expect(writtenOffRemainder(lines(krona), 3999, 3998)).toBe(0)
     const more: Line[] = [['1930', 3900, 0], ['6352', 99, 0], ['3001', 0, 3199.2], ['2611', 0, 799.8]]
     expect(writtenOffRemainder(lines(more), 3999, 3900)).toBe(0)
+  })
+
+  it('reads the company\'s own claim account as the settlement side, never as the write-off', () => {
+    const store: Line[] = [['1687', 499.5, 0], ['3740', 0.5, 0], ['3001', 0, 400], ['2611', 0, 100]]
+    expect(writtenOffRemainder(lines(store), 500, 499.5, ['1686', '1580', '1687'])).toBe(0.5)
+    // A 0,5 debit on the claim account is part of what was received, not a write-off.
+    const onClaim: Line[] = [['1930', 499.5, 0], ['1687', 0.5, 0], ['3001', 0, 400], ['2611', 0, 100]]
+    expect(writtenOffRemainder(lines(onClaim), 500, 499.5, ['1686', '1580', '1687'])).toBe(0)
+    expect(writtenOffRemainder(lines(onClaim), 500, 499.5)).toBe(0.5)
   })
 
   it('answers 0 when nothing is short or the verifikat holds more than the remainder', () => {
@@ -174,6 +283,15 @@ describe('voucherReversesSale (a kreditfaktura refunded under kontantmetoden)', 
   ] as const)('%s', (_label, rows, lineAccounts, expected) => {
     expect(voucherReversesSale(lines(rows as unknown as Line[]), lineAccounts)).toBe(expected)
   })
+
+  it('reads a card refund on the company\'s own claim account, and holds the payback guard there', () => {
+    const claims = ['1686', '1580', '1687']
+    const refund: Line[] = [['1687', 0, 1250], ['3001', 1000, 0], ['2611', 250, 0]]
+    const paidBack: Line[] = [...refund, ['1687', 1250, 0], ['1930', 0, 1250]]
+    expect(voucherReversesSale(lines(refund), [], claims)).toBe(true)
+    expect(voucherReversesSale(lines(refund), [])).toBe(false)
+    expect(voucherReversesSale(lines(paidBack), [], claims)).toBe(false)
+  })
 })
 
 describe('refundLeavesFromAccount (where a kreditfaktura\'s refund leaves from)', () => {
@@ -188,6 +306,12 @@ describe('refundLeavesFromAccount (where a kreditfaktura\'s refund leaves from)'
     [null, false],
   ] as const)('%s', (account, expected) => {
     expect(refundLeavesFromAccount(account)).toBe(expected)
+  })
+
+  it('leaves from the company\'s own claim account when given', () => {
+    expect(refundLeavesFromAccount('1687', ['1686', '1580', '1687'])).toBe(true)
+    expect(refundLeavesFromAccount('1687')).toBe(false)
+    expect(refundLeavesFromAccount('1688', ['1686', '1580', '1687'])).toBe(false)
   })
 })
 
@@ -246,6 +370,25 @@ describe('vouchersBookingSale', () => {
 
     expect(sales.size).toBe(150)
     expect(findCalls('journal_entry_lines', 'in').map((args) => (args[1] as string[]).length)).toEqual([100, 50])
+  })
+
+  it('drops a voucher that pays the company\'s own claim account out beside its sale', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({
+      data: [
+        { id: 'l1', journal_entry_id: 'je-sale', account_number: '1687', debit_amount: 1250, credit_amount: 0 },
+        { id: 'l2', journal_entry_id: 'je-sale', account_number: '3001', debit_amount: 0, credit_amount: 1250 },
+        { id: 'l3', journal_entry_id: 'je-both', account_number: '1687', debit_amount: 1250, credit_amount: 0 },
+        { id: 'l4', journal_entry_id: 'je-both', account_number: '3001', debit_amount: 0, credit_amount: 1250 },
+        { id: 'l5', journal_entry_id: 'je-both', account_number: '1930', debit_amount: 1250, credit_amount: 0 },
+        { id: 'l6', journal_entry_id: 'je-both', account_number: '1687', debit_amount: 0, credit_amount: 1250 },
+      ],
+    })
+    enqueue({ data: [] }) // invoice_items: no line account
+
+    const sales = await vouchersBookingSale(supabase as never, 'inv-1', ['je-sale', 'je-both'], ['1686', '1580', '1687'])
+
+    expect([...sales]).toEqual(['je-sale'])
   })
 
   it('throws when the lines cannot be read', async () => {

@@ -37,9 +37,10 @@
  * with the rest of the books at a system change) booked the credit too:
  * Dr 30xx + 26xx / Cr 19xx, the mirror of the payment that booked the sale
  * (BFL 5 kap 2 § third paragraph: the books may wait until payment), or
- * Cr 1686 / 1580 when the card acquirer refunded the card, the mirror of a
- * card sale booked on the claim on the acquirer. Naming
- * that verifikat (journalEntryId) links the pair to it instead of refusing:
+ * Cr 1686 / 1580 (or an account the company's webshop stores book a payment
+ * method to, cardAcquirerReceivableAccounts) when the card acquirer refunded
+ * the card, the mirror of a card sale booked on the claim on the acquirer.
+ * Naming that verifikat (journalEntryId) links the pair to it instead of refusing:
  * the credit note gets it as its own verifikat and as its refund (one
  * invoice_payments row, dated as the verifikat), so it reads booked and
  * settled exactly as a credit note issued and refunded here, and no issue or
@@ -65,6 +66,7 @@ import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { eventBus } from '@/lib/events'
 import {
   AR_CREDIT_SIDE,
+  cardAcquirerReceivableAccountsFor,
   invoiceLinePostingAccounts,
   refundLeavesFromAccount,
   voucherReversesSale,
@@ -547,24 +549,33 @@ async function readRefundVoucher(
   } catch (error) {
     return failed({ message: error instanceof Error ? error.message : 'journal_entry_lines read failed' })
   }
+  // The claim on a card acquirer: 1686, 1580 and the accounts the company's
+  // webshop stores book a payment method to, read only when a line is on an
+  // account they could name.
+  let cardClaims: readonly string[]
+  try {
+    cardClaims = await cardAcquirerReceivableAccountsFor(supabase, companyId, lines)
+  } catch (error) {
+    return failed({ message: error instanceof Error ? error.message : 'webshop_store_settings read failed' })
+  }
   const touchesReceivable = lines.some((line) => !!line.account_number?.startsWith(AR_CREDIT_SIDE.accountPrefix))
   // What left the liquid funds or the card claim, net: a debit there on the
   // same verifikat is not refunded.
   const refunded = sumOre(
     lines
-      .filter((line) => refundLeavesFromAccount(line.account_number))
+      .filter((line) => refundLeavesFromAccount(line.account_number, cardClaims))
       .map((line) => (Number(line.credit_amount) || 0) - (Number(line.debit_amount) || 0)),
   )
   if (touchesReceivable || Math.abs(refunded - creditAmount) > ORE_TOLERANCE) return unsuitable('not_a_refund')
   // Asked without the original's line accounts first: they can only turn a no into a yes.
-  if (!voucherReversesSale(lines, [])) {
+  if (!voucherReversesSale(lines, [], cardClaims)) {
     let lineAccounts: string[]
     try {
       lineAccounts = await invoiceLinePostingAccounts(supabase, originalId)
     } catch (error) {
       return failed({ message: error instanceof Error ? error.message : 'invoice_items read failed' })
     }
-    if (!voucherReversesSale(lines, lineAccounts)) return unsuitable('no_sale_reversal')
+    if (!voucherReversesSale(lines, lineAccounts, cardClaims)) return unsuitable('no_sale_reversal')
   }
 
   // Used by no other document: a payment of an invoice or a supplier

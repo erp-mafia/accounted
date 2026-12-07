@@ -17,8 +17,9 @@
  *     payment the owner received privately is debited to 2013 instead and
  *     settles the same way (settlesOnAccount, crm#1580), as does a card sale
  *     booked on the claim on the card acquirer (1686, or 1580 in a BAS 2025
- *     ledger) when the card was charged. That verifikat
- *     must book the invoice's sale or receivable, never a private withdrawal
+ *     ledger, or an account the company's webshop stores book a payment
+ *     method to: cardAcquirerReceivableAccounts) when the card was charged.
+ *     That verifikat must book the invoice's sale or receivable, never a private withdrawal
  *     or an owner's deposit (voucherBooksSale, #146).
  *
  * No payment entry is created in either case. Only an invoice_payments row
@@ -83,9 +84,12 @@ import type { VoucherNumber } from './voucher-label'
 import { roundOre } from '@/lib/money'
 import { scheduleCollectionForwardDrain } from '@/lib/collections/forward-hook'
 import {
-  SETTLEMENT_ACCOUNTS_BEYOND_PREFIX,
+  CARD_ACQUIRER_RECEIVABLE_ACCOUNTS,
+  cardAcquirerReceivableAccountsFor,
   invoiceLinePostingAccounts,
+  loadCardAcquirerReceivableAccounts,
   resolveInvoiceSettlementSide,
+  settlementAccountsBeyondPrefix,
   settlesOnAccount,
   voucherBooksSale,
   vouchersBookingSale,
@@ -171,6 +175,22 @@ export async function findMatchingVouchersForInvoice(
   // AR CREDIT (151x) for every other one: the RPC's own rule, by invoice id.
   const settlement = await resolveInvoiceSettlementSide(supabase, companyId, invoice.id)
   const logContext = { companyId, invoiceId: invoice.id }
+  // On the 19xx side a card sale settles on the claim on the card acquirer:
+  // 1686, 1580 and the accounts the company's webshop stores book a payment
+  // method to, as the RPC reads them (cardAcquirerReceivableAccounts). A
+  // failed read offers nothing.
+  let cardClaims: readonly string[] = CARD_ACQUIRER_RECEIVABLE_ACCOUNTS
+  if (settlement.side === 'bank_debit') {
+    try {
+      cardClaims = await loadCardAcquirerReceivableAccounts(supabase, companyId)
+    } catch (error) {
+      log.warn('store account read failed; no voucher candidates', {
+        ...logContext,
+        message: error instanceof Error ? error.message : String(error),
+      })
+      return []
+    }
+  }
   const byEntry = await collectSettlementVouchers({
     supabase,
     companyId,
@@ -178,7 +198,7 @@ export async function findMatchingVouchersForInvoice(
     remainingAmount,
     side: {
       accountPrefix: settlement.accountPrefix,
-      alsoAccounts: SETTLEMENT_ACCOUNTS_BEYOND_PREFIX[settlement.side],
+      alsoAccounts: settlementAccountsBeyondPrefix(settlement.side, cardClaims),
       entrySide: settlement.entrySide,
       bankSide: settlement.side === 'bank_debit',
     },
@@ -200,7 +220,7 @@ export async function findMatchingVouchersForInvoice(
   if (settlement.side === 'bank_debit') {
     let sales: Set<string>
     try {
-      sales = await vouchersBookingSale(supabase, invoice.id, Array.from(byEntry.keys()))
+      sales = await vouchersBookingSale(supabase, invoice.id, Array.from(byEntry.keys()), cardClaims)
     } catch (error) {
       log.warn('sale guard read failed; no voucher candidates', {
         ...logContext,
@@ -405,6 +425,23 @@ export async function validateVoucherForInvoiceLink(
     return { ok: false, code: 'LINK_VOUCHER_NO_AR_CREDIT' }
   }
 
+  // On the 19xx side the claim on a card acquirer settles too: 1686, 1580 and
+  // an account the company's webshop stores book a payment method to, as the
+  // RPC reads them (card_acquirer_receivable_accounts). The stores are read
+  // only when a line is on an account they could name.
+  let cardClaims: readonly string[] = CARD_ACQUIRER_RECEIVABLE_ACCOUNTS
+  if (settlement.side === 'bank_debit') {
+    try {
+      cardClaims = await cardAcquirerReceivableAccountsFor(supabase, companyId, lines as SaleCheckLine[])
+    } catch (error) {
+      return {
+        ok: false,
+        code: 'LINK_VOUCHER_DB_ERROR',
+        details: { reason: error instanceof Error ? error.message : String(error) },
+      }
+    }
+  }
+
   // Nullable column, non-null type: see documentCurrency(). The label guard
   // below still compares the RAW invoice.currency, so a NULL row is rejected
   // exactly as it was before, rather than newly failing as "unconvertible".
@@ -426,7 +463,7 @@ export async function validateVoucherForInvoiceLink(
       currency: string | null
       amount_in_currency: number | string | null
     }
-    if (!settlesOnAccount(settlement, line.account_number)) continue
+    if (!settlesOnAccount(settlement, line.account_number, cardClaims)) continue
     // Only a line that actually moves on the matched side counts as evidence
     // of a settlement; the opposite leg is irrelevant.
     const rawSide = Number(matchedSide === 'debit' ? line.debit_amount : line.credit_amount) || 0
@@ -510,10 +547,10 @@ export async function validateVoucherForInvoiceLink(
   // the verifikat credits neither revenue nor kundfordringar.
   if (settlement.side === 'bank_debit') {
     const saleLines = lines as SaleCheckLine[]
-    let booksSale = voucherBooksSale(saleLines, [])
+    let booksSale = voucherBooksSale(saleLines, [], cardClaims)
     if (!booksSale) {
       try {
-        booksSale = voucherBooksSale(saleLines, await invoiceLinePostingAccounts(supabase, invoice.id))
+        booksSale = voucherBooksSale(saleLines, await invoiceLinePostingAccounts(supabase, invoice.id), cardClaims)
       } catch (error) {
         return {
           ok: false,
@@ -603,7 +640,7 @@ export async function validateVoucherForInvoiceLink(
     && (statedAmount === null
       || Math.abs(statedAmount - remaining) <= AMOUNT_TOLERANCE
       || Math.abs(statedAmount - arCreditTotal) <= AMOUNT_TOLERANCE)
-    && writtenOffRemainder(lines as SaleCheckLine[], remaining, arCreditTotal) > 0
+    && writtenOffRemainder(lines as SaleCheckLine[], remaining, arCreditTotal, cardClaims) > 0
   const settlesInFull = clearsCarried || clearsWrittenOff
 
   if (settlesInFull) {

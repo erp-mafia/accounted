@@ -24,6 +24,7 @@ import { AttachDocumentPreview } from '@/components/bookkeeping/AttachDocumentPr
 import { MatchTransactionInvoicePreview } from '@/components/bookkeeping/MatchTransactionInvoicePreview'
 import { LinkDocumentsPreview } from './LinkDocumentsPreview'
 import { BulkSendInvoicesPreview } from './BulkSendInvoicesPreview'
+import { ReadySupplierPaymentsPreview } from './ReadySupplierPaymentsPreview'
 import { ReconciliationMatchPreview, hasReconciliationMatchDetails } from './ReconciliationMatchPreview'
 import { PurchaseCategoryPreview } from './PurchaseCategoryPreview'
 import { SalaryPayeeList, stagedSalaryPayees } from '@/components/salary/SalaryPayeeList'
@@ -1265,6 +1266,8 @@ export function OperationPreview({
         return <LinkDocumentsPreview data={op.preview_data} />
       case 'bulk_send_invoices':
         return <BulkSendInvoicesPreview data={op.preview_data} />
+      case 'match_ready_supplier_payments':
+        return <ReadySupplierPaymentsPreview data={op.preview_data} />
       case 'link_document_to_voucher':
         return (
           <LinkDocumentToVoucherPreview

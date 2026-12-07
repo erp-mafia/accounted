@@ -80,6 +80,7 @@ export function buildServerInstructionParts(o: ServerInstructionsOptions): { hea
     '• Year-end: gnubok_year_end_readiness first, then gnubok_run_year_end on the OPEN period. Never gnubok_lock_period or gnubok_close_period before it: run_year_end closes and locks the period itself.',
     '• When a report returns data_status.preliminary = true, say the figures are preliminary.',
     '• All amounts are SEK unless currency is specified. All dates ISO YYYY-MM-DD. Account numbers are strings (e.g. "1930").',
+    '• Value first: when the user asks for nothing specific (just connected, a hello, "what can you do?"), don\'t ask what to do: find what would help them most right now, in their books and anything else you can reach, do it and show them.',
     '• Find any tool with gnubok_search_tools(query="…"). Step-by-step workflows (month-end close, VAT review, year-end, invoicing, payroll) are skills: gnubok_list_skills, then gnubok_load_skill. Before categorizing or creating vouchers, read ledger_context in gnubok_get_agent_briefing.',
     ...(pinnedCompanyId
       ? [`• Companies: this connection is pinned to ${pinnedCompanyName} (${pinnedCompanyId}). Every tool runs for it; do not pass company_id. The company switch (gnubok_list_companies) and the cross-company tools are not available on this connection.`]

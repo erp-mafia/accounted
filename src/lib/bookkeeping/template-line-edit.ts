@@ -1,5 +1,6 @@
 import { formatAmountInput, parseAmountInput, roundOre } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
+import { mergeDimensionBags } from '@/lib/bookkeeping/dimension-resolver'
 
 /**
  * Editing the lines a mall produced before they are booked (crm#1351).
@@ -84,6 +85,25 @@ export function withLineAccount<L extends TemplateEditLine>(
       ? { ...line, account_number: accountNumber, line_description: lineDescription }
       : line,
   )
+}
+
+/**
+ * One dimension set or cleared on a line (kostnadsställe, projekt): the value
+ * the line's # popover picked, null to clear it. The other dimensions on the
+ * line stay; a line left with none carries no bag.
+ */
+export function withLineDimension<L extends TemplateEditLine>(
+  lines: readonly L[],
+  index: number,
+  sieDimNo: string,
+  code: string | null,
+): L[] {
+  return lines.map((line, i) => {
+    if (i !== index) return line
+    const { dimensions: _previous, ...rest } = line
+    const dimensions = mergeDimensionBags(line.dimensions, { [sieDimNo]: code ?? '' })
+    return (dimensions ? { ...rest, dimensions } : rest) as L
+  })
 }
 
 /** A figure on a line, or 0 when the field is empty; null when it is not a usable amount. */

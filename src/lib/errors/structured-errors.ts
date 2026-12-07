@@ -1899,6 +1899,21 @@ const MATCH_SI: Record<string, StructuredErrorEntry> = {
     message_sv: 'Transaktionen är redan kopplad till en leverantörsfaktura.',
     message_en: 'Transaction is already linked to a supplier invoice.',
   },
+  // Att bokföra's ready-made supplier payments (lib/invoices/
+  // ready-supplier-payments.ts) where no row is ready, or, at approval, none of
+  // the pinned pairs could be booked.
+  SUPPLIER_READY_PAYMENTS_NONE: {
+    httpStatus: 409,
+    message_sv:
+      'Ingen bankrad har ett färdigt förslag att matcha mot en leverantörsfaktura: beloppet skiljer sig från det som är kvar att betala, två rader pekar på samma faktura, banken har en betalning för fakturan eller så har förslaget ändrats.',
+    message_en:
+      'No bank row has a ready suggestion to match against a supplier invoice: the amount differs from what is left to pay, two rows point at the same invoice, the bank holds a payment for the invoice, or the suggestion has changed.',
+    remediation: {
+      description:
+        'details.payments answers each bank row: outcome left_out with code stale, amount_differs, shared, held_payment, unchecked, changed or not_ready; outcome refused with the match door\'s own code. Match those rows one by one with gnubok_match_batch_allocate, or in Accounted on the row.',
+    },
+    retryable: false,
+  },
   // accounted#58: a supplier match on a booked bank row posted a second
   // payment verifikat. The envelope names the verifikat
   // (matchSiTxAlreadyBookedMessages, match-si-tx-already-booked.ts); details
@@ -9056,6 +9071,18 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     httpStatus: 409,
     message_sv: 'Frånvaroanmälan är redan hanterad.',
     message_en: 'The absence report has already been handled.',
+  },
+  EMPLOYEE_ABSENCE_REQUEST_DAYS_REGISTERED: {
+    httpStatus: 409,
+    message_sv: 'Dagar från anmälan finns redan i kalendern, så den kan inte avslås. Godkänn den igen när datumen går att skriva.',
+    message_en: 'Days from the report are already in the calendar, so it cannot be rejected. Approve it again once the dates can be written.',
+  },
+  EMPLOYEE_ABSENCE_REQUEST_DAYS_KEPT: {
+    httpStatus: 409,
+    message_sv:
+      'Dagarna finns redan i kalendern med andra timmar än i anmälan och gick inte att skriva om. De befintliga dagarna behölls. Godkänn anmälan igen när datumen går att skriva.',
+    message_en:
+      'The days are already in the calendar with other hours than the report and could not be rewritten. The existing days were kept. Approve the report again once the dates can be written.',
   },
   EMPLOYEE_ABSENCE_REQUEST_NO_WEEKDAYS: {
     httpStatus: 400,

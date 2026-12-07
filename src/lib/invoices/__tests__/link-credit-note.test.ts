@@ -73,6 +73,8 @@ interface World {
   payments: Row[]
   supplierPayments: Row[]
   periods: Row[]
+  /** webshop_store_settings rows: the accounts the company's stores book payment methods to. */
+  stores: Row[]
   /** Applied to the world just before the given update number (1-based) runs. */
   beforeUpdate?: Record<number, (world: World) => void>
   /** The error the first update answers with. */
@@ -95,6 +97,7 @@ function createWorld(overrides: Partial<World> = {}) {
     payments: [],
     supplierPayments: [],
     periods: [],
+    stores: [],
     ...overrides,
   }
   const updates: Array<{ table: string; values: Row; filters: Filter[] }> = []
@@ -123,6 +126,7 @@ function createWorld(overrides: Partial<World> = {}) {
         invoice_payments: world.payments,
         supplier_invoice_payments: world.supplierPayments,
         fiscal_periods: world.periods,
+        webshop_store_settings: world.stores,
       }
       const plain = tables[table]
       if (plain) {
@@ -546,6 +550,19 @@ describe('linkCreditNoteToInvoice: a credit already booked by its refund (kontan
     }
   })
 
+  it('links a card refund booked on an account the company\'s webshop store books a payment method to', async () => {
+    mocks.lines = [
+      { id: 'l1', account_number: '1687', debit_amount: 0, credit_amount: 12500 },
+      { id: 'l2', account_number: '3001', debit_amount: 10000, credit_amount: 0 },
+      { id: 'l3', account_number: '2611', debit_amount: 2500, credit_amount: 0 },
+    ]
+    const stores = [{ company_id: COMPANY_ID, payment_method_account_map: { klarna: { mode: 'book', account: '1687' } } }]
+    const { run, row } = refundWorld({}, {}, { stores })
+    expect(await run(false, VOUCHER_ID)).toMatchObject({ ok: true, creditAmount: 12500, journalEntry: { id: VOUCHER_ID } })
+    expect(row(CREDIT_ID)).toMatchObject({ status: 'sent', journal_entry_id: VOUCHER_ID, paid_amount: -12500 })
+    expect(row(INVOICE_ID)).toMatchObject({ status: 'credited' })
+  })
+
   it('a dry run checks the verifikat too and writes nothing', async () => {
     const { run, row, updates } = refundWorld()
     expect(await run(true, VOUCHER_ID)).toMatchObject({ ok: true, dryRun: true, journalEntry: { id: VOUCHER_ID } })
@@ -679,6 +696,29 @@ describe('linkCreditNoteToInvoice: a credit already booked by its refund (kontan
         { id: 'l5', account_number: '1930', debit_amount: 0, credit_amount: 12500 },
       ]
       expect(await refused(refundWorld())).toEqual({ ok: false, code, details: { reason: 'no_sale_reversal' } })
+    })
+
+    it('a card refund on an account no store of the company maps, or on another company\'s store account', async () => {
+      mocks.lines = [
+        { id: 'l1', account_number: '1687', debit_amount: 0, credit_amount: 12500 },
+        { id: 'l2', account_number: '3001', debit_amount: 10000, credit_amount: 0 },
+        { id: 'l3', account_number: '2611', debit_amount: 2500, credit_amount: 0 },
+      ]
+      expect(await refused(refundWorld())).toEqual({ ok: false, code, details: { reason: 'not_a_refund' } })
+      const elsewhere = [{ company_id: 'another-company', payment_method_account_map: { klarna: { mode: 'book', account: '1687' } } }]
+      expect(await refused(refundWorld({}, {}, { stores: elsewhere }))).toEqual({ ok: false, code, details: { reason: 'not_a_refund' } })
+    })
+
+    it('a card refund on the store\'s claim account paid back to the provider from 19xx in the same verifikat', async () => {
+      mocks.lines = [
+        { id: 'l1', account_number: '1687', debit_amount: 0, credit_amount: 12500 },
+        { id: 'l2', account_number: '3001', debit_amount: 10000, credit_amount: 0 },
+        { id: 'l3', account_number: '2611', debit_amount: 2500, credit_amount: 0 },
+        { id: 'l4', account_number: '1687', debit_amount: 12500, credit_amount: 0 },
+        { id: 'l5', account_number: '1930', debit_amount: 0, credit_amount: 12500 },
+      ]
+      const stores = [{ company_id: COMPANY_ID, payment_method_account_map: { klarna: { mode: 'book', account: '1687' } } }]
+      expect(await refused(refundWorld({}, {}, { stores }))).toEqual({ ok: false, code, details: { reason: 'no_sale_reversal' } })
     })
 
     it('a verifikat another document already uses', async () => {

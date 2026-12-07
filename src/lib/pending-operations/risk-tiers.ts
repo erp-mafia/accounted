@@ -352,6 +352,13 @@ const RISK_TIERS = {
   // unlinks it (lib/invoices/link-credit-note.ts).
   link_credit_note_to_invoice: 'medium',
   match_transaction_invoice: 'medium',
+  // Att bokföra's ready-made supplier payments (lib/invoices/
+  // ready-supplier-payments.ts): many bank rows, each matched to the supplier
+  // invoice Accounted proposed and paying it to the öre, under one approval.
+  // Medium like the customer match above: no caller-chosen amount, account or
+  // split, each booking is the row's own match door, undone by storno. A split
+  // payment stays match_batch_allocate ('high').
+  match_ready_supplier_payments: 'medium',
   // Skatteverkets ROT/RUT utbetalning matched to its begäran: one bank row
   // booked debit 19xx / credit 1513 and linked. Storno-reversible, but
   // 'high' (2026-10-11) so it stays out of cross-company batch staging and
