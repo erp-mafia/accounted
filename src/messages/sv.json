@@ -9968,6 +9968,18 @@
     "bank_entered_aria": "Markera som inlagd i banken",
     "bank_entered_failed_title": "Kunde inte spara markeringen"
   },
+  "supplier_invoice_booking_lines": {
+    "title": "Kontering",
+    "booked_on": "Bokförd på",
+    "reversed": "Återförd med storno: verifikationen bokför inte längre fakturan.",
+    "preview_caption": "Förhandsgranskning: så här bokförs den, med datum <d>{date}</d>.",
+    "preview_unbalanced": "Raderna balanserar inte, så bokföringen nekas. Rätta fakturans rader först.",
+    "preview_accruals": "Periodiseringen läggs upp när fakturan bokförs.",
+    "load_failed": "Konteringen kunde inte läsas just nu.",
+    "waiting_in_inbox": "Väntar i Inkommande, där konteringen föreslås innan den bokförs.",
+    "open_in_inbox": "Öppna i Inkommande",
+    "open_invoice": "Öppna leverantörsfakturan"
+  },
   "supplier_detail": {
     "back": "Tillbaka till leverantörer",
     "viewer_disabled_tooltip": "Du har endast läsbehörighet i detta företag",
