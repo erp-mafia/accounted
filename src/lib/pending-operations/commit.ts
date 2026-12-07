@@ -21,6 +21,8 @@ import { commitArkivProposeFact } from '@/lib/arkiv/facts/propose'
 import { commitRememberFact } from '@/lib/agent-context/save-fact'
 import { parseEntityType, resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { eventBus } from '@/lib/events'
+import { createSelfBilledSaleInvoice, type SelfBilledSaleFailure } from '@/lib/invoices/self-billed-sale'
+import { CreateSelfBilledInvoiceParamsSchema, selfBilledInvoiceFailure } from './schemas/create-self-billed-invoice'
 import { emitInvoiceSent } from '@/lib/invoices/invoice-sent-event'
 import {
   bulkBookMatchedInboxItems,
@@ -315,6 +317,7 @@ import { linkBasisColumns } from '@/lib/links/stamp'
 import {
   ACCOUNTING_METHOD_MISSING,
   ACCOUNTING_METHOD_UNREADABLE,
+  AccountingMethodUnavailableError,
   checkAccountingMethod,
   type AccountingMethodUnavailableCode,
 } from '@/lib/company/accounting-method'
@@ -2060,6 +2063,55 @@ async function commitCreateTransaction(
   }
 
   return { error: result.first_error?.message ?? 'The transaction could not be stored.', status: 500 }
+}
+
+function selfBilledInvoiceRefusal(failure: SelfBilledSaleFailure): ExecutorResult {
+  const { code, message } = selfBilledInvoiceFailure(failure)
+  const entry = getErrorEntry(code)
+  return {
+    error: entry?.message_sv ?? message,
+    errorCode: code,
+    status: entry?.httpStatus ?? 400,
+    returnToPending: failure.code === 'fx_rate_unavailable',
+  }
+}
+
+async function commitCreateSelfBilledInvoice(
+  supabase: SupabaseClient,
+  userId: string,
+  companyId: string,
+  operation: PendingOperation,
+): Promise<ExecutorResult> {
+  const parsed = CreateSelfBilledInvoiceParamsSchema.safeParse(operation.params)
+  if (!parsed.success) {
+    return { error: 'Ogiltiga uppgifter för självfakturan.', errorCode: 'VALIDATION_ERROR', status: 400 }
+  }
+
+  const totalSek = operation.preview_data?.total_sek
+  const postsOnApproval = operation.preview_data?.posts_on_approval
+  if (typeof totalSek !== 'number' || !Number.isFinite(totalSek) || typeof postsOnApproval !== 'boolean') {
+    return selfBilledInvoiceRefusal({ code: 'review_changed' })
+  }
+  let result: Awaited<ReturnType<typeof createSelfBilledSaleInvoice>>
+  try {
+    result = await createSelfBilledSaleInvoice(supabase, companyId, userId, parsed.data, { totalSek, postsOnApproval })
+  } catch (err) {
+    // The method is read before anything is written: an unreadable one keeps
+    // the proposal pending for another approval.
+    if (err instanceof AccountingMethodUnavailableError) return accountingMethodRefusal(err)
+    throw err
+  }
+  if (!result.ok) return selfBilledInvoiceRefusal(result.failure)
+  return {
+    data: {
+      invoice_id: result.invoice.id,
+      external_invoice_number: result.invoice.external_invoice_number,
+      journal_entry_id: result.journalEntryId,
+      status: result.invoice.status,
+      total: result.invoice.total,
+      currency: result.invoice.currency,
+    },
+  }
 }
 
 async function commitCreateInvoice(
@@ -7203,6 +7255,9 @@ async function commitPendingOperationInner(
         break
       case 'retag_line_dimensions':
         result = await commitRetagLineDimensions(supabase, userId, companyId, pendingOp.params)
+        break
+      case 'create_self_billed_invoice':
+        result = await commitCreateSelfBilledInvoice(supabase, userId, companyId, pendingOp)
         break
       case 'create_invoice':
         result = isRegisterBookedInvoiceParams(pendingOp.params)
