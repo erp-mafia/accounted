@@ -312,6 +312,11 @@ export interface UserUiState {
   // 0.3 to 0.7, once the person has dragged; null or absent is the automatic
   // layout. Per person, for every company and device.
   document_split?: number | null
+  // The order of the byrå's client list (Klienter, lib/clients/aggregate.ts
+  // CLIENT_SORTS): urgency, the byrå's customer number, or name. Per person,
+  // for every byrå and device. Read through readClientSort: a value this build
+  // does not know reads as urgency.
+  client_sort?: 'urgent' | 'client_number' | 'name'
 }
 
 export type AgentPanelMode = 'docked' | 'floating'
