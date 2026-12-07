@@ -299,20 +299,28 @@ describe('GET /api/invoices/recurring/cron', () => {
     expect(body.results).toEqual([{ scheduleId: 's-1', skipped: true, skipReason: 'claimed_by_concurrent_run' }])
   })
 
-  it('the run that bills the last date before the end date pauses the schedule in its record', async () => {
+  it('the run that bills the last date before the end date pauses the schedule once its record has landed, while the end date is the one it read', async () => {
     vi.setSystemTime(new Date('2026-07-06T08:30:00Z'))
     enqueue({ data: [makeSchedule({ end_date: '2026-07-31' })], error: null })
     // Atomic claim wins.
     enqueue({ data: [{ id: 's-1' }], error: null })
     runCreates({ invoiceId: 'inv-1', invoiceNumber: 'F-1', autoSent: false, warning: null })
+    enqueue({ data: [{ id: 's-1' }], error: null }) // the pause landed
 
     const { body } = await parseJsonResponse<CronBody>(await GET(req()))
     expect(executeRecurringSchedule).toHaveBeenCalledTimes(1)
     expect(body.results[0].invoiceId).toBe('inv-1')
-    const record = updatePayloads.find(
-      (u) => u.table === 'recurring_invoice_schedules' && u.payload.last_invoice_id === 'inv-1',
+    const [, record, pause] = scheduleUpdates()
+    expect(record[0].args[0]).toMatchObject({ next_run_date: '2026-08-06', last_invoice_id: 'inv-1' })
+    expect(record[0].args[0]).not.toHaveProperty('status')
+    expect(pause[0].args[0]).toEqual({ status: 'paused' })
+    const recordToken = (record[0].args[0] as { last_run_at: string }).last_run_at
+    expect(pause).toEqual(
+      expect.arrayContaining([
+        { method: 'eq', args: ['last_run_at', recordToken] },
+        { method: 'eq', args: ['end_date', '2026-07-31'] },
+      ]),
     )
-    expect(record!.payload).toMatchObject({ next_run_date: '2026-08-06', status: 'paused' })
   })
 
   it('a run before the end date with more runs left keeps the schedule active', async () => {
@@ -340,6 +348,8 @@ describe('GET /api/invoices/recurring/cron', () => {
     expect(updatePayloads.filter((u) => u.table === 'recurring_invoice_schedules').map((u) => u.payload)).toEqual([
       { status: 'paused' },
     ])
+    // Only while the end date is the one this run read.
+    expect(scheduleUpdates()[0]).toContainEqual({ method: 'eq', args: ['end_date', '2026-07-05'] })
   })
 
   it('a stale schedule whose roll would pass the end date pauses instead and says the missed run was not billed', async () => {
@@ -356,6 +366,8 @@ describe('GET /api/invoices/recurring/cron', () => {
     expect(pause.payload).not.toHaveProperty('next_run_date')
     expect(pause.payload.last_run_warning).toContain('Ingen faktura skapades den 2026-07-05')
     expect(pause.payload.last_run_warning).toContain('slutdatumet 2026-07-31')
+    // Only while the end date is the one this run read.
+    expect(scheduleUpdates()[0]).toContainEqual({ method: 'eq', args: ['end_date', '2026-07-31'] })
   })
 
   it('a stale schedule whose missed run was already past the end date pauses without a warning', async () => {

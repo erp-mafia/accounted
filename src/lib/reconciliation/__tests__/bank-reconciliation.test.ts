@@ -381,13 +381,23 @@ describe('tryReconcileTransaction', () => {
     expect(result!.confidence).toBe(0.85)
   })
 
-  it('does not match when date difference exceeds 3 days', () => {
-    const tx = makeTransaction({ amount: 750, date: '2024-06-20', currency: 'SEK' })
+  it('proposes an exact amount 4-5 days off at the lower wide-range confidence', () => {
+    const line = makeGLLine({ debit_amount: 750, entry_date: '2024-06-15' })
+    for (const date of ['2024-06-19', '2024-06-20', '2024-06-10']) {
+      const result = tryReconcileTransaction(makeTransaction({ amount: 750, date, currency: 'SEK' }), [line])
+      expect(result).not.toBeNull()
+      expect(result!.method).toBe('auto_date_range')
+      expect(result!.confidence).toBe(0.7)
+    }
+  })
+
+  it('does not match when date difference exceeds 5 days', () => {
+    const tx = makeTransaction({ amount: 750, date: '2024-06-21', currency: 'SEK' })
     const line = makeGLLine({ debit_amount: 750, entry_date: '2024-06-15' })
 
     const result = tryReconcileTransaction(tx, [line])
 
-    // 5 days apart, no reference, different dates: no match
+    // 6 days apart, no reference, different dates: no match
     expect(result).toBeNull()
   })
 
@@ -1017,6 +1027,41 @@ describe('runReconciliation', () => {
     },
   )
 
+  it('an exact second leg displaces a wide proposal for the same row, and links over the floor', async () => {
+    const { supabase, enqueue } = createQueueMockSupabase()
+
+    // An ordinary 5000 line five days earlier fits the row only as a 0.7 wide proposal.
+    const row = makeTransaction({ id: 'tx-1940', amount: 5000, date: '2024-06-20', currency: 'SEK' })
+    const early = makeGLLine({ line_id: 'line-early', journal_entry_id: 'je-early', debit_amount: 5000, entry_date: '2024-06-15' })
+    enqueue(...candidateReads([early, secondLeg({ entry_date: '2024-06-20' })]))
+    enqueue({ data: [row] })
+    enqueue({ data: [{ id: 'tx-1940' }] })
+
+    const result = await runReconciliation(supabase as never, 'company-1', 'user-1', {
+      dryRun: false,
+      accountNumber: '1940',
+      confidenceThreshold: 0.9,
+    })
+
+    expect(result.matches).toHaveLength(1)
+    expect(result.matches[0]).toMatchObject({ method: 'auto_exact', glLine: { journal_entry_id: 'je-transfer' } })
+    expect(result.applied).toBe(1)
+  })
+
+  it('keeps the wide proposal when the second leg is no stronger', async () => {
+    const { supabase, enqueue } = createQueueMockSupabase()
+
+    const row = makeTransaction({ id: 'tx-1940', amount: 5000, date: '2024-06-20', currency: 'SEK' })
+    const early = makeGLLine({ line_id: 'line-early', journal_entry_id: 'je-early', debit_amount: 5000, entry_date: '2024-06-15' })
+    enqueue(...candidateReads([early, secondLeg({ entry_date: '2024-06-25' })]))
+    enqueue({ data: [row] })
+
+    const result = await runReconciliation(supabase as never, 'company-1', 'user-1', { dryRun: true, accountNumber: '1940' })
+
+    expect(result.matches).toHaveLength(1)
+    expect(result.matches[0]).toMatchObject({ method: 'auto_date_range', confidence: 0.7, glLine: { journal_entry_id: 'je-early' } })
+  })
+
   it('a weaker rival does not hold a second leg back: the exact pair links', async () => {
     const { supabase, enqueue } = createQueueMockSupabase()
 
@@ -1146,6 +1191,40 @@ describe('runReconciliation', () => {
 
     expect(result.applied).toBe(1)
     expect(result.errors).toBe(0)
+    expect(result.skippedBelowThreshold).toBe(0)
+  })
+
+  it('never applies an amount match 4-5 days off without a tick, with or without a threshold', async () => {
+    for (const confidenceThreshold of [undefined, 0.5]) {
+      const { supabase, enqueue } = createQueueMockSupabase()
+      const tx = makeTransaction({ id: 'tx-wide', amount: 750, date: '2024-06-20', currency: 'SEK' })
+      const line = makeGLLine({ line_id: 'line-wide', journal_entry_id: 'je-wide', debit_amount: 750, entry_date: '2024-06-15' })
+      enqueue(...candidateReads([line]))
+      enqueue({ data: [tx] })
+      enqueue({ data: [{ id: 'tx-wide' }] })
+
+      const result = await runReconciliation(supabase as never, 'company-1', 'user-1', { dryRun: false, confidenceThreshold })
+
+      expect(result.matches.map((m) => [m.method, m.confidence])).toEqual([['auto_date_range', 0.7]])
+      expect(result.applied).toBe(0)
+      expect(result.skippedBelowThreshold).toBe(1)
+    }
+  })
+
+  it('applies an amount match 4-5 days off when a person ticked it', async () => {
+    const { supabase, enqueue } = createQueueMockSupabase()
+    const tx = makeTransaction({ id: 'tx-wide', amount: 750, date: '2024-06-20', currency: 'SEK' })
+    const line = makeGLLine({ line_id: 'line-wide', journal_entry_id: 'je-wide', debit_amount: 750, entry_date: '2024-06-15' })
+    enqueue(...candidateReads([line]))
+    enqueue({ data: [tx] })
+    enqueue({ data: [{ id: 'tx-wide' }] })
+
+    const result = await runReconciliation(supabase as never, 'company-1', 'user-1', {
+      dryRun: false,
+      applyOnly: [{ transactionId: 'tx-wide', journalEntryId: 'je-wide' }],
+    })
+
+    expect(result.applied).toBe(1)
     expect(result.skippedBelowThreshold).toBe(0)
   })
 
@@ -3922,4 +4001,3 @@ describe('openAmountByEntry', () => {
     expect(open.get('e-1')).toBeNull()
   })
 })
-

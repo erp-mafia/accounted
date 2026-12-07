@@ -248,6 +248,43 @@ describe('bookInvoiceDeferred', () => {
     expect(mockLinkToJournalEntry).not.toHaveBeenCalled()
   })
 
+  // The document import of a migration records the previous system's PDF,
+  // the issued original, after a mark made here: the verifikat takes it.
+  it('links the original imported from the previous system although the import ran after a manual mark', async () => {
+    const invoice = makeSentInvoice()
+    mockCreateInvoiceJournalEntry.mockResolvedValue({ id: 'je-1' })
+    enqueue({ data: { ...invoice, journal_entry_id: 'je-1' }, error: null }) // CAS link
+    enqueue({
+      data: [
+        {
+          ...sentDelivery('imported-original', '2026-11-22T14:00:00+00:00'),
+          channel: 'import',
+          created_at: '2026-11-22T14:00:00+00:00',
+        },
+        {
+          id: 'delivery-mark',
+          channel: 'manual',
+          status: 'marked_sent',
+          document_attachment_id: null,
+          sent_at: '2026-11-21T09:00:00+00:00',
+          created_at: '2026-11-21T09:00:00+00:00',
+        },
+      ],
+      error: null,
+    })
+
+    const result = await book(invoice)
+
+    expect(result).toEqual(expect.objectContaining({ ok: true, warnings: [] }))
+    expect(mockLinkToJournalEntry).toHaveBeenCalledWith(
+      mockSupabase,
+      'company-1',
+      'imported-original',
+      'je-1',
+      { link_basis: 'system_derived', link_evidence: null },
+    )
+  })
+
   it('returns INVOICE_BOOK_NO_FISCAL_PERIOD when no period covers the date', async () => {
     mockCreateInvoiceJournalEntry.mockResolvedValue(null)
 

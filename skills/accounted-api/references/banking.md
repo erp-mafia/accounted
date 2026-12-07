@@ -3400,7 +3400,7 @@ Walks all unbooked bank transactions in the requested date range and pairs them 
 - date_from / date_to default to the company's full bank history if omitted. Specify a window for predictable performance.
 - account_number defaults to 1930. Multi-account companies must pass the BAS code of the account they are reconciling (e.g. 1932 for a EUR account), or it silently reconciles 1930.
 - Idempotency-Key is mandatory.
-- Without confidence_threshold, a non-dry run applies EVERY match found, including fuzzy ones at confidence 0.75. Pass confidence_threshold (0.9 recommended, matching accounted_auto_match_period) for unattended runs, or dry-run first and review matches.confidence before applying. Matches below the threshold are returned but not applied (skipped_below_threshold counts them).
+- Without confidence_threshold, a non-dry run applies every match found, including fuzzy ones at confidence 0.75. An exact amount 4-5 days from the entry (auto_date_range at 0.7) is never applied by a run, with or without a threshold: it is returned and counted in skipped_below_threshold for review. Pass confidence_threshold (0.9 recommended, matching accounted_auto_match_period) for unattended runs, or dry-run first and review matches.confidence before applying. Matches below the threshold are returned but not applied (skipped_below_threshold counts them).
 - The 366-day window bound only applies when BOTH date_from and date_to are set; a single-sided or absent window scans full history.
 
 | Parameter | In | Type | Required | Notes |
