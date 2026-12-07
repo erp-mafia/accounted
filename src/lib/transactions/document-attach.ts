@@ -287,19 +287,38 @@ export async function attachDocumentToTransaction(
   ctx: OperationContext,
   transactionId: string,
   documentId: string,
-  options: {
-    dryRun?: boolean
-    /** Refuse a document that plainly belongs to another purchase (DOC_ROW_MISMATCH). */
-    checkFit?: boolean
-    /** Why the document belongs here anyway; lets a mismatch through. */
-    mismatchReason?: string | null
-    fitDeps?: DocumentFitDeps
-    /**
-     * A document another row or verifikat holds stays there, and this row
-     * gets a byte-identical copy instead of the move or the refusal.
-     */
-    copy?: boolean
-  } = {},
+  options: AttachOptions = {},
+): Promise<OperationOutcome<AttachDocumentResult>> {
+  return attachDocument(ctx, transactionId, documentId, options, null)
+}
+
+interface AttachOptions {
+  dryRun?: boolean
+  /** Refuse a document that plainly belongs to another purchase (DOC_ROW_MISMATCH). */
+  checkFit?: boolean
+  /** Why the document belongs here anyway; lets a mismatch through. */
+  mismatchReason?: string | null
+  fitDeps?: DocumentFitDeps
+  /**
+   * A document another row or verifikat holds stays there, and this row
+   * gets a byte-identical copy instead of the move or the refusal.
+   */
+  copy?: boolean
+}
+
+/**
+ * attachDocumentToTransaction, and the pin of a copy attachCopy linked onto
+ * `copyOn`: the live verifikat bank_row_anchors says books the row. That
+ * verifikat is the row's own booking even when neither the row's pointer nor
+ * a voucher link names it (a payment books the row), so the copy on it is
+ * pinned as a document already on the row's verifikat.
+ */
+async function attachDocument(
+  ctx: OperationContext,
+  transactionId: string,
+  documentId: string,
+  options: AttachOptions,
+  copyOn: string | null,
 ): Promise<OperationOutcome<AttachDocumentResult>> {
   const { supabase, companyId, userId, log } = ctx
 
@@ -312,6 +331,28 @@ export async function attachDocumentToTransaction(
     .eq('company_id', companyId)
     .maybeSingle()
   if (txError || !tx) return TX_NOT_FOUND
+
+  // With copy, the row's booking is the live verifikat that books it however
+  // it is anchored (bank_row_anchors): a payment books some rows with neither
+  // the row's pointer nor a voucher link naming the verifikat. The copy goes
+  // onto it, and a document or pin already there is the row's own. The first
+  // by id, so a retry picks the same one. A failed read refuses: read as
+  // unbooked, the copy would miss its verifikat. attachCopy's pin passes the
+  // one it linked the copy onto.
+  let anchoredOn = copyOn
+  if (options.copy === true && !tx.journal_entry_id) {
+    const { data: anchors, error: anchorError } = await supabase
+      .from('bank_row_anchors')
+      .select('transaction_id, journal_entry_id')
+      .eq('company_id', companyId)
+      .eq('transaction_id', transactionId)
+      .order('journal_entry_id', { ascending: true })
+    if (anchorError) return failed(anchorError)
+    anchoredOn =
+      ((anchors ?? []) as Array<{ transaction_id: string; journal_entry_id: string | null }>)
+        .find((anchor) => anchor.transaction_id === transactionId && anchor.journal_entry_id != null)
+        ?.journal_entry_id ?? null
+  }
 
   const previousDocumentId = (tx.document_id as string | null) ?? null
   let previousFileName: string | null = null
@@ -339,6 +380,7 @@ export async function attachDocumentToTransaction(
       const rowEntryId =
         (tx.journal_entry_id as string | null) ??
         (await resolveVoucherLinkedEntryIds(supabase, companyId, [transactionId])).get(transactionId) ??
+        anchoredOn ??
         null
       if (pinEntryId !== rowEntryId) {
         return { ok: false, code: 'DOC_ATTACH_REPLACES_POSTED', details: { previous_document_id: previousDocumentId } }
@@ -363,7 +405,7 @@ export async function attachDocumentToTransaction(
   // is an idempotent re-attach.
   const docJournalEntryId = (document.journal_entry_id as string | null) ?? null
   let heldByOtherVerifikat = false
-  if (docJournalEntryId && docJournalEntryId !== tx.journal_entry_id) {
+  if (docJournalEntryId && docJournalEntryId !== tx.journal_entry_id && docJournalEntryId !== anchoredOn) {
     const voucherLinked = await resolveVoucherLinkedEntryIds(supabase, companyId, [transactionId])
     if (docJournalEntryId !== voucherLinked.get(transactionId)) {
       // This row's own pin is that document: a pin another verifikat holds
@@ -378,7 +420,7 @@ export async function attachDocumentToTransaction(
           details: otherVerifikatDetails(
             documentId,
             docJournalEntryId,
-            (tx.journal_entry_id as string | null) ?? voucherLinked.get(transactionId) ?? null,
+            (tx.journal_entry_id as string | null) ?? voucherLinked.get(transactionId) ?? anchoredOn ?? null,
             pinnedHere ? undefined : transactionId,
           ),
         }
@@ -438,25 +480,9 @@ export async function attachDocumentToTransaction(
   // or the row's own booking. Null while the row is unbooked.
   const joinsEntryId = besidePinOn ?? (tx.journal_entry_id as string | null) ?? null
   // A copy goes onto the live verifikat that books the row, a
-  // samlingsverifikat's link included (bank_row_anchors): only a row nothing
-  // books gets one on no verifikat, to follow its booking. A failed read
-  // refuses: read as unbooked, the copy would miss its verifikat.
-  let copyEntryId: string | null = null
-  if (asCopy) {
-    copyEntryId = joinsEntryId
-    if (!copyEntryId) {
-      const { data: anchors, error: anchorError } = await supabase
-        .from('bank_row_anchors')
-        .select('transaction_id, journal_entry_id')
-        .eq('company_id', companyId)
-        .eq('transaction_id', transactionId)
-      if (anchorError) return failed(anchorError)
-      copyEntryId =
-        ((anchors ?? []) as Array<{ transaction_id: string; journal_entry_id: string | null }>)
-          .find((anchor) => anchor.transaction_id === transactionId && anchor.journal_entry_id != null)
-          ?.journal_entry_id ?? null
-    }
-  }
+  // samlingsverifikat's link or a payment included (anchoredOn): only a row
+  // nothing books gets one on no verifikat, to follow its booking.
+  const copyEntryId = asCopy ? (joinsEntryId ?? anchoredOn) : null
   const periodEntryId = asCopy ? copyEntryId : joinsEntryId
 
   if (options.dryRun) {
@@ -703,6 +729,8 @@ async function attachCopy(
   let copyId: string
   // How the copy takes its source's reading (writeCopyReading), or not at all.
   let reading: { onlyIfUnread: boolean } | null
+  // This attempt linked a new copy onto the verifikat, which is never undone.
+  let linkedNow = false
   try {
     if (joinsEntryId) {
       const linked = await linkDocumentCopyToVoucher(
@@ -718,6 +746,7 @@ async function attachCopy(
         return linked.code === 'NOT_FOUND' ? DOC_NOT_FOUND : { ok: false, code: 'UNKNOWN_ERROR', details: { reason: linked.code } }
       }
       copyId = linked.document.id
+      linkedNow = !linked.reused
       // A document of these bytes already on the verifikat keeps its own reading.
       reading = { onlyIfUnread: true }
     } else {
@@ -736,20 +765,36 @@ async function attachCopy(
   }
   // A link onto a verifikat is never undone, so a write that fails after it
   // leaves that copy unread: the attach fails, and a retry reuses the copy
-  // and fills it (onlyIfUnread).
+  // and fills it (onlyIfUnread). A failure after this attempt linked the copy
+  // names it (partialPostedIds), so a staged approval lands in failed_partial,
+  // not rejected (#842); the error was logged here or where it happened.
+  const afterLink = (failure: Failure): Failure => {
+    if (!linkedNow || !joinsEntryId) return failure
+    const { error: _logged, ...refusal } = failure
+    const linkedCopy = { journal_entry_id: joinsEntryId, document_id: copyId }
+    return { ...refusal, details: { ...(failure.details ?? {}), ...linkedCopy }, partialPostedIds: linkedCopy }
+  }
   const readingError = reading && source.reading
     ? await writeCopyReading(supabase, companyId, copyId, source.reading, reading)
     : null
   if (readingError) {
     log.error('attach document: copying the reading failed', { cause: errorCauseTag(readingError) })
-    return failed(readingError)
+    return afterLink(failed(readingError))
   }
   // The copy is held by nothing else, so it is pinned the ordinary way (on a
   // booked row beside a pin that is already the verifikat's underlag); it was
-  // judged against the row as the source it is a copy of.
-  const outcome = await attachDocumentToTransaction(ctx, transactionId, copyId)
-  if (!outcome.ok || outcome.dryRun) return outcome
-  return { ok: true, data: { ...outcome.data, copy_of_document_id: documentId } }
+  // judged against the row as the source it is a copy of. On a booked row it
+  // is on the verifikat that books the row, however that booking is anchored.
+  const outcome = await attachDocument(ctx, transactionId, copyId, {}, joinsEntryId)
+  if (!outcome.ok) {
+    if (linkedNow && outcome.error) log.error('attach document: pinning the linked copy failed', { cause: errorCauseTag(outcome.error) })
+    return afterLink(outcome)
+  }
+  if (outcome.dryRun) return outcome
+  return {
+    ok: true,
+    data: { ...outcome.data, journal_entry_id: outcome.data.journal_entry_id ?? joinsEntryId, copy_of_document_id: documentId },
+  }
 }
 
 /** The columns a copy takes from its source to read as it does. */

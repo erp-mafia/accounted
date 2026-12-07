@@ -54,6 +54,10 @@ function books(
     bookedHolder?: boolean
     /** A bulk booking's samlingsverifikat books the row through its link (bank_row_anchors). */
     voucherEntry?: string
+    /** A payment books the row: only bank_row_anchors names the verifikat, no pointer and no voucher link. */
+    paymentEntry?: string
+    /** Pinning the copy to the row fails. */
+    pinFails?: boolean
     /** The read of what books the row fails. */
     anchorsFail?: boolean
     /** Writing the reading onto the copy fails. */
@@ -67,10 +71,10 @@ function books(
   } = {},
 ) {
   const rowEntry = options.rowEntry ?? null
-  const bookedOn = rowEntry ?? options.voucherEntry ?? null
+  const bookedOn = rowEntry ?? options.voucherEntry ?? options.paymentEntry ?? null
   return createTableMockSupabase({
     transactions: (chain: Chain) => {
-      if (has(chain, 'update')) return { data: { journal_entry_id: rowEntry } }
+      if (has(chain, 'update')) return options.pinFails ? { data: null, error: { message: 'write failed' } } : { data: { journal_entry_id: rowEntry } }
       // Which other rows pin the document: the source on `pinnedOn`, the copy on none.
       if (has(chain, 'neq')) return { data: eqArg(chain, 'document_id') === DOC ? (options.pinnedOn ?? []).map((id) => ({ id })) : [] }
       // Who holds the document, for the dry run's claims: read, not needed here.
@@ -107,7 +111,8 @@ function books(
     bank_row_anchors: (chain: Chain) => {
       if (eqArg(chain, 'transaction_id') === TX) {
         if (options.anchorsFail) return { data: null, error: { message: 'read failed' } }
-        return { data: options.voucherEntry ? [{ transaction_id: TX, journal_entry_id: options.voucherEntry }] : [] }
+        const anchoredOn = options.voucherEntry ?? options.paymentEntry
+        return { data: anchoredOn ? [{ transaction_id: TX, journal_entry_id: anchoredOn }] : [] }
       }
       return { data: options.bookedHolder ? [{ transaction_id: OTHER, journal_entry_id: HELD_BY }] : [] }
     },
@@ -169,6 +174,85 @@ describe('attachDocumentToTransaction with copy', () => {
       supabase, 'company-1', 'user-1', { document_id: DOC, journal_entry_id: ROW_ENTRY }, expect.anything(),
     )
     expect(archive.copy).not.toHaveBeenCalled()
+  })
+
+  it('pins the copy on a row only a payment books, linked onto that verifikat', async () => {
+    // Neither the row's pointer nor a voucher link names the verifikat:
+    // bank_row_anchors does, and the copy on it is the row's own underlag.
+    const { supabase, findCalls } = books({ pinnedOn: [OTHER], paymentEntry: ROW_ENTRY })
+    const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
+
+    expect(result).toMatchObject({
+      ok: true,
+      data: { document_id: COPY, copy_of_document_id: DOC, journal_entry_id: ROW_ENTRY, moved_from_transaction_ids: [] },
+    })
+    expect(archive.link).toHaveBeenCalledWith(
+      supabase, 'company-1', 'user-1', { document_id: DOC, journal_entry_id: ROW_ENTRY }, expect.anything(),
+    )
+    expect(findCalls('transactions', 'update')).toEqual([[{ document_id: COPY }]])
+  })
+
+  it('converges on the same copy when the call is repeated on a row only a payment books', async () => {
+    // The row's pin is the copy, already on the verifikat the payment books.
+    archive.link.mockResolvedValue({ ok: true, document: { id: COPY }, source_document_id: DOC, reused: true })
+    for (const dryRun of [true, false]) {
+      const { supabase } = books({ pinnedOn: [OTHER], paymentEntry: ROW_ENTRY, rowDocument: COPY })
+      const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true, dryRun })
+
+      expect(result).toMatchObject(
+        dryRun
+          ? { ok: true, dryRun: true, preview: { copy_of_document_id: DOC } }
+          : { ok: true, data: { document_id: COPY, copy_of_document_id: DOC, journal_entry_id: ROW_ENTRY } },
+      )
+    }
+  })
+
+  it('attaches a document already on the verifikat a payment books the row on itself, with no copy', async () => {
+    const { supabase, findCalls } = books({ docEntry: ROW_ENTRY, paymentEntry: ROW_ENTRY })
+    const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
+
+    expect(result).toMatchObject({ ok: true, data: { document_id: DOC, copy_of_document_id: null } })
+    expect(archive.link).not.toHaveBeenCalled()
+    expect(findCalls('transactions', 'update')).toEqual([[{ document_id: DOC }]])
+  })
+
+  it('reads what books the row in a fixed order, so a retry picks the same verifikat', async () => {
+    const { supabase, findCalls } = books({ pinnedOn: [OTHER], paymentEntry: ROW_ENTRY })
+    await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
+
+    expect(findCalls('bank_row_anchors', 'order')).toContainEqual(['journal_entry_id', { ascending: true }])
+  })
+
+  it('still refuses the document itself on a row only a payment books when another verifikat holds it', async () => {
+    const { supabase, findCalls } = books({ docEntry: HELD_BY, paymentEntry: ROW_ENTRY })
+    const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC)
+
+    expect(result).toMatchObject({ ok: false, code: 'DOC_ATTACH_OTHER_VERIFIKAT', details: { journal_entry_id: HELD_BY } })
+    expect(findCalls('transactions', 'update')).toEqual([])
+  })
+
+  it('names the copy it linked when a later step fails, so a staged approval lands in failed_partial', async () => {
+    for (const options of [{ reading: READING, readingWriteFails: true }, { pinFails: true }]) {
+      const { supabase } = books({ docEntry: HELD_BY, rowEntry: ROW_ENTRY, ...options })
+      const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
+
+      expect(result).toMatchObject({
+        ok: false,
+        details: { document_id: COPY, journal_entry_id: ROW_ENTRY },
+        partialPostedIds: { document_id: COPY, journal_entry_id: ROW_ENTRY },
+      })
+      // A thrown error would skip failed_partial in the commit path: it was logged.
+      expect(result).not.toHaveProperty('error')
+    }
+  })
+
+  it('fails plainly when the copy was already on the verifikat before this attempt', async () => {
+    archive.link.mockResolvedValue({ ok: true, document: { id: COPY }, source_document_id: DOC, reused: true })
+    const { supabase } = books({ docEntry: HELD_BY, rowEntry: ROW_ENTRY, reading: READING, readingWriteFails: true })
+    const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
+
+    expect(result).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR' })
+    expect(result).not.toHaveProperty('partialPostedIds')
   })
 
   it('archives no copy for a row a voucher link books in a locked period, nor previews one', async () => {
