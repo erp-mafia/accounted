@@ -96,6 +96,17 @@ describe('parseCustomerPeppolId', () => {
     }
   })
 
+  it("refuses a GLN whose check digit is wrong, as the company's own GLN is refused", () => {
+    // 7300010000001 with its last digit mistyped, and with its first two digits swapped.
+    for (const written of ['0088:7300010000002', '0088:3700010000001']) {
+      expect(parseCustomerPeppolId(written), written).toEqual({ ok: false, issue: 'gln' })
+    }
+    // The same rule as the company's own GLN (peppolSenderParticipant).
+    expect(isValidGln('7300010000002')).toBe(false)
+    expect(CUSTOMER_PEPPOL_ID_MESSAGES.gln.sv).toContain('kontrollsiffra')
+    expect(CUSTOMER_PEPPOL_ID_MESSAGES.gln.en).toContain('check digit')
+  })
+
   it('refuses an invalid organisationsnummer and a personnummer under 0007', () => {
     expect(parseCustomerPeppolId('0007:5566778898')).toEqual({ ok: false, issue: 'org_number' })
     expect(parseCustomerPeppolId('0007:12345')).toEqual({ ok: false, issue: 'org_number' })
@@ -130,6 +141,10 @@ describe('buyerPeppolParticipant', () => {
 
   it('refuses a stored id it cannot read instead of falling back to the org number', () => {
     expect(buyerPeppolParticipant('9999:123', '5566778899')).toEqual({ ok: false, issue: 'scheme' })
+  })
+
+  it('never addresses an e-invoice to a stored GLN whose check digit is wrong', () => {
+    expect(buyerPeppolParticipant('0088:7300010000002', '5566778899')).toEqual({ ok: false, issue: 'gln' })
   })
 })
 

@@ -931,6 +931,7 @@ describe('customer peppol_id', () => {
       ['7300010000001', /scheme:id/],
       ['9999:123', /scheme is not recognised/],
       ['0088:12345', /13 digits/],
+      ['0088:7300010000002', /check digit/],
       ['0007:5566778898', /valid Swedish organisation number/],
       ['0007:800101-1231', /personal identity number/],
     ] as const) {
