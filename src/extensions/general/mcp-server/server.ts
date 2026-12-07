@@ -5616,7 +5616,7 @@ const SALES_ORDER_LINE_OUTPUT_SCHEMA = {
     description: { type: 'string' },
     quantity: { type: 'number' },
     delivered_qty: { type: 'number', description: 'Cumulative delivered quantity registered so far' },
-    invoiced_qty: { type: 'number', description: 'Derived from linked lines on non-cancelled, non-credited invoices' },
+    invoiced_qty: { type: 'number', description: 'Derived from linked lines on non-cancelled, non-credited invoices. An order an invoice registered from the books points at reads as invoiced in full' },
     remaining_qty: { type: 'number', description: 'quantity - invoiced_qty, never negative' },
     unit: { type: 'string' },
     unit_price: { type: 'number' },

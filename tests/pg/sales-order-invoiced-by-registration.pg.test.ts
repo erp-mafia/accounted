@@ -1,14 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import { describe, it, expect } from 'vitest'
-import { getPool, withUserContext } from './setup'
+import { getClient, getPool, withUserContext } from './setup'
 import { seedCompany, insertPostedJournalEntry } from './fixtures'
 
 // pg-real coverage for 20261207120500_sales_order_invoiced_by_registration:
-// an invoice registered from the books (issued, with a verifikat, no lines)
-// that points at a kundorder through invoices.sales_order_id invoices the
-// order in full. The derived quantity, the over-invoice guard and the
-// completion triggers all read it; a draft, an unbooked invoice or one with
-// lines is never read by its header.
+// an invoice registered from the books (issued, with a verifikat, no lines,
+// not a credit note) that points at a kundorder through
+// invoices.sales_order_id invoices the order in full. The derived quantity,
+// the over-invoice guard and the completion triggers all read it; a draft,
+// an unbooked invoice, a credit note or an invoice with lines is never read
+// by its header. Lines or registrations invoice an order, never both.
 
 type OrderStatus = 'draft' | 'confirmed' | 'completed' | 'cancelled'
 
@@ -29,14 +30,7 @@ async function seedOrder(status: OrderStatus = 'confirmed', quantities: number[]
   const orderId = await insertOrder(companyId, userId, customerId, status)
   const itemIds: string[] = []
   for (const [index, quantity] of quantities.entries()) {
-    const itemId = randomUUID()
-    await pool.query(
-      `INSERT INTO public.sales_order_items
-         (id, company_id, sales_order_id, sort_order, line_type, description, quantity, unit, unit_price, vat_rate, line_total)
-       VALUES ($1, $2, $3, $4, 'product', 'Konsulttimmar', $5, 'tim', 1000, 25, $6)`,
-      [itemId, companyId, orderId, index, quantity, quantity * 1000],
-    )
-    itemIds.push(itemId)
+    itemIds.push(await insertOrderItem(companyId, orderId, index, quantity))
   }
   return { userId, companyId, fiscalPeriodId, customerId, orderId, itemIds }
 }
@@ -49,6 +43,17 @@ async function insertOrder(companyId: string, userId: string, customerId: string
     `INSERT INTO public.sales_orders (id, company_id, user_id, customer_id, status, order_date)
      VALUES ($1, $2, $3, $4, $5, '2026-05-01')`,
     [id, companyId, userId, customerId, status],
+  )
+  return id
+}
+
+async function insertOrderItem(companyId: string, orderId: string, sortOrder: number, quantity: number): Promise<string> {
+  const id = randomUUID()
+  await getPool().query(
+    `INSERT INTO public.sales_order_items
+       (id, company_id, sales_order_id, sort_order, line_type, description, quantity, unit, unit_price, vat_rate, line_total)
+     VALUES ($1, $2, $3, $4, 'product', 'Konsulttimmar', $5, 'tim', 1000, 25, $6)`,
+    [id, companyId, orderId, sortOrder, quantity, quantity * 1000],
   )
   return id
 }
@@ -69,24 +74,28 @@ async function bookedEntry(s: Seeded): Promise<string> {
 /** An invoice header pointing at the order. With a verifikat and no lines it is a registration. */
 async function insertLinkedInvoice(
   s: Seeded,
-  overrides: { status?: string; journalEntryId?: string | null; salesOrderId?: string | null } = {},
+  overrides: { status?: string; journalEntryId?: string | null; salesOrderId?: string | null; total?: number } = {},
 ): Promise<string> {
   const id = randomUUID()
   const status = overrides.status ?? 'paid'
+  const total = overrides.total ?? 1250
   await getPool().query(
     `INSERT INTO public.invoices
        (id, user_id, company_id, customer_id, invoice_number, document_type,
         invoice_date, due_date, currency, subtotal, vat_amount, total,
         vat_treatment, vat_rate, moms_ruta, status, sales_order_id, journal_entry_id)
      VALUES ($1, $2, $3, $4, $5, 'invoice',
-             '2026-06-01', '2026-07-01', 'SEK', 1000, 250, 1250,
-             'standard_25', 25, '05', $6, $7, $8)`,
+             '2026-06-01', '2026-07-01', 'SEK', $6, $7, $8,
+             'standard_25', 25, '05', $9, $10, $11)`,
     [
       id,
       s.userId,
       s.companyId,
       s.customerId,
       status === 'draft' ? null : `R-${id.slice(0, 8)}`,
+      total * 0.8,
+      total * 0.2,
+      total,
       status,
       overrides.salesOrderId === undefined ? s.orderId : overrides.salesOrderId,
       overrides.journalEntryId === undefined ? await bookedEntry(s) : overrides.journalEntryId,
@@ -122,6 +131,19 @@ async function statusOf(orderId: string): Promise<string> {
   return rows[0]!.status
 }
 
+/** True once the backend waits on a lock; false if it never does within a second. */
+async function waitsOnLock(pid: number): Promise<boolean> {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const { rows } = await getPool().query<{ wait_event_type: string | null }>(
+      `SELECT wait_event_type FROM pg_stat_activity WHERE pid = $1`,
+      [pid],
+    )
+    if (rows[0]?.wait_event_type === 'Lock') return true
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  return false
+}
+
 describe('a registration linked to a kundorder', () => {
   it('invoices every line in full and completes a confirmed order', async () => {
     const s = await seedOrder('confirmed', [10, 3])
@@ -133,24 +155,30 @@ describe('a registration linked to a kundorder', () => {
     expect(await statusOf(s.orderId)).toBe('completed')
   })
 
-  it('reads the same for a member through RLS, and anon cannot call the rule', async () => {
+  it('completes the order when a member links it through RLS, and reads the same for the member', async () => {
     const s = await seedOrder('confirmed', [4])
-    await insertLinkedInvoice(s)
+    const invoiceId = await insertLinkedInvoice(s, { salesOrderId: null })
 
-    const asMember = await withUserContext(s.userId, async (client) => {
-      const { rows } = await client.query<{ invoiced_qty: string }>(
+    const seen = await withUserContext(s.userId, async (client) => {
+      await client.query(`UPDATE public.invoices SET sales_order_id = $2 WHERE id = $1`, [invoiceId, s.orderId])
+      const quantities = await client.query<{ invoiced_qty: string }>(
         `SELECT invoiced_qty FROM public.sales_order_invoiced_quantities(ARRAY[$1::uuid])`,
         [s.orderId],
       )
-      return rows.map((row) => Number(row.invoiced_qty))
+      const order = await client.query<{ status: string }>(`SELECT status FROM public.sales_orders WHERE id = $1`, [s.orderId])
+      return { invoiced: quantities.rows.map((row) => Number(row.invoiced_qty)), status: order.rows[0]?.status }
     })
-    expect(asMember).toEqual([4])
 
-    const { rows } = await getPool().query<{ anon_can: boolean; member_can: boolean }>(
-      `SELECT has_function_privilege('anon', 'public.sales_order_invoiced_by_registration(uuid, uuid)', 'EXECUTE') AS anon_can,
-              has_function_privilege('authenticated', 'public.sales_order_invoiced_by_registration(uuid, uuid)', 'EXECUTE') AS member_can`,
+    expect(seen).toEqual({ invoiced: [4], status: 'completed' })
+  })
+
+  it('keeps anon away from the rule and the trigger function', async () => {
+    const { rows } = await getPool().query<{ anon_rule: boolean; member_rule: boolean; anon_trigger: boolean }>(
+      `SELECT has_function_privilege('anon', 'public.sales_order_registrations(uuid[])', 'EXECUTE') AS anon_rule,
+              has_function_privilege('authenticated', 'public.sales_order_registrations(uuid[])', 'EXECUTE') AS member_rule,
+              has_function_privilege('anon', 'public.sales_order_completion_from_invoice_link()', 'EXECUTE') AS anon_trigger`,
     )
-    expect(rows[0]).toEqual({ anon_can: false, member_can: true })
+    expect(rows[0]).toEqual({ anon_rule: false, member_rule: true, anon_trigger: false })
   })
 
   it('leaves a draft order a draft until it is confirmed, then completes it', async () => {
@@ -178,15 +206,56 @@ describe('a registration linked to a kundorder', () => {
     }
   })
 
+  it('leaves the order open when its two registrations are credited at the same time', async () => {
+    const s = await seedOrder('confirmed', [5])
+    const first = await insertLinkedInvoice(s)
+    const second = await insertLinkedInvoice(s)
+    expect(await statusOf(s.orderId)).toBe('completed')
+
+    const a = await getClient()
+    const b = await getClient()
+    let waiting: Promise<unknown> | undefined
+    try {
+      const { rows } = await b.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
+      await a.query('BEGIN')
+      await b.query('BEGIN')
+      await a.query(`UPDATE public.invoices SET status = 'credited' WHERE id = $1`, [first])
+      waiting = b.query(`UPDATE public.invoices SET status = 'credited' WHERE id = $1`, [second])
+      // b waits on the order row a holds. Without that, each refresh would
+      // still count the other's registration and the order stay completed.
+      expect(await waitsOnLock(rows[0]!.pid)).toBe(true)
+      await a.query('COMMIT')
+      await waiting
+      await b.query('COMMIT')
+    } finally {
+      await a.query('ROLLBACK').catch(() => undefined)
+      await waiting?.catch(() => undefined)
+      await b.query('ROLLBACK').catch(() => undefined)
+      a.release()
+      b.release()
+    }
+
+    expect(await statusOf(s.orderId)).toBe('confirmed')
+  })
+
+  it('stops invoicing the order when it gets a line, and invoices it again when the line goes', async () => {
+    const s = await seedOrder('confirmed', [5])
+    const invoiceId = await insertLinkedInvoice(s)
+    expect(await statusOf(s.orderId)).toBe('completed')
+
+    const lineId = await insertInvoiceItem(invoiceId, 1, null)
+    expect(await invoiced(s.orderId)).toEqual([0])
+    expect(await statusOf(s.orderId)).toBe('confirmed')
+
+    await getPool().query(`DELETE FROM public.invoice_items WHERE id = $1`, [lineId])
+    expect(await invoiced(s.orderId)).toEqual([5])
+    expect(await statusOf(s.orderId)).toBe('completed')
+  })
+
   it('reopens the order the link leaves and completes the one it moves to', async () => {
     const s = await seedOrder('confirmed', [5])
     const other = await insertOrder(s.companyId, s.userId, s.customerId, 'confirmed')
-    await getPool().query(
-      `INSERT INTO public.sales_order_items
-         (id, company_id, sales_order_id, sort_order, line_type, description, quantity, unit, unit_price, vat_rate, line_total)
-       VALUES ($1, $2, $3, 0, 'product', 'Konsulttimmar', 1, 'tim', 1000, 25, 1000)`,
-      [randomUUID(), s.companyId, other],
-    )
+    await insertOrderItem(s.companyId, other, 0, 1)
     const invoiceId = await insertLinkedInvoice(s)
     expect(await statusOf(s.orderId)).toBe('completed')
 
@@ -204,6 +273,35 @@ describe('a registration linked to a kundorder', () => {
     const draft = await insertLinkedInvoice(s, { status: 'draft', journalEntryId: null, salesOrderId: s.orderId })
 
     await expect(insertInvoiceItem(draft, 1, s.itemIds[0]!)).rejects.toThrow(/SALES_ORDER_OVER_INVOICED/)
+  })
+
+  it('is not linked to an order that has live invoice lines, a draft included', async () => {
+    const s = await seedOrder('confirmed', [5])
+    const draft = await insertLinkedInvoice(s, { status: 'draft', journalEntryId: null })
+    await insertInvoiceItem(draft, 2, s.itemIds[0]!)
+
+    await expect(insertLinkedInvoice(s)).rejects.toThrow(/SALES_ORDER_INVOICED_BY_LINES/)
+    const unlinked = await insertLinkedInvoice(s, { salesOrderId: null })
+    await expect(
+      getPool().query(`UPDATE public.invoices SET sales_order_id = $2 WHERE id = $1`, [unlinked, s.orderId]),
+    ).rejects.toThrow(/SALES_ORDER_INVOICED_BY_LINES/)
+    expect(await invoiced(s.orderId)).toEqual([2])
+
+    // Once the draft is cancelled its lines no longer invoice the order.
+    await getPool().query(`UPDATE public.invoices SET status = 'cancelled' WHERE id = $1`, [draft])
+    await getPool().query(`UPDATE public.invoices SET sales_order_id = $2 WHERE id = $1`, [unlinked, s.orderId])
+    expect(await invoiced(s.orderId)).toEqual([5])
+    expect(await statusOf(s.orderId)).toBe('completed')
+  })
+
+  it('is not linked to an order of another company', async () => {
+    const s = await seedOrder('confirmed', [5])
+    const elsewhere = await seedOrder('confirmed', [5])
+
+    await expect(insertLinkedInvoice(elsewhere, { salesOrderId: s.orderId })).rejects.toThrow(
+      /invoices_sales_order_company_fkey/,
+    )
+    expect(await statusOf(s.orderId)).toBe('confirmed')
   })
 })
 
@@ -223,6 +321,14 @@ describe('an invoice that is not a registration is not read by its header', () =
   it('an issued invoice without a verifikat invoices nothing', async () => {
     const s = await seedOrder('confirmed', [5])
     await insertLinkedInvoice(s, { status: 'sent', journalEntryId: null })
+
+    expect(await invoiced(s.orderId)).toEqual([0])
+    expect(await statusOf(s.orderId)).toBe('confirmed')
+  })
+
+  it('a credit note registered from the books, by its total below zero, invoices nothing', async () => {
+    const s = await seedOrder('confirmed', [5])
+    await insertLinkedInvoice(s, { total: -1250 })
 
     expect(await invoiced(s.orderId)).toEqual([0])
     expect(await statusOf(s.orderId)).toBe('confirmed')
