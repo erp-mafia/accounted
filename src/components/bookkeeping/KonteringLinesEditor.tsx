@@ -133,6 +133,8 @@ interface KonteringLinesEditorProps {
   onDescriptionKeyDown?: (index: number) => ComponentProps<typeof Input>['onKeyDown']
   /** Under the description input: badges that belong to the row. */
   renderDescriptionExtra?: (index: number) => ReactNode
+  /** Under the account picker: badges that belong to the row, for an editor without a description column. */
+  renderAccountExtra?: (index: number) => ReactNode
   /** One read-only column after the amounts, e.g. the account's saldo. */
   extraColumn?: { label: string; render: (index: number) => ReactNode }
   /**
@@ -182,6 +184,7 @@ export function KonteringLinesEditor({
   amountInputProps,
   onDescriptionKeyDown,
   renderDescriptionExtra,
+  renderAccountExtra,
   extraColumn,
   renderRowActions,
   readOnlyLines,
@@ -320,6 +323,7 @@ export function KonteringLinesEditor({
               inlineName={accountNameInline ? accountName?.(line.account_number) : undefined}
               disabled={accountsDisabled}
             />
+            {renderAccountExtra?.(index)}
           </div>
           {withDescription && (
             <div className="col-span-2 min-w-0 space-y-1 sm:col-span-1">

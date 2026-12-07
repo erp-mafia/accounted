@@ -8,6 +8,7 @@ import {
   templateLinesSeed,
   withLineAccount,
   withLineAmount,
+  withLineDimension,
   type TemplateEditLine,
 } from '../template-line-edit'
 import type { BookingTemplateLibraryLine } from '@/types'
@@ -83,6 +84,44 @@ describe('withLineAmount / withLineAccount', () => {
   it('keeps the mall label when the same account is picked again', () => {
     const lines = applyTemplate(payoutMall, 500)
     expect(withLineAccount(lines, 3, '6041', 'Bankkostnader')[3]).toBe(lines[3])
+  })
+
+  it('keeps the line\'s kostnadsställe when its account changes', () => {
+    const lines = [{ ...line('6041', '10.00', ''), dimensions: { '1': 'KS01' } }]
+    expect(withLineAccount(lines, 0, '6570', 'Bankkostnader')[0].dimensions).toEqual({ '1': 'KS01' })
+  })
+})
+
+describe('withLineDimension', () => {
+  const tagged = { ...line('5010', '1000.00', ''), dimensions: { '1': 'KS01', '6': 'P001' } }
+
+  it('changes the mall\'s kostnadsställe on a line and keeps its projekt', () => {
+    const next = withLineDimension([tagged], 0, '1', 'KS02')
+    expect(next[0].dimensions).toEqual({ '1': 'KS02', '6': 'P001' })
+    expect(tagged.dimensions).toEqual({ '1': 'KS01', '6': 'P001' })
+  })
+
+  it('tags a line the person added, which came without dimensions', () => {
+    expect(withLineDimension([line('6110', '', '')], 0, '1', ' KS01 ')[0].dimensions).toEqual({ '1': 'KS01' })
+  })
+
+  it('clears one dimension, and the whole bag once none is left', () => {
+    const cleared = withLineDimension([tagged], 0, '6', null)
+    expect(cleared[0].dimensions).toEqual({ '1': 'KS01' })
+    const empty = withLineDimension(cleared, 0, '1', null)
+    expect(empty[0]).not.toHaveProperty('dimensions')
+  })
+
+  it('changes only the edited line', () => {
+    const lines = [tagged, line('1930', '', '1000.00')]
+    const next = withLineDimension(lines, 1, '1', 'KS01')
+    expect(next[0]).toBe(tagged)
+    expect(next[1].dimensions).toEqual({ '1': 'KS01' })
+  })
+
+  it('posts the dimensions the person set, not the mall\'s', () => {
+    const lines = withLineDimension([tagged, line('1930', '', '1000.00')], 0, '1', 'KS02')
+    expect(checkTemplateLines(lines).postLines[0].dimensions).toEqual({ '1': 'KS02', '6': 'P001' })
   })
 })
 

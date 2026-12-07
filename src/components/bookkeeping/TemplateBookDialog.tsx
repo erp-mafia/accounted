@@ -22,6 +22,7 @@ import {
   templateLinesSeed,
   withLineAccount,
   withLineAmount,
+  withLineDimension,
   type TemplateLinesEdits,
 } from '@/lib/bookkeeping/template-line-edit'
 import { proposalLinesToFormLines } from '@/lib/bookkeeping/proposal-lines'
@@ -32,12 +33,14 @@ import { KonteringLinesEditor } from '@/components/bookkeeping/KonteringLinesEdi
 import { useCompany } from '@/contexts/CompanyContext'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { parseAmountInput } from '@/lib/money'
-import { ArrowLeftIcon, ArrowUturnLeftIcon, CheckIcon } from '@/components/icons'
+import { ArrowLeftIcon, ArrowUturnLeftIcon, CheckIcon, HashtagIcon } from '@/components/icons'
 import type { BookingTemplateLibrary } from '@/types'
-import { useAccounts, useFiscalPeriods } from '@/lib/reference-data/hooks'
+import { useAccounts, useCompanySettings, useFiscalPeriods } from '@/lib/reference-data/hooks'
 import type { FormLine } from '@/components/bookkeeping/JournalEntryForm'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import VoucherWarningsDialog from '@/components/bookkeeping/VoucherWarningsDialog'
+import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
+import { Badge } from '@/components/ui/badge'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 
 interface Props {
@@ -62,6 +65,15 @@ function isOtherSide(line: DialogLine | undefined, field: 'debit_amount' | 'cred
   return line.side !== (field === 'debit_amount' ? 'debit' : 'credit')
 }
 
+/** A line's dimensions as one short tag, e.g. "KS01 · P001", in dimension number order. */
+function compactDimensions(dimensions: Record<string, string>): string {
+  return Object.entries(dimensions)
+    .filter(([, code]) => code)
+    .sort(([a], [b]) => Number(a) - Number(b))
+    .map(([, code]) => code)
+    .join(' · ')
+}
+
 /**
  * "Bokför från mall" (UI-migration plan PR 4, scene 9): a centered modal
  * with the same picker every other surface uses (catalog, standard and own
@@ -75,6 +87,10 @@ function isOtherSide(line: DialogLine | undefined, field: 'debit_amount' | 'cred
  * booking, and booking waits until debit and credit match. A new total or
  * another mall computes the lines again; the mall itself is never changed
  * (lib/bookkeeping/template-line-edit.ts).
+ *
+ * A line's kostnadsställe and projekt are booked with it, so they show on the
+ * line as a tag, and with dimensions on, the line's # button opens their
+ * fields under the account, as in Bokför direkt.
  */
 export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Props) {
   const t = useTranslations('bookkeeping')
@@ -84,6 +100,12 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
   const { company } = useCompany()
   const { periods } = useFiscalPeriods()
   const { accounts, isLoading: accountsLoading } = useAccounts()
+  // The # button per line shows only with dimensions on, as in the verifikat
+  // form; a tag the mall set shows either way, because it is booked.
+  const { settings: companySettings } = useCompanySettings()
+  const dimensionsEnabled = companySettings?.dimensions_enabled === true
+  // The line whose dimension fields are open under its account.
+  const [dimRow, setDimRow] = useState<number | null>(null)
   const [selected, setSelected] = useState<
     { kind: 'library'; raw: BookingTemplateLibrary } | { kind: 'static'; template: BookingTemplate } | null
   >(null)
@@ -103,6 +125,7 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
     setSelected(null)
     setAmountInput('')
     setEdits(null)
+    setDimRow(null)
     setEntryDate(todayIsoStockholm())
   }, [open])
 
@@ -243,7 +266,16 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
       }}
     />
     <Dialog open={open} onOpenChange={(next) => !submitting && onOpenChange(next)}>
-      <DialogContent className={cn('sm:min-w-[460px]', selected ? 'sm:max-w-2xl' : 'sm:max-w-lg')}>
+      <DialogContent
+        className={cn('sm:min-w-[460px]', selected ? 'sm:max-w-2xl' : 'sm:max-w-lg')}
+        // Escape with a line's dimension fields open closes the fields, not
+        // the dialog and the lines the person has adjusted.
+        onEscapeKeyDown={(e) => {
+          if (dimRow === null) return
+          e.preventDefault()
+          setDimRow(null)
+        }}
+      >
         <DialogHeader>
           {/* data-ph-mask: the template name is user data */}
           <DialogTitle data-ph-mask="" className="text-lg">
@@ -266,7 +298,10 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
           <div className="space-y-4">
             <button
               type="button"
-              onClick={() => setSelected(null)}
+              onClick={() => {
+                setSelected(null)
+                setDimRow(null)
+              }}
               className="inline-flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
             >
               <ArrowLeftIcon className="h-3.5 w-3.5" />
@@ -341,7 +376,55 @@ export default function TemplateBookDialog({ open, onOpenChange, onCreated }: Pr
                     ...(isOtherSide(lines[index], field) ? { placeholder: '' } : {}),
                   })}
                   onAdd={() => editLines((current) => [...current, { ...BLANK_LINE }])}
-                  onRemove={(index) => editLines((current) => current.filter((_, i) => i !== index))}
+                  onRemove={(index) => {
+                    setDimRow(null)
+                    editLines((current) => current.filter((_, i) => i !== index))
+                  }}
+                  renderAccountExtra={(index) => {
+                    const dimensions = lines[index]?.dimensions
+                    if (dimensionsEnabled && dimRow === index) {
+                      return (
+                        <div className="mt-2">
+                          <LineDimensionFields
+                            stacked
+                            dimensions={dimensions}
+                            onChange={(dimNo, code) =>
+                              editLines((current) => withLineDimension(current, index, dimNo, code))
+                            }
+                            inputClassName="h-8"
+                          />
+                        </div>
+                      )
+                    }
+                    if (!dimensions || Object.keys(dimensions).length === 0) return null
+                    return (
+                      <Badge data-ph-mask="" variant="outline" className="mt-1 font-mono text-xs font-normal">
+                        {compactDimensions(dimensions)}
+                      </Badge>
+                    )
+                  }}
+                  renderRowActions={
+                    dimensionsEnabled
+                      ? (index) => (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => setDimRow(dimRow === index ? null : index)}
+                            className={
+                              Object.keys(lines[index]?.dimensions ?? {}).length > 0
+                                ? 'text-foreground'
+                                : 'text-muted-foreground'
+                            }
+                            aria-label={tLines('row_dimensions_aria')}
+                            aria-expanded={dimRow === index}
+                            title={tLines('row_dimensions_aria')}
+                          >
+                            <HashtagIcon className="h-3.5 w-3.5" />
+                          </Button>
+                        )
+                      : undefined
+                  }
                   labels={{
                     account: tLines('col_account'),
                     debit: tLines('col_debit'),
