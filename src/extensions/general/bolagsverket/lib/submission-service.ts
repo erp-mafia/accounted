@@ -30,6 +30,7 @@ import {
   overlayRevisorspateckning,
   overlayVersionSignatures,
 } from '@/lib/bokslut/arsredovisning/version-ixbrl'
+import { ACTIVE_SUBMISSION_STATUSES, ARSREDOVISNING_HANDLING_TYPES } from '@/lib/bokslut/arsredovisning/bolagsverket-submissions'
 import { BolagsverketClient } from './client'
 import type { ExtensionLogger } from '@/lib/extensions/types'
 import type {
@@ -57,15 +58,8 @@ export class BolagsverketSubmissionError extends Error {
   }
 }
 
-/** Statuses that mean "Bolagsverket currently holds an open filing for this period". */
-export const ACTIVE_SUBMISSION_STATUSES = [
-  'sending',
-  'uploaded',
-  'unknown',
-  'inkommen',
-  'forelagd',
-  'komplettering',
-] as const
+/** Statuses that mean "Bolagsverket currently holds an open filing for this period" (defined in core). */
+export { ACTIVE_SUBMISSION_STATUSES }
 
 export function hashPnr(companyId: string, pnr: string, secret: string): string {
   return createHmac('sha256', secret)
@@ -141,8 +135,8 @@ export type SubmitResult =
 
 export type SubmitRevisionsberattelseResult = AvtalRequired | UploadOutcome
 
-/** The two handling types an årsredovisning goes up as (API 2.1 Handling.typ). */
-export const ARSREDOVISNING_HANDLING_TYPES = ['arsredovisning_komplett', 'arsredovisning_kompletteras'] as const
+/** The two handling types an årsredovisning goes up as (API 2.1 Handling.typ), defined in core. */
+export { ARSREDOVISNING_HANDLING_TYPES }
 
 /**
  * Which handling the årsredovisning is uploaded as (Bolagsverket API 2.1,

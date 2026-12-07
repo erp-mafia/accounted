@@ -297,6 +297,7 @@ import '@/app/api/v1/companies/[companyId]/fiscal-periods/[id]/arsredovisning/si
 import '@/app/api/v1/companies/[companyId]/fiscal-periods/[id]/arsredovisning/pdf/route'
 import '@/app/api/v1/companies/[companyId]/fiscal-periods/[id]/arsredovisning/ixbrl/route'
 import '@/app/api/v1/companies/[companyId]/fiscal-periods/[id]/arsredovisning/ixbrl/validate/route'
+import '@/app/api/v1/companies/[companyId]/fiscal-periods/[id]/arsredovisning/status/route'
 import '@/app/api/v1/companies/[companyId]/fiscal-periods/[id]/opening-balances/manual/route'
 import '@/app/api/v1/companies/[companyId]/fiscal-periods/[id]/opening-balances/correct/route'
 import '@/app/api/v1/companies/[companyId]/fiscal-periods/[id]/opening-balances/split-per-project/route'
