@@ -167,6 +167,7 @@ export function BulkSendInvoicesDialog({ open, onOpenChange, invoices, booksAtIs
     }
     if (step.reason === 'not_found') return t('bulk_send_skip_not_found')
     if (step.reason === 'not_sendable') return t('bulk_send_skip_not_sendable')
+    if (step.reason === 'no_copy') return t('bulk_send_skip_no_copy')
     return t('bulk_send_skip_no_way')
   }
 

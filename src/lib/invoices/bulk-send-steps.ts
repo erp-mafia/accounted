@@ -23,6 +23,12 @@ export type BulkSendSkipReason =
   | 'no_way'
   /** An issued invoice Accounted already delivered (by email, e-faktura or a mailbox). */
   | 'already_sent'
+  /**
+   * An issued invoice whose way is e-post but whose copy the copy send
+   * refuses (invoiceCopyEmail): Accounted emailed no file of it, and it was
+   * not marked sent by hand in a way a fresh render may stand in for.
+   */
+  | 'no_copy'
 
 export type BulkSendStep =
   /** A draft: numbered, issued and sent this way, as the invoice editor's send. */

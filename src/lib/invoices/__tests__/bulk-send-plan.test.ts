@@ -138,8 +138,18 @@ describe('planBulkSend: a draft goes the way the invoice editor would send it', 
 })
 
 describe('planBulkSend: an unpaid invoice only marked sent goes out as it stands, never twice unasked', () => {
+  // Issued in Accounted after the delivery history began, with rows of its own, and marked sent by hand.
   const issued = (id: string, overrides: Partial<BulkSendInvoiceFacts> = {}) =>
-    draft(id, { status: 'sent', emailDeliveries: [{ channel: 'manual', status: 'marked_sent', sent_at: '2026-11-03T09:00:00Z' }], ...overrides })
+    draft(id, {
+      status: 'sent',
+      invoice_number: `2026-${id}`,
+      created_at: '2026-11-01T09:00:00Z',
+      items: [{ id: `${id}-line` }],
+      emailDeliveries: [
+        { id: `${id}-mark`, channel: 'manual', status: 'marked_sent', document_attachment_id: null, sent_at: '2026-11-03T09:00:00Z' },
+      ],
+      ...overrides,
+    })
 
   it('emails a copy of a sent or overdue invoice that was only marked sent', () => {
     expect(planBulkSend(['a', 'b'], [issued('a'), issued('b', { status: 'overdue' })], company())).toEqual([
@@ -158,8 +168,8 @@ describe('planBulkSend: an unpaid invoice only marked sent goes out as it stands
   it('leaves out one already emailed, with the day, and lets the person send a copy again', () => {
     const emailed = issued('a', {
       emailDeliveries: [
-        { channel: 'email', status: 'sent', sent_at: '2026-11-03T09:00:00Z' },
-        { channel: 'email', status: 'failed', sent_at: null },
+        { id: 'a-retry', channel: 'email', status: 'failed', document_attachment_id: null, sent_at: null },
+        { id: 'a-email', channel: 'email', status: 'sent', document_attachment_id: 'doc-a', sent_at: '2026-11-03T09:00:00Z' },
       ],
     })
     expect(planBulkSend(['a'], [emailed], company())).toEqual([
@@ -181,9 +191,50 @@ describe('planBulkSend: an unpaid invoice only marked sent goes out as it stands
     ])
   })
 
-  it('sends one whose only email failed: a failed send reached nobody', () => {
-    const failedOnly = issued('a', { emailDeliveries: [{ channel: 'email', status: 'failed', sent_at: null }] })
-    expect(planBulkSend(['a'], [failedOnly], company())).toEqual([{ id: 'a', action: 'deliver', way: 'email' }])
+  it('sends one marked sent by hand whose email failed: a failed send reached nobody', () => {
+    const failedAfterMark = issued('a', {
+      emailDeliveries: [
+        { id: 'a-failed', channel: 'email', status: 'failed', document_attachment_id: null, sent_at: null },
+        { id: 'a-mark', channel: 'manual', status: 'marked_sent', document_attachment_id: null, sent_at: '2026-11-03T09:00:00Z' },
+      ],
+    })
+    expect(planBulkSend(['a'], [failedAfterMark], company())).toEqual([{ id: 'a', action: 'deliver', way: 'email' }])
+  })
+
+  it('leaves out an email copy the copy send refuses, and still sends another way', () => {
+    // Issued without a mark by hand (the API, an import) or with only a failed email: no file and nothing to render as sent.
+    expect(planBulkSend(['a'], [issued('a', { emailDeliveries: [] })], company())).toEqual([
+      { id: 'a', action: 'skip', reason: 'no_copy', way: null },
+    ])
+    const failedOnly = issued('b', {
+      emailDeliveries: [{ id: 'b-failed', channel: 'email', status: 'failed', document_attachment_id: null, sent_at: null }],
+    })
+    expect(planBulkSend(['b'], [failedOnly], company())).toEqual([{ id: 'b', action: 'skip', reason: 'no_copy', way: null }])
+    // Created before the delivery history began: it may have been emailed without a row.
+    expect(planBulkSend(['c'], [issued('c', { created_at: '2026-07-01T09:00:00Z' })], company())).toEqual([
+      { id: 'c', action: 'skip', reason: 'no_copy', way: null },
+    ])
+    // Registered from the books: the render is not the invoice.
+    expect(planBulkSend(['d'], [issued('d', { journal_entry_id: 'je-d', items: [] })], company())).toEqual([
+      { id: 'd', action: 'skip', reason: 'no_copy', way: null },
+    ])
+    // The e-faktura send is no copy: its way is still planned.
+    const customer = { ...business, invoice_send_way: 'peppol' }
+    expect(
+      planBulkSend(['e'], [issued('e', { emailDeliveries: [], customer })], company({ peppol: { remainingSends: null } })),
+    ).toEqual([{ id: 'e', action: 'deliver', way: 'peppol' }])
+  })
+
+  it('offers no copy again of one emailed and then marked sent by hand: the mark hides the emailed file', () => {
+    const markedAfter = issued('a', {
+      emailDeliveries: [
+        { id: 'a-mark', channel: 'manual', status: 'marked_sent', document_attachment_id: null, sent_at: '2026-11-04T09:00:00Z' },
+        { id: 'a-email', channel: 'email', status: 'sent', document_attachment_id: 'doc-a', sent_at: '2026-11-03T09:00:00Z' },
+      ],
+    })
+    expect(planBulkSend(['a'], [markedAfter], company())).toEqual([
+      { id: 'a', action: 'skip', reason: 'already_sent', way: 'email', lastSentOn: '2026-11-03', resendable: false },
+    ])
   })
 
   it('leaves out an issued invoice whose customer has no address', () => {

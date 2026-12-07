@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { isFreshCopyEligible, isInvoiceResendEligible } from '@/lib/invoices/resend-eligibility'
+import { invoiceCopyEmail, isFreshCopyEligible, isInvoiceResendEligible } from '@/lib/invoices/resend-eligibility'
+import type { InvoicePdfDelivery } from '@/lib/invoices/invoice-pdf-source'
 import { makeInvoice } from '@/tests/helpers'
 
 describe('isInvoiceResendEligible', () => {
@@ -81,5 +82,35 @@ describe('isFreshCopyEligible', () => {
     expect(isFreshCopyEligible(handMarked(), LINES, [{ status: 'sent' }, ...MARKED])).toBe(false)
     // A failed email sent nothing.
     expect(isFreshCopyEligible(handMarked(), LINES, [{ status: 'failed' }, ...MARKED])).toBe(true)
+  })
+})
+
+describe('invoiceCopyEmail', () => {
+  const invoice = (overrides: Parameters<typeof makeInvoice>[0] = {}) =>
+    makeInvoice({ status: 'sent', invoice_number: 'F-1042', created_at: '2026-11-02T09:00:00.000Z', ...overrides })
+  const LINES = [{ id: 'line-1' }]
+  const row = (id: string, status: InvoicePdfDelivery['status'], document_attachment_id: string | null = null): InvoicePdfDelivery => ({
+    id,
+    status,
+    document_attachment_id,
+    sent_at: status === 'sent' || status === 'marked_sent' ? '2026-11-03T09:00:00.000Z' : null,
+  })
+
+  it('sends the file Accounted emailed again as it was', () => {
+    const emailed = row('d-1', 'sent', 'doc-1')
+    expect(invoiceCopyEmail(invoice(), LINES, [row('d-2', 'failed'), emailed])).toEqual({ source: 'archived', delivery: emailed })
+  })
+
+  it('renders afresh for an unpaid faktura marked sent by hand', () => {
+    expect(invoiceCopyEmail(invoice(), LINES, [row('d-1', 'marked_sent')])).toEqual({ source: 'rendered' })
+  })
+
+  it('gives no copy where the copy send refuses', () => {
+    // Issued without a mark by hand: nothing archived, nothing to render as sent.
+    expect(invoiceCopyEmail(invoice(), LINES, [])).toBeNull()
+    // Emailed, then marked sent by hand: the newest completed send holds no file of Accounted's.
+    expect(invoiceCopyEmail(invoice(), LINES, [row('d-2', 'marked_sent'), row('d-1', 'sent', 'doc-1')])).toBeNull()
+    // Paid: the copy would repeat the amount to pay.
+    expect(invoiceCopyEmail(invoice({ status: 'paid' }), LINES, [row('d-1', 'sent', 'doc-1')])).toBeNull()
   })
 })

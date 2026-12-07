@@ -10,7 +10,7 @@ import { CAPABILITY } from '@/lib/entitlements/keys'
 import type { PeppolSending } from '@/lib/invoices/editor/channel'
 import { checkPeppolSendPermission } from '@/lib/invoices/peppol-access'
 import { getPeppolTransportAvailability } from '@/lib/invoices/peppol-transport'
-import type { BulkSendCompanyFacts, BulkSendInvoiceFacts } from '@/lib/invoices/bulk-send-plan'
+import type { BulkSendCompanyFacts, BulkSendDeliveryRow, BulkSendInvoiceFacts } from '@/lib/invoices/bulk-send-plan'
 import type { Logger } from '@/lib/logger'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
@@ -114,6 +114,11 @@ const SUPERSEDED_PEPPOL_STATUSES = new Set(['failed', 'no_route'])
  * peppol_deliveries is not granted to authenticated), filtered by the company
  * and by ids the session read first. Throws when a read fails: a send that
  * cannot tell whether an invoice already went out plans nothing.
+ *
+ * The email history is read as the copy send reads it
+ * (list_invoice_delivery_summaries: no row still being prepared, newest
+ * first), with the invoice's number, link, age and rows, so the plan asks
+ * the copy send's own rule (invoiceCopyEmail).
  */
 export async function loadBulkSendInvoiceFacts(
   supabase: SupabaseClient,
@@ -125,7 +130,7 @@ export async function loadBulkSendInvoiceFacts(
     supabase
       .from('invoices')
       .select(
-        'id, status, document_type, credited_invoice_id, is_self_billed, total, currency, customer:customers(email, invoice_send_way, customer_type, org_number, personal_number)',
+        'id, status, document_type, credited_invoice_id, is_self_billed, total, currency, invoice_number, journal_entry_id, created_at, items:invoice_items(id), customer:customers(email, invoice_send_way, customer_type, org_number, personal_number)',
       )
       .eq('company_id', companyId)
       .in('id', slice),
@@ -135,8 +140,14 @@ export async function loadBulkSendInvoiceFacts(
   if (issuedIds.length === 0) return data
 
   const [emails, peppol, mailbox] = await Promise.all([
-    readInSlices<{ invoice_id: string; channel: string; status: string; sent_at: string | null }>(issuedIds, (slice) =>
-      service.from('invoice_deliveries').select('invoice_id, channel, status, sent_at').eq('company_id', companyId).in('invoice_id', slice),
+    readInSlices<BulkSendDeliveryRow & { invoice_id: string }>(issuedIds, (slice) =>
+      service
+        .from('invoice_deliveries')
+        .select('id, invoice_id, channel, status, sent_at, document_attachment_id')
+        .eq('company_id', companyId)
+        .in('invoice_id', slice)
+        .neq('status', 'preparing')
+        .order('created_at', { ascending: false }),
     ),
     readInSlices<{ invoice_id: string; status: string; provider_submission_id: string | null }>(issuedIds, (slice) =>
       service

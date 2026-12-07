@@ -13086,6 +13086,7 @@
     "bulk_send_skip_not_found": "Skickas inte: finns inte i företaget",
     "bulk_send_skip_not_sendable": "Skickas inte: varken utkast eller obetald faktura",
     "bulk_send_skip_no_way": "Skickas inte: kunden saknar e-postadress",
+    "bulk_send_skip_no_copy": "Skickas inte: ingen kopia kan mejlas härifrån",
     "bulk_send_skip_already_emailed": "Skickas inte: mejlad {date}",
     "bulk_send_skip_already_sent": "Skickas inte: redan skickad ({way})",
     "bulk_send_resend_label": "{count, plural, one {Mejla en kopia även till den som redan har fått fakturan med e-post} other {Mejla en kopia även till de # som redan har fått fakturan med e-post}}",

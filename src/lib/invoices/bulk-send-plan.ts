@@ -8,8 +8,9 @@ import {
   type MailboxCustomerFacts,
   type PeppolSending,
 } from '@/lib/invoices/editor/channel'
+import type { InvoicePdfDelivery } from '@/lib/invoices/invoice-pdf-source'
 import { priorEmailSends, type PriorEmailSendRow } from '@/lib/invoices/prior-email-sends'
-import { isInvoiceResendEligible } from '@/lib/invoices/resend-eligibility'
+import { invoiceCopyEmail, isInvoiceResendEligible } from '@/lib/invoices/resend-eligibility'
 import { sendOrderForCustomer } from '@/lib/invoices/send-order'
 import type { BulkSendStep } from '@/lib/invoices/bulk-send-steps'
 import type { Invoice, InvoiceDocumentType } from '@/types'
@@ -44,6 +45,9 @@ export interface BulkSendPlanOptions {
   peppolPlanned?: number
 }
 
+/** A row of an issued invoice's delivery history, as list_invoice_delivery_summaries lists it. */
+export type BulkSendDeliveryRow = PriorEmailSendRow & InvoicePdfDelivery
+
 /** One ticked invoice, as the plan reads it. */
 export interface BulkSendInvoiceFacts {
   id: string
@@ -54,6 +58,11 @@ export interface BulkSendInvoiceFacts {
   is_self_billed?: boolean | null
   total?: number | null
   currency?: string | null
+  /** What the copy send reads of an issued invoice (invoiceCopyEmail): its number, its link, its age and its rows. */
+  invoice_number?: string | null
+  journal_entry_id?: string | null
+  created_at?: string | null
+  items?: readonly unknown[] | null
   customer:
     | (MailboxCustomerFacts & {
         email?: string | null
@@ -61,8 +70,8 @@ export interface BulkSendInvoiceFacts {
         invoice_send_way?: string | null
       })
     | null
-  /** An issued invoice: its delivery history rows (channel, status, sent_at). Empty for a draft. */
-  emailDeliveries?: readonly PriorEmailSendRow[]
+  /** An issued invoice: its delivery history, newest first, as the copy send reads it. Empty for a draft. */
+  emailDeliveries?: readonly BulkSendDeliveryRow[]
   /** An issued invoice: the e-faktura network has a submission of it that did not fail. */
   peppolDelivered?: boolean
   /** An issued invoice: the mailboxes it went to. */
@@ -96,7 +105,10 @@ function deliveredWay(invoice: BulkSendInvoiceFacts): { way: 'email' | 'peppol' 
  * invoice page's "Mejla fakturan". It is never sent twice unasked: one
  * Accounted already delivered, by any way, is left out as already sent; when
  * that was an email and its way is still e-post the person may choose to
- * send a copy again (resendable, the invoice page's "Skicka igen").
+ * send a copy again (resendable, the invoice page's "Skicka igen"). An email
+ * copy is planned or offered only where the copy send takes it
+ * (invoiceCopyEmail, the send's own rule); one it would refuse is left out
+ * as no_copy.
  *
  * An invoice no way is open for (no email address, and the card's way cannot
  * be used) is left out with that reason, as is anything else. The routes
@@ -162,6 +174,7 @@ export function planBulkSend(
     )
     if (channel === 'manual') return { id, action: 'skip', reason: 'no_way', way: null }
     if (!isDraft) {
+      const copyTaken = invoiceCopyEmail(invoice, invoice.items, invoice.emailDeliveries ?? []) !== null
       const delivered = deliveredWay(invoice)
       if (delivered) {
         return {
@@ -170,9 +183,10 @@ export function planBulkSend(
           reason: 'already_sent',
           way: delivered.way,
           lastSentOn: delivered.lastSentOn,
-          resendable: delivered.way === 'email' && channel === 'email',
+          resendable: delivered.way === 'email' && channel === 'email' && copyTaken,
         }
       }
+      if (channel === 'email' && !copyTaken) return { id, action: 'skip', reason: 'no_copy', way: null }
     }
     if (channel === 'peppol' && peppol && peppol.remainingSends !== null) {
       peppol = { remainingSends: peppol.remainingSends - 1 }
