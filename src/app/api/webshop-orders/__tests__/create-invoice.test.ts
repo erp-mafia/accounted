@@ -877,14 +877,20 @@ describe("POST /api/webshop-orders/[id]/create-invoice: the buyer's VAT number",
   const confirmedCard = { vat_number: 'DE123456789', vat_number_validated: true }
 
   /**
-   * A new customer; `vatRegistered` queues the seller's VAT registration read,
-   * made only for a candidate number, and `card` is what the insert returns.
+   * A new customer; `vatRegistered` queues the seller's VAT registration read
+   * (a failed read for 'unreadable'), made only for a candidate number, and
+   * `card` is what the insert returns.
    */
-  function enqueueNewCustomer(row: Record<string, unknown>, vatRegistered?: boolean, card: Record<string, unknown> = {}) {
+  function enqueueNewCustomer(
+    row: Record<string, unknown>,
+    vatRegistered?: boolean | null | 'unreadable',
+    card: Record<string, unknown> = {},
+  ) {
     enqueue({ data: row }) // order fetch
     enqueue({ data: null }) // email match: none
     enqueue({ data: null }) // the company default for the new card
-    if (vatRegistered !== undefined) enqueue({ data: { vat_registered: vatRegistered } }) // company_settings
+    if (vatRegistered === 'unreadable') enqueue({ data: null, error: { message: 'connection reset' } }) // company_settings
+    else if (vatRegistered !== undefined) enqueue({ data: { vat_registered: vatRegistered } }) // company_settings
     enqueue({
       data: {
         id: 'cust-new',
@@ -945,6 +951,18 @@ describe("POST /api/webshop-orders/[id]/create-invoice: the buyer's VAT number",
 
   it('leaves it off for a seller outside the VAT register, without asking VIES', async () => {
     enqueueNewCustomer(germanRow(), false)
+
+    expect((await parseJsonResponse(await postCreate())).status).toBe(200)
+    expect(mockValidateVatNumber).not.toHaveBeenCalled()
+    expect(findCall('customers', 'insert')![0]).toMatchObject({ vat_number: null, vat_number_validated: false })
+    expect(builtInput()).not.toHaveProperty('delivery_country')
+  })
+
+  it.each([
+    ['unknown', null],
+    ['unreadable', 'unreadable'],
+  ] as const)('leaves it off when the seller\'s VAT registration is %s, without asking VIES', async (_label, registration) => {
+    enqueueNewCustomer(germanRow(), registration)
 
     expect((await parseJsonResponse(await postCreate())).status).toBe(200)
     expect(mockValidateVatNumber).not.toHaveBeenCalled()
@@ -1066,6 +1084,21 @@ describe("POST /api/webshop-orders/[id]/create-invoice: the buyer's VAT number",
     enqueue({ data: germanRow() }) // order fetch
     enqueue({ data: repeatCard }) // email match
     enqueue({ data: { vat_registered: false } }) // company_settings
+    enqueue({ data: { id: 'inv-1', status: 'draft', invoice_number: null } }) // invoices insert
+    enqueue({ data: null }) // invoice_items insert
+    enqueue({ data: [{ id: 'order-1' }] }) // order link-back matched
+
+    expect((await parseJsonResponse(await postCreate())).status).toBe(200)
+    expect(builtInput()).not.toHaveProperty('delivery_country')
+  })
+
+  it.each([
+    ['unknown', { data: { vat_registered: null } }],
+    ['unreadable', { data: null, error: { message: 'connection reset' } }],
+  ])("states nothing on the same buyer's later order when the seller's VAT registration is %s", async (_label, settings) => {
+    enqueue({ data: germanRow() }) // order fetch
+    enqueue({ data: repeatCard }) // email match
+    enqueue(settings) // company_settings
     enqueue({ data: { id: 'inv-1', status: 'draft', invoice_number: null } }) // invoices insert
     enqueue({ data: null }) // invoice_items insert
     enqueue({ data: [{ id: 'order-1' }] }) // order link-back matched

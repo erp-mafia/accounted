@@ -12,7 +12,7 @@ import { escapeLikePattern } from '@/lib/supabase/like-pattern'
 import { EU_COUNTRIES } from '@/lib/vat/eu-countries'
 import { normalizeCountryCode } from '@/lib/vat/country-codes'
 import { viesColumns } from '@/lib/customers/customer-commands'
-import { isNotVatRegistered, readVatRegistration } from '@/lib/bookkeeping/vat-registration'
+import { readVatRegistration } from '@/lib/bookkeeping/vat-registration'
 import { orderBuyerVatNumber, orderInvoiceDeliveryCountry } from '@/lib/webshop-orders/invoice-buyer-vat'
 import type { Currency, Customer, CustomerType, Invoice, WebshopOrder } from '@/types'
 import { todayIsoStockholm, invoiceDueDate } from '@/lib/dates/iso'
@@ -163,11 +163,13 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     // the user did not review; the dialog shows it as a review hint.
     let customer: Customer | null = null
     // The seller's VAT registration, read at most once and only when a VAT
-    // number from the checkout could matter: a seller outside the register
-    // gives no customer the number and states no destination.
+    // number from the checkout could matter. Only a seller the settings say
+    // is registered gives a customer the number or states a destination: one
+    // outside the register, one whose registration is unknown and a settings
+    // read that failed all keep the draft and the card as before.
     let vatRegistration: ReturnType<typeof readVatRegistration> | null = null
-    const sellerOutsideVatRegister = async () =>
-      isNotVatRegistered(await (vatRegistration ??= readVatRegistration(supabase, companyId)))
+    const sellerInVatRegister = async () =>
+      (await (vatRegistration ??= readVatRegistration(supabase, companyId))) === true
     if (customer_id) {
       const { data } = await supabase
         .from('customers')
@@ -228,7 +230,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
         // register, leave the card as before; the dialog shows the number
         // for the user to check.
         const candidate = orderBuyerVatNumber(order, customerType, country)
-        const sellerRegistered = candidate ? !(await sellerOutsideVatRegister()) : false
+        const sellerRegistered = candidate ? await sellerInVatRegister() : false
         const vies = candidate && sellerRegistered ? await viesColumns({ log }, candidate, null) : null
         const vatNumber = vies?.vat_number_validated === true ? candidate : null
         const { data: created, error: createError } = await supabase
@@ -280,9 +282,10 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     // order's checkout: the card created above, or the same buyer's card on
     // a later order. The invoice rules then decide between an unionsintern
     // varuleverans and Swedish VAT, never the card's services rule. A seller
-    // outside the VAT register states none: the draft is momsfri, as before.
+    // not known to be in the VAT register states none: the draft is as
+    // before (momsfri for a seller outside it).
     const statedCountry = customer ? orderInvoiceDeliveryCountry(order, customer) : null
-    const deliveryCountry = statedCountry && !(await sellerOutsideVatRegister()) ? statedCountry : null
+    const deliveryCountry = statedCountry && (await sellerInVatRegister()) ? statedCountry : null
 
     // Items from the order's line snapshot (products + shipping + fees; the
     // sync stores everything inside order.total). Where the net does not
