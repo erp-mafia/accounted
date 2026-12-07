@@ -1,0 +1,8 @@
+# The taxonomy packages are copied in by assemble.sh; their home is
+# docs/reference/bokslut/taxonomi/.
+/taxonomy/
+/dist/
+.vercel
+__pycache__/
+*.pyc
+.venv/

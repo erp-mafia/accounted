@@ -1,0 +1,96 @@
+name: Arelle validator
+
+# The validation service behind connected filing (services/arelle-validator/),
+# against the script it mirrors (scripts/validate-ixbrl.mjs).
+#
+# This is the one place in CI where Arelle itself runs: the service's pinned
+# Arelle validates a document that must pass and broken copies that must not,
+# the unchanged script judges the same bytes and the two must agree, and the
+# application's own client (arelle-client.ts) reads the service's answers.
+#
+# It runs only when the service, the script, the client, a taxonomy package or
+# the official K3 example the tests validate changes, so it is not one of the
+# required checks: a required check that does not run on a pull request would
+# block it.
+#
+# The script fetches the XBRL schemas from xbrl.org and w3.org the first time
+# it runs on a machine, so a red run here can be those sites, not the change.
+# The service itself runs offline and does not depend on them.
+#
+# No step reads a secret.
+
+on:
+  pull_request:
+    paths:
+      - 'services/arelle-validator/**'
+      - 'scripts/validate-ixbrl.mjs'
+      - 'src/lib/bokslut/ixbrl/validate/arelle-client.ts'
+      - 'docs/reference/bokslut/taxonomi/**'
+      - 'docs/reference/bokslut/exempel/k3/**'
+      - '.github/workflows/arelle-validator.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'services/arelle-validator/**'
+      - 'scripts/validate-ixbrl.mjs'
+      - 'src/lib/bokslut/ixbrl/validate/arelle-client.ts'
+      - 'docs/reference/bokslut/taxonomi/**'
+      - 'docs/reference/bokslut/exempel/k3/**'
+      - '.github/workflows/arelle-validator.yml'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+# As in ci.yml: a newer push to a pull request cancels the run it supersedes;
+# on main the run in progress always finishes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  validator:
+    name: Arelle validator
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The script and the application's client run on Node, with built-ins only: no npm ci.
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      # The version the host runs (services/arelle-validator/.python-version).
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: services/arelle-validator/.python-version
+      - name: Install Arelle at the service's pinned versions
+        working-directory: services/arelle-validator
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --disable-pip-version-check --no-input -r requirements.txt
+      - name: Unit tests, parity with the script, and Arelle on every sample
+        working-directory: services/arelle-validator
+        env:
+          # A run without Arelle or Node would skip the tests that matter: make it fail instead.
+          REQUIRE_ARELLE: '1'
+        run: .venv/bin/python -m unittest discover -s tests -t . -v
+      - name: The assembled bundle validates on its own
+        env:
+          BUNDLE: ${{ runner.temp }}/arelle-validator-bundle
+        run: |
+          bash services/arelle-validator/assemble.sh "$BUNDLE"
+          cd "$BUNDLE"
+          "$GITHUB_WORKSPACE/services/arelle-validator/.venv/bin/python" - <<'PY'
+          from arelle_validator import core, selftest
+          assert core.taxonomy_dir().name == "taxonomy", core.taxonomy_dir()
+          assert core.missing_parts() == [], core.missing_parts()
+          samples = selftest.samples()
+          for name in selftest.INSTANCE_CHECK:
+              document, must_pass = samples[name]
+              verdict = core.validate_document(document, f"{name}.xhtml")
+              assert verdict.ok is must_pass, (name, verdict.issues)
+              print(name, "passed" if verdict.ok else "failed")
+          PY

@@ -1,0 +1,13 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": [
+    "arn1"
+  ],
+  "fluid": false,
+  "outputDirectory": "public",
+  "functions": {
+    "api/validate.py": {
+      "maxDuration": 300
+    }
+  }
+}
