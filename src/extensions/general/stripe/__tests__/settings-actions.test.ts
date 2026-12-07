@@ -280,7 +280,7 @@ describe('syncSummary', () => {
     })
   })
 
-  it('carries the non-SEK rows the feed left out, for their own sentence (accounted#58)', () => {
+  it('carries the non-SEK rows, which land on their currency\'s balance account, for their own sentence', () => {
     expect(syncSummary(syncPayload({ fetched: 5, imported: 2, foreignCurrency: 3 }))).toEqual({
       reason: 'feed',
       values: { fetched: 5, imported: 2, foreignCurrency: 3 },

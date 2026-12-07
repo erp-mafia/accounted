@@ -3,6 +3,7 @@ import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
 import {
   PROVIDER_BALANCE_DEFAULT_LEDGER,
   providerBalanceAccount,
+  providerCurrencyBalanceAccounts,
   type PaymentProvider,
   type ProviderBalanceRow,
 } from '@/lib/cash-accounts/provider-balance'
@@ -24,26 +25,47 @@ async function hasProviderFeed(supabase: SupabaseClient, companyId: string, prov
   return (data ?? []).length > 0
 }
 
-/** The provider's balance account of the company, read; null when it has none yet. Throws when the read fails. */
-export async function readProviderBalanceAccount(
+/** Every cash account of the company as the rule reads it. Throws when the read fails. */
+export async function readProviderBalanceRows(
   supabase: SupabaseClient,
   companyId: string,
-  provider: PaymentProvider,
-): Promise<ProviderBalanceRow | null> {
+): Promise<ProviderBalanceRow[]> {
   let result: { data: unknown; error: { code?: string; message: string } | null } = await supabase
     .from('cash_accounts')
-    .select('id, ledger_account, bank_connection_id, payment_provider')
+    .select('id, ledger_account, bank_connection_id, payment_provider, currency')
     .eq('company_id', companyId)
   // payment_provider arrives with migration 20261204141500, which may apply
   // after the code that reads it deploys: until then no account is marked.
   if (isMissingColumnError(result.error)) {
     result = await supabase
       .from('cash_accounts')
-      .select('id, ledger_account, bank_connection_id')
+      .select('id, ledger_account, bank_connection_id, currency')
       .eq('company_id', companyId)
   }
   if (result.error) throw new Error(`cash accounts unreadable: ${result.error.message}`)
-  const account = providerBalanceAccount((result.data ?? []) as ProviderBalanceRow[], provider)
+  return (result.data ?? []) as ProviderBalanceRow[]
+}
+
+/**
+ * The provider's balance account of the company in its own currency (SEK),
+ * read; null when it has none yet. Throws when the read fails.
+ */
+export async function readProviderBalanceAccount(
+  supabase: SupabaseClient,
+  companyId: string,
+  provider: PaymentProvider,
+): Promise<ProviderBalanceRow | null> {
+  return ownBalanceOf(supabase, companyId, provider, await readProviderBalanceRows(supabase, companyId))
+}
+
+/** The rule's answer for the provider's own currency, confirmed against its feed when unmarked. */
+async function ownBalanceOf(
+  supabase: SupabaseClient,
+  companyId: string,
+  provider: PaymentProvider,
+  rows: readonly ProviderBalanceRow[],
+): Promise<ProviderBalanceRow | null> {
+  const account = providerBalanceAccount(rows, provider)
   if (!account || account.payment_provider === provider) return account
   return (await hasProviderFeed(supabase, companyId, provider)) ? account : null
 }
@@ -70,4 +92,20 @@ export async function providerBalanceLedger(
   provider: PaymentProvider,
 ): Promise<string> {
   return (await readProviderBalance(supabase, companyId, provider)).ledger
+}
+
+/**
+ * Every ledger account the provider's balances book on: its own currency's
+ * (providerBalanceLedger) first, then each other currency's. The backfill's
+ * "the books already hold this day" reads them all. Throws when the read fails.
+ */
+export async function providerBalanceLedgers(
+  supabase: SupabaseClient,
+  companyId: string,
+  provider: PaymentProvider,
+): Promise<string[]> {
+  const rows = await readProviderBalanceRows(supabase, companyId)
+  const own = (await ownBalanceOf(supabase, companyId, provider, rows))?.ledger_account ?? PROVIDER_BALANCE_DEFAULT_LEDGER
+  const others = providerCurrencyBalanceAccounts(rows, provider).map((row) => row.ledger_account)
+  return [own, ...others.filter((ledger) => ledger !== own)]
 }

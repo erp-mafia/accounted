@@ -4,8 +4,20 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { getStripe } from '@/lib/stripe/client'
 import { ingestTransactions } from '@/lib/transactions/ingest'
 import { ensureManualCashAccount } from '@/lib/cash-accounts/service'
-import { PROVIDER_BALANCE_ACCOUNT, PROVIDER_BALANCE_DEFAULT_LEDGER } from '@/lib/cash-accounts/provider-balance'
-import { providerBalanceLedger, readProviderBalanceAccount } from '@/lib/cash-accounts/provider-balance-read'
+import { ensureChartAccount } from '@/lib/cash-accounts/invoice-payee'
+import {
+  PROVIDER_BALANCE_ACCOUNT,
+  PROVIDER_BALANCE_DEFAULT_LEDGER,
+  providerBalanceAccount,
+  providerCurrencyBalanceName,
+  providerCurrencyBalanceSlot,
+} from '@/lib/cash-accounts/provider-balance'
+import {
+  providerBalanceLedger,
+  providerBalanceLedgers,
+  readProviderBalanceAccount,
+  readProviderBalanceRows,
+} from '@/lib/cash-accounts/provider-balance-read'
 import { syncMappedAccounts } from '@/lib/import/account-sync'
 import {
   connectionStartMs,
@@ -82,14 +94,17 @@ const defaultLog = createLogger('stripe/transaction-sync')
  * that account already holds a balance in the ledger, in which case the books
  * carry it and the feed starts at Swedish midnight of the start day.
  *
- * Currency (accounted#58 P1.10): the balance's cash account is kept in SEK, and
- * a cash account has exactly one currency. A Stripe account can also hold
- * balances in other currencies; Stripe states each balance transaction in
- * the currency of its balance and gives no kronor value for it. Such a row
- * on the SEK account can never be booked (the bank-booking guards refuse a
- * row whose currency differs from its cash account's) and hides from the
- * account's views and reconciliation, so the feed leaves it out and counts
- * it in `foreignCurrency`.
+ * Currency: the balance's cash account is kept in SEK, and a cash account
+ * has exactly one currency. A Stripe account can also hold balances in other
+ * currencies; Stripe states each balance transaction in the currency of its
+ * balance and gives no kronor value for it. Such a row on the SEK account
+ * could never be booked (the bank-booking guards refuse a row whose currency
+ * differs from its cash account's), so each other currency's rows land on a
+ * Stripe balance account of their own in that currency (stripeCurrencyCashAccount,
+ * lib/cash-accounts/provider-balance.ts), where ingest gives each row the
+ * Riksbank rate of its day, as on every currency account. They are counted
+ * in `foreignCurrency`. The start rule above is the balance's one decision,
+ * read on the SEK account, for every currency.
  */
 
 /**
@@ -113,6 +128,15 @@ export const STRIPE_IMPORT_SOURCE = 'stripe'
  */
 export function stripeBalanceLedger(supabase: SupabaseClient, companyId: string): Promise<string> {
   return providerBalanceLedger(supabase, companyId, 'stripe')
+}
+
+/**
+ * Every ledger account the Stripe balance books on: the SEK balance's
+ * (stripeBalanceLedger) and each other currency's. A backfill starts after
+ * the days the books already hold on any of them.
+ */
+export function stripeBalanceLedgers(supabase: SupabaseClient, companyId: string): Promise<string[]> {
+  return providerBalanceLedgers(supabase, companyId, 'stripe')
 }
 /** Cursor re-poll overlap; external_id dedup makes duplicates no-ops. */
 const CURSOR_OVERLAP_SECONDS = 24 * 60 * 60
@@ -224,7 +248,10 @@ export interface StripeTransactionSyncSummary {
   /** Rows skipped by external_id / content dedup. */
   duplicates: number
   errors: number
-  /** Processed balance transactions left out for not being in SEK. */
+  /**
+   * Processed balance transactions in another currency than SEK, imported on
+   * the Stripe balance's account in their own currency.
+   */
   foreignCurrency: number
   /**
    * Set when the run stopped before the end of its range: the caller's time
@@ -912,6 +939,75 @@ async function stripeBalanceCashAccount(
   return account
 }
 
+/**
+ * The Stripe balance account in another currency than SEK, its id and its
+ * number: the cash account marked as Stripe's balance in that currency, made
+ * now when there is none (lib/cash-accounts/provider-balance.ts). A new one
+ * goes on the first free-use bank account (1931-1959) that no cash account
+ * holds and the chart does not name, gets its chart row, and is named after
+ * the balance and its currency ("Stripe-saldo USD"). It is never an invoice
+ * payee and never primary. Two runs that make it at once meet on the unique
+ * indexes: the loser reads the winner's account. Throws when none can be
+ * made: the run stops and its cursor stays, so the rows are read again once
+ * there is room, never skipped.
+ */
+async function stripeCurrencyCashAccount(
+  supabase: SupabaseClient,
+  connection: StripeConnection,
+  currency: string,
+  log: Logger,
+): Promise<{ id: string; ledger: string }> {
+  const rows = await readProviderBalanceRows(supabase, connection.company_id)
+  const existing = providerBalanceAccount(rows, 'stripe', currency)
+  if (existing) return { id: existing.id, ledger: existing.ledger_account }
+
+  const { data: chartRows, error: chartError } = await supabase
+    .from('chart_of_accounts')
+    .select('account_number')
+    .eq('company_id', connection.company_id)
+    .like('account_number', '19%')
+  if (chartError) throw new Error(`chart of accounts unreadable: ${chartError.message}`)
+  const chart = ((chartRows ?? []) as Array<{ account_number: string }>).map((row) => row.account_number)
+  const ledger = providerCurrencyBalanceSlot(rows.map((row) => row.ledger_account), chart)
+  const name = providerCurrencyBalanceName('stripe', currency)
+  if (!ledger) {
+    throw new Error(
+      `Stripe-saldot i ${currency.toUpperCase()} behöver ett eget konto, men alla konton 1931-1959 används redan. Frigör ett av dem så hämtas raderna vid nästa synk.`,
+    )
+  }
+
+  await ensureChartAccount(supabase, connection.company_id, connection.user_id, ledger, name)
+  const { data: created, error: insertError } = await supabase
+    .from('cash_accounts')
+    .insert({
+      company_id: connection.company_id,
+      ledger_account: ledger,
+      currency: currency.toUpperCase(),
+      name,
+      enabled: true,
+      is_primary: false,
+      invoice_payee: false,
+      source: 'manual',
+      payment_provider: 'stripe',
+    })
+    .select('id')
+    .single()
+  if (!insertError && created) {
+    log.info('stripe balance account created for a currency', {
+      connectionId: connection.id,
+      currency: currency.toUpperCase(),
+      ledger,
+    })
+    return { id: (created as { id: string }).id, ledger }
+  }
+  if (insertError?.code === '23505') {
+    // Another run made it first, or took the number: the account is read again.
+    const winner = providerBalanceAccount(await readProviderBalanceRows(supabase, connection.company_id), 'stripe', currency)
+    if (winner) return { id: winner.id, ledger: winner.ledger_account }
+  }
+  throw new Error(`stripe balance account in ${currency.toUpperCase()} not created: ${insertError?.message ?? 'no row'}`)
+}
+
 export interface SyncOptions {
   /**
    * The deadline is the nightly runner's, shared with the connections behind
@@ -994,7 +1090,7 @@ export async function syncStripeBalanceTransactions(
     return summary
   }
 
-  /** Left-out non-SEK balance transactions per currency, for the log. */
+  /** Non-SEK balance transactions per currency, for the log. */
   const foreignByCurrency: Record<string, number> = {}
   // Earliest chunk with a row that failed to insert; the cursor never passes
   // it, as in the webshop order syncs.
@@ -1051,24 +1147,39 @@ export async function syncStripeBalanceTransactions(
   }
 
   /**
-   * Imports one chunk's SEK rows; the rest are counted as foreignCurrency.
-   * False when the deadline came before its Managed Payments sales were
-   * read: nothing of the chunk is ingested then.
+   * Imports one chunk's rows, each currency on the Stripe balance's account
+   * in that currency: SEK on the balance's own, every other currency on its
+   * own (stripeCurrencyCashAccount), counted as foreignCurrency. False when
+   * the deadline came before its Managed Payments sales were read: nothing of
+   * the chunk is ingested then.
    */
   const ingestChunk = async (chunk: BalanceTxnLike[]): Promise<boolean> => {
-    const bookable: BalanceTxnLike[] = []
-    for (const txn of chunk) {
-      if (isLedgerCurrency(txn)) {
-        bookable.push(txn)
-      } else {
-        const currency = txn.currency.toUpperCase()
-        foreignByCurrency[currency] = (foreignByCurrency[currency] ?? 0) + 1
-        summary.foreignCurrency += 1
-      }
-    }
-    const marks = await managedPaymentsOf(bookable)
+    const marks = await managedPaymentsOf(chunk)
     if (marks === null) return false
-    const rows = bookable.flatMap((txn) =>
+    const byCurrency = new Map<string, BalanceTxnLike[]>()
+    for (const txn of chunk) {
+      const currency = txn.currency.toUpperCase()
+      const group = byCurrency.get(currency)
+      if (group) group.push(txn)
+      else byCurrency.set(currency, [txn])
+    }
+    for (const [currency, txns] of byCurrency) await ingestCurrency(chunk, currency, txns, marks)
+    return true
+  }
+
+  /** One currency's rows of a chunk, on that currency's balance account. */
+  const ingestCurrency = async (
+    chunk: BalanceTxnLike[],
+    currency: string,
+    txns: BalanceTxnLike[],
+    marks: ManagedPaymentsMarks,
+  ): Promise<void> => {
+    const sek = isLedgerCurrency({ currency })
+    if (!sek) {
+      foreignByCurrency[currency] = (foreignByCurrency[currency] ?? 0) + txns.length
+      summary.foreignCurrency += txns.length
+    }
+    const rows = txns.flatMap((txn) =>
       mapBalanceTransaction(connection.stripe_account_id!, txn, {
         managedPayments: marks.managed.has(txn.id),
         keepFeeWhole: marks.wholeFee.has(txn.id),
@@ -1090,7 +1201,9 @@ export async function syncStripeBalanceTransactions(
       // the number no longer names the account read here, so no row binds to
       // no account: the run stops, its cursor stays, and the next run reads
       // the chunk again on the account's new number.
-      const balance = await stripeBalanceCashAccount(supabase, connection, false, log)
+      const balance = sek
+        ? await stripeBalanceCashAccount(supabase, connection, false, log)
+        : await stripeCurrencyCashAccount(supabase, connection, currency, log)
       const result = await ingestTransactions(
         supabase,
         connection.company_id,
@@ -1121,7 +1234,6 @@ export async function syncStripeBalanceTransactions(
         })
       }
     }
-    return true
   }
 
   /** Ingests one window's transactions, oldest first; false when the deadline stopped it. */
@@ -1296,7 +1408,7 @@ export async function syncStripeBalanceTransactions(
   }
 
   if (summary.foreignCurrency > 0) {
-    log.warn('non-SEK balance transactions left out of the feed', {
+    log.info('non-SEK balance transactions imported on their currency balance accounts', {
       connectionId: connection.id,
       currencies: foreignByCurrency,
     })

@@ -57,7 +57,7 @@ export default function StripeSettingsPanel() {
               : code
       }
       // Non-SEK balance transactions get their own sentence on any counted
-      // outcome: the balance's SEK account can never carry them.
+      // outcome: they are on the balance's account in their own currency.
       syncNote={(outcome) =>
         'values' in outcome && outcome.values.foreignCurrency > 0
           ? t('sync_foreign_currency', { count: outcome.values.foreignCurrency })

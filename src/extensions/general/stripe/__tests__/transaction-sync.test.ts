@@ -227,7 +227,7 @@ function createCaptureSupabase(resultsByTable: Record<string, unknown[]> = {}) {
         }
       for (const method of [
         'select', 'update', 'insert', 'upsert', 'eq', 'neq', 'in', 'is', 'not',
-        'order', 'limit', 'range', 'gte', 'lte', 'maybeSingle', 'single',
+        'order', 'limit', 'range', 'gte', 'lte', 'like', 'maybeSingle', 'single',
       ]) {
         chain[method] = recorder(method)
       }
@@ -840,41 +840,87 @@ describe('syncStripeBalanceTransactions', () => {
     })
   })
 
-  describe('non-SEK balance transactions (accounted#58 P1.10)', () => {
-    it('ingests only the SEK rows and counts the rest as foreignCurrency', async () => {
-      // A Stripe account holding a USD balance: Stripe states those balance
-      // transactions in USD and gives no kronor value, and the 1686 cash
-      // account is kept in SEK, where the bank-booking guards refuse them.
+  describe('non-SEK balance transactions: a balance account per currency', () => {
+    /** The marked USD balance account as the cash-account reads return it. */
+    const USD_BALANCE = { id: 'usd-1', ledger_account: '1935', bank_connection_id: null, payment_provider: 'stripe', currency: 'USD' }
+
+    /** The rows handed to ingest, per settlement account. */
+    function ingestCalls() {
+      return vi.mocked(ingestTransactions).mock.calls.map((call) => ({
+        currencies: [...new Set((call[3] as Array<{ currency: string }>).map((r) => r.currency))],
+        ids: (call[3] as Array<{ external_id: string }>).map((r) => r.external_id),
+        options: call[4] as { settlementAccount: string; settlementCashAccountId: string },
+      }))
+    }
+
+    it('imports a USD balance on an account of its own, made on the first free number, beside the SEK one', async () => {
+      // Stripe states a USD balance's transactions in USD with no kronor
+      // value; the SEK account cannot carry them, an account in USD can, and
+      // ingest gives each row the Riksbank rate of its day.
       stubList([
         makeCharge(),
         makeCharge({ id: 'txn_usd_1', currency: 'usd' }),
         makePayoutTxn({ id: 'txn_usd_po', currency: 'usd' }),
       ])
-      const { supabase } = createCaptureSupabase({
+      const { supabase, queriesFor, op } = createCaptureSupabase({
         company_settings: [{ data: null, error: null }],
+        // planFetch, the SEK account at the run's start, the USD lookup, the
+        // USD insert, then the SEK account for its rows.
+        cash_accounts: [{ data: [] }, { data: [] }, { data: [] }, { data: { id: 'usd-new' } }, { data: [] }],
+        chart_of_accounts: [{ data: [{ account_number: '1930' }, { account_number: '1931' }] }],
       })
-      const warn = vi.fn()
-      const log = { warn, info: vi.fn(), error: vi.fn(), debug: vi.fn() } as never
+      const info = vi.fn()
+      const log = { warn: vi.fn(), info, error: vi.fn(), debug: vi.fn() } as never
 
       const summary = await syncStripeBalanceTransactions(supabase, { ...CONNECTION }, log)
 
       expect(summary).toMatchObject({ fetched: 3, foreignCurrency: 2 })
-      const rows = vi.mocked(ingestTransactions).mock.calls[0][3] as Array<{ currency: string; external_id: string }>
-      expect(rows.map((r) => r.currency)).toEqual(['SEK', 'SEK'])
-      expect(rows.map((r) => r.external_id)).toEqual([
-        stripeExternalId('acct_1', 'txn_charge_1'),
-        stripeFeeExternalId('acct_1', 'txn_charge_1'),
+      const calls = ingestCalls()
+      expect(calls).toHaveLength(2)
+      const usd = calls.find((c) => c.currencies.includes('USD'))!
+      const sek = calls.find((c) => c.currencies.includes('SEK'))!
+      expect(usd.currencies).toEqual(['USD'])
+      expect(usd.options).toMatchObject({ settlementAccount: '1935', settlementCashAccountId: 'usd-new' })
+      expect(usd.ids).toEqual([
+        stripeExternalId('acct_1', 'txn_usd_1'),
+        stripeFeeExternalId('acct_1', 'txn_usd_1'),
+        stripeExternalId('acct_1', 'txn_usd_po'),
       ])
-      expect(warn).toHaveBeenCalledWith('non-SEK balance transactions left out of the feed', {
+      expect(sek.currencies).toEqual(['SEK'])
+      expect(sek.options).toMatchObject({ settlementAccount: STRIPE_LEDGER_ACCOUNT, settlementCashAccountId: 'cash-account-1' })
+
+      // 1931 is in the chart (an imported chart names real accounts there),
+      // and 1932-1934 are the currencies' own bank account numbers.
+      const insert = queriesFor('cash_accounts').map((q) => op(q, 'insert')).find(Boolean)
+      expect(insert?.args[0]).toEqual({
+        company_id: 'company-1',
+        ledger_account: '1935',
+        currency: 'USD',
+        name: 'Stripe-saldo USD',
+        enabled: true,
+        is_primary: false,
+        invoice_payee: false,
+        source: 'manual',
+        payment_provider: 'stripe',
+      })
+      expect(vi.mocked(syncMappedAccounts)).toHaveBeenCalledWith(
+        supabase,
+        'company-1',
+        'user-1',
+        [expect.objectContaining({ targetAccount: '1935' })],
+        false,
+      )
+      expect(info).toHaveBeenCalledWith('non-SEK balance transactions imported on their currency balance accounts', {
         connectionId: 'conn-1',
         currencies: { USD: 2 },
       })
     })
 
-    it('ingests nothing for a run with only non-SEK rows but still moves the cursor past them', async () => {
-      stubList([makeCharge({ id: 'txn_eur_1', currency: 'eur', created: CREATED + 4 * DAY })])
-      const { supabase, cursorWrites } = createCaptureSupabase({
+    it('puts a later run\'s USD rows on the marked USD balance account, wherever it books', async () => {
+      stubList([makeCharge({ id: 'txn_usd_2', currency: 'usd', created: CREATED + 4 * DAY, fee: 0 })])
+      const { supabase, queriesFor, op, cursorWrites } = createCaptureSupabase({
         company_settings: [{ data: null, error: null }],
+        cash_accounts: [{ data: [USD_BALANCE] }, { data: [USD_BALANCE] }, { data: [USD_BALANCE] }],
       })
 
       const summary = await syncStripeBalanceTransactions(supabase, {
@@ -882,11 +928,51 @@ describe('syncStripeBalanceTransactions', () => {
         last_balance_txn_synced_at: '2026-07-10T00:00:00.000Z',
       })
 
-      expect(summary).toMatchObject({ fetched: 1, imported: 0, foreignCurrency: 1 })
-      expect(vi.mocked(ingestTransactions)).not.toHaveBeenCalled()
-      // Left out is processed: the cursor moves on to the run start, so the
-      // next run does not list them again.
+      expect(summary).toMatchObject({ fetched: 1, foreignCurrency: 1 })
+      expect(ingestCalls()).toEqual([
+        {
+          currencies: ['USD'],
+          ids: [stripeExternalId('acct_1', 'txn_usd_2')],
+          options: expect.objectContaining({ settlementAccount: '1935', settlementCashAccountId: 'usd-1' }),
+        },
+      ])
+      expect(queriesFor('cash_accounts').some((q) => op(q, 'insert'))).toBe(false)
       expect(Date.parse(cursorWrites().at(-1)!)).toBe(Math.floor(Date.now() / 1000) * 1000)
+    })
+
+    it('stops with its cursor in place when no free number is left for the currency, never skipping the rows', async () => {
+      stubList([makeCharge({ id: 'txn_eur_1', currency: 'eur', created: CREATED + 4 * DAY })])
+      const everySlot = Array.from({ length: 29 }, (_, i) => ({ account_number: String(1931 + i) }))
+      const { supabase, cursorWrites } = createCaptureSupabase({
+        company_settings: [{ data: null, error: null }],
+        cash_accounts: [{ data: [] }, { data: [] }, { data: [] }],
+        chart_of_accounts: [{ data: everySlot }],
+      })
+
+      await expect(
+        syncStripeBalanceTransactions(supabase, { ...CONNECTION, last_balance_txn_synced_at: '2026-07-10T00:00:00.000Z' }),
+      ).rejects.toThrow('Stripe-saldot i EUR behöver ett eget konto')
+      expect(vi.mocked(ingestTransactions)).not.toHaveBeenCalled()
+      expect(cursorWrites()).toEqual([])
+    })
+
+    it('reads the account another run made first when its own insert loses the race', async () => {
+      stubList([makeCharge({ id: 'txn_usd_3', currency: 'usd', created: CREATED + 4 * DAY, fee: 0 })])
+      const { supabase } = createCaptureSupabase({
+        company_settings: [{ data: null, error: null }],
+        cash_accounts: [
+          { data: [] },
+          { data: [] },
+          { data: [] },
+          { data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint "cash_accounts_one_balance_per_provider"' } },
+          { data: [USD_BALANCE] },
+        ],
+        chart_of_accounts: [{ data: [] }],
+      })
+
+      await syncStripeBalanceTransactions(supabase, { ...CONNECTION, last_balance_txn_synced_at: '2026-07-10T00:00:00.000Z' })
+
+      expect(ingestCalls()[0].options).toMatchObject({ settlementAccount: '1935', settlementCashAccountId: 'usd-1' })
     })
 
     it('reports zero foreignCurrency for an all-SEK run', async () => {

@@ -1,6 +1,6 @@
 export default {
   rule: 'provider-balance-account',
-  says: "The Stripe balance books on the cash account marked as Stripe's balance, else on 1686, where the feed creates it: the feed's account, the ledger its rows settle on, the start rule and the backfill's coverage all ask the one reader.",
+  says: "The Stripe balance books on the cash account marked as Stripe's balance, else on 1686, where the feed creates it; a balance in another currency on the account marked as Stripe's balance in that currency: the feed's accounts, the ledger its rows settle on, the start rule and the backfill's coverage all ask the one reader.",
   home: 'src/lib/cash-accounts/provider-balance.ts: providerBalanceAccount (read: src/lib/cash-accounts/provider-balance-read.ts providerBalanceLedger)',
   why: 'The feed, its start rule and the backfill each named 1686 by hand, so a company that has always kept Stripe on an account of its own had the balance split over two accounts and no way to move it.',
   match: [

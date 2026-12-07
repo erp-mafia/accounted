@@ -1,4 +1,5 @@
 import { isBankCashAccount } from '@/lib/cash-accounts/invoice-payee-rules'
+import { currencyKey, overflowLedgerSlots } from '@/lib/cash-accounts/ledger-slots'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 
 /**
@@ -25,6 +26,15 @@ import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/accou
  * account and the ledger its rows settle on, the start rule that reads the
  * balance the books already carry, the backfill's "the books already hold
  * this day", and the ledger change's own door.
+ *
+ * A balance in another currency (a Stripe account that also, or only, holds
+ * USD) is a cash account of its own in that currency, marked with the
+ * provider as well (one per provider, currency and company, migration
+ * 20261206213100): a cash account has one currency, and Stripe states each
+ * balance transaction in its balance's currency. The feed creates it on the
+ * first free-use bank account the chart does not have yet
+ * (providerCurrencyBalanceSlot); its rows carry the Riksbank rate of their
+ * day, as every row on a currency account does.
  */
 
 /** The providers a cash account can be the balance of (the column's CHECK). */
@@ -60,24 +70,60 @@ export interface ProviderBalanceRow {
   bank_connection_id: string | null
   /** Absent on rows read before migration 20261204141500 ran: none is marked. */
   payment_provider?: string | null
+  /** The account's one currency; absent or empty reads as SEK, the column default. */
+  currency?: string | null
 }
 
 /**
- * Which of the company's cash accounts is the provider's balance, from all of
- * them: the one marked with the provider, else the unmarked one on 1686 that
- * no bank connection holds (where the feed creates it: the reader confirms
- * the company has the provider's feed before it takes that one). Never an
- * account a bank connection holds (the database refuses such a mark too).
- * Null when there is none yet: the feed creates it on 1686 when its first
- * row arrives.
+ * Which of the company's cash accounts is the provider's balance in
+ * `currency` (default: the balance's own, SEK), from all of them: the one
+ * marked with the provider in that currency, else, for the default currency
+ * only, the unmarked one on 1686 that no bank connection holds (where the
+ * feed creates it: the reader confirms the company has the provider's feed
+ * before it takes that one). Never an account a bank connection holds (the
+ * database refuses such a mark too). Null when there is none yet: the feed
+ * creates it when its first row in that currency arrives.
  */
 export function providerBalanceAccount<R extends ProviderBalanceRow>(
   rows: readonly R[],
   provider: PaymentProvider,
+  currency: string = PROVIDER_BALANCE_ACCOUNT[provider].currency,
 ): R | null {
-  return (
-    rows.find((row) => row.payment_provider === provider && !row.bank_connection_id)
-    ?? rows.find((row) => !row.payment_provider && row.ledger_account === PROVIDER_BALANCE_DEFAULT_LEDGER && !row.bank_connection_id)
-    ?? null
+  const wanted = currencyKey(currency)
+  const marked = rows.find(
+    (row) => row.payment_provider === provider && !row.bank_connection_id && currencyKey(row.currency) === wanted,
   )
+  if (marked || wanted !== PROVIDER_BALANCE_ACCOUNT[provider].currency) return marked ?? null
+  return rows.find((row) => !row.payment_provider && row.ledger_account === PROVIDER_BALANCE_DEFAULT_LEDGER && !row.bank_connection_id)
+    ?? null
+}
+
+/** The provider's balances in other currencies than its own: each marked account, in any order. */
+export function providerCurrencyBalanceAccounts<R extends ProviderBalanceRow>(
+  rows: readonly R[],
+  provider: PaymentProvider,
+): R[] {
+  const own = PROVIDER_BALANCE_ACCOUNT[provider].currency
+  return rows.filter(
+    (row) => row.payment_provider === provider && !row.bank_connection_id && currencyKey(row.currency) !== own,
+  )
+}
+
+/**
+ * The ledger account a new balance in another currency is created on: the
+ * first free-use bank account (1931-1959) that no cash account holds and the
+ * chart does not name yet. Never a currency's default number (1932, 1933,
+ * 1934): that is where a bank connection puts the company's own account in
+ * the currency, and a bank connection may not take over a provider's
+ * balance. Never a number the chart already has: an imported chart names
+ * real accounts there, with their history. Null when none is left.
+ */
+export function providerCurrencyBalanceSlot(taken: Iterable<string>, chart: Iterable<string>): string | null {
+  const named = new Set(chart)
+  return overflowLedgerSlots(taken, named).find((slot) => !named.has(slot)) ?? null
+}
+
+/** The name a provider's balance in another currency is created with: "Stripe-saldo USD". */
+export function providerCurrencyBalanceName(provider: PaymentProvider, currency: string): string {
+  return `${PROVIDER_BALANCE_ACCOUNT[provider].name} ${currencyKey(currency)}`
 }

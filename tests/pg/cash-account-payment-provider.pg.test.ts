@@ -9,6 +9,9 @@ import { getPool, withUserContext } from './setup'
  * it books (lib/cash-accounts/provider-balance.ts). The ledger change sets it
  * in the same UPDATE as the new number (lib/cash-accounts/ledger-change.ts),
  * as the owner or admin who makes the change.
+ *
+ * Migration 20261206213100: one marked account per provider, currency and
+ * company, so a balance in another currency has an account of its own.
  */
 
 async function seedCompany(role: 'owner' | 'admin' = 'owner') {
@@ -49,6 +52,39 @@ describe('cash_accounts.payment_provider', () => {
       )
       expect(logged.rows).toEqual([{ old_ledger: '1686', new_ledger: '1943' }])
     })
+  })
+
+  it('marks one Stripe balance per currency: a USD balance beside the SEK one, never a second in USD', async () => {
+    const { companyId } = await seedCompany()
+    const sek = await insertCashAccount({ companyId, ledgerAccount: '1686' })
+    const usd = await insertCashAccount({ companyId, ledgerAccount: '1935', currency: 'USD' })
+    const secondUsd = await insertCashAccount({ companyId, ledgerAccount: '1936', currency: 'USD' })
+    const pool = getPool()
+
+    await pool.query(`UPDATE public.cash_accounts SET payment_provider = 'stripe' WHERE id = $1`, [sek])
+    await pool.query(`UPDATE public.cash_accounts SET payment_provider = 'stripe' WHERE id = $1`, [usd])
+    const refused = await codeOf(pool.query(`UPDATE public.cash_accounts SET payment_provider = 'stripe' WHERE id = $1`, [secondUsd]))
+    expect(refused).toBe('23505')
+
+    const marked = await pool.query(
+      `SELECT currency FROM public.cash_accounts WHERE company_id = $1 AND payment_provider = 'stripe' ORDER BY currency`,
+      [companyId],
+    )
+    expect(marked.rows.map((r: { currency: string }) => r.currency)).toEqual(['SEK', 'USD'])
+  })
+
+  it('takes the feed\'s insert of a marked balance in a new currency', async () => {
+    const { companyId } = await seedCompany()
+    const pool = getPool()
+    await insertCashAccount({ companyId, ledgerAccount: '1686' })
+    const inserted = await pool.query(
+      `INSERT INTO public.cash_accounts
+         (company_id, ledger_account, currency, name, enabled, is_primary, invoice_payee, source, payment_provider)
+       VALUES ($1, '1935', 'USD', 'Stripe-saldo USD', true, false, false, 'manual', 'stripe')
+       RETURNING payment_provider, currency`,
+      [companyId],
+    )
+    expect(inserted.rows).toEqual([{ payment_provider: 'stripe', currency: 'USD' }])
   })
 
   it('marks one Stripe balance per company, and each company its own', async () => {

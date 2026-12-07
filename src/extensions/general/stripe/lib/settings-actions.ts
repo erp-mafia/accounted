@@ -72,7 +72,7 @@ export interface StripeSyncPayload {
     imported?: number
     duplicates?: number
     errors?: number
-    /** Left out for not being in SEK: 1686 is kept in kronor. */
+    /** In another currency than SEK: on the balance's account in that currency. */
     foreignCurrency?: number
     revoked?: boolean
     /**
