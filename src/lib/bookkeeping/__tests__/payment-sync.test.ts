@@ -112,14 +112,93 @@ describe('syncInvoiceStatusFromPaymentEntry', () => {
     expect(supabase.from).not.toHaveBeenCalled()
   })
 
-  it('is a no-op when source_id is missing', async () => {
-    const { supabase } = createQueuedMockSupabase()
-    await syncInvoiceStatusFromPaymentEntry(
-      supabase as never,
-      'co-1',
-      entry({ source_id: null })
-    )
-    expect(supabase.from).not.toHaveBeenCalled()
+  // A samlingsverifikat (match_batch_allocate) has no source_id: the invoices
+  // it paid are named by its payment rows, and each goes back by its own share.
+  it('reverts every supplier invoice a samlingsverifikat paid, each by its own rows', async () => {
+    const { supabase, calls } = createRecordingSupabase([
+      {
+        data: [
+          { id: 'sip-1', amount: 1250, transaction_id: 'tx-1', invoice_id: 'si-1' },
+          { id: 'sip-2', amount: 300, transaction_id: 'tx-1', invoice_id: 'si-2' },
+        ],
+      },
+      { data: [] }, // bank rows pointing at the entry: released by the storno already
+      { data: { paid_amount: 1250, total: 1250, due_date: '2099-12-31', approved_at: '2026-03-01T00:00:00Z' } },
+      { data: null }, // update si-1
+      { data: null }, // delete sip-1
+      { data: [{ id: 'tx-1' }] }, // release tx-1
+      { data: { paid_amount: 500, total: 1000, due_date: '2099-12-31', approved_at: '2026-03-01T00:00:00Z' } },
+      { data: null }, // update si-2
+      { data: null }, // delete sip-2
+      { data: [{ id: 'tx-1' }] }, // release tx-1
+    ])
+
+    await syncInvoiceStatusFromPaymentEntry(supabase, 'co-1', entry({ source_id: null }))
+
+    const updates = calls.filter((c) => c.table === 'supplier_invoices' && c.ops.some((o) => o.method === 'update'))
+    expect(updates).toHaveLength(2)
+    expect(updates[0].ops).toEqual(expect.arrayContaining([{ method: 'eq', args: ['id', 'si-1'] }]))
+    expect(updates[0].ops.find((o) => o.method === 'update')?.args[0]).toMatchObject({
+      status: 'approved',
+      paid_amount: 0,
+      remaining_amount: 1250,
+      payment_journal_entry_id: null,
+    })
+    expect(updates[1].ops).toEqual(expect.arrayContaining([{ method: 'eq', args: ['id', 'si-2'] }]))
+    expect(updates[1].ops.find((o) => o.method === 'update')?.args[0]).toMatchObject({
+      status: 'partially_paid',
+      paid_amount: 200,
+      remaining_amount: 800,
+    })
+    const deletes = calls.filter((c) => c.table === 'supplier_invoice_payments' && c.ops.some((o) => o.method === 'delete'))
+    expect(deletes.map((c) => c.ops.find((o) => o.method === 'in')?.args)).toEqual([
+      ['id', ['sip-1']],
+      ['id', ['sip-2']],
+    ])
+    const releases = calls.filter((c) => c.table === 'transactions' && c.ops.some((o) => o.method === 'update'))
+    expect(releases[0].ops.find((o) => o.method === 'update')?.args[0]).toMatchObject({
+      journal_entry_id: null,
+      supplier_invoice_id: null,
+    })
+    expect(releases[0].ops).toEqual(expect.arrayContaining([{ method: 'in', args: ['id', ['tx-1']] }]))
+  })
+
+  it('reverts every customer invoice a samlingsverifikat paid, each by its own rows', async () => {
+    const { supabase, calls } = createRecordingSupabase([
+      {
+        data: [
+          { id: 'ip-1', amount: 1000, transaction_id: 'tx-1', source: null, invoice_id: 'inv-1' },
+          { id: 'ip-2', amount: 300, transaction_id: 'tx-1', source: null, invoice_id: 'inv-2' },
+        ],
+      },
+      { data: [] },
+      { data: { paid_amount: 1000, total: 1000, due_date: '2099-12-31', deduction_total: 0, credit_notes: [] } },
+      { data: null }, // update inv-1
+      { data: null }, // delete ip-1
+      { data: [{ id: 'tx-1' }] },
+      { data: { paid_amount: 300, total: 800, due_date: '2099-12-31', deduction_total: 0, credit_notes: [] } },
+      { data: null }, // update inv-2
+      { data: null }, // delete ip-2
+      { data: [{ id: 'tx-1' }] },
+    ])
+
+    await syncInvoiceStatusFromPaymentEntry(supabase, 'co-1', entry({ source_type: 'invoice_paid', source_id: null }))
+
+    expect(calls[0].table).toBe('invoice_payments')
+    const updates = calls.filter((c) => c.table === 'invoices' && c.ops.some((o) => o.method === 'update'))
+    expect(updates.map((c) => c.ops.find((o) => o.method === 'update')?.args[0])).toEqual([
+      expect.objectContaining({ status: 'sent', paid_amount: 0, remaining_amount: 1000 }),
+      expect.objectContaining({ status: 'sent', paid_amount: 0, remaining_amount: 800 }),
+    ])
+    expect(calls.some((c) => c.table === 'supplier_invoice_payments' || c.table === 'supplier_invoices')).toBe(false)
+  })
+
+  it('changes nothing on a samlingsverifikat whose payment rows cannot be read', async () => {
+    const { supabase, calls } = createRecordingSupabase([{ data: null, error: { message: 'boom' } }])
+
+    await syncInvoiceStatusFromPaymentEntry(supabase, 'co-1', entry({ source_id: null }))
+
+    expect(calls.some((c) => c.ops.some((o) => o.method === 'update' || o.method === 'delete'))).toBe(false)
   })
 
   it('reverts a fully-paid supplier invoice back to approved', async () => {
@@ -817,6 +896,43 @@ describe('syncInvoiceStatusFromPaymentEntry with requirePaymentRow', () => {
 })
 
 describe('loadPaymentEntryLinks', () => {
+  // The DELETE voucher route reads the links before delete_last_voucher: a
+  // customer samlingsverifikat's rows, grouped by invoice, from the one table
+  // its source_type names (delete_last_voucher reverts the supplier side).
+  it("groups a samlingsverifikat's payment rows by invoice, from its own side's table", async () => {
+    const { supabase, calls } = createRecordingSupabase([
+      {
+        data: [
+          { id: 'ip-1', amount: 100, transaction_id: 'tx-1', source: null, invoice_id: 'inv-1' },
+          { id: 'ip-2', amount: 50, transaction_id: 'tx-1', source: null, invoice_id: 'inv-2' },
+          { id: 'ip-3', amount: 25, transaction_id: 'tx-1', source: null, invoice_id: 'inv-1' },
+        ],
+      },
+      { data: [{ id: 'tx-1' }] },
+    ])
+    const links = await loadPaymentEntryLinks(supabase, 'co-1', {
+      id: 'entry-1',
+      source_type: 'invoice_paid',
+      source_id: null,
+    } as Pick<JournalEntry, 'id' | 'source_type' | 'source_id'>)
+
+    expect(links).toEqual({
+      paymentRows: [],
+      transactionIds: ['tx-1'],
+      batchInvoices: [
+        {
+          invoiceId: 'inv-1',
+          paymentRows: [
+            { id: 'ip-1', amount: 100, transaction_id: 'tx-1', source: null },
+            { id: 'ip-3', amount: 25, transaction_id: 'tx-1', source: null },
+          ],
+        },
+        { invoiceId: 'inv-2', paymentRows: [{ id: 'ip-2', amount: 50, transaction_id: 'tx-1', source: null }] },
+      ],
+    })
+    expect(calls.map((c) => c.table)).toEqual(['invoice_payments', 'transactions'])
+  })
+
   it('returns null without querying for a non-payment entry', async () => {
     const { supabase } = createQueuedMockSupabase()
     const links = await loadPaymentEntryLinks(supabase as never, 'co-1', {
