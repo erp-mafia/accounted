@@ -19,6 +19,7 @@ vi.mock('@/lib/digital-mailboxes/providers', () => ({ digitalMailboxAvailability
 vi.mock('@/lib/digital-mailboxes/connections', () => ({ listConnections: connections }))
 
 import { loadBulkSendCompanyFacts, loadBulkSendInvoiceFacts } from '../bulk-send-facts'
+import { planBulkSend } from '../bulk-send-plan'
 
 const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: vi.fn() } as never
 const service = {} as SupabaseClient
@@ -155,6 +156,46 @@ describe('loadBulkSendInvoiceFacts', () => {
       expect(serviceMock.findCall(table, 'eq'), table).toEqual(['company_id', 'company-1'])
       expect(serviceMock.findCall(table, 'in'), table).toEqual(['invoice_id', ['sent-1', 'sent-2']])
     }
+  })
+
+  it('leaves out a self-billed invoice: the customer issued it, so Accounted sends it no way at all', async () => {
+    const mock = createQueuedMockSupabase()
+    const serviceMock = createQueuedMockSupabase()
+    mock.enqueue({
+      data: [
+        {
+          id: 'self-billed-1',
+          status: 'sent',
+          document_type: 'invoice',
+          credited_invoice_id: null,
+          total: 1250,
+          currency: 'SEK',
+          is_self_billed: true,
+          customer: {
+            email: 'ekonomi@kund.example',
+            invoice_send_way: 'kivra',
+            customer_type: 'swedish_business',
+            org_number: '556677-8899',
+          },
+        },
+      ],
+    })
+    serviceMock.enqueue({ data: [] })
+    serviceMock.enqueue({ data: [] })
+    serviceMock.enqueue({ data: [] })
+
+    const facts = await loadBulkSendInvoiceFacts(mock.supabase as never, serviceMock.supabase as never, 'company-1', ['self-billed-1'])
+    const steps = planBulkSend(['self-billed-1'], facts, {
+      canEmail: true,
+      isSandbox: false,
+      peppol: { remainingSends: null },
+      mailboxProviders: ['kivra'],
+      sendOrder: null,
+      sendsIssued: true,
+    })
+
+    expect(steps).toEqual([{ id: 'self-billed-1', action: 'skip', reason: 'not_sendable', way: null }])
+    expect(String(mock.findCall('invoices', 'select')?.[0])).toContain('is_self_billed')
   })
 
   it('throws when a read fails: nothing is planned without knowing what already went out', async () => {

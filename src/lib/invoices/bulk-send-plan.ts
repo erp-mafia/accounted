@@ -50,6 +50,8 @@ export interface BulkSendInvoiceFacts {
   status: Invoice['status']
   document_type?: InvoiceDocumentType | null
   credited_invoice_id?: string | null
+  /** A självfaktura: the customer issued it on the company's behalf, so Accounted never sends it. */
+  is_self_billed?: boolean | null
   total?: number | null
   currency?: string | null
   customer:
@@ -124,6 +126,7 @@ export function planBulkSend(
     if (
       documentType !== 'invoice' ||
       isCreditNoteDocument(invoice) ||
+      invoice.is_self_billed === true ||
       (!isDraft && (!company.sendsIssued || !isInvoiceResendEligible(invoice)))
     ) {
       return { id, action: 'skip', reason: 'not_sendable', way: null }

@@ -17,7 +17,7 @@ export type BulkSendWay = 'email' | 'peppol' | DigitalMailboxProviderId
 export type BulkSendSkipReason =
   /** Not in the active company. */
   | 'not_found'
-  /** Neither a draft nor an unpaid faktura (paid, credited, a credit note, a quote, a proforma, a följesedel). */
+  /** Neither a draft nor an unpaid faktura (paid, credited, a credit note, a självfaktura, a quote, a proforma, a följesedel). */
   | 'not_sendable'
   /** No way the invoice can go: no email address, and no other way the card or the order names is open. */
   | 'no_way'
