@@ -578,8 +578,8 @@ function byVoucher(a: OssUnaccountedVoucher, b: OssUnaccountedVoucher): number {
  * - A verifikat and its storno in the same quarter cancel: neither counts.
  * - An order counts through the verifikat linked to it, or, when that one
  *   was reversed in the quarter, through the rättelse that replaced it, with
- *   the VAT split its booking was built from. An order whose split names no
- *   rate counts as no order: its verifikat is handled like one that books none.
+ *   the VAT split its booking was built from. An order with no split at
+ *   all counts as no order: its verifikat is handled like one that books none.
  * - A verifikat reversed in a LATER quarter still counts here: in this
  *   quarter the books held it, and the storno is that later quarter's matter.
  * - A verifikat that books no order counts through its accounts when they
@@ -654,8 +654,8 @@ export function classifyOssBookings(input: OssClassifyInput): OssClassification 
   const notPlaceable: string[] = []
   const refundsWithoutOssParent: string[] = []
   const accounted = new Set<string>()
-  // Orders whose split gives the underlag no VAT bucket: neither the store's
-  // split nor the order's lines name a rate (bookingBreakdown).
+  // Orders with no VAT split at all: neither the store's split nor the
+  // order's lines give one (bookingBreakdown is empty).
   const withoutSplit: Array<{ order: OssOrder; entryId: string }> = []
 
   for (const { order, entry } of booked.values()) {
@@ -684,13 +684,14 @@ export function classifyOssBookings(input: OssClassifyInput): OssClassification 
       }
     }
 
-    const buckets = signedBuckets(order, sekRate)
-    if (buckets.length === 0) {
+    // No split at all: the verifikat is never counted as if the order
+    // explained it. A split at 0 % only is a split, with no VAT to declare.
+    if (bookingBreakdown(order).length === 0) {
       withoutSplit.push({ order, entryId: entry.id })
       continue
     }
     accounted.add(entry.id)
-    for (const bucket of buckets) {
+    for (const bucket of signedBuckets(order, sekRate)) {
       if (!corrects) addAmounts(rowFor(country, bucket.rate), { orderId: order.id }, currency, bucket)
       else addAmounts(correctionFor(country, corrects), { orderId: order.id }, currency, bucket)
     }

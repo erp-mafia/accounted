@@ -314,6 +314,17 @@ describe('classifyOssBookings + finalizeOssUnderlag', () => {
     expect(result.warnings).toEqual([])
   })
 
+  it('keeps an order whose split is 0 % only as the explanation of its verifikat: nothing to declare, no warning', () => {
+    const result = underlag(input({
+      entries: [entry('e1', { net: 1000, vat: 0 })],
+      orders: [order('o1', { journal_entry_id: 'e1', vat_breakdown: [{ rate: 0, net: 1000, tax: 0 }], total: 1000, total_tax: 0 })],
+    }))
+
+    expect(result.rows).toEqual([])
+    expect(result.unaccounted).toEqual([])
+    expect(result.warnings).toEqual([])
+  })
+
   it('names an order without a VAT split whose verifikat another order\'s split counts through', () => {
     // Two orders marked as booked on one verifikat: o1 is counted by its
     // split, so the verifikat is accounted and o2 cannot be left to it.
