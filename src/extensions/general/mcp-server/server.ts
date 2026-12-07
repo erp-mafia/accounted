@@ -947,6 +947,7 @@ import { SEND_ORDER_WAYS } from '@/lib/invoices/send-order'
 import { bookDirectDocumentCurrency, bookDirectFxRefusal } from '@/lib/bookkeeping/book-direct-prefill'
 import { stagedTitle, mapTitleText, joinTitleValues, type StagedTitle } from '@/lib/pending-operations/staged-title'
 import { titleI18nColumn, writeWithTitleMessage } from '@/lib/pending-operations/staged-title-column'
+import { moneyDestinationMeta } from './money-destination'
 
 // ── Actor context ────────────────────────────────────────────
 
@@ -4382,20 +4383,23 @@ export function toolPermissionDoor(t: {
 /**
  * Discovery-time metadata derived from a tool definition, surfaced under `_meta`
  * in tools/list (and gnubok_search_tools detail=full). Lets an agent tell
- * (WITHOUT reading prose) whether a write stages for approval and whether a
- * pre-flight exists. `requires_approval` keys off the staged-operation output
- * schema, the single source of truth for "this write produces a
+ * (WITHOUT reading prose) whether a write stages for approval, whether a
+ * pre-flight exists, and which inputs change where money goes
+ * (./money-destination.ts). `requires_approval` keys off the staged-operation
+ * output schema, the single source of truth for "this write produces a
  * pending_operation you must commit via approve_tool". Returns undefined for
- * tools with no staging contract (reads, direct-commit approve/reject) so we
+ * a tool with none of these (reads, direct-commit approve/reject) so we
  * don't bloat the catalog with empty objects.
  */
 export function deriveToolMeta(t: { name: string; outputSchema?: Record<string, unknown> }): Record<string, unknown> | undefined {
-  if (!isStagingTool(t)) return undefined
+  const moneyDestination = moneyDestinationMeta(t.name)
+  if (!isStagingTool(t)) return moneyDestination
   const preflight = TOOL_PREFLIGHT_MAP[t.name]
   return {
     requires_approval: true,
     approve_tool: 'gnubok_approve_pending_operation',
     ...(preflight ? { preflight } : {}),
+    ...moneyDestination,
   }
 }
 
@@ -14123,7 +14127,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_create_supplier',
     keywords: ['leverantör', 'ny leverantör'],
     title: 'Create Supplier (Leverantör)',
-    description: 'Stage a new supplier (leverantör). Stages for user approval: NOT created until approved in the web app. Use to add a vendor before booking a supplier invoice or matching expenses.',
+    description: 'Stage a new supplier (leverantör), created once approved. Add one before booking its supplier invoice or matching its expenses.',
     outputSchema: STAGED_OPERATION_SCHEMA,
     inputSchema: {
       type: 'object',
@@ -14133,7 +14137,7 @@ export const tools: McpTool[] = [
         supplier_type: {
           type: 'string',
           enum: ['swedish_business', 'eu_business', 'non_eu_business'],
-          description: 'Supplier type (default swedish_business). eu_business requires vat_number.',
+          description: 'Default swedish_business; eu_business needs vat_number.',
         },
         email: { type: 'string', maxLength: 255, format: 'email', description: 'Email address' },
         phone: { type: 'string', maxLength: 50, description: 'Phone number' },
@@ -14141,12 +14145,12 @@ export const tools: McpTool[] = [
           type: 'string',
           maxLength: 20,
           pattern: '^\\d{6}-?\\d{4}$|^\\d{12}$',
-          description: 'Swedish org number (10 digits with optional hyphen XXXXXX-XXXX, or 12 digits).',
+          description: 'Organisationsnummer, XXXXXX-XXXX or 12 digits.',
         },
         vat_number: {
           type: 'string',
           maxLength: 20,
-          description: 'EU VAT number with country prefix (e.g. SE556677778800, DE123456789). Required when supplier_type is eu_business.',
+          description: 'EU VAT number with country prefix, e.g. DE123456789. Required for eu_business.',
         },
         address_line1: { type: 'string', maxLength: 255, description: 'Street address' },
         address_line2: { type: 'string', maxLength: 255 },
@@ -14156,26 +14160,26 @@ export const tools: McpTool[] = [
           type: 'string',
           maxLength: 2,
           pattern: '^[A-Za-z]{2}$',
-          description: 'ISO 3166-1 alpha-2 country code (default SE)',
+          description: 'ISO 3166-1 alpha-2 (default SE)',
         },
         bankgiro: {
           type: 'string',
           maxLength: 20,
           pattern: '^\\d{3,4}-?\\d{4}$',
-          description: 'Swedish Bankgiro number (7-8 digits with valid Luhn check digit).',
+          description: '7-8 digits with a valid Luhn check digit.',
         },
         plusgiro: {
           type: 'string',
           maxLength: 20,
           pattern: '^\\d{1,7}-?\\d{1}$',
-          description: 'Swedish Plusgiro number (2-8 digits).',
+          description: '2-8 digits.',
         },
         bank_account: { type: 'string', maxLength: 50, description: 'Bank account number' },
         iban: {
           type: 'string',
           maxLength: 34,
           pattern: '^[A-Z]{2}\\d{2}[A-Z0-9]{11,30}$',
-          description: 'IBAN (ISO 13616). Country code + 2 check digits + alphanumeric.',
+          description: 'ISO 13616.',
         },
         bic: {
           type: 'string',
@@ -14188,19 +14192,19 @@ export const tools: McpTool[] = [
           type: 'string',
           maxLength: 10,
           pattern: '^[4567]\\d{3}$',
-          description: '4-digit BAS expense account (class 4, 5, 6, or 7). e.g. "5010".',
+          description: 'BAS expense account, class 4-7, e.g. "5010".',
         },
         default_payment_terms: {
           type: 'integer',
           minimum: 0,
           maximum: 365,
-          description: 'Payment terms in days (default 30). Use 0 for due-on-receipt.',
+          description: 'Days (default 30); 0 = due on receipt.',
         },
         default_currency: {
           type: 'string',
           minLength: 3,
           maxLength: 3,
-          description: 'Default invoice currency, 3-letter ISO code (default SEK).',
+          description: 'ISO 4217 code (default SEK).',
         },
         default_dimensions: {
           type: 'object',
@@ -24249,7 +24253,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_create_employee',
     keywords: ['anställd', 'ny anställd', 'personal'],
     title: 'Create Employee',
-    description: 'Stage a new employee (salary, tax table, bank, vacation). Commit via gnubok_approve_pending_operation, then attach to a salary run.',
+    description: 'Stage a new employee (salary, tax table, bank, vacation); once approved, attach to a salary run.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -24371,7 +24375,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_update_employee',
     keywords: ['anställd', 'ändra anställd', 'personal'],
     title: 'Update Employee',
-    description: 'Stage an employee update (salary, tax, bank, vacation, jamkning, vaxa-stod); null clears; personnummer immutable. gnubok_get_employee first; commit via gnubok_approve_pending_operation.',
+    description: 'Stage an employee update (salary, tax, bank, vacation, jamkning, vaxa-stod); null clears; personnummer immutable. gnubok_get_employee first.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,

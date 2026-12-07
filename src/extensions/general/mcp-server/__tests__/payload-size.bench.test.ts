@@ -815,6 +815,13 @@ describe('tools/list payload size guard', () => {
     //     same tool: the description's account_override sentence (its own
     //     parameter says it) and the notes example (in examples) go.
     //     Measured 67 543 (main 67 535). Ceiling unchanged.
+    //   * 2026-12-07: _meta["accounted/money_destination"] on the tools whose
+    //     inputs change where money goes (../money-destination.ts), five of
+    //     them listed. Wire data on existing tools, paid for on three of
+    //     them: gnubok_create_supplier's field descriptions (their patterns
+    //     carry the formats) and the approve sentence of the two employee
+    //     tools (_meta.approve_tool carries it). Measured 67 532 (main
+    //     67 548). Ceiling unchanged.
     expect(approxTokens).toBeLessThan(FULL_CATALOG_CEILING)
   })
 
@@ -1067,6 +1074,9 @@ describe('tools/list payload size guard', () => {
     // 2026-12-07: document_id and mismatch_reason on
     // gnubok_categorize_transaction, paid for on the same tool (see the full
     // catalog case). Measured 63 134 (main 63 126). Ceiling unchanged.
+    // 2026-12-07: the money-destination mark on five listed tools, paid for
+    // on three of them (see the full catalog case). Measured 63 124 (main
+    // 63 140). Ceiling unchanged.
     expect(simple).toBeLessThan(SIMPLE_CATALOG_CEILING)
   })
 
