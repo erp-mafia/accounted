@@ -35,7 +35,9 @@ type View =
 
 /** Refusals whose way out is a new invoice made as a copy of the original. */
 const COPY_CODES = new Set(['INVOICE_UNCREDIT_DELIVERED', 'INVOICE_UNCREDIT_NOT_REVERSIBLE'])
-const NOT_REVERSIBLE_REASONS = new Set(['accrual_schedules', 'customer_loss', 'credit_note_state'])
+const NOT_REVERSIBLE_REASONS = new Set(['accrual_schedules', 'customer_loss', 'credit_note_state', 'self_billed_number_registered_again'])
+// A self-billed invoice is not copied (copy-invoice.ts): no copy offered.
+const NO_COPY_REASONS = new Set(['self_billed_number_registered_again'])
 
 interface UncreditInvoiceDialogProps {
   invoice: { id: string; invoice_number: string | null }
@@ -166,7 +168,7 @@ export default function UncreditInvoiceDialog({
         <Button variant="outline" onClick={() => onOpenChange(false)}>
           {tCommon('close')}
         </Button>
-        {view.code && COPY_CODES.has(view.code) && (
+        {view.code && COPY_CODES.has(view.code) && !(view.reason && NO_COPY_REASONS.has(view.reason)) && (
           <Button asChild>
             <Link href={copyHref}>{t('copy_invoice')}</Link>
           </Button>

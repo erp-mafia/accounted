@@ -282,6 +282,33 @@ export async function uncreditInvoice(
     return { ok: false, code: 'INVOICE_UNCREDIT_NOT_REVERSIBLE', details: { ...creditNoteDetails, reason: 'customer_loss' } }
   }
 
+  // A received self-billed invoice whose number was registered again after
+  // the credit (a credited registration does not hold its number, trigger
+  // 20261207210000) cannot come back: the trigger would refuse its restore
+  // after the storno is posted. Refused here, before anything is written.
+  if (original.is_self_billed && original.external_invoice_number && original.customer_id) {
+    const number = original.external_invoice_number.trim()
+    const { data: siblings, error: siblingError } = await supabase
+      .from('invoices')
+      .select('id, external_invoice_number')
+      .eq('company_id', companyId)
+      .eq('customer_id', original.customer_id)
+      .eq('is_self_billed', true)
+      .neq('status', 'credited')
+      .neq('id', original.id)
+    if (siblingError) return failed(siblingError)
+    const again = ((siblings ?? []) as Array<{ id: string; external_invoice_number: string | null }>).find(
+      (s) => (s.external_invoice_number ?? '').trim() === number,
+    )
+    if (again) {
+      return {
+        ok: false,
+        code: 'INVOICE_UNCREDIT_NOT_REVERSIBLE',
+        details: { ...creditNoteDetails, reason: 'self_billed_number_registered_again', registered_invoice_id: again.id },
+      }
+    }
+  }
+
   const delivery = creditNoteDelivery(
     (deliveries.data ?? []) as CreditNoteDeliveryRow[],
     (forwards.data ?? []).length > 0,
