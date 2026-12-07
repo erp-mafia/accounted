@@ -847,6 +847,34 @@ describe('recordLedgerPayout (who received, by the payout verifikat)', () => {
     })
   })
 
+  it('checks the amounts it records, each to the öre: a split that adds up only before rounding is refused in the dry run, not at the approval', async () => {
+    ledgerWithPayout()
+    dividends()
+    // 50 000 kr in thirds, as an agent's own arithmetic gives it: 16 666,67 kr each once recorded, 50 000,01 kr together.
+    const third = 50_000 / 3
+    const recipients = [
+      { party_id: ANNA, amount: third },
+      { party_id: BO, amount: third },
+      { name: 'Cecilia Berg', amount: third },
+    ]
+    const outcome = await recordLedgerPayout(ctx, { payout_entry_id: 'je-pay', decided_by: 'arsstamma', recipients }, { dryRun: true })
+    expect(outcome).toMatchObject({ ok: false, code: 'DIVIDEND_RECIPIENTS_MISMATCH', details: { recipients_total: 50_000.01, payout: 50_000 } })
+  })
+
+  it('refuses a recipient whose amount rounds to 0 kr in the dry run, before anything is written', async () => {
+    ledgerWithPayout()
+    dividends()
+    // 50 000 kr and 0,004 kr: 50 000,00 kr together once recorded, so only the öre check of each amount stops the second row.
+    const recipients = [
+      { party_id: ANNA, amount: 50_000 },
+      { party_id: BO, amount: 0.004 },
+    ]
+    const outcome = await recordLedgerPayout(ctx, { payout_entry_id: 'je-pay', decided_by: 'arsstamma', recipients }, { dryRun: true })
+    expect(outcome).toMatchObject({ ok: false, code: 'VALIDATION_ERROR' })
+    expect((outcome as { messageSv?: string }).messageSv).toContain('över noll')
+    expect(mock.payloads('dividends', 'insert')).toEqual([])
+  })
+
   it('sends a payout an unpaid dividend in the register pays to that dividend: never reported twice', async () => {
     ledgerWithPayout()
     dividends([decidedRow({ status: 'booked', decided_on: '2026-04-01', total_amount: '50000.00', decision_entry_id: 'je-d' })])

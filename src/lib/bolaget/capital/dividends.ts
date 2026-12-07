@@ -1274,7 +1274,9 @@ export async function recordLedgerDividend(
   for (const entryId of [input.payout_entry_id, input.decision_entry_id].filter((id): id is string => Boolean(id))) {
     if (await entryTaken(ctx.supabase, ctx.companyId, entryId, null)) return { ok: false, code: 'DIVIDEND_ENTRY_TAKEN' }
   }
-  const total = sumOre(input.recipients.map((r) => r.amount))
+  // Checked as recorded: each amount to the öre, the distribution row it becomes.
+  const amounts = input.recipients.map((r) => roundOre(r.amount))
+  const total = sumOre(amounts)
   if (total !== roundOre(debit)) {
     return {
       ok: false,
@@ -1283,7 +1285,7 @@ export async function recordLedgerDividend(
       messageSv: `Mottagarnas belopp (${total} kr) stämmer inte med utbetalningen på 2898 (${debit} kr).`,
     }
   }
-  if (input.recipients.some((r) => !(r.amount > 0))) return { ok: false, code: 'VALIDATION_ERROR', messageSv: 'Varje mottagare ska ha ett belopp över noll.' }
+  if (amounts.some((a) => !(a > 0))) return { ok: false, code: 'VALIDATION_ERROR', messageSv: 'Varje mottagare ska ha ett belopp över noll.' }
 
   if (dryRun) {
     return {
