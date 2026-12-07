@@ -47,6 +47,19 @@ export interface PaymentEntryLinks {
   paymentRows: Array<{ id: string; amount: number; transaction_id: string | null; source?: string | null }>
   /** Bank rows whose journal_entry_id pointer names the entry. */
   transactionIds: string[]
+  /**
+   * A payment verifikat with no source_id: the samlingsverifikat
+   * match_batch_allocate posts for one bank row paying one or more invoices,
+   * all customer or all supplier (it refuses a mix). It names no invoice, so
+   * its payment rows do: each invoice it paid, with its own rows on the entry.
+   * paymentRows is empty then.
+   */
+  batchInvoices?: BatchInvoiceLinks[]
+}
+
+export interface BatchInvoiceLinks {
+  invoiceId: string
+  paymentRows: PaymentEntryLinks['paymentRows']
 }
 
 /**
@@ -64,9 +77,11 @@ export async function loadPaymentEntryLinks(
   companyId: string,
   entry: Pick<JournalEntry, 'id' | 'source_type' | 'source_id'>
 ): Promise<PaymentEntryLinks | null> {
-  if (!isPaymentSourceType(entry.source_type) || !entry.source_id) return null
+  if (!isPaymentSourceType(entry.source_type)) return null
 
   const isSupplier = entry.source_type.startsWith('supplier_invoice')
+  if (!entry.source_id) return loadBatchPaymentEntryLinks(supabase, companyId, entry.id, isSupplier)
+
   // Scoped to THIS invoice: a batch voucher (match_batch_allocate) carries one
   // payment row per invoice under the same journal_entry_id, and this call only
   // restores the source invoice's status (PR #666 review, SOC 2 CC6.3).
@@ -90,17 +105,80 @@ export async function loadPaymentEntryLinks(
   // revert the whole paid_amount and strand the row once the entry is gone.
   if (paymentRowsError) throw paymentRowsError
 
-  const { data: transactions, error: transactionsError } = await supabase
+  return {
+    paymentRows: (paymentRows ?? []) as PaymentEntryLinks['paymentRows'],
+    transactionIds: await loadEntryTransactionIds(supabase, companyId, entry.id),
+  }
+}
+
+/**
+ * The links of a samlingsverifikat: every payment row on the entry, grouped
+ * by the invoice each row paid. The side is the source_type's, as for a
+ * verifikat of one invoice: match_batch_allocate books a supplier batch as
+ * supplier_invoice_paid and a customer batch as invoice_paid or
+ * invoice_cash_payment.
+ */
+async function loadBatchPaymentEntryLinks(
+  supabase: SupabaseClient,
+  companyId: string,
+  entryId: string,
+  isSupplier: boolean,
+): Promise<PaymentEntryLinks> {
+  const { data, error } = isSupplier
+    ? await supabase
+        .from('supplier_invoice_payments')
+        .select('id, amount, transaction_id, invoice_id:supplier_invoice_id')
+        .eq('journal_entry_id', entryId)
+        .eq('company_id', companyId)
+    : await supabase
+        .from('invoice_payments')
+        .select('id, amount, transaction_id, source, invoice_id')
+        .eq('journal_entry_id', entryId)
+        .eq('company_id', companyId)
+  if (error) throw error
+
+  const batchInvoices = new Map<string, BatchInvoiceLinks>()
+  for (const { invoice_id: invoiceId, ...row } of (data ?? []) as Array<
+    PaymentEntryLinks['paymentRows'][number] & { invoice_id: string }
+  >) {
+    const invoice = batchInvoices.get(invoiceId) ?? { invoiceId, paymentRows: [] }
+    invoice.paymentRows.push(row)
+    batchInvoices.set(invoiceId, invoice)
+  }
+
+  return {
+    paymentRows: [],
+    transactionIds: await loadEntryTransactionIds(supabase, companyId, entryId),
+    batchInvoices: [...batchInvoices.values()],
+  }
+}
+
+/** Bank rows whose journal_entry_id pointer names the entry. */
+async function loadEntryTransactionIds(supabase: SupabaseClient, companyId: string, entryId: string): Promise<string[]> {
+  const { data: transactions, error } = await supabase
     .from('transactions')
     .select('id')
     .eq('company_id', companyId)
-    .eq('journal_entry_id', entry.id)
-  if (transactionsError) throw transactionsError
+    .eq('journal_entry_id', entryId)
+  if (error) throw error
+  return ((transactions ?? []) as Array<{ id: string }>).map((t) => t.id)
+}
 
-  return {
-    paymentRows: (paymentRows ?? []) as PaymentEntryLinks['paymentRows'],
-    transactionIds: ((transactions ?? []) as Array<{ id: string }>).map((t) => t.id),
-  }
+export interface PaymentSyncOptions {
+  /**
+   * Leave the payment rows the collections provider collected (source
+   * 'collections'): the collections rebook removes them itself, inside the
+   * window block_delete_collected_payment opens for it.
+   */
+  leaveCollectedPaymentRows?: boolean
+  /**
+   * Change nothing unless a payment row of the invoice names the entry: the
+   * storno of a correction, whose payment rows followed it from the
+   * original (lib/core/bookkeeping/correction-payment-relink.ts). A row
+   * left on the reversed original means the payment did not follow, and
+   * the full paid amount a voucher without a row reverts is not this one's.
+   */
+  requirePaymentRow?: boolean
 }
 
 /**
@@ -121,24 +199,10 @@ export async function syncInvoiceStatusFromPaymentEntry(
   companyId: string,
   entry: Pick<JournalEntry, 'id' | 'source_type' | 'source_id'>,
   links?: PaymentEntryLinks | null,
-  options: {
-    /**
-     * Leave the payment rows the collections provider collected (source
-     * 'collections'): the collections rebook removes them itself, inside the
-     * window block_delete_collected_payment opens for it.
-     */
-    leaveCollectedPaymentRows?: boolean
-    /**
-     * Change nothing unless a payment row of the invoice names the entry: the
-     * storno of a correction, whose payment rows followed it from the
-     * original (lib/core/bookkeeping/correction-payment-relink.ts). A row
-     * left on the reversed original means the payment did not follow, and
-     * the full paid amount a voucher without a row reverts is not this one's.
-     */
-    requirePaymentRow?: boolean
-  } = {},
+  options: PaymentSyncOptions = {},
 ): Promise<void> {
-  if (!isPaymentSourceType(entry.source_type) || !entry.source_id) return
+  if (!isPaymentSourceType(entry.source_type)) return
+  if (!entry.source_id) return syncBatchPaymentEntry(supabase, companyId, entry, links, options)
 
   const entryId = entry.id
   let resolved = links ?? null
@@ -411,6 +475,46 @@ export async function syncInvoiceStatusFromPaymentEntry(
         })
       }
     }
+  }
+}
+
+/**
+ * A samlingsverifikat names no invoice (source_id is null), so each invoice
+ * its payment rows paid is reverted on its own, by exactly its rows' share,
+ * through the single-invoice path above: the same status, amount and bank
+ * row rules as a payment verifikat of one invoice. Without this, its storno
+ * left every invoice paid with a payment row on a reversed verifikat, and the
+ * bank row could not be matched again (the row still named the old invoice).
+ */
+async function syncBatchPaymentEntry(
+  supabase: SupabaseClient,
+  companyId: string,
+  entry: Pick<JournalEntry, 'id' | 'source_type' | 'source_id'>,
+  links: PaymentEntryLinks | null | undefined,
+  options: PaymentSyncOptions,
+): Promise<void> {
+  let resolved = links ?? null
+  if (!resolved) {
+    try {
+      resolved = await loadPaymentEntryLinks(supabase, companyId, entry)
+    } catch (loadError) {
+      log.error('Failed to read payment links for batch payment reversal: aborting status sync', loadError, {
+        companyId,
+        journalEntryId: entry.id,
+      })
+      return
+    }
+  }
+  if (!resolved?.batchInvoices) return
+  // One at a time: every invoice's release updates the same bank row.
+  for (const invoice of resolved.batchInvoices) {
+    await syncInvoiceStatusFromPaymentEntry(
+      supabase,
+      companyId,
+      { id: entry.id, source_type: entry.source_type, source_id: invoice.invoiceId },
+      { paymentRows: invoice.paymentRows, transactionIds: resolved.transactionIds },
+      options,
+    )
   }
 }
 
