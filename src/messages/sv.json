@@ -16265,6 +16265,168 @@
     "filing_download_version": "Ladda ner version {number} för underskrift (PDF)",
     "filing_preview_draft": "Förhandsgranska utkastet (PDF)"
   },
+  "annualReportFlow": {
+    "title": "Årsredovisning {year}",
+    "title_plain": "Årsredovisning",
+    "rail_label": "Årsredovisningens steg",
+    "step_of": "Steg {n} av {total}",
+    "load_error": "Årsredovisningen kunde inte hämtas.",
+    "approved_badge": "Godkänd",
+    "changed_badge": "Ändrad sedan du godkände",
+    "figure_previous": "{year}: {amount}",
+    "not_closed": "Bokslutet för {year} är inte bokfört än, så siffrorna kan ändras.",
+    "not_closed_action": "Gå till bokslutet",
+    "steps": {
+      "company": "Företaget",
+      "income_statement": "Resultaträkning",
+      "balance_sheet": "Balansräkning",
+      "tax": "Skatt",
+      "disposition": "Resultatdisposition",
+      "notes": "Noter",
+      "directors_report": "Förvaltningsberättelse",
+      "signatures": "Underskrifter",
+      "filing": "Lämna in"
+    },
+    "rail_steps": {
+      "company": "Företaget",
+      "income_statement": "Resultat­räkning",
+      "balance_sheet": "Balans­räkning",
+      "tax": "Skatt",
+      "disposition": "Resultat­disposition",
+      "notes": "Noter",
+      "directors_report": "Förvaltnings­berättelse",
+      "signatures": "Under­skrifter",
+      "filing": "Lämna in"
+    },
+    "rail": {
+      "approved": "godkänd",
+      "done": "klart",
+      "changed": "ändrad",
+      "waiting": "väntar",
+      "questions": "{count, plural, one {# fråga} other {# frågor}}",
+      "deviations": "{count, plural, one {# att se över} other {# att se över}}"
+    },
+    "status": {
+      "draft": "Utkast",
+      "ready_for_signature": "Klar för underskrift",
+      "signed": "Underskriven",
+      "filed": "Inskickad",
+      "registered": "Registrerad"
+    },
+    "locked": {
+      "ready_for_signature": "Version {n} är låst och klar för underskrift. Ändrar du något blir det en ny version, som skrivs under på nytt.",
+      "signed": "Version {n} är underskriven. Ändrar du något blir det en ny version, som skrivs under på nytt.",
+      "filed": "Version {n} är inskickad till Bolagsverket.",
+      "registered": "Version {n} är registrerad hos Bolagsverket."
+    },
+    "menu": {
+      "label": "Fler åtgärder",
+      "bokslut": "Öppna bokslutet",
+      "download": "Ladda ner PDF",
+      "one_page": "Visa allt på en sida"
+    },
+    "footer": {
+      "preview": "Förhandsgranska",
+      "approve": "Godkänn och fortsätt",
+      "continue": "Fortsätt",
+      "approve_failed": "Steget kunde inte godkännas.",
+      "answer_first": "{count, plural, one {En fråga i steget saknar svar.} other {# frågor i steget saknar svar.}}"
+    },
+    "answer": {
+      "yes": "Ja",
+      "no": "Nej",
+      "unanswered": "Svara på frågan innan du godkänner steget."
+    },
+    "questions": {
+      "title": "{count, plural, one {En fråga att svara på} other {# frågor att svara på}}",
+      "answer": "Svara"
+    },
+    "preview": {
+      "download": "Ladda ner PDF",
+      "open": "Öppna PDF:en"
+    },
+    "statement": {
+      "post": "Post",
+      "show_all": "Visa alla poster",
+      "show_some": "Visa bara poster med belopp",
+      "all_shown": "Alla {count} poster visas.",
+      "some_shown": "Visar {shown} av {count} poster: de som har belopp."
+    },
+    "pending": {
+      "body": "Det här steget byggs just nu. Tills vidare gör du det på sidan med allt på en sida.",
+      "action": "Öppna den sidan"
+    },
+    "company": {
+      "section_company": "Företaget"
+    },
+    "income_statement": {
+      "lead": "Siffrorna kommer från bokslutet för {year}. Läs igenom och godkänn.",
+      "figure_revenue": "Nettoomsättning",
+      "figure_operating": "Rörelseresultat",
+      "figure_result": "Årets resultat",
+      "change_against": "{change} mot {year}",
+      "footer_note": "Beloppen är bokföringen. Något fel ändrar du i bokföringen eller bokslutet."
+    },
+    "balance_sheet": {
+      "lead": "Tillgångar, eget kapital och skulder den {date}. Läs igenom och godkänn.",
+      "assets": "Tillgångar",
+      "equity_liabilities": "Eget kapital och skulder",
+      "figure_assets": "Summa tillgångar",
+      "figure_equity": "Eget kapital",
+      "figure_solidity": "Soliditet",
+      "balances": "Balansräkningen går ihop: tillgångarna och eget kapital och skulder är båda {amount}."
+    },
+    "tax": {
+      "lead": "Skatten räknades fram och bokfördes i bokslutet. Samma siffror fyller i inkomstdeklarationen, som du lämnar på sidan Inkomstdeklaration.",
+      "figure_booked": "Skatt på årets resultat",
+      "figure_booked_note": "Bokförd i bokslutet",
+      "figure_taxable": "Skattemässigt resultat",
+      "figure_taxable_note": "Underlag för bolagsskatten",
+      "figure_deficit": "Skattemässigt underskott",
+      "figure_deficit_note": "Kan dras av ett senare år",
+      "figure_computed": "Bolagsskatt {rate}",
+      "figure_computed_note": "På det skattemässiga resultatet",
+      "calculation": "Så räknades skatten",
+      "change_in_bokslut": "Vill du ändra något i skatten gör du det i bokslutet.",
+      "open_bokslut": "Öppna bokslutet",
+      "open_declaration": "Öppna inkomstdeklarationen",
+      "failed": "Skatteberäkningen kunde inte läsas.",
+      "footer_note": "Inkomstdeklarationen för {year} lämnar du på sidan Inkomstdeklaration.",
+      "rows": {
+        "result": "Årets resultat",
+        "booked_tax": "Skatt på årets resultat",
+        "financial_write_downs": "Nedskrivning av finansiella tillgångar",
+        "non_deductible": "Kostnader som inte är avdragsgilla",
+        "dividends": "Utdelning som inte är skattepliktig",
+        "non_taxable": "Intäkter som inte är skattepliktiga",
+        "schablon": "Schablonintäkt på periodiseringsfonder",
+        "fund_reversal": "Uppräkning vid återföring av periodiseringsfond",
+        "building_plus": "Justering för avskrivning på byggnader",
+        "building_minus": "Justering för avskrivning på byggnader",
+        "deficit_brought": "Underskott från tidigare år",
+        "deficit_amount_block": "Spärrat underskott: beloppsspärr, ackord eller konkurs",
+        "deficit_group_block": "Spärrat underskott: koncernbidragsspärr",
+        "surplus": "Skattemässigt resultat",
+        "deficit": "Skattemässigt underskott",
+        "computed_tax": "Bolagsskatt {rate}"
+      }
+    },
+    "disposition": {
+      "lead": "Styrelsens förslag till årsstämman: hur mycket som delas ut och hur mycket som stannar i bolaget. Fyll i utdelningen, resten räknas ut."
+    },
+    "notes": {
+      "lead": "Noterna skapas från bokföringen och ser ut så här i årsredovisningen. Svara på frågorna; resten är klart."
+    },
+    "directors_report": {
+      "lead": "Det enda steget där du skriver själv. Texten blir offentlig hos Bolagsverket, så skriv kort och sakligt."
+    },
+    "signatures": {
+      "lead": "Styrelsen skriver under med BankID. Den som skriver under ska vara ordinarie ledamot eller VD."
+    },
+    "filing": {
+      "lead": "Fyra saker gör året klart. Bolagsverkets handläggning följer vi åt dig, och du ser var den är."
+    }
+  },
   "annualReportHelp": {
     "content_pdf": "Texten nedan visas i PDF:en. Klicka på Spara texten för att behålla ändringarna mellan sessioner.",
     "k3_title": "Årsredovisning enligt K3 (BFNAR 2012:1)",

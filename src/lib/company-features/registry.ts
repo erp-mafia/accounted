@@ -113,6 +113,10 @@ export const COMPANY_FEATURES = {
     allTokens: ['*', '1', 'true'],
     gates: 'The board\'s BankID signatures on a locked årsredovisning (on top of signing)',
   },
+  annual_report_flow: {
+    env: 'ANNUAL_REPORT_FLOW_COMPANY_IDS',
+    gates: 'The årsredovisning as nine steps, one at a time, at /bookkeeping/year-end/arsredovisning (off: the single long page)',
+  },
   open_payments: {
     env: 'OPENPAYMENTS_COMPANY_IDS',
     gates: 'Bank payments through Open Payments, whatever the plan (unset variable: the paid plan decides)',

@@ -125,7 +125,7 @@ export function useFiscalScope(options: EffectiveScopeOptions = {}): FiscalScope
  */
 export function useUrlFiscalPeriod(
   urlPeriodId: string | null,
-  /** The page's path; the year goes in as ?period=<id>. */
+  /** The page's path, with any query it keeps (?vy=klassisk); the year goes in as period=<id>. */
   basePath: string,
   options: EffectiveScopeOptions = {},
 ): string | null {
@@ -144,7 +144,7 @@ export function useUrlFiscalPeriod(
     if (periodId && periodId !== urlPeriodId) {
       // No year in the URL yet, or the sidebar chose another one: the URL follows.
       adopted.current = periodId
-      router.replace(`${basePath}?period=${encodeURIComponent(periodId)}`)
+      router.replace(`${basePath}${basePath.includes('?') ? '&' : '?'}period=${encodeURIComponent(periodId)}`)
     }
   }, [ready, periodId, urlPeriodId, setPeriodId, router, basePath])
   return urlPeriodId
