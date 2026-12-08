@@ -387,6 +387,39 @@ describe('POST /payment-orders/approve and /unapprove', () => {
     expect(body.data.sign_in_app).toContain('/payments?orders=')
   })
 
+  it('approve keeps whose approval in the caller\'s own system it relays in each order\'s history', async () => {
+    const c = client({ payment_orders: { data: [orderRow()], error: null } })
+    const res = await approveOrders(
+      request(`${BASE}/approve`, {
+        method: 'POST',
+        body: JSON.stringify({ payment_order_ids: [ORDER_ID], approval_note: '  Approved in our client portal by Anna Berg  ' }),
+      }),
+      companyParams,
+    )
+    expect(res.status).toBe(200)
+    const insert = c.calls.find((call) => call.table === 'payment_order_events' && call.method === 'insert')
+    expect(insert?.args[0]).toEqual([
+      expect.objectContaining({ event_type: 'approved', detail: expect.objectContaining({ approval_note: 'Approved in our client portal by Anna Berg' }) }),
+    ])
+  })
+
+  it.each([
+    ['a blank note', '   '],
+    ['a note over 200 characters', 'x'.repeat(201)],
+    ['a note on two lines', 'Anna Berg\nkundportalen'],
+    ['a note with a line separator', 'Anna Berg\u2028kundportalen'],
+    ['a note with a right-to-left override', 'Anna Berg \u202ekundportalen'],
+    ['a note cut in the middle of a character', 'Anna Berg \ud83d'],
+  ])('approve answers 400 on %s and approves nothing', async (_label, note) => {
+    const c = client({ payment_orders: { data: [orderRow()], error: null } })
+    const res = await approveOrders(
+      request(`${BASE}/approve`, { method: 'POST', body: JSON.stringify({ payment_order_ids: [ORDER_ID], approval_note: note }) }),
+      companyParams,
+    )
+    expect(res.status).toBe(400)
+    expect(c.calls.some((call) => call.table === 'payment_orders' && call.method === 'update')).toBe(false)
+  })
+
   it('approve refuses a new payee without its confirmation', async () => {
     client({ payment_orders: { data: [orderRow({ payee_check: 'new' })], error: null } })
     const res = await approveOrders(

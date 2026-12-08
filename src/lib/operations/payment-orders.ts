@@ -27,6 +27,7 @@ import {
 import { PAYMENTS_PAGE_PATH } from '@/lib/payments/orders/page-path'
 import { VERIFICATION_STATES } from '@/lib/payments/orders/verification-state'
 import { approvePaymentOrders, cancelPaymentOrder, unapprovePaymentOrders } from '@/lib/payments/orders/lifecycle'
+import { APPROVAL_NOTE_MAX_LENGTH, ApprovalNoteSchema } from '@/lib/payments/orders/approval-note'
 import { preparePaymentOrders } from '@/lib/payments/orders/prepare'
 import { prepareSkattekontoPaymentOrder } from '@/lib/payments/orders/prepare-skattekonto'
 import { refineSkattekontoSource, SKATTEKONTO_SOURCE_FIELDS, toSkattekontoSource } from '@/lib/payments/orders/skattekonto-sources'
@@ -877,8 +878,13 @@ export const paymentOrdersApprove = defineOperation({
       'An order to an account that is new for the supplier or differs from the supplier card (payee.check new or changed) needs ' +
       'its invoice named in confirmed_payee_invoice_ids: one confirmation per invoice, never one flag for a whole selection. ' +
       'Nothing reaches the bank: signing with BankID happens on the Betalningar page, by a person. All or nothing: a draft that ' +
-      'changed meanwhile fails the request. Undo with POST /payment-orders/unapprove.',
-    useWhen: 'The person behind the API key has checked the drafts and attests them before signing in Accounted.',
+      'changed meanwhile fails the request. Undo with POST /payment-orders/unapprove. ' +
+      'Accounted records the key\'s user as the approver. When the call relays an approval made in your own system (a client ' +
+      'who attested in your portal), name that person in approval_note: it is kept in each payment\'s history and shown on the ' +
+      'Betalningar page.',
+    useWhen:
+      'The person behind the API key has checked the drafts and attests them, or the key relays an approval a person made in ' +
+      'your own system (name them in approval_note), before signing in Accounted.',
     doNotUseFor: 'Signing (only a person signs, in Accounted) or preparing (POST /payment-orders).',
     pitfalls: [
       'PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED: details.invoices lists the invoices whose account must be confirmed; resend with them in confirmed_payee_invoice_ids after checking the account.',
@@ -887,7 +893,7 @@ export const paymentOrdersApprove = defineOperation({
       'Not offered over MCP: attestation is a person\'s act. An agent prepares and hands out the Betalningar link.',
     ],
     example: {
-      request: { payment_order_ids: [EXAMPLE_ORDER_ID] },
+      request: { payment_order_ids: [EXAMPLE_ORDER_ID], approval_note: 'Approved in our client portal by Anna Berg' },
       response: { data: { approved_payment_order_ids: [EXAMPLE_ORDER_ID], sign_in_app: 'https://app.accounted.se/payments' }, meta: META },
     },
   },
@@ -898,6 +904,10 @@ export const paymentOrdersApprove = defineOperation({
       .max(100)
       .optional()
       .describe('Supplier invoice ids whose payee account the person checked; required for every order with payee.check new or changed.'),
+    approval_note: ApprovalNoteSchema.optional().describe(
+      `Who approved in your own system when this call relays their approval, e.g. the person who attested in your portal. One line, at most ${APPROVAL_NOTE_MAX_LENGTH} characters. ` +
+        'Kept in each payment\'s history and shown on the Betalningar page; the key\'s user stays the approver on record.',
+    ),
   }),
   output: z.object({
     approved_payment_order_ids: z.array(z.string().uuid()),
@@ -916,6 +926,7 @@ export const paymentOrdersApprove = defineOperation({
     const outcome = await approvePaymentOrders(ctx, {
       orderIds: input.payment_order_ids,
       confirmedPayeeInvoiceIds: input.confirmed_payee_invoice_ids,
+      approvalNote: input.approval_note,
     })
     if (!outcome.ok || outcome.dryRun) return outcome
     return {

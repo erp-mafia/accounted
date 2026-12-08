@@ -20422,6 +20422,7 @@
     "approve_all": "{count, plural, one {Godkänn} other {Godkänn alla (#)}}",
     "approve_one": "Godkänn",
     "unapprove": "Ångra godkännande",
+    "approval_note": "Godkänd via API: {note}",
     "cancel_one": "Avbryt",
     "resolve": "Hantera",
     "cancel_title": "Avbryt betalningen?",

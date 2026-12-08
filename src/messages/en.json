@@ -20422,6 +20422,7 @@
     "approve_all": "{count, plural, one {Approve} other {Approve all (#)}}",
     "approve_one": "Approve",
     "unapprove": "Undo approval",
+    "approval_note": "Approved via API: {note}",
     "cancel_one": "Cancel",
     "resolve": "Settle",
     "cancel_title": "Cancel the payment?",
