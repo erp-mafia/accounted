@@ -8,7 +8,7 @@
  * order link and the orderunderlag exactly like one from the Orders page.
  */
 import { z } from 'zod'
-import { BookWebshopOrderSchema, OssUnderlagQuerySchema } from '@/lib/api/schemas'
+import { BookWebshopOrderSchema, CreateInvoiceFromWebshopOrderSchema, OssUnderlagQuerySchema } from '@/lib/api/schemas'
 import { isoDateSchema } from '@/lib/invariants/zod'
 import { buildOrderBookingLines } from '@/lib/webshop-orders/booking-lines'
 import { webshopOrderBookingStatus } from '@/lib/webshop-orders/booking-status'
@@ -21,6 +21,7 @@ import { stagedTitle } from '@/lib/pending-operations/staged-title'
 const service = () => import('@/lib/webshop-orders/service')
 const ossUnderlag = () => import('@/lib/webshop-orders/oss-underlag')
 const bookDay = () => import('@/lib/webshop-orders/book-day')
+const createInvoice = () => import('@/lib/invoices/create-from-webshop-order')
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -471,6 +472,115 @@ export const webshopOrdersBook = defineOperation({
     },
   },
   run: async (ctx, input, { dryRun }) => (await service()).bookWebshopOrderWithLines(ctx, input, { dryRun }),
+})
+
+// ---------------------------------------------------------------------------
+// Create an invoice from an order
+// ---------------------------------------------------------------------------
+
+const { customer_id: invoiceCustomerId, customer: invoiceNewCustomer, paid_at_issue: invoicePaidAtIssue } =
+  CreateInvoiceFromWebshopOrderSchema.shape
+
+export const webshopOrdersCreateInvoice = defineOperation({
+  id: 'webshop-orders.create-invoice',
+  kind: 'write',
+  // Not invoices:draft: the link also takes the order off the day booking.
+  scope: 'invoices:write',
+  risk: 'low',
+  // Deleting the draft (DELETE /invoices/{id}) releases the order again.
+  reversible: true,
+  docs: {
+    summary: 'Create a draft customer invoice from one webshop order, linked to the order.',
+    description:
+      'Creates an unnumbered draft kundfaktura from the order\'s lines, VAT rates and currency, exactly as Skapa faktura on the Orders page, and links it to the order: the order\'s booking_status becomes invoiced, so the order is never booked from the order itself (Bokför, POST /webshop-orders/book-day) and the sale is booked once, by the invoice. The customer is customer_id when given, else the company\'s customer with the order\'s email, else a new customer from the order\'s buyer (or from `customer`, for a store that sends no names). With paid_at_issue the draft is for a kontantfaktura: the order must be paid, and the invoice is dated the day it was paid. Nothing is booked or sent here. Dry-runnable: the dry run answers the draft it would create and writes nothing.',
+    useWhen:
+      'A webshop order should be invoiced rather than booked as a sale, e.g. a business customer who wants an invoice for an order paid by card. For a kontantfaktura: this with paid_at_issue=true, then POST /invoices/{id}/mark-sent with paid_at_issue, then POST /invoices/{id}/send-payment-confirmation to email it.',
+    doNotUseFor:
+      'Booking the order as a sale (POST /webshop-orders/{orderId}/book or book-day), refunds (credit the invoice instead), or an order that is already booked, invoiced, marked as booked or hidden.',
+    pitfalls: [
+      'Refused when the order is already invoiced (409 WEBSHOP_ORDER_ALREADY_INVOICED with details.invoice_id), booked, marked as booked, voided, hidden, a refund, or still in the transactions feed.',
+      'paid_at_issue=true on an unpaid order is refused (WEBSHOP_ORDER_NOT_PAID).',
+      'The draft has no number until it is sent or marked sent; review its lines and VAT before that. Deleting the draft releases the order.',
+      'Issuing it paid with POST /invoices/{id}/mark-sent needs paid_at_issue.account_number: the account the customer paid to, usually the one the store books the order\'s payment method to (1686 for a card payment provider, 19xx for a bank account).',
+      'A new customer gets the order\'s billing address when the store sent one; a scraped organisation number is never written to the customer card.',
+    ],
+    example: {
+      request: { paid_at_issue: true },
+      response: {
+        data: {
+          webshop_order_id: '3f2a…',
+          invoice_id: '0e9c…',
+          invoice_status: 'draft',
+          customer_id: '7c1d…',
+          customer_created: false,
+          invoice_date: '2026-10-14',
+          due_date: '2026-11-13',
+          currency: 'SEK',
+          total: 1250,
+        },
+        meta: META,
+      },
+    },
+  },
+  input: z.object({
+    webshop_order_id: WEBSHOP_ORDER_ID,
+    customer_id: invoiceCustomerId.describe('The customer to invoice. Omitted: the customer with the order\'s email, else a new customer from the order\'s buyer.'),
+    customer: invoiceNewCustomer.describe('The buyer to create when no customer matches (name or company, email). Ignored with customer_id.'),
+    paid_at_issue: invoicePaidAtIssue.describe('A kontantfaktura: the order must be paid, and the draft is dated the day it was paid.'),
+  }),
+  output: z.object({
+    webshop_order_id: z.string().uuid(),
+    invoice_id: z.string().uuid(),
+    invoice_status: z.literal('draft'),
+    customer_id: z.string().uuid(),
+    customer_created: z.boolean().describe('True when the customer was created from the order\'s buyer.'),
+    invoice_date: z.string(),
+    due_date: z.string(),
+    currency: z.string(),
+    total: z.number(),
+  }),
+  errorCodes: [
+    'WEBSHOP_ORDER_NOT_FOUND',
+    'WEBSHOP_ORDER_ALREADY_INVOICED',
+    'WEBSHOP_ORDER_ALREADY_BOOKED',
+    'WEBSHOP_ORDER_MANUALLY_BOOKED',
+    'WEBSHOP_ORDER_VOIDED',
+    'WEBSHOP_ORDER_HIDDEN',
+    'WEBSHOP_ORDER_REFUND_NOT_CONVERTIBLE',
+    'WEBSHOP_ORDER_NOT_PAID',
+    'WEBSHOP_ORDER_LEGACY_TRANSACTION_BOOKED',
+    'WEBSHOP_ORDER_LEGACY_TRANSACTION_OPEN',
+    'CUSTOMER_NOT_FOUND',
+    'WEBSHOP_ORDER_CREATE_INVOICE_MISSING_CUSTOMER',
+    'WEBSHOP_ORDER_CREATE_INVOICE_CUSTOMER_FAILED',
+    'INVOICE_CREATE_INSERT_FAILED',
+    'INVOICE_CREATE_ITEMS_FAILED',
+  ],
+  http: {
+    method: 'POST',
+    path: '/api/v1/companies/:companyId/webshop-orders/:orderId/create-invoice',
+    pathParams: { orderId: 'webshop_order_id' },
+  },
+  run: async (ctx, { webshop_order_id, ...input }, { dryRun }) => {
+    const outcome = await (await createInvoice()).createInvoiceFromWebshopOrder(ctx, webshop_order_id, input, { dryRun })
+    if (!outcome.ok || outcome.dryRun) return outcome
+    const { invoice, customer, customerCreated } = outcome.data
+    return {
+      ok: true,
+      created: true,
+      data: {
+        webshop_order_id,
+        invoice_id: invoice.id,
+        invoice_status: 'draft' as const,
+        customer_id: customer.id,
+        customer_created: customerCreated,
+        invoice_date: invoice.invoice_date,
+        due_date: invoice.due_date,
+        currency: invoice.currency,
+        total: invoice.total,
+      },
+    }
+  },
 })
 
 // ---------------------------------------------------------------------------

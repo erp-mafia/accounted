@@ -251,6 +251,10 @@ export const INVOICER_API_OPERATION_ROUTES: Readonly<Record<string, string>> = {
   'collections.payments.book': 'POST /api/collections/payments/[id]/book',
   // Settles the invoice against a supplier invoice of the same party.
   'invoices.setoff.book': 'POST /api/parties/[id]/setoffs',
+  // Emails a paid invoice as its betalningsbekräftelse.
+  'invoices.send-payment-confirmation': 'POST /api/invoices/[id]/send-payment-confirmation',
+  // A draft invoice from a webshop order, which takes the order off the day booking.
+  'webshop-orders.create-invoice': 'POST /api/webshop-orders/[id]/create-invoice',
 }
 
 /**

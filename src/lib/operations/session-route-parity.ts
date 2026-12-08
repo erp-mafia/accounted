@@ -635,7 +635,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
     'say that a bank row the collections sweep found pays something else (booking the row answers it too)',
   ),
   'POST /api/invoices/:id/refresh-exchange-rate': gap('P3'),
-  'POST /api/invoices/:id/send-payment-confirmation': gap('P3', 'email a betalningsbekräftelse'),
+  'POST /api/invoices/:id/send-payment-confirmation': covered([`POST ${V}/invoices/:id/send-payment-confirmation`]),
   'POST /api/invoices/:id/resend': gap('P3', 'email an already emailed invoice again as a copy (crm#1339)'),
   'POST /api/invoices/self-billed': covered([`POST ${V}/invoices`, 'gnubok_create_self_billed_invoice'], 'v1 uses is_self_billed=true'),
   'POST /api/invoices/:id/uncredit': gap('P2', 'undo the credit of an invoice whose credit note never reached the customer (Ångra kreditering); dashboard first, the supplier side has v1 supplier-invoices/:id/uncredit and gnubok_uncredit_supplier_invoice'),
@@ -780,7 +780,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/mileage/book': covered([`POST ${V}/mileage-trips/book`, 'gnubok_book_mileage_period']),
   'POST /api/mileage/salary-push': gap('P2', 'push milersättning to a salary run and claim the trips (monthly payroll). An agent can only type the amount as a payslip line (gnubok_add_payslip_line), which leaves the trips unclaimed, so gnubok_book_mileage_period can book them a second time'),
   'POST /api/webshop-orders/:id/book': covered([`POST ${V}/webshop-orders/:orderId/book`, 'gnubok_book_webshop_order']),
-  'POST /api/webshop-orders/:id/create-invoice': gap('P3'),
+  'POST /api/webshop-orders/:id/create-invoice': covered([`POST ${V}/webshop-orders/:orderId/create-invoice`]),
   'POST /api/webshop-orders/:id/mark-booked': gap('P3'),
   'DELETE /api/webshop-orders/:id/mark-booked': gap('P3'),
   'PUT /api/webshop-orders/:id/hidden': gap('P3', 'hide an open order from the Orders page (Dölj) or show it again'),
@@ -1300,5 +1300,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * itself is registered through PUT .../employees/:id/worked-days.
  * 164 -> 165: the answers and confirmed figures of an INK2 that the books
  * cannot show (PATCH /api/reports/ink2/inputs), dashboard-only like INK3's.
+ * 165 -> 163: emailing a betalningsbekräftelse and making a draft invoice
+ * from a webshop order, through POST .../invoices/:id/send-payment-confirmation
+ * and POST .../webshop-orders/:orderId/create-invoice.
  */
-export const GAP_CEILING = 165
+export const GAP_CEILING = 163

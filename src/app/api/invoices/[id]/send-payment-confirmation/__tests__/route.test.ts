@@ -59,7 +59,6 @@ vi.mock('@/lib/email/service', () => ({
 }))
 
 vi.mock('@/lib/sandbox/guard', () => ({
-  guardSandbox: vi.fn().mockResolvedValue(null),
   isSandboxCompany: vi.fn().mockResolvedValue(false),
   sandboxBlockedResponse: vi.fn(),
 }))

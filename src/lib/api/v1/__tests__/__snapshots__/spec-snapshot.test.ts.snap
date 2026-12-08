@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`v1 spec snapshot > matches the recorded endpoint count > endpoint-count 1`] = `517`;
+exports[`v1 spec snapshot > matches the recorded endpoint count > endpoint-count 1`] = `519`;
 
 exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-keys 1`] = `
 [
@@ -384,6 +384,7 @@ exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-key
   "POST /api/v1/companies/:companyId/invoices/:id/mark-sent",
   "POST /api/v1/companies/:companyId/invoices/:id/quote-status",
   "POST /api/v1/companies/:companyId/invoices/:id/send",
+  "POST /api/v1/companies/:companyId/invoices/:id/send-payment-confirmation",
   "POST /api/v1/companies/:companyId/invoices/:id/send-peppol",
   "POST /api/v1/companies/:companyId/invoices/:id/underlag",
   "POST /api/v1/companies/:companyId/invoices/bulk-book",
@@ -506,6 +507,7 @@ exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-key
   "POST /api/v1/companies/:companyId/webhooks/:id/test",
   "POST /api/v1/companies/:companyId/webhooks/:id/verify",
   "POST /api/v1/companies/:companyId/webshop-orders/:orderId/book",
+  "POST /api/v1/companies/:companyId/webshop-orders/:orderId/create-invoice",
   "POST /api/v1/companies/:companyId/webshop-orders/book-day",
   "POST /api/v1/webhook-deliveries/:id/retry",
   "PUT /api/v1/companies/:companyId/assets/:id/tax-plan",
@@ -536,7 +538,7 @@ exports[`v1 spec snapshot > matches the recorded module catalogue > endpoint-mod
   "expenses": 8,
   "import": 8,
   "inbox": 14,
-  "invoicing": 43,
+  "invoicing": 44,
   "ledger": 144,
   "parties": 1,
   "payments": 20,
@@ -548,7 +550,7 @@ exports[`v1 spec snapshot > matches the recorded module catalogue > endpoint-mod
   "supplier-invoices": 32,
   "transactions": 31,
   "vat": 1,
-  "webshop": 5,
+  "webshop": 6,
   "year-end": 33,
 }
 `;

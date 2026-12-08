@@ -3598,6 +3598,16 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
         'Register the payment first (POST /api/invoices/{id}/mark-paid) so the invoice reaches status paid; credit notes and proformas never qualify.',
     },
   },
+  INVOICE_PAYMENT_CONFIRMATION_SANDBOX: {
+    httpStatus: 403,
+    message_sv: 'Betalningsbekräftelser kan inte skickas från sandlådan. Skapa ett konto för att skicka e-post.',
+    message_en: 'Payment confirmations cannot be sent from the sandbox. Create an account to send email.',
+  },
+  INVOICE_PAYMENT_CONFIRMATION_CAPABILITY_BLOCKED: {
+    httpStatus: 403,
+    message_sv: 'Att skicka betalningsbekräftelser med e-post kräver en betald prenumeration.',
+    message_en: 'Emailing payment confirmations requires a paid subscription.',
+  },
   // POST /api/invoices/[id]/resend (crm#1339): emails the archived invoice
   // again as a copy (or, for a faktura never emailed from here, a fresh
   // render), so only an unpaid, issued faktura or kreditfaktura.

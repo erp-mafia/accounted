@@ -244,6 +244,7 @@ const CUSTOMER_INVOICES: PackageDoors = {
     'POST /api/sales-orders',
     'POST /api/sales-orders/:id/create-invoice',
     'POST /api/webshop-orders/:id/create-invoice',
+    'op:webshop-orders.create-invoice',
     'POST /api/v1/companies/:companyId/invoices',
     'POST /api/v1/companies/:companyId/invoices/bulk-create',
     'op:recurring-invoice-schedules.create',
@@ -365,6 +366,7 @@ const CUSTOMER_INVOICES: PackageDoors = {
     // A set-off of two invoices already issued and registered.
     'op:invoices.setoff.book',
     'op:invoices.send-peppol',
+    'op:invoices.send-payment-confirmation',
     'op:invoices.underlag.attach',
     'op:invoices.underlag.detach',
     // Files on a draft already there; sends nothing.
