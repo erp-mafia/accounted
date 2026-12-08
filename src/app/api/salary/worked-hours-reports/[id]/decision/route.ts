@@ -25,8 +25,10 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * day. See lib/salary/worked-hours-reports.ts.
  */
 // The approval claim lapses after 2 minutes, after which a colleague may take
-// it over or reject the report: a request must end well before that, so a
-// slow approval can never write its day after the lapse.
+// it over or reject the report: a request must end well before that. Vercel
+// ends it at maxDuration; a self-hosted `node server.js` enforces no deadline,
+// so there a request stalled past the lapse can still write its day (as the
+// absence flow can).
 export const maxDuration = 60
 
 export const POST = withRouteContext<Params>(

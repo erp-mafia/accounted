@@ -9178,6 +9178,13 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     message_en:
       'The day is already in the calendar with other hours than the time report and could not be rewritten. The existing day was kept. Approve the time report again once the date can be written.',
   },
+  EMPLOYEE_WORKED_HOURS_REPORT_PERIOD_TOTAL: {
+    httpStatus: 409,
+    message_sv:
+      'Lönekörningen har en total för arbetade timmar i perioden, och en dag i kalendern skulle ersätta den. Ta bort totalen på lönebeskedet först, eller avslå tidrapporten.',
+    message_en:
+      'The salary run has a total for worked hours in the period, and a day in the calendar would replace it. Remove the total on the payslip first, or reject the time report.',
+  },
   EMPLOYEE_WORKED_HOURS_REPORT_OVER_24: {
     httpStatus: 409,
     message_sv: 'Arbetad tid och frånvaro blir tillsammans mer än 24 timmar den dagen. Ändra frånvaron i kalendern först.',

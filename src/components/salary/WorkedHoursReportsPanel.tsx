@@ -8,8 +8,9 @@
  * report with the decision. Approve all approves the listed reports one at a
  * time and stops at the first refusal.
  *
- * Renders nothing until something waits: on the payroll page for the whole
- * company, beside an employee's calendar on the payslip for that employee.
+ * Renders nothing until something waits, or a line with a retry when the
+ * list could not be read: on the payroll page for the whole company, beside
+ * an employee's calendar on the payslip for that employee.
  */
 import { useCallback, useEffect, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
@@ -41,16 +42,19 @@ export function WorkedHoursReportsPanel({ employeeId, canWrite, onDecided, class
   const [busyId, setBusyId] = useState<string | null>(null)
   const [approvingAll, setApprovingAll] = useState(false)
   const [rowError, setRowError] = useState<{ id: string; message: string } | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)
 
   const load = useCallback(async () => {
     try {
       const query = employeeId ? `?employee_id=${encodeURIComponent(employeeId)}` : ''
       const res = await fetch(`/api/salary/worked-hours-reports${query}`)
-      if (!res.ok) return
+      if (!res.ok) throw new Error(String(res.status))
       const body = (await res.json()) as { data: PendingReport[] }
       setReports(body.data ?? [])
+      setLoadFailed(false)
     } catch {
-      // A secondary list: the page around it carries on without it.
+      // Said, with a retry: a hidden panel would read as nothing waiting.
+      setLoadFailed(true)
     }
   }, [employeeId])
 
@@ -74,6 +78,10 @@ export function WorkedHoursReportsPanel({ employeeId, canWrite, onDecided, class
       }
       setReports((rows) => rows.filter((r) => r.id !== report.id))
       return true
+    } catch (error) {
+      // No answer at all: said on the row, and approve all stops here.
+      setRowError({ id: report.id, message: getErrorMessage(error, { locale }) })
+      return false
     } finally {
       setBusyId(null)
     }
@@ -110,7 +118,17 @@ export function WorkedHoursReportsPanel({ employeeId, canWrite, onDecided, class
     )
   }
 
-  if (reports.length === 0) return null
+  if (reports.length === 0) {
+    if (!loadFailed) return null
+    return (
+      <div className={cn('flex flex-wrap items-center gap-2 text-sm', className)} role="alert">
+        <span>{t('requests_load_failed')}</span>
+        <Button type="button" variant="row" onClick={() => void load()}>
+          {t('requests_retry')}
+        </Button>
+      </div>
+    )
+  }
 
   const busy = busyId !== null || approvingAll
 

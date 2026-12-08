@@ -6380,7 +6380,8 @@ export const EmployeeAbsenceRequestsQuerySchema = z.object({
 
 export const CreateEmployeeWorkedHoursReportSchema = z
   .object({
-    work_date: isoDate,
+    // A real calendar day: 2026-02-30 is a 400, not a failed insert.
+    work_date: saneIsoDate,
     // The employee states the hours: no "a full scheduled day" default.
     hours: z.number().positive().max(24),
     // The shift, for the shift-premium rules: both or neither, as in the calendar.

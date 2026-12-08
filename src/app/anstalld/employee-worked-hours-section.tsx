@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -40,16 +40,20 @@ export function EmployeeWorkedHoursSection({ employmentId }: { employmentId: str
   const [submitting, setSubmitting] = useState(false)
   const [formMessage, setFormMessage] = useState<{ text: string; sent: boolean } | null>(null)
   const [withdrawingId, setWithdrawingId] = useState<string | null>(null)
+  // Only the latest load sets the list: a slow first load answering after
+  // the one a new report started must not bring the old list back.
+  const loadSeq = useRef(0)
 
   const loadReports = useCallback(async () => {
+    const seq = ++loadSeq.current
     setLoadFailed(false)
     try {
       const res = await fetch(`/api/account/employments/${employmentId}/worked-hours`)
       if (!res.ok) throw new Error(String(res.status))
       const body = (await res.json()) as { data: WorkedHoursReport[] }
-      setReports(body.data)
+      if (seq === loadSeq.current) setReports(body.data)
     } catch {
-      setLoadFailed(true)
+      if (seq === loadSeq.current) setLoadFailed(true)
     }
   }, [employmentId])
 
@@ -94,6 +98,9 @@ export function EmployeeWorkedHoursSection({ employmentId }: { employmentId: str
       setEndTime('')
       setNote('')
       await loadReports()
+    } catch (error) {
+      // The request never got an answer: what was typed stays in the form.
+      setFormMessage({ text: getErrorMessage(error, { locale }), sent: false })
     } finally {
       setSubmitting(false)
     }
@@ -101,11 +108,19 @@ export function EmployeeWorkedHoursSection({ employmentId }: { employmentId: str
 
   const withdraw = async (report: WorkedHoursReport) => {
     setWithdrawingId(report.id)
+    setFormMessage(null)
     try {
       const res = await fetch(`/api/account/employments/${employmentId}/worked-hours/${report.id}`, {
         method: 'DELETE',
       })
-      if (res.ok) await loadReports()
+      if (!res.ok) {
+        // Most often the employer has just decided it: the list shows that.
+        const body = await res.json().catch(() => null)
+        setFormMessage({ text: getErrorMessage(body, { statusCode: res.status, locale }), sent: false })
+      }
+      await loadReports()
+    } catch (error) {
+      setFormMessage({ text: getErrorMessage(error, { locale }), sent: false })
     } finally {
       setWithdrawingId(null)
     }

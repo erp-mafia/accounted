@@ -83,10 +83,11 @@ describe('employee worked-hours doors', () => {
     expect(resolveMock).not.toHaveBeenCalled()
   })
 
-  it('return 400 for a report without hours, with hours past 24, a bad time or half a shift', async () => {
+  it('return 400 for a report without hours, with hours past 24, a bad time, half a shift or a day that does not exist', async () => {
     const { hours: _omitted, ...withoutHours } = body
     for (const bad of [
       withoutHours,
+      { ...body, work_date: '2026-02-30' },
       { ...body, hours: 0 },
       { ...body, hours: 24.5 },
       { ...body, start_time: '25:00' },

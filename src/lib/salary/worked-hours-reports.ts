@@ -21,6 +21,9 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { packageStartRefusal } from '@/lib/modules/package-gate'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { PRE_APPROVAL_STATUSES } from './calculation-state'
+import { runDeviationWindow, type RunDeviationSource } from './deviation-period'
 import type { ResolvedEmployment } from './employee-logins'
 import { withEmployeeNames } from './employee-names'
 import { listWorkedDays, upsertWorkedDays, type WorkedDayInput, type WorkedDayRow } from './worked-days'
@@ -168,19 +171,27 @@ export async function listPendingWorkedHoursReports(
   supabase: SupabaseClient,
   args: { companyId: string; employeeId?: string },
 ): Promise<WorkedHoursReportResult<CompanyWorkedHoursReportRow[]>> {
-  let query = supabase
-    .from('employee_worked_hours_reports')
-    .select('id, employee_id, work_date, hours, start_time, end_time, note, status, decided_at, decision_note, created_at')
-    .eq('company_id', args.companyId)
-    // An approving report is listed too: a claim whose server stopped
-    // mid-way lapses and is approved again from here.
-    .in('status', ['pending', 'approving'])
-    .order('work_date', { ascending: true })
-    .order('created_at', { ascending: true })
-  if (args.employeeId) query = query.eq('employee_id', args.employeeId)
-  const { data, error } = await query
-  if (error) return { ok: false, code: 'INTERNAL_ERROR' }
-  return withEmployeeNames(supabase, args.companyId, ((data ?? []) as WorkedHoursReportRow[]).map(normalize))
+  let rows: WorkedHoursReportRow[]
+  try {
+    rows = await fetchAllRows<WorkedHoursReportRow>(({ from, to }) => {
+      let query = supabase
+        .from('employee_worked_hours_reports')
+        .select('id, employee_id, work_date, hours, start_time, end_time, note, status, decided_at, decision_note, created_at')
+        .eq('company_id', args.companyId)
+        // An approving report is listed too: a claim whose server stopped
+        // mid-way lapses and is approved again from here.
+        .in('status', ['pending', 'approving'])
+      if (args.employeeId) query = query.eq('employee_id', args.employeeId)
+      return query
+        .order('work_date', { ascending: true })
+        .order('created_at', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, to)
+    })
+  } catch {
+    return { ok: false, code: 'INTERNAL_ERROR' }
+  }
+  return withEmployeeNames(supabase, args.companyId, rows.map(normalize))
 }
 
 /** What decide_employee_worked_hours_report answers: the report after the step. */
@@ -249,7 +260,8 @@ async function decisionStep(
  * the day is registered (upsertWorkedDays, an idempotent upsert of the day
  * merged with what the calendar held on it, see dayFromReport), and only
  * then is the report approved. A calendar refusal (a run already read the date, or the day's
- * worked and absence hours would pass 24) releases the claim, so the report
+ * worked and absence hours would pass 24), or a total of hours set on an open
+ * run for the period (periodTotalRefusal), releases the claim, so the report
  * waits again and keeps no day.
  *
  * A claim that took over a lapsed one is never released: the lapsed claim
@@ -290,13 +302,17 @@ export async function decideWorkedHoursReport(
     from: report.work_date,
     to: report.work_date,
   })
-  const written = stored.ok
-    ? await upsertWorkedDays(supabase, {
+  const storedDay = stored.ok ? stored.data.find((row) => row.work_date === report.work_date) : undefined
+  // A day already on the date means the calendar keeps the period: no total competes.
+  const totalSet = stored.ok && !storedDay ? await periodTotalRefusal(supabase, args.companyId, report) : null
+  const written = !stored.ok
+    ? stored
+    : (totalSet ??
+      (await upsertWorkedDays(supabase, {
         companyId: args.companyId,
         employeeId: report.employee_id,
-        days: [dayFromReport(report, stored.data.find((row) => row.work_date === report.work_date))],
-      })
-    : stored
+        days: [dayFromReport(report, storedDay)],
+      })))
   if (!written.ok) {
     const refusal = { ok: false as const, code: workedDaysRefusalCode(written.code), details: written.details }
     if (!report.took_over) {
@@ -344,6 +360,70 @@ function dayFromReport(report: DecidedReport, stored: WorkedDayRow | undefined):
 }
 
 /**
+ * A refusal when an open run (draft or review) whose avvikelseperiod holds
+ * the day prices this hourly employee's period from a total set on the run
+ * row (run-employees.ts, accounted#1) and the calendar has no day in that
+ * period. Calendar days win at calculation, so one approved day would
+ * replace the whole total; the calendar takes no worked hours while a total
+ * is set (SalaryCalendar workedHoursFromTotal), and approval holds the same
+ * line. The employer clears the total first, or rejects the report. Null
+ * when nothing competes; a failed read refuses too. Member's session.
+ */
+async function periodTotalRefusal(
+  supabase: SupabaseClient,
+  companyId: string,
+  report: DecidedReport,
+): Promise<{ ok: false; code: string; details?: Record<string, unknown> } | null> {
+  const failed = { ok: false as const, code: 'INTERNAL_ERROR' }
+  const { data: runs, error: runError } = await supabase
+    .from('salary_runs')
+    .select('id, period_year, period_month, deviation_period_start, deviation_period_end')
+    .eq('company_id', companyId)
+    .in('status', [...PRE_APPROVAL_STATUSES])
+  if (runError) return failed
+  const windows = new Map<string, { start: string; end: string }>()
+  for (const run of (runs ?? []) as Array<RunDeviationSource & { id: string }>) {
+    const window = runDeviationWindow(run)
+    if (window.start <= report.work_date && report.work_date <= window.end) windows.set(run.id, window)
+  }
+  if (windows.size === 0) return null
+
+  const { data: rosterRows, error: rosterError } = await supabase
+    .from('salary_run_employees')
+    .select('salary_run_id, hours_worked, employee:employees(salary_type)')
+    .eq('company_id', companyId)
+    .eq('employee_id', report.employee_id)
+    .in('salary_run_id', [...windows.keys()])
+  if (rosterError) return failed
+  // The live pay type, as run-employees.ts checks it: the row's is a snapshot.
+  const totals = ((rosterRows ?? []) as Array<{
+    salary_run_id: string
+    hours_worked: number | string | null
+    employee?: { salary_type?: string | null } | null
+  }>).filter((row) => row.employee?.salary_type === 'hourly' && Number(row.hours_worked) > 0)
+
+  for (const row of totals) {
+    const window = windows.get(row.salary_run_id)
+    if (!window) continue
+    const days = await listWorkedDays(supabase, {
+      companyId,
+      employeeId: report.employee_id,
+      from: window.start,
+      to: window.end,
+    })
+    if (!days.ok) return failed
+    if (days.data.length === 0) {
+      return {
+        ok: false,
+        code: 'EMPLOYEE_WORKED_HOURS_REPORT_PERIOD_TOTAL',
+        details: { salary_run_id: row.salary_run_id, hours_worked: Number(row.hours_worked) },
+      }
+    }
+  }
+  return null
+}
+
+/**
  * The registry code for a refusal of the worked-days write. The 24-hour cap
  * on one day's worked and absence hours comes back from ./worked-days.ts as
  * WORKED_HOURS_CONFLICT, which the registry names for this flow; the rest
@@ -373,8 +453,14 @@ async function registeredReportDay(
   const day = listed.data.find((row) => row.work_date === report.work_date)
   if (!day) return 'missing'
   // A report without times keeps the day's stored ones (dayFromReport).
+  // Compared to the second, as the database's reject guard compares them.
   const sameShift =
     report.start_time == null ||
-    (toMinutes(day.start_time) === toMinutes(report.start_time) && toMinutes(day.end_time) === toMinutes(report.end_time))
+    (toSeconds(day.start_time) === toSeconds(report.start_time) && toSeconds(day.end_time) === toSeconds(report.end_time))
   return Number(day.hours) === Number(report.hours) && sameShift ? 'registered' : 'other'
+}
+
+/** A time as HH:MM:SS, whether it came as HH:MM or HH:MM:SS. */
+function toSeconds(time: string | null): string | null {
+  return time ? (time.length === 5 ? `${time}:00` : time.slice(0, 8)) : null
 }

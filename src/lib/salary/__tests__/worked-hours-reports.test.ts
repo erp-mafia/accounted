@@ -151,6 +151,26 @@ describe('listPendingWorkedHoursReports', () => {
     expect(result).toEqual({ ok: true, data: [{ ...row, employee_name: 'Anna Andersson' }] })
     expect(mock.findCalls('employee_worked_hours_reports', 'in')).toContainEqual(['status', ['pending', 'approving']])
   })
+
+  it('reads every page, not only the first 1000 rows', async () => {
+    const page = Array.from({ length: 1000 }, (_, i) => ({ ...storedRow, id: `r-${i}` }))
+    mock.enqueue({ data: page })
+    mock.enqueue({ data: [{ ...storedRow, id: 'r-1000' }] })
+    mock.enqueue({ data: [{ id: EMPLOYEE_ID, first_name: 'Anna', last_name: 'Andersson' }] })
+    const result = await listPendingWorkedHoursReports(client, { companyId: COMPANY_ID })
+    expect(result.ok && result.data).toHaveLength(1001)
+    expect(mock.findCalls('employee_worked_hours_reports', 'range')).toEqual([
+      [0, 999],
+      [1000, 1999],
+    ])
+    expect(mock.findCalls('employee_worked_hours_reports', 'order')).toContainEqual(['id', { ascending: true }])
+  })
+
+  it('a failed read answers INTERNAL_ERROR', async () => {
+    mock.enqueue({ data: null, error: { message: 'connection reset' } })
+    const result = await listPendingWorkedHoursReports(client, { companyId: COMPANY_ID })
+    expect(result).toEqual({ ok: false, code: 'INTERNAL_ERROR' })
+  })
 })
 
 describe('workedHoursDecisionRefusalCode', () => {
@@ -205,11 +225,23 @@ describe('decideWorkedHoursReport', () => {
     salary_run_employee_id: null,
     ...overrides,
   })
-  /** The calendar's day before the write, read on the member session. */
+  /**
+   * The calendar's day before the write, read on the member session. With no
+   * day on the date the open runs are read next (periodTotalRefusal): none.
+   */
   const storedDays = (rows: unknown[] = []) => {
     mock.enqueue({ data: employeeRow })
     mock.enqueue({ data: rows })
+    if (rows.length === 0) mock.enqueue({ data: [] })
   }
+  /** An open run whose avvikelseperiod is December 2026, and this employee on it. */
+  const openRun = { id: 'run-dec', period_year: 2026, period_month: 12, deviation_period_start: null, deviation_period_end: null }
+  const rosterRow = (overrides: Record<string, unknown> = {}) => ({
+    salary_run_id: 'run-dec',
+    hours_worked: '160.00',
+    employee: { salary_type: 'hourly' },
+    ...overrides,
+  })
 
   beforeEach(() => {
     service = createQueuedMockSupabase()
@@ -329,6 +361,66 @@ describe('decideWorkedHoursReport', () => {
     expect(service.supabase.rpc).toHaveBeenNthCalledWith(2, ...step('release', { p_claimed_at: CLAIMED_AT }))
   })
 
+  describe('a total of hours set on an open run for the period', () => {
+    /** No day on the date, then the open run and the roster row. */
+    const withRun = (roster: unknown[]) => {
+      mock.enqueue({ data: employeeRow })
+      mock.enqueue({ data: [] })
+      mock.enqueue({ data: [openRun] })
+      mock.enqueue({ data: roster })
+    }
+
+    it('refuses an approval while the calendar holds no day of the period, and releases the claim', async () => {
+      service.enqueue({ data: claimed })
+      withRun([rosterRow()])
+      mock.enqueue({ data: employeeRow })
+      mock.enqueue({ data: [] })
+      service.enqueue({ data: { ...claimed, status: 'pending', decided_at: null } })
+      const result = await decideWorkedHoursReport(client, serviceClient, args('approve'))
+      expect(result).toEqual({
+        ok: false,
+        code: 'EMPLOYEE_WORKED_HOURS_REPORT_PERIOD_TOTAL',
+        details: { salary_run_id: 'run-dec', hours_worked: 160 },
+      })
+      expect(upsertWorkedDays).not.toHaveBeenCalled()
+      expect(service.supabase.rpc).toHaveBeenNthCalledWith(2, ...step('release', { p_claimed_at: CLAIMED_AT }))
+      expect(mock.findCalls('salary_runs', 'in')).toContainEqual(['status', ['draft', 'review']])
+      expect(mock.findCalls('salary_worked_days', 'gte')).toContainEqual(['work_date', '2026-12-01'])
+      expect(mock.findCalls('salary_worked_days', 'lte')).toContainEqual(['work_date', '2026-12-31'])
+    })
+
+    it('approves when the calendar already keeps the period, as the total is then not priced', async () => {
+      service.enqueue({ data: claimed })
+      withRun([rosterRow()])
+      mock.enqueue({ data: employeeRow })
+      mock.enqueue({ data: [day({ work_date: '2026-12-03' })] })
+      vi.mocked(upsertWorkedDays).mockResolvedValueOnce({ ok: true, data: { count: 1, days: [] } })
+      service.enqueue({ data: { ...claimed, status: 'approved' } })
+      const result = await decideWorkedHoursReport(client, serviceClient, args('approve'))
+      expect(result).toMatchObject({ ok: true, data: { status: 'approved' } })
+    })
+
+    it('approves for a monthly-paid employee, or a row without hours', async () => {
+      for (const roster of [[rosterRow({ employee: { salary_type: 'monthly' } })], [rosterRow({ hours_worked: null })]]) {
+        service.enqueue({ data: claimed })
+        withRun(roster)
+        vi.mocked(upsertWorkedDays).mockResolvedValueOnce({ ok: true, data: { count: 1, days: [] } })
+        service.enqueue({ data: { ...claimed, status: 'approved' } })
+        const result = await decideWorkedHoursReport(client, serviceClient, args('approve'))
+        expect(result).toMatchObject({ ok: true, data: { status: 'approved' } })
+      }
+    })
+
+    it('reads no run when a day is already on the date', async () => {
+      service.enqueue({ data: claimed })
+      storedDays([day({ hours: '4.00' })])
+      vi.mocked(upsertWorkedDays).mockResolvedValueOnce({ ok: true, data: { count: 1, days: [] } })
+      service.enqueue({ data: { ...claimed, status: 'approved' } })
+      await decideWorkedHoursReport(client, serviceClient, args('approve'))
+      expect(mock.findCalls('salary_runs', 'select')).toEqual([])
+    })
+  })
+
   describe('a claim that took over a lapsed one', () => {
     const takenOver = { ...claimed, took_over: true }
 
@@ -360,7 +452,13 @@ describe('decideWorkedHoursReport', () => {
     })
 
     it('with the day there with other hours or another shift, keeps it, stays approving and says so', async () => {
-      for (const other of [{ hours: '8.00' }, { start_time: '07:00:00' }, { start_time: null, end_time: null }]) {
+      for (const other of [
+        { hours: '8.00' },
+        { start_time: '07:00:00' },
+        { start_time: null, end_time: null },
+        // To the second, as the database's reject guard compares.
+        { start_time: '08:00:30', end_time: '16:00:30' },
+      ]) {
         service.enqueue({ data: takenOver })
         storedDays()
         vi.mocked(upsertWorkedDays).mockResolvedValueOnce(refusal)
@@ -369,7 +467,7 @@ describe('decideWorkedHoursReport', () => {
         const result = await decideWorkedHoursReport(client, serviceClient, args('approve'))
         expect(result).toEqual({ ok: false, code: 'EMPLOYEE_WORKED_HOURS_REPORT_DAY_KEPT' })
       }
-      expect(service.supabase.rpc).toHaveBeenCalledTimes(3)
+      expect(service.supabase.rpc).toHaveBeenCalledTimes(4)
     })
 
     it('a report without times counts as registered on a day with its hours, whatever times the day kept', async () => {
