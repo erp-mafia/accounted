@@ -498,6 +498,7 @@ export async function vatFilingVerdict(
       revenueAccountsWithoutRuta: declaration.revenueAccountsWithoutRuta,
       vatAccountsWithoutRuta: declaration.vatAccountsWithoutRuta,
       kontantmetodCutoff: options.kontantmetodCutoff ?? declaration.kontantmetodCutoff,
+      vmbOutputVatByRate: declaration.vmbOutputVatByRate,
     }),
     scan,
     declaration.rcBasisByRate

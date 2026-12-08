@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { ACCOUNT_TO_BOX, BOX_LABELS, isDeclarationVatAccount, type MomsBox } from '@/lib/vat/moms-box-mapping'
+import { ACCOUNT_TO_BOX, BOX_LABELS, isDeclarationVatAccount, vmbSoldGoodsAccount, type MomsBox } from '@/lib/vat/moms-box-mapping'
 import { isAccountVatBox, isVatBoxAccount, vatBoxRutaMapping } from '@/lib/vat/account-vat-box'
 import {
   defaultRateForVatTreatment,
@@ -258,5 +258,23 @@ export function dynamicVatAccountsFromRows(rows: readonly DynamicVatAccountRow[]
     result.mappingByAccount.set(account, { box: 'ruta05', side: 'credit' })
     result.rateByAccount.set(account, rate)
   }
+  addVmbSoldGoodsAccounts(result)
   return result
+}
+
+/**
+ * Ruta 07 is the margin, not the sale: a VMB sales account in ruta 07 brings
+ * the BAS account its sold goods are costed on (3211: 4211, vmbSoldGoodsAccount)
+ * into the same ruta on the credit side, so the purchase price lowers the box.
+ * Run after every row is read: the cost account sorts after its sales account,
+ * and one with a momskod of its own keeps it.
+ */
+function addVmbSoldGoodsAccounts(result: DynamicVatAccounts): void {
+  for (const [account, mapping] of [...result.mappingByAccount]) {
+    if (mapping.box !== 'ruta07') continue
+    const soldGoods = vmbSoldGoodsAccount(account)
+    if (!soldGoods || result.explicitAccounts.has(soldGoods) || result.mappingByAccount.has(soldGoods)) continue
+    result.mappingByAccount.set(soldGoods, { box: 'ruta07', side: 'credit' })
+    result.accounts.push(soldGoods)
+  }
 }
