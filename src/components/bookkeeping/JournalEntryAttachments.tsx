@@ -272,9 +272,12 @@ export default function JournalEntryAttachments({
     } catch {
       if (latest()) setLoadFailed(true)
     } finally {
-      setLoading(false)
-      // A read a newer one replaced says nothing about the list on screen.
-      if (latest()) onReadRef.current?.()
+      // A read a newer one replaced says nothing about the list on screen,
+      // and must not end the newer read's loading state either.
+      if (latest()) {
+        setLoading(false)
+        onReadRef.current?.()
+      }
     }
   }, [journalEntryId, references])
 
