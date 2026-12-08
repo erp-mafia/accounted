@@ -228,8 +228,10 @@ interface FiledDeliveryItem {
  * runs can both pass the webhook's "already filed?" check and meet at this
  * insert. The (company_id, resend_email_id, resend_attachment_id) unique index
  * lets one win; for the other the violation means "already received", not a
- * failure. Null for any other error, or when no such row is found, so the
- * caller throws the original error.
+ * failure. The row at the key can also be one that holds no document, which
+ * is no filing: insertDeliveryItem tells the two apart. Null for any other
+ * error, or when no such row is found, so the caller throws the original
+ * error.
  */
 async function findFiledDelivery(
   supabase: import('@supabase/supabase-js').SupabaseClient,
@@ -249,7 +251,7 @@ async function findFiledDelivery(
   return (data as FiledDeliveryItem[] | null)?.[0] ?? null
 }
 
-function filedDeliveryResult(docId: string, item: FiledDeliveryItem) {
+function filedDeliveryResult(docId: string, item: FiledDeliveryItem, replacedItemId?: string) {
   return {
     document_id: item.document_id ?? docId,
     inbox_item_id: item.id,
@@ -261,7 +263,80 @@ function filedDeliveryResult(docId: string, item: FiledDeliveryItem) {
     skip_reason: 'duplicate_delivery' as const,
     page_count: null,
     duplicate: true as const,
+    ...(replacedItemId ? { replaced_item_id: replacedItemId } : {}),
   }
+}
+
+/** What the pipeline reads off the inbox row it inserted. */
+interface InsertedInboxItem {
+  id: string
+  status: string
+  matched_supplier_id: string | null
+  matched_transaction_id: string | null
+}
+
+/** The row this delivery inserted, or the one another delivery had filed at the key. */
+type DeliveryInsert = { replacedItemId?: string } & (
+  | { inbox: InsertedInboxItem; filed: null }
+  | { inbox: null; filed: FiledDeliveryItem }
+)
+
+/**
+ * True when the row at a delivery key is not a filing of the attachment: an
+ * error row that holds no document. The webhook leaves one when a delivery
+ * could not take the attachment in (its download or the upload failed), and
+ * when it refused the attachment (type, size). A delivery that has archived
+ * the document proves either wrong.
+ */
+const isErrorRowWithoutDocument = (row: FiledDeliveryItem): boolean => row.status === 'error' && row.document_id == null
+
+/**
+ * Insert a document's inbox row, settling a meeting at the delivery key
+ * (findFiledDelivery). The row met there is another delivery's filing and
+ * comes back as `filed`, as before, with one exception: an error row without
+ * a document gives way to this delivery, which has the document. That row is
+ * removed, unless something holds it (whereInboxItemFree), and the insert is
+ * made again, once. Read as "already filed", such a row left the archived
+ * document without an inbox item, behind a row that asked for the file again.
+ * `replacedItemId` names the removed row for the mail's record, as the
+ * webhook does when a redelivery replaces one. An error row still at the key
+ * after that is no filing either: the insert error is thrown, and the webhook
+ * keeps the row.
+ *
+ * The webhook's own check before a redelivery is narrower on purpose: with no
+ * document in hand yet, only a failure on our side is worth another try.
+ */
+async function insertDeliveryItem(
+  supabase: import('@supabase/supabase-js').SupabaseClient,
+  companyId: string,
+  emailMeta: EmailMeta | undefined,
+  row: Record<string, unknown>,
+): Promise<DeliveryInsert> {
+  const insert = () => supabase.from('invoice_inbox_items').insert(row).select('*').single()
+  let inserted = await insert()
+  let replacedItemId: string | undefined
+  if (inserted.error) {
+    let met = await findFiledDelivery(supabase, companyId, emailMeta, inserted.error)
+    if (met && isErrorRowWithoutDocument(met)) {
+      const { data: removed } = await whereInboxItemFree(
+        supabase
+          .from('invoice_inbox_items')
+          .delete()
+          .eq('id', met.id)
+          .eq('company_id', companyId)
+          .eq('status', 'error')
+          .is('document_id', null),
+      ).select('id')
+      if ((removed as Array<{ id: string }> | null)?.length) replacedItemId = met.id
+      inserted = await insert()
+      met = inserted.error ? await findFiledDelivery(supabase, companyId, emailMeta, inserted.error) : null
+    }
+    if (inserted.error) {
+      if (met && !isErrorRowWithoutDocument(met)) return { inbox: null, filed: met, replacedItemId }
+      throw new Error(`Failed to create inbox item: ${inserted.error.message}`)
+    }
+  }
+  return { inbox: inserted.data as InsertedInboxItem, filed: null, replacedItemId }
 }
 
 // Where the item a duplicate upload was folded into stands: one reading,
@@ -597,9 +672,11 @@ async function processArchivedDocumentInner(
     // 'received'. extracted_data stays NULL until then: that is what keeps
     // the MCP create-from-inbox guard ("re-run extraction first") holding
     // for free on in-flight rows.
-    const { data: inbox, error: inboxError } = await supabase
-      .from('invoice_inbox_items')
-      .insert({
+    const staged = await insertDeliveryItem(
+      supabase,
+      companyId,
+      emailMeta,
+      {
         company_id: companyId,
         user_id: userId,
         status: 'processing',
@@ -624,15 +701,10 @@ async function processArchivedDocumentInner(
         channel_context: opts.channelMeta
           ? { channel: 'whatsapp', caption: sanitiseCaption(opts.channelMeta.caption) }
           : (opts.channelContext ?? null),
-      })
-      .select('*')
-      .single()
-
-    if (inboxError) {
-      const filed = await findFiledDelivery(supabase, companyId, emailMeta, inboxError)
-      if (filed) return filedDeliveryResult(doc.id, filed)
-      throw new Error(`Failed to create inbox item: ${inboxError.message}`)
-    }
+      },
+    )
+    if (staged.filed) return filedDeliveryResult(doc.id, staged.filed, staged.replacedItemId)
+    const inbox = staged.inbox
 
     scheduleDeferredExtraction({
       itemId: inbox.id,
@@ -656,6 +728,7 @@ async function processArchivedDocumentInner(
       extraction_skipped: false,
       skip_reason: null,
       page_count: pageCount,
+      ...(staged.replacedItemId ? { replaced_item_id: staged.replacedItemId } : {}),
     }
   }
 
@@ -732,9 +805,11 @@ async function processArchivedDocumentInner(
 
   const inserted = queued
     ? null
-    : await supabase
-        .from('invoice_inbox_items')
-        .insert({
+    : await insertDeliveryItem(
+        supabase,
+        companyId,
+        emailMeta,
+        {
           company_id: companyId,
           user_id: userId,
           status: 'received',
@@ -755,16 +830,11 @@ async function processArchivedDocumentInner(
           matched_transaction_id: matchedTransactionId ?? null,
           whatsapp_message_id: opts.channelMeta?.whatsappMessageId ?? null,
           channel_context: channelContext,
-        })
-        .select('*')
-        .single()
+        },
+      )
 
-  if (inserted?.error) {
-    const filed = await findFiledDelivery(supabase, companyId, emailMeta, inserted.error)
-    if (filed) return filedDeliveryResult(doc.id, filed)
-    throw new Error(`Failed to create inbox item: ${inserted.error.message}`)
-  }
-  const inbox = (queued ?? inserted?.data) as { id: string; status: string; matched_supplier_id: string | null; matched_transaction_id: string | null }
+  if (inserted?.filed) return filedDeliveryResult(doc.id, inserted.filed, inserted.replacedItemId)
+  const inbox = (queued ?? inserted?.inbox) as InsertedInboxItem
   if (doc.deduplicated) {
     // Filed for a document the company already had (no item on it yet): when a
     // verifikat holds that document, the item is booked at birth instead of
@@ -825,6 +895,7 @@ async function processArchivedDocumentInner(
     extraction_skipped: skipExtraction,
     skip_reason: skipReason,
     page_count: pageCount,
+    ...(inserted?.replacedItemId ? { replaced_item_id: inserted.replacedItemId } : {}),
   }
 }
 

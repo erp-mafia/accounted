@@ -59,7 +59,12 @@ export function sanitizeFileName(name: string): string {
  * Storage key layout for the `documents` bucket.
  *
  * NEW (company-scoped, written since 20260726092000):
- *   documents/{companyId}/{userId}/{timestamp}_{filename}
+ *   documents/{companyId}/{userId}/{uuid}_{filename}
+ *
+ * {uuid} is made for the one upload (a signed upload's is its upload id), so
+ * no two uploads share a key. Keys written before it carry the upload's
+ * millisecond in its place ({timestamp}_{filename}); they are read as they
+ * stand, and nothing renames them.
  *
  * LEGACY (uploader-scoped, written before that migration):
  *   documents/{userId}/{timestamp}_{filename}
@@ -83,14 +88,15 @@ export const SIGNED_DOCUMENT_UPLOAD_TTL_MS = 2 * 60 * 60 * 1000
 export const PENDING_DOCUMENT_UPLOAD_RETENTION_MS = 24 * 60 * 60 * 1000
 const PENDING_DOCUMENT_UPLOAD_CLEANUP_LIMIT = 100
 
-/** Build a company-scoped storage key for a new upload. */
-export function buildDocumentStoragePath(
-  companyId: string,
-  userId: string,
-  fileName: string,
-  timestamp: number = Date.now()
-): string {
-  return `${DOCUMENTS_PATH_ROOT}/${companyId}/${userId}/${timestamp}_${sanitizeFileName(fileName)}`
+/**
+ * Build a company-scoped storage key for a new upload: a key of its own,
+ * from a UUID made here. Never from the clock: the upload's millisecond gave
+ * two files of one name taken in at the same instant (two deliveries of one
+ * mail, each with the same attachment) one key, and Storage refused the
+ * second.
+ */
+export function buildDocumentStoragePath(companyId: string, userId: string, fileName: string): string {
+  return `${DOCUMENTS_PATH_ROOT}/${companyId}/${userId}/${crypto.randomUUID()}_${sanitizeFileName(fileName)}`
 }
 
 /**
@@ -1015,12 +1021,10 @@ export async function uploadDocument(
 
   // Company-scoped storage key: the tenant id must be IN the key so the
   // storage RLS policy can revoke access when a membership is removed.
-  // Idempotent calls use a unique object key per attempt. Their deterministic
-  // document row, not Storage, arbitrates the race; the losing object is then
-  // removed with the service role before this function returns.
-  const storagePath = reservedDocumentId
-    ? buildReservedDocumentStoragePath(companyId, userId, crypto.randomUUID(), file.name)
-    : buildDocumentStoragePath(companyId, userId, file.name)
+  // Every call takes a key of its own. For an idempotent call the
+  // deterministic document row, not Storage, arbitrates the race; the losing
+  // object is then removed with the service role before this function returns.
+  const storagePath = buildDocumentStoragePath(companyId, userId, file.name)
 
   // Upload to Supabase Storage
   const { error: uploadError } = await supabase.storage

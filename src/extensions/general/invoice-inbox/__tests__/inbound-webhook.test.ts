@@ -1638,6 +1638,31 @@ describe('POST /inbound with several recipients (#2181)', () => {
     })
   })
 
+  it('records the error row an overlapping delivery left when this delivery filed the attachment in its place', async () => {
+    vi.mocked(verifyInboundWebhook).mockReturnValue(mockReceivedEvent() as never)
+    const { supabase, enqueue, calls } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'inbox-1', company_id: 'company-1', status: 'active' } })
+    enqueue({ data: { created_by: 'user-owner-1' } })
+    enqueue({ data: null }) // dup check: nothing at the key when this delivery started
+    vi.mocked(createClient).mockReturnValue(supabase as never)
+    // The other delivery's upload failed while this one was reading the file:
+    // its error row was at the key when this one filed, and gave way.
+    vi.mocked(uploadAndExtract).mockResolvedValue({ inbox_item_id: 'item-1', replaced_item_id: 'err-1' } as never)
+    vi.mocked(fetchReceivingEmail).mockResolvedValue(fullEmailFor(['acme-ab-x7f2@arcim.io'], [PDF_ATTACHMENT]) as never)
+    vi.mocked(fetchInboundAttachment).mockResolvedValue(PDF_DOWNLOAD)
+
+    const res = await webhookRoute.handler(createMockRequest('/inbound', { method: 'POST', body: {} }))
+    const body = await res.json()
+    expect(res.status).toBe(200)
+    expect(body.data.results).toEqual([{ attachment_id: 'att_1', inbox_item_id: 'item-1' }])
+    // The webhook itself removed nothing: the row was gone before it heard.
+    expect(calls.find((c) => c.table === 'invoice_inbox_items' && c.method === 'delete')).toBeUndefined()
+    // The replacement leaves the same trace as a redelivery's.
+    expect(receivedEvents()[0].payload).toMatchObject({
+      attachments: [{ id: 'att_1', outcome: 'filed', inbox_item_id: 'item-1', replaced_item_id: 'err-1' }],
+    })
+  })
+
   it('processes five inboxes per mail and records the rest as not processed', async () => {
     // Two unknown local parts first: they must not use up the cap.
     const to = [

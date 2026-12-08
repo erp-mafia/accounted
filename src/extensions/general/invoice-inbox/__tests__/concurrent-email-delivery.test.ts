@@ -40,6 +40,19 @@ const FILED_ROW = {
   matched_transaction_id: null,
 }
 
+// What the webhook leaves at the delivery key when a delivery could not take
+// the attachment in (index.ts, the catch of the attachment loop): an error
+// row that holds no document.
+const FAILURE_ROW = {
+  id: 'err-1',
+  status: 'error',
+  document_id: null,
+  extracted_data: null,
+  matched_supplier_id: null,
+  matched_transaction_id: null,
+}
+const NEW_ROW = { id: 'item-new', status: 'received', matched_supplier_id: null, matched_transaction_id: null }
+
 function run(supabase: unknown, emailMeta: Record<string, unknown> | undefined, source: 'email' | 'upload' = 'email') {
   return processArchivedDocument(supabase as never, 'user-1', 'company-1', DOC, FILE, source, emailMeta)
 }
@@ -90,6 +103,122 @@ describe('processArchivedDocument and an overlapping email delivery', () => {
     )
     // The winner owns the reading on the document; the loser writes nothing.
     expect(mirrorExtractionToDocument).not.toHaveBeenCalled()
+  })
+
+  it('files its row in place of the error row an overlapping delivery left for the same attachment', async () => {
+    // One delivery failed on the attachment and wrote its error row; this one
+    // archived the file. The row used to be read as "already filed": the
+    // document stayed without an inbox item and the Inkorg asked for the file
+    // again.
+    const { supabase, enqueue, calls, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: null }) // company_settings
+    enqueue({ data: null, error: UNIQUE_VIOLATION }) // the error row holds the delivery key
+    enqueue({ data: [FAILURE_ROW] }) // ... this one
+    enqueue({ data: [{ id: 'err-1' }] }) // it is removed
+    enqueue({ data: NEW_ROW }) // and the row is filed
+
+    const result = await run(supabase, EMAIL_META)
+
+    expect(result).toMatchObject({
+      inbox_item_id: 'item-new',
+      document_id: 'doc-1',
+      status: 'received',
+      replaced_item_id: 'err-1',
+    })
+    expect(result).not.toHaveProperty('duplicate')
+    // Removed by id, inside the company, and only while it is still an error
+    // row without a document that nothing holds (a supplier invoice, a
+    // verifikat, a bank row).
+    const removal = calls.findIndex((c) => c.table === 'invoice_inbox_items' && c.method === 'delete')
+    expect(removal).toBeGreaterThan(-1)
+    expect(calls.slice(removal + 1, removal + 8).map((c) => [c.method, ...c.args])).toEqual([
+      ['eq', 'id', 'err-1'],
+      ['eq', 'company_id', 'company-1'],
+      ['eq', 'status', 'error'],
+      ['is', 'document_id', null],
+      ['is', 'created_supplier_invoice_id', null],
+      ['is', 'created_journal_entry_id', null],
+      ['is', 'matched_transaction_id', null],
+    ])
+    expect(findCalls('invoice_inbox_items', 'insert')).toHaveLength(2)
+    // This delivery owns the reading on the document.
+    expect(mirrorExtractionToDocument).toHaveBeenCalledOnce()
+  })
+
+  it('names no replaced row when the error row was already gone', async () => {
+    // Another delivery took the row away first: that one names it.
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null })
+    enqueue({ data: null, error: UNIQUE_VIOLATION })
+    enqueue({ data: [FAILURE_ROW] })
+    enqueue({ data: [] }) // nothing left to remove
+    enqueue({ data: NEW_ROW })
+
+    const result = await run(supabase, EMAIL_META)
+
+    expect(result).toMatchObject({ inbox_item_id: 'item-new', status: 'received' })
+    expect(result).not.toHaveProperty('replaced_item_id')
+  })
+
+  it('returns the row a third delivery filed while the error row was being replaced, and still names the replaced row', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null })
+    enqueue({ data: null, error: UNIQUE_VIOLATION })
+    enqueue({ data: [FAILURE_ROW] })
+    enqueue({ data: [{ id: 'err-1' }] }) // removed
+    enqueue({ data: null, error: UNIQUE_VIOLATION }) // another delivery filed in between
+    enqueue({ data: [FILED_ROW] })
+
+    const result = await run(supabase, EMAIL_META)
+
+    expect(result).toMatchObject({
+      inbox_item_id: 'item-first',
+      duplicate: true,
+      skip_reason: 'duplicate_delivery',
+      replaced_item_id: 'err-1',
+    })
+    expect(mirrorExtractionToDocument).not.toHaveBeenCalled()
+  })
+
+  it('still throws when the error row could not be taken away', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: null })
+    enqueue({ data: null, error: UNIQUE_VIOLATION })
+    enqueue({ data: [FAILURE_ROW] })
+    enqueue({ data: null, error: { message: 'delete failed' } })
+    enqueue({ data: null, error: UNIQUE_VIOLATION }) // the key is still taken
+    enqueue({ data: [FAILURE_ROW] })
+
+    await expect(run(supabase, EMAIL_META)).rejects.toThrow(/^Failed to create inbox item: duplicate key/)
+    // One replacement at most: no third insert.
+    expect(findCalls('invoice_inbox_items', 'insert')).toHaveLength(2)
+  })
+
+  it('leaves a row that is not an error row, also when it holds no document: it is another delivery\'s filing', async () => {
+    // A filed row whose document was removed later keeps its status.
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: null })
+    enqueue({ data: null, error: UNIQUE_VIOLATION })
+    enqueue({ data: [{ ...FILED_ROW, document_id: null }] })
+
+    const result = await run(supabase, EMAIL_META)
+
+    expect(result).toMatchObject({ inbox_item_id: 'item-first', duplicate: true, skip_reason: 'duplicate_delivery' })
+    expect(findCalls('invoice_inbox_items', 'delete')).toHaveLength(0)
+    expect(findCalls('invoice_inbox_items', 'insert')).toHaveLength(1)
+  })
+
+  it('leaves an error row that holds a document: it is another delivery\'s filing', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: null })
+    enqueue({ data: null, error: UNIQUE_VIOLATION })
+    enqueue({ data: [{ ...FAILURE_ROW, id: 'item-unread', document_id: 'doc-1' }] })
+
+    const result = await run(supabase, EMAIL_META)
+
+    expect(result).toMatchObject({ inbox_item_id: 'item-unread', duplicate: true, skip_reason: 'duplicate_delivery' })
+    expect(findCalls('invoice_inbox_items', 'delete')).toHaveLength(0)
+    expect(findCalls('invoice_inbox_items', 'insert')).toHaveLength(1)
   })
 
   it('still throws when the colliding row cannot be found', async () => {
