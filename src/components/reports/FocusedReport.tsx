@@ -150,7 +150,8 @@ function FocusedReportInner({
   // the page's own controls own the state, and the effect below writes it back.
   const [fromUrl] = useState(() => parseDrilldownParams(searchParams))
   // The year is app-wide context (the sidebar). The year the URL's window
-  // lies in opens instead of it, and the sidebar follows that year once.
+  // lies in opens instead of it, and the sidebar follows that year for this
+  // visit, never persisted: a link to last year's report is not a pick.
   const [urlPeriod] = useState(() =>
     initialCompanyId === company?.id
       ? periodForWindow(prepareFiscalPeriods(initialPeriods, true), fromUrl.range)
@@ -161,7 +162,7 @@ function FocusedReportInner({
   useEffect(() => {
     if (!scope.ready || urlYearAdopted || !urlPeriod) return
     setUrlYearAdopted(true)
-    if (scope.periodId !== urlPeriod.id) scope.setPeriodId(urlPeriod.id)
+    if (scope.periodId !== urlPeriod.id) scope.followPeriodId(urlPeriod.id)
   }, [scope, urlYearAdopted, urlPeriod])
   const shownPeriod = urlYearAdopted ? scope.period : urlPeriod
   const selectedPeriod = shownPeriod?.id ?? ''

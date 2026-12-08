@@ -3022,6 +3022,8 @@
     "empty_description_category": "No invoices in this category.",
     "empty_outstanding_title": "No invoices to handle.",
     "empty_outstanding_other_years": "{count, plural, one {# invoice to handle is dated outside the selected fiscal year.} other {# invoices to handle are dated outside the selected fiscal year.}}",
+    "empty_year_title": "No invoices in {year}",
+    "empty_year_description": "Other fiscal years have supplier invoices.",
     "th_supplier": "Supplier",
     "th_invoice_number": "Invoice no.",
     "number_missing": "Missing",
@@ -10158,7 +10160,6 @@
     "empty_description": "Journal entries are created automatically from invoicing and transaction posting, or manually with Blank voucher.",
     "empty_year_title": "No vouchers in {year}",
     "empty_year_description": "Other fiscal years have vouchers.",
-    "empty_year_action": "Show all fiscal years",
     "empty_drafts_title": "No drafts",
     "empty_drafts_description": "Entries you've saved but not yet posted collect here. Switch to Vouchers to see posted entries.",
     "show_missing": "Show entries missing documents",
@@ -11600,7 +11601,9 @@
     "tooltip_locked": "The fiscal year is locked: no journal entries can be added or changed",
     "tooltip_closed": "The fiscal year is closed (year-end filed): can be reopened by an admin",
     "all_years_short": "All years",
-    "sidebar_aria": "Fiscal year {year}, change year"
+    "sidebar_aria": "Fiscal year {year}, change year",
+    "empty_show_year": "Show {year}",
+    "empty_show_all": "Show all fiscal years"
   },
   "kpi": {
     "title": "KPIs",
@@ -13119,6 +13122,10 @@
     "no_quotes_description": "Create a quote, or switch view to see more.",
     "quotes_empty_title": "No quotes yet",
     "quotes_empty_description": "Create a quote and send it to the customer.",
+    "empty_year_title": "No invoices in {year}",
+    "empty_year_description": "Other fiscal years have invoices.",
+    "quotes_empty_year_title": "No quotes in {year}",
+    "quotes_empty_year_description": "Other fiscal years have quotes.",
     "recurring": "Recurring",
     "new_invoice": "New invoice",
     "viewer_disabled_tooltip": "You only have viewer access in this company",

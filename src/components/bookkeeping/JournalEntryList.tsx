@@ -68,7 +68,8 @@ import {
 } from '@/components/icons'
 import { cn, formatAmount, formatDate, formatCurrency } from '@/lib/utils'
 import { formatVoucher, voucherSeriesLabel } from '@/lib/bookkeeping/voucher-series-resolver'
-import { fiscalYearShortName, resolveCurrentPeriodId } from '@/lib/bookkeeping/suggest-fiscal-period'
+import { resolveCurrentPeriodId } from '@/lib/bookkeeping/suggest-fiscal-period'
+import { FiscalYearEmpty, useEmptyYearOffer } from '@/components/common/FiscalYearEmpty'
 import { planLedgerProbe } from '@/lib/bookkeeping/ledger-probe'
 import { isBoundedVerifikatScope } from '@/lib/bookkeeping/verifikat-search'
 import { useSeriesFilterLetters } from '@/components/bookkeeping/use-series-filter-letters'
@@ -161,7 +162,7 @@ interface SortKey {
 }
 
 // Per-company persistence of the sort order. Mirrors the localStorage
-// convention used by FiscalYearSelector ('Accounted:fiscal-year:<companyId>').
+// convention used by the app-wide year ('Accounted:<name>:<companyId>').
 // The stored value is the serialized stack (see serializeSortStack).
 const SORT_STORAGE_KEY_PREFIX = 'Accounted:journal-sort:'
 const MAX_SORT_KEYS = 3
@@ -425,6 +426,7 @@ export default function JournalEntryList({
     : fiscalScope.periodId
   // Hold the first fetch until the scope is known; an all-years visit knows it at once.
   const periodHydrated = visitScope?.periodId === null || fiscalScope.ready
+  const emptyYear = useEmptyYearOffer(periodId)
   const [filterOpen, setFilterOpen] = useState(false)
   const [dateFrom, setDateFrom] = useState(initialQuery.dateFrom)
   const [dateTo, setDateTo] = useState(initialQuery.dateTo)
@@ -1710,33 +1712,24 @@ export default function JournalEntryList({
             {t('filter_clear_all')}
           </button>
         </p>
-      ) : filteredEntries.length === 0 && listMode === 'committed' && periodId && ledgerHasAnyEntry === true ? (
+      ) : filteredEntries.length === 0 && listMode === 'committed' && emptyYear && ledgerHasAnyEntry === true ? (
         // The chosen räkenskapsår is empty but other years hold verifikat:
-        // say which year, with the way to all years, instead of the
-        // first-time copy (the year is app-wide context, not a filter).
+        // say which year, with the way to the current year and to all years,
+        // instead of the first-time copy (the year is app-wide context, not a
+        // filter).
         <DataList
           className={cn('stagger-enter', loading && 'opacity-60')}
           aria-busy={loading || undefined}
         >
-          <DataListEmpty
+          <FiscalYearEmpty
+            offer={emptyYear}
             icon={<BookOpenIcon className="h-6 w-6" />}
-            title={t('empty_year_title', {
-              year: fiscalYearShortName(fiscalScope.periods.find((p) => p.id === periodId)?.name ?? ''),
-            })}
+            title={(year) => t('empty_year_title', { year })}
             description={t('empty_year_description')}
-            action={
-              <Button
-                variant="outline"
-                size="toolbar"
-                onClick={() => {
-                  setVisitScope(null)
-                  setPage(0)
-                  fiscalScope.setPeriodId(null)
-                }}
-              >
-                {t('empty_year_action')}
-              </Button>
-            }
+            onScopeChange={() => {
+              setVisitScope(null)
+              setPage(0)
+            }}
           />
         </DataList>
       ) : filteredEntries.length === 0 ? (
