@@ -332,15 +332,27 @@ export async function pollSignature(scope: SignerScope, now: number = Date.now()
   if (!sessionId) return { ok: true, data: { state: 'idle' } }
 
   // Only one poll at a time asks TIC; the others answer pending and come back.
-  const { data: leased, error: leaseError } = await service
-    .from('signing_request_signers')
-    .update({ poll_lease_until: new Date(now + POLL_LEASE_MS).toISOString() })
-    .eq('id', signer.id)
-    .eq('status', 'pending')
-    .eq('bankid_session_id', sessionId)
-    .or(`poll_lease_until.is.null,poll_lease_until.lt.${new Date(now).toISOString()}`)
-    .select('id')
+  // The lease is taken by two updates with plain filters, a free lease first
+  // and then an expired one, and not by one update with .or(): PostgREST
+  // before v14.4 (PostgREST#3707) applies a logic filter again to the rows it
+  // returns, which hold only the selected id, and fails with 42703. Each update
+  // is race-safe on its own: Postgres checks the WHERE again on the row it
+  // locks, so a poll that waited on another poll's update sees the fresh lease
+  // and updates nothing. A lease let go between the two updates answers
+  // pending once; the next poll takes it.
+  const lease = () =>
+    service
+      .from('signing_request_signers')
+      .update({ poll_lease_until: new Date(now + POLL_LEASE_MS).toISOString() })
+      .eq('id', signer.id)
+      .eq('status', 'pending')
+      .eq('bankid_session_id', sessionId)
+  let { data: leased, error: leaseError } = await lease().is('poll_lease_until', null).select('id')
   if (leaseError) throw leaseError
+  if ((leased ?? []).length !== 1) {
+    ;({ data: leased, error: leaseError } = await lease().lt('poll_lease_until', new Date(now).toISOString()).select('id'))
+    if (leaseError) throw leaseError
+  }
   if ((leased ?? []).length !== 1) return { ok: true, data: { state: 'pending', hint_code: null, qr_start_token: null, qr_start_secret: null } }
 
   const provider = await resolveBankIdSigning()
