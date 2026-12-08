@@ -28,7 +28,11 @@ runs:
       # On the host network rather than as a service: the job runs on the
       # runner host and reaches Postgres through its mapped port, and
       # PostgREST reaches it the same way. Started after the migrations, so
-      # its schema cache already holds them.
+      # its schema cache already holds them. The version Supabase's self-host
+      # releases v0.7 and v0.8 run; production is past v14.4 as well. Before
+      # v14.4 an update filtered with or() and returning its rows answered
+      # 42703 here while production ran it. Keep in step with
+      # tests/tool-pg/docker-compose.yml.
       shell: bash
       run: |
         # A container left by a job that did not reach its "Stop PostgREST"
@@ -41,7 +45,7 @@ runs:
           -e PGRST_JWT_SECRET="super-secret-jwt-token-with-at-least-32-characters-long" \
           -e PGRST_DB_MAX_ROWS=100000 \
           -e PGRST_SERVER_PORT=3000 \
-          postgrest/postgrest:v12.2.3@sha256:729bf65c733b73f5b52777f0e4b853f22ed73aa67a22d38269d289779b0a8401
+          postgrest/postgrest:v14.12@sha256:54000f24847d01a2c2302e0041cf0618b875c57fb48507d743cfa9aaa50bf43c
         for _ in $(seq 1 60); do
           curl -sf -o /dev/null "$TOOL_PG_REST_URL/" && break
           sleep 1
