@@ -14,14 +14,13 @@ Without worker configuration, the bank-file import page keeps its existing flow.
 
 ## Install the worker
 
-The worker uses the repository's locked `@playwright/test` (installed with the
-app's development dependencies); it adds no package of its own and the Next.js
-server never launches browsers. Use Node 22.15 or newer, then install the
-matching Chromium and its OS libraries on the worker host:
+This directory is a separate Node package. Its locked Playwright dependency is
+installed only on the worker host; it adds no dependency to the Next.js app.
+Use Node 22.15 or newer and install Chromium's OS libraries for your platform.
 
 ```sh
-npm ci
-npx playwright install --with-deps chromium
+npm ci --prefix services/northmill-browser
+npm run install:browser --prefix services/northmill-browser
 ```
 
 The optional `accounted-northmill-browser.service` is a systemd **user** unit.
