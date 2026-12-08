@@ -1,0 +1,15 @@
+/** One account's entry in Konton's balance list: the bank's figure and the books' figure, read together. */
+export interface ListedBalance {
+  balance: number | null
+  booked: number | null
+}
+
+/**
+ * The balance to show for an account and to compare with its booked balance. Once Konton's entry
+ * is loaded its balance wins, even when it is null: it was read together with the booked balance,
+ * while the cash-account cache can lag behind a sync made in another tab. The cached balance only
+ * stands in until that entry arrives.
+ */
+export function listedOrCachedBalance(listed: ListedBalance | undefined, cached: number | null | undefined): number | null {
+  return listed ? listed.balance : cached ?? null
+}

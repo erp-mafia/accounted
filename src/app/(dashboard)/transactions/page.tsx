@@ -46,6 +46,7 @@ import {
 import { isOpenSkattekontoRow, skattekontoRowsInBooks } from '@/lib/skatteverket/skattekonto-open-rows'
 import { CategoryPopover } from '@/components/transactions/CategoryPopover'
 import { compareBooked } from '@/components/common/BookedBalanceMark'
+import { listedOrCachedBalance, type ListedBalance } from '@/lib/cash-accounts/listed-balance'
 import { cashAccountKontoLabel, cashAccountLogoUrl } from '@/lib/cash-accounts/labels'
 import type { RowProposal } from '@/components/transactions/TransactionInboxCard'
 import { underlagForReview, type CarriedUnderlag, type ReviewUnderlag } from '@/components/transactions/review-underlag'
@@ -291,7 +292,7 @@ function isSkvSelectable(row: SkattekontoTransactionWithSuggestion): boolean {
 const LISTED_BALANCES_KEY = '/api/reconciliation/accounts?with_status=false&include_manual=false'
 const refreshListedBalances = () => void globalMutate(LISTED_BALANCES_KEY)
 
-async function fetchListedBalances(url: string): Promise<Map<string, { balance: number | null; booked: number | null }>> {
+async function fetchListedBalances(url: string): Promise<Map<string, ListedBalance>> {
   const res = await fetch(url)
   if (!res.ok) throw new Error(`${url} ${res.status}`)
   const json = (await res.json()) as { data?: { accounts?: Array<{ account_key: string; balance?: number | null; booked_balance?: number | null }> } }
@@ -966,8 +967,10 @@ export default function TransactionsPage() {
   // The balances Konton shows: the bank's own figure, or for an account without a bank connection
   // the saldo of its newest imported row, and the skattekonto's from Skatteverket.
   const { data: listedBalances } = useSWR(LISTED_BALANCES_KEY, fetchListedBalances)
+  // Realtime refreshes only the listed balances, so once an account's entry is here its balance
+  // is the one shown and compared with its booked balance.
   const balanceOf = useCallback(
-    (account: { id: string; balance?: number | null }) => account.balance ?? listedBalances?.get(`bank:${account.id}`)?.balance ?? null,
+    (account: { id: string; balance?: number | null }) => listedOrCachedBalance(listedBalances?.get(`bank:${account.id}`), account.balance),
     [listedBalances],
   )
   const sekBalances = useMemo(() => cashAccounts.filter(
