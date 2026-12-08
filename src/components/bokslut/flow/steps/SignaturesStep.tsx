@@ -20,12 +20,14 @@ import {
 import { useSigningAvailability } from '@/components/signing/use-signing-availability'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { useToast } from '@/components/ui/use-toast'
 import type { AnnualReportComplianceIssue, AnnualReportVersionSummary } from '@/lib/bokslut/arsredovisning/compliance-types'
 import { flowStepForIssue } from '@/lib/bokslut/arsredovisning/flow/issues'
 import { contentApproved, flowStepSettled } from '@/lib/bokslut/arsredovisning/flow/state'
+import { carryAssignments, rosterToLock } from '@/lib/bokslut/arsredovisning/flow/roster'
 import { isApprovableStepKey } from '@/lib/bokslut/arsredovisning/flow/steps'
 import type { SignatureRequest } from '@/lib/bokslut/arsredovisning/signature-service'
 import {
@@ -41,6 +43,7 @@ import { SIGNING_DEFAULT_TTL_DAYS } from '@/lib/signing/types'
 import { useAnnualReportFlow } from '../flow-context'
 import { onePageHref } from '../links'
 import { FlowFooter, FlowOkLine, FlowSection, FlowStepHead, FlowStepIssues, FlowStepQuestions } from '../parts'
+import { enqueueFlowSave } from '../save-queue'
 import {
   AddSignerForm,
   assignmentErrors,
@@ -90,7 +93,9 @@ function refusedIssues(body: Record<string, unknown> | null): AnnualReportCompli
  * person at the screen is the whole board, they sign at once.
  *
  * After sending: who has signed and who has not, with Påminn and a new link
- * (SigningRequestCard), and what comes next. Paper signing, signatures made
+ * (SigningRequestCard), and what comes next. A change made after the lock
+ * reaches the document through "Lås ny version", the one-page view's lock:
+ * the board then signs the new version. Paper signing, signatures made
  * another way and the revisor's påteckning are recorded on the one-page view.
  * No version numbers or codes on screen: the version is what was sent.
  */
@@ -105,7 +110,8 @@ export function SignaturesStep() {
   const router = useRouter()
   const { toast } = useToast()
   const { formatDateLong } = useFormat()
-  const { periodId, compliance, issues, states, lockingVersion, canWrite, lockedTitle, goTo, reload } = useAnnualReportFlow()
+  const { periodId, compliance, issues, states, lockingVersion, canWrite, lockedTitle, goTo, reload, readFailed } =
+    useAnnualReportFlow()
   const base = `/api/bookkeeping/fiscal-periods/${periodId}/arsredovisning`
   const availability = useSigningAvailability()
   const bankId = availability.arsredovisning
@@ -117,7 +123,9 @@ export function SignaturesStep() {
   const [members, setMembers] = React.useState<CompanyMemberOption[]>([])
   const [assignments, setAssignments] = React.useState<Record<string, SignerAssignment>>({})
   const [addOpen, setAddOpen] = React.useState(false)
-  const [busy, setBusy] = React.useState<'add' | 'board' | 'send' | 'remove' | null>(null)
+  const [busy, setBusy] = React.useState<'add' | 'board' | 'send' | 'remove' | 'relock' | null>(null)
+  // The version "Lås ny version" was asked for: its confirm closes when another version is the one locked.
+  const [relockFor, setRelockFor] = React.useState<string | null>(null)
   const [tried, setTried] = React.useState(false)
   const [refusal, setRefusal] = React.useState<AnnualReportComplianceIssue[]>([])
   const [sendError, setSendError] = React.useState<unknown>(null)
@@ -125,12 +133,22 @@ export function SignaturesStep() {
   const [signingReload, setSigningReload] = React.useState(0)
   const requests = useVersionSigningRequests(lockingVersion?.id ?? null, signingReload)
 
+  // The slots on screen. A roster read carries each person's choice (who signs, by mail or here)
+  // from them: a lock that copies the roster gives every slot a new id.
+  const shownSlots = React.useRef<readonly SignatureRequest[]>([])
+  const showRoster = React.useCallback((roster: SignatureRequest[]) => {
+    const before = shownSlots.current
+    shownSlots.current = roster
+    setSlots(roster)
+    setAssignments((current) => carryAssignments(before, roster, current))
+  }, [])
+
   React.useEffect(() => {
     let cancelled = false
     readRoster(base).then(
       (roster) => {
         if (cancelled) return
-        setSlots(roster)
+        showRoster(roster)
         setSlotsFailed(false)
       },
       () => {
@@ -140,7 +158,7 @@ export function SignaturesStep() {
     return () => {
       cancelled = true
     }
-  }, [base, rosterKey])
+  }, [base, rosterKey, showRoster])
 
   // The board members and VD in Bolaget's register who are not on the roster yet (none outside Bolaget).
   const locked = lockingVersion !== null
@@ -184,7 +202,22 @@ export function SignaturesStep() {
     setSigningReload((n) => n + 1)
   }
 
+  /**
+   * After a roster change, the roster and the report are read again before
+   * the buttons open: Skicka sends the roster on screen, and reads from the
+   * report its confirmation, which the change withdrew.
+   */
+  const readAfterRosterChange = async () => {
+    setRosterKey((n) => n + 1) // Bolaget's candidates are counted again too
+    const [fresh] = await Promise.all([
+      readRoster(base).catch(() => null), // Safe to ignore: the step's own roster read runs as well
+      reload(),
+    ])
+    if (fresh) showRoster(fresh)
+  }
+
   const addSigner = async ({ role, name }: { role: string; name: string }): Promise<boolean> => {
+    if (busy !== null) return false // the form stays open with the name; another change is on its way
     setBusy('add')
     try {
       const response = await fetch(`${base}/signatures`, {
@@ -197,8 +230,7 @@ export function SignaturesStep() {
         toast({ title: t('signatures.add_failed'), description: getErrorMessage(body, { locale }), variant: 'destructive' })
         return false
       }
-      setRosterKey((n) => n + 1)
-      void reload()
+      await readAfterRosterChange()
       return true
     } finally {
       setBusy(null)
@@ -216,8 +248,7 @@ export function SignaturesStep() {
       }
       const data = body?.data as { added?: unknown[] } | undefined
       toast({ title: tBoard('roster_added', { count: Array.isArray(data?.added) ? data.added.length : 0 }) })
-      setRosterKey((n) => n + 1)
-      void reload()
+      await readAfterRosterChange()
     } finally {
       setBusy(null)
     }
@@ -232,8 +263,7 @@ export function SignaturesStep() {
         toast({ title: tStudio('signer_remove_error'), description: getErrorMessage(body, { locale }), variant: 'destructive' })
         return
       }
-      setRosterKey((n) => n + 1)
-      void reload()
+      await readAfterRosterChange()
     } finally {
       setBusy(null)
     }
@@ -243,24 +273,30 @@ export function SignaturesStep() {
    * Start the BankID signing of a locked version for its pending board
    * slots, as the one-page view's BankID panel does: an expired request that
    * still blocks is cancelled first. True when the person at the screen is
-   * the whole board and was taken to sign.
+   * the whole board and was taken to sign. `shown` is the roster the choices
+   * were made on: a lock that copied it gave the slots new ids, and each
+   * person keeps the choice made for them.
    */
-  const requestSigning = async (versionId: string): Promise<boolean> => {
+  const requestSigning = async (versionId: string, shown: readonly SignatureRequest[] = []): Promise<boolean> => {
     const roster = await readRoster(base)
-    setSlots(roster)
+    showRoster(roster)
     const pending = roster.filter(
       (slot) => slot.annual_report_version_id === versionId && slot.status === 'pending' && !isAuditorRole(slot.role),
     )
     if (pending.length === 0) return false
+    // showRoster carries the choices on screen too; the request is built from them now.
+    const chosen = carryAssignments(shown, pending, assignments)
+    const choiceOf = (slotId: string) => chosen[slotId] ?? NO_ASSIGNMENT
+    const minePick = (slotId: string) => me !== null && choiceOf(slotId).userId === me.user_id
     const existing = await listSigningRequests({ annualReportVersionId: versionId }).catch(() => [])
     for (const expired of expiredBlockingRequests(existing)) {
       await cancelSigningRequest(expired.signing_request_id).catch(() => undefined) // still open: the request below then says why
     }
-    const together = oneSitting(pending)
+    const together = me !== null && pending.every((slot) => minePick(slot.id))
     const result = await requestArsredovisningSigning(periodId, versionId, {
       signers: pending.map((slot) => {
-        const assignment = assignmentOf(slot.id)
-        const mine = isMine(slot.id)
+        const assignment = choiceOf(slot.id)
+        const mine = minePick(slot.id)
         return {
           signatureId: slot.id,
           email: mine ? null : assignment.email.trim() || null,
@@ -272,7 +308,7 @@ export function SignaturesStep() {
       expiresInDays: SIGNING_DEFAULT_TTL_DAYS,
       sendEmail: !together,
     })
-    const mySlot = pending.find((slot) => isMine(slot.id))
+    const mySlot = pending.find((slot) => minePick(slot.id))
     const mine = mySlot ? createdSignerForSlot(pending, result.signers, mySlot.id) : null
     if (together && mine) {
       router.push(`/signering/${mine.signer_id}`)
@@ -285,7 +321,8 @@ export function SignaturesStep() {
 
   // ── Before sending: the roster, then one button ───────────────────
 
-  const roster = (slots ?? []).filter((slot) => slot.annual_report_version_id === null && slot.status === 'pending')
+  // The unbound slots, or after a year reopened the version's roster a lock copies (roster.ts).
+  const roster = rosterToLock(slots ?? [])
   const rosterBoard = roster.filter((slot) => !isAuditorRole(slot.role))
   const rosterErrors = assignmentErrors(
     rosterBoard.map((slot) => slot.id),
@@ -295,14 +332,39 @@ export function SignaturesStep() {
   const unsettledSteps = states.filter((state) => isApprovableStepKey(state.key) && !flowStepSettled(state))
   const readyToSend = contentApproved(states) && rosterBoard.length > 0
 
+  /**
+   * Lock a version of what is stored now: the finalize the one-page view's
+   * "Lås version" sends, where the signing-stage checks run. Saves from the
+   * other steps still on their way land first, so the lock holds them. A
+   * refused lock lists what stopped it.
+   */
+  const lockVersion = async (): Promise<AnnualReportVersionSummary> => {
+    await Promise.all([
+      enqueueFlowSave(periodId, 'narrative', async () => undefined),
+      enqueueFlowSave(periodId, 'compliance', async () => undefined),
+    ])
+    const response = await fetch(`${base}/versions`, {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ action: 'finalize' }),
+    })
+    const body = await readJson(response)
+    if (!response.ok) {
+      setRefusal(refusedIssues(body))
+      throw body ?? new Error(String(response.status))
+    }
+    return body?.data as AnnualReportVersionSummary
+  }
+
   const send = async () => {
     setTried(true)
-    if (!canWrite || !readyToSend || !formValid || busy) return
+    if (!canWrite || !readyToSend || !formValid || busy || readFailed) return
     setBusy('send')
     setRefusal([])
     setSendError(null)
     setCreated(null)
     let navigated = false
+    const shown = roster
     try {
       // The roster on screen is the one confirmed: the one-page view's "Bekräfta", recorded by this click.
       if (!compliance.profile.signer_roster_confirmed_at) {
@@ -313,31 +375,23 @@ export function SignaturesStep() {
         })
         if (!response.ok) throw (await readJson(response)) ?? new Error(String(response.status))
       }
-      const response = await fetch(`${base}/versions`, {
-        method: 'POST',
-        headers: JSON_HEADERS,
-        body: JSON.stringify({ action: 'finalize' }),
-      })
-      const body = await readJson(response)
-      if (!response.ok) {
-        setRefusal(refusedIssues(body))
-        throw body ?? new Error(String(response.status))
-      }
-      const version = body?.data as AnnualReportVersionSummary
-      if (bankId) navigated = await requestSigning(version.id)
+      const version = await lockVersion()
+      if (bankId) navigated = await requestSigning(version.id, shown)
       else toast({ title: tStudio('version_locked') })
     } catch (error) {
       setSendError(signingErrorBody(error) ?? error)
     } finally {
+      // Skicka opens again only once the step shows the locked version (a page left to sign reads nothing).
+      if (!navigated) {
+        refreshSigning()
+        await reload()
+      }
       setBusy(null)
     }
-    if (navigated) return
-    refreshSigning()
-    await reload()
   }
 
   const resend = async (versionId: string) => {
-    if (!canWrite || busy) return
+    if (!canWrite || busy || readFailed) return
     setBusy('send')
     setSendError(null)
     setCreated(null)
@@ -352,11 +406,35 @@ export function SignaturesStep() {
     if (!navigated) refreshSigning()
   }
 
+  /** Issues that stop a lock, each with the step that answers it. */
+  const issueLines = (list: readonly AnnualReportComplianceIssue[]) =>
+    list.map((issue, i) => {
+      const step = flowStepForIssue(issue)
+      return (
+        <AttnLine key={`${issue.code}-${i}`} action={{ label: t(`steps.${step}`), onClick: () => goTo(step) }}>
+          {issue.message}
+        </AttnLine>
+      )
+    })
+  const refusalList =
+    refusal.length > 0 ? (
+      <div className="space-y-2">
+        <div className="text-xs font-medium text-strong">{t('signatures.refused')}</div>
+        {issueLines(refusal)}
+      </div>
+    ) : null
+
   const paperHref = `${onePageHref(periodId)}#${annualReportStepAnchor('signatures')}`
   const questions = issues.signatures.questions.filter((issue) => !ANSWERED_HERE.has(issue.code))
   const failureLine =
     sendError != null && refusal.length === 0 ? (
       <AttnLine>{getErrorMessage(sendError, { locale, fallback: t('signatures.send_failed') })}</AttnLine>
+    ) : null
+  // The newest read of the report failed: the step may show an older state than the stored one
+  // (a version locked a moment ago), so sending and locking wait for a read.
+  const readLine =
+    readFailed && canWrite ? (
+      <AttnLine action={{ label: tCommon('retry'), onClick: () => void reload() }}>{t('load_error')}</AttnLine>
     ) : null
 
   const footer = (allSigned: boolean) => (
@@ -383,6 +461,7 @@ export function SignaturesStep() {
         <FlowStepHead step="signatures" lead={t('signatures.lead')} />
         <FlowStepIssues issues={issues.signatures.deviations} />
         <FlowStepQuestions step="signatures" issues={questions} />
+        {readLine}
 
         <FlowSection
           title={t('signatures.roster_title')}
@@ -426,7 +505,7 @@ export function SignaturesStep() {
                         onChange={(next) => assign(slot.id, next)}
                       />
                     ) : null}
-                    {canWrite ? (
+                    {canWrite && slot.annual_report_version_id === null && slot.status === 'pending' ? (
                       <Button
                         variant="ghost"
                         size="icon-toolbar"
@@ -466,7 +545,7 @@ export function SignaturesStep() {
               className="shrink-0"
               onClick={() => void send()}
               loading={busy === 'send'}
-              disabled={!canWrite || !availability.known || !readyToSend || busy !== null || (tried && !formValid)}
+              disabled={!canWrite || !availability.known || !readyToSend || busy !== null || readFailed || (tried && !formValid)}
               title={!canWrite ? lockedTitle : undefined}
             >
               {busy !== 'send' ? (
@@ -495,19 +574,7 @@ export function SignaturesStep() {
             <div className="text-xs leading-[18px] text-muted-foreground">{t('signatures.wait_roster')}</div>
           ) : null}
           {tried && !formValid ? <AttnLine>{t('signatures.form_invalid')}</AttnLine> : null}
-          {refusal.length > 0 ? (
-            <div className="space-y-2">
-              <div className="text-xs font-medium text-strong">{t('signatures.refused')}</div>
-              {refusal.map((issue, i) => {
-                const step = flowStepForIssue(issue)
-                return (
-                  <AttnLine key={`${issue.code}-${i}`} action={{ label: t(`steps.${step}`), onClick: () => goTo(step) }}>
-                    {issue.message}
-                  </AttnLine>
-                )
-              })}
-            </div>
-          ) : null}
+          {refusalList}
           {failureLine}
         </div>
 
@@ -558,11 +625,57 @@ export function SignaturesStep() {
   const total = board.length
   const fraction = total > 0 ? Math.min(1, (allSigned ? total : signedCount) / total) : allSigned ? 1 : 0
 
+  // A change made after the lock reaches the document only in a new locked
+  // version: offered, as on the one-page view, until the version is filed,
+  // and held back by the same blocking errors as its "Lås version".
+  const relockable = lockingVersion.status === 'ready_for_signature' || lockingVersion.status === 'signed'
+  const blocking = compliance.validation.issues.filter((issue) => issue.severity === 'error')
+  // Someone added after the lock (on the one-page view or by an agent): a lock now binds only the
+  // people added (#4676), so the new version is locked where that roster shows, not here.
+  const addedAfterLock = (slots ?? []).some((slot) => slot.annual_report_version_id === null && slot.status === 'pending')
+  const relockHeld = !canWrite || busy !== null || blocking.length > 0 || addedAfterLock || readFailed
+  const relock = async () => {
+    if (!relockable || relockHeld) return
+    setBusy('relock')
+    setRefusal([])
+    setSendError(null)
+    setCreated(null)
+    // Nothing is added to the roster first: with no unbound slot the lock copies this version's roster.
+    let relocked = false
+    try {
+      const version = await lockVersion()
+      relocked = true
+      // Content that a version was locked with before gives that version back: nothing new goes out.
+      const isNew = version.id !== lockingVersion.id && version.status === 'ready_for_signature'
+      toast({ title: isNew ? tStudio('version_locked') : t('signatures.relock_same') })
+      // The new version and its roster are read together; the copied slots
+      // take each person's choice from the slots on screen (showRoster).
+      const [fresh] = await Promise.all([
+        readRoster(base).catch(() => null), // Safe to ignore: the step's own roster read runs again below
+        reload(),
+      ])
+      if (fresh) showRoster(fresh)
+      else setRosterKey((n) => n + 1)
+    } catch (error) {
+      toast({
+        title: tStudio('lock_error'),
+        description: getErrorMessage(error, { locale }),
+        variant: 'destructive',
+      })
+    } finally {
+      // A refused lock leaves the year as it was; an answer lost on the way may not have.
+      if (!relocked) await reload()
+      refreshSigning()
+      setBusy(null)
+    }
+  }
+
   return (
     <div className="space-y-6">
       <FlowStepHead step="signatures" lead={t('signatures.lead')} />
       <FlowStepIssues issues={issues.signatures.deviations} />
       <FlowStepQuestions step="signatures" issues={questions} />
+      {readLine}
 
       <FlowSection title={t('signatures.roster_title')}>
         {allSigned ? (
@@ -691,7 +804,7 @@ export function SignaturesStep() {
                   if (resendValid) void resend(lockingVersion.id)
                 }}
                 loading={busy === 'send'}
-                disabled={!canWrite || busy !== null}
+                disabled={!canWrite || busy !== null || readFailed}
                 title={!canWrite ? lockedTitle : undefined}
               >
                 {busy !== 'send' ? <PaperAirplaneIcon className="h-3.5 w-3.5" aria-hidden="true" /> : null}
@@ -712,6 +825,48 @@ export function SignaturesStep() {
           </div>
         ) : null}
       </FlowSection>
+
+      {relockable ? (
+        <FlowSection title={t('signatures.relock_title')}>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <p className="min-w-0 flex-1 text-xs leading-[18px] text-pretty text-muted-foreground">
+              {t('signatures.relock_body')}
+            </p>
+            <Button
+              variant="outline"
+              size="toolbar"
+              className="shrink-0"
+              onClick={() => setRelockFor(lockingVersion.id)}
+              loading={busy === 'relock'}
+              disabled={relockHeld}
+              title={!canWrite ? lockedTitle : undefined}
+            >
+              {busy !== 'relock' ? <LockClosedIcon className="h-3.5 w-3.5" aria-hidden="true" /> : null}
+              {t('signatures.relock')}
+            </Button>
+          </div>
+          {canWrite && addedAfterLock ? (
+            <AttnLine action={{ label: t('signatures.open_one_page'), href: paperHref }}>
+              {t('signatures.relock_roster_changed')}
+            </AttnLine>
+          ) : canWrite && blocking.length > 0 ? (
+            <div className="space-y-2">
+              <div className="text-xs font-medium text-strong">{t('signatures.relock_blocked')}</div>
+              {issueLines(blocking)}
+            </div>
+          ) : null}
+          {refusalList}
+        </FlowSection>
+      ) : null}
+
+      <ConfirmDialog
+        open={relockable && relockFor === lockingVersion.id}
+        onOpenChange={(open) => setRelockFor(open ? lockingVersion.id : null)}
+        title={t('signatures.relock_confirm_title')}
+        description={t('signatures.relock_confirm_body')}
+        confirmLabel={t('signatures.relock')}
+        onConfirm={relock}
+      />
 
       {footer(allSigned)}
     </div>

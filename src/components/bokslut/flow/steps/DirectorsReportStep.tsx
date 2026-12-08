@@ -1,5 +1,6 @@
 'use client'
 
+import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { PlusIcon } from '@/components/icons'
 import { AttnLine } from '@/components/ui/attn-line'
@@ -8,10 +9,11 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import {
   DIRECTORS_REPORT_TEXT_CODES,
+  DIRECTORS_REPORT_TEXT_MAX_LENGTH,
   importantEventSuggestions,
   isDirectorsReportTextCode,
   openK3ManagementReportQuestions,
-  withImportantEvent,
+  withImportantEventWithin,
 } from '@/lib/bokslut/arsredovisning/flow/directors-report-text'
 import { requiredQuestions } from '@/lib/bokslut/arsredovisning/flow/issues'
 import { DirectorsReportMust, EquityTable, OverviewTable } from '../directors-report-parts'
@@ -44,6 +46,8 @@ export function DirectorsReportStep() {
   // The switch shows the last pick until the report reads it; a refused one shows what is stored.
   const { picked, pick, undo } = usePickedAnswers<'tkr', boolean>()
   const thousands = picked.tkr ?? fb.flerarsoversikt_tkr ?? false
+  // The events text a suggestion did not fit into: said under the suggestions until the text changes.
+  const [noRoomIn, setNoRoomIn] = useState<string | null>(null)
 
   const required = new Set(requiredQuestions(issues.directors_report).map((issue) => issue.code))
   const missing = (code: string) => tried.has('directors_report') && required.has(code)
@@ -71,7 +75,8 @@ export function DirectorsReportStep() {
         disabled={!editable}
         title={lockTitle}
         rows={rows}
-        maxLength={4000}
+        maxLength={DIRECTORS_REPORT_TEXT_MAX_LENGTH}
+        aria-required="true"
         className="min-h-0"
         data-ph-mask=""
       />
@@ -122,12 +127,22 @@ export function DirectorsReportStep() {
                   key={suggestion}
                   variant="outline"
                   size="toolbar"
-                  onClick={() => events.setValue(withImportantEvent(events.value, suggestion))}
+                  onClick={() => {
+                    // Past the limit the save would be refused: the text stays as it is and the step says why.
+                    const next = withImportantEventWithin(events.value, suggestion)
+                    if (next === null) setNoRoomIn(events.value)
+                    else events.setValue(next)
+                  }}
                 >
                   <PlusIcon className="h-3 w-3" aria-hidden="true" />
                   {t(`suggestions.${suggestion}`)}
                 </Button>
               ))}
+            </div>
+          ) : null}
+          {editable && noRoomIn === events.value ? (
+            <div role="status" className="text-xs font-medium text-attn">
+              {t('suggestion_too_long', { max: DIRECTORS_REPORT_TEXT_MAX_LENGTH })}
             </div>
           ) : null}
         </div>

@@ -71,8 +71,18 @@ export interface AnnualReportFlowContextValue {
    */
   approveAndContinue: (step: ApprovableStepKey) => Promise<boolean>
   markTried: (step: AnnualReportFlowStepKey) => void
-  /** Read the report, its checks, the versions, the approvals and the tax again (after a save). */
-  reload: () => Promise<void>
+  /**
+   * Read the report, its checks, the versions, the approvals and the tax
+   * again (after a save). True once the page shows a report read after the
+   * call began; false when the read failed (readFailed then holds).
+   */
+  reload: () => Promise<boolean>
+  /**
+   * The newest read of the report failed: the page may show an older report
+   * than the one stored (a save landed, its read did not), so no step is
+   * approved until a read is in. FlowFooter holds Godkänn and offers the read.
+   */
+  readFailed: boolean
   openPreview: () => void
 }
 

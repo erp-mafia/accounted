@@ -18,12 +18,14 @@ import {
  */
 
 async function ownsPeriod(supabase: SupabaseClient, companyId: string, fiscalPeriodId: string): Promise<boolean> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('fiscal_periods')
     .select('id')
     .eq('id', fiscalPeriodId)
     .eq('company_id', companyId)
     .maybeSingle()
+  // A read that failed says nothing about the period: thrown, it answers 500, not 404.
+  if (error) throw error
   return Boolean(data)
 }
 

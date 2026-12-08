@@ -81,7 +81,7 @@ function sameAmount(a: string, b: string): boolean {
  */
 export function NotesStep() {
   const t = useTranslations('annualReportFlow.notes')
-  const { report, issues, tried, canWrite, lockedTitle, lockingVersion, reload } = useAnnualReportFlow()
+  const { report, issues, tried, canWrite, lockedTitle, lockingVersion, reload, readFailed } = useAnnualReportFlow()
   const { save, saveNoteText, saving } = useNarrativeSave()
   const answers = notesAnswers(report)
   // The answer last picked here, until the report reads the same: a Ja still
@@ -203,13 +203,20 @@ export function NotesStep() {
   // the text edited here leaves them out (ownNoteText).
   const paragraphs = principleParagraphs(report.k3_disclosures)
 
+  // The editor closes once the text it held when the button was clicked is
+  // saved. Text typed while the save ran stays open, for Klar to save. While
+  // the newest read failed, the report may hold an older text than the one
+  // stored, so the editor neither opens on it nor compares with it: it waits
+  // for a read, as Godkänn does.
+  const closeIfUnchanged = (key: string, sent: string) =>
+    setEditingNote((current) => (current?.key === key && current.text === sent ? null : current))
   const finishNoteText = async (key: string, own: OwnNoteText, text: string) => {
     const next = text.trim() && text !== own.generated ? text : null
     // Nothing changed: nothing is saved (the generated text is never stored as an own one).
-    if (next === (own.own ? own.text : null) || (await saveNoteText(key, next))) setEditingNote(null)
+    if (next === (own.own ? own.text : null) || (await saveNoteText(key, next))) closeIfUnchanged(key, text)
   }
-  const resetNoteText = async (key: string) => {
-    if (await saveNoteText(key, null)) setEditingNote(null)
+  const resetNoteText = async (key: string, text: string) => {
+    if (await saveNoteText(key, null)) closeIfUnchanged(key, text)
   }
 
   const yesNo = (key: NotesQuestionKey, onChange: (value: boolean) => void) => (
@@ -470,11 +477,11 @@ export function NotesStep() {
                   />
                   {note.body !== own.text ? <p className={FIELD_NOTE}>{t('own_text.paragraphs_after')}</p> : null}
                   <div className="flex items-center gap-2">
-                    <Button size="toolbar" onClick={() => void finishNoteText(key, own, editing.text)} disabled={saving}>
+                    <Button size="toolbar" onClick={() => void finishNoteText(key, own, editing.text)} disabled={saving || readFailed}>
                       {t('own_text.done')}
                     </Button>
                     {own.own ? (
-                      <Button size="toolbar" variant="ghost" onClick={() => void resetNoteText(key)} disabled={saving}>
+                      <Button size="toolbar" variant="ghost" onClick={() => void resetNoteText(key, editing.text)} disabled={saving || readFailed}>
                         {t('own_text.reset')}
                       </Button>
                     ) : null}
@@ -492,7 +499,8 @@ export function NotesStep() {
                     <button
                       type="button"
                       onClick={() => setEditingNote({ key, text: own.text })}
-                      className="text-xs font-medium text-foreground hover:underline"
+                      disabled={readFailed}
+                      className="text-xs font-medium text-foreground hover:underline disabled:pointer-events-none disabled:opacity-40"
                     >
                       {t('own_text.edit')}
                     </button>
@@ -525,6 +533,9 @@ export function NotesStep() {
             equityYear={report.equity_specification?.current ?? null}
             equityOverrides={report.disclosures.equity_movement_overrides ?? {}}
             equityStatementSeparate={report.disclosures.equity_statement_separate ?? false}
+            // The refresh joins the shell's reads (read-order.ts): a text save's read
+            // that started before it and comes back after it is not shown, so the K3
+            // answers on screen never go back to the ones from before this save.
             onSaved={() => void reload()}
             onDirtyChange={setK3Dirty}
           />
