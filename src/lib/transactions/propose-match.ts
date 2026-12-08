@@ -1,5 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { MATCH_DATE_RANGE_DAYS, runReconciliation } from '@/lib/reconciliation/bank-reconciliation'
+import { createLogger } from '@/lib/logger'
+
+const log = createLogger('transactions/propose-match')
 
 function addDays(iso: string, days: number): string {
   const d = new Date(`${iso}T00:00:00Z`)
@@ -53,7 +56,9 @@ export async function proposeMatchForRow(
       .is('journal_entry_id', null).is('potential_journal_entry_id', null).eq('is_ignored', false)
       .select('id')
     return written && written.length > 0 ? match.glLine.journal_entry_id : null
-  } catch {
+  } catch (error) {
+    // A suggestion only: the restored row stays open and the next sweep proposes again.
+    log.warn('Match proposal for a restored bank row failed', { transactionId, error })
     return null
   }
 }
