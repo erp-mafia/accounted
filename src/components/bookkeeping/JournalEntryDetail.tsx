@@ -1,7 +1,7 @@
 'use client'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useRef } from 'react'
 import useSWR, { unstable_serialize, useSWRConfig } from 'swr'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
@@ -242,7 +242,13 @@ export default function JournalEntryDetail({ id, initialCompanyId, initialData }
   const dimensionsEnabled = settings?.dimensions_enabled === true
   const [retagLine, setRetagLine] = useState<RetagLine | null>(null)
   const [accrualPrefill, setAccrualPrefill] = useState<ManualAccrualPrefill | null>(null)
-  const retagLog = detail?.retag_log ?? []
+  // A failed log read (null) keeps the log this voucher last showed, marked with a retry; only a
+  // successful empty read clears it.
+  const lastRetagLog = useRef<{ key: string; log: NonNullable<JournalEntryDetailRead['retag_log']> } | null>(null)
+  const retagKey = `${company?.id ?? ''}:${id}`
+  if (detail?.retag_log) lastRetagLog.current = { key: retagKey, log: detail.retag_log }
+  const retagLogUnavailable = detail != null && detail.retag_log === null
+  const retagLog = detail?.retag_log ?? (lastRetagLog.current?.key === retagKey ? lastRetagLog.current.log : [])
   const fetchData = useCallback(async () => {
     try {
       await mutateDetail()
@@ -329,7 +335,9 @@ export default function JournalEntryDetail({ id, initialCompanyId, initialData }
   const handleDelete = useCallback(async () => {
     setIsDeleting(true)
     try {
-      const res = await fetch(`/api/bookkeeping/journal-entries/${id}`, { method: 'DELETE' })
+      // The status the confirm was shown for: the server refuses when the voucher has moved on.
+      const expected = entry?.status ? `?expected_status=${encodeURIComponent(entry.status)}` : ''
+      const res = await fetch(`/api/bookkeeping/journal-entries/${id}${expected}`, { method: 'DELETE' })
       const result = await res.json()
       if (res.ok) {
         const wasDraft = result.data?.was_draft === true
@@ -343,6 +351,7 @@ export default function JournalEntryDetail({ id, initialCompanyId, initialData }
       } else {
         toast({ title: t('toast_delete_failed'), description: getErrorMessage(result, { context: 'journal_entry' }), variant: 'destructive' })
         setShowDeleteConfirm(false)
+        if (result?.error?.code === 'JOURNAL_ENTRY_STATUS_CHANGED') void fetchData()
       }
     } catch {
       toast({ title: t('toast_delete_failed_generic'), variant: 'destructive' })
@@ -350,7 +359,7 @@ export default function JournalEntryDetail({ id, initialCompanyId, initialData }
     } finally {
       setIsDeleting(false)
     }
-  }, [id, router, toast, t, listHref])
+  }, [id, entry?.status, router, toast, t, listHref, fetchData])
 
   // The verifikation as a PDF (rows, sums, underlag by name, rättelser). The
   // server names the file; a refusal comes back as a toast, never as a saved
@@ -1223,8 +1232,9 @@ export default function JournalEntryDetail({ id, initialCompanyId, initialData }
                 before/after trail. Stays Swedish (voucher detail surface). Each
                 side shows the dimension's registry name and the code as logged:
                 codes are what the trail recorded, names can change later. */}
-            {dimensionsEnabled && retagLog.length > 0 && (
+            {dimensionsEnabled && (retagLog.length > 0 || retagLogUnavailable) && (
               <DetailSection kicker="Ändringshistorik för dimensioner">
+                {retagLogUnavailable && <LoadError title={t('retag_log_unavailable')} onRetry={() => void mutateDetail()} />}
                 <ul className="divide-y divide-border text-sm">
                   {retagLog.map((row) => {
                     const lineForRow = lines.find((l) => l.id === row.line_id)

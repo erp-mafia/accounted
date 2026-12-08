@@ -94,7 +94,7 @@ describe('journal entry detail read', () => {
     db.enqueue({ data: null, error: { message: 'unavailable' } })
     const { status, body } = await parseJsonResponse<{ data: Record<string, unknown> }>(await get())
     expect(status).toBe(200)
-    expect(body.data).toMatchObject({ entry, references: null, retag_log: [], rattelse_log: [], period_status: null })
+    expect(body.data).toMatchObject({ entry, references: null, retag_log: null, rattelse_log: [], period_status: null })
   })
 })
 

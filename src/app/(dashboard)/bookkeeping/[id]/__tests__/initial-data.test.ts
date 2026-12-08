@@ -33,7 +33,10 @@ describe('request-local initial voucher data', () => {
   })
   it('uses the same company-scoped reader as API refreshes', async () => {
     expect(await getInitialJournalEntryDetail(id)).toEqual({ companyId: 'company-1', data })
-    expect(mocks.detail).toHaveBeenCalledWith({ supabase, companyId: 'company-1', userId: 'user-1', log: expect.any(Object) }, id)
+    expect(mocks.detail).toHaveBeenCalledWith(
+      { supabase, companyId: 'company-1', userId: 'user-1', log: expect.any(Object) }, id,
+      { filedVatPeriodsOfDates: expect.any(Function) },
+    )
     expect(mocks.detail).toHaveBeenCalledTimes(1)
   })
   it('retains the existing client recovery path for a missing or foreign voucher', async () => {

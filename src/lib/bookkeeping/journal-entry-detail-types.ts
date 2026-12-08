@@ -46,9 +46,10 @@ export type JournalEntryDetailRead = {
   spend_item_delete_block?: import('@/lib/core/bookkeeping/voucher-delete-guard').SpendItemDeleteBlock | null
   references: UnderlagReference[] | null
   rattelse_log: RattelseLogRow[]
+  /** null: the read failed (unknown history), never the same as an empty log. */
   retag_log: {
     id: string; line_id: string; old_dimensions: Record<string, string>
     new_dimensions: Record<string, string>; reason: string; created_at: string
-  }[]
+  }[] | null
   period_status: PeriodStatus | null
 }
