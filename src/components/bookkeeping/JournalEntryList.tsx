@@ -113,6 +113,7 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import { ContextPicker } from '@/components/common/ContextPicker'
 import { UnderlagHoverPreview } from '@/components/documents/UnderlagHoverPreview'
 import { refreshVoucherSeriesLine } from '@/components/bookkeeping/use-voucher-series-line'
+import { fetchDraftVoucherPreview } from '@/lib/bookkeeping/draft-voucher-preview'
 import { useAttribution } from '@/lib/attribution/use-attribution'
 import {
   VOUCHER_WHO_FILTERS,
@@ -882,17 +883,15 @@ export default function JournalEntryList({
     if (mode === 'drafts') setShowMissingOnly(false)
   }
 
-  // Open the confirm dialog and fetch the predicted voucher number. The
-  // prediction is indicative (numbers are assigned atomically at commit,
-  // and a draft in another period/series may land elsewhere); the success
-  // toast always shows the real one.
+  // Open the confirm dialog and fetch the predicted voucher number, in the
+  // draft's own period and series. The prediction is indicative (numbers are
+  // assigned atomically at commit); the success toast always shows the real one.
   const openCommitConfirm = (entry: JournalEntry) => {
     setCommitTarget(entry)
     setCommitVoucherPreview(null)
-    fetch('/api/bookkeeping/voucher-sequences/next')
-      .then((r) => r.json())
-      .then(({ data }) => {
-        if (data?.next != null) setCommitVoucherPreview(`${data.series}${data.next}`)
+    fetchDraftVoucherPreview(entry)
+      .then((voucher) => {
+        if (voucher) setCommitVoucherPreview(voucher)
       })
       .catch(() => {})
   }
