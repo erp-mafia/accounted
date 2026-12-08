@@ -50,6 +50,8 @@ export interface RowProposal {
   why: string
   /** The person set it in the review (lib/transactions/review-choice.ts): theirs, not a recommendation. */
   own?: boolean
+  /** The row's button books it on the click (direct booking allows it); otherwise the click opens the review. */
+  direct?: boolean
 }
 
 // True when the AI tier is active: gates user-facing strings that promise
@@ -301,7 +303,11 @@ export default function TransactionInboxCard({
     else if (onOpenBookingScreen) onOpenBookingScreen(transaction)
     else onOpenCategoryDialog(transaction, anchor)
   }
-  const primaryLabel = matchLabel ?? salaryRunLabel ?? 'Bokför'
+  // A bare "Bokför" only where the click books; a click that opens the
+  // review or the booking screen says so, so nobody fears it. The row says
+  // the short "Granska" while the table is too narrow for the whole label.
+  const opensReview = !matchLabel && !salaryRunLabel && !proposal?.direct
+  const primaryLabel = matchLabel ?? salaryRunLabel ?? (proposal?.direct ? t('book') : t('review_and_book'))
 
   // Manual invoice-match affordance. Hidden once an auto-detected match is
   // already shown as the primary button: having both makes the row noisy.
@@ -572,7 +578,14 @@ export default function TransactionInboxCard({
               title={lockedTitle}
               loading={isProcessing}
             >
-              {primaryLabel}
+              {opensReview ? (
+                <>
+                  <span className="@2xl:hidden">{t('review')}</span>
+                  <span className="hidden @2xl:inline">{primaryLabel}</span>
+                </>
+              ) : (
+                primaryLabel
+              )}
             </Button>
             {/* The ⋯ menu hides on a phone (below sm): a tap on the row
                 opens the drawer, which lists the same actions. */}

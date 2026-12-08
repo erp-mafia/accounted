@@ -817,6 +817,10 @@ export default function SupplierInvoicesPage() {
         </PageHeaderBelow>
       )}
 
+      {/* The list holds supplier invoices only. Someone who looks here for a
+          card purchase or an expense is told where those start. */}
+      <p className="max-w-2xl text-[13px] text-muted-foreground">{t('where_receipts')}</p>
+
       <SelfBillingDraftsSection onIssued={() => void fetchInvoices()} />
 
       {/* Toolbar (V7 list toolbars): the view segments first, the remaining

@@ -285,6 +285,8 @@ function CounterpartsPage() {
           ) : undefined
         }
       />
+      {/* The register is read, not kept: say so where it opens, not only in the help. */}
+      <p className="max-w-2xl text-[13px] text-muted-foreground">{t('cp_nothing_to_do')}</p>
 
       {/* Toolbar: the period filter first, search at the right end (V7 list toolbars). */}
       <div className="flex flex-wrap items-center gap-2">
