@@ -15238,6 +15238,12 @@
     "history_kind_bank": "Bank files",
     "history_kind_register": "Registers",
     "wizard_steps_label": "Import steps",
+    "migration_restart": {
+      "open": "Starting over? Redo migration archives the company as it is, with everything booked in it, and gives you an empty copy to import into: no storno, and voucher numbers start again from 1. Available until {date}.",
+      "after_steps": "To start over without storno, with Redo migration, this comes first:",
+      "closed": "Starting over with Redo migration is not possible here:",
+      "not_owner": "To start over without storno, the company's owner can check whether Redo migration is available, under Settings → Company → Company details → Danger zone."
+    },
     "sie_append": {
       "title": "This fiscal year is already imported.",
       "title_vouchers_only": "The file holds only vouchers, and this fiscal year is already imported.",

@@ -23,6 +23,7 @@ import type { ImportPreview, ImportResult } from '@/lib/import/types'
 import { resolveNotices } from '@/lib/import/notices'
 import { skippedVouchersAdjusted } from '@/lib/import/skipped-vouchers'
 import { ImportNotices } from '@/components/import/ImportNotices'
+import { MigrationRestartOffer } from '@/components/import/MigrationRestartOffer'
 import type { TheaterModel } from '@/lib/import/theater-model'
 
 /** The lead of a skipped-voucher line: its count and kind, set apart. */
@@ -63,6 +64,7 @@ export default function ImportResultStep({
       title: t('sie_history_undo_confirm_title'),
       description: t('sie_job.undoConfirm'),
       confirmLabel: t('sie_history_undo_confirm_label'),
+      children: <MigrationRestartOffer />,
     })
     if (!ok) return
     await onUndo(result.importId)

@@ -12,6 +12,7 @@ import { formatDate, formatRowAmount } from '@/lib/utils'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import type { AccountMapping } from '@/lib/import/types'
 import type { SIEAppendPlan, SIEAppendVerdict } from '@/lib/import/sie-append'
+import { MigrationRestartOffer } from '@/components/import/MigrationRestartOffer'
 
 export type ExistingYearMode = 'block' | 'replace' | 'append'
 
@@ -107,7 +108,14 @@ export function SIEExistingYearChoice({
         </Select>
       </div>
 
-      {mode === 'replace' && <p className="text-xs text-muted-foreground">{t('replace_hint')}</p>}
+      {/* A replacement stornos the year's import; the clean restart is named
+          beside it, so redoing a test import is not done by storno alone. */}
+      {mode === 'replace' && (
+        <div className="space-y-3">
+          <p className="text-xs text-muted-foreground">{t('replace_hint')}</p>
+          <MigrationRestartOffer />
+        </div>
+      )}
 
       {mode === 'append' && loading && !plan && (
         <LateReveal className="space-y-2">

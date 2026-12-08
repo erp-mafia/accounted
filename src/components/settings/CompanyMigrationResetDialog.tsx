@@ -36,6 +36,38 @@ interface CompanyMigrationResetDialogProps {
 
 const branding = getBranding()
 
+/**
+ * The sentence for one blocker of Gör om migrering, the same in the dialog
+ * and wherever the restart is offered beside a replace or an undo
+ * (MigrationRestartOffer). windowEnds is the window's end, already formatted.
+ */
+export function migrationResetBlockerMessage(
+  t: ReturnType<typeof useTranslations<'settings_company'>>,
+  blocker: CompanyMigrationResetBlocker,
+  windowEnds: string,
+): string {
+  switch (blocker.code) {
+    case 'migration_window_expired':
+      return t('reset_blocker_window', { date: windowEnds })
+    case 'sandbox_company':
+      return t('reset_blocker_sandbox')
+    case 'locked_or_closed_periods':
+      return t('reset_blocker_periods', { count: blocker.count })
+    case 'authority_submission_detected':
+      return t('reset_blocker_filings', { count: blocker.count })
+    case 'live_bank_connections':
+      return t('reset_blocker_bank_connections', { count: blocker.count })
+    case 'imports_in_progress':
+      return t('reset_blocker_imports', { count: blocker.count })
+    case 'active_integrations_or_schedules':
+      return t('reset_blocker_automations', { count: blocker.count })
+    case 'background_work_in_progress':
+      return t('reset_blocker_background_work', { count: blocker.count })
+    default:
+      return t('reset_blocker_other')
+  }
+}
+
 export function CompanyMigrationResetDialog({
   companyId,
   companyName,
@@ -108,28 +140,7 @@ export function CompanyMigrationResetDialog({
   }
 
   function blockerMessage(blocker: CompanyMigrationResetBlocker): string {
-    switch (blocker.code) {
-      case 'migration_window_expired':
-        return t('reset_blocker_window', {
-          date: eligibility ? formatDateLong(eligibility.window_ends_at) : '',
-        })
-      case 'sandbox_company':
-        return t('reset_blocker_sandbox')
-      case 'locked_or_closed_periods':
-        return t('reset_blocker_periods', { count: blocker.count })
-      case 'authority_submission_detected':
-        return t('reset_blocker_filings', { count: blocker.count })
-      case 'live_bank_connections':
-        return t('reset_blocker_bank_connections', { count: blocker.count })
-      case 'imports_in_progress':
-        return t('reset_blocker_imports', { count: blocker.count })
-      case 'active_integrations_or_schedules':
-        return t('reset_blocker_automations', { count: blocker.count })
-      case 'background_work_in_progress':
-        return t('reset_blocker_background_work', { count: blocker.count })
-      default:
-        return t('reset_blocker_other')
-    }
+    return migrationResetBlockerMessage(t, blocker, eligibility ? formatDateLong(eligibility.window_ends_at) : '')
   }
 
   function countLabel(key: (typeof COMPANY_MIGRATION_RESET_COUNT_KEYS)[number]): string {

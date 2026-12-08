@@ -9,6 +9,7 @@ import { useOAuthPopup } from '@/lib/hooks/use-oauth-popup'
 import { useAccounts } from '@/lib/reference-data/hooks'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { useTranslations } from 'next-intl'
+import { MigrationRestartOffer } from '@/components/import/MigrationRestartOffer'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { Badge } from '@/components/ui/badge'
 import { Progress } from '@/components/ui/progress'
@@ -2050,6 +2051,9 @@ export function OptionsStep({
                 {importedYears.length > 0 && (
                   <p className="pt-1 text-xs text-muted-foreground">{t('ext_arcim_option_sie_replace_help')}</p>
                 )}
+                {/* A year imported again stornos its earlier import; the
+                    clean restart is named beside the choice. */}
+                {yearsToReplace.length > 0 && <MigrationRestartOffer className="pt-2" />}
               </div>
             )}
             {/* Verifikationsserie: one aligned row, not a nested box. */}

@@ -9,6 +9,7 @@ import { LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
 import { useToast } from '@/components/ui/use-toast'
 import { DestructiveConfirmDialog } from '@/components/ui/destructive-confirm-dialog'
+import { MigrationRestartOffer } from '@/components/import/MigrationRestartOffer'
 import { TH_CLASS, TD_CLASS } from '@/components/ui/dry-table'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { cn, formatDate } from '@/lib/utils'
@@ -271,7 +272,9 @@ export default function SIEImportHistory() {
         description={confirmDescription}
         confirmLabel={t('sie_history_undo_confirm_label')}
         onConfirm={handleUndoConfirm}
-      />
+      >
+        <MigrationRestartOffer />
+      </DestructiveConfirmDialog>
     </div>
   )
 }
