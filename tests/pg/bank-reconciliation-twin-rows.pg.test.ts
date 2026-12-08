@@ -236,9 +236,11 @@ describe("a reconnect twin's booked rows on the account their verifikat book the
   it('counts them, so the verifikat they book are no gap', async () => {
     const b = await books()
     // Booked on the first connection while its row was the account on 1930:
-    // one by the row's own pointer, one through a voucher link.
+    // one by the row's own pointer and a voucher link to the same verifikat,
+    // one through a voucher link alone.
     const fee = await onBank(b, '2026-03-18', -500)
     const feeRow = await bankRow(b, '2026-03-18', -500, { cash: b.old, entry: fee })
+    await junction(b, feeRow, fee, -500)
     const rent = await onBank(b, '2026-04-02', -1200)
     const rentRow = await bankRow(b, '2026-04-02', -1200, { cash: b.old })
     await junction(b, rentRow, rent, -1200)
@@ -281,7 +283,15 @@ describe("a reconnect twin's booked rows on the account their verifikat book the
     expect(listed.has(fee)).toBe(false)
     expect(listed.has(rent)).toBe(false)
 
-    expect((await twinRows(b)).map((r) => r.transaction_id).sort()).toEqual([feeRow, rentRow].sort())
+    // One pair per row and verifikat, however many anchors tie them.
+    const pairs = await twinRows(b)
+    expect(pairs).toHaveLength(2)
+    expect(pairs).toEqual(
+      expect.arrayContaining([
+        { transaction_id: feeRow, journal_entry_id: fee },
+        { transaction_id: rentRow, journal_entry_id: rent },
+      ]),
+    )
   })
 
   it("takes the bank's saldo back by them too, in the status and in the balance check", async () => {

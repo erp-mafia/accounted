@@ -142,18 +142,21 @@ BEGIN
   ),
   held AS (
     -- The verifikat among them that a row of the account itself is booked by
-    -- too: that row is the movement here.
-    SELECT DISTINCT x.entry_id
-    FROM booked x
+    -- too: that row is the movement here. Each verifikat once, so many rows
+    -- on one samlingsverifikat are not multiplied by its anchors.
+    SELECT DISTINCT e.entry_id
+    FROM (SELECT DISTINCT x.entry_id FROM booked x) e
     JOIN public.bank_row_anchors b
-      ON b.company_id = p_company_id AND b.journal_entry_id = x.entry_id
+      ON b.company_id = p_company_id AND b.journal_entry_id = e.entry_id
     JOIN public.transactions o
       ON o.company_id = p_company_id AND o.id = b.transaction_id
     WHERE o.currency = p_currency
       AND NOT o.is_ignored
       AND (o.cash_account_id = p_cash_account_id OR (p_include_unassigned AND o.cash_account_id IS NULL))
   )
-  SELECT x.row_id, x.entry_id
+  -- A row anchored to one verifikat both by its pointer and by a link is one
+  -- pair.
+  SELECT DISTINCT x.row_id, x.entry_id
   FROM booked x
   WHERE NOT EXISTS (
     SELECT 1
