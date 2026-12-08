@@ -157,9 +157,38 @@ describe('generateReverseChargePurchaseLines: basis pair and invariants', () => 
     expect(partial[3]).toMatchObject({ account_number: '4598', credit_amount: 400 })
   })
 
-  it('returns nothing for a zero or negative base', () => {
+  it('returns nothing for a zero base', () => {
     expect(rc(0, 0.25, 'eu_services')).toEqual([])
-    expect(rc(-10, 0.25, 'eu_services')).toEqual([])
+  })
+
+  it('books no fiktiv pair when its moms rounds to 0, on either side, and never a line of 0 and 0', () => {
+    // 0,01 kr at 25 % is 0,0025 kr of moms: only the basis pair is left.
+    expect(rc(0.01, 0.25, 'eu_services')).toEqual([
+      expect.objectContaining({ account_number: '4535', debit_amount: 0.01, credit_amount: 0 }),
+      expect.objectContaining({ account_number: '4598', debit_amount: 0, credit_amount: 0.01 }),
+    ])
+    expect(rc(-0.01, 0.25, 'eu_services')).toEqual([
+      expect.objectContaining({ account_number: '4535', debit_amount: 0, credit_amount: 0.01 }),
+      expect.objectContaining({ account_number: '4598', debit_amount: 0.01, credit_amount: 0 }),
+    ])
+    for (const base of [-0.08, -0.04, -0.01, 0.01, 0.04, 0.08]) {
+      for (const rate of [0.25, 0.12, 0.06]) {
+        for (const l of rc(base, rate, 'eu_services')) {
+          expect(l.debit_amount + l.credit_amount, `${l.account_number} for ${base} at ${rate}`).toBeGreaterThan(0)
+        }
+      }
+    }
+  })
+
+  it('books a negative base (a price reduction) as the same set with every side swapped', () => {
+    const flip = (lines: ReturnType<typeof rc>) =>
+      lines.map((l) => ({ ...l, debit_amount: l.credit_amount, credit_amount: l.debit_amount }))
+    expect(rc(-10, 0.25, 'eu_services')).toEqual(flip(rc(10, 0.25, 'eu_services')))
+    // The basis share carries the base's sign, as the builders pass it.
+    expect(rc(-1000, 0.25, 'eu_services', -400)).toEqual(flip(rc(1000, 0.25, 'eu_services', 400)))
+    expect(rc(-1000, 0.12, 'domestic_services')).toEqual(flip(rc(1000, 0.12, 'domestic_services')))
+    expect(generateReverseChargePurchaseLines({ base: -1000, rate: 0.25, kind: 'eu_services', nonDeductibleVat: -100 }))
+      .toEqual(flip(generateReverseChargePurchaseLines({ base: 1000, rate: 0.25, kind: 'eu_services', nonDeductibleVat: 100 })))
   })
 
   it('balances for every rate and kind', () => {

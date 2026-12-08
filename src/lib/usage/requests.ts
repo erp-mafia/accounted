@@ -19,6 +19,7 @@ import { getSupportRecipientEmail } from '@/lib/support'
 import { countCompanyUsage } from './counters'
 import { formatOre, USAGE_INVOICE_LABELS, USAGE_PRICES, type UsageKind } from './kinds'
 import { readCompanyPayer } from './paying'
+import { companyUnitPriceOre } from './peppol-addon'
 
 /** One open request per company and kind a day: the operators answer by hand. */
 export const USAGE_REQUEST_WINDOW_MS = 24 * 60 * 60 * 1000
@@ -70,11 +71,12 @@ export async function requestMoreUsage(
   // A kind included once (signed documents) counts every unit so far against what is included in all.
   const once = price.includedOnce !== undefined
   const included = (once ? price.includedOnce : price.includedPerMonth) ?? 0
-  const [used, usedBefore, payer, companyRead] = await Promise.all([
+  const [used, usedBefore, payer, companyRead, unitPrice] = await Promise.all([
     countCompanyUsage(service, actor.companyId, input.kind, period),
     once ? countCompanyUsage(service, actor.companyId, input.kind, period, { before: true }) : Promise.resolve(0),
     readCompanyPayer(service, actor.companyId),
     service.from('companies').select('name, org_number').eq('id', actor.companyId).maybeSingle(),
+    companyUnitPriceOre(service, actor.companyId, input.kind),
   ])
   const company = (companyRead.data ?? null) as { name: string | null; org_number: string | null } | null
 
@@ -102,13 +104,13 @@ export async function requestMoreUsage(
     ['Begärt av', actor.email ?? actor.userId],
     ['Tjänst', USAGE_INVOICE_LABELS[input.kind]],
     once ? ['Använt totalt', `${usedBefore + used} av ${included} som ingår`] : [`Använt ${period}`, `${used} av ${included} som ingår`],
-    ['Pris därutöver', formatOre(price.unitPriceOre ?? 0)],
+    ['Pris därutöver', formatOre(unitPrice ?? 0)],
     ['Betalas av', payerText],
     ['Förfrågan', row.id],
   ]
   const openSql =
     `insert into usage_consents (company_id, kind, unit_price_ore, included, accepted_by) values ` +
-    `('${actor.companyId}', '${input.kind}', ${price.unitPriceOre ?? 0}, ${included}, '<din user id>');`
+    `('${actor.companyId}', '${input.kind}', ${unitPrice ?? 0}, ${included}, '<din user id>');`
   const footer = `Öppna avgiften för företaget och sätt handled_at på förfrågan:\n${openSql}`
   const message = input.message ?? ''
   const text = `${lines.map(([label, value]) => `${label}: ${value}`).join('\n')}${message ? `\n\nMeddelande:\n${message}` : ''}\n\n${footer}`

@@ -447,8 +447,24 @@ export interface ReverseChargePurchase {
  * there while the 45xx account feeds the declaration box.
  *
  * Domestic goods (ruta 23, 4415-4417) have no kind: no producer books them.
+ *
+ * A base below zero is a price reduction of such a purchase (a supplier's
+ * credit note keyed in as an invoice whose rows net below zero): the same set
+ * for the amount, every line on the other side. The buyer who reported the
+ * fiktiv moms lowers it (ML 2023:200 7 kap. 43-44 §§) and takes back the
+ * deduction to match (7 kap. 48 §), and the basis leaves ruta 20-24, as a
+ * credit note of the purchase (Kreditera) books it. `basisBase` and
+ * `nonDeductibleVat` carry the base's sign.
  */
 export function generateReverseChargePurchaseLines(purchase: ReverseChargePurchase): CreateJournalEntryLineInput[] {
+  if (purchase.base < 0) {
+    return generateReverseChargePurchaseLines({
+      ...purchase,
+      base: -purchase.base,
+      basisBase: purchase.basisBase === undefined ? undefined : -purchase.basisBase,
+      nonDeductibleVat: purchase.nonDeductibleVat === undefined ? undefined : -purchase.nonDeductibleVat,
+    }).map((line) => ({ ...line, debit_amount: line.credit_amount, credit_amount: line.debit_amount }))
+  }
   if (!(purchase.base > 0)) return []
   const rate = purchase.rate ?? 0.25
   return [
@@ -518,6 +534,9 @@ function fiktivMomsLines(
   nonDeductibleVat: number,
 ): CreateJournalEntryLineInput[] {
   const vatAmount = netVat(baseAmount, vatRate)
+  // A base of a few öre has no moms (0,01 kr at 25 %): no pair, since a line
+  // with nothing on either side is no line, and the basis pair still books.
+  if (vatAmount === 0) return []
   const deductibleVat = roundOre(vatAmount - Math.min(Math.max(roundOre(nonDeductibleVat), 0), vatAmount))
 
   // Determine output account based on rate

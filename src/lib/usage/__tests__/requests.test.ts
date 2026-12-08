@@ -60,6 +60,23 @@ describe('requestMoreUsage', () => {
     expect(sent.html).not.toContain('<många>')
   })
 
+  it('opens a Peppol send charge at the company\'s own price: 1 kr where Peppol is part of its plan, 2 kr where it is the add-on', async () => {
+    countMock.mockResolvedValue(10)
+    for (const [includedInPlan, price, shown] of [[true, 100, '1,00 kr'], [false, 200, '2,00 kr']] as const) {
+      mail.sendEmail.mockClear()
+      const db = createTableMockSupabase({
+        usage_requests: [{ data: [] }, { data: { id: 'r-p', created_at: NOW.toISOString() } }],
+        companies: { data: { name: 'Faktura AB', org_number: '556611-2233' } },
+        peppol_access: { data: { company_id: COMPANY, status: 'enabled', included_in_plan: includedInPlan } },
+        ...PAYING,
+      })
+      await requestMoreUsage(db.supabase as unknown as SupabaseClient, actor(), { kind: 'peppol_send', message: null }, NOW)
+      const sent = mail.sendEmail.mock.calls[0]![0] as { text: string }
+      expect(sent.text).toContain(`Pris därutöver: ${shown}`)
+      expect(sent.text).toContain(`('${COMPANY}', 'peppol_send', ${price}, 10,`)
+    }
+  })
+
   it('names the byrå that pays for a byrå client', async () => {
     const db = createTableMockSupabase({
       usage_requests: [{ data: [] }, { data: { id: 'r-2', created_at: NOW.toISOString() } }],

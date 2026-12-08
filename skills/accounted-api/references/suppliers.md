@@ -845,9 +845,9 @@ Example response `200`:
 **Approve (attest) draft bank payments so they can be signed.**
 `scope:suppliers:write · risk:high · idempotent · dry-run · reversible`
 
-Moves draft orders to approved: the attestation that these invoices are to be paid, from this account, to these payees. An order to an account that is new for the supplier or differs from the supplier card (payee.check new or changed) needs its invoice named in confirmed_payee_invoice_ids: one confirmation per invoice, never one flag for a whole selection. Nothing reaches the bank: signing with BankID happens on the Betalningar page, by a person. All or nothing: a draft that changed meanwhile fails the request. Undo with POST /payment-orders/unapprove.
+Moves draft orders to approved: the attestation that these invoices are to be paid, from this account, to these payees. An order to an account that is new for the supplier or differs from the supplier card (payee.check new or changed) needs its invoice named in confirmed_payee_invoice_ids: one confirmation per invoice, never one flag for a whole selection. Nothing reaches the bank: signing with BankID happens on the Betalningar page, by a person. All or nothing: a draft that changed meanwhile fails the request. Undo with POST /payment-orders/unapprove. Accounted records the key's user as the approver. When the call relays an approval made in your own system (a client who attested in your portal), name that person in approval_note: it is kept in each payment's history and shown on the Betalningar page.
 
-**Use when:** The person behind the API key has checked the drafts and attests them before signing in Accounted.
+**Use when:** The person behind the API key has checked the drafts and attests them, or the key relays an approval a person made in your own system (name them in approval_note), before signing in Accounted.
 **Do not use for:** Signing (only a person signs, in Accounted) or preparing (POST /payment-orders).
 
 **Pitfalls:**
@@ -863,7 +863,7 @@ Moves draft orders to approved: the attestation that these invoices are to be pa
 
 Request body:
 ```ts
-{ payment_order_ids: string[], confirmed_payee_invoice_ids?: string[] }
+{ payment_order_ids: string[], confirmed_payee_invoice_ids?: string[], approval_note?: string }
 ```
 
 Example request:
@@ -871,7 +871,8 @@ Example request:
 {
   "payment_order_ids": [
     "7c2e…"
-  ]
+  ],
+  "approval_note": "Approved in our client portal by Anna Berg"
 }
 ```
 

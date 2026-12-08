@@ -11,8 +11,10 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { peppolIncludedInPlan, type PeppolAccessRow } from '@/lib/invoices/peppol-access'
 import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { priceDependsOnCompany, unitPriceOreFor, USAGE_PRICES, type UsageKind } from './kinds'
 
 /** 1 when the company's Peppol is on as the add-on, else 0. Throws on a failed read. */
 export async function countPeppolAddon(service: SupabaseClient, companyId: string): Promise<number> {
@@ -46,4 +48,22 @@ export async function countPeppolAddonsByCompany(service: SupabaseClient): Promi
     throw err
   }
   return new Map(rows.map((row) => [row.company_id, 1]))
+}
+
+/**
+ * Whether the company's Peppol is part of its plan, for its price
+ * (unitPriceOreFor). A company with no access row has no Peppol yet and gets
+ * it as the add-on. Read with `*`: a row read before included_in_plan exists
+ * is part of the plan (peppolIncludedInPlan). Throws on a failed read.
+ */
+export async function readPeppolInPlan(service: SupabaseClient, companyId: string): Promise<boolean> {
+  const { data, error } = await service.from('peppol_access').select('*').eq('company_id', companyId).maybeSingle()
+  if (error) throw new Error(`peppol_access read failed: ${error.message}`)
+  return data ? peppolIncludedInPlan(data as Pick<PeppolAccessRow, 'included_in_plan'>) : false
+}
+
+/** What the company pays per unit of `kind` above the included amount; reads its Peppol only for a kind whose price depends on it. */
+export async function companyUnitPriceOre(service: SupabaseClient, companyId: string, kind: UsageKind): Promise<number | null> {
+  if (!priceDependsOnCompany(kind)) return USAGE_PRICES[kind].unitPriceOre
+  return unitPriceOreFor(kind, { peppolInPlan: await readPeppolInPlan(service, companyId) })
 }

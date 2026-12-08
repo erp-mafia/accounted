@@ -102,7 +102,7 @@ const ISO_TIMESTAMP = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)
  * within +-15:59. The shape alone let 2026-02-30 through to the query, where
  * Postgres refuses it and the page fails instead of starting over.
  */
-function isPostgresTimestamp(ts: string): boolean {
+export function isPostgresTimestamp(ts: string): boolean {
   const m = ISO_TIMESTAMP.exec(ts)
   if (!m) return false
   const [year, month, day, hour, minute, second] = m.slice(1, 7).map(Number)
