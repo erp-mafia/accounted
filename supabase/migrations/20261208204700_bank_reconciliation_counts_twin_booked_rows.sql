@@ -59,12 +59,16 @@
 -- first row. get_bank_reconciliation_items lists them with the rows it
 -- counts by the same rule. Their ledger side needs no change:
 -- bank_account_unlinked_lines already leaves out a verifikat a row of an
--- account it has no line on holds.
+-- account it has no line on holds. get_bank_balance_facts, the bank side of
+-- the balance check on the same page, scopes its rows as
+-- get_bank_reconciliation_facts does, so it takes the same rows: without
+-- them the bank's balance before its first row was off by their sum.
 --
 -- Bodies verbatim from their newest definitions otherwise (facts from
--- 20261129104317, items from 20261129103517); grants restated. No row is
--- written, the twin's own reconciliation reads what it read before, and an
--- account without a twin reads no row more than before.
+-- 20261129104317, items from 20261129103517, balance facts from
+-- 20261112214302); grants restated. No row is written, the twin's own
+-- reconciliation reads what it read before, and an account without a twin
+-- reads no row more than before.
 --
 -- pg-test: tests/pg/bank-reconciliation-twin-rows.pg.test.ts
 
@@ -161,7 +165,7 @@ END;
 $function$;
 
 COMMENT ON FUNCTION public.bank_account_twin_rows(uuid, text, text, uuid, boolean) IS
-  'The booked rows of a reconnect twin (another cash account of the company with the same normalize_iban and currency) that count on the bank account p_cash_account_id, whose ledger account is p_account_number: not ignored, booked by a live verifikat (bank_row_anchors), every such verifikat with a line on p_account_number and none on the twin''s ledger, and none of them booking a row of the account itself (its own rows, and the unassigned ones when p_include_unassigned, ignored ones aside). One row per such verifikat. Read by get_bank_reconciliation_facts and get_bank_reconciliation_items.';
+  'The booked rows of a reconnect twin (another cash account of the company with the same normalize_iban and currency) that count on the bank account p_cash_account_id, whose ledger account is p_account_number: not ignored, booked by a live verifikat (bank_row_anchors), every such verifikat with a line on p_account_number and none on the twin''s ledger, and none of them booking a row of the account itself (its own rows, and the unassigned ones when p_include_unassigned, ignored ones aside). One row per such verifikat. Read by get_bank_reconciliation_facts, get_bank_reconciliation_items and get_bank_balance_facts.';
 
 -- 2. get_bank_reconciliation_facts ------------------------------------------
 
@@ -853,11 +857,69 @@ BEGIN
 END;
 $function$;
 
+-- 4. get_bank_balance_facts ---------------------------------------------------
+
+CREATE OR REPLACE FUNCTION public.get_bank_balance_facts(p_company_id uuid, p_cash_account_id uuid, p_include_unassigned boolean, p_currency text, p_through date)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE
+ SET search_path TO ''
+AS $function$
+  WITH open_rows AS MATERIALIZED (
+    SELECT o.id
+    FROM public.open_bank_rows o
+    WHERE o.company_id = p_company_id
+  ),
+  -- A reconnect twin's booked rows that count on this account
+  -- (bank_account_twin_rows), as get_bank_reconciliation_facts counts them.
+  -- Read once: none for an account without a twin.
+  twin_rows AS MATERIALIZED (
+    SELECT w.transaction_id AS id
+    FROM public.cash_accounts ca
+    CROSS JOIN LATERAL public.bank_account_twin_rows(
+      p_company_id, ca.ledger_account, p_currency, p_cash_account_id, p_include_unassigned
+    ) w
+    WHERE ca.company_id = p_company_id
+      AND ca.id = p_cash_account_id
+  ),
+  scoped AS (
+    SELECT
+      t.date,
+      t.amount,
+      t.is_ignored,
+      -- In the select list on purpose: an uncorrelated IN here is a hashed
+      -- subplan, built once. As a join it re-ran the view per row.
+      (t.id IN (SELECT r.id FROM open_rows r)) AS unbooked
+    FROM public.transactions t
+    WHERE t.company_id = p_company_id
+      AND t.currency = p_currency
+      AND (
+        t.cash_account_id = p_cash_account_id
+        OR (p_include_unassigned AND t.cash_account_id IS NULL)
+        OR t.id IN (SELECT w.id FROM twin_rows w)
+      )
+      AND t.date <= p_through
+  )
+  SELECT jsonb_build_object(
+    'history_start', min(s.date) FILTER (WHERE NOT s.is_ignored),
+    'rows_count', count(*) FILTER (WHERE NOT s.is_ignored),
+    'rows_total', coalesce(sum(s.amount) FILTER (WHERE NOT s.is_ignored), 0),
+    'unbooked_count', count(*) FILTER (WHERE s.unbooked),
+    'unbooked_total', coalesce(sum(s.amount) FILTER (WHERE s.unbooked), 0),
+    'ignored_count', count(*) FILTER (WHERE s.is_ignored),
+    'ignored_total', coalesce(sum(s.amount) FILTER (WHERE s.is_ignored), 0)
+  )
+  FROM scoped s;
+$function$;
+
 REVOKE ALL ON FUNCTION public.bank_account_twin_rows(uuid, text, text, uuid, boolean) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.bank_account_twin_rows(uuid, text, text, uuid, boolean) TO authenticated, service_role;
 REVOKE ALL ON FUNCTION public.get_bank_reconciliation_facts(uuid, text, text, uuid, boolean, date, date) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.get_bank_reconciliation_facts(uuid, text, text, uuid, boolean, date, date) TO authenticated, service_role;
 REVOKE ALL ON FUNCTION public.get_bank_reconciliation_items(uuid, text, text, uuid, boolean, date, date, boolean, boolean, integer, integer, boolean) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.get_bank_reconciliation_items(uuid, text, text, uuid, boolean, date, date, boolean, boolean, integer, integer, boolean) TO authenticated, service_role;
+
+REVOKE ALL ON FUNCTION public.get_bank_balance_facts(uuid, uuid, boolean, text, date) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.get_bank_balance_facts(uuid, uuid, boolean, text, date) TO authenticated, service_role;
 
 NOTIFY pgrst, 'reload schema';
