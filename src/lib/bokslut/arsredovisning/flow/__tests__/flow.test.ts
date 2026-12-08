@@ -1,0 +1,255 @@
+import { describe, expect, it } from 'vitest'
+import type { AnnualReportComplianceIssue, AnnualReportVersionSummary } from '../../compliance-types'
+import { canonicalJson, fingerprintOf } from '../fingerprint'
+import { approvalConfirmations, flowIssueKind, flowStepForIssue, issuesByFlowStep, requiredQuestions } from '../issues'
+import {
+  contentApproved,
+  deriveFlowSteps,
+  firstOpenFlowStep,
+  lockingVersion,
+  UNREAD_STEP_FINGERPRINT,
+  type FlowFacts,
+} from '../state'
+import {
+  ANNUAL_REPORT_APPROVABLE_STEP_KEYS,
+  ANNUAL_REPORT_FLOW_STEP_KEYS,
+  FLOW_STEP_SLUGS,
+  flowCoversForm,
+  flowStepFromOnePageAnchor,
+  flowStepFromSlug,
+  isApprovableStepKey,
+} from '../steps'
+
+function issue(code: string, section: AnnualReportComplianceIssue['section'], severity: AnnualReportComplianceIssue['severity'] = 'warning', message = 'x'): AnnualReportComplianceIssue {
+  return { code, section, severity, message }
+}
+
+describe('the nine steps', () => {
+  it('reads in document order, the first seven approved by a person', () => {
+    expect(ANNUAL_REPORT_FLOW_STEP_KEYS).toHaveLength(9)
+    expect(ANNUAL_REPORT_APPROVABLE_STEP_KEYS).toEqual(ANNUAL_REPORT_FLOW_STEP_KEYS.slice(0, 7))
+    expect(isApprovableStepKey('notes')).toBe(true)
+    expect(isApprovableStepKey('signatures')).toBe(false)
+    expect(isApprovableStepKey('filing')).toBe(false)
+  })
+
+  it('has one Swedish address per step, read back to the same step', () => {
+    const slugs = Object.values(FLOW_STEP_SLUGS)
+    expect(new Set(slugs).size).toBe(9)
+    for (const key of ANNUAL_REPORT_FLOW_STEP_KEYS) expect(flowStepFromSlug(FLOW_STEP_SLUGS[key])).toBe(key)
+    expect(flowStepFromSlug('resultatrakning')).toBe('income_statement')
+    expect(flowStepFromSlug('nope')).toBeNull()
+    expect(flowStepFromSlug(null)).toBeNull()
+  })
+
+  it('takes links to the one-page sections to the step that holds them now', () => {
+    expect(flowStepFromOnePageAnchor('#ar-step-agm')).toBe('filing')
+    expect(flowStepFromOnePageAnchor('ar-step-signatures')).toBe('signatures')
+    expect(flowStepFromOnePageAnchor('#elsewhere')).toBeNull()
+    expect(flowStepFromOnePageAnchor('#constructor')).toBeNull()
+  })
+
+  it('covers the aktiebolag only', () => {
+    expect(flowCoversForm('aktiebolag')).toBe(true)
+    expect(flowCoversForm('ekonomisk_forening')).toBe(false)
+    expect(flowCoversForm('bostadsrattsforening')).toBe(false)
+    expect(flowCoversForm('enskild_firma')).toBe(false)
+    expect(flowCoversForm('nonsense')).toBe(false)
+  })
+})
+
+describe('fingerprintOf', () => {
+  it('ignores key order and undefined values', () => {
+    expect(canonicalJson({ b: 1, a: { d: [1, 2], c: undefined } })).toBe('{"a":{"d":[1,2]},"b":1}')
+    expect(fingerprintOf({ a: 1, b: 2 })).toBe(fingerprintOf({ b: 2, a: 1 }))
+  })
+
+  it('changes with any figure or text', () => {
+    const base = { rows: [{ label: 'Nettoomsättning', current: 1_250_000, previous: 980_000 }] }
+    const changed = { rows: [{ label: 'Nettoomsättning', current: 1_250_001, previous: 980_000 }] }
+    expect(fingerprintOf(base)).not.toBe(fingerprintOf(changed))
+    expect(fingerprintOf('Verksamheten')).not.toBe(fingerprintOf('Verksamheten.'))
+    expect(fingerprintOf(base)).toMatch(/^v1\.[0-9a-f]{16}$/)
+  })
+})
+
+describe('issues on the nine steps', () => {
+  it('counts unanswered questions apart from deviations, and lets approvals settle themselves', () => {
+    expect(flowIssueKind({ code: 'AR-K2-PUBLIC-UNKNOWN' })).toBe('question')
+    expect(flowIssueKind({ code: 'AR-NOTE-LONG-DEBT-UNCONFIRMED' })).toBe('question')
+    expect(flowIssueKind({ code: 'AR-MANAGEMENT-UNCONFIRMED' })).toBe('approval')
+    expect(flowIssueKind({ code: 'AR-K2-ASSESSMENT-UNCONFIRMED' })).toBe('approval')
+    expect(flowIssueKind({ code: 'AR-BALANCE-MISMATCH' })).toBe('deviation')
+  })
+
+  it('places each issue on the step that shows its content', () => {
+    expect(flowStepForIssue(issue('AR-K2-PUBLIC-UNKNOWN', 'scope'))).toBe('company')
+    expect(flowStepForIssue(issue('AR-BALANCE-MISMATCH', 'statements'))).toBe('balance_sheet')
+    expect(flowStepForIssue(issue('AR-RESULT-MISMATCH', 'statements'))).toBe('income_statement')
+    expect(flowStepForIssue(issue('AR-DIVIDEND-PRUDENCE-UNCONFIRMED', 'management_report'))).toBe('disposition')
+    expect(flowStepForIssue(issue('AR-DIVIDEND-EXCEEDS-EQUITY', 'management_report'))).toBe('disposition')
+    expect(flowStepForIssue(issue('AR-MANAGEMENT-DESCRIPTION', 'management_report'))).toBe('directors_report')
+    expect(flowStepForIssue(issue('AR-NOTE-SECURITIES-UNCONFIRMED', 'notes'))).toBe('notes')
+    expect(flowStepForIssue(issue('AR-SIGNERS-MISSING', 'signatures'))).toBe('signatures')
+    expect(flowStepForIssue(issue('AR-K3-DRAFT-ONLY', 'filing'))).toBe('signatures')
+    expect(flowStepForIssue(issue('AR-AGM-DATE', 'agm'))).toBe('filing')
+  })
+
+  it('places a report-build message by what its text is about', () => {
+    const at = (message: string) => flowStepForIssue(issue('AR-SOURCE-WARNING', 'statements', 'warning', message))
+    expect(at('Anläggningsnoten för Inventarier: redovisat värde 10 000 kr stämmer inte med balansräkningens bokförda värde 12 000 kr.')).toBe('balance_sheet')
+    expect(at('Årsstämmans datum saknas: fastställelseintyget lämnas tomt.')).toBe('filing')
+    expect(at('Ställda säkerheter: den manuella texten används i stället för registret.')).toBe('notes')
+    expect(at('Något annat om siffrorna.')).toBe('income_statement')
+  })
+
+  it('lists no info-level issue, and keeps what an approval confirms apart from the questions', () => {
+    const byStep = issuesByFlowStep([
+      issue('AR-DIGITAL-AUDIT', 'filing', 'info'),
+      issue('AR-MANAGEMENT-UNCONFIRMED', 'management_report', 'error'),
+      issue('AR-K2-PUBLIC-UNKNOWN', 'scope', 'error'),
+      issue('AR-BALANCE-MISMATCH', 'statements', 'error'),
+    ])
+    expect(byStep.company.questions).toHaveLength(1)
+    expect(byStep.balance_sheet.deviations).toHaveLength(1)
+    expect(byStep.directors_report.questions).toHaveLength(0)
+    expect(byStep.directors_report.confirmations.map((open) => open.code)).toEqual(['AR-MANAGEMENT-UNCONFIRMED'])
+    expect(byStep.filing.questions).toHaveLength(0)
+    expect(byStep.filing.confirmations).toHaveLength(0)
+  })
+
+  it('confirms on approval what the one-page buttons confirm, and only what is open', () => {
+    const byStep = issuesByFlowStep([
+      issue('AR-K2-ASSESSMENT-UNCONFIRMED', 'scope', 'error'),
+      issue('AR-MANAGEMENT-UNCONFIRMED', 'management_report', 'error'),
+      issue('AR-SIGNER-ROSTER-UNCONFIRMED', 'signatures', 'error'),
+    ])
+    expect(approvalConfirmations(byStep.company)).toEqual({ k2_assessment_confirmed: true })
+    expect(approvalConfirmations(byStep.directors_report)).toEqual({ narrative_confirmed: true })
+    expect(approvalConfirmations(byStep.signatures)).toEqual({ signer_roster_confirmed: true })
+    expect(approvalConfirmations(byStep.notes)).toEqual({})
+  })
+
+  it('blocks an approval only on the questions that would block the lock', () => {
+    const byStep = issuesByFlowStep([
+      issue('AR-K3-CASHFLOW-CONFIRMATION-MISSING', 'statements', 'warning'),
+      issue('AR-NOTE-LONG-DEBT-UNCONFIRMED', 'notes', 'error'),
+    ])
+    expect(byStep.balance_sheet.questions).toHaveLength(1)
+    expect(requiredQuestions(byStep.balance_sheet)).toHaveLength(0)
+    expect(requiredQuestions(byStep.notes).map((open) => open.code)).toEqual(['AR-NOTE-LONG-DEBT-UNCONFIRMED'])
+  })
+})
+
+describe('deriveFlowSteps', () => {
+  const fingerprints = {
+    company: 'v1.a',
+    income_statement: 'v1.b',
+    balance_sheet: 'v1.c',
+    tax: 'v1.d',
+    disposition: 'v1.e',
+    notes: 'v1.f',
+    directors_report: 'v1.g',
+  }
+
+  function facts(overrides: Partial<FlowFacts> = {}): FlowFacts {
+    return {
+      approvals: {},
+      fingerprints,
+      issues: [],
+      locked: false,
+      signatures: 'open',
+      filing: 'open',
+      ...overrides,
+    }
+  }
+
+  it('reads a step as approved only while it shows what was approved', () => {
+    const states = deriveFlowSteps(facts({ approvals: { company: 'v1.a', income_statement: 'v1.old' } }))
+    expect(states[0].status).toBe('approved')
+    expect(states[1].status).toBe('changed')
+    expect(states[2].status).toBe('open')
+    expect(firstOpenFlowStep(states)).toBe('income_statement')
+    expect(contentApproved(states)).toBe(false)
+  })
+
+  it('keeps an approval while the step could not be read, and compares again once it can', () => {
+    const unread = deriveFlowSteps(facts({ approvals: { tax: 'v1.d' }, fingerprints: { ...fingerprints, tax: null } }))
+    expect(unread[3]).toMatchObject({ key: 'tax', status: 'approved' })
+    const changed = deriveFlowSteps(facts({ approvals: { tax: 'v1.old' } }))
+    expect(changed[3].status).toBe('changed')
+    expect(deriveFlowSteps(facts({ fingerprints: { ...fingerprints, tax: null } }))[3].status).toBe('open')
+    // Approved while unread: approved until the content can be read, then asked again.
+    const unreadApproval = { tax: UNREAD_STEP_FINGERPRINT }
+    expect(
+      deriveFlowSteps(facts({ approvals: unreadApproval, fingerprints: { ...fingerprints, tax: null } }))[3].status,
+    ).toBe('approved')
+    expect(deriveFlowSteps(facts({ approvals: unreadApproval }))[3].status).toBe('changed')
+  })
+
+  it('reads an approved step as changed while the confirmation its approval recorded is open again', () => {
+    const states = deriveFlowSteps(
+      facts({
+        approvals: { ...fingerprints },
+        issues: [issue('AR-MANAGEMENT-UNCONFIRMED', 'management_report', 'error')],
+      }),
+    )
+    expect(states[6]).toMatchObject({ key: 'directors_report', status: 'changed', questions: 0, required: 0 })
+    expect(contentApproved(states)).toBe(false)
+    expect(firstOpenFlowStep(states)).toBe('directors_report')
+  })
+
+  it('reads the content as settled once every step is approved, and opens on Underskrifter', () => {
+    const states = deriveFlowSteps(facts({ approvals: { ...fingerprints } }))
+    expect(contentApproved(states)).toBe(true)
+    expect(firstOpenFlowStep(states)).toBe('signatures')
+  })
+
+  it('freezes the content steps while a version is out for signature', () => {
+    const states = deriveFlowSteps(facts({ locked: true, signatures: 'waiting' }))
+    expect(states.slice(0, 7).every((state) => state.status === 'done')).toBe(true)
+    expect(states[7].status).toBe('waiting')
+    expect(firstOpenFlowStep(states)).toBe('signatures')
+  })
+
+  it('opens on Lämna in when everything is done', () => {
+    const states = deriveFlowSteps(facts({ locked: true, signatures: 'done', filing: 'done' }))
+    expect(firstOpenFlowStep(states)).toBe('filing')
+  })
+
+  it('counts each step\'s questions and deviations', () => {
+    const states = deriveFlowSteps(
+      facts({
+        issues: [
+          issue('AR-K2-PUBLIC-UNKNOWN', 'scope', 'error'),
+          issue('AR-K2-LISTED-UNKNOWN', 'scope'),
+          issue('AR-BALANCE-MISMATCH', 'statements', 'error'),
+        ],
+      }),
+    )
+    expect(states[0]).toMatchObject({ key: 'company', questions: 2, required: 1, deviations: 0 })
+    expect(states[2]).toMatchObject({ key: 'balance_sheet', questions: 0, required: 0, deviations: 1 })
+  })
+})
+
+describe('lockingVersion', () => {
+  function version(version_number: number, status: AnnualReportVersionSummary['status']): AnnualReportVersionSummary {
+    return {
+      id: `v${version_number}`,
+      version_number,
+      status,
+      framework: 'k2',
+      content_hash: 'h',
+      taxonomy_version: null,
+      entry_point: null,
+      finalized_at: null,
+      created_at: '2026-12-01T00:00:00Z',
+    }
+  }
+
+  it('is the newest version out for signature or past it, never a draft or a superseded one', () => {
+    expect(lockingVersion([version(1, 'draft')])).toBeNull()
+    expect(lockingVersion([version(1, 'superseded'), version(2, 'ready_for_signature'), version(3, 'draft')])?.id).toBe('v2')
+    expect(lockingVersion([version(1, 'signed'), version(2, 'filed')])?.id).toBe('v2')
+  })
+})

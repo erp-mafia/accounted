@@ -1,0 +1,85 @@
+'use client'
+
+import { createContext, useContext } from 'react'
+import type { AnnualReportCapabilities } from '@/lib/bokslut/arsredovisning/capabilities'
+import type {
+  AnnualReportDisclosureState,
+  AnnualReportEligibilityResult,
+  AnnualReportProfile,
+  AnnualReportValidationResult,
+  AnnualReportVersionSummary,
+} from '@/lib/bokslut/arsredovisning/compliance-types'
+import type { FlowStepIssues } from '@/lib/bokslut/arsredovisning/flow/issues'
+import type { FlowStepState, FlowTaxFacts } from '@/lib/bokslut/arsredovisning/flow/state'
+import type { AnnualReportFlowStepKey, ApprovableStepKey } from '@/lib/bokslut/arsredovisning/flow/steps'
+import type { StepApprovalView } from '@/lib/bokslut/arsredovisning/step-approvals'
+import type { ArsredovisningData } from '@/lib/bokslut/arsredovisning/types'
+
+/** What GET /arsredovisning answers next to the report. */
+export interface FlowCompliance {
+  profile: AnnualReportProfile
+  disclosures: AnnualReportDisclosureState
+  eligibility: AnnualReportEligibilityResult
+  validation: AnnualReportValidationResult
+  capabilities: AnnualReportCapabilities
+}
+
+/**
+ * The tax computation the Skatt step shows: the INK2 declaration as the
+ * Inkomstdeklaration page reads it, its warnings, and whether it could be
+ * read at all.
+ */
+export type FlowTax =
+  | { status: 'ready'; facts: FlowTaxFacts; warnings: string[] }
+  | { status: 'failed'; message: string | null }
+
+/**
+ * Everything a step of the nine-step årsredovisning reads and does through
+ * its shell (AnnualReportFlow): the loaded document, where each step stands,
+ * and the shared actions (approve, move, preview, read again).
+ */
+export interface AnnualReportFlowContextValue {
+  periodId: string
+  report: ArsredovisningData
+  compliance: FlowCompliance
+  tax: FlowTax
+  versions: AnnualReportVersionSummary[]
+  /** The version out for signature, signed or filed, which froze the content; null while it is a draft. */
+  lockingVersion: AnnualReportVersionSummary | null
+  approvals: Partial<Record<ApprovableStepKey, StepApprovalView>>
+  states: FlowStepState[]
+  issues: Record<AnnualReportFlowStepKey, FlowStepIssues>
+  /** What each content step shows now; null for content that could not be read (nothing to approve). */
+  fingerprints: Record<ApprovableStepKey, string | null>
+  step: AnnualReportFlowStepKey
+  /** The person tried to approve the step with questions left: its count turns amber. */
+  tried: ReadonlySet<AnnualReportFlowStepKey>
+  /** The person may write (not a viewer). */
+  canWrite: boolean
+  lockedTitle: string | undefined
+  goTo: (step: AnnualReportFlowStepKey) => void
+  /** The step after the current one, or null on the last. */
+  nextStep: AnnualReportFlowStepKey | null
+  previousStep: AnnualReportFlowStepKey | null
+  /**
+   * Approve the current content step as it reads now and move on, first
+   * recording the confirmation the approval stands for when one is open
+   * (issues.ts, approvalConfirmations). A step with a required question
+   * left is not approved: it is marked as tried and the promise answers
+   * false. Call it from the render the person approves (FlowFooter does):
+   * after a save, let the page show the saved state first.
+   */
+  approveAndContinue: (step: ApprovableStepKey) => Promise<boolean>
+  markTried: (step: AnnualReportFlowStepKey) => void
+  /** Read the report, its checks, the versions, the approvals and the tax again (after a save). */
+  reload: () => Promise<void>
+  openPreview: () => void
+}
+
+export const AnnualReportFlowContext = createContext<AnnualReportFlowContextValue | null>(null)
+
+export function useAnnualReportFlow(): AnnualReportFlowContextValue {
+  const value = useContext(AnnualReportFlowContext)
+  if (!value) throw new Error('useAnnualReportFlow is used outside AnnualReportFlow')
+  return value
+}

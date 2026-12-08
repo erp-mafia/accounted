@@ -340,6 +340,9 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/bookkeeping/fiscal-periods/:id/arsredovisning/signatures': covered([`POST ${V}/fiscal-periods/:id/arsredovisning/signatures`, 'gnubok_add_arsredovisning_signature']),
   'PATCH /api/bookkeeping/fiscal-periods/:id/arsredovisning/signatures/:signatureId': covered([`PATCH ${V}/fiscal-periods/:id/arsredovisning/signatures/:signatureId`], 'v1 only: an agent never attests that a person signed'),
   'DELETE /api/bookkeeping/fiscal-periods/:id/arsredovisning/signatures/:signatureId': covered([`DELETE ${V}/fiscal-periods/:id/arsredovisning/signatures/:signatureId`, 'gnubok_remove_arsredovisning_signature']),
+  // A person notes that they read a step of the nine-step årsredovisning: an agent never approves for them.
+  'PUT /api/bookkeeping/fiscal-periods/:id/arsredovisning/step-approvals': uiOnly('a person approves a step of the nine-step årsredovisning they read; an agent never approves for them'),
+  'DELETE /api/bookkeeping/fiscal-periods/:id/arsredovisning/step-approvals': uiOnly('a person withdraws their own approval of a step of the nine-step årsredovisning'),
   'POST /api/bookkeeping/fiscal-periods/:id/arsredovisning/signatures/from-roles': covered(
     [`POST ${V}/fiscal-periods/:id/arsredovisning/signatures`, 'gnubok_add_arsredovisning_signature'],
     'the board and VD from Styrelse och firmateckning, added one by one through the same roster rules',

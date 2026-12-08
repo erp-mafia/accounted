@@ -13,6 +13,7 @@ import { bankFeedPilotAdmits, reachesUncoveredBanks } from '@/lib/bank-feed/door
 import { isPilotCompany, readCollectionsEnv } from '@/lib/collections/flags'
 import { isDigitalMailboxEnabled } from '@/lib/digital-mailboxes/providers'
 import { isAgentPictureEnabled } from '@/lib/env/agent-picture-switch'
+import { isAnnualReportFlowEnabled } from '@/lib/env/annual-report-flow-switch'
 import { assistantChatEnabledFor, assistantChatOffForEveryone } from '@/lib/env/assistant-chat-switch'
 import { isBolagetEnabled, isBolagetRegistersEnabled } from '@/lib/env/bolaget-switch'
 import { isBookingPrecedentEnabled } from '@/lib/env/booking-precedent-switch'
@@ -55,7 +56,7 @@ beforeEach(() => {
     'SALARY_EXTRA_RUNS_COMPANY_IDS', 'AUTOGIRO_COMPANY_IDS', 'DIGITAL_MAILBOX_COMPANY_IDS', 'GOOGLE_MAIL_CONNECT_COMPANY_IDS',
     'SIGNING_ENABLED', 'SIGNING_ARSREDOVISNING_ENABLED', 'OPENPAYMENTS_COMPANY_IDS', 'OPENPAYMENTS_CROSS_BORDER_COMPANY_IDS',
     'OPENPAYMENTS_READING_COMPANY_IDS', 'OPENPAYMENTS_UNCOVERED_PILOT_COMPANY_IDS', 'COLLECTIONS_PILOT_COMPANIES',
-    'QUESTION_REPLY_READER_COMPANY_IDS', 'NEXT_PUBLIC_SELF_HOSTED',
+    'QUESTION_REPLY_READER_COMPANY_IDS', 'ANNUAL_REPORT_FLOW_COMPANY_IDS', 'NEXT_PUBLIC_SELF_HOSTED',
   ]) {
     vi.stubEnv(name, '')
   }
@@ -87,6 +88,7 @@ const simple: Array<[CompanyFeatureKey, (companyId: string) => boolean]> = [
   ['autogiro', (id) => isAutogiroEnabled(id)],
   ['digital_mailbox', (id) => isDigitalMailboxEnabled(id)],
   ['signing', (id) => signingEnabledFor(id)],
+  ['annual_report_flow', (id) => isAnnualReportFlowEnabled(id)],
   ['open_payments_cross_border', (id) => crossBorderPaymentsAdmitted(id)],
   ['open_payments_uncovered_banks', (id) => reachesUncoveredBanks(id)],
   ['open_payments_reading', (id) => bankFeedPilotAdmits(id) === 'yes'],

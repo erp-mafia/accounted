@@ -11876,6 +11876,15 @@ const BOLAGSVERKET: Record<string, StructuredErrorEntry> = {
       'The annual report content has changed since it was previewed (content hash mismatch). Review a new dry run and retry.',
     retryable: false,
   },
+  // The nine-step årsredovisning's approved steps (annual_report_step_approvals,
+  // lib/bokslut/arsredovisning/step-approvals.ts): the table is not there yet in
+  // the minutes Vercel ships ahead of the migration.
+  ARSREDOVISNING_STEP_APPROVALS_NOT_READY: {
+    httpStatus: 503,
+    message_sv: 'Godkännandet kan inte sparas just nu. Försök igen om några minuter.',
+    message_en: 'The approval cannot be saved right now. Try again in a few minutes.',
+    retryable: true,
+  },
   // K2/K3 framework per räkenskapsår (BFNAR 2012:4), lib/company/accounting-framework-change.ts.
   ACCOUNTING_FRAMEWORK_FORBIDDEN: {
     httpStatus: 403,

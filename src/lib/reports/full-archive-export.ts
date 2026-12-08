@@ -1535,6 +1535,10 @@ export const MASTER_DATA_DUMP_TABLES: MasterDataTableSpec[] = [
   { name: 'fiscal_period_frameworks', file: 'fiscal_period_frameworks.json', orderBy: 'created_at' },
   { name: 'annual_report_versions', file: 'annual_report_versions.json', orderBy: 'created_at' },
   { name: 'annual_report_validation_runs', file: 'annual_report_validation_runs.json', orderBy: 'created_at' },
+  // Who approved which step of the nine-step årsredovisning and when, with a
+  // fingerprint of what the step showed: the review trail before the version
+  // was locked.
+  { name: 'annual_report_step_approvals', file: 'annual_report_step_approvals.json', orderBy: 'created_at' },
   { name: 'arsredovisning_signature_requests', file: 'arsredovisning_signature_requests.json', orderBy: 'created_at' },
   // BankID signing (lib/signing): which document was sent for signing, to
   // whom, and who signed when with which BankID name. The signed copy and the

@@ -259,6 +259,7 @@ const RETAINED = new Set([
   'vacation_year_closures.closed_by',
   // Annual reports and Bolagsverket
   'annual_report_profiles.user_id',
+  'annual_report_step_approvals.approved_by', // Who approved a step of the nine-step årsredovisning: the review trail before the lock.
   'annual_report_validation_runs.user_id',
   'annual_report_versions.finalized_by',
   'annual_report_versions.user_id',

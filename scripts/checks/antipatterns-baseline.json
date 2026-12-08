@@ -686,7 +686,7 @@
       "app/(auth)/account/set-password/page.tsx": 12,
       "app/(auth)/auth/email-change/page.tsx": 8,
       "app/(auth)/mfa/enroll/page.tsx": 13,
-      "app/(dashboard)/bookkeeping/year-end/arsredovisning/page.tsx": 86,
+      "app/(dashboard)/bookkeeping/year-end/arsredovisning/classic-page.tsx": 86,
       "app/(dashboard)/bookkeeping/year-end/periodisering/page.tsx": 41,
       "app/(dashboard)/error.tsx": 5,
       "app/(dashboard)/help/page.tsx": 51,
