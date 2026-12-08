@@ -28,13 +28,15 @@ import {
 import type { ApiKeyRow } from '@/components/settings/useApiKeys'
 import type { PickerCompany } from '@/components/settings/CompanyPickerList'
 import { KeyCompaniesDialog } from '@/components/settings/KeyCompaniesDialog'
+import { KeyLimitDialog, keyLimitOf } from '@/components/settings/KeyLimitDialog'
+import { useCompanyOptional } from '@/contexts/CompanyContext'
 import { grantedScopeGroups, groupLabelKey, scopeLabelKey, scopeVerb } from '@/components/settings/scope-labels'
 import { AI_CLIENTS } from '@/lib/onboarding/ai-clients'
 import { claudeConnectorLink } from '@/lib/onboarding/checklist'
 import { getBranding } from '@/lib/branding/service'
 import { ALL_SCOPES } from '@/lib/auth/scope-catalog'
 import { STALE_AFTER_DAYS, connectionKind, isStaleConnection, sharedNames, type ConnectionKind } from '@/lib/settings/mcp-connections'
-import { cn, formatDateLong } from '@/lib/utils'
+import { cn, formatCurrency, formatDateLong } from '@/lib/utils'
 
 const branding = getBranding()
 
@@ -230,6 +232,12 @@ export function McpConnectionsPanel({
   // Which Claude the viewer is on, once they say so; until then it is guessed below.
   const [claudePlan, setClaudePlan] = useState<'personal' | 'team' | null>(null)
   const [editingCompanies, setEditingCompanies] = useState<ApiKeyRow | null>(null)
+  const [editingLimit, setEditingLimit] = useState<ApiKeyRow | null>(null)
+  // A key's amount limit is set by an owner or admin of its company (the
+  // api_keys update policy), so a plain member is not offered it. Without a
+  // company context the route decides.
+  const role = useCompanyOptional()?.role ?? null
+  const canSetLimit = role === null || role === 'owner' || role === 'admin'
   // Only meaningful for a multi-company user: "Alla företag" on a
   // single-company account would be noise.
   const hasCompanyPicker = companies.length >= 2
@@ -446,6 +454,7 @@ export function McpConnectionsPanel({
           <ul className="pt-2">
             {keys.map((key) => {
               const kind = connectionKind(key)
+              const limit = keyLimitOf(key)
               // A name another row carries too: the row also says since when (from created_at).
               const since = shared.has(rowName(key)) ? t('shared_name_since', { date: formatDateLong(key.created_at, locale) }) : null
               // Beside that text, what can be cut gives way first: the text holds the date.
@@ -525,6 +534,20 @@ export function McpConnectionsPanel({
                         .join(' · ')}
                     </Button>
                   )}
+                  {/* The largest amount the key may post on its own; above it
+                      a person approves (lib/pending-operations/unattended-limit.ts). */}
+                  {canSetLimit && (
+                    <Button
+                      variant="ghost"
+                      className="hidden shrink-0 text-xs font-normal tabular-nums text-muted-foreground md:inline-flex"
+                      disabled={!canWrite}
+                      title={lockedTitle}
+                      onClick={() => setEditingLimit(key)}
+                      aria-label={t('limit_edit', { name: rowName(key) })}
+                    >
+                      {limit === null ? t('limit_none') : t('limit_some', { amount: formatCurrency(limit) })}
+                    </Button>
+                  )}
                   <span className="w-28 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
                     {key.last_used_at ? formatDateLong(key.last_used_at, locale) : t('never_used')}
                   </span>
@@ -563,6 +586,15 @@ export function McpConnectionsPanel({
           name={rowName(editingCompanies)}
           companies={companies}
           onClose={() => setEditingCompanies(null)}
+          onSaved={() => onKeysChanged?.()}
+        />
+      )}
+      {editingLimit && (
+        <KeyLimitDialog
+          key={editingLimit.id}
+          keyRow={editingLimit}
+          name={rowName(editingLimit)}
+          onClose={() => setEditingLimit(null)}
           onSaved={() => onKeysChanged?.()}
         />
       )}
