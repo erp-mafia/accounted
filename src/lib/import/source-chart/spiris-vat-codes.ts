@@ -1,5 +1,6 @@
+import type { VatDeclarationRutor } from '@/types'
 import {
-  resolveVatTreatmentRuta,
+  vatTreatmentMatchesSourceRuta,
   type AccountVatTreatment,
 } from '@/lib/vat/account-vat-treatment'
 
@@ -101,7 +102,7 @@ function filesTheRutaItNames(
   accountNumber: string,
   ruta: string,
 ): boolean {
-  return resolveVatTreatmentRuta(treatment, accountClass, accountNumber)?.box === `ruta${ruta}`
+  return vatTreatmentMatchesSourceRuta(treatment, accountClass, accountNumber, `ruta${ruta}` as keyof VatDeclarationRutor)
 }
 
 /**

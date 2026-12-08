@@ -285,6 +285,41 @@ export function getBoxForAccount(accountNumber: string): MomsBox | undefined {
 }
 
 /**
+ * Vinstmarginalbeskattning (VMB) on the BAS accounts, kept beside
+ * VAT_ACCOUNT_TABLE because ruta 07 is no single account's balance: it is the
+ * beskattningsunderlag, the vinstmarginal less the moms in it (80 % of the
+ * margin at 25 %), never the sales price. Skatteverket's bookkeeping guidance
+ * for normal VMB (Handledning för mervärdesskatt 2014, avsnitt 42.3.2) books the
+ * sale gross on 3211 Försäljning positiv VMB 25 %, moves the moms on the
+ * margin from 3211 to 2616, and moves the sold goods' purchase price from
+ * 1465 Lager av varor VMB to 4211 Sålda varor positiv VMB 25 %: "Det
+ * beskattningsunderlag som ska anges i ruta 07 ... kan beräknas genom att
+ * saldot på kontot Försäljning positiv VMB 25 procent minskas med kontot
+ * Sålda varor positiv VMB 25 procent". So 3211 with the VMB momskod brings
+ * 4211 into ruta 07, read on the credit side: its debit, the purchase price,
+ * lowers the box (addVmbSoldGoodsAccounts in lib/reports/vat-revenue-accounts.ts).
+ *
+ * A sale at a loss is booked on the negative pair, 3212 Försäljning negativ
+ * VMB 25 % and 4212 Sålda varor negativ VMB 25 %. A negative margin gives no
+ * underlag and is never set off against another sale's (the same section,
+ * and Skatteverket's "Vinstmarginalbeskattning av begagnade varor med mera"),
+ * so the pair reaches no ruta, 3212 with the VMB momskod included
+ * (resolveVatTreatmentRuta in ./account-vat-treatment.ts).
+ */
+const VMB_SOLD_GOODS_ACCOUNT: Readonly<Record<string, string>> = { '3211': '4211' }
+const VMB_NEGATIVE_MARGIN_ACCOUNTS: ReadonlySet<string> = new Set(['3212', '4212'])
+
+/** The BAS account a VMB sales account's sold goods are costed on (3211: 4211), or null. */
+export function vmbSoldGoodsAccount(salesAccount: string): string | null {
+  return VMB_SOLD_GOODS_ACCOUNT[salesAccount] ?? null
+}
+
+/** BAS 3212 and 4212, the negative-margin VMB pair, which no ruta reads. */
+export function isVmbNegativeMarginAccount(accountNumber: string): boolean {
+  return VMB_NEGATIVE_MARGIN_ACCOUNTS.has(accountNumber)
+}
+
+/**
  * BAS vilande moms: 2618/2628/2638 utgående, 2648 ingående. Moms that rests
  * until a later event (payment under kontantmetoden, a jämkning or
  * frivillig skattskyldighet being granted) and is declared when moved to

@@ -300,8 +300,10 @@ Complete mapping for SKV 4700.
 |------|------|------|
 | 05 | Momspliktig försäljning ej i annan ruta | 3001/3002/3003, 35xx |
 | 06 | Momspliktiga uttag | 3401, 3402, 3403 |
-| 07 | Beskattningsunderlag vid vinstmarginalbeskattning | 3211, 3212, 3220 |
+| 07 | Beskattningsunderlag vid vinstmarginalbeskattning | 3211 less 4211 (never 3212/4212) |
 | 08 | Hyresinkomster vid frivillig skattskyldighet | 3913 |
+
+**Ruta 07 is the margin less its moms, not the sales price.** The beskattningsunderlag under VMB is the value the moms is computed on, 80 % of the vinstmarginal at 25 % (Skatteverket, "Vinstmarginalbeskattning av begagnade varor med mera"), so it equals the VMB output VAT (2616/2626/2636) divided by its rate. Normal VMB on the BAS accounts (Skatteverket, Handledning för mervärdesskatt 2014, avsnitt 42.3.2): the sale is credited gross to 3211 Försäljning positiv VMB 25 %, the moms on the margin is moved Dr 3211 / Cr 2616, and the sold goods' purchase price is moved Dr 4211 Sålda varor positiv VMB 25 % / Cr 1465 Lager av varor VMB. Ruta 07 = balance of 3211 less balance of 4211. Example: bought 70 000, sold 80 000: margin 10 000, ruta 07 8 000, ruta 10 2 000. A sale at a loss goes to 3212 Försäljning negativ VMB 25 % / 4212 Sålda varor negativ VMB 25 % and is reported in no ruta: under normal VMB a negative margin gives no underlag and is never set off against another sale's. Förenklad VMB (goods whose individual price is unknown) nets the period's sales less purchases per rate; a period whose margin is negative reports no moms, and the deficit is carried to the next period's purchases (booked as an inköpsöverskott on a transfer account). BAS 2026 has no dedicated förenklad sales or purchase accounts, only 1467 Lager av varor VMB förenklad.
 
 ### Section B - Output VAT on sales (moms amounts)
 

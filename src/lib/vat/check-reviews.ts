@@ -52,7 +52,7 @@ export interface VatCheckGapInput {
  */
 export interface VatCheckReviewInputs {
   declaration: Pick<VatDeclaration, 'rutor'> &
-    Partial<Pick<VatDeclaration, 'rcInputAccountTotals' | 'rcBasisByRate' | 'revenueAccountsWithoutRuta' | 'vatAccountsWithoutRuta' | 'rcDeductionShareStated'>>
+    Partial<Pick<VatDeclaration, 'rcInputAccountTotals' | 'rcBasisByRate' | 'revenueAccountsWithoutRuta' | 'vatAccountsWithoutRuta' | 'rcDeductionShareStated' | 'vmbOutputVatByRate'>>
   gaps: ReadonlyArray<VatCheckGapInput> | null
 }
 
@@ -109,6 +109,10 @@ function fingerprintPayload(check: VatDeclarationCheck, inputs: VatCheckReviewIn
         .sort()
         .map((account) => [account, ore(totals[account]?.debit), ore(totals[account]?.credit)]),
     )
+  }
+  if (check.code === 'VMB_BASE_VAT_MISMATCH') {
+    const vmb = declaration.vmbOutputVatByRate
+    payload.push(vmb ? [ore(vmb.r25), ore(vmb.r12), ore(vmb.r6)] : null)
   }
   if (check.code === 'REVENUE_ACCOUNT_WITHOUT_RUTA' || check.code === 'VAT_ACCOUNT_WITHOUT_RUTA') {
     const accounts = check.code === 'REVENUE_ACCOUNT_WITHOUT_RUTA'

@@ -790,6 +790,31 @@ function rcInputTotals(
   return pair
 }
 
+/** BAS 2616/2626/2636, utgående moms VMB 25/12/6 %, and the rate key of the ruta each one files in. */
+const VMB_OUTPUT_VAT_RATE_BY_BOX: Readonly<Partial<Record<keyof VatDeclarationRutor, 'r25' | 'r12' | 'r6'>>> = {
+  ruta10: 'r25', ruta11: 'r12', ruta12: 'r6',
+}
+const VMB_OUTPUT_VAT_ACCOUNTS: ReadonlySet<string> = new Set(['2616', '2626', '2636'])
+
+/**
+ * The period's VMB output VAT per momssats, for `VatDeclaration.vmbOutputVatByRate`:
+ * what 2616/2626/2636 add to rutor 10-12, read through vatRutaContributions so
+ * an account the company routed to another ruta (a momsruta of its own) is not
+ * read as VMB moms.
+ */
+export function vmbOutputVatByRate(
+  totals: Map<string, { debit: number; credit: number }>,
+  dynamicVatAccounts?: DynamicRutaAccounts,
+): { r25: number; r12: number; r6: number } {
+  const byRate = { r25: 0, r12: 0, r6: 0 }
+  for (const contribution of vatRutaContributions(totals, dynamicVatAccounts)) {
+    if (!VMB_OUTPUT_VAT_ACCOUNTS.has(contribution.account_number)) continue
+    const rate = VMB_OUTPUT_VAT_RATE_BY_BOX[contribution.box]
+    if (rate) byRate[rate] = roundOre(byRate[rate] + contribution.amount)
+  }
+  return byRate
+}
+
 /**
  * Rebuild the per-account totals map `runVatDeclarationChecks` takes as its
  * optional second argument, from a declaration that may have arrived as JSON
@@ -1247,6 +1272,9 @@ export async function computeVatDeclaration(
     // Per-momssats RC basis balances (44xx/45xx), the downgrade evidence for
     // the per-voucher gap tiering: see VatDeclaration.rcBasisByRate.
     rcBasisByRate: rcBasisTotalsByRate(totals, dynamicVatAccounts),
+    // The VMB moms on 2616/2626/2636, for VMB_BASE_VAT_MISMATCH: see
+    // VatDeclaration.vmbOutputVatByRate.
+    vmbOutputVatByRate: vmbOutputVatByRate(totals, dynamicVatAccounts),
     // Class 3 balances that reach no ruta, for REVENUE_ACCOUNT_WITHOUT_RUTA:
     // see VatDeclaration.revenueAccountsWithoutRuta.
     revenueAccountsWithoutRuta: revenueAccountsWithoutRuta(totals, dynamicVatAccounts, customerLoss),
