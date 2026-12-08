@@ -55,3 +55,18 @@ it.each(['http', 'network'])('reports a current %s failure instead of treating i
   expect(hooks.setters[2]).toHaveBeenCalledWith(true)
   expect(hooks.setters[0]).not.toHaveBeenCalled()
 })
+
+it('keeps loading while a newer read is still running after an older one settles', async () => {
+  const pending: ((response: unknown) => void)[] = []
+  vi.stubGlobal('fetch', vi.fn(() => new Promise(resolve => { pending.push(resolve) })))
+  JournalEntryAttachments({ journalEntryId: 'entry', references: [] })
+  const oldRead = hooks.read!()
+  const newRead = hooks.read!()
+  const setLoading = hooks.setters[1]
+  pending[0]({ ok: true, json: async () => ({ data: [] }) })
+  await oldRead
+  expect(setLoading).not.toHaveBeenCalled()
+  pending[1]({ ok: true, json: async () => ({ data: [] }) })
+  await newRead
+  expect(setLoading).toHaveBeenCalledWith(false)
+})
