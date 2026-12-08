@@ -167,7 +167,7 @@ describe('PayPal: the English activity download', () => {
     expect(generateExternalId(overlapping[0], 'paypal', 0)).toBe(generateExternalId(refund, 'paypal', 4))
   })
 
-  it('says when the dates read both ways, and reads them as PayPal writes English', () => {
+  it('says when the dates read both ways, and reads them month first', () => {
     const early = [EN_HEADER.join(','), enRow({ ...EN_ROWS[3], date: '03/04/2026' })].join('\n')
     const result = parseBankFile(early, 'Download.CSV')
 
@@ -198,7 +198,7 @@ describe('PayPal: the Swedish activity download', () => {
     expect(detectFileFormat(SV_CSV, 'Ladda ner.csv')?.id).toBe('paypal')
   })
 
-  it('reads the decimal comma and day-first dates', () => {
+  it('reads the decimal comma, and day-first dates when the dates show it', () => {
     const result = parseBankFile(SV_CSV, 'Ladda ner.csv')
 
     expect(result.transactions.map((t) => [t.date, t.currency, t.amount, t.balance])).toEqual([
@@ -209,6 +209,23 @@ describe('PayPal: the Swedish activity download', () => {
     expect(result.transactions[0].description).toBe(
       'Betalning via Express Checkout - Testkund AB - brutto 1 250,00 SEK, PayPal-avgift 43,88 SEK',
     )
+  })
+
+  it('reads dates that read both ways month first: a Swedish export writes them as the English one does', () => {
+    // A Swedish-header download as a real one was written: English type names, US
+    // dates. Every row falls on 6 December, which day first reads as 12 June.
+    const withdrawal = [
+      SV_HEADER.map((cell) => `"${cell}"`).join(','),
+      '"12/06/2026","10:00:00","CET","Testkund Inc","Mass Pay Payment","Slutförd","USD","100,00","0,00","100,00","","","TESTSVUS000000001","","100,00"',
+      '"12/06/2026","10:05:00","CET","","General Currency Conversion","Slutförd","USD","-100,00","0,00","-100,00","","","TESTSVUS000000002","","0,00"',
+      '"12/06/2026","10:05:00","CET","","General Currency Conversion","Slutförd","SEK","950,00","0,00","950,00","","","TESTSVUS000000003","","950,00"',
+      '"12/06/2026","10:06:00","CET","","General Card Withdrawal","Slutförd","SEK","-940,00","-10,00","-950,00","","","TESTSVUS000000004","","0,00"',
+    ].join('\n')
+    const result = parseBankFile(withdrawal, 'Ladda ner.csv')
+
+    expect(result.format).toBe('paypal')
+    expect(result.transactions.map((t) => t.date)).toEqual(['2026-12-06', '2026-12-06', '2026-12-06', '2026-12-06'])
+    expect(result.issues).toContainEqual(expect.objectContaining({ row: 0, severity: 'warning' }))
   })
 
   it('leaves out a payment that is still Väntande', () => {
@@ -313,11 +330,11 @@ describe('PayPal: an account hold for an open authorization and its reversal', (
     const header = [...SV_HEADER, 'Saldopåverkan']
     const svHold = [
       header.map((cell) => `"${cell}"`).join(','),
-      '"02/11/2026","09:00:00","CET","Testkund AB","Allmän betalning","Slutförd","SEK","500,00","0,00","500,00","kund@example.com","saljare@example.com","TESTSVHOLD0000001","","500,00","Kredit"',
-      '"05/11/2026","10:00:00","CET","Testleverantör AB","Allmän auktorisering","Väntande","SEK","-62,50","0,00","-62,50","","","TESTSVAUTH0000001","","","Memo"',
-      '"05/11/2026","10:00:01","CET","Testleverantör AB","Spärr för öppen auktorisering","Väntande","SEK","-62,50","0,00","-62,50","","","TESTSVHOLD0000002","","437,50","Debet"',
-      '"05/11/2026","10:00:02","CET","Testleverantör AB","Betalning via Express Checkout","Slutförd","SEK","-62,50","0,00","-62,50","","","TESTSVHOLD0000003","","375,00","Debet"',
-      '"05/11/2026","10:00:03","CET","","Återföring av allmän spärr","Slutförd","SEK","62,50","0,00","62,50","","","TESTSVHOLD0000004","","437,50","Kredit"',
+      '"11/02/2026","09:00:00","CET","Testkund AB","Allmän betalning","Slutförd","SEK","500,00","0,00","500,00","kund@example.com","saljare@example.com","TESTSVHOLD0000001","","500,00","Kredit"',
+      '"11/05/2026","10:00:00","CET","Testleverantör AB","Allmän auktorisering","Väntande","SEK","-62,50","0,00","-62,50","","","TESTSVAUTH0000001","","","Memo"',
+      '"11/05/2026","10:00:01","CET","Testleverantör AB","Spärr för öppen auktorisering","Väntande","SEK","-62,50","0,00","-62,50","","","TESTSVHOLD0000002","","437,50","Debet"',
+      '"11/05/2026","10:00:02","CET","Testleverantör AB","Betalning via Express Checkout","Slutförd","SEK","-62,50","0,00","-62,50","","","TESTSVHOLD0000003","","375,00","Debet"',
+      '"11/05/2026","10:00:03","CET","","Återföring av allmän spärr","Slutförd","SEK","62,50","0,00","62,50","","","TESTSVHOLD0000004","","437,50","Kredit"',
     ].join('\n')
     const result = parseBankFile(svHold, 'Ladda ner.csv')
 
