@@ -16066,6 +16066,7 @@
     "note_label": "Not {number}: {title}",
     "note_edited": "Egen text",
     "reset_note": "Återställ genererad text",
+    "paragraphs_after": "Styckena från frågorna enligt K3 skrivs ut efter texten och ändras i frågorna längre ned.",
     "cashflow_title": "Kassaflödesanalys",
     "cashflow_rule": "Ett större företag ska alltid ha en kassaflödesanalys (ÅRL 2 kap. 1 §); för övriga företag som tillämpar K3 är den frivillig (BFNAR 2012:1 kap. 7). Större företag enligt ÅRL 1 kap. 3 § är ett bolag vars egna värdepapper är upptagna till handel på en reglerad marknad, eller ett bolag som under vart och ett av de två senaste räkenskapsåren har överskridit mer än ett av gränsvärdena: medelantal anställda 50, balansomslutning 40 miljoner kr, nettoomsättning 80 miljoner kr.",
     "cashflow_allowed": "Enligt siffrorna i Accounted och svaret om reglerad marknad är bolaget inte ett större företag, så kassaflödesanalysen får utelämnas.",
