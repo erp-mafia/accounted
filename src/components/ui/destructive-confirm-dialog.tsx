@@ -20,6 +20,8 @@ interface DestructiveConfirmDialogProps {
   cancelLabel?: string
   variant?: 'destructive' | 'warning'
   onConfirm: () => void | Promise<void>
+  /** Shown under the description: a way on other than the action, such as a line with a link. */
+  children?: React.ReactNode
 }
 
 export function DestructiveConfirmDialog({
@@ -31,6 +33,7 @@ export function DestructiveConfirmDialog({
   cancelLabel = 'Avbryt',
   variant = 'destructive',
   onConfirm,
+  children,
 }: DestructiveConfirmDialogProps) {
   const [isLoading, setIsLoading] = useState(false)
 
@@ -72,6 +75,7 @@ export function DestructiveConfirmDialog({
             </div>
           </div>
         </DialogHeader>
+        {children}
         <DialogFooter>
           <Button
             variant="ghost"
@@ -101,6 +105,7 @@ interface ConfirmOptions {
   confirmLabel?: string
   cancelLabel?: string
   variant?: 'destructive' | 'warning'
+  children?: React.ReactNode
 }
 
 interface UseDestructiveConfirmReturn {
@@ -204,6 +209,7 @@ export function useDestructiveConfirm(): UseDestructiveConfirmReturn {
       cancelLabel: options.cancelLabel,
       variant: options.variant,
       onConfirm: handleConfirm,
+      children: options.children,
     },
     confirm,
   }

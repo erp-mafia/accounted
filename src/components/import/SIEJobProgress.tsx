@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl'
 import { Progress } from '@/components/ui/progress'
 import { Button } from '@/components/ui/button'
 import { DestructiveConfirmDialog } from '@/components/ui/destructive-confirm-dialog'
+import { MigrationRestartOffer } from '@/components/import/MigrationRestartOffer'
 import { fetchSIEJob } from '@/lib/import/sie-job-client'
 import { failureEndsPolling } from '@/lib/http/failed-request'
 import { announceSIEHoldsChanged } from '@/lib/import/sie-holds-client'
@@ -108,6 +109,8 @@ export default function SIEJobProgress({importId,onCompleted,onUndone}:{
       <Link href="/import?mode=sie">{t('newImport')}</Link>
     </Button>}
     <DestructiveConfirmDialog open={confirmUndo} onOpenChange={setConfirmUndo} title={t('undo')}
-      description={t('undoConfirm')} confirmLabel={t('undo')} onConfirm={() => act('undo')}/>
+      description={t('undoConfirm')} confirmLabel={t('undo')} onConfirm={() => act('undo')}>
+      <MigrationRestartOffer />
+    </DestructiveConfirmDialog>
   </section>
 }

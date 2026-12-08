@@ -5854,7 +5854,7 @@ const SIE_IMPORT: Record<string, StructuredErrorEntry> = {
     message_en: 'This fiscal year has already been imported, and the SIE import reads whole fiscal years. To replace the year: open import history and undo the earlier import first. To add only the file\'s new vouchers: choose Add new vouchers.',
     retryable: false,
     remediation: {
-      description: 'Only when the file replaces the whole year: read gnubok_sie_import_status for the earlier import of this fiscal year, undo it (gnubok_undo_sie_import or import history in the app), then import the year again. When the file only adds verifikat (the last weeks from the old system, a card provider, payroll or POS export), never undo: stage gnubok_import_sie with on_existing_year=append, which adds only the vouchers not already posted.',
+      description: 'Only when the file replaces the whole year: read gnubok_sie_import_status for the earlier import of this fiscal year, undo it (gnubok_undo_sie_import or import history in the app), then import the year again. When the file only adds verifikat (the last weeks from the old system, a card provider, payroll or POS export), never undo: stage gnubok_import_sie with on_existing_year=append, which adds only the vouchers not already posted. When the user wants to start the books over (a test import, a newer export of every year), an undo stornos each imported verifikat: ask first whether the owner should use Gör om migrering in the app (Settings > Company > Company details > Danger zone), which archives the company and opens an empty copy with no storno; the Swedish message says whether it is open and what to disconnect first.',
       tool: 'gnubok_sie_import_status',
       resource: '/import?mode=sie',
     },
@@ -5870,7 +5870,7 @@ const SIE_IMPORT: Record<string, StructuredErrorEntry> = {
     message_en: 'Vouchers of the import were corrected after it, and the corrections would stay in the ledger if the import were undone or replaced. Reverse the corrections first (storno), then retry, or keep the import.',
     retryable: false,
     remediation: {
-      description: 'Nothing was queued. The Swedish message names each imported voucher and its live correction. Reversing a correction is the user\'s decision: only on their word, reverse each named correction (gnubok_reverse_journal_entry), then retry the same request. Otherwise keep the existing import.',
+      description: 'Nothing was queued. The Swedish message names each imported voucher and its live correction. Reversing a correction is the user\'s decision: only on their word, reverse each named correction (gnubok_reverse_journal_entry), then retry the same request. Otherwise keep the existing import. When the user wants to start the books over, reversing is not the way: the owner\'s Gör om migrering in the app (Settings > Company > Company details > Danger zone) archives the company and opens an empty copy with no storno; the Swedish message says whether it is open and what to disconnect first.',
       tool: 'gnubok_reverse_journal_entry',
       resource: '/bookkeeping',
     },

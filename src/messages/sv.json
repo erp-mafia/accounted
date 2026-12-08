@@ -15238,6 +15238,12 @@
     "history_kind_bank": "Bankfiler",
     "history_kind_register": "Register",
     "wizard_steps_label": "Importens steg",
+    "migration_restart": {
+      "open": "Ska allt börja om från början? Gör om migrering arkiverar företaget som det är, med allt som bokförts i det, och ger en tom kopia att importera i: ingen storno, och verifikationsnumren börjar om från 1. Det går till {date}.",
+      "after_steps": "Ska allt börja om från början utan storno, med Gör om migrering? Det går när det här är ordnat:",
+      "closed": "Att börja om från början med Gör om migrering går inte här:",
+      "not_owner": "Ska allt börja om från början utan storno kan företagets ägare se om Gör om migrering går, under Inställningar → Företaget → Företagsuppgifter → Riskzon."
+    },
     "sie_append": {
       "title": "Räkenskapsåret är redan importerat.",
       "title_vouchers_only": "Filen innehåller bara verifikationer, och räkenskapsåret är redan importerat.",
