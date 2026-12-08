@@ -12,6 +12,7 @@ const NONE: CustomerDependents = {
   draft_invoices: 0,
   sales_orders: 0,
   recurring_invoice_schedules: 0,
+  eu_sale_buyers: 0,
 }
 
 describe('customerDeleteBlocker', () => {
@@ -27,6 +28,11 @@ describe('customerDeleteBlocker', () => {
     expect(
       customerDeleteBlocker({ ...NONE, issued_invoices: 1, draft_invoices: 3, sales_orders: 2 }),
     ).toBe('CUSTOMER_HAS_ISSUED_INVOICES')
+  })
+
+  it('keeps a customer named as the buyer of an EU sale, after issued invoices', () => {
+    expect(customerDeleteBlocker({ ...NONE, eu_sale_buyers: 1, draft_invoices: 1 })).toBe('CUSTOMER_IS_EU_SALE_BUYER')
+    expect(customerDeleteBlocker({ ...NONE, eu_sale_buyers: 1, issued_invoices: 1 })).toBe('CUSTOMER_HAS_ISSUED_INVOICES')
   })
 
   it('refuses for sales orders and recurring invoices once no invoice is in the way', () => {
@@ -52,9 +58,9 @@ describe('checkCustomerDeletable', () => {
     expect(result).toEqual({
       deletable: false,
       code: 'CUSTOMER_HAS_DRAFT_INVOICES',
-      dependents: { issued_invoices: 0, draft_invoices: 2, sales_orders: 0, recurring_invoice_schedules: 0 },
+      dependents: { issued_invoices: 0, draft_invoices: 2, sales_orders: 0, recurring_invoice_schedules: 0, eu_sale_buyers: 0 },
     })
-    for (const table of ['invoices', 'sales_orders', 'recurring_invoice_schedules']) {
+    for (const table of ['invoices', 'sales_orders', 'recurring_invoice_schedules', 'journal_entry_eu_buyers']) {
       expect(findCalls(table, 'eq')).toContainEqual(['company_id', 'company-1'])
       expect(findCalls(table, 'eq')).toContainEqual(['customer_id', 'cust-1'])
     }

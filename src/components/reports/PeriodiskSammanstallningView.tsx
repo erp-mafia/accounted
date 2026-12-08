@@ -43,6 +43,7 @@ import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-messag
 import { useExportDownload } from '@/lib/hooks/use-export-download'
 import { stockholmYearMonth } from '@/lib/dates/iso'
 import { lastEndedCalendarPeriod } from '@/lib/vat/period-defaults'
+import { EuSaleBuyerPicker } from './EuSaleBuyerPicker'
 
 function typeBadge(row: { services: number; goods: number; triangulation: number }) {
   const types: string[] = []
@@ -329,7 +330,7 @@ export function PeriodiskSammanstallningView() {
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-2 text-sm">
-                {errors.map((w, i) => <WarningItem key={i} warning={w} />)}
+                {errors.map((w, i) => <WarningItem key={`${w.code}-${w.journalEntryId ?? w.invoiceId ?? w.customerId ?? ''}-${i}`} warning={w} onBuyerSaved={() => setRetryKey((k) => k + 1)} />)}
                 <div className="text-xs text-muted-foreground pt-2 border-t">
                   CSV-nedladdning är blockerad tills alla fel åtgärdats.
                 </div>
@@ -347,7 +348,7 @@ export function PeriodiskSammanstallningView() {
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-2 text-sm">
-                {cautions.map((w, i) => <WarningItem key={i} warning={w} />)}
+                {cautions.map((w, i) => <WarningItem key={`${w.code}-${w.journalEntryId ?? w.invoiceId ?? w.customerId ?? ''}-${i}`} warning={w} onBuyerSaved={() => setRetryKey((k) => k + 1)} />)}
               </CardContent>
             </Card>
           )}
@@ -442,7 +443,7 @@ export function PeriodiskSammanstallningView() {
   )
 }
 
-function WarningItem({ warning }: { warning: PsWarning }) {
+function WarningItem({ warning, onBuyerSaved }: { warning: PsWarning; onBuyerSaved: () => void }) {
   const t = useTranslations('reports')
   return (
     <div className="flex items-start gap-2">
@@ -470,6 +471,11 @@ function WarningItem({ warning }: { warning: PsWarning }) {
               <span className="tabular-nums">{formatCurrency(warning.amount)}</span>
             )}
           </div>
+        )}
+        {/* An EU sale no invoice names a buyer for: name it here, under
+            either accounting method (the verifikat is not changed). */}
+        {warning.code === 'UNATTRIBUTED_EU_SALE' && warning.journalEntryId && (
+          <EuSaleBuyerPicker journalEntryId={warning.journalEntryId} onSaved={onBuyerSaved} />
         )}
       </div>
     </div>

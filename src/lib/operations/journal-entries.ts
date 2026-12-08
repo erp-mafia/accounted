@@ -47,6 +47,7 @@ import { linkOpenBankRowsToCorrectedVoucher } from '@/lib/reconciliation/voucher
 import type { JournalEntry } from '@/types'
 import { defineOperation } from './types'
 import { stagedTitle, mapTitleText } from '@/lib/pending-operations/staged-title'
+import { setEuSaleBuyer } from '@/lib/reports/eu-sale-buyer'
 
 const META_EXAMPLE = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -725,6 +726,80 @@ export const journalEntriesSetNote = defineOperation({
     },
   },
   run: (ctx, { journal_entry_id, notes: note }, { dryRun }) => setJournalEntryNote(ctx, journal_entry_id, note, { dryRun }),
+})
+
+// ---------------------------------------------------------------------------
+// journal-entries.set-eu-sale-buyer
+// ---------------------------------------------------------------------------
+
+export const journalEntriesSetEuSaleBuyer = defineOperation({
+  id: 'journal-entries.set-eu-sale-buyer',
+  kind: 'write',
+  scope: 'bookkeeping:write',
+  risk: 'high',
+  reversible: true,
+  docs: {
+    summary: 'Name the buyer of an EU sale booked without a customer invoice, so the periodisk sammanställning files it.',
+    description:
+      'The periodisk sammanställning lists EU sales per buyer VAT number (SFL 35 kap 2 §) and finds the buyer through the invoice register. A sale booked by hand, imported with SIE or migrated from another system has none, so it is reported as an UNATTRIBUTED_EU_SALE warning. This names a customer (another EU country and a VAT number on the customer card) as the buyer of that verifikat, under kontantmetoden and faktureringsmetoden alike; the sammanställning then files the sale under the customer. The buyer is stored beside the verifikat, which is not changed, on the original of its storno/rättelse chain, so a storno and its correction follow it. null removes the buyer. Idempotent. Dry-runnable.',
+    useWhen: 'An UNATTRIBUTED_EU_SALE warning in the periodisk sammanställning names a verifikat, and the user says who the buyer is.',
+    doNotUseFor:
+      'A sale booked from a customer invoice in Accounted (the invoice\'s customer is the buyer: EU_SALE_BUYER_INVOICE_LINKED), or rebooking the sale: the amounts and the period stay the ledger\'s.',
+    pitfalls: [
+      'Use the journalEntryId of the UNATTRIBUTED_EU_SALE warning.',
+      'The customer needs a country in the EU outside Sweden and a VAT number (EU_SALE_BUYER_CUSTOMER_NOT_EU): set them on the customer first.',
+      'One buyer per sale: a sale that was several buyers\' cannot be split here.',
+      'The buyer belongs to the whole rättelse chain and is stored on its original: when the dry run\'s sale_entry_date is in an earlier period whose sammanställning was filed, tell the user to file a correction for that period too.',
+    ],
+    example: {
+      request: { customer_id: '4f1a…' },
+      response: {
+        data: { journal_entry_id: '0e9c…', sale_journal_entry_id: '0e9c…', customer_id: '4f1a…', customer_name: 'Beispiel GmbH' },
+        meta: META_EXAMPLE,
+      },
+    },
+  },
+  input: z.object({
+    journal_entry_id: JOURNAL_ENTRY_ID,
+    customer_id: z.string().uuid().nullable().describe('The buyer: a customer in another EU country with a VAT number; null removes the buyer.'),
+  }),
+  output: z.object({
+    journal_entry_id: z.string().uuid(),
+    sale_journal_entry_id: z.string().uuid(),
+    customer_id: z.string().uuid().nullable(),
+    customer_name: z.string().nullable(),
+  }),
+  errorCodes: [
+    'JOURNAL_ENTRY_NOT_FOUND',
+    'CUSTOMER_NOT_FOUND',
+    'EU_SALE_BUYER_NOT_POSTED',
+    'EU_SALE_BUYER_INVOICE_LINKED',
+    'EU_SALE_BUYER_NOT_EU_SALE',
+    'EU_SALE_BUYER_CUSTOMER_NOT_EU',
+    'EU_SALE_BUYER_FAILED',
+  ],
+  http: {
+    method: 'PUT',
+    path: '/api/v1/companies/:companyId/journal-entries/:id/eu-sale-buyer',
+    pathParams: { id: 'journal_entry_id' },
+  },
+  mcp: {
+    name: 'gnubok_set_eu_sale_buyer',
+    title: 'Set EU Sale Buyer (Periodisk Sammanställning)',
+    description:
+      'Stage naming the buyer (an EU customer with a VAT number) of an EU sale booked without a customer invoice, so the periodisk sammanställning files it; null removes it. Resolves UNATTRIBUTED_EU_SALE under either accounting method. The verifikat is not changed.',
+    visibility: 'search',
+    keywords: ['periodisk sammanställning', 'köpare', 'eu-försäljning', 'unattributed_eu_sale', 'vat-nummer', 'buyer', 'ec sales list'],
+    hints: { idempotent: true },
+    stage: {
+      pendingType: 'set_eu_sale_buyer',
+      title: (_input, preview = {}) =>
+        preview.new_customer_id === null
+          ? stagedTitle('clear_eu_sale_buyer')`Ta bort köparen på verifikat ${String(preview.voucher ?? '')}`
+          : stagedTitle('set_eu_sale_buyer')`Köpare ${String(preview.new_customer_name ?? '')} på verifikat ${String(preview.voucher ?? '')}`,
+    },
+  },
+  run: (ctx, { journal_entry_id, customer_id }, { dryRun }) => setEuSaleBuyer(ctx, journal_entry_id, customer_id, { dryRun }),
 })
 
 // ---------------------------------------------------------------------------

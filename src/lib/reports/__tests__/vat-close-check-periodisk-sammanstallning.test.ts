@@ -82,7 +82,7 @@ beforeEach(() => {
 
 describe('gnubok_vat_close_check: EU sales the periodisk sammanställning has no buyer for (crm#1362)', () => {
   it('the reported case: a ruta 39 sale without a buyer is a warning, and the summary says so', async () => {
-    const message = 'Verifikat A210 (2026-07-22) bokför 1 501,71 kr på konto 3308 (ruta 39) utan någon kundfaktura som anger köparens VAT-nummer, så sammanställningen kan vara ofullständig.'
+    const message = 'Verifikat A210 (2026-07-22) bokför 1 501,71 kr på konto 3308 (ruta 39) utan någon köpare med VAT-nummer, så sammanställningen kan vara ofullständig.'
     findUnattributedEuSales.mockResolvedValue([sale('warning', 'je-a210', 1501.71, message)])
     const supabase = mockSupabase(QUARTERLY, EU_SERVICE_SALE)
 

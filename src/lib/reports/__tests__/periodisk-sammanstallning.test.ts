@@ -22,6 +22,23 @@ function makeBuilder() {
 // none of the unattributed verifikat.
 let rpcResults: Array<{ data?: unknown; error?: unknown }>
 
+// journal_entry_eu_buyers reads (the buyer named on a verifikat no invoice
+// explains), in call order, on a queue of their own like the RPCs. Empty: no
+// buyer named anywhere.
+let buyerResults: Array<{ data?: unknown; error?: unknown }>
+
+// customer_merges reads (a named buyer merged into another card), likewise.
+let mergeResults: Array<{ data?: unknown; error?: unknown }>
+
+function makeSideBuilder(queue: () => Array<{ data?: unknown; error?: unknown }>) {
+  const b: Record<string, unknown> = {}
+  for (const m of ['select', 'eq', 'in', 'is', 'order', 'range']) {
+    b[m] = vi.fn().mockReturnValue(b)
+  }
+  b.then = (resolve: (v: unknown) => void) => resolve(queue().shift() ?? { data: [], error: null })
+  return b
+}
+
 // get_entries_with_account_lines (the period's verifikat on the PS accounts):
 // 'missing' answers as a database without the function (PGRST202), so the
 // generator reads the paged way and the queue above starts with that
@@ -40,7 +57,10 @@ function asRpcRow(entry: { id: string; journal_entry_lines?: unknown[] | null })
 
 function makeClient() {
   return {
-    from: vi.fn().mockImplementation(() => makeBuilder()),
+    from: vi.fn().mockImplementation((table: string) =>
+      table === 'journal_entry_eu_buyers' ? makeSideBuilder(() => buyerResults)
+        : table === 'customer_merges' ? makeSideBuilder(() => mergeResults)
+          : makeBuilder()),
     rpc: vi.fn().mockImplementation(async (fn: string) => {
       if (fn === 'get_entries_with_account_lines') {
         if (entriesRpc === 'missing') {
@@ -103,6 +123,8 @@ beforeEach(() => {
   resultIdx = 0
   results = []
   rpcResults = []
+  buyerResults = []
+  mergeResults = []
   entriesRpc = 'missing'
   dynamicAccounts.mappingByAccount.clear()
   dynamicAccounts.explicitAccounts.clear()
@@ -590,8 +612,9 @@ describe('invoice links beyond the engine source columns (#2298)', () => {
     expect(report.warnings).toEqual([
       expect.objectContaining({ level: 'warning', code: 'UNATTRIBUTED_EU_SALE', journalEntryId: 'je-loose', amount: 9000 }),
     ])
-    // No invoice ids resolved → the invoices-by-id lookup is skipped.
-    expect(supabase.from).toHaveBeenCalledTimes(3)
+    // No invoice ids resolved → the invoices-by-id lookup is skipped; the
+    // verifikat is asked for a named buyer instead.
+    expect(supabase.from).toHaveBeenCalledTimes(4)
   })
 
   it('aggregates an engine invoice and a linked import to the same customer into one row', async () => {
@@ -665,7 +688,7 @@ describe('reconcilePsAgainstVatDeclaration', () => {
     expect(reconciled.warnings.find((w) => w.code === 'UNATTRIBUTED_EU_SALE')).toMatchObject({
       voucher: 'A66',
       ruta: '39',
-      resolveWith: 'register_booked_invoice',
+      resolveWith: 'set_eu_sale_buyer',
       journalEntryId: 'je-manual',
     })
     const difference = reconciled.warnings.find((w) => w.code === 'RUTA_DIFFERENCE')
@@ -979,8 +1002,9 @@ describe('storno and rättelse chains (#2351)', () => {
     expect(report.rows).toEqual([])
     expect(report.warnings).toEqual([])
     // The original is in the batch and unexplained: no parent fetch, no
-    // invoice load; the chain nets to zero, so the declaration is not asked.
-    expect(fromTables()).toEqual(['journal_entries', 'invoices', 'invoice_payments'])
+    // invoice load, one read for a named buyer; the chain nets to zero, so
+    // the declaration is not asked.
+    expect(fromTables()).toEqual(['journal_entries', 'invoices', 'invoice_payments', 'journal_entry_eu_buyers'])
     expect(sourceLineCalls()).toHaveLength(0)
   })
 
@@ -1469,5 +1493,166 @@ describe('the period\'s verifikat through get_entries_with_account_lines', () =>
     await expect(generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5))
       .rejects.toThrow('get_entries_with_account_lines failed: canceling statement due to statement timeout')
     expect(supabase.from).not.toHaveBeenCalled()
+  })
+})
+
+describe('a buyer named on a verifikat no invoice explains', () => {
+  const BUYER = {
+    id: 'cust-dk',
+    name: 'DK Buyer',
+    country: 'DK',
+    vat_number: 'DK12345678',
+    vat_number_validated: true,
+    vat_number_validated_at: RECENT,
+  }
+
+  it('files a manual EU service sale under the named buyer, with no UNATTRIBUTED_EU_SALE', async () => {
+    results = [
+      { data: [{ ...entryOther('je-manual', 'manual', [lineEU('3308', 4200)]), voucher_series: 'A', voucher_number: 12 }], error: null },
+      { data: [], error: null }, // invoices by journal_entry_id
+      { data: [], error: null }, // invoice_payments
+      { data: [BUYER], error: null }, // customers by id: the named buyer
+    ]
+    buyerResults = [{ data: [{ journal_entry_id: 'je-manual', customer_id: 'cust-dk' }], error: null }]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'quarterly', 2025, 2)
+
+    expect(report.warnings).toEqual([])
+    expect(report.rows).toEqual([
+      expect.objectContaining({ country: 'DK', vatNumber: '12345678', services: 4200, customerId: 'cust-dk', hasBlockingIssue: false }),
+    ])
+    // Nothing left for the declaration to name: the source lines are never read.
+    expect(sourceLineCalls()).toHaveLength(0)
+  })
+
+  it('files a goods sale (3108) under the named buyer instead of blocking the file', async () => {
+    results = [
+      { data: [entryOther('je-goods', 'manual', [lineEU('3108', 20000)])], error: null },
+      { data: [], error: null },
+      { data: [], error: null },
+      { data: [BUYER], error: null },
+    ]
+    buyerResults = [{ data: [{ journal_entry_id: 'je-goods', customer_id: 'cust-dk' }], error: null }]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
+
+    expect(report.warnings.filter((w) => w.level === 'error')).toEqual([])
+    expect(report.rows).toEqual([expect.objectContaining({ country: 'DK', goods: 20000, services: 0 })])
+  })
+
+  it('files the whole rättelse chain under the buyer named on its original, at the corrected amount', async () => {
+    results = [
+      {
+        data: [
+          { ...entryOther('je-man', 'manual', [lineEU('3308', 5000)]), status: 'reversed' },
+          { ...entryOther('je-storno', 'storno', [lineCredit('3308', 5000)]), reverses_id: 'je-man', correction_of_id: null },
+          { ...entryOther('je-correction', 'correction', [lineEU('3308', 6000)]), reverses_id: null, correction_of_id: 'je-man' },
+        ],
+        error: null,
+      },
+      { data: [], error: null },
+      { data: [], error: null },
+      { data: [BUYER], error: null },
+    ]
+    buyerResults = [{ data: [{ journal_entry_id: 'je-man', customer_id: 'cust-dk' }], error: null }]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
+
+    expect(report.warnings).toEqual([])
+    expect(report.rows).toEqual([expect.objectContaining({ country: 'DK', services: 6000 })])
+  })
+
+  it('finds the buyer on an original booked in an earlier period, through the correction in this one', async () => {
+    const correction = {
+      ...entryOther('je-a12', 'correction', [lineEU('3048', 4200)]),
+      voucher_series: 'A',
+      voucher_number: 12,
+      reverses_id: null,
+      correction_of_id: 'je-a5',
+    }
+    dynamicAccounts.mappingByAccount.set('3048', { box: 'ruta39', side: 'credit' })
+    dynamicAccounts.explicitAccounts.add('3048')
+    const original = { id: 'je-a5', source_type: 'bank_transaction', source_id: 'tx-1', reverses_id: null, correction_of_id: null }
+    results = [
+      { data: [correction], error: null },
+      { data: [], error: null }, // invoices by journal_entry_id
+      { data: [], error: null }, // invoice_payments
+      { data: [original], error: null }, // the invoice chain walk: the original by id
+      { data: [], error: null }, // invoices: the original
+      { data: [], error: null }, // invoice_payments: the original
+      { data: [original], error: null }, // the buyer chain walk: the original by id
+      { data: [BUYER], error: null }, // customers by id
+    ]
+    buyerResults = [{ data: [{ journal_entry_id: 'je-a5', customer_id: 'cust-dk' }], error: null }]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'quarterly', 2025, 2)
+
+    expect(report.warnings).toEqual([])
+    expect(report.rows).toEqual([expect.objectContaining({ country: 'DK', services: 4200, customerId: 'cust-dk' })])
+    expect(await findUnattributedEuSalesAgain()).toEqual([])
+
+    async function findUnattributedEuSalesAgain() {
+      resultIdx = 0
+      buyerResults = [{ data: [{ journal_entry_id: 'je-a5', customer_id: 'cust-dk' }], error: null }]
+      return findUnattributedEuSales(supabase, 'c1', '2025-04-01', '2025-06-30')
+    }
+  })
+
+  it('files a buyer merged into another card under the surviving card, one row with its invoices', async () => {
+    const survivor = { ...BUYER, id: 'cust-dk-survivor', name: 'DK Buyer (kept)' }
+    results = [
+      {
+        data: [
+          entryOther('je-manual', 'manual', [lineEU('3308', 4200)]),
+          { ...entryEU('inv-dk', [lineEU('3308', 1000)]) },
+        ],
+        error: null,
+      },
+      { data: [], error: null }, // invoices by journal_entry_id
+      { data: [], error: null }, // invoice_payments
+      { data: [{ id: 'inv-dk', customer: survivor }], error: null }, // invoices by id
+      { data: [survivor], error: null }, // customers by id: the survivor
+    ]
+    buyerResults = [{ data: [{ journal_entry_id: 'je-manual', customer_id: 'cust-dk' }], error: null }]
+    mergeResults = [{ data: [{ id: 'm1', merged_id: 'cust-dk', survivor_id: 'cust-dk-survivor' }], error: null }]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
+
+    expect(report.warnings).toEqual([])
+    expect(report.rows).toEqual([
+      expect.objectContaining({ vatNumber: '12345678', services: 5200, customerId: 'cust-dk-survivor' }),
+    ])
+  })
+
+  it('still reports the sale when no buyer is named anywhere in its chain', async () => {
+    results = [
+      { data: [entryOther('je-manual', 'manual', [lineEU('3308', 4200)])], error: null },
+      { data: [], error: null },
+      { data: [], error: null },
+    ]
+    buyerResults = [{ data: [], error: null }]
+    rpcResults = [{ data: [sourceLine('je-manual')], error: null }]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
+
+    expect(report.rows).toEqual([])
+    expect(report.warnings).toEqual([
+      expect.objectContaining({ code: 'UNATTRIBUTED_EU_SALE', journalEntryId: 'je-manual', resolveWith: 'set_eu_sale_buyer' }),
+    ])
+    expect(report.warnings[0].message).toContain('välj köparen på verifikatet')
+  })
+
+  it('never asks for a named buyer when every sale has its invoice', async () => {
+    results = [
+      { data: [entryEU('inv-de', [lineEU('3308', 1000)])], error: null },
+      { data: [], error: null },
+      { data: [], error: null },
+      { data: [invDE()], error: null },
+    ]
+
+    await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
+
+    const tables = (supabase.from as ReturnType<typeof vi.fn>).mock.calls.map((c: unknown[]) => c[0])
+    expect(tables).not.toContain('journal_entry_eu_buyers')
   })
 })

@@ -332,6 +332,11 @@ const RISK_TIERS = {
   // notes-only diff on committed entries and rejects anything more, so the
   // op cannot touch booking data even if tampered with.
   set_voucher_note: 'low',
+  // The buyer of an EU sale is a sidecar row beside the verifikat
+  // (journal_entry_eu_buyers): nothing is booked and the verifikat is not
+  // changed, but it decides which buyer the periodisk sammanställning files
+  // the sale under, a tax filing: high, per the principles above.
+  set_eu_sale_buyer: 'high',
   // A draft holds no voucher number and the row survives as cancelled.
   cancel_draft_entry: 'low',
   // Makulera a quote or proforma: neither carries a verifikat, and the row

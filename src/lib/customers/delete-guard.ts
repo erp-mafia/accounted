@@ -12,7 +12,9 @@
  *
  * The rule, Fortnox-like: a customer that any invoice row (every document
  * type, drafts included), sales order or recurring invoice points at is not
- * deleted. Projects and deadlines keep SET NULL on purpose: they stay whole
+ * deleted, nor one named as the buyer of an EU sale booked without an
+ * invoice (journal_entry_eu_buyers): the periodisk sammanställning files the
+ * sale under its VAT number. Projects and deadlines keep SET NULL on purpose: they stay whole
  * records without the customer link.
  *
  * Checked in the application before the delete, which leaves a window of
@@ -30,6 +32,8 @@ export type CustomerDeleteBlockCode =
   | 'CUSTOMER_HAS_DRAFT_INVOICES'
   | 'CUSTOMER_HAS_SALES_ORDERS'
   | 'CUSTOMER_HAS_RECURRING_INVOICES'
+  /** Named as the buyer of an EU sale booked without an invoice: kept, like an invoice's customer. */
+  | 'CUSTOMER_IS_EU_SALE_BUYER'
 
 export interface CustomerDependents {
   /**
@@ -42,6 +46,8 @@ export interface CustomerDependents {
   draft_invoices: number
   sales_orders: number
   recurring_invoice_schedules: number
+  /** Verifikat this customer is named the EU-sale buyer of (journal_entry_eu_buyers). */
+  eu_sale_buyers: number
 }
 
 export type CustomerDeleteCheck =
@@ -55,6 +61,7 @@ export type CustomerDeleteCheck =
  */
 export function customerDeleteBlocker(dependents: CustomerDependents): CustomerDeleteBlockCode | null {
   if (dependents.issued_invoices > 0) return 'CUSTOMER_HAS_ISSUED_INVOICES'
+  if (dependents.eu_sale_buyers > 0) return 'CUSTOMER_IS_EU_SALE_BUYER'
   if (dependents.draft_invoices > 0) return 'CUSTOMER_HAS_DRAFT_INVOICES'
   if (dependents.sales_orders > 0) return 'CUSTOMER_HAS_SALES_ORDERS'
   if (dependents.recurring_invoice_schedules > 0) return 'CUSTOMER_HAS_RECURRING_INVOICES'
@@ -78,14 +85,19 @@ export async function checkCustomerDeletable(
       .eq('company_id', companyId)
       .eq('customer_id', customerId)
 
-  const [issued, drafts, orders, schedules] = await Promise.all([
+  const [issued, drafts, orders, schedules, euBuyers] = await Promise.all([
     count('invoices').or('status.neq.draft,invoice_number.not.is.null'),
     count('invoices').eq('status', 'draft').is('invoice_number', null),
     count('sales_orders'),
     count('recurring_invoice_schedules'),
+    supabase
+      .from('journal_entry_eu_buyers')
+      .select('id', { count: 'exact', head: true })
+      .eq('company_id', companyId)
+      .eq('customer_id', customerId),
   ])
 
-  for (const result of [issued, drafts, orders, schedules]) {
+  for (const result of [issued, drafts, orders, schedules, euBuyers]) {
     if (result.error) throw result.error
   }
 
@@ -94,6 +106,7 @@ export async function checkCustomerDeletable(
     draft_invoices: drafts.count ?? 0,
     sales_orders: orders.count ?? 0,
     recurring_invoice_schedules: schedules.count ?? 0,
+    eu_sale_buyers: euBuyers.count ?? 0,
   }
   const code = customerDeleteBlocker(dependents)
   return code ? { deletable: false, code, dependents } : { deletable: true, dependents }
