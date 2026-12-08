@@ -4,7 +4,7 @@ import { useTranslations } from 'next-intl'
 import { formatCurrency } from '@/lib/utils'
 import { useAnnualReportFlow } from '../flow-context'
 import { FlowFigures, FlowFooter, FlowOkLine, FlowSection, FlowStepHead, FlowStepIssues, FlowStepQuestions, type FlowFigure } from '../parts'
-import { StatementTable } from '../StatementTable'
+import { StatementAccountsTable } from '../StatementAccounts'
 
 const SOLIDITY = new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 0 })
 
@@ -54,10 +54,10 @@ export function BalanceSheetStep() {
       <FlowStepIssues issues={issues.balance_sheet.deviations} />
       <FlowStepQuestions step="balance_sheet" issues={issues.balance_sheet.questions} />
       <FlowSection title={t('balance_sheet.assets')}>
-        <StatementTable rows={br.assets} currentYear={year} previousYear={previousYear} />
+        <StatementAccountsTable list="assets" rows={br.assets} currentYear={year} previousYear={previousYear} />
       </FlowSection>
       <FlowSection title={t('balance_sheet.equity_liabilities')}>
-        <StatementTable rows={br.equity_liabilities} currentYear={year} previousYear={previousYear} />
+        <StatementAccountsTable list="equity_liabilities" rows={br.equity_liabilities} currentYear={year} previousYear={previousYear} />
       </FlowSection>
       {balances ? <FlowOkLine>{t('balance_sheet.balances', { amount: formatCurrency(br.total_assets) })}</FlowOkLine> : null}
       <FlowFooter step="balance_sheet" note={t('income_statement.footer_note')} />

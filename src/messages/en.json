@@ -16353,6 +16353,27 @@
       "all_shown": "All {count} items are shown.",
       "some_shown": "Showing {shown} of {count} items: those with amounts."
     },
+    "accounts": {
+      "kicker": "Accounts behind the post",
+      "account": "Account",
+      "reclassified": "Shown here because its balance has the opposite sign",
+      "result_line": "Profit or loss for the year per the income statement",
+      "rounding": "Rounding to whole kronor",
+      "difference": "Difference",
+      "total": "Total in the annual report",
+      "none": "No account has a balance on this post.",
+      "open_ledger": "Open {account} in the general ledger for {year}",
+      "ledger_hint": "Click an amount to see its vouchers in the general ledger.",
+      "ore_note": "The accounts are shown with öre. The annual report rounds each post to whole kronor.",
+      "derived_note": "A year not closed in the books shows its profit or loss from the income statement.",
+      "no_previous": "The comparison year’s accounts could not be loaded.",
+      "untied": "The accounts do not add up to the post. Contact support if the difference remains.",
+      "load_error": "The accounts could not be loaded.",
+      "unavailable": "The accounts could not be matched to the annual report.",
+      "retry": "Try again",
+      "changed": "The figures have changed since the page was loaded.",
+      "reload": "Reload"
+    },
     "pending": {
       "body": "This step is being built. Until then you do it on the page with everything on one page.",
       "action": "Open that page"
@@ -16420,7 +16441,7 @@
       "save_failed": "The answer could not be saved"
     },
     "income_statement": {
-      "lead": "The figures come from the year-end closing for {year}. Read them through and approve.",
+      "lead": "The figures come from the year-end closing for {year}. Read them through and approve. Click a row to see the accounts behind it.",
       "figure_revenue": "Net sales",
       "figure_operating": "Operating profit",
       "figure_result": "Profit for the year",
@@ -16428,7 +16449,7 @@
       "footer_note": "The amounts are the books. Anything wrong is changed in the books or the year-end closing."
     },
     "balance_sheet": {
-      "lead": "Assets, equity and liabilities on {date}. Read them through and approve.",
+      "lead": "Assets, equity and liabilities on {date}. Read them through and approve. Click a row to see the accounts behind it.",
       "assets": "Assets",
       "equity_liabilities": "Equity and liabilities",
       "figure_assets": "Total assets",

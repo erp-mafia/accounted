@@ -16353,6 +16353,27 @@
       "all_shown": "Alla {count} poster visas.",
       "some_shown": "Visar {shown} av {count} poster: de som har belopp."
     },
+    "accounts": {
+      "kicker": "Konton bakom posten",
+      "account": "Konto",
+      "reclassified": "Redovisas här eftersom saldot har motsatt tecken",
+      "result_line": "Årets resultat enligt resultaträkningen",
+      "rounding": "Avrundning till hela kronor",
+      "difference": "Skillnad",
+      "total": "Summa i årsredovisningen",
+      "none": "Inget konto har saldo på den här posten.",
+      "open_ledger": "Öppna {account} i huvudboken för {year}",
+      "ledger_hint": "Klicka på ett belopp för att se verifikationerna i huvudboken.",
+      "ore_note": "Kontona visas med öre. Årsredovisningen avrundar varje post till hela kronor.",
+      "derived_note": "Ett år som inte är avslutat i bokföringen visar årets resultat från resultaträkningen.",
+      "no_previous": "Jämförelseårets konton kunde inte hämtas.",
+      "untied": "Kontona summerar inte till posten. Kontakta supporten om skillnaden står kvar.",
+      "load_error": "Kontona kunde inte hämtas.",
+      "unavailable": "Kontona kunde inte stämmas av mot årsredovisningen.",
+      "retry": "Försök igen",
+      "changed": "Siffrorna har ändrats sedan sidan laddades.",
+      "reload": "Ladda om"
+    },
     "pending": {
       "body": "Det här steget byggs just nu. Tills vidare gör du det på sidan med allt på en sida.",
       "action": "Öppna den sidan"
@@ -16420,7 +16441,7 @@
       "save_failed": "Svaret kunde inte sparas"
     },
     "income_statement": {
-      "lead": "Siffrorna kommer från bokslutet för {year}. Läs igenom och godkänn.",
+      "lead": "Siffrorna kommer från bokslutet för {year}. Läs igenom och godkänn. Klicka på en rad för att se kontona bakom.",
       "figure_revenue": "Nettoomsättning",
       "figure_operating": "Rörelseresultat",
       "figure_result": "Årets resultat",
@@ -16428,7 +16449,7 @@
       "footer_note": "Beloppen är bokföringen. Något fel ändrar du i bokföringen eller bokslutet."
     },
     "balance_sheet": {
-      "lead": "Tillgångar, eget kapital och skulder den {date}. Läs igenom och godkänn.",
+      "lead": "Tillgångar, eget kapital och skulder den {date}. Läs igenom och godkänn. Klicka på en rad för att se kontona bakom.",
       "assets": "Tillgångar",
       "equity_liabilities": "Eget kapital och skulder",
       "figure_assets": "Summa tillgångar",
