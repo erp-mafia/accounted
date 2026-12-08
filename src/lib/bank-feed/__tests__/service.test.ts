@@ -1395,6 +1395,8 @@ describe('selectBankFeedAccounts', () => {
         : { data: { claimed: true, token: 'claim-1' }, error: null }))
       expect(await selectBankFeedAccounts({ ...ctx, supabase: again.supabase }, { connectionId: CONNECTION, accounts, signer, now: NOW })).toMatchObject({ ok: true })
       expect(own.revokeConsent).not.toHaveBeenCalled()
+      // Not even asked for: the queued answers ignore filters, so a read of the rows would answer whatever came next.
+      expect(again.calls.filter((c) => c.table === 'bank_connections' && c.method === 'in' && c.args[0] === 'id')).toEqual([])
     })
   })
 
