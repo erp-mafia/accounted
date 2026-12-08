@@ -20,6 +20,7 @@ import { CompanySetupSchema, planCompanySetup } from '@/lib/company/onboarding-i
 import { createLogger } from '@/lib/logger'
 import { createSupplierInvoice } from '@/lib/supplier-invoices/create'
 import { monthKey, vatKey, type AnswerKey } from './answer-key'
+import { holdAnnualMeeting, signArsredovisning, type ArsredovisningFlow } from './arsredovisning-flow'
 import { installSimClock, setSimDay } from './clock'
 import { SimDoors } from './doors'
 import { SIM_COMPANY, type SimEvent, type SimPlan } from './generate'
@@ -149,6 +150,14 @@ export async function buildSimCompany(plan: SimPlan, key: AnswerKey, options: Bu
   if (roundingError) throw new Error(`could not turn öresavrundning off: ${roundingError.message}`)
   const doors = new SimDoors(supabase, companyId, userId)
   const log = createLogger('sim')
+  const arsredovisningFlow = (year: number): ArsredovisningFlow => ({
+    doors,
+    supabase,
+    log,
+    plan,
+    year,
+    fiscalPeriodId: fiscalPeriods[year],
+  })
 
   await doors.write('gnubok_update_company_settings', {
     bankgiro: SIM_COMPANY.bankgiro,
@@ -520,6 +529,12 @@ export async function buildSimCompany(plan: SimPlan, key: AnswerKey, options: Bu
         await doors.write('gnubok_update_arsredovisning_compliance', { fiscal_period_id, ...ANNUAL_REPORT_ANSWERS })
         return
       }
+      case 'annual_report_signed':
+        await signArsredovisning(arsredovisningFlow(event.year))
+        return
+      case 'annual_meeting':
+        await holdAnnualMeeting(arsredovisningFlow(event.year), event.date, key.years[event.year].result)
+        return
       case 'corporate_tax_paid': {
         const tax = key.corporateTax[event.year]
         const pension = key.pensionTax[event.year] ?? 0
@@ -539,7 +554,8 @@ export async function buildSimCompany(plan: SimPlan, key: AnswerKey, options: Bu
     try {
       await play(event)
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
+      // A database refusal arrives as a plain object: its fields are the finding.
+      const message = error instanceof Error ? error.message : JSON.stringify(error)
       throw new Error(`${event.date} ${event.type}: ${message}\n${JSON.stringify(event)}`, { cause: error })
     }
     played += 1

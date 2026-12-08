@@ -16,6 +16,8 @@ It lives in the tool-pg Docker stack: Postgres and PostgREST on this machine, ne
 
 ## Run it
 
+It needs Node 22.15 or later: the build registers a module hook so react-pdf renders (`tests/sim/react-pdf.ts`), and stops with that message on an older Node.
+
 ```bash
 npm run tools:pg:reset     # the database: about 3 minutes, once
 npm run sim:build          # the small company: about 3 minutes

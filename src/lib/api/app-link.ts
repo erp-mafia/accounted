@@ -13,7 +13,8 @@ import { getCanonicalBaseUrl } from '@/lib/api/v1/base-url'
  * operations that answer an app_url build their links with it.
  */
 export function appLink(path: string): string {
-  return process.env.NEXT_PUBLIC_APP_URL ? `${getCanonicalBaseUrl()}${path}` : path
+  // Blank counts as unset: getCanonicalBaseUrl trims it and would answer localhost.
+  return process.env.NEXT_PUBLIC_APP_URL?.trim() ? `${getCanonicalBaseUrl()}${path}` : path
 }
 
 /**

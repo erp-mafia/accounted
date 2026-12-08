@@ -253,6 +253,29 @@ describe('GET .../arsredovisning/status', () => {
     }
   })
 
+  it('links the page absolutely where the install knows its origin, else by its path, never localhost', async () => {
+    const atTheSignatures = {
+      fiscal_periods: PERIOD,
+      annual_report_versions: { data: [VERSION], error: null },
+      arsredovisning_signature_requests: { data: [slot(SIGNATURE_A, 'Anna Andersson', 'pending', null)], error: null },
+      arsredovisning_narratives: { data: null, error: null },
+      arsredovisning_submissions: { data: [], error: null },
+      signing_requests: { data: [signingRequest('open', '2099-01-01T00:00:00Z')], error: null },
+      signing_request_signers: { data: [], error: null },
+    }
+    vi.stubEnv('NEXT_PUBLIC_APP_URL', '')
+    use(atTheSignatures)
+    expect((await (await get()).json()).data.app_url).toBe(`/bookkeeping/year-end/arsredovisning?period=${PERIOD_ID}`)
+
+    vi.stubEnv('NEXT_PUBLIC_APP_URL', '   ')
+    use(atTheSignatures)
+    expect((await (await get()).json()).data.app_url).toBe(`/bookkeeping/year-end/arsredovisning?period=${PERIOD_ID}`)
+
+    vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://app.example.se')
+    use(atTheSignatures)
+    expect((await (await get()).json()).data.app_url).toBe(`https://app.example.se/bookkeeping/year-end/arsredovisning?period=${PERIOD_ID}`)
+  })
+
   it('follows the submission after the upload: the fastställelseintyg is signed at Bolagsverket by a person', async () => {
     use({
       fiscal_periods: PERIOD,

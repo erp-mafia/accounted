@@ -139,6 +139,7 @@ Do not call \`gnubok_lock_period\`, \`gnubok_close_period\` or \`gnubok_set_open
 - \`gnubok_validate_arsredovisning({ fiscal_period_id, stage: "signing" })\`: list every blocker in plain words. Förvaltningsberättelse text, the board's proposed resultatdisposition and notes such as medelantal anställda need the owner's input: ask for them, do not write facts you were not given.
 - \`gnubok_preview_arsredovisning\` shows \`eligibility\` and \`capabilities\`: follow what they say about PDF, versions and filing. Signing (all board members, and the VD if there is one) and filing with Bolagsverket are the user's acts. Never say the report is filed. Deadlines to pass on: årsstämma within six months and filing with Bolagsverket within seven months of balansdagen; late filing triggers förseningsavgift.
 - Resultatdisposition (moving the result from 2098 to 2091, or a dividend) happens after the årsstämma, in the next year: put it under "next step".
+- Everything after the close, from the texts to the filing with Bolagsverket, is the \`arsredovisning\` skill: load it with \`gnubok_load_skill\`.
 
 ## Handover to a revisor or accountant
 
