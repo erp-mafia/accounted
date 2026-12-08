@@ -1,5 +1,6 @@
 'use client'
 
+import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { ImportNotices } from '@/components/import/ImportNotices'
 import { ImportStatRow } from '@/components/import/ImportStatRow'
@@ -22,6 +23,9 @@ import { summarizeByCurrency } from '@/lib/import/bank-file/currency-summary'
 import { cardStatementStats } from '@/lib/import/bank-file/card-statement'
 import type { BankFileParseResult, BankFileDuplicateInfo } from '@/lib/import/bank-file/types'
 import type { ImportStat } from '@/components/import/ImportStatRow'
+
+/** Rows shown before "Visa alla". */
+const PREVIEW_ROWS = 50
 
 interface BankFilePreviewStepProps {
   parseResult: BankFileParseResult
@@ -49,6 +53,9 @@ export default function BankFilePreviewStep({
 }: BankFilePreviewStepProps) {
   const t = useTranslations('transactions')
   const { transactions, stats, issues, date_from, date_to } = parseResult
+  // The first 50 rows render at once; the rest on request (a statement can hold thousands).
+  const [showAll, setShowAll] = useState(false)
+  const shown = showAll ? transactions : transactions.slice(0, PREVIEW_ROWS)
   const errors = issues.filter((i) => i.severity === 'error')
   const hasIssues = errors.length > 0
   const warnings = issues.filter((i) => i.severity === 'warning')
@@ -59,7 +66,7 @@ export default function BankFilePreviewStep({
     ? currencyTotals
     : [{ currency: 'SEK', total_income: 0, total_expenses: 0 }]
   const duplicateCount = duplicateInfo?.duplicate_count ?? 0
-  // Table rows render transactions.slice(0, 50), so the slice index IS the
+  // Table rows render a prefix of transactions, so the row index IS the
   // original array index the server flagged.
   const duplicateRowSet = new Set(duplicateInfo?.duplicate_row_indexes ?? [])
 
@@ -167,7 +174,9 @@ export default function BankFilePreviewStep({
         <CardHeader>
           <CardTitle className="text-base">Transaktioner</CardTitle>
           <CardDescription>
-            Förhandsgranskning av de {Math.min(transactions.length, 50)} första transaktionerna
+            {showAll || transactions.length <= PREVIEW_ROWS
+              ? `Alla ${transactions.length} transaktioner`
+              : `Förhandsgranskning av de ${PREVIEW_ROWS} första transaktionerna`}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -182,12 +191,12 @@ export default function BankFilePreviewStep({
                     <TableHead className="text-right w-32">Saldo</TableHead>
                   )}
                   {transactions.some((t) => t.reference) && (
-                    <TableHead className="w-32">Referens</TableHead>
+                    <TableHead className="w-32 whitespace-nowrap">Referens</TableHead>
                   )}
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {transactions.slice(0, 50).map((tx, i) => (
+                {shown.map((tx, i) => (
                   <TableRow key={i}>
                     <TableCell className="whitespace-nowrap font-mono text-sm">{tx.date}</TableCell>
                     <TableCell className="text-sm">
@@ -209,7 +218,7 @@ export default function BankFilePreviewStep({
                       </TableCell>
                     )}
                     {transactions.some((t) => t.reference) && (
-                      <TableCell className="font-mono text-sm text-muted-foreground">
+                      <TableCell className="whitespace-nowrap font-mono text-sm text-muted-foreground">
                         {tx.reference ? tx.reference : '-'}
                       </TableCell>
                     )}
@@ -218,10 +227,13 @@ export default function BankFilePreviewStep({
               </TableBody>
             </Table>
           </div>
-          {transactions.length > 50 && (
-            <p className="text-sm text-muted-foreground mt-2 text-center">
-              Visar 50 av {transactions.length} transaktioner
-            </p>
+          {transactions.length > PREVIEW_ROWS && (
+            <div className="mt-2 flex flex-wrap items-center justify-center gap-2 text-sm text-muted-foreground">
+              <span>Visar {shown.length} av {transactions.length} transaktioner</span>
+              <Button variant="ghost" onClick={() => setShowAll((v) => !v)}>
+                {showAll ? `Visa bara de ${PREVIEW_ROWS} första` : `Visa alla ${transactions.length}`}
+              </Button>
+            </div>
           )}
         </CardContent>
       </Card>
