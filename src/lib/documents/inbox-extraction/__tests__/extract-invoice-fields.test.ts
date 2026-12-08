@@ -408,6 +408,75 @@ describe('extractInvoiceFields', () => {
     })
   })
 
+  describe('a service period printed without its year (#4669)', () => {
+    // "Avser perioden 1 mars - 30 juni": the reading was told to write
+    // YYYY-MM-DD and never to infer the period from the invoice date, so the
+    // period came back empty or with a year the model picked by itself.
+    const systemOf = (call: { system: string | { text: string }[] }): string =>
+      typeof call.system === 'string' ? call.system : call.system.map((block) => block.text).join('\n')
+    const readPeriod = (
+      invoiceDate: string | null,
+      servicePeriodStart: string | null,
+      servicePeriodEnd: string | null,
+      emailContext?: { receivedAt: string },
+    ) => {
+      mockCreate.mockReturnValueOnce(
+        aiResponse({ ...VALID_RESULT, invoice: { ...VALID_RESULT.invoice, invoiceDate, servicePeriodStart, servicePeriodEnd } }),
+      )
+      return extractInvoiceFields({ buffer: Buffer.from('%PDF'), mimeType: 'application/pdf', fileName: 'invoice.pdf', emailContext })
+    }
+
+    it('tells the model to write a boundary without its year as --MM-DD or --MM and never to add one', async () => {
+      await readPeriod('2027-02-15', null, null)
+      const system = systemOf(mockCreate.mock.calls[0][0])
+      expect(system).toContain(
+        '"servicePeriodStart": string | null, // YYYY-MM-DD, or --MM-DD / --MM when printed without its year: start of the service/coverage window',
+      )
+      expect(system).toContain(
+        '- servicePeriodStart/servicePeriodEnd: only when the document explicitly states the period the charge covers',
+      )
+      expect(system).toContain('Never infer the period from invoice/due dates, and never add a year the document does not print with a boundary.')
+      expect(system).toContain('a day as --MM-DD, a month printed without a day as --MM.')
+      // The general date rule no longer overrules the period's month-only boundaries.
+      expect(system).toContain('If the document only shows month/year, leave null. The service period has its own rule below.')
+    })
+
+    it('stores "1 mars - 30 juni" on an invoice of 15 February as 2027-03-01 to 2027-06-30', async () => {
+      const { data } = await readPeriod('2027-02-15', '--03-01', '--06-30')
+      expect(data.invoice.servicePeriodStart).toBe('2027-03-01')
+      expect(data.invoice.servicePeriodEnd).toBe('2027-06-30')
+      expect(data.invoice.invoiceDate).toBe('2027-02-15')
+    })
+
+    it('ends a month printed without its year on its last day in the year it lands in', async () => {
+      // "november - februari": February has 29 days in 2028, which the model cannot know.
+      const { data } = await readPeriod('2027-10-20', '--11', '--02')
+      expect(data.invoice.servicePeriodStart).toBe('2027-11-01')
+      expect(data.invoice.servicePeriodEnd).toBe('2028-02-29')
+    })
+
+    it('places the period by the invoice date the email settled', async () => {
+      // Read month first as 3 November, the mail arrived 12 March: the invoice
+      // is of 11 March, and April to June is the quarter ahead of it.
+      const { data } = await readPeriod('2027-11-03', '--04-01', '--06-30', { receivedAt: '2027-03-12T08:00:00Z' })
+      expect(data.invoice.invoiceDate).toBe('2027-03-11')
+      expect(data.invoice.servicePeriodStart).toBe('2027-04-01')
+      expect(data.invoice.servicePeriodEnd).toBe('2027-06-30')
+    })
+
+    it('leaves a period printed with its years as the model read it', async () => {
+      const { data } = await readPeriod('2027-02-15', '2026-03-01', '2026-06-30')
+      expect(data.invoice.servicePeriodStart).toBe('2026-03-01')
+      expect(data.invoice.servicePeriodEnd).toBe('2026-06-30')
+    })
+
+    it('stores no day without a year when no year can be given', async () => {
+      const { data } = await readPeriod(null, '--03-01', '--06-30')
+      expect(data.invoice.servicePeriodStart).toBeNull()
+      expect(data.invoice.servicePeriodEnd).toBeNull()
+    })
+  })
+
   it('tells the model to keep a hyphen at a line break inside an identifier', async () => {
     // Agent feedback seq 936092: an invoice number wrapped after a hyphen
     // ("...-202604-" / "0001") came back with the hyphen dropped, read as

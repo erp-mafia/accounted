@@ -34,6 +34,7 @@ import {
   type ExtractionEmailContext,
 } from './email-date-context'
 import { OWN_SHARE_RULE, keepOwnShareAsTotal, ownCompanyInstruction } from './own-share'
+import { SERVICE_PERIOD_RULE, settleServicePeriodYears } from './service-period-years'
 
 // Re-exported for callers and tests that import it from here.
 export { extractJsonObject }
@@ -169,7 +170,9 @@ export const ExtractionSchema = z.object({
     // Service/coverage window the invoice charges for (insurance period,
     // license term, "avtalsperiod"). Drives the periodisering prefill in the
     // supplier-invoice form. Optional so cached raw outputs from before this
-    // field still validate.
+    // field still validate. A boundary printed without its year arrives as
+    // --MM-DD or --MM and gets its year right after the parse
+    // (service-period-years.ts), so a stored reading holds full dates or null.
     servicePeriodStart: z.string().nullable().optional(),
     servicePeriodEnd: z.string().nullable().optional(),
     // On a credit note: the number of the invoice it credits, which is how
@@ -523,8 +526,8 @@ Return ONLY a single JSON object that matches this schema exactly. No prose, no 
     "dueDate": string | null,          // ISO date YYYY-MM-DD: when payment is due, see the dueDate rule
     "paymentReference": string | null, // OCR / payment reference
     "currency": string,                // ISO 4217 (SEK, USD, EUR, ...). Default "SEK" only if truly indeterminate.
-    "servicePeriodStart": string | null, // ISO date: start of the service/coverage window the invoice charges for
-    "servicePeriodEnd": string | null,   // ISO date: end of that window
+    "servicePeriodStart": string | null, // YYYY-MM-DD, or --MM-DD / --MM when printed without its year: start of the service/coverage window the invoice charges for
+    "servicePeriodEnd": string | null,   // the same, for the end of that window
     "creditedInvoiceNumber": string | null // credit notes only: the number of the invoice it credits
   },
   "lineItems": [
@@ -570,13 +573,13 @@ Rules:
 - "total" is the amount the buyer must pay (look for "Att betala", "Total", "Amount paid", "Amount due", "Balance"). Prefer this over Subtotal.
 - Several parties: ${OWN_SHARE_RULE}
 - prepaidAmount: when the document deducts an amount settled WITHOUT paying this document ("Applied balance", "Credit applied", "Account credit", "Paid in advance", "Avgår förskott", "Förskott", a gift card or voucher) before its amount due, "total" is the amount BEFORE that deduction and prepaidAmount is the deduction as a positive number (Total 7.75, Applied balance -7.75, Amount due 0.00: total 7.75, prepaidAmount 7.75). A card, Swish or bank payment of this document ("Amount paid", "Betalt", "Paid with Visa") is NOT a prepaidAmount. null when nothing is deducted.
-- Dates: convert any format to YYYY-MM-DD. If the document only shows month/year, leave null.
+- Dates: convert any format to YYYY-MM-DD. If the document only shows month/year, leave null. The service period has its own rule below.
 - dueDate: ${DUE_DATE_RULE}
 - Ambiguous numeric dates: ${AMBIGUOUS_DATE_RULE}
 - creditedInvoiceNumber: only on a credit note, the number of the original invoice it refers to ("Krediterar faktura 10234", "Avser faktura", "Original invoice"), exactly as printed. null on every other document and when no invoice number is referenced. invoiceNumber stays the credit note's own number.
 - Identifiers (invoiceNumber, paymentReference/OCR, creditedInvoiceNumber, order numbers): copy them exactly as printed, character for character. When one wraps onto the next line, join the parts and KEEP a hyphen printed at the end of the first line: inside an identifier a line-end hyphen is part of the number, never word hyphenation ("INV-123-202604-" then "0001" on the next line is "INV-123-202604-0001").
 - Credit note amounts: give totals and lineItems with the sign printed on the document (negative when printed negative).
-- servicePeriodStart/servicePeriodEnd: only when the document explicitly states the period the charge covers ("Avtalsperiod", "Period", "Försäkringstid", "Subscription period", coverage dates). Never infer from invoice/due dates. Month-only boundaries map to the first resp. last day of the month.
+- servicePeriodStart/servicePeriodEnd: ${SERVICE_PERIOD_RULE}
 - Bankgiro/Plusgiro: only set when the document is for a Swedish supplier on a Swedish bank rail. Do not invent.
 - Org.nr: only set when it is an actual Swedish organisation number (10 digits, Luhn-valid). For US/EU companies leave null even if they list an EIN/VAT number.
 - VAT number: include the country prefix. Only a VAT registration number in its country's format (EU: the country code and the national number; Swedish: SE and 12 digits ending in 01). A tax code or label printed beside the VAT line ("VAT Code: SESL000D") is not a VAT number: leave null, and never take the seller's country from it.
@@ -960,9 +963,15 @@ export async function extractInvoiceFields(
 
     const parsed = JSON.parse(extractJsonObject(rawText))
     const validated = ExtractionSchema.parse(parsed)
-    const { invoice, settled } = settleDatesByEmail(validated.invoice, input.emailContext)
+    const { invoice: byEmail, settled } = settleDatesByEmail(validated.invoice, input.emailContext)
     if (settled.length > 0) {
       log.info('ai_extraction_dates_settled_by_email', { file_name_hash: fileNameHash, fields: settled })
+    }
+    // After the email settled the invoice date: a period printed without its
+    // year takes it from there (service-period-years.ts).
+    const { invoice, settledBy } = settleServicePeriodYears(byEmail)
+    if (settledBy) {
+      log.info('ai_extraction_service_period_year', { file_name_hash: fileNameHash, settled_by: settledBy })
     }
 
     return {
