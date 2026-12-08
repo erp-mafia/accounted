@@ -41,6 +41,7 @@ import {
 } from '../[id]/route'
 import { createTableMockSupabase } from '@/tests/helpers'
 import { eventBus } from '@/lib/events'
+import { SALARY_RUN_DETAIL_KEYS } from '@/lib/salary/run-detail'
 
 const mockValidate = validateApiKey as ReturnType<typeof vi.fn>
 const mockServiceClient = createServiceClientNoCookies as ReturnType<typeof vi.fn>
@@ -184,7 +185,8 @@ describe('GET /api/v1/companies/:companyId/salary-runs/:id', () => {
   it('says whether the run takes its pay lines as given', async () => {
     const mock = createTableMockSupabase({
       company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
-      salary_runs: { data: { ...SAMPLE_RUN, external_pay_lines: true }, error: null },
+      // The row as select('*') reads it: undocumented columns too, which the answer must drop.
+      salary_runs: { data: { ...SAMPLE_RUN, external_pay_lines: true, company_id: COMPANY_ID, user_id: USER_ID }, error: null },
     })
     mockServiceClient.mockReturnValue(mock.supabase)
 
@@ -194,8 +196,30 @@ describe('GET /api/v1/companies/:companyId/salary-runs/:id', () => {
     )
 
     expect(res.status).toBe(200)
-    expect((await res.json()).data.external_pay_lines).toBe(true)
-    expect(String(mock.findCall('salary_runs', 'select')?.[0])).toContain('external_pay_lines')
+    const data = (await res.json()).data
+    expect(data.external_pay_lines).toBe(true)
+    // Read whole, so the read works before the column's migration, and projected to the documented keys.
+    expect(mock.findCall('salary_runs', 'select')?.[0]).toBe('*')
+    // The documented keys and the response's own handle; nothing else of the row (company_id, user_id, ...).
+    expect(Object.keys(data).sort()).toEqual([...SALARY_RUN_DETAIL_KEYS, 'external_pay_lines', 'handle'].sort())
+  })
+
+  it('answers external_pay_lines false for a row without the column', async () => {
+    expect(SAMPLE_RUN).not.toHaveProperty('external_pay_lines')
+    mockServiceClient.mockReturnValue(
+      createTableMockSupabase({
+        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+        salary_runs: { data: SAMPLE_RUN, error: null },
+      }).supabase,
+    )
+
+    const res = await getSalaryRun(
+      makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/salary-runs/${RUN_ID}`),
+      detailParams(COMPANY_ID, RUN_ID),
+    )
+
+    expect(res.status).toBe(200)
+    expect((await res.json()).data.external_pay_lines).toBe(false)
   })
 
   it('returns 404 SALARY_RUN_NOT_FOUND when missing', async () => {
@@ -632,9 +656,37 @@ describe('PATCH /api/v1/companies/:companyId/salary-runs/:id', () => {
     expect(res.status).toBe(200)
     const body = await res.json()
     expect(body.data.payment_date).toBe('2026-05-23')
+    expect(body.data.external_pay_lines).toBe(false)
     // A supplied payment_date invalidates any existing calculation so the
     // book preflights force a recalculation against the new date.
     expect(flex.from).toHaveBeenCalledWith('salary_run_employees')
+  })
+
+  it('answers external_pay_lines true for a marked run, reading it whole', async () => {
+    const marked = { ...SAMPLE_RUN, external_pay_lines: true, company_id: COMPANY_ID, user_id: USER_ID }
+    const mock = createTableMockSupabase({
+      company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+      salary_runs: [{ data: marked, error: null }, { data: [marked], error: null }, { data: { ...marked, payment_date: '2026-05-23' }, error: null }],
+      salary_run_employees: { data: null, error: null },
+      idempotency_keys: { data: null, error: null },
+    })
+    mockServiceClient.mockReturnValue(mock.supabase)
+
+    const res = await updateSalaryRun(
+      makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/salary-runs/${RUN_ID}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ payment_date: '2026-05-23' }),
+      }),
+      detailParams(COMPANY_ID, RUN_ID),
+    )
+
+    expect(res.status).toBe(200)
+    const data = (await res.json()).data
+    expect(data.external_pay_lines).toBe(true)
+    expect(Object.keys(data).sort()).toEqual([...SALARY_RUN_DETAIL_KEYS, 'external_pay_lines', 'handle'].sort())
+    // Both the read and the write-back answer read the whole row.
+    expect(mock.findCall('salary_runs', 'select')?.[0]).toBe('*')
+    expect(mock.payloads('salary_runs', 'select').at(-1)).toBe('*')
   })
 
   it('accepts a cross-month payment_date: the AGI follows the payout month (#2191)', async () => {
@@ -757,7 +809,7 @@ describe('PATCH /api/v1/companies/:companyId/salary-runs/:id', () => {
   it('previews the merged row on a dry run without writing or clearing calculations', async () => {
     const tables = createTableMockSupabase({
       company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
-      salary_runs: { data: SAMPLE_RUN, error: null },
+      salary_runs: { data: { ...SAMPLE_RUN, company_id: COMPANY_ID }, error: null },
       idempotency_keys: { data: null, error: null },
     })
     mockServiceClient.mockReturnValue(tables.supabase)
@@ -774,6 +826,9 @@ describe('PATCH /api/v1/companies/:companyId/salary-runs/:id', () => {
     const body = await res.json()
     expect(body.data.preview.payment_date).toBe('2026-05-23')
     expect(body.data.preview.voucher_series).toBe('L')
+    // The preview is the projected detail too.
+    expect(body.data.preview.external_pay_lines).toBe(false)
+    expect(body.data.preview).not.toHaveProperty('company_id')
     expect(tables.supabase.from).not.toHaveBeenCalledWith('salary_run_employees')
   })
 

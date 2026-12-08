@@ -20,6 +20,7 @@ import { v1ErrorResponse, v1ErrorResponseFromCode, v1ValidationError } from '@/l
 import { readV1JsonBody } from '@/lib/api/v1/body'
 import { deleteDraftSalaryRun } from '@/lib/salary/delete-run'
 import { updateDraftSalaryRun, type SalaryRunHeaderPatch } from '@/lib/salary/update-run'
+import { projectSalaryRunDetail } from '@/lib/salary/run-detail'
 
 // Inline; the project's shared isoDate is not exported from lib/api/schemas.
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD date format')
@@ -57,9 +58,6 @@ const SalaryRunDetail = z.object({
   created_at: z.string(),
   updated_at: z.string(),
 })
-
-const SALARY_RUN_DETAIL_COLUMNS =
-  'id, period_year, period_month, payment_date, deviation_period_start, deviation_period_end, status, voucher_series, external_pay_lines, total_gross, total_tax, total_net, total_avgifter, total_vacation_accrual, total_employer_cost, salary_entry_id, avgifter_entry_id, vacation_entry_id, agi_generated_at, agi_submitted_at, calculation_params, approved_by, approved_at, paid_at, booked_at, booked_by, notes, created_at, updated_at'
 
 registerEndpoint({
   operation: 'salary-runs.get',
@@ -115,7 +113,7 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string }
 
     const { data, error } = await ctx.supabase
       .from('salary_runs')
-      .select(SALARY_RUN_DETAIL_COLUMNS)
+      .select('*')
       .eq('company_id', ctx.companyId!)
       .eq('id', idParse.data)
       .maybeSingle()
@@ -127,7 +125,7 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string }
       return v1ErrorResponseFromCode('SALARY_RUN_NOT_FOUND', ctx.log, { requestId: ctx.requestId })
     }
 
-    return ok(data, { requestId: ctx.requestId })
+    return ok(projectSalaryRunDetail(data), { requestId: ctx.requestId })
   },
 )
 
@@ -223,7 +221,7 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
       salaryRunId: idParse.data,
       patch,
       dryRun: ctx.dryRun,
-      columns: SALARY_RUN_DETAIL_COLUMNS,
+      columns: '*',
     })
     if (!result.ok) {
       if (result.code === 'INTERNAL_ERROR') {
@@ -235,10 +233,11 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
       })
     }
 
+    const row = projectSalaryRunDetail(result.data.row)
     if (ctx.dryRun) {
-      return dryRunPreview(result.data.row, { requestId: ctx.requestId, log: ctx.log })
+      return dryRunPreview(row, { requestId: ctx.requestId, log: ctx.log })
     }
-    return ok(result.data.row, { requestId: ctx.requestId })
+    return ok(row, { requestId: ctx.requestId })
   },
 )
 

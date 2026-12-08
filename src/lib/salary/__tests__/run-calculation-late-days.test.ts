@@ -337,12 +337,13 @@ describe('runSalaryCalculation: late days carried to the run', () => {
     s.seed.salary_line_items.push(
       line(C, s.sreId, 'li-hand', { item_type: 'gross_deduction_other', description: 'Löneavdrag föräldraledighet oktober', amount: -30000 }),
     )
-    const { result, lines } = await calculate(s)
+    const { result, lines, sre } = await calculate(s)
     expect(result.ok).toBe(true)
     expect((result as { warnings: string[] }).warnings.join(' ')).not.toContain('handskrivna avdragsraden')
     // The sent deduction is the only one: no parental_leave row is derived from the late days.
     expect(lines.filter((li) => li.amount === -30000).map((li) => li.item_type)).toEqual(['gross_deduction_other'])
     expect(lines.some((li) => li.item_type === 'parental_leave')).toBe(false)
+    expect(sre.gross_salary).toBe(12000)
   })
 
   it('a correction of November still deducts the days carried to the run it corrects', async () => {
