@@ -1404,6 +1404,17 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
     },
   },
   gnubok_revert_salary_run: { rows: { salary_runs: { status: 'review' } } },
+  // Approval without booking: a calculated run in review that pays out on a
+  // day still ahead, its employee with a payable account.
+  gnubok_approve_salary_run: {
+    rows: {
+      salary_runs: { status: 'review', period_year: 2099, period_month: 11, payment_date: '2099-11-25', total_net: 21500.5, calculation_params: {} },
+      salary_run_employees: {
+        employee_id: SOME_UUID, calculation_breakdown: { steps: [] }, net_salary: 21500.5, tax_withheld: 6000, tax_withheld_override: null,
+        employee: { first_name: 'Anna', last_name: 'Andersson', clearing_number: '6000', bank_account_number: '123456789', email: 'anna@example.se', f_skatt_status: 'a_skatt' },
+      },
+    },
+  },
   gnubok_unapprove_salary_run: {
     rows: { salary_runs: { status: 'approved', agi_submitted_at: null }, agi_declarations: { status: 'generated' } },
   },

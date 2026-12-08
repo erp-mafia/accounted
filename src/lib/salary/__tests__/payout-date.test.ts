@@ -8,6 +8,7 @@ import {
   needsFuturePayoutConfirm,
   needsPassedPayoutConfirm,
   paymentDateAheadRefusal,
+  paymentDatePassedRefusal,
   suggestedPayoutDate,
 } from '../payout-date'
 
@@ -123,5 +124,33 @@ describe('paymentDateAheadRefusal (the server-side rule every door shares)', () 
     expect(paymentDateAheadRefusal({ ...run, total_net: 0 }, undefined, today)).toBeNull()
     expect(paymentDateAheadRefusal({ ...run, total_net: 0.004 }, undefined, today)).toBeNull()
     expect(paymentDateAheadRefusal({ ...run, total_net: null }, undefined, today)).toBeNull()
+  })
+})
+
+describe('paymentDatePassedRefusal (Godkänn\'s question at a door with no dialog)', () => {
+  const today = '2026-11-25'
+  const run = { payment_date: '2026-11-25', total_net: 23000 }
+
+  it('refuses a payment date today or passed without the confirmation, naming the first banking day', () => {
+    expect(paymentDatePassedRefusal(run, undefined, today)).toEqual({
+      ok: false,
+      code: 'SALARY_RUN_PAYMENT_DATE_PASSED_UNCONFIRMED',
+      details: { payment_date: '2026-11-25', today, suggested_payment_date: '2026-11-26' },
+    })
+    expect(paymentDatePassedRefusal({ ...run, payment_date: '2026-10-25' }, false, today)).not.toBeNull()
+  })
+
+  it('lets a confirmed one through with the date as it is', () => {
+    expect(paymentDatePassedRefusal(run, true, today)).toBeNull()
+  })
+
+  it('lets a payment date still ahead through', () => {
+    expect(paymentDatePassedRefusal({ ...run, payment_date: '2026-11-26' }, undefined, today)).toBeNull()
+  })
+
+  it('never refuses a run with nothing paid out, or without a payment date', () => {
+    expect(paymentDatePassedRefusal({ ...run, total_net: 0 }, undefined, today)).toBeNull()
+    expect(paymentDatePassedRefusal({ ...run, total_net: 0.004 }, undefined, today)).toBeNull()
+    expect(paymentDatePassedRefusal({ ...run, payment_date: null }, undefined, today)).toBeNull()
   })
 })

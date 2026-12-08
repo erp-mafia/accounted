@@ -57,6 +57,11 @@ export function suggestedPayoutDate(today: string = todayIsoStockholm()): string
   return earliestExecutionDateIso(today)
 }
 
+/** A run that pays out nothing: a nollkörning, or a net fully used by a nettolöneavdrag. */
+function paysNothing(run: { total_net?: number | null }): boolean {
+  return Math.round((run.total_net ?? 0) * 100) === 0
+}
+
 export const PAYMENT_DATE_AHEAD_UNCONFIRMED = 'SALARY_RUN_PAYMENT_DATE_AHEAD_UNCONFIRMED' as const
 
 export interface PaymentDateAheadRefusal {
@@ -83,11 +88,42 @@ export function paymentDateAheadRefusal(
   today: string = todayIsoStockholm(),
 ): PaymentDateAheadRefusal | null {
   if (confirmed === true) return null
-  const noPayout = Math.round((run.total_net ?? 0) * 100) === 0
-  if (!needsFuturePayoutConfirm(run.payment_date, noPayout, today)) return null
+  if (!needsFuturePayoutConfirm(run.payment_date, paysNothing(run), today)) return null
   return {
     ok: false,
     code: PAYMENT_DATE_AHEAD_UNCONFIRMED,
     details: { payment_date: run.payment_date as string, today },
+  }
+}
+
+export const PAYMENT_DATE_PASSED_UNCONFIRMED = 'SALARY_RUN_PAYMENT_DATE_PASSED_UNCONFIRMED' as const
+
+export interface PaymentDatePassedRefusal {
+  ok: false
+  code: typeof PAYMENT_DATE_PASSED_UNCONFIRMED
+  details: { payment_date: string; today: string; suggested_payment_date: string }
+}
+
+/**
+ * Godkänn's question (needsPassedPayoutConfirm) at a door with no dialog to
+ * ask it in: the MCP approve tool (gnubok_approve_salary_run). Approving a
+ * run that pays out on a date that is today or has passed needs the caller's
+ * explicit confirm_payment_date_passed; without it the door refuses, names
+ * the date the run page would propose (suggestedPayoutDate), and nothing
+ * moves. Confirmed, the run is approved with the date it carries. The date
+ * is never moved here: moving it is the run page's walk (back to draft, the
+ * new date, a new calculation), since skatteavdrag follows the date.
+ */
+export function paymentDatePassedRefusal(
+  run: { payment_date?: string | null; total_net?: number | null },
+  confirmed: boolean | undefined,
+  today: string = todayIsoStockholm(),
+): PaymentDatePassedRefusal | null {
+  if (confirmed === true) return null
+  if (!needsPassedPayoutConfirm(run.payment_date, paysNothing(run), today)) return null
+  return {
+    ok: false,
+    code: PAYMENT_DATE_PASSED_UNCONFIRMED,
+    details: { payment_date: run.payment_date as string, today, suggested_payment_date: suggestedPayoutDate(today) },
   }
 }

@@ -262,4 +262,34 @@ describe('approveReviewedSalaryRun', () => {
     expect(findCalls('salary_runs', 'eq')).toContainEqual(['status', 'review'])
     expect(eventBus.emit).not.toHaveBeenCalled()
   })
+
+  it('approves a calculated draft only when the door asks for it, locked on draft', async () => {
+    const calculatedDraft = { id: 'run-1', status: 'draft', calculation_params: { tax_year: 2026 } }
+    const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: calculatedDraft },
+      { data: [row()] },
+      { data: { id: 'run-1', status: 'approved' } },
+    ])
+
+    const result = await approveReviewedSalaryRun(supabase as never, ARGS, { fromDraft: true })
+
+    expect(result).toMatchObject({ ok: true, data: { run: { status: 'approved' } } })
+    expect(findCalls('salary_runs', 'eq')).toContainEqual(['status', 'draft'])
+    expect(eventBus.emit).toHaveBeenCalledWith(expect.objectContaining({ type: 'salary_run.approved' }))
+  })
+
+  it('refuses a draft never calculated even when the door takes drafts', async () => {
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    enqueueMany([{ data: { id: 'run-1', status: 'draft', calculation_params: null } }, { data: [] }])
+
+    const result = await approveReviewedSalaryRun(supabase as never, ARGS, { fromDraft: true })
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'SALARY_APPROVE_BLOCKED',
+      verdict: { blocking: ['Lönekörningen är inte beräknad: beräkna den först.'] },
+    })
+    expect(findCall('salary_runs', 'update')).toBeUndefined()
+  })
 })

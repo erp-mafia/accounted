@@ -9368,6 +9368,22 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     },
     retryable: false,
   },
+  // lib/salary/payout-date.ts paymentDatePassedRefusal: Godkänn on the run
+  // page asks before approving a run whose payment date is today or has
+  // passed; the MCP approve tool, which has no dialog, refuses instead until
+  // the caller confirms. The door never moves the date.
+  SALARY_RUN_PAYMENT_DATE_PASSED_UNCONFIRMED: {
+    httpStatus: 422,
+    message_sv:
+      'Lönens utbetalningsdag är idag eller har redan varit, och lönen hinner inte betalas ut samma dag som lönekörningen godkänns. Flytta utbetalningsdagen till dagen lönen betalas ut, eller bekräfta att lönen redan har betalats ut för att godkänna med dagen som den är.',
+    message_en:
+      'The salary payment date (details.payment_date) is today or has passed: salaries approved now cannot leave the bank that day, and the date decides the verifikat date and the AGI month. Move it to the day the salaries will be paid (details.suggested_payment_date is the first banking day), or, if they have already been paid, send confirm_payment_date_passed: true to approve with the date as it is.',
+    remediation: {
+      description:
+        'Ask the user. To move the date: gnubok_revert_salary_run for a run in review, gnubok_update_salary_run with payment_date (details.suggested_payment_date or later), gnubok_calculate_salary_run, then stage the approval again. To keep it, only when the salaries have already been paid: stage again with confirm_payment_date_passed: true.',
+    },
+    retryable: false,
+  },
   SALARY_RUN_ALREADY_BOOKED: {
     httpStatus: 409,
     message_sv: 'Lönekörningen är redan bokförd.',

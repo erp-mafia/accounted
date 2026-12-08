@@ -204,6 +204,9 @@ const RISK_TIERS = {
   // Operation registry, wave 2: booking, payment files, utlägg, payroll.
   send_payslips: 'medium',
   revert_salary_run: 'low',
+  // Approval without booking (gnubok_approve_salary_run): nothing is posted
+  // or paid, and unapprove takes it back, like unapprove_salary_run.
+  approve_salary_run: 'medium',
   unapprove_salary_run: 'medium',
   attach_salary_expense_claims: 'medium',
   // Payroll over MCP (lib/operations/salary-run-structure.ts and

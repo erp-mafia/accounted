@@ -56,6 +56,7 @@ import {
   openingBalancesSplitPreview,
 } from './opening-balances'
 import {
+  salaryRunsApprove,
   salaryRunsAttachExpenseClaims,
   salaryRunsRevert,
   salaryRunsSendPayslips,
@@ -365,6 +366,8 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   // salary-run-lifecycle
   salaryRunsSendPayslips,
   salaryRunsRevert,
+  // MCP only, staged: v1 :approve keeps its hand-written route over the same service
+  salaryRunsApprove,
   salaryRunsUnapprove,
   salaryRunsAttachExpenseClaims,
   // salary-run-structure (MCP only: the v1 doors are the hand-written salary-run routes)

@@ -22774,9 +22774,9 @@ export const tools: McpTool[] = [
         salary_run_id: id,
         status: (result.run as { status?: string }).status ?? 'draft',
         warnings: result.warnings,
-        message: 'Calculation complete. Review the run, then book it via gnubok_book_salary_run (or in the web UI).',
+        message: 'Calculation complete. Review the run, then approve it with gnubok_approve_salary_run to pay through the bank before payday (gnubok_prepare_salary_payments), or book it on payday via gnubok_book_salary_run (or in the web UI).',
         next: {
-          description: 'Review the calculated run; then stage booking via gnubok_book_salary_run.',
+          description: 'Review the calculated run; then stage gnubok_approve_salary_run and gnubok_prepare_salary_payments, and booking via gnubok_book_salary_run on payday.',
           tool: 'gnubok_get_salary_run',
           args: { salary_run_id: id },
         },
@@ -22787,7 +22787,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_book_salary_run',
     keywords: ['lön', 'lönekörning', 'bokför lön'],
     title: 'Book Salary Run',
-    description: 'Stage booking of a calculated salary run: advances godkänd/utbetald and posts the immutable lön verifikat. High-risk (BFL 5 kap). Commit via gnubok_approve_pending_operation (confirmed=true); then gnubok_generate_agi.',
+    description: 'Stage booking of a calculated salary run: advances godkänd/utbetald and posts the immutable lön verifikat. High-risk (BFL 5 kap): approve with confirmed=true, then gnubok_generate_agi. To stop at approved: gnubok_approve_salary_run.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
