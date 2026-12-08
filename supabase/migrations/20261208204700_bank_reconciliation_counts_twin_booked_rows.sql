@@ -39,20 +39,30 @@
 --     once, on the account's own row. A verifikat that one row of each
 --     connection pays in parts reads the same way, since the room on its
 --     bank line is not measured here (fitsBankLeg): its twin row stays out,
---     as before this rule, never counted twice.
+--     as before this rule, never counted twice;
+--   - the account itself holds no open row (open_bank_rows: not booked, not
+--     ignored, not private) of the same amount within three days of it. That
+--     is the row the booking guard would name as the twin row's possible
+--     copy (detectBookedDuplicateTransaction and its
+--     SIBLING_DUPLICATE_DATE_WINDOW_DAYS in
+--     lib/transactions/booking-duplicate-detection.ts): the same movement
+--     brought in by this connection too, or a second payment of the amount,
+--     which only a person can tell. The open row is in the account's bank
+--     total already, so until it is booked, linked or ignored the twin's row
+--     waits and reads as it did before this rule. Nothing is concluded from
+--     the date and the amount (bank-balance-distinct-rows): no row is
+--     dropped, and once the open row is settled the twin's row counts by the
+--     conditions above.
 --
--- The rule never counts one bank movement twice. The import stores a
--- movement once per bank account and reads the twin rows as one account
--- (decideIngestRow, sameCashAccount), and a copy that got in anyway is set
--- aside as an ignored row; the rule adds only rows that are not ignored, each
--- once, and none whose verifikat the account's own rows already hold. A date
--- and an amount alone are never read as the same movement
--- (bank-balance-distinct-rows): two payments of one amount on one day are two
--- rows, on one cash account and on two. A row of the account that is still
--- open and looks like a booked twin row is open work, as it is beside a
--- booked row of its own account: the booking guard names the twin's row as
--- its possible copy (detectBookedDuplicateTransaction), and ignoring it or
--- linking it to the verifikat settles it.
+-- So the rule never adds a bank movement the account's bank side may hold
+-- already. The import stores a movement once per bank account and reads the
+-- twin rows as one account (decideIngestRow, sameCashAccount); a copy that
+-- got in anyway is an ignored row once it is set aside, a row of the
+-- account's own verifikat once it is linked, and open work until then: the
+-- rule adds no ignored row, no row whose verifikat the account's own rows
+-- hold, and no row while its possible copy is open. Two rows that are both
+-- booked, by two verifikat, are two movements, on one cash account and on
+-- two: the books say so, and the ledger side holds both.
 --
 -- get_bank_reconciliation_facts adds those rows to its bank side on both of
 -- its read paths and to the rows the bank's saldo is taken back by, and
@@ -127,6 +137,8 @@ BEGIN
     -- books it, and whether that verifikat books it on this account: a line
     -- here, none on the twin's own ledger.
     SELECT t.id AS row_id,
+           t.date AS row_date,
+           t.amount AS row_amount,
            a.journal_entry_id AS entry_id,
            EXISTS (
              SELECT 1 FROM public.journal_entry_lines l
@@ -156,6 +168,15 @@ BEGIN
     WHERE o.currency = p_currency
       AND NOT o.is_ignored
       AND (o.cash_account_id = p_cash_account_id OR (p_include_unassigned AND o.cash_account_id IS NULL))
+  ),
+  open_own AS MATERIALIZED (
+    -- The account's own open work: rows a person has yet to book, link or
+    -- ignore. Read once, and only when a twin row is left to judge.
+    SELECT o.date, o.amount
+    FROM public.open_bank_rows o
+    WHERE o.company_id = p_company_id
+      AND o.currency = p_currency
+      AND (o.cash_account_id = p_cash_account_id OR (p_include_unassigned AND o.cash_account_id IS NULL))
   )
   -- A row anchored to one verifikat both by its pointer and by a link is one
   -- pair.
@@ -166,12 +187,20 @@ BEGIN
     FROM booked y
     WHERE y.row_id = x.row_id
       AND (NOT y.here OR y.entry_id IN (SELECT h.entry_id FROM held h))
-  );
+  )
+    -- Its possible copy is open work on the account: the same amount within
+    -- three days (the booking guard's sibling window). The row waits.
+    AND NOT EXISTS (
+      SELECT 1
+      FROM open_own o
+      WHERE o.amount = x.row_amount
+        AND o.date BETWEEN x.row_date - 3 AND x.row_date + 3
+    );
 END;
 $function$;
 
 COMMENT ON FUNCTION public.bank_account_twin_rows(uuid, text, text, uuid, boolean) IS
-  'The booked rows of a reconnect twin (another cash account of the company with the same normalize_iban and currency) that count on the bank account p_cash_account_id, whose ledger account is p_account_number: not ignored, booked by a live verifikat (bank_row_anchors), every such verifikat with a line on p_account_number and none on the twin''s ledger, and none of them booking a row of the account itself (its own rows, and the unassigned ones when p_include_unassigned, ignored ones aside). One row per twin row and verifikat. Read by get_bank_reconciliation_facts, get_bank_reconciliation_items and get_bank_balance_facts.';
+  'The booked rows of a reconnect twin (another cash account of the company with the same normalize_iban and currency) that count on the bank account p_cash_account_id, whose ledger account is p_account_number: not ignored, booked by a live verifikat (bank_row_anchors), every such verifikat with a line on p_account_number and none on the twin''s ledger, none of them booking a row of the account itself (its own rows, and the unassigned ones when p_include_unassigned, ignored ones aside), and no open row of the account (open_bank_rows) of the same amount within three days, the booking guard''s possible copy. One row per twin row and verifikat. Read by get_bank_reconciliation_facts, get_bank_reconciliation_items and get_bank_balance_facts.';
 
 -- 2. get_bank_reconciliation_facts ------------------------------------------
 

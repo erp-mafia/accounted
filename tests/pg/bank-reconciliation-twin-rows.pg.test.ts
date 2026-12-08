@@ -15,8 +15,9 @@
  *   - a twin row booked on another ledger account, an unbooked one and an
  *     ignored one do not;
  *   - one bank movement both connections brought in counts once: a copy that
- *     was set aside is ignored on either side, and a twin row whose verifikat
- *     a row of the account itself holds stays out;
+ *     was set aside is ignored on either side, a twin row whose verifikat a
+ *     row of the account itself holds stays out, and a twin row waits while
+ *     the account holds an open row that may be its copy;
  *   - an account with another IBAN or currency, or with no IBAN, is no twin;
  *   - another company's rows are never read, and nobody outside the company
  *     reads the rule's answer;
@@ -434,55 +435,65 @@ describe("a reconnect twin's booked rows on the account their verifikat book the
     expect(await balanceFacts(b)).toMatchObject({ rows_count: 5, rows_total: 3160, ignored_count: 1 })
   })
 
-  it('leaves a same-day, same-amount row of the account open work until a person settles it', async () => {
-    // A date and an amount prove no movement (bank-balance-distinct-rows):
-    // the open row is open work, which the booking guard names as the
-    // possible copy of the twin's booked row. Each way of settling it leaves
-    // every movement counted once.
+  it('waits with a twin row while its possible copy is open work on the account, and counts once however that is settled', async () => {
+    // An open row of the account with the twin row's amount within three days
+    // is what the booking guard names as its possible copy
+    // (detectBookedDuplicateTransaction). It is in the bank total already, so
+    // the twin's row is not added on top: the pair reads as it did before the
+    // rule until a person settles the open row.
     async function withOpenCopy() {
       const b = await books()
       const coffee = await onBank(b, '2026-05-20', -250)
-      await bankRow(b, '2026-05-20', -250, { cash: b.old, entry: coffee })
+      const coffeeOld = await bankRow(b, '2026-05-20', -250, { cash: b.old, entry: coffee })
       await reconnect(b)
       const sale = await onBank(b, '2026-03-02', 5000)
       await bankRow(b, '2026-03-02', 5000, { entry: sale })
       const copy = await bankRow(b, '2026-05-20', -250)
+      expect(await twinRows(b)).toEqual([])
       expect(await status(b)).toMatchObject({
-        bank_transaction_total: 4500,
+        bank_transaction_total: 4750,
+        bank_transaction_count: 2,
         gl_1930_period_movement: 4750,
-        difference: -250,
+        difference: 0,
+        matched_count: 1,
         unmatched_transaction_count: 1,
         unmatched_transaction_total: -250,
-        unmatched_gl_line_count: 0,
+        unmatched_gl_line_count: 1,
         unexplained_difference: 0,
         is_reconciled: false,
       })
-      return { b, coffee, copy }
+      return { b, coffee, coffeeOld, copy }
     }
 
     // Linked to the verifikat that books the movement, it is that movement,
-    // and the twin's copy leaves the count.
+    // and the twin's copy stays out.
     const linked = await withOpenCopy()
     await junction(linked.b, linked.copy, linked.coffee, -250)
+    expect(await twinRows(linked.b)).toEqual([])
     expect(await status(linked.b)).toMatchObject({
       bank_transaction_total: 4750,
       bank_transaction_count: 2,
       gl_1930_period_movement: 4750,
       difference: 0,
+      matched_count: 2,
       unmatched_transaction_count: 0,
+      unmatched_gl_line_count: 0,
       is_reconciled: true,
     })
 
     // Set aside as the copy it is, the twin's row is the movement.
     const ignored = await withOpenCopy()
     await getPool().query('UPDATE public.transactions SET is_ignored = true WHERE id = $1', [ignored.copy])
+    expect(await twinRows(ignored.b)).toEqual([{ transaction_id: ignored.coffeeOld, journal_entry_id: ignored.coffee }])
     expect(await status(ignored.b)).toMatchObject({
       bank_transaction_total: 4750,
       bank_transaction_count: 2,
       ignored_transaction_count: 1,
       gl_1930_period_movement: 4750,
       difference: 0,
+      matched_count: 2,
       unmatched_transaction_count: 0,
+      unmatched_gl_line_count: 0,
       is_reconciled: true,
     })
 
@@ -490,6 +501,7 @@ describe("a reconnect twin's booked rows on the account their verifikat book the
     const second = await withOpenCopy()
     const again = await onBank(second.b, '2026-05-20', -250)
     await getPool().query('UPDATE public.transactions SET journal_entry_id = $2 WHERE id = $1', [second.copy, again])
+    expect(await twinRows(second.b)).toHaveLength(1)
     expect(await status(second.b)).toMatchObject({
       bank_transaction_total: 4500,
       bank_transaction_count: 3,
@@ -497,8 +509,31 @@ describe("a reconnect twin's booked rows on the account their verifikat book the
       difference: 0,
       matched_count: 3,
       unmatched_transaction_count: 0,
+      unmatched_gl_line_count: 0,
       is_reconciled: true,
     })
+  })
+
+  it("reads an open row as a twin row's possible copy only at its amount and within three days", async () => {
+    const b = await books()
+    const near = await onBank(b, '2026-05-20', -250)
+    await bankRow(b, '2026-05-20', -250, { cash: b.old, entry: near })
+    const far = await onBank(b, '2026-06-10', -250)
+    const farOld = await bankRow(b, '2026-06-10', -250, { cash: b.old, entry: far })
+    const other = await onBank(b, '2026-05-21', -260)
+    const otherOld = await bankRow(b, '2026-05-21', -260, { cash: b.old, entry: other })
+    await reconnect(b)
+    const sale = await onBank(b, '2026-03-02', 5000)
+    await bankRow(b, '2026-03-02', 5000, { entry: sale })
+    // Three days after the first, four days before the second, and at the
+    // amount of neither the third nor a private row.
+    await bankRow(b, '2026-05-23', -250)
+    await bankRow(b, '2026-06-14', -250)
+    const privateRow = await bankRow(b, '2026-05-21', -260)
+    await getPool().query('UPDATE public.transactions SET is_business = false WHERE id = $1', [privateRow])
+
+    const counted = (await twinRows(b)).map((r) => r.transaction_id).sort()
+    expect(counted).toEqual([farOld, otherOld].sort())
   })
 
   it('takes no rows from an account with another IBAN, another currency or no IBAN', async () => {
