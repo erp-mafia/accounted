@@ -383,7 +383,15 @@ export async function listReconciliationAccounts(
       // No balance from a bank connection: the saldo the imported rows themselves carry
       // (statement files with a saldo column), dated by its day. Never stored, so a later PSD2 balance wins.
       const statement = a.balance == null && !a.bank_connection_id
-        ? await readStatementBalance(supabase, companyId, a.id).catch(() => null)
+        ? await readStatementBalance(supabase, companyId, a.id).catch((err) => {
+          // No statement saldo is shown as no balance; the account still lists.
+          log.warn('statement balance failed for account', {
+            companyId,
+            cashAccountId: a.id,
+            error: err instanceof Error ? err.message : String(err),
+          })
+          return null
+        })
         : null
       return {
         account_key: bankAccountKey(a.id),
