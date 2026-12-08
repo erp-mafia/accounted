@@ -1,0 +1,135 @@
+import { describe, expect, it } from 'vitest'
+import {
+  bolagsverketProgress,
+  filingHubProgress,
+  fiscalYearLabelOf,
+  ink2DeadlineForYear,
+  type BolagsverketSubmissionLike,
+  type DeadlineRowLike,
+} from '../filing'
+
+function deadline(overrides: Partial<DeadlineRowLike>): DeadlineRowLike {
+  return {
+    id: 'd1',
+    due_date: '2027-08-02',
+    is_completed: false,
+    completed_at: null,
+    tax_deadline_type: 'inkomstdeklaration_ab',
+    tax_period: '2026',
+    ...overrides,
+  }
+}
+
+function submission(overrides: Partial<BolagsverketSubmissionLike>): BolagsverketSubmissionLike {
+  return {
+    id: 's1',
+    status: 'uploaded',
+    handling_typ: 'arsredovisning_komplett',
+    annual_report_version_id: 'v2',
+    undertecknare_namn: 'Anna Andersson',
+    bolagsverket_url: 'https://example.test/sign',
+    uploaded_at: '2027-05-20T10:00:00Z',
+    registered_at: null,
+    created_at: '2027-05-20T09:59:00Z',
+    ...overrides,
+  }
+}
+
+describe('fiscalYearLabelOf', () => {
+  it('labels a calendar year by its year and a broken year by both', () => {
+    expect(fiscalYearLabelOf('2026-12-31')).toBe('2026')
+    expect(fiscalYearLabelOf('2026-06-30')).toBe('2025/2026')
+    expect(fiscalYearLabelOf('31 dec')).toBeNull()
+  })
+})
+
+describe('ink2DeadlineForYear', () => {
+  it('finds the INK2 deadline the calendar labels with the year the period ends in', () => {
+    const rows = [
+      deadline({ id: 'moms', tax_deadline_type: 'moms_yearly', tax_period: '2026' }),
+      deadline({ id: 'previous', tax_period: '2025' }),
+      deadline({ id: 'this' }),
+    ]
+    expect(ink2DeadlineForYear(rows, '2026-12-31')?.id).toBe('this')
+  })
+
+  it('reads a broken year by both calendar years, as the generator labels it', () => {
+    const rows = [deadline({ id: 'broken', tax_period: '2025/2026', due_date: '2027-01-15' })]
+    expect(ink2DeadlineForYear(rows, '2026-06-30')?.id).toBe('broken')
+    expect(ink2DeadlineForYear(rows, '2026-12-31')).toBeNull()
+  })
+
+  it('answers null for a year without a deadline and for a date it cannot read', () => {
+    expect(ink2DeadlineForYear([deadline({ tax_period: '2024' })], '2026-12-31')).toBeNull()
+    expect(ink2DeadlineForYear([deadline({})], 'not a date')).toBeNull()
+  })
+})
+
+describe('bolagsverketProgress', () => {
+  const signed = { id: 'v2', status: 'signed' as const }
+
+  it('has nothing sent before the first submission', () => {
+    expect(bolagsverketProgress(signed, [])).toEqual({ reached: 0, submission: null, attention: null })
+    expect(bolagsverketProgress(null, [submission({})]).reached).toBe(0)
+  })
+
+  it('waits for the fastställelseintyg once uploaded, reading the newest submission of the version', () => {
+    const older = submission({ id: 'old', status: 'error', created_at: '2027-05-19T08:00:00Z' })
+    const newer = submission({ id: 'new' })
+    const other = submission({ id: 'other', annual_report_version_id: 'v1', status: 'registrerad', created_at: '2027-05-21T08:00:00Z' })
+    const progress = bolagsverketProgress({ id: 'v2', status: 'filed' }, [older, other, newer])
+    expect(progress.reached).toBe(1)
+    expect(progress.submission?.id).toBe('new')
+    expect(progress.attention).toBeNull()
+  })
+
+  it('takes a filed version as sent when no submission could be read', () => {
+    expect(bolagsverketProgress({ id: 'v2', status: 'filed' }, []).reached).toBe(1)
+  })
+
+  it('is under review once received, and says so when Bolagsverket asks for something', () => {
+    expect(bolagsverketProgress({ id: 'v2', status: 'filed' }, [submission({ status: 'inkommen' })]).reached).toBe(3)
+    expect(bolagsverketProgress({ id: 'v2', status: 'filed' }, [submission({ status: 'forelagd' })])).toMatchObject({
+      reached: 3,
+      attention: 'forelagd',
+    })
+  })
+
+  it('is done once registered, by the version or by the submission', () => {
+    expect(bolagsverketProgress({ id: 'v2', status: 'registered' }, []).reached).toBe(4)
+    expect(bolagsverketProgress({ id: 'v2', status: 'filed' }, [submission({ status: 'registrerad' })]).reached).toBe(4)
+  })
+
+  it('leaves out a revisionsberättelse sent on its own', () => {
+    const report = submission({ id: 'report', status: 'inkommen' })
+    const auditor = submission({ id: 'auditor', handling_typ: 'revisionsberattelse', status: 'uploaded', created_at: '2027-05-25T08:00:00Z' })
+    expect(bolagsverketProgress({ id: 'v2', status: 'filed' }, [report, auditor]).submission?.id).toBe('report')
+  })
+
+  it('flags a failed, closed or unknown sending', () => {
+    expect(bolagsverketProgress(signed, [submission({ status: 'error' })])).toMatchObject({ reached: 0, attention: 'error' })
+    expect(bolagsverketProgress(signed, [submission({ status: 'avslutad' })])).toMatchObject({ reached: 0, attention: 'avslutad' })
+    expect(bolagsverketProgress(signed, [submission({ status: 'unknown' })])).toMatchObject({ reached: 0, attention: 'unknown' })
+    expect(bolagsverketProgress({ id: 'v2', status: 'filed' }, [submission({ status: 'unknown' })])).toMatchObject({
+      reached: 1,
+      attention: 'unknown',
+    })
+  })
+
+  it('reads a closed case or a failed sending before the filed status the version keeps', () => {
+    const filed = { id: 'v2', status: 'filed' as const }
+    expect(bolagsverketProgress(filed, [submission({ status: 'avslutad' })])).toMatchObject({ reached: 0, attention: 'avslutad' })
+    expect(bolagsverketProgress(filed, [submission({ status: 'error' })])).toMatchObject({ reached: 0, attention: 'error' })
+  })
+})
+
+describe('filingHubProgress', () => {
+  it('counts the stämma, Bolagsverket and the INK2', () => {
+    expect(filingHubProgress({ agmRecorded: true, registered: false, ink2Filed: false })).toEqual({ done: 1, total: 3, complete: false })
+    expect(filingHubProgress({ agmRecorded: true, registered: true, ink2Filed: true })).toEqual({ done: 3, total: 3, complete: true })
+  })
+
+  it('leaves out an INK2 the calendar has no deadline for', () => {
+    expect(filingHubProgress({ agmRecorded: true, registered: true, ink2Filed: null })).toEqual({ done: 2, total: 2, complete: true })
+  })
+})
