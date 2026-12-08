@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 
-const { sweep, logError } = vi.hoisted(() => ({ sweep: vi.fn(), logError: vi.fn() }))
+const { sweep, logError, moveToBooks } = vi.hoisted(() => ({ sweep: vi.fn(), logError: vi.fn(), moveToBooks: vi.fn() }))
+vi.mock('@/lib/bank-sync/ledger-from-books', () => ({ moveBankAccountsToBooksLedgers: moveToBooks }))
 vi.mock('@/lib/reconciliation/unattended-sweep', async (load) => ({
   ...(await load<typeof import('@/lib/reconciliation/unattended-sweep')>()),
   runUnattendedReconciliationSweep: sweep,
@@ -65,6 +66,7 @@ describe('sweepBankRowsAfterSIEImport', () => {
     mock = createQueuedMockSupabase()
     supabase = mock.supabase as unknown as SupabaseClient
     sweep.mockResolvedValue(sweepResult)
+    moveToBooks.mockResolvedValue([])
   })
 
   it('claims, runs the matcher over the fiscal year as the executing user, and records the receipt', async () => {
@@ -97,6 +99,29 @@ describe('sweepBankRowsAfterSIEImport', () => {
       p_import_id: IMPORT,
       p_summary: receipt,
     })
+  })
+
+  it('first moves a bank account the imported books keep on another ledger account, then sweeps the whole history', async () => {
+    mock.enqueueMany([{ data: true }, { count: 300 }, { data: true }])
+    moveToBooks.mockResolvedValue([
+      { cashAccountId: 'ca-busy', from: '1931', to: '1930' },
+      { cashAccountId: 'ca-savings', from: '1930', to: '1931' },
+    ])
+
+    const receipt = await sweepBankRowsAfterSIEImport(supabase, job())
+
+    expect(moveToBooks).toHaveBeenCalledWith(supabase, { companyId: COMPANY, userId: ACTOR })
+    // The moved accounts' rows of other years were swept on the wrong ledger account too.
+    expect(sweep).toHaveBeenCalledWith(supabase, COMPANY, ACTOR, {})
+    expect(receipt).toMatchObject({ auto_linked: 3, suggested: 1, date_from: null, date_to: null })
+  })
+
+  it('reads nothing about the ledger accounts when the year holds no unlinked bank rows', async () => {
+    mock.enqueueMany([{ data: true }, { count: 0 }, { data: true }])
+
+    await sweepBankRowsAfterSIEImport(supabase, job())
+
+    expect(moveToBooks).not.toHaveBeenCalled()
   })
 
   it('counts only rows the matcher would consider: open work dated in the year', async () => {

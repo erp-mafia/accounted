@@ -118,6 +118,17 @@ describe('sortSupplierInvoiceList', () => {
     ])
   })
 
+  it('sorts by the stored moms amount in both directions', () => {
+    const invoices = [
+      make({ id: 'high', vat_amount: 250 }),
+      make({ id: 'none', vat_amount: 0 }),
+      make({ id: 'low', vat_amount: 12.5 }),
+    ]
+
+    expect(sort(invoices, { column: 'vat', direction: 'asc' }).map((i) => i.id)).toEqual(['none', 'low', 'high'])
+    expect(sort(invoices, { column: 'vat', direction: 'desc' }).map((i) => i.id)).toEqual(['high', 'low', 'none'])
+  })
+
   it('ranks statuses in lifecycle order', () => {
     const invoices = [
       make({ id: 'reversed', status: 'reversed' }),

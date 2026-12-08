@@ -9,6 +9,7 @@ import { useOAuthPopup } from '@/lib/hooks/use-oauth-popup'
 import { useAccounts } from '@/lib/reference-data/hooks'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { useTranslations } from 'next-intl'
+import { MigrationRestartOffer } from '@/components/import/MigrationRestartOffer'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { Badge } from '@/components/ui/badge'
 import { Progress } from '@/components/ui/progress'
@@ -750,6 +751,12 @@ interface ConnectionStatus {
    */
   underlagOnReplacedCopies?: number
   /**
+   * A ledger import whose underlag no run ever fetched: the provider and how
+   * many imported verifikat came in without any document. Null otherwise;
+   * optional only for a server that predates the field.
+   */
+  underlagNotFetched?: { provider: ArcimProvider; vouchers: number } | null
+  /**
    * The nightly top-up from Fortnox: its switch and latest run. Null when it
    * was never turned on; optional only for a server that predates the field.
    */
@@ -875,6 +882,31 @@ function documentRunLeftOut(
     note.failed > 0 ? t('ext_arcim_documents_last_run_failed', { count: note.failed }) : null,
     ...note.unreachable.map((source) => t(UNREACHABLE_LEFT_OUT[source])),
   ].filter((item): item is string => item !== null)
+}
+
+/**
+ * A ledger import whose underlag never came: how many verifikat are in the
+ * books without their files, and the two ways to get them (the row's "Hämta
+ * underlag", or the files themselves when the provider can no longer be
+ * reached).
+ */
+export function UnderlagNotFetchedLine({ provider, vouchers }: { provider: string; vouchers: number }) {
+  const t = useTranslations('extensions')
+  const line = 'mt-0.5 text-xs text-muted-foreground tabular-nums'
+  return (
+    <>
+      <p className={line}>{t('ext_arcim_documents_not_fetched', { provider, count: vouchers })}</p>
+      <p className={line}>
+        {t('ext_arcim_documents_not_fetched_files', { provider })}{' '}
+        <Link
+          href={UNDERLAG_UPLOAD_HREF}
+          className="underline decoration-foreground/25 underline-offset-4 transition-colors duration-150 hover:text-foreground"
+        >
+          {t('ext_arcim_documents_upload_link')}
+        </Link>
+      </p>
+    </>
+  )
 }
 
 /** The latest underlag run under its connection: what came in, and what did not. */
@@ -1080,6 +1112,16 @@ export function ProviderStep({
                     {supportsUnderlagImport(consent.provider)
                       && connectionStatus?.latestDocumentImport?.provider === consent.provider && (
                       <DocumentImportRunLine run={connectionStatus.latestDocumentImport} />
+                    )}
+                    {/* No run ever fetched the underlag: the verifikat are in
+                        the books without their files, said with the count and
+                        the two ways to get them, so the migration does not
+                        read as failed. */}
+                    {connectionStatus?.underlagNotFetched?.provider === consent.provider && (
+                      <UnderlagNotFetchedLine
+                        provider={providerInfo?.name ?? consent.provider}
+                        vouchers={connectionStatus.underlagNotFetched.vouchers}
+                      />
                     )}
                     {/* What the stored key is for now (crm#1476): customers
                         asked whether it is still used and whether Accounted
@@ -2050,6 +2092,9 @@ export function OptionsStep({
                 {importedYears.length > 0 && (
                   <p className="pt-1 text-xs text-muted-foreground">{t('ext_arcim_option_sie_replace_help')}</p>
                 )}
+                {/* A year imported again stornos its earlier import; the
+                    clean restart is named beside the choice. */}
+                {yearsToReplace.length > 0 && <MigrationRestartOffer className="pt-2" />}
               </div>
             )}
             {/* Verifikationsserie: one aligned row, not a nested box. */}
@@ -2681,9 +2726,21 @@ export function DocumentImportFollowUp({
 }) {
   const t = useTranslations('extensions')
 
-  if (state.phase === 'hidden' || state.phase === 'dismissed') return null
+  if (state.phase === 'hidden') return null
 
   const provider = ARCIM_PROVIDERS.find(p => p.id === state.provider)?.name ?? state.provider ?? ''
+
+  // "Inte nu" leaves the migration's result as it is, with one line that the
+  // underlag found did not come and how to get them later: without it the
+  // verifikat read as having come in without their files for good.
+  if (state.phase === 'dismissed') {
+    if (state.found <= 0) return null
+    return (
+      <p className="max-w-3xl text-[13px] leading-5 text-muted-foreground tabular-nums">
+        {t('ext_arcim_documents_dismissed', { provider, count: state.found })}
+      </p>
+    )
+  }
 
   // Underlag whose verifikat sits in a klarmarkerat or locked year: the
   // database refuses those links, so a retry cannot help. Say which years and

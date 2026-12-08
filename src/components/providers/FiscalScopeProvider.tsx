@@ -3,12 +3,14 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
-import { ALL_YEARS_VALUE, STORAGE_KEY_PREFIX } from '@/components/common/fiscal-year-storage'
+import { LEGACY_STORAGE_KEY_PREFIX, STORAGE_KEY_PREFIX } from '@/components/common/fiscal-year-storage'
 import { useFiscalPeriods } from '@/lib/reference-data/hooks'
 import {
+  appFiscalChoiceSource,
   effectiveFiscalScope,
   prepareFiscalPeriods,
   resolveAppFiscalChoice,
+  storedAppFiscalChoice,
   type EffectiveScopeOptions,
 } from '@/lib/reference-data/fiscal-scope'
 import type { FiscalPeriod } from '@/types'
@@ -20,26 +22,45 @@ interface FiscalScopeContextValue {
   periods: FiscalPeriod[]
   /** The periods are loaded and the choice restored. */
   ready: boolean
+  /** The person picks the app-wide year (the sidebar chip): kept for later visits. */
   setChoice: (periodId: string | null) => void
+  /**
+   * The app-wide year follows a page for this visit only (a deep link to
+   * another year, an empty list's "all years"): nothing is persisted, so the
+   * next visit opens on the person's own pick or the current year again.
+   */
+  followChoice: (periodId: string | null) => void
 }
 
 const FiscalScopeContext = createContext<FiscalScopeContextValue | null>(null)
+
+interface ScopeState {
+  companyId: string | null
+  /** The persisted pick (a period id or ALL_YEARS_VALUE), or null: the current year. */
+  stored: string | null
+  /** A year followed for this visit only, over the stored pick. */
+  followed: { periodId: string | null } | undefined
+  ready: boolean
+}
 
 /**
  * The fiscal year as app-wide context (Stil v3, product decision
  * 2026-10-29): one choice beside the company name in the sidebar that every
  * page reads, instead of a year picker on each page. Persisted per company
- * under the same localStorage key the shared FyPicker scope used, so a
- * person's year carries over. Mounted once in the dashboard layout, inside
- * the reference-data seed (the period list is already cached there).
+ * in localStorage, and only the person's own pick of another year than the
+ * current one: a year chosen in a form (an export, an archive, a notice) or
+ * followed from a deep link never becomes the year the app opens on later.
+ * Mounted once in the dashboard layout, inside the reference-data seed (the
+ * period list is already cached there).
  */
 export function FiscalScopeProvider({ children }: { children: ReactNode }) {
   const companyId = useCompanyOptional()?.company?.id ?? null
   const { periods: cached, isLoading } = useFiscalPeriods()
   const periods = useMemo(() => prepareFiscalPeriods(cached, false), [cached])
-  const [state, setState] = useState<{ companyId: string | null; choice: string | null; ready: boolean }>({
+  const [state, setState] = useState<ScopeState>({
     companyId: null,
-    choice: null,
+    stored: null,
+    followed: undefined,
     ready: false,
   })
 
@@ -49,41 +70,60 @@ export function FiscalScopeProvider({ children }: { children: ReactNode }) {
     let stored: string | null = null
     try {
       stored = window.localStorage.getItem(STORAGE_KEY_PREFIX + companyId)
+      // The old key mixed the person's pick with in-page pickers and deep
+      // links; nothing reads it any more.
+      window.localStorage.removeItem(LEGACY_STORAGE_KEY_PREFIX + companyId)
     } catch {
       // Storage blocked (private mode, a sandboxed frame): the default year.
     }
-    setState({ companyId, choice: resolveAppFiscalChoice(periods, stored), ready: true })
-  }, [companyId, isLoading, periods, state.companyId])
+    setState({ companyId, stored, followed: undefined, ready: true })
+  }, [companyId, isLoading, state.companyId])
 
-  // Another tab chose a year: follow it.
+  // Another tab picked a year: follow it.
   useEffect(() => {
     if (!companyId) return
     const key = STORAGE_KEY_PREFIX + companyId
     const onStorage = (event: StorageEvent) => {
       if (event.key !== key) return
-      setState((s) => ({ ...s, choice: resolveAppFiscalChoice(periods, event.newValue) }))
+      setState((s) => (s.companyId === companyId ? { ...s, stored: event.newValue, followed: undefined } : s))
     }
     window.addEventListener('storage', onStorage)
     return () => window.removeEventListener('storage', onStorage)
-  }, [companyId, periods])
+  }, [companyId])
 
   const setChoice = useCallback(
     (periodId: string | null) => {
       if (!companyId) return
+      const stored = storedAppFiscalChoice(periods, periodId)
       try {
-        window.localStorage.setItem(STORAGE_KEY_PREFIX + companyId, periodId ?? ALL_YEARS_VALUE)
+        const key = STORAGE_KEY_PREFIX + companyId
+        if (stored === null) window.localStorage.removeItem(key)
+        else window.localStorage.setItem(key, stored)
       } catch {
         // Not persisted; the choice still holds for this tab.
       }
-      setState({ companyId, choice: periodId, ready: true })
+      setState({ companyId, stored, followed: undefined, ready: true })
+    },
+    [companyId, periods],
+  )
+
+  const followChoice = useCallback(
+    (periodId: string | null) => {
+      setState((s) => (s.companyId === companyId && s.ready ? { ...s, followed: { periodId } } : s))
     },
     [companyId],
   )
 
   const ready = state.ready && state.companyId === companyId
+  // Derived on every change of the periods, so a year recorded during the
+  // visit becomes the default without a reload.
+  const choice = useMemo(
+    () => (ready ? resolveAppFiscalChoice(periods, appFiscalChoiceSource(state.stored, state.followed)) : null),
+    [ready, periods, state.stored, state.followed],
+  )
   const value = useMemo<FiscalScopeContextValue>(
-    () => ({ choice: ready ? state.choice : null, periods, ready, setChoice }),
-    [ready, state.choice, periods, setChoice],
+    () => ({ choice, periods, ready, setChoice, followChoice }),
+    [choice, periods, ready, setChoice, followChoice],
   )
   return <FiscalScopeContext.Provider value={value}>{children}</FiscalScopeContext.Provider>
 }
@@ -96,8 +136,10 @@ export interface FiscalScope {
   periods: FiscalPeriod[]
   /** False until the periods have loaded and the choice is restored: hold the first fetch. */
   ready: boolean
-  /** Change the app-wide year (the sidebar does; a page rarely needs to). */
+  /** The person picks the app-wide year, kept for later visits (the sidebar does; a page rarely needs to). */
   setPeriodId: (periodId: string | null) => void
+  /** The app-wide year follows this page for the visit only: a deep link's year, never persisted. */
+  followPeriodId: (periodId: string | null) => void
 }
 
 /**
@@ -113,15 +155,17 @@ export function useFiscalScope(options: EffectiveScopeOptions = {}): FiscalScope
     () => effectiveFiscalScope(ctx.periods, ctx.choice, { allowAll, hideFuture }),
     [ctx.periods, ctx.choice, allowAll, hideFuture],
   )
-  return { ...pick, periods: ctx.periods, ready: ctx.ready, setPeriodId: ctx.setChoice }
+  return { ...pick, periods: ctx.periods, ready: ctx.ready, setPeriodId: ctx.setChoice, followPeriodId: ctx.followChoice }
 }
 
 /**
  * A page whose year lives in its URL (?period=, the year-end pages, which
  * are linked to per year): the deep link wins on arrival and the sidebar
- * follows it; a later pick in the sidebar moves the URL. With no year in the
- * URL the page takes the app-wide year into it. Returns the URL's period id,
- * the one the page fetches.
+ * follows it for this visit, without persisting it, so a link to last
+ * year's bokslut never becomes the year the app opens on later; a later pick
+ * in the sidebar moves the URL. With no year in the URL the page takes the
+ * app-wide year into it. Returns the URL's period id, the one the page
+ * fetches.
  */
 export function useUrlFiscalPeriod(
   urlPeriodId: string | null,
@@ -130,15 +174,16 @@ export function useUrlFiscalPeriod(
   options: EffectiveScopeOptions = {},
 ): string | null {
   const router = useRouter()
-  const { periodId, ready, setPeriodId } = useFiscalScope(options)
+  const { periodId, ready, followPeriodId } = useFiscalScope(options)
   // The URL year the sidebar was last aligned to.
   const adopted = useRef<string | null>(null)
   useEffect(() => {
     if (!ready) return
     if (urlPeriodId && adopted.current !== urlPeriodId) {
-      // Arrival, or a link on the page to another year: the sidebar follows.
+      // Arrival, or a link on the page to another year: the sidebar follows
+      // for this visit.
       adopted.current = urlPeriodId
-      if (periodId !== urlPeriodId) setPeriodId(urlPeriodId)
+      if (periodId !== urlPeriodId) followPeriodId(urlPeriodId)
       return
     }
     if (periodId && periodId !== urlPeriodId) {
@@ -146,11 +191,11 @@ export function useUrlFiscalPeriod(
       adopted.current = periodId
       router.replace(`${basePath}${basePath.includes('?') ? '&' : '?'}period=${encodeURIComponent(periodId)}`)
     }
-  }, [ready, periodId, urlPeriodId, setPeriodId, router, basePath])
+  }, [ready, periodId, urlPeriodId, followPeriodId, router, basePath])
   return urlPeriodId
 }
 
-/** The raw app-wide choice and its setter, for the sidebar chip. */
+/** The raw app-wide choice and its setters, for the sidebar chip. */
 export function useFiscalScopeChoice(): FiscalScopeContextValue {
   const ctx = useContext(FiscalScopeContext)
   if (!ctx) throw new Error('useFiscalScopeChoice must be used inside FiscalScopeProvider')

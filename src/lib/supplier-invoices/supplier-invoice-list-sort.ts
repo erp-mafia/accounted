@@ -13,6 +13,7 @@ export type SupplierInvoiceListSortColumn =
   | 'due'
   | 'amount'
   | 'remaining'
+  | 'vat'
   | 'status'
 export type SupplierInvoiceListSortDirection = 'asc' | 'desc'
 
@@ -99,6 +100,10 @@ function comparePrimary(
       return sign * (displayedAmount(left) - displayedAmount(right))
     case 'remaining':
       return sign * (left.remaining_amount - right.remaining_amount)
+    // The Moms column shows the stored vat_amount in the invoice's currency,
+    // as Belopp shows its total: the sort ranks that figure.
+    case 'vat':
+      return sign * (left.vat_amount - right.vat_amount)
     case 'status':
       return sign * (statusRank[left.status] - statusRank[right.status])
   }

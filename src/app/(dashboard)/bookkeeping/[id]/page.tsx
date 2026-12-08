@@ -81,6 +81,7 @@ import { OwnedVoucherActionDialog } from '@/components/bookkeeping/OwnedVoucherA
 import { useReverseJournalEntry } from '@/components/bookkeeping/use-reverse-journal-entry'
 import type { SieDeleteBlock } from '@/lib/core/bookkeeping/voucher-delete-guard'
 import { correctionPaths } from '@/lib/core/bookkeeping/correction-paths'
+import { draftVoucherPreviewer } from '@/lib/bookkeeping/draft-voucher-preview'
 import { DetailPageSkeleton } from '@/components/common/DetailPageSkeleton'
 import { DOCUMENT_SPLIT_GRID, DocumentSplitDivider, useDocumentSplit } from '@/components/bookkeeping/DocumentSplit'
 
@@ -343,19 +344,19 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
     }
   }, [id, toast, t])
 
-  // Open the confirm dialog and fetch the predicted voucher number. The
-  // prediction is indicative (numbers are assigned atomically at commit); the
-  // success toast always shows the real one. Mirrors JournalEntryList.
+  // Open the confirm dialog and fetch the predicted voucher number, in the
+  // draft's own period and series. The prediction is indicative (numbers are
+  // assigned atomically at commit); the success toast always shows the real
+  // one. Mirrors JournalEntryList.
+  const [previewDraftVoucher] = useState(() => draftVoucherPreviewer(setCommitVoucherPreview))
   const openCommitConfirm = useCallback(() => {
     setShowCommitConfirm(true)
-    setCommitVoucherPreview(null)
-    fetch('/api/bookkeeping/voucher-sequences/next')
-      .then((r) => r.json())
-      .then(({ data }) => {
-        if (data?.next != null) setCommitVoucherPreview(`${data.series}${data.next}`)
-      })
-      .catch(() => {})
-  }, [])
+    if (!entry) {
+      setCommitVoucherPreview(null)
+      return
+    }
+    previewDraftVoucher(entry)
+  }, [entry, previewDraftVoucher])
 
   // The commit meets the booking-time voucher warnings (useCommitDraft).
   const onDraftPosted = useCallback(

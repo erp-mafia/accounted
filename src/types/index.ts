@@ -265,6 +265,8 @@ export interface UserUiState {
   trial_expired_ack?: Record<string, string>
   // Transaktioner column visibility (lib/transactions/columns-v2).
   tx_columns?: { hidden?: string[] }
+  // Leverantörsfakturor's extra columns switched on (lib/supplier-invoices/list-columns).
+  si_columns?: { shown?: string[] }
   // Kom igång steps this user chose to skip, keyed per company
   // (companyId -> step ids, lib/onboarding/checklist SKIPPABLE_SETUP_STEPS).
   setup_skipped?: Record<string, string[]>
@@ -4071,6 +4073,18 @@ export interface VatDeclaration {
    * hand.
    */
   rcBasisByRate?: { r25: number; r12: number; r6: number }
+  /**
+   * The VMB output VAT of the period, 2616/2626/2636 as rutor 10-12 read them,
+   * per momssats: r25/r12/r6. Carried so a caller that reads the declaration
+   * over HTTP can hand `runVatDeclarationChecks` the input for
+   * VMB_BASE_VAT_MISMATCH, which holds ruta 07 against the underlag this moms
+   * was computed on. Produced by `vmbOutputVatByRate()`
+   * (lib/reports/vat-declaration.ts), never by hand.
+   *
+   * Optional because it crosses a JSON boundary: absent on a response from an
+   * older deploy, and then the check stays silent rather than guessing.
+   */
+  vmbOutputVatByRate?: { r25: number; r12: number; r6: number }
   /**
    * Class 3 accounts with a balance in the period that the declaration puts in
    * no ruta: no momskod, no momssats and no fixed BAS ruta (#3387). Carried so

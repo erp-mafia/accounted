@@ -16,6 +16,19 @@ import { isEntityType, isEntityTypeCreatable } from '@/lib/company/entity-type'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { CompanyLookupResult } from '@/lib/company-lookup/types'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { byraForNewCompany } from '@/lib/company/byra-client-question'
+
+export interface CreateCompanyFromOnboardingResult {
+  companyId?: string
+  registeredOffice?: string | null
+  /**
+   * The byrå the journey's done screen asks about ("is the company a client
+   * of <byrå>?"): set when the company was created outside every byrå by the
+   * owner or admin of one (byraForNewCompany); absent otherwise.
+   */
+  byraQuestion?: { byraName: string }
+  error?: string
+}
 
 /**
  * Create a company from onboarding wizard data.
@@ -43,7 +56,7 @@ export async function createCompanyFromOnboarding(params: {
   // No books-gate flag: whether the first-session gate arms is decided
   // server-side from the user's memberships (shouldArmBooksGate), because
   // "Lägg till företag" reaches the same journey page a new account does.
-}): Promise<{ companyId?: string; registeredOffice?: string | null; error?: string }> {
+}): Promise<CreateCompanyFromOnboardingResult> {
   try {
     return await createCompanyFromOnboardingImpl(params)
   } catch (err) {
@@ -61,7 +74,7 @@ async function createCompanyFromOnboardingImpl(params: {
   settings: Record<string, unknown>
   fiscalPeriod: { startDate: string; endDate: string; name: string }
   ticLookup?: CompanyLookupResult | null
-}): Promise<{ companyId?: string; registeredOffice?: string | null; error?: string }> {
+}): Promise<CreateCompanyFromOnboardingResult> {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
 
@@ -126,6 +139,8 @@ async function createCompanyFromOnboardingImpl(params: {
   // the RPC set) auto-clears via its ON DELETE SET NULL FK, so no dangling
   // active company survives.
   let rollbackClient: SupabaseClient | undefined
+  // The brand-signup path below puts the company on the brand's byrå team.
+  let homedOnBrandTeam = false
 
   if ((teamRow as { kind?: string } | null)?.kind !== 'byra' && user.email) {
     // Dynamic imports: this file is imported by a client component
@@ -147,6 +162,7 @@ async function createCompanyFromOnboardingImpl(params: {
     ) {
       const serviceClient = createServiceClient()
       rollbackClient = serviceClient
+      homedOnBrandTeam = true
       createCompanyRow = () =>
         serviceClient.rpc('create_company_for_brand_signup', {
           p_user_id: user.id,
@@ -218,9 +234,25 @@ async function createCompanyFromOnboardingImpl(params: {
   }
 
   revalidatePath('/')
+
+  // 8. "Is the company a client of <byrå>?": asked on the done screen when the
+  // company landed outside every byrå (not the cockpit's Nytt klientbolag, not
+  // a brand host's byrå team) and its creator runs one. A yes takes it in
+  // through the client list's own take-in route. Best-effort: a failed read
+  // leaves the question out, never the company.
+  let byraQuestion: CreateCompanyFromOnboardingResult['byraQuestion']
+  if ((teamRow as { kind?: string } | null)?.kind !== 'byra' && !homedOnBrandTeam) {
+    try {
+      const byra = await byraForNewCompany(supabase, user.id)
+      if (byra) byraQuestion = { byraName: byra.teamName }
+    } catch (err) {
+      console.error('[createCompanyFromOnboarding] byrå read for the client question failed', err)
+    }
+  }
+
   // The säte the register gave (SCB Säteskommun): the journey's summary card
   // shows it as "Säte", never the postal town.
-  return { companyId: newCompanyId, registeredOffice: created.registeredOffice }
+  return { companyId: newCompanyId, registeredOffice: created.registeredOffice, byraQuestion }
 }
 
 /**

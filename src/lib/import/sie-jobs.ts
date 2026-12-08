@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { userFacing } from '@/lib/errors/user-facing'
+import { userFacing, userFacingCode } from '@/lib/errors/user-facing'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { isSelfHosted } from '@/lib/env/public-flags'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { AccountMapping, ParsedSIEFile, SIEVoucher } from './types'
@@ -20,6 +21,8 @@ import { rpcWithActor } from '@/lib/bookkeeping/actor-rpc'
 import { appSIEArrivalDoor, recordSIEImportArrival, type SIEArchivedOriginal, type SIEArrivalDoor } from './sie-arrival'
 import { findLiveCorrections, liveCorrectionSentence } from './sie-live-corrections'
 import { planSIEAppend, type SIEAppendRefusal } from './sie-append'
+import { migrationRestartSentence } from './migration-restart'
+import { readMigrationRestart } from './migration-restart-read'
 
 export interface SIEJobOptions {
   filename: string
@@ -255,6 +258,34 @@ export async function nameLiveCorrections(error: SIEJobDatabaseError, supabase: 
   const corrections = await findLiveCorrections(supabase, companyId, importId).catch(() => [])
   if (corrections.length === 0) return error
   return userFacing(new SIEJobDatabaseError(liveCorrectionSentence(corrections, action), error.code, error.pgCode), error.code)
+}
+
+/**
+ * The refusals of a year imported again, a replacement or an undo: each one
+ * stops a redo of an import, and each way on it names is a storno track.
+ */
+const REDO_REFUSALS: ReadonlySet<string> = new Set([
+  'SIE_IMPORT_PERIOD_ALREADY_IMPORTED',
+  'SIE_IMPORT_HAS_LIVE_CORRECTION',
+  'SIE_IMPORT_HAS_LIVE_APPEND',
+])
+
+/**
+ * A redo refusal that also names the clean restart (migration-restart.ts):
+ * Gör om migrering when it is open, the step the owner takes first, or why
+ * it is closed. Any other error, or a restart nobody can read (not the
+ * owner, no signed-in user, a failed read), is returned as it came; the
+ * code never changes, so every door and the top-up classify it as before.
+ */
+export async function offerMigrationRestart(error: SIEJobDatabaseError, supabase: SupabaseClient, companyId: string,
+): Promise<SIEJobDatabaseError> {
+  if (!error.code || !REDO_REFUSALS.has(error.code)) return error
+  const restart = await readMigrationRestart(supabase, companyId)
+  const sentence = restart ? migrationRestartSentence(restart) : null
+  if (!sentence) return error
+  const said = userFacingCode(error) ? error.message : getErrorEntry(error.code)?.message_sv
+  if (!said) return error
+  return userFacing(new SIEJobDatabaseError(`${said} ${sentence}`, error.code, error.pgCode), error.code)
 }
 
 /**
@@ -587,8 +618,8 @@ export async function submitSIEJob(supabase: SupabaseClient, companyId: string, 
       ...(commitActor ? { commit_actor: commitActor } : {}) },
     p_supersedes_import_id: replacing ? options.supersedesImportId : predecessor?.id ?? null,
   })
-  if (error) throw await nameLiveCorrections(jobDatabaseError(error), supabase, companyId,
-    replacing ? options.supersedesImportId : undefined, 'replace')
+  if (error) throw await offerMigrationRestart(await nameLiveCorrections(jobDatabaseError(error), supabase, companyId,
+    replacing ? options.supersedesImportId : undefined, 'replace'), supabase, companyId)
   const job = data as SIEJob
   // How the file came in. An identical retry gets this job back and finds
   // its arrival; nothing here can fail the submission.
@@ -617,7 +648,11 @@ export async function requestSIEJobAction(supabase: SupabaseClient, companyId: s
   const { data, error } = action === 'undo'
     ? await rpcWithActor(supabase, 'request_sie_import_undo', params, sieUndoCommitActor(getActor()))
     : await supabase.rpc('resume_sie_import_job', params)
-  if (error) throw await nameLiveCorrections(jobDatabaseError(error), supabase, companyId, importId, 'undo')
+  if (error) {
+    const refusal = await nameLiveCorrections(jobDatabaseError(error), supabase, companyId, importId, 'undo')
+    // A resume continues a run already asked for; only an undo is a redo.
+    throw action === 'undo' ? await offerMigrationRestart(refusal, supabase, companyId) : refusal
+  }
   return data as SIEJob
 }
 

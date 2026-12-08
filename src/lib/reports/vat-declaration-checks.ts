@@ -64,6 +64,7 @@ export interface VatDeclarationCheck {
     | 'IMPORT_OUTPUT_WITHOUT_BASE'
     | 'OUTPUT_VAT_WITHOUT_SALES_BASE'
     | 'SALES_OUTPUT_VAT_SHORTFALL'
+    | 'VMB_BASE_VAT_MISMATCH'
     | 'REVENUE_ACCOUNT_WITHOUT_RUTA'
     | 'VAT_ACCOUNT_WITHOUT_RUTA'
     | 'KONTANTMETOD_CUTOFF_INCOMPLETE'
@@ -102,6 +103,7 @@ export const VAT_DECLARATION_CHECK_CODES = [
   'IMPORT_OUTPUT_WITHOUT_BASE',
   'OUTPUT_VAT_WITHOUT_SALES_BASE',
   'SALES_OUTPUT_VAT_SHORTFALL',
+  'VMB_BASE_VAT_MISMATCH',
   'REVENUE_ACCOUNT_WITHOUT_RUTA',
   'VAT_ACCOUNT_WITHOUT_RUTA',
 ] as const satisfies ReadonlyArray<VatDeclarationCheck['code']>
@@ -166,6 +168,13 @@ export interface VatDeclarationCheckContext {
    * LEGACY_KONTANTMETOD_VANDNING; absent keeps both silent.
    */
   kontantmetodCutoff?: KontantmetodCutoffVatFacts
+  /**
+   * The VMB output VAT on 2616/2626/2636 per momssats, as
+   * `vmbOutputVatByRate()` (lib/reports/vat-declaration.ts) reads it, or as
+   * `VatDeclaration.vmbOutputVatByRate` carries it over HTTP. Feeds
+   * VMB_BASE_VAT_MISMATCH; absent keeps it silent.
+   */
+  vmbOutputVatByRate?: { r25: number; r12: number; r6: number }
 }
 
 /** How many accounts REVENUE_ACCOUNT_WITHOUT_RUTA and VAT_ACCOUNT_WITHOUT_RUTA name before summarising the rest. */
@@ -520,6 +529,67 @@ function reverseChargeInputVat(accountTotals: VatCheckAccountTotals): number {
 }
 
 /**
+ * VMB_BASE_VAT_MISMATCH: ruta 07 files an underlag the VMB moms of the period
+ * does not bear out. Under vinstmarginalbeskattning the moms on 2616/2626/2636
+ * is the momssats on the underlag (80 % of the margin at 25 %), so the
+ * underlag it was computed on is moms / sats, the same identity the sales and
+ * reverse-charge pairs use. Ruta 07 reads the accounts with the VMB momskod
+ * (and 4211 beside 3211), so a gap means the accounts do not hold the margin
+ * the way BAS books it: the purchase price of the sold goods missing from
+ * 4211 or booked in another period, the underlag booked straight on a sales
+ * account beside a purchase-price account, or an ordinary sales account with
+ * the VMB momskod (its moms on 2611/2621/2631). A WARNING: the figure is the
+ * books' and the person says which. Silent unless ruta 07 files an amount: a
+ * period with VMB moms and no ruta 07 has its sales account named by
+ * REVENUE_ACCOUNT_WITHOUT_RUTA instead.
+ */
+function vmbBaseVatMismatchFinding(
+  rutor: VatDeclarationRutor,
+  vmbVat: { r25: number; r12: number; r6: number } | undefined,
+): VatDeclarationCheck | null {
+  if (!vmbVat || !filesAmount(rutor.ruta07)) return null
+  const impliedBase = vmbVat.r25 / 0.25 + vmbVat.r12 / 0.12 + vmbVat.r6 / 0.06
+  const tolerance = Math.max(1, Math.abs(impliedBase) * 0.005)
+  if (Math.abs(rutor.ruta07 - impliedBase) <= tolerance) return null
+  const kr = (amount: number) => Math.round(amount).toLocaleString('sv-SE')
+  const rutorNamed: Array<keyof VatDeclarationRutor> = ['ruta07', 'ruta10', 'ruta11', 'ruta12']
+  const detail =
+    'Vid vinstmarginalbeskattning är underlaget vinstmarginalen utan moms, och momsen är momssatsen ' +
+    'på underlaget, så underlaget är momsen delad med satsen: ' +
+    `${formatAmount(vmbVat.r25)} kr / 25 % + ${formatAmount(vmbVat.r12)} kr / 12 % + ` +
+    `${formatAmount(vmbVat.r6)} kr / 6 % = ${kr(impliedBase)} kr. Ruta 07 läser kontona med momskod ` +
+    'VMB, och 4211 bredvid 3211: saldot på 3211 Försäljning positiv VMB minskat med 4211 Sålda varor ' +
+    'positiv VMB (Skatteverket, Handledning för mervärdesskatt 2014, avsnitt 42.3.2). En försäljning med ' +
+    'negativ marginal (3212/4212) redovisas inte i någon ruta.'
+  if (Math.abs(impliedBase) < 1) {
+    return {
+      code: 'VMB_BASE_VAT_MISMATCH',
+      status: 'WARNING',
+      message:
+        `Ruta 07 (vinstmarginalbeskattning) har ett underlag på ${kr(rutor.ruta07)} kr, men ingen ` +
+        'utgående moms är bokförd på VMB-kontona 2616/2626/2636. Är det vanlig momspliktig försäljning, ' +
+        'med momsen på 2611/2621/2631, ska intäktskontot ha momskod 25, 12 eller 6 % i Kontoplanen så ' +
+        'att försäljningen redovisas i ruta 05. Är den vinstmarginalbeskattad ska momsen på marginalen ' +
+        'bokföras på 2616/2626/2636.',
+      detail,
+      rutor: rutorNamed,
+    }
+  }
+  return {
+    code: 'VMB_BASE_VAT_MISMATCH',
+    status: 'WARNING',
+    message:
+      `Underlaget i ruta 07 (${kr(rutor.ruta07)} kr) stämmer inte med VMB-momsen på 2616/2626/2636, ` +
+      `som motsvarar ett underlag på cirka ${kr(impliedBase)} kr. Underlaget är vinstmarginalen utan ` +
+      'moms: försäljningen på 3211 minus inköpspriset för de sålda varorna på 4211. Kontrollera att ' +
+      'inköpspriset är flyttat till 4211 i samma period som försäljningen, och att inget vanligt ' +
+      'försäljningskonto har momskod VMB.',
+    detail,
+    rutor: rutorNamed,
+  }
+}
+
+/**
  * Run all local checks against a calculated VatDeclarationRutor.
  *
  * `accountTotals` is optional and only sharpens `RC_INPUT_VAT_MISMATCH`: with it
@@ -527,8 +597,8 @@ function reverseChargeInputVat(accountTotals: VatCheckAccountTotals): number {
  * accounts, without it against the ruta 48 aggregate (see there).
  *
  * `context` is optional and only feeds `REVENUE_ACCOUNT_WITHOUT_RUTA`,
- * `VAT_ACCOUNT_WITHOUT_RUTA` and the kontantmetoden cut-off findings, which
- * need facts the rutor cannot carry.
+ * `VAT_ACCOUNT_WITHOUT_RUTA`, `VMB_BASE_VAT_MISMATCH` and the kontantmetoden
+ * cut-off findings, which need facts the rutor cannot carry.
  * Every other check reads the rutor alone.
  *
  * Returns an empty array when the declaration looks consistent. Order
@@ -709,10 +779,12 @@ export function runVatDeclarationChecks(
   // (rutor 05-08 vs ruta10/0.25 + ruta11/0.12 + ruta12/0.06) is NOT sound on
   // the sales side as a filing-blocking ERROR, because ACCOUNT_RUTA's two
   // halves are not a closed set:
-  //   - ruta 07 (VMB) has NO source accounts at all, and ruta 08 (frivillig
-  //     uthyrning) only BAS 3913 plus accounts with that momskod, while their
-  //     output VAT (2616/2626/2636, 2613/2623/2633) does feed rutor 10-12, so
-  //     the implied base can exceed the reported one;
+  //   - ruta 07 (VMB) reads only accounts with the VMB momskod (and 4211
+  //     beside 3211), and ruta 08 (frivillig uthyrning) only BAS 3913 plus
+  //     accounts with that momskod, while their output VAT (2616/2626/2636,
+  //     2613/2623/2633) feeds rutor 10-12 by number, so the implied base can
+  //     exceed the reported one (ruta 07 against its own moms is the WARNING
+  //     VMB_BASE_VAT_MISMATCH);
   //   - ruta 05 recognises only 3001/3002/3003, but an invoice line may carry
   //     any revenue_account override (3590, 3910, ...) while its moms still
   //     lands on 2611/2621/2631;
@@ -846,6 +918,9 @@ export function runVatDeclarationChecks(
     })
   }
 
+  const vmbMismatch = vmbBaseVatMismatchFinding(rutor, context.vmbOutputVatByRate)
+  if (vmbMismatch) findings.push(vmbMismatch)
+
   // Revenue that reaches no ruta at all is invisible to every sales check above:
   // it is missing from rutor 05-08 while its output VAT sits in rutor 10-12, so
   // the binary pair clears and the proportional one only gets MORE lenient.
@@ -967,7 +1042,8 @@ export function runVatDeclarationChecks(
  *
  *   ruta49          SUMMA_MOMS_DRIFT: ruta 49 is utgående moms minus ingående moms.
  *   sales           the sales pair (TAXABLE_SALES_WITHOUT_OUTPUT,
- *                   OUTPUT_VAT_WITHOUT_SALES_BASE, SALES_OUTPUT_VAT_SHORTFALL),
+ *                   OUTPUT_VAT_WITHOUT_SALES_BASE, SALES_OUTPUT_VAT_SHORTFALL,
+ *                   VMB_BASE_VAT_MISMATCH),
  *                   when rutor 05-08 or 10-12 file an amount.
  *   reverse_charge  the reverse-charge pair (RC_BASIS_MISSING, RC_OUTPUT_MISSING,
  *                   RC_INPUT_VAT_MISMATCH), when rutor 20-24 or 30-32 file an
@@ -1004,7 +1080,7 @@ export function passedVatDeclarationChecks(
     { group: 'ruta49', codes: ['SUMMA_MOMS_DRIFT'], checked: true },
     {
       group: 'sales',
-      codes: ['TAXABLE_SALES_WITHOUT_OUTPUT', 'OUTPUT_VAT_WITHOUT_SALES_BASE', 'SALES_OUTPUT_VAT_SHORTFALL'],
+      codes: ['TAXABLE_SALES_WITHOUT_OUTPUT', 'OUTPUT_VAT_WITHOUT_SALES_BASE', 'SALES_OUTPUT_VAT_SHORTFALL', 'VMB_BASE_VAT_MISMATCH'],
       checked: anyFiled(SALES_BASE_RUTOR) || anyFiled(SALES_OUTPUT_RUTOR),
     },
     {

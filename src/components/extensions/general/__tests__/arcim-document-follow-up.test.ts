@@ -378,3 +378,22 @@ describe('DocumentImportFollowUp in English', () => {
     expect(html).not.toMatch(/Hämta|Underlag|Försök/)
   })
 })
+
+// "Inte nu" used to leave nothing on the result: the verifikat read as
+// having come in without their files for good.
+describe('DocumentImportFollowUp after Inte nu', () => {
+  it('says how many underlag did not come and that they can be fetched later', () => {
+    const html = render(state({ phase: 'dismissed', provider: 'fortnox', found: 214 }), { standalone: false })
+    expect(html).toContain('214 underlag från Fortnox hämtades inte')
+    expect(html).toContain('utan att köra migreringen igen')
+  })
+
+  it('says it in English too', () => {
+    const html = render(state({ phase: 'dismissed', provider: 'fortnox', found: 1 }), { standalone: false, locale: 'en' })
+    expect(html).toContain('1 document from Fortnox was not fetched')
+  })
+
+  it('says nothing when nothing was found', () => {
+    expect(render(state({ phase: 'dismissed', provider: 'fortnox', found: 0 }), { standalone: false })).toBe('')
+  })
+})

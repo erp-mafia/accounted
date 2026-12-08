@@ -24,13 +24,14 @@ import { requireAuth } from '@/lib/auth/require-auth'
 import { bolagetGate } from '@/lib/bolaget/gate'
 import { createMeeting, holdMeeting, recordDecision, updateMeeting, deleteMeeting } from '@/lib/bolaget/meetings/store'
 import { getMeetingView, listMeetingsView } from '@/lib/bolaget/meetings/view'
-import { requestMeetingSignatures, signMeetingManually } from '@/lib/bolaget/meetings/signing'
+import { renderMeetingPdf, requestMeetingSignatures, signMeetingManually } from '@/lib/bolaget/meetings/signing'
 import { GET as list, POST as create } from '../route'
 import { GET as get, PATCH as patch, DELETE as remove } from '../[id]/route'
 import { POST as decide } from '../[id]/decisions/route'
 import { POST as hold } from '../[id]/hold/route'
 import { POST as sign } from '../[id]/sign/route'
 import { POST as bankid } from '../[id]/bankid/route'
+import { GET as pdf } from '../[id]/pdf/route'
 
 const supabase = {}
 const MEETING = '66666666-6666-4666-8666-666666666666'
@@ -240,5 +241,34 @@ describe('POST /api/bolaget/meetings/{id}/bankid', () => {
   it('sends the minutes for signing', async () => {
     vi.mocked(requestMeetingSignatures).mockResolvedValueOnce({ ok: true, data: { signing_request_id: 'sr-1' } } as never)
     expect((await post()).status).toBe(201)
+  })
+})
+
+describe('GET /api/bolaget/meetings/{id}/pdf', () => {
+  const get = () => pdf(createMockRequest(`/api/bolaget/meetings/${MEETING}/pdf`), idParams)
+
+  it('returns 401 when not authenticated', async () => {
+    unauthenticated()
+    expect((await get()).status).toBe(401)
+    expect(renderMeetingPdf).not.toHaveBeenCalled()
+  })
+
+  it('answers 404 for a meeting that is not the company\'s', async () => {
+    vi.mocked(getMeetingView).mockResolvedValueOnce(null)
+    expect((await get()).status).toBe(404)
+    expect(renderMeetingPdf).not.toHaveBeenCalled()
+  })
+
+  // Every link to the minutes opens them in a new tab to read before holding or
+  // signing: an attachment there downloads the file and Chrome closes the tab.
+  it('answers the draft minutes inline, so the new tab shows them', async () => {
+    vi.mocked(getMeetingView).mockResolvedValueOnce({ corporate_meeting_id: MEETING, kind: 'per_capsulam', sequence_number: null, meeting_date: '2026-12-08', status: 'draft' } as never)
+    vi.mocked(renderMeetingPdf).mockResolvedValueOnce(Buffer.from('%PDF-1.7'))
+    const res = await get()
+    expect(res.status).toBe(200)
+    expect(res.headers.get('Content-Type')).toBe('application/pdf')
+    expect(res.headers.get('Content-Disposition')).toMatch(/^inline;/)
+    expect(res.headers.get('Content-Disposition')).toContain('Protokoll_per_capsulam_2026-12-08.pdf')
+    expect(vi.mocked(renderMeetingPdf).mock.calls[0]![2]).toEqual({ fullPersonnummer: false })
   })
 })

@@ -487,6 +487,71 @@ describe('gnubok_update_invoice: validation and staging', () => {
   })
 })
 
+describe('gnubok_update_invoice: a draft that states its own VAT treatment', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  // gnubok_create_invoice can state a goods export (delivery_country); the
+  // commit keeps that statement and judges the new lines by it, so the
+  // staged preview has to as well.
+  const goodsToNorway = { vat_treatment_override: 'export', delivery_country: 'NO' }
+
+  it('previews 0 %, the rate the stored goods export gives, not the Swedish buyer\'s 25 %', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: draftInvoice(goodsToNorway) })
+    enqueue({ data: CUSTOMER })
+    enqueue({ data: CURRENT_ROWS })
+    enqueue({ data: { id: 'op-invoice-2' } })
+
+    const result = (await tool().execute(
+      { invoice_id: INVOICE_ID, items: [{ description: 'Tapetrulle', quantity: 2, unit: 'st', unit_price: 500 }] },
+      'company-1',
+      'user-1',
+      supabase as never,
+    )) as StagedResult
+
+    expect(result.preview.items?.[0]).toMatchObject({ vat_rate: 0, line_total: 1000 })
+    expect(result.preview.total).toBe(1000)
+    expect(result.preview).not.toHaveProperty('vat_warnings')
+  })
+
+  it('does not adopt a 25 % article rate on the goods export: the line is 0 %', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: draftInvoice(goodsToNorway) })
+    enqueue({ data: CUSTOMER })
+    enqueue({ data: [ARTICLE] })
+    enqueue({ data: CURRENT_ROWS })
+    enqueue({ data: { id: 'op-invoice-2' } })
+
+    const result = (await tool().execute(
+      { invoice_id: INVOICE_ID, items: [{ article_id: ARTICLE_ID, quantity: 1 }] },
+      'company-1',
+      'user-1',
+      supabase as never,
+    )) as StagedResult
+
+    expect(result.preview.items?.[0]).toMatchObject({ vat_rate: 0, line_total: 1200 })
+    expect(result.preview.total).toBe(1200)
+  })
+
+  it('refuses Swedish VAT on a line of the goods export at staging, not at approval', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: draftInvoice(goodsToNorway) })
+    enqueue({ data: CUSTOMER })
+
+    await expect(
+      tool().execute(
+        { invoice_id: INVOICE_ID, items: [{ description: 'Tapetrulle', quantity: 2, unit: 'st', unit_price: 500, vat_rate: 25 }] },
+        'company-1',
+        'user-1',
+        supabase as never,
+      ),
+    ).rejects.toThrow(/VAT rate 25% is not allowed/)
+    expect(supabase.from).toHaveBeenCalledTimes(2)
+  })
+})
+
 describe('gnubok_update_invoice: article_id on items (issue #1642)', () => {
   beforeEach(() => {
     vi.clearAllMocks()

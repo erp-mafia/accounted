@@ -3217,6 +3217,16 @@ export default function TransactionsPage() {
     openSplitMatchDialog(tx, prefill)
   }
 
+  // The invoice in the match dialog is the wrong one: the picker, to search
+  // for the right one or tick several.
+  function handlePickAnotherFromMatchDialog() {
+    const tx = selectedTransaction
+    if (!tx) return
+    setMatchDialogOpen(false)
+    setMatchAlreadyBooked(null)
+    openInvoiceMatchPicker(tx)
+  }
+
   function openInvoiceMatchPicker(transaction: TransactionWithInvoice) {
     if (transaction.amount >= 0) {
       setInvoicePickerTransaction(transaction)
@@ -5111,6 +5121,7 @@ export default function TransactionsPage() {
           onConfirm={handleConfirmInvoiceMatch}
           onLinkToExisting={handleLinkToExistingVoucher}
           onSplitAcrossInvoices={handleSplitFromMatchDialog}
+          onPickAnother={handlePickAnotherFromMatchDialog}
           alreadyBooked={matchAlreadyBooked && matchAlreadyBooked.transactionId === selectedTransaction?.id ? matchAlreadyBooked : null}
         />
       )}

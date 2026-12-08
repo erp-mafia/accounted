@@ -1,4 +1,5 @@
 import type { VatDeclarationRutor } from '@/types'
+import { isVmbNegativeMarginAccount } from './moms-box-mapping'
 
 export const ACCOUNT_VAT_TREATMENTS = [
   'standard_25', 'reduced_12', 'reduced_6', 'exempt',
@@ -39,12 +40,32 @@ const REVENUE_RUTA: Partial<Record<AccountVatTreatment, keyof VatDeclarationRuto
   oss: null,
 }
 
+/**
+ * Whether a source system's momskod for `ruta` names this treatment on this
+ * account: the treatment lands the account on that ruta, or the code is the
+ * VMB code (ruta 07) on the negative-margin sales account, which is VMB and
+ * reaches no ruta only because its margin is negative. The source-chart
+ * importers read a code through this, so a VMB code on 3212 still translates.
+ */
+export function vatTreatmentMatchesSourceRuta(
+  treatment: AccountVatTreatment,
+  accountClass: number,
+  accountNumber: string,
+  ruta: keyof VatDeclarationRutor,
+): boolean {
+  if (resolveVatTreatmentRuta(treatment, accountClass, accountNumber)?.box === ruta) return true
+  return treatment === 'vmb' && ruta === 'ruta07' && accountClass === 3 && isVmbNegativeMarginAccount(accountNumber)
+}
+
 export function resolveVatTreatmentRuta(
   treatment: AccountVatTreatment,
   accountClass: number,
   accountNumber?: string,
 ): AccountVatRutaMapping | null {
   if (accountClass === 3) {
+    if (treatment === 'vmb' && accountNumber !== undefined && isVmbNegativeMarginAccount(accountNumber)) {
+      return null
+    }
     const box = REVENUE_RUTA[treatment]
     return box ? { box, side: 'credit' } : null
   }

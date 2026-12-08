@@ -1310,12 +1310,14 @@ async function supersedeOlderOpenPaymentsRows(ctx: OperationContext, connection:
         p_preserve_scope_uids: accounts.filter((account) => account.dedup_scope).map((account) => account.uid),
       })
       if (error) throw error
-      for (const sibling of (data as { superseded?: Array<{ id: string }> } | null)?.superseded ?? []) {
+      const superseded = (data as { superseded?: Array<{ id: string; session_id?: string | null }> } | null)?.superseded ?? []
+      for (const sibling of superseded) {
         await emitQuietly(ctx, {
           type: 'bank_connection.superseded',
           payload: { connectionId: sibling.id, supersededById: connection.id, bankName: connection.bank_name, userId: ctx.userId, companyId: ctx.companyId },
         })
       }
+      await endSupersededConsents(ctx, superseded, snapshot.connection.session_id ?? null)
       return
     } catch (error) {
       const message = (error as { message?: unknown } | null)?.message
@@ -1323,6 +1325,42 @@ async function supersedeOlderOpenPaymentsRows(ctx: OperationContext, connection:
       ctx.log.warn('older open payments connections not superseded', { connectionId: connection.id, message: typeof message === 'string' ? message : String(error) })
       return
     }
+  }
+}
+
+/**
+ * Ends the consents of the rows a connection superseded. The supersede clears
+ * their session_id, and Connect counts a consent nobody told it to end as the
+ * company's bank connection for as long as the consent is valid: a later
+ * attempt at another bank is refused as already connected, and nothing in the
+ * app can name that consent any more. As at a disconnect, one the bank does
+ * not end now stays named on its row (unended_consent_id), for the next
+ * attempt (releaseHeldConsents) and the daily retry. A renewal's replaced
+ * consent, which Connect has already ended, is answered as ended.
+ */
+async function endSupersededConsents(
+  ctx: OperationContext,
+  superseded: Array<{ id: string; session_id?: string | null }>,
+  survivorConsentId: string | null,
+): Promise<void> {
+  const live = superseded.filter((s): s is { id: string; session_id: string } => Boolean(s.session_id) && s.session_id !== survivorConsentId)
+  const connect = live.length > 0 ? getBankFeedConnect() : null
+  if (!connect) return
+  const { data, error } = await ctx.supabase
+    .from('bank_connections')
+    .select('id, bic, affiliated_aspsp_id, psu_type, consent_attempt')
+    .eq('company_id', ctx.companyId)
+    .eq('aggregator', OPEN_PAYMENTS_AGGREGATOR)
+    .in('id', live.map((s) => s.id))
+  if (error) {
+    ctx.log.warn('superseded bank consents not ended: rows not read', { connectionIds: live.map((s) => s.id), message: error.message })
+    return
+  }
+  for (const row of (data ?? []) as UnendedConsentRow[]) {
+    const consentId = live.find((s) => s.id === row.id)?.session_id
+    if (!consentId) continue
+    const outcome = await endRemovedConsent(ctx, connect, row, consentId)
+    if (outcome === 'failed') await markUnendedConsent(ctx, row, consentId)
   }
 }
 

@@ -1,3 +1,5 @@
+import { sumOre } from '@/lib/money'
+import { orderDebitAmount } from '@/lib/payments/orders/debit-match'
 import type { PaymentOrderStatus } from '@/lib/payments/orders/status'
 
 /**
@@ -45,6 +47,35 @@ export function sectionOf(order: { status: PaymentOrderStatus; outcome_unknown_a
     case 'failed':
       return 'closed'
   }
+}
+
+/**
+ * Planerade in payment-day order, the earliest first, so the list reads as
+ * when money leaves the account. Payments on the same day keep the order the
+ * list came in (the newest created first).
+ */
+export function byPaymentDay<T extends { requested_execution_date: string }>(orders: readonly T[]): T[] {
+  return [...orders].sort((a, b) =>
+    a.requested_execution_date < b.requested_execution_date ? -1 : a.requested_execution_date > b.requested_execution_date ? 1 : 0,
+  )
+}
+
+/**
+ * What the payments take from the paying accounts, one sum per currency in
+ * the order the currencies first appear: each payment counts what its bank debit
+ * moves (orderDebitAmount), so a payment abroad counts the kronor its quote
+ * debits, the fee included, and the sum is what must be on the account.
+ */
+export function debitTotals(
+  orders: readonly { amount: number; currency: string; fx_total_amount?: number | null }[],
+): { currency: string; amount: number }[] {
+  const byCurrency = new Map<string, number[]>()
+  for (const order of orders) {
+    const debit = orderDebitAmount(order)
+    const currency = debit.currency.toUpperCase()
+    byCurrency.set(currency, [...(byCurrency.get(currency) ?? []), debit.amount])
+  }
+  return [...byCurrency].map(([currency, amounts]) => ({ currency, amount: sumOre(amounts) }))
 }
 
 /**

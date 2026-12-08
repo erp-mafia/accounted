@@ -115,6 +115,13 @@ const BodySchema = z
       .object({ hidden: z.array(z.string().max(32)).max(16).optional() })
       .strict()
       .optional(),
+    // Leverantörsfakturor's extra columns (lib/supplier-invoices/
+    // list-columns.ts): the ones this person switched on. Replaced whole,
+    // never merged: the list IS the preference.
+    si_columns: z
+      .object({ shown: z.array(z.string().max(32)).max(16).optional() })
+      .strict()
+      .optional(),
     // Favoriter (lib/navigation/favorites.ts): the hrefs of the menu rows the
     // person pinned, in the order they were added. Replaced whole, never
     // merged: the list IS the preference. An entry is a route path; the

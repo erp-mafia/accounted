@@ -1,5 +1,14 @@
 import { describe, it, expect } from 'vitest'
-import { closableFiscalPeriods, effectiveFiscalScope, prepareFiscalPeriods, resolveAppFiscalChoice, resolveInitialFiscalScope } from '../fiscal-scope'
+import {
+  appFiscalChoiceSource,
+  closableFiscalPeriods,
+  effectiveFiscalScope,
+  emptyYearOffer,
+  prepareFiscalPeriods,
+  resolveAppFiscalChoice,
+  resolveInitialFiscalScope,
+  storedAppFiscalChoice,
+} from '../fiscal-scope'
 import { ALL_YEARS_VALUE } from '@/components/common/fiscal-year-storage'
 import type { FiscalPeriod } from '@/types'
 
@@ -107,6 +116,61 @@ describe('resolveAppFiscalChoice (the sidebar year)', () => {
   it('opens on the only period even when it starts later', () => {
     expect(resolveAppFiscalChoice([p2027], null, TODAY)).toBe('p2027')
     expect(resolveAppFiscalChoice([], null, TODAY)).toBeNull()
+  })
+})
+
+describe('storedAppFiscalChoice (what a sidebar pick persists)', () => {
+  const newestFirst = [p2027, p2026, p2025, p2024]
+
+  it('stores nothing for the current year, so the default follows the calendar', () => {
+    expect(storedAppFiscalChoice(newestFirst, 'p2026', TODAY)).toBeNull()
+    // The same pick a year later is no longer the current year's; nothing
+    // stored means the app opens on the new one.
+    expect(resolveAppFiscalChoice(newestFirst, storedAppFiscalChoice(newestFirst, 'p2026', TODAY), '2027-02-01')).toBe('p2027')
+  })
+
+  it('stores another year and "all years"', () => {
+    expect(storedAppFiscalChoice(newestFirst, 'p2024', TODAY)).toBe('p2024')
+    expect(storedAppFiscalChoice(newestFirst, 'p2027', TODAY)).toBe('p2027')
+    expect(storedAppFiscalChoice(newestFirst, null, TODAY)).toBe(ALL_YEARS_VALUE)
+  })
+})
+
+describe('appFiscalChoiceSource (a followed year over the stored pick)', () => {
+  const newestFirst = [p2027, p2026, p2025, p2024]
+
+  it('reads the stored pick when nothing is followed', () => {
+    expect(appFiscalChoiceSource('p2024', undefined)).toBe('p2024')
+    expect(appFiscalChoiceSource(null, undefined)).toBeNull()
+  })
+
+  it('lets a deep link\'s year win for the visit without touching the stored pick', () => {
+    expect(appFiscalChoiceSource(null, { periodId: 'p2025' })).toBe('p2025')
+    expect(appFiscalChoiceSource('p2024', { periodId: null })).toBe(ALL_YEARS_VALUE)
+    expect(resolveAppFiscalChoice(newestFirst, appFiscalChoiceSource(null, { periodId: 'p2025' }), TODAY)).toBe('p2025')
+    // The next visit has nothing followed: the current year again.
+    expect(resolveAppFiscalChoice(newestFirst, appFiscalChoiceSource(null, undefined), TODAY)).toBe('p2026')
+  })
+})
+
+describe('emptyYearOffer (an empty list scoped to a year)', () => {
+  const newestFirst = [p2027, p2026, p2025, p2024]
+
+  it('names an older year and offers the current one', () => {
+    expect(emptyYearOffer(newestFirst, 'p2025', TODAY)).toEqual({ shown: p2025, current: p2026 })
+  })
+
+  it('offers no other year when the list already shows the current one', () => {
+    expect(emptyYearOffer(newestFirst, 'p2026', TODAY)).toEqual({ shown: p2026, current: null })
+  })
+
+  it('offers the current year from a year that has not started', () => {
+    expect(emptyYearOffer(newestFirst, 'p2027', TODAY)).toEqual({ shown: p2027, current: p2026 })
+  })
+
+  it('has nothing to name when the list shows every year or an unknown one', () => {
+    expect(emptyYearOffer(newestFirst, null, TODAY)).toBeNull()
+    expect(emptyYearOffer(newestFirst, 'gone', TODAY)).toBeNull()
   })
 })
 

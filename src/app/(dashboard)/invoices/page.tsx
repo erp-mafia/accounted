@@ -125,6 +125,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { StartCard } from '@/components/dashboard/StartCard'
+import { FiscalYearEmpty, useEmptyYearOffer } from '@/components/common/FiscalYearEmpty'
 import { useCapability, useCompany } from '@/contexts/CompanyContext'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import { useIsInvoicer } from '@/lib/hooks/use-is-invoicer'
@@ -374,6 +375,7 @@ export default function InvoicesPage() {
   // Fiscal-year scope (convention 8): null = all years.
   // The year is app-wide context (the sidebar); "all years" lists everything.
   const { period: fyPeriod, ready: fyReady } = useFiscalScope()
+  const emptyYear = useEmptyYearOffer(fyPeriod?.id ?? null)
   // The rows are read for this scope: the chosen fiscal year, or every year.
   const scopeKey = fyPeriod ? `${fyPeriod.period_start}..${fyPeriod.period_end}` : 'all'
   const { toast } = useToast()
@@ -1498,6 +1500,16 @@ export default function InvoicesPage() {
             description={t('quotes_empty_description')}
             actionLabel={canWrite ? t('create_quote') : undefined}
             onAction={canWrite ? openNewQuote : undefined}
+          />
+        ) : invoices.length === 0 && emptyYear ? (
+          // Nothing in the chosen räkenskapsår, rows in others: name the year
+          // and offer the current one, never "try another tab".
+          <FiscalYearEmpty
+            offer={emptyYear}
+            icon={<DocumentTextIcon className="h-6 w-6" />}
+            title={(year) => t(isQuotesList ? 'quotes_empty_year_title' : 'empty_year_title', { year })}
+            description={t(isQuotesList ? 'quotes_empty_year_description' : 'empty_year_description')}
+            onScopeChange={resetPaging}
           />
         ) : (
           <DataListEmpty

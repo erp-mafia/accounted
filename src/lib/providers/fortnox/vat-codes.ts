@@ -1,5 +1,5 @@
 import {
-  resolveVatTreatmentRuta,
+  vatTreatmentMatchesSourceRuta,
   type AccountVatTreatment,
 } from '@/lib/vat/account-vat-treatment'
 import type { VatDeclarationRutor } from '@/types'
@@ -17,7 +17,9 @@ import type { VatDeclarationRutor } from '@/types'
  * its neighbour: IT (24) on 4425 translates, IT on 4010 does not, since
  * Accounted would file 4010 on ruta 23. A mismatch answers null and the
  * account falls back to the label suggestion; the translation never asserts
- * a ruta Fortnox disagrees with.
+ * a ruta Fortnox disagrees with. The one code that translates without
+ * landing on its ruta is BVMB on 3212: the account is VMB, and a negative
+ * margin reaches no ruta (vatTreatmentMatchesSourceRuta).
  *
  * The keys are the codes Fortnox ships by default; a company can rename or
  * add codes, and anything not listed translates to null.
@@ -67,6 +69,7 @@ export function fortnoxVatCodeToTreatment(
   const entry = FORTNOX_VAT_CODES[code.trim().toUpperCase()]
   if (!entry) return null
   const accountClass = Number(accountNumber.charAt(0))
-  const landsOn = resolveVatTreatmentRuta(entry.treatment, accountClass, accountNumber)
-  return landsOn?.box === entry.ruta ? entry.treatment : null
+  return vatTreatmentMatchesSourceRuta(entry.treatment, accountClass, accountNumber, entry.ruta)
+    ? entry.treatment
+    : null
 }
