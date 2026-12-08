@@ -534,6 +534,9 @@ function fiktivMomsLines(
   nonDeductibleVat: number,
 ): CreateJournalEntryLineInput[] {
   const vatAmount = netVat(baseAmount, vatRate)
+  // A base of a few öre has no moms (0,01 kr at 25 %): no pair, since a line
+  // with nothing on either side is no line, and the basis pair still books.
+  if (vatAmount === 0) return []
   const deductibleVat = roundOre(vatAmount - Math.min(Math.max(roundOre(nonDeductibleVat), 0), vatAmount))
 
   // Determine output account based on rate

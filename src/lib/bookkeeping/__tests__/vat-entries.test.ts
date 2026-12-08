@@ -161,6 +161,25 @@ describe('generateReverseChargePurchaseLines: basis pair and invariants', () => 
     expect(rc(0, 0.25, 'eu_services')).toEqual([])
   })
 
+  it('books no fiktiv pair when its moms rounds to 0, on either side, and never a line of 0 and 0', () => {
+    // 0,01 kr at 25 % is 0,0025 kr of moms: only the basis pair is left.
+    expect(rc(0.01, 0.25, 'eu_services')).toEqual([
+      expect.objectContaining({ account_number: '4535', debit_amount: 0.01, credit_amount: 0 }),
+      expect.objectContaining({ account_number: '4598', debit_amount: 0, credit_amount: 0.01 }),
+    ])
+    expect(rc(-0.01, 0.25, 'eu_services')).toEqual([
+      expect.objectContaining({ account_number: '4535', debit_amount: 0, credit_amount: 0.01 }),
+      expect.objectContaining({ account_number: '4598', debit_amount: 0.01, credit_amount: 0 }),
+    ])
+    for (const base of [-0.08, -0.04, -0.01, 0.01, 0.04, 0.08]) {
+      for (const rate of [0.25, 0.12, 0.06]) {
+        for (const l of rc(base, rate, 'eu_services')) {
+          expect(l.debit_amount + l.credit_amount, `${l.account_number} for ${base} at ${rate}`).toBeGreaterThan(0)
+        }
+      }
+    }
+  })
+
   it('books a negative base (a price reduction) as the same set with every side swapped', () => {
     const flip = (lines: ReturnType<typeof rc>) =>
       lines.map((l) => ({ ...l, debit_amount: l.credit_amount, credit_amount: l.debit_amount }))

@@ -2871,6 +2871,22 @@ describe('a reverse-charge invoice that nets below zero books its fiktiv moms an
     assertBalanced(input)
   })
 
+  it('a rate whose rows net to a float residual of zero books nothing at that rate', async () => {
+    const rcRow = (id: string, lineTotal: number, rate: number) =>
+      makeItem({ id, line_total: lineTotal, account_number: '6540', vat_rate: 0, vat_amount: 0, reverse_charge_rate: rate })
+    // 0.1 + 0.2 - 0.3 is 5.6e-17, not 0.
+    const rows = [rcRow('i1', 1000, 0.25), rcRow('i2', 0.1, 0.12), rcRow('i3', 0.2, 0.12), rcRow('i4', -0.3, 0.12)]
+    const invoice = makeSupplierInvoice({
+      subtotal: 1000, vat_amount: 0, total: 1000,
+      reverse_charge: true, vat_treatment: 'reverse_charge', reverse_charge_kind: 'eu_services',
+    })
+    await createSupplierInvoiceRegistrationEntry(null as never, 'company-1', 'user-1', invoice, rows, 'eu_business')
+    const input = mockedCreateEntry.mock.calls[0][3] as CreateJournalEntryInput
+    expect(findByAccount(input.lines, '2624')).toEqual([])
+    for (const l of input.lines) expect(l.debit_amount + l.credit_amount, l.account_number).toBeGreaterThan(0)
+    assertBalanced(input)
+  })
+
   it('cash method: the same reverse-charge lines at payment, and the money comes in on 1930', async () => {
     await createSupplierInvoiceCashEntry(null as never, 'company-1', 'user-1', creditMemo(), creditRows, '2026-06-10', 'eu_business', undefined, '1930')
     const input = mockedCreateEntry.mock.calls[0][3]
