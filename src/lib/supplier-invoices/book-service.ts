@@ -33,7 +33,8 @@
  *     dry run included).
  *
  * A dry run reads, checks and previews the lines the generator would post,
- * and writes nothing.
+ * each with the amount in its own currency where the line stores one, and
+ * writes nothing.
  */
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import {
@@ -225,7 +226,9 @@ export async function bookSupplierInvoice(
           total: invoice.total,
           currency: invoice.currency,
           status: invoice.status,
-          journal_entry: toEntryPreview(input),
+          // With each line's original amount where it stores one (a foreign
+          // invoice's skuld), as the posted lines show it.
+          journal_entry: toEntryPreview(input, { originalAmounts: true }),
           creates_accrual_schedules: items.some((item) => item.accrual_period_start && item.accrual_period_end),
         },
       }

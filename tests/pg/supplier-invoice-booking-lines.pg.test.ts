@@ -2,7 +2,9 @@
  * The kontering a supplier invoice shows before it is booked
  * (lib/supplier-invoices/booking-lines.ts), against real Postgres: an invoice
  * registered without a verifikat (defer_invoice_booking) previews exactly the
- * lines the Bokför step then posts, the preview itself writes nothing (no
+ * lines the Bokför step then posts, each with the currency and the amount in
+ * it that journal_entry_lines then holds (a EUR invoice's skuld shows its EUR
+ * amount before booking as after), the preview itself writes nothing (no
  * verifikat, no line, the invoice row as it was, no voucher number drawn), and
  * once booked the invoice shows the posted lines on their verifikat.
  *
@@ -13,6 +15,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
+import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { bookSupplierInvoice } from '@/lib/supplier-invoices/book-service'
 import { readSupplierInvoiceBookingLines, type BookingLine } from '@/lib/supplier-invoices/booking-lines'
 import { createSupplierInvoice, type CreateSupplierInvoiceInput } from '@/lib/supplier-invoices/create'
@@ -108,40 +111,76 @@ async function invoiceRow(id: string) {
   return rows[0]?.row
 }
 
-const amounts = (lines: BookingLine[]) =>
-  lines.map(({ account_number, debit_amount, credit_amount }) => ({ account_number, debit_amount, credit_amount }))
+/** A verifikat's lines as journal_entry_lines holds them, in line order: what the preview must have shown. */
+async function storedLines(journalEntryId: string): Promise<BookingLine[]> {
+  const { rows } = await getPool().query<{
+    account_number: string
+    debit_amount: string
+    credit_amount: string
+    currency: string
+    amount_in_currency: string | null
+  }>(
+    `SELECT account_number, debit_amount, credit_amount, currency, amount_in_currency
+       FROM public.journal_entry_lines
+      WHERE journal_entry_id = $1
+      ORDER BY sort_order`,
+    [journalEntryId],
+  )
+  return rows.map((row) => ({
+    account_number: row.account_number,
+    debit_amount: Number(row.debit_amount),
+    credit_amount: Number(row.credit_amount),
+    currency: row.currency,
+    amount_in_currency: row.amount_in_currency === null ? null : Number(row.amount_in_currency),
+  }))
+}
+
+/** The lines that say an amount in another currency than the ledger's: what the kontering draws beside the kronor. */
+const originalAmounts = (lines: BookingLine[]) =>
+  lines
+    .filter((line) => !isLedgerCurrency(line.currency) || line.amount_in_currency != null)
+    .map(({ account_number, currency, amount_in_currency }) => ({ account_number, currency, amount_in_currency }))
 
 describe('supplier invoice kontering: the preview is what Bokför posts (pg-real)', () => {
   it('previews exactly the lines Bokför then posts, writes nothing itself, and shows the posted lines after', async () => {
     const s = await seed()
-    const invoices: CreateSupplierInvoiceInput[] = [
+    const invoices: Array<{ body: CreateSupplierInvoiceInput; original: ReturnType<typeof originalAmounts> }> = [
       // A domestic invoice at 25 %: 1 000 on förbrukningsinventarier and 200 on kontorsmaterial.
+      // Every line is kronor: none says an amount beside it.
       {
-        supplier_id: s.domestic,
-        supplier_invoice_number: 'F-2001',
-        invoice_date: '2026-04-02',
-        due_date: '2026-05-02',
-        items: [
-          { description: 'Skärmar', amount: 1000, account_number: '5410', vat_rate: 0.25 },
-          { description: 'Pärmar', amount: 200, account_number: '6110', vat_rate: 0.25 },
-        ],
-      } as CreateSupplierInvoiceInput,
+        body: {
+          supplier_id: s.domestic,
+          supplier_invoice_number: 'F-2001',
+          invoice_date: '2026-04-02',
+          due_date: '2026-05-02',
+          items: [
+            { description: 'Skärmar', amount: 1000, account_number: '5410', vat_rate: 0.25 },
+            { description: 'Pärmar', amount: 200, account_number: '6110', vat_rate: 0.25 },
+          ],
+        } as CreateSupplierInvoiceInput,
+        original: [],
+      },
       // An EU supplier's EUR invoice under reverse charge: the self-assessed moms pair is part of the kontering.
+      // The skuld is what is owed in EUR, 150 + 50; the cost and moms lines are kronor only.
       {
-        supplier_id: s.eu,
-        supplier_invoice_number: 'EU-2026-31',
-        invoice_date: '2026-04-10',
-        due_date: '2026-05-10',
-        currency: 'EUR',
-        exchange_rate: 11.5,
-        items: [
-          { description: 'Hosting', amount: 150, account_number: '6540', vat_rate: 0, reverse_charge_rate: 0.25 },
-          { description: 'Support', amount: 50, account_number: '6550', vat_rate: 0 },
-        ],
-      } as CreateSupplierInvoiceInput,
+        body: {
+          supplier_id: s.eu,
+          supplier_invoice_number: 'EU-2026-31',
+          invoice_date: '2026-04-10',
+          due_date: '2026-05-10',
+          currency: 'EUR',
+          exchange_rate: 11.5,
+          items: [
+            { description: 'Hosting', amount: 150, account_number: '6540', vat_rate: 0, reverse_charge_rate: 0.25 },
+            { description: 'Support', amount: 50, account_number: '6550', vat_rate: 0 },
+          ],
+        } as CreateSupplierInvoiceInput,
+        original: [{ account_number: '2440', currency: 'EUR', amount_in_currency: 200 }],
+      },
     ]
 
-    for (const body of invoices) {
+    for (const { body, original } of invoices) {
+      const label = `${body.supplier_invoice_number}`
       const created = await asUser(() => createSupplierInvoice(s.ctx, body))
       expect(created.ok, JSON.stringify(created)).toBe(true)
       if (!created.ok || created.dryRun) throw new Error('unreachable')
@@ -156,6 +195,8 @@ describe('supplier invoice kontering: the preview is what Bokför posts (pg-real
       expect(preview.view.balanced).toBe(true)
       expect(preview.view.entry_date).toBe(body.invoice_date)
       expect(preview.view.lines.length).toBeGreaterThan(0)
+      // The amount in the invoice's currency is there before anything is booked.
+      expect(originalAmounts(preview.view.lines), label).toEqual(original)
       // The preview wrote nothing: the books and the invoice are as they were.
       expect(await books(s.companyId)).toEqual(booksBefore)
       expect(await invoiceRow(id)).toEqual(invoiceBefore)
@@ -165,8 +206,11 @@ describe('supplier invoice kontering: the preview is what Bokför posts (pg-real
 
       const after = await asUser(() => readSupplierInvoiceBookingLines(s.ctx, id))
       if (!after.ok || after.view.state !== 'booked') throw new Error(`${body.supplier_invoice_number}: ${JSON.stringify(after)}`)
-      // What was shown before is what was posted: the same accounts and amounts, in the same order.
-      expect(amounts(after.view.lines)).toEqual(amounts(preview.view.lines))
+      // What was shown before is what was posted: the same accounts and amounts, in the same order,
+      // and on each line the currency and the amount in it that journal_entry_lines now holds.
+      expect(preview.view.lines, label).toEqual(await storedLines(after.view.journal_entry.id))
+      // The booked kontering reads those same lines: the two states draw the same figures.
+      expect(after.view.lines, label).toEqual(preview.view.lines)
       expect(after.view.journal_entry).toMatchObject({ entry_date: body.invoice_date, reversed: false })
       expect((await invoiceRow(id)).registration_journal_entry_id).toBe(after.view.journal_entry.id)
     }

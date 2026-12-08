@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import { AccountsNotInChartError } from '@/lib/bookkeeping/errors'
+import { voucherLineViews } from '@/lib/bookkeeping/voucher-line-view'
 
 const { supabase, enqueue, reset, findCalls } = createQueuedMockSupabase()
 
@@ -222,13 +223,84 @@ describe('readSupplierInvoiceBookingLines', () => {
         entry_date: '2026-03-01',
         balanced: true,
         creates_accrual_schedules: true,
+        // As the posted lines read: a line in kronor stores SEK and no amount beside it.
         lines: [
-          { account_number: '1790', debit_amount: 10000, credit_amount: 0 },
-          { account_number: '2641', debit_amount: 2500, credit_amount: 0 },
-          { account_number: '2440', debit_amount: 0, credit_amount: 12500 },
+          { account_number: '1790', debit_amount: 10000, credit_amount: 0, currency: 'SEK', amount_in_currency: null },
+          { account_number: '2641', debit_amount: 2500, credit_amount: 0, currency: 'SEK', amount_in_currency: null },
+          { account_number: '2440', debit_amount: 0, credit_amount: 12500, currency: 'SEK', amount_in_currency: null },
         ],
       },
     })
+  })
+
+  it('shows a foreign invoice\'s amount in its own currency on the previewed line that will store one, as the posted line does', async () => {
+    unbooked()
+    mockBook.mockResolvedValue({
+      ok: true,
+      dryRun: true,
+      preview: {
+        supplier_invoice_id: SI,
+        creates_accrual_schedules: false,
+        journal_entry: {
+          entry_date: '2026-04-10',
+          balanced: true,
+          // The Bokför dry run names the currency only on the line that stores it: the skuld.
+          lines: [
+            { account_number: '6540', debit_amount: 2300, credit_amount: 0, line_description: 'x' },
+            { account_number: '2645', debit_amount: 575, credit_amount: 0, line_description: 'x' },
+            { account_number: '2614', debit_amount: 0, credit_amount: 575, line_description: 'x' },
+            { account_number: '2440', debit_amount: 0, credit_amount: 2300, line_description: 'x', currency: 'EUR', amount_in_currency: 200 },
+          ],
+        },
+      },
+    })
+    const read = await readSupplierInvoiceBookingLines(ctx, SI)
+    if (!read.ok || read.view.state !== 'preview') throw new Error('expected a preview')
+    expect(read.view.lines).toEqual([
+      { account_number: '6540', debit_amount: 2300, credit_amount: 0, currency: 'SEK', amount_in_currency: null },
+      { account_number: '2645', debit_amount: 575, credit_amount: 0, currency: 'SEK', amount_in_currency: null },
+      { account_number: '2614', debit_amount: 0, credit_amount: 575, currency: 'SEK', amount_in_currency: null },
+      { account_number: '2440', debit_amount: 0, credit_amount: 2300, currency: 'EUR', amount_in_currency: 200 },
+    ])
+    // What the Kontering card draws from them (voucherLineViews, the one path
+    // for both states): the text the booked verifikat shows beside its skuld,
+    // and nothing beside a line in kronor.
+    expect(voucherLineViews(read.view.lines).map((line) => line.foreignAmount?.replace(/\s/g, ' ') ?? null)).toEqual([
+      null,
+      null,
+      null,
+      '200,00 EUR',
+    ])
+  })
+
+  it('shows the amount in the invoice\'s currency as the engine stores it: to the öre, and a zero is an amount', async () => {
+    unbooked()
+    mockBook.mockResolvedValue({
+      ok: true,
+      dryRun: true,
+      preview: {
+        supplier_invoice_id: SI,
+        creates_accrual_schedules: false,
+        journal_entry: {
+          entry_date: '2026-04-10',
+          balanced: true,
+          lines: [
+            { account_number: '6540', debit_amount: 1150.06, credit_amount: 0 },
+            { account_number: '2440', debit_amount: 0, credit_amount: 1150.06, currency: 'EUR', amount_in_currency: 100.005 },
+            { account_number: '1940', debit_amount: 0, credit_amount: 0, currency: 'USD', amount_in_currency: 0 },
+          ],
+        },
+      },
+    })
+    const read = await readSupplierInvoiceBookingLines(ctx, SI)
+    if (!read.ok || read.view.state !== 'preview') throw new Error('expected a preview')
+    expect(read.view.lines.map((l) => [l.account_number, l.currency, l.amount_in_currency])).toEqual([
+      ['6540', 'SEK', null],
+      // roundOre's half-öre, as journal_entry_lines stores it.
+      ['2440', 'EUR', 100.01],
+      // A foreign line that moves no currency keeps its 0 (line-side.ts amountInCurrencyToStore).
+      ['1940', 'USD', 0],
+    ])
   })
 
   it('shows each previewed amount as the engine stores it, rounded to the öre', async () => {

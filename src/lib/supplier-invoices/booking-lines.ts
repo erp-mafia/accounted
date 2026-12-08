@@ -9,8 +9,10 @@
  *     whether a storno has since reversed it;
  *   - preview: not booked yet, the lines "Bokför" would post, from the Bokför
  *     step's own dry run (book-service.ts bookSupplierInvoice), which builds
- *     them with the builder that posts them. Never a second line generator:
- *     a preview that drifts from the booking is worse than none;
+ *     them with the builder that posts them, shown as they will be stored: a
+ *     foreign invoice's line with its amount in the invoice's currency, as
+ *     the posted line has it. Never a second line generator: a preview that
+ *     drifts from the booking is worse than none;
  *   - none: why it books nothing (yet), in the words the Bokför step itself
  *     would answer with: kontantmetoden books at payment, a credit note is
  *     not booked through that step, a locked period, no open fiscal year.
@@ -19,7 +21,8 @@
  * registration is skipped on a dry run). Every query filters by company_id
  * beside RLS.
  */
-import { storedLineAmount } from '@/lib/bookkeeping/line-balance'
+import type { EntryPreviewLine } from '@/lib/bookkeeping/entry-preview'
+import { storedLineValues } from '@/lib/bookkeeping/line-balance'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { checkAccountingMethod } from '@/lib/company/accounting-method'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
@@ -82,6 +85,38 @@ interface PostedEntry {
 }
 
 const amount = (value: number | string | null | undefined): number => Number(value) || 0
+
+/** What the kontering reads of a line the Bokför dry run previews. */
+type PreviewedLine = Pick<EntryPreviewLine, 'account_number' | 'debit_amount' | 'credit_amount' | 'currency' | 'amount_in_currency'>
+
+/** No account ids: the stored amounts do not depend on them. */
+const NO_ACCOUNT_IDS = new Map<string, string>()
+
+/**
+ * The previewed lines as journal_entry_lines will store them, by the engine's
+ * own reading (storedLineValues): each amount to the öre, the line's currency
+ * and the amount in it. So a preview shows what the posted lines then show,
+ * a foreign invoice's original amount included, and never the builder's raw
+ * figures.
+ */
+function storedPreviewLines(lines: PreviewedLine[]): BookingLine[] {
+  return storedLineValues(
+    lines.map((line) => ({
+      account_number: line.account_number,
+      debit_amount: line.debit_amount,
+      credit_amount: line.credit_amount,
+      ...(line.currency ? { currency: line.currency } : {}),
+      ...(line.amount_in_currency != null ? { amount_in_currency: line.amount_in_currency } : {}),
+    })),
+    NO_ACCOUNT_IDS,
+  ).map((line) => ({
+    account_number: line.account_number,
+    debit_amount: line.debit_amount,
+    credit_amount: line.credit_amount,
+    currency: line.currency,
+    amount_in_currency: line.amount_in_currency,
+  }))
+}
 
 /** The refusal in the words the Bokför step answers it with, in both languages. */
 function refusal(failure: Pick<Failure, 'code' | 'details' | 'error'>): Extract<SupplierInvoiceBookingLines, { state: 'none' }> {
@@ -229,7 +264,7 @@ export async function readSupplierInvoiceBookingLines(
     journal_entry: {
       entry_date: string
       balanced: boolean
-      lines: Array<{ account_number: string; debit_amount: number; credit_amount: number }>
+      lines: PreviewedLine[]
     }
     creates_accrual_schedules?: boolean
   }
@@ -238,13 +273,7 @@ export async function readSupplierInvoiceBookingLines(
     view: {
       state: 'preview',
       entry_date: preview.journal_entry.entry_date,
-      // Each amount as the engine will store it (storedLineAmount, to the öre),
-      // so the preview is the posting itself, not the builder's raw figures.
-      lines: preview.journal_entry.lines.map((line) => ({
-        account_number: line.account_number,
-        debit_amount: storedLineAmount(line.debit_amount),
-        credit_amount: storedLineAmount(line.credit_amount),
-      })),
+      lines: storedPreviewLines(preview.journal_entry.lines),
       balanced: preview.journal_entry.balanced,
       creates_accrual_schedules: preview.creates_accrual_schedules === true,
     },
