@@ -12,10 +12,14 @@ import { LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
 import { useViewerLock } from '@/components/ui/viewer-lock'
+import { useCompany } from '@/contexts/CompanyContext'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { EllipsisHorizontalIcon } from '@/components/icons'
 import { RemoveCashAccountDialog } from '@/components/settings/RemoveCashAccountDialog'
 import ChangeAccountLedgerDialog, { type LedgerChangeAccountRow } from '@/components/accounts/ChangeAccountLedgerDialog'
+import RenameAccountDialog from './RenameAccountDialog'
+import { BookedBalanceMark, compareBooked } from '@/components/common/BookedBalanceMark'
+import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { AccountLogo } from '@/components/reconciliation/ReconciliationRail'
 import { cn, formatDate, formatRowAmount } from '@/lib/utils'
 import { isBankCashAccount } from '@/lib/cash-accounts/invoice-payee-rules'
@@ -54,21 +58,112 @@ const COLUMNS = 7
 export default function AccountsOverview({ autorun = false }: { autorun?: boolean }) {
   const t = useTranslations('accounts_v2')
   const { canWrite } = useViewerLock()
+  // A bank account's name and enabled state are payee details: owner/admin only, as the server enforces.
+  const { role } = useCompany()
+  const canManage = canWrite && (role === 'owner' || role === 'admin')
   const tCommon = useTranslations('common')
   const tRec = useTranslations('reconciliation')
   const tParm = useTranslations('bokslutsbilagor')
   const tRemove = useTranslations('settings_voucher_series')
   const tLedger = useTranslations('bank_ledger_change')
   const router = useRouter()
-  const { data, isLoading, error, mutate } = useSWR<ReconciliationAccount[]>('/api/reconciliation/accounts', fetchAccounts)
+  const { data, isLoading, error, mutate } = useSWR<ReconciliationAccount[]>('/api/reconciliation/accounts?include_archived=true', fetchAccounts)
   const [manualOpen, setManualOpen] = useState(false)
   const [removing, setRemoving] = useState<{ id: string; label: string } | null>(null)
   const [changing, setChanging] = useState<LedgerChangeAccountRow | null>(null)
+  const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null)
+  const [archivedOpen, setArchivedOpen] = useState(false)
+  const [reactivating, setReactivating] = useState<string | null>(null)
   const accounts = data ?? []
   // A reconnect duplicate stays listed, muted with its marker: it may still
   // hold rows nobody linked.
-  const fed = accounts.filter((a) => a.kind !== 'manual')
+  const fed = accounts.filter((a) => a.kind !== 'manual' && !a.archived)
   const manual = accounts.filter((a) => a.kind === 'manual')
+  // Archived bank accounts: folded at the end, each can be turned back on.
+  const archived = accounts.filter((a) => a.archived)
+  // Pickers read the cash accounts from the reference data: a change here reaches them too.
+  const refresh = () => {
+    void invalidateReferenceData(['ref:cash-accounts'])
+    return mutate()
+  }
+
+  const reactivate = async (a: ReconciliationAccount) => {
+    const key = parseAccountKey(a.account_key)
+    if (key?.kind !== 'bank') return
+    setReactivating(a.account_key)
+    try {
+      const res = await fetch(`/api/cash-accounts/${key.cashAccountId}`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: true }),
+      })
+      if (res.ok) await refresh()
+    } finally {
+      setReactivating(null)
+    }
+  }
+  // The ledger account's balance in the books and the bank rows the account keeps.
+  const archivedSummary = (a: ReconciliationAccount) => [
+    a.booked_balance != null ? t('archived_booked', { amount: formatRowAmount(a.booked_balance, a.currency) }) : null,
+    t('archived_rows', { count: a.transaction_count ?? 0 }),
+  ].filter(Boolean).join(' · ')
+  // An archived account's rows are kept: the row opens them on Transaktioner.
+  const archivedHref = (a: ReconciliationAccount) => {
+    const key = parseAccountKey(a.account_key)
+    return key?.kind === 'bank' ? `/transactions?source=${encodeURIComponent(`acct:${key.cashAccountId}`)}&view=history` : null
+  }
+  const archivedRow = (a: ReconciliationAccount) => {
+    const key = parseAccountKey(a.account_key)
+    const cashAccountId = key?.kind === 'bank' ? key.cashAccountId : null
+    const href = archivedHref(a)
+    return (
+      <tr
+        key={a.account_key}
+        className="cursor-pointer opacity-80 transition-colors hover:bg-secondary/35 hover:opacity-100"
+        onClick={() => { if (href) router.push(href) }}
+      >
+        <td className={cn(TD_CLASS, 'max-w-0 !pl-0')}>
+          <span className="flex items-center gap-3">
+            <AccountLogo account={a} className="h-7 w-7 text-xs" />
+            <span className="flex min-w-0 items-baseline gap-2">
+              <span className="truncate font-medium" data-ph-mask>{a.name}</span>
+              <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                <span data-ph-mask>{a.account_number}</span> · {t('archived_label')}
+              </span>
+            </span>
+          </span>
+        </td>
+        <td colSpan={4} className={cn(TD_CLASS, 'hidden sm:table-cell')} />
+        <td className={cn(TD_CLASS, 'whitespace-nowrap text-right text-xs tabular-nums text-muted-foreground')} data-ph-mask>
+          {archivedSummary(a)}
+        </td>
+        <td className={cn(TD_CLASS, 'w-0 !pr-0')} onClick={(e) => e.stopPropagation()}>
+          {cashAccountId && canManage && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon" aria-label={t('row_more', { account: a.name })} loading={reactivating === a.account_key}>
+                  <EllipsisHorizontalIcon className="h-[15px] w-[15px]" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => void reactivate(a)}>{t('reactivate_short')}</DropdownMenuItem>
+                {/* Without bank rows the account can go entirely (the books keep its ledger account). */}
+                {(a.transaction_count ?? 0) === 0 && (
+                  <DropdownMenuItem onSelect={() => setRemoving({ id: cashAccountId, label: a.name })}>
+                    {tRemove('remove_confirm_action')}
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+        </td>
+      </tr>
+    )
+  }
+
+  /** The balance against the books: ✓ when they agree, else the booked amount. */
+  const bookedMark = (a: ReconciliationAccount) => {
+    const comparison = compareBooked(a.balance, a.booked_balance, (n) => formatRowAmount(n, a.currency))
+    return comparison ? <BookedBalanceMark comparison={comparison} /> : null
+  }
 
   // "Senast läst": when the outside last reported the balance, else when the
   // feed last delivered; the status as_of is the moment the row was computed
@@ -138,7 +233,10 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
           {unexplained == null ? <DefEmpty /> : formatRowAmount(unexplained, a.currency)}
         </td>
         <td className={cn(TD_CLASS, 'whitespace-nowrap text-right tabular-nums')} data-ph-mask>
-          {a.balance != null ? formatRowAmount(a.balance, a.currency) : <DefEmpty />}
+          <span className="inline-flex items-center justify-end gap-1.5">
+            {a.balance != null ? formatRowAmount(a.balance, a.currency) : <DefEmpty />}
+            {bookedMark(a)}
+          </span>
         </td>
         <td className={cn(TD_CLASS, 'w-0 !pr-0')} onClick={(e) => e.stopPropagation()}>
           {cashAccountId && canWrite && (
@@ -149,6 +247,11 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
+                {canManage && (
+                  <DropdownMenuItem onSelect={() => setRenaming({ id: cashAccountId, name: a.name })}>
+                    {t('rename_short')}
+                  </DropdownMenuItem>
+                )}
                 {a.source.type !== 'psd2' && isBankCashAccount({ ledger_account: a.account_number }) && (
                   <DropdownMenuItem onSelect={() => setChanging({ id: cashAccountId, label: a.name, ledger: a.account_number })}>
                     {tLedger('change_title')}
@@ -252,13 +355,39 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
                     {manualOpen && manual.map(renderRow)}
                   </Fragment>
                 )}
+                {archived.length > 0 && (
+                  <Fragment>
+                    <tr className="bg-muted/30">
+                      <td colSpan={COLUMNS} className="px-0 py-2 text-xs font-semibold text-muted-foreground">
+                        <span className="flex items-center gap-3">
+                          <span>
+                            {t('archived_group')}
+                            <span className="ml-1.5 font-normal tabular-nums text-muted-foreground" data-ph-mask>
+                              {archived.length}
+                            </span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setArchivedOpen((v) => !v)}
+                            aria-expanded={archivedOpen}
+                            className="normal-case tracking-normal text-xs font-normal text-muted-foreground underline decoration-foreground/25 underline-offset-2 hover:text-foreground"
+                          >
+                            {archivedOpen ? t('archived_hide') : t('archived_show', { count: archived.length })}
+                          </button>
+                        </span>
+                      </td>
+                    </tr>
+                    {archivedOpen && archived.map(archivedRow)}
+                  </Fragment>
+                )}
               </>
             )}
           </tbody>
         </table>
       </div>
-      <RemoveCashAccountDialog account={removing} onClose={() => setRemoving(null)} onRemoved={() => mutate()} />
+      <RemoveCashAccountDialog account={removing} onClose={() => setRemoving(null)} onRemoved={() => refresh()} />
       <ChangeAccountLedgerDialog account={changing} onClose={() => setChanging(null)} onChanged={() => mutate()} />
+      <RenameAccountDialog account={renaming} onClose={() => setRenaming(null)} onRenamed={() => void mutate()} />
       {/* The binder the reconciliations feed, the way there the Avstämning list carried. */}
       {!isLoading && !error && accounts.length > 0 && (
         <Link href="/reports/bokslutsbilagor" className={cn(QUIET_LINK_CLASS, 'mt-4 inline-block')}>

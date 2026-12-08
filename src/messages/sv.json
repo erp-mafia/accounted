@@ -67,7 +67,10 @@
     "date_open_calendar": "Öppna kalendern",
     "date_invalid": "Skriv datumet som ÅÅÅÅ-MM-DD.",
     "date_too_early": "Tidigast {date}.",
-    "date_too_late": "Senast {date}."
+    "date_too_late": "Senast {date}.",
+    "booked_matches": "Kontosaldot {balance} och det bokförda värdet stämmer",
+    "booked_differs": "Kontosaldot är {balance} men det bokförda värdet är {booked}",
+    "booked_short": "Bokfört {booked}"
   },
   "nav": {
     "autogiro": "Autogiro",
@@ -12491,6 +12494,7 @@
     "source_bank_other": "Övriga bankhändelser",
     "source_skatteverket_label": "Skattekonto",
     "source_account_fallback": "Konto",
+    "source_archived": "arkiverat",
     "th_date": "Datum",
     "th_description": "Beskrivning",
     "th_amount": "Belopp",
@@ -13751,7 +13755,18 @@
       "source_bank_file": "Kontoutdrag (fil)",
       "source_skatteverket_api": "Skatteverket",
       "source_skatteverket_file": "Skattekontoutdrag (fil)",
-      "source_manual": "Manuellt"
+      "source_manual": "Manuellt",
+    "archived_rows": "{count, plural, =0 {inga banktransaktioner} one {# banktransaktion} other {# banktransaktioner}}",
+    "archived_group": "Arkiverade konton",
+    "archived_show": "Visa {count, plural, one {# konto} other {# konton}}",
+    "archived_hide": "Dölj",
+    "archived_label": "arkiverat",
+    "archived_booked": "Saldo i bokföringen {amount}",
+    "reactivate_short": "Återaktivera",
+    "rename_short": "Byt namn",
+    "rename_title": "Byt namn på kontot",
+    "rename_description": "Namnet syns i Konton, i källmenyn på Transaktioner och i betalningsuppgifterna på dina fakturor.",
+    "rename_name": "Namn"
   },
   "dashboard": {
     "row_supplier_payee_change": "Nya bankuppgifter hos {supplier}",
