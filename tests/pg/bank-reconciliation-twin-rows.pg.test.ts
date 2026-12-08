@@ -312,7 +312,7 @@ describe("a reconnect twin's booked rows on the account their verifikat books th
     })
   })
 
-  it("leaves a twin row dated before the account's own bank history where the history split puts its verifikat", async () => {
+  it("starts the bank's history at the twin's first counted row when that is before the account's own", async () => {
     const b = await books()
     const early = await onBank(b, '2026-02-10', -700)
     await bankRow(b, '2026-02-10', -700, { cash: b.old, entry: early })
@@ -321,11 +321,23 @@ describe("a reconnect twin's booked rows on the account their verifikat books th
     await bankRow(b, '2026-03-02', 5000, { entry: sale })
 
     expect(await status(b, '2026-01-01', '2026-12-31')).toMatchObject({
-      bank_transaction_total: 5000,
-      history_start: '2026-03-02',
-      before_history_count: 1,
-      before_history_total: -700,
+      bank_transaction_total: 4300,
+      gl_1930_period_movement: 4300,
+      history_start: '2026-02-10',
+      before_history_count: 0,
+      before_history_total: 0,
       difference: 0,
+      matched_count: 2,
+      unmatched_gl_line_count: 0,
+      is_reconciled: true,
+    })
+    // A month only the twin's rows cover has a bank side.
+    expect(await status(b, '2026-02-01', '2026-02-28')).toMatchObject({
+      bank_transaction_total: -700,
+      gl_1930_period_movement: -700,
+      difference: 0,
+      matched_count: 1,
+      unmatched_gl_line_count: 0,
       is_reconciled: true,
     })
   })

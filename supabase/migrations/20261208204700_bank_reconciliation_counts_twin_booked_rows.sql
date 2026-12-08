@@ -4,53 +4,67 @@
 -- What happened. A bank account reached through a second connection gets a
 -- second cash_accounts row: a reconnect twin, the same IBAN and currency
 -- (physicalAccountKey in lib/cash-accounts/ledger-slots.ts, normalize_iban in
--- SQL). The rows the first connection brought in stay on the first row:
--- guard_cash_transaction_binding refuses to move a booked row to another cash
--- account. When the first row then sits on another ledger (1931) and the new
--- row on the account's ledger (1930), the first connection's booked rows book
--- verifikat whose bank line is on 1930, but get_bank_reconciliation_facts
--- read the bank side of 1930 by the new row's id only. The ledger side
--- counted those verifikat, the bank side not their rows: the difference, and
--- the verifikat listed as ledger-only, although a bank row books each of them.
--- The listing (get_bank_reconciliation_items) did not show the rows either.
+-- SQL). The rows a connection brought in stay on its row for good once they
+-- are booked: guard_cash_transaction_binding refuses to move a booked row to
+-- another cash account, and a merge of the twins (heal_cash_account_twins)
+-- leaves them where they are. Two cash accounts never share a ledger account,
+-- so one of the twins ends up on another one (1931), while the verifikat its
+-- rows booked keep their bank line on the account's ledger (1930).
+-- get_bank_reconciliation_facts read the bank side of 1930 by the other row's
+-- id only. The ledger side counted those verifikat, the bank side not their
+-- rows: the difference, and the verifikat counted as missing on the bank,
+-- although a bank row books each of them. A month only the twin's rows cover
+-- read as a month with no bank rows at all. The listing
+-- (get_bank_reconciliation_items) did not show the rows either.
 --
 -- What changes. One rule, public.bank_account_twin_rows: a row of a twin of
 -- the account (another cash account of the company with the same normalized
 -- IBAN and the same currency) counts on the account when
 --
+--   - it is not ignored. A copy of a movement that was set aside is an
+--     ignored row (lib/transactions/ignore.ts, channel-twins.ts), and an
+--     ignored row is no movement on the bank side, here as for the account's
+--     own rows;
 --   - a live verifikat books it (bank_row_anchors: its pointer, a bank_line
---     link, a payment, or the standing correction of a reversed one), and that
---     verifikat has a line on this account and none on the twin's own ledger,
---     so the line it books can only be this account's;
---   - it is not ignored, and is dated on or after the first row of the
---     account itself (its bank history, history_start). Before that day the
---     account has no bank side at all, and the history split
---     (splitBeforeBankHistory) moves the verifikat there out of the
---     comparison; a twin row there would pull its verifikat back in while the
---     twin's unbooked rows of the same days stay out. The bank history
---     therefore starts where it did;
---   - no row of the account itself (its own rows, and the unassigned ones when
---     it claims them) is booked by any verifikat that books the twin row. A
---     verifikat that a row of each connection books is one bank movement
---     brought in twice, so it counts once, on the account's own row. A date
---     and an amount alone prove no movement (bank-balance-distinct-rows): a
---     row of the account on the same day with the same amount that is still
---     open stays open work, which the booking guard names as the copy of the
---     booked twin (detectBookedDuplicateTransaction reads twin rows as one
---     account), and once it is linked to the same verifikat the rule above
---     counts the movement once.
+--     link, a payment, or the standing correction of a reversed one), and
+--     every verifikat that books it has a line on this account and none on
+--     the twin's own ledger, so the line it books can only be this account's.
+--     A row with no verifikat is open work on the twin, and a row booked on
+--     the twin's ledger is the twin's;
+--   - no row of the account itself (its own rows, and the unassigned ones
+--     when it claims them, ignored ones aside) is booked by a verifikat that
+--     books the twin row. A bank line is one movement: when a row of the
+--     account holds the verifikat, that row is the movement on this account
+--     and the twin's row is the same movement brought in by the other
+--     connection, so it counts once, on the account's own row.
+--
+-- One bank movement is never counted twice by this. The import stores a
+-- movement once per bank account, the twin rows read as one account
+-- (decideIngestRow, sameCashAccount), and a copy that got in anyway is set
+-- aside as an ignored row; the rule adds only rows that are not ignored, each
+-- once, and none whose verifikat the account's own rows already hold. A date
+-- and an amount alone are never read as the same movement
+-- (bank-balance-distinct-rows): two payments of one amount on one day are two
+-- rows, on one cash account and on two. A row of the account that is still
+-- open and looks like a booked twin row is open work, as it is beside a
+-- booked row of its own account: the booking guard names the twin's row as
+-- its possible copy (detectBookedDuplicateTransaction), and ignoring it or
+-- linking it to the verifikat settles it.
 --
 -- get_bank_reconciliation_facts adds those rows to its bank side on both of
 -- its read paths and to the rows the bank's saldo is taken back by, and
 -- treats the verifikat they book as settled on the account, as a row of the
--- account settles its verifikat (the ledger-only candidates). get_bank_
--- reconciliation_items lists them with the rows it counts by the same rule.
--- Their ledger side needs no change: bank_account_unlinked_lines already
--- leaves out a verifikat a row of an account it has no line on holds.
+-- account settles its verifikat (the ledger-only candidates). The bank's
+-- history starts at the first of them when that is before the account's own
+-- first row. get_bank_reconciliation_items lists them with the rows it
+-- counts by the same rule. Their ledger side needs no change:
+-- bank_account_unlinked_lines already leaves out a verifikat a row of an
+-- account it has no line on holds.
 --
 -- Bodies verbatim from their newest definitions otherwise (facts from
 -- 20261129104317, items from 20261129103517); grants restated. No row is
--- written, and the twin's own reconciliation reads what it read before.
+-- written, the twin's own reconciliation reads what it read before, and an
+-- account without a twin reads no row more than before.
 --
 -- pg-test: tests/pg/bank-reconciliation-twin-rows.pg.test.ts
 
@@ -70,7 +84,8 @@ CREATE OR REPLACE FUNCTION public.bank_account_twin_rows(
 AS $function$
 #variable_conflict use_column
 BEGIN
-  -- Most accounts have no twin: nothing is read for them.
+  -- Most accounts have no twin: nothing is read for them. A call for another
+  -- ledger account than the cash account's own takes no twin rows either.
   IF p_cash_account_id IS NULL OR NOT EXISTS (
     SELECT 1
     FROM public.cash_accounts ca
@@ -81,20 +96,13 @@ BEGIN
      AND upper(tw.currency) = upper(ca.currency)
     WHERE ca.company_id = p_company_id
       AND ca.id = p_cash_account_id
+      AND ca.ledger_account = p_account_number
   ) THEN
     RETURN;
   END IF;
 
   RETURN QUERY
-  WITH own AS MATERIALIZED (
-    -- The account's own rows, as the reconciliation reads scope them.
-    SELECT t.id, t.date
-    FROM public.transactions t
-    WHERE t.company_id = p_company_id
-      AND t.currency = p_currency
-      AND (t.cash_account_id = p_cash_account_id OR (p_include_unassigned AND t.cash_account_id IS NULL))
-  ),
-  twin AS (
+  WITH twin AS (
     -- The company's other cash accounts for the same bank account.
     SELECT tw.id, tw.ledger_account
     FROM public.cash_accounts ca
@@ -105,11 +113,21 @@ BEGIN
      AND upper(tw.currency) = upper(ca.currency)
     WHERE ca.company_id = p_company_id
       AND ca.id = p_cash_account_id
+      AND ca.ledger_account = p_account_number
   ),
-  anchored AS MATERIALIZED (
-    -- Their booked rows in the currency from the account's first row on,
-    -- each with every live verifikat that books it.
-    SELECT t.id AS row_id, a.journal_entry_id AS entry_id, w.ledger_account AS twin_ledger
+  booked AS MATERIALIZED (
+    -- Their rows that are not ignored, each with every live verifikat that
+    -- books it, and whether that verifikat books it on this account: a line
+    -- here, none on the twin's own ledger.
+    SELECT t.id AS row_id,
+           a.journal_entry_id AS entry_id,
+           EXISTS (
+             SELECT 1 FROM public.journal_entry_lines l
+             WHERE l.journal_entry_id = a.journal_entry_id AND l.account_number = p_account_number
+           ) AND NOT EXISTS (
+             SELECT 1 FROM public.journal_entry_lines l
+             WHERE l.journal_entry_id = a.journal_entry_id AND l.account_number = w.ledger_account
+           ) AS here
     FROM twin w
     JOIN public.transactions t
       ON t.company_id = p_company_id AND t.cash_account_id = w.id
@@ -117,35 +135,33 @@ BEGIN
       ON a.company_id = p_company_id AND a.transaction_id = t.id
     WHERE t.currency = p_currency
       AND NOT t.is_ignored
-      AND t.date >= (SELECT min(o.date) FROM own o)
   ),
-  shared AS (
-    -- Twin rows booked by a verifikat that books a row of the account too:
-    -- one movement brought in by both connections.
-    SELECT DISTINCT x.row_id
-    FROM anchored x
+  held AS (
+    -- The verifikat among them that a row of the account itself is booked by
+    -- too: that row is the movement here.
+    SELECT DISTINCT x.entry_id
+    FROM booked x
     JOIN public.bank_row_anchors b
       ON b.company_id = p_company_id AND b.journal_entry_id = x.entry_id
-    JOIN own o ON o.id = b.transaction_id
+    JOIN public.transactions o
+      ON o.company_id = p_company_id AND o.id = b.transaction_id
+    WHERE o.currency = p_currency
+      AND NOT o.is_ignored
+      AND (o.cash_account_id = p_cash_account_id OR (p_include_unassigned AND o.cash_account_id IS NULL))
   )
   SELECT x.row_id, x.entry_id
-  FROM anchored x
-  WHERE x.row_id NOT IN (SELECT s.row_id FROM shared s)
-    -- The verifikat books the row on this account: a line here, none on the
-    -- twin's own ledger.
-    AND EXISTS (
-      SELECT 1 FROM public.journal_entry_lines l
-      WHERE l.journal_entry_id = x.entry_id AND l.account_number = p_account_number
-    )
-    AND NOT EXISTS (
-      SELECT 1 FROM public.journal_entry_lines l
-      WHERE l.journal_entry_id = x.entry_id AND l.account_number = x.twin_ledger
-    );
+  FROM booked x
+  WHERE NOT EXISTS (
+    SELECT 1
+    FROM booked y
+    WHERE y.row_id = x.row_id
+      AND (NOT y.here OR y.entry_id IN (SELECT h.entry_id FROM held h))
+  );
 END;
 $function$;
 
 COMMENT ON FUNCTION public.bank_account_twin_rows(uuid, text, text, uuid, boolean) IS
-  'The booked rows of a reconnect twin (another cash account of the company with the same normalize_iban and currency) that count on the bank account p_cash_account_id: not ignored, dated on or after the account''s own first row, booked by a live verifikat (bank_row_anchors) with a line on p_account_number and none on the twin''s ledger, and by no verifikat that also books a row of the account (its own rows, and the unassigned ones when p_include_unassigned). One row per such verifikat. Read by get_bank_reconciliation_facts and get_bank_reconciliation_items.';
+  'The booked rows of a reconnect twin (another cash account of the company with the same normalize_iban and currency) that count on the bank account p_cash_account_id, whose ledger account is p_account_number: not ignored, booked by a live verifikat (bank_row_anchors), every such verifikat with a line on p_account_number and none on the twin''s ledger, and none of them booking a row of the account itself (its own rows, and the unassigned ones when p_include_unassigned, ignored ones aside). One row per such verifikat. Read by get_bank_reconciliation_facts and get_bank_reconciliation_items.';
 
 -- 2. get_bank_reconciliation_facts ------------------------------------------
 
