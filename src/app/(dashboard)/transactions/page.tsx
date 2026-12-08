@@ -22,11 +22,22 @@ import { ToolbarSearch, TOOLBAR_SEARCH_END_CLASS } from '@/components/ui/toolbar
 import { CreateDrawer } from '@/components/ui/create-drawer'
 import { OpenOnParam } from '@/components/ui/open-on-param'
 import { useViewerLock } from '@/components/ui/viewer-lock'
-import { TH_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
+import { TH_CLASS, QUIET_LINK_CLASS, SortableTh } from '@/components/ui/dry-table'
 import { AdjustmentsHorizontalIcon, CheckIcon, CreditCardIcon, SpinnerIcon } from '@/components/icons'
 import { useUiState } from '@/lib/hooks/use-ui-state'
 import { persistUiState } from '@/lib/ui-state/client'
 import { TX_COLUMNS, resolveTxColumns, type TxColumnId } from '@/lib/transactions/columns-v2'
+import { useUrlSort } from '@/lib/hooks/use-url-sort'
+import {
+  TX_SORT_COLUMNS,
+  TX_SORT_DEFAULT_COLUMN,
+  TX_SORT_DEFAULT_DIRECTION,
+  compareTxRows,
+  isInsideTxWindow,
+  txSortOrder,
+  type TxSort,
+  type TxWindowEdge,
+} from '@/lib/transactions/list-sort'
 import {
   SKATTEKONTO_ACCOUNT_DEFAULT,
   isSkattekontoLedgerAccount,
@@ -564,16 +575,29 @@ export default function TransactionsPage() {
   // turns into the retry, instead of a spinner that just stops.
   const [loadMoreFailed, setLoadMoreFailed] = useState(false)
 
-  // The history view pages through ALL transactions newest-first, while the
+  // The history view pages through ALL transactions in the list's sort
+  // (newest first unless a Datum or Belopp head says otherwise), while the
   // inbox needs every pending row regardless of age. Both live in the single
   // `transactions` array (so row mutations stay one code path), which means
-  // the array holds a contiguous newest-first window PLUS older pending rows
-  // merged in. These two track the contiguous window: `pagedCountRef` is the
-  // offset for the next history page (state length would overcount the merged
-  // extras), and `pagedThroughDate` is the window's oldest date so the history
-  // view can hide the sparse older pending rows (null = everything fetched).
+  // the array holds a contiguous sorted window PLUS older pending rows merged
+  // in. These two track the contiguous window: `pagedCountRef` is the offset
+  // for the next history page (state length would overcount the merged
+  // extras), and `windowEdge` is the window's last row so the history view
+  // can hide the sparse pending rows beyond it (null = everything fetched).
   const pagedCountRef = useRef(0)
-  const [pagedThroughDate, setPagedThroughDate] = useState<string | null>(null)
+  const [windowEdge, setWindowEdge] = useState<TxWindowEdge | null>(null)
+  // The sort the loaded window was paged in: "Visa fler" pressed before a
+  // sort change's refetch lands must not page the new order at the old
+  // window's offset.
+  const windowSortRef = useRef<TxSort | null>(null)
+  // The Datum and Belopp heads (both views), kept in ?sort=&dir=.
+  const { column: sortColumn, direction: sortDirection, toggle: toggleSort } = useUrlSort(
+    TX_SORT_COLUMNS,
+    TX_SORT_DEFAULT_COLUMN,
+    undefined,
+    TX_SORT_DEFAULT_DIRECTION,
+  )
+  const txSort = useMemo<TxSort>(() => ({ column: sortColumn, direction: sortDirection }), [sortColumn, sortDirection])
 
   // Monotonic token for list fetches: a response applies only if no newer
   // fetch (scope change, realtime refresh, load-more) started after it.
@@ -620,13 +644,15 @@ export default function TransactionsPage() {
   // source's items are still loading or when the source went stale.
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all')
 
+  // A valid ?source= deep link overrides the remembered choice for this
+  // visit only: it is applied to state, never written to storage. Keyed on
+  // the param's value, not the whole query: a sort click rewrites the query
+  // and must not reset a source the user picked since.
+  const urlSource = searchParams.get('source')
   useEffect(() => {
     if (!companyId) return
-    // A valid ?source= deep link overrides the remembered choice for this
-    // visit only: it is applied to state, never written to storage.
-    const urlSource = searchParams.get('source')
     setSourceFilter(isSourceFilter(urlSource) ? urlSource : readStoredSourceFilter(companyId))
-  }, [companyId, searchParams])
+  }, [companyId, urlSource])
 
   const handleSourceFilterChange = useCallback(
     (next: SourceFilter) => {
@@ -835,13 +861,13 @@ export default function TransactionsPage() {
     [exitingIds, transactions],
   )
 
-  // Merged inbox: bank tx + SKV rows interleaved by date. Source filter
-  // narrows to one side. SKV rows always go after bank rows on the same
-  // date: bank tx tend to have invoice-match suggestions and we'd rather
-  // surface those first.
+  // Merged inbox: bank tx + SKV rows interleaved in the list's sort (newest
+  // first by default). Source filter narrows to one side. SKV rows always go
+  // after bank rows on the same date: bank tx tend to have invoice-match
+  // suggestions and we'd rather surface those first.
   type InboxItem =
-    | { source: 'bank'; date: string; data: TransactionWithInvoice }
-    | { source: 'skatteverket'; date: string; data: SkattekontoTransactionWithSuggestion }
+    | { source: 'bank'; date: string; amount: number; data: TransactionWithInvoice }
+    | { source: 'skatteverket'; date: string; amount: number; data: SkattekontoTransactionWithSuggestion }
 
   const skvUnmatched = useMemo(
     () => skvRows.filter((row) => isOpenSkattekontoRow(row, skvOpeningDate)),
@@ -869,24 +895,25 @@ export default function TransactionsPage() {
     [skvUnmatched, uncategorizedTransactions],
   )
 
-  // History shows only the contiguous newest-first window: the older pending
-  // rows merged in for the inbox would otherwise render as sparse, gap-ridden
-  // months below the window and read as missing bookkeeping. Same-date rows at
-  // the boundary may slip in; they are real rows of that date, so harmless.
+  // History shows only the contiguous sorted window: the pending rows merged
+  // in for the inbox would otherwise render as sparse, gap-ridden months past
+  // the window and read as missing bookkeeping. Rows tied with the edge may
+  // slip in; they are real rows of that date (or amount), so harmless. The
+  // edge carries the sort it was paged in, so right after a sort change the
+  // old window still shows (re-sorted) until the new one lands.
   // Under Ignorerade every ignored row in state shows, window or not: that
   // list is sparse by nature and reads as nothing missing.
   const historyTransactions = useMemo(
     () =>
       transactions.filter(
         (t) =>
-          (!pagedThroughDate ||
-            t.date >= pagedThroughDate ||
+          (isInsideTxWindow(t, windowEdge) ||
             (historyFilter === 'ignored' && t.is_ignored)) &&
           // Server-side scope catches up on refetch; this keeps the view
           // correct in the transition frame after a filter change.
           isWithinBounds(t.date, periodBounds),
       ),
-    [transactions, pagedThroughDate, periodBounds, historyFilter],
+    [transactions, windowEdge, periodBounds, historyFilter],
   )
 
   // SKV rows shown in the history view, narrowed to the active period. The
@@ -1025,7 +1052,7 @@ export default function TransactionsPage() {
         ) {
           continue
         }
-        items.push({ source: 'bank', date: tx.date, data: tx })
+        items.push({ source: 'bank', date: tx.date, amount: tx.amount, data: tx })
       }
     }
     if (skattekontoInSource(effectiveSourceFilter)) {
@@ -1046,16 +1073,17 @@ export default function TransactionsPage() {
         ) {
           continue
         }
-        items.push({ source: 'skatteverket', date: r.transaktionsdatum, data: r })
+        items.push({ source: 'skatteverket', date: r.transaktionsdatum, amount: r.belopp_skatteverket, data: r })
       }
     }
     return items.sort((a, b) => {
-      if (a.date !== b.date) return b.date.localeCompare(a.date)
+      const bySort = compareTxRows(a, b, txSort)
+      if (bySort !== 0) return bySort
       // Same date → bank first so invoice-match cards lead.
       if (a.source !== b.source) return a.source === 'bank' ? -1 : 1
       return 0
     })
-  }, [effectiveSourceFilter, exitingIds, periodBounds, searchTerm, skvOpeningDate, skvRows, uncategorizedTransactions])
+  }, [effectiveSourceFilter, exitingIds, periodBounds, searchTerm, skvOpeningDate, skvRows, txSort, uncategorizedTransactions])
 
   // Rows the bulkbar's "Markera alla" can select: the visible bank rows
   // (they feed the /api/transactions/* batch handlers) ...
@@ -1237,13 +1265,13 @@ export default function TransactionsPage() {
         if (periodBounds) {
           windowQuery = windowQuery.gte('date', periodBounds.start).lte('date', periodBounds.end)
         }
-        // The id tie-breaker keeps offset paging deterministic when many
-        // rows share a date; without it .range() pages can skip or repeat
-        // same-date rows.
-        const { data, error } = await windowQuery
-          .order('date', { ascending: false })
-          .order('id', { ascending: true })
-          .range(offset, offset + limit - 1)
+        // The list's sort, then the id tie-breaker that keeps offset paging
+        // deterministic when many rows share a date (or amount); without it
+        // .range() pages can skip or repeat tied rows.
+        for (const { column, ascending } of txSortOrder(txSort)) {
+          windowQuery = windowQuery.order(column, { ascending })
+        }
+        const { data, error } = await windowQuery.range(offset, offset + limit - 1)
         if (error) throw error
         return { data: ((data ?? []) as TransactionWithInvoice[]).map(withLivePointer) }
       }
@@ -1349,7 +1377,8 @@ export default function TransactionsPage() {
 
       setTransactions(transactionsWithInvoices)
       pagedCountRef.current = rows.length
-      setPagedThroughDate(rows.length >= windowSize ? rows[rows.length - 1].date : null)
+      windowSortRef.current = txSort
+      setWindowEdge(rows.length >= windowSize ? { date: rows[rows.length - 1].date, amount: rows[rows.length - 1].amount, sort: txSort } : null)
       setHasMore(rows.length >= windowSize)
       setLoadMoreFailed(false)
 
@@ -1360,7 +1389,15 @@ export default function TransactionsPage() {
       // predecessor may have left it up).
       if (fetchGenerationRef.current === generation) setIsLoading(false)
     }
-  }, [companyId, loadSkvRows, periodBounds, supabase])
+  }, [companyId, loadSkvRows, periodBounds, supabase, txSort])
+  // The refresh loop below reads the newest fetchTransactions through this
+  // ref: a queued pass after a sort click must fetch in the new sort, and
+  // refreshTransactions stays stable so the realtime channel is not torn
+  // down on every click.
+  const fetchTransactionsRef = useRef(fetchTransactions)
+  useEffect(() => {
+    fetchTransactionsRef.current = fetchTransactions
+  }, [fetchTransactions])
 
   const refreshTransactions = useCallback(async () => {
     if (!companyId) return
@@ -1373,16 +1410,23 @@ export default function TransactionsPage() {
     try {
       do {
         refreshTransactionsQueuedRef.current = false
-        await fetchTransactions(false, false, true)
+        await fetchTransactionsRef.current(false, false, true)
       } while (refreshTransactionsQueuedRef.current)
     } finally {
       refreshTransactionsInFlightRef.current = false
       refreshTransactionsQueuedRef.current = false
     }
-  }, [companyId, fetchTransactions])
+  }, [companyId])
 
   async function loadMoreTransactions() {
     if (!companyId) return
+    // The window in state was paged in another sort (its refetch has not
+    // landed): load the first window of the new sort instead of appending.
+    const windowSort = windowSortRef.current
+    if (windowSort && (windowSort.column !== txSort.column || windowSort.direction !== txSort.direction)) {
+      await fetchTransactions(false)
+      return
+    }
     // Claims the generation: a scope change mid-request discards this page
     // instead of appending old-scope rows and corrupting the paging offsets.
     const generation = ++fetchGenerationRef.current
@@ -1401,12 +1445,12 @@ export default function TransactionsPage() {
       if (periodBounds) {
         pageQuery = pageQuery.gte('date', periodBounds.start).lte('date', periodBounds.end)
       }
-      const { data: txData, error: txError } = await pageQuery
-        // Same stable order as the initial window fetch: offset paging over a
-        // date-only order can skip or repeat same-date rows between pages.
-        .order('date', { ascending: false })
-        .order('id', { ascending: true })
-        .range(offset, offset + PAGE_SIZE - 1)
+      // Same stable order as the initial window fetch: offset paging over a
+      // date-only order can skip or repeat same-date rows between pages.
+      for (const { column, ascending } of txSortOrder(txSort)) {
+        pageQuery = pageQuery.order(column, { ascending })
+      }
+      const { data: txData, error: txError } = await pageQuery.range(offset, offset + PAGE_SIZE - 1)
 
       if (fetchGenerationRef.current !== generation) return
       if (txError || !txData) {
@@ -1429,7 +1473,7 @@ export default function TransactionsPage() {
       // The offsets move only once the page is sure to land, so a failed
       // read or enrichment leaves "Ladda fler" asking for the same page.
       pagedCountRef.current += txData.length
-      setPagedThroughDate(txData.length >= PAGE_SIZE ? txData[txData.length - 1].date : null)
+      setWindowEdge(txData.length >= PAGE_SIZE ? { date: txData[txData.length - 1].date, amount: txData[txData.length - 1].amount, sort: txSort } : null)
       setHasMore(txData.length >= PAGE_SIZE)
 
       const newTransactions: TransactionWithInvoice[] = pageRows.map((t) => ({
@@ -1725,7 +1769,8 @@ export default function TransactionsPage() {
     // they reset with them.
     setTransactions([])
     setSkvRows([])
-    setPagedThroughDate(null)
+    setWindowEdge(null)
+    windowSortRef.current = null
     setHasMore(false)
     pagedCountRef.current = 0
     fetchGenerationRef.current++
@@ -4852,7 +4897,12 @@ export default function TransactionsPage() {
                   <tr>
                     <th className={cn(TH_CLASS, 'w-7 !pl-0 !pr-2')} aria-hidden="true"></th>
                     {txColumns.has('date') && (
-                      <th className={cn(TH_CLASS, 'hidden !pl-0 sm:table-cell')}>{t('th_date')}</th>
+                      <SortableTh
+                        label={t('th_date')}
+                        direction={txSort.column === 'date' ? txSort.direction : null}
+                        onSort={() => toggleSort('date')}
+                        className="hidden !pl-0 sm:table-cell"
+                      />
                     )}
                     <th className={cn(TH_CLASS, 'w-full')}>{t('th_description')}</th>
                     {txColumns.has('category') && (
@@ -4862,7 +4912,13 @@ export default function TransactionsPage() {
                       <th className={cn(TH_CLASS, 'hidden sm:table-cell')}>{t('th_account')}</th>
                     )}
                     {txColumns.has('amount') && (
-                      <th className={cn(TH_CLASS, 'text-right')}>{t('th_amount')}</th>
+                      <SortableTh
+                        label={t('th_amount')}
+                        direction={txSort.column === 'amount' ? txSort.direction : null}
+                        onSort={() => toggleSort('amount')}
+                        className="text-right"
+                        align="right"
+                      />
                     )}
                     <th className={cn(TH_CLASS, 'text-right !pr-0')}>
                       {t('th_status')}
@@ -4970,6 +5026,8 @@ export default function TransactionsPage() {
         <TransactionHistoryList
           transactions={historyTransactions}
           skvRows={skvRowsInScope}
+          sort={txSort}
+          onSort={toggleSort}
           exitingIds={exitingIds}
           searchTerm={searchTerm}
           onClearSearch={() => setSearchTerm('')}

@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { DataListEmpty } from '@/components/ui/data-list'
 import { SegmentedControl } from '@/components/ui/segmented-control'
-import { TH_CLASS, TD_CLASS, QUIET_LINK_CLASS, HOVER_REVEAL_CLASS } from '@/components/ui/dry-table'
+import { TH_CLASS, TD_CLASS, QUIET_LINK_CLASS, HOVER_REVEAL_CLASS, SortableTh } from '@/components/ui/dry-table'
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -42,6 +42,7 @@ import type { JeUnderlagStatus } from '@/lib/transactions/underlag-status'
 import type { TransactionWithInvoice, HistoryFilter, SourceFilter } from './transaction-types'
 import type { GiroCounterparty } from '@/lib/transactions/giro-counterparty'
 import { bankRowTitle } from '@/lib/transactions/row-title'
+import { compareTxRows, type TxSort, type TxSortColumn } from '@/lib/transactions/list-sort'
 import { useGiroText } from './use-giro-text'
 import type {
   SkattekontoTransactionWithSuggestion,
@@ -49,8 +50,8 @@ import type {
 } from '@/types/skatteverket'
 
 type HistoryRow =
-  | { source: 'bank'; date: string; data: TransactionWithInvoice }
-  | { source: 'skatteverket'; date: string; data: SkattekontoTransactionWithSuggestion }
+  | { source: 'bank'; date: string; amount: number; data: TransactionWithInvoice }
+  | { source: 'skatteverket'; date: string; amount: number; data: SkattekontoTransactionWithSuggestion }
 
 interface TransactionHistoryListProps {
   transactions: TransactionWithInvoice[]
@@ -61,6 +62,9 @@ interface TransactionHistoryListProps {
   searchTerm?: string
   /** Empties the page's search (the no-hits line's "Rensa sökningen"). */
   onClearSearch?: () => void
+  /** The Datum/Belopp sort, held by the page: it also orders the paged window. */
+  sort: TxSort
+  onSort: (column: TxSortColumn) => void
   /** Page-level source chip selection (the toolbar ContextPicker on
    *  /transactions, shared with the inbox mode). */
   sourceFilter: SourceFilter
@@ -111,6 +115,8 @@ export default function TransactionHistoryList({
   exitingIds,
   searchTerm = '',
   onClearSearch,
+  sort,
+  onSort,
   sourceFilter,
   filter,
   onFilterChange,
@@ -155,18 +161,20 @@ export default function TransactionHistoryList({
   const merged: HistoryRow[] = []
   if (sourceFilter !== 'skatteverket') {
     for (const tx of bankFiltered) {
-      merged.push({ source: 'bank', date: tx.date, data: tx })
+      merged.push({ source: 'bank', date: tx.date, amount: tx.amount, data: tx })
     }
   }
   // Skattekonto rows belong to no cash account: any bank-side narrowing
   // ('bank', 'bank:other', 'acct:<id>') hides them.
   if (sourceFilter === 'all' || sourceFilter === 'skatteverket') {
     for (const r of skvFiltered) {
-      merged.push({ source: 'skatteverket', date: r.transaktionsdatum, data: r })
+      merged.push({ source: 'skatteverket', date: r.transaktionsdatum, amount: r.belopp_skatteverket, data: r })
     }
   }
   merged.sort((a, b) => {
-    if (a.date !== b.date) return b.date.localeCompare(a.date)
+    const bySort = compareTxRows(a, b, sort)
+    if (bySort !== 0) return bySort
+    if (a.source === b.source) return 0
     return a.source === 'bank' ? -1 : 1
   })
 
@@ -214,9 +222,20 @@ export default function TransactionHistoryList({
             <thead>
               <tr>
                 <th className={cn(TH_CLASS, 'w-0 !p-0')} aria-hidden="true"></th>
-                <th className={cn(TH_CLASS, '!pl-0')}>{t('th_date')}</th>
+                <SortableTh
+                  label={t('th_date')}
+                  direction={sort.column === 'date' ? sort.direction : null}
+                  onSort={() => onSort('date')}
+                  className="!pl-0"
+                />
                 <th className={cn(TH_CLASS, 'w-full')}>{t('th_description')}</th>
-                <th className={cn(TH_CLASS, 'text-right')}>{t('th_amount')}</th>
+                <SortableTh
+                  label={t('th_amount')}
+                  direction={sort.column === 'amount' ? sort.direction : null}
+                  onSort={() => onSort('amount')}
+                  className="text-right"
+                  align="right"
+                />
                 <th className={cn(TH_CLASS, 'text-right !pr-0')}>{t('th_status')}</th>
               </tr>
             </thead>
