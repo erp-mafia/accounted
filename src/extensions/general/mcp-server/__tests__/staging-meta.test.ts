@@ -28,7 +28,9 @@ describe('staging contract _meta', () => {
         expect(meta?.requires_approval, `tool ${t.name}`).toBe(true)
         expect(meta?.approve_tool, `tool ${t.name}`).toBe('gnubok_approve_pending_operation')
       } else {
-        expect(meta, `tool ${t.name} must not claim to stage`).toBeUndefined()
+        // A direct write may still carry the money-destination mark.
+        expect(meta?.requires_approval, `tool ${t.name} must not claim to stage`).toBeUndefined()
+        expect(meta?.approve_tool, `tool ${t.name} must not claim to stage`).toBeUndefined()
       }
     }
   })

@@ -131,6 +131,16 @@ I Claude Code knyter du en mapp till ett bolag med \`/accounted:use <namn eller 
 
 En nyckel kan också begränsas till några av dina bolag när du skapar den eller ansluter, och en begränsad nyckel når aldrig de övriga, hur anropet än formuleras. För varje bolag väljer du också Läsa och skriva eller Bara läsa: i ett bolag med Bara läsa kan agenten läsa allt men inte ändra något, oavsett vilka behörigheter nyckeln har. Vill du låsa en anslutning till ett enda bolag lägger du till \`?company=<bolagets id>\` i adressen (eller sätter \`ACCOUNTED_COMPANY\` för bryggan): bolagsväxlingen försvinner helt, varje anrop går mot det bolaget, och ett anrop som anger ett annat \`company_id\` avvisas.
 
+## Verktyg som ändrar vart pengar går
+
+Vissa indata avgör vart pengar går: en leverantörs eller anställds bankuppgifter, företagets egna betaluppgifter och kontot som fakturorna visar, kontot en betalfil betalar från och en betallänk på en faktura. Varje verktyg med sådan indata namnger den i sin definition:
+
+\`\`\`json
+"_meta": { "accounted/money_destination": ["bankgiro", "plusgiro", "bank_account", "iban", "bic", "bank_name"] }
+\`\`\`
+
+Varje post är en egenskap i indata, eller en punktad sökväg till en inbäddad egenskap; ett markerat objekt omfattar allt i det. Markeringen finns på verktyget i \`tools/list\` och i \`accounted_search_tools\` med \`detail: "full"\`, som också når verktygen som \`tools/list\` utelämnar (\`accounted_update_supplier\`, \`accounted_prepare_payments\` med flera, som förbereds via \`accounted_stage_tool\`). \`requires_approval\` bredvid säger om skrivningen väntar på ett godkännande. Läs markeringarna när en session börjar i stället för att hålla en egen lista: ett verktyg som får sådan indata namnger den i markeringen från den release som lägger till den, så en ändrad definition är signalen.
+
 ## Testa med de här frågorna
 
 Alla tre är rena läsningar och säkra att köra mot ditt riktiga bolag (med en \`gnubok_sk_test_*\`-nyckel kan inget bokföras alls). De går igenom hela läsvägen utan att boka något.

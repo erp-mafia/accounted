@@ -126,6 +126,16 @@ In Claude Code, pin a folder to one company with \`/accounted:use <name or organ
 
 A key can also be limited to some of your companies when you create it or connect, and a limited key never reaches the others, however the call is phrased. For each company you also choose Read and write or Read only: in a read-only company the agent can read everything but change nothing, whatever permissions the key has. To lock one connection to a single company, add \`?company=<company id>\` to the endpoint URL (or set \`ACCOUNTED_COMPANY\` for the bridge): the company switch disappears entirely, every call runs for that company, and a call naming another \`company_id\` is refused.
 
+## Tools that change where money goes
+
+Some inputs decide where money goes: a supplier's or an employee's bank details, the company's own payment details and the account its invoices print, the account a payment file pays from, a pay link on an invoice. Every tool with such an input names it in its definition:
+
+\`\`\`json
+"_meta": { "accounted/money_destination": ["bankgiro", "plusgiro", "bank_account", "iban", "bic", "bank_name"] }
+\`\`\`
+
+Each entry is an input property, or a dotted path to a nested one; a marked object covers everything inside it. The mark is on the tool in \`tools/list\`, and in \`accounted_search_tools\` with \`detail: "full"\`, which also reaches the tools \`tools/list\` leaves out (\`accounted_update_supplier\`, \`accounted_prepare_payments\` and others, staged through \`accounted_stage_tool\`). \`requires_approval\` beside it says whether the write waits for an approval. Read the marks when a session starts rather than keeping your own list: a tool that gains such an input names it in the mark from the release that adds it, so a changed definition is the signal.
+
 ## Try these prompts
 
 All three are read-only and safe to run against your real company (with a \`gnubok_sk_test_*\` key nothing can be booked at all). They exercise the read path end-to-end without booking anything.
