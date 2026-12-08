@@ -451,6 +451,8 @@ interface PsLedger {
   invoiceIdsByEntry: Map<string, string[]>
   /** Customer id per entry no invoice explains but whose chain names a buyer. */
   buyerByEntry: Map<string, string>
+  /** The verifikat the declaration counts on the PS accounts, when already read. */
+  declared: Set<string> | null
 }
 
 interface ChainLinks {
@@ -638,8 +640,17 @@ async function loadPsLedger(
     entries.filter((entry) => !invoiceIdsByEntry.get(entry.id) && !INVOICE_SOURCED_ENTRY_TYPES.has(entry.source_type ?? '')),
     entries,
   )
+  // setEuSaleBuyer names a buyer only on a sale the declaration counts, but
+  // an inline rättelse can change the verifikat after that. Asked again here:
+  // what the declaration no longer counts is filed nowhere, as an unnamed
+  // one is. The buyer row stays.
+  let declared: Set<string> | null = null
+  if (buyerByEntry.size > 0) {
+    declared = await fetchDeclaredEntryIds(supabase, companyId, start, end, psAccounts)
+    for (const id of Array.from(buyerByEntry.keys())) if (!declared.has(id)) buyerByEntry.delete(id)
+  }
 
-  return { accountBuckets, psAccounts, entries, invoiceIdsByEntry, buyerByEntry }
+  return { accountBuckets, psAccounts, entries, invoiceIdsByEntry, buyerByEntry, declared }
 }
 
 /**
@@ -671,7 +682,7 @@ async function declaredUnattributedWarnings(
   if (unattributed.length === 0) return []
   const byId = new Map(ledger.entries.map((entry) => [entry.id, entry]))
   if (unattributedWarnings(unattributed, byId).length === 0) return []
-  const declared = await fetchDeclaredEntryIds(supabase, companyId, start, end, ledger.psAccounts)
+  const declared = ledger.declared ?? await fetchDeclaredEntryIds(supabase, companyId, start, end, ledger.psAccounts)
   return unattributedWarnings(unattributed.filter((line) => declared.has(line.entry.id)), byId)
 }
 
@@ -709,16 +720,18 @@ const MAX_MERGE_HOPS = 5
  * but leaves a buyer named on a verifikat on the duplicate. Filing it under
  * the survivor keeps one row per buyer, as the duplicate's invoices are
  * filed there too. An undone merge no longer counts. Every id maps to
- * itself when it was never merged.
+ * itself when it was never merged, and to null when its chain is longer
+ * than MAX_MERGE_HOPS or loops: never to a card in the middle of the chain,
+ * which would file the sale apart from the survivor's invoices.
  */
-async function survivingCustomers(
+export async function survivingCustomers(
   supabase: SupabaseClient,
   companyId: string,
   customerIds: ReadonlySet<string>,
-): Promise<Map<string, string>> {
-  const result = new Map<string, string>(Array.from(customerIds, (id) => [id, id]))
+): Promise<Map<string, string | null>> {
+  const result = new Map<string, string | null>(Array.from(customerIds, (id) => [id, id]))
   let frontier = Array.from(customerIds)
-  for (let hop = 0; hop < MAX_MERGE_HOPS && frontier.length > 0; hop++) {
+  for (let hop = 0; frontier.length > 0; hop++) {
     const survivors = new Map<string, string>()
     for (const ids of chunk(frontier, LINK_LOOKUP_CHUNK)) {
       const merges = await fetchAllRows<{ id: string; merged_id: string; survivor_id: string }>(({ from, to }) =>
@@ -729,10 +742,12 @@ async function survivingCustomers(
       for (const merge of merges) survivors.set(merge.merged_id, merge.survivor_id)
     }
     if (survivors.size === 0) break
+    // Past the last hop followed, a card that was merged on is unresolved.
     for (const [original, current] of result) {
-      const next = survivors.get(current)
-      if (next) result.set(original, next)
+      const next = current === null ? undefined : survivors.get(current)
+      if (next) result.set(original, hop < MAX_MERGE_HOPS ? next : null)
     }
+    if (hop >= MAX_MERGE_HOPS) break
     frontier = Array.from(new Set(survivors.values()))
   }
   return result
@@ -804,8 +819,9 @@ export async function generatePeriodiskSammanstallning(
   // The buyers named on verifikat no invoice explains, each on the card it
   // was merged into, if any.
   const survivorOf = await survivingCustomers(supabase, companyId, new Set(buyerByEntry.values()))
+  const survivorIds = new Set(Array.from(survivorOf.values()).filter((id): id is string => id !== null))
   const buyerMap = new Map<string, RawCustomer>()
-  for (const ids of chunk(Array.from(new Set(survivorOf.values())), LINK_LOOKUP_CHUNK)) {
+  for (const ids of chunk(Array.from(survivorIds), LINK_LOOKUP_CHUNK)) {
     const customers = await fetchAllRows<RawCustomer>(({ from, to }) =>
       supabase
         .from('customers')
@@ -875,7 +891,11 @@ export async function generatePeriodiskSammanstallning(
     const credit = Number(line.credit_amount) || 0
     const net = credit - debit
 
-    const customer = namedBuyerId ? buyerMap.get(survivorOf.get(namedBuyerId) ?? namedBuyerId) ?? null : invoice?.customer ?? null
+    // A named buyer whose merge chain is not resolved has no card to file under.
+    const namedCard = namedBuyerId ? survivorOf.get(namedBuyerId) ?? null : null
+    const customer = namedBuyerId
+      ? (namedCard ? buyerMap.get(namedCard) ?? null : null)
+      : invoice?.customer ?? null
 
     if (!customer) {
       warnings.push({
@@ -910,6 +930,23 @@ export async function generatePeriodiskSammanstallning(
         customerId: customer.id,
         customerName: customer.name,
         invoiceId: invoice?.id,
+        amount: net,
+      })
+      blocking = true
+    } else if (namedBuyerId && !psBuyerCountry(isoCountry)) {
+      // setEuSaleBuyer refuses a card outside the EU or in Sweden, but the
+      // card can be changed after it was named: an error, so the file waits
+      // (the non-EU warning below never blocks the CSV).
+      warnings.push({
+        level: 'error',
+        code: 'NON_EU_COUNTRY_ON_EU_ACCOUNT',
+        message:
+          `Köparen "${customer.name}" som valts på verifikat ${voucherLabel(line.entry)} är registrerad i ` +
+          `${isoCountry}. Välj en köpare i ett annat EU-land innan inlämning.`,
+        customerId: customer.id,
+        customerName: customer.name,
+        journalEntryId: line.entry.id,
+        voucher: voucherLabel(line.entry),
         amount: net,
       })
       blocking = true

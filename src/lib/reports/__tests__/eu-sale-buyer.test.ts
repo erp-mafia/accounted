@@ -17,10 +17,12 @@ vi.mock('@/lib/core/bookkeeping/journal-entry-references', async (orig) => ({
 
 const psBuckets = vi.hoisted(() => vi.fn())
 const declarationCounts = vi.hoisted(() => vi.fn())
+const survivors = vi.hoisted(() => vi.fn())
 vi.mock('../periodisk-sammanstallning', async (orig) => ({
   ...(await orig<typeof import('../periodisk-sammanstallning')>()),
   resolvePsAccountBuckets: psBuckets,
   declarationCountsEntry: declarationCounts,
+  survivingCustomers: survivors,
 }))
 
 import { setEuSaleBuyer } from '../eu-sale-buyer'
@@ -58,6 +60,8 @@ beforeEach(() => {
   invoicesExplaining.mockResolvedValue(new Map())
   psBuckets.mockResolvedValue(new Map([['3048', 'services'], ['3308', 'services'], ['3108', 'goods']]))
   declarationCounts.mockResolvedValue(true)
+  // Never merged: every card is its own.
+  survivors.mockImplementation(async (_s: unknown, _c: string, ids: ReadonlySet<string>) => new Map(Array.from(ids, (id) => [id, id])))
 })
 
 describe('setEuSaleBuyer', () => {
@@ -102,8 +106,10 @@ describe('setEuSaleBuyer', () => {
         new_customer_id: 'cust-dk',
       },
     })
-    // The original is in an earlier period: the preview says that period changes too.
+    // The original is in an earlier period: the preview says that period changes too,
+    // to the agent in `will` and to the approver in a labelled field.
     expect((outcome as unknown as { preview: { will: string } }).preview.will).toContain('A5 (2026-02-20)')
+    expect(outcome).toMatchObject({ preview: { original_voucher: 'A5 (2026-02-20)' } })
     expect(findCalls('journal_entry_eu_buyers', 'upsert')).toEqual([])
   })
 
@@ -113,7 +119,7 @@ describe('setEuSaleBuyer', () => {
 
     const outcome = await setEuSaleBuyer(ctx, 'je-12', 'cust-dk', { dryRun: true })
 
-    expect(outcome).toMatchObject({ ok: true, preview: { sale_journal_entry_id: 'je-12', sale_voucher: 'A12' } })
+    expect(outcome).toMatchObject({ ok: true, preview: { sale_journal_entry_id: 'je-12', sale_voucher: 'A12', original_voucher: null } })
     expect((outcome as unknown as { preview: { will: string } }).preview.will).not.toContain('original')
   })
 
@@ -176,6 +182,41 @@ describe('setEuSaleBuyer', () => {
     const outcome = await setEuSaleBuyer(ctx, 'je-12', 'cust-dk')
 
     expect(outcome.ok).toBe(true)
+  })
+
+  it('checks the card a merged-away customer is filed under, and keeps the card chosen', async () => {
+    const survivor = { ...DK, id: 'cust-dk-kept', name: 'DK Buyer (kept)' }
+    survivors.mockResolvedValue(new Map([['cust-dk', 'cust-dk-kept']]))
+    enqueueMany([{ data: entry() }, ROOT, { data: null }, { data: DK }, { data: survivor }])
+
+    const preview = await setEuSaleBuyer(ctx, 'je-12', 'cust-dk', { dryRun: true })
+
+    expect(preview).toMatchObject({ ok: true, preview: { new_customer_id: 'cust-dk', new_customer_name: 'DK Buyer (kept)' } })
+
+    reset()
+    enqueueMany([{ data: entry() }, ROOT, { data: null }, { data: DK }, { data: survivor }, { data: null }])
+    expect((await setEuSaleBuyer(ctx, 'je-12', 'cust-dk')).ok).toBe(true)
+    expect(findCall('journal_entry_eu_buyers', 'upsert')?.[0]).toMatchObject({ customer_id: 'cust-dk' })
+  })
+
+  it('refuses a merged-away customer whose surviving card cannot be filed', async () => {
+    survivors.mockResolvedValue(new Map([['cust-dk', 'cust-dk-kept']]))
+    enqueueMany([{ data: entry() }, ROOT, { data: null }, { data: DK }, { data: { ...DK, id: 'cust-dk-kept', vat_number: null } }])
+
+    const outcome = await setEuSaleBuyer(ctx, 'je-12', 'cust-dk')
+
+    expect(outcome).toMatchObject({ ok: false, code: 'EU_SALE_BUYER_CUSTOMER_NOT_EU', details: { customer_id: 'cust-dk-kept', has_vat_number: false } })
+    expect(findCalls('journal_entry_eu_buyers', 'upsert')).toEqual([])
+  })
+
+  it('refuses a customer whose merge chain does not resolve to one card', async () => {
+    survivors.mockResolvedValue(new Map([['cust-dk', null]]))
+    enqueueMany([{ data: entry() }, ROOT, { data: null }, { data: DK }])
+
+    const outcome = await setEuSaleBuyer(ctx, 'je-12', 'cust-dk')
+
+    expect(outcome).toMatchObject({ ok: false, code: 'CUSTOMER_NOT_FOUND' })
+    expect(findCalls('journal_entry_eu_buyers', 'upsert')).toEqual([])
   })
 
   it('answers CUSTOMER_NOT_FOUND for a customer of another company', async () => {

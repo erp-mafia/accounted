@@ -2600,6 +2600,7 @@
       "writes_verifikat": "Skapar verifikat",
       "period_lock_applies": "Periodlås gäller",
       "org_number": "Organisationsnummer",
+      "original_voucher": "Köparen gäller även originalverifikat",
       "vat_number": "Momsregistreringsnummer",
       "email": "E-post",
       "phone": "Telefon",

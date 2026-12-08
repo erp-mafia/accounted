@@ -1514,6 +1514,7 @@ describe('a buyer named on a verifikat no invoice explains', () => {
       { data: [BUYER], error: null }, // customers by id: the named buyer
     ]
     buyerResults = [{ data: [{ journal_entry_id: 'je-manual', customer_id: 'cust-dk' }], error: null }]
+    rpcResults = [{ data: [sourceLine('je-manual')], error: null }]
 
     const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'quarterly', 2025, 2)
 
@@ -1521,8 +1522,9 @@ describe('a buyer named on a verifikat no invoice explains', () => {
     expect(report.rows).toEqual([
       expect.objectContaining({ country: 'DK', vatNumber: '12345678', services: 4200, customerId: 'cust-dk', hasBlockingIssue: false }),
     ])
-    // Nothing left for the declaration to name: the source lines are never read.
-    expect(sourceLineCalls()).toHaveLength(0)
+    // The declaration is asked once, whether it still counts the named sale;
+    // nothing is left unattributed to ask about after that.
+    expect(sourceLineCalls()).toHaveLength(1)
   })
 
   it('files a goods sale (3108) under the named buyer instead of blocking the file', async () => {
@@ -1533,6 +1535,7 @@ describe('a buyer named on a verifikat no invoice explains', () => {
       { data: [BUYER], error: null },
     ]
     buyerResults = [{ data: [{ journal_entry_id: 'je-goods', customer_id: 'cust-dk' }], error: null }]
+    rpcResults = [{ data: [sourceLine('je-goods')], error: null }]
 
     const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
 
@@ -1555,6 +1558,7 @@ describe('a buyer named on a verifikat no invoice explains', () => {
       { data: [BUYER], error: null },
     ]
     buyerResults = [{ data: [{ journal_entry_id: 'je-man', customer_id: 'cust-dk' }], error: null }]
+    rpcResults = [{ data: [sourceLine('je-man'), sourceLine('je-storno'), sourceLine('je-correction')], error: null }]
 
     const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
 
@@ -1584,6 +1588,7 @@ describe('a buyer named on a verifikat no invoice explains', () => {
       { data: [BUYER], error: null }, // customers by id
     ]
     buyerResults = [{ data: [{ journal_entry_id: 'je-a5', customer_id: 'cust-dk' }], error: null }]
+    rpcResults = [{ data: [sourceLine('je-a12')], error: null }]
 
     const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'quarterly', 2025, 2)
 
@@ -1594,6 +1599,7 @@ describe('a buyer named on a verifikat no invoice explains', () => {
     async function findUnattributedEuSalesAgain() {
       resultIdx = 0
       buyerResults = [{ data: [{ journal_entry_id: 'je-a5', customer_id: 'cust-dk' }], error: null }]
+      rpcResults = [{ data: [sourceLine('je-a12')], error: null }]
       return findUnattributedEuSales(supabase, 'c1', '2025-04-01', '2025-06-30')
     }
   })
@@ -1615,6 +1621,7 @@ describe('a buyer named on a verifikat no invoice explains', () => {
     ]
     buyerResults = [{ data: [{ journal_entry_id: 'je-manual', customer_id: 'cust-dk' }], error: null }]
     mergeResults = [{ data: [{ id: 'm1', merged_id: 'cust-dk', survivor_id: 'cust-dk-survivor' }], error: null }]
+    rpcResults = [{ data: [sourceLine('je-manual')], error: null }]
 
     const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
 
@@ -1622,6 +1629,92 @@ describe('a buyer named on a verifikat no invoice explains', () => {
     expect(report.rows).toEqual([
       expect.objectContaining({ vatNumber: '12345678', services: 5200, customerId: 'cust-dk-survivor' }),
     ])
+  })
+
+  it('files nothing for a named sale the declaration no longer counts, as for an unnamed one', async () => {
+    // Named while it was a sale; an inline rättelse in an open period made it
+    // settlement-shaped, so the declaration leaves it out of ruta 39.
+    results = [
+      { data: [entryOther('je-manual', 'manual', [lineEU('3308', 1000)])], error: null },
+      { data: [], error: null },
+      { data: [], error: null },
+    ]
+    buyerResults = [{ data: [{ journal_entry_id: 'je-manual', customer_id: 'cust-dk' }], error: null }]
+    rpcResults = [{ data: [], error: null }]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
+
+    expect(report.rows).toEqual([])
+    expect(report.warnings).toEqual([])
+    // One read of the declaration answers both questions.
+    expect(sourceLineCalls()).toHaveLength(1)
+  })
+
+  it.each([
+    ['Sweden', 'SE', 'SE556677889901'],
+    ['a country outside the EU', 'NO', 'NO123456789MVA'],
+  ])('blocks a named buyer whose card was changed to %s after it was named', async (_label, country, vat) => {
+    results = [
+      { data: [entryOther('je-manual', 'manual', [lineEU('3308', 4200)])], error: null },
+      { data: [], error: null },
+      { data: [], error: null },
+      { data: [{ ...BUYER, country, vat_number: vat }], error: null },
+    ]
+    buyerResults = [{ data: [{ journal_entry_id: 'je-manual', customer_id: 'cust-dk' }], error: null }]
+    rpcResults = [{ data: [sourceLine('je-manual')], error: null }]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
+
+    expect(report.warnings).toEqual([
+      expect.objectContaining({ level: 'error', code: 'NON_EU_COUNTRY_ON_EU_ACCOUNT', journalEntryId: 'je-manual', customerId: 'cust-dk' }),
+    ])
+    expect(report.rows).toEqual([expect.objectContaining({ country, hasBlockingIssue: true })])
+    expect(() => buildPeriodiskSammanstallningCsv(report, FILER)).toThrow(PsCsvBuildError)
+  })
+
+  it('follows five merges to the card at the end of the chain', async () => {
+    const cards = ['cust-dk', 'c-2', 'c-3', 'c-4', 'c-5', 'c-6']
+    results = [
+      { data: [entryOther('je-manual', 'manual', [lineEU('3308', 4200)])], error: null },
+      { data: [], error: null },
+      { data: [], error: null },
+      { data: [{ ...BUYER, id: 'c-6' }], error: null },
+    ]
+    buyerResults = [{ data: [{ journal_entry_id: 'je-manual', customer_id: 'cust-dk' }], error: null }]
+    mergeResults = cards.slice(0, 5).map((merged, i) => ({
+      data: [{ id: `m${i}`, merged_id: merged, survivor_id: cards[i + 1] }],
+      error: null,
+    }))
+    rpcResults = [{ data: [sourceLine('je-manual')], error: null }]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
+
+    expect(report.warnings).toEqual([])
+    expect(report.rows).toEqual([expect.objectContaining({ customerId: 'c-6', services: 4200 })])
+  })
+
+  it('never files under a card in the middle of a merge chain longer than it follows', async () => {
+    const cards = ['cust-dk', 'c-2', 'c-3', 'c-4', 'c-5', 'c-6', 'c-7']
+    results = [
+      { data: [entryOther('je-manual', 'manual', [lineEU('3308', 4200)])], error: null },
+      { data: [], error: null },
+      { data: [], error: null },
+    ]
+    buyerResults = [{ data: [{ journal_entry_id: 'je-manual', customer_id: 'cust-dk' }], error: null }]
+    mergeResults = cards.slice(0, 6).map((merged, i) => ({
+      data: [{ id: `m${i}`, merged_id: merged, survivor_id: cards[i + 1] }],
+      error: null,
+    }))
+    rpcResults = [{ data: [sourceLine('je-manual')], error: null }]
+
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
+
+    expect(report.warnings).toEqual([
+      expect.objectContaining({ level: 'error', code: 'CUSTOMER_NOT_FOUND', journalEntryId: 'je-manual' }),
+    ])
+    expect(report.rows.filter((row) => row.customerId)).toEqual([])
+    const customerReads = (supabase.from as ReturnType<typeof vi.fn>).mock.calls.filter((c: unknown[]) => c[0] === 'customers')
+    expect(customerReads).toEqual([])
   })
 
   it('still reports the sale when no buyer is named anywhere in its chain', async () => {

@@ -29,7 +29,7 @@ import {
   getInvoicesExplainingJournalEntries,
 } from '@/lib/core/bookkeeping/journal-entry-references'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
-import { declarationCountsEntry, psBuyerCountry, resolvePsAccountBuckets } from './periodisk-sammanstallning'
+import { declarationCountsEntry, psBuyerCountry, resolvePsAccountBuckets, survivingCustomers } from './periodisk-sammanstallning'
 
 export interface EuSaleBuyerResult {
   journal_entry_id: string
@@ -119,6 +119,8 @@ export async function setEuSaleBuyer(
   const currentCustomerId = (current as { customer_id: string } | null)?.customer_id ?? null
 
   let customer: CustomerRow | null = null
+  // The card the list files the sale under: the customer, or the card it was merged into.
+  let filed: CustomerRow | null = null
   if (customerId !== null) {
     // An invoice that explains the sale (its own link or its chain's)
     // already names its buyer; the engine's own invoice entries always have one.
@@ -163,18 +165,43 @@ export async function setEuSaleBuyer(
     customer = customerData as CustomerRow | null
     if (!customer) return { ok: false, code: 'CUSTOMER_NOT_FOUND', details: { customer_id: customerId } }
 
+    // The report files a merged-away card under the card it was merged into
+    // (survivingCustomers), so that card is the one checked and previewed.
+    // The row keeps the card chosen, which an undone merge gives back.
+    let survivorId: string | null
+    try {
+      survivorId = (await survivingCustomers(supabase, companyId, new Set([customer.id]))).get(customer.id) ?? null
+    } catch (error) {
+      return failed(error)
+    }
+    filed = customer
+    if (survivorId !== customer.id) {
+      filed = null
+      if (survivorId) {
+        const { data: survivorData, error: survivorError } = await supabase
+          .from('customers')
+          .select('id, name, country, vat_number')
+          .eq('id', survivorId)
+          .eq('company_id', companyId)
+          .maybeSingle()
+        if (survivorError) return failed(survivorError)
+        filed = survivorData as CustomerRow | null
+      }
+      if (!filed) return { ok: false, code: 'CUSTOMER_NOT_FOUND', details: { customer_id: customerId } }
+    }
+
     // The PS row is the buyer's VAT number in another EU country: a customer
     // without one cannot be filed, so it is refused here rather than turned
     // into a blocking warning on the report.
-    if (!customer.vat_number?.trim() || !psBuyerCountry(customer.country)) {
+    if (!filed.vat_number?.trim() || !psBuyerCountry(filed.country)) {
       return {
         ok: false,
         code: 'EU_SALE_BUYER_CUSTOMER_NOT_EU',
         details: {
-          customer_id: customer.id,
-          customer_name: customer.name,
-          country: customer.country,
-          has_vat_number: Boolean(customer.vat_number?.trim()),
+          customer_id: filed.id,
+          customer_name: filed.name,
+          country: filed.country,
+          has_vat_number: Boolean(filed.vat_number?.trim()),
         },
       }
     }
@@ -193,9 +220,12 @@ export async function setEuSaleBuyer(
         sale_voucher: voucherOf(sale),
         sale_entry_date: sale.entry_date,
         old_customer_id: currentCustomerId,
+        // Labelled for the approver only when it is another verifikat: its
+        // period's sammanställning changes too (the review hides `will`).
+        original_voucher: sale.id !== entry.id ? `${voucherOf(sale)} (${sale.entry_date})` : null,
         new_customer_id: customer?.id ?? null,
-        new_customer_name: customer?.name ?? null,
-        new_customer_vat_number: customer?.vat_number ?? null,
+        new_customer_name: filed?.name ?? null,
+        new_customer_vat_number: filed?.vat_number ?? null,
         will: (customer
           ? 'file this EU sale under the customer in the periodisk sammanställning; the verifikat itself is not changed'
           : 'remove the buyer named on this EU sale; the periodisk sammanställning reports it as unattributed again')

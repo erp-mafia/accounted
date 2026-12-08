@@ -114,6 +114,33 @@ describe('DELETE /api/customers/[id]', () => {
     expect(mock.findCall('customers', 'delete')).toBeUndefined()
   })
 
+  it('names the EU-sale buyer when one is named between the count and the delete', async () => {
+    dependents({})
+    mock.setTable('customers', {
+      error: {
+        code: '23503',
+        message: 'update or delete on table "customers" violates foreign key constraint "journal_entry_eu_buyers_customer_id_fkey" on table "journal_entry_eu_buyers"',
+      },
+    })
+
+    const { status, body } = await parseJsonResponse<ErrorBody>(await DELETE(request(), routeParams))
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('CUSTOMER_IS_EU_SALE_BUYER')
+  })
+
+  it('still names invoices for any other foreign key the delete meets', async () => {
+    dependents({})
+    mock.setTable('customers', {
+      error: { code: '23503', message: 'update or delete on table "customers" violates foreign key constraint "invoices_customer_id_fkey" on table "invoices"' },
+    })
+
+    const { status, body } = await parseJsonResponse<ErrorBody>(await DELETE(request(), routeParams))
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('CUSTOMER_HAS_INVOICES')
+  })
+
   it('deletes a customer nothing points at', async () => {
     dependents({})
     mock.setTable('customers', { count: 1 })

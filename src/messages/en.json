@@ -2600,6 +2600,7 @@
       "writes_verifikat": "Creates a voucher",
       "period_lock_applies": "Period lock applies",
       "org_number": "Organisation number",
+      "original_voucher": "Buyer also applies to original voucher",
       "vat_number": "VAT number",
       "email": "Email",
       "phone": "Phone",
