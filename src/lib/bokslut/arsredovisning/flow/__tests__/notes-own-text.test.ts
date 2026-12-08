@@ -13,7 +13,14 @@ import { applyK3Disclosures } from '../../model'
 import { applyNoteOverrides } from '../../note-overrides'
 import type { NoteEntry } from '../../types'
 import { NarrativeUpdateSchema } from '../../workflow-schemas'
-import { noteTextPatch, ownNoteText, principleParagraphs, storedNoteOverrides } from '../notes-questions'
+import {
+  editedNoteTextsPatch,
+  noteTextPatch,
+  ownNoteText,
+  ownNoteTexts,
+  principleParagraphs,
+  storedNoteOverrides,
+} from '../notes-questions'
 
 type Report = Awaited<ReturnType<typeof buildArsredovisningData>>
 
@@ -145,6 +152,72 @@ describe('the save of one own text', () => {
     expect(noteTextPatch(stored, 'redovisningsprinciper', '  ')).toEqual({ note_overrides: { redovisningsprinciper: null } })
     expect(noteTextPatch({}, 'redovisningsprinciper', null)).toEqual({ note_overrides: { redovisningsprinciper: null } })
     expect(NarrativeUpdateSchema.safeParse(noteTextPatch({}, 'redovisningsprinciper', null)).success).toBe(true)
+  })
+})
+
+/** The own texts a patch stores, as the narrative route normalizes them. */
+function storedBy(patch: ReturnType<typeof editedNoteTextsPatch>): Record<string, string> {
+  return (NarrativeUpdateSchema.parse(patch ?? {}).note_overrides ?? {}) as Record<string, string>
+}
+
+describe('the own texts the one-page view edits, several notes at a time', () => {
+  it('start from each stored own text without the principle paragraphs printed after it', () => {
+    const report = built({ redovisningsprinciper: 'Egen text om principerna.' }, TWO_PARAGRAPHS)
+    expect(principlesNote(report).body).not.toBe('Egen text om principerna.')
+    expect(ownNoteTexts(report)).toEqual({ redovisningsprinciper: 'Egen text om principerna.' })
+    expect(ownNoteTexts(built({}, TWO_PARAGRAPHS))).toEqual({})
+  })
+
+  it('saved after an edit print the principle paragraphs once', () => {
+    const own = built({ redovisningsprinciper: 'Egen text.' }, TWO_PARAGRAPHS)
+    // The editor shows the loaded own text, and a sentence is added to it.
+    const loaded = ownNoteTexts(own)
+    const edited = editedNoteTextsPatch(loaded, loaded, { redovisningsprinciper: `${loaded.redovisningsprinciper} Tillägg.` })
+    expect(principlesNote(built(storedBy(edited), TWO_PARAGRAPHS)).body).toBe(
+      principlesNote(own).body.replace('Egen text.', 'Egen text. Tillägg.'),
+    )
+    // A first own text, written over the generated one the editor shows.
+    const generated = built({}, TWO_PARAGRAPHS)
+    const shown = ownNoteText(principlesNote(generated), principleParagraphs(generated.k3_disclosures))?.generated
+    const first = editedNoteTextsPatch({}, ownNoteTexts(generated), { redovisningsprinciper: `${shown} Tillägg.` })
+    expect(principlesNote(built(storedBy(first), TWO_PARAGRAPHS)).body).toBe(
+      principlesNote(generated).body.replace(GENERATED, `${GENERATED} Tillägg.`),
+    )
+  })
+
+  it('change only the notes edited and send every other stored text back as stored', () => {
+    const loaded = { redovisningsprinciper: 'Som sidan läste den' }
+    // Since the page read its texts another tab saved a principle text, and
+    // the legacy text the K3 questions read is on no note of the page.
+    const stored = { redovisningsprinciper: 'Från en annan flik', vasentliga_handelser_efter_balansdagen: 'Äldre text' }
+    expect(editedNoteTextsPatch(stored, loaded, { ...loaded })).toBeNull()
+    expect(editedNoteTextsPatch(stored, loaded, { redovisningsprinciper: 'Ny princip' })).toEqual({
+      note_overrides: { redovisningsprinciper: 'Ny princip', vasentliga_handelser_efter_balansdagen: 'Äldre text' },
+    })
+    expect(
+      editedNoteTextsPatch({}, {}, { redovisningsprinciper: 'Ny princip', vasentliga_handelser_efter_balansdagen: 'Ny text' }),
+    ).toEqual({
+      note_overrides: { redovisningsprinciper: 'Ny princip', vasentliga_handelser_efter_balansdagen: 'Ny text' },
+    })
+  })
+
+  it('go back to the generated text for a note whose own text was reset or blanked', () => {
+    const stored = { redovisningsprinciper: 'Egen princip', vasentliga_handelser_efter_balansdagen: 'Äldre text' }
+    const loaded = { redovisningsprinciper: 'Egen princip' }
+    const reset = editedNoteTextsPatch(stored, loaded, {})
+    expect(reset).toEqual({
+      note_overrides: { redovisningsprinciper: null, vasentliga_handelser_efter_balansdagen: 'Äldre text' },
+    })
+    expect(editedNoteTextsPatch(stored, loaded, { redovisningsprinciper: '   ' })).toEqual(reset)
+    expect(NarrativeUpdateSchema.safeParse(reset).success).toBe(true)
+    expect(storedBy(reset)).toEqual({ vasentliga_handelser_efter_balansdagen: 'Äldre text' })
+  })
+
+  it('are left out of a save that changed none, like every field a save does not send', () => {
+    // The one-page view sends the own texts, the dividend and its text only
+    // when edited there: the route writes only the fields the schema keeps,
+    // so a field left out must stay out, never come back as a cleared one.
+    expect(Object.keys(NarrativeUpdateSchema.parse({ description: 'Konsultverksamhet.' }))).toEqual(['description'])
   })
 })
 

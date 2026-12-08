@@ -36,6 +36,13 @@ import { AttnLine } from '@/components/ui/attn-line'
 import { formatRowAmount } from '@/lib/utils'
 import { useFiscalScope, useUrlFiscalPeriod } from '@/components/providers/FiscalScopeProvider'
 import { onePageYearPath } from '@/components/bokslut/flow/links'
+import {
+  editedNoteTextsPatch,
+  ownNoteText,
+  ownNoteTexts,
+  principleParagraphs,
+  storedNoteOverrides,
+} from '@/lib/bokslut/arsredovisning/flow/notes-questions'
 import { DigitalInlamning, INLAMNING_COMING_SOON } from '@/components/bokslut/DigitalInlamning'
 import { ArsredovisningBankIdSigning, useVersionSigningRequests } from '@/components/bokslut/ArsredovisningBankIdSigning'
 import { useSigningAvailability } from '@/components/signing/use-signing-availability'
@@ -93,19 +100,15 @@ type EvidenceDocument = Pick<ArkivDocumentRow, 'document_id' | 'title' | 'docume
 const TEXT_LINK_CLASS =
   'text-foreground underline underline-offset-4 decoration-foreground/25 hover:decoration-foreground'
 
-/** Note overrides as the server rendered them: overridden notes carry the
- *  generated text in generated_body and the user's text in body. */
-function noteOverridesFromData(d: ArsredovisningData): Record<string, string> {
-  const result: Record<string, string> = {}
-  for (const note of d.noter) {
-    if (note.key && note.generated_body !== undefined) result[note.key] = note.body
-  }
-  return result
-}
-
 function sameNoteOverrides(a: Record<string, string>, b: Record<string, string>): boolean {
   const keys = Object.keys(a)
   return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key])
+}
+
+/** Signers added to the roster on screen, each once: a load of the year that landed first may list them already. */
+function withAddedSigners(roster: SignatureRequest[], added: SignatureRequest[]): SignatureRequest[] {
+  const listed = new Set(roster.map((signature) => signature.id))
+  return [...roster, ...added.filter((signature) => !listed.has(signature.id))]
 }
 
 /**
@@ -336,9 +339,16 @@ export default function ArsredovisningPage() {
     }
   }, [hasLockedVersion, evidenceDocuments])
 
+  // Counts the reads of the document data, the load below and the quiet
+  // refreshes after a save: a refresh applies only if no read started after
+  // it, so one that started before a switch to another year and back cannot
+  // replace the newer load of the same year.
+  const reportReadRef = useRef(0)
+
   useEffect(() => {
     if (!periodId) return
     let cancelled = false
+    reportReadRef.current += 1
     // A year switch from the header picker re-runs this effect: show the
     // skeleton instead of the previous year's numbers while the new one
     // loads, and drop a stale error so the picker stays reachable.
@@ -437,7 +447,10 @@ export default function ArsredovisningPage() {
         setSavedContingentLiabilitiesConfirmed(d.disclosures.confirmations.contingent_liabilities)
         setParentCompanyConfirmed(d.disclosures.confirmations.parent_company)
         setSavedParentCompanyConfirmed(d.disclosures.confirmations.parent_company)
-        const overrides = noteOverridesFromData(d)
+        // The own note texts without the K3 principle paragraphs the report
+        // prints after note 1: held with them, a save would store them into
+        // the own text and print them twice (ownNoteTexts).
+        const overrides = ownNoteTexts(d)
         setNoteOverrides(overrides)
         setSavedNoteOverrides(overrides)
         setOmitCashFlow(d.disclosures.omit_kassaflodesanalys ?? false)
@@ -494,19 +507,37 @@ export default function ArsredovisningPage() {
     overviewTkr !== savedOverviewTkr
   const hasUnsavedNarrative = hasUnsavedContent || hasUnsavedAgm || k3DisclosuresDirty
 
+  // The year on screen. A request answers for the year it was sent for: when
+  // the person picked another year meanwhile, its answer is not applied.
+  const activePeriodRef = useRef(periodId)
+  useEffect(() => {
+    activePeriodRef.current = periodId
+  }, [periodId])
+
+  // The document data read again quietly after a save: what is decided
+  // server-side (the cash-flow verdict, generated note texts, the K3
+  // summary) then reflects what was saved. Dropped when the year changed,
+  // or when a newer read of the document started (reportReadRef).
+  const refreshReport = useCallback((forPeriodId: string) => {
+    const read = ++reportReadRef.current
+    fetch(`/api/bookkeeping/fiscal-periods/${forPeriodId}/arsredovisning`)
+      .then((r) => r.json())
+      .then((refreshed) => {
+        if (!refreshed?.data || activePeriodRef.current !== forPeriodId || reportReadRef.current !== read) return
+        setData(refreshed.data as ArsredovisningData)
+      })
+      .catch(() => undefined) // a refresh: the save stands, the next load shows it
+  }, [])
+
   // The K3 disclosure answers save on their own; the document and the check
   // are decided server-side, so refresh both quietly after a save.
   const handleK3DisclosuresSaved = useCallback(
     (updatedAt: string | null) => {
-      fetch(`/api/bookkeeping/fiscal-periods/${periodId}/arsredovisning`)
-        .then((r) => r.json())
-        .then((refreshed) => {
-          if (refreshed?.data) setData(refreshed.data as ArsredovisningData)
-        })
-        .catch(() => undefined) // a refresh: the save stands, the next load shows it
+      if (!periodId || activePeriodRef.current !== periodId) return
+      refreshReport(periodId)
       setNarrativeRevision(updatedAt)
     },
-    [periodId],
+    [periodId, refreshReport],
   )
 
   const handleSaveNarrative = useCallback(async () => {
@@ -583,6 +614,19 @@ export default function ArsredovisningPage() {
     if (forlagsRedeemableParsed === false) return
     setSavingNarrative(true)
     try {
+      // The route replaces the whole map of own note texts (K3): when a note
+      // was edited here, the stored texts are read first and sent back with
+      // only the edited notes changed, so a text this page does not show
+      // (the legacy one the K3 questions read) stays. A read that fails stops
+      // the save: sent as no stored texts, it would remove the others.
+      let noteTextsPatch: ReturnType<typeof editedNoteTextsPatch> = null
+      if (!sameNoteOverrides(noteOverrides, savedNoteOverrides)) {
+        const read = await fetch(`/api/bookkeeping/fiscal-periods/${periodId}/arsredovisning/narrative`)
+        const readBody = await read.json().catch(() => null)
+        const stored = read.ok ? storedNoteOverrides(readBody) : null
+        if (!stored) throw new Error(getUserErrorMessage(readBody?.error))
+        noteTextsPatch = editedNoteTextsPatch(stored, savedNoteOverrides, noteOverrides)
+      }
       const res = await fetch(
         `/api/bookkeeping/fiscal-periods/${periodId}/arsredovisning/narrative`,
         {
@@ -591,11 +635,17 @@ export default function ArsredovisningPage() {
           body: JSON.stringify({
             description,
             important_events: importantEvents,
-            // The generated sentence is not stored as the board's text:
-            // stored, it would keep stating this dividend after the
-            // dividend changes. Null lets the report write it per amount.
-            resultatdisposition: isGeneratedDispositionText(resultatdisposition) ? null : resultatdisposition,
-            proposed_dividend: proposedDividendParsed,
+            // The dividend and the text that states it are sent only when
+            // edited here: a dividend the nine steps or another tab saved
+            // since this page read it would be overwritten by the older one
+            // on screen, or left beside this page's older text. The
+            // generated sentence is not stored as the board's text: stored,
+            // it would keep stating this dividend after the dividend changes.
+            // Null lets the report write it per amount.
+            ...(resultatdisposition !== savedResultatdisposition
+              ? { resultatdisposition: isGeneratedDispositionText(resultatdisposition) ? null : resultatdisposition }
+              : {}),
+            ...(proposedDividend !== savedProposedDividend ? { proposed_dividend: proposedDividendParsed } : {}),
             agm_date: agmDate || null,
             agm_disposition_outcome: agmDispositionOutcome || null,
             agm_disposition_decision:
@@ -617,7 +667,7 @@ export default function ArsredovisningPage() {
             securities_pledged_confirmed: securitiesPledgedConfirmed,
             contingent_liabilities_confirmed: contingentLiabilitiesConfirmed,
             parent_company_confirmed: parentCompanyConfirmed,
-            note_overrides: noteOverrides,
+            ...noteTextsPatch,
             omit_kassaflodesanalys: omitCashFlow,
             kassaflodesanalys_omission_confirmed: cashFlowOmissionConfirmed,
             flerarsoversikt_tkr: overviewTkr,
@@ -633,6 +683,9 @@ export default function ArsredovisningPage() {
         })
         return
       }
+      // Another year was picked while the save ran: the fields on screen are
+      // that year's, so nothing here is marked saved or read again for it.
+      if (activePeriodRef.current !== periodId) return
       setSavedDescription(description)
       setSavedImportantEvents(importantEvents)
       setSavedResultatdisposition(resultatdisposition)
@@ -662,12 +715,7 @@ export default function ArsredovisningPage() {
       // Whether the cash-flow choice is honoured, and the generated note
       // texts, are decided server-side: refresh the document data quietly
       // so the verdict and the K3 summary reflect what was just saved.
-      fetch(`/api/bookkeeping/fiscal-periods/${periodId}/arsredovisning`)
-        .then((r) => r.json())
-        .then((refreshed) => {
-          if (refreshed?.data) setData(refreshed.data as ArsredovisningData)
-        })
-        .catch(() => undefined) // a refresh: the save stands, the next load shows it
+      refreshReport(periodId)
       setNarrativeRevision(
         typeof body.data?.updated_at === 'string' ? body.data.updated_at : null,
       )
@@ -685,7 +733,9 @@ export default function ArsredovisningPage() {
     description,
     importantEvents,
     resultatdisposition,
+    savedResultatdisposition,
     proposedDividend,
+    savedProposedDividend,
     agmDate,
     agmDispositionOutcome,
     agmDispositionDecision,
@@ -705,9 +755,11 @@ export default function ArsredovisningPage() {
     contingentLiabilitiesConfirmed,
     parentCompanyConfirmed,
     noteOverrides,
+    savedNoteOverrides,
     omitCashFlow,
     cashFlowOmissionConfirmed,
     overviewTkr,
+    refreshReport,
     toast,
   ])
 
@@ -838,7 +890,11 @@ export default function ArsredovisningPage() {
         })
         return
       }
-      setSignatures((prev) => [...prev, body.data as SignatureRequest])
+      // The signer belongs to the year it was added for: another year picked
+      // while the request ran keeps its own roster on screen.
+      if (activePeriodRef.current === periodId) {
+        setSignatures((prev) => withAddedSigners(prev, [body.data as SignatureRequest]))
+      }
       setSignerName('')
       refreshCompliance()
       toast({ title: 'Undertecknare tillagd', description: `${signerRole}: ${signerName}` })
@@ -877,7 +933,7 @@ export default function ArsredovisningPage() {
         return
       }
       const added = (body?.data?.added ?? []) as SignatureRequest[]
-      setSignatures((prev) => [...prev, ...added])
+      if (activePeriodRef.current === periodId) setSignatures((prev) => withAddedSigners(prev, added))
       refreshCompliance()
       toast({ title: tBoard('roster_added', { count: added.length }) })
     } finally {
@@ -922,6 +978,7 @@ export default function ArsredovisningPage() {
       })
       .then((body: { data?: SignatureRequest[] }) => {
         if (!Array.isArray(body?.data)) throw new Error('no roster')
+        if (activePeriodRef.current !== periodId) return
         setSignatures(body.data)
         setSignaturesFailed(false)
       })
@@ -938,8 +995,12 @@ export default function ArsredovisningPage() {
     if (loading || scrolledToHash.current) return
     const hash = typeof window === 'undefined' ? '' : window.location.hash.slice(1)
     if (!hash.startsWith('ar-step-')) return
+    // A failed load shows no sections: the link waits for the load that
+    // renders its section (a retry), and counts once it scrolled there.
+    const section = document.getElementById(hash)
+    if (!section) return
     scrolledToHash.current = true
-    document.getElementById(hash)?.scrollIntoView({ block: 'start' })
+    section.scrollIntoView({ block: 'start' })
   }, [loading])
 
   // A rail step scrolls to its section; the bokslut lives on its own page.
@@ -991,6 +1052,8 @@ export default function ArsredovisningPage() {
   // PDF route reads persisted narrative from the new arsredovisning_narratives
   // table. The save button below writes overrides; the URL stays clean.
   const pdfUrl = `/api/bookkeeping/fiscal-periods/${periodId}/arsredovisning/pdf`
+  // The K3 principle paragraphs the report prints after note 1's text.
+  const notePrincipleParagraphs = principleParagraphs(data.k3_disclosures)
 
   // Only versions locked via "Lås version för underskrift" can be signed. An
   // empty "Låst version" select with no explanation was a dead end for a real
@@ -1473,7 +1536,12 @@ export default function ArsredovisningPage() {
                     .filter((note) => note.key)
                     .map((note) => {
                       const key = note.key as string
-                      const generated = note.generated_body ?? note.body
+                      // Note 1's K3 principle paragraphs print after its text,
+                      // own or generated: the text edited here leaves them out
+                      // (ownNoteText), as in the nine steps' Noter.
+                      const own = ownNoteText(note, notePrincipleParagraphs)
+                      if (!own) return null
+                      const generated = own.generated
                       const edited = key in noteOverrides
                       return (
                         <div key={key} className="space-y-2">
@@ -1515,6 +1583,9 @@ export default function ArsredovisningPage() {
                             rows={key === 'redovisningsprinciper' ? 10 : 3}
                             maxLength={8000}
                           />
+                          {note.body !== own.text && (
+                            <p className="text-xs text-muted-foreground">{tNotes('paragraphs_after')}</p>
+                          )}
                         </div>
                       )
                     })}
