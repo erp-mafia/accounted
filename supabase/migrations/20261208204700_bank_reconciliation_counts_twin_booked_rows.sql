@@ -33,13 +33,16 @@
 --     the twin's ledger is the twin's;
 --   - no row of the account itself (its own rows, and the unassigned ones
 --     when it claims them, ignored ones aside) is booked by a verifikat that
---     books the twin row. A bank line is one movement: when a row of the
---     account holds the verifikat, that row is the movement on this account
---     and the twin's row is the same movement brought in by the other
---     connection, so it counts once, on the account's own row.
+--     books the twin row. When a row of the account holds the verifikat,
+--     that row is the movement its bank line books here, and the twin's row
+--     is the same movement brought in by the other connection: it counts
+--     once, on the account's own row. A verifikat that one row of each
+--     connection pays in parts reads the same way, since the room on its
+--     bank line is not measured here (fitsBankLeg): its twin row stays out,
+--     as before this rule, never counted twice.
 --
--- One bank movement is never counted twice by this. The import stores a
--- movement once per bank account, the twin rows read as one account
+-- The rule never counts one bank movement twice. The import stores a
+-- movement once per bank account and reads the twin rows as one account
 -- (decideIngestRow, sameCashAccount), and a copy that got in anyway is set
 -- aside as an ignored row; the rule adds only rows that are not ignored, each
 -- once, and none whose verifikat the account's own rows already hold. A date
@@ -168,7 +171,7 @@ END;
 $function$;
 
 COMMENT ON FUNCTION public.bank_account_twin_rows(uuid, text, text, uuid, boolean) IS
-  'The booked rows of a reconnect twin (another cash account of the company with the same normalize_iban and currency) that count on the bank account p_cash_account_id, whose ledger account is p_account_number: not ignored, booked by a live verifikat (bank_row_anchors), every such verifikat with a line on p_account_number and none on the twin''s ledger, and none of them booking a row of the account itself (its own rows, and the unassigned ones when p_include_unassigned, ignored ones aside). One row per such verifikat. Read by get_bank_reconciliation_facts, get_bank_reconciliation_items and get_bank_balance_facts.';
+  'The booked rows of a reconnect twin (another cash account of the company with the same normalize_iban and currency) that count on the bank account p_cash_account_id, whose ledger account is p_account_number: not ignored, booked by a live verifikat (bank_row_anchors), every such verifikat with a line on p_account_number and none on the twin''s ledger, and none of them booking a row of the account itself (its own rows, and the unassigned ones when p_include_unassigned, ignored ones aside). One row per twin row and verifikat. Read by get_bank_reconciliation_facts, get_bank_reconciliation_items and get_bank_balance_facts.';
 
 -- 2. get_bank_reconciliation_facts ------------------------------------------
 
