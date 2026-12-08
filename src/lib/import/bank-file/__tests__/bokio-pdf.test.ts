@@ -42,6 +42,23 @@ describe('Bokio Företagskonto PDF statement', () => {
   })
 })
 
+describe('unreadable statement rows', () => {
+  it('keeps a dated row whose amount cannot be read, and the parser reports it', () => {
+    const read = bokioStatementFromLines([
+      lines[0], lines[1], lines[2],
+      [cell(40, '2026-11-24'), cell(140, '2026-11-24'), cell(230, 'Okänd'), cell(424, '12\u202f000,00'), cell(536, '0,00')],
+      lines[3],
+    ])
+    expect(read?.rows[0]).toEqual(['2026-11-24', '2026-11-24', 'Okänd', '12\u202f000,00', 0])
+    const text = ['#BOKIO-KONTOUTDRAG', 'Kontonummer;9660-1234567', 'Transaktionsdatum;Bokföringsdatum;Text;Belopp;Saldo',
+      ...(read?.rows ?? []).map((row) => row.join(';'))].join('\n')
+    const parsed = bokioFormat.parse(text)
+    expect(parsed.transactions.map((t) => t.amount)).toEqual([-99])
+    expect(parsed.issues).toEqual([expect.objectContaining({ row: 4, severity: 'warning' })])
+    expect(parsed.stats).toMatchObject({ total_rows: 2, parsed_rows: 1, skipped_rows: 1 })
+  })
+})
+
 describe('PDF statement bounds', () => {
   const item = (x: number, y: number, str: string) => ({ str, transform: [1, 0, 0, 1, x, y] })
   const header = [item(40, 800, 'Bokio Företagskonto - Kontoutdrag'), item(300, 780, 'Kontonummer : 9660-1234567')]

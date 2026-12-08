@@ -69,6 +69,9 @@ export default function BankFilePreviewStep({
   // Table rows render a prefix of transactions, so the row index IS the
   // original array index the server flagged.
   const duplicateRowSet = new Set(duplicateInfo?.duplicate_row_indexes ?? [])
+  // Column presence once per render, not once per row ("Visa alla" can show thousands).
+  const hasBalance = transactions.some((t) => t.balance != null)
+  const hasReference = transactions.some((t) => t.reference)
 
   // A card statement reads as what it is: purchases, fees, the payment and
   // refunds, each with its count (one currency: the card's).
@@ -187,10 +190,10 @@ export default function BankFilePreviewStep({
                   <TableHead className="w-28">{card ? t('import_card_purchase_date') : 'Datum'}</TableHead>
                   <TableHead>Beskrivning</TableHead>
                   <TableHead className="text-right w-32">Belopp</TableHead>
-                  {transactions.some((t) => t.balance != null) && (
+                  {hasBalance && (
                     <TableHead className="text-right w-32">Saldo</TableHead>
                   )}
-                  {transactions.some((t) => t.reference) && (
+                  {hasReference && (
                     <TableHead className="w-32 whitespace-nowrap">Referens</TableHead>
                   )}
                 </TableRow>
@@ -212,12 +215,12 @@ export default function BankFilePreviewStep({
                     >
                       {formatRowAmount(tx.amount, tx.currency || 'SEK')}
                     </TableCell>
-                    {transactions.some((t) => t.balance != null) && (
+                    {hasBalance && (
                       <TableCell className="text-right font-mono text-sm text-muted-foreground">
                         {tx.balance != null ? formatRowAmount(tx.balance, tx.currency || 'SEK') : '-'}
                       </TableCell>
                     )}
-                    {transactions.some((t) => t.reference) && (
+                    {hasReference && (
                       <TableCell className="whitespace-nowrap font-mono text-sm text-muted-foreground">
                         {tx.reference ? tx.reference : '-'}
                       </TableCell>

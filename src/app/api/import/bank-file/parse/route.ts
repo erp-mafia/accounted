@@ -58,7 +58,10 @@ export const POST = withRouteContext(
     let stage: ParseStage = 'decode'
     try {
       const arrayBuffer = await file.arrayBuffer()
-      const { content, workbook } = await decodeBankFile(arrayBuffer, file.name)
+      const { content, workbook, unsupportedPdf } = await decodeBankFile(arrayBuffer, file.name)
+      if (unsupportedPdf) {
+        return errorResponseFromCode('BANK_FILE_PDF_UNSUPPORTED', opLog, { requestId })
+      }
       stage = 'detect'
 
       // A deposit specification (Bankgirot's BG Max, or the bank's camt.054

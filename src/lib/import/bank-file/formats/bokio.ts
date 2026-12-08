@@ -1,6 +1,7 @@
 import type { BankFileFormat, BankFileParseIssue, BankFileParseResult, ParsedBankTransaction } from '../types'
 import { BOKIO_STATEMENT_MARKER } from '../pdf-statement'
 import { accountIdentity } from '../account-identity'
+import { roundOre } from '@/lib/money'
 
 /**
  * Bokio Företagskonto "Kontoutdrag" (PDF), read by pdf-statement.ts into marked text:
@@ -58,8 +59,8 @@ export const bokioFormat: BankFileFormat = {
         total_rows: Math.max(lines.length - headerIdx - 1, 0),
         parsed_rows: transactions.length,
         skipped_rows: issues.length,
-        total_income: Math.round(transactions.filter((t) => t.amount > 0).reduce((s, t) => s + t.amount, 0) * 100) / 100,
-        total_expenses: Math.round(transactions.filter((t) => t.amount < 0).reduce((s, t) => s + t.amount, 0) * 100) / 100,
+        total_income: roundOre(transactions.filter((t) => t.amount > 0).reduce((s, t) => s + t.amount, 0)),
+        total_expenses: roundOre(transactions.filter((t) => t.amount < 0).reduce((s, t) => s + t.amount, 0)),
       },
     }
   },

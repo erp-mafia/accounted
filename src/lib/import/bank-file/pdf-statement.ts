@@ -23,22 +23,28 @@ export function statementAmount(text: string): number | null {
   return match[1] ? -value : value
 }
 
+/** An amount as read, or the cell's own text when it is not an amount (the parser reports that row). */
+export type StatementAmount = number | string
+
 /**
  * The statement's rows from the page lines (cells sorted by x), or null when it is not a Bokio
- * statement. Rows: [transaktionsdatum, bokföringsdatum, text, belopp, saldo].
+ * statement. Rows: [transaktionsdatum, bokföringsdatum, text, belopp, saldo]. A dated row whose
+ * amount or balance cannot be read is kept with that cell's text, never dropped: the format's
+ * parser then reports it as an unread row.
  */
-export function bokioStatementFromLines(lines: Cell[][]): { account: string | null; rows: Array<[string, string, string, number, number]> } | null {
+export function bokioStatementFromLines(lines: Cell[][]): { account: string | null; rows: Array<[string, string, string, StatementAmount, StatementAmount]> } | null {
   const flat = lines.map((cells) => cells.map((c) => c.text).join(' '))
   if (!flat.some((l) => /Bokio Företagskonto\s*-\s*Kontoutdrag/i.test(l))) return null
   const account = flat.map((l) => /Kontonummer\s*:\s*([\d-]{6,20})/.exec(l)?.[1]).find(Boolean) ?? null
-  const rows: Array<[string, string, string, number, number]> = []
+  const rows: Array<[string, string, string, StatementAmount, StatementAmount]> = []
   for (const cells of lines) {
     if (cells.length < 4) continue
     const [first, second] = cells
     if (!/^\d{4}-\d{2}-\d{2}$/.test(first.text.trim()) || !/^\d{4}-\d{2}-\d{2}$/.test(second.text.trim())) continue
-    const balance = statementAmount(cells[cells.length - 1].text)
-    const amount = statementAmount(cells[cells.length - 2].text)
-    if (amount === null || balance === null) continue
+    const balanceText = cells[cells.length - 1].text.trim()
+    const amountText = cells[cells.length - 2].text.trim()
+    const balance = statementAmount(balanceText) ?? balanceText
+    const amount = statementAmount(amountText) ?? amountText
     const text = cells.slice(2, -2).map((c) => c.text.trim()).filter(Boolean).join(' ')
     rows.push([first.text.trim(), second.text.trim(), text, amount, balance])
   }
@@ -110,6 +116,6 @@ export async function pdfStatementToText(buffer: ArrayBuffer): Promise<string | 
     BOKIO_STATEMENT_MARKER,
     `Kontonummer;${bokio.account ?? ''}`,
     'Transaktionsdatum;Bokföringsdatum;Text;Belopp;Saldo',
-    ...bokio.rows.map(([tx, booked, text, amount, balance]) => `${tx};${booked};${text.replace(/;/g, ',')};${amount.toFixed(2)};${balance.toFixed(2)}`),
+    ...bokio.rows.map((row) => row.map((cell) => String(cell).replace(/;/g, ',')).join(';')),
   ].join('\n')
 }
