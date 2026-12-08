@@ -481,11 +481,12 @@ export interface ReconciliationOptions {
  * form is intentionally avoided: it silently returned ZERO rows mid-backfill.
  * A cash account has exactly one currency, so the flat two-term `or` is reliable.
  *
- * The reconciliation reads (get_bank_reconciliation_facts and
- * get_bank_reconciliation_items) count one more set on top of this scope: the
- * booked rows of a reconnect twin whose verifikat book them on this account
- * (public.bank_account_twin_rows). Those rows are booked, so the open-row,
- * transaction-list and bank-balance reads that use this filter never need them.
+ * The reconciliation reads in the database (get_bank_reconciliation_facts,
+ * get_bank_reconciliation_items and get_bank_balance_facts) count one more
+ * set on top of this scope: the booked rows of a reconnect twin whose
+ * verifikat book them on this account (public.bank_account_twin_rows). Those
+ * rows are booked, so the reads of open rows that use this filter never need
+ * them.
  */
 export function scopeTransactionsToAccount<Q extends {
   or(filters: string): Q
@@ -1096,9 +1097,9 @@ export async function getReconciliationStatus(
   // Matched/unmatched partition the reconcilable rows: a row is matched by
   // its pointer or through transaction_voucher_links (bulk-booked
   // samlingsverifikat, residual bookings), is_transaction_booked()'s rule.
-  // A reconnect twin's booked row whose verifikat books it on this account,
-  // and no row of this account's too, is a row of it here
-  // (bank_account_twin_rows): rows cannot move between cash accounts.
+  // A reconnect twin's booked row is a row of this account here when its
+  // verifikat book it on this account and book no row of the account's own
+  // (bank_account_twin_rows): a booked row cannot move between cash accounts.
   const bankTotal = Number(facts.bank.total)
   const ignoredTotal = Number(facts.bank.ignored_total)
   const bankInflow = Number(facts.bank.inflow)
