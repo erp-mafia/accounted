@@ -708,11 +708,16 @@ export default function TransactionsPage() {
   // every proposal: the row wears it and Bokför opens the review on it.
   const rowProposalFor = (tx: TransactionWithInvoice): SuggestedTemplate | undefined =>
     reviewChoiceFor(reviewChoices, tx) ?? rowProposal(templateSuggestions[tx.id])
+  // A decision the company already made (a rule, a settled counterpart, a
+  // sure read of a receipt) books from the row; the company's switch and the
+  // rule's own say come first (lib/transactions/direct-booking.ts). The row's
+  // label and bookProposal both ask this.
+  const booksFromRow = (s: SuggestedTemplate): boolean => !!directBooking && !reviewRequired(s, directBooking)
   const proposalFor = (tx: TransactionWithInvoice): RowProposal | null => {
     if (tx.journal_entry_id || tx.is_business !== null) return null
     const s = rowProposalFor(tx)
     if (!s) return null
-    return { label: s.name_sv, hue: proposalHue(s), confidence: s.confidence, why: whyFor(s), own: isPersonChoice(s) }
+    return { label: s.name_sv, hue: proposalHue(s), confidence: s.confidence, why: whyFor(s), own: isPersonChoice(s), direct: booksFromRow(s) }
   }
   const categoryLabelFor = (tx: TransactionWithInvoice): string | null => {
     if (tx.potential_invoice && !tx.invoice_id)
@@ -4395,11 +4400,9 @@ export default function TransactionsPage() {
   function bookProposal(transaction: TransactionWithInvoice) {
     const s = rowProposalFor(transaction)
     if (!s) return bookingScreen ? openRowOnBookingScreen(transaction) : openCategoryDialog(transaction)
-    // A decision the company already made (a rule, a settled counterpart, a
-    // sure read of a receipt) books from the row; Ångra sits on the toast.
-    // The company's switch and the rule's own say come first
-    // (lib/transactions/direct-booking.ts), and the server judges it again.
-    if (directBooking && !reviewRequired(s, directBooking)) return void bookDirect(transaction, s)
+    // Booked from the row (booksFromRow); Ångra sits on the toast, and the
+    // server judges it again.
+    if (booksFromRow(s)) return void bookDirect(transaction, s)
     if (bookingScreen) return openRowOnBookingScreen(transaction)
     openReview(transaction, s, false)
   }
@@ -4824,6 +4827,7 @@ export default function TransactionsPage() {
                     </span>
                     {selectedIds.size > 0 && (
                       <>
+                        {/* Opens the picker for the selection; nothing is booked on this click. */}
                         <Button onClick={() => setShowBatchSelector(true)} disabled={!canWrite} title={lockedTitle}>
                           {t('batch_book')}
                         </Button>
@@ -4891,7 +4895,8 @@ export default function TransactionsPage() {
                 On a phone (below sm) a row is its description, the amount and
                 Bokför: Datum, Kategori and Konto hide (the drawer shows them),
                 and so does the chooser that toggles them. */}
-            <div className="overflow-x-auto -mx-4 px-2 md:-mx-6 md:px-4">
+            {/* @container: a row's Bokför label fits itself to the table's width (TransactionInboxCard). */}
+            <div className="@container overflow-x-auto -mx-4 px-2 md:-mx-6 md:px-4">
               <table className="w-full border-collapse text-[13px]">
                 <thead>
                   <tr>

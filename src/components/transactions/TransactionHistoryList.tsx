@@ -216,8 +216,9 @@ export default function TransactionHistoryList({
         />
       ) : (
         /* Negative margin + matching padding: keeps the columns flush with
-           the page edges (mirrors the inbox table on the transactions page). */
-        <div className="-mx-4 overflow-x-auto px-2 md:-mx-6 md:px-4">
+           the page edges (mirrors the inbox table on the transactions page).
+           @container: the row's booking label fits itself to the table's width. */
+        <div className="@container -mx-4 overflow-x-auto px-2 md:-mx-6 md:px-4">
           <table className="w-full border-collapse text-[13px]">
             <thead>
               <tr>
@@ -490,16 +491,19 @@ function BankHistoryRow({
           ) : isPrivate ? (
             <span className="text-muted-foreground">{t('private_badge')}</span>
           ) : (
-            // One signal per row: the Bokför button already says the row is
-            // not booked, so no "Ej bokförd" chip beside it. It opens the
-            // booking screen where it is switched on, else the picker.
+            // One signal per row: the button already says the row is not
+            // booked, so no "Ej bokförd" chip beside it. It opens the booking
+            // screen where it is switched on, else the picker: nothing is
+            // booked on this click, so it is not called a bare "Bokför". In a
+            // narrow table the full label would push the columns sideways.
             <Button
               variant="outline"
               onClick={() => (onOpenBookingScreen ?? onOpenCategoryDialog)(transaction)}
               disabled={!canWrite}
               title={lockedTitle}
             >
-              {t('book')}
+              <span className="@lg:hidden">{t('review')}</span>
+              <span className="hidden @lg:inline">{t('review_and_book')}</span>
             </Button>
           )}
           {showOverflowMenu && (
