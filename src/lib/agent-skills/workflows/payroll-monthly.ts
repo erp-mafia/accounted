@@ -93,17 +93,19 @@ Present per employee: gross, skatteavdrag, net, arbetsgivaravgifter; then run to
 
 When the user has a fact the calculation cannot know (a jämkning decision for this month that is not on the employee, FoU-avdrag on the avgifter, pay that is no underlag for arbetsgivaravgifter), \`gnubok_set_payslip_adjustment\` (search-only) stages the review step's adjustment of skatteavdrag and arbetsgivaravgifter with the user's reason, on the run in review. The figures come from the user, never from your own estimate.
 
-### Step 6: Questions before booking
+### Step 6: Questions before approving
 
-Ask one explicit question: "Stämmer beloppen? När jag bokför skapas ett verifikat som inte kan ändras, bara rättas." Also confirm the payment date and that the net amounts will actually be paid then. Book only on a clear yes.
+Ask one explicit question: "Stämmer beloppen?" Also confirm the payment date and that the net amounts will actually be paid then. Approve only on a clear yes. Before booking, say "När jag bokför skapas ett verifikat som inte kan ändras, bara rättas." and book only on a clear yes.
 
-### Step 7: Book
+### Step 7: Approve, pay, book on payday
 
-\`gnubok_book_salary_run({ salary_run_id })\` stages the booking; every employee must be calculated first. The approval is high risk and needs \`confirmed: true\` on \`gnubok_approve_pending_operation\` (or the user approves in Granskning). On commit the run becomes booked and the lön verifikat is posted: salary cost 7210 (7220 for company owners), withheld tax 2710, avgifter 7510 against 2731, vacation accrual to 2920 and 2940, net pay against the company's bank account (the ledger account of its primary cash account, 1930 unless the company moved it).
+**Approve:** \`gnubok_approve_salary_run({ salary_run_id })\` (search-only write: stage it through \`gnubok_stage_tool\` if it is not in your tool list) stages the approval of the calculated run, a draft or a run in review, and stops there: nothing is booked or paid, and \`gnubok_unapprove_salary_run\` takes it back while the run is unpaid and its AGI unfiled. A refusal lists every problem at once: \`SALARY_RUN_APPROVE_VALIDATION_FAILED\` with \`details.issues\` (a calculation missing or out of date, a negative net pay, an employee with a payout and no payable bank account; bank details are never overridden). A payment date that is today or has passed is refused with \`SALARY_RUN_PAYMENT_DATE_PASSED_UNCONFIRMED\`: the pay cannot leave the bank that day, and the date decides the verifikat date and the AGI month. Ask the user: move the date (\`gnubok_revert_salary_run\` for a run in review, \`gnubok_update_salary_run\` with a \`payment_date\` on or after \`details.suggested_payment_date\`, calculate, stage the approval again), or, only when the salaries have already been paid, keep it with \`confirm_payment_date_passed: true\`.
+
+**Pay** the net pay through the bank, when the user wants the salaries paid from Accounted instead of a payment file and bank payments are on (\`gnubok_get_payments_availability\`): \`gnubok_prepare_salary_payments({ salary_run_id, cash_account_id })\` stages one draft payment per employee with a payout, on the banking day before payday unless \`execution_date\` is given. The run must be approved, paid or booked. For a paid or booked run the person who approves the proposal in Accounted confirms that the pay has not already gone out another way: you never answer that, and an approval by API key is refused. After approval the drafts are approved and signed with BankID on Betalningar (\`gnubok_get_payments_signing_link\`); the run moves to paid when the bank has executed every payment. Without bank payments the payment file is downloaded on the salary run page.
+
+**Book on payday:** \`gnubok_book_salary_run({ salary_run_id })\` stages the booking; every employee must be calculated first. The approval is high risk and needs \`confirmed: true\` on \`gnubok_approve_pending_operation\` (or the user approves in Granskning). On commit the run becomes booked and the lön verifikat is posted: salary cost 7210 (7220 for company owners), withheld tax 2710, avgifter 7510 against 2731, vacation accrual to 2920 and 2940, net pay against the company's bank account (the ledger account of its primary cash account, 1930 unless the company moved it). A run that is not approved yet is approved on the way, so booking alone is the path when the salaries were paid outside Accounted.
 
 That verifikat already credits the bank account and books the tax and avgift liabilities. When the bank payment and the skattekonto draw show up, they are matched against it, never booked a second time (\`bank-reconciliation\`).
-
-**Paying the net pay through the bank**, when the user wants the salaries paid from Accounted instead of a payment file and bank payments are on (\`gnubok_get_payments_availability\`): \`gnubok_prepare_salary_payments({ salary_run_id, cash_account_id })\` stages one draft payment per employee with a payout, on the banking day before payday unless \`execution_date\` is given. The run must be approved, paid or booked. For a paid or booked run the person who approves the proposal in Accounted confirms that the pay has not already gone out another way: you never answer that, and an approval by API key is refused. After approval the drafts are approved and signed with BankID on Betalningar (\`gnubok_get_payments_signing_link\`); the run moves to paid when the bank has executed every payment.
 
 ### Step 8: AGI
 
@@ -189,7 +191,8 @@ In the user's language, short groups:
 - \`gnubok_set_worked_days\`, \`gnubok_delete_worked_days\`, \`gnubok_add_employee_benefit\`, \`gnubok_update_employee_benefit\`, \`gnubok_delete_employee_benefit\`, \`gnubok_add_employee_recurring_line\`, \`gnubok_update_employee_recurring_line\`, \`gnubok_delete_employee_recurring_line\` (staged, via \`gnubok_stage_tool\`); \`gnubok_list_worked_days\`, \`gnubok_list_employee_benefits\`, \`gnubok_list_employee_recurring_lines\` (read, via \`gnubok_call_tool\`)
 - \`gnubok_register_absence\`, \`gnubok_delete_absence\` (staged), \`gnubok_list_absence\`, \`gnubok_get_vacation_balance\` (read)
 - \`gnubok_calculate_salary_run\` (draft only, rerunnable), \`gnubok_get_salary_run\`, \`gnubok_get_payslip\` (read)
-- \`gnubok_book_salary_run\` (staged, high risk; marks the run paid on the way), \`gnubok_mark_salary_run_paid\` (staged, when the pay-out is recorded before booking)
+- \`gnubok_approve_salary_run\` (staged, via \`gnubok_stage_tool\` when not listed: approves a calculated run and stops there)
+- \`gnubok_book_salary_run\` (staged, high risk; approves and marks the run paid on the way), \`gnubok_mark_salary_run_paid\` (staged, when the pay-out is recorded before booking)
 - \`gnubok_correct_salary_run\` (staged, high risk: rättelsekörning of a booked run)
 - \`gnubok_list_salary_payment_files\` (read: which bank payment files were generated; the file itself is downloaded on the salary run page)
 - \`gnubok_prepare_salary_payments\` (staged, via \`gnubok_stage_tool\` when not listed: the net pay as draft bank payments for BankID signing on Betalningar)
@@ -202,7 +205,7 @@ In the user's language, short groups:
 export const payrollMonthlySkill: Skill = {
   slug: 'payroll-monthly',
   name: 'Lön och AGI',
-  summary: 'Monthly salary run and AGI: check employees and legal form, register absence and changes, calculate, review, book, then generate or file the AGI before the deadline.',
+  summary: 'Monthly salary run and AGI: check employees and legal form, register absence and changes, calculate, review, approve, pay, book on payday, then generate or file the AGI before the deadline.',
   tags: ['monthly', 'payroll', 'lön', 'agi', 'arbetsgivardeklaration', 'compliance'],
   body,
   tier: 'workflow',

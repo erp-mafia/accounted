@@ -553,6 +553,8 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   // Operation registry, wave 2: booking, payment files, utlägg, payroll.
   gnubok_send_payslips: 'payroll:write',
   gnubok_revert_salary_run: 'payroll:write',
+  // Approval without booking (lib/operations/salary-run-lifecycle.ts).
+  gnubok_approve_salary_run: 'payroll:write',
   gnubok_unapprove_salary_run: 'payroll:write',
   gnubok_attach_salary_expense_claims: 'payroll:write',
   // Payroll over MCP, run structure (lib/operations/salary-run-structure.ts).

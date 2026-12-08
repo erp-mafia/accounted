@@ -130,6 +130,7 @@ export const SINGLE_ACTION_WARNING_KEYS: Readonly<Record<string, string>> = {
   revoke_grant: 'warning_revoke_grant',
   revoke_service_account: 'warning_revoke_service_account',
   send_payslips: 'warning_send_payslips',
+  approve_salary_run: 'warning_approve_salary_run',
   unapprove_salary_run: 'warning_unapprove_salary_run',
   attach_salary_expense_claims: 'warning_attach_salary_expense_claims',
   add_salary_run_employee: 'warning_add_salary_run_employee',

@@ -13,6 +13,7 @@
     "gnubok_agi_validate_huvuduppgift": ["fel","status","uppgift"],
     "gnubok_approve_from_view": ["status"],
     "gnubok_approve_pending_operation": ["status"],
+    "gnubok_approve_salary_run": ["actor","message","preview","risk_level","staged"],
     "gnubok_approve_supplier_invoice": ["actor","message","preview","risk_level","staged"],
     "gnubok_archive_customers": ["actor","message","preview","risk_level","staged"],
     "gnubok_archive_supplier": ["actor","message","preview","risk_level","staged"],

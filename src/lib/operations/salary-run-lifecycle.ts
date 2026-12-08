@@ -4,21 +4,30 @@
  *   salary-runs.send-payslips         email each employee a secure payslip link,
  *                                     or the PDF to their Kivra or Billo mailbox
  *   salary-runs.revert                review   -> draft
+ *   salary-runs.approve               review (or a calculated draft) -> approved,
+ *                                     MCP only: v1 :approve keeps its hand-written
+ *                                     route over the same service
  *   salary-runs.unapprove             approved -> review
  *   salary-runs.attach-expense-claims put open utlägg on a draft payslip
  *
- * The rest of the salary-run lifecycle (create, calculate, approve,
- * mark-paid, book, correct, AGI) stays on its hand-written v1 routes. Rules
- * live in lib/salary/payslips/send.ts, lib/salary/run-status-recall.ts and
- * lib/salary/expense-claim-lines.ts; none of them computes an amount, tax or
- * avgift: they move a run between statuses, email links, or copy a
- * registered claim's amount onto the payslip.
+ * The rest of the salary-run lifecycle (create, calculate, mark-paid, book,
+ * correct, AGI) stays on its hand-written v1 routes. Rules live in
+ * lib/salary/payslips/send.ts, lib/salary/run-status-recall.ts,
+ * lib/salary/approve-run.ts and lib/salary/expense-claim-lines.ts; none of
+ * them computes an amount, tax or avgift: they move a run between statuses,
+ * email links, or copy a registered claim's amount onto the payslip.
  */
 import { z } from 'zod'
+import type { StructuredErrorRemediation } from '@/lib/errors/structured-errors'
+import { roundOre } from '@/lib/money'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { approveReviewedSalaryRun } from '@/lib/salary/approve-run'
+import { effectiveNetPayout, type EffectiveNetInput } from '@/lib/salary/payment/effective-net'
+import { paymentDatePassedRefusal, type PaymentDatePassedRefusal } from '@/lib/salary/payout-date'
 import { sendPayslips } from '@/lib/salary/payslips/send'
 import { revertSalaryRunToDraft, unapproveSalaryRun } from '@/lib/salary/run-status-recall'
 import { attachOpenExpenseClaims } from '@/lib/salary/expense-claim-lines'
-import { defineOperation } from './types'
+import { defineOperation, type OperationOutcome } from './types'
 import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const SALARY_RUN_ID = z.string().uuid().describe('The salary run id (from GET /salary-runs).')
@@ -190,6 +199,208 @@ export const salaryRunsRevert = defineOperation({
     const outcome = await revertSalaryRunToDraft(ctx, salary_run_id, { dryRun })
     if (!outcome.ok || outcome.dryRun) return outcome
     return { ok: true, data: { salary_run_id, status: 'draft' as const } }
+  },
+})
+
+// ---------------------------------------------------------------------------
+// Approve (review or a calculated draft -> approved), MCP only
+// ---------------------------------------------------------------------------
+
+const RunApproved = z.object({
+  salary_run_id: z.string().uuid(),
+  status: z.literal('approved'),
+  approved_at: z.string(),
+  warnings: z
+    .array(z.string())
+    .describe('Remarks that do not stop the approval: an employee without an email address, F-skatt not verified.'),
+})
+
+type RunApprovedT = z.infer<typeof RunApproved>
+
+/** The next step when the approval rules refuse: every issue is the user's to fix first. */
+const APPROVAL_ISSUES_FIX: StructuredErrorRemediation = {
+  description:
+    'Fix every entry in details.issues, then stage gnubok_approve_salary_run again: a missing or invalid bank account on the employee card (gnubok_update_employee); a calculation missing or out of date (gnubok_calculate_salary_run on the draft; a run in review goes back with gnubok_revert_salary_run first); a negative net pay (lower the nettolöneavdrag on the draft and calculate).',
+}
+
+/** The way out of Godkänn's payday question: move the date (the run page's walk), or keep it when the pay already left. */
+function paymentDatePassedFix(
+  salaryRunId: string,
+  status: string,
+  { payment_date, suggested_payment_date }: PaymentDatePassedRefusal['details'],
+): StructuredErrorRemediation {
+  const keep = `To keep ${payment_date}, only when the salaries have already been paid: stage again with confirm_payment_date_passed: true.`
+  return status === 'review'
+    ? {
+        description: `Ask the user. To move the payment date: gnubok_revert_salary_run, gnubok_update_salary_run with payment_date ${suggested_payment_date} or later, gnubok_calculate_salary_run, then stage the approval again. ${keep}`,
+        tool: 'gnubok_revert_salary_run',
+        args: { salary_run_id: salaryRunId },
+      }
+    : {
+        description: `Ask the user. To move the payment date: gnubok_update_salary_run with payment_date ${suggested_payment_date} or later, gnubok_calculate_salary_run, then stage the approval again. ${keep}`,
+        tool: 'gnubok_update_salary_run',
+        args: { salary_run_id: salaryRunId, payment_date: suggested_payment_date },
+      }
+}
+
+export const salaryRunsApprove = defineOperation({
+  id: 'salary-runs.approve',
+  kind: 'write',
+  scope: 'payroll:write',
+  risk: 'medium',
+  reversible: true,
+  docs: {
+    summary: 'Approve a calculated salary run for payment, without booking or paying it.',
+    description:
+      "Moves a calculated salary run to approved and records the approver: the run page's Godkänn. Nothing is booked or paid: the net pay is then prepared as bank payments (gnubok_prepare_salary_payments) or a payment file, and the run is booked on payday (gnubok_book_salary_run). A draft whose calculation is current is approved as well, as the book tool takes it. The rules are the v1 :approve verb's (lib/salary/approve-run.ts): every employee needs a current calculation, every employee with a payout a payable bank account, and no net pay may be negative. A refusal lists every problem at once, and bank details are never overridden. A payment date that is today or has passed needs confirm_payment_date_passed, the question Godkänn asks: the salaries cannot leave the bank that day.",
+    useWhen:
+      'The calculated run is checked and should be approved now and booked later: approve, prepare the bank payments, book on payday.',
+    doNotUseFor:
+      'Booking the run (gnubok_book_salary_run approves a calculated run on its way to booked). Recalling an approval (gnubok_unapprove_salary_run).',
+    pitfalls: [
+      'Only a run in review or a draft: any other status returns SALARY_RUN_APPROVE_NOT_REVIEW with details.current_status.',
+      'SALARY_RUN_APPROVE_VALIDATION_FAILED: details.issues lists every blocking problem and every missing or invalid bank account across the employees, details.warnings the rest. Fix them all, then stage again.',
+      'SALARY_RUN_PAYMENT_DATE_PASSED_UNCONFIRMED: the payment date is today or has passed. Ask the user: move the date (details.suggested_payment_date is the first banking day), or, only when the salaries have already been paid, stage again with confirm_payment_date_passed: true.',
+      'No period-lock check here: the booking checks the period of the payment date.',
+    ],
+    example: {
+      request: { salary_run_id: RUN_EXAMPLE_ID },
+      response: {
+        data: {
+          salary_run_id: RUN_EXAMPLE_ID,
+          status: 'approved',
+          approved_at: '2026-05-20T09:00:00Z',
+          warnings: ['Anna Andersson: E-post saknas, lönebesked kan inte skickas'],
+        },
+        meta: META,
+      },
+    },
+  },
+  input: z.object({
+    salary_run_id: SALARY_RUN_ID,
+    // Explained by the refusal it answers and the pitfall above.
+    confirm_payment_date_passed: z.boolean().optional(),
+  }),
+  output: RunApproved,
+  errorCodes: [
+    'SALARY_RUN_NOT_FOUND',
+    'SALARY_RUN_APPROVE_NOT_REVIEW',
+    'SALARY_RUN_APPROVE_VALIDATION_FAILED',
+    'SALARY_RUN_PAYMENT_DATE_PASSED_UNCONFIRMED',
+  ],
+  mcp: {
+    name: 'gnubok_approve_salary_run',
+    title: 'Approve Salary Run',
+    description:
+      'Stage approving a calculated salary run and stop there: nothing is booked or paid. Next gnubok_prepare_salary_payments, then gnubok_book_salary_run on payday. Lists every problem at once; a payment date today or passed needs confirm_payment_date_passed.',
+    keywords: ['godkänn lönekörning', 'godkänn lön', 'attestera lön', 'attestera lönekörning', 'godkänn utan att bokföra', 'approve payroll'],
+    stage: {
+      pendingType: 'approve_salary_run',
+      title: (_input, preview) =>
+        stagedTitle('approve_salary_run')`Godkänn lönekörning ${String(preview?.period ?? '')}: ${String(preview?.employee_count ?? 0)} anställda, netto ${String(preview?.total_net ?? 0)} kr`,
+      extras: (_input, preview) => ({
+        next: {
+          description:
+            'Once approved nothing is booked or paid yet: prepare the net pay as bank payments with gnubok_prepare_salary_payments (cash_account_id from gnubok_get_payments_availability) or use a payment file, and book the run on payday with gnubok_book_salary_run.',
+          tool: 'gnubok_prepare_salary_payments',
+          ...(typeof preview.salary_run_id === 'string' ? { args: { salary_run_id: preview.salary_run_id } } : {}),
+        },
+      }),
+    },
+  },
+  run: async (ctx, { salary_run_id, confirm_payment_date_passed }, { dryRun }): Promise<OperationOutcome<RunApprovedT>> => {
+    const { supabase, companyId, userId, log } = ctx
+    const { data: existing, error } = await supabase
+      .from('salary_runs')
+      .select('id, status, period_year, period_month, payment_date')
+      .eq('id', salary_run_id)
+      .eq('company_id', companyId)
+      .maybeSingle()
+    if (error) return { ok: false, code: 'UNKNOWN_ERROR', error }
+    if (!existing) return { ok: false, code: 'SALARY_RUN_NOT_FOUND' }
+    const run = existing as { status: string; period_year: number; period_month: number; payment_date: string | null }
+
+    // The net the bank pays, review-step tax overrides included
+    // (effectiveNetPayout), not the stored total: what the approver approves,
+    // and whether anything leaves the bank at all.
+    let rows: EffectiveNetInput[]
+    try {
+      rows = await fetchAllRows<EffectiveNetInput>(({ from, to }) =>
+        supabase
+          .from('salary_run_employees')
+          .select('id, net_salary, tax_withheld, tax_withheld_override')
+          .eq('salary_run_id', salary_run_id)
+          .eq('company_id', companyId)
+          .order('id')
+          .range(from, to),
+      )
+    } catch (rosterError) {
+      return { ok: false, code: 'UNKNOWN_ERROR', error: rosterError }
+    }
+    const payout = {
+      payment_date: run.payment_date,
+      total_net: rows.reduce((sum, row) => roundOre(sum + effectiveNetPayout(row)), 0),
+    }
+
+    // Godkänn's payday question (lib/salary/payout-date.ts), asked as a
+    // refusal, for a run this step would approve. It never moves the date.
+    const approvable = run.status === 'draft' || run.status === 'review'
+    const passed = approvable ? paymentDatePassedRefusal(payout, confirm_payment_date_passed) : null
+    if (passed) return { ...passed, remediation: paymentDatePassedFix(salary_run_id, run.status, passed.details) }
+
+    // The rules and the step are lib/salary/approve-run.ts, shared with the
+    // dashboard and v1; as on v1, bank details are never overridden here.
+    const result = await approveReviewedSalaryRun(
+      supabase,
+      { companyId, userId, salaryRunId: salary_run_id, log },
+      { dryRun, fromDraft: true, columns: 'id, status, approved_at' },
+    )
+    if (!result.ok) {
+      if (result.dbError) return { ok: false, code: 'UNKNOWN_ERROR', error: result.dbError }
+      // Every problem across every employee, as v1 answers it.
+      if (result.verdict) {
+        return {
+          ok: false,
+          code: 'SALARY_RUN_APPROVE_VALIDATION_FAILED',
+          details: {
+            issues: [...result.verdict.blocking, ...result.verdict.bankDetails],
+            warnings: result.verdict.warnings,
+          },
+          remediation: APPROVAL_ISSUES_FIX,
+        }
+      }
+      return { ok: false, code: result.code, details: result.details }
+    }
+
+    if (dryRun) {
+      const warnings = [...result.data.warnings]
+      if (confirm_payment_date_passed === true && paymentDatePassedRefusal(payout, false)) {
+        warnings.push(
+          `Utbetalningsdagen ${run.payment_date} har redan kommit: lönekörningen godkänns med den dagen, eftersom lönen redan har betalats ut.`,
+        )
+      }
+      return {
+        ok: true,
+        dryRun: true,
+        preview: {
+          salary_run_id,
+          period: `${run.period_year}-${String(run.period_month).padStart(2, '0')}`,
+          payment_date: run.payment_date,
+          employee_count: rows.length,
+          total_net: payout.total_net,
+          would_advance_status_from: run.status,
+          would_advance_status_to: 'approved',
+          ...(warnings.length > 0 ? { warnings } : {}),
+          note: 'Approves the run for payment. Nothing is booked or paid: the net pay is paid through the bank or with a payment file, and the run is booked on payday.',
+        },
+      }
+    }
+
+    const approved = result.data.run as { approved_at: string }
+    return {
+      ok: true,
+      data: { salary_run_id, status: 'approved' as const, approved_at: approved.approved_at, warnings: result.data.warnings },
+    }
   },
 })
 
