@@ -26,6 +26,8 @@ export const GET = withRouteContext(
       windowFrom: dateFrom,
       windowTo: dateTo,
       withStatus: searchParams.get('with_status') !== 'false',
+      includeManual: searchParams.get('include_manual') !== 'false',
+      includeArchived: searchParams.get('include_archived') === 'true',
     })
     return NextResponse.json({ data: { accounts } })
   },

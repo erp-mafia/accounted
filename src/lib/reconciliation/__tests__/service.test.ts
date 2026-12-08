@@ -12,7 +12,9 @@ vi.mock('../bank-reconciliation', () => ({
 }))
 const listManualMock = vi.fn()
 const manualStatusMock = vi.fn()
+const booksMock = vi.fn(async (..._args: unknown[]): Promise<unknown> => null)
 vi.mock('../manual-reconciliation', () => ({
+  loadBalanceSheetSnapshot: (...args: unknown[]) => booksMock(...args),
   listManualAccounts: (...args: unknown[]) => listManualMock(...args),
   getManualReconciliationStatus: (...args: unknown[]) => manualStatusMock(...args),
 }))
@@ -282,8 +284,18 @@ describe('listReconciliationAccounts', () => {
       skattekonto: { saldo_skatteverket: 265, fetched_at: '2026-10-04T18:20:00.000Z' },
     })
 
+    booksMock.mockResolvedValueOnce({
+      period: { id: 'fp', name: '2026', period_start: '2026-01-01', period_end: '2026-12-31' }, as_of: '2026-10-04',
+      rows: new Map([
+        ['1930', { account_number: '1930', account_name: 'Bank', opening_balance: 0, movement: 0, closing_balance: 36000 }],
+        ['1630', { account_number: '1630', account_name: 'Skattekonto', opening_balance: 0, movement: 0, closing_balance: 265 }],
+      ]),
+    })
     const accounts = await listReconciliationAccounts(supabase as never, COMPANY, { today: '2026-10-04', withStatus: false })
     const byKey = Object.fromEntries(accounts.map((a) => [a.account_key, a]))
+    // The booked balance through today beside each: 0 for an account without lines.
+    expect(byKey.skattekonto).toMatchObject({ booked_balance: 265 })
+    expect(byKey[bankAccountKey(ID_C)]).toMatchObject({ booked_balance: 0 })
     // The skattekonto has no cash account; its balance is Skatteverket's saldo.
     expect(byKey.skattekonto).toMatchObject({ balance: 265, balance_at: '2026-10-04T18:20:00.000Z' })
     expect(byKey[bankAccountKey(ID_A)]).toMatchObject({ balance: 36053.97, balance_at: '2026-10-04T06:00:00Z' })
