@@ -12,9 +12,10 @@
  * row, 200 otherwise, the dry-run envelope for `?dry_run=true`, and the
  * structured error envelope for a failure.
  *
- * Stage mode: a write whose operation stages over MCP (`mcp.stage`) also
- * accepts `?stage=true`. It then runs the dry run, stages a pending
- * operation of `mcp.stage.pendingType` exactly as the MCP tool would
+ * Stage mode: a write whose operation stages over MCP (`mcp.stage`), or
+ * stages over v1 alone (`v1Stage`), also accepts `?stage=true`. It then
+ * runs the dry run, stages a pending operation of the binding's
+ * pendingType exactly as the MCP tool would
  * (lib/operations/stage.ts) and answers 202 with that pending operation
  * (pending_operation_id, status pending, task_state working). Nothing is
  * committed until someone approves it: POST /pending-operations/{id}/approve,
@@ -62,7 +63,7 @@ import { toPendingOperationView } from '@/lib/pending-operations/view'
 import { operationBookingReview } from '@/lib/booking-review/operation-gate'
 import { loadActiveBookingReviewRules } from '@/lib/booking-review/rules'
 import { operationPreviewToken, previewStaleFailure } from './preview-token'
-import { planStagedOperation, splitStagedAgentReason, stageOperation } from './stage'
+import { operationStageBinding, planStagedOperation, splitStagedAgentReason, stageOperation } from './stage'
 import type { AnyOperation, OperationContext, OperationOutcome } from './types'
 
 type RouteParams = { params: Promise<Record<string, string>> }
@@ -95,6 +96,7 @@ export function v1OperationHandler(op: AnyOperation) {
   const http = op.http
   if (!http) throw new Error(`operation ${op.id} has no http binding`)
   const isWrite = op.kind === 'write'
+  const stageBinding = operationStageBinding(op)
 
   registerEndpoint({
     operation: op.id,
@@ -112,10 +114,10 @@ export function v1OperationHandler(op: AnyOperation) {
     idempotent: !isWrite || (http.requireIdempotencyKey ?? true),
     reversible: op.reversible,
     dryRunSupported: isWrite,
-    stageSupported: isWrite && op.mcp?.stage !== undefined,
+    stageSupported: stageBinding !== undefined,
     // A type only a person approves, whatever the input: its stage parameter
     // says staging is the only way (needsPersonApproval below refuses the rest).
-    stageRequired: isWrite && op.mcp?.stage !== undefined && WEB_ONLY_APPROVAL_TYPES.has(op.mcp.stage.pendingType),
+    stageRequired: stageBinding !== undefined && WEB_ONLY_APPROVAL_TYPES.has(stageBinding.pendingType),
     previewTokenSupported: isWrite,
     request:
       http.method === 'GET'
@@ -188,7 +190,7 @@ export function v1OperationHandler(op: AnyOperation) {
       if (!ctx.dryRun && needsPersonApproval(op, input)) {
         return v1ErrorResponseFromCode('STAGE_REQUIRED', ctx.log, {
           requestId: ctx.requestId,
-          details: { operation_type: op.mcp?.stage?.pendingType ?? null },
+          details: { operation_type: stageBinding?.pendingType ?? null },
         })
       }
 
@@ -299,7 +301,7 @@ async function v1StageResponse(
 ): Promise<NextResponse> {
   // withApiV1 already refused stage=true here; kept so the handler never
   // commits a request sent to be staged, whatever the registration says.
-  if (op.kind !== 'write' || !op.mcp?.stage) {
+  if (!operationStageBinding(op)) {
     return v1ErrorResponseFromCode('STAGE_NOT_SUPPORTED', ctx.log, { requestId: ctx.requestId })
   }
   const staged = await stageOperation(
@@ -374,7 +376,7 @@ function overUnattendedCeiling(
  * such a write is staged over REST, never committed from a key.
  */
 export function needsPersonApproval(op: AnyOperation, input: Record<string, unknown>): boolean {
-  const pendingType = op.kind === 'write' ? op.mcp?.stage?.pendingType : undefined
+  const pendingType = operationStageBinding(op)?.pendingType
   return pendingType !== undefined && requiresWebApproval(pendingType, input)
 }
 

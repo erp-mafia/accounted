@@ -280,6 +280,18 @@ export interface Operation<I = Record<string, unknown>, O = unknown> {
   http?: OperationHttpBinding
   mcp?: OperationMcpBinding
   /**
+   * `?stage=true` on the v1 door of a write with no MCP binding, because a
+   * hand-written MCP tool already stages its pending type in that tool's own
+   * params shape. `pinParams` turns the input and the dry run's preview into
+   * that shape, and the approval runs the type's own commit, never `run()`:
+   * operationForPendingType does not read this binding. Only the v1 stage
+   * mode reads it (./stage.ts operationStageBinding); a direct write is
+   * priced and reviewed as before.
+   */
+  v1Stage?: NonNullable<OperationMcpBinding['stage']> & {
+    pinParams: NonNullable<NonNullable<OperationMcpBinding['stage']>['pinParams']>
+  }
+  /**
    * Top-level keys of the dry run's preview that its preview token leaves
    * out (./preview-token.ts): a value recomputed on every call that the
    * commit recomputes too (a timestamp defaulting to now), which would

@@ -234,6 +234,7 @@ export interface OperationLike {
   readonly kind: 'read' | 'write'
   readonly scope: ApiKeyScope
   readonly mcp?: { readonly stage?: unknown } | undefined
+  readonly v1Stage?: unknown
 }
 
 /** Operations whose scope's default door is too coarse. Every key names a live operation. */
@@ -374,11 +375,15 @@ export const OPERATION_DOORS: Readonly<Record<string, DoorSpec>> = Object.freeze
   'transactions.detach-document': BOOK_HOUSE,
 })
 
-/** An operation's door: its entry in OPERATION_DOORS, else its scope's default. Its staging comes from its MCP binding. */
+/**
+ * An operation's door: its entry in OPERATION_DOORS, else its scope's
+ * default. Its staging comes from its stage binding, the MCP tool's or the
+ * v1 door's own (lib/operations/stage.ts operationStageBinding).
+ */
 export function operationDoor(op: OperationLike): DoorClass | null {
   const found = OPERATION_DOORS[op.id] ?? scopeDoorSpec(op.scope, op.kind === 'read')
   if (!found) return null
-  return { ...found, stageable: op.kind === 'write' && op.mcp?.stage !== undefined }
+  return { ...found, stageable: op.kind === 'write' && (op.mcp?.stage !== undefined || op.v1Stage !== undefined) }
 }
 
 // ── Hand-written v1 endpoints (withApiV1, no operation behind them) ────

@@ -39,6 +39,14 @@ import type {
 
 export type OperationStageBinding = NonNullable<OperationMcpBinding['stage']>
 
+/**
+ * The binding a write stages under: its MCP tool's, else its v1 door's own
+ * (types.ts v1Stage). Undefined for a read or a write that never stages.
+ */
+export function operationStageBinding(op: AnyOperation): OperationStageBinding | undefined {
+  return op.kind === 'write' ? (op.mcp?.stage ?? op.v1Stage) : undefined
+}
+
 export interface StagePlan {
   pendingType: PendingOperationType
   title: StagedTitle
@@ -127,8 +135,8 @@ export async function stageOperation(
   actor: { type: PendingOperationActorType; id?: string | null; label?: string | null },
   options: { dryRun: boolean; previewToken?: string | null; agentReason?: string | null },
 ): Promise<StageOperationResult> {
-  const stage = op.mcp?.stage
-  if (op.kind !== 'write' || !stage) throw new Error(`operation ${op.id} has no staging binding`)
+  const stage = operationStageBinding(op)
+  if (!stage) throw new Error(`operation ${op.id} has no staging binding`)
 
   const preview = await op.run(ctx, input, { dryRun: true })
   if (!preview.ok) return { ok: false, outcome: preview }

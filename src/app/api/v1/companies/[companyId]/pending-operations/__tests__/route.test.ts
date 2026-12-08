@@ -198,6 +198,62 @@ describe('GET .../pending-operations', () => {
       `created_at.lt.${row(3).created_at},and(created_at.eq.${row(3).created_at},id.lt.${row(3).id})`,
     )
   })
+
+  it('400 for an actor_id that is no uuid and a resolved bound that is no timestamp Postgres accepts', async () => {
+    for (const query of [
+      '?actor_id=key-1',
+      '?resolved_since=2026-12-08',
+      '?resolved_since=2026-02-30T00:00:00Z',
+      '?resolved_before=2026-12-08T00:00:00',
+      '?resolved_before=',
+    ]) {
+      const mock = client({ data: [] })
+      const res = await LIST(get(`${BASE}${query}`), listParams)
+      expect(res.status, query).toBe(400)
+      expect((await res.json()).error.code).toBe('VALIDATION_ERROR')
+      expect(mock.tables()).not.toContain('pending_operations')
+    }
+  })
+
+  it("actor_id lists one stager's operations and keeps the default pending", async () => {
+    const actorId = 'b1f04c2e-7d3a-4e5b-9c6d-0e1f2a3b4c5d'
+    const mock = client({ data: [row(1, { actor_id: actorId })] })
+
+    const res = await LIST(get(`${BASE}?actor_id=${actorId}`), listParams)
+
+    expect(res.status).toBe(200)
+    expect((await res.json()).data[0].actor_id).toBe(actorId)
+    expect(mock.findCalls('pending_operations', 'eq')).toEqual(
+      expect.arrayContaining([['company_id', COMPANY_ID], ['status', 'pending'], ['actor_id', actorId]]),
+    )
+  })
+
+  it('resolved_since with status=committed lists what was approved since then', async () => {
+    const since = '2026-12-08T00:00:00+01:00'
+    const mock = client({ data: [row(1, { status: 'committed', resolved_at: '2026-12-08T08:15:00.000Z' })] })
+
+    const res = await LIST(get(`${BASE}?status=committed&resolved_since=${encodeURIComponent(since)}`), listParams)
+
+    expect(res.status).toBe(200)
+    expect((await res.json()).data[0]).toMatchObject({ status: 'committed', resolved_at: '2026-12-08T08:15:00.000Z' })
+    expect(mock.findCalls('pending_operations', 'eq')).toEqual(expect.arrayContaining([['status', 'committed']]))
+    expect(mock.findCall('pending_operations', 'gte')).toEqual(['resolved_at', since])
+    expect(mock.findCall('pending_operations', 'lt')).toBeUndefined()
+  })
+
+  it('a resolved window without status lists every status, since a pending operation has no resolved_at', async () => {
+    const mock = client({ data: [row(2, { status: 'rejected', resolved_at: '2026-12-07T10:00:00.000Z' })] })
+
+    const res = await LIST(
+      get(`${BASE}?resolved_since=2026-12-07T00:00:00Z&resolved_before=2026-12-08T00:00:00Z`),
+      listParams,
+    )
+
+    expect(res.status).toBe(200)
+    expect(mock.findCalls('pending_operations', 'eq').some(([column]) => column === 'status')).toBe(false)
+    expect(mock.findCall('pending_operations', 'gte')).toEqual(['resolved_at', '2026-12-07T00:00:00Z'])
+    expect(mock.findCall('pending_operations', 'lt')).toEqual(['resolved_at', '2026-12-08T00:00:00Z'])
+  })
 })
 
 describe('GET .../pending-operations/:id', () => {

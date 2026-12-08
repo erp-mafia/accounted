@@ -16,7 +16,7 @@ vi.mock('@/lib/supplier-invoices/credit-target', () => ({ resolveInboxCreditTarg
 
 import { CreateSupplierInvoiceSchema } from '@/lib/api/schemas'
 import { createSupplierInvoiceRegistrationEntry } from '@/lib/bookkeeping/supplier-invoice-entries'
-import { convertInboxItemToSupplierInvoice, stagedConversion } from '../inbox-convert'
+import { convertInboxItemToSupplierInvoice, stagedConversion, stagedConversionParams } from '../inbox-convert'
 
 const staged = (overrides: Record<string, unknown> = {}) => ({
   inbox_item_id: 'item-1',
@@ -97,6 +97,103 @@ describe('stagedConversion', () => {
     ['a rate that is no number', { exchange_rate: 'x' }, /exchange_rate/],
   ])('refuses %s', (_label, overrides, message) => {
     expect(stagedConversion(staged(overrides))).toMatchObject({ ok: false, error: expect.stringMatching(message) })
+  })
+})
+
+describe('stagedConversionParams: the v1 door stages what its dry run priced', () => {
+  // A dry run's preview as convertInboxItemToSupplierInvoice answers it: the
+  // stated VAT spread on the lines, a periodisering, a line's own tags, the
+  // supplier's default tags resolved, the notes cleared.
+  const INPUT = { inbox_item_id: 'item-1', supplier_invoice_number: 'F-7', delivery_date: '2026-05-10', payment_reference: ' 4455667788 ', notes: '', exchange_rate: 11.42 }
+  const PREVIEW = {
+    inbox_item_id: 'item-1',
+    supplier_id: 'supplier-1',
+    supplier_name: 'Leverantören AB',
+    supplier_invoice_number: 'F-7',
+    invoice_date: '2026-05-15',
+    due_date: '2026-06-14',
+    currency: 'EUR',
+    exchange_rate: 11.42,
+    vat_treatment: 'standard_25',
+    reverse_charge: false,
+    reverse_charge_kind: null,
+    subtotal: 1166.66,
+    vat_amount: 226.66,
+    total: 1393.32,
+    notes: null,
+    default_dimensions: { '1': 'KS01' },
+    items: [
+      { sort_order: 0, description: 'Konsult', quantity: 1, unit: 'st', unit_price: 666.66, line_total: 666.66, account_number: '6530', vat_code: 'MP1', vat_rate: 0.25, vat_amount: 166.66, reverse_charge_rate: null, reverse_charge_deduction_share: null, accrual_period_start: null, accrual_period_end: null, accrual_balance_account: null, dimensions: { '6': 'P001' }, apply_slp: false },
+      { sort_order: 1, description: 'Licens', quantity: 2, unit: 'st', unit_price: 250, line_total: 500, account_number: '5420', vat_code: null, vat_rate: 0.12, vat_amount: 60, reverse_charge_rate: null, reverse_charge_deduction_share: null, accrual_period_start: '2026-05-01', accrual_period_end: '2026-10-31', accrual_balance_account: '1790', dimensions: {}, apply_slp: false },
+    ],
+    would_create_registration_journal_entry: true,
+  }
+
+  it('the approval reads back the lines, the header and the total the dry run priced', () => {
+    const result = stagedConversion(stagedConversionParams(INPUT, PREVIEW))
+    if (!result.ok) throw new Error(JSON.stringify(result))
+    expect(result).toMatchObject({ inboxItemId: 'item-1', approvedTotal: 1393.32 })
+    expect(result.body).toMatchObject({
+      supplier_id: 'supplier-1',
+      supplier_invoice_number: 'F-7',
+      invoice_date: '2026-05-15',
+      due_date: '2026-06-14',
+      delivery_date: '2026-05-10',
+      currency: 'EUR',
+      exchange_rate: 11.42,
+      vat_treatment: 'standard_25',
+      reverse_charge: false,
+      payment_reference: '4455667788',
+      // Cleared stays cleared: no channel context is added at approval.
+      notes: '',
+      default_dimensions: { '1': 'KS01' },
+    })
+    expect(result.body.items).toEqual([
+      expect.objectContaining({ description: 'Konsult', quantity: 1, unit_price: 666.66, account_number: '6530', vat_rate: 0.25, vat_amount: 166.66, vat_code: 'MP1', dimensions: { '6': 'P001' } }),
+      expect.objectContaining({
+        description: 'Licens',
+        quantity: 2,
+        unit_price: 250,
+        account_number: '5420',
+        vat_amount: 60,
+        accrual_period_start: '2026-05-01',
+        accrual_period_end: '2026-10-31',
+        accrual_balance_account: '1790',
+      }),
+    ])
+    expect(result.body.items[0]).not.toHaveProperty('accrual_period_start')
+  })
+
+  it('stages no rate the caller did not send: the approval takes Riksbanken\'s for the date, as the direct call does', () => {
+    const params = stagedConversionParams({ inbox_item_id: 'item-1' }, PREVIEW)
+    expect(params).toMatchObject({ currency: 'EUR', exchange_rate: null })
+    const result = stagedConversion(params)
+    expect(result.ok && result.body.exchange_rate).toBeUndefined()
+  })
+
+  it('leaves out what says nothing, as the MCP tool does: no payment reference, delivery date, kind, VAT code or periodisering', () => {
+    const params = stagedConversionParams({ inbox_item_id: 'item-1' }, PREVIEW)
+    for (const key of ['payment_reference', 'delivery_date', 'reverse_charge_kind']) expect(params, key).not.toHaveProperty(key)
+    const [, licens] = params.items as Array<Record<string, unknown>>
+    const konsult = stagedConversionParams({ inbox_item_id: 'item-1' }, { ...PREVIEW, items: [{ ...PREVIEW.items[0], vat_code: null }] }).items as Array<Record<string, unknown>>
+    expect(Object.keys(konsult[0]!).sort()).toEqual(
+      ['account_number', 'apply_slp', 'description', 'dimensions', 'line_total', 'quantity', 'unit', 'unit_price', 'vat_amount', 'vat_rate'],
+    )
+    expect(licens).toMatchObject({ accrual_period_start: '2026-05-01', accrual_balance_account: '1790' })
+  })
+
+  it('a reverse-charge line keeps its rate and its deducted share', () => {
+    const preview = {
+      ...PREVIEW,
+      vat_treatment: 'reverse_charge',
+      reverse_charge: true,
+      reverse_charge_kind: 'eu_services',
+      items: [{ ...PREVIEW.items[0], vat_rate: 0, vat_amount: 0, reverse_charge_rate: 0.25, reverse_charge_deduction_share: 0.5 }],
+    }
+    const result = stagedConversion(stagedConversionParams(INPUT, preview))
+    if (!result.ok) throw new Error(JSON.stringify(result))
+    expect(result.body).toMatchObject({ reverse_charge: true, reverse_charge_kind: 'eu_services' })
+    expect(result.body.items[0]).toMatchObject({ vat_rate: 0, vat_amount: 0, reverse_charge_rate: 0.25, reverse_charge_deduction_share: 0.5 })
   })
 })
 

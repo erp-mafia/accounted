@@ -1,8 +1,9 @@
 /**
  * One inbox item through every door that turns it into a supplier invoice, on
- * real Postgres: the dashboard route, the v1 route on a real API key and the
+ * real Postgres: the dashboard route, the v1 route on a real API key, the
  * approval of a staged conversion
- * (gnubok_create_supplier_invoice_from_inbox). They all run
+ * (gnubok_create_supplier_invoice_from_inbox) and the approval of the v1
+ * route's own staging (?stage=true). They all run
  * convertInboxItemToSupplierInvoice, so the item decides the answer and the
  * door does not: the same notes, the same events, the same refusals. The
  * approval used to be a 640-line copy of its own, which dropped the channel
@@ -85,7 +86,7 @@ vi.mock('@/lib/core/documents/document-service', async (importOriginal) => ({
 }))
 
 const log = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {}, child: () => log } as never
-const DOORS = ['session', 'v1', 'staged'] as const
+const DOORS = ['session', 'v1', 'staged', 'v1-staged'] as const
 type Door = (typeof DOORS)[number]
 
 interface Seed {
@@ -211,7 +212,12 @@ async function approve(s: Seed, operationId: string): Promise<{ ok: boolean; cod
 }
 
 /** One conversion through one door: did it register, and the refusal's code when not. */
-async function convert(s: Seed, door: Door, item: string): Promise<{ ok: boolean; code: string | null; body: unknown }> {
+async function convert(
+  s: Seed,
+  door: Door,
+  item: string,
+  requestBody: Record<string, unknown> = BODY(s),
+): Promise<{ ok: boolean; code: string | null; body: unknown }> {
   if (door === 'staged') {
     const tool = tools.find((candidate) => candidate.name === 'gnubok_create_supplier_invoice_from_inbox')!
     let staged: { operation_id?: string }
@@ -222,7 +228,24 @@ async function convert(s: Seed, door: Door, item: string): Promise<{ ok: boolean
     }
     return approve(s, staged.operation_id!)
   }
-  const body = JSON.stringify(BODY(s))
+  const body = JSON.stringify(requestBody)
+  if (door === 'v1-staged') {
+    // Staged by the API key with the same body, then approved by a person.
+    const staging = await v1Convert(
+      new Request(`http://localhost/api/v1/companies/${s.companyId}/inbox-items/${item}/convert?stage=true`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${s.apiKey}`, 'Content-Type': 'application/json', 'Idempotency-Key': `pg-stage-${Date.now()}-${++idempotency}` },
+        body,
+      }),
+      { params: Promise.resolve({ companyId: s.companyId, id: item }) },
+    )
+    const parsed = (await staging.json()) as { data?: { pending_operation_id?: string; status?: string }; error?: { code?: string } }
+    if (staging.status !== 202) return { ok: false, code: parsed.error?.code ?? null, body: parsed }
+    expect(parsed.data?.status).toBe('pending')
+    // Staging registers nothing.
+    expect(await invoicesOf(s)).toEqual([])
+    return approve(s, parsed.data!.pending_operation_id!)
+  }
   const response = await runWithActor({ type: 'user' }, () =>
     door === 'session'
       ? testRoutes(invoiceInboxExtension)
@@ -285,6 +308,116 @@ describe('every door registers the same invoice', () => {
     expect(link[0]!.journal_entry_id).toBe(invoice!.registration_journal_entry_id)
     const { rows: stamped } = await getPool().query<{ created_supplier_invoice_id: string }>(`SELECT created_supplier_invoice_id::text FROM public.invoice_inbox_items WHERE id = $1`, [item])
     expect(stamped[0]!.created_supplier_invoice_id).toBe(invoice!.id)
+  })
+})
+
+describe('the v1 staging registers what the v1 call registers', () => {
+  // Two 25 % lines whose stated VAT is an öre under the VAT on their summed
+  // base, a 12 % line on a periodisering, a delivery date, a payment
+  // reference and notes cleared: every field the staged lines must carry.
+  const RICH = (s: Seed) => ({
+    supplier_id: s.supplier,
+    supplier_invoice_number: 'F-2002',
+    invoice_date: '2026-03-02',
+    due_date: '2026-04-01',
+    delivery_date: '2026-02-27',
+    payment_reference: '4455667788',
+    notes: '',
+    vat_breakdown: [
+      { vat_rate: 0.25, vat_amount: 166.66 },
+      { vat_rate: 0.12, vat_amount: 60 },
+    ],
+    items: [
+      { description: 'Kundlunch', amount: 333.33, account_number: '6071', vat_rate: 0.25 },
+      { description: 'Kundlunch, dag två', amount: 333.33, account_number: '6071', vat_rate: 0.25 },
+      {
+        description: 'Kontorsmaterial',
+        quantity: 2,
+        unit_price: 250,
+        account_number: '6110',
+        vat_rate: 0.12,
+        accrual_period_start: '2026-03-01',
+        accrual_period_end: '2026-05-31',
+        accrual_balance_account: '1790',
+      },
+    ],
+  })
+
+  async function registered(door: 'v1' | 'v1-staged') {
+    const s = await seed()
+    for (const [number, name, cls, type, normal] of [
+      ['1790', 'Övriga förutbetalda kostnader', 1, 'asset', 'debit'],
+      ['6110', 'Kontorsmateriel', 6, 'expense', 'debit'],
+    ] as const) {
+      await getPool().query(
+        `INSERT INTO public.chart_of_accounts (user_id, company_id, account_number, account_name, account_class, account_type, normal_balance)
+         VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING`,
+        [s.userId, s.companyId, number, name, cls, type, normal],
+      )
+    }
+    const item = await inboxItem(s, await document(s), { channelContext: CHANNEL_CONTEXT })
+    const answer = await convert(s, door, item, RICH(s))
+    expect(answer.ok, JSON.stringify(answer.body)).toBe(true)
+    const { rows: invoices } = await getPool().query(
+      `SELECT supplier_invoice_number, invoice_date::text, due_date::text, delivery_date::text, status, currency, exchange_rate::text,
+              exchange_rate_date::text, subtotal::text, vat_amount::text, total::text, total_sek::text, remaining_amount::text, vat_treatment, reverse_charge,
+              reverse_charge_kind, payment_reference, notes, default_dimensions, registration_journal_entry_id::text
+         FROM public.supplier_invoices WHERE company_id = $1`,
+      [s.companyId],
+    )
+    expect(invoices).toHaveLength(1)
+    const { registration_journal_entry_id: entryId, ...invoice } = invoices[0] as Record<string, unknown>
+    const { rows: items } = await getPool().query(
+      `SELECT i.sort_order, i.description, i.quantity::text, i.unit, i.unit_price::text, i.line_total::text, i.account_number, i.vat_rate::text,
+              i.vat_amount::text, i.reverse_charge_rate::text, i.accrual_period_start::text, i.accrual_period_end::text,
+              i.accrual_balance_account, i.dimensions, i.apply_slp, i.reverse_charge_deduction_share::text
+         FROM public.supplier_invoice_items i JOIN public.supplier_invoices si ON si.id = i.supplier_invoice_id
+        WHERE si.company_id = $1 ORDER BY i.sort_order`,
+      [s.companyId],
+    )
+    const { rows: lines } = await getPool().query(
+      `SELECT account_number, debit_amount::text, credit_amount::text FROM public.journal_entry_lines
+        WHERE journal_entry_id = $1 ORDER BY account_number, debit_amount, credit_amount`,
+      [entryId],
+    )
+    return { invoice, items, lines }
+  }
+
+  it('the same invoice, rows and registration verifikat', { timeout: 60_000 }, async () => {
+    const direct = await registered('v1')
+    const staged = await registered('v1-staged')
+
+    expect(direct.invoice).toMatchObject({ delivery_date: '2026-02-27', payment_reference: '4455667788', notes: null, vat_amount: '226.66' })
+    expect(direct.items).toHaveLength(3)
+    expect(direct.lines.length).toBeGreaterThan(0)
+    expect(staged).toEqual(direct)
+  })
+
+  it("a company rule reads the v1-staged row as it reads the MCP tool's for the same item", { timeout: 60_000 }, async () => {
+    const s = await seed()
+    const viaV1 = await inboxItem(s, await document(s))
+    const viaMcp = await inboxItem(s, await document(s))
+    const staging = await v1Convert(
+      new Request(`http://localhost/api/v1/companies/${s.companyId}/inbox-items/${viaV1}/convert?stage=true`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${s.apiKey}`, 'Content-Type': 'application/json', 'Idempotency-Key': `pg-stage-rule-${++idempotency}` },
+        body: JSON.stringify(BODY(s)),
+      }),
+      { params: Promise.resolve({ companyId: s.companyId, id: viaV1 }) },
+    )
+    expect(staging.status).toBe(202)
+    const tool = tools.find((candidate) => candidate.name === 'gnubok_create_supplier_invoice_from_inbox')!
+    await tool.execute({ inbox_item_id: viaMcp, __keyScopes: [] } as never, s.companyId, s.userId, s.supabase as never, { type: 'api_key' } as never)
+
+    const { rows } = await getPool().query<{ item: string; unfit: string | null }>(
+      `SELECT params->>'inbox_item_id' AS item, public.supplier_invoice_operation_unfit(params, preview_data) AS unfit
+         FROM public.pending_operations WHERE company_id = $1 AND operation_type = 'create_supplier_invoice_from_inbox'`,
+      [s.companyId],
+    )
+    const verdict = Object.fromEntries(rows.map((row) => [row.item, row.unfit]))
+    expect(Object.keys(verdict)).toHaveLength(2)
+    expect(verdict[viaV1]).not.toBe('unsupported_params')
+    expect(verdict[viaV1]).toBe(verdict[viaMcp])
   })
 })
 
