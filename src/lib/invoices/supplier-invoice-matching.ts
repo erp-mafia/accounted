@@ -234,6 +234,21 @@ function compareScored(a: ScoredInvoice, b: ScoredInvoice): number {
 }
 
 /**
+ * Why one supplier invoice reads as this bank row's payment: the strongest
+ * pass it meets (the same reading findSupplierInvoiceMatch gives every open
+ * invoice), or null when it meets none. For saying beside a suggestion, or an
+ * invoice the person picked, what the payment and the invoice share; it
+ * decides nothing. Expects the invoice's `supplier` relation (name, giros).
+ */
+export function supplierInvoiceMatchReading(
+  transaction: Transaction,
+  invoice: SupplierInvoice,
+): SupplierInvoiceMatch['matchMethod'] | null {
+  const txGiros = isOwnGiroSettlement(transaction) ? null : counterpartyGiroDigits(transaction)
+  return scoreInvoice(transaction, invoice, txGiros)?.match.matchMethod ?? null
+}
+
+/**
  * The supplier invoice an expense transaction pays: the strongest match over
  * every open invoice, or null when none matches or the strongest two tie
  * (nothing in the row tells them apart, so which one it paid is the person's

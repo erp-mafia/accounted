@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { findSupplierInvoiceMatch } from '../supplier-invoice-matching'
+import { findSupplierInvoiceMatch, supplierInvoiceMatchReading } from '../supplier-invoice-matching'
 import { makeTransaction, makeSupplierInvoice, makeSupplier } from '@/tests/helpers'
 import type { SupplierInvoice } from '@/types'
 
@@ -557,5 +557,40 @@ describe('findSupplierInvoiceMatch', () => {
 
       expect(findSupplierInvoiceMatch(tx, [eurInvoice()])!.matchMethod).toBe('amount_date')
     })
+  })
+})
+
+describe('supplierInvoiceMatchReading (why one invoice reads as the payment)', () => {
+  // 999-0003 is a valid bankgiro (the shared giro reading checks it).
+  const supplier = makeSupplier({ name: 'Exempelrör AB', bankgiro: '999-0003', plusgiro: null })
+
+  it('names the reference before the amount', () => {
+    const tx = makeTransaction({ amount: -900, reference: '4711' })
+    const inv = makeSupplierInvoice({ status: 'registered', remaining_amount: 1000, payment_reference: '4711', supplier })
+    expect(supplierInvoiceMatchReading(tx, inv)).toBe('payment_reference')
+  })
+
+  it('names the giro the payment went to, then the credit period, then the name', () => {
+    const inv = makeSupplierInvoice({
+      status: 'registered',
+      total: 1000,
+      remaining_amount: 1000,
+      invoice_date: '2026-11-01',
+      due_date: '2026-11-30',
+      supplier,
+    })
+    const toGiro = makeTransaction({ amount: -1000, date: '2026-11-20', counterparty_account: '999-0003' })
+    expect(supplierInvoiceMatchReading(toGiro, inv)).toBe('amount_bankgiro')
+    const inPeriod = makeTransaction({ amount: -1000, date: '2026-11-20', description: 'Betalning' })
+    expect(supplierInvoiceMatchReading(inPeriod, inv)).toBe('amount_date')
+    const byName = makeTransaction({ amount: -998, date: '2027-02-01', description: 'EXEMPELROR' })
+    expect(supplierInvoiceMatchReading(byName, { ...inv, supplier: { ...supplier, name: 'Exempelror' } })).toBe('fuzzy_name')
+  })
+
+  it('is null when nothing ties the payment to the invoice, or the invoice takes no payment', () => {
+    const inv = makeSupplierInvoice({ status: 'registered', remaining_amount: 1000, invoice_date: '2026-11-01', due_date: '2026-11-30', supplier })
+    expect(supplierInvoiceMatchReading(makeTransaction({ amount: -400, date: '2026-11-20' }), inv)).toBeNull()
+    const paid = makeSupplierInvoice({ status: 'paid', remaining_amount: 1000, payment_reference: '4711', supplier })
+    expect(supplierInvoiceMatchReading(makeTransaction({ amount: -1000, reference: '4711' }), paid)).toBeNull()
   })
 })
