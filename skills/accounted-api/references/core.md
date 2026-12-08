@@ -846,7 +846,7 @@ Example response `200`:
     "addon": {
       "monthly_ore": 4900,
       "sends_included_per_month": 10,
-      "send_price_ore": 100
+      "send_price_ore": 200
     },
     "participant": {
       "ok": true,

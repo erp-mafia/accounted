@@ -18,7 +18,7 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { isUsageKind, USAGE_PRICES, type UsageKind } from './kinds'
+import { isUsageKind, type UsageKind } from './kinds'
 
 export interface UsageConsent {
   kind: UsageKind
@@ -63,8 +63,11 @@ export async function readOpenConsentsByCompany(db: SupabaseClient, companyIds: 
   return out
 }
 
-/** Whether an acceptance covers the kind at today's price. */
-export function consentCovers(consent: UsageConsent | undefined, kind: UsageKind): boolean {
-  const price = USAGE_PRICES[kind].unitPriceOre
+/**
+ * Whether an acceptance covers the kind at today's price for the company
+ * (kinds.ts unitPriceOreFor): passed in, since for some kinds it depends on
+ * the company.
+ */
+export function consentCovers(consent: UsageConsent | undefined, kind: UsageKind, price: number | null): boolean {
   return !!consent && price !== null && price > 0 && consent.unit_price_ore >= price
 }

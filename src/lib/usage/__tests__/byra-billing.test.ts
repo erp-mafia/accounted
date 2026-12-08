@@ -26,8 +26,8 @@ beforeEach(() => {
 describe('byraStatementsText', () => {
   it('sums each byrå and lists its clients\' lines under it', () => {
     const text = byraStatementsText(result)
-    // 2 accounts x 20 kr + 2 signings x 10 kr + 2 e-invoices x 1 kr.
-    expect(text).toContain('Byrån AB: 62,00 kr exkl. moms')
+    // 2 accounts x 20 kr + 2 signings x 10 kr + 2 e-invoices x 2 kr.
+    expect(text).toContain('Byrån AB: 64,00 kr exkl. moms')
     expect(text).toContain('Siffran AB: 6,00 kr exkl. moms')
     expect(text).toContain('c1: Kopplade bankkonton, november 2026: 2 st à 20,00 kr = 40,00 kr')
     expect(text).toContain('c3: Utskick till Kivra, november 2026: 2 st à 3,00 kr = 6,00 kr')

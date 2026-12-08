@@ -48,9 +48,23 @@ describe('usageGateRefusal', () => {
     expect(await usageGateRefusal(db(), COMPANY, 'peppol_send', { env: BILLED, period: '2026-11' })).toEqual({
       ok: false,
       code: 'USAGE_LIMIT_REACHED',
-      details: { kind: 'peppol_send', period: '2026-11', used: 10, included: 10, requested: 1, unit_price_ore: 100 },
+      details: { kind: 'peppol_send', period: '2026-11', used: 10, included: 10, requested: 1, unit_price_ore: 200 },
       messageSv:
-        'Månadens 10 e-fakturor via Peppol som ingår är använda. Fler kostar 1,00 kr st. Begär fler under Inställningar, Abonnemang, Användning, så öppnar vi.',
+        'Månadens 10 e-fakturor via Peppol som ingår är använda. Fler kostar 2,00 kr st. Begär fler under Inställningar, Abonnemang, Användning, så öppnar vi.',
+    })
+  })
+
+  it('quotes a send at 1 kr to a company whose Peppol is part of its plan, and at 2 kr where it is the add-on', async () => {
+    countMock.mockResolvedValue(10)
+    const inPlan = { peppol_access: { data: { company_id: COMPANY, status: 'enabled', included_in_plan: true } } }
+    expect(await usageGateRefusal(db([], ACTIVE, inPlan), COMPANY, 'peppol_send', { env: BILLED, period: '2026-11' })).toMatchObject({
+      code: 'USAGE_LIMIT_REACHED',
+      details: { unit_price_ore: 100 },
+      messageSv: expect.stringContaining('Fler kostar 1,00 kr st'),
+    })
+    const addon = { peppol_access: { data: { company_id: COMPANY, status: 'enabled', included_in_plan: false } } }
+    expect(await usageGateRefusal(db([], ACTIVE, addon), COMPANY, 'peppol_send', { env: BILLED, period: '2026-11' })).toMatchObject({
+      details: { unit_price_ore: 200 },
     })
   })
 
@@ -61,10 +75,17 @@ describe('usageGateRefusal', () => {
 
   it('lets it through once the charge is open at today\'s price, and not at a lower one', async () => {
     countMock.mockResolvedValue(25)
-    const accepted = [{ company_id: COMPANY, kind: 'peppol_send', unit_price_ore: 100, included: 10, accepted_by: 'u1', accepted_at: '2026-11-02T08:00:00Z' }]
+    const accepted = [{ company_id: COMPANY, kind: 'peppol_send', unit_price_ore: 200, included: 10, accepted_by: 'u1', accepted_at: '2026-11-02T08:00:00Z' }]
     expect(await usageGateRefusal(db(accepted), COMPANY, 'peppol_send', { env: BILLED })).toBeNull()
-    const cheaper = [{ ...accepted[0], unit_price_ore: 50 }]
+    const cheaper = [{ ...accepted[0], unit_price_ore: 100 }]
     expect(await usageGateRefusal(db(cheaper), COMPANY, 'peppol_send', { env: BILLED })).toMatchObject({ code: 'USAGE_LIMIT_REACHED' })
+  })
+
+  it('keeps a charge opened at 1 kr open for a company whose Peppol is part of its plan', async () => {
+    countMock.mockResolvedValue(25)
+    const accepted = [{ company_id: COMPANY, kind: 'peppol_send', unit_price_ore: 100, included: 10, accepted_by: 'u1', accepted_at: '2026-11-02T08:00:00Z' }]
+    const inPlan = { peppol_access: { data: { company_id: COMPANY, status: 'enabled', included_in_plan: true } } }
+    expect(await usageGateRefusal(db(accepted, ACTIVE, inPlan), COMPANY, 'peppol_send', { env: BILLED })).toBeNull()
   })
 
   it('treats a byrå client covered by its byrå\'s agreement as paid for: it can be opened', async () => {
