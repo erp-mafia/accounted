@@ -9,8 +9,11 @@ import { IntlErrorCode, type IntlError } from 'next-intl'
 const reported = new Set<string>()
 
 export function missingMessageKey(error: Pick<IntlError, 'message'>): string {
-  // "MISSING_MESSAGE: Could not resolve `ns.key` in messages for locale `sv`."
-  return /`([^`]+)`/.exec(error.message)?.[1] ?? error.message.slice(0, 200)
+  // Development: "MISSING_MESSAGE: Could not resolve `ns.key` in messages for locale `sv`."
+  // Production builds drop the sentence but keep the path: "MISSING_MESSAGE: ns.key (sv)".
+  return /`([^`]+)`/.exec(error.message)?.[1]
+    ?? /^MISSING_MESSAGE: (\S+) \([^)]*\)$/.exec(error.message)?.[1]
+    ?? error.message.slice(0, 200)
 }
 
 export function reportIntlError(error: IntlError): void {

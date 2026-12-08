@@ -5,6 +5,12 @@ import { missingMessageKey, reportIntlError, resetReportedMissingMessages } from
 describe('reportIntlError', () => {
   beforeEach(() => resetReportedMissingMessages())
 
+  it('reads the key from a production build message too, so each key is reported on its own', () => {
+    // use-intl's production bundle: new IntlError(MISSING_MESSAGE, `${path} (${locale})`).
+    expect(missingMessageKey({ message: 'MISSING_MESSAGE: journal_status.source_label_x (sv)' })).toBe('journal_status.source_label_x')
+    expect(missingMessageKey({ message: 'MISSING_MESSAGE: common.other_key (en)' })).toBe('common.other_key')
+  })
+
   it('warns and beacons a missing key once, naming the key', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const sendBeacon = vi.fn((_url: string, _body?: BodyInit) => true)
