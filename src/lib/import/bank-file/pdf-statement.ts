@@ -105,17 +105,31 @@ async function pdfLines(buffer: ArrayBuffer): Promise<Cell[][] | null> {
 }
 
 /**
+ * An amount cell of the statement text: the number as read, or the cell's text behind a `?` when it
+ * was no amount, so no later Number() can read "12.000" as 12: the row is reported as unread.
+ */
+export const UNREAD_AMOUNT_PREFIX = '?'
+function statementCell(value: StatementAmount): string {
+  return typeof value === 'number' ? String(value) : `${UNREAD_AMOUNT_PREFIX}${value}`
+}
+
+/**
  * A PDF statement as text for the bank-file formats, or null when the PDF is no statement this
  * reads (the caller then says the file is unreadable).
  */
 export async function pdfStatementToText(buffer: ArrayBuffer): Promise<string | null> {
   const lines = await pdfLines(buffer)
   const bokio = lines ? bokioStatementFromLines(lines) : null
-  if (!bokio) return null
+  return bokio ? bokioStatementText(bokio) : null
+}
+
+/** A read Bokio statement as the marked text the `bokio` format parses. */
+export function bokioStatementText(bokio: NonNullable<ReturnType<typeof bokioStatementFromLines>>): string {
   return [
     BOKIO_STATEMENT_MARKER,
     `Kontonummer;${bokio.account ?? ''}`,
     'Transaktionsdatum;Bokföringsdatum;Text;Belopp;Saldo',
-    ...bokio.rows.map((row) => row.map((cell) => String(cell).replace(/;/g, ',')).join(';')),
+    ...bokio.rows.map(([tx, booked, text, amount, balance]) =>
+      [tx, booked, text, statementCell(amount), statementCell(balance)].map((cell) => cell.replace(/;/g, ',')).join(';')),
   ].join('\n')
 }
