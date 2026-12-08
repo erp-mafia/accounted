@@ -32,6 +32,7 @@ import { CAPABILITY } from '@/lib/entitlements/keys'
 import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { consentCovers, readOpenConsentsByCompany } from '@/lib/usage/consent'
+import { USAGE_PRICES } from '@/lib/usage/kinds'
 import type { PeppolAccessRow } from './peppol-access'
 import { describePeppolParticipantEligibility, describePeppolReceivingEligibility } from './peppol-registration'
 
@@ -138,7 +139,7 @@ export async function peppolAddonOpenCompanyIds(
   if (companyIds.length === 0) return open
   const consents = await readOpenConsentsByCompany(service, [...companyIds])
   for (const [companyId, byKind] of consents) {
-    if (consentCovers(byKind.get('peppol_addon'), 'peppol_addon')) open.add(companyId)
+    if (consentCovers(byKind.get('peppol_addon'), 'peppol_addon', USAGE_PRICES.peppol_addon.unitPriceOre)) open.add(companyId)
   }
   return open
 }

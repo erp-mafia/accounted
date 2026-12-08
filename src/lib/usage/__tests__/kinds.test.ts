@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { BANK_PAYMENTS_INCLUDED_PER_MONTH } from '@/lib/payments/usage'
-import { billedUsageKinds, formatOre, includedThisMonth, isPricedKind, usageLine, USAGE_GATED_KINDS, USAGE_KINDS, USAGE_PRICES } from '../kinds'
+import { billedUsageKinds, formatOre, includedThisMonth, isPricedKind, priceDependsOnCompany, unitPriceOreFor, usageLine, USAGE_GATED_KINDS, USAGE_KINDS, USAGE_PRICES } from '../kinds'
 
 describe('usageLine', () => {
   it('includes as many bank payments as the payments cap does', () => {
@@ -53,6 +53,22 @@ describe('usageLine', () => {
 
   it('never bills an included kind', () => {
     expect(usageLine('billo_send', 40)).toMatchObject({ billable: 0, unit_price_ore: 0, amount_ore: 0 })
+  })
+})
+
+describe('unitPriceOreFor', () => {
+  it('prices a Peppol send at 2 kr where Peppol is the add-on and 1 kr where it is part of the plan', () => {
+    expect(unitPriceOreFor('peppol_send', { peppolInPlan: false })).toBe(200)
+    expect(unitPriceOreFor('peppol_send', { peppolInPlan: true })).toBe(100)
+    expect(usageLine('peppol_send', 12, null, unitPriceOreFor('peppol_send', { peppolInPlan: true }))).toMatchObject({ billable: 2, amount_ore: 200 })
+    expect(usageLine('peppol_send', 12)).toMatchObject({ billable: 2, amount_ore: 400 })
+  })
+
+  it('gives every other kind one price, whatever the company\'s Peppol', () => {
+    for (const kind of USAGE_KINDS.filter((k) => k !== 'peppol_send')) {
+      expect(priceDependsOnCompany(kind)).toBe(false)
+      expect(unitPriceOreFor(kind, { peppolInPlan: true })).toBe(USAGE_PRICES[kind].unitPriceOre)
+    }
   })
 })
 

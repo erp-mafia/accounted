@@ -211,7 +211,7 @@ export async function readBankPaymentsMonth(supabase: SupabaseClient, companyId:
   const payer = billed ? await readCompanyPayerState(supabase, companyId) : null
   const offered = !!payer?.payer
   const starting = billed && !offered && payer?.subscriptionStarting === true
-  const accepted = offered && consentCovers((await readOpenConsents(supabase, companyId)).get('bank_payment'), 'bank_payment')
+  const accepted = offered && consentCovers((await readOpenConsents(supabase, companyId)).get('bank_payment'), 'bank_payment', USAGE_PRICES.bank_payment.unitPriceOre)
   return {
     period: month,
     sent,

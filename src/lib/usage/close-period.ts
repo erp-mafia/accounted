@@ -33,13 +33,14 @@
 
 import type Stripe from 'stripe'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { peppolIncludedInPlan, type PeppolAccessRow } from '@/lib/invoices/peppol-access'
 import type { Logger } from '@/lib/logger'
 import { swedishMonthName } from '@/lib/payments/allowance'
 import { allowanceOf, currentUsagePeriod, isUsagePeriod, usagePeriodBounds } from '@/lib/payments/usage'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { consentCovers, readOpenConsentsByCompany, type UsageConsent } from './consent'
 import { countUsageByCompany } from './counters'
-import { formatOre, includedThisMonth, USAGE_INVOICE_LABELS, USAGE_KINDS, USAGE_PRICES, usageLine, type UsageKind, type UsageLine } from './kinds'
+import { formatOre, includedThisMonth, unitPriceOreFor, USAGE_INVOICE_LABELS, USAGE_KINDS, USAGE_PRICES, usageLine, type UsageKind, type UsageLine } from './kinds'
 import { readAgreementCovered, readByraAgreements, subscriptionPays, subscriptionStarting } from './paying'
 
 export type StatementStatus = 'preview' | 'billing' | 'billed' | 'failed' | 'manual'
@@ -81,6 +82,8 @@ interface CompanyContext {
   customerId: string | null
   plan: string | null
   bankPaymentsIncluded: number
+  /** The company's Peppol is part of its plan, for its price (unitPriceOreFor). */
+  peppolInPlan: boolean
   consents: Map<UsageKind, UsageConsent>
   /** The byrå whose agreement covers the company, when one does. */
   byra: { teamId: string; teamName: string } | null
@@ -117,7 +120,7 @@ async function readStatements(service: SupabaseClient, period: string): Promise<
 type SubscriptionRow = { company_id: string; status: string | null; stripe_customer_id: string | null; stripe_subscription_id: string | null; plan: string | null }
 
 async function loadCompanyContexts(service: SupabaseClient, companyIds: string[]): Promise<Map<string, CompanyContext>> {
-  const [settings, subscriptions, allowances, consents, byras, agreements] = await Promise.all([
+  const [settings, subscriptions, allowances, consents, byras, agreements, peppolRows] = await Promise.all([
     readByCompanies<{ company_id: string; is_sandbox: boolean | null }>(service, 'company_settings', 'company_id, is_sandbox', companyIds),
     readByCompanies<SubscriptionRow>(
       service,
@@ -135,10 +138,13 @@ async function loadCompanyContexts(service: SupabaseClient, companyIds: string[]
     readOpenConsentsByCompany(service, companyIds),
     readByraAgreements(service, companyIds),
     readAgreementCovered(service, companyIds),
+    // `*` like readPeppolInPlan: a row read before included_in_plan exists is part of the plan.
+    readByCompanies<Pick<PeppolAccessRow, 'company_id' | 'included_in_plan'>>(service, 'peppol_access', '*', companyIds),
   ])
   const sandbox = new Map(settings.map((r) => [r.company_id, r.is_sandbox === true]))
   const subscription = new Map(subscriptions.map((r) => [r.company_id, r]))
   const allowance = new Map(allowances.map((r) => [r.company_id, r]))
+  const peppolInPlan = new Set(peppolRows.filter((r) => peppolIncludedInPlan(r)).map((r) => r.company_id))
   return new Map(
     companyIds.map((id) => {
       const sub = subscription.get(id)
@@ -151,6 +157,7 @@ async function loadCompanyContexts(service: SupabaseClient, companyIds: string[]
           customerId: sub?.stripe_customer_id ?? null,
           plan: sub?.plan ?? null,
           bankPaymentsIncluded: allowanceOf(allowance.get(id) ?? null).included,
+          peppolInPlan: peppolInPlan.has(id),
           consents: consents.get(id) ?? new Map(),
           byra: byras.get(id) ?? null,
           agreement: agreements.has(id),
@@ -334,7 +341,7 @@ export async function closeUsagePeriod(service: SupabaseClient, period: string, 
         : before.has(kind)
           ? includedThisMonth(kind, before.get(kind)?.get(companyId) ?? 0)
           : null
-      return usageLine(kind, counts.get(kind)?.get(companyId) ?? 0, included)
+      return usageLine(kind, counts.get(kind)?.get(companyId) ?? 0, included, unitPriceOreFor(kind, { peppolInPlan: context.peppolInPlan }))
     }).filter((line) => line.used > 0)
     result.companies += 1
 
@@ -369,7 +376,7 @@ export async function closeUsagePeriod(service: SupabaseClient, period: string, 
     const toBill: UsageLine[] = []
     const previews: Array<ReturnType<typeof statementRow>> = []
     for (const line of open) {
-      const reason = previewReason(line, deps.billed, consentCovers(context.consents.get(line.kind), line.kind), paying)
+      const reason = previewReason(line, deps.billed, consentCovers(context.consents.get(line.kind), line.kind, line.unit_price_ore), paying)
       if (reason) previews.push(statementRow(companyId, period, line, 'preview', { reason }))
       else toBill.push(line)
     }

@@ -132,6 +132,8 @@ describe('closeUsagePeriod', () => {
     const { service, upserts } = fakeService({
       company_subscriptions: [monthly],
       usage_consents: [consent('bank_payment', 200), consent('peppol_send', 100)],
+      // Peppol part of the plan: its sends keep 1 kr.
+      peppol_access: [{ company_id: 'c1', status: 'enabled', included_in_plan: true }],
     })
     const s = fakeStripe()
 
@@ -159,6 +161,26 @@ describe('closeUsagePeriod', () => {
       expect.objectContaining({ kind: 'bank_payment', stripe_invoice_item_id: 'ii_1', stripe_invoice_id: null }),
       expect.objectContaining({ kind: 'peppol_send', stripe_invoice_item_id: 'ii_2', stripe_invoice_id: null }),
     ])
+  })
+
+  it('bills a send above what is included at 2 kr where Peppol is the add-on, and needs a new acceptance from one opened at 1 kr', async () => {
+    counts({ peppol_send: { c1: 12 } })
+    const addon = [{ company_id: 'c1', status: 'enabled', included_in_plan: false }]
+    const opened = fakeService({ company_subscriptions: [monthly], usage_consents: [consent('peppol_send', 200)], peppol_access: addon })
+    const s = fakeStripe()
+
+    const result = await closeUsagePeriod(opened.service, PERIOD, { stripe: s.stripe, billed: BILLED, log })
+
+    expect(result.billed).toEqual([{ companyId: 'c1', amountOre: 400, invoiceId: null }])
+    expect(s.invoiceItemsCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ amount: 400, description: 'Skickade e-fakturor via Peppol, september 2026: 2 st à 2,00 kr' }),
+      { idempotencyKey: 'usage-item:c1:2026-09:peppol_send' },
+    )
+
+    counts({ peppol_send: { c1: 12 } })
+    const old = fakeService({ company_subscriptions: [monthly], usage_consents: [consent('peppol_send', 100)], peppol_access: addon })
+    await closeUsagePeriod(old.service, PERIOD, { stripe: fakeStripe().stripe, billed: BILLED, log })
+    expect(old.upserts).toEqual([expect.objectContaining({ kind: 'peppol_send', status: 'preview', reason: 'no_consent', unit_price_ore: 200 })])
   })
 
   it("gives a yearly plan's lines an invoice for the subscription every month, charged at once", async () => {
@@ -315,7 +337,7 @@ describe('closeUsagePeriod', () => {
     counts({ bank_payment: { c1: 14 }, peppol_send: { c1: 12 } })
     const { service, upserts } = fakeService({
       company_subscriptions: [monthly],
-      usage_consents: [consent('bank_payment', 200), consent('peppol_send', 100)],
+      usage_consents: [consent('bank_payment', 200), consent('peppol_send', 200)],
     })
     const s = fakeStripe()
     s.invoiceItemsCreate.mockImplementationOnce(async () => ({ id: 'ii_1' })).mockRejectedValueOnce(new Error('rate_limited'))
@@ -447,6 +469,7 @@ describe('previousUsagePeriod', () => {
 
 describe('invoiceLineDescription', () => {
   it('names the kind, the month, the count and the unit price', () => {
-    expect(invoiceLineDescription(usageLine('peppol_send', 25), '2026-12')).toBe('Skickade e-fakturor via Peppol, december 2026: 15 st à 1,00 kr')
+    expect(invoiceLineDescription(usageLine('peppol_send', 25), '2026-12')).toBe('Skickade e-fakturor via Peppol, december 2026: 15 st à 2,00 kr')
+    expect(invoiceLineDescription(usageLine('peppol_send', 25, null, 100), '2026-12')).toBe('Skickade e-fakturor via Peppol, december 2026: 15 st à 1,00 kr')
   })
 })

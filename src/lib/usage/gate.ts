@@ -23,6 +23,7 @@ import { consentCovers, readOpenConsents } from './consent'
 import { countCompanyUsage } from './counters'
 import { billedUsageKinds, formatOre, USAGE_GAUGE_KINDS, USAGE_INVOICE_LABELS, USAGE_PRICES, USAGE_UNITS_SV, type UsageKind } from './kinds'
 import { readCompanyPayerState } from './paying'
+import { companyUnitPriceOre } from './peppol-addon'
 
 type Refusal = Extract<OperationOutcome<never>, { ok: false }>
 
@@ -39,7 +40,7 @@ export interface UsageLimitDetails {
 }
 
 /**
- * "Månadens 10 skickade e-fakturor som ingår är använda. Fler kostar 1,00 kr
+ * "Månadens 10 skickade e-fakturor som ingår är använda. Fler kostar 2,00 kr
  * st", for a kind included once "De 3 signeringar som ingår är använda. Fler
  * kostar 10,00 kr st", for live bank accounts "De 2 kopplade bankkonton som
  * ingår är använda. Fler kostar 20,00 kr st i månaden", for a kind with
@@ -101,7 +102,8 @@ export async function usageGateRefusal(
       ? (await countCompanyUsage(service, companyId, kind, period, { before: true })) + (await countCompanyUsage(service, companyId, kind, period))
       : await countCompanyUsage(service, companyId, kind, period))
   if (used + requested <= included) return null
-  const details: UsageLimitDetails = { kind, period, used, included, requested, unit_price_ore: price.unitPriceOre ?? 0 }
+  const unitPrice = await companyUnitPriceOre(service, companyId, kind)
+  const details: UsageLimitDetails = { kind, period, used, included, requested, unit_price_ore: unitPrice ?? 0 }
   const payer = await readCompanyPayerState(service, companyId)
   if (!payer.payer && payer.subscriptionStarting) {
     return { ok: false, code: 'USAGE_SUBSCRIPTION_STARTING', details: { ...details }, messageSv: usageSubscriptionStartingMessage(details) }
@@ -109,7 +111,7 @@ export async function usageGateRefusal(
   if (!payer.payer) {
     return { ok: false, code: 'USAGE_SUBSCRIPTION_REQUIRED', details: { ...details }, messageSv: usageSubscriptionRequiredMessage(details) }
   }
-  if (consentCovers((await readOpenConsents(service, companyId)).get(kind), kind)) return null
+  if (consentCovers((await readOpenConsents(service, companyId)).get(kind), kind, unitPrice)) return null
   return { ok: false, code: 'USAGE_LIMIT_REACHED', details: { ...details }, messageSv: usageLimitReachedMessage(details) }
 }
 
