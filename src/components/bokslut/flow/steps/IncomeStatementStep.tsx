@@ -6,7 +6,7 @@ import type { StatementRow } from '@/lib/bokslut/arsredovisning/types'
 import { formatCurrency } from '@/lib/utils'
 import { useAnnualReportFlow } from '../flow-context'
 import { FlowFigures, FlowFooter, FlowStepHead, FlowStepIssues, FlowStepQuestions, type FlowFigure } from '../parts'
-import { StatementTable } from '../StatementTable'
+import { StatementAccountsTable } from '../StatementAccounts'
 
 const PERCENT = new Intl.NumberFormat('sv-SE', {
   style: 'percent',
@@ -51,7 +51,7 @@ export function IncomeStatementStep() {
       {figures.length > 0 ? <FlowFigures figures={figures} /> : null}
       <FlowStepIssues issues={issues.income_statement.deviations} />
       <FlowStepQuestions step="income_statement" issues={issues.income_statement.questions} />
-      <StatementTable rows={rows} currentYear={year} previousYear={previousYear} />
+      <StatementAccountsTable list="income_statement" rows={rows} currentYear={year} previousYear={previousYear} />
       <FlowFooter step="income_statement" note={t('income_statement.footer_note')} />
     </div>
   )
