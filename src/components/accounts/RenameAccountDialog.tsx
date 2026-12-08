@@ -56,8 +56,9 @@ export default function RenameAccountDialog({ account, onClose, onRenamed }: {
     }
   }
 
+  // No dismissal while a save runs: its completion closes this dialog, never a later one.
   return (
-    <Dialog open={account !== null} onOpenChange={(open) => { if (!open) onClose() }}>
+    <Dialog open={account !== null} onOpenChange={(open) => { if (!open && !saving) onClose() }}>
       <DialogContent size="confirm">
         <DialogHeader>
           <DialogTitle>{t('rename_title')}</DialogTitle>
