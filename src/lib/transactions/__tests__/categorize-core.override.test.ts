@@ -58,7 +58,9 @@ vi.mock('@/lib/api/v1/check-period-lock', () => ({
   checkPeriodLock: vi.fn().mockResolvedValue({ locked: false }),
 }))
 
-import { categorizeMatchedTransaction } from '../categorize-core'
+import { categorizeMatchedTransaction, categorizeTransaction } from '../categorize-core'
+import { saveUserMappingRule } from '@/lib/bookkeeping/mapping-engine'
+import { upsertCounterpartyTemplate } from '@/lib/bookkeeping/counterparty-templates'
 
 const TX_ID = '00000000-0000-4000-8000-0000000000cc'
 
@@ -407,5 +409,60 @@ describe('categorizeMatchedTransaction: accountOverride', () => {
         { table: 'transactions', method: 'is', args: ['journal_entry_id', null] },
       ]),
     )
+  })
+})
+
+describe('categorizeTransaction: an unattended booking', () => {
+  // A manual payment's debit booked on the counter account a person chose on
+  // the order (lib/payments/orders/manual-booking.ts): nobody chose the
+  // kontering for this counterparty's next row.
+  async function book(unattended: boolean) {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: txRow({ merchant_name: 'ANNA ANDERSSON' }) })
+    enqueue({ data: [] }) // the gate: no posted verifikat booked from the row (#203)
+    enqueue({ data: settingsRow })
+    enqueue({ data: [] }) // resolveSettlementAccount: no enabled cash accounts -> 1930
+    enqueue({ data: { account_number: '2393', account_class: 2, is_active: true } })
+    enqueue({ data: [{ id: 'fp-1' }] })
+    enqueue({ data: [{ id: TX_ID }] })
+    const outcome = await categorizeTransaction(
+      supabase as never,
+      'user-1',
+      'company-1',
+      TX_ID,
+      { is_business: true, category: 'expense_other', account_override: '2393', notes: 'Betalning till Anna Andersson: Lån' },
+      {
+        onBooked: 'refuse',
+        invoiceMatchIntercept: false,
+        ...(unattended ? { unattended: { basis: 'system_derived' as const, evidence: { rule_id: 'payment_order_manual_counter_account' } } } : {}),
+      },
+    )
+    return { outcome, findCalls }
+  }
+
+  it('stamps the system as the link, records no decision and learns no rule or template', async () => {
+    const { outcome, findCalls } = await book(true)
+    expect(outcome.ok).toBe(true)
+    expect(findCalls('transactions', 'update')).toContainEqual([
+      expect.objectContaining({
+        journal_entry_id: 'je-override-1',
+        link_basis: 'system_derived',
+        link_evidence: { rule_id: 'payment_order_manual_counter_account' },
+      }),
+    ])
+    const mappingArg = mockCreateJE.mock.calls[0][4] as { debit_account: string; credit_account: string }
+    expect([mappingArg.debit_account, mappingArg.credit_account]).toEqual(['2393', '1930'])
+    expect(vi.mocked(recordDecisions)).not.toHaveBeenCalled()
+    expect(vi.mocked(saveUserMappingRule)).not.toHaveBeenCalled()
+    expect(vi.mocked(upsertCounterpartyTemplate)).not.toHaveBeenCalled()
+  })
+
+  it('learns as before when a person books the same row', async () => {
+    const { outcome, findCalls } = await book(false)
+    expect(outcome.ok).toBe(true)
+    expect(findCalls('transactions', 'update')).toContainEqual([expect.objectContaining({ link_basis: 'user_created' })])
+    expect(vi.mocked(recordDecisions)).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(saveUserMappingRule)).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(upsertCounterpartyTemplate)).toHaveBeenCalledTimes(1)
   })
 })

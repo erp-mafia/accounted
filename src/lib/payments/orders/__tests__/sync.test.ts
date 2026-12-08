@@ -23,6 +23,9 @@ vi.mock('@/lib/core/documents/supplier-invoice-underlag', () => ({ anchorSupplie
 vi.mock('@/lib/invoices/clear-settled-invoice-suggestions', () => ({ clearSettledInvoiceSuggestions: vi.fn() }))
 const mockStoredBatchSigner = vi.fn()
 vi.mock('@/lib/auth/resource-psu', () => ({ storedBatchSigner: (...args: unknown[]) => mockStoredBatchSigner(...args) }))
+// A manual payment's debit is booked once linked (manual-booking.test.ts covers the booking itself).
+const mockBookManual = vi.hoisted(() => vi.fn())
+vi.mock('../manual-booking', () => ({ bookManualOrderDebit: mockBookManual }))
 const NO_SIGNER = { psuId: null, ipAddress: null }
 
 import {
@@ -882,7 +885,39 @@ describe('syncPaymentOrderStatuses: the link sweep for orders without an invoice
         expect.objectContaining({ event_type: 'matched', from_status: 'awaiting_signature', to_status: 'executed', provider_status: 'RCVD' }),
       )
       expect(mockCreateJournalEntry).not.toHaveBeenCalled()
+      expect(mockBookManual).not.toHaveBeenCalled()
       expect(db.findCalls('transactions', 'update')).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('books the debit of a manual payment against its counter account once it links it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-10-30T08:00:00Z'))
+    try {
+      seedRcvd()
+      const manual = rcvdTaxOrder({ purpose: 'manual', payee_source: 'manual', reference_type: 'message', reference: 'Amortering', counter_account: '2393' })
+      db.setTable('payment_orders', [
+        { data: [manual] },
+        { data: [{ id: RCVD_TAX.orderId }] },
+        { data: [] },
+        { data: [manual] },
+        { data: manual },
+        { data: [] },
+        { data: [{ id: RCVD_TAX.orderId }] },
+      ])
+      db.setTable('transactions', [{ data: [rcvdTaxDebit({ journal_entry_id: null })] }, { data: rcvdTaxDebit({ journal_entry_id: null }) }])
+      mockBookManual.mockResolvedValueOnce({ ok: true, journalEntryId: 'je-1' })
+
+      const result = await run()
+
+      expect(result).toMatchObject({ linkedByDebit: 1, errors: 0 })
+      expect(mockBookManual).toHaveBeenCalledWith(db.supabase, {
+        order: expect.objectContaining({ id: RCVD_TAX.orderId, purpose: 'manual' }),
+        transaction: expect.objectContaining({ id: RCVD_TAX.transactionId }),
+        log,
+      })
     } finally {
       vi.useRealTimers()
     }

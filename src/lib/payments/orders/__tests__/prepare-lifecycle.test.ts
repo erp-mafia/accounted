@@ -515,6 +515,26 @@ describe('approvePaymentOrders', () => {
     expect(db.findCalls('payment_orders', 'update')).toHaveLength(0)
   })
 
+  it('confirms the new account of a payment without an invoice by its own id, never by an invoice id', async () => {
+    db.setTable('payment_orders', { data: [{ id: 'm1', status: 'draft', payee_check: 'new', supplier_invoice_id: null, purpose: 'manual' }] })
+    for (const confirmation of [{}, { confirmedPayeeInvoiceIds: ['m1'] }, { confirmedPayeeOrderIds: ['other'] }]) {
+      expect(await approvePaymentOrders(ctx, { orderIds: ['m1'], ...confirmation })).toMatchObject({
+        ok: false,
+        code: 'PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED',
+        details: { orders: [{ id: 'm1', supplier_invoice_id: null, payee_check: 'new' }] },
+      })
+    }
+    expect(db.findCalls('payment_orders', 'update')).toHaveLength(0)
+
+    db.setTable('payment_orders', [
+      { data: [{ id: 'm1', status: 'draft', payee_check: 'new', supplier_invoice_id: null, purpose: 'manual' }] },
+      { data: [{ id: 'm1' }] },
+    ])
+    expect(await approvePaymentOrders(ctx, { orderIds: ['m1'], confirmedPayeeOrderIds: ['m1'] })).toMatchObject({ ok: true, data: { approved: ['m1'] } })
+    const [events] = db.findCall('payment_order_events', 'insert') as [Array<Record<string, unknown>>]
+    expect(events[0]).toMatchObject({ event_type: 'approved', detail: { confirmed_payee: 'new' } })
+  })
+
   it('approves drafts with a compare-and-set and records which account was confirmed', async () => {
     db.setTable('payment_orders', [{ data: [{ id: 'o1', status: 'draft', payee_check: 'changed', supplier_invoice_id: 'a' }] }, { data: [{ id: 'o1' }] }])
     const result = await approvePaymentOrders(ctx, { orderIds: ['o1'], confirmedPayeeInvoiceIds: ['a'] })

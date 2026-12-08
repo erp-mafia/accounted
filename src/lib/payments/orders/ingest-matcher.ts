@@ -14,8 +14,11 @@
  * The debit of an order without an invoice (skattekonto, salary) only links
  * the order (findLinkableOrderForDebit, linkOrderToDebit): the row is booked
  * the way it always is, so the pass answers 'none' and the matchers after it
- * and the mapping rule still run on it. A link from a bank-feed debit that
- * fails here is made by the status sync's sweep.
+ * and the mapping rule still run on it. A manual payment's debit is booked
+ * against the account the person chose for it (manual-booking.ts), and the
+ * pass answers 'explained' when it was; a refused booking answers 'none'. A
+ * link from a bank-feed debit that fails here is made by the status sync's
+ * sweep.
  *
  * The batch's client may be a person's session (a poll, a file import),
  * which may only read payment orders: the booking runs on it, and for a
@@ -27,6 +30,7 @@ import type { IngestBatch, IngestMatcher } from '@/lib/transactions/ingest-match
 import type { RawTransaction, Transaction } from '@/types'
 import { findLinkableOrderForDebit, findOrderForDebit, type OrderDebit } from './debit-match'
 import { linkOrderToDebit, loadOpenPaymentOrders, PAYMENT_ORDER_MATCH_METHOD, settleOrderWithDebit } from './auto-settle'
+import { bookManualOrderDebit } from './manual-booking'
 import type { PaymentOrderRow } from './types'
 
 /**
@@ -49,15 +53,20 @@ export function debitForOrderMatch(stored: Transaction, raw: RawTransaction): Or
   }
 }
 
-/** Link the order without an invoice this debit pays, if one; never books and never explains the row. */
+/**
+ * Link the order without an invoice this debit pays, if one. Books only a
+ * manual payment's debit, against the account the person chose for it
+ * (bookManualOrderDebit), and answers whether the row was booked: only then
+ * is it explained.
+ */
 async function linkOrderWithoutInvoice(
   batch: IngestBatch,
   open: readonly PaymentOrderRow[],
   tx: Transaction,
   debit: OrderDebit,
-): Promise<void> {
+): Promise<boolean> {
   const link = findLinkableOrderForDebit(debit, open)
-  if (!link) return
+  if (!link) return false
   // One debit per order per batch.
   batch.claims.add('payment_order', link.order.id)
   const linked = await linkOrderToDebit(batch.supabase, { order: link.order, transaction: tx, basis: link.basis, log: batch.log })
@@ -67,6 +76,9 @@ async function linkOrderWithoutInvoice(
     basis: link.basis,
     ...(linked.ok ? {} : { reason: linked.reason }),
   })
+  if (!linked.ok || link.order.purpose !== 'manual') return false
+  const booked = await bookManualOrderDebit(batch.supabase, { order: link.order, transaction: tx, log: batch.log })
+  return booked.ok
 }
 
 interface PaymentOrderIngestState {
@@ -90,8 +102,7 @@ export const paymentOrderIngestMatcher: IngestMatcher<PaymentOrderIngestState> =
     const debit = debitForOrderMatch(tx, raw)
     const match = findOrderForDebit(debit, open)
     if (!match) {
-      await linkOrderWithoutInvoice(batch, open, tx, debit)
-      return 'none'
+      return (await linkOrderWithoutInvoice(batch, open, tx, debit)) ? 'explained' : 'none'
     }
     const invoiceId = match.order.supplier_invoice_id
     if (!invoiceId || batch.claims.has('supplier_invoice', invoiceId)) return 'none'

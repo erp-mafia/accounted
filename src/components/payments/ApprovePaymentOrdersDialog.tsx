@@ -20,6 +20,11 @@ interface ApprovePaymentOrdersDialogProps {
   onRequestSignature?: (orders: PaymentOrder[]) => void
 }
 
+/** What a confirmation names: the invoice an account was stated on, or the order itself when no invoice is behind it. */
+function confirmKey(order: Pick<PaymentOrder, 'id' | 'supplier_invoice_id'>): string {
+  return order.supplier_invoice_id ? `invoice:${order.supplier_invoice_id}` : `order:${order.id}`
+}
+
 /**
  * Godkänn: attest drafts before anyone signs them (convention 10, confirm up
  * front). An order to an account that is new for the supplier or differs from
@@ -40,26 +45,31 @@ export function ApprovePaymentOrdersDialog({ orders, onOpenChange, onApproved, o
 
   const toConfirm = useMemo(() => orders.filter((o) => o.payee_check === 'new' || o.payee_check === 'changed'), [orders])
   const total = useMemo(() => orders.reduce((sum, o) => sum + Number(o.amount), 0), [orders])
-  const allConfirmed = toConfirm.every((o) => o.supplier_invoice_id && confirmed.has(o.supplier_invoice_id))
+  const allConfirmed = toConfirm.every((o) => confirmed.has(confirmKey(o)))
 
   /** A new or changed account, confirmed where it is shown: the account appears once. */
   function confirmPayee(order: PaymentOrder) {
-    const invoiceId = order.supplier_invoice_id as string
+    const key = confirmKey(order)
+    // A manual payment has no supplier: the sentence names the payee it goes to.
+    const text =
+      order.payee_source === 'manual'
+        ? t('confirm_new_manual_payee', { payee: payeeLabel(order), name: order.payee_name })
+        : t(order.payee_check === 'changed' ? 'confirm_changed_payee' : 'confirm_new_payee', { payee: payeeLabel(order) })
     return (
       <label className="flex items-start gap-2 text-[13px]">
         <Checkbox
           className="mt-0.5 border-foreground"
-          checked={confirmed.has(invoiceId)}
+          checked={confirmed.has(key)}
           onCheckedChange={(v) =>
             setConfirmed((prev) => {
               const next = new Set(prev)
-              if (v === true) next.add(invoiceId)
-              else next.delete(invoiceId)
+              if (v === true) next.add(key)
+              else next.delete(key)
               return next
             })
           }
         />
-        <span>{t(order.payee_check === 'changed' ? 'confirm_changed_payee' : 'confirm_new_payee', { payee: payeeLabel(order) })}</span>
+        <span>{text}</span>
       </label>
     )
   }
@@ -68,7 +78,13 @@ export function ApprovePaymentOrdersDialog({ orders, onOpenChange, onApproved, o
     setThen(next)
     setBusy(true)
     try {
-      const { approved } = await approvePaymentOrders({ orderIds: orders.map((o) => o.id), confirmedPayeeInvoiceIds: [...confirmed] })
+      // An invoice's account is confirmed by its invoice, a payment without one by its own id.
+      const confirmedOrders = toConfirm.filter((o) => confirmed.has(confirmKey(o)))
+      const { approved } = await approvePaymentOrders({
+        orderIds: orders.map((o) => o.id),
+        confirmedPayeeInvoiceIds: confirmedOrders.flatMap((o) => (o.supplier_invoice_id ? [o.supplier_invoice_id] : [])),
+        confirmedPayeeOrderIds: confirmedOrders.flatMap((o) => (o.supplier_invoice_id ? [] : [o.id])),
+      })
       onApproved()
       onOpenChange(false)
       if (next === 'request') onRequestSignature?.(orders.filter((o) => approved.includes(o.id)).map((o) => ({ ...o, status: 'approved' as const })))
@@ -100,6 +116,9 @@ export function ApprovePaymentOrdersDialog({ orders, onOpenChange, onApproved, o
         {payments.length === 1 ? (
           <>
             <PaymentBesideDocument payment={payments[0]} />
+            {orders[0]?.counter_account && (
+              <p className="text-xs text-muted-foreground">{t('manual_booked_against', { account: orders[0].counter_account })}</p>
+            )}
             {toConfirm.length > 0 && confirmPayee(toConfirm[0])}
           </>
         ) : (
@@ -123,6 +142,7 @@ export function ApprovePaymentOrdersDialog({ orders, onOpenChange, onApproved, o
                   ) : (
                     <DocumentCheckLine payment={payments[index]} lead={payeeLabel(o)} skipMissing />
                   )}
+                  {o.counter_account && <p className="text-xs text-muted-foreground">{t('manual_booked_against', { account: o.counter_account })}</p>}
                 </li>
               )
             })}

@@ -92,11 +92,17 @@ export interface PaymentOrder {
   payee_account: string | null
   payee_iban: string | null
   payee_name: string
-  /** skatteverket: a payment in to the skattekonto; employee: one employee's net pay on a salary run (neither has a supplier invoice). */
-  payee_source: 'invoice' | 'supplier' | 'skatteverket' | 'employee'
+  /**
+   * skatteverket: a payment in to the skattekonto; employee: one employee's net
+   * pay on a salary run; manual: a payment a person entered by hand under
+   * Betalningar (none of them has a supplier invoice).
+   */
+  payee_source: 'invoice' | 'supplier' | 'skatteverket' | 'employee' | 'manual'
   payee_check: PayeeCheck
   reference_type: 'ocr' | 'message'
   reference: string
+  /** A manual payment: the account its debit is booked against. Absent on other payments and from servers before it. */
+  counter_account?: string | null
   end_to_end_id: string
   provider: string | null
   provider_status: string | null
@@ -642,10 +648,51 @@ export function prepareSalaryBankPayment(input: SalaryBankPaymentInput): Promise
   })
 }
 
-export function approvePaymentOrders(input: { orderIds: string[]; confirmedPayeeInvoiceIds: string[] }): Promise<{ approved: string[] }> {
+export function approvePaymentOrders(input: {
+  orderIds: string[]
+  confirmedPayeeInvoiceIds: string[]
+  /** Orders without an invoice (a manual payment) whose new account the person confirmed. */
+  confirmedPayeeOrderIds?: string[]
+}): Promise<{ approved: string[] }> {
   return send<{ approved: string[] }>('/api/payments/orders/approve', {
     method: 'POST',
-    body: JSON.stringify({ order_ids: input.orderIds, confirmed_payee_invoice_ids: input.confirmedPayeeInvoiceIds }),
+    body: JSON.stringify({
+      order_ids: input.orderIds,
+      confirmed_payee_invoice_ids: input.confirmedPayeeInvoiceIds,
+      ...(input.confirmedPayeeOrderIds?.length ? { confirmed_payee_order_ids: input.confirmedPayeeOrderIds } : {}),
+    }),
+  })
+}
+
+/** A payment a person enters by hand under Betalningar (POST /api/payments/orders/manual). */
+export interface ManualPaymentInput {
+  cashAccountId: string
+  amount: number
+  executionDate: string | null
+  payee: { type: 'bankgiro' | 'plusgiro' | 'bank_account'; number?: string; clearing?: string; account?: string; name: string }
+  message: string
+  counterAccount: string
+  /** One per opened form: a second send of the same form returns the same draft. */
+  idempotencyKey: string
+}
+
+export interface PreparedManualPayment {
+  order: PaymentOrder
+  warnings: Array<{ code: 'date_moved'; from: string; to: string }>
+}
+
+export function prepareManualPayment(input: ManualPaymentInput): Promise<PreparedManualPayment> {
+  return send<PreparedManualPayment>('/api/payments/orders/manual', {
+    method: 'POST',
+    body: JSON.stringify({
+      cash_account_id: input.cashAccountId,
+      amount: input.amount,
+      execution_date: input.executionDate,
+      payee: input.payee,
+      message: input.message,
+      counter_account: input.counterAccount,
+      idempotency_key: input.idempotencyKey,
+    }),
   })
 }
 

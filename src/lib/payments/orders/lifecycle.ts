@@ -187,7 +187,9 @@ async function loadOrders(ctx: OperationContext, orderIds: string[]): Promise<Pa
  * Attest drafts. An order to an account no person has confirmed for the
  * supplier ('new') or that differs from the supplier card ('changed') needs
  * that invoice named in confirmedPayeeInvoiceIds: one confirmation per
- * invoice, never one flag for a whole selection.
+ * invoice, never one flag for a whole selection. An order without an invoice
+ * to a new account (a manual payment) is confirmed by its own id in
+ * confirmedPayeeOrderIds.
  */
 /**
  * The banking day an order gets for the date it carries: never earlier than
@@ -203,6 +205,8 @@ export async function approvePaymentOrders(
   input: {
     orderIds: string[]
     confirmedPayeeInvoiceIds?: string[]
+    /** Orders without an invoice (a manual payment) whose new payee account a person confirmed. */
+    confirmedPayeeOrderIds?: string[]
     today?: string
     /** Whose approval in the caller's own system this relays (approval-note.ts); kept in each order's history. */
     approvalNote?: string
@@ -217,8 +221,11 @@ export async function approvePaymentOrders(
     return { ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS', details: { orders: notDraft.map((o) => ({ id: o.id, status: o.status })) } }
   }
   const confirmed = new Set(input.confirmedPayeeInvoiceIds ?? [])
+  const confirmedOrders = new Set(input.confirmedPayeeOrderIds ?? [])
   const needsConfirmation = orders.filter((o) => o.payee_check === 'changed' || o.payee_check === 'new')
-  const unconfirmed = needsConfirmation.filter((o) => !o.supplier_invoice_id || !confirmed.has(o.supplier_invoice_id))
+  const unconfirmed = needsConfirmation.filter((o) =>
+    o.supplier_invoice_id ? !confirmed.has(o.supplier_invoice_id) : !confirmedOrders.has(o.id),
+  )
   if (unconfirmed.length > 0) {
     return {
       ok: false,
