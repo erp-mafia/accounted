@@ -132,6 +132,10 @@
       "schedule": "30 */2 * * *"
     },
     {
+      "path": "/api/extensions/bolagsverket/arelle-validator/cron",
+      "schedule": "8-59/15 * * * *"
+    },
+    {
       "path": "/api/webhooks/dispatch/cron",
       "schedule": "* * * * *"
     },

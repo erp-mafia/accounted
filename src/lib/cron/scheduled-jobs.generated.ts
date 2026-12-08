@@ -45,6 +45,7 @@ export const SCHEDULED_JOBS: readonly ScheduledJob[] = [
   { path: '/api/extensions/skatteverket/skattekonto/sync/cron', schedule: '0 * * * *', maxDurationSeconds: 120 },
   { path: '/api/extensions/skatteverket/agi/kvittenser/cron', schedule: '*/15 * * * *', maxDurationSeconds: 60 },
   { path: '/api/extensions/skatteverket/vat/kvittenser/cron', schedule: '30 */2 * * *', maxDurationSeconds: 60 },
+  { path: '/api/extensions/bolagsverket/arelle-validator/cron', schedule: '8-59/15 * * * *', maxDurationSeconds: 300 },
   { path: '/api/webhooks/dispatch/cron', schedule: '* * * * *', maxDurationSeconds: 300 },
   { path: '/api/extensions/whatsapp-inbox/sweep/cron', schedule: '* * * * *', maxDurationSeconds: 300 },
   { path: '/api/extensions/whatsapp-inbox/retention/cron', schedule: '15 4 * * *', maxDurationSeconds: 300 },

@@ -78,7 +78,8 @@ function environmentCeiling(): BolagsverketEnvironment {
   return isBolagsverketEnvironment(raw) ? raw : 'test'
 }
 
-function filingReleaseEnabled(): boolean {
+/** Whether connected filing is released on this installation; also gates the validator alarm (arelle-validator/cron). */
+export function filingReleaseEnabled(): boolean {
   return process.env.BOLAGSVERKET_FILING_ENABLED === 'true'
 }
 
