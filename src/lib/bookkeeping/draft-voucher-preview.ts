@@ -26,3 +26,25 @@ export async function fetchDraftVoucherPreview(entry: DraftForPreview): Promise<
   const { data } = await res.json()
   return data?.next != null ? `${data.series}${data.next}` : null
 }
+
+/**
+ * Opens a preview for one confirm at a time: each call clears the shown
+ * preview and asks for the draft's, and only the answer to the latest call
+ * is shown. Without that, a draft's preview that lands after the user
+ * cancelled and opened another draft (or changed this draft's series)
+ * would name the wrong verifikat.
+ */
+export function draftVoucherPreviewer(show: (voucher: string | null) => void): (entry: DraftForPreview) => void {
+  let latest = 0
+  return (entry) => {
+    const request = ++latest
+    show(null)
+    fetchDraftVoucherPreview(entry)
+      .then((voucher) => {
+        if (request === latest && voucher) show(voucher)
+      })
+      .catch(() => {
+        // Safe to ignore: without a preview the confirm shows its generic text, and posting is unaffected.
+      })
+  }
+}

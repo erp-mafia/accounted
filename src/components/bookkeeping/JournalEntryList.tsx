@@ -113,7 +113,7 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import { ContextPicker } from '@/components/common/ContextPicker'
 import { UnderlagHoverPreview } from '@/components/documents/UnderlagHoverPreview'
 import { refreshVoucherSeriesLine } from '@/components/bookkeeping/use-voucher-series-line'
-import { fetchDraftVoucherPreview } from '@/lib/bookkeeping/draft-voucher-preview'
+import { draftVoucherPreviewer } from '@/lib/bookkeeping/draft-voucher-preview'
 import { useAttribution } from '@/lib/attribution/use-attribution'
 import {
   VOUCHER_WHO_FILTERS,
@@ -886,14 +886,10 @@ export default function JournalEntryList({
   // Open the confirm dialog and fetch the predicted voucher number, in the
   // draft's own period and series. The prediction is indicative (numbers are
   // assigned atomically at commit); the success toast always shows the real one.
+  const [previewDraftVoucher] = useState(() => draftVoucherPreviewer(setCommitVoucherPreview))
   const openCommitConfirm = (entry: JournalEntry) => {
     setCommitTarget(entry)
-    setCommitVoucherPreview(null)
-    fetchDraftVoucherPreview(entry)
-      .then((voucher) => {
-        if (voucher) setCommitVoucherPreview(voucher)
-      })
-      .catch(() => {})
+    previewDraftVoucher(entry)
   }
 
   // The commit meets the booking-time voucher warnings (useCommitDraft).

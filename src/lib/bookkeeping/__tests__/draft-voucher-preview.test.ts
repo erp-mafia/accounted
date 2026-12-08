@@ -18,7 +18,7 @@ vi.mock('@/lib/company/context', () => ({
 }))
 
 import { GET } from '@/app/api/bookkeeping/voucher-sequences/next/route'
-import { draftVoucherPreviewUrl, fetchDraftVoucherPreview } from '../draft-voucher-preview'
+import { draftVoucherPreviewUrl, draftVoucherPreviewer, fetchDraftVoucherPreview } from '../draft-voucher-preview'
 
 // A company whose default series is A, with a draft given series K, dated in
 // the fiscal year after today's: the reported case. Each table answers by the
@@ -102,5 +102,39 @@ describe('fetchDraftVoucherPreview against the next-number route', () => {
 
   it('gives no prediction when the route refuses the query', async () => {
     await expect(fetchDraftVoucherPreview({ fiscal_period_id: DRAFT_PERIOD, voucher_series: 'kk' })).resolves.toBeNull()
+  })
+})
+
+describe('draftVoucherPreviewer', () => {
+  it("shows only the latest confirm's preview when an earlier answer lands late", async () => {
+    // The K draft's answer is held back until after the A draft's confirm opened and answered.
+    let releaseK: () => void = () => {}
+    const kHeld = new Promise<void>((resolve) => {
+      releaseK = resolve
+    })
+    let kAnswered: Promise<unknown> = Promise.resolve()
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (new URL(url, 'http://localhost').searchParams.get('series') !== 'K') return routeFetch(url)
+      const answer = kHeld.then(() => routeFetch(url))
+      kAnswered = answer
+      return answer
+    }))
+    const shown: (string | null)[] = []
+    const preview = draftVoucherPreviewer((voucher) => shown.push(voucher))
+
+    preview(draft)
+    preview({ fiscal_period_id: DRAFT_PERIOD, voucher_series: 'A' })
+    await vi.waitFor(() => expect(shown).toEqual([null, null, 'A4']))
+
+    releaseK()
+    await kAnswered
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(shown).toEqual([null, null, 'A4'])
+  })
+
+  it('shows the preview of a confirm opened alone', async () => {
+    const shown: (string | null)[] = []
+    draftVoucherPreviewer((voucher) => shown.push(voucher))(draft)
+    await vi.waitFor(() => expect(shown).toEqual([null, 'K8']))
   })
 })
