@@ -207,6 +207,28 @@ const widgetsStrict = defineOperation({
   mcp: { name: 'gnubok_create_strict_widget', title: 'Create Strict Widget', stage: { pendingType: 'create_supplier', title: () => stagedTitle('test_create_strict')`Skapa` } },
   run: (...args) => strictRun(...args),
 })
+// Stages over v1 only (v1Stage): a hand-written MCP tool stages the type in
+// its own params shape, so the binding pins that shape and no MCP tool is made.
+const registerRun = vi.fn<(...args: unknown[]) => Promise<OperationOutcome<{ widget_id: string }>>>()
+const widgetsRegister = defineOperation({
+  id: 'widgets.register',
+  kind: 'write',
+  scope: 'suppliers:write',
+  risk: 'medium',
+  reversible: false,
+  docs: DOCS,
+  input: z.object({ name: z.string().min(1) }).strict(),
+  output: z.object({ widget_id: z.string() }),
+  http: { method: 'POST', path: '/api/v1/companies/:companyId/widgets/register' },
+  v1Stage: {
+    pendingType: 'create_supplier_invoice_from_inbox',
+    title: (input) => stagedTitle('test_register')`Registrera ${String(input.name)}`,
+    pinParams: (input, preview) => ({ widget_name: input.name, total: preview.total }),
+    preview: (_input, preview) => ({ total: preview.total, line_count: 1 }),
+  },
+  run: (...args) => registerRun(...args),
+})
+const POST_REGISTER = v1OperationHandler(widgetsRegister)
 const POST_WRITE_OFF = v1OperationHandler(widgetsWriteOff)
 const POST_STRICT = v1OperationHandler(widgetsStrict)
 
@@ -296,6 +318,11 @@ beforeEach(() => {
       : { ok: true, data: { widget_id: 'w-1' }, created: true },
   )
   directRun.mockResolvedValue({ ok: true, data: { widget_id: 'w-2' } })
+  registerRun.mockImplementation(async (_ctx, input, options) =>
+    (options as { dryRun: boolean }).dryRun
+      ? { ok: true, dryRun: true, preview: { name: (input as { name: string }).name, total: 1250, items: [{ line_total: 1000 }] } }
+      : { ok: true, data: { widget_id: 'w-4' }, created: true },
+  )
   for (const run of [lossRun, strictRun]) {
     run.mockImplementation(async (_ctx, input, options) =>
       (options as { dryRun: boolean }).dryRun
@@ -649,5 +676,54 @@ describe('v1 stage required: a write only a person approves is never committed f
     client()
     const res = await POST_STAGED(post('widgets', { name: 'Acme' }), params)
     expect(res.status).toBe(201)
+  })
+})
+
+describe('v1 stage mode through a v1-only binding (v1Stage)', () => {
+  it('?stage=true stages the pinned shape under the binding\'s type, commits nothing and answers 202', async () => {
+    const mock = client()
+
+    const res = await POST_REGISTER(post('widgets/register', { name: 'Acme' }, { query: '?stage=true' }), params)
+
+    expect(res.status).toBe(202)
+    const { data } = await res.json()
+    expect(data).toMatchObject({
+      pending_operation_id: STAGED_ID,
+      operation_type: 'create_supplier_invoice_from_inbox',
+      title: 'Registrera Acme',
+      status: 'pending',
+      preview: { total: 1250, line_count: 1 },
+    })
+    expect(registerRun).toHaveBeenCalledTimes(1)
+    expect(registerRun.mock.calls[0][2]).toEqual({ dryRun: true })
+    const inserts = mock.payloads('pending_operations', 'insert')
+    expect(inserts).toHaveLength(1)
+    expect(inserts[0]).toMatchObject({
+      operation_type: 'create_supplier_invoice_from_inbox',
+      // The hand-written tool's shape, not the operation's input.
+      params: { widget_name: 'Acme', total: 1250 },
+      preview_data: { total: 1250, line_count: 1 },
+      actor_type: 'api_key',
+      actor_id: 'key-flow',
+    })
+  })
+
+  it('without the flag the write commits directly, as before the binding', async () => {
+    const mock = client()
+
+    const res = await POST_REGISTER(post('widgets/register', { name: 'Acme' }), params)
+
+    expect(res.status).toBe(201)
+    expect(registerRun).toHaveBeenCalledTimes(1)
+    expect(registerRun.mock.calls[0][2]).toEqual({ dryRun: false })
+    expect(mock.payloads('pending_operations', 'insert')).toHaveLength(0)
+  })
+
+  it('advertises stage on its endpoint', () => {
+    expect(listEndpoints().find((e) => e.operation === 'widgets.register')?.stageSupported).toBe(true)
+    const spec = generateOpenApiSpec('https://x.test')
+    const register = spec.paths['/api/v1/companies/{companyId}/widgets/register'].post as Record<string, unknown>
+    expect(register['x-stage-supported']).toBe(true)
+    expect((register.parameters as Array<{ name: string }>).map((p) => p.name)).toContain('stage')
   })
 })

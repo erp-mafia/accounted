@@ -295,6 +295,8 @@ export function stagedConversion(params: Record<string, unknown>): StagedConvers
       // before issue #310 carry them, and one books 2500 % VAT downstream.
       vat_rate: noSellerVat || typeof item.vat_rate !== 'number' ? 0 : normalizeVatRateToDecimal(item.vat_rate),
       vat_amount: noSellerVat ? 0 : (finite(item.vat_amount) ?? 0),
+      // Staged by the v1 door only, when its caller sent one (stagedConversionParams).
+      ...(typeof item.vat_code === 'string' && item.vat_code ? { vat_code: item.vat_code } : {}),
       ...(reverseCharge && [0.06, 0.12, 0.25].includes(reverseChargeRate) ? { reverse_charge_rate: reverseChargeRate } : {}),
       ...(reverseCharge && deductionShare !== null && deductionShare >= 0 && deductionShare < 1
         ? { reverse_charge_deduction_share: deductionShare }
@@ -323,6 +325,10 @@ export function stagedConversion(params: Record<string, unknown>): StagedConvers
       supplier_invoice_number: supplierInvoiceNumber,
       invoice_date: invoiceDate,
       due_date: dueDate,
+      // Staged by the v1 door only (stagedConversionParams); the MCP tool sets none.
+      ...(typeof params.delivery_date === 'string' && isIsoDateShaped(params.delivery_date)
+        ? { delivery_date: params.delivery_date }
+        : {}),
       currency: ((params.currency as string) || 'SEK') as ConvertInboxItemInput['currency'],
       exchange_rate: stagedRate === null ? undefined : (stagedRate as number),
       ...(treatment ? { vat_treatment: treatment as ConvertInboxItemInput['vat_treatment'], reverse_charge: reverseCharge } : {}),
@@ -336,6 +342,74 @@ export function stagedConversion(params: Record<string, unknown>): StagedConvers
       default_dimensions: (coerceDimensionsBag(params.default_dimensions) ?? {}) as ConvertInboxItemInput['default_dimensions'],
       items,
     },
+  }
+}
+
+/**
+ * The params the v1 door stages a conversion with (`?stage=true`,
+ * inbox-items.convert-to-supplier-invoice's v1Stage), from its input and its
+ * dry run's preview: the shape gnubok_create_supplier_invoice_from_inbox
+ * stages, which stagedConversion above reads at approval. The lines go in as
+ * the dry run priced them (each with its VAT, its periodisering and its
+ * dimensions), so the approval registers what the approver saw: it applies
+ * no stated period of its own and reads no vat_breakdown, the lines carry
+ * both. The exchange rate is the caller's own, or none: the approval then
+ * takes Riksbanken's rate for the invoice date as the direct call does, with
+ * the day it was observed (exchange_rate_date). A key with nothing to say
+ * (no kind, no periodisering, no VAT code) is left out, as the MCP tool
+ * leaves it out, so a company rule reads the row as it reads that tool's.
+ * Pure.
+ */
+export function stagedConversionParams(
+  input: Record<string, unknown>,
+  preview: Record<string, unknown>,
+): Record<string, unknown> {
+  const items = (Array.isArray(preview.items) ? preview.items : []) as Array<Partial<ComputedSupplierInvoiceItem>>
+  const paymentReference = typeof input.payment_reference === 'string' ? input.payment_reference.trim() : ''
+  return {
+    inbox_item_id: preview.inbox_item_id,
+    supplier_id: preview.supplier_id,
+    // The underlag the registration takes, named as the MCP tool names it:
+    // a company rule holds a row without one (supplier_invoice_operation_unfit).
+    ...(typeof preview.document_id === 'string' && preview.document_id ? { document_id: preview.document_id } : {}),
+    supplier_invoice_number: preview.supplier_invoice_number,
+    invoice_date: preview.invoice_date,
+    due_date: preview.due_date,
+    ...(typeof input.delivery_date === 'string' && input.delivery_date ? { delivery_date: input.delivery_date } : {}),
+    currency: preview.currency,
+    exchange_rate: typeof input.exchange_rate === 'number' ? input.exchange_rate : null,
+    vat_treatment: preview.vat_treatment,
+    ...(preview.reverse_charge_kind ? { reverse_charge_kind: preview.reverse_charge_kind } : {}),
+    ...(paymentReference ? { payment_reference: paymentReference } : {}),
+    // As the dry run resolved them: '' for none, so the approval does not
+    // put back a channel context the caller cleared.
+    notes: typeof preview.notes === 'string' ? preview.notes : '',
+    default_dimensions: preview.default_dimensions ?? {},
+    subtotal: preview.subtotal,
+    vat_amount: preview.vat_amount,
+    total: preview.total,
+    items: items.map((item) => ({
+      description: item.description,
+      quantity: item.quantity,
+      unit: item.unit,
+      unit_price: item.unit_price,
+      line_total: item.line_total,
+      account_number: item.account_number,
+      vat_rate: item.vat_rate,
+      vat_amount: item.vat_amount,
+      ...(item.vat_code ? { vat_code: item.vat_code } : {}),
+      ...(item.reverse_charge_rate != null ? { reverse_charge_rate: item.reverse_charge_rate } : {}),
+      ...(item.reverse_charge_deduction_share != null ? { reverse_charge_deduction_share: item.reverse_charge_deduction_share } : {}),
+      apply_slp: item.apply_slp === true,
+      dimensions: item.dimensions ?? {},
+      ...(item.accrual_period_start || item.accrual_period_end || item.accrual_balance_account
+        ? {
+            accrual_period_start: item.accrual_period_start ?? null,
+            accrual_period_end: item.accrual_period_end ?? null,
+            accrual_balance_account: item.accrual_balance_account ?? null,
+          }
+        : {}),
+    })),
   }
 }
 
