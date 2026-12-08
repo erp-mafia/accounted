@@ -11,6 +11,10 @@
  *     rows older than the requested window were ingested too.
  *   - The summary is stamped on the connection (last_sie_sweep) so the UI can
  *     say "Vi matchade X av Y" and the review surface knows what to granska.
+ *   - First, a fetched account the books keep on another ledger account than
+ *     it got is moved there when that is sure (lib/bank-sync/ledger-from-books.ts);
+ *     the sweep then covers the moved accounts' whole history, since the
+ *     rows earlier syncs stored were swept on the wrong ledger account.
  *
  * Non-critical for the sync: a failure leaves the rows for manual review and
  * counts 0. It is never swept again (the sweep runs only when a sync imports
@@ -23,6 +27,7 @@ import {
   runUnattendedReconciliationSweep,
   toSweepSummary,
 } from '@/lib/reconciliation/unattended-sweep'
+import { ledgerAccountsAfterMoves, moveBankAccountsToBooksLedgers } from './ledger-from-books'
 
 const errorLog = createLogger('bank-sync/post-sync-sweep')
 
@@ -54,19 +59,21 @@ export async function sweepAfterOverlappingSync(
     new Set(input.ledgerAccounts.filter((l): l is string => typeof l === 'string' && l.length > 0)),
   )
   try {
+    const moves = await moveBankAccountsToBooksLedgers(supabase, { companyId, userId, connectionId })
+    const window = moves.length > 0 ? {} : { dateFrom: sweepFrom, dateTo: toDate }
     const sweep = await runUnattendedReconciliationSweep(supabase, companyId, userId, {
-      dateFrom: sweepFrom,
-      dateTo: toDate,
-      ledgerAccounts,
+      ...window,
+      ledgerAccounts: ledgerAccountsAfterMoves(ledgerAccounts, moves),
     })
     const { error: stampError } = await supabase
       .from('bank_connections')
-      .update({ last_sie_sweep: toSweepSummary(sweep, { dateFrom: sweepFrom, dateTo: toDate }) })
+      .update({ last_sie_sweep: toSweepSummary(sweep, window) })
       .eq('id', connectionId)
     if (stampError) errorLog.error('Post-sync reconciliation summary not stamped', { connectionId, companyId, code: stampError.code, message: stampError.message })
     if (sweep.applied > 0 || sweep.skippedBelowThreshold > 0) {
       log.info('Post-sync reconciliation linked imported rows to existing verifikat', {
         connectionId,
+        ledgerMoves: moves.length,
         applied: sweep.applied,
         skippedBelowThreshold: sweep.skippedBelowThreshold,
         accounts: sweep.accounts.map((a) => ({
