@@ -4,11 +4,23 @@ import * as React from 'react'
 import { useTranslations } from 'next-intl'
 import { cn } from '@/lib/utils'
 
+/** The step an arrow key takes through a radio group: next, previous, or none for any other key. */
+function arrowStep(key: string): 1 | -1 | 0 {
+  if (key === 'ArrowRight' || key === 'ArrowDown') return 1
+  if (key === 'ArrowLeft' || key === 'ArrowUp') return -1
+  return 0
+}
+
 /**
  * A choice between a few answers, drawn like the toolbar segmented control
  * (the same track, segment height and raised selection) but announced as a
  * radio group: it records an answer, it does not switch a view. Nothing is
  * selected while the question is unanswered.
+ *
+ * The keyboard follows the WAI-ARIA radio group: the group is one tab stop
+ * (the chosen answer, or the first while unanswered), the arrow keys move
+ * to the next or previous answer and choose it, wrapping at the ends, and
+ * Space chooses the answer in focus.
  */
 export function AnswerChoice<T extends string>({
   value,
@@ -27,6 +39,19 @@ export function AnswerChoice<T extends string>({
   /** Why it cannot be answered (a viewer), as its tooltip. */
   title?: string
 }) {
+  const buttons = React.useRef<(HTMLButtonElement | null)[]>([])
+  // The one answer Tab reaches: the chosen one, or the first while unanswered.
+  const tabStop = Math.max(0, options.findIndex((option) => option.value === value))
+
+  const onKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const step = arrowStep(event.key)
+    if (step === 0 || disabled) return
+    event.preventDefault()
+    const next = (index + step + options.length) % options.length
+    buttons.current[next]?.focus()
+    if (options[next].value !== value) onChange(options[next].value)
+  }
+
   return (
     <div
       role="radiogroup"
@@ -35,15 +60,20 @@ export function AnswerChoice<T extends string>({
       title={title}
       className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-lg bg-secondary/80 p-0.5"
     >
-      {options.map((option) => {
+      {options.map((option, index) => {
         const selected = value === option.value
         return (
           <button
             key={option.value}
+            ref={(node) => {
+              buttons.current[index] = node
+            }}
             type="button"
             role="radio"
             aria-checked={selected}
+            tabIndex={index === tabStop ? 0 : -1}
             disabled={disabled}
+            onKeyDown={(event) => onKeyDown(event, index)}
             onClick={() => {
               if (!selected) onChange(option.value)
             }}
