@@ -654,7 +654,7 @@ describe('the reads of an account that takes no twin rows', () => {
     const savings = await insertCashAccount({
       companyId: b.companyId,
       ledgerAccount: '1931',
-      iban: 'SE7280000810340009783242',
+      iban: 'NO9386011117947',
       source: 'open_payments',
     })
     // Booked by the pointer and by a link, open, ignored, unassigned, in two
