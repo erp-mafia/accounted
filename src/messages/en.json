@@ -16265,6 +16265,168 @@
     "filing_download_version": "Download version {number} for signing (PDF)",
     "filing_preview_draft": "Preview the draft (PDF)"
   },
+  "annualReportFlow": {
+    "title": "Annual report {year}",
+    "title_plain": "Annual report",
+    "rail_label": "Steps of the annual report",
+    "step_of": "Step {n} of {total}",
+    "load_error": "The annual report could not be loaded.",
+    "approved_badge": "Approved",
+    "changed_badge": "Changed since you approved it",
+    "figure_previous": "{year}: {amount}",
+    "not_closed": "The year-end closing for {year} is not booked yet, so the figures may change.",
+    "not_closed_action": "Go to the year-end closing",
+    "steps": {
+      "company": "The company",
+      "income_statement": "Income statement",
+      "balance_sheet": "Balance sheet",
+      "tax": "Tax",
+      "disposition": "Appropriation of profit",
+      "notes": "Notes",
+      "directors_report": "Directors’ report",
+      "signatures": "Signatures",
+      "filing": "File"
+    },
+    "rail_steps": {
+      "company": "The company",
+      "income_statement": "Income statement",
+      "balance_sheet": "Balance sheet",
+      "tax": "Tax",
+      "disposition": "Appropriation of profit",
+      "notes": "Notes",
+      "directors_report": "Directors’ report",
+      "signatures": "Signatures",
+      "filing": "File"
+    },
+    "rail": {
+      "approved": "approved",
+      "done": "done",
+      "changed": "changed",
+      "waiting": "waiting",
+      "questions": "{count, plural, one {# question} other {# questions}}",
+      "deviations": "{count, plural, one {# to review} other {# to review}}"
+    },
+    "status": {
+      "draft": "Draft",
+      "ready_for_signature": "Ready for signature",
+      "signed": "Signed",
+      "filed": "Filed",
+      "registered": "Registered"
+    },
+    "locked": {
+      "ready_for_signature": "Version {n} is locked and ready for signature. A change makes a new version, which is signed again.",
+      "signed": "Version {n} is signed. A change makes a new version, which is signed again.",
+      "filed": "Version {n} is filed with Bolagsverket.",
+      "registered": "Version {n} is registered with Bolagsverket."
+    },
+    "menu": {
+      "label": "More actions",
+      "bokslut": "Open the year-end closing",
+      "download": "Download PDF",
+      "one_page": "Show everything on one page"
+    },
+    "footer": {
+      "preview": "Preview",
+      "approve": "Approve and continue",
+      "continue": "Continue",
+      "approve_failed": "The step could not be approved.",
+      "answer_first": "{count, plural, one {A question in this step has no answer yet.} other {# questions in this step have no answer yet.}}"
+    },
+    "answer": {
+      "yes": "Yes",
+      "no": "No",
+      "unanswered": "Answer the question before you approve the step."
+    },
+    "questions": {
+      "title": "{count, plural, one {One question to answer} other {# questions to answer}}",
+      "answer": "Answer"
+    },
+    "preview": {
+      "download": "Download PDF",
+      "open": "Open the PDF"
+    },
+    "statement": {
+      "post": "Item",
+      "show_all": "Show every item",
+      "show_some": "Show only items with amounts",
+      "all_shown": "All {count} items are shown.",
+      "some_shown": "Showing {shown} of {count} items: those with amounts."
+    },
+    "pending": {
+      "body": "This step is being built. Until then you do it on the page with everything on one page.",
+      "action": "Open that page"
+    },
+    "company": {
+      "section_company": "The company"
+    },
+    "income_statement": {
+      "lead": "The figures come from the year-end closing for {year}. Read them through and approve.",
+      "figure_revenue": "Net sales",
+      "figure_operating": "Operating profit",
+      "figure_result": "Profit for the year",
+      "change_against": "{change} against {year}",
+      "footer_note": "The amounts are the books. Anything wrong is changed in the books or the year-end closing."
+    },
+    "balance_sheet": {
+      "lead": "Assets, equity and liabilities on {date}. Read them through and approve.",
+      "assets": "Assets",
+      "equity_liabilities": "Equity and liabilities",
+      "figure_assets": "Total assets",
+      "figure_equity": "Equity",
+      "figure_solidity": "Equity ratio",
+      "balances": "The balance sheet balances: assets and equity and liabilities are both {amount}."
+    },
+    "tax": {
+      "lead": "The tax was worked out and booked in the year-end closing. The same figures fill in the income tax return, which you file on the Income tax return page.",
+      "figure_booked": "Tax on the profit for the year",
+      "figure_booked_note": "Booked in the year-end closing",
+      "figure_taxable": "Taxable profit",
+      "figure_taxable_note": "The basis of the corporate tax",
+      "figure_deficit": "Tax loss",
+      "figure_deficit_note": "Can be deducted in a later year",
+      "figure_computed": "Corporate tax {rate}",
+      "figure_computed_note": "On the taxable profit",
+      "calculation": "How the tax was worked out",
+      "change_in_bokslut": "To change anything in the tax, do it in the year-end closing.",
+      "open_bokslut": "Open the year-end closing",
+      "open_declaration": "Open the income tax return",
+      "failed": "The tax computation could not be read.",
+      "footer_note": "You file the income tax return for {year} on the Income tax return page.",
+      "rows": {
+        "result": "Profit for the year",
+        "booked_tax": "Tax on the profit for the year",
+        "financial_write_downs": "Write-downs of financial assets",
+        "non_deductible": "Costs that are not deductible",
+        "dividends": "Dividends that are not taxable",
+        "non_taxable": "Income that is not taxable",
+        "schablon": "Standard income on tax allocation reserves",
+        "fund_reversal": "Increase on reversal of a tax allocation reserve",
+        "building_plus": "Adjustment for depreciation of buildings",
+        "building_minus": "Adjustment for depreciation of buildings",
+        "deficit_brought": "Losses from earlier years",
+        "deficit_amount_block": "Restricted losses: amount restriction, composition or bankruptcy",
+        "deficit_group_block": "Restricted losses: group contribution restriction",
+        "surplus": "Taxable profit",
+        "deficit": "Tax loss",
+        "computed_tax": "Corporate tax {rate}"
+      }
+    },
+    "disposition": {
+      "lead": "The board’s proposal to the annual general meeting: how much is paid out and how much stays in the company. Fill in the dividend; the rest is worked out."
+    },
+    "notes": {
+      "lead": "The notes are made from the books and look like this in the annual report. Answer the questions; the rest is done."
+    },
+    "directors_report": {
+      "lead": "The one step where you write yourself. The text is public at Bolagsverket, so keep it short and factual."
+    },
+    "signatures": {
+      "lead": "The board signs with BankID. Whoever signs must be an ordinary board member or the managing director."
+    },
+    "filing": {
+      "lead": "Four things finish the year. We follow Bolagsverket’s handling for you, and you see where it is."
+    }
+  },
   "annualReportHelp": {
     "content_pdf": "The text below appears in the PDF. Click Spara texten to keep your changes between sessions.",
     "k3_title": "Annual report under K3 (BFNAR 2012:1)",
