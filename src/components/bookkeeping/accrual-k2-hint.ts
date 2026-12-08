@@ -26,7 +26,7 @@
  */
 
 import type { AccountingFramework, Company, EntityType } from '@/types'
-import { resolveAccrualAmountSek, type AccrualAmountInput } from '@/lib/bookkeeping/accruals/stated-period'
+import { belowAccrualLimit, resolveAccrualAmountSek, type AccrualAmountInput } from '@/lib/bookkeeping/accruals/stated-period'
 import { simplifiedYearEndRegelverk } from '@/lib/company/entity-type'
 import { accrualMateriality } from '@/lib/bokslut/accruals/materiality'
 
@@ -75,7 +75,7 @@ export function shouldShowK2AccrualHint(input: AccrualAmountInput & { thresholdS
   if (input.thresholdSek === null) return false
   const amountSek = resolveAccrualAmountSek(input)
   if (amountSek === null) return false
-  return amountSek > 0 && amountSek < (input.thresholdSek ?? K2_ACCRUAL_THRESHOLD_SEK)
+  return amountSek > 0 && belowAccrualLimit(amountSek, input.thresholdSek ?? K2_ACCRUAL_THRESHOLD_SEK)
 }
 
 /**

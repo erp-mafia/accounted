@@ -1,9 +1,10 @@
 /**
  * The periodisering an agent door puts on an inbox invoice's lines, by the
  * one rule (lib/bookkeeping/accruals/stated-period.ts): on a line its caller
- * said nothing about, the service period the item's reading states, within
- * the accrual limit of the räkenskapsår the invoice date falls in
- * (accrualLimitForDate); on a line the caller gave a period of its own, that
+ * said nothing about, the service period the item's reading states, when the
+ * invoice is at or above the accrual limit of the räkenskapsår the invoice
+ * date falls in (accrualLimitForDate; measured on the invoice, all its lines
+ * together); on a line the caller gave a period of its own, that
  * period, held to the rules every door holds a periodisering to. Used by
  * gnubok_create_supplier_invoice_from_inbox, which stages the lines (and with
  * it the inbox's own proposals), and by the v1
@@ -60,6 +61,12 @@ export interface StatedPeriodDefaultsInput {
   currency: string | null | undefined
   /** SEK per unit of `currency`, when known. */
   exchangeRate: number | null | undefined
+  /**
+   * The invoice's amount in `currency`: every line of it as it books, the
+   * lines that take no periodisering included (invoiceAmountOfRows). The
+   * limit is measured on it.
+   */
+  invoiceAmount: number
   reverseCharge: boolean
   accountingMethod: 'accrual' | 'cash'
   /** company_settings.entity_type, when the caller read it already. */
@@ -151,6 +158,7 @@ export async function statedPeriodDefaults(
       reverseCharge: false,
       accountingMethod: input.accountingMethod,
       thresholdSek: await accrualLimitForDate(supabase, companyId, input.invoiceDate, input.entityTypeHint),
+      invoiceAmount: input.invoiceAmount,
       invoiceDate: input.invoiceDate,
       currency: input.currency,
       exchangeRate: input.exchangeRate,
@@ -229,9 +237,10 @@ export interface AccrualSuggestion {
 /**
  * The periodisering an item's reading suggests, for an agent reading the item
  * before it converts it: the stated period of two or more months and the
- * limit a line is measured against, or null (no such period, or
- * kontantmetoden). Which lines take it is decided at the conversion, by
- * statedPeriodDefaults. Never throws: null when the company cannot be read.
+ * limit the invoice is measured against, or null (no such period, or
+ * kontantmetoden). Whether the invoice reaches the limit and which lines
+ * take the period is decided at the conversion, by statedPeriodDefaults.
+ * Never throws: null when the company cannot be read.
  */
 export async function accrualSuggestionForReading(
   supabase: SupabaseClient,
@@ -255,9 +264,9 @@ export async function accrualSuggestionForReading(
     months: period.months,
     limit_sek: limit,
     note:
-      `The invoice states the service period ${period.start} to ${period.end}. Converting it spreads each line ` +
-      `${limit === null ? 'above zero' : `at or above ${limit} kr`} over these months (periodisering), unless the supplier ` +
-      'invoice is under reverse charge or the line sends its own periodisering; accrual_period_start: null books a line in full.',
+      `The invoice states the service period ${period.start} to ${period.end}. Converting it spreads each line above zero ` +
+      `over these months (periodisering)${limit === null ? '' : ` when the invoice, its lines together, is ${limit} kr or more`}, unless the ` +
+      'supplier invoice is under reverse charge or the line sends its own periodisering; accrual_period_start: null books a line in full.',
   }
 }
 

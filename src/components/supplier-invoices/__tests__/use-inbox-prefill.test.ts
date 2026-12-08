@@ -7,7 +7,7 @@ import type { SupplierInvoiceLineItem } from '@/lib/supplier-invoices/form-paylo
 import { accountOfReading, rowsStandAsPut } from '@/lib/supplier-invoices/reading-rows'
 import { reverseChargeRateOf } from '@/lib/supplier-invoices/reverse-charge-rate'
 import { totalFirstFill, rowNetFromInvoiceTotals } from '@/lib/supplier-invoices/total-first'
-import { accountAfterInvoiceWords, readingFormRows, readingRowsForNewTreatment, useInboxPrefill, type InboxItemData } from '../use-inbox-prefill'
+import { accountAfterInvoiceWords, ownRowAccrual, readingFormRows, readingRowsForNewTreatment, useInboxPrefill, type InboxItemData } from '../use-inbox-prefill'
 
 vi.mock('next-intl', () => ({ useTranslations: () => (key: string) => key }))
 
@@ -552,6 +552,11 @@ describe('useInboxPrefill', () => {
       const split = put(true)
       expect(split.rows.map((row) => [row.description, row.amount])).toEqual([['Licens', 3600], ['Support', 2400]])
       expect(split).toMatchObject({ split: true, lineCount: 2, filledNet: null })
+      // The limit is measured on the invoice: its two lines carry the periodisering the summed row does.
+      expect(split.rows.map((row) => [row.accrual_period_start, row.accrual_period_end, row.accrual_balance_account])).toEqual([
+        ['2026-11-01', '2027-10-31', '1790'],
+        ['2026-11-01', '2027-10-31', '1790'],
+      ])
     })
 
     it('still stands as put after the supplier\'s default account has landed on the rows', () => {
@@ -585,14 +590,14 @@ describe('useInboxPrefill', () => {
       { description: 'Support', quantity: 1, unitPrice: 3000, lineTotal: 3000, vatRate: 25, accountSuggestion: null },
     ]
 
-    it('opens on the row the lines are summed into, by the limit the lines were held to', () => {
+    it('opens on the row the lines are summed into, by the limit the invoice is held to', () => {
       const replace = vi.fn()
       const apply = captureApply(vi.fn(), { replace, accrualThresholdFor: () => 7000 })
-      // 6 000 kr on one row is under the 7 000 kr limit: nothing opens.
+      // A 6 000 kr invoice is under the 7 000 kr limit: nothing opens.
       apply(item({ invoice: year, totals: { total: 7500, subtotal: 6000, vatAmount: 1500 }, lineItems: lines }))
       expect(replace.mock.calls[0][0]).toEqual([expect.objectContaining({ amount: 6000, accrual_period_start: undefined })])
 
-      // At the 5 000 kr limit the row is over it, though neither line was.
+      // At the 5 000 kr limit the invoice is over it, though neither line is.
       const older = captureApply(vi.fn(), { replace, accrualThresholdFor: () => 5000 })
       older(item({ invoice: year, totals: { total: 7500, subtotal: 6000, vatAmount: 1500 }, lineItems: lines }))
       expect(replace.mock.calls[1][0]).toEqual([
@@ -603,6 +608,21 @@ describe('useInboxPrefill', () => {
           accrual_balance_account: '1790',
         }),
       ])
+    })
+
+    it('holds the invoice to the limit, never a row: rows of two satser open or stay closed together', () => {
+      // 3 000 kr at 25 % and 3 000 kr at 6 %: two rows, a 6 000 kr invoice.
+      const twoRates = {
+        invoice: year,
+        totals: { total: 6930, subtotal: 6000, vatAmount: 930 },
+        lineItems: [lines[0], { ...lines[1], description: 'Tidning', vatRate: 6 }],
+      } as unknown as InvoiceExtractionResult
+      const rowsAt = (limit: number | null) =>
+        readingFormRows(twoRates, { vatRegistered: true, reverseCharge: false }, false, { thresholdFor: () => limit, accountFor: () => '', chart: [] }).rows
+      expect(rowsAt(5000).map((row) => [row.amount, row.accrual_period_start])).toEqual([[3000, '2026-11-01'], [3000, '2026-11-01']])
+      expect(rowsAt(7000).map((row) => [row.amount, row.accrual_period_start])).toEqual([[3000, undefined], [3000, undefined]])
+      // K3 has no limit.
+      expect(rowsAt(null).every((row) => row.accrual_period_start === '2026-11-01')).toBe(true)
     })
 
     it('never lets a date that is not ISO reach the form', () => {
@@ -616,6 +636,59 @@ describe('useInboxPrefill', () => {
       expect(replace.mock.calls[0][0][0].accrual_period_start).toBeUndefined()
       expect(replace.mock.calls[0][0][0].accrual_period_end).toBeUndefined()
     })
+  })
+})
+
+describe('ownRowAccrual: the row the editor makes for an invoice read without lines', () => {
+  const invoice = { invoiceNumber: '1001', invoiceDate: '2026-10-31', dueDate: null, paymentReference: null, currency: 'SEK' }
+  const stated = { ...invoice, servicePeriodStart: '2026-11-01', servicePeriodEnd: '2027-10-31' }
+  // Read without lines: rowsFromReading proposes no rows, the editor keeps its own.
+  const noLines = { invoice: stated, totals: { total: 12500, subtotal: 10000, vatAmount: 2500 }, lineItems: [] } as unknown as InvoiceExtractionResult
+  const ordinary = { vatRegistered: true, reverseCharge: false }
+  const form = { invoiceDate: '2026-10-31', currency: 'SEK', thresholdSek: 7000 }
+
+  it('puts the stated period on the row that is the whole invoice, on the account its cost suggests', () => {
+    expect(ownRowAccrual(noLines, ordinary, { amount: 10000, account: '6310' }, form)).toEqual({
+      accrual_period_start: '2026-11-01',
+      accrual_period_end: '2027-10-31',
+      accrual_balance_account: '1730',
+    })
+    // No account chosen yet: the general 1790.
+    expect(ownRowAccrual(noLines, ordinary, { amount: 10000, account: '' }, form)?.accrual_balance_account).toBe('1790')
+  })
+
+  it('gives none below the limit of the form\'s year, and any amount above zero under K3', () => {
+    expect(ownRowAccrual(noLines, ordinary, { amount: 6999, account: '6310' }, form)).toBeNull()
+    expect(ownRowAccrual(noLines, ordinary, { amount: 6999, account: '6310' }, { ...form, thresholdSek: 5000 })).not.toBeNull()
+    expect(ownRowAccrual(noLines, ordinary, { amount: 400, account: '6310' }, { ...form, thresholdSek: null })).not.toBeNull()
+    expect(ownRowAccrual(noLines, ordinary, { amount: 0, account: '6310' }, { ...form, thresholdSek: null })).toBeNull()
+  })
+
+  it('gives none under reverse charge, without a stated period of two months, or without a reading', () => {
+    expect(ownRowAccrual(noLines, { vatRegistered: true, reverseCharge: true }, { amount: 10000, account: '6310' }, form)).toBeNull()
+    const oneMonth = { ...noLines, invoice: { ...stated, servicePeriodEnd: '2026-11-30' } } as InvoiceExtractionResult
+    expect(ownRowAccrual(oneMonth, ordinary, { amount: 10000, account: '6310' }, form)).toBeNull()
+    const none = { ...noLines, invoice } as unknown as InvoiceExtractionResult
+    expect(ownRowAccrual(none, ordinary, { amount: 10000, account: '6310' }, form)).toBeNull()
+    expect(ownRowAccrual(null, ordinary, { amount: 10000, account: '6310' }, form)).toBeNull()
+  })
+
+  it('gives none where the reading proposes rows of its own: they carry theirs', () => {
+    const withLines = {
+      ...noLines,
+      lineItems: [{ description: 'Licens', quantity: 1, unitPrice: 10000, lineTotal: 10000, vatRate: 25, accountSuggestion: null }],
+    } as unknown as InvoiceExtractionResult
+    expect(ownRowAccrual(withLines, ordinary, { amount: 10000, account: '6310' }, form)).toBeNull()
+  })
+
+  it('measures as the form stands: its invoice date decides the account, its rate the kronor', () => {
+    // The period lies wholly before the form's invoice month: an upplupen kostnad.
+    expect(ownRowAccrual(noLines, ordinary, { amount: 10000, account: '6310' }, { ...form, invoiceDate: '2027-11-05' })?.accrual_balance_account).toBe('2990')
+    const euro = { ...form, currency: 'EUR' }
+    expect(ownRowAccrual(noLines, ordinary, { amount: 500, account: '6310' }, { ...euro, exchangeRate: 11.5 })).toBeNull()
+    expect(ownRowAccrual(noLines, ordinary, { amount: 700, account: '6310' }, { ...euro, exchangeRate: 11.5 })).not.toBeNull()
+    // A rate the form does not have yet (an empty field parses to NaN): a person judges it.
+    expect(ownRowAccrual(noLines, ordinary, { amount: 500, account: '6310' }, { ...euro, exchangeRate: NaN })).not.toBeNull()
   })
 })
 

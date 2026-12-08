@@ -18,35 +18,43 @@
  * months (one month is booked in full: nothing is spread). The invoice is
  * not under omvänd skattskyldighet: its cost line is the momsunderlag and
  * stays on the cost account. The company uses faktureringsmetoden:
- * kontantmetoden books the purchase when it is paid. And the row is positive
- * and, in kronor, at or above the accrual limit of the fiscal year the
- * invoice date falls in (K2 2.4: 5 000 kr, 7 000 kr for a year under BFNAR
- * 2025:2; K1 5 000 kr; K3 none, lib/bokslut/accruals/materiality.ts). Below
- * it a post need not be accrued, and nothing is suggested. A foreign row
- * whose kronor are not known yet is suggested: a person judges it. The
- * balance account is suggestExpenseBalanceAccount's: 17xx (a förutbetald
- * kostnad), or 2990 (2960 for 84xx) when the period lies wholly before the
- * invoice month (an upplupen kostnad).
+ * kontantmetoden books the purchase when it is paid. The invoice is, in
+ * kronor, at or above the accrual limit of the fiscal year the invoice date
+ * falls in (K2 2.4: 5 000 kr, 7 000 kr for a year under BFNAR 2025:2; K1
+ * 5 000 kr; K3 none, lib/bokslut/accruals/materiality.ts). Below it an
+ * invoice need not be accrued, and nothing is suggested. A foreign invoice
+ * whose kronor are not known yet is suggested: a person judges it. Then
+ * every positive row of the invoice gets the period, its öresavrundning
+ * aside (ORE_ROUNDING_ACCOUNT): the rounding of the invoice's total is no
+ * cost of the period, though it counts in the invoice's amount. The balance
+ * account is suggestExpenseBalanceAccount's: 17xx (a förutbetald kostnad),
+ * or 2990 (2960 for 84xx) when the period lies wholly before the invoice
+ * month (an upplupen kostnad).
+ *
+ * The limit is measured on the invoice, never on a row: "Det är beloppet på
+ * varje enskild faktura, avtal eller liknande handling som ska understiga"
+ * it (BFN's kommentar to K2 2.4). The invoice's amount is the sum of its
+ * rows as they book (invoiceAmountOfRows), the figure a registration stores
+ * as the invoice's net and year-end measures
+ * (lib/bokslut/accruals/auto-detect.ts), by the one comparison both read
+ * (belowAccrualLimit). So an invoice whose rows are each below the limit
+ * while their sum reaches it is suggested on every positive row, and one
+ * below the limit as a whole on none, whatever a single row comes to.
  *
  * The limit is the caller's to read: it depends on the framework and the
  * fiscal year, which the ledger does not read (the supplier invoice editor
  * from its own state, the server doors through accrualLimitForDate). It is a
  * simplification a company may use, never an obligation, so what follows
  * from it is a suggestion only.
- *
- * The test is made per row, as the editor has always made it. BFN's
- * kommentar to K2 2.4 makes it on the amount of each faktura or avtal: an
- * invoice whose rows are each below the limit while their sum is above it
- * gets no suggestion here.
  */
 import { isKronorCurrency, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { isSaneDateString } from '@/lib/invariants/iso-date'
-import { roundOre } from '@/lib/money'
+import { ORE_ROUNDING_ACCOUNT, roundOre, sumOre } from '@/lib/money'
 import { suggestExpenseBalanceAccount } from './account-suggestions'
 import { computeInstallments, countCalendarMonths, type InstallmentPlan } from './compute'
 
 export interface AccrualAmountInput {
-  /** Net line amount, expressed in `currency`. */
+  /** A net amount (a line's or an invoice's), expressed in `currency`. */
   amount: number
   /** ISO currency code of `amount`. Missing/empty is treated as SEK. */
   currency?: string | null
@@ -55,7 +63,7 @@ export interface AccrualAmountInput {
 }
 
 /**
- * The line amount in SEK, or null when it cannot be determined.
+ * The amount in SEK, or null when it cannot be determined.
  *
  * Deliberately NOT `resolveSekAmount()` from `@/lib/bookkeeping/currency-utils`:
  * that helper falls back to returning the foreign amount untouched, which is
@@ -69,15 +77,37 @@ export function resolveAccrualAmountSek({ amount, currency, exchangeRate }: Accr
 }
 
 /**
- * Whether a line's periodisering is worth opening on its own (the reading's
- * service period): at or above the ceiling, or of a kronor value not yet
- * known (a foreign line before its rate), which a person then judges. Every
- * line is, without a limit (K3).
+ * Whether an amount in kronor falls below the accrual limit, so that the
+ * invoice it is the amount of need not be accrued (K2 2.4, K1): the one
+ * comparison, read when an invoice is registered (accrualWorthOpening), at
+ * year-end (lib/bokslut/accruals/auto-detect.ts) and by the editors' hint
+ * (components/bookkeeping/accrual-k2-hint.ts). Never without a limit (K3),
+ * and never for kronor that are not known: an amount in another currency is
+ * not held against a limit in kronor.
+ */
+export function belowAccrualLimit(amountSek: number | null, limitSek: number | null): boolean {
+  return limitSek !== null && amountSek !== null && amountSek < limitSek
+}
+
+/**
+ * The amount of an invoice the limit is measured on, in the invoice's
+ * currency: the sum of all its rows as they book (each its net, or its gross
+ * where the seller's VAT is a cost for want of avdragsrätt), the rows that
+ * take no periodisering included. What a registration stores as the
+ * invoice's net (supplier_invoices.subtotal), which year-end measures.
+ */
+export function invoiceAmountOfRows(rowAmounts: readonly number[]): number {
+  return sumOre(rowAmounts)
+}
+
+/**
+ * Whether an invoice's periodisering is worth opening on its own (the
+ * reading's service period): its amount at or above the limit, or of a
+ * kronor value not yet known (a foreign invoice before its rate), which a
+ * person then judges. Every invoice is, without a limit (K3).
  */
 export function accrualWorthOpening(input: AccrualAmountInput & { thresholdSek: number | null }): boolean {
-  if (input.thresholdSek === null) return true
-  const amountSek = resolveAccrualAmountSek(input)
-  return amountSek === null || amountSek >= input.thresholdSek
+  return !belowAccrualLimit(resolveAccrualAmountSek(input), input.thresholdSek)
 }
 
 /** A service period a document states, two or more calendar months long. */
@@ -106,7 +136,7 @@ export function statedServicePeriod(start: unknown, end: unknown): StatedService
   return months >= 2 ? { start, end, months } : null
 }
 
-/** What, besides the row, the rule reads. */
+/** What, besides the row, the rule reads: the invoice the row is on. */
 export interface StatedPeriodTerms {
   /** Omvänd skattskyldighet: the cost line is the momsunderlag and is never accrued. */
   reverseCharge: boolean
@@ -119,8 +149,13 @@ export interface StatedPeriodTerms {
   accountingMethod: 'accrual' | 'cash' | null
   /** The accrual limit for the invoice's fiscal year, in kronor; null without one (K3). */
   thresholdSek: number | null
+  /**
+   * The invoice's amount, in `currency`: all its rows together
+   * (invoiceAmountOfRows). The limit is measured on it, never on the row.
+   */
+  invoiceAmount: number
   invoiceDate: string | null | undefined
-  /** The invoice's currency: the row's amount is in it. */
+  /** The invoice's currency: the row's amount and the invoice's are in it. */
   currency: string | null | undefined
   /** SEK per unit of `currency`, when known. */
   exchangeRate?: number | null
@@ -137,8 +172,10 @@ export interface StatedPeriodAccrual {
  * The periodisering the stated period gives one row (its cost `amount` in the
  * invoice's currency as it books: the net, or the gross where the seller's
  * VAT is a cost for want of avdragsrätt; booked on `account`, '' while none
- * is chosen), or null where the rule gives none: below the limit, or kronor
- * too few to give every month an öre (the schedule could not be made).
+ * is chosen), or null where the rule gives none: an invoice below the limit
+ * (terms.invoiceAmount), a row that is not positive, the invoice's
+ * öresavrundning, or kronor too few to give every month an öre (the
+ * schedule could not be made).
  */
 export function statedPeriodAccrual(
   period: StatedServicePeriod | null,
@@ -147,9 +184,11 @@ export function statedPeriodAccrual(
 ): StatedPeriodAccrual | null {
   if (!period || terms.reverseCharge || terms.accountingMethod === 'cash') return null
   if (!(row.amount > 0)) return null
+  // The rounding of the invoice's total is no cost of the period.
+  if (row.account === ORE_ROUNDING_ACCOUNT) return null
   if (
     !accrualWorthOpening({
-      amount: row.amount,
+      amount: terms.invoiceAmount,
       currency: terms.currency,
       exchangeRate: terms.exchangeRate,
       thresholdSek: terms.thresholdSek,

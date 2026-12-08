@@ -19,12 +19,15 @@ function render(opts: {
   targetAccount?: string
   locale?: 'sv' | 'en'
   onApplyToAll?: ComponentProps<typeof AccrualPeriodControl>['onApplyToAll']
+  amount?: number
+  limitAmount?: number
 }) {
   const locale = opts.locale ?? 'sv'
   return renderToStaticMarkup(createElement(IntlProvider, { locale, messages: locale === 'en' ? en : sv },
     createElement(AccrualPeriodControl, {
       direction: opts.direction ?? 'revenue',
-      amount: 100000,
+      amount: opts.amount ?? 100000,
+      limitAmount: opts.limitAmount,
       currency: 'SEK',
       value: { start: opts.start ?? '2026-09-01', end: opts.end, balanceAccount: opts.account ?? '2970' },
       onChange: vi.fn(),
@@ -112,5 +115,23 @@ describe('AccrualPeriodControl, Använd på alla rader', () => {
   it('says it in English', () => {
     const html = render({ start: '2026-10-01', end: '2026-12-31', onApplyToAll: vi.fn(), locale: 'en' })
     expect(applyButton(html, 'Apply to all lines')).not.toBeNull()
+  })
+})
+
+describe('AccrualPeriodControl, the hint that an amount below the limit need not be deferred', () => {
+  // No company in context and no fiscal year: K2's lower 5 000 kr.
+  const hint = /Belopp under 5\s000 kr behöver normalt inte periodiseras \(K2\)/
+  const supplierLine = { direction: 'expense' as const, account: '1790', targetAccount: '5420', start: '2026-10-01', end: '2026-12-31' }
+
+  it('measures the line where it is all the caller has', () => {
+    expect(render({ ...supplierLine, amount: 3000 })).toMatch(hint)
+    expect(render({ ...supplierLine, amount: 5000 })).not.toMatch(hint)
+  })
+
+  it('measures the invoice where the caller has it: the limit is tested per faktura, never per line', () => {
+    // A 3 000 kr line of an 8 000 kr invoice is not below the limit.
+    expect(render({ ...supplierLine, amount: 3000, limitAmount: 8000 })).not.toMatch(hint)
+    // A line of an invoice that is below it as a whole says so.
+    expect(render({ ...supplierLine, amount: 3000, limitAmount: 4500 })).toMatch(hint)
   })
 })

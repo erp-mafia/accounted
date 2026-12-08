@@ -147,6 +147,7 @@ import { hasSIEFileExtension, SIE_FILE_EXTENSIONS_EN } from '@/lib/import/sie-fi
 import { isSlpPensionAccount } from '@/lib/bookkeeping/slp-lines'
 import { invoiceMonthOnlyAccrualRows } from '@/lib/bookkeeping/accruals/compute'
 import { accrualSuggestionForReading, accrualSummary, statedPeriodDefaults } from '@/lib/operations/stated-period-defaults'
+import { invoiceAmountOfRows } from '@/lib/bookkeeping/accruals/stated-period'
 import { foldSellerVatIntoCost, sellerVatAsCostNote, sellerVatIsCost } from '@/lib/bookkeeping/vat-registration'
 import { supplierInvoiceRoundingItem } from '@/lib/bookkeeping/supplier-invoice-rounding-item'
 import { isWholeKronaRoundingOf } from '@/lib/supplier-invoices/total-first'
@@ -19910,7 +19911,7 @@ export const tools: McpTool[] = [
               },
               accrual_period_start: {
                 type: ['string', 'null'],
-                description: 'Periodisering YYYY-MM-DD with accrual_period_end; null = none. Omitted: the period the underlag states, 2+ months at or above the K2 limit (preview.accruals).',
+                description: 'Periodisering YYYY-MM-DD with accrual_period_end; null = none. Omitted: the period the underlag states, 2+ months on an invoice at or above the K2 limit (preview.accruals).',
               },
               accrual_period_end: { type: ['string', 'null'] },
               dimensions: {
@@ -20865,6 +20866,8 @@ export const tools: McpTool[] = [
         invoiceDate,
         currency,
         exchangeRate,
+        // The limit is measured on the invoice: every line of it, together.
+        invoiceAmount: invoiceAmountOfRows(pricedLineItems.map((line) => line.line_total)),
         reverseCharge,
         accountingMethod,
         lines: pricedLineItems.map((line) => {
@@ -21175,7 +21178,7 @@ export const tools: McpTool[] = [
                       })),
                     }
                   : {}),
-                note: 'Periodisering: each line is registered on its balance account (17xx förutbetald, 29xx upplupen) and booked to its cost account month by month, the kronor of each month in months. source underlag = the service period the invoice states, put on a line at or above the accrual limit of the fiscal year; line_overrides accrual_period_start: null books a line in full. A skipped line stays in the invoice month (months_closed: a month it would book in is closed or locked).',
+                note: 'Periodisering: each line is registered on its balance account (17xx förutbetald, 29xx upplupen) and booked to its cost account month by month, the kronor of each month in months. source underlag = the service period the invoice states, put on each line above zero of an invoice at or above the accrual limit of the fiscal year; line_overrides accrual_period_start: null books a line in full. A skipped line stays in the invoice month (months_closed: a month it would book in is closed or locked).',
               },
             }
           : {}),

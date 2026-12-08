@@ -1,6 +1,6 @@
 export default {
   rule: 'stated-period-accrual',
-  says: 'An invoice that states a service period of two or more calendar months gets its periodisering suggested on each positive row at or above the accrual limit of its fiscal year, never under reverse charge or kontantmetoden, by one rule on every door: the supplier invoice editor, the Inkorg one click and the agent doors.',
+  says: 'An invoice that states a service period of two or more calendar months and is, its rows together, at or above the accrual limit of its fiscal year gets its periodisering suggested on each positive row but its öresavrundning, never under reverse charge or kontantmetoden, by one rule on every door: the supplier invoice editor, the Inkorg one click and the agent doors.',
   home: 'src/lib/bookkeeping/accruals/stated-period.ts: statedServicePeriod, statedPeriodAccrual',
   why: 'The rule lived inside the editor\'s prefill only, so one click booked such an invoice in one month and an agent registered it without the periodisering a person would have been offered.',
   match: [
