@@ -42,17 +42,19 @@ function refusal(code: string, status: number): Response {
 
 let fetchMock: ReturnType<typeof vi.fn>
 let assign: ReturnType<typeof vi.fn>
+let replace: ReturnType<typeof vi.fn>
 let localStorage: ReturnType<typeof memoryStorage>
 
 beforeEach(() => {
   vi.clearAllMocks()
   assign = vi.fn()
+  replace = vi.fn()
   localStorage = memoryStorage()
   fetchMock = vi.fn()
   vi.stubGlobal('fetch', fetchMock)
   vi.stubGlobal('window', {
     localStorage,
-    location: { assign },
+    location: { assign, replace },
   })
   vi.stubGlobal('BroadcastChannel', undefined)
 })
@@ -101,6 +103,17 @@ describe('performCompanySwitch', () => {
     fetchMock.mockResolvedValueOnce(json({ data: { company_id: COMPANY_ID, start_path: '/bookkeeping' } }))
     await performCompanySwitch(COMPANY_ID, { destination: '/settings/company' })
     expect(assign).toHaveBeenCalledWith('/settings/company')
+  })
+
+  it('replaces the history entry instead when asked, so Back skips the page that switched', async () => {
+    fetchMock.mockResolvedValueOnce(json({ data: { company_id: COMPANY_ID, start_path: '/bookkeeping' } }))
+    await performCompanySwitch(COMPANY_ID, { destination: '/invoices', replace: true })
+    expect(replace).toHaveBeenCalledWith('/invoices')
+    expect(assign).not.toHaveBeenCalled()
+
+    fetchMock.mockResolvedValueOnce(json({ data: { company_id: COMPANY_ID, start_path: '/bookkeeping' } }))
+    await performCompanySwitch(COMPANY_ID, { replace: true })
+    expect(replace).toHaveBeenLastCalledWith('/bookkeeping')
   })
 
   it('follows only a known start page: anything else lands on /', async () => {

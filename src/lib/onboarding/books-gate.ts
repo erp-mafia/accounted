@@ -15,6 +15,7 @@
  */
 
 import { flagEnabled } from '@/lib/env/public-flags'
+import { isOpenCompanyPath } from '@/lib/company/open-link'
 
 export const BOOKS_GATE_COOKIE = 'gnubok-books-gate'
 export const BOOKS_GATE_MAX_AGE_SECONDS = 60 * 60 * 24
@@ -96,6 +97,8 @@ export function decideBooksGate(input: {
   if (!input.cookieCompanyId || !input.activeCompanyId) return { action: 'pass' }
   if (input.cookieCompanyId !== input.activeCompanyId) return { action: 'pass' }
   if (PASS_PREFIXES.some((p) => input.pathname.startsWith(p))) return { action: 'pass' }
+  // The link that opens a named company: it must be able to leave this one.
+  if (isOpenCompanyPath(input.pathname)) return { action: 'pass' }
 
   const landing = LANDINGS.find((l) => input.pathname.startsWith(l.prefix))
   if (landing) {

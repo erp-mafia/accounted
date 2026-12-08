@@ -25,6 +25,10 @@ describe('decideBooksGate', () => {
     }
   })
 
+  it('lets the link that opens a named company through, so it can leave the gated one', () => {
+    expect(decideBooksGate({ ...base, pathname: '/oppna/c2', search: '?next=%2Fsalary' })).toEqual({ action: 'pass' })
+  })
+
   it('rewrites the bank OAuth landing page onto the bank station with its query intact', () => {
     expect(
       decideBooksGate({ ...base, pathname: '/settings/banking', search: '?select_accounts=abc&bank=SEB' }),
