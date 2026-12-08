@@ -15,15 +15,16 @@
 --
 -- pg-test: covered-by tests/pg/pending-operations-op-type-audit.pg.test.ts
 
--- pending_operations is written on every staging and approval: fail the
--- migration job instead of queueing writes behind a long transaction.
-SELECT set_config('lock_timeout', '5s', true);
-
 DO $$
 DECLARE
   v_types text[];
   v_new text;
 BEGIN
+  -- pending_operations is written on every staging and approval: fail the
+  -- migration job instead of queueing writes behind a long transaction. Set
+  -- inside the block, so it holds for the DDL below however the runner
+  -- groups the statements of this file.
+  PERFORM set_config('lock_timeout', '5s', true);
   SELECT array_agg(DISTINCT m[1] ORDER BY m[1])
     INTO v_types
     FROM pg_constraint c,

@@ -80,10 +80,10 @@ const ROSTER = [
   employee({ employee_id: 'e2', net_salary: 15000.25, tax_withheld: 4000 }, { first_name: 'Björn', last_name: 'Berg' }),
 ]
 
-/** The reads of a dry run: the op's run, the service's run and roster, the op's roster for the facts. */
+/** The reads before the approval step: the op's run and roster (the net the bank pays), then the service's run and roster. */
 function dryRunReads(run = runRow(), roster: unknown[] = ROSTER) {
   const mock = createQueuedMockSupabase()
-  mock.enqueueMany([{ data: run }, { data: run }, { data: roster }, { data: roster }])
+  mock.enqueueMany([{ data: run }, { data: roster }, { data: run }, { data: roster }])
   return mock
 }
 
@@ -217,9 +217,9 @@ describe("salary-runs.approve: Godkänn's payday question", () => {
   it.each([
     ['today', todayIsoStockholm()],
     ['passed', PASSED],
-  ])('refuses a payment date %s with a typed refusal and the way to move it, and reads nothing more', async (_when, date) => {
-    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
-    enqueue({ data: runRow({ payment_date: date }) })
+  ])('refuses a payment date %s with a typed refusal and the way to move it, before the approval step', async (_when, date) => {
+    const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
+    enqueueMany([{ data: runRow({ payment_date: date }) }, { data: ROSTER }])
     const outcome = await salaryRunsApprove.run(ctx(supabase), { salary_run_id: RUN_ID }, { dryRun: true })
 
     const today = todayIsoStockholm()
@@ -230,12 +230,14 @@ describe("salary-runs.approve: Godkänn's payday question", () => {
       // A run in review goes back to draft first: its date changes only there.
       remediation: expect.objectContaining({ tool: 'gnubok_revert_salary_run', args: { salary_run_id: RUN_ID } }),
     })
-    expect(findCalls('salary_run_employees', 'select')).toEqual([])
+    // The run read once (the approval step never ran), nothing written.
+    expect(findCalls('salary_runs', 'select')).toHaveLength(1)
+    expect(findCalls('salary_runs', 'update')).toEqual([])
   })
 
   it('names the new date for a draft, whose date changes directly', async () => {
-    const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueue({ data: runRow({ status: 'draft', payment_date: PASSED }) })
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([{ data: runRow({ status: 'draft', payment_date: PASSED }) }, { data: ROSTER }])
     const outcome = await salaryRunsApprove.run(ctx(supabase), { salary_run_id: RUN_ID }, { dryRun: true })
     expect(outcome).toMatchObject({
       code: 'SALARY_RUN_PAYMENT_DATE_PASSED_UNCONFIRMED',
@@ -264,6 +266,16 @@ describe("salary-runs.approve: Godkänn's payday question", () => {
     const outcome = await salaryRunsApprove.run(ctx(supabase), { salary_run_id: RUN_ID }, { dryRun: true })
     expect(outcome).toMatchObject({ ok: true, dryRun: true })
   })
+
+  it('judges the payout by the net the bank pays, not a stored total an override left behind', async () => {
+    // A review-step tax override turned a zero net into a payout, and the
+    // stored run total was not refreshed: the pay still leaves the bank.
+    const roster = [employee({ net_salary: 0, tax_withheld: 2000, tax_withheld_override: 0 })]
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([{ data: runRow({ payment_date: PASSED, total_net: 0 }) }, { data: roster }])
+    const outcome = await salaryRunsApprove.run(ctx(supabase), { salary_run_id: RUN_ID }, { dryRun: true })
+    expect(outcome).toMatchObject({ ok: false, code: 'SALARY_RUN_PAYMENT_DATE_PASSED_UNCONFIRMED' })
+  })
 })
 
 describe('salary-runs.approve: the commit', () => {
@@ -271,6 +283,7 @@ describe('salary-runs.approve: the commit', () => {
     const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
     enqueueMany([
       { data: runRow() },
+      { data: ROSTER },
       { data: runRow() },
       { data: ROSTER },
       { data: { id: RUN_ID, status: 'approved', approved_at: '2099-11-20T09:00:00Z' } },
@@ -297,6 +310,7 @@ describe('salary-runs.approve: the commit', () => {
     enqueueMany([
       { data: { id: 'op-1' } }, // CAS claim
       { data: runRow({ status: 'draft' }) },
+      { data: ROSTER },
       { data: runRow({ status: 'draft' }) },
       { data: ROSTER },
       { data: { id: RUN_ID, status: 'approved', approved_at: '2099-11-20T09:00:00Z' } },

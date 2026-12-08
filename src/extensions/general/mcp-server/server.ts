@@ -22774,9 +22774,9 @@ export const tools: McpTool[] = [
         salary_run_id: id,
         status: (result.run as { status?: string }).status ?? 'draft',
         warnings: result.warnings,
-        message: 'Calculation complete. Review the run, then approve it with gnubok_approve_salary_run to pay through the bank before payday (gnubok_prepare_salary_payments), or book it on payday via gnubok_book_salary_run (or in the web UI).',
+        message: 'Calculation complete. Review the run. To pay through the bank before payday, stage gnubok_approve_salary_run and, once that proposal is approved, gnubok_prepare_salary_payments; book the run on payday via gnubok_book_salary_run (or in the web UI).',
         next: {
-          description: 'Review the calculated run; then stage gnubok_approve_salary_run and gnubok_prepare_salary_payments, and booking via gnubok_book_salary_run on payday.',
+          description: 'Review the calculated run; then stage gnubok_approve_salary_run, stage gnubok_prepare_salary_payments once the approval is committed, and book via gnubok_book_salary_run on payday.',
           tool: 'gnubok_get_salary_run',
           args: { salary_run_id: id },
         },

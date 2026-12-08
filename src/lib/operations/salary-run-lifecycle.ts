@@ -20,6 +20,7 @@
 import { z } from 'zod'
 import type { StructuredErrorRemediation } from '@/lib/errors/structured-errors'
 import { roundOre } from '@/lib/money'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { approveReviewedSalaryRun } from '@/lib/salary/approve-run'
 import { effectiveNetPayout, type EffectiveNetInput } from '@/lib/salary/payment/effective-net'
 import { paymentDatePassedRefusal, type PaymentDatePassedRefusal } from '@/lib/salary/payout-date'
@@ -311,24 +312,40 @@ export const salaryRunsApprove = defineOperation({
     const { supabase, companyId, userId, log } = ctx
     const { data: existing, error } = await supabase
       .from('salary_runs')
-      .select('id, status, period_year, period_month, payment_date, total_net')
+      .select('id, status, period_year, period_month, payment_date')
       .eq('id', salary_run_id)
       .eq('company_id', companyId)
       .maybeSingle()
     if (error) return { ok: false, code: 'UNKNOWN_ERROR', error }
     if (!existing) return { ok: false, code: 'SALARY_RUN_NOT_FOUND' }
-    const run = existing as {
-      status: string
-      period_year: number
-      period_month: number
-      payment_date: string | null
-      total_net: number | null
+    const run = existing as { status: string; period_year: number; period_month: number; payment_date: string | null }
+
+    // The net the bank pays, review-step tax overrides included
+    // (effectiveNetPayout), not the stored total: what the approver approves,
+    // and whether anything leaves the bank at all.
+    let rows: EffectiveNetInput[]
+    try {
+      rows = await fetchAllRows<EffectiveNetInput>(({ from, to }) =>
+        supabase
+          .from('salary_run_employees')
+          .select('id, net_salary, tax_withheld, tax_withheld_override')
+          .eq('salary_run_id', salary_run_id)
+          .eq('company_id', companyId)
+          .order('id')
+          .range(from, to),
+      )
+    } catch (rosterError) {
+      return { ok: false, code: 'UNKNOWN_ERROR', error: rosterError }
+    }
+    const payout = {
+      payment_date: run.payment_date,
+      total_net: rows.reduce((sum, row) => roundOre(sum + effectiveNetPayout(row)), 0),
     }
 
     // Godkänn's payday question (lib/salary/payout-date.ts), asked as a
     // refusal, for a run this step would approve. It never moves the date.
     const approvable = run.status === 'draft' || run.status === 'review'
-    const passed = approvable ? paymentDatePassedRefusal(run, confirm_payment_date_passed) : null
+    const passed = approvable ? paymentDatePassedRefusal(payout, confirm_payment_date_passed) : null
     if (passed) return { ...passed, remediation: paymentDatePassedFix(salary_run_id, run.status, passed.details) }
 
     // The rules and the step are lib/salary/approve-run.ts, shared with the
@@ -356,17 +373,8 @@ export const salaryRunsApprove = defineOperation({
     }
 
     if (dryRun) {
-      // What the approver approves: the net the bank pays, review-step tax
-      // overrides included (effectiveNetPayout), not the stored total.
-      const { data: roster, error: rosterError } = await supabase
-        .from('salary_run_employees')
-        .select('net_salary, tax_withheld, tax_withheld_override')
-        .eq('salary_run_id', salary_run_id)
-        .eq('company_id', companyId)
-      if (rosterError) return { ok: false, code: 'UNKNOWN_ERROR', error: rosterError }
-      const rows = (roster ?? []) as EffectiveNetInput[]
       const warnings = [...result.data.warnings]
-      if (confirm_payment_date_passed === true && paymentDatePassedRefusal(run, false)) {
+      if (confirm_payment_date_passed === true && paymentDatePassedRefusal(payout, false)) {
         warnings.push(
           `Utbetalningsdagen ${run.payment_date} har redan kommit: lönekörningen godkänns med den dagen, eftersom lönen redan har betalats ut.`,
         )
@@ -379,7 +387,7 @@ export const salaryRunsApprove = defineOperation({
           period: `${run.period_year}-${String(run.period_month).padStart(2, '0')}`,
           payment_date: run.payment_date,
           employee_count: rows.length,
-          total_net: rows.reduce((sum, row) => roundOre(sum + effectiveNetPayout(row)), 0),
+          total_net: payout.total_net,
           would_advance_status_from: run.status,
           would_advance_status_to: 'approved',
           ...(warnings.length > 0 ? { warnings } : {}),
