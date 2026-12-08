@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { MAX_STATEMENT_PAGES, MAX_STATEMENT_TEXT_ITEMS, bokioStatementFromLines, statementAmount, statementLines } from '../pdf-statement'
+import { MAX_STATEMENT_PAGES, MAX_STATEMENT_TEXT_ITEMS, bokioStatementFromLines, bokioStatementText, statementAmount, statementLines } from '../pdf-statement'
+import type { StatementAmount } from '../pdf-statement'
 import { bokioFormat } from '../formats/bokio'
 import { detectFileFormat } from '../parser'
 
@@ -12,6 +13,9 @@ const lines = [
   // A text ending in digits next to a spaced amount: the columns keep them apart.
   [cell(40, '2026-11-02'), cell(140, '2026-11-02'), cell(230, '40012'), cell(406, '12 000,00'), cell(512, '12 345,67')],
 ]
+
+const statementText = (rows: Array<[string, string, string, StatementAmount, StatementAmount]>) =>
+  bokioStatementText({ account: '9660-1234567', rows })
 
 describe('Bokio Företagskonto PDF statement', () => {
   it('reads amounts with Unicode minus and spaced thousands', () => {
@@ -50,12 +54,29 @@ describe('unreadable statement rows', () => {
       lines[3],
     ])
     expect(read?.rows[0]).toEqual(['2026-11-24', '2026-11-24', 'Okänd', '12\u202f000,00', 0])
-    const text = ['#BOKIO-KONTOUTDRAG', 'Kontonummer;9660-1234567', 'Transaktionsdatum;Bokföringsdatum;Text;Belopp;Saldo',
-      ...(read?.rows ?? []).map((row) => row.join(';'))].join('\n')
-    const parsed = bokioFormat.parse(text)
+    const parsed = bokioFormat.parse(statementText(read?.rows ?? []))
     expect(parsed.transactions.map((t) => t.amount)).toEqual([-99])
     expect(parsed.issues).toEqual([expect.objectContaining({ row: 4, severity: 'warning' })])
     expect(parsed.stats).toMatchObject({ total_rows: 2, parsed_rows: 1, skipped_rows: 1 })
+  })
+})
+
+describe('unreadable saldo and look-alike amounts', () => {
+  const row = (amount: string, balance: string) =>
+    [cell(40, '2026-11-24'), cell(140, '2026-11-24'), cell(230, 'Okänd'), cell(424, amount), cell(536, balance)]
+
+  it('reports a row whose saldo cannot be read instead of importing it without one', () => {
+    const read = bokioStatementFromLines([lines[0], lines[1], lines[2], row('−99,00', '12\u202f000,00')])
+    const parsed = bokioFormat.parse(statementText(read?.rows ?? []))
+    expect(parsed.transactions).toEqual([])
+    expect(parsed.issues).toEqual([expect.objectContaining({ row: 4, severity: 'warning' })])
+  })
+
+  it('never reads an amount the statement did not write as one ("12.000" is not 12)', () => {
+    const read = bokioStatementFromLines([lines[0], lines[1], lines[2], row('12.000', '0,00')])
+    const parsed = bokioFormat.parse(statementText(read?.rows ?? []))
+    expect(parsed.transactions).toEqual([])
+    expect(parsed.issues).toHaveLength(1)
   })
 })
 
