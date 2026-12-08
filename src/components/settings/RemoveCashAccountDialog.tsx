@@ -21,6 +21,10 @@ import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 interface RemovalPreview {
   transactions: number
   underlag: number
+  ledgerAccount: string
+  ledgerEntries: number
+  primary: boolean
+  invoicePayee: boolean
 }
 
 type RemovalState =
@@ -90,7 +94,14 @@ function RemoveCashAccountBody({
         if (res.ok && json?.data) {
           setState({
             kind: 'ready',
-            preview: { transactions: Number(json.data.transactions ?? 0), underlag: Number(json.data.underlag ?? 0) },
+            preview: {
+              transactions: Number(json.data.transactions ?? 0),
+              underlag: Number(json.data.underlag ?? 0),
+              ledgerAccount: String(json.data.ledger_account ?? ''),
+              ledgerEntries: Number(json.data.ledger_entries ?? 0),
+              primary: json.data.primary === true,
+              invoicePayee: json.data.invoice_payee === true,
+            },
           })
           return
         }
@@ -213,6 +224,9 @@ function RemoveCashAccountBody({
                 <>
                   {t('remove_confirm_body', { count: state.preview.transactions })}
                   {state.preview.underlag > 0 && <> {t('remove_confirm_underlag', { count: state.preview.underlag })}</>}
+                  {state.preview.ledgerEntries > 0 && <> {t('remove_keeps_ledger', { ledger: state.preview.ledgerAccount, count: state.preview.ledgerEntries })}</>}
+                  {state.preview.primary && <> {t('remove_primary_note')}</>}
+                  {state.preview.invoicePayee && <> {t('remove_payee_note')}</>}
                 </>
               )}
             </DialogDescription>
