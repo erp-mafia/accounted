@@ -65,6 +65,23 @@ export function withImportantEvent(current: string, suggestion: ImportantEventSu
 }
 
 /**
+ * The longest text the narrative route stores in either field (the
+ * description and important_events limits in workflow-schemas.ts): the
+ * fields stop there, and a suggestion that would pass it is not added.
+ */
+export const DIRECTORS_REPORT_TEXT_MAX_LENGTH = 4000
+
+/**
+ * withImportantEvent, or null when the text would then pass the field's
+ * limit: the save would be refused, so the step says the suggestion does not
+ * fit instead of adding it.
+ */
+export function withImportantEventWithin(current: string, suggestion: ImportantEventSuggestion): string | null {
+  const next = withImportantEvent(current, suggestion)
+  return next.length > DIRECTORS_REPORT_TEXT_MAX_LENGTH ? null : next
+}
+
+/**
  * The K3 questions for the förvaltningsberättelse still unanswered. The K3
  * editor in steg 6 asks them with the other K3 questions
  * (editableDisclosures), so steg 7 sends the person there.

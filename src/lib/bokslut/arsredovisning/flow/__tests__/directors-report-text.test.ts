@@ -2,14 +2,17 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { DisclosureEvaluation } from '../../disclosures/types'
+import { NarrativeUpdateSchema } from '../../workflow-schemas'
 import {
   DIRECTORS_REPORT_TEXT_CODES,
+  DIRECTORS_REPORT_TEXT_MAX_LENGTH,
   GENERATED_EVENTS_TEXT,
   IMPORTANT_EVENT_SENTENCES,
   importantEventSuggestions,
   isDirectorsReportTextCode,
   openK3ManagementReportQuestions,
   withImportantEvent,
+  withImportantEventWithin,
 } from '../directors-report-text'
 
 describe('the questions the two text fields answer', () => {
@@ -53,6 +56,35 @@ describe('withImportantEvent', () => {
     expect(importantEventSuggestions('')).toContain('none')
     expect(importantEventSuggestions(GENERATED_EVENTS_TEXT)).toContain('none')
     expect(importantEventSuggestions('Bolaget flyttade till Malmö.')).toEqual(['hire', 'investment', 'customer'])
+  })
+})
+
+describe('withImportantEventWithin', () => {
+  it('is the limit the narrative route stores for both texts', () => {
+    for (const field of ['description', 'important_events'] as const) {
+      const longest = 'a'.repeat(DIRECTORS_REPORT_TEXT_MAX_LENGTH)
+      expect(NarrativeUpdateSchema.safeParse({ [field]: longest }).success).toBe(true)
+      expect(NarrativeUpdateSchema.safeParse({ [field]: `${longest}a` }).success).toBe(false)
+    }
+  })
+
+  it('adds a suggestion that fits, up to the last character', () => {
+    const sentence = IMPORTANT_EVENT_SENTENCES.hire
+    const written = 'a'.repeat(DIRECTORS_REPORT_TEXT_MAX_LENGTH - sentence.length - 1)
+    expect(withImportantEventWithin(written, 'hire')).toBe(`${written} ${sentence}`)
+    expect(withImportantEventWithin(written, 'hire')).toHaveLength(DIRECTORS_REPORT_TEXT_MAX_LENGTH)
+  })
+
+  it('adds nothing that would pass the limit', () => {
+    const sentence = IMPORTANT_EVENT_SENTENCES.hire
+    const written = 'a'.repeat(DIRECTORS_REPORT_TEXT_MAX_LENGTH - sentence.length)
+    expect(withImportantEventWithin(written, 'hire')).toBeNull()
+  })
+
+  it('replaces a text that says nothing happened, and keeps a full text that already holds the sentence', () => {
+    expect(withImportantEventWithin(GENERATED_EVENTS_TEXT, 'investment')).toBe(IMPORTANT_EVENT_SENTENCES.investment)
+    const full = `${'a'.repeat(DIRECTORS_REPORT_TEXT_MAX_LENGTH - IMPORTANT_EVENT_SENTENCES.customer.length - 1)} ${IMPORTANT_EVENT_SENTENCES.customer}`
+    expect(withImportantEventWithin(full, 'customer')).toBe(full)
   })
 })
 

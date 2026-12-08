@@ -7,16 +7,7 @@ import { noteTextPatch, storedNoteOverrides, type NarrativePatch } from '@/lib/b
 import { editNeedsSave } from '@/lib/bokslut/arsredovisning/flow/saved-value'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { useAnnualReportFlow } from './flow-context'
-
-// Saves run one after the other, each followed by its read of the report, so
-// the last read always shows the last save (two at once could land out of order).
-let queue: Promise<unknown> = Promise.resolve()
-
-function enqueue<T>(task: () => Promise<T>): Promise<T> {
-  const run = queue.then(task, task)
-  queue = run.catch(() => undefined) // the caller awaits run and gets its error; the queue only waits for it to settle
-  return run
-}
+import { enqueueFlowSave } from './save-queue'
 
 // The saves not read back yet, from either step: a step left and opened again
 // while its save runs still waits for that save.
@@ -50,9 +41,10 @@ class ReadRefused extends Error {
 /**
  * Save the Noter and Förvaltningsberättelse steps' answers and texts the way
  * the one-page årsredovisning does: a partial POST to the narrative route,
- * which writes only the fields sent. The report is read again after each
- * save, and `saving` holds until that read is in, so the step's approve
- * button only works on what the page shows.
+ * which writes only the fields sent. The saves wait their turn in the year's
+ * narrative queue with every other step's (enqueueFlowSave), each followed
+ * by its read of the report, and `saving` holds until that read is in, so the
+ * step's approve button only works on what the page shows.
  */
 export function useNarrativeSave() {
   const t = useTranslations('annualReportFlow.notes')
@@ -68,7 +60,7 @@ export function useNarrativeSave() {
         toast({ title: t('save_failed'), description, variant: 'destructive' })
         return false
       }
-      return enqueue(async () => {
+      return enqueueFlowSave(periodId, 'narrative', async () => {
         try {
           const response = await fetch(narrativeUrl(periodId), {
             method: 'POST',
@@ -79,6 +71,8 @@ export function useNarrativeSave() {
             const body: unknown = await response.json().catch(() => null)
             return failed(body ? getErrorMessage(body, { locale, statusCode: response.status }) : undefined)
           }
+          // The save stands even when the read after it fails: the shell then
+          // holds every step's approval until a read is in (readFailed).
           await reload()
           return true
         } catch (err) {

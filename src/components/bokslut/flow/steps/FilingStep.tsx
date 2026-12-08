@@ -31,6 +31,7 @@ import { useAnnualReportFlow } from '../flow-context'
 import { DoneCard, HubBadge, HubRow, Timeline, type DoneFile, type HubGlyphState, type TimelinePoint } from '../filing-parts'
 import { FlowContinueButton, FlowFooter, FlowOkLine, FlowStepHead, FlowStepIssues, FlowStepQuestions } from '../parts'
 import { AnswerChoice, FlowQuestion } from '../questions'
+import { enqueueFlowSave } from '../save-queue'
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' }
 
@@ -188,15 +189,18 @@ export function FilingStep() {
     setSavingAgm(true)
     try {
       // The fields the one-page view's "Spara stämman" sends, and only those: the narrative route writes what it is sent.
-      const response = await fetch(`${base}/narrative`, {
-        method: 'POST',
-        headers: JSON_HEADERS,
-        body: JSON.stringify({
-          agm_date: agmDate || null,
-          agm_disposition_outcome: agmOutcome,
-          agm_disposition_decision: agmOutcome === 'alternative_decision' ? agmDecision.trim() || null : null,
-        }),
-      }).catch(() => null) // never sent (offline): the toast below says the stämma was not saved
+      // It waits its turn behind the other steps' saves to the same route (save-queue.ts).
+      const response = await enqueueFlowSave(periodId, 'narrative', () =>
+        fetch(`${base}/narrative`, {
+          method: 'POST',
+          headers: JSON_HEADERS,
+          body: JSON.stringify({
+            agm_date: agmDate || null,
+            agm_disposition_outcome: agmOutcome,
+            agm_disposition_decision: agmOutcome === 'alternative_decision' ? agmDecision.trim() || null : null,
+          }),
+        }).catch(() => null), // never sent (offline): the toast below says the stämma was not saved
+      )
       if (!response || !response.ok) {
         const body = response ? await readJson(response) : null
         toast({

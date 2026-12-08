@@ -16332,7 +16332,8 @@
       "approve": "Godkänn och fortsätt",
       "continue": "Fortsätt",
       "approve_failed": "Steget kunde inte godkännas.",
-      "answer_first": "{count, plural, one {En fråga i steget saknar svar.} other {# frågor i steget saknar svar.}}"
+      "answer_first": "{count, plural, one {En fråga i steget saknar svar.} other {# frågor i steget saknar svar.}}",
+      "read_failed": "Årsredovisningen kunde inte läsas in igen, så steget kan inte godkännas än."
     },
     "answer": {
       "yes": "Ja",
@@ -16609,6 +16610,7 @@
         "customer": "Ny stor kund"
       },
       "text_missing": "Skriv något här innan du godkänner steget.",
+      "suggestion_too_long": "Förslaget får inte plats: texten får vara högst {max, number} tecken.",
       "control_balance": "Förvaltningsberättelsen anger att en kontrollbalansräkning har upprättats under året.",
       "public": "Förvaltningsberättelsen blir offentlig: vem som helst kan beställa den från Bolagsverket.",
       "overview": {
@@ -16661,6 +16663,14 @@
       "form_invalid": "En e-postadress är felskriven eller står två gånger.",
       "send_failed": "Det gick inte att skicka för underskrift.",
       "refused": "Versionen kunde inte låsas. Rätta det här först:",
+      "relock_title": "Ny version",
+      "relock_body": "En ändring efter låsningen kommer med först när du låser en ny version. Den ersätter den förra och skrivs under på nytt.",
+      "relock": "Lås ny version",
+      "relock_blocked": "En ny version kan inte låsas än. Rätta det här först:",
+      "relock_confirm_title": "Lås en ny version?",
+      "relock_confirm_body": "Den nya versionen ersätter den som är låst nu, och styrelsen skriver under den på nytt. Underskrifter av den förra versionen följer inte med, och dess länkar slutar gälla.",
+      "relock_same": "Ingen ny version låstes, eftersom innehållet är detsamma som i en version som redan har låsts.",
+      "relock_roster_changed": "Någon har lagts till som undertecknare efter låsningen. Lås den nya versionen i vyn med allt på en sida.",
       "paper_link": "Skriva under på papper i stället",
       "open_one_page": "Visa allt på en sida",
       "progress": "{signed} av {total} har skrivit under. Skickad {date}.",

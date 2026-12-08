@@ -4,7 +4,7 @@ import * as React from 'react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { ArrowRightIcon, CheckIcon, EyeIcon } from '@/components/icons'
-import { AttnLine } from '@/components/ui/attn-line'
+import { ATTN_ACTION_CLASS, AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
 import { StepBar } from '@/components/ui/step-bar'
 import { ANNUAL_REPORT_FLOW_STEP_KEYS, isApprovableStepKey, type AnnualReportFlowStepKey } from '@/lib/bokslut/arsredovisning/flow/steps'
@@ -188,7 +188,9 @@ export function FlowContinueButton() {
  * The bar under every content step: Förhandsgranska, then "Godkänn och
  * fortsätt" (or Fortsätt once approved or frozen in a version). A step with
  * its own primary passes it as `primary`. After an approval refused for a
- * required question left, the note says so in amber.
+ * required question left, the note says so in amber. While the newest read
+ * of the report failed, Godkänn waits and the note offers the read again:
+ * the page may show an older report than the one stored.
  */
 export function FlowFooter({
   step,
@@ -204,13 +206,27 @@ export function FlowFooter({
   disabled?: boolean
 }) {
   const t = useTranslations('annualReportFlow')
-  const { states, tried, goTo, nextStep, approveAndContinue, openPreview, canWrite, lockedTitle } = useAnnualReportFlow()
+  const tCommon = useTranslations('common')
+  const { states, tried, goTo, nextStep, approveAndContinue, openPreview, canWrite, lockedTitle, readFailed, reload } =
+    useAnnualReportFlow()
   const [busy, setBusy] = React.useState(false)
+  const [reading, setReading] = React.useState(false)
   const index = ANNUAL_REPORT_FLOW_STEP_KEYS.indexOf(step)
   const state = states[index]
   const settled = state?.status === 'approved' || state?.status === 'done'
   const approvable = isApprovableStepKey(step)
   const refused = !settled && canWrite && tried.has(step) && (state?.required ?? 0) > 0
+  // Godkänn would approve what the page shows, which may not be what is stored.
+  const held = !primary && approvable && !settled && canWrite && readFailed
+
+  const readAgain = async () => {
+    setReading(true)
+    try {
+      await reload()
+    } finally {
+      setReading(false)
+    }
+  }
 
   const onApprove = async () => {
     if (!isApprovableStepKey(step)) return
@@ -229,7 +245,14 @@ export function FlowFooter({
   return (
     <StepBar
       note={
-        refused ? (
+        held ? (
+          <span className="font-medium text-attn">
+            {t('footer.read_failed')}{' '}
+            <button type="button" onClick={() => void readAgain()} disabled={reading} className={ATTN_ACTION_CLASS}>
+              {tCommon('retry')}
+            </button>
+          </span>
+        ) : refused ? (
           <span className="font-medium text-attn">{t('footer.answer_first', { count: state?.required ?? 0 })}</span>
         ) : (
           note
@@ -245,7 +268,7 @@ export function FlowFooter({
           <Button
             size="toolbar"
             onClick={() => void onApprove()}
-            disabled={busy || disabled}
+            disabled={busy || disabled || held}
             title={!settled && !canWrite ? lockedTitle : undefined}
           >
             {settled || !canWrite ? t('footer.continue') : t('footer.approve')}

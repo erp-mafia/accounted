@@ -61,6 +61,29 @@ describe('annual report step approvals route', () => {
     expect((await GET(createMockRequest(url), params)).status).toBe(404)
   })
 
+  it('answers 500, not 404, when the period cannot be read', async () => {
+    const readFails = { data: null, error: { code: 'XX000', message: 'internal error' } }
+    const { enqueue, supabase } = signedIn()
+    enqueue(readFails)
+    const list = await GET(createMockRequest(url), params)
+    expect(list.status).toBe(500)
+    const { body } = await parseJsonResponse<{ error: { code: string } }>(list)
+    expect(body.error.code).toBe('INTERNAL_ERROR')
+
+    enqueue(readFails)
+    const approve = await PUT(
+      createMockRequest(url, { method: 'PUT', body: { step_key: 'tax', fingerprint: 'v1.x' } }),
+      params,
+    )
+    expect(approve.status).toBe(500)
+
+    enqueue(readFails)
+    const withdraw = await DELETE(createMockRequest(`${url}?step_key=notes`, { method: 'DELETE' }), params)
+    expect(withdraw.status).toBe(500)
+    // Nothing was approved or withdrawn: the period read is the only query made.
+    expect(supabase.from).not.toHaveBeenCalledWith('annual_report_step_approvals')
+  })
+
   it('lists the approved steps', async () => {
     const { enqueue } = signedIn()
     enqueue({ data: { id: PERIOD_1 }, error: null })

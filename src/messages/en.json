@@ -16332,7 +16332,8 @@
       "approve": "Approve and continue",
       "continue": "Continue",
       "approve_failed": "The step could not be approved.",
-      "answer_first": "{count, plural, one {A question in this step has no answer yet.} other {# questions in this step have no answer yet.}}"
+      "answer_first": "{count, plural, one {A question in this step has no answer yet.} other {# questions in this step have no answer yet.}}",
+      "read_failed": "The annual report could not be read again, so the step cannot be approved yet."
     },
     "answer": {
       "yes": "Yes",
@@ -16609,6 +16610,7 @@
         "customer": "New large customer"
       },
       "text_missing": "Write something here before you approve the step.",
+      "suggestion_too_long": "The suggestion does not fit: the text can be at most {max, number} characters.",
       "control_balance": "The directors' report states that a control balance sheet was prepared during the year.",
       "public": "The directors' report becomes public: anyone can order it from Bolagsverket.",
       "overview": {
@@ -16661,6 +16663,14 @@
       "form_invalid": "An email address is mistyped or appears twice.",
       "send_failed": "Could not send for signature.",
       "refused": "The version could not be locked. Fix this first:",
+      "relock_title": "New version",
+      "relock_body": "A change made after the lock is included only once you lock a new version. It replaces the previous one and is signed again.",
+      "relock": "Lock new version",
+      "relock_blocked": "A new version cannot be locked yet. Fix this first:",
+      "relock_confirm_title": "Lock a new version?",
+      "relock_confirm_body": "The new version replaces the one locked now, and the board signs it again. Signatures on the previous version do not carry over, and its links stop working.",
+      "relock_same": "No new version was locked, because the content is the same as in a version already locked.",
+      "relock_roster_changed": "Someone was added as a signer after the lock. Lock the new version in the one-page view.",
       "paper_link": "Sign on paper instead",
       "open_one_page": "Show everything on one page",
       "progress": "{signed} of {total} have signed. Sent {date}.",

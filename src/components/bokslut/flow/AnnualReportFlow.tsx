@@ -51,6 +51,7 @@ import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-m
 import { AnnualReportFlowContext, type AnnualReportFlowContextValue, type FlowCompliance, type FlowTax } from './flow-context'
 import { ANNUAL_REPORT_PAGE_PATH, onePageHref } from './links'
 import { PreviewDialog } from './PreviewDialog'
+import { OwnWrites, ReportReadOrder } from './read-order'
 import {
   BalanceSheetStep,
   CompanyStep,
@@ -214,6 +215,14 @@ function AnnualReportFlowYear({ periodId }: { periodId: string }) {
   // What the page shows: the load made for the try in hand; an older one is still loading.
   const load = loaded && loaded.attempt === attempt ? loaded : null
   const [tried, setTried] = useState<ReadonlySet<AnnualReportFlowStepKey>>(() => new Set())
+  // Reads of the report run side by side: the page shows the newest one in,
+  // and holds every approval while the newest one failed (read-order.ts).
+  const [reads] = useState(() => new ReportReadOrder())
+  const [readFailed, setReadFailed] = useState(false)
+  // What the page set itself after an approval came back: a read that started
+  // before and comes back after it does not hold it, so it is laid over that
+  // read again until a read started after it is shown (#4705).
+  const [ownWrites] = useState(() => new OwnWrites<Loaded>())
   const [previewOpen, setPreviewOpen] = useState(false)
   // A link written for the one-page årsredovisning (#ar-step-agm) opens the step that holds it now.
   const [anchorStep] = useState(() =>
@@ -249,6 +258,7 @@ function AnnualReportFlowYear({ periodId }: { periodId: string }) {
 
   useEffect(() => {
     let cancelled = false
+    const read = reads.start()
     void Promise.all([readReport(periodId), loadVersions(periodId), loadApprovals(periodId), loadTax(periodId)])
       .then(([report, versions, approvals, tax]) => {
         if (cancelled) return
@@ -260,7 +270,14 @@ function AnnualReportFlowYear({ periodId }: { periodId: string }) {
           setLoaded({ attempt, status: 'failed', message: t('load_error') })
           return
         }
-        setLoaded({ attempt, status: 'ready', report: report.report, compliance: report.compliance, versions, approvals, tax })
+        // A read started after this one and already shown for the same try holds a newer report.
+        const newest = reads.arrived(read)
+        setLoaded((current) =>
+          !newest && current?.status === 'ready' && current.attempt === attempt
+            ? current
+            : { attempt, status: 'ready', report: report.report, compliance: report.compliance, versions, approvals, tax },
+        )
+        setReadFailed(reads.stale)
       })
       .catch(() => {
         if (!cancelled) setLoaded({ attempt, status: 'failed', message: t('load_error') })
@@ -268,30 +285,46 @@ function AnnualReportFlowYear({ periodId }: { periodId: string }) {
     return () => {
       cancelled = true
     }
-  }, [periodId, attempt, readReport, t])
+  }, [periodId, attempt, readReport, reads, t])
 
-  const reload = useCallback(async () => {
-    const read = await Promise.all([
+  /**
+   * Read the report again. True once the page shows a report read after the
+   * call began: this read, or one started after it that came back first (an
+   * older read coming back later is not shown). False when the read failed:
+   * the page keeps what it showed, which may be older than what is stored,
+   * and every approval waits (readFailed) until a later read is in.
+   */
+  const reload = useCallback(async (): Promise<boolean> => {
+    const read = reads.start()
+    const result = await Promise.all([
       readReport(periodId),
       loadVersions(periodId),
       loadApprovals(periodId),
       loadTax(periodId),
     ]).catch(() => null) // Safe to ignore: a dropped read is told below, and the page keeps what it showed.
-    if (!read) {
-      toast({ title: t('load_error'), variant: 'destructive' })
-      return
+    const failed = (title: string): boolean => {
+      reads.fail(read)
+      const stale = reads.stale
+      setReadFailed(stale)
+      // A read started after this one is shown already: the page holds what this one would have.
+      if (!stale) return true
+      toast({ title, variant: 'destructive' })
+      return false
     }
-    const [report, versions, approvals, tax] = read
-    if (!report.ok || !versions || !approvals) {
-      toast({ title: report.ok ? t('load_error') : report.message, variant: 'destructive' })
-      return
+    if (!result) return failed(t('load_error'))
+    const [report, versions, approvals, tax] = result
+    if (!report.ok || !versions || !approvals) return failed(report.ok ? t('load_error') : report.message)
+    if (reads.arrived(read)) {
+      const shown = ownWrites.layOver(
+        { report: report.report, compliance: report.compliance, versions, approvals, tax },
+        read,
+        periodId,
+      )
+      setLoaded((current) => (current?.status === 'ready' ? { ...current, ...shown } : current))
     }
-    setLoaded((current) =>
-      current?.status === 'ready'
-        ? { ...current, report: report.report, compliance: report.compliance, versions, approvals, tax }
-        : current,
-    )
-  }, [periodId, readReport, toast, t])
+    setReadFailed(reads.stale)
+    return true
+  }, [periodId, readReport, reads, ownWrites, toast, t])
 
   const ready = load?.status === 'ready' ? load : null
   const lockingVersion = useMemo(() => (ready ? lockingVersionOf(ready.versions) : null), [ready])
@@ -355,6 +388,8 @@ function AnnualReportFlowYear({ periodId }: { periodId: string }) {
   const approveAndContinue = useCallback(
     async (target: ApprovableStepKey): Promise<boolean> => {
       if (!states || !fingerprints || !issues) return false
+      // The page may show an older report than the one stored: an approval would record its fingerprint.
+      if (reads.stale) return false
       const state = states.find((candidate) => candidate.key === target)
       if (state && state.required > 0) {
         markTried(target)
@@ -385,6 +420,7 @@ function AnnualReportFlowYear({ periodId }: { periodId: string }) {
           const body = await readJson<{ data?: FlowCompliance; error?: unknown }>(response)
           if (!response.ok || !body?.data) return refuse(body?.error)
           const compliance = body.data
+          ownWrites.keep({ periodId, after: reads.latest, apply: (state) => ({ ...state, compliance }) })
           setLoaded((current) => (current?.status === 'ready' ? { ...current, compliance } : current))
         }
         const response = await fetch(`/api/bookkeeping/fiscal-periods/${periodId}/arsredovisning/step-approvals`, {
@@ -399,6 +435,11 @@ function AnnualReportFlowYear({ periodId }: { periodId: string }) {
         // The request never reached the server (offline, a dropped connection).
         return refuse(null)
       }
+      ownWrites.keep({
+        periodId,
+        after: reads.latest,
+        apply: (state) => ({ ...state, approvals: { ...state.approvals, [target]: approval } }),
+      })
       setLoaded((current) =>
         current?.status === 'ready' ? { ...current, approvals: { ...current.approvals, [target]: approval } } : current,
       )
@@ -406,7 +447,7 @@ function AnnualReportFlowYear({ periodId }: { periodId: string }) {
       if (following) goTo(following)
       return true
     },
-    [periodId, states, fingerprints, issues, markTried, toast, t, goTo],
+    [periodId, states, fingerprints, issues, reads, ownWrites, markTried, toast, t, goTo],
   )
 
   const contextValue = useMemo<AnnualReportFlowContextValue | null>(() => {
@@ -432,9 +473,10 @@ function AnnualReportFlowYear({ periodId }: { periodId: string }) {
       approveAndContinue,
       markTried,
       reload,
+      readFailed,
       openPreview: () => setPreviewOpen(true),
     }
-  }, [ready, periodId, states, issues, fingerprints, lockingVersion, step, tried, canWrite, lockedTitle, goTo, nextStep, previousStep, approveAndContinue, markTried, reload])
+  }, [ready, periodId, states, issues, fingerprints, lockingVersion, step, tried, canWrite, lockedTitle, goTo, nextStep, previousStep, approveAndContinue, markTried, reload, readFailed])
 
   if (load?.status === 'failed') {
     // The one page reads the year without the steps' approvals, so it is a
