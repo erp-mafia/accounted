@@ -175,8 +175,8 @@ export default function BankFilePreviewStep({
           <CardTitle className="text-base">Transaktioner</CardTitle>
           <CardDescription>
             {showAll || transactions.length <= PREVIEW_ROWS
-              ? `Alla ${transactions.length} transaktioner`
-              : `Förhandsgranskning av de ${PREVIEW_ROWS} första transaktionerna`}
+              ? t('bank_preview_all_rows', { count: transactions.length })
+              : t('bank_preview_first_rows', { count: PREVIEW_ROWS })}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -229,9 +229,11 @@ export default function BankFilePreviewStep({
           </div>
           {transactions.length > PREVIEW_ROWS && (
             <div className="mt-2 flex flex-wrap items-center justify-center gap-2 text-sm text-muted-foreground">
-              <span>Visar {shown.length} av {transactions.length} transaktioner</span>
+              <span>{t('bank_preview_showing', { shown: shown.length, total: transactions.length })}</span>
               <Button variant="ghost" onClick={() => setShowAll((v) => !v)}>
-                {showAll ? `Visa bara de ${PREVIEW_ROWS} första` : `Visa alla ${transactions.length}`}
+                {showAll
+                  ? t('bank_preview_show_first', { count: PREVIEW_ROWS })
+                  : t('bank_preview_show_all', { count: transactions.length })}
               </Button>
             </div>
           )}

@@ -41,7 +41,7 @@ const FORMAT_NAMES: Record<string, string> = {
   pleo: 'Pleo',
   generic_csv: 'CSV (manuell mappning)',
   camt053: 'ISO 20022 camt.053',
-  bokio: 'Bokio Företagskonto (PDF)',
+  bokio: 'Bokio (PDF)',
 }
 
 /**
