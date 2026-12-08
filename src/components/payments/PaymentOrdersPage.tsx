@@ -584,6 +584,11 @@ export function PaymentOrdersPage() {
                           ) : (
                             <span className="text-muted-foreground">{statusLabel(order.status)}</span>
                           )}
+                          {order.approval_note && (
+                            <span className="ml-2 inline-block max-w-[16rem] truncate align-bottom text-xs text-muted-foreground" title={order.approval_note} data-ph-mask="">
+                              {t('approval_note', { note: order.approval_note })}
+                            </span>
+                          )}
                           {order.status === 'approved' && linkByOrder.has(order.id) && (
                             <SigningLinkRowNote link={linkByOrder.get(order.id)!} canCancel={canWrite} onCancelled={refresh} />
                           )}

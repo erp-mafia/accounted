@@ -127,6 +127,8 @@ export interface PaymentOrder {
    * Absent on other payments and from servers before it.
    */
   possible_duplicates?: SkattekontoPaymentWarning[]
+  /** Approved through the API on behalf of a person in the caller's own system: who, as the call named them (lib/payments/orders/approval-note). Absent otherwise. */
+  approval_note?: string
   /** The invoice paid, with what its document states (lib/payments/orders/invoice-document). */
   supplier_invoice: (InvoiceDocumentSource & {
     id: string

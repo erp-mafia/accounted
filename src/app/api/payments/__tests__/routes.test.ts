@@ -287,6 +287,49 @@ describe('payment orders before the bank has them', () => {
     expect(findCall('payment_orders', 'select')?.[0]).toContain('purpose')
   })
 
+  it('names whose approval an API call relayed, from each order\'s latest approval only', async () => {
+    enqueue({
+      data: [
+        draftOrder({ id: 'relayed', status: 'approved', approved_at: '2026-12-08T09:00:00Z' }),
+        draftOrder({ id: 'approved-again', status: 'approved', approved_at: '2026-12-08T10:00:00Z' }),
+        draftOrder({ id: 'draft', status: 'draft', approved_at: null }),
+      ],
+    })
+    // Newest first, as the read orders them: the second order was approved
+    // with a note, taken back, and approved again in the app without one.
+    enqueue({
+      data: [
+        { payment_order_id: 'approved-again', detail: {} },
+        { payment_order_id: 'relayed', detail: { approval_note: 'Anna Berg, kundportalen' } },
+        { payment_order_id: 'approved-again', detail: { approval_note: 'An earlier approval' } },
+      ],
+    })
+
+    const { status, body } = await parseJsonResponse<{ data: Array<Record<string, unknown> & { id: string }> }>(
+      await listOrders(createMockRequest('/api/payments/orders'), { params: Promise.resolve({}) }),
+    )
+
+    expect(status).toBe(200)
+    expect(body.data.find((o) => o.id === 'relayed')?.approval_note).toBe('Anna Berg, kundportalen')
+    for (const id of ['approved-again', 'draft']) expect(body.data.find((o) => o.id === id)).not.toHaveProperty('approval_note')
+    // Only approvals are read, for the orders approved now or before, under the company.
+    expect(findCall('payment_order_events', 'in')).toEqual(['payment_order_id', ['relayed', 'approved-again']])
+    expect(findCalls('payment_order_events', 'eq')).toEqual(expect.arrayContaining([['company_id', 'company-1'], ['event_type', 'approved']]))
+  })
+
+  it('lists the orders when the approval note read fails, without the note', async () => {
+    enqueue({ data: [draftOrder({ id: 'relayed', status: 'approved', approved_at: '2026-12-08T09:00:00Z' })] })
+    enqueue({ data: null, error: { message: 'boom' } })
+
+    const { status, body } = await parseJsonResponse<{ data: Array<Record<string, unknown>> }>(
+      await listOrders(createMockRequest('/api/payments/orders'), { params: Promise.resolve({}) }),
+    )
+
+    expect(status).toBe(200)
+    expect(body.data).toHaveLength(1)
+    expect(body.data[0]).not.toHaveProperty('approval_note')
+  })
+
   it('lists the orders when the skattekonto duplicate read fails, without the line', async () => {
     enqueue({ data: [draftOrder({ id: 'leftover', purpose: 'skattekonto', status: 'approved', amount: 30568, created_at: '2026-11-23T08:44:29Z' })] })
     enqueue({ data: null, error: { message: 'boom' } })
