@@ -47,6 +47,8 @@ function render(
     createElement(TransactionHistoryList, {
       transactions: [{ ...transaction }],
       sourceFilter: 'all',
+      sort: { column: 'date', direction: 'desc' },
+      onSort: () => undefined,
       filter,
       onFilterChange: () => undefined,
       onUnignore: () => undefined,
@@ -111,6 +113,8 @@ describe('TransactionHistoryList ignored row', () => {
         createElement(TransactionHistoryList, {
           transactions: [ignored()],
           sourceFilter: 'all',
+          sort: { column: 'date', direction: 'desc' },
+          onSort: () => undefined,
           filter,
           onFilterChange: () => undefined,
           onOpenMatchDialog: () => undefined,

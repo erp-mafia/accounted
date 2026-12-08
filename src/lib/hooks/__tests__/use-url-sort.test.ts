@@ -40,3 +40,22 @@ describe('toggledUrlSort', () => {
     )
   })
 })
+
+describe('a list that opens newest first (defaultDirection desc)', () => {
+  const TX = ['date', 'amount'] as const
+
+  it('reads no sort as the default column descending, and an explicit dir as given', () => {
+    expect(readUrlSort(new URLSearchParams('view=history'), TX, 'date', 'desc')).toEqual({ column: 'date', direction: 'desc' })
+    expect(readUrlSort(new URLSearchParams('sort=date&dir=asc'), TX, 'date', 'desc')).toEqual({ column: 'date', direction: 'asc' })
+  })
+
+  it('one click on the default column turns it ascending, the next back to descending', () => {
+    const once = toggledUrlSort(new URLSearchParams('view=history'), TX, 'date', 'date', 'desc')
+    expect(once.toString()).toBe('view=history&sort=date&dir=asc')
+    expect(toggledUrlSort(once, TX, 'date', 'date', 'desc').toString()).toBe('view=history&sort=date&dir=desc')
+  })
+
+  it('another column starts ascending', () => {
+    expect(toggledUrlSort(new URLSearchParams(''), TX, 'date', 'amount', 'desc').toString()).toBe('sort=amount&dir=asc')
+  })
+})
