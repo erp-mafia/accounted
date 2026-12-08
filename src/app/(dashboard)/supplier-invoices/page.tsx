@@ -34,6 +34,7 @@ import { useFiscalScope } from '@/components/providers/FiscalScopeProvider'
 import { ContextPicker } from '@/components/common/ContextPicker'
 import { HelpPopover } from '@/components/ui/help-popover'
 import {
+  AdjustmentsHorizontalIcon,
   CheckIcon,
   ChevronDownIcon,
   DocumentArrowUpIcon,
@@ -77,6 +78,14 @@ import {
   type SupplierInvoiceListSort,
   type SupplierInvoiceListSortColumn,
 } from '@/lib/supplier-invoices/supplier-invoice-list-sort'
+import {
+  SUPPLIER_INVOICE_OPTIONAL_COLUMNS,
+  resolveSupplierInvoiceColumns,
+  toggleSupplierInvoiceColumn,
+  type SupplierInvoiceOptionalColumnId,
+} from '@/lib/supplier-invoices/list-columns'
+import { useUiState } from '@/lib/hooks/use-ui-state'
+import { persistUiState } from '@/lib/ui-state/client'
 import { listContextKey, writeListContext } from '@/lib/navigation/list-context'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
 import type { SupplierInvoice } from '@/types'
@@ -227,6 +236,21 @@ const GROUP_LABEL_KEYS: Record<GroupMode, string> = {
   none: 'group_none',
 }
 
+// The list's own width (its @container) from which the extra columns
+// (lib/supplier-invoices/list-columns.ts) have room beside the six: below it
+// neither they nor the chooser show, so a laptop keeps the list it has (the
+// column budget above the table). The list's width, not the window's, so the
+// docked assistant or a hidden area menu count. Measured in Firefox with all
+// three on, a 20-digit OCR and the widest amounts: the six and the three take
+// about 1010px without Leverantör, and 1260px leaves it 250px, a long
+// supplier name in full. At 1536px wide with the area menu shown the list is
+// about 1080px: Leverantör shrank to its header and the row's last cell was
+// cut at the edge.
+const EXTRA_COLUMN_CLASS = 'hidden @min-[1260px]:table-cell'
+const EXTRA_COLUMN_CHOOSER_CLASS = 'hidden @min-[1260px]:inline-flex'
+/** For what an extra column replaces where it shows. */
+const WHERE_EXTRA_COLUMNS_SHOW_HIDDEN_CLASS = '@min-[1260px]:hidden'
+
 export default function SupplierInvoicesPage() {
   const t = useTranslations('supplier_invoices')
   const tCommon = useTranslations('common')
@@ -282,6 +306,22 @@ export default function SupplierInvoicesPage() {
   const resetPaging = () => setVisibleCount(SHOW_MORE_STEP)
   // null = the API's default order (förfallodatum stigande).
   const [sort, setSort] = useState<SupplierInvoiceListSort | null>(null)
+  // The extra columns this person switched on, stored on the person
+  // (ui_state.si_columns), so the choice follows them to every company.
+  const { uiState } = useUiState()
+  const [shownColumnIds, setShownColumnIds] = useState<string[] | null>(null)
+  const extraColumns = useMemo(
+    () => resolveSupplierInvoiceColumns({ shown: shownColumnIds ?? uiState?.si_columns?.shown }),
+    [shownColumnIds, uiState?.si_columns?.shown],
+  )
+  const toggleExtraColumn = (id: SupplierInvoiceOptionalColumnId) => {
+    const next = toggleSupplierInvoiceColumn(extraColumns, id)
+    // A column taken away takes its sort with it: the list never stays
+    // ordered by a column nobody can see.
+    if (sort?.column === id && !next.includes(id)) setSort(null)
+    setShownColumnIds(next)
+    persistUiState({ si_columns: { shown: next } })
+  }
   // Grouping sits behind a gear at the right and Betalfiler is in the nav,
   // so the toolbar is the status chip, the search and the year.
   const [groupMode, setGroupMode] = useState<GroupMode>(() => {
@@ -959,14 +999,16 @@ export default function SupplierInvoicesPage() {
            the wrapper scrolls sideways, Leverantör collapses to its header
            width and Status is cut at the edge. That is why the list carries
            one date (förfaller: the payer's date and the default order) and a
-           short Kvar header; fakturadatum lives in the detail view. The
+           short Kvar header. Fakturadatum, OCR and Moms are extra columns a
+           person switches on (EXTRA_COLUMN_CLASS), drawn only from the width
+           where they have room; below it they live in the detail view. The
            trailing column is one slot for the row's next step: Godkänn while
            attest is pending, the I banken bock (#2220) once attested; it is
            sized for the bock plus its label, the wider of the two. On a phone
            (below sm) the row is Leverantör, Förfaller, Belopp and that slot,
            sized to what it holds: Fakturanr and Status are in the detail view
            the row opens. */
-        <div className="-mx-2 overflow-x-auto">
+        <div className="@container -mx-2 overflow-x-auto">
           <table className="w-full border-collapse text-[13px]">
             <thead>
               <tr>
@@ -983,6 +1025,19 @@ export default function SupplierInvoicesPage() {
                   direction={sort?.column === 'number' ? sort.direction : null}
                   onSort={() => updateSort('number')}
                 />
+                {/* OCR does not sort: it is a reference to look up, not an order. */}
+                {extraColumns.has('ocr') && (
+                  <th className={cn(TH_CLASS, EXTRA_COLUMN_CLASS)}>{t('th_ocr')}</th>
+                )}
+                {extraColumns.has('invoice_date') && (
+                  <SortableTh
+                    label={t('th_invoice_date')}
+                    className={cn('text-right', EXTRA_COLUMN_CLASS)}
+                    align="right"
+                    direction={sort?.column === 'invoice_date' ? sort.direction : null}
+                    onSort={() => updateSort('invoice_date')}
+                  />
+                )}
                 <SortableTh
                   label={t('th_due_date')}
                   className="text-right"
@@ -997,6 +1052,15 @@ export default function SupplierInvoicesPage() {
                   direction={sort?.column === 'amount' ? sort.direction : null}
                   onSort={() => updateSort('amount')}
                 />
+                {extraColumns.has('vat') && (
+                  <SortableTh
+                    label={t('th_vat')}
+                    className={cn('text-right', EXTRA_COLUMN_CLASS)}
+                    align="right"
+                    direction={sort?.column === 'vat' ? sort.direction : null}
+                    onSort={() => updateSort('vat')}
+                  />
+                )}
                 <SortableTh
                   label={t('th_remaining')}
                   className="hidden text-right lg:table-cell"
@@ -1010,7 +1074,40 @@ export default function SupplierInvoicesPage() {
                   direction={sort?.column === 'status' ? sort.direction : null}
                   onSort={() => updateSort('status')}
                 />
-                <th className={cn(TH_CLASS, 'sm:w-[108px]')} aria-hidden="true"></th>
+                <th className={cn(TH_CLASS, 'text-right sm:w-[108px]')}>
+                  {/* The extra columns, chosen per person. It sits on the
+                      table it changes, as on Transaktioner, and only where
+                      the columns have room. */}
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className={cn(
+                          '-my-2 align-middle text-muted-foreground hover:text-foreground',
+                          EXTRA_COLUMN_CHOOSER_CLASS,
+                        )}
+                        aria-label={t('columns_button')}
+                        title={t('columns_button')}
+                      >
+                        <AdjustmentsHorizontalIcon className="h-4 w-4" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="min-w-[12rem]">
+                      <DropdownMenuLabel>{t('columns_label')}</DropdownMenuLabel>
+                      {SUPPLIER_INVOICE_OPTIONAL_COLUMNS.map((c) => (
+                        <DropdownMenuItem
+                          key={c.id}
+                          onSelect={(e) => e.preventDefault()}
+                          onClick={() => toggleExtraColumn(c.id)}
+                        >
+                          <CheckIcon className={cn('h-4 w-4', extraColumns.has(c.id) ? 'opacity-100' : 'opacity-0')} />
+                          {t(c.labelKey)}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </th>
               </tr>
             </thead>
             <tbody className="stagger-enter">
@@ -1082,7 +1179,7 @@ export default function SupplierInvoicesPage() {
                     {showHeader && (
                       <tr data-no-stagger>
                         <td
-                          colSpan={canWrite ? 9 : 8}
+                          colSpan={(canWrite ? 9 : 8) + extraColumns.size}
                           className={cn(
                             'border-b-hairline px-1 pb-1.5 text-xs font-medium text-muted-foreground',
                             rowIndex === 0 ? 'pt-4' : 'pt-6',
@@ -1160,9 +1257,27 @@ export default function SupplierInvoicesPage() {
                         </Badge>
                       )}
                       {referenceHit && (
-                        <span className="block text-xs text-muted-foreground">{referenceHit}</span>
+                        <span
+                          className={cn(
+                            'block text-xs text-muted-foreground',
+                            // The OCR column shows it where it has room.
+                            extraColumns.has('ocr') && WHERE_EXTRA_COLUMNS_SHOW_HIDDEN_CLASS,
+                          )}
+                        >
+                          {referenceHit}
+                        </span>
                       )}
                     </td>
+                    {extraColumns.has('ocr') && (
+                      <td className={cn(TD_CLASS, 'whitespace-nowrap tabular-nums text-muted-foreground', EXTRA_COLUMN_CLASS)}>
+                        {inv.payment_reference || '-'}
+                      </td>
+                    )}
+                    {extraColumns.has('invoice_date') && (
+                      <td className={cn(TD_CLASS, 'whitespace-nowrap text-right date-figures text-muted-foreground', EXTRA_COLUMN_CLASS)}>
+                        {formatDate(inv.invoice_date)}
+                      </td>
+                    )}
                     <td className={cn(TD_CLASS, 'whitespace-nowrap text-right date-figures text-muted-foreground')}>
                       {formatDate(inv.due_date)}
                     </td>
@@ -1176,6 +1291,13 @@ export default function SupplierInvoicesPage() {
                         ore_rounding: inv.ore_rounding,
                       }).toPay, inv.currency)}
                     </td>
+                    {/* The stored moms in the invoice's currency, as the
+                        detail page shows it. */}
+                    {extraColumns.has('vat') && (
+                      <td className={cn(TD_CLASS, 'whitespace-nowrap text-right tabular-nums rr-mask', EXTRA_COLUMN_CLASS)}>
+                        {formatRowAmount(inv.vat_amount, inv.currency)}
+                      </td>
+                    )}
                     <td className={cn(TD_CLASS, 'hidden whitespace-nowrap text-right tabular-nums rr-mask lg:table-cell')}>
                       {formatRowAmount(inv.remaining_amount, inv.currency)}
                     </td>

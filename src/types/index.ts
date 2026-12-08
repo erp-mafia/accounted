@@ -265,6 +265,8 @@ export interface UserUiState {
   trial_expired_ack?: Record<string, string>
   // Transaktioner column visibility (lib/transactions/columns-v2).
   tx_columns?: { hidden?: string[] }
+  // Leverantörsfakturor's extra columns switched on (lib/supplier-invoices/list-columns).
+  si_columns?: { shown?: string[] }
   // Kom igång steps this user chose to skip, keyed per company
   // (companyId -> step ids, lib/onboarding/checklist SKIPPABLE_SETUP_STEPS).
   setup_skipped?: Record<string, string[]>
