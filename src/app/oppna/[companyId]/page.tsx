@@ -20,6 +20,7 @@ import {
   linkedCompanyId,
   openCompanyDestination,
   openCompanyHref,
+  openedByPerson,
   type OpenCompanyTarget,
 } from '@/lib/company/open-link'
 import { createClient } from '@/lib/supabase/server'
@@ -153,7 +154,11 @@ export default async function OpenCompanyPage({
         companyId={companyId}
         destination={destination}
         loginHref={loginHref}
+        confirmFirst={!openedByPerson(headerStore)}
         copy={{
+          confirmTitle: t('confirm_title', { company: companyName }),
+          confirmBody: t('confirm_body'),
+          confirmButton: t('confirm_button'),
           opening: t('opening', { company: companyName }),
           errorNoAccess: tSwitcher('error_no_access'),
           errorLocked: tSwitcher('error_locked'),

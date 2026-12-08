@@ -6,6 +6,7 @@ import {
   linkedCompanyId,
   openCompanyDestination,
   openCompanyHref,
+  openedByPerson,
 } from '../open-link'
 
 const COMPANY = '0b6f5a1e-3c2d-4e5f-8a9b-1c2d3e4f5a6b'
@@ -49,6 +50,28 @@ describe('linkedCompanyId', () => {
     for (const segment of ['not-a-company', '', `${COMPANY}x`, '../settings']) {
       expect(linkedCompanyId(segment)).toBeNull()
     }
+  })
+})
+
+describe('openedByPerson', () => {
+  const headers = (values: Record<string, string>) => new Headers(values)
+  const clicked = { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document', 'sec-fetch-user': '?1' }
+
+  it('is a page load a click or the address bar started', () => {
+    expect(openedByPerson(headers(clicked))).toBe(true)
+    expect(openedByPerson(headers({ ...clicked, 'sec-fetch-site': 'cross-site' }))).toBe(true)
+  })
+
+  it('is not a script sending the tab here, which carries no user activation', () => {
+    const { 'sec-fetch-user': _user, ...scripted } = clicked
+    expect(openedByPerson(headers({ ...scripted, 'sec-fetch-site': 'cross-site' }))).toBe(false)
+  })
+
+  it('is not a navigation inside the app, a frame or a browser without the headers', () => {
+    expect(openedByPerson(headers({ 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'empty' }))).toBe(false)
+    expect(openedByPerson(headers({ ...clicked, 'sec-fetch-dest': 'iframe' }))).toBe(false)
+    expect(openedByPerson(headers({ ...clicked, 'sec-fetch-user': '?0' }))).toBe(false)
+    expect(openedByPerson(headers({}))).toBe(false)
   })
 })
 

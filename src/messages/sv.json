@@ -11721,6 +11721,9 @@
   },
   "open_company": {
     "meta_title": "Öppna företag",
+    "confirm_title": "Öppna {company}?",
+    "confirm_body": "Du kom hit via en länk som öppnar det här företaget.",
+    "confirm_button": "Öppna företaget",
     "opening": "Öppnar {company}",
     "this_company": "företaget",
     "no_access_title": "Du har inte tillgång till företaget",

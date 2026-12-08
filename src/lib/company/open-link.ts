@@ -52,6 +52,23 @@ export function linkedCompanyId(segment: string): string | null {
   return isUuid(segment) ? segment.toLowerCase() : null
 }
 
+/**
+ * Whether a person's own action loaded this page: the browser reports a
+ * top-level page load that a click or the address bar started
+ * (Sec-Fetch-User: ?1). Only the browser sets Sec-Fetch-* headers; no page
+ * script can. Then the page switches company by itself. Any other way here
+ * (a script on another site sending the tab here, a navigation inside the
+ * app, a browser that sends no such headers) asks for one click on the page
+ * first, so a company is only ever opened by a person, never by a script.
+ */
+export function openedByPerson(headers: { get(name: string): string | null }): boolean {
+  return (
+    headers.get('sec-fetch-mode') === 'navigate' &&
+    headers.get('sec-fetch-dest') === 'document' &&
+    headers.get('sec-fetch-user') === '?1'
+  )
+}
+
 /** The link itself, relative to the host it is opened on. */
 export function openCompanyHref(companyId: string, destination: string | null): string {
   const base = `${OPEN_COMPANY_PATH}/${encodeURIComponent(companyId)}`

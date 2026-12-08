@@ -14,22 +14,24 @@ import { reloadTo, signOut } from '@/lib/auth/session-client'
 import { companySwitchErrorKey, performCompanySwitch } from '@/lib/company/switch-client'
 
 /**
- * Opens the company the moment the page has loaded, through the app's one
- * company switch (performCompanySwitch): the POST that checks membership and
- * the seat lock, tells the other open tabs (their guard blocks a write into
- * the wrong company), then lands on the destination with a full page load
- * that takes this page's place in the tab's history.
+ * Opens the company through the app's one company switch
+ * (performCompanySwitch): the POST that checks membership and the seat lock,
+ * tells the other open tabs (their guard blocks a write into the wrong
+ * company), then lands on the destination with a full page load that takes
+ * this page's place in the tab's history.
  *
  * In the page's script on purpose, not in the GET: only a page a browser
  * actually shows runs it, so an image, a fetch or a prefetch of the address
  * switches nothing, a prerendered page waits until it is shown, and the
  * pages' CSP (frame-ancestors 'none') keeps another site from showing it in
- * a frame.
+ * a frame. It starts by itself only when a person's click loaded the page
+ * (openedByPerson); otherwise the person presses the button first.
  */
 export function OpenCompanySwitch({
   companyId,
   destination,
   loginHref,
+  confirmFirst,
   copy,
 }: {
   companyId: string
@@ -37,7 +39,12 @@ export function OpenCompanySwitch({
   destination: string | null
   /** This link behind /login, for a session that ended before the switch. */
   loginHref: string
+  /** No person's click loaded the page: wait for one on it. */
+  confirmFirst: boolean
   copy: {
+    confirmTitle: string
+    confirmBody: string
+    confirmButton: string
     opening: string
     errorNoAccess: string
     errorLocked: string
@@ -47,6 +54,7 @@ export function OpenCompanySwitch({
   }
 }) {
   const started = useRef(false)
+  const [waiting, setWaiting] = useState(confirmFirst)
   const [failure, setFailure] = useState<ReturnType<typeof companySwitchErrorKey> | null>(null)
   const [retrying, setRetrying] = useState(false)
 
@@ -65,8 +73,9 @@ export function OpenCompanySwitch({
   }, [companyId, destination, loginHref])
 
   useEffect(() => {
-    // Once per page load: React runs a development effect twice.
-    if (started.current) return
+    // Once per page load (React runs a development effect twice), and not
+    // before the person has pressed the button when the page asks for it.
+    if (waiting || started.current) return
     const start = () => {
       if (started.current) return
       started.current = true
@@ -79,7 +88,7 @@ export function OpenCompanySwitch({
       return () => document.removeEventListener('prerenderingchange', start)
     }
     start()
-  }, [open])
+  }, [open, waiting])
 
   if (failure && !retrying) {
     const message =
@@ -111,6 +120,24 @@ export function OpenCompanySwitch({
           </Link>
         </StandaloneSmall>
       </div>
+    )
+  }
+
+  if (waiting) {
+    return (
+      <>
+        <StandaloneHeading title={copy.confirmTitle} sub={copy.confirmBody} />
+        <StandaloneStack>
+          <Button size="lg" className="w-full" onClick={() => setWaiting(false)}>
+            {copy.confirmButton}
+          </Button>
+        </StandaloneStack>
+        <StandaloneSmall>
+          <Link href="/" className={STANDALONE_LINK_CLASS}>
+            {copy.goHome}
+          </Link>
+        </StandaloneSmall>
+      </>
     )
   }
 

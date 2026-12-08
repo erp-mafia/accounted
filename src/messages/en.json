@@ -11721,6 +11721,9 @@
   },
   "open_company": {
     "meta_title": "Open company",
+    "confirm_title": "Open {company}?",
+    "confirm_body": "You came here through a link that opens this company.",
+    "confirm_button": "Open the company",
     "opening": "Opening {company}",
     "this_company": "the company",
     "no_access_title": "You don't have access to this company",
