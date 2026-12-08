@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -30,6 +30,11 @@ import type { PaymentLinePayload, PaymentPreviewLine } from '@/components/bookke
 import { ORE_ROUNDING_ACCOUNT, parseDecimalInput } from '@/lib/money'
 import { PAYMENT_FEE_ACCOUNT } from '@/lib/bookkeeping/payment-fee'
 import { BankHeldPaymentNotes, useBankHeldPaymentWarnings } from '@/components/payments/BankHeldPaymentNotes'
+import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
+import { DOCUMENT_SPLIT_GRID, DocumentSplitDivider, useDocumentSplit } from '@/components/bookkeeping/DocumentSplit'
+import { EyeIcon, EyeSlashIcon } from '@/components/icons'
+import { supplierInvoiceMatchReading } from '@/lib/invoices/supplier-invoice-matching'
+import { bankRowFacts } from '@/lib/transactions/match-facts'
 import type { TransactionWithInvoice } from './transaction-types'
 
 interface DuplicateCandidate {
@@ -147,8 +152,21 @@ interface InvoiceMatchDialogProps {
    * (PH 192), instead of only the fee or overpayment this match books.
    */
   onSplitAcrossInvoices?: () => void
+  /**
+   * The invoice is the wrong one: search the open invoices for the right one,
+   * or tick several (the invoice picker, then the batch allocation).
+   */
+  onPickAnother?: () => void
   /** Set after the match was refused for a booked row: a soft block in place of the confirm. */
   alreadyBooked?: MatchAlreadyBooked | null
+}
+
+/** The sentence for each pass of the supplier matcher (supplierInvoiceMatchReading). */
+const MATCH_REASON_KEY: Record<NonNullable<ReturnType<typeof supplierInvoiceMatchReading>>, string> = {
+  payment_reference: 'reason_payment_reference',
+  amount_bankgiro: 'reason_amount_bankgiro',
+  amount_date: 'reason_amount_date',
+  fuzzy_name: 'reason_fuzzy_name',
 }
 
 /** An exchange rate keeps its decimals: it must not be rounded to the öre. */
@@ -212,6 +230,7 @@ export default function InvoiceMatchDialog({
   onConfirm,
   onLinkToExisting,
   onSplitAcrossInvoices,
+  onPickAnother,
   alreadyBooked = null,
 }: InvoiceMatchDialogProps) {
   const t = useTranslations('tx_invoice_match')
@@ -219,6 +238,20 @@ export default function InvoiceMatchDialog({
   const isSupplierInvoice = !!transaction?.potential_supplier_invoice
   const isCustomerInvoice = !!transaction?.potential_invoice
   const transactionId = transaction?.id ?? null
+  // The supplier invoice's own document beside the match, on request: the
+  // person reads the invoice without leaving the dialog.
+  const invoiceDocumentId = transaction?.potential_supplier_invoice?.document_id ?? null
+  const [documentShown, setDocumentShown] = useState(false)
+  const paneOpen = documentShown && !!invoiceDocumentId
+  const documentSplit = useDocumentSplit()
+  const paneId = useId()
+  // What the bank says about the other party, and what the payment and the
+  // invoice share (the matcher's own reading), beside the two columns.
+  const bankFacts = transaction ? bankRowFacts(transaction) : null
+  const matchReading =
+    transaction && transaction.potential_supplier_invoice
+      ? supplierInvoiceMatchReading(transaction, transaction.potential_supplier_invoice)
+      : null
 
   // The suggestion pointer is written once at import time and never revisited,
   // so the invoice it names may since have been settled by a DIFFERENT
@@ -576,22 +609,63 @@ export default function InvoiceMatchDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      {/* wide: the Redigera grid of the booking rows needs the 720px. */}
-      <DialogContent size="wide">
-        <DialogHeader>
-          <DialogTitle>{matchTitle}</DialogTitle>
-          {/* The object as the context line; data-ph-mask: the bank text is user data. */}
-          <DialogDescription data-ph-mask="">
-            {transaction
-              ? `${transaction.description} · ${formatDate(transaction.date)}`
-              : targetBlocked
-                ? t('description_blocked')
-                : null}
-          </DialogDescription>
+      {/* wide: the Redigera grid of the booking rows needs the 720px; with
+          the invoice's document beside it, the document size. */}
+      <DialogContent size={paneOpen ? 'document' : 'wide'}>
+        <DialogHeader className={cn(invoiceDocumentId && 'flex-row items-start justify-between gap-3')}>
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <DialogTitle>{matchTitle}</DialogTitle>
+            {/* The object as the context line; data-ph-mask: the bank text is user data. */}
+            <DialogDescription data-ph-mask="">
+              {transaction
+                ? `${transaction.description} · ${formatDate(transaction.date)}`
+                : targetBlocked
+                  ? t('description_blocked')
+                  : null}
+            </DialogDescription>
+          </div>
+          {invoiceDocumentId && (
+            // Beside the title, clear of the corner X; -my-1 keeps the header
+            // at the title's height (as Ny verifikation's underlag button).
+            <Button
+              variant="ghost"
+              className="-my-1 shrink-0"
+              aria-expanded={paneOpen}
+              aria-controls={paneId}
+              onClick={() => setDocumentShown(!paneOpen)}
+            >
+              {paneOpen ? (
+                <EyeSlashIcon className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <EyeIcon className="h-4 w-4" aria-hidden="true" />
+              )}
+              {paneOpen ? t('document_hide') : t('document_show')}
+            </Button>
+          )}
         </DialogHeader>
 
+        {/* One tree whether or not the document shows, so opening it never
+            remounts the match below (DocumentSplit, as in Ny verifikation). */}
+        <div
+          {...(paneOpen ? documentSplit.gridProps : {})}
+          className={paneOpen ? cn('grid grid-cols-1 gap-6', DOCUMENT_SPLIT_GRID.lg) : 'contents'}
+        >
+        {paneOpen && invoiceDocumentId && (
+          // Sticky on a wide screen while the match scrolls; above it on a narrow one.
+          <div
+            id={paneId}
+            className="relative flex min-w-0 flex-col lg:sticky lg:top-0 lg:h-[min(72vh,calc(100dvh-15rem))] lg:self-start"
+          >
+            {/* The one object in the dialog: the raised surface. */}
+            <DocumentViewerPane
+              documentId={invoiceDocumentId}
+              className="h-[45vh] rounded-lg bg-control shadow-raised lg:h-auto lg:min-h-0 lg:flex-1"
+            />
+            <DocumentSplitDivider split={documentSplit} from="lg" gap={6} />
+          </div>
+        )}
         {transaction && (isCustomerInvoice || isSupplierInvoice) && (
-          <div className="space-y-5">
+          <div className="min-w-0 space-y-5">
             {/* The row is already booked (accounted#58): matching it too would
                 book the payment twice. A supplier match can reverse the row's
                 own categorization here, by this explicit click; a customer
@@ -732,6 +806,23 @@ export default function InvoiceMatchDialog({
                   {transaction.amount > 0 ? '+' : ''}
                   {formatCurrency(transaction.amount, transaction.currency)}
                 </div>
+                {/* What the bank says about the other party, beside the
+                    invoice's: the payee, the reference, the giro. */}
+                {bankFacts?.counterparty && (
+                  <div className="mt-0.5 truncate text-[13px] leading-5 text-foreground">{bankFacts.counterparty}</div>
+                )}
+                {(bankFacts?.reference || bankFacts?.account) && (
+                  <div className="mt-0.5 truncate text-[12px] leading-4 text-muted-foreground tabular-nums">
+                    {[
+                      bankFacts.reference ? t('bank_reference', { reference: bankFacts.reference }) : null,
+                      bankFacts.account
+                        ? t(transaction.amount < 0 ? 'bank_to_account' : 'bank_from_account', { account: bankFacts.account })
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </div>
+                )}
               </div>
               {isCustomerInvoice ? (
                 <div className="min-w-0">
@@ -741,9 +832,14 @@ export default function InvoiceMatchDialog({
                     {' · '}
                     {transaction.potential_invoice!.customer?.name || t('unknown_customer')}
                   </div>
-                  <div className="mt-0.5 text-[12px] leading-4 text-muted-foreground tabular-nums">
-                    {t('invoice_due_remaining', {
-                      date: formatDate(transaction.potential_invoice!.due_date),
+                  <div className="mt-0.5 truncate text-[12px] leading-4 text-muted-foreground tabular-nums">
+                    {t('invoice_dated_due', {
+                      date: formatDate(transaction.potential_invoice!.invoice_date),
+                      due: formatDate(transaction.potential_invoice!.due_date),
+                    })}
+                  </div>
+                  <div className="mt-0.5 truncate text-[12px] leading-4 text-muted-foreground tabular-nums">
+                    {t('invoice_remaining', {
                       amount: formatCurrency(invRemaining, transaction.potential_invoice!.currency),
                     })}
                   </div>
@@ -753,17 +849,40 @@ export default function InvoiceMatchDialog({
                   <div className="text-[12px] font-medium leading-4 text-muted-foreground">{t('supplier_invoice_label')}</div>
                   <div className="mt-1 truncate text-[15px] font-medium leading-7 text-strong">
                     {t('invoice_number', { number: transaction.potential_supplier_invoice!.supplier_invoice_number ?? '' })}
+                    {' · '}
+                    {transaction.potential_supplier_invoice!.supplier?.name || t('unknown_supplier')}
                   </div>
-                  <div className="mt-0.5 text-[12px] leading-4 text-muted-foreground tabular-nums">
-                    {t('supplier_invoice_meta', {
-                      arrival: transaction.potential_supplier_invoice!.arrival_number ?? '',
-                      date: formatDate(transaction.potential_supplier_invoice!.due_date),
-                      amount: formatCurrency(invRemaining, transaction.potential_supplier_invoice!.currency),
+                  <div className="mt-0.5 truncate text-[12px] leading-4 text-muted-foreground tabular-nums">
+                    {t('invoice_dated_due', {
+                      date: formatDate(transaction.potential_supplier_invoice!.invoice_date),
+                      due: formatDate(transaction.potential_supplier_invoice!.due_date),
                     })}
+                  </div>
+                  <div className="mt-0.5 truncate text-[12px] leading-4 text-muted-foreground tabular-nums">
+                    {[
+                      t('invoice_remaining', {
+                        amount: formatCurrency(invRemaining, transaction.potential_supplier_invoice!.currency),
+                      }),
+                      transaction.potential_supplier_invoice!.payment_reference
+                        ? t('invoice_ocr', { reference: transaction.potential_supplier_invoice!.payment_reference })
+                        : null,
+                      transaction.potential_supplier_invoice!.arrival_number != null
+                        ? t('invoice_arrival', { arrival: transaction.potential_supplier_invoice!.arrival_number })
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
                   </div>
                 </div>
               )}
             </div>
+
+            {/* Why this invoice: what the payment and the invoice share, in
+                the matcher's own reading (reference first, then the giro, the
+                credit period, the name). Nothing when nothing ties them. */}
+            {!targetBlocked && matchReading && (
+              <p className="text-[13px] leading-5 text-muted-foreground">{t(MATCH_REASON_KEY[matchReading])}</p>
+            )}
 
             {/* The comparison, as one state line. A blocked target makes it
                 meaningless: no outcome it describes is reachable. A customer
@@ -1035,8 +1154,22 @@ export default function InvoiceMatchDialog({
                 {t('split_across_invoices')}
               </button>
             )}
+            {/* The suggestion is the wrong invoice: search for the right one,
+                or tick several (credit notes are not offered: a credit
+                note is never left to pay). */}
+            {onPickAnother && !alreadyBooked && (
+              <button
+                type="button"
+                className={cn(QUIET_LINK_CLASS, 'block text-left')}
+                onClick={onPickAnother}
+                disabled={isConfirming}
+              >
+                {t('pick_another')}
+              </button>
+            )}
           </div>
         )}
+        </div>
 
         <DialogFooter>
           {consequence && <DialogConsequence>{consequence}</DialogConsequence>}
