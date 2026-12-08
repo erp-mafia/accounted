@@ -407,6 +407,9 @@ describe('POST /payment-orders/approve and /unapprove', () => {
     ['a blank note', '   '],
     ['a note over 200 characters', 'x'.repeat(201)],
     ['a note on two lines', 'Anna Berg\nkundportalen'],
+    ['a note with a line separator', 'Anna Berg\u2028kundportalen'],
+    ['a note with a right-to-left override', 'Anna Berg \u202ekundportalen'],
+    ['a note cut in the middle of a character', 'Anna Berg \ud83d'],
   ])('approve answers 400 on %s and approves nothing', async (_label, note) => {
     const c = client({ payment_orders: { data: [orderRow()], error: null } })
     const res = await approveOrders(

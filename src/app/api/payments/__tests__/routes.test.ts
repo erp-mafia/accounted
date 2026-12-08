@@ -317,6 +317,23 @@ describe('payment orders before the bank has them', () => {
     expect(findCalls('payment_order_events', 'eq')).toEqual(expect.arrayContaining([['company_id', 'company-1'], ['event_type', 'approved']]))
   })
 
+  it('reads the approval notes 150 orders at a time, so the ids fit in the query string', async () => {
+    const orders = Array.from({ length: 151 }, (_, i) => draftOrder({ id: `o${i}`, status: 'approved', approved_at: '2026-12-08T09:00:00Z' }))
+    enqueue({ data: orders })
+    enqueue({ data: [{ payment_order_id: 'o0', detail: { approval_note: 'Anna Berg' } }] })
+    enqueue({ data: [{ payment_order_id: 'o150', detail: { approval_note: 'Bo Ek' } }] })
+
+    const { status, body } = await parseJsonResponse<{ data: Array<Record<string, unknown> & { id: string }> }>(
+      await listOrders(createMockRequest('/api/payments/orders'), { params: Promise.resolve({}) }),
+    )
+
+    expect(status).toBe(200)
+    const reads = findCalls('payment_order_events', 'in').map((args) => (args[1] as string[]).length)
+    expect(reads).toEqual([150, 1])
+    expect(body.data.find((o) => o.id === 'o0')?.approval_note).toBe('Anna Berg')
+    expect(body.data.find((o) => o.id === 'o150')?.approval_note).toBe('Bo Ek')
+  })
+
   it('lists the orders when the approval note read fails, without the note', async () => {
     enqueue({ data: [draftOrder({ id: 'relayed', status: 'approved', approved_at: '2026-12-08T09:00:00Z' })] })
     enqueue({ data: null, error: { message: 'boom' } })
