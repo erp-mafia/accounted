@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -24,8 +24,13 @@ export default function RenameAccountDialog({ account, onClose, onRenamed }: {
   const [name, setName] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Each save and each dismissal takes a new number; a save's response only touches this dialog
+  // while its number is still the current one.
+  const attempt = useRef(0)
 
   useEffect(() => {
+    attempt.current += 1
+    setSaving(false)
     if (account) { setName(account.name); setError(null) }
   }, [account])
 
@@ -34,6 +39,7 @@ export default function RenameAccountDialog({ account, onClose, onRenamed }: {
 
   const save = async () => {
     if (!account || !canSave) return
+    const mine = ++attempt.current
     setSaving(true); setError(null)
     try {
       const res = await fetch(`/api/cash-accounts/${account.id}`, {
@@ -42,23 +48,34 @@ export default function RenameAccountDialog({ account, onClose, onRenamed }: {
         body: JSON.stringify({ name: trimmed }),
       })
       const body = await res.json().catch(() => null)
+      if (res.ok) {
+        // A rename that lands after the dialog was dismissed still refreshes the lists.
+        void invalidateReferenceData(['ref:cash-accounts'])
+        onRenamed()
+      }
+      if (attempt.current !== mine) return
       if (!res.ok) {
         setError(getErrorMessage(body, { statusCode: res.status, locale: locale === 'en' ? 'en' : 'sv' }))
         return
       }
-      void invalidateReferenceData(['ref:cash-accounts'])
-      onRenamed()
       onClose()
     } catch (err) {
-      setError(getErrorMessage(err, { locale: locale === 'en' ? 'en' : 'sv' }))
+      if (attempt.current === mine) setError(getErrorMessage(err, { locale: locale === 'en' ? 'en' : 'sv' }))
     } finally {
-      setSaving(false)
+      if (attempt.current === mine) setSaving(false)
     }
   }
 
-  // No dismissal while a save runs: its completion closes this dialog, never a later one.
+  // Dismissal is always possible, also while a stalled save runs: it retires that save, whose
+  // response then never closes or marks a later dialog.
+  const dismiss = () => {
+    attempt.current += 1
+    setSaving(false)
+    onClose()
+  }
+
   return (
-    <Dialog open={account !== null} onOpenChange={(open) => { if (!open && !saving) onClose() }}>
+    <Dialog open={account !== null} onOpenChange={(open) => { if (!open) dismiss() }}>
       <DialogContent size="confirm">
         <DialogHeader>
           <DialogTitle>{t('rename_title')}</DialogTitle>
@@ -70,7 +87,7 @@ export default function RenameAccountDialog({ account, onClose, onRenamed }: {
           {error && <div className="text-[13px] text-destructive" role="alert">{error}</div>}
         </form>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose} disabled={saving}>{tCommon('cancel')}</Button>
+          <Button variant="outline" onClick={dismiss}>{tCommon('cancel')}</Button>
           <Button onClick={() => void save()} disabled={!canSave} loading={saving}>{tCommon('save')}</Button>
         </DialogFooter>
       </DialogContent>
