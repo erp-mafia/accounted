@@ -12,8 +12,9 @@
  *
  * Columns read:
  *   date          Date / Datum; slash dates month first or day first as the
- *                 file's own dates show, else month first: PayPal writes US
- *                 dates in a Swedish-header export too
+ *                 file's own dates show, else month first, whatever the
+ *                 header language (a Swedish-header export has written US
+ *                 dates)
  *   amount        Net / Netto: what moved the balance (PayPal's Balance is the
  *                 previous balance plus Net). The fee stays in the description
  *                 with the gross amount, so a payment can be matched to the
@@ -211,9 +212,10 @@ export const paypalFormat: BankFileFormat = {
       inferDecimalMark(dataRows.flatMap((row) => [
         at(row, columns.gross), at(row, columns.fee), at(row, columns.net), at(row, columns.balance),
       ])) ?? (swedish ? ',' : '.')
-    // Undecided by the dates themselves: month first, PayPal's own order. A
-    // Swedish-header export writes US dates too (12/06/2026 is 6 December),
-    // so the header's language says nothing about the date order.
+    // Undecided by the dates themselves: month first. PayPal formats the date
+    // by the account's country, not by the header's language: a Swedish-header
+    // export has written US dates (12/06/2026 for 6 December). The warning
+    // below asks the user to check.
     const dateOrder = slashDateOrder(dataRows.map((row) => dateCell(at(row, columns.date))), false)
 
     const transactions: ParsedBankTransaction[] = []
@@ -227,7 +229,7 @@ export const paypalFormat: BankFileFormat = {
       // Ambiguous only when undecided, so read month first.
       issues.push({
         row: 0,
-        message: 'Datumen i filen kan läsas både som månad/dag och dag/månad. De lästes med månaden först, som PayPal skriver dem. Kontrollera datumen innan du importerar.',
+        message: 'Datumen i filen kan läsas både som månad/dag och dag/månad. De lästes med månaden först, eftersom datumen själva inte visar ordningen. Kontrollera datumen innan du importerar.',
         severity: 'warning',
       })
     }

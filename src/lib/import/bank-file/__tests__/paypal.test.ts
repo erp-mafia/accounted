@@ -167,7 +167,7 @@ describe('PayPal: the English activity download', () => {
     expect(generateExternalId(overlapping[0], 'paypal', 0)).toBe(generateExternalId(refund, 'paypal', 4))
   })
 
-  it('says when the dates read both ways, and reads them month first, as PayPal writes them', () => {
+  it('says when the dates read both ways, and reads them month first', () => {
     const early = [EN_HEADER.join(','), enRow({ ...EN_ROWS[3], date: '03/04/2026' })].join('\n')
     const result = parseBankFile(early, 'Download.CSV')
 
@@ -212,7 +212,7 @@ describe('PayPal: the Swedish activity download', () => {
   })
 
   it('reads dates that read both ways month first: a Swedish export writes them as the English one does', () => {
-    // A Swedish-header download as PayPal writes it: English type names, US
+    // A Swedish-header download as a real one was written: English type names, US
     // dates. Every row falls on 6 December, which day first reads as 12 June.
     const withdrawal = [
       SV_HEADER.map((cell) => `"${cell}"`).join(','),
