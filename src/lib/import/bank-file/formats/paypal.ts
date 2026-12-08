@@ -12,8 +12,8 @@
  *
  * Columns read:
  *   date          Date / Datum; slash dates month first or day first as the
- *                 file's own dates show, else as PayPal writes them in that
- *                 language (US English month first)
+ *                 file's own dates show, else month first: PayPal writes US
+ *                 dates in a Swedish-header export too
  *   amount        Net / Netto: what moved the balance (PayPal's Balance is the
  *                 previous balance plus Net). The fee stays in the description
  *                 with the gross amount, so a payment can be matched to the
@@ -124,7 +124,7 @@ interface PayPalHeader {
   lineIndex: number
   delimiter: string
   columns: PayPalColumns
-  /** The export is in Swedish: a comma decimal and day-first dates by default. */
+  /** The export is in Swedish: a comma decimal by default. */
   swedish: boolean
 }
 
@@ -211,9 +211,10 @@ export const paypalFormat: BankFileFormat = {
       inferDecimalMark(dataRows.flatMap((row) => [
         at(row, columns.gross), at(row, columns.fee), at(row, columns.net), at(row, columns.balance),
       ])) ?? (swedish ? ',' : '.')
-    // Undecided by the dates themselves: PayPal's own order for the language,
-    // an English (US) export month first, a Swedish one the day first.
-    const dateOrder = slashDateOrder(dataRows.map((row) => dateCell(at(row, columns.date))), swedish)
+    // Undecided by the dates themselves: month first, PayPal's own order. A
+    // Swedish-header export writes US dates too (12/06/2026 is 6 December),
+    // so the header's language says nothing about the date order.
+    const dateOrder = slashDateOrder(dataRows.map((row) => dateCell(at(row, columns.date))), false)
 
     const transactions: ParsedBankTransaction[] = []
     const issues: BankFileParseIssue[] = []
@@ -223,11 +224,10 @@ export const paypalFormat: BankFileFormat = {
     const seenIds = new Set<string>()
 
     if (dateOrder.ambiguous) {
+      // Ambiguous only when undecided, so read month first.
       issues.push({
         row: 0,
-        message: dateOrder.monthFirst
-          ? 'Datumen i filen kan läsas både som månad/dag och dag/månad. De lästes med månaden först, som PayPal skriver dem på engelska. Kontrollera datumen innan du importerar.'
-          : 'Datumen i filen kan läsas både som dag/månad och månad/dag. De lästes med dagen först. Kontrollera datumen innan du importerar.',
+        message: 'Datumen i filen kan läsas både som månad/dag och dag/månad. De lästes med månaden först, som PayPal skriver dem. Kontrollera datumen innan du importerar.',
         severity: 'warning',
       })
     }
