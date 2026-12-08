@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { bokioStatementFromLines, statementAmount } from '../pdf-statement'
+import { MAX_STATEMENT_PAGES, MAX_STATEMENT_TEXT_ITEMS, bokioStatementFromLines, statementAmount, statementLines } from '../pdf-statement'
 import { bokioFormat } from '../formats/bokio'
 import { detectFileFormat } from '../parser'
 
@@ -39,5 +39,48 @@ describe('Bokio Företagskonto PDF statement', () => {
       ['2026-11-23', 'tele2', -99, 0], ['2026-11-02', '40012', 12000, 12345.67],
     ])
     expect(parsed.account).toMatchObject({ clearing: '9660', account_number: '1234567' })
+  })
+})
+
+describe('PDF statement bounds', () => {
+  const item = (x: number, y: number, str: string) => ({ str, transform: [1, 0, 0, 1, x, y] })
+  const header = [item(40, 800, 'Bokio Företagskonto - Kontoutdrag'), item(300, 780, 'Kontonummer : 9660-1234567')]
+  function fakePdf(numPages: number, pageItems: (p: number) => unknown[]) {
+    const read: number[] = []
+    return {
+      read,
+      pdf: {
+        numPages,
+        async getPage(p: number) {
+          read.push(p)
+          return { async getTextContent() { return { items: pageItems(p) } } }
+        },
+      },
+    }
+  }
+
+  it('refuses a PDF declaring more pages than a statement has, without reading a page', async () => {
+    const { pdf, read } = fakePdf(MAX_STATEMENT_PAGES + 1, () => header)
+    expect(await statementLines(pdf)).toBeNull()
+    expect(read).toEqual([])
+  })
+
+  it('stops after the first page when it is not a Bokio statement', async () => {
+    const { pdf, read } = fakePdf(150, () => [item(40, 800, 'Någon annan PDF')])
+    expect(await statementLines(pdf)).toBeNull()
+    expect(read).toEqual([1])
+  })
+
+  it('refuses a PDF with more text items than the bound', async () => {
+    const many = Array.from({ length: MAX_STATEMENT_TEXT_ITEMS }, (_, i) => item(40, i, 'x'))
+    const { pdf, read } = fakePdf(3, (p) => (p === 1 ? header : many))
+    expect(await statementLines(pdf)).toBeNull()
+    expect(read).toEqual([1, 2])
+  })
+
+  it('reads every page of a statement within the bounds', async () => {
+    const { pdf } = fakePdf(2, (p) => (p === 1 ? header : [item(40, 700, '2026-11-23'), item(140, 700, '2026-11-23'), item(230, 700, 'tele2'), item(424, 700, '−99,00'), item(536, 700, '0,00')]))
+    const lines = await statementLines(pdf)
+    expect(bokioStatementFromLines(lines ?? [])?.rows).toEqual([['2026-11-23', '2026-11-23', 'tele2', -99, 0]])
   })
 })
