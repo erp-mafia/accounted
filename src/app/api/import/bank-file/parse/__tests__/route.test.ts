@@ -147,6 +147,13 @@ describe('POST /api/import/bank-file/parse (skattekonto redirect)', () => {
     expect(supabase.from).not.toHaveBeenCalledWith('bank_file_imports')
   })
 
+  it('refuses a damaged PDF as an unsupported PDF, not a server fault', async () => {
+    const damaged = new TextEncoder().encode('%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Ty').buffer as ArrayBuffer
+    const response = await POST(makeBytesRequest(damaged, 'kontoutdrag.pdf'), emptyParams)
+    expect(response.status).toBe(400)
+    expect((await response.json()).error.code).toBe('BANK_FILE_PDF_UNSUPPORTED')
+  })
+
   it('sends the bank\'s notification of incoming payments (camt.054) the same way, whatever format was chosen', async () => {
     for (const format of [undefined, 'camt053']) {
       const response = await POST(makeFileRequest(decemberFile(), 'camt054.xml', format), emptyParams)

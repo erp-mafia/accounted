@@ -34,7 +34,9 @@ export const bokioFormat: BankFileFormat = {
       // An amount or a saldo the PDF reader could not read (marked "?…" by pdf-statement.ts) makes
       // the row unread: imported without it, the row or its balance would be wrong.
       const balanceUnread = (balanceStr ?? '').trim() !== '' && !Number.isFinite(balance)
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(booked ?? '') || !Number.isFinite(amount) || balanceUnread) {
+      // A blank amount is no amount (Number('') is 0): an explicit "0" still reads.
+      const amountUnread = (amountStr ?? '').trim() === '' || !Number.isFinite(amount)
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(booked ?? '') || amountUnread || balanceUnread) {
         issues.push({ row: i + 1, message: 'Raden kunde inte läsas', severity: 'warning' })
         continue
       }

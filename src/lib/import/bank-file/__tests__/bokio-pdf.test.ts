@@ -82,7 +82,8 @@ describe('unreadable saldo and look-alike amounts', () => {
 
 describe('PDF statement bounds', () => {
   const item = (x: number, y: number, str: string) => ({ str, transform: [1, 0, 0, 1, x, y] })
-  const header = [item(40, 800, 'Bokio Företagskonto - Kontoutdrag'), item(300, 780, 'Kontonummer : 9660-1234567')]
+  const header = [item(40, 800, 'Bokio Företagskonto - Kontoutdrag'), item(300, 780, 'Kontonummer : 9660-1234567'),
+    item(40, 760, 'Transaktionsdatum Bokföringsdatum'), item(230, 760, 'Text/Mottagare'), item(422, 760, 'Belopp'), item(528, 760, 'Saldo')]
   function fakePdf(numPages: number, pageItems: (p: number) => unknown[]) {
     const read: number[] = []
     return {
@@ -120,5 +121,43 @@ describe('PDF statement bounds', () => {
     const { pdf } = fakePdf(2, (p) => (p === 1 ? header : [item(40, 700, '2026-11-23'), item(140, 700, '2026-11-23'), item(230, 700, 'tele2'), item(424, 700, '−99,00'), item(536, 700, '0,00')]))
     const lines = await statementLines(pdf)
     expect(bokioStatementFromLines(lines ?? [])?.rows).toEqual([['2026-11-23', '2026-11-23', 'tele2', -99, 0]])
+  })
+})
+
+describe('statement cells placed by column', () => {
+  const dated = (...rest: Array<ReturnType<typeof cell>>) => [cell(40, '2026-11-24'), cell(140, '2026-11-24'), ...rest]
+
+  it('never takes a description for a missing amount', () => {
+    const read = bokioStatementFromLines([lines[0], lines[1], lines[2], dated(cell(230, '123,00'), cell(536, '500,00'))])
+    expect(read?.rows).toEqual([['2026-11-24', '2026-11-24', '123,00', '', 500]])
+    const parsed = bokioFormat.parse(statementText(read?.rows ?? []))
+    expect(parsed.transactions).toEqual([])
+    expect(parsed.issues).toEqual([expect.objectContaining({ row: 4, severity: 'warning' })])
+  })
+
+  it('keeps a dated row with a missing cell, so the parser reports it', () => {
+    const read = bokioStatementFromLines([lines[0], lines[1], lines[2], dated(cell(424, '−99,00'))])
+    expect(read?.rows).toEqual([['2026-11-24', '2026-11-24', '', -99, '']])
+    expect(bokioFormat.parse(statementText(read?.rows ?? [])).issues).toHaveLength(1)
+  })
+
+  it('places nothing before the column header: the row stays unread', () => {
+    const read = bokioStatementFromLines([lines[0], lines[1], dated(cell(230, 'tele2'), cell(424, '−99,00'), cell(536, '0,00'))])
+    expect(read?.rows).toEqual([['2026-11-24', '2026-11-24', '', '', '']])
+  })
+})
+
+describe('the bokio text format', () => {
+  const text = (row: string) => ['#BOKIO-KONTOUTDRAG', 'Kontonummer;9660-1234567', 'Transaktionsdatum;Bokföringsdatum;Text;Belopp;Saldo', row].join('\n')
+
+  it('reports a blank amount instead of reading it as 0', () => {
+    const parsed = bokioFormat.parse(text('2026-11-24;2026-11-24;Test; ;100'))
+    expect(parsed.transactions).toEqual([])
+    expect(parsed.issues).toHaveLength(1)
+    expect(bokioFormat.parse(text('2026-11-24;2026-11-24;Test;;100')).issues).toHaveLength(1)
+  })
+
+  it('still reads an explicit zero amount', () => {
+    expect(bokioFormat.parse(text('2026-11-24;2026-11-24;Test;0;100')).transactions.map((t) => t.amount)).toEqual([0])
   })
 })
