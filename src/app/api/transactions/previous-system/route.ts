@@ -46,12 +46,13 @@ export const GET = withRouteContext('transaction.previous_system_rows', async (r
 
 export const POST = withRouteContext(
   'transaction.previous_system_rows_mark',
-  async (request, { supabase, companyId, log, requestId }) => {
+  async (request, { supabase, companyId, user, log, requestId }) => {
     const validation = await validateBody(request, MarkPreviousSystemRowsSchema)
     if (!validation.success) return validation.response
 
     const outcome = await markPreviousSystemRows(supabase, companyId, validation.data.cutoff, {
       cashAccountId: validation.data.cash_account_id,
+      userId: user.id,
     })
     if (!outcome.ok) {
       return errorResponseFromCode('CONFLICT', log, {
@@ -77,9 +78,11 @@ export const POST = withRouteContext(
     log.info('bank rows marked as booked in the previous system', {
       cutoff: outcome.cutoff,
       count: outcome.transaction_ids.length,
+      linked: outcome.linked,
+      suggested: outcome.suggested,
     })
     return NextResponse.json({
-      data: { cutoff: outcome.cutoff, transaction_ids: outcome.transaction_ids },
+      data: { cutoff: outcome.cutoff, transaction_ids: outcome.transaction_ids, linked: outcome.linked, suggested: outcome.suggested },
     })
   },
   { requireWrite: true },

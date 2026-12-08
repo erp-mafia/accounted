@@ -21014,7 +21014,10 @@
     "failed": "The rows could not be marked. Try again.",
     "line_on_accounts": "{count, plural, one {# bank row} other {# bank rows}} on {accounts} {count, plural, one {is} other {are}} from before {date}, already in the books from your previous system.",
     "unknown_account": "rows on an unknown bank account",
-    "unassigned_account": "rows without a bank account"
+    "unassigned_account": "rows without a bank account",
+    "matched_title": "The rows were in the books already",
+    "matched_linked": "{count, plural, one {# row was linked to its verifikat.} other {# rows were linked to their verifikat.}}",
+    "matched_suggested": "{count, plural, one {# row got a proposal to review under To book.} other {# rows got proposals to review under To book.}}"
   },
   "pos_sales": {
     "title": "POS reports",

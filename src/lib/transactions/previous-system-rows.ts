@@ -56,6 +56,7 @@ import { hasPendingSIEBankSweep } from '@/lib/bookkeeping/sie-bank-sweep-pending
 import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
 import { importedVoucherDatedAhead } from '@/lib/bookkeeping/imported-voucher-dated-ahead'
 import { isFeedConnectorRow } from '@/lib/bookkeeping/feed-row-coverage'
+import { runUnattendedReconciliationSweep } from '@/lib/reconciliation/unattended-sweep'
 
 /** Ids per `.in()` filter: keeps the PostgREST URL short. */
 const ID_CHUNK = 100
@@ -259,7 +260,11 @@ export async function findPreviousSystemRows(
 }
 
 export type MarkPreviousSystemRowsOutcome =
-  | { ok: true; cutoff: string; transaction_ids: string[] }
+  /**
+   * transaction_ids: the rows marked. linked / suggested: rows the matcher placed first, on an
+   * imported verifikat (linked) or as a proposal to review (suggested); they are not marked.
+   */
+  | { ok: true; cutoff: string; transaction_ids: string[]; linked: number; suggested: number }
   /**
    * no_import: no completed SIE import any more. cutoff_changed: the imported
    * books now end another day. relink_pending: the bank sweep after an import
@@ -273,15 +278,39 @@ export type MarkPreviousSystemRowsOutcome =
  * the person saw. An import undone or replaced since moves the cut-off, and
  * then nothing is written. Throws on a database failure; rows written by an
  * earlier chunk stay written, and a retry skips them.
+ *
+ * First the reconciliation sweep runs over the rows' dates, as after an
+ * import: a row an imported verifikat fits is booked in the previous system
+ * in the plainest sense, and is linked to it (0.9 and up) or proposed for
+ * review. Those leave the selection; only the rest are marked. Without
+ * it a row the sweep after its import missed (a transfer whose other bank
+ * row was already linked) went to Ignorerade with its verifikat right there.
  */
 export async function markPreviousSystemRows(
   supabase: SupabaseClient,
   companyId: string,
   seenCutoff: string,
-  options: { cashAccountId?: string } = {},
+  options: { cashAccountId?: string; userId: string },
 ): Promise<MarkPreviousSystemRowsOutcome> {
-  // The same selection the line showed: one bank account's rows when the page was narrowed to it.
-  const { cutoff, ids, relink_pending } = await findPreviousSystemRows(supabase, companyId, options)
+  const before = await findPreviousSystemRows(supabase, companyId, options)
+  if (!before.cutoff) return { ok: false, reason: 'no_import', cutoff: null }
+  if (before.cutoff !== seenCutoff) return { ok: false, reason: 'cutoff_changed', cutoff: before.cutoff }
+  if (before.relink_pending) return { ok: false, reason: 'relink_pending', cutoff: before.cutoff }
+
+  let linked = 0
+  let suggested = 0
+  if (before.ids.length > 0 && before.first_date) {
+    const ledgerAccounts = options.cashAccountId ? await ledgerOf(supabase, companyId, options.cashAccountId) : undefined
+    const sweep = await runUnattendedReconciliationSweep(supabase, companyId, options.userId, {
+      dateFrom: before.first_date,
+      dateTo: before.cutoff,
+      ...(ledgerAccounts ? { ledgerAccounts } : {}),
+    })
+    linked = sweep.applied
+    suggested = sweep.suggested
+  }
+
+  const { cutoff, ids, relink_pending } = linked + suggested > 0 ? await findPreviousSystemRows(supabase, companyId, options) : before
   if (!cutoff) return { ok: false, reason: 'no_import', cutoff: null }
   if (cutoff !== seenCutoff) return { ok: false, reason: 'cutoff_changed', cutoff }
   if (relink_pending) return { ok: false, reason: 'relink_pending', cutoff }
@@ -297,5 +326,14 @@ export async function markPreviousSystemRows(
     if (error) throw dbError(error, null)
     for (const row of (data ?? []) as Array<{ id: string }>) written.push(row.id)
   }
-  return { ok: true, cutoff, transaction_ids: written }
+  return { ok: true, cutoff, transaction_ids: written, linked, suggested }
+}
+
+/** The one bank account's ledger account, for a sweep narrowed to it. Throws on a failed read. */
+async function ledgerOf(supabase: SupabaseClient, companyId: string, cashAccountId: string): Promise<string[] | undefined> {
+  const { data, error } = await supabase.from('cash_accounts').select('ledger_account')
+    .eq('company_id', companyId).eq('id', cashAccountId).maybeSingle()
+  if (error) throw dbError(error, null)
+  const ledger = (data as { ledger_account?: string } | null)?.ledger_account
+  return ledger ? [ledger] : undefined
 }

@@ -2523,6 +2523,8 @@ export default function TransactionsPage() {
       setTransactions((prev) =>
         prev.map((t) => (t.id === transactionId ? { ...t, is_ignored: false } : t))
       )
+      // The matcher proposed a verifikat for the restored row: read the rows again to show it.
+      if (result.proposed_journal_entry_id) void fetchTransactions(false, false, true)
     } catch {
       toast({ title: 'Kunde inte återställa transaktionen', variant: 'destructive' })
     }
@@ -3090,6 +3092,7 @@ export default function TransactionsPage() {
     openRowCount: pendingRowCount,
     onMarked: handlePreviousSystemMarked,
     onShowIgnored: showIgnoredRows,
+    onMatched: () => { void fetchTransactions(false, false, true) },
   })
 
   function handleSelectInvoiceFromPicker(invoice: Invoice & { customer?: Customer }) {

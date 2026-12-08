@@ -16,6 +16,11 @@ type Row = Record<string, unknown>
 type Mock = ReturnType<typeof createRowsMockSupabase>
 
 let db: Mock
+// The sweep that runs first is covered against a real database (tests/pg/transfer-suggestion-file-sync.pg.test.ts).
+vi.mock('@/lib/reconciliation/unattended-sweep', () => ({
+  runUnattendedReconciliationSweep: vi.fn().mockResolvedValue({ accounts: [], applied: 0, errors: 0, skippedBelowThreshold: 0, suggested: 0, unmatched: 0 }),
+}))
+
 vi.mock('@/lib/supabase/server', () => ({
   createClient: () => Promise.resolve(db.supabase),
 }))
@@ -257,7 +262,7 @@ describe('POST /api/transactions/previous-system', () => {
 
     const { status, body } = await parseJsonResponse<{ data: unknown }>(await post({ cutoff: CUTOFF, cash_account_id: first }))
     expect(status).toBe(200)
-    expect(body.data).toEqual({ cutoff: CUTOFF, transaction_ids: ['f1'] })
+    expect(body.data).toEqual({ cutoff: CUTOFF, transaction_ids: ['f1'], linked: 0, suggested: 0 })
     expect(rows.map((r) => [r.id, r.is_ignored])).toEqual([
       ['f1', true],
       ['s1', false],
@@ -271,7 +276,7 @@ describe('POST /api/transactions/previous-system', () => {
 
     const { status, body } = await parseJsonResponse<{ data: unknown }>(await post({ cutoff: CUTOFF }))
     expect(status).toBe(200)
-    expect(body.data).toEqual({ cutoff: CUTOFF, transaction_ids: ['a1', 'a2'] })
+    expect(body.data).toEqual({ cutoff: CUTOFF, transaction_ids: ['a1', 'a2'], linked: 0, suggested: 0 })
     expect(rows.map((r) => [r.id, r.is_ignored])).toEqual([
       ['a1', true],
       ['a2', true],
