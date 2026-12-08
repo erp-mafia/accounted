@@ -864,7 +864,7 @@ export const transactionsBulkBook = defineOperation({
     visibility: 'default',
     keywords: ['bokför', 'kontera', 'massbokföring', 'banktransaktioner'],
     description:
-      'Stage N bank txs of one direction: 1 SEK samlingsverifikat of one date (BFL 5 kap 6§) via template or manual_lines, or a link (any dates; SEK or one other currency) to a posted verifikat. Dimensions: code or name.',
+      'Stage N bank txs of one direction: 1 SEK samlingsverifikat of one date (BFL 5 kap 6§) via template or manual_lines, or a link (any dates, one currency) to a posted verifikat. Dimensions: code or name.',
     stage: {
       pendingType: 'bulk_book_transactions',
       // The queue title is what a reviewer approves from (often on a phone):
