@@ -29,11 +29,17 @@ import { getPool, withUserContext } from '@/tests/pg/setup'
  *    correction again and the invoice names it again, found through the
  *    chain's root;
  *  - a whole chain (a correction of a correction) undone voucher by voucher;
- *  - a correction whose original still stands (a storno moved out of a
- *    locked year leaves the original posted) still hands the pointer back.
- * A correction of a verifikat that is not a registration still hands the
- * pointer back to its reversed original, as a storno of such a verifikat
- * leaves it (delete-last-voucher-correction-pointers.pg.test.ts).
+ *  - deleting a storno is refused while the invoice is booked on another
+ *    verifikat that stands (Bokför after the pointer was cleared): posting
+ *    the original again would book the purchase twice. An invoice naming a
+ *    verifikat that no longer stands does not refuse it.
+ * Left as before: a correction whose original is posted hands the pointer
+ * back, and so does a correction of a registration booked from another
+ * invoice than the one naming the correction (only the invoice the chain's
+ * root names can be handed back later). A correction of a verifikat that is
+ * not a registration hands the pointer back to its reversed original, as a
+ * storno of such a verifikat leaves it
+ * (delete-last-voucher-correction-pointers.pg.test.ts).
  *
  * The verifikat are written the way correctEntry and reverseEntry leave
  * them; only delete_last_voucher runs as the signed-in owner.
@@ -175,6 +181,22 @@ async function correctedRegistration() {
   return { ...registered, stornoId, correctionId }
 }
 
+const REBOOKED_REFUSAL = /leverantörsfakturan som det makulerade verifikatet bokade är bokförd igen/
+
+/** Bokför after the pointer was cleared: a new registration of the invoice, in series B. */
+function rebooking(company: CashCompany, invoiceId: string): Promise<string> {
+  return insertPostedJournalEntry({
+    userId: company.userId,
+    companyId: company.companyId,
+    fiscalPeriodId: company.fiscalPeriodId,
+    voucherSeries: 'B',
+    voucherNumber: 1,
+    sourceType: 'supplier_invoice_registered',
+    sourceId: invoiceId,
+    lines: REGISTRATION_LINES,
+  })
+}
+
 describe('delete_last_voucher on a correction of a registration whose storno stands', () => {
   it('clears the invoice pointer and names the invoice in the audit snapshot', async () => {
     const { company, invoiceId, registrationId, stornoId, correctionId } = await correctedRegistration()
@@ -210,9 +232,11 @@ describe('delete_last_voucher on a correction of a registration whose storno sta
   })
 })
 
-describe('delete_last_voucher on a correction of a registration that still stands', () => {
-  it('hands the pointer back to the registration, as before', async () => {
-    // A storno moved out of a locked year leaves the original posted.
+describe('delete_last_voucher on a correction the release does not apply to', () => {
+  it('hands the pointer back to a registration that is posted, as before', async () => {
+    // No flow leaves an invoice naming the correction of a posted
+    // registration today (a storno moved out of a locked year moves no
+    // pointer); pinned so a posted original keeps its invoice.
     const { company, invoiceId, registrationId } = await registeredInvoice()
     const correctionId = await correctionOf(company, registrationId, 2)
     await setRegistrationPointer(invoiceId, correctionId)
@@ -227,6 +251,25 @@ describe('delete_last_voucher on a correction of a registration that still stand
     })
 
     expect(result).toEqual({ pointer: registrationId, released: null })
+  })
+
+  it('hands back an invoice the registration was not booked from, as before', async () => {
+    const { company, invoiceId, registrationId, correctionId } = await correctedRegistration()
+    const otherInvoiceId = await insertSupplierInvoice(company)
+    await setRegistrationPointer(otherInvoiceId, correctionId)
+
+    const result = await withUserContext(company.userId, async (c) => {
+      await deleteLast(c, company.companyId, correctionId)
+      await c.query('RESET ROLE')
+      return {
+        other: await registrationPointer(otherInvoiceId, c),
+        own: await registrationPointer(invoiceId, c),
+        released: (await registerEffects(correctionId, c))?.released_supplier_invoice_ids ?? null,
+      }
+    })
+
+    // Only the invoice the registration was booked from is released.
+    expect(result).toEqual({ other: registrationId, own: null, released: [invoiceId] })
   })
 })
 
@@ -250,28 +293,50 @@ describe('delete_last_voucher on a storno of a correction of a registration', ()
     expect(result).toEqual({ pointer: correctionId, correction: 'posted', reanchored: invoiceId })
   })
 
-  it('leaves an invoice booked on another registration since', async () => {
+  it('is refused while the invoice is booked on another registration since', async () => {
     const { company, invoiceId, correctionId } = await correctedRegistration()
     const secondStornoId = await stornoOf(company, correctionId, 4)
-    const elsewhereId = await insertPostedJournalEntry({
-      userId: company.userId,
-      companyId: company.companyId,
-      fiscalPeriodId: company.fiscalPeriodId,
-      voucherSeries: 'B',
-      voucherNumber: 1,
-      sourceType: 'supplier_invoice_registered',
-      sourceId: invoiceId,
-      lines: REGISTRATION_LINES,
-    })
-    await setRegistrationPointer(invoiceId, elsewhereId)
+    await setRegistrationPointer(invoiceId, await rebooking(company, invoiceId))
 
-    const pointer = await withUserContext(company.userId, async (c) => {
+    await expect(
+      withUserContext(company.userId, (c) => deleteLast(c, company.companyId, secondStornoId)),
+    ).rejects.toThrow(REBOOKED_REFUSAL)
+  })
+})
+
+describe('delete_last_voucher on a storno of a registration whose invoice was booked again', () => {
+  it('is refused after the correction was deleted and Bokför booked the invoice again', async () => {
+    const { company, invoiceId, stornoId, correctionId } = await correctedRegistration()
+    const rebookedId = await rebooking(company, invoiceId)
+
+    await expect(
+      withUserContext(company.userId, async (c) => {
+        await deleteLast(c, company.companyId, correctionId)
+        // Bokför on the invoice the delete left without a registration.
+        await c.query('RESET ROLE')
+        await c.query(`UPDATE public.supplier_invoices SET registration_journal_entry_id = $2 WHERE id = $1`, [
+          invoiceId,
+          rebookedId,
+        ])
+        await c.query('SET LOCAL ROLE authenticated')
+        await deleteLast(c, company.companyId, stornoId)
+      }),
+    ).rejects.toThrow(REBOOKED_REFUSAL)
+  })
+
+  it('goes through while the invoice names a verifikat that no longer stands', async () => {
+    const { company, invoiceId, registrationId, correctionId } = await correctedRegistration()
+    const secondStornoId = await stornoOf(company, correctionId, 4)
+    // The invoice names the reversed registration A1, not A3 that the storno reverses.
+    await setRegistrationPointer(invoiceId, registrationId)
+
+    const result = await withUserContext(company.userId, async (c) => {
       await deleteLast(c, company.companyId, secondStornoId)
       await c.query('RESET ROLE')
-      return registrationPointer(invoiceId, c)
+      return { pointer: await registrationPointer(invoiceId, c), correction: await entryStatus(correctionId, c) }
     })
 
-    expect(pointer).toBe(elsewhereId)
+    expect(result).toEqual({ pointer: registrationId, correction: 'posted' })
   })
 })
 

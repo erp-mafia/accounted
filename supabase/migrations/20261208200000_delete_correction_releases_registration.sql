@@ -30,18 +30,27 @@
 --      it for the reversal hooks.
 --   2. Deleting a correction: when the verifikat it corrects is not posted
 --      and the chain's root is a 'supplier_invoice_registered' verifikat, the
---      supplier invoices that name the correction name nothing, as the
---      reversal hook leaves them. Named in the audit snapshot's
---      register_effects as released_supplier_invoice_ids. Otherwise the
---      pointer goes back to the verifikat it corrects, as before: a
---      registration that still stands (a storno moved out of a locked year
---      leaves the original posted), and a verifikat of another type, whose
---      storno leaves the pointer as it is.
+--      invoice the root's source_id names, if it names the correction, names
+--      nothing, as the reversal hook leaves it. Named in the audit snapshot's
+--      register_effects as released_supplier_invoice_ids. Keyed to the
+--      root's source_id because that is the invoice 3 can hand back. Every
+--      other invoice that names the correction goes back to the verifikat it
+--      corrects, as before: one booked on a verifikat of another type, whose
+--      storno leaves the pointer as it is, one that names a registration not
+--      booked from it, and any invoice when the corrected verifikat is still
+--      posted.
 --   3. Deleting a storno: the invoice is handed back when the original is a
 --      registration or a correction whose chain's root is one, the invoice
 --      being the one the root's source_id names. The conditions are
 --      unchanged: an invoice of the company that names no registration
 --      verifikat and is not retired.
+--   4. Deleting a storno, refused: in the same case, when that invoice names
+--      another verifikat that is posted. The storno cleared the pointer and
+--      Bokför booked the invoice again (since 2, also after a deleted
+--      correction); posting the original again would book the purchase
+--      twice. Refused before anything moves, as a bank row booked again
+--      since is (the refusal just above it), with the same way out: delete
+--      or reverse the new booking first.
 --
 -- Triggers that fire on the update in 2 are those listed in 20261127180000
 -- for the update in 3, and pass the same way: the writer-role gate (the row
@@ -58,9 +67,10 @@
 -- md5 c2fafe67f6d2f767a8b14894535fd125 verified 2026-12-08): the
 -- last-in-series rule, the owner/admin gate, the period checks, the register
 -- checks and reverts, the bank row and tax row of a deleted storno, the
--- returns of a deleted correction and the audit snapshot. Four declarations,
--- the chain read before the storno branch, the storno branch's condition and
--- the correction branch's supplier invoice update change. CREATE OR REPLACE
+-- returns of a deleted correction and the audit snapshot. What changes: four
+-- declarations, the chain read before the storno branch, the refusal after
+-- the bank row's, the storno branch's hand-back condition, and the release
+-- ahead of the correction branch's supplier invoice update. CREATE OR REPLACE
 -- with an unchanged signature, so grants are retained; no table, column,
 -- constraint or index changes.
 --
@@ -345,13 +355,15 @@ BEGIN
 
   -- The original the rättelse chain starts from: the verifikat this storno
   -- reverses or this correction corrects, followed over correction_of_id to
-  -- the one that corrects nothing, at most 10 hops (correctedOriginalOf,
-  -- lib/core/bookkeeping/correction-chain.ts, walks it the same way). A
-  -- verifikat that is not a correction is its own root. A chain that does
-  -- not end within the hops gives no root.
+  -- the one that corrects nothing, at most 10 hops counted from the
+  -- verifikat the storno reverses or from this correction, as
+  -- correctedOriginalOf (lib/core/bookkeeping/correction-chain.ts) walks it
+  -- for the reversal hooks. A verifikat that is not a correction is its own
+  -- root. A chain that does not end within the hops gives no root.
   IF COALESCE(v_entry.correction_of_id, v_entry.reverses_id) IS NOT NULL THEN
     WITH RECURSIVE chain AS (
-      SELECT e.id, e.correction_of_id, e.source_type, e.source_id, 0 AS hops
+      SELECT e.id, e.correction_of_id, e.source_type, e.source_id,
+             CASE WHEN v_entry.correction_of_id IS NOT NULL THEN 1 ELSE 0 END AS hops
       FROM journal_entries e
       WHERE e.id = COALESCE(v_entry.correction_of_id, v_entry.reverses_id)
         AND e.company_id = p_company_id
@@ -408,6 +420,28 @@ BEGIN
       END IF;
     END IF;
 
+    -- The same for a supplier invoice: the original is its registration, or
+    -- a correction of it, and the invoice was booked on another verifikat
+    -- that stands since the storno (Bokför after the storno cleared the
+    -- pointer). Bringing the original back would book the purchase twice.
+    -- Refused before anything moves.
+    IF v_original_source_type IN ('supplier_invoice_registered', 'correction')
+       AND v_root_source_type = 'supplier_invoice_registered'
+       AND v_root_source_id IS NOT NULL
+       AND EXISTS (
+         SELECT 1
+         FROM supplier_invoices si
+         JOIN journal_entries b
+           ON b.id = si.registration_journal_entry_id
+          AND b.company_id = p_company_id
+          AND b.status = 'posted'
+         WHERE si.id = v_root_source_id
+           AND si.company_id = p_company_id
+           AND si.registration_journal_entry_id <> v_entry.reverses_id
+       ) THEN
+      RAISE EXCEPTION 'Verifikatet kan inte raderas: leverantörsfakturan som det makulerade verifikatet bokade är bokförd igen. Radera eller makulera den nya bokningen först.';
+    END IF;
+
     PERFORM set_config('gnubok.allow_delete', 'true', true);
     UPDATE journal_entries
     SET status = 'posted', reversed_by_id = NULL
@@ -459,8 +493,9 @@ BEGIN
     -- A supplier invoice's registration names the invoice in source_id, and
     -- the storno cleared the invoice's pointer to it. The invoice names the
     -- original again, the pointer alone as Bokför's hand-back writes it. An
-    -- invoice booked on another verifikat since, or retired ('reversed': the
-    -- undo of a failed registration), stays as it is. The original is the
+    -- invoice that names another verifikat (one that stands refused the
+    -- delete above), or retired ('reversed': the undo of a failed
+    -- registration), stays as it is. The original is the
     -- registration itself or a correction of it: the reversal hook follows a
     -- correction to its registration and clears the pointer the same way, so
     -- the invoice is the one the chain's root names.
@@ -523,21 +558,25 @@ BEGIN
     -- A correction of a registration whose storno still stands: the
     -- registration stays reversed after this delete, and a supplier invoice
     -- never names a reversed registration (the reversal hook clears the
-    -- pointer after a storno of it or of its correction). The pointer is
-    -- cleared instead, so the invoice reads not booked and Bokför books it,
-    -- and deleting the storno later hands it back (the storno branch above).
-    -- Any other correction hands the pointer back to the verifikat it
-    -- corrects, as before.
+    -- pointer after a storno of it or of its correction). The invoice the
+    -- registration was booked from (the chain root's source_id) names
+    -- nothing instead, so it reads not booked and Bokför books it, and
+    -- deleting the storno later hands it back (the storno branch above, by
+    -- that same source_id). Any other invoice that names the correction is
+    -- handed back to the verifikat it corrects, as before.
     SELECT o.status INTO v_corrected_status
     FROM journal_entries o
     WHERE o.id = v_entry.correction_of_id
       AND o.company_id = p_company_id;
 
-    IF v_corrected_status IS DISTINCT FROM 'posted' AND v_root_source_type = 'supplier_invoice_registered' THEN
+    IF v_corrected_status IS DISTINCT FROM 'posted'
+       AND v_root_source_type = 'supplier_invoice_registered'
+       AND v_root_source_id IS NOT NULL THEN
       WITH released AS (
         UPDATE supplier_invoices
         SET registration_journal_entry_id = NULL
-        WHERE company_id = p_company_id
+        WHERE id = v_root_source_id
+          AND company_id = p_company_id
           AND registration_journal_entry_id = p_entry_id
         RETURNING id
       )
@@ -548,12 +587,12 @@ BEGIN
           v_snapshot, '{register_effects,released_supplier_invoice_ids}', to_jsonb(v_released_invoice_ids), true
         );
       END IF;
-    ELSE
-      UPDATE supplier_invoices
-      SET registration_journal_entry_id = v_entry.correction_of_id
-      WHERE company_id = p_company_id
-        AND registration_journal_entry_id = p_entry_id;
     END IF;
+
+    UPDATE supplier_invoices
+    SET registration_journal_entry_id = v_entry.correction_of_id
+    WHERE company_id = p_company_id
+      AND registration_journal_entry_id = p_entry_id;
 
     UPDATE invoice_inbox_items
     SET created_journal_entry_id = v_entry.correction_of_id
