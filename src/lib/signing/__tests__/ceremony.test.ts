@@ -79,15 +79,25 @@ let log: TestLogger
 let services: ReturnType<typeof bankIdServices>
 let request: SigningRequestRow
 let signer: SigningSignerRow
-/** What the signer-table reads answer: the lease update, the guarded start update, a lookup. */
-let leaseRows: Array<{ id: string }>
+/**
+ * What the signer-table reads answer: the lease updates (by the poll lease
+ * they find: none, run out, or held by another poll), the guarded start
+ * update, a lookup.
+ */
+let leaseState: 'free' | 'expired' | 'live'
 let startRows: Array<{ id: string }>
 let lookupSigner: SigningSignerRow | null
 let lookupRequest: SigningRequestRow | null
 let requestUpdateRows: Array<{ id: string }>
+/** Each lease update's own chain of calls, as the resolver saw it when awaited. */
+let leaseChains: Array<Array<{ method: string; args: unknown[] }>>
 
 const signers: TableMockResolver = (calls) => {
-  if (calls.some((c) => c.method === 'or')) return { data: leaseRows }
+  const leaseFilter = calls.find((c) => (c.method === 'is' || c.method === 'lt') && c.args[0] === 'poll_lease_until')
+  if (leaseFilter) {
+    leaseChains.push(calls)
+    return { data: leaseState === (leaseFilter.method === 'is' ? 'free' : 'expired') ? [{ id: SIGNER }] : [] }
+  }
   if (calls.some((c) => c.method === 'update')) return { data: calls.some((c) => c.method === 'select') ? startRows : null }
   if (calls.some((c) => c.method === 'order')) {
     return {
@@ -107,11 +117,12 @@ beforeEach(() => {
   vi.stubEnv('BANKID_ENCRYPTION_KEY', BANKID_TEST_KEY)
   request = requestRow({ document_sha256: SHA, expires_at: iso(NOW + 14 * DAY), created_at: iso(NOW - DAY) })
   signer = signerRow({ bankid_session_id: SESSION, bankid_session_started_at: iso(NOW - 30_000) })
-  leaseRows = [{ id: SIGNER }]
+  leaseState = 'free'
   startRows = [{ id: SIGNER }]
   lookupSigner = signer
   lookupRequest = request
   requestUpdateRows = [{ id: REQ }]
+  leaseChains = []
   db = createTableMockSupabase({
     signing_request_signers: signers,
     signing_requests: requests,
@@ -403,6 +414,25 @@ describe('pollSignature', () => {
   const poll = (s: SignerScope = scope()) => pollSignature(s, NOW)
   const complete = (signature = collected(boundPayload())) => services.pollBankIdSignature.mockResolvedValue({ ok: true, data: { status: 'complete', signature } })
   const endedWith = (code: string | null) => expect(signerUpdates()).toContainEqual({ bankid_session_id: null, poll_lease_until: null, last_error_code: code })
+  const pendingAtTic = () => services.pollBankIdSignature.mockResolvedValue({ ok: true, data: { status: 'pending', hintCode: null, qrStartToken: null, qrStartSecret: null } })
+  /** The filters on the poll lease, in order: [method, column, value]. */
+  const leaseFilters = () =>
+    db.calls.filter((c) => c.table === 'signing_request_signers' && (c.method === 'is' || c.method === 'lt') && c.args[0] === 'poll_lease_until').map((c) => [c.method, ...c.args])
+  /**
+   * Every lease update, on its own chain: the ten-second lease, exactly the
+   * signer, pending and session guards, and the narrowed select whose row
+   * says the lease was taken. The release also filters on id and session, so
+   * only the chain itself shows a guard or the select is missing.
+   */
+  const expectGuardedLeases = (count: number) => {
+    expect(leaseChains).toHaveLength(count)
+    for (const chain of leaseChains) {
+      const of = (method: string) => chain.filter((c) => c.method === method).map((c) => c.args)
+      expect(of('update')).toEqual([[{ poll_lease_until: iso(NOW + 10_000) }]])
+      expect(of('eq')).toEqual([['id', SIGNER], ['status', 'pending'], ['bankid_session_id', SESSION]])
+      expect(of('select')).toEqual([['id']])
+    }
+  }
 
   it('answers signed for a signer who already signed, without asking BankID', async () => {
     const s = signerRow({ status: 'signed', signed_at: iso(NOW - DAY) })
@@ -424,19 +454,48 @@ describe('pollSignature', () => {
     expect(services.pollBankIdSignature).not.toHaveBeenCalled()
   })
 
-  it('takes a ten second lease, guarded on the session and on no live lease', async () => {
-    services.pollBankIdSignature.mockResolvedValue({ ok: true, data: { status: 'pending', hintCode: null, qrStartToken: null, qrStartSecret: null } })
+  it('takes a free lease for ten seconds with its first update, guarded on the session', async () => {
+    pendingAtTic()
     await poll()
     expect(signerUpdates()[0]).toEqual({ poll_lease_until: iso(NOW + 10_000) })
-    expect(db.findCall('signing_request_signers', 'or')).toEqual([`poll_lease_until.is.null,poll_lease_until.lt.${iso(NOW)}`])
-    expect(db.findCalls('signing_request_signers', 'eq')).toEqual(expect.arrayContaining([['bankid_session_id', SESSION], ['status', 'pending']]))
+    expect(leaseFilters()).toEqual([['is', 'poll_lease_until', null]])
+    expectGuardedLeases(1)
+    expect(services.pollBankIdSignature).toHaveBeenCalledWith(SESSION)
   })
 
-  it('answers pending without asking BankID when another poll holds the lease', async () => {
-    leaseRows = []
+  it('takes a lease that ran out with its second update', async () => {
+    leaseState = 'expired'
+    pendingAtTic()
+    await poll()
+    expect(leaseFilters()).toEqual([['is', 'poll_lease_until', null], ['lt', 'poll_lease_until', iso(NOW)]])
+    expect(signerUpdates()).toEqual([{ poll_lease_until: iso(NOW + 10_000) }, { poll_lease_until: iso(NOW + 10_000) }, { poll_lease_until: null }])
+    expectGuardedLeases(2)
+    expect(services.pollBankIdSignature).toHaveBeenCalledWith(SESSION)
+  })
+
+  it('answers pending without asking BankID when another poll holds a live lease', async () => {
+    leaseState = 'live'
     expect(await poll()).toEqual({ ok: true, data: { state: 'pending', hint_code: null, qr_start_token: null, qr_start_secret: null } })
     expect(services.pollBankIdSignature).not.toHaveBeenCalled()
-    expect(signerUpdates()).toHaveLength(1)
+    expect(leaseFilters()).toEqual([['is', 'poll_lease_until', null], ['lt', 'poll_lease_until', iso(NOW)]])
+    expect(signerUpdates()).toEqual([{ poll_lease_until: iso(NOW + 10_000) }, { poll_lease_until: iso(NOW + 10_000) }])
+    expectGuardedLeases(2)
+  })
+
+  it('filters no update with .or(): PostgREST before v14.4 refuses one beside a narrowed select (PostgREST#3707)', async () => {
+    for (const state of ['free', 'expired', 'live'] as const) {
+      leaseState = state
+      pendingAtTic()
+      await poll()
+      services.pollBankIdSignature.mockResolvedValue({ ok: true, data: { status: 'failed', hintCode: 'userCancel' } })
+      await poll()
+      services.pollBankIdSignature.mockResolvedValue({ ok: false, code: 'TIMEOUT' })
+      await poll()
+      complete()
+      await poll()
+    }
+    expect(rpcArgs()).toBeDefined()
+    expect(db.calls.filter((c) => c.method === 'or')).toEqual([])
   })
 
   it('passes the hint and the QR tokens on while BankID is pending, and lets the lease go', async () => {
