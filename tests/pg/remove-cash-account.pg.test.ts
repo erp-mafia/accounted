@@ -5,9 +5,11 @@ import { getClient } from './setup'
 import { insertAuthUser, insertCompanyMember, seedCompany } from './fixtures'
 
 /**
- * remove_cash_account (20260927212000, #3130): a bank account that never
- * became bookkeeping leaves together with its transactions, in one
- * transaction, or not at all, with the reason. Every test runs inside one
+ * remove_cash_account (20260927212000, #3130; 20261208120000): a bank account
+ * whose rows never became bookkeeping leaves together with them, in one
+ * transaction, or not at all, with the reason. The books never refuse it: the
+ * ledger account, its verifikat and invoice payment details stay, and the dry
+ * run names what is kept and what changes. Every test runs inside one
  * client transaction that is rolled back; fixtures that other connections
  * must see (company, user, posted vouchers) are committed through the pool.
  */
@@ -171,7 +173,10 @@ describe('remove_cash_account: what goes', () => {
 
     await asUser(owner.userId)
     const dry = await remove(wrong, { dryRun: true })
-    expect(dry).toEqual({ ok: true, dry_run: true, cash_account_id: wrong, ledger_account: '1931', transactions: 3, underlag: 2 })
+    expect(dry).toEqual({
+      ok: true, dry_run: true, cash_account_id: wrong, ledger_account: '1931', transactions: 3, underlag: 2,
+      ledger_entries: 0, primary: false, invoice_payee: false, invoices: 0,
+    })
     await asSuperuser()
     expect((await client.query('SELECT count(*)::int AS n FROM transactions WHERE cash_account_id=$1', [wrong])).rows[0].n).toBe(3)
 
@@ -279,6 +284,40 @@ describe('remove_cash_account: what goes', () => {
   })
 })
 
+describe('remove_cash_account: what the books keep', () => {
+  it('the primary may go: the dry run says so and the company has no primary after', async () => {
+    const primary = await cashAccount('1930', { is_primary: true })
+    await transaction(primary)
+    await asUser(owner.userId)
+    expect(await remove(primary, { dryRun: true })).toMatchObject({ ok: true, dry_run: true, primary: true })
+    expect(await remove(primary)).toMatchObject({ ok: true, dry_run: false, deleted_transactions: 1 })
+    await asSuperuser()
+    expect((await client.query('SELECT id FROM cash_accounts WHERE company_id=$1 AND is_primary', [owner.companyId])).rows).toEqual([])
+  })
+
+  it('invoice payee details do not keep the row: the dry run names them', async () => {
+    const payee = await cashAccount('1931', { invoice_payee: true, bankgiro: '5050-1055' })
+    await transaction(payee)
+    await asUser(owner.userId)
+    expect(await remove(payee, { dryRun: true })).toMatchObject({ ok: true, dry_run: true, invoice_payee: true })
+    expect(await remove(payee)).toMatchObject({ ok: true, dry_run: false })
+  })
+
+  it('posted lines on its ledger stay, counted in the dry run', async () => {
+    const wrong = await cashAccount('1931')
+    const entry = await postedEntry([
+      ['1931', 500, 0],
+      ['2081', 0, 500],
+    ])
+    await transaction(wrong)
+    await asUser(owner.userId)
+    expect(await remove(wrong, { dryRun: true })).toMatchObject({ ok: true, dry_run: true, ledger_account: '1931', ledger_entries: 1 })
+    expect(await remove(wrong)).toMatchObject({ ok: true, dry_run: false })
+    await asSuperuser()
+    expect((await client.query('SELECT count(*)::int AS n FROM journal_entry_lines WHERE journal_entry_id=$1', [entry])).rows[0].n).toBe(2)
+  })
+})
+
 describe('remove_cash_account: what refuses, with nothing removed', () => {
   it('a booked row blocks (journal_entry_id on the row)', async () => {
     const wrong = await cashAccount('1931')
@@ -336,35 +375,6 @@ describe('remove_cash_account: what refuses, with nothing removed', () => {
     await expectRefused(wrong, 'bank_connected')
   })
 
-  it('the primary is refused: make another account primary first', async () => {
-    const primary = await cashAccount('1930', { is_primary: true })
-    await transaction(primary)
-    await expectRefused(primary, 'primary')
-  })
-
-  it('invoice payee details keep the row', async () => {
-    const payee = await cashAccount('1931', { invoice_payee: true, bankgiro: '5050-1055' })
-    await transaction(payee)
-    expect(await expectRefused(payee, 'in_use')).toEqual({
-      ok: false,
-      reason: 'in_use',
-      dependencies: ['invoice-configuration'],
-    })
-  })
-
-  it('posted lines on its ledger keep the row', async () => {
-    const wrong = await cashAccount('1931')
-    await postedEntry([
-      ['1931', 500, 0],
-      ['2081', 0, 500],
-    ])
-    await transaction(wrong)
-    expect(await expectRefused(wrong, 'ledger_history')).toEqual({
-      ok: false,
-      reason: 'ledger_history',
-      ledger_account: '1931',
-    })
-  })
 
   it("another company's account is not found, and another company's id is forbidden", async () => {
     const other = await seedCompany()
