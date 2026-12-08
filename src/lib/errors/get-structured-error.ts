@@ -58,6 +58,15 @@ import {
   SalaryRunCorrectionOwnFlowError,
   MigratedDeductionHeldByRequestError,
   ReversalHookMissingError,
+  SupplierInvoiceRegistrationHasPaymentsError,
+  SupplierInvoiceRegistrationCreditedError,
+  IssuedInvoiceStornoError,
+  WithdrawnInvoiceStornoError,
+  BookedSalaryRunStornoError,
+  RegisteredExpenseClaimStornoError,
+  PaidExpenseClaimStornoError,
+  CutoffCarryReversalDateError,
+  KontantmetodCarryHasSettlementsError,
   FiscalPeriodNotFoundError,
   InvalidMappingResultError,
   JournalEntryNotBalancedError,
@@ -678,9 +687,10 @@ export function extractBookkeepingDetails(err: unknown): { code: string; details
       details: { totalDebit: err.totalDebit, totalCredit: err.totalCredit, kind: err.kind },
     }
   }
-  // Both malformed-line errors. Without an arm here they fall through to the
-  // INTERNAL_ERROR default below and a caller-side mistake surfaces as a 500
-  // on /api/v1; the negative-amount arm was missing for the same reason.
+  // Both malformed-line errors. Without an arm here they fell through to the
+  // INTERNAL_ERROR default this function ended in, and a caller-side mistake
+  // surfaced as a 500 on /api/v1; the negative-amount arm was missing for the
+  // same reason.
   if (
     err instanceof JournalLineNegativeAmountError ||
     err instanceof JournalLineBothSidesNonZeroError
@@ -731,6 +741,36 @@ export function extractBookkeepingDetails(err: unknown): { code: string; details
   }
   if (err instanceof ReversalHookMissingError) {
     return { code: err.code, details: { sourceType: err.sourceType } }
+  }
+  // The storno a register refuses before anything is written
+  // (lib/composition/reversal-hooks.ts), with the record the registry's next
+  // step names. Without these arms the refusals fell through to the
+  // INTERNAL_ERROR default this function ended in: a 500 that said neither
+  // why the storno was refused nor what to do instead.
+  if (
+    err instanceof SupplierInvoiceRegistrationHasPaymentsError ||
+    err instanceof SupplierInvoiceRegistrationCreditedError
+  ) {
+    return { code: err.code, details: { supplierInvoiceId: err.supplierInvoiceId } }
+  }
+  if (err instanceof IssuedInvoiceStornoError) {
+    return { code: err.code, details: { invoiceId: err.invoiceId } }
+  }
+  if (err instanceof WithdrawnInvoiceStornoError) {
+    return { code: err.code, details: { invoiceId: err.invoiceId, invoiceStatus: err.invoiceStatus } }
+  }
+  if (err instanceof BookedSalaryRunStornoError) {
+    return { code: err.code, details: { salaryRunId: err.salaryRunId } }
+  }
+  if (err instanceof RegisteredExpenseClaimStornoError || err instanceof PaidExpenseClaimStornoError) {
+    return { code: err.code, details: { expenseClaimId: err.expenseClaimId } }
+  }
+  // The same for a kontantmetod year-end carry (kontantmetod-carry-guard.ts).
+  if (err instanceof CutoffCarryReversalDateError) {
+    return { code: err.code, details: { carryDate: err.carryDate, reversalDate: err.reversalDate } }
+  }
+  if (err instanceof KontantmetodCarryHasSettlementsError) {
+    return { code: err.code, details: { invoiceId: err.invoiceId } }
   }
   if (err instanceof CurrencyRevaluationAlreadyExistsError) return { code: err.code }
   if (err instanceof InvalidMappingResultError) {
@@ -828,7 +868,14 @@ export function extractBookkeepingDetails(err: unknown): { code: string; details
   if (err instanceof BookkeepingDatabaseError) {
     return { code: err.code, details: { operation: err.operation, ...(err.pgCode ? { pgCode: err.pgCode } : {}) } }
   }
-  return { code: 'INTERNAL_ERROR' }
+  // A typed bookkeeping error answers as itself. The arms above add what a
+  // class carries beside its code; one that carries nothing
+  // (CutoffCarryCorrectionRefusedError), or that joins isBookkeepingError
+  // before it has an arm, still answers its own code here, and with it the
+  // registry's status and sentence. This used to be INTERNAL_ERROR for any
+  // class without an arm, although the guard had just named it a refusal.
+  const own = isBookkeepingError(err) ? (err as { code?: unknown }).code : undefined
+  return { code: typeof own === 'string' ? own : 'INTERNAL_ERROR' }
 }
 
 function buildResponse(

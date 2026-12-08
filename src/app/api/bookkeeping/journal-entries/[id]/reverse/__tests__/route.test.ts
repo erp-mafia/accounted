@@ -5,7 +5,7 @@ import {
   createMockRouteParams,
   makeJournalEntry,
 } from '@/tests/helpers'
-import { EntryAlreadyReversedError } from '@/lib/bookkeeping/errors'
+import { EntryAlreadyReversedError, PaidExpenseClaimStornoError } from '@/lib/bookkeeping/errors'
 
 // Mock dependencies before imports
 const mockCreateClient = vi.fn()
@@ -186,5 +186,28 @@ describe('POST /api/bookkeeping/journal-entries/[id]/reverse', () => {
 
     expect(status).toBe(409)
     expect(body.error.code).toBe('ENTRY_ALREADY_REVERSED')
+  })
+
+  // A storno a register refuses before anything is written (here an utlägg
+  // that is already paid out) answered 500 "Ett oväntat fel uppstod": the
+  // refusal had no arm in the error dispatch, so its 409 and its sentence,
+  // which says to correct the verifikat instead, never reached the person.
+  it('answers a storno the expense claim refuses with its own 409 and sentence, not a 500', async () => {
+    mockReverseEntry.mockRejectedValue(new PaidExpenseClaimStornoError('claim-1'))
+
+    const request = createMockRequest('/api/bookkeeping/journal-entries/entry-1/reverse', {
+      method: 'POST',
+    })
+    const response = await POST(request, createMockRouteParams({ id: 'entry-1' }))
+    const { status, body } = await parseJsonResponse<{
+      error: { code: string; message: string; details?: unknown }
+    }>(response)
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('EXPENSE_CLAIM_STORNO_PAID')
+    expect(body.error.message).toBe(
+      'Verifikationen bokför ett utlägg som är utbetalt eller betalas med lön, och återförs inte för sig. Är konteringen fel, rätta verifikationen (Rätta) i stället, så står utlägget kvar.',
+    )
+    expect(body.error.details).toEqual({ expenseClaimId: 'claim-1' })
   })
 })

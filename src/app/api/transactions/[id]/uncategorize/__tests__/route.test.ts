@@ -7,6 +7,7 @@ import {
   createQueuedMockSupabase,
 } from '@/tests/helpers'
 import { eventBus } from '@/lib/events'
+import { CannotReverseCollectedPaymentError } from '@/lib/bookkeeping/errors'
 
 const { supabase: mockSupabase, enqueue, reset } = createQueuedMockSupabase()
 
@@ -122,6 +123,22 @@ describe('POST /api/transactions/[id]/uncategorize', () => {
 
     expect(status).toBe(500)
     expect(body).toEqual({ error: 'Kunde inte hantera transaktionen. Försök igen.' })
+  })
+
+  // A payment the collections provider collected is rebooked under
+  // Avräkningar, never stornoed from the bank row. The refusal had no arm in
+  // bookkeepingErrorResponse, so it fell to the 500 above instead of its 409.
+  it('answers a storno refused for a collected payment with its own 409, not a 500', async () => {
+    enqueue({ data: { id: 'tx-1', journal_entry_id: 'je-1' }, error: null })
+    enqueue({ data: { id: 'je-1', status: 'posted' }, error: null })
+    mockReverseEntry.mockRejectedValue(new CannotReverseCollectedPaymentError())
+
+    const request = createMockRequest('/api/transactions/tx-1/uncategorize', { method: 'POST' })
+    const response = await POST(request, createMockRouteParams({ id: 'tx-1' }))
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('CANNOT_REVERSE_COLLECTED_PAYMENT')
   })
 
   it('returns 200 and reverses entry on success', async () => {
