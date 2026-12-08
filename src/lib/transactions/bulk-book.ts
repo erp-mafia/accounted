@@ -1028,7 +1028,7 @@ export function foreignBankNetRefusal(
           `Verifikationens rad på ${ledger} anger inget belopp i ${currency}, så ` +
           (rows.length === 1
             ? 'transaktionen kan inte stämmas av mot den här. Koppla den ensam till verifikationen i stället.'
-            : `transaktionerna kan inte stämmas av mot den. Koppla dem till en verifikation som anger beloppet i ${currency}, eller bokför dem var för sig.`),
+            : `transaktionerna kan inte stämmas av mot den. Koppla dem till en verifikation som anger beloppet i ${currency}. Bokför dem inte på nytt om verifikationen redan tar upp händelsen: då bokförs den två gånger.`),
         details: { account: ledger, currency, link_existing: true },
       }
     }

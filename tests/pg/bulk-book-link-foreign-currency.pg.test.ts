@@ -144,9 +144,14 @@ describe('bulk_book_transactions link: rows in another currency, measured in it'
 
     expect(result).toMatchObject({ ok: true, mode: 'link_existing', linked_tx_count: 3, tx_sum: 125 })
     const links = await bankLineLinks(day)
-    expect(links.map((l) => l.transaction_id).sort()).toEqual([...charges].sort())
     // Each slice is the row's own amount, in its own currency.
-    expect(links.map((l) => Number(l.allocated_amount)).sort((a, b) => a - b)).toEqual([25, 40, 60])
+    expect(new Map(links.map((l) => [l.transaction_id, Number(l.allocated_amount)]))).toEqual(
+      new Map([
+        [charges[0], 60],
+        [charges[1], 40],
+        [charges[2], 25],
+      ]),
+    )
     for (const state of (await rowState(charges)).values()) {
       expect(state).toMatchObject({ journal_entry_id: null, reconciliation_method: 'manual' })
     }

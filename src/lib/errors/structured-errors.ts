@@ -11245,9 +11245,9 @@ const BULK_BOOK: Record<string, StructuredErrorEntry> = {
   BULK_BOOK_VOUCHER_NO_FOREIGN_AMOUNT: {
     httpStatus: 400,
     message_sv:
-      'Verifikationens rad på transaktionernas konto anger inget belopp i deras valuta, så transaktionerna kan inte stämmas av mot den. Koppla dem till en verifikation som anger beloppet i valutan, eller bokför dem var för sig.',
+      'Verifikationens rad på transaktionernas konto anger inget belopp i deras valuta, så transaktionerna kan inte stämmas av mot den. Koppla dem till en verifikation som anger beloppet i valutan. Bokför dem inte på nytt om verifikationen redan tar upp händelsen: då bokförs den två gånger.',
     message_en:
-      "The journal entry's line on the transactions' account states no amount in their currency, so the transactions cannot be reconciled against it. Link them to a journal entry that states the amount in that currency, or book them one by one.",
+      "The journal entry's line on the transactions' account states no amount in their currency, so the transactions cannot be reconciled against it. Link them to a journal entry that states the amount in that currency. Do not book them again if the journal entry already records the event: it would then be booked twice.",
     remediation: {
       description:
         "A link of rows in a currency other than SEK is measured in that currency: every line the verifikat has on the rows' settlement account must carry currency and amount_in_currency. A verifikat without them takes no such rows in bulk, only one row per direction through link_transaction_to_journal_entry, and its posted lines are never changed to add the amount. A webshop day verifikat states the order currency on a line when every order behind it is in that currency; a day booked before it did so states none and cannot be linked in bulk.",
