@@ -6208,7 +6208,7 @@
     "toast_limit_saved": "Beloppsgränsen sparad",
     "toast_limit_removed": "Beloppsgränsen borttagen",
     "toast_limit_failed": "Kunde inte spara beloppsgränsen",
-    "toast_limit_not_admin": "Gränsen kunde inte sparas. Den ändras av en ägare eller administratör i företaget där kopplingen skapades.",
+    "toast_limit_not_admin": "Gränsen kunde inte sparas. Antingen finns kopplingen inte längre, eller så ändras den av en ägare eller administratör i företaget där kopplingen skapades.",
     "access_write": "Läsa och skriva",
     "access_read": "Bara läsa",
     "access_label": "Åtkomst i {name}",

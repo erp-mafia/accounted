@@ -537,11 +537,13 @@ export function McpConnectionsPanel({
                     </Button>
                   )}
                   {/* The largest amount the key may post on its own; above it
-                      a person approves (lib/pending-operations/unattended-limit.ts). */}
+                      a person approves (lib/pending-operations/unattended-limit.ts).
+                      ph-no-capture: the aria-label holds the key's name, and
+                      session replay records attributes unmasked. */}
                   {canSetLimit && (
                     <Button
                       variant="ghost"
-                      className="hidden shrink-0 text-xs font-normal tabular-nums text-muted-foreground md:inline-flex"
+                      className="ph-no-capture hidden shrink-0 text-xs font-normal tabular-nums text-muted-foreground md:inline-flex"
                       disabled={!canWrite}
                       title={lockedTitle}
                       onClick={() => setEditingLimit(key)}

@@ -6208,7 +6208,7 @@
     "toast_limit_saved": "Amount limit saved",
     "toast_limit_removed": "Amount limit removed",
     "toast_limit_failed": "Could not save the amount limit",
-    "toast_limit_not_admin": "Could not save the limit. It is changed by an owner or admin of the company where the connection was made.",
+    "toast_limit_not_admin": "Could not save the limit. Either the connection no longer exists, or it is changed by an owner or admin of the company where the connection was made.",
     "access_write": "Read and write",
     "access_read": "Read only",
     "access_label": "Access in {name}",

@@ -25,6 +25,10 @@ describe('keyLimitFromInput', () => {
     expect(keyLimitFromInput(String(KEY_LIMIT_MAX))).toEqual({ valid: true, limit: KEY_LIMIT_MAX })
     expect(keyLimitFromInput('1000000000,01')).toEqual({ valid: false })
   })
+
+  it('refuses a number too large to round, which would otherwise be sent as null and remove the limit', () => {
+    expect(keyLimitFromInput(`1${'0'.repeat(307)}`)).toEqual({ valid: false })
+  })
 })
 
 describe('keyLimitOf', () => {

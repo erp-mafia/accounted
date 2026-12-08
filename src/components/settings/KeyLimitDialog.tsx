@@ -1,7 +1,7 @@
 'use client'
 
 import { useTranslations, useLocale } from 'next-intl'
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -39,7 +39,9 @@ export function keyLimitOf(row: Pick<ApiKeyRow, 'unattended_commit_limit'>): num
 export function keyLimitFromInput(text: string): { valid: true; limit: number | null } | { valid: false } {
   if (text.trim() === '') return { valid: true, limit: null }
   const limit = parseAmountInput(text)
-  if (limit === null || limit <= 0 || limit > KEY_LIMIT_MAX) return { valid: false }
+  // Not finite: a number too large to round comes back as NaN, which JSON
+  // would send as null and so remove the limit.
+  if (limit === null || !Number.isFinite(limit) || limit <= 0 || limit > KEY_LIMIT_MAX) return { valid: false }
   return { valid: true, limit }
 }
 
@@ -75,6 +77,15 @@ export function KeyLimitDialog({
   const fieldId = useId()
   const [text, setText] = useState(() => limitInputText(keyLimitOf(keyRow)))
   const [isSaving, setIsSaving] = useState(false)
+  // Cancel stays open while saving. A save that finishes after this dialog
+  // was closed must not close the one opened after it.
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
   const parsed = keyLimitFromInput(text)
 
   async function handleSave() {
@@ -88,9 +99,9 @@ export function KeyLimitDialog({
       })
       const json = await res.json().catch(() => null)
       if (!res.ok) {
-        // The list holds live keys only, so a 404 here is the update policy
-        // refusing: the key's own company (where it was made) needs an owner
-        // or admin, and that can differ from the company that is open.
+        // A 404 is the update policy refusing (the key's own company, where
+        // it was made, needs an owner or admin, and that can differ from the
+        // company that is open) or a key revoked since the list loaded.
         const message =
           res.status === 404
             ? t('toast_limit_not_admin')
@@ -100,7 +111,7 @@ export function KeyLimitDialog({
       }
       toast({ title: parsed.limit === null ? t('toast_limit_removed') : t('toast_limit_saved') })
       onSaved()
-      onClose()
+      if (mounted.current) onClose()
     } catch {
       toast({ title: t('toast_limit_failed'), variant: 'destructive' })
     } finally {
@@ -118,7 +129,8 @@ export function KeyLimitDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t('limit_dialog_title')}</DialogTitle>
-          <DialogDescription>{t('limit_dialog_description', { name })}</DialogDescription>
+          {/* data-ph-mask: the name of a key is what a user typed. */}
+          <DialogDescription data-ph-mask="">{t('limit_dialog_description', { name })}</DialogDescription>
         </DialogHeader>
         <div className="space-y-2">
           <Label htmlFor={fieldId}>{t('limit_label')}</Label>
