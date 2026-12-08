@@ -234,8 +234,10 @@ export function McpConnectionsPanel({
   const [editingCompanies, setEditingCompanies] = useState<ApiKeyRow | null>(null)
   const [editingLimit, setEditingLimit] = useState<ApiKeyRow | null>(null)
   // A key's amount limit is set by an owner or admin of its company (the
-  // api_keys update policy), so a plain member is not offered it. Without a
-  // company context the route decides.
+  // api_keys update policy), so a plain member is not offered it. That is the
+  // open company for every row but the caller's own key made in another
+  // company; there, and without a company context, the route decides and
+  // the dialog says why it refused.
   const role = useCompanyOptional()?.role ?? null
   const canSetLimit = role === null || role === 'owner' || role === 'admin'
   // Only meaningful for a multi-company user: "Alla företag" on a

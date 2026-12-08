@@ -78,7 +78,7 @@ export function KeyLimitDialog({
   const parsed = keyLimitFromInput(text)
 
   async function handleSave() {
-    if (!parsed.valid) return
+    if (!parsed.valid || isSaving) return
     setIsSaving(true)
     try {
       const res = await fetch(`/api/settings/api-keys/${keyRow.id}`, {
@@ -88,7 +88,13 @@ export function KeyLimitDialog({
       })
       const json = await res.json().catch(() => null)
       if (!res.ok) {
-        const message = getErrorMessage(json, { locale: errorLocale, fallback: t('toast_limit_failed') })
+        // The list holds live keys only, so a 404 here is the update policy
+        // refusing: the key's own company (where it was made) needs an owner
+        // or admin, and that can differ from the company that is open.
+        const message =
+          res.status === 404
+            ? t('toast_limit_not_admin')
+            : getErrorMessage(json, { locale: errorLocale, fallback: t('toast_limit_failed') })
         toast({ title: message, variant: 'destructive' })
         return
       }
