@@ -112,35 +112,56 @@ function nextLedgerRowSort(current: LedgerRowSort, column: LedgerRowSortColumn):
 // Stable default for callers that omit the prop.
 const EMPTY_DATE_RANGE: DateRangeValue = {}
 
+export interface AccountRange {
+  from: string
+  to: string
+}
+
+/**
+ * The account range a transition applies, into the fields and the applied
+ * filter alike, or null to keep both. A new drill-down applies its account; a
+ * newly read saved range (a new year has its own, and a cleared range is saved
+ * as empty) applies that. A new window or dimension alone keeps the applied
+ * range: what is typed in the fields applies on Filtrera, so the saved range
+ * and the applied one stay the same.
+ */
+export function ledgerRangeTransition({ drillDown, newDrillDown, savedRange, rangeArrived }: {
+  drillDown: string
+  newDrillDown: boolean
+  savedRange: AccountRange
+  rangeArrived: boolean
+}): AccountRange | null {
+  if (newDrillDown && drillDown) return { from: drillDown, to: drillDown }
+  if (rangeArrived) return { from: savedRange.from, to: savedRange.to }
+  return null
+}
+
 export default function GeneralLedgerView({ periodId, initialAccountFilter, dimensionFilter = null, dateRange = EMPTY_DATE_RANGE }: { periodId: string; initialAccountFilter: string | null; dimensionFilter?: DimensionFilterValue | null; dateRange?: DateRangeValue }) {
   const [hideInactive, setHideInactive] = usePageState('ledger-hide-inactive', true)
   const [accountFrom, setAccountFrom] = useState(initialAccountFilter ?? '')
   const [accountTo, setAccountTo] = useState(initialAccountFilter ?? '')
-  // The account range the ledger is fetched for: what Filtrera applied. A new
-  // period, window, dimension or drill-down applies the drill-down's account
-  // when there is one (into the fields too), else what the fields hold.
+  // The account range the ledger is fetched for: what Filtrera applied, a new
+  // drill-down's account or the saved range (ledgerRangeTransition).
   const [applied, setApplied] = useState({ from: accountFrom, to: accountTo })
   const [savedRange, setSavedRange, rangeReady] = usePageState(`ledger-range:${periodId}:${initialAccountFilter ?? ''}`, { from: initialAccountFilter ?? '', to: initialAccountFilter ?? '' }, isAccountRange)
   // The saved range arrives once session storage is readable (after hydration): take it into
-  // the fields and the applied filter, as for a scope change below.
+  // the fields and the applied filter, as for a new drill-down below.
   const [syncedRange, setSyncedRange] = useState<typeof savedRange | null>(null)
+  // Keys each account's lines to what they were read for.
   const scope = `${reportQuery(periodId, dateRange, dimensionFilter)}|${initialAccountFilter ?? ''}`
-  const [appliedScope, setAppliedScope] = useState(scope)
-  const scopeChanged = appliedScope !== scope
+  const drillDown = initialAccountFilter ?? ''
+  const [appliedDrillDown, setAppliedDrillDown] = useState(drillDown)
+  const newDrillDown = appliedDrillDown !== drillDown
   const rangeArrived = rangeReady && syncedRange !== savedRange
-  // One range for the transition, into the fields and the applied filter alike: a drill-down's
-  // account on a new scope, else a newly read saved range (a new year has its own), else the fields.
-  if (scopeChanged || rangeArrived) {
-    const next = scopeChanged && initialAccountFilter
-      ? { from: initialAccountFilter, to: initialAccountFilter }
-      : rangeArrived
-        ? { from: savedRange.from, to: savedRange.to }
-        : { from: accountFrom, to: accountTo }
-    if (scopeChanged) setAppliedScope(scope)
+  if (newDrillDown || rangeArrived) {
+    const next = ledgerRangeTransition({ drillDown, newDrillDown, savedRange, rangeArrived })
+    if (newDrillDown) setAppliedDrillDown(drillDown)
     if (rangeArrived) setSyncedRange(savedRange)
-    setAccountFrom(next.from)
-    setAccountTo(next.to)
-    setApplied(next)
+    if (next) {
+      setAccountFrom(next.from)
+      setAccountTo(next.to)
+      setApplied(next)
+    }
   }
 
   // Only the request for the current parameters may land: the window changes
