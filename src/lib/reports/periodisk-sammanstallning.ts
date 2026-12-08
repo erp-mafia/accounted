@@ -153,6 +153,17 @@ function toVatCountryCode(iso: string): string {
   return iso === 'GR' ? 'EL' : iso.toUpperCase()
 }
 
+/**
+ * The ISO code of a buyer country this list files without a country
+ * warning: a member state other than Sweden, else null. The write path that
+ * names a buyer on a verifikat (eu-sale-buyer.ts) refuses any other, so what
+ * it accepts is what this report files.
+ */
+export function psBuyerCountry(country: string | null | undefined): string | null {
+  const iso = normalizeCountryCode(country)
+  return iso && iso !== 'SE' && EU_COUNTRIES.has(iso) ? iso : null
+}
+
 type PsBucket = 'services' | 'goods' | 'triangulation'
 
 /** The momsdeklaration ruta each PS bucket breaks down per buyer. */

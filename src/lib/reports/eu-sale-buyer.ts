@@ -28,10 +28,8 @@ import {
   INVOICE_SOURCED_ENTRY_TYPES,
   getInvoicesExplainingJournalEntries,
 } from '@/lib/core/bookkeeping/journal-entry-references'
-import { normalizeCountryCode } from '@/lib/vat/country-codes'
-import { isOtherEuCountry } from '@/lib/vat/eu-countries'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
-import { declarationCountsEntry, resolvePsAccountBuckets } from './periodisk-sammanstallning'
+import { declarationCountsEntry, psBuyerCountry, resolvePsAccountBuckets } from './periodisk-sammanstallning'
 
 export interface EuSaleBuyerResult {
   journal_entry_id: string
@@ -168,8 +166,7 @@ export async function setEuSaleBuyer(
     // The PS row is the buyer's VAT number in another EU country: a customer
     // without one cannot be filed, so it is refused here rather than turned
     // into a blocking warning on the report.
-    const country = normalizeCountryCode(customer.country)
-    if (!customer.vat_number?.trim() || !country || !isOtherEuCountry(country)) {
+    if (!customer.vat_number?.trim() || !psBuyerCountry(customer.country)) {
       return {
         ok: false,
         code: 'EU_SALE_BUYER_CUSTOMER_NOT_EU',

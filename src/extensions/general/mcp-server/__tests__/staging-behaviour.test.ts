@@ -333,6 +333,9 @@ const READ_ONLY_RPCS = new Set([
   // The verifikat list's missing-underlag filter: STABLE, the dry run of
   // gnubok_mark_no_document_required_by_filter counts the set it would mark.
   'list_verifikat_missing_underlag',
+  // The ruta drill-down's source lines: STABLE, the gnubok_set_eu_sale_buyer
+  // preview asks it whether the declaration counts the verifikat as an EU sale.
+  'get_vat_ruta_source_lines',
 ])
 
 /**
@@ -1563,6 +1566,21 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   gnubok_create_dimension_rule: { empty: ['account_dimension_rules'] },
   // An account a budget uses is not deleted as unused (accounted#134).
   gnubok_delete_account: { empty: ['budget_lines'] },
+  // A posted EU service sale booked by hand on 3308 (ruta 39), no invoice
+  // behind it and counted by the declaration; the buyer a customer in
+  // Germany with a VAT number, and no buyer named yet.
+  gnubok_set_eu_sale_buyer: {
+    rows: {
+      journal_entries: {
+        status: 'posted', entry_date: '2026-01-15', description: 'Konsulttjänst', source_type: 'manual', source_id: null,
+        voucher_series: 'A', voucher_number: 1, reverses_id: null, correction_of_id: null,
+        journal_entry_lines: [{ account_number: '3308' }],
+      },
+      'rpc:get_vat_ruta_source_lines': { line_id: SOME_UUID, journal_entry_id: SOME_UUID, voucher_number: 1, entry_date: '2026-01-15' },
+      customers: { name: 'Kunde GmbH', country: 'DE', vat_number: 'DE123456789' },
+    },
+    empty: ['invoices', 'invoice_payments', 'journal_entry_eu_buyers'],
+  },
   // The chart holds the account the call names: a VAT account, which takes a
   // country and no rate.
   gnubok_set_oss_account_countries: {

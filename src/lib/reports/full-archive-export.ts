@@ -1508,6 +1508,9 @@ export const MASTER_DATA_DUMP_TABLES: MasterDataTableSpec[] = [
   { name: 'contract_revenue_contracts', file: 'contract_revenue_contracts.json', orderBy: 'created_at' },
   { name: 'contract_revenue_bookings', file: 'contract_revenue_bookings.json', orderBy: 'created_at' },
   { name: 'journal_entry_no_doc_required', file: 'journal_entry_no_doc_required.json', pageKey: 'journal_entry_id' },
+  // The buyer named on an EU sale booked without a register invoice: the
+  // periodisk sammanställning files the sale under it (SFL 35 kap 2 §).
+  { name: 'journal_entry_eu_buyers', file: 'journal_entry_eu_buyers.json', orderBy: 'created_at' },
   { name: 'rot_rut_payout_requests', file: 'rot_rut_payout_requests.json', orderBy: 'created_at' },
   // No `denormalize`: rot_rut_payout_requests has no currency column either.
   // A HUS-avdrag claim to Skatteverket is SEK by statute, so there is no unit
