@@ -15,15 +15,13 @@ import { resolveBrandByHost } from '@/lib/branding/resolve'
 import { getBranding } from '@/lib/branding/service'
 import { resolveBrandsForTeams } from '@/lib/branding/team-brands'
 import { readLiveMembership } from '@/lib/company/company-access'
-import { getActiveCompanyId } from '@/lib/company/context'
 import {
   decideOpenCompany,
+  linkedCompanyId,
   openCompanyDestination,
   openCompanyHref,
   type OpenCompanyTarget,
 } from '@/lib/company/open-link'
-import { resolveStartPath } from '@/lib/company/start-page-server'
-import { isUuid } from '@/lib/invariants/uuid'
 import { createClient } from '@/lib/supabase/server'
 import { OpenCompanySwitch, SignInWithAnotherAccount } from './open-company-client'
 
@@ -49,9 +47,10 @@ export default async function OpenCompanyPage({
   params: Promise<{ companyId: string }>
   searchParams: Promise<Record<string, string | string[] | undefined>>
 }) {
-  const [{ companyId }, query] = await Promise.all([params, searchParams])
+  const [{ companyId: segment }, query] = await Promise.all([params, searchParams])
+  const companyId = linkedCompanyId(segment)
   const destination = openCompanyDestination(query.next)
-  const selfHref = openCompanyHref(companyId, destination)
+  const selfHref = openCompanyHref(companyId ?? segment, destination)
   // This link behind /login: where every way back to sign in goes.
   const loginHref = `/login?next=${encodeURIComponent(selfHref)}`
 
@@ -64,9 +63,9 @@ export default async function OpenCompanyPage({
   // Membership first, through the one rule for a live company (an archived
   // company and a stranger's read alike), and only then anything about the
   // company: where it is homed is no outsider's business.
-  const membership = isUuid(companyId) ? await readLiveMembership(supabase, user.id, companyId) : null
+  const membership = companyId ? await readLiveMembership(supabase, user.id, companyId) : null
   let target: OpenCompanyTarget | null = null
-  if (membership) {
+  if (membership && companyId) {
     const { data: company, error } = await supabase
       .from('companies')
       .select('team_id')
@@ -81,16 +80,9 @@ export default async function OpenCompanyPage({
 
   const headerStore = await headers()
   const host = headerStore.get('x-forwarded-host') ?? headerStore.get('host') ?? ''
-  const [hostBrand, brandByTeam, activeCompanyId] = await Promise.all([
+  const [hostBrand, brandByTeam] = await Promise.all([
     target && host ? resolveBrandByHost(host) : Promise.resolve(null),
     resolveBrandsForTeams(target ? [target.teamId] : []),
-    target
-      ? getActiveCompanyId(supabase, user.id).catch(() => {
-          // Read only to skip a switch already done: unread, the page switches
-          // anyway, and the switch route checks everything itself.
-          return null
-        })
-      : Promise.resolve(null),
   ])
   const canonicalDomain = (() => {
     try {
@@ -103,23 +95,18 @@ export default async function OpenCompanyPage({
   })()
 
   const decision = decideOpenCompany({
-    companyId,
+    companyId: companyId ?? segment,
     target,
-    activeCompanyId,
     destination,
     brandByTeam,
     hostBrandTeamId: hostBrand?.teamId ?? null,
     canonicalDomain,
   })
 
-  if (decision.kind === 'already_open') {
-    redirect(destination ?? (await resolveStartPath(supabase, user.id, companyId)))
-  }
-
   const t = await getTranslations('open_company')
   const companyName = target?.name ?? t('this_company')
 
-  if (decision.kind === 'no_access') {
+  if (decision.kind === 'no_access' || !companyId) {
     return (
       <StandalonePage>
         <StandaloneHeading
@@ -127,7 +114,11 @@ export default async function OpenCompanyPage({
           sub={user.email ? t('no_access_body', { email: user.email }) : t('no_access_body_no_email')}
         />
         <StandaloneStack>
-          <SignInWithAnotherAccount loginHref={loginHref} label={t('switch_account')} />
+          <SignInWithAnotherAccount
+            loginHref={loginHref}
+            label={t('switch_account')}
+            failedLabel={t('sign_out_failed')}
+          />
         </StandaloneStack>
         <StandaloneSmall>
           <Link href="/" className={STANDALONE_LINK_CLASS}>

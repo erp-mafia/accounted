@@ -11727,6 +11727,7 @@
     "no_access_body": "Du är inloggad som {email}. Det kontot har inte tillgång till företaget som länken öppnar.",
     "no_access_body_no_email": "Kontot du är inloggad med har inte tillgång till företaget som länken öppnar.",
     "switch_account": "Logga in med ett annat konto",
+    "sign_out_failed": "Det gick inte att logga ut. Kontrollera anslutningen och försök igen.",
     "go_home": "Till startsidan",
     "elsewhere_title": "Företaget öppnas på en annan adress",
     "elsewhere_body": "{company} hanteras via {domain}. Där kan du behöva logga in på nytt.",

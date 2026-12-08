@@ -1,5 +1,6 @@
 import { safeReturnTo } from '@/lib/auth/safe-return-to'
 import { isCompanyHomedOnHost, type TeamBrandRef } from '@/lib/company/home-domain'
+import { isUuid } from '@/lib/invariants/uuid'
 
 /**
  * The link that opens a named company on a given page:
@@ -41,6 +42,16 @@ export function openCompanyDestination(next: unknown): string | null {
   return path === '' ? null : path
 }
 
+/**
+ * The company the link names: its id as the database writes it (lowercase),
+ * or null when the segment is not a company id. Some systems write ids in
+ * uppercase; the switch compares the id it saved with the one it was given,
+ * so the page passes the stored form on.
+ */
+export function linkedCompanyId(segment: string): string | null {
+  return isUuid(segment) ? segment.toLowerCase() : null
+}
+
 /** The link itself, relative to the host it is opened on. */
 export function openCompanyHref(companyId: string, destination: string | null): string {
   const base = `${OPEN_COMPANY_PATH}/${encodeURIComponent(companyId)}`
@@ -60,9 +71,13 @@ export type OpenCompanyDecision =
   | { kind: 'no_access' }
   /** The company is homed on another domain (WL-01): the same link there. */
   | { kind: 'elsewhere'; domain: string; href: string }
-  /** Already the active company: straight on to the destination. */
-  | { kind: 'already_open' }
-  /** Switch to it in the browser, then go on to the destination. */
+  /**
+   * Switch to it in the browser, then go on to the destination. Also when it
+   * is already the active company: the switch is what marks the company as
+   * chosen this session (COMPANY_PICKED_COOKIE), without which a byrå
+   * owner's start page is the cockpit, and it checks the company again just
+   * before the page that opens it.
+   */
   | { kind: 'switch' }
 
 /**
@@ -81,7 +96,6 @@ export function decideOpenCompany(input: {
   companyId: string
   /** The live membership's company, null when there is none. */
   target: OpenCompanyTarget | null
-  activeCompanyId: string | null
   destination: string | null
   brandByTeam: Map<string, TeamBrandRef>
   /** teams.id of the brand serving the current host, null on the canonical host. */
@@ -108,6 +122,5 @@ export function decideOpenCompany(input: {
     }
   }
 
-  if (input.activeCompanyId === input.companyId) return { kind: 'already_open' }
   return { kind: 'switch' }
 }

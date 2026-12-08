@@ -11727,6 +11727,7 @@
     "no_access_body": "You are signed in as {email}. That account has no access to the company this link opens.",
     "no_access_body_no_email": "The account you are signed in with has no access to the company this link opens.",
     "switch_account": "Sign in with another account",
+    "sign_out_failed": "Could not sign out. Check your connection and try again.",
     "go_home": "Go to the start page",
     "elsewhere_title": "This company opens at another address",
     "elsewhere_body": "{company} is managed via {domain}. You may need to sign in again there.",

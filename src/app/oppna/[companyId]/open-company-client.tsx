@@ -10,14 +10,15 @@ import {
   StandaloneStack,
 } from '@/components/standalone/StandalonePage'
 import { Button } from '@/components/ui/button'
-import { signOutAndNavigate } from '@/lib/auth/session-client'
+import { reloadTo, signOut } from '@/lib/auth/session-client'
 import { companySwitchErrorKey, performCompanySwitch } from '@/lib/company/switch-client'
 
 /**
  * Opens the company the moment the page has loaded, through the app's one
  * company switch (performCompanySwitch): the POST that checks membership and
  * the seat lock, tells the other open tabs (their guard blocks a write into
- * the wrong company), then lands on the destination with a full page load.
+ * the wrong company), then lands on the destination with a full page load
+ * that takes this page's place in the tab's history.
  *
  * In the page's script on purpose, not in the GET: only a page a browser
  * actually shows runs it, so an image, a fetch or a prefetch of the address
@@ -50,11 +51,13 @@ export function OpenCompanySwitch({
   const [retrying, setRetrying] = useState(false)
 
   const open = useCallback(async () => {
-    const outcome = await performCompanySwitch(companyId, destination ? { destination } : {})
+    // replace: this page only switches, so Back from where it lands goes to
+    // the page the link was followed from, not back here to be sent on again.
+    const outcome = await performCompanySwitch(companyId, { destination: destination ?? undefined, replace: true })
     // No refusal: the page is already on its way to the destination.
     if (!outcome) return
     if (outcome.error === 'Unauthorized') {
-      window.location.assign(loginHref)
+      window.location.replace(loginHref)
       return
     }
     setFailure(companySwitchErrorKey(outcome.error))
@@ -128,21 +131,47 @@ export function OpenCompanySwitch({
 /**
  * Signs this browser out and goes to /login with the link as the
  * destination, so the person signs in with the account that has access and
- * lands where the link pointed.
+ * lands where the link pointed. Only once the sign-out went through: with
+ * the session still in place, /login would send the person straight back
+ * here, so a failed sign-out stays on the page and says so.
  */
-export function SignInWithAnotherAccount({ loginHref, label }: { loginHref: string; label: string }) {
+export function SignInWithAnotherAccount({
+  loginHref,
+  label,
+  failedLabel,
+}: {
+  loginHref: string
+  label: string
+  failedLabel: string
+}) {
   const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
   return (
-    <Button
-      size="lg"
-      className="w-full"
-      loading={busy}
-      onClick={() => {
-        setBusy(true)
-        void signOutAndNavigate(loginHref)
-      }}
-    >
-      {label}
-    </Button>
+    <>
+      {failed && (
+        <p role="alert" className="text-sm text-destructive">
+          {failedLabel}
+        </p>
+      )}
+      <Button
+        size="lg"
+        className="w-full"
+        loading={busy}
+        onClick={async () => {
+          setBusy(true)
+          setFailed(false)
+          const { error } = await signOut()
+          if (error) {
+            setFailed(true)
+            setBusy(false)
+            return
+          }
+          // Full page load: nothing rendered for the other account stays in memory.
+          reloadTo(loginHref)
+        }}
+      >
+        {label}
+      </Button>
+    </>
   )
 }

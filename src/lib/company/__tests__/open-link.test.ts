@@ -3,6 +3,7 @@ import type { TeamBrandRef } from '../home-domain'
 import {
   decideOpenCompany,
   isOpenCompanyPath,
+  linkedCompanyId,
   openCompanyDestination,
   openCompanyHref,
 } from '../open-link'
@@ -15,7 +16,6 @@ function decide(overrides: Partial<Parameters<typeof decideOpenCompany>[0]> = {}
   return decideOpenCompany({
     companyId: COMPANY,
     target: { name: 'Exempel AB', teamId: null },
-    activeCompanyId: 'another-company',
     destination: '/salary/runs/run-1',
     brandByTeam: new Map(),
     hostBrandTeamId: null,
@@ -36,6 +36,19 @@ describe('openCompanyDestination', () => {
     }
     expect(openCompanyDestination(undefined)).toBeNull()
     expect(openCompanyDestination(['/a', '/b'])).toBeNull()
+  })
+})
+
+describe('linkedCompanyId', () => {
+  it('is the id as the database writes it, whatever case the link used', () => {
+    expect(linkedCompanyId(COMPANY)).toBe(COMPANY)
+    expect(linkedCompanyId(COMPANY.toUpperCase())).toBe(COMPANY)
+  })
+
+  it('is null for anything that is not a company id', () => {
+    for (const segment of ['not-a-company', '', `${COMPANY}x`, '../settings']) {
+      expect(linkedCompanyId(segment)).toBeNull()
+    }
   })
 })
 
@@ -65,12 +78,10 @@ describe('decideOpenCompany', () => {
     )
   })
 
-  it('switches to a member company homed here that is not open yet', () => {
+  it('switches to a member company homed here, also when it is already the open one', () => {
+    // The switch marks the company as chosen this session; without that mark
+    // a byrå owner's start page is the cockpit, not the company.
     expect(decide()).toEqual({ kind: 'switch' })
-  })
-
-  it('goes straight on when the company is already the open one', () => {
-    expect(decide({ activeCompanyId: COMPANY })).toEqual({ kind: 'already_open' })
   })
 
   it("points a byrå client company opened on the platform domain to the byrå's domain, with the same link", () => {

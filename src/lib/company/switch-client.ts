@@ -32,13 +32,17 @@ import { isStartPagePath } from '@/lib/company/start-page'
  * stream, and the dashboard error boundary flashed "Något gick fel" on every
  * client opened from the byrå client list.
  *
+ * `replace` lands without keeping this page in the tab's history: for a page
+ * whose only job is the switch (the /oppna link), so Back returns to the page
+ * the person came from instead of to one that sends them on again.
+ *
  * Returns an error code instead of navigating when the switch fails:
  * 'not_member', 'company_locked', 'Unauthorized' (signed out) or
  * 'persist_failed' (anything else, retryable).
  */
 export async function performCompanySwitch(
   companyId: string,
-  options: { destination?: string } = {},
+  options: { destination?: string; replace?: boolean } = {},
 ): Promise<{ error: string } | void> {
   // The tab guard blocks /api mutations from a mismatched tab, but the
   // switch is the sanctioned exception: it is both dialog exits and the
@@ -84,7 +88,9 @@ export async function performCompanySwitch(
   // Hard navigation: tears down React state, router cache, in-flight
   // fetches, blob URLs, etc. This is the whole point: nothing from the
   // previous company can survive the switch.
-  window.location.assign(options.destination ?? persisted.startPath)
+  const landing = options.destination ?? persisted.startPath
+  if (options.replace) window.location.replace(landing)
+  else window.location.assign(landing)
 }
 
 /** The switch route's refusals, as the codes every caller already handles. */
