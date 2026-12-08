@@ -476,6 +476,10 @@ export function computeAnswerKey(plan: SimPlan): AnswerKey {
       case 'salary_change':
       case 'year_end':
       case 'annual_report':
+      case 'annual_report_signed':
+      // The stämma's decision moves the result from 2098 to 2091: both are
+      // balanserat resultat, so no line of the key moves.
+      case 'annual_meeting':
         break
     }
     const next = plan.events[index + 1]

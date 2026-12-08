@@ -33,6 +33,8 @@ export const SIM_COMPANY = {
   lastDay: '2026-09-30',
   closedYears: [2024, 2025],
   openYear: 2026,
+  /** The owner is the board: its one ordinarie ledamot, who also signs the fastställelseintyg. */
+  boardRole: 'Styrelseledamot',
 } as const
 
 export type VatRate = 25 | 12 | 6 | 0
@@ -134,6 +136,8 @@ export type SimEvent = Dated &
     | { type: 'corporate_tax'; year: number }
     | { type: 'year_end'; year: number }
     | { type: 'annual_report'; year: number }
+    | { type: 'annual_report_signed'; year: number }
+    | { type: 'annual_meeting'; year: number }
     | { type: 'corporate_tax_paid'; year: number }
   )
 
@@ -523,6 +527,12 @@ export function generateCompany(seed: number, scaleName: SimScaleName): SimPlan 
       events.push({ type: 'corporate_tax', date: iso(year, 12, 31), year })
       events.push({ type: 'year_end', date: iso(year + 1, 3, 20), year })
       events.push({ type: 'annual_report', date: iso(year + 1, 5, 20), year })
+      // The last closed year goes all the way to ready to file: the board signs
+      // a week after the texts, and the årsstämma is held inside six months.
+      if (year === Math.max(...SIM_COMPANY.closedYears)) {
+        events.push({ type: 'annual_report_signed', date: iso(year + 1, 5, 27), year })
+        events.push({ type: 'annual_meeting', date: iso(year + 1, 6, 15), year })
+      }
       // Slutlig skatt falls due in the November after the tax return.
       const taxPaid = iso(year + 1, 11, 12)
       if (taxPaid <= SIM_COMPANY.lastDay) events.push({ type: 'corporate_tax_paid', date: weekday(taxPaid), year })

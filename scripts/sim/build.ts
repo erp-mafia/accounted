@@ -22,9 +22,11 @@ import { signServiceRoleJwt, TOOL_PG_DATABASE_URL, TOOL_PG_REST_URL } from '../.
 import { computeAnswerKey } from '../../tests/sim/answer-key'
 import { generateCompany, type SimScaleName } from '../../tests/sim/generate'
 import { installSimNetwork } from '../../tests/sim/network'
+import { letReactPdfRender } from '../../tests/sim/react-pdf'
 import { registerScriptInitLoader } from '../lib/register-init-loader'
 
 registerScriptInitLoader()
+letReactPdfRender()
 
 const DIRECTORY = path.join('.local', 'sim')
 const THIS_MACHINE = new Set(['127.0.0.1', 'localhost', 'postgrest'])

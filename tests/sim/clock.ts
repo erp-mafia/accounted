@@ -26,3 +26,18 @@ export function installSimClock(): void {
 export function setSimDay(date: string): void {
   simulated = RealDate.parse(`${date}T12:00:00Z`)
 }
+
+/**
+ * Runs `run` on the build's real day. For what Postgres dates itself and
+ * checks against its own clock: a signing request's expiry against its
+ * created_at, and a BankID signature against the day its version was locked.
+ */
+export async function withRealClock<T>(run: () => Promise<T>): Promise<T> {
+  const day = simulated
+  simulated = null
+  try {
+    return await run()
+  } finally {
+    simulated = day
+  }
+}

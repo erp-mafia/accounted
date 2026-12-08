@@ -430,7 +430,7 @@ describe('gnubok_list_skills tool', () => {
     ['aktiebolag', true],
     ['enskild_firma', false],
     ['ideell_forening', false],
-  ] as const)('shows the AB-only year-end close to %s: %s', async (entityType, shown) => {
+  ] as const)('shows the AB-only year-end close and årsredovisning to %s: %s', async (entityType, shown) => {
     const tool = tools.find((t) => t.name === 'gnubok_list_skills')!
     const supabase = makeSupabaseWithEmptyAtomRegistry([], { entityType })
     const result = (await tool.execute({}, 'company-1', 'user-1', supabase as never, { type: 'api_key' })) as {
@@ -440,10 +440,11 @@ describe('gnubok_list_skills tool', () => {
     }
     const slugs = result.skills.map((s) => s.slug)
     expect(slugs.includes('year-end-close')).toBe(shown)
+    expect(slugs.includes('arsredovisning')).toBe(shown)
     // Skills tagged 'both' show for every form, a förening included.
     expect(slugs).toContain('month-end-close')
     expect(slugs).toContain('payroll-monthly')
-    expect(result.hidden_count).toBe(shown ? 0 : 1)
+    expect(result.hidden_count).toBe(shown ? 0 : 2)
     expect(result.company_context.entity_type).toBe(entityType)
   })
 

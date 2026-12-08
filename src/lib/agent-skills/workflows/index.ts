@@ -1,6 +1,7 @@
 import { monthEndCloseSkill } from './month-end-close'
 import { quarterlyVatReviewSkill } from './quarterly-vat-review'
 import { yearEndCloseSkill } from './year-end-close'
+import { arsredovisningSkill } from './arsredovisning'
 import { invoicingRulesSkill } from './invoicing-rules'
 import { payrollMonthlySkill } from './payroll-monthly'
 import { bankReconciliationSkill } from './bank-reconciliation'
@@ -17,7 +18,7 @@ import { analysisSkills } from '../analyses'
 import type { Skill } from '../types'
 
 export const workflowSkills: Skill[] = [
-  bookkeepSkill, monthEndCloseSkill, quarterlyVatReviewSkill, yearEndCloseSkill,
+  bookkeepSkill, monthEndCloseSkill, quarterlyVatReviewSkill, yearEndCloseSkill, arsredovisningSkill,
   invoicingRulesSkill, payrollMonthlySkill, bankReconciliationSkill,
   kreditfakturaProcessSkill, customerOnboardingSkill, reconcileMonthSkill, onboardingSkill, startCompanySkill,
   taxPlanningSkill, createSkillSkill, companyFactsImportSkill,

@@ -17,7 +17,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
-import { getCanonicalAppOrigin } from '@/lib/domains/trusted-app-origin'
+import { appLink } from '@/lib/api/app-link'
 import { listSigningRequests, signingAvailability } from '@/lib/signing/requests'
 import {
   ANNUAL_MEETING_MONTHS,
@@ -242,8 +242,8 @@ export async function getArsredovisningStatus(
     })
     const registered = submission?.status === 'registrerad' || signable?.status === 'registered'
 
-    const appUrl = new URL('/bookkeeping/year-end/arsredovisning', getCanonicalAppOrigin())
-    appUrl.searchParams.set('period', fiscalPeriodId)
+    // The same link the file tools give: absolute where the install knows its origin, else the path.
+    const appUrl = appLink(`/bookkeeping/year-end/arsredovisning?${new URLSearchParams({ period: fiscalPeriodId })}`)
 
     return {
       ok: true,
@@ -301,7 +301,7 @@ export async function getArsredovisningStatus(
           submission,
           revisionsberattelse: submissions.revisionsberattelse,
         },
-        app_url: appUrl.toString(),
+        app_url: appUrl,
       },
     }
   } catch (error) {

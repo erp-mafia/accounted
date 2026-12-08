@@ -208,6 +208,8 @@ export const WORKFLOW_SKILLS_WITHOUT_LOADOUT: Readonly<Record<string, string>> =
     'Avstämning playbook for one bank account: the month is reconcile_month, categorizing is bookkeep (categorize_month).',
   'year-end-close':
     'Yearly and gated: gnubok_run_year_end carries gnubok_year_end_readiness as its pre-flight.',
+  arsredovisning:
+    'Yearly, one step at a time: gnubok_get_arsredovisning_status names the next tool at every step, so there is no batch to load.',
   'tax-planning': 'Read-only estimates before year-end; nothing to stage or batch-load.',
   'kreditfaktura-process': 'Exception path started from one invoice, not a recurring batch.',
   'customer-onboarding': 'Decision tree for one customer record; invoice_run carries the customer tools.',

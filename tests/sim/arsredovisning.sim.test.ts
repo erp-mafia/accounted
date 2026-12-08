@@ -79,6 +79,9 @@ describe.each(closedYears)('årsredovisning %i', (year) => {
   it('passes the draft check with the questions answered', async () => {
     const check = await doors.call('gnubok_validate_arsredovisning', { fiscal_period_id: state.fiscalPeriods[year] })
     const errors = check.validation.issues.filter((issue: { severity: string }) => issue.severity === 'error')
-    expect(errors.map((issue: { code: string }) => issue.code)).toEqual([])
+    // Recording the årsstämma after the lock saves the narrative, which withdraws the texts'
+    // confirmation in the working copy (#4695); the signed version passed this check at the lock.
+    const stammaRecorded = plan.events.some((event) => event.type === 'annual_meeting' && event.year === year)
+    expect(errors.map((issue: { code: string }) => issue.code)).toEqual(stammaRecorded ? ['AR-MANAGEMENT-UNCONFIRMED'] : [])
   })
 })
