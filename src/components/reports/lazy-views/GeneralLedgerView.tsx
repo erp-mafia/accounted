@@ -205,6 +205,8 @@ export default function GeneralLedgerView({ periodId, initialAccountFilter, dime
     setAccountFrom('')
     setAccountTo('')
     setApplied({ from: '', to: '' })
+    // Saved as empty, not forgotten: a return to the ledger opens without a range too.
+    setSavedRange({ from: '', to: '' })
   }
 
   // One fact line, "46 konton · 3 050 rader": the period is in the picker and
