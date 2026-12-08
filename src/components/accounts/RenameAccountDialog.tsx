@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { queueAccountRename } from '@/lib/cash-accounts/rename-queue'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 
 /**
@@ -42,11 +43,11 @@ export default function RenameAccountDialog({ account, onClose, onRenamed }: {
     const mine = ++attempt.current
     setSaving(true); setError(null)
     try {
-      const res = await fetch(`/api/cash-accounts/${account.id}`, {
+      const res = await queueAccountRename(account.id, () => fetch(`/api/cash-accounts/${account.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: trimmed }),
-      })
+      }))
       const body = await res.json().catch(() => null)
       if (res.ok) {
         // A rename that lands after the dialog was dismissed still refreshes the lists.
@@ -67,7 +68,8 @@ export default function RenameAccountDialog({ account, onClose, onRenamed }: {
   }
 
   // Dismissal is always possible, also while a stalled save runs: it retires that save, whose
-  // response then never closes or marks a later dialog.
+  // response then never closes or marks a later dialog. The request itself still runs, and a
+  // later rename of the same account waits for it (queueAccountRename).
   const dismiss = () => {
     attempt.current += 1
     setSaving(false)
