@@ -33,7 +33,7 @@ export const supplierPayeesConfirm = defineOperation({
     doNotUseFor: 'Paying the invoice (gnubok_prepare_payments) or editing the supplier (gnubok_update_supplier).',
     pitfalls: [
       'SUPPLIER_PAYEE_NOTHING_TO_DECIDE: the invoice states no account the supplier card lacks.',
-      'Approval happens in Accounted only; gnubok_approve_pending_operation refuses this type.',
+      'Only a person approves it: in Accounted, or with their own BankID through the staged answer\'s bankid_approval.url; gnubok_approve_pending_operation refuses this type.',
       'Changed bank details on an invoice are the classic invoice fraud: never stage this on the invoice\'s own word.',
     ],
     example: {

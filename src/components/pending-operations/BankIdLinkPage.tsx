@@ -1,0 +1,415 @@
+'use client'
+
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useFormatter, useLocale, useTranslations } from 'next-intl'
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
+import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
+import { StatusGlyph } from '@/components/ui/status-glyph'
+import { BankIdQrCode } from '@/components/auth/BankIdQrCode'
+import { BankIdMark } from '@/components/bankid/BankIdMark'
+import { bankIdAutostartHref, detectBankIdDevice } from '@/components/bankid/autostart'
+import {
+  BANKID_MAX_POLL_MISSES,
+  failedHintKey,
+  pendingHintKey,
+  useBankIdPoll,
+  type BankIdMethod as Method,
+  type BankIdSession as Session,
+} from '@/components/bankid/signing-flow'
+import {
+  StandaloneFacts,
+  StandaloneFrom,
+  StandaloneHeading,
+  StandaloneOutcome,
+  StandalonePage,
+  StandaloneSmall,
+} from '@/components/standalone/StandalonePage'
+import { SigningClientError, signingErrorBody, signingErrorCode } from '@/components/signing/signing-client'
+import { attributionWordsFrom, formatActorAttribution } from '@/lib/attribution/format-actor'
+import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
+import type { BankIdLinkDecision } from '@/lib/pending-operations/bankid-link/links'
+import type { BankIdLinkPageData } from '@/lib/pending-operations/bankid-link/subject'
+import { formatCurrency } from '@/lib/utils'
+import { createBankIdLinkClient } from './bankid-link-client'
+
+/** The user agent has no change events: read once, nothing to subscribe to. */
+const noSubscription = () => () => {}
+
+interface Failure {
+  hint: string | null
+  code: string | null
+  body: unknown
+}
+
+type Stage =
+  | { kind: 'ready' }
+  | { kind: 'signing'; decision: BankIdLinkDecision; session: Session; hint: string | null; startedAt: string }
+  | { kind: 'failed'; failure: Failure }
+  /** The link stopped resolving (expired, or it never existed): every call answers 404. */
+  | { kind: 'link_gone' }
+
+/** Codes that end a signing: anything else a poll answers is retried a few times. */
+const DEFINITIVE_CODES = new Set([
+  'BANKID_LINK_NO_ACCOUNT',
+  'BANKID_LINK_NOT_ALLOWED',
+  'BANKID_LINK_CHANGED',
+  'BANKID_LINK_CLOSED',
+  'SIGNING_EVIDENCE_INCOMPLETE',
+  'SIGNING_SESSION_CONSUMED',
+  'SIGNING_UNAVAILABLE',
+])
+
+/** Our copy per code; null for a code the server's own sentence covers. */
+function codeKey(code: string | null): string | null {
+  switch (code) {
+    case 'BANKID_LINK_NO_ACCOUNT':
+      return 'error_no_account'
+    case 'BANKID_LINK_NOT_ALLOWED':
+      return 'error_not_allowed'
+    case 'BANKID_LINK_CHANGED':
+      return 'error_changed'
+    case 'SIGNING_EVIDENCE_INCOMPLETE':
+    case 'SIGNING_SESSION_CONSUMED':
+      return 'error_sign_again'
+    case 'SIGNING_UNAVAILABLE':
+      return 'error_unavailable'
+    case 'SIGNING_RATE_LIMITED':
+    case 'RATE_LIMITED':
+      return 'error_rate_limited'
+    case 'SIGNING_PROVIDER_ERROR':
+      return 'error_provider'
+    default:
+      return null
+  }
+}
+
+export interface BankIdLinkPageProps {
+  token: string
+  /** What the server read for this request (lib/pending-operations/bankid-link/subject.ts describeBankIdLink). */
+  initial: BankIdLinkPageData
+}
+
+/**
+ * The page a person opens from a proposal's BankID link, without signing in:
+ * a supplier's new bank details as the proposal holds them (the supplier,
+ * the invoice, the account on the supplier card and the one the invoice
+ * states, both in full), the advice to check the account with the supplier
+ * on a known channel, then approve or reject, each with the person's own
+ * BankID (the animated QR, or the BankID app on this device). The decision
+ * counts only when the BankID belongs to someone who may approve the
+ * proposal; anyone else is told so and nothing is decided. End states: the
+ * decision made here, a proposal decided elsewhere or with nothing left to
+ * decide, and a link that no longer opens.
+ */
+export function BankIdLinkPage({ token, initial }: BankIdLinkPageProps) {
+  const t = useTranslations('bankid_link_page')
+  const tSigning = useTranslations('signing_page')
+  const tAttribution = useTranslations('attribution')
+  const locale = useLocale() as ErrorLocale
+  const format = useFormatter()
+  const client = useMemo(() => createBankIdLinkClient(token), [token])
+  const [data, setData] = useState<BankIdLinkPageData>(initial)
+  const [stage, setStage] = useState<Stage>(() =>
+    initial.state === 'open' && (initial.last_error_code === 'BANKID_LINK_NO_ACCOUNT' || initial.last_error_code === 'BANKID_LINK_NOT_ALLOWED')
+      ? { kind: 'failed', failure: { hint: null, code: initial.last_error_code, body: null } }
+      : { kind: 'ready' },
+  )
+  const [busy, setBusy] = useState<BankIdLinkDecision | null>(null)
+  // The proposal changed under a signing: no new one until the page shows it as it is now.
+  const [stale, setStale] = useState(false)
+  // A phone carries the BankID app itself: the same-device button leads there.
+  const mobile = useSyncExternalStore(noSubscription, () => detectBankIdDevice().mobile, () => false)
+  const [methodChoice, setMethodChoice] = useState<Method | null>(null)
+  const method: Method = methodChoice ?? (mobile ? 'same_device' : 'qr')
+
+  const moment = (iso: string) => format.dateTime(new Date(iso), { dateStyle: 'long', timeStyle: 'short' })
+  const day = (iso: string) => format.dateTime(new Date(iso), { dateStyle: 'long' })
+  const platform = data.platform_name
+  const supplier = data.supplier_name || t('supplier_fallback')
+  const account = data.invoice_account ?? ''
+
+  // Only the newest read counts: an older answer never replaces newer details or ends `stale`.
+  const reads = useRef(0)
+  const refresh = useCallback(async () => {
+    const read = ++reads.current
+    try {
+      const next = await client.describe()
+      if (read !== reads.current) return
+      setData(next)
+      setStale(false)
+    } catch (error) {
+      if (read !== reads.current) return
+      if (error instanceof SigningClientError && error.status === 404) setStage({ kind: 'link_gone' })
+    }
+  }, [client])
+
+  /** A refused call: the link gone, the proposal moved on (read again), or a failure to show. */
+  const refused = useCallback(
+    (error: unknown): Stage => {
+      const code = signingErrorCode(error)
+      if (error instanceof SigningClientError && error.status === 404) return { kind: 'link_gone' }
+      if (code === 'BANKID_LINK_CLOSED') {
+        void refresh()
+        return { kind: 'ready' }
+      }
+      // The proposal changed while BankID was open: no new signing until the page shows it as it is now.
+      if (code === 'BANKID_LINK_CHANGED') {
+        setStale(true)
+        void refresh()
+      }
+      return { kind: 'failed', failure: { hint: null, code, body: signingErrorBody(error) } }
+    },
+    [refresh],
+  )
+
+  async function begin(decision: BankIdLinkDecision) {
+    setBusy(decision)
+    try {
+      const started = await client.start(decision)
+      setStage({
+        kind: 'signing',
+        decision,
+        session: { autoStartToken: started.auto_start_token, qrStartToken: started.qr_start_token, qrStartSecret: started.qr_start_secret },
+        hint: null,
+        startedAt: started.started_at,
+      })
+    } catch (error) {
+      setStage(refused(error))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  function cancelSigning() {
+    // The dialog closes at once and polling stops with it. The stop names this
+    // signing, so it never ends one started after it; whether it reaches
+    // BankID or not, a new start cancels a running signing first.
+    const startedAt = stage.kind === 'signing' ? stage.startedAt : null
+    setStage({ kind: 'ready' })
+    // A stop that failed, or came after the decision, is answered by reading the link again: the page shows where it stands.
+    if (startedAt) void client.cancel(startedAt).catch(() => refresh())
+  }
+
+  // A decision another request is still writing: read it again every 2 s, through failed reads too, until its outcome is known.
+  const deciding = data.state === 'decided' && data.decision !== null && data.decision.outcome === null && stage.kind !== 'link_gone'
+  useEffect(() => {
+    if (!deciding) return
+    // One read at a time: the next is scheduled when the last has answered or failed.
+    let stopped = false
+    let timer = 0
+    const tick = async () => {
+      await refresh()
+      if (!stopped) timer = window.setTimeout(() => void tick(), 2000)
+    }
+    timer = window.setTimeout(() => void tick(), 2000)
+    return () => {
+      stopped = true
+      window.clearTimeout(timer)
+    }
+  }, [deciding, refresh])
+
+  // Poll while BankID is open (useBankIdPoll). A pending answer may carry
+  // fresh QR tokens; any other ends the signing, and the reread shows where
+  // the proposal stands.
+  useBankIdPoll(
+    stage.kind === 'signing',
+    (signal) => client.poll(signal),
+    (answer) => {
+      if (answer.state === 'pending') {
+        setStage((prev) =>
+          prev.kind === 'signing'
+            ? {
+                ...prev,
+                hint: answer.hint_code ?? prev.hint,
+                session:
+                  answer.qr_start_token && answer.qr_start_secret
+                    ? { ...prev.session, qrStartToken: answer.qr_start_token, qrStartSecret: answer.qr_start_secret }
+                    : prev.session,
+              }
+            : prev,
+        )
+        return true
+      }
+      // A decision shows at once; the reread adds the name in the BankID and the time.
+      if (answer.state === 'decided') {
+        const { decision, outcome, outcome_code } = answer
+        setData((prev) => ({ ...prev, state: 'decided', decision: { decision, outcome, outcome_code, decided_at: new Date().toISOString(), name: null } }))
+      }
+      setStage(answer.state === 'failed' ? { kind: 'failed', failure: { hint: answer.hint_code, code: answer.code, body: null } } : { kind: 'ready' })
+      if (answer.state !== 'failed') void refresh()
+      return false
+    },
+    (error, misses) => {
+      const code = signingErrorCode(error)
+      const gone = error instanceof SigningClientError && error.status === 404
+      if (gone || (code && DEFINITIVE_CODES.has(code))) {
+        setStage(refused(error))
+        return false
+      }
+      if (misses < BANKID_MAX_POLL_MISSES) return true
+      setStage({ kind: 'failed', failure: { hint: null, code: code ?? 'SIGNING_PROVIDER_ERROR', body: null } })
+      return false
+    },
+  )
+
+  function failureText(failure: Failure): string {
+    const key = codeKey(failure.code)
+    if (key) return t(key, { platform, company: data.company_name })
+    const hintKey = failedHintKey(failure.hint)
+    if (hintKey) return tSigning(hintKey)
+    return getErrorMessage(failure.body, { locale, fallback: tSigning('error_generic') })
+  }
+
+  const proposer = formatActorAttribution(
+    {
+      actorType: data.proposed_by.actor_type,
+      actorLabel: data.proposed_by.actor_label,
+      personName: data.proposed_by.person_name,
+    },
+    attributionWordsFrom((key, values) => tAttribution(key, values)),
+  )
+  const invoiceLabel = data.invoice_number ?? (data.arrival_number != null ? t('invoice_arrival', { number: String(data.arrival_number) }) : null)
+
+  const facts = (
+    <StandaloneFacts
+      className="mt-5"
+      rows={[
+        { key: 'supplier', label: t('fact_supplier'), value: supplier },
+        invoiceLabel ? { key: 'invoice', label: t('fact_invoice'), value: invoiceLabel } : null,
+        data.total != null ? { key: 'amount', label: t('fact_amount'), value: formatCurrency(data.total, data.currency) } : null,
+        data.due_date ? { key: 'due', label: t('fact_due'), value: day(data.due_date) } : null,
+        { key: 'card', label: t('fact_card_account'), value: data.card_account ?? t('no_card_account') },
+        {
+          key: 'invoice_account',
+          label: t('fact_invoice_account'),
+          value: <span className="font-medium text-strong">{account}</span>,
+        },
+        { key: 'updates_card', label: t('fact_updates_card'), value: data.updates_supplier_card ? t('yes') : t('no') },
+      ]}
+    />
+  )
+
+  let body: React.ReactNode
+  if (stage.kind === 'link_gone') {
+    body = (
+      <StandaloneOutcome className="mt-5 border-t-hairline pt-4" title={t('invalid_title')}>
+        {t('invalid_body')}
+      </StandaloneOutcome>
+    )
+  } else if (data.state === 'decided' && data.decision) {
+    const decided = data.decision
+    const by = decided.name ? t('decided_by', { name: decided.name, date: moment(decided.decided_at) }) : t('decided_at', { date: moment(decided.decided_at) })
+    if (decided.outcome === 'committed') {
+      body = (
+        <StandaloneOutcome className="mt-5 border-t-hairline pt-4" mark={<StatusGlyph tone="ok" size={16} />} title={t('done_approved_title')}>
+          <span data-ph-mask="">{t('done_approved_body')} {by}</span>
+        </StandaloneOutcome>
+      )
+    } else if (decided.outcome === 'rejected') {
+      body = (
+        <StandaloneOutcome className="mt-5 border-t-hairline pt-4" mark={<StatusGlyph tone="ok" size={16} />} title={t('done_rejected_title')}>
+          <span data-ph-mask="">{t('done_rejected_body')} {by}</span>
+        </StandaloneOutcome>
+      )
+    } else if (decided.outcome === null) {
+      body = (
+        <StandaloneOutcome className="mt-5 border-t-hairline pt-4" title={t('deciding_title')}>
+          {t('deciding_body')}
+        </StandaloneOutcome>
+      )
+    } else {
+      body = (
+        <StandaloneOutcome className="mt-5 border-t-hairline pt-4" title={t('done_refused_title')}>
+          {t('done_refused_body', { platform })}
+        </StandaloneOutcome>
+      )
+    }
+  } else if (data.state === 'closed') {
+    const reason = data.closed_reason ?? 'other'
+    body = (
+      <StandaloneOutcome className="mt-5 border-t-hairline pt-4" title={t(`closed_${reason}_title`)}>
+        {t(`closed_${reason}_body`, { platform })}
+      </StandaloneOutcome>
+    )
+  } else {
+    body = (
+      <section className="mt-5 flex flex-col gap-3">
+        <p className="text-sm text-foreground">{t('check_advice')}</p>
+        {stage.kind === 'failed' && (
+          <p role="alert" className="text-sm text-destructive">
+            {failureText(stage.failure)}
+          </p>
+        )}
+        {stale && (
+          <Button variant="outline" className="w-full" onClick={() => void refresh()}>
+            {t('reload_details')}
+          </Button>
+        )}
+        <Button size="lg" className="w-full" onClick={() => void begin('approve')} loading={busy === 'approve'} disabled={busy !== null || stale}>
+          {t('approve')}
+        </Button>
+        <Button size="lg" variant="outline" className="w-full" onClick={() => void begin('reject')} loading={busy === 'reject'} disabled={busy !== null || stale}>
+          {t('reject')}
+        </Button>
+        <p className="text-xs text-muted-foreground">{t('who_may', { company: data.company_name, platform })}</p>
+      </section>
+    )
+  }
+
+  const scanned = stage.kind === 'signing' && stage.hint === 'userSign'
+  const otherMethod: Method = method === 'qr' ? 'same_device' : 'qr'
+  const open = data.state === 'open' && stage.kind !== 'link_gone'
+
+  return (
+    <StandalonePage width="link" brand={false}>
+      <StandaloneFrom name={data.company_name} logo={data.logo_url} via={tSigning('via', { platform })} />
+      <StandaloneHeading
+        className="mt-5"
+        eyebrow={t('eyebrow')}
+        title={t('title', { supplier })}
+        sub={<span data-ph-mask="">{t('sub', { proposer, supplier, date: day(data.proposed_at) })}</span>}
+      />
+      {facts}
+      {body}
+      <StandaloneSmall>{open ? t('expires', { date: moment(data.expires_at) }) : t('footer')}</StandaloneSmall>
+      <Dialog
+        open={stage.kind === 'signing'}
+        onOpenChange={(next) => {
+          if (!next) cancelSigning()
+        }}
+      >
+        <DialogContent size="confirm">
+          {stage.kind === 'signing' && (
+            <div className="flex flex-col items-center gap-4 text-center">
+              <div className="flex items-center gap-2">
+                <BankIdMark />
+                <DialogTitle className="text-xl">{tSigning('signing_title')}</DialogTitle>
+              </div>
+              <DialogDescription className="text-[13px]" data-ph-mask="">
+                {stage.decision === 'approve' ? t('signing_approve', { supplier, account }) : t('signing_reject', { supplier, account })}
+              </DialogDescription>
+              {method === 'qr' && !scanned && <BankIdQrCode qrStartToken={stage.session.qrStartToken} qrStartSecret={stage.session.qrStartSecret} />}
+              <p className="text-[13px]" role="status" aria-live="polite">
+                {tSigning(pendingHintKey(stage.hint, method))}
+              </p>
+              {method === 'same_device' && !scanned && (
+                <Button asChild size="lg">
+                  <a href={bankIdAutostartHref(stage.session.autoStartToken)}>{tSigning('open_bankid')}</a>
+                </Button>
+              )}
+              <Button variant="outline" onClick={cancelSigning}>
+                {tSigning('cancel_signing')}
+              </Button>
+              {!scanned && (
+                <button type="button" className={QUIET_LINK_CLASS} onClick={() => setMethodChoice(otherMethod)}>
+                  {method === 'qr' ? tSigning('switch_to_same_device') : tSigning('switch_to_qr')}
+                </button>
+              )}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+    </StandalonePage>
+  )
+}

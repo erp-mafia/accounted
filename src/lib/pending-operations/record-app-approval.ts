@@ -11,6 +11,10 @@
  * person, recorded by id only, as the app's reject door records it
  * (reject.ts). Best effort, as on the other doors: the commit's side effects
  * already exist, so a failed append is logged and never undoes them.
+ *
+ * A person who approved outside the app, with BankID through a proposal's
+ * link (lib/pending-operations/bankid-link), is recorded here too: the same
+ * approval, channel 'bankid_link', with BankID as the way it was made.
  */
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { createLogger } from '@/lib/logger'
@@ -32,8 +36,10 @@ export async function recordAppApproval(params: {
    * tells it apart from a one-by-one confirmation.
    */
   sharedAcknowledgment?: SharedAcknowledgmentGroup
+  /** The BankID link the person approved through (lib/pending-operations/bankid-link), instead of a session in the app. */
+  bankIdLinkId?: string
 }): Promise<void> {
-  const { companyId, userId, operation, commitMethod, outcome, sharedAcknowledgment } = params
+  const { companyId, userId, operation, commitMethod, outcome, sharedAcknowledgment, bankIdLinkId } = params
   try {
     await appendProcessingHistory({
       companyId,
@@ -47,7 +53,8 @@ export async function recordAppApproval(params: {
         risk_level: operation.risk_level,
         outcome,
         commit_method: commitMethod,
-        channel: 'app',
+        channel: bankIdLinkId ? 'bankid_link' : 'app',
+        ...(bankIdLinkId ? { approval_method: 'bankid', bankid_link_id: bankIdLinkId } : {}),
         ...(sharedAcknowledgment ? { shared_acknowledgment: sharedAcknowledgment } : {}),
       },
       actor: { type: 'user', id: userId },

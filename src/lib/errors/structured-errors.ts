@@ -15583,6 +15583,46 @@ const SIGNING: Record<string, StructuredErrorEntry> = {
 }
 
 // ─────────────────────────────────────────────────────────────────
+// A proposal's BankID link (lib/pending-operations/bankid-link): a person
+// who may approve the proposal decides it with BankID, without signing in
+// ─────────────────────────────────────────────────────────────────
+
+const BANKID_LINKS: Record<string, StructuredErrorEntry> = {
+  BANKID_LINK_CLOSED: {
+    httpStatus: 409,
+    message_sv: 'Länken går inte att använda längre: förslaget är redan hanterat, det finns inget kvar att godkänna, eller länken har gått ut.',
+    message_en: 'The link can no longer be used: the proposal is already handled, there is nothing left to approve, or the link has expired.',
+    retryable: false,
+  },
+  // The BankID belongs to no account with a proven address (bankid_identities):
+  // the person cannot be matched, so nothing is decided.
+  BANKID_LINK_NO_ACCOUNT: {
+    httpStatus: 403,
+    message_sv: 'Ditt BankID hör inte till någon användare här, så inget godkändes. Logga in och godkänn förslaget under Att göra.',
+    message_en: 'Your BankID does not belong to any user here, so nothing was approved. Sign in and approve the proposal under To do.',
+    retryable: false,
+    remediation: {
+      description:
+        'Nothing was decided and the proposal stays pending. The person signs in with the account they use for the company and approves it under Att göra › Att godkänna; once their account has a BankID login, the link works for them too.',
+    },
+  },
+  // The BankID belongs to an account that may not approve this company's
+  // proposals today (no membership, a role that does not keep the books, or
+  // a dormant seat).
+  BANKID_LINK_NOT_ALLOWED: {
+    httpStatus: 403,
+    message_sv: 'Du kan inte godkänna det här förslaget: det kan bara den som får godkänna förslag i företagets bokföring. Inget godkändes.',
+    message_en: "You cannot approve this proposal: only someone who may approve proposals in the company's books can. Nothing was approved.",
+    retryable: false,
+  },
+  BANKID_LINK_CHANGED: {
+    httpStatus: 409,
+    message_sv: 'Förslaget ändrades medan du signerade, så inget godkändes. Läs igenom uppgifterna och signera igen.',
+    message_en: 'The proposal changed while you were signing, so nothing was approved. Read the details again and sign again.',
+  },
+}
+
+// ─────────────────────────────────────────────────────────────────
 // Pending operations: the v1 REST approval door and the stage mode
 // ─────────────────────────────────────────────────────────────────
 
@@ -16122,6 +16162,7 @@ const REGISTRY: Record<string, StructuredErrorEntry> = {
   ...SIGNING,
   ...COMMITMENTS,
   ...PENDING_OPERATIONS,
+  ...BANKID_LINKS,
   ...AUTOGIRO,
   ...BOLAGET_MEETINGS,
   ...BOLAGET,

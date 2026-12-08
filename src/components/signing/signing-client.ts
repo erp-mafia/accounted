@@ -42,7 +42,8 @@ export function signingErrorCode(error: unknown): string | null {
   return error instanceof SigningClientError ? error.code : null
 }
 
-async function send<T>(input: string, init?: RequestInit): Promise<T> {
+/** One call to a signing route: its `data`, or a SigningClientError with the envelope. Also the door of a proposal's BankID link. */
+export async function send<T>(input: string, init?: RequestInit): Promise<T> {
   const res = await fetch(input, {
     ...init,
     headers: { ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...(init?.headers ?? {}) },

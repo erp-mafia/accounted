@@ -518,6 +518,15 @@ async function updateSessionInner(
     return supabaseResponse
   }
 
+  // A proposal's BankID link: a person who may approve it opens
+  // /godkann/<token> to approve or reject it with BankID without signing in
+  // (the token is checked server-side against pending_operation_bankid_links,
+  // and the BankID must belong to someone who may approve it). See
+  // app/godkann/[token]/page.tsx.
+  if (pathname.startsWith('/godkann/')) {
+    return supabaseResponse
+  }
+
   // The reminder mail's answer link: a customer opens /invoice-action/<token>
   // to answer "Jag har betalat" or "Något stämmer inte" without an account
   // (the token is resolved server-side against invoice_reminders). See
