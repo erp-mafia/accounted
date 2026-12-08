@@ -4,12 +4,16 @@
  * (payee_alert) without handing out the accounts, and the staged
  * gnubok_confirm_supplier_payee is approvable by a person in Accounted only.
  */
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTableMockSupabase } from '@/tests/helpers'
 
 vi.mock('@/lib/supabase/server', () => ({
   createClient: vi.fn(),
   createServiceClient: vi.fn(),
+}))
+vi.mock('@/lib/email/brand-sender', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/email/brand-sender')>()),
+  getBaseUrlForCompany: vi.fn(async () => 'https://app.example.se'),
 }))
 
 import { tools, isStagingTool } from '../server'
@@ -50,12 +54,21 @@ function invoice(id: string, overrides: Record<string, unknown> = {}) {
 
 /** Answers each table with what it is given and records writes (tests/helpers.ts createTableMockSupabase). */
 function recordingClient(tables: Record<string, unknown>) {
-  const db = createTableMockSupabase(Object.fromEntries(Object.entries(tables).map(([table, data]) => [table, { data }])))
+  // A function answers per call (a resolver); anything else is the table's data.
+  const db = createTableMockSupabase(Object.fromEntries(Object.entries(tables).map(([table, data]) => [table, typeof data === 'function' ? data : { data }])) as never)
   return {
     client: db.supabase as never,
     mutations: () => db.calls.filter((c) => ['insert', 'update', 'upsert', 'delete'].includes(c.method)).map((c) => ({ table: c.table, op: c.method })),
   }
 }
+
+/** The staged proposal, as the pending_operations insert answers it. */
+const STAGED_ID = '77777777-7777-4777-8777-777777777777'
+const STAGED = { id: STAGED_ID, status: 'pending', operation_type: 'confirm_supplier_payee', created_at: '2026-10-14T09:00:00Z' }
+
+beforeEach(() => {
+  vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'test-service-role-secret')
+})
 
 const tool = (name: string) => {
   const found = tools.find((t) => t.name === name)
@@ -102,11 +115,11 @@ describe('gnubok_confirm_supplier_payee', () => {
     expect(requiresWebApproval('confirm_supplier_payee')).toBe(true)
   })
 
-  it('stages the approval after a preview that writes nothing but the pending operation', async () => {
+  it('stages the approval after a preview that writes nothing but the pending operation, its BankID link included', async () => {
     const { client, mutations } = recordingClient({
       supplier_invoices: invoice(INVOICE_ID),
       supplier_payee_confirmations: [],
-      pending_operations: { id: 'pending-1', status: 'pending', operation_type: 'confirm_supplier_payee', created_at: '2026-10-14T09:00:00Z' },
+      pending_operations: STAGED,
     })
     const result = (await tool('gnubok_confirm_supplier_payee').execute({ supplier_invoice_id: INVOICE_ID }, COMPANY_ID, USER_ID, client, {
       type: 'api_key',
@@ -115,7 +128,60 @@ describe('gnubok_confirm_supplier_payee', () => {
     expect(result.staged).toBe(true)
     expect(result.risk_level).toBe('high')
     expect(mutations().map((m) => m.table)).toEqual(['pending_operations'])
+    expect(result.bankid_approval).toBeDefined()
     expect(result.preview).toMatchObject({ supplier_name: 'Derome Bygg AB', current_supplier_account: 'BG 5050-1055', invoice_account: 'BG 9020-0007' })
+  })
+
+  it('answers the BankID link the person approves it through, and no approve call the agent may not make', async () => {
+    const { client } = recordingClient({
+      supplier_invoices: invoice(INVOICE_ID),
+      supplier_payee_confirmations: [],
+      pending_operations: STAGED,
+    })
+    const result = (await tool('gnubok_confirm_supplier_payee').execute({ supplier_invoice_id: INVOICE_ID }, COMPANY_ID, USER_ID, client, {
+      type: 'mcp_oauth',
+      id: 'client-1',
+    })) as { bankid_approval?: { url: string; expires_at: string }; approve?: unknown; message: string }
+    expect(result.bankid_approval?.url).toMatch(/^https:\/\/app\.example\.se\/godkann\/77777777-7777-4777-8777-777777777777\.[0-9a-z]+\.[A-Za-z0-9_-]{43}$/)
+    const hours = (Date.parse(result.bankid_approval!.expires_at) - Date.now()) / 3_600_000
+    expect(hours).toBeGreaterThan(72)
+    expect(hours).toBeLessThanOrEqual(96)
+    expect(result.approve).toBeUndefined()
+    expect(result.message).toContain('Only a person approves this, never an agent')
+    expect(result.message).toContain('bankid_approval.url')
+    expect(result.message).not.toContain('confirmed=true')
+  })
+
+  it('stages without a link when the link cannot be made, and says where the person approves', async () => {
+    // No server secret: no token can be made.
+    vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', '')
+    const { client } = recordingClient({
+      supplier_invoices: invoice(INVOICE_ID),
+      supplier_payee_confirmations: [],
+      pending_operations: STAGED,
+    })
+    const result = (await tool('gnubok_confirm_supplier_payee').execute({ supplier_invoice_id: INVOICE_ID }, COMPANY_ID, USER_ID, client)) as Record<string, unknown>
+    expect(result.staged).toBe(true)
+    expect(result.bankid_approval).toBeUndefined()
+    expect(result.message).toContain('Only a person approves this, never an agent')
+  })
+
+  it('lists a pending confirmation with a BankID link for a key that may stage it, and nothing else with one, writing nothing', async () => {
+    const { client, mutations } = recordingClient({
+      pending_operations: [
+        { id: 'op-payee', company_id: COMPANY_ID, operation_type: 'confirm_supplier_payee', status: 'pending', risk_level: 'high', title: 'Godkänn nya bankuppgifter', preview_data: {}, actor_type: 'mcp_oauth', created_at: '2026-10-14T09:00:00Z' },
+        { id: 'op-voucher', company_id: COMPANY_ID, operation_type: 'create_voucher', status: 'pending', risk_level: 'high', title: 'Verifikat', preview_data: {}, actor_type: 'mcp_oauth', created_at: '2026-10-14T09:00:00Z' },
+      ],
+    })
+    const list = async (args: Record<string, unknown>) =>
+      new Map(((await tool('gnubok_list_pending_operations').execute(args, COMPANY_ID, USER_ID, client)) as { operations: Array<Record<string, unknown>> }).operations.map((op) => [op.id, op]))
+    const byId = await list({ __keyScopes: ['pending_operations:read', 'suppliers:write'] })
+    expect((byId.get('op-payee')!.bankid_approval as { url: string }).url).toMatch(/\/godkann\//)
+    expect(byId.get('op-voucher')!.bankid_approval).toBeUndefined()
+    expect(mutations()).toEqual([])
+    // A read-only key, or one whose scopes are unknown, lists the proposal without a link.
+    expect((await list({ __keyScopes: ['pending_operations:read'] })).get('op-payee')!.bankid_approval).toBeUndefined()
+    expect((await list({})).get('op-payee')!.bankid_approval).toBeUndefined()
   })
 
   it('refuses at staging when the invoice states nothing to decide', async () => {

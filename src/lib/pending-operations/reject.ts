@@ -42,8 +42,8 @@ export interface RejectPendingOperationsInput {
   /** Trimmed free text; the door enforces its own length. */
   reason?: string
   actor: RejectActor
-  /** The door: the dashboard, the MCP tool, or the v1 REST endpoint. */
-  channel: 'app' | 'mcp' | 'api'
+  /** The door: the dashboard, the MCP tool, the v1 REST endpoint, or a person's BankID through the proposal's link. */
+  channel: 'app' | 'mcp' | 'api' | 'bankid_link'
   /**
    * The stager took its own proposal back (./withdraw.ts): recorded in
    * result_data and in the audit row, so a withdrawal is told apart from a

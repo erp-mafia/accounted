@@ -144,6 +144,7 @@ const RETAINED = new Set([
   'self_billing_drafts.created_by', // Who saved a självfaktura draft before it is issued; the company's record (SET NULL on a hard delete).
   'company_payment_verifications.started_by', // Who created the payment provider's verification form link; the company keeps the record.
   'supplier_payee_confirmations.decided_by', // Who confirmed or rejected a supplier account; the company keeps the payment control record.
+  'pending_operation_bankid_links.decided_by', // Who decided a proposal with BankID through its link; the signature is evidence the company keeps.
   'vat_check_reviews.actor', // Who accepted or withdrew a VAT warning for a period; the company keeps the review record.
   'vat_momsredovisning_marks.actor', // Who marked a verifikat as a correction, not a momsredovisning, or withdrew it; it decides what the declaration read, the company keeps it.
   'cash_forecast_rows.created_by', // Who added a row to the liquidity forecast; company planning data, the company keeps it.

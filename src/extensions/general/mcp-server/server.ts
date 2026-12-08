@@ -227,6 +227,7 @@ import {
 import { oldestStagedFirst } from '@/lib/pending-operations/commit-order'
 import { rejectPendingOperations } from '@/lib/pending-operations/reject'
 import { withdrawPendingOperation, WITHDRAW_REASON_MAX_LENGTH } from '@/lib/pending-operations/withdraw'
+import { bankIdApprovalLinks, ensureBankIdLink, servesBankIdLink, type BankIdApprovalLink } from '@/lib/pending-operations/bankid-link/links'
 import {
   canApproveSupplierInvoice,
   companyAttestsSupplierInvoices,
@@ -2777,6 +2778,54 @@ function approveHint(operationId: string, companyId: string, actor: ActorContext
 }
 
 /**
+ * What the agent does with a proposal only a person decides that a BankID
+ * link serves (lib/pending-operations/bankid-link): hand the person the
+ * link, or send them to the app. No agent approves it, whatever its key.
+ */
+function personApprovalGuidance(link: BankIdApprovalLink | null): string {
+  const refused = 'Only a person approves this, never an agent: gnubok_approve_pending_operation refuses it.'
+  return link
+    ? `${refused} Give the person bankid_approval.url (valid until ${link.expires_at}): there they approve or reject it with their own BankID, without signing in. Only someone who may approve proposals in this company can, and nothing is approved until they do. They can also approve it at ${pendingReviewLink()}.`
+    : `${refused} The person approves it at ${pendingReviewLink()}.`
+}
+
+/**
+ * The BankID link of a staged proposal a person decides in person, for the
+ * staging answer. Made without a write (staging writes pending_operations
+ * only). None when it cannot be made: the proposal is staged either way, and
+ * the person approves it in the app.
+ */
+async function stagedBankIdLink(
+  supabase: SupabaseClient,
+  companyId: string,
+  operationId: string,
+  operationType: string,
+): Promise<BankIdApprovalLink | null> {
+  try {
+    return await ensureBankIdLink(supabase, { companyId, operationId, operationType })
+  } catch (err) {
+    log.warn('BankID link not made for a staged proposal', {
+      operationType,
+      companyId,
+      operationId,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return null
+  }
+}
+
+/** The BankID links of listed proposals; none when they cannot be made (the list answers either way). Writes nothing. */
+async function listedBankIdLinks(rows: ReadonlyArray<Record<string, unknown>>): Promise<Map<string, BankIdApprovalLink>> {
+  if (!rows.some((row) => row.status === 'pending' && servesBankIdLink(row.operation_type as string))) return new Map()
+  try {
+    return await bankIdApprovalLinks(rows)
+  } catch (err) {
+    log.warn('BankID links not made for listed proposals', { error: err instanceof Error ? err.message : String(err) })
+    return new Map()
+  }
+}
+
+/**
  * gnubok_bulk_book_transactions: resolve-don't-select for its dimension bags
  * (./dimensions.ts). The operation transactions.bulk-book (the v1 contract)
  * takes registry codes; an agent may also send a name ("Villa Almgren tak").
@@ -2885,6 +2934,8 @@ async function stagePendingOperation(
   preview: Record<string, unknown>
   period_status?: PeriodStatusForDate
   next?: NextActionHint
+  /** A proposal only a person decides: the link where they approve or reject it with BankID (lib/pending-operations/bankid-link). */
+  bankid_approval?: BankIdApprovalLink
 }> {
   // PII chokepoint (ISO 27001 A.8.11): no staged payload may persist a
   // plaintext personnummer. Enforced here so every current and future
@@ -2921,6 +2972,10 @@ async function stagePendingOperation(
   // operation is refused here on the tier this row would carry.
   assertStageableInBatch(operationType, riskLevel)
   const branding = getBranding().appName.toLowerCase()
+  // A proposal only a person decides, that a BankID link serves
+  // (lib/pending-operations/bankid-link): the answer carries the link and
+  // says who approves, in place of an approve call no agent may make.
+  const personDecides = servesBankIdLink(operationType)
 
   // Resolve period_status once. The caller can pass `dateForPeriodCheck`
   // explicitly; otherwise we scan params for a known affärshändelse-date
@@ -3001,15 +3056,17 @@ async function stagePendingOperation(
       const replayPreview = options.replayStoredPreview && storedPreview && typeof storedPreview === 'object'
         ? storedPreview
         : previewData
+      const replayLink = cachedOpId && personDecides ? await stagedBankIdLink(supabase, companyId, cachedOpId, operationType) : null
       return {
         ...cachedBody,
         idempotency_replay: true,
         risk_level: riskLevel,
         actor,
         message: cachedOpId
-          ? `Replayed cached response for idempotency_key "${options.idempotencyKey}": already staged as pending_operation ${cachedOpId}. No new side-effects. ${buildApprovalGuidance(cachedOpId, riskLevel, actor.canApprove)}`
+          ? `Replayed cached response for idempotency_key "${options.idempotencyKey}": already staged as pending_operation ${cachedOpId}. No new side-effects. ${personDecides ? personApprovalGuidance(replayLink) : buildApprovalGuidance(cachedOpId, riskLevel, actor.canApprove)}`
           : `Replayed cached response for idempotency_key "${options.idempotencyKey}". No new side-effects.`,
-        ...(cachedOpId ? approveHint(cachedOpId, companyId, actor) : {}),
+        ...(cachedOpId && !personDecides ? approveHint(cachedOpId, companyId, actor) : {}),
+        ...(replayLink ? { bankid_approval: replayLink } : {}),
         preview: periodStatus ? { ...replayPreview, period_status: periodStatus } : replayPreview,
         ...(periodStatus ? { period_status: periodStatus } : {}),
       } as Awaited<ReturnType<typeof stagePendingOperation>>
@@ -3100,6 +3157,7 @@ async function stagePendingOperation(
   // STAGED_OPERATION_SCHEMA, like superseded_operation_ids: every listed
   // staging tool repeats that schema in tools/list, whose budget is frozen.
   const operationNumber = operationNumberOf(data)
+  const bankIdLink = personDecides ? await stagedBankIdLink(supabase, companyId, data.id, operationType) : null
 
   // approve.args carries only the operation_id. For high-risk operations the
   // LLM must supply confirmed=true itself after surfacing the BFL 5 kap 5§
@@ -3113,9 +3171,10 @@ async function stagePendingOperation(
     ...operationNumberField(data),
     risk_level: riskLevel,
     actor,
-    message: `Staged as ${operationNumber ? `proposal ${operationNumber}, ` : ''}pending_operation ${data.id} (risk: ${riskLevel}).${periodLockNote ? ` ${periodLockNote}` : ''}${superseded.length > 0 ? ` It replaces your earlier proposal(s) ${superseded.join(', ')} for the same bank rows, now rejected as superseded.` : ''}${supersededTwins.length > 0 ? ` It replaces your identical earlier proposal(s) ${supersededTwins.join(', ')}, now rejected as superseded.` : ''} ${buildApprovalGuidance(data.id, riskLevel, actor.canApprove)}${actor.canApprove === false ? '' : ` The user can also approve at /pending in the ${branding} web app.`}${complianceNote ? ` WARNING: ${complianceNote}` : ''}`,
+    message: `Staged as ${operationNumber ? `proposal ${operationNumber}, ` : ''}pending_operation ${data.id} (risk: ${riskLevel}).${periodLockNote ? ` ${periodLockNote}` : ''}${superseded.length > 0 ? ` It replaces your earlier proposal(s) ${superseded.join(', ')} for the same bank rows, now rejected as superseded.` : ''}${supersededTwins.length > 0 ? ` It replaces your identical earlier proposal(s) ${supersededTwins.join(', ')}, now rejected as superseded.` : ''} ${personDecides ? personApprovalGuidance(bankIdLink) : `${buildApprovalGuidance(data.id, riskLevel, actor.canApprove)}${actor.canApprove === false ? '' : ` The user can also approve at /pending in the ${branding} web app.`}`}${complianceNote ? ` WARNING: ${complianceNote}` : ''}`,
     ...(superseded.length + supersededTwins.length > 0 ? { superseded_operation_ids: [...superseded, ...supersededTwins] } : {}),
-    ...approveHint(data.id, companyId, actor),
+    ...(personDecides ? {} : approveHint(data.id, companyId, actor)),
+    ...(bankIdLink ? { bankid_approval: bankIdLink } : {}),
     preview: periodStatus ? { ...previewData, period_status: periodStatus } : previewData,
     ...(periodStatus ? { period_status: periodStatus } : {}),
     ...(next ? { next: addCompanyToNextHint(next, companyId) as NextActionHint } : {}),
@@ -30753,12 +30812,27 @@ export const tools: McpTool[] = [
           task_state: pendingOperationTaskState(row as unknown as TaskStateSource),
         }
       })
+      // A pending proposal only a person decides carries a BankID link
+      // (lib/pending-operations/bankid-link), so a partner's app can show one
+      // whenever it reads the proposal. Made without a write; data only, like
+      // proposed_by. Only for a key with the scope of its staging tool, which
+      // bounds who is handed links (a link decides nothing without the BankID
+      // of someone who may approve): a key without it, or one whose scopes
+      // are unknown, lists the proposal without a link.
+      const handsOutLinks = keyScopes !== undefined && hasScope(keyScopes, TOOL_SCOPE_MAP.gnubok_confirm_supplier_payee)
+      const bankIdLinks = handsOutLinks ? await listedBankIdLinks(listedRows) : new Map<string, BankIdApprovalLink>()
+      const linkedRows = bankIdLinks.size > 0
+        ? rows.map((row) => {
+            const link = bankIdLinks.get(String(row.id))
+            return link ? { ...row, bankid_approval: link } : row
+          })
+        : rows
       const operations = acrossCompanies
-        ? rows.map((row) => ({
+        ? linkedRows.map((row) => ({
             ...row,
             company_name: namesById.get(String(row.company_id)) ?? null,
           }))
-        : rows
+        : linkedRows
       const totalCount = count ?? operations.length
       return { operations, ...pageTail(operations, totalCount, offset), ...approveFlag }
     },

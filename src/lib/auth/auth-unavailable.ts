@@ -52,10 +52,10 @@ const BANKID_SIGN_IN_PREFIX = '/api/extensions/ext/tic/bankid/'
 
 /**
  * APIs behind the public token pages (attest, sign, pay, connect a bank,
- * payslip, verify a signed copy): the token in the request is the
+ * payslip, verify a signed copy, a proposal's BankID link): the token in the request is the
  * credential, and a visitor's own stale session has no say in them.
  */
-const TOKEN_API_PREFIXES = ['/api/attest/', '/api/signera/', '/api/betala/', '/api/koppla/', '/api/payslip/', '/api/verifiera']
+const TOKEN_API_PREFIXES = ['/api/attest/', '/api/signera/', '/api/betala/', '/api/koppla/', '/api/payslip/', '/api/verifiera', '/api/godkann/']
 
 export function apiPathAnswersWithoutSession(pathname: string): boolean {
   return (

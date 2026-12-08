@@ -72,6 +72,7 @@ const ATTEST_LINK = 'token route of the attest mail\'s link (/attest/<token>): t
 const ATTEST_LIST_LINK = 'token route of the batched attest mail\'s list link (/attest/lista/<token>): the attester decides each invoice in person, authenticated by the link; the same decisions are POST /api/v1/.../supplier-invoices/:id/approve or /reject'
 const PAYMENT_SIGNING_LINK = 'token route of the payment signing link (/betala/<token>): the firmatecknare signs the payments in person with BankID, authenticated by the link, no machine door signs'
 const SIGNING_CEREMONY = 'BankID signing of a document: the signer signs in person, by the link (/signera/<token>) or as the member named; agents and API clients request, chase and read, no machine door signs'
+const BANKID_LINK = 'token route of a proposal\'s BankID link (/godkann/<token>): a person who may approve the proposal decides it in person with BankID; the agent stages it and reads the link (gnubok_confirm_supplier_payee, gnubok_list_pending_operations), no machine door decides'
 const PREVIEW = 'preview/parse helper for an unsaved form or import wizard; the API takes structured input'
 const EXT_SYNC = 'webshop/payment integration sync is cron-driven; "Synka nu" has no door of its own (gnubok_backfill_feed refetches from a named day, which moves the cursor)'
 const EXT_SYNC_SWITCH = 'switch the nightly sync of a webshop/payment integration on or off; no door'
@@ -728,6 +729,9 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/signera/:token/poll': uiOnly(SIGNING_CEREMONY),
   'POST /api/signera/:token/cancel': uiOnly(SIGNING_CEREMONY),
   'POST /api/signera/:token/decline': uiOnly(SIGNING_CEREMONY),
+  'POST /api/godkann/:token/start': uiOnly(BANKID_LINK),
+  'POST /api/godkann/:token/poll': uiOnly(BANKID_LINK),
+  'POST /api/godkann/:token/cancel': uiOnly(BANKID_LINK),
   'POST /api/signing/me/:signerId/start': uiOnly(SIGNING_CEREMONY),
   'POST /api/signing/me/:signerId/poll': uiOnly(SIGNING_CEREMONY),
   'POST /api/signing/me/:signerId/cancel': uiOnly(SIGNING_CEREMONY),

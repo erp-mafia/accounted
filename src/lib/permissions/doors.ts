@@ -602,6 +602,8 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     '/api/betala': OUTSIDE.link,
     '/api/koppla': OUTSIDE.link,
     '/api/signera': OUTSIDE.link,
+    // A proposal's BankID link: the person decides it in person with BankID.
+    '/api/godkann': OUTSIDE.link,
     // Anyone checks a signed file by its hash; it changes nothing.
     'POST /api/verifiera': OUTSIDE.public,
     '/api/community': OUTSIDE.platform,

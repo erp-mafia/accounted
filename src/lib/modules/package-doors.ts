@@ -120,6 +120,9 @@ export const SESSION_SEGMENT_PACKAGES: Readonly<Record<string, SwitchablePackage
   documents: null,
   extensions: null,
   grants: null,
+  // A person's BankID decision on a proposal through its link
+  // (lib/pending-operations/bankid-link): an approval, like pending-operations.
+  godkann: null,
   import: null,
   kpi: null,
   legal: null,
