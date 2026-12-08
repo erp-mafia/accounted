@@ -3,7 +3,7 @@
  * workbook is read into text). Bokio Företagskonto's "Kontoutdrag" (PDFsharp/MigraDoc): one
  * text item per table cell, columns Transaktionsdatum, Bokföringsdatum, Text/Mottagare, Belopp,
  * Saldo; the Kontonummer in the page header. Cells are placed by their x position, so a text
- * ending in digits ("35857") is never mistaken for an amount.
+ * ending in digits ("40012") is never mistaken for an amount.
  */
 
 export const BOKIO_STATEMENT_MARKER = '#BOKIO-KONTOUTDRAG'
@@ -45,27 +45,57 @@ export function bokioStatementFromLines(lines: Cell[][]): { account: string | nu
   return { account, rows }
 }
 
-/** The page lines of a PDF: text items grouped by their baseline, each line's cells by x. */
-async function pdfLines(buffer: ArrayBuffer): Promise<Cell[][]> {
+/**
+ * Bounds on what a PDF may make the server read. A year of a Bokio statement is a few dozen
+ * pages; anything past these is refused unread, so no upload can tie up the shared process.
+ */
+export const MAX_STATEMENT_PAGES = 200
+export const MAX_STATEMENT_TEXT_ITEMS = 100_000
+
+/** The part of a pdf.js document this reads (a seam for tests). */
+export interface StatementPdf {
+  numPages: number
+  getPage(page: number): Promise<{ getTextContent(): Promise<{ items: unknown[] }> }>
+}
+
+/** One page's text items grouped by baseline, top to bottom, each line's cells by x. */
+function pageLines(items: unknown[]): Cell[][] {
+  const byY = new Map<number, Cell[]>()
+  for (const item of items as Array<{ str?: string; transform?: number[] }>) {
+    if (!item.str?.trim() || !item.transform) continue
+    const y = Math.round(item.transform[5])
+    const line = byY.get(y) ?? []
+    line.push({ x: item.transform[4], text: item.str })
+    byY.set(y, line)
+  }
+  return [...byY.keys()].sort((a, b) => b - a).map((y) => byY.get(y)!.sort((a, b) => a.x - b.x))
+}
+
+/**
+ * The statement's page lines, or null when the PDF is refused: more pages or text items than the
+ * bounds, or a first page that is not a Bokio statement (then no further page is read).
+ */
+export async function statementLines(pdf: StatementPdf): Promise<Cell[][] | null> {
+  if (!Number.isInteger(pdf.numPages) || pdf.numPages < 1 || pdf.numPages > MAX_STATEMENT_PAGES) return null
+  const lines: Cell[][] = []
+  let itemCount = 0
+  for (let p = 1; p <= pdf.numPages; p++) {
+    const { items } = await (await pdf.getPage(p)).getTextContent()
+    itemCount += items.length
+    if (itemCount > MAX_STATEMENT_TEXT_ITEMS) return null
+    lines.push(...pageLines(items))
+    if (p === 1 && !bokioStatementFromLines(lines)) return null
+  }
+  return lines
+}
+
+/** The page lines of a PDF statement, or null when it is refused or unreadable. */
+async function pdfLines(buffer: ArrayBuffer): Promise<Cell[][] | null> {
   const { getDocumentProxy } = await import('unpdf')
   // A copy: pdf.js takes over (detaches) the buffer it is given, and the caller still needs the
   // file afterwards (the sync keeps the original).
   const pdf = await getDocumentProxy(new Uint8Array(buffer.slice(0)))
-  const lines: Cell[][] = []
-  for (let p = 1; p <= pdf.numPages; p++) {
-    const page = await pdf.getPage(p)
-    const { items } = await page.getTextContent()
-    const byY = new Map<number, Cell[]>()
-    for (const item of items as Array<{ str?: string; transform?: number[] }>) {
-      if (!item.str?.trim() || !item.transform) continue
-      const y = Math.round(item.transform[5])
-      const line = byY.get(y) ?? []
-      line.push({ x: item.transform[4], text: item.str })
-      byY.set(y, line)
-    }
-    for (const y of [...byY.keys()].sort((a, b) => b - a)) lines.push(byY.get(y)!.sort((a, b) => a.x - b.x))
-  }
-  return lines
+  return statementLines(pdf)
 }
 
 /**
@@ -73,7 +103,8 @@ async function pdfLines(buffer: ArrayBuffer): Promise<Cell[][]> {
  * reads (the caller then says the file is unreadable).
  */
 export async function pdfStatementToText(buffer: ArrayBuffer): Promise<string | null> {
-  const bokio = bokioStatementFromLines(await pdfLines(buffer))
+  const lines = await pdfLines(buffer)
+  const bokio = lines ? bokioStatementFromLines(lines) : null
   if (!bokio) return null
   return [
     BOKIO_STATEMENT_MARKER,
