@@ -278,6 +278,22 @@ export function ownNoteText(note: NoteEntry, paragraphs: readonly string[]): Own
 }
 
 /**
+ * The stored own texts of a report's notes by note key, as an editor of
+ * several notes at once starts from them (the one-page årsredovisning): each
+ * without the principle paragraphs printed after it (ownNoteText). A note not
+ * offered for editing is left out.
+ */
+export function ownNoteTexts(report: Pick<ArsredovisningData, 'noter' | 'k3_disclosures'>): Record<string, string> {
+  const paragraphs = principleParagraphs(report.k3_disclosures)
+  const texts: Record<string, string> = {}
+  for (const note of report.noter) {
+    const own = ownNoteText(note, paragraphs)
+    if (own?.own && note.key) texts[note.key] = own.text
+  }
+  return texts
+}
+
+/**
  * The stored own texts in the narrative route's GET answer. `{ data: null }`
  * (no narrative stored yet) and a narrative without the map hold none. Null
  * for an answer that cannot be read (cut short, or another shape): the save
@@ -313,6 +329,33 @@ export function storedNoteOverrides(body: unknown): Record<string, string> | nul
  */
 export function noteTextPatch(stored: Readonly<Record<string, string>>, key: string, text: string | null): NarrativePatch {
   const overrides: Record<string, string | null> = { ...stored }
-  overrides[key] = text !== null && text.trim() ? text : null
+  overrides[key] = storedOwnText(text)
+  return { note_overrides: overrides as NarrativePatch['note_overrides'] }
+}
+
+/** An own text as a save stores it: blank (or null) goes back to the generated text. */
+function storedOwnText(text: string | null): string | null {
+  return text !== null && text.trim() ? text : null
+}
+
+/**
+ * The save of the own texts an editor of several notes changed at once (the
+ * one-page årsredovisning saves them with its other fields): the stored own
+ * texts with each note whose text differs from what the editor loaded
+ * changed, as noteTextPatch changes one. A note left as loaded keeps its
+ * stored text, also one another tab saved meanwhile, and so does a stored
+ * text no note on the page shows (the legacy one the K3 questions read).
+ * Null when no note was changed: the save then sends no own texts.
+ */
+export function editedNoteTextsPatch(
+  stored: Readonly<Record<string, string>>,
+  loaded: Readonly<Record<string, string>>,
+  edited: Readonly<Record<string, string>>,
+): NarrativePatch | null {
+  const keys = [...new Set([...Object.keys(loaded), ...Object.keys(edited)])]
+  const changed = keys.filter((key) => loaded[key] !== edited[key])
+  if (changed.length === 0) return null
+  const overrides: Record<string, string | null> = { ...stored }
+  for (const key of changed) overrides[key] = storedOwnText(edited[key] ?? null)
   return { note_overrides: overrides as NarrativePatch['note_overrides'] }
 }
