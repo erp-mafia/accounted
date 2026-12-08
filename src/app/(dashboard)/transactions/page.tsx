@@ -287,6 +287,10 @@ function isSkvSelectable(row: SkattekontoTransactionWithSuggestion): boolean {
 }
 
 /** account_key → its balance and booked balance from the Konton list (no status, no manual accounts). */
+/** The balances Konton lists, and the books beside them: revalidated after any ledger change here. */
+const LISTED_BALANCES_KEY = '/api/reconciliation/accounts?with_status=false&include_manual=false'
+const refreshListedBalances = () => void globalMutate(LISTED_BALANCES_KEY)
+
 async function fetchListedBalances(url: string): Promise<Map<string, { balance: number | null; booked: number | null }>> {
   const res = await fetch(url)
   if (!res.ok) throw new Error(`${url} ${res.status}`)
@@ -961,7 +965,7 @@ export default function TransactionsPage() {
   // the bank (the card keeps its own figure in the picker).
   // The balances Konton shows: the bank's own figure, or for an account without a bank connection
   // the saldo of its newest imported row, and the skattekonto's from Skatteverket.
-  const { data: listedBalances } = useSWR('/api/reconciliation/accounts?with_status=false&include_manual=false', fetchListedBalances)
+  const { data: listedBalances } = useSWR(LISTED_BALANCES_KEY, fetchListedBalances)
   const balanceOf = useCallback(
     (account: { id: string; balance?: number | null }) => account.balance ?? listedBalances?.get(`bank:${account.id}`)?.balance ?? null,
     [listedBalances],
@@ -1795,6 +1799,8 @@ export default function TransactionsPage() {
       // The nav badge has no channel of its own any more: this one, live
       // while the user looks at the inbox, moves it.
       refreshWorklistBadges()
+      // A booking or an undo, here or elsewhere, moves the booked balance beside each account.
+      refreshListedBalances()
       await refreshTransactions()
     }
 
@@ -1958,6 +1964,8 @@ export default function TransactionsPage() {
     undoneIdsRef.current.delete(id)
 
     setExitingIds((prev) => new Set(prev).add(id))
+    // Only a booking that reached the ledger moves the booked balance.
+    if (journalEntryCreated) refreshListedBalances()
 
     if (silent) {
       // No per-row toast: fall through to the delayed state patch below.
@@ -1972,6 +1980,7 @@ export default function TransactionsPage() {
               if (undoRes.ok) {
                 undone = true
                 undoneIdsRef.current.add(id)
+                refreshListedBalances()
                 setTransactions((prev) =>
                   prev.map((t) =>
                     t.id === id
@@ -4299,6 +4308,7 @@ export default function TransactionsPage() {
     // the booked shape over the restore below.
     for (const undoneId of undoneIds) undoneIdsRef.current.add(undoneId)
     if (undoneIds.size > 0) {
+      refreshListedBalances()
       setTransactions((prev) =>
         prev.map((tx) =>
           undoneIds.has(tx.id)

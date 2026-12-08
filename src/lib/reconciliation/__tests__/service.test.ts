@@ -302,6 +302,41 @@ describe('listReconciliationAccounts', () => {
     expect(byKey[bankAccountKey(ID_C)]).toMatchObject({ balance: null, balance_at: null })
   })
 
+  it('gives an account in another currency no booked balance: the books are in SEK', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: [cashAccount(ID_A, { is_primary: true, balance: 100, currency: 'EUR' }), cashAccount(ID_C, { ledger_account: '1931', balance: 50 })] })
+    enqueue({ data: [] }) // latest sign-offs (none)
+    enqueue({ data: [] }) // bank names for logos
+    enqueue({ data: null })
+    enqueue({ data: null })
+    skattekontoStatusMock.mockResolvedValue(null)
+    booksMock.mockResolvedValueOnce({
+      period: { id: 'fp', name: '2026', period_start: '2026-01-01', period_end: '2026-12-31' }, as_of: '2026-10-04',
+      rows: new Map([
+        ['1930', { account_number: '1930', account_name: 'Bank EUR', opening_balance: 0, movement: 0, closing_balance: 1100 }],
+        ['1931', { account_number: '1931', account_name: 'Bank', opening_balance: 0, movement: 0, closing_balance: 50 }],
+      ]),
+    })
+    const accounts = await listReconciliationAccounts(supabase as never, COMPANY, { today: '2026-10-04', withStatus: false })
+    const byKey = Object.fromEntries(accounts.map((a) => [a.account_key, a]))
+    expect(byKey[bankAccountKey(ID_A)]).not.toHaveProperty('booked_balance')
+    expect(byKey[bankAccountKey(ID_C)]).toMatchObject({ booked_balance: 50 })
+  })
+
+  it('leaves an archived account\'s row count unknown when it cannot be read, never 0', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: [] }) // enabled cash accounts (none)
+    enqueue({ data: [] }) // latest sign-offs (none)
+    enqueue({ data: [cashAccount(ID_B, { enabled: false, source: 'file', bank_connection_id: null })] }) // archived accounts
+    enqueue({ error: { message: 'timeout' } }) // its row count
+    skattekontoStatusMock.mockResolvedValue(null)
+    booksMock.mockResolvedValueOnce(null)
+    const accounts = await listReconciliationAccounts(supabase as never, COMPANY, { today: '2026-10-04', withStatus: false, includeManual: false, includeArchived: true })
+    const archived = accounts.find((a) => a.archived)
+    expect(archived).toBeDefined()
+    expect(archived).not.toHaveProperty('transaction_count')
+  })
+
   it('omits the skattekonto when the company has neither snapshot nor rows', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: [cashAccount(ID_A, { is_primary: true })] })

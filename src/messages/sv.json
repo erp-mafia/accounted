@@ -13763,6 +13763,7 @@
     "archived_label": "arkiverat",
     "archived_booked": "Saldo i bokföringen {amount}",
     "reactivate_short": "Återaktivera",
+    "reactivate_failed": "Kunde inte återaktivera kontot",
     "rename_short": "Byt namn",
     "rename_title": "Byt namn på kontot",
     "rename_description": "Namnet syns i Konton, i källmenyn på Transaktioner och i betalningsuppgifterna på dina fakturor.",

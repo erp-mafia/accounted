@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { closingStatementBalance } from '../statement-balance'
+import { MAX_STATEMENT_DAY_ROWS, closingStatementBalance, readStatementBalance } from '../statement-balance'
 
 describe('closingStatementBalance', () => {
   it('takes the last row of the newest day whatever order the rows come in', () => {
@@ -24,5 +24,65 @@ describe('closingStatementBalance', () => {
     ])).toBeNull()
     expect(closingStatementBalance([{ date: '2026-12-01', amount: -1, balance_after: null }])).toBeNull()
     expect(closingStatementBalance([])).toBeNull()
+  })
+})
+
+describe('a newest day with a row without saldo', () => {
+  it('gives no balance: the row without one may be the last of the day', () => {
+    // From 1 000: -100 (saldo 900), then -50 without a saldo, so the day closes at 850, not 900.
+    expect(closingStatementBalance([
+      { date: '2026-12-01', amount: -100, balance_after: 900 },
+      { date: '2026-12-01', amount: -50, balance_after: null },
+    ])).toBeNull()
+  })
+
+  it('still reads an older day ignoring rows of other days without saldo', () => {
+    expect(closingStatementBalance([
+      { date: '2026-11-30', amount: 5, balance_after: null },
+      { date: '2026-12-01', amount: -100, balance_after: 900 },
+    ])).toEqual({ balance: 900, date: '2026-12-01' })
+  })
+})
+
+/** A stand-in for the two reads: the newest saldo date, then the day's rows page by page. */
+function fakeSupabase({ date = '2026-12-01', dateError = null, rowsError = null, dayRows = [] as Array<{ amount: number; balance_after: number | null }> } = {}) {
+  const ranges: Array<[number, number]> = []
+  const from = () => {
+    let range: [number, number] | null = null
+    const builder: Record<string, unknown> = {}
+    for (const m of ['select', 'eq', 'not', 'order', 'limit']) builder[m] = () => builder
+    builder.maybeSingle = async () => ({ data: date ? { date } : null, error: dateError })
+    builder.range = (a: number, b: number) => { range = [a, b]; ranges.push(range); return builder }
+    builder.then = (resolve: (v: unknown) => void) => {
+      const [a, b] = range ?? [0, 0]
+      resolve({ data: rowsError ? null : dayRows.slice(a, b + 1).map((r) => ({ date, ...r })), error: rowsError })
+    }
+    return builder
+  }
+  return { supabase: { from } as never, ranges }
+}
+
+describe('readStatementBalance', () => {
+  it('reads every row of a day past one page before choosing the last', async () => {
+    // 1 201 rows of +1: the closing saldo is 1 201, which a first page of 1 000 would miss.
+    const dayRows = Array.from({ length: 1201 }, (_, i) => ({ amount: 1, balance_after: i + 1 }))
+    const { supabase, ranges } = fakeSupabase({ dayRows })
+    expect(await readStatementBalance(supabase, 'c', 'a')).toEqual({ balance: 1201, date: '2026-12-01' })
+    expect(ranges).toEqual([[0, 999], [1000, 1999]])
+  })
+
+  it('infers no balance from a day larger than it reads', async () => {
+    const dayRows = Array.from({ length: MAX_STATEMENT_DAY_ROWS + 1 }, (_, i) => ({ amount: 1, balance_after: i + 1 }))
+    const { supabase } = fakeSupabase({ dayRows })
+    expect(await readStatementBalance(supabase, 'c', 'a')).toBeNull()
+  })
+
+  it('throws a failed read so the caller logs it', async () => {
+    await expect(readStatementBalance(fakeSupabase({ dateError: { message: 'timeout' } as never }).supabase, 'c', 'a')).rejects.toThrow(/timeout/)
+    await expect(readStatementBalance(fakeSupabase({ rowsError: { message: 'gone' } as never, dayRows: [{ amount: 1, balance_after: 1 }] }).supabase, 'c', 'a')).rejects.toThrow(/gone/)
+  })
+
+  it('answers no balance when no row carries a saldo', async () => {
+    expect(await readStatementBalance(fakeSupabase({ date: '' }).supabase, 'c', 'a')).toBeNull()
   })
 })

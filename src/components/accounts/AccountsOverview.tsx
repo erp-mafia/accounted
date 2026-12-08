@@ -4,7 +4,7 @@ import { Fragment, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import useSWR from 'swr'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { TH_CLASS, TD_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { DefEmpty } from '@/components/ui/detail-section'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -12,6 +12,8 @@ import { LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
 import { useViewerLock } from '@/components/ui/viewer-lock'
+import { useToast } from '@/components/ui/use-toast'
+import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { useCompany } from '@/contexts/CompanyContext'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { EllipsisHorizontalIcon } from '@/components/icons'
@@ -67,6 +69,8 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
   const tRemove = useTranslations('settings_voucher_series')
   const tLedger = useTranslations('bank_ledger_change')
   const router = useRouter()
+  const { toast } = useToast()
+  const errorLocale = useLocale() === 'en' ? 'en' : 'sv'
   const { data, isLoading, error, mutate } = useSWR<ReconciliationAccount[]>('/api/reconciliation/accounts?include_archived=true', fetchAccounts)
   const [manualOpen, setManualOpen] = useState(false)
   const [removing, setRemoving] = useState<{ id: string; label: string } | null>(null)
@@ -91,19 +95,27 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
     const key = parseAccountKey(a.account_key)
     if (key?.kind !== 'bank') return
     setReactivating(a.account_key)
+    // A failure is said, and the menu stays there to try again; the list refreshes only on success.
     try {
       const res = await fetch(`/api/cash-accounts/${key.cashAccountId}`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: true }),
       })
       if (res.ok) await refresh()
+      else {
+        const body = await res.json().catch(() => null)
+        toast({ title: t('reactivate_failed'), description: getErrorMessage(body, { statusCode: res.status, locale: errorLocale }), variant: 'destructive' })
+      }
+    } catch (err) {
+      toast({ title: t('reactivate_failed'), description: getErrorMessage(err, { locale: errorLocale }), variant: 'destructive' })
     } finally {
       setReactivating(null)
     }
   }
-  // The ledger account's balance in the books and the bank rows the account keeps.
+  // The ledger account's balance in the books and the bank rows the account keeps (left out when
+  // the count could not be read).
   const archivedSummary = (a: ReconciliationAccount) => [
     a.booked_balance != null ? t('archived_booked', { amount: formatRowAmount(a.booked_balance, a.currency) }) : null,
-    t('archived_rows', { count: a.transaction_count ?? 0 }),
+    a.transaction_count != null ? t('archived_rows', { count: a.transaction_count }) : null,
   ].filter(Boolean).join(' · ')
   // An archived account's rows are kept: the row opens them on Transaktioner.
   const archivedHref = (a: ReconciliationAccount) => {
@@ -114,6 +126,15 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
     const key = parseAccountKey(a.account_key)
     const cashAccountId = key?.kind === 'bank' ? key.cashAccountId : null
     const href = archivedHref(a)
+    const identity = <>
+      <AccountLogo account={a} className="h-7 w-7 text-xs" />
+      <span className="flex min-w-0 items-baseline gap-2">
+        <span className="truncate font-medium" data-ph-mask>{a.name}</span>
+        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+          <span data-ph-mask>{a.account_number}</span> · {t('archived_label')}
+        </span>
+      </span>
+    </>
     return (
       <tr
         key={a.account_key}
@@ -121,15 +142,10 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
         onClick={() => { if (href) router.push(href) }}
       >
         <td className={cn(TD_CLASS, 'max-w-0 !pl-0')}>
-          <span className="flex items-center gap-3">
-            <AccountLogo account={a} className="h-7 w-7 text-xs" />
-            <span className="flex min-w-0 items-baseline gap-2">
-              <span className="truncate font-medium" data-ph-mask>{a.name}</span>
-              <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                <span data-ph-mask>{a.account_number}</span> · {t('archived_label')}
-              </span>
-            </span>
-          </span>
+          {/* The name is the keyboard's way to the rows, as on an active row; the row click is the pointer's. */}
+          {href
+            ? <Link href={href} onClick={(e) => e.stopPropagation()} className="flex items-center gap-3">{identity}</Link>
+            : <span className="flex items-center gap-3">{identity}</span>}
         </td>
         <td colSpan={4} className={cn(TD_CLASS, 'hidden sm:table-cell')} />
         <td className={cn(TD_CLASS, 'whitespace-nowrap text-right text-xs tabular-nums text-muted-foreground')} data-ph-mask>
@@ -145,8 +161,9 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 <DropdownMenuItem onSelect={() => void reactivate(a)}>{t('reactivate_short')}</DropdownMenuItem>
-                {/* Without bank rows the account can go entirely (the books keep its ledger account). */}
-                {(a.transaction_count ?? 0) === 0 && (
+                {/* Without bank rows the account can go entirely (the books keep its ledger account).
+                    An unread count offers nothing. */}
+                {a.transaction_count === 0 && (
                   <DropdownMenuItem onSelect={() => setRemoving({ id: cashAccountId, label: a.name })}>
                     {tRemove('remove_confirm_action')}
                   </DropdownMenuItem>

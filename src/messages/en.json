@@ -13763,6 +13763,7 @@
     "archived_label": "archived",
     "archived_booked": "Balance in the books {amount}",
     "reactivate_short": "Reactivate",
+    "reactivate_failed": "Could not reactivate the account",
     "rename_short": "Rename",
     "rename_title": "Rename account",
     "rename_description": "The name shows on Accounts, in the source menu on Transactions and in the payment details on your invoices.",

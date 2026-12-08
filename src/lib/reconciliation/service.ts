@@ -5,6 +5,7 @@ import { daysBetweenIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { getReconciliationStatus as getBankReconciliationStatus } from './bank-reconciliation'
 import { checkBankBalance } from './bank-balance-check'
 import { readStatementBalance } from './statement-balance'
+import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { getSkattekontoReconciliationStatus } from './skattekonto-reconciliation'
 import {
   bankAccountKey,
@@ -481,12 +482,17 @@ export async function listReconciliationAccounts(
       .eq('enabled', false)
       .order('ledger_account', { ascending: true })
     if (archivedError) throw new Error(archivedError.message)
-    // How many bank rows each archived account keeps (they are never removed).
+    // How many bank rows each archived account keeps (they are never removed). A failed count
+    // stays unknown (no transaction_count), never 0: 0 is what offers removing the account.
     const counts = new Map<string, number>()
     await Promise.all(((rows ?? []) as Array<{ id: string }>).map(async (a) => {
-      const { count } = await supabase.from('transactions').select('id', { count: 'exact', head: true })
+      const { count, error: countError } = await supabase.from('transactions').select('id', { count: 'exact', head: true })
         .eq('company_id', companyId).eq('cash_account_id', a.id)
-      counts.set(a.id, count ?? 0)
+      if (countError || count == null) {
+        log.warn('archived account row count failed', { companyId, error: countError?.message ?? 'no count' })
+        return
+      }
+      counts.set(a.id, count)
     }))
     return ((rows ?? []) as Array<{ id: string; name: string | null; ledger_account: string; currency: string | null; bank_name: string | null; bank_connection_id: string | null; source: string | null }>).map((a) => ({
       account_key: bankAccountKey(a.id),
@@ -500,7 +506,7 @@ export async function listReconciliationAccounts(
       superseded_by: null,
       signed_off_through: null,
       archived: true,
-      transaction_count: counts.get(a.id) ?? 0,
+      ...(counts.has(a.id) ? { transaction_count: counts.get(a.id) } : {}),
     }))
   })().catch((err): ReconciliationAccount[] => {
     log.warn('archived accounts failed', { companyId, error: err instanceof Error ? err.message : String(err) })
@@ -509,9 +515,11 @@ export async function listReconciliationAccounts(
 
   const [bankAccounts, skattekonto, manual, books, archived] = await Promise.all([bankAccountsRead, skattekontoRead, manualRead, booksToday, archivedRead])
   const manualAccounts = skattekonto ? manual.filter((a) => a.account_number !== skattekonto.account_number) : manual
-  // An account without lines this year has booked 0 (its IB carried in or none at all).
+  // An account without lines this year has booked 0 (its IB carried in or none at all). The books
+  // are in the ledger currency: an account in another currency gets no booked balance (its own currency's figure
+  // beside a SEK one would compare 100 EUR with 1 100 kr).
   const booked = (a: ReconciliationAccount): ReconciliationAccount =>
-    books ? { ...a, booked_balance: books.rows.get(a.account_number)?.closing_balance ?? 0 } : a
+    books && isLedgerCurrency(a.currency) ? { ...a, booked_balance: books.rows.get(a.account_number)?.closing_balance ?? 0 } : a
   return [...bankAccounts.map(booked), ...(skattekonto ? [booked(skattekonto)] : []), ...manualAccounts, ...archived.map(booked)]
 }
 
