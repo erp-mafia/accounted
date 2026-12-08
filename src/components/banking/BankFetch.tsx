@@ -179,10 +179,10 @@ export default function BankFetch({ bank, onFile, disabled, onDeliveringChange }
     <p className="font-medium">{tx(k('title'))}</p>
     <p className="text-sm text-muted-foreground">{tx(k('description'))}</p>
     {!session ? <Button variant="outline" onClick={() => void start()} disabled={disabled || busy} loading={busy}>{tx(k('start'))}</Button> : <>
-      <p role="status" className="flex items-center gap-2 text-sm">
+      <div role="status" className="flex items-center gap-2 text-sm">
         {(session.state === 'exporting' || session.state === 'starting') && <SpinnerIcon className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />}
         {tx(k(`state_${session.state}`))}
-      </p>
+      </div>
       {image && session.state !== 'ready' && session.state !== 'exporting' && <div className="overflow-auto rounded-md border bg-white">
         {/* Bank screenshots are short-lived authenticated blobs and cannot use the image optimizer. */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
