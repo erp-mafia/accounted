@@ -600,6 +600,15 @@ describe('updateSession redirect destinations', () => {
       expect(url.searchParams.get('next')).toBe('/onboarding?org_number=5566778899')
     })
 
+    it('keeps the whole link that opens a named company, destination included', async () => {
+      const link = '/oppna/0b6f5a1e-3c2d-4e5f-8a9b-1c2d3e4f5a6b?next=%2Fsalary%2Fruns%2Frun-1'
+      const response = await run(link)
+
+      const url = new URL(locationOf(response)!)
+      expect(url.pathname).toBe('/login')
+      expect(url.searchParams.get('next')).toBe(link)
+    })
+
     it('sends no destination parameter when the target is the dashboard root', async () => {
       const response = await run('/')
 
@@ -1335,6 +1344,13 @@ describe('updateSession redirect destinations', () => {
       const response = await run('/settings/company')
 
       expect(new URL(locationOf(response)!).pathname).toBe('/onboarding')
+    })
+
+    it('reaches the link that opens a named company, which says the account has no access', async () => {
+      const response = await run('/oppna/0b6f5a1e-3c2d-4e5f-8a9b-1c2d3e4f5a6b?next=%2Finvoices')
+
+      expect(response.status).toBe(200)
+      expect(locationOf(response)).toBeNull()
     })
   })
 

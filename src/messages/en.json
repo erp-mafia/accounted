@@ -11719,6 +11719,19 @@
     "open_company": "Open",
     "switch_failed": "Could not switch company"
   },
+  "open_company": {
+    "meta_title": "Open company",
+    "opening": "Opening {company}",
+    "this_company": "the company",
+    "no_access_title": "You don't have access to this company",
+    "no_access_body": "You are signed in as {email}. That account has no access to the company this link opens.",
+    "no_access_body_no_email": "The account you are signed in with has no access to the company this link opens.",
+    "switch_account": "Sign in with another account",
+    "go_home": "Go to the start page",
+    "elsewhere_title": "This company opens at another address",
+    "elsewhere_body": "{company} is managed via {domain}. You may need to sign in again there.",
+    "open_there": "Open on {domain}"
+  },
   "clients": {
     "title": "Clients",
     "new_client_company": "New client company",

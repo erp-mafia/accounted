@@ -131,6 +131,8 @@ I Claude Code knyter du en mapp till ett bolag med \`/accounted:use <namn eller 
 
 En nyckel kan också begränsas till några av dina bolag när du skapar den eller ansluter, och en begränsad nyckel når aldrig de övriga, hur anropet än formuleras. För varje bolag väljer du också Läsa och skriva eller Bara läsa: i ett bolag med Bara läsa kan agenten läsa allt men inte ändra något, oavsett vilka behörigheter nyckeln har. Vill du låsa en anslutning till ett enda bolag lägger du till \`?company=<bolagets id>\` i adressen (eller sätter \`ACCOUNTED_COMPANY\` för bryggan): bolagsväxlingen försvinner helt, varje anrop går mot det bolaget, och ett anrop som anger ett annat \`company_id\` avvisas.
 
+Vill du skicka någon från din egen app direkt in i ett bolag länkar du till \`/oppna/<bolagets id>?next=<sökväg>\` på adressen de loggar in på (byråns egen domän när bolaget är byråns klient). Accounted öppnar bolaget och sedan \`next\`, en sökväg i appen som \`/invoices\`; utan \`next\` hamnar de på sin startsida. Den som är utloggad loggar in först och kommer tillbaka till länken, och ett konto utan tillgång till bolaget får veta det och kan logga in med ett annat. Länken bär ingen token: den öppnar inget som det inloggade kontot inte själv kan öppna.
+
 ## Verktyg som ändrar vart pengar går
 
 Vissa indata avgör vart pengar går: en leverantörs eller anställds bankuppgifter, företagets egna betaluppgifter och kontot som fakturorna visar, kontot en betalfil betalar från och en betallänk på en faktura. Varje verktyg med sådan indata namnger den i sin definition:

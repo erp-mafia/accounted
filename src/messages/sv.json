@@ -11719,6 +11719,19 @@
     "open_company": "Öppna",
     "switch_failed": "Det gick inte att byta företag"
   },
+  "open_company": {
+    "meta_title": "Öppna företag",
+    "opening": "Öppnar {company}",
+    "this_company": "företaget",
+    "no_access_title": "Du har inte tillgång till företaget",
+    "no_access_body": "Du är inloggad som {email}. Det kontot har inte tillgång till företaget som länken öppnar.",
+    "no_access_body_no_email": "Kontot du är inloggad med har inte tillgång till företaget som länken öppnar.",
+    "switch_account": "Logga in med ett annat konto",
+    "go_home": "Till startsidan",
+    "elsewhere_title": "Företaget öppnas på en annan adress",
+    "elsewhere_body": "{company} hanteras via {domain}. Där kan du behöva logga in på nytt.",
+    "open_there": "Öppna på {domain}"
+  },
   "clients": {
     "title": "Klienter",
     "new_client_company": "Nytt klientbolag",
