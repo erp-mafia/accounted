@@ -24,9 +24,10 @@ import { readDirectBookingSettings } from './direct-booking-settings'
 import { proposeClearings } from './clearing-proposals'
 import { loadActiveBookingReviewRules } from '@/lib/booking-review/rules'
 import { markBlockedProposals } from '@/lib/booking-review/proposals'
+import { matchBookingOfRows } from '@/lib/booking-review/check'
 import { isAutoLearnedMappingRule, mappingRulesBesideSwitchedOff, mappingRulesRead, readsAutoLearnedMappingRules } from '@/lib/bookkeeping/mapping-engine'
 import { isBookingPrecedentEnabled } from '@/lib/env/booking-precedent-switch'
-import { loadBookingPrecedents, precedentProposal, type PrecedentBooking } from './booking-precedent'
+import { loadBookingPrecedents, loadPrecedentLines, precedentProposal, type PrecedentBooking, type PrecedentLines } from './booking-precedent'
 import { markUnconfirmedReverseChargeBoxes } from './reverse-charge-box-evidence'
 import { isManagedPaymentsRow } from './managed-payments'
 import { memoryAccountsFor, memoryProposal, type MemoryAccount, type MemoryFact } from './memory-account'
@@ -68,6 +69,15 @@ import type { Transaction, EntityType, CategorizationTemplate, MappingRule } fro
  * rule the company switched off silences it, as it silences the rule; a
  * payment to Skatteverket never gets one; a clearing proposal still leads
  * above it. Every other company's list is what it was.
+ *
+ * With opts.withPrecedentLines (the MCP suggestion tool, for any company),
+ * a row whose newest earlier booking of the same counterparty and amount no
+ * one account states gets that verifikat's lines (precedent_lines,
+ * ./booking-precedent.ts precedentLines): the rows a precedent may be
+ * proposed for, a learned counterpart's included, less those a clearing
+ * proposal leads, a sale Stripe made as the seller, and lines a booking
+ * review rule matches. Not in `proposals`:
+ * the categorize door books one account, so the app offers no such booking.
  *
  * An auto-learned mapping row of a counterparty rule the company switched
  * off proposes nothing (mappingRulesBesideSwitchedOff): the pause in Regler
@@ -113,13 +123,15 @@ export interface Proposed {
    * surface passes to reviewReason (./direct-booking.ts) beside a proposal.
    */
   direct_booking: DirectBookingSettings
+  /** With opts.withPrecedentLines: an earlier verifikat's lines by transaction id (see above). */
+  precedent_lines?: Record<string, PrecedentLines>
 }
 
 export async function proposeForTransactions(
   supabase: SupabaseClient,
   companyId: string,
   transactions: Transaction[],
-  opts: { withReads?: boolean } = {},
+  opts: { withReads?: boolean; withPrecedentLines?: boolean } = {},
 ): Promise<Proposed> {
   const proposals: Record<string, BookingProposal[]> = {}
   const assistant_reads: Record<string, AssistantRead> = {}
@@ -133,6 +145,8 @@ export async function proposeForTransactions(
   // in one round; the proposals are then put together in the same order as
   // before. The suggestions in Transaktioner wait on this.
   const precedentOn = isBookingPrecedentEnabled(companyId)
+  const linesOn = opts.withPrecedentLines === true
+  const readsPrecedents = precedentOn || linesOn
   const [companyRules, globalRules, direct_booking, settingsRead, counterpartyMatches, storedReads, clearings, blockRules, switchedOffRules, switchedOffByName, memoryFacts] = await Promise.all([
     supabase
       .from('mapping_rules')
@@ -167,7 +181,7 @@ export async function proposeForTransactions(
     // The rows a switched-off counterparty rule would match, read only where
     // precedents are proposed. A failed read answers null: no precedent is
     // then offered at all, since none can be told from a silenced one.
-    precedentOn
+    readsPrecedents
       ? findSwitchedOffCounterpartyRules(supabase, companyId, transactions).catch((err: unknown) => {
           log.warn('switched-off counterparty rules read failed; no precedent is proposed', {
             companyId,
@@ -338,16 +352,17 @@ export async function proposeForTransactions(
   // counterparty rule matches (active or switched off) and no rule of the
   // company's own proposes for: first on the row, never a rule. One read for
   // all of them; best effort, like the reads.
-  if (precedentOn && switchedOffRules) {
-    const open = transactions.filter(
-      (tx) =>
-        !counterpartyMatches.has(tx.id) &&
-        !switchedOffRules.has(tx.id) &&
-        !(proposals[tx.id] ?? []).some((p) => p.source === 'rule' && p.rule_own),
+  let precedent_lines: Record<string, PrecedentLines> | undefined
+  if (readsPrecedents && switchedOffRules) {
+    const unruled = transactions.filter(
+      (tx) => !switchedOffRules.has(tx.id) && !(proposals[tx.id] ?? []).some((p) => p.source === 'rule' && p.rule_own),
     )
+    const open = precedentOn ? unruled.filter((tx) => !counterpartyMatches.has(tx.id)) : []
+    const lineRows = linesOn ? unruled.filter((tx) => !clearings.has(tx.id) && !isManagedPaymentsRow(tx)) : []
+    const toRead = [...new Map([...open, ...lineRows].map((tx) => [tx.id, tx])).values()]
     const precedents =
-      open.length > 0
-        ? await loadBookingPrecedents(supabase, companyId, open).catch((err: unknown) => {
+      toRead.length > 0
+        ? await loadBookingPrecedents(supabase, companyId, toRead).catch((err: unknown) => {
             log.warn('booking precedents read failed; the list stands without them', {
               companyId,
               error: err instanceof Error ? err.message : String(err),
@@ -358,6 +373,27 @@ export async function proposeForTransactions(
     for (const tx of open) {
       const precedent = precedentProposal(tx, precedents.get(tx.id) ?? [], entityType)
       if (precedent) proposals[tx.id] = [precedent, ...(proposals[tx.id] ?? [])]
+    }
+    if (linesOn) {
+      const lines =
+        precedents.size > 0
+          ? await loadPrecedentLines(supabase, companyId, lineRows, precedents, log).catch((err: unknown) => {
+              log.warn('precedent lines read failed; the list stands without them', {
+                companyId,
+                error: err instanceof Error ? err.message : String(err),
+              })
+              return new Map<string, PrecedentLines>()
+            })
+          : new Map<string, PrecedentLines>()
+      // Lines a booking review rule matches are booked from the row's own
+      // review: bulk booking refuses them, in its dry run too.
+      for (const tx of lineRows) {
+        const replay = lines.get(tx.id)
+        if (!replay || blockRules.length === 0) continue
+        const asLines = replay.lines.map((l) => ({ account_number: l.account, debit_amount: l.debit, credit_amount: l.credit }))
+        if ((await matchBookingOfRows(supabase, companyId, [tx], asLines, blockRules)).length > 0) lines.delete(tx.id)
+      }
+      precedent_lines = Object.fromEntries(lines)
     }
   }
 
@@ -413,7 +449,7 @@ export async function proposeForTransactions(
     if (isManagedPaymentsRow(tx)) proposals[tx.id] = []
   }
 
-  return { proposals, assistant_reads, direct_booking }
+  return { proposals, assistant_reads, direct_booking, ...(precedent_lines ? { precedent_lines } : {}) }
 }
 
 /**

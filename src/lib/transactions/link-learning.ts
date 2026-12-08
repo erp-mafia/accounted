@@ -514,9 +514,11 @@ async function readLines(supabase: SupabaseClient, entryIds: string[]): Promise<
 
 /**
  * The verifikat an invoice or supplier invoice points at: its booking, its
- * registration, its payment, or a payment row.
+ * registration, its payment, or a payment row. Also what keeps such a
+ * verifikat from being replayed as a bank row's lines
+ * (./booking-precedent.ts loadPrecedentLines).
  */
-async function readInvoiceVerifikat(supabase: SupabaseClient, companyId: string, entryIds: string[]): Promise<Set<string>> {
+export async function readInvoiceVerifikat(supabase: SupabaseClient, companyId: string, entryIds: string[]): Promise<Set<string>> {
   const found = new Set<string>()
   const reads: Array<{ table: string; column: string; scoped: boolean }> = [
     { table: 'invoices', column: 'journal_entry_id', scoped: true },

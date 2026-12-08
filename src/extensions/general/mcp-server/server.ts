@@ -767,6 +767,7 @@ import {
   stripeDailySalesProposal,
   stripeManagedPaymentsProposal,
 } from './stripe-sales'
+import { precedentLinesProposal, withPrecedentLines } from './precedent-lines'
 import { businessAccount, categorizeArgsFor, reverseChargeBoxDispute, reverseChargeBoxNumber, whyTextSv } from '@/lib/bookkeeping/proposal'
 import { reviewRequired } from '@/lib/transactions/direct-booking'
 import type { BookedDuplicateCandidate } from '@/lib/transactions/booking-duplicate-detection'
@@ -14850,7 +14851,7 @@ export const tools: McpTool[] = [
         counterparty_matches: { type: 'object' },
         proposals: {
           type: 'object',
-          description: 'tx_id -> proposals; book with categorize_args.',
+          description: 'tx_id -> proposals; book with categorize_args or bulk_book_args.',
         },
         no_signal_transaction_ids: {
           type: 'array',
@@ -14972,7 +14973,12 @@ export const tools: McpTool[] = [
       // same booking (lib/transactions/propose.ts, lib/bookkeeping/proposal.ts).
       const { data: companyRow } = await supabase.from('companies').select('entity_type').eq('id', companyId).maybeSingle()
       const entityType = (companyRow?.entity_type as EntityType | undefined) ?? undefined
-      const { proposals: proposed, direct_booking } = await proposeForTransactions(supabase, companyId, transactions as Transaction[])
+      const { proposals: proposed, direct_booking, precedent_lines } = await proposeForTransactions(
+        supabase,
+        companyId,
+        transactions as Transaction[],
+        { withPrecedentLines: true },
+      )
       // A catalog template that names the skattekonto (1630) books the
       // company's skattekonto account (2012 for an enskild firma that runs it
       // there, PH 175): read once, only when a proposal names it.
@@ -15026,6 +15032,15 @@ export const tools: McpTool[] = [
               categorize_args: categorizeArgsFor(p, entityType, skattekontoAccount),
             }
           })
+      }
+
+      // A row whose newest earlier booking of the same counterparty and amount
+      // no one account states: that verifikat's lines, as the arguments of
+      // gnubok_bulk_book_transactions (./precedent-lines.ts). After a learned
+      // counterpart, ahead of the rest.
+      for (const tx of transactions as Transaction[]) {
+        const replay = precedent_lines?.[tx.id]
+        if (replay) proposals[tx.id] = withPrecedentLines(proposals[tx.id] ?? [], precedentLinesProposal(tx, replay))
       }
 
       // A row a booked salary run already pays out leads with the link to the
