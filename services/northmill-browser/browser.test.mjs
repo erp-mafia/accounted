@@ -67,6 +67,40 @@ test('real Chromium: after BankID the worker walks company, dashboard and transa
   } finally { await browser.close() }
 })
 
+test('real Chromium: automatic export passes over a read label that links to a payment page', async () => {
+  const browser = await chromium.launch()
+  try {
+    const page = await browser.newPage({ acceptDownloads: true })
+    const visited = []
+    await page.route('https://www.northmill.com/**', async route => {
+      const url = new URL(route.request().url())
+      visited.push(url.pathname)
+      const html = body => route.fulfill({ contentType: 'text/html; charset=utf-8', body })
+      if (url.pathname.endsWith('/transactions')) return html(STATEMENT_PAGE)
+      if (url.pathname.endsWith('/pay-and-transfer')) return html('<p>Betala</p>')
+      // The first "Transaktioner" leads to payments; the approved one comes after it.
+      return html(`<a href="${bank}transactional/account/pay-and-transfer">Transaktioner</a><a href="${bank}transactional/account/transactions">Transaktioner</a>`)
+    })
+    await page.goto(`${bank}home/dashboard`)
+    const adapter = new BankPage(browser, page, '5566778899')
+    const file = await adapter.autoExport()
+    assert.equal(file.toString(), csv)
+    assert(!visited.some(p => p.endsWith('/pay-and-transfer')))
+  } finally { await browser.close() }
+})
+
+test('real Chromium: automatic export refuses to open a payment link', async () => {
+  const browser = await chromium.launch()
+  try {
+    const page = await browser.newPage()
+    await page.route('https://www.northmill.com/**', route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<a href="${bank}transactional/account/pay-and-transfer">Transaktioner</a>` }))
+    await page.goto(`${bank}home/dashboard`)
+    const adapter = new BankPage(browser, page, '5566778899')
+    await assert.rejects(adapter.openCard(page.locator('a')), { code: 'BANK_LAYOUT_CHANGED' })
+    assert(page.url().endsWith('/home/dashboard'))
+  } finally { await browser.close() }
+})
+
 test('real Chromium: a continue button that opens the company list first', async () => {
   const browser = await chromium.launch()
   try {

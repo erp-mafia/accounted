@@ -138,13 +138,26 @@ export class BankPage extends SitePage {
     if (proceedReady && this.lastStep !== 'proceed') { this.lastStep = 'proceed'; return proceed }
     if (company && this.lastStep !== 'company') { this.lastStep = 'company'; return company }
     this.lastStep = null
+    // As in discover(), a label never vouches for where a link goes: a link to anything but an
+    // approved read URL is passed over.
     for (const label of [/^Visa alla & exportera$/i, /^Visa alla transaktioner$/i, /^Transaktioner$/i]) {
-      const control = this.page.locator('a[href],button,[role="button"]').filter({ hasText: label }).first()
-      if (await control.isVisible().catch(() => false)) return control
+      const controls = this.page.locator('a[href],button,[role="button"]').filter({ hasText: label })
+      for (let i = 0; i < Math.min(await controls.count(), 10); i++) {
+        const control = controls.nth(i)
+        if (!await control.isVisible().catch(() => false)) continue
+        if (!await this.readOnlyTarget(control)) continue
+        return control
+      }
     }
     await this.discover()
     const card = [...this.actions.values()].find(action => BUSINESS_CARD.test(action.label))
     return card?.locator ?? null
+  }
+
+  /** False for a link to anything but an approved read URL; a control without a link passes. */
+  async readOnlyTarget(locator) {
+    const href = await locator.getAttribute('href').catch(() => null)
+    return !href || readOnlyLink(new URL(href, this.page.url()).href)
   }
 
   /**
@@ -153,6 +166,8 @@ export class BankPage extends SitePage {
    * click handler directly (still the same read-only navigation the card does).
    */
   async openCard(locator) {
+    // Checked again right before any click, the fallbacks included: the element may have changed.
+    if (!await this.readOnlyTarget(locator)) throw new Refusal('BANK_LAYOUT_CHANGED', 409)
     try { await locator.click({ timeout: 4000 }); return } catch (error) {
       console.log('Northmill card click fell back', { reason: error?.name })
     }
