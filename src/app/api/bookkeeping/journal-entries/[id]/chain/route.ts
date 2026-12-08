@@ -11,4 +11,6 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
       ? NextResponse.json({ data })
       : NextResponse.json({ error: 'Entry not found' }, { status: 404 })
   },
+  // Not a uuid names no verifikat: not-found before the query (Postgres would refuse it, a 500).
+  { uuidParams: { id: 'JOURNAL_ENTRY_NOT_FOUND' } },
 )

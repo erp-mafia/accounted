@@ -2,7 +2,7 @@
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 
 import { useState, useCallback } from 'react'
-import useSWR from 'swr'
+import useSWR, { unstable_serialize, useSWRConfig } from 'swr'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
@@ -83,6 +83,7 @@ import { OwnedVoucherActionDialog } from '@/components/bookkeeping/OwnedVoucherA
 import { useReverseJournalEntry } from '@/components/bookkeeping/use-reverse-journal-entry'
 import { correctionPaths } from '@/lib/core/bookkeeping/correction-paths'
 import { draftVoucherPreviewer } from '@/lib/bookkeeping/draft-voucher-preview'
+import { underlagSummary } from './underlag-summary'
 import { DetailPageSkeleton } from '@/components/common/DetailPageSkeleton'
 import { DOCUMENT_SPLIT_GRID, DocumentSplitDivider, useDocumentSplit } from '@/components/bookkeeping/DocumentSplit'
 
@@ -102,7 +103,7 @@ export default function JournalEntryDetail({ id, initialCompanyId, initialData }
   initialData?: JournalEntryDetailRead
 }) {
   const router = useRouter()
-  const { canWrite } = useCanWrite()
+  const { canWrite: canWriteRole } = useCanWrite()
   const sourceTypeLabels = useSourceTypeLabels()
   const company = useCompanyOptional()?.company ?? null
   // Back to the verifikat list as it was when this verifikat was opened from
@@ -117,14 +118,22 @@ export default function JournalEntryDetail({ id, initialCompanyId, initialData }
   const tAccruals = useTranslations('accruals')
   const { format: attribute } = useAttribution()
   const seed = company?.id === initialCompanyId ? initialData : undefined
+  const detailKey = company?.id ? ['journal-entry-detail', company.id, id] : null
+  // A cached read from an earlier visit is older than the server's seed: that one is read again,
+  // and so is a cached failure, which would otherwise sit beside the fresh seed as a failed refresh.
+  const { cache } = useSWRConfig()
+  const cachedDetail = detailKey !== null ? cache.get(unstable_serialize(detailKey)) : undefined
+  const hasCachedDetail = cachedDetail?.data !== undefined || cachedDetail?.error !== undefined
   const { data: detail, error: detailError, isLoading, mutate: mutateDetail } = useSWR<JournalEntryDetailRead>(
-    company?.id ? ['journal-entry-detail', company.id, id] : null,
+    detailKey,
     async () => {
       const response = await fetch(`/api/bookkeeping/journal-entries/${id}/detail`)
       if (!response.ok) throw Object.assign(new Error(t('error_load_failed')), { status: response.status })
       return (await response.json()).data
     },
-    { fallbackData: seed, revalidateOnFocus: false, shouldRetryOnError: false },
+    // The server read this page just made is the first answer: no second read on mount. Later
+    // changes refresh through mutateDetail.
+    { fallbackData: seed, revalidateOnMount: !seed || hasCachedDetail, revalidateOnFocus: false, shouldRetryOnError: false },
   )
   // A failed optional read is distinct from a successful empty list. Share
   // recovered references between voucher links and attachment discovery.
@@ -142,6 +151,9 @@ export default function JournalEntryDetail({ id, initialCompanyId, initialData }
   const entry = notFound ? null : detail?.entry ?? null
   const chain = detail?.chain ?? []
   const error = detailError && !notFound ? t('error_load_failed') : null
+  // A failed refresh keeps the last voucher on screen, but it may be stale (a draft that was
+  // posted meanwhile): no write action is offered until a read succeeds again.
+  const canWrite = canWriteRole && !error
   const [showCorrection, setShowCorrection] = useState(false)
   const [showCorrectIB, setShowCorrectIB] = useState(false)
   const [showSplitIB, setShowSplitIB] = useState(false)
@@ -194,7 +206,15 @@ export default function JournalEntryDetail({ id, initialCompanyId, initialData }
   const [attachmentCount, setAttachmentCount] = useState<number | null>(null)
   const resolvedReferences = detail?.references ?? retried?.references
   const references = resolvedReferences ?? NO_REFERENCES
-  const referencesState = resolvedReferences != null ? 'ready' : referencesError ? 'error' : 'loading'
+  // From the detail read the list is current. From its fallback read, a failed refresh of that
+  // read decides, even while the last list it gave stays visible.
+  const referencesState = detail?.references != null ? 'ready'
+    : referencesError ? 'error' : retried?.references != null ? 'ready' : 'loading'
+  // After an upload: the references again, from wherever they came (the detail read, or its retry).
+  const refreshReferences = useCallback(() => {
+    if (detail?.references != null) void mutateDetail()
+    else void retryReferences()
+  }, [detail?.references, mutateDetail, retryReferences])
   const [attachmentsRead, setAttachmentsRead] = useState(false)
   const onAttachmentsRead = useCallback(() => setAttachmentsRead(true), [])
   // The width the underlag panel takes beside the verifikat: the person's, as
@@ -238,7 +258,10 @@ export default function JournalEntryDetail({ id, initialCompanyId, initialData }
         body: JSON.stringify({ notes: value || null }),
       })
       if (res.ok) {
-        await mutateDetail(current => {
+        // After a failed refresh only a full read may clear the warning: the note alone says
+        // nothing about the rest of the cached voucher.
+        if (detailError) await fetchData()
+        else await mutateDetail(current => {
           const existing = current ?? detail
           return existing ? { ...existing, entry: { ...existing.entry, notes: value || null } } : existing
         }, { revalidate: false })
@@ -257,7 +280,7 @@ export default function JournalEntryDetail({ id, initialCompanyId, initialData }
     } finally {
       setSavingNotes(false)
     }
-  }, [id, toast, t, mutateDetail, detail])
+  }, [id, toast, t, mutateDetail, detail, detailError, fetchData])
 
   // Open the confirm dialog and fetch the predicted voucher number, in the
   // draft's own period and series. The prediction is indicative (numbers are
@@ -428,7 +451,9 @@ export default function JournalEntryDetail({ id, initialCompanyId, initialData }
   // by a storno in a later open period keeps status 'posted' (its locked year
   // takes no write); the posted storno in its chain says it is done.
   const stornoedInLaterPeriod = chain.some((linked) => linked.reverses_id === entry.id && linked.status === 'posted')
-  const canCorrect = entry.status === 'posted' && entry.source_type !== 'storno' && !stornoedInLaterPeriod
+  // Without the history it is unknown whether a later storno already undid this verifikat.
+  const historyUnavailable = detail?.history_unavailable === true
+  const canCorrect = entry.status === 'posted' && entry.source_type !== 'storno' && !stornoedInLaterPeriod && !historyUnavailable
 
   // The correction paths that apply to this verifikat now (one definition,
   // lib/core/bookkeeping/correction-paths.ts): inline rättelse first in an
@@ -592,13 +617,14 @@ export default function JournalEntryDetail({ id, initialCompanyId, initialData }
   const showStrikeButton = showRattelseGroup && paths.inline.includes('strike_lines')
 
   const underlagAside = (() => {
-    if (attachmentCount === null || referencesState !== 'ready') return null
-    if (attachmentCount === 0 && references.length === 0) {
+    const summary = underlagSummary(attachmentCount, referencesState, references.length)
+    if (summary.kind === 'unknown') return null
+    if (summary.kind === 'none') {
       return <AttnLine>{t('no_attachments')}</AttnLine>
     }
     const parts = [
-      attachmentCount > 0 ? t('attachments_count', { count: attachmentCount }) : null,
-      references.length > 0 ? t('references_count', { count: references.length }) : null,
+      summary.documents > 0 ? t('attachments_count', { count: summary.documents }) : null,
+      summary.references > 0 ? t('references_count', { count: summary.references }) : null,
     ].filter(Boolean)
     return <span className="text-xs tabular-nums text-muted-foreground">{parts.join(' · ')}</span>
   })()
@@ -1087,6 +1113,7 @@ export default function JournalEntryDetail({ id, initialCompanyId, initialData }
                 referencesState={referencesState}
                 onCountChange={setAttachmentCount}
                 onRead={onAttachmentsRead}
+                onReferencesStale={refreshReferences}
               />
             </DetailSection>
             <DocumentSplitDivider split={documentSplit} from="container" gap={8} />
@@ -1100,6 +1127,11 @@ export default function JournalEntryDetail({ id, initialCompanyId, initialData }
 
             {/* Correction chain (storno/rättelse pairs). The explanatory copy sits
                 behind the kicker's "?" instead of an always-visible info box. */}
+            {historyUnavailable && (
+              <DetailSection kicker={t('history_title')}>
+                <LoadError title={t('history_unavailable')} onRetry={() => void mutateDetail()} />
+              </DetailSection>
+            )}
             {chain.length > 0 && (
               <DetailSection
                 kicker={t('history_title')}

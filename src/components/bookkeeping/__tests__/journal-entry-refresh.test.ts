@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({ data: undefined as unknown, error: undefined as unknown, references: undefined as unknown, referencesError: undefined as unknown }))
-vi.mock('swr', () => ({ default: (key: unknown) => ({
+vi.mock('swr', () => ({ unstable_serialize: (key: unknown) => JSON.stringify(key), useSWRConfig: () => ({ cache: new Map() }), default: (key: unknown) => ({
   data: Array.isArray(key) && key[0] === 'journal-entry-detail' ? state.data : Array.isArray(key) && key[0] === 'journal-entry-references' ? state.references : undefined,
   error: Array.isArray(key) && key[0] === 'journal-entry-detail' ? state.error : Array.isArray(key) && key[0] === 'journal-entry-references' ? state.referencesError : undefined,
   isLoading: false, mutate: vi.fn(),
@@ -27,6 +27,7 @@ vi.mock('@/components/bookkeeping/JournalEntryTransactionLinks', () => ({ defaul
 vi.mock('@/components/bookkeeping/VoucherLinesTable', () => ({ VoucherLinesTable: () => React.createElement('div', null, 'Voucher rows') }))
 vi.mock('@/components/bookkeeping/ManualAccrualDialog', () => ({ ManualAccrualDialog: () => null }))
 import JournalEntryDetail from '../JournalEntryDetail'
+import { underlagSummary } from '../underlag-summary'
 
 const detail = {
   entry: { id: 'entry', status: 'draft', source_type: 'manual', entry_date: '2026-01-01',
@@ -81,4 +82,20 @@ it('uses the recovered owner when both optional owner and reference reads failed
   expect(html).toContain('Attachments: ready')
   expect(html).toContain('Recovered invoice')
   expect(html).toContain('/supplier-invoices/invoice')
+})
+
+it('says "no underlag" only once the documents and the references are both known empty', () => {
+  // A direct document read of 0 while the references load or failed is not "no underlag".
+  expect(underlagSummary(0, 'loading', 0)).toEqual({ kind: 'unknown' })
+  expect(underlagSummary(0, 'error', 0)).toEqual({ kind: 'unknown' })
+  expect(underlagSummary(null, 'ready', 0)).toEqual({ kind: 'unknown' })
+  // The control: both known, both empty.
+  expect(underlagSummary(0, 'ready', 0)).toEqual({ kind: 'none' })
+  expect(underlagSummary(0, 'ready', 2)).toEqual({ kind: 'counts', documents: 0, references: 2 })
+})
+it('keeps the voucher readable and corrections closed when its history could not be read', () => {
+  state.data = { ...detail, entry: { ...detail.entry, status: 'posted' }, history_unavailable: true }
+  const html = render()
+  expect(html).toContain('Voucher rows')
+  expect(html).toContain('history_unavailable')
 })

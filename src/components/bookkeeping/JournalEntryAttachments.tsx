@@ -94,6 +94,11 @@ interface JournalEntryAttachmentsProps {
   /** The underlag are read (or could not be): how tall the list is, is now known. */
   onRead?: () => void
   /**
+   * An upload landed: the parent that supplies `references` reads them again, so the voucher's
+   * links and this list come from the same answer (a reference read that failed may answer now).
+   */
+  onReferencesStale?: () => void
+  /**
    * 'section': embedded under a DetailSection kicker that already names the
    * group and states the empty case (the supplier invoice page). Drops the own
    * border, heading and empty line so nothing is said twice; the action
@@ -135,6 +140,7 @@ export default function JournalEntryAttachments({
   referencesState = 'ready',
   onCountChange,
   onRead,
+  onReferencesStale,
   variant = 'default',
 }: JournalEntryAttachmentsProps) {
   const panel = variant === 'panel'
@@ -272,8 +278,18 @@ export default function JournalEntryAttachments({
     }
   }, [journalEntryId, references])
 
+  // The committed callback, for completions that outlive the render that started them (a
+  // detach, a replacement, a strike or an inbox link): written after commit, never during a
+  // render React may discard.
   const fetchDocumentsRef = useRef(fetchDocuments)
-  fetchDocumentsRef.current = fetchDocuments
+  useEffect(() => {
+    fetchDocumentsRef.current = fetchDocuments
+  }, [fetchDocuments])
+  const refreshLatest = useCallback(() => fetchDocumentsRef.current(), [])
+  const onReferencesStaleRef = useRef(onReferencesStale)
+  useEffect(() => {
+    onReferencesStaleRef.current = onReferencesStale
+  }, [onReferencesStale])
 
   useEffect(() => {
     fetchDocuments()
@@ -285,6 +301,7 @@ export default function JournalEntryAttachments({
     const hasUploaded = uploadFiles.some((f) => f.status === 'uploaded')
     if (allDone && hasUploaded) {
       fetchDocuments()
+      onReferencesStaleRef.current?.()
       setUploadFiles([])
       setShowUpload(false)
     }
@@ -543,7 +560,7 @@ export default function JournalEntryAttachments({
                     // on /bookkeeping.
                     <button
                       type="button"
-                      aria-label={t(expandedDoc === doc.id ? 'hide_preview' : 'show_preview')}
+                      aria-label={`${t(expandedDoc === doc.id ? 'hide_preview' : 'show_preview')}: ${doc.file_name}`}
                       onClick={() => handlePreviewToggle(doc)}
                       aria-expanded={isExpanded}
                       className="flex min-w-0 flex-1 items-center gap-2 text-left hover:text-primary transition-colors"
@@ -766,7 +783,7 @@ export default function JournalEntryAttachments({
           onClose={() => setStrikeDoc(null)}
           document={strikeDoc}
           journalEntryId={journalEntryId}
-          onStruck={() => void fetchDocuments()}
+          onStruck={() => void refreshLatest()}
         />
       )}
 
@@ -775,7 +792,7 @@ export default function JournalEntryAttachments({
           open={showInboxPicker}
           onClose={() => setShowInboxPicker(false)}
           journalEntryId={journalEntryId}
-          onLinked={fetchDocuments}
+          onLinked={refreshLatest}
         />
       )}
     </div>
