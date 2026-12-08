@@ -2786,6 +2786,121 @@ describe('ingående moms of rows below zero is booked per rate on its own side (
   })
 })
 
+// A supplier's credit note for a reverse-charge purchase, keyed in as an
+// invoice whose rows net below zero. Every builder skipped a rate that nets
+// below zero under omvänd skattskyldighet, so the verifikat booked the cost
+// and 2440 and nothing else: the fiktiv moms (ruta 30, 48) and the basis
+// (ruta 21) of the credited purchase stayed in the momsdeklaration. The
+// buyer lowers both (ML 2023:200 7 kap. 43-44 §§, 48 §), as Kreditera books it.
+describe('a reverse-charge invoice that nets below zero books its fiktiv moms and basis on the other side', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockedFindFiscalPeriod.mockResolvedValue('period-1')
+  })
+
+  const creditMemo = () => makeSupplierInvoice({
+    subtotal: -123.45, vat_amount: 0, total: -123.45,
+    reverse_charge: true, vat_treatment: 'reverse_charge', reverse_charge_kind: 'eu_services',
+  })
+  const creditRows = [
+    makeItem({ id: 'i1', line_total: -123.45, account_number: '6540', vat_rate: 0, vat_amount: 0, reverse_charge_rate: 0.25 }),
+  ]
+  const sides = (lines: readonly Pick<CreateJournalEntryLineInput, 'account_number' | 'debit_amount' | 'credit_amount'>[]) =>
+    lines.map((l) => [l.account_number, l.debit_amount, l.credit_amount]).sort((a, b) => String(a).localeCompare(String(b)))
+
+  it('registration: 2614 D, 2645 C, 4535 K and 4598 D beside 6540 K and 2440 D', async () => {
+    await createSupplierInvoiceRegistrationEntry(null as never, 'company-1', 'user-1', creditMemo(), creditRows, 'eu_business')
+    const input = mockedCreateEntry.mock.calls[0][3]
+    expect(sides(input.lines)).toEqual([
+      ['2440', 123.45, 0],
+      ['2614', 30.86, 0],
+      ['2645', 0, 30.86],
+      ['4535', 0, 123.45],
+      ['4598', 123.45, 0],
+      ['6540', 0, 123.45],
+    ])
+    assertBalanced(input)
+  })
+
+  it('registration books the same lines as a credit note of the purchase (Kreditera)', async () => {
+    await createSupplierInvoiceRegistrationEntry(null as never, 'company-1', 'user-1', creditMemo(), creditRows, 'eu_business')
+    const purchaseRows = [
+      makeItem({ id: 'i1', line_total: 123.45, account_number: '6540', vat_rate: 0, vat_amount: 0, reverse_charge_rate: 0.25 }),
+    ]
+    const creditNote = makeSupplierInvoice({
+      subtotal: -123.45, vat_amount: 0, total: -123.45, is_credit_note: true,
+      reverse_charge: true, vat_treatment: 'reverse_charge', reverse_charge_kind: 'eu_services',
+    })
+    await createSupplierCreditNoteEntry(null as never, 'company-1', 'user-1', creditNote, purchaseRows, 'eu_business')
+    const [negativeInvoice, credit] = mockedCreateEntry.mock.calls.map((call) => call[3] as CreateJournalEntryInput)
+    expect(sides(negativeInvoice.lines)).toEqual(sides(credit.lines))
+  })
+
+  it('a limited deduction is taken back only by the part deducted, as Kreditera takes it back', async () => {
+    const share = { vat_rate: 0, vat_amount: 0, reverse_charge_rate: 0.25, reverse_charge_deduction_share: 0.5 }
+    const invoice = (total: number, isCreditNote: boolean) => makeSupplierInvoice({
+      subtotal: total, vat_amount: 0, total, is_credit_note: isCreditNote,
+      reverse_charge: true, vat_treatment: 'reverse_charge', reverse_charge_kind: 'eu_services',
+    })
+    await createSupplierInvoiceRegistrationEntry(null as never, 'company-1', 'user-1', invoice(-1000, false),
+      [makeItem({ id: 'i1', line_total: -1000, account_number: '6540', ...share })], 'eu_business')
+    await createSupplierCreditNoteEntry(null as never, 'company-1', 'user-1', invoice(-1000, true),
+      [makeItem({ id: 'i1', line_total: 1000, account_number: '6540', ...share })], 'eu_business')
+    const [negativeInvoice, credit] = mockedCreateEntry.mock.calls.map((call) => call[3] as CreateJournalEntryInput)
+    expect(findByAccount(negativeInvoice.lines, '2645')).toEqual([expect.objectContaining({ debit_amount: 0, credit_amount: 125 })])
+    expect(findByAccount(negativeInvoice.lines, '6540')).toEqual([expect.objectContaining({ debit_amount: 0, credit_amount: 1125 })])
+    expect(sides(negativeInvoice.lines)).toEqual(sides(credit.lines))
+    assertBalanced(negativeInvoice)
+  })
+
+  it('a rate that nets below zero takes the other side while a rate above zero keeps its own', async () => {
+    const rows = [
+      makeItem({ id: 'i1', line_total: 1000, account_number: '6540', vat_rate: 0, vat_amount: 0, reverse_charge_rate: 0.25 }),
+      makeItem({ id: 'i2', line_total: -400, account_number: '6540', vat_rate: 0, vat_amount: 0, reverse_charge_rate: 0.12 }),
+    ]
+    const invoice = makeSupplierInvoice({
+      subtotal: 600, vat_amount: 0, total: 600,
+      reverse_charge: true, vat_treatment: 'reverse_charge', reverse_charge_kind: 'eu_services',
+    })
+    await createSupplierInvoiceRegistrationEntry(null as never, 'company-1', 'user-1', invoice, rows, 'eu_business')
+    const input = mockedCreateEntry.mock.calls[0][3]
+    expect(findByAccount(input.lines, '2614')).toEqual([expect.objectContaining({ debit_amount: 0, credit_amount: 250 })])
+    expect(findByAccount(input.lines, '2624')).toEqual([expect.objectContaining({ debit_amount: 48, credit_amount: 0 })])
+    expect(findByAccount(input.lines, '2645').map((l) => [l.debit_amount, l.credit_amount])).toEqual([[250, 0], [0, 48]])
+    expect(findByAccount(input.lines, '2440')[0]).toMatchObject({ debit_amount: 0, credit_amount: 600 })
+    assertBalanced(input)
+  })
+
+  it('cash method: the same reverse-charge lines at payment, and the money comes in on 1930', async () => {
+    await createSupplierInvoiceCashEntry(null as never, 'company-1', 'user-1', creditMemo(), creditRows, '2026-06-10', 'eu_business', undefined, '1930')
+    const input = mockedCreateEntry.mock.calls[0][3]
+    expect(sides(input.lines)).toEqual([
+      ['1930', 123.45, 0],
+      ['2614', 30.86, 0],
+      ['2645', 0, 30.86],
+      ['4535', 0, 123.45],
+      ['4598', 123.45, 0],
+      ['6540', 0, 123.45],
+    ])
+    assertBalanced(input)
+  })
+
+  it('privately paid: the same reverse-charge lines, and the liability is debited', () => {
+    const lines = buildSupplierInvoicePrivatelyPaidLines(creditMemo(), creditRows, '2893', 'Utlägg', {
+      supplierType: 'eu_business',
+      chartVatTreatments: new Map(),
+    })
+    expect(sides(lines)).toEqual([
+      ['2614', 30.86, 0],
+      ['2645', 0, 30.86],
+      ['2893', 123.45, 0],
+      ['4535', 0, 123.45],
+      ['4598', 123.45, 0],
+      ['6540', 0, 123.45],
+    ])
+  })
+})
+
 describe('largestExpenseAccount', () => {
   it('picks the account of the largest line by magnitude, first line on a tie', () => {
     const items = [

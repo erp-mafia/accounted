@@ -157,9 +157,19 @@ describe('generateReverseChargePurchaseLines: basis pair and invariants', () => 
     expect(partial[3]).toMatchObject({ account_number: '4598', credit_amount: 400 })
   })
 
-  it('returns nothing for a zero or negative base', () => {
+  it('returns nothing for a zero base', () => {
     expect(rc(0, 0.25, 'eu_services')).toEqual([])
-    expect(rc(-10, 0.25, 'eu_services')).toEqual([])
+  })
+
+  it('books a negative base (a price reduction) as the same set with every side swapped', () => {
+    const flip = (lines: ReturnType<typeof rc>) =>
+      lines.map((l) => ({ ...l, debit_amount: l.credit_amount, credit_amount: l.debit_amount }))
+    expect(rc(-10, 0.25, 'eu_services')).toEqual(flip(rc(10, 0.25, 'eu_services')))
+    // The basis share carries the base's sign, as the builders pass it.
+    expect(rc(-1000, 0.25, 'eu_services', -400)).toEqual(flip(rc(1000, 0.25, 'eu_services', 400)))
+    expect(rc(-1000, 0.12, 'domestic_services')).toEqual(flip(rc(1000, 0.12, 'domestic_services')))
+    expect(generateReverseChargePurchaseLines({ base: -1000, rate: 0.25, kind: 'eu_services', nonDeductibleVat: -100 }))
+      .toEqual(flip(generateReverseChargePurchaseLines({ base: 1000, rate: 0.25, kind: 'eu_services', nonDeductibleVat: 100 })))
   })
 
   it('balances for every rate and kind', () => {
