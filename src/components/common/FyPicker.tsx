@@ -27,7 +27,7 @@ interface FyPickerProps {
    * the shared per-company scope or falling back to the newest started one.
    * For filing surfaces (helårsmoms): only an ended räkenskapsår can be
    * declared, so the newest started period is the one default that is always
-   * wrong there. Manual picks still work and are still persisted.
+   * wrong there. Manual picks still work.
    */
   preferLatestEnded?: boolean
   /**
@@ -53,9 +53,9 @@ interface FyPickerProps {
 /**
  * Fiscal-year context picker (UI-migration plan PR 3): the chip-dropdown
  * "Räkenskapsår 2026" with a check on the active choice and closed/locked
- * years annotated. Same controlled API and per-company localStorage
- * persistence as FiscalYearSelector, which it replaces page by page from
- * PR 4 on.
+ * years annotated. Same controlled API as FiscalYearSelector: it opens on
+ * the person's app-wide year (the sidebar's stored pick) and never writes
+ * it, so a year chosen here stays on this page.
  */
 export function FyPicker({
   value,
@@ -82,8 +82,8 @@ export function FyPicker({
     if (!company?.id || !loaded || restoredForRef.current === company.id) return
     restoredForRef.current = company.id
 
-    // Restore last selection (same key as FiscalYearSelector so pages keep
-    // their scope when the picker swaps in).
+    // Open on the person's app-wide year (the sidebar's stored pick, read
+    // only; FiscalYearSelector reads the same key).
     //
     // requireExplicitChoice gates this WHOLE block, not individual branches:
     // every path in here ends in an unprompted onChange (restore, the
@@ -102,13 +102,9 @@ export function FyPicker({
 
   const handleChange = (id: string) => {
     const nextId = id === ALL_YEARS_VALUE ? null : id
-    // A per-batch assertion is never restored, so persisting it would be a
-    // write nothing reads. Worse than useless: this write happens BEFORE
-    // onChange, so a pick the caller rejects (e.g. mid-preview) would still
-    // be recorded as if it had taken effect.
-    if (!requireExplicitChoice && company?.id && typeof window !== 'undefined') {
-      window.localStorage.setItem(STORAGE_KEY_PREFIX + company.id, nextId ?? ALL_YEARS_VALUE)
-    }
+    // A pick here is the page's own (a filing year, an import's year) and is
+    // never persisted: the stored key is the person's app-wide year, which
+    // only the sidebar sets (FiscalScopeProvider).
     onChange(nextId, nextId ? periods.find((p) => p.id === nextId) ?? null : null)
   }
 

@@ -19,6 +19,7 @@ import { IntentLink } from '@/components/ui/intent-link'
 import { ToolbarSearch, TOOLBAR_SEARCH_END_CLASS } from '@/components/ui/toolbar-search'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { DataListEmpty } from '@/components/ui/data-list'
+import { FiscalYearEmpty, useEmptyYearOffer } from '@/components/common/FiscalYearEmpty'
 import {
   TH_CLASS,
   TD_CLASS,
@@ -229,6 +230,7 @@ const GROUP_LABEL_KEYS: Record<GroupMode, string> = {
 export default function SupplierInvoicesPage() {
   const t = useTranslations('supplier_invoices')
   const tCommon = useTranslations('common')
+  const tFiscalYear = useTranslations('fiscal_year')
   const locale = useLocale()
   const { canWrite } = useCanWrite()
   const { toast } = useToast()
@@ -288,7 +290,8 @@ export default function SupplierInvoicesPage() {
   })
   // Fiscal-year scope (convention 8): null = all years.
   // The year is app-wide context (the sidebar); "all years" lists everything.
-  const { period: fyPeriod } = useFiscalScope()
+  const { period: fyPeriod, followPeriodId } = useFiscalScope()
+  const emptyYear = useEmptyYearOffer(fyPeriod?.id ?? null)
   // A new tab, search or year starts the list from its first rows again.
   const changeTab = (tab: ListTab) => {
     setActiveTab(tab)
@@ -913,12 +916,28 @@ export default function SupplierInvoicesPage() {
           />
         ) : (
           // Left to handle, all of it dated in another räkenskapsår than the
-          // sidebar's: the view never says nothing is left when something is.
+          // sidebar's: the view never says nothing is left when something is,
+          // and the way to those invoices is one click.
           <DataListEmpty
             icon={<DocumentArrowUpIcon className="h-6 w-6" />}
             title={t('empty_outstanding_other_years', { count: outstandingCount })}
+            action={
+              <Button variant="outline" size="toolbar" onClick={() => followPeriodId(null)}>
+                {tFiscalYear('empty_show_all')}
+              </Button>
+            }
           />
         )
+      ) : filteredInvoices.length === 0 && searchedInvoices.length === 0 && wholeRegisterLoaded && emptyYear ? (
+        // Nothing dated in the chosen räkenskapsår, invoices in others: name
+        // the year and offer the current one instead of the first invoice.
+        <FiscalYearEmpty
+          offer={emptyYear}
+          icon={<DocumentArrowUpIcon className="h-6 w-6" />}
+          title={(year) => t('empty_year_title', { year })}
+          description={t('empty_year_description')}
+          onScopeChange={resetPaging}
+        />
       ) : filteredInvoices.length === 0 ? (
         // No search here: an empty register under Alla or the default view
         // offers the first invoice, another view says it has none.

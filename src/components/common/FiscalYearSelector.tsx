@@ -18,9 +18,9 @@ import { useFiscalPeriods } from '@/lib/reference-data/hooks'
 import { prepareFiscalPeriods, resolveInitialFiscalScope } from '@/lib/reference-data/fiscal-scope'
 import type { FiscalPeriod } from '@/types'
 
-// Re-exported so other surfaces (e.g. JournalEntryList's filter dialog) can
-// read and write the same persisted selection without duplicating the magic
-// string. The values live in fiscal-year-storage.ts (dependency-free).
+// Re-exported so other surfaces can read the same persisted selection
+// without duplicating the magic string. The values live in
+// fiscal-year-storage.ts (dependency-free); only FiscalScopeProvider writes.
 export { STORAGE_KEY_PREFIX, ALL_YEARS_VALUE }
 
 interface Props {
@@ -62,9 +62,10 @@ interface Props {
 /**
  * Shared fiscal-year (räkenskapsår) selector.
  *
- * Loads periods for the active company, persists the last selection per
- * company in localStorage, and renders the same Select used elsewhere in the
- * app so the UX is consistent across Bookkeeping, Reports, etc.
+ * Loads periods for the active company, opens on the person's app-wide year
+ * (the sidebar's stored pick, read only), and renders the same Select used
+ * elsewhere in the app so the UX is consistent across Bookkeeping, Reports,
+ * etc. A pick here stays in the form: only the sidebar sets the app-wide year.
  *
  * The component is controlled: the caller owns the selected period id and
  * threads it into whichever queries need scoping.
@@ -119,12 +120,8 @@ export function FiscalYearSelector({
 
   const handleChange = (next: string) => {
     const nextPeriodId = next === ALL_YEARS_VALUE ? null : next
-    if (company?.id && typeof window !== 'undefined') {
-      window.localStorage.setItem(
-        STORAGE_KEY_PREFIX + company.id,
-        nextPeriodId ?? ALL_YEARS_VALUE,
-      )
-    }
+    // A pick in a form (an export, an archive, a notice) is the form's own:
+    // never persisted, so it cannot become the year the app opens on.
     const nextPeriod = nextPeriodId ? periods.find((p) => p.id === nextPeriodId) ?? null : null
     onChange(nextPeriodId, nextPeriod)
   }

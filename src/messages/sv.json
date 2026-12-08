@@ -3022,6 +3022,8 @@
     "empty_description_category": "Inga fakturor i denna kategori.",
     "empty_outstanding_title": "Inga fakturor att hantera.",
     "empty_outstanding_other_years": "{count, plural, one {# faktura att hantera har fakturadatum utanför det valda räkenskapsåret.} other {# fakturor att hantera har fakturadatum utanför det valda räkenskapsåret.}}",
+    "empty_year_title": "Inga fakturor i {year}",
+    "empty_year_description": "Det finns leverantörsfakturor i andra räkenskapsår.",
     "th_supplier": "Leverantör",
     "th_invoice_number": "Fakturanr",
     "number_missing": "Saknas",
@@ -10155,7 +10157,6 @@
     "empty_description": "Verifikat skapas automatiskt vid fakturering och transaktionsbokföring, eller manuellt med Tomt verifikat.",
     "empty_year_title": "Inga verifikat i {year}",
     "empty_year_description": "Det finns verifikat i andra räkenskapsår.",
-    "empty_year_action": "Visa alla räkenskapsår",
     "empty_drafts_title": "Inga utkast",
     "empty_drafts_description": "Här samlas verifikationer du sparat men inte bokfört än. Växla till Verifikat för att se bokförda poster.",
     "show_missing": "Visa saknade underlag",
@@ -11597,7 +11598,9 @@
     "tooltip_locked": "Räkenskapsåret är låst: ingen bokföring kan ändras eller läggas till",
     "tooltip_closed": "Räkenskapsåret är stängt (årsbokslut upprättat): kan återöppnas av admin",
     "all_years_short": "Alla år",
-    "sidebar_aria": "Räkenskapsår {year}, byt år"
+    "sidebar_aria": "Räkenskapsår {year}, byt år",
+    "empty_show_year": "Visa {year}",
+    "empty_show_all": "Visa alla räkenskapsår"
   },
   "kpi": {
     "title": "Nyckeltal",
@@ -13116,6 +13119,10 @@
     "no_quotes_description": "Skapa en offert, eller byt vy för att se fler.",
     "quotes_empty_title": "Inga offerter ännu",
     "quotes_empty_description": "Skapa en offert och skicka den till kunden.",
+    "empty_year_title": "Inga fakturor i {year}",
+    "empty_year_description": "Det finns fakturor i andra räkenskapsår.",
+    "quotes_empty_year_title": "Inga offerter i {year}",
+    "quotes_empty_year_description": "Det finns offerter i andra räkenskapsår.",
     "recurring": "Återkommande",
     "new_invoice": "Ny faktura",
     "viewer_disabled_tooltip": "Du har endast läsbehörighet i detta företag",
