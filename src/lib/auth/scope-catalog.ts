@@ -11,6 +11,10 @@
 
 export const API_KEY_SCOPES = {
   'transactions:read':  { label: 'Transaktioner: läs',  description: 'Lista transaktioner, mallförslag, kategoriförslag' },
+  // The signatory link alone (bank-feed.invite), for a portal that hands the
+  // firmatecknare the link to connect the bank and must not book, ignore,
+  // match, sync or disconnect anything. Included in transactions:write.
+  'transactions:bank_invite': { label: 'Transaktioner: bankinbjudan', description: 'Skapa länken där firmatecknaren kopplar, byter eller förnyar banken med BankID; inget annat i transaktioner' },
   'transactions:write': { label: 'Transaktioner: skriv', description: 'Kategorisera, av-kategorisera, ignorera, kvittomatchning, koppling mot faktura' },
   'customers:read':     { label: 'Kunder: läs',         description: 'Lista kunder' },
   'customers:write':    { label: 'Kunder: skriv',       description: 'Skapa och uppdatera kunder' },
@@ -86,6 +90,7 @@ export const ALL_SCOPES: ApiKeyScope[] = Object.keys(API_KEY_SCOPES) as ApiKeySc
 export const SCOPE_INCLUDED_IN: Readonly<Partial<Record<ApiKeyScope, readonly ApiKeyScope[]>>> = {
   'invoices:draft': ['invoices:write'],
   'suppliers:register': ['suppliers:write'],
+  'transactions:bank_invite': ['transactions:write'],
   'dimensions:read': ['reports:read', 'invoices:read'],
 }
 
@@ -157,6 +162,7 @@ export const DEFAULT_OAUTH_SCOPES: ApiKeyScope[] = [
  * classification.
  */
 export const STAGING_SCOPES: ApiKeyScope[] = [
+  'transactions:bank_invite',
   'transactions:write',
   'customers:write',
   'articles:write',
@@ -224,7 +230,7 @@ export type ScopeGroup = {
 
 export const SCOPE_GROUPS: readonly ScopeGroup[] = [
   { domain: 'companies',          label: 'Företag',             scopes: ['companies:read', 'companies:write'] },
-  { domain: 'transactions',       label: 'Transaktioner',       scopes: ['transactions:read', 'transactions:write'] },
+  { domain: 'transactions',       label: 'Transaktioner',       scopes: ['transactions:read', 'transactions:bank_invite', 'transactions:write'] },
   { domain: 'reconciliation',     label: 'Avstämning',          scopes: ['reconciliation:read', 'reconciliation:write', 'reconciliation:signoff'] },
   { domain: 'customers',          label: 'Kunder',              scopes: ['customers:read', 'customers:write'] },
   { domain: 'articles',           label: 'Artiklar',            scopes: ['articles:read', 'articles:write'] },
@@ -673,7 +679,7 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   gnubok_get_bank_feed_bank: 'transactions:read',
   gnubok_bank_feed_overview: 'transactions:read',
   gnubok_bank_feed_switch_progress: 'transactions:read',
-  gnubok_bank_feed_connect_link: 'transactions:write',
+  gnubok_bank_feed_connect_link: 'transactions:bank_invite',
   gnubok_book_invoice: 'invoices:write',
   gnubok_bulk_book_invoices: 'invoices:write',
   gnubok_book_supplier_invoice: 'suppliers:write',

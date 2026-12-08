@@ -167,6 +167,9 @@ export const OUTSIDE = Object.freeze({
  */
 export const SCOPE_DOORS: Readonly<Record<ApiKeyScope, DoorSpec | null>> = Object.freeze({
   'transactions:read': READ,
+  // The signatory link alone, as the write scope it narrows (its operation's
+  // own door is OPERATION_DOORS['bank-feed.invite']).
+  'transactions:bank_invite': BOOK,
   'transactions:write': BOOK,
   'customers:read': INVOICING_READ,
   'customers:write': INVOICING_RECORD,

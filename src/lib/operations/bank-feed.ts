@@ -480,7 +480,9 @@ export const bankFeedDisconnect = defineOperation({
 export const bankFeedInvite = defineOperation({
   id: 'bank-feed.invite',
   kind: 'write',
-  scope: 'transactions:write',
+  // A narrow scope of its own, included in transactions:write, so a portal's
+  // key can hand out the link without the rest of the bank writes.
+  scope: 'transactions:bank_invite',
   risk: 'medium',
   reversible: false,
   docs: {

@@ -584,6 +584,7 @@ exports[`v1 spec snapshot > matches the recorded scope catalogue > endpoint-scop
   "suppliers:register",
   "suppliers:write",
   "tasks:write",
+  "transactions:bank_invite",
   "transactions:read",
   "transactions:write",
   "webhooks:manage",

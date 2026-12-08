@@ -321,6 +321,32 @@ describe('POST /bank-feed/invites', () => {
     expect(JSON.stringify(mail.sendEmail.mock.calls[0])).toContain(body.data.url)
   })
 
+  it('a key holding only transactions:bank_invite mints the link (201)', async () => {
+    authOk(['transactions:bank_invite'])
+    const db = client({ company_members: OWNER })
+    const res = await invite(post({ offer_payments: false }), companyParams)
+    expect(res.status).toBe(201)
+    expect(db.payloads('bank_connect_invites', 'insert')).toHaveLength(1)
+  })
+
+  it('403 INSUFFICIENT_SCOPE with transactions:read alone, before anything is stored', async () => {
+    authOk(['transactions:read'])
+    const db = client({ company_members: OWNER })
+    const res = await invite(post({ offer_payments: false }), companyParams)
+    expect(res.status).toBe(403)
+    expect((await res.json()).error.code).toBe('INSUFFICIENT_SCOPE')
+    expect(db.payloads('bank_connect_invites', 'insert')).toEqual([])
+  })
+
+  it('an invite-only key still needs an owner or admin behind it (403 FORBIDDEN for a member)', async () => {
+    authOk(['transactions:bank_invite'])
+    const db = client({ company_members: MEMBER })
+    const res = await invite(post({ offer_payments: false }), companyParams)
+    expect(res.status).toBe(403)
+    expect((await res.json()).error.code).toBe('FORBIDDEN')
+    expect(db.payloads('bank_connect_invites', 'insert')).toEqual([])
+  })
+
   it('mints the link without a mail when no recipient is given', async () => {
     client({ company_members: OWNER })
     const res = await invite(post({ offer_payments: false }), companyParams)

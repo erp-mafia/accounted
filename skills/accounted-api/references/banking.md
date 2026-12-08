@@ -316,7 +316,7 @@ Example response `200`:
 ### `POST /api/v1/companies/{companyId}/bank-feed/invites`
 
 **Send the company's firmatecknare a link to connect the bank with BankID, without an Accounted login.**
-`scope:transactions:write · risk:medium · idempotent · dry-run`
+`scope:transactions:bank_invite · risk:medium · idempotent · dry-run`
 
 Creates a signed link, valid 7 days, that opens the Koppla banken flow for this company at /koppla/<token> without a login: the firmatecknare picks the bank (or gets the one named), signs the consent with BankID and chooses the accounts; the link is consumed when the accounts are selected. With recipient_email the link is mailed (template bank_connect_invite); the URL is answered either way for the sender to pass on. Owners and admins only.
 

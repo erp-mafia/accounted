@@ -6025,6 +6025,7 @@
     "group_tasks": "Byråuppgifter",
     "group_rest_only": "{name} (REST API)",
     "scope_transactions_read": "Läs: lista transaktioner, mallar, kategorier, inbox",
+    "scope_transactions_bank_invite": "Bankinbjudan: skapa länken där firmatecknaren kopplar, byter eller förnyar banken med BankID, inget annat i transaktioner",
     "scope_transactions_write": "Skriv: kategorisera, kvittomatchning, koppling mot faktura, dokumentuppladdning",
     "scope_reconciliation_read": "Läs: konton att stämma av, bryggan per konto och raderna bakom den (bank + skattekonto)",
     "scope_reconciliation_write": "Skriv: koppla och koppla bort händelser mot verifikat, ignorera rader (stagas)",
