@@ -1062,6 +1062,10 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'DELETE /api/extensions/ext/skatteverket/declaration/lock': gap('P3', 'unlock a declaration awaiting signature'),
   'POST /api/extensions/ext/skatteverket/declaration/submit': covered(['gnubok_vat_declaration_submit']),
   'POST /api/extensions/ext/skatteverket/agi/submit': covered(['gnubok_agi_submit']),
+  'POST /api/extensions/ext/bolagsverket/submissions': covered(['gnubok_file_arsredovisning'], 'staged; only the fastställelseintyg signer approves it, signed in to Accounted; a version signed on paper is filed from the årsredovisning page only'),
+  'POST /api/extensions/ext/bolagsverket/revisionsberattelse': gap('P2', 'uploading the revisor\'s iXBRL revisionsberättelse; the status read names it as a person step'),
+  'POST /api/extensions/ext/bolagsverket/poll-events': gap('P3', 'refetch missed Bolagsverket events; gnubok_get_arsredovisning_filing_status reads what the webhook delivered'),
+  'POST /api/extensions/ext/bolagsverket/webhook': machine(WEBHOOK),
   'POST /api/extensions/ext/skatteverket/agi/send-for-signing': covered(['gnubok_agi_submit']),
   'POST /api/extensions/ext/skatteverket/agi/lasUpp': gap('P3', 'unlock an AGI awaiting signature'),
   'POST /api/extensions/ext/skatteverket/agi/granskningsunderlag': covered(['gnubok_agi_submit'], 'step 2 of the chain (the signing link, with the period locked): the tool\'s approval runs both steps (submitAgiChain), never step 2 alone'),
@@ -1280,4 +1284,4 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * login (POST /api/salary/absence-requests/:id/decision); the days
  * themselves are registered through PUT .../employees/:id/absence.
  */
-export const GAP_CEILING = 161
+export const GAP_CEILING = 163

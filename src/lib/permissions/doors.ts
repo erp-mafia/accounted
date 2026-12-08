@@ -889,6 +889,11 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     'POST /api/extensions/ext/skatteverket/skattekonto/transaktioner/group-match-candidates': READ,
     'POST /api/extensions/ext/skatteverket/skattekonto/transaktioner/:id/match': BOOK_RECORD,
     'PATCH /api/extensions/ext/skatteverket/skattekonto/transaktioner/:id/ignore': BOOK_RECORD,
+    // Filing the årsredovisning and the revisor's revisionsberättelse with
+    // Bolagsverket: bokslut, like the annual report's versions and signatures.
+    '/api/extensions/ext/bolagsverket': PERIODS,
+    // Refetches Bolagsverket's events for a filed case and files nothing.
+    'POST /api/extensions/ext/bolagsverket/poll-events': BOOK_HOUSE,
     'POST /api/extensions/ext/tic/lookup': OUTSIDE.newCompany,
     '/api/extensions/ext/tic/bankid': OUTSIDE.personal,
     '/api/extensions/ext/whatsapp-inbox': OUTSIDE.personal,

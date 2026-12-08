@@ -32,9 +32,9 @@ vi.mock('@/lib/supabase/server', () => ({
   createServiceClient: vi.fn(),
 }))
 
-// The bolagsverket extension is not in extensions.config.json, so this build
-// registers no services for gnubok_file_arsredovisning's staging to find
-// (lib/bokslut/arsredovisning/bolagsverket-filing.ts). A wired extension
+// This test supplies its own bolagsverket extension, so it does not depend on
+// extensions.config.json or on the services the real one registers for
+// gnubok_file_arsredovisning's staging (lib/bokslut/arsredovisning/bolagsverket-filing.ts). A wired extension
 // whose local checks pass lets it reach its staging insert; the filing itself
 // throws, since staging never files.
 vi.mock('@/lib/extensions/registry', async (importOriginal) => {

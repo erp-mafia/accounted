@@ -99,6 +99,16 @@ export const EXTENSION_DEFINITIONS: Record<string, ExtensionDefinition[]> = {
           "longDescription": "Anslut till Skatteverket med BankID och skicka din momsdeklaration direkt från Accounted. Spara utkast, validera, lås och signera: utan att lämna appen."
     },
     {
+          "slug": "bolagsverket",
+          "name": "Bolagsverket: digital årsredovisning",
+          "sector": "general",
+          "category": "operations",
+          "icon": "Landmark",
+          "dataPattern": "core",
+          "description": "Lämna in årsredovisningen digitalt till Bolagsverket (iXBRL).",
+          "longDescription": "Ladda upp årsredovisningen som iXBRL till Bolagsverkets eget utrymme, låt undertecknaren signera fastställelseintyget med e-legitimation hos Bolagsverket, och följ ärendet i appen via händelseaviseringar. Kräver avtal med Bolagsverket och organisationscertifikat för acceptans- och produktionsmiljön; testmiljön kan användas utan certifikat. Certifikatet läses enbart från miljövariablerna BOLAGSVERKET_CLIENT_CERT/BOLAGSVERKET_CLIENT_KEY (aldrig från inställningar), och BOLAGSVERKET_ENV sätter taket (test < accept < prod) för vilken miljö ett företag kan välja i inställningarna: utan miljövariabeln gäller endast testmiljön."
+    },
+    {
           "slug": "invoice-inbox",
           "name": "Dokumentinkorg",
           "sector": "general",

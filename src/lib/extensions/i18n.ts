@@ -22,6 +22,7 @@ const TRANSLATED_EXTENSIONS = new Set([
   'mcp-server',
   'cloud-backup',
   'skatteverket',
+  'bolagsverket',
   'invoice-inbox',
   'calendar',
   'document-extraction',

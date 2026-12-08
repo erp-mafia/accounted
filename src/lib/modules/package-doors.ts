@@ -180,6 +180,7 @@ export const EXTENSION_PACKAGES: Readonly<Record<string, SwitchablePackageId | n
   'cloud-backup': null,
   email: null,
   'mcp-server': null,
+  bolagsverket: null,
   skatteverket: null,
   tic: null,
 })
