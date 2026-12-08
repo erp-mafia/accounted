@@ -16,6 +16,7 @@
 import type { CellObject, WorkSheet } from 'xlsx'
 import { decodeFileContent } from '../shared/encoding'
 import { looksLikeMarkup, readWorkbookFromBuffer } from '../shared/workbook-reader'
+import { isPdf, pdfStatementToText } from './pdf-statement'
 
 /** File extensions the bank file upload treats as workbooks. */
 export const WORKBOOK_EXTENSIONS = ['.xls', '.xlsx'] as const
@@ -131,6 +132,10 @@ export async function decodeBankFile(
 ): Promise<{ content: string; workbook: boolean }> {
   if (isWorkbookFile(buffer, filename)) {
     return { content: await workbookToText(buffer, filename), workbook: true }
+  }
+  // A statement that only comes as PDF (Bokio Företagskonto): its table as text.
+  if (isPdf(buffer)) {
+    return { content: (await pdfStatementToText(buffer)) ?? '', workbook: false }
   }
   return { content: decodeFileContent(buffer), workbook: false }
 }
