@@ -1098,8 +1098,9 @@ export async function getReconciliationStatus(
   // its pointer or through transaction_voucher_links (bulk-booked
   // samlingsverifikat, residual bookings), is_transaction_booked()'s rule.
   // A reconnect twin's booked row is a row of this account here when its
-  // verifikat book it on this account and book no row of the account's own
-  // (bank_account_twin_rows): a booked row cannot move between cash accounts.
+  // verifikat book it on this account, book no row of the account's own, and
+  // no open row of the account may be its copy (bank_account_twin_rows): a
+  // booked row cannot move between cash accounts.
   const bankTotal = Number(facts.bank.total)
   const ignoredTotal = Number(facts.bank.ignored_total)
   const bankInflow = Number(facts.bank.inflow)
