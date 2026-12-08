@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { usePageState } from '@/lib/hooks/use-page-state'
+import { isAccountRange } from '@/lib/navigation/page-state'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -119,27 +120,27 @@ export default function GeneralLedgerView({ periodId, initialAccountFilter, dime
   // period, window, dimension or drill-down applies the drill-down's account
   // when there is one (into the fields too), else what the fields hold.
   const [applied, setApplied] = useState({ from: accountFrom, to: accountTo })
-  const [savedRange, setSavedRange, rangeReady] = usePageState(`ledger-range:${periodId}:${initialAccountFilter ?? ''}`, { from: initialAccountFilter ?? '', to: initialAccountFilter ?? '' })
+  const [savedRange, setSavedRange, rangeReady] = usePageState(`ledger-range:${periodId}:${initialAccountFilter ?? ''}`, { from: initialAccountFilter ?? '', to: initialAccountFilter ?? '' }, isAccountRange)
   // The saved range arrives once session storage is readable (after hydration): take it into
   // the fields and the applied filter, as for a scope change below.
   const [syncedRange, setSyncedRange] = useState<typeof savedRange | null>(null)
-  if (rangeReady && syncedRange !== savedRange) {
-    setSyncedRange(savedRange)
-    setAccountFrom(savedRange.from)
-    setAccountTo(savedRange.to)
-    setApplied(savedRange)
-  }
   const scope = `${reportQuery(periodId, dateRange, dimensionFilter)}|${initialAccountFilter ?? ''}`
   const [appliedScope, setAppliedScope] = useState(scope)
-  if (appliedScope !== scope) {
-    setAppliedScope(scope)
-    if (initialAccountFilter) {
-      setAccountFrom(initialAccountFilter)
-      setAccountTo(initialAccountFilter)
-      setApplied({ from: initialAccountFilter, to: initialAccountFilter })
-    } else {
-      setApplied({ from: accountFrom, to: accountTo })
-    }
+  const scopeChanged = appliedScope !== scope
+  const rangeArrived = rangeReady && syncedRange !== savedRange
+  // One range for the transition, into the fields and the applied filter alike: a drill-down's
+  // account on a new scope, else a newly read saved range (a new year has its own), else the fields.
+  if (scopeChanged || rangeArrived) {
+    const next = scopeChanged && initialAccountFilter
+      ? { from: initialAccountFilter, to: initialAccountFilter }
+      : rangeArrived
+        ? { from: savedRange.from, to: savedRange.to }
+        : { from: accountFrom, to: accountTo }
+    if (scopeChanged) setAppliedScope(scope)
+    if (rangeArrived) setSyncedRange(savedRange)
+    setAccountFrom(next.from)
+    setAccountTo(next.to)
+    setApplied(next)
   }
 
   // Only the request for the current parameters may land: the window changes

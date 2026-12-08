@@ -146,6 +146,23 @@ describe('generateGeneralLedger', () => {
     }
   })
 
+  it('lists every chart account in range with includeInactive, also when no account has a line or an IB', async () => {
+    mockResults = {
+      fiscal_periods: [{ data: { period_start: '2026-01-01', period_end: '2026-12-31', opening_balance_entry_id: null } }],
+      journal_entries: [{ data: [] }],
+      chart_of_accounts: [{ data: [
+        { account_number: '1510', account_name: 'Receivables' },
+        { account_number: '1930', account_name: 'Bank' },
+        { account_number: '3001', account_name: 'Sales' },
+      ] }],
+    }
+
+    const report = await generateGeneralLedger(supabase, 'company-1', 'period-1', '1000', '1999', { includeInactive: true })
+
+    expect(report.accounts.map(account => account.account_number)).toEqual(['1510', '1930'])
+    expect(report.accounts.every(account => account.lines.length === 0 && account.closing_balance === 0)).toBe(true)
+  })
+
   it('returns empty report when no entries in period', async () => {
     mockResults = {
       fiscal_periods: [

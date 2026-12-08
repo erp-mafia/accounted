@@ -161,7 +161,8 @@ export async function generateGeneralLedger(
     dimensions: dimensionFilter,
   }, options?.readLimits ?? LEDGER_READ_LIMITS)
 
-  if (rawLines.length === 0 && openingBalances.size === 0) {
+  // Inactive accounts asked for: the chart's accounts are listed even with nothing to show.
+  if (rawLines.length === 0 && openingBalances.size === 0 && !options?.includeInactive) {
     return {
       accounts: [],
       period: {
@@ -186,11 +187,14 @@ export async function generateGeneralLedger(
     accountNameMap.set(acc.account_number, acc.account_name)
   }
 
+  // Inactive accounts too: every chart account, as the overview lists them (the range applies below).
+  const accountLines = new Map<string, GeneralLedgerLine[]>()
+  if (options?.includeInactive) for (const acc of accounts) accountLines.set(acc.account_number, [])
+
   // Group lines by account. Lines before fromDate accumulate per account so
   // they can roll into the opening balance below; lines after toDate drop.
   const fromDate = options?.fromDate
   const toDate = options?.toDate
-  const accountLines = new Map<string, GeneralLedgerLine[]>()
   const preRangeMovements = new Map<string, number>()
 
   for (const line of rawLines) {
