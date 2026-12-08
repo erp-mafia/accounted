@@ -11,7 +11,7 @@
     "ledger -> payroll": 7,
     "ledger -> skatteverket": 5,
     "ledger -> transactions": 11,
-    "ledger -> vat": 20,
+    "ledger -> vat": 19,
     "ledger -> year-end": 11,
     "platform -> payroll": 1
   },

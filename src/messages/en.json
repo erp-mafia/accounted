@@ -10887,6 +10887,7 @@
     "currency_original_amount": "Original amount",
     "lines_title": "Entry lines",
     "history_title": "Correction history",
+    "history_unavailable": "The correction history could not be read. Correcting and reversing wait until it can.",
     "read_only_tooltip": "You have read-only access to this company",
     "toast_posted_title": "Journal entry posted",
     "toast_posted_description": "Journal entry {voucher} has been posted.",

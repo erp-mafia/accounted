@@ -20,91 +20,104 @@ export async function getJournalEntryChain(supabase: SupabaseClient, companyId: 
   if (error) throw dbError(error)
   if (!entry) return null
 
-  // Collect all related entry IDs by following FK links iteratively
-  const visited = new Set<string>([id])
-  const toVisit = new Set<string>()
+  // The related history (storno, rättelse): a failed lookup leaves the voucher readable with
+  // history_unavailable, never an empty chain that reads as "no history". What depends on the
+  // chain (correcting a voucher a later storno already undid) waits for a read that works.
+  const readHistory = async () => {
+    // Collect all related entry IDs by following FK links iteratively
+    const visited = new Set<string>([id])
+    const toVisit = new Set<string>()
 
-  // Seed with direct FK references from this entry
-  for (const fk of [entry.reverses_id, entry.reversed_by_id, entry.correction_of_id]) {
-    if (fk && !visited.has(fk)) toVisit.add(fk)
-  }
-
-  // Also find entries that reference this entry (reverse lookup)
-  const { data: referencing, error: referencingError } = await supabase
-    .from('journal_entries')
-    .select('id')
-    .eq('company_id', companyId)
-    .or(`reverses_id.eq.${id},reversed_by_id.eq.${id},correction_of_id.eq.${id}`)
-
-  if (referencingError) throw dbError(referencingError)
-
-  if (referencing) {
-    for (const r of referencing) {
-      if (!visited.has(r.id)) toVisit.add(r.id)
-    }
-  }
-
-  // Iteratively expand (bounded) to handle multi-level correction chains
-  const MAX_ITERATIONS = 10
-  for (let i = 0; i < MAX_ITERATIONS && toVisit.size > 0; i++) {
-    const batch = Array.from(toVisit)
-    toVisit.clear()
-    for (const bid of batch) visited.add(bid)
-
-    const { data: batchEntries, error: batchEntriesError } = await supabase
-      .from('journal_entries')
-      .select('id, reverses_id, reversed_by_id, correction_of_id')
-      .eq('company_id', companyId)
-      .in('id', batch)
-
-    if (batchEntriesError) throw dbError(batchEntriesError)
-    if (!batchEntries) continue
-
-    // Collect FK references from forward links
-    for (const e of batchEntries) {
-      for (const fk of [e.reverses_id, e.reversed_by_id, e.correction_of_id]) {
-        if (fk && !visited.has(fk)) toVisit.add(fk)
-      }
+    // Seed with direct FK references from this entry
+    for (const fk of [entry.reverses_id, entry.reversed_by_id, entry.correction_of_id]) {
+      if (fk && !visited.has(fk)) toVisit.add(fk)
     }
 
-    // Single reverse-lookup for the whole batch instead of one per entry
-    const batchOr = batch
-      .flatMap(bid => [
-        `reverses_id.eq.${bid}`,
-        `reversed_by_id.eq.${bid}`,
-        `correction_of_id.eq.${bid}`,
-      ])
-      .join(',')
-
-    const { data: refs, error: refsError } = await supabase
+    // Also find entries that reference this entry (reverse lookup)
+    const { data: referencing, error: referencingError } = await supabase
       .from('journal_entries')
       .select('id')
       .eq('company_id', companyId)
-      .or(batchOr)
+      .or(`reverses_id.eq.${id},reversed_by_id.eq.${id},correction_of_id.eq.${id}`)
 
-    if (refsError) throw dbError(refsError)
+    if (referencingError) throw dbError(referencingError)
 
-    if (refs) {
-      for (const r of refs) {
+    if (referencing) {
+      for (const r of referencing) {
         if (!visited.has(r.id)) toVisit.add(r.id)
       }
     }
+
+    // Iteratively expand (bounded) to handle multi-level correction chains
+    const MAX_ITERATIONS = 10
+    for (let i = 0; i < MAX_ITERATIONS && toVisit.size > 0; i++) {
+      const batch = Array.from(toVisit)
+      toVisit.clear()
+      for (const bid of batch) visited.add(bid)
+
+      const { data: batchEntries, error: batchEntriesError } = await supabase
+        .from('journal_entries')
+        .select('id, reverses_id, reversed_by_id, correction_of_id')
+        .eq('company_id', companyId)
+        .in('id', batch)
+
+      if (batchEntriesError) throw dbError(batchEntriesError)
+      if (!batchEntries) continue
+
+      // Collect FK references from forward links
+      for (const e of batchEntries) {
+        for (const fk of [e.reverses_id, e.reversed_by_id, e.correction_of_id]) {
+          if (fk && !visited.has(fk)) toVisit.add(fk)
+        }
+      }
+
+      // Single reverse-lookup for the whole batch instead of one per entry
+      const batchOr = batch
+        .flatMap(bid => [
+          `reverses_id.eq.${bid}`,
+          `reversed_by_id.eq.${bid}`,
+          `correction_of_id.eq.${bid}`,
+        ])
+        .join(',')
+
+      const { data: refs, error: refsError } = await supabase
+        .from('journal_entries')
+        .select('id')
+        .eq('company_id', companyId)
+        .or(batchOr)
+
+      if (refsError) throw dbError(refsError)
+
+      if (refs) {
+        for (const r of refs) {
+          if (!visited.has(r.id)) toVisit.add(r.id)
+        }
+      }
+    }
+
+    // Fetch all chain entries (excluding the main entry itself) with lines
+    const chainIds = Array.from(visited).filter((cid) => cid !== id)
+    let chain: Array<typeof entry> = []
+
+    if (chainIds.length > 0) {
+      const { data: chainEntries, error: chainEntriesError } = await supabase
+        .from('journal_entries')
+        .select('*, lines:journal_entry_lines(*)')
+        .eq('company_id', companyId)
+        .in('id', chainIds)
+        .order('created_at', { ascending: true })
+
+      if (chainEntriesError) throw dbError(chainEntriesError)
+      chain = chainEntries || []
+    }
+    return chain
   }
-
-  // Fetch all chain entries (excluding the main entry itself) with lines
-  const chainIds = Array.from(visited).filter((cid) => cid !== id)
-  let chain: typeof entry[] = []
-
-  if (chainIds.length > 0) {
-    const { data: chainEntries, error: chainEntriesError } = await supabase
-      .from('journal_entries')
-      .select('*, lines:journal_entry_lines(*)')
-      .eq('company_id', companyId)
-      .in('id', chainIds)
-      .order('created_at', { ascending: true })
-
-    if (chainEntriesError) throw dbError(chainEntriesError)
-    chain = chainEntries || []
+  let chain: Array<typeof entry> = []
+  let historyUnavailable = false
+  try {
+    chain = await readHistory()
+  } catch {
+    historyUnavailable = true
   }
 
   // Check if entry is the last in its voucher series (enables delete button in UI)
@@ -121,8 +134,8 @@ export async function getJournalEntryChain(supabase: SupabaseClient, companyId: 
       .limit(1)
       .single()
 
-    if (maxResultError) throw dbError(maxResultError)
-    isLastInSeries = maxResult?.voucher_number === entry.voucher_number
+    // Unknown: the voucher stays readable, only "Radera verifikat" is not offered.
+    isLastInSeries = !maxResultError && maxResult?.voucher_number === entry.voucher_number
   }
 
   // Where the page would offer "Radera verifikat", whether the database
@@ -150,7 +163,7 @@ export async function getJournalEntryChain(supabase: SupabaseClient, companyId: 
   }
 
   return {
-    entry, chain, is_last_in_series: isLastInSeries, delete_block: deleteBlock,
+    entry, chain, history_unavailable: historyUnavailable, is_last_in_series: isLastInSeries, delete_block: deleteBlock,
     k3_transition_voucher: k3TransitionVoucher,
   }
 }

@@ -1,21 +1,22 @@
 import 'server-only'
 
-import { z } from 'zod'
+import { isUuid } from '@/lib/invariants/uuid'
 import { getDashboardAuthContext, getDashboardCompanyId } from '../../request-context'
 import { getJournalEntryDetail } from '@/lib/bookkeeping/journal-entry-detail'
+import { filedVatPeriodsOfDates } from '@/lib/vat/filed-period-for-date'
 import { createLogger } from '@/lib/logger'
 
 const log = createLogger('bookkeeping.journal_entry.initial')
 
 /** Start alongside the dashboard layout, before client JavaScript is loaded. */
 export async function getInitialJournalEntryDetail(id: string) {
-  if (!z.uuid().safeParse(id).success) return undefined
+  if (!isUuid(id)) return undefined
   try {
     const [{ supabase, user }, companyId] = await Promise.all([
       getDashboardAuthContext(), getDashboardCompanyId(),
     ])
     if (!user || !companyId) return undefined
-    const data = await getJournalEntryDetail({ supabase, companyId, userId: user.id, log }, id)
+    const data = await getJournalEntryDetail({ supabase, companyId, userId: user.id, log }, id, { filedVatPeriodsOfDates })
     return data ? { companyId, data } : undefined
   } catch (error) {
     // Preserve the client error/retry path if the initial read is unavailable.

@@ -39,6 +39,8 @@ export type JournalEntryDetailRead = {
   period?: Awaited<ReturnType<typeof import('@/lib/core/bookkeeping/period-service').resolvePeriodStatusForDate>> & {filed_vat:import('@/lib/vat/filed-period-for-date').FiledVatPeriod | null} | null
   entry: JournalEntry
   chain: JournalEntry[]
+  /** The storno/rättelse history could not be read: `chain` is empty for that reason, not because there is none. */
+  history_unavailable?: boolean
   is_last_in_series: boolean
   k3_transition_voucher?: boolean
   references: UnderlagReference[] | null

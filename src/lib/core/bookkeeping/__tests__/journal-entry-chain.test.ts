@@ -21,17 +21,21 @@ it('reads the complete company-scoped correction chain', async () => {
   expect(await read()).toMatchObject({ entry, chain: [parent] })
   expect(db.findCalls('journal_entries', 'eq').filter(args => args[0] === 'company_id')).toHaveLength(5)
 })
+it('propagates a database error reading the voucher itself', async () => {
+  db.enqueueMany([outage])
+  await expect(read()).rejects.toMatchObject({ code: 'XX000' })
+})
 it.each([
-  ['entry lookup', []],
   ['initial reverse lookup', [data(entry)]],
   ['forward traversal', [data(entry), data([])]],
   ['reverse traversal', [data(entry), data([]), data([parent])]],
   ['final chain read', [data(entry), data([]), data([parent]), data([])]],
-])('propagates a database error during %s without returning partial history', async (_phase, preceding) => {
+])('keeps the voucher readable and says its history is unavailable after a failed %s', async (_phase, preceding) => {
   db.enqueueMany([...preceding, outage])
-  await expect(read()).rejects.toMatchObject({ code: 'XX000' })
+  // Never a partial history, and never an empty chain that reads as "no history".
+  expect(await read()).toMatchObject({ entry, chain: [], history_unavailable: true })
 })
-it('does not silently guess the last-in-series status after a failed series read', async () => {
+it('keeps a posted voucher readable without offering delete after a failed series read', async () => {
   db.enqueueMany([data({ id: 'entry', status: 'posted' }), data([]), outage])
-  await expect(read()).rejects.toMatchObject({ code: 'XX000' })
+  expect(await read()).toMatchObject({ entry: { id: 'entry' }, history_unavailable: false, is_last_in_series: false, delete_block: null })
 })

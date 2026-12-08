@@ -38,11 +38,17 @@ describe('journal entry detail read', () => {
     expect(reads.chain).not.toHaveBeenCalled()
   })
 
-  it('rejects malformed entry identifiers before database reads', async () => {
+  it('answers a malformed entry identifier as not found before database reads', async () => {
     const response = await get('invalid')
-    expect(response.status).toBe(400)
-    expect((await response.json()).error).toMatchObject({ code: 'VALIDATION_ERROR', message: expect.any(String), message_en: expect.any(String) })
+    expect(response.status).toBe(404)
+    expect((await response.json()).error).toMatchObject({ code: 'JOURNAL_ENTRY_NOT_FOUND', message: expect.any(String), message_en: expect.any(String) })
     expect(reads.chain).not.toHaveBeenCalled()
+  })
+
+  it('accepts a uuid-shaped id outside the RFC versions (md5(...)::uuid seed rows)', async () => {
+    const response = await get('0cc175b9-c0f1-b6a8-31c3-99e269772661')
+    expect(response.status).not.toBe(400)
+    expect(reads.chain).toHaveBeenCalled()
   })
 
   it('returns 404 before reading metadata for a foreign or missing entry', async () => {

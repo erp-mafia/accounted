@@ -10887,6 +10887,7 @@
     "currency_original_amount": "Ursprungsbelopp",
     "lines_title": "Kontorader",
     "history_title": "Ändringshistorik",
+    "history_unavailable": "Ändringshistoriken kunde inte läsas. Rätta och återför väntar tills den kan läsas.",
     "read_only_tooltip": "Du har endast läsbehörighet i detta företag",
     "toast_posted_title": "Verifikat bokfört",
     "toast_posted_description": "Verifikat {voucher} har bokförts.",
