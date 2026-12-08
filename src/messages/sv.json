@@ -16496,10 +16496,126 @@
       "save_failed": "Förslaget kunde inte sparas"
     },
     "notes": {
-      "lead": "Noterna skapas från bokföringen och ser ut så här i årsredovisningen. Svara på frågorna; resten är klart."
+      "lead": "Noterna skapas från bokföringen och ser ut så här i årsredovisningen. Svara på frågorna; resten är klart.",
+      "questions_left": "{count, plural, one {En fråga att svara på.} other {# frågor att svara på.}} Ett nej skrivs ut som ”Inga.” i noten.",
+      "note_number": "Not {n}",
+      "source": {
+        "answer": "Ditt svar",
+        "register": "Från Avtal och åtaganden",
+        "payroll": "Från Löner",
+        "own_figure": "Ditt antal",
+        "asset_register": "Från anläggningsregistret",
+        "framework": "Från regelverket",
+        "own_text": "Egen text"
+      },
+      "prints_none": "Skrivs ut som ”Inga.”",
+      "write_text": "Skriv vad som ska stå i noten.",
+      "register_hint": "Lämnar du fältet tomt skrivs texten från Avtal och åtaganden ut. Det du skriver här går före.",
+      "register_no": "Avtal och åtaganden anger något här, och det skrivs ut i noten. Stämmer det inte, ändra det där.",
+      "register_open": "Öppna Avtal och åtaganden",
+      "securities_pledged": {
+        "question": "Har bolaget ställt säkerheter?",
+        "help": "Till exempel företagsinteckningar eller pantsatta tillgångar för ett lån.",
+        "placeholder": "Till exempel: Företagsinteckningar 200 000 kr"
+      },
+      "contingent_liabilities": {
+        "question": "Har bolaget eventualförpliktelser?",
+        "help": "Till exempel borgen för någon annans lån, eller en tvist som kan kosta pengar.",
+        "placeholder": "Till exempel: Borgen för dotterbolagets lån 150 000 kr"
+      },
+      "long_term_debt": {
+        "question": "Har bolaget skulder som förfaller senare än fem år efter balansdagen?",
+        "help": "Till exempel ett banklån med lång löptid.",
+        "amount_label": "Belopp som förfaller efter fem år, kr",
+        "needs_amount": "Skriv beloppet som förfaller efter fem år.",
+        "invalid": "Skriv beloppet i kronor, till exempel 250 000."
+      },
+      "parent_company": {
+        "question": "Ingår bolaget i en koncern med ett moderföretag?",
+        "help": "Då anges moderföretaget i en egen not.",
+        "name": "Moderföretagets namn",
+        "org_number": "Organisationsnummer",
+        "city": "Säte",
+        "needs_name": "Skriv moderföretagets namn.",
+        "register_hint": "Lämnar du namnet tomt skrivs {name} ut, från Avtal och åtaganden.",
+        "org_invalid": "Organisationsnumret ser inte rätt ut. Svenskt: NNNNNN-NNNN. Utländskt: registreringsnumret som det står i hemlandets register."
+      },
+      "average_employees": {
+        "question": "Eget antal anställda",
+        "help": "Lämna tomt för att räkna från Löner. Ägare som tar ut lön räknas som anställd.",
+        "placeholder": "Från Löner",
+        "invalid": "Skriv ett heltal, till exempel 2."
+      },
+      "more": "Fler upplysningar",
+      "more_help": "Blir en egen not bara om svaret är ja.",
+      "own_text": {
+        "edit": "Ändra texten",
+        "done": "Klar",
+        "reset": "Återställ genererad text",
+        "cancel": "Avbryt",
+        "finish_first": "Spara eller avbryt texten du ändrar innan du godkänner.",
+        "paragraphs_after": "Styckena från frågorna enligt K3 skrivs ut efter texten och ändras i frågorna längre ned."
+      },
+      "saving": "Sparar…",
+      "not_saved": "Något är inte sparat. Rätta det markerade fältet.",
+      "not_saved_retry": "Något är inte sparat. Klicka utanför fältet för att försöka igen.",
+      "k3_unsaved": "Spara svaren på frågorna enligt K3 innan du godkänner.",
+      "save_failed": "Det gick inte att spara."
     },
     "directors_report": {
-      "lead": "Det enda steget där du skriver själv. Texten blir offentlig hos Bolagsverket, så skriv kort och sakligt."
+      "lead": "Det enda steget där du skriver själv. Texten blir offentlig hos Bolagsverket, så skriv kort och sakligt.",
+      "musts": {
+        "office": "Säte",
+        "office_done": "Skrivs ut åt dig: {office}.",
+        "office_todo": "Saknas: se steg 1, Företaget.",
+        "description": "Vad bolaget gör",
+        "description_todo": "Skriv en eller två meningar.",
+        "events": "Viktiga händelser",
+        "events_todo": "Eller skriv att inga har inträffat.",
+        "done": "Klart."
+      },
+      "business": "Verksamheten",
+      "description_label": "Vad gör bolaget?",
+      "description_hint": "Exempel: bransch, kunder, var ni finns",
+      "events_label": "Väsentliga händelser under räkenskapsåret",
+      "events_hint": "Klicka på ett förslag eller skriv fritt",
+      "events_placeholder": "Till exempel nya kunder, anställda, flytt eller större investeringar.",
+      "suggestions": {
+        "none": "Inga väsentliga händelser",
+        "hire": "Nyanställning",
+        "investment": "Större investering",
+        "customer": "Ny stor kund"
+      },
+      "text_missing": "Skriv något här innan du godkänner steget.",
+      "control_balance": "Förvaltningsberättelsen anger att en kontrollbalansräkning har upprättats under året.",
+      "public": "Förvaltningsberättelsen blir offentlig: vem som helst kan beställa den från Bolagsverket.",
+      "overview": {
+        "title": "Flerårsöversikt",
+        "in_thousands": "Visa i tkr",
+        "unit_kronor": "Kronor",
+        "unit_thousands": "Tusental kronor",
+        "revenue": "Nettoomsättning",
+        "result": "Resultat efter finansiella poster",
+        "solidity": "Soliditet (%)",
+        "empty": "Inga år att visa ännu.",
+        "note": "Räknas ut från bokföringen."
+      },
+      "equity": {
+        "title": "Förändring av eget kapital",
+        "total": "Totalt",
+        "separate": "Skrivs ut som en egen räkning med båda åren, inte i förvaltningsberättelsen."
+      },
+      "disposition": {
+        "title": "Resultatdisposition",
+        "change": "Ändra i steg 5"
+      },
+      "k3": {
+        "title": "Upplysningar enligt K3",
+        "change": "Ändra i steg 6",
+        "open": "{count, plural, one {# fråga enligt K3 till förvaltningsberättelsen är obesvarad. Den besvaras i steg 6.} other {# frågor enligt K3 till förvaltningsberättelsen är obesvarade. De besvaras i steg 6.}}"
+      },
+      "saving": "Sparar…",
+      "not_saved": "Texten är inte sparad. Klicka utanför fältet för att försöka igen."
     },
     "signatures": {
       "lead": "Styrelsen skriver under med BankID. Den som skriver under ska vara ordinarie ledamot eller VD."

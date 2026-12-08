@@ -16496,10 +16496,126 @@
       "save_failed": "The proposal could not be saved"
     },
     "notes": {
-      "lead": "The notes are made from the books and look like this in the annual report. Answer the questions; the rest is done."
+      "lead": "The notes are made from the books and look like this in the annual report. Answer the questions; the rest is done.",
+      "questions_left": "{count, plural, one {One question to answer.} other {# questions to answer.}} A no prints as “Inga.” in the note.",
+      "note_number": "Note {n}",
+      "source": {
+        "answer": "Your answer",
+        "register": "From Agreements and commitments",
+        "payroll": "From Payroll",
+        "own_figure": "Your number",
+        "asset_register": "From the asset register",
+        "framework": "From the framework",
+        "own_text": "Your own text"
+      },
+      "prints_none": "Prints as “Inga.” (none)",
+      "write_text": "Write what the note should say.",
+      "register_hint": "Leave the field empty and the text from Agreements and commitments is printed. What you write here comes first.",
+      "register_no": "Agreements and commitments lists something here, and it is printed in the note. If it is wrong, change it there.",
+      "register_open": "Open Agreements and commitments",
+      "securities_pledged": {
+        "question": "Has the company pledged any security?",
+        "help": "For example floating charges or assets pledged for a loan.",
+        "placeholder": "For example: Företagsinteckningar 200 000 kr"
+      },
+      "contingent_liabilities": {
+        "question": "Does the company have contingent liabilities?",
+        "help": "For example a guarantee for someone else's loan, or a dispute that may cost money.",
+        "placeholder": "For example: Borgen för dotterbolagets lån 150 000 kr"
+      },
+      "long_term_debt": {
+        "question": "Does the company have debts falling due more than five years after the balance sheet date?",
+        "help": "For example a bank loan with a long term.",
+        "amount_label": "Amount falling due after five years, SEK",
+        "needs_amount": "Enter the amount falling due after five years.",
+        "invalid": "Enter the amount in kronor, for example 250 000."
+      },
+      "parent_company": {
+        "question": "Is the company part of a group with a parent company?",
+        "help": "Then the parent company is named in a note of its own.",
+        "name": "Parent company name",
+        "org_number": "Registration number",
+        "city": "Registered office",
+        "needs_name": "Enter the parent company's name.",
+        "register_hint": "Leave the name empty and {name} is printed, from Agreements and commitments.",
+        "org_invalid": "The registration number does not look right. Swedish: NNNNNN-NNNN. Foreign: the number as it appears in the home country's register."
+      },
+      "average_employees": {
+        "question": "Your own number of employees",
+        "help": "Leave empty to count from Payroll. An owner who takes a salary counts as an employee.",
+        "placeholder": "From Payroll",
+        "invalid": "Enter a whole number, for example 2."
+      },
+      "more": "More disclosures",
+      "more_help": "Becomes a note of its own only if the answer is yes.",
+      "own_text": {
+        "edit": "Edit the text",
+        "done": "Done",
+        "reset": "Restore the generated text",
+        "cancel": "Cancel",
+        "finish_first": "Save or cancel the text you are editing before you approve.",
+        "paragraphs_after": "The paragraphs from the K3 questions print after the text and are changed in the questions further down."
+      },
+      "saving": "Saving…",
+      "not_saved": "Something is not saved. Correct the marked field.",
+      "not_saved_retry": "Something is not saved. Click outside the field to try again.",
+      "k3_unsaved": "Save the answers to the K3 questions before you approve.",
+      "save_failed": "Could not save."
     },
     "directors_report": {
-      "lead": "The one step where you write yourself. The text is public at Bolagsverket, so keep it short and factual."
+      "lead": "The one step where you write yourself. The text is public at Bolagsverket, so keep it short and factual.",
+      "musts": {
+        "office": "Registered office",
+        "office_done": "Printed for you: {office}.",
+        "office_todo": "Missing: see step 1, Company.",
+        "description": "What the company does",
+        "description_todo": "Write one or two sentences.",
+        "events": "Significant events",
+        "events_todo": "Or write that none have occurred.",
+        "done": "Done."
+      },
+      "business": "The business",
+      "description_label": "What does the company do?",
+      "description_hint": "For example: industry, customers, where you operate",
+      "events_label": "Significant events during the financial year",
+      "events_hint": "Click a suggestion or write freely",
+      "events_placeholder": "For example new customers, employees, a move or larger investments.",
+      "suggestions": {
+        "none": "No significant events",
+        "hire": "New hire",
+        "investment": "Larger investment",
+        "customer": "New large customer"
+      },
+      "text_missing": "Write something here before you approve the step.",
+      "control_balance": "The directors' report states that a control balance sheet was prepared during the year.",
+      "public": "The directors' report becomes public: anyone can order it from Bolagsverket.",
+      "overview": {
+        "title": "Multi-year overview",
+        "in_thousands": "Show in SEK thousands",
+        "unit_kronor": "SEK",
+        "unit_thousands": "SEK thousands",
+        "revenue": "Net revenue",
+        "result": "Result after financial items",
+        "solidity": "Equity ratio (%)",
+        "empty": "No years to show yet.",
+        "note": "Calculated from the books."
+      },
+      "equity": {
+        "title": "Changes in equity",
+        "total": "Total",
+        "separate": "Printed as a statement of its own with both years, not in the directors' report."
+      },
+      "disposition": {
+        "title": "Appropriation of profit",
+        "change": "Change in step 5"
+      },
+      "k3": {
+        "title": "K3 disclosures",
+        "change": "Change in step 6",
+        "open": "{count, plural, one {# K3 question for the directors’ report is unanswered. It is answered in step 6.} other {# K3 questions for the directors’ report are unanswered. They are answered in step 6.}}"
+      },
+      "saving": "Saving…",
+      "not_saved": "The text is not saved. Click outside the field to try again."
     },
     "signatures": {
       "lead": "The board signs with BankID. Whoever signs must be an ordinary board member or the managing director."
