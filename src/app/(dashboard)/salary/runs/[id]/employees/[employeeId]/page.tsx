@@ -17,6 +17,7 @@ import { HelpPopover } from '@/components/ui/help-popover'
 import { TH_CLASS, TD_CLASS, HOVER_REVEAL_CLASS } from '@/components/ui/dry-table'
 import { SalaryCalendar } from '@/components/salary/SalaryCalendar'
 import { AbsenceRequestsPanel } from '@/components/salary/AbsenceRequestsPanel'
+import { WorkedHoursReportsPanel } from '@/components/salary/WorkedHoursReportsPanel'
 import { HourlyTotalHours } from '@/components/salary/HourlyTotalHours'
 import { SalaryOverridePanel } from '@/components/salary/SalaryOverridePanel'
 import { AddPayslipLineDialog } from '@/components/salary/AddPayslipLineDialog'
@@ -437,6 +438,15 @@ export default function SalaryRunEmployeeDetailPage({
           for a decision: approving registers the days in the calendar below.
           Renders nothing while nothing waits. */}
       <AbsenceRequestsPanel
+        employeeId={employee.id}
+        canWrite={!readOnly}
+        onDecided={() => {
+          setCalendarKey((key) => key + 1)
+          void load()
+        }}
+      />
+      {/* Hours this employee reported through their own login, likewise. */}
+      <WorkedHoursReportsPanel
         employeeId={employee.id}
         canWrite={!readOnly}
         onDecided={() => {

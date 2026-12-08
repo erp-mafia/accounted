@@ -9139,6 +9139,50 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     message_sv: 'Perioden innehåller inga vardagar.',
     message_en: 'The period has no weekdays.',
   },
+  // Hours an employee reports through their own login
+  // (lib/salary/worked-hours-reports.ts).
+  EMPLOYEE_WORKED_HOURS_CLOSED: {
+    httpStatus: 409,
+    message_sv: 'Din arbetsgivare tar inte emot arbetad tid här just nu.',
+    message_en: 'Your employer does not take worked hours here right now.',
+  },
+  EMPLOYEE_WORKED_HOURS_REPORT_NOT_FOUND: {
+    httpStatus: 404,
+    message_sv: 'Tidrapporten finns inte.',
+    message_en: 'Time report not found.',
+  },
+  EMPLOYEE_WORKED_HOURS_REPORT_DUPLICATE: {
+    httpStatus: 409,
+    message_sv: 'Du har redan rapporterat tid för den dagen och den väntar på godkännande. Återkalla den först om du vill ändra den.',
+    message_en: 'You have already reported time for that day and it is waiting for approval. Withdraw it first if you want to change it.',
+  },
+  EMPLOYEE_WORKED_HOURS_REPORT_IN_PROGRESS: {
+    httpStatus: 409,
+    message_sv: 'Tidrapporten godkänns just nu. Försök igen om en stund.',
+    message_en: 'The time report is being approved right now. Try again shortly.',
+  },
+  EMPLOYEE_WORKED_HOURS_REPORT_DECIDED: {
+    httpStatus: 409,
+    message_sv: 'Tidrapporten är redan hanterad.',
+    message_en: 'The time report has already been handled.',
+  },
+  EMPLOYEE_WORKED_HOURS_REPORT_DAY_REGISTERED: {
+    httpStatus: 409,
+    message_sv: 'Dagen från tidrapporten finns redan i kalendern, så den kan inte avslås. Godkänn den igen när datumet går att skriva.',
+    message_en: 'The day from the time report is already in the calendar, so it cannot be rejected. Approve it again once the date can be written.',
+  },
+  EMPLOYEE_WORKED_HOURS_REPORT_DAY_KEPT: {
+    httpStatus: 409,
+    message_sv:
+      'Dagen finns redan i kalendern med andra timmar än i tidrapporten och gick inte att skriva om. Den befintliga dagen behölls. Godkänn tidrapporten igen när datumet går att skriva.',
+    message_en:
+      'The day is already in the calendar with other hours than the time report and could not be rewritten. The existing day was kept. Approve the time report again once the date can be written.',
+  },
+  EMPLOYEE_WORKED_HOURS_REPORT_OVER_24: {
+    httpStatus: 409,
+    message_sv: 'Arbetad tid och frånvaro blir tillsammans mer än 24 timmar den dagen. Ändra frånvaron i kalendern först.',
+    message_en: 'Worked hours and absence together come to more than 24 hours that day. Change the absence in the calendar first.',
+  },
   EMPLOYEE_DUPLICATE_PERSONNUMMER: {
     httpStatus: 409,
     message_sv: 'En anställd med samma personnummer finns redan.',

@@ -9,6 +9,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { LoadError } from '@/components/ui/empty-state'
+import { SegmentedControl } from '@/components/ui/segmented-control'
 import {
   StandaloneHeading,
   StandaloneMessage,
@@ -21,8 +22,10 @@ import { ABSENCE_TYPES, type AbsenceType } from '@/lib/salary/absence-types'
 import { signOutAndNavigate } from '@/lib/auth/session-client'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { todayIsoStockholm } from '@/lib/dates/iso'
-import { cn, formatDate } from '@/lib/utils'
+import { formatDate } from '@/lib/utils'
 import { parseDecimalInput } from '@/lib/money'
+import { EmployeeWorkedHoursSection } from './employee-worked-hours-section'
+import { OwnReportsList, type OwnReport } from './own-reports-list'
 
 interface Employment {
   id: string
@@ -30,21 +33,17 @@ interface Employment {
   employee_name: string
 }
 
-interface AbsenceReport {
-  id: string
+interface AbsenceReport extends OwnReport {
   date_from: string
   date_to: string
   absence_type: string
   hours_per_day: number | null
   note: string | null
-  /** approving: the employer is approving it right now; shown as waiting. */
-  status: 'pending' | 'approving' | 'approved' | 'rejected' | 'withdrawn'
-  decision_note: string | null
 }
 
 /**
- * The employee's own absence page: report absence to the employer and see
- * what was reported and decided. Reads and writes only through
+ * The employee's own page: report absence or worked hours to the employer
+ * and see what was reported and decided. Reads and writes only through
  * /api/account/employments, which answers for the signed-in person alone.
  */
 export function EmployeeAbsenceClient() {
@@ -65,6 +64,7 @@ export function EmployeeAbsenceClient() {
   const [submitting, setSubmitting] = useState(false)
   const [formMessage, setFormMessage] = useState<{ text: string; sent: boolean } | null>(null)
   const [withdrawingId, setWithdrawingId] = useState<string | null>(null)
+  const [mode, setMode] = useState<'absence' | 'worked'>('absence')
 
   const loadEmployments = useCallback(async () => {
     setLoadFailed(false)
@@ -186,19 +186,6 @@ export function EmployeeAbsenceClient() {
 
   const selected = employments.find((e) => e.id === selectedId) ?? employments[0]
 
-  const statusText = (report: AbsenceReport) => {
-    switch (report.status) {
-      case 'approved':
-        return t('status_approved')
-      case 'rejected':
-        return t('status_rejected')
-      case 'withdrawn':
-        return t('status_withdrawn')
-      default:
-        return t('status_pending')
-    }
-  }
-
   return (
     <StandalonePage width="form">
       <StandaloneHeading
@@ -224,123 +211,109 @@ export function EmployeeAbsenceClient() {
         </div>
       )}
 
-      <form className="mt-5 flex flex-col gap-4" onSubmit={(event) => void submit(event)}>
-        <div className="space-y-1.5">
-          <Label htmlFor="absence-type">{t('form_type')}</Label>
-          <Select value={absenceType} onValueChange={(value) => setAbsenceType(value as AbsenceType)}>
-            <SelectTrigger id="absence-type">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {ABSENCE_TYPES.map((type) => (
-                <SelectItem key={type} value={type}>
-                  {typeLabel(type)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-1.5">
-            <Label htmlFor="date-from">{t('form_from')}</Label>
-            <Input
-              id="date-from"
-              type="date"
-              value={dateFrom}
-              onChange={(e) => {
-                setDateFrom(e.target.value)
-                if (e.target.value && dateTo < e.target.value) setDateTo(e.target.value)
-              }}
-              className="tabular-nums"
-              required
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="date-to">{t('form_to')}</Label>
-            <Input
-              id="date-to"
-              type="date"
-              value={dateTo}
-              onChange={(e) => setDateTo(e.target.value)}
-              className="tabular-nums"
-              required
-            />
-          </div>
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="hours">{t('form_hours')}</Label>
-          <Input
-            id="hours"
-            inputMode="decimal"
-            value={hours}
-            onChange={(e) => setHours(e.target.value)}
-            placeholder={t('form_hours_placeholder')}
-            className="max-w-40 tabular-nums"
-          />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="note">{t('form_note')}</Label>
-          <Textarea id="note" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} rows={2} />
-        </div>
-        {formMessage && (
-          <p role={formMessage.sent ? 'status' : 'alert'} className="text-sm text-foreground">
-            {formMessage.text}
-          </p>
-        )}
-        <Button type="submit" size="lg" loading={submitting}>
-          {t('form_submit')}
-        </Button>
-      </form>
+      <SegmentedControl
+        className="mt-5"
+        value={mode}
+        onChange={setMode}
+        aria-label={t('mode_label')}
+        options={[
+          { value: 'absence', label: t('mode_absence') },
+          { value: 'worked', label: t('mode_worked') },
+        ]}
+      />
 
-      <section className="mt-8">
-        <h2 className="border-b-hairline pb-2 text-xs font-medium text-muted-foreground">{t('list_title')}</h2>
-        {reports === null ? (
-          <LateReveal>
-            <Skeleton className="mt-3 h-9 w-full" />
-          </LateReveal>
-        ) : reports.length === 0 ? (
-          <p className="py-3 text-sm text-muted-foreground">{t('list_empty')}</p>
-        ) : (
-          <ul className="stagger-enter">
-            {reports.map((report) => (
-              <li key={report.id} className="flex min-h-11 items-center gap-3 border-b-hairline py-2 text-sm">
-                <div className="min-w-0 flex-1">
-                  <p className="truncate">
-                    {typeLabel(report.absence_type)}
-                    <span className="date-figures text-muted-foreground">
-                      {' · '}
-                      {report.date_from === report.date_to
-                        ? formatDate(report.date_from)
-                        : t('range', { from: formatDate(report.date_from), to: formatDate(report.date_to) })}
-                    </span>
-                  </p>
-                  {report.decision_note && (
-                    <p className="truncate text-xs text-muted-foreground">{report.decision_note}</p>
-                  )}
-                </div>
-                <span
-                  className={cn(
-                    'whitespace-nowrap text-muted-foreground',
-                    (report.status === 'pending' || report.status === 'approving') && 'text-foreground',
-                  )}
-                >
-                  {statusText(report)}
+      {mode === 'worked' ? (
+        <EmployeeWorkedHoursSection key={selected.id} employmentId={selected.id} />
+      ) : (
+        <>
+          <form className="mt-5 flex flex-col gap-4" onSubmit={(event) => void submit(event)}>
+            <div className="space-y-1.5">
+              <Label htmlFor="absence-type">{t('form_type')}</Label>
+              <Select value={absenceType} onValueChange={(value) => setAbsenceType(value as AbsenceType)}>
+                <SelectTrigger id="absence-type">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {ABSENCE_TYPES.map((type) => (
+                    <SelectItem key={type} value={type}>
+                      {typeLabel(type)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="date-from">{t('form_from')}</Label>
+                <Input
+                  id="date-from"
+                  type="date"
+                  value={dateFrom}
+                  onChange={(e) => {
+                    setDateFrom(e.target.value)
+                    if (e.target.value && dateTo < e.target.value) setDateTo(e.target.value)
+                  }}
+                  className="tabular-nums"
+                  required
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="date-to">{t('form_to')}</Label>
+                <Input
+                  id="date-to"
+                  type="date"
+                  value={dateTo}
+                  onChange={(e) => setDateTo(e.target.value)}
+                  className="tabular-nums"
+                  required
+                />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="hours">{t('form_hours')}</Label>
+              <Input
+                id="hours"
+                inputMode="decimal"
+                value={hours}
+                onChange={(e) => setHours(e.target.value)}
+                placeholder={t('form_hours_placeholder')}
+                className="max-w-40 tabular-nums"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="note">{t('form_note')}</Label>
+              <Textarea id="note" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} rows={2} />
+            </div>
+            {formMessage && (
+              <p role={formMessage.sent ? 'status' : 'alert'} className="text-sm text-foreground">
+                {formMessage.text}
+              </p>
+            )}
+            <Button type="submit" size="lg" loading={submitting}>
+              {t('form_submit')}
+            </Button>
+          </form>
+
+          <OwnReportsList
+            title={t('list_title')}
+            empty={t('list_empty')}
+            reports={reports}
+            withdrawingId={withdrawingId}
+            onWithdraw={(report) => void withdraw(report)}
+            summary={(report) => (
+              <>
+                {typeLabel(report.absence_type)}
+                <span className="date-figures text-muted-foreground">
+                  {' · '}
+                  {report.date_from === report.date_to
+                    ? formatDate(report.date_from)
+                    : t('range', { from: formatDate(report.date_from), to: formatDate(report.date_to) })}
                 </span>
-                {report.status === 'pending' && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    loading={withdrawingId === report.id}
-                    onClick={() => void withdraw(report)}
-                  >
-                    {t('withdraw')}
-                  </Button>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+              </>
+            )}
+          />
+        </>
+      )}
 
       <StandaloneSmall>
         {t('only_own')} {signOutLink}

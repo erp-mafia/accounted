@@ -4,16 +4,12 @@ import { createServiceClient } from '@/lib/supabase/server'
 import { validateBody } from '@/lib/api/validate'
 import { DecideEmployeeAbsenceRequestSchema } from '@/lib/api/schemas'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
-import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { decideAbsenceRequest } from '@/lib/salary/absence-requests'
-import { registerRefusalMessageSv } from '@/lib/salary/register-locks'
+import { reportDecisionErrorResponse } from '@/lib/salary/report-decision-response'
 
 type Params = { params: Promise<{ id: string }> }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-
-/** The register refusals whose details name runs and dates, not database text. */
-const REGISTER_REFUSALS = new Set(['SALARY_REGISTER_DATES_LOCKED_BY_RUN', 'SALARY_REGISTER_LATE_DAY_REFUSED'])
 
 /**
  * POST /api/salary/absence-requests/[id]/decision { decision, note? }:
@@ -52,18 +48,7 @@ export const POST = withRouteContext<Params>(
       userId: user.id,
       note: validation.data.note,
     })
-    if (!result.ok) {
-      if (REGISTER_REFUSALS.has(result.code) && result.details) {
-        const messageSv = registerRefusalMessageSv(result.code, result.details, 'dashboard')
-        const messageEn = getErrorEntry(result.code)?.message_en
-        return errorResponseFromCode(result.code, log, {
-          requestId,
-          details: result.details,
-          ...(messageSv && messageEn ? { messageSv, messageEn } : {}),
-        })
-      }
-      return errorResponseFromCode(result.code, log, { requestId })
-    }
+    if (!result.ok) return reportDecisionErrorResponse(result, log, requestId)
     return NextResponse.json({ data: result.data })
   },
   { requireWrite: true },

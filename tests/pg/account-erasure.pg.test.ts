@@ -237,6 +237,8 @@ const RETAINED = new Set([
   // tombstone cannot sign in, so the link reaches nothing.
   'employee_absence_requests.decided_by',
   'employee_absence_requests.requested_by',
+  'employee_worked_hours_reports.decided_by',
+  'employee_worked_hours_reports.requested_by',
   'employee_logins.invited_by',
   'employee_logins.revoked_by',
   'employee_logins.user_id',
