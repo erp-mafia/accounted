@@ -6025,7 +6025,7 @@
     "group_tasks": "Firm tasks",
     "group_rest_only": "{name} (REST API)",
     "scope_transactions_read": "Read: list transactions, templates, categories, inbox",
-    "scope_transactions_bank_invite": "Bank invite: create the link where the signatory connects, switches or renews the bank with BankID, nothing else in transactions",
+    "scope_transactions_bank_invite": "Bank invite: create the link where the signatory connects the bank with BankID, nothing else",
     "scope_transactions_write": "Write: categorize, receipt matching, link to invoice, document upload",
     "scope_reconciliation_read": "Read: accounts to reconcile, the bridge per account and the items behind it (bank + tax account)",
     "scope_reconciliation_write": "Write: match and unmatch events against vouchers, ignore items (staged)",
