@@ -173,12 +173,12 @@ export class BankPage extends SitePage {
       const { state, canExport } = await this.status()
       if (state !== 'accounts') return null
       if (canExport) return this.action({ type: 'export' })
-      const next = await this.nextStep()
+      let next = await this.nextStep()
       if (!next) {
-        // The list or the dashboard may still be loading right after BankID.
+        // The list or the dashboard may still be loading right after BankID; open what it shows then.
         await this.page.waitForTimeout(1500)
-        if (!await this.nextStep()) throw new Refusal('BANK_LAYOUT_CHANGED', 409)
-        continue
+        next = await this.nextStep()
+        if (!next) throw new Refusal('BANK_LAYOUT_CHANGED', 409)
       }
       await this.openCard(next)
       await this.page.waitForLoadState('domcontentloaded').catch(() => {})

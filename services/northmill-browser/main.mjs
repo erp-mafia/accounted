@@ -1,5 +1,5 @@
 import { chmodSync, lstatSync, unlinkSync } from 'node:fs'
-import { chromium } from '@playwright/test'
+import { chromium } from 'playwright'
 import { adaptersFor } from './connectors.mjs'
 import { Sessions } from './sessions.mjs'
 import { createServer } from './server.mjs'

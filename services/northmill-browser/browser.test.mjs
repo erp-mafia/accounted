@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { chromium } from '@playwright/test'
+import { chromium } from 'playwright'
 import { BankPage } from './northmill.mjs'
 
 const bank = 'https://www.northmill.com/se/foretag/app/portal/'
@@ -79,6 +79,23 @@ test('real Chromium: a continue button that opens the company list first', async
       }
       // The button opens a list; choosing the company goes on to the transactions.
       return html(`<button data-testid="LoginCompanyPortalSelectCompanyView_ShowModalButton" onclick="document.querySelector('#list').hidden=false">Välj företag</button><div id="list" hidden><button data-testid="LoginCompanyPortalSelectCompanyView_Company0ListItem" onclick="location.href='${bank}transactional/account/transactions'">Fixture AB 556677-8899</button></div>`)
+    })
+    await page.goto(`${bank}select-company`)
+    const file = await new BankPage(browser, page, '5566778899').autoExport()
+    assert.equal(file.toString(), csv)
+  } finally { await browser.close() }
+})
+
+test('real Chromium: a company list that shows up while the worker waits is opened, not skipped', async () => {
+  const browser = await chromium.launch()
+  try {
+    const page = await browser.newPage({ acceptDownloads: true })
+    await page.route('https://www.northmill.com/**', async route => {
+      const url = new URL(route.request().url())
+      const html = body => route.fulfill({ contentType: 'text/html; charset=utf-8', body })
+      if (url.pathname.endsWith('/transactions')) return html(STATEMENT_PAGE)
+      // The list renders only after the worker's first look, during its loading wait.
+      return html(`<div id="list"></div><script>setTimeout(() => { document.querySelector('#list').innerHTML = '<button data-testid="LoginCompanyPortalSelectCompanyView_Company0ListItem" onclick="location.href=\\'${bank}transactional/account/transactions\\'">Fixture AB 556677-8899</button>' }, 700)</script>`)
     })
     await page.goto(`${bank}select-company`)
     const file = await new BankPage(browser, page, '5566778899').autoExport()
