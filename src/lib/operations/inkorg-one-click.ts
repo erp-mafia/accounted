@@ -52,12 +52,12 @@
  *   editor when the document shows VAT, else the same question.
  *
  *   Periodisering: an invoice that states a service period of two months or
- *   more, on a line at or above the accrual limit of its year (the editor's
- *   rule, lib/bookkeeping/accruals/stated-period.ts), is not booked in one
- *   month: the supplier invoice editor opens with the periodisering
- *   (accrual_period, the months and their kronor on the plan). That is a
- *   registration, unpaid or paid (register, register_and_settle under
- *   faktureringsmetoden, and a paid supplier invoice the package can
+ *   more and is, its rows together, at or above the accrual limit of its
+ *   year (the editor's rule, lib/bookkeeping/accruals/stated-period.ts), is
+ *   not booked in one month: the supplier invoice editor opens with the
+ *   periodisering (accrual_period, the months and their kronor on the plan).
+ *   That is a registration, unpaid or paid (register, register_and_settle
+ *   under faktureringsmetoden, and a paid supplier invoice the package can
  *   register and settle). A receipt, a row linked already, or an invoice the
  *   package cannot register is still booked in one click: no editor there
  *   carries a periodisering, which is then a bokslutstransaktion (BFL 5 kap
@@ -118,7 +118,12 @@ import { factsFromLines, matchBookingReviewRules, type BookingReviewRule } from 
 import { resolveSupplierInvoiceDueDate } from '@/lib/supplier-invoices/due-date'
 import { rowsFromReading } from '@/lib/supplier-invoices/reading-rows'
 import { ACCRUAL_LIMIT_SEK } from '@/lib/bokslut/accruals/materiality'
-import { accrualMonthSplit, statedPeriodAccrual, statedServicePeriod } from '@/lib/bookkeeping/accruals/stated-period'
+import {
+  accrualMonthSplit,
+  invoiceAmountOfRows,
+  statedPeriodAccrual,
+  statedServicePeriod,
+} from '@/lib/bookkeeping/accruals/stated-period'
 import type { InstallmentPlan } from '@/lib/bookkeeping/accruals/compute'
 
 /** Whether a booking review rule matches the plan's lines and its bank row (or supplier). */
@@ -773,6 +778,8 @@ function accrualOf(
     reverseCharge: plan.vat.kind === 'reverse_charge',
     accountingMethod: 'accrual' as const,
     thresholdSek,
+    // The limit is measured on the invoice: these rows together.
+    invoiceAmount: invoiceAmountOfRows(rows.map((row) => row.amount)),
     invoiceDate: isoOrNull(reading.invoice?.invoiceDate),
     currency,
     exchangeRate,

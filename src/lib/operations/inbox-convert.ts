@@ -91,6 +91,7 @@ import {
   createSchedulesForSupplierInvoice,
 } from '@/lib/bookkeeping/accruals/from-invoices'
 import { assertAccruedCostLinesBookable } from '@/lib/bookkeeping/accruals/accrued-cost-guard'
+import { invoiceAmountOfRows } from '@/lib/bookkeeping/accruals/stated-period'
 import { isIsoDateShaped } from '@/lib/invariants/iso-date'
 import {
   accrualSummary,
@@ -592,11 +593,12 @@ export async function convertInboxItemToSupplierInvoice(
   const costItems = sellerVatFold ? sellerVatFold.lines : pricedItems
 
   // The periodisering the stated period gives the lines the caller said
-  // nothing about (statedPeriodDefault): measured on each line's cost as it
-  // books, the seller's VAT in it for a company without avdragsrätt, at the
-  // rate the invoice registers at. The reading the item's read shows: its
-  // own, else its document's (getInboxItem), so the period GET
-  // inbox-items/{id} names (accrual_suggestion) is the one applied.
+  // nothing about (statedPeriodDefault): measured on the invoice, every
+  // line's cost as it books together, the seller's VAT in it for a company
+  // without avdragsrätt, at the rate the invoice registers at. The reading
+  // the item's read shows: its own, else its document's (getInboxItem), so
+  // the period GET inbox-items/{id} names (accrual_suggestion) is the one
+  // applied.
   let statedPeriod: StatedPeriodOutcome | undefined
   let items = costItems
   if (options.statedPeriodDefault) {
@@ -606,6 +608,7 @@ export async function convertInboxItemToSupplierInvoice(
       invoiceDate: body.invoice_date,
       currency: fx.rate.currency,
       exchangeRate: fx.rate.exchangeRate,
+      invoiceAmount: invoiceAmountOfRows(costItems.map((line) => line.line_total)),
       reverseCharge,
       accountingMethod: method.accountingMethod,
       entityTypeHint: (settings as { entity_type?: unknown } | null)?.entity_type,

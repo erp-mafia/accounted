@@ -785,7 +785,7 @@ describe('planOneClick: a payment reference another invoice of the supplier alre
 
 describe('planOneClick: an invoice that states the months it covers', () => {
   // The editor's rule (lib/bookkeeping/accruals/stated-period.ts): two months
-  // or more, a line at or above the accrual limit, no reverse charge, under
+  // or more, an invoice at or above the accrual limit, no reverse charge, under
   // faktureringsmetoden. A registration is then the editor's, which opens
   // with the periodisering; one click never books it in one month.
   const licence = doc({
@@ -842,8 +842,7 @@ describe('planOneClick: an invoice that states the months it covers', () => {
     expect([plan.ask, plan.reason]).toEqual(['editor', 'accrual_period'])
     expect(plan.invoice?.items.map((item) => [item.amount, item.vat_rate])).toEqual([[5600, 0.25], [10000, 0.06]])
     expect(plan.invoice?.vat_breakdown).toEqual([{ vat_rate: 0.25, vat_amount: 1400 }, { vat_rate: 0.06, vat_amount: 600 }])
-    // 5 600 + 1 400 kr reaches the 7 000 kr limit only with its own rate's VAT
-    // (with the other row's 600 kr it would not): 7 000 + 10 600 kr over four months.
+    // Each row with its own rate's VAT, 7 000 + 10 600 kr, over four months.
     expect(plan.accrual?.split?.map((month) => month.amount)).toEqual([4400, 4400, 4400, 4400])
   })
 
@@ -858,8 +857,26 @@ describe('planOneClick: an invoice that states the months it covers', () => {
     } as Extraction
     const plan = planOneClick(input({ ...unpaid, reading: lines, company: { vatRegistered: false, cashMethod: false, supplierInvoices: true } }))
     expect([plan.ask, plan.reason]).toEqual(['editor', 'accrual_period'])
-    // The editor's one 8 060 kr row, not the 7 000 kr of the one rate row at the limit.
+    // The editor's one 8 060 kr row.
     expect(plan.accrual?.split?.map((month) => month.amount)).toEqual([2015, 2015, 2015, 2015])
+  })
+
+  it('holds the invoice to the limit, never a row: two rate rows each below it, together at or above it', () => {
+    // 4 000 kr at 25 % and 4 000 kr at 6 %: an 8 000 kr invoice against the 7 000 kr limit.
+    const twoRates = (base: number) =>
+      ({
+        ...reading({}, { subtotal: base * 2, vatAmount: base * 0.31, total: base * 2.31 }),
+        vatBreakdown: [{ rate: 25, base, amount: base * 0.25 }, { rate: 6, base, amount: base * 0.06 }],
+      }) as Extraction
+    const plan = planOneClick(input({ ...unpaid, reading: twoRates(4000) }))
+    expect(plan.invoice?.items.map((item) => item.amount)).toEqual([4000, 4000])
+    expect([plan.ask, plan.reason]).toEqual(['editor', 'accrual_period'])
+    expect(plan.accrual?.split?.map((month) => month.amount)).toEqual([2000, 2000, 2000, 2000])
+    // 3 000 + 3 000 kr is below the limit as a whole: one click, in one month.
+    const below = planOneClick(input({ ...unpaid, reading: twoRates(3000) }))
+    expect(below.invoice?.items.map((item) => item.amount)).toEqual([3000, 3000])
+    expect(below).toMatchObject({ form: 'register', ask: null })
+    expect(below.accrual ?? null).toBeNull()
   })
 
   it('asks for one paid later, which one click would register and settle', () => {

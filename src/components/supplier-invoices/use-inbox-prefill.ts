@@ -6,7 +6,12 @@ import type { UseFormGetValues, UseFormReset, UseFormSetValue } from 'react-hook
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { accountNameForRow } from '@/lib/bookkeeping/account-descriptions'
-import { statedPeriodAccrual, statedServicePeriod } from '@/lib/bookkeeping/accruals/stated-period'
+import {
+  invoiceAmountOfRows,
+  statedPeriodAccrual,
+  statedServicePeriod,
+  type StatedPeriodAccrual,
+} from '@/lib/bookkeeping/accruals/stated-period'
 import { K2_ACCRUAL_THRESHOLD_SEK } from '@/components/bookkeeping/accrual-k2-hint'
 import type { SupplierInvoiceFormData, SupplierInvoiceLineItem } from '@/lib/supplier-invoices/form-payload'
 import {
@@ -112,8 +117,8 @@ interface UseInboxPrefillParams {
   /**
    * The accrual limit for the fiscal year an invoice date is booked in
    * (K2 7 000 kr from a year starting 2026, 5 000 kr before; null under K3,
-   * which has none): a line below it does not open its periodisering on its
-   * own.
+   * which has none): an invoice below it does not open its periodisering on
+   * its own.
    */
   accrualThresholdFor?: (invoiceDate: string | null) => number | null
 }
@@ -144,6 +149,8 @@ interface ReadingRowsOptions {
  * periodisering the document's stated service period gives it
  * (lib/bookkeeping/accruals/stated-period.ts, the rule every door suggests
  * it by): the user sees the panel and can remove it before booking. The
+ * limit is measured on the invoice, the rows together, so the rows carry it
+ * alike whether the reading opens summed per sats or on its own lines. The
  * accounting method is the editor's own to gate (canUseAccrual).
  * Under reverse charge each row carries its default reverse-charge sats
  * (reverseChargeRateDefault), the one the editor gives a row on screen when
@@ -162,6 +169,7 @@ function formRowsOf(
     reverseCharge,
     accountingMethod: null,
     thresholdSek: thresholdFor ? thresholdFor(extracted.invoice?.invoiceDate ?? null) : K2_ACCRUAL_THRESHOLD_SEK,
+    invoiceAmount: invoiceAmountOfRows(rows.map((row) => row.amount)),
     invoiceDate: extracted.invoice?.invoiceDate,
     currency: extracted.invoice?.currency,
   }
@@ -215,6 +223,43 @@ export function readingFormRows(
     split: lines != null,
     lineCount: proposed.invoiceRows?.length ?? null,
   }
+}
+
+/**
+ * The periodisering the editor's own first row takes from a reading that
+ * proposes no rows (an invoice read without lines): that row is the whole
+ * invoice, on the net the total-first fill gives it, so the stated period
+ * goes on it by the rule the reading's own rows get theirs by
+ * (lib/bookkeeping/accruals/stated-period.ts), measured as the form stands:
+ * its invoice date, its currency and its rate. Null where the reading
+ * proposes rows of its own (they carry theirs) and where the rule gives
+ * none. The accounting method is the editor's own to gate (canUseAccrual).
+ */
+export function ownRowAccrual(
+  extracted: InvoiceExtractionResult | null | undefined,
+  treatment: ReadingTreatment,
+  row: { amount: number; account: string },
+  form: {
+    invoiceDate: string | null | undefined
+    currency: string | null | undefined
+    /** SEK per unit of `currency`, when the form has one. */
+    exchangeRate?: number | null
+    /** The accrual limit for the form's invoice date; null under K3. */
+    thresholdSek: number | null
+  },
+): StatedPeriodAccrual | null {
+  if (!extracted || rowsFromReading(extracted, treatment).rows.length > 0) return null
+  const period = statedServicePeriod(extracted.invoice?.servicePeriodStart, extracted.invoice?.servicePeriodEnd)
+  const terms = {
+    reverseCharge: treatment.reverseCharge,
+    accountingMethod: null,
+    thresholdSek: form.thresholdSek,
+    invoiceAmount: invoiceAmountOfRows([row.amount]),
+    invoiceDate: form.invoiceDate,
+    currency: form.currency,
+    exchangeRate: form.exchangeRate,
+  }
+  return statedPeriodAccrual(period, terms, row)
 }
 
 /**

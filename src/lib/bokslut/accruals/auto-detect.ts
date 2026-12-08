@@ -1,3 +1,4 @@
+import { belowAccrualLimit } from '@/lib/bookkeeping/accruals/stated-period'
 import { OWED_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { EntityType } from '@/types'
@@ -204,12 +205,9 @@ function buildSuggestion(args: {
     invoiceAmountSek = netAmountSek
   }
   const { limitSek, regelverk } = materiality
-  if (
-    limitSek !== null &&
-    invoiceAmountSek !== null &&
-    invoiceAmountSek < limitSek &&
-    !touchesPersonnelCost
-  ) {
+  // The one comparison a registration measures an invoice by too
+  // (belowAccrualLimit); the null check narrows limitSek for the wording.
+  if (limitSek !== null && belowAccrualLimit(invoiceAmountSek, limitSek) && !touchesPersonnelCost) {
     confidence = 'low'
     reason = `${reason} Under ${formatKronor(limitSek)} kr: behöver normalt inte periodiseras (${regelverk}).`
   }

@@ -106,7 +106,7 @@ describe('inbox convert: periodisering from the stated period (statedPeriodDefau
     checkPeriodLockMock.mockResolvedValue({ locked: false, fiscal_period_id: 'fp-2026' })
   })
 
-  it('spreads a line at or above the limit over the stated months, and says so with the split', async () => {
+  it('spreads the line of an invoice at or above the limit over the stated months, and says so with the split', async () => {
     const { preview } = await convert(body(), true)
 
     expect(lineOf(preview)).toMatchObject({
@@ -154,6 +154,31 @@ describe('inbox convert: periodisering from the stated period (statedPeriodDefau
 
     expect(lineOf(preview).accrual_period_start ?? null).toBeNull()
     expect(preview).not.toHaveProperty('stated_period')
+  })
+
+  it('measures the limit on the invoice: lines each below it, together at or above it, are both spread', async () => {
+    const twoLines = (second: number, more: Record<string, unknown> = {}) =>
+      body({
+        items: [
+          { description: 'Licens mars till juni', amount: 3500, account_number: '5420', vat_rate: 0.25, ...more },
+          { description: 'Support mars till juni', amount: second, account_number: '6310', vat_rate: 0.25 },
+        ],
+      })
+    const { preview } = await convert(twoLines(3500), true)
+    expect((preview.items as Line[]).map((line) => [line.accrual_period_start, line.accrual_balance_account])).toEqual([
+      ['2026-03-01', '1790'],
+      ['2026-03-01', '1730'],
+    ])
+    expect((preview.stated_period as { accruals: Array<{ line_number: number }> }).accruals.map((accrual) => accrual.line_number)).toEqual([1, 2])
+
+    // 3 500 + 3 499 kr is below the 7 000 kr limit as a whole: no line is spread.
+    const below = await convert(twoLines(3499), true)
+    expect((below.preview.items as Line[]).map((line) => line.accrual_period_start ?? null)).toEqual([null, null])
+    expect(below.preview).not.toHaveProperty('stated_period')
+
+    // A line the caller said none for is still part of the invoice the limit is measured on.
+    const oneNull = await convert(twoLines(3500, { accrual_period_start: null, accrual_period_end: null }), true)
+    expect((oneNull.preview.items as Line[]).map((line) => line.accrual_period_start ?? null)).toEqual([null, '2026-03-01'])
   })
 
   it('suggests any amount under K3, which has no limit', async () => {

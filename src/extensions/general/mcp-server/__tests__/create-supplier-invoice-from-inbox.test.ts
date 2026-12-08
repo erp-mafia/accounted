@@ -2837,7 +2837,7 @@ describe('gnubok_create_supplier_invoice_from_inbox: periodisering from the stat
     vi.clearAllMocks()
   })
 
-  it('stages a line at or above the limit spread over the stated months, and the preview shows each month', async () => {
+  it('stages the line of an invoice at or above the limit spread over the stated months, and the preview shows each month', async () => {
     const { result, params } = await stage(licence(stated))
 
     expect(result.staged).toBe(true)
@@ -2873,6 +2873,36 @@ describe('gnubok_create_supplier_invoice_from_inbox: periodisering from the stat
 
     expect(params!.items[0]).not.toHaveProperty('accrual_period_start')
     expect(result.preview).not.toHaveProperty('accruals')
+  })
+
+  it('measures the limit on the invoice: lines each below it are both spread when together they reach it', async () => {
+    const twoLines = (each: number) => ({
+      ...licence(stated),
+      totals: { subtotal: each * 2, vat: each * 0.5, total: each * 2.5 },
+      lineItems: [
+        { description: 'Licens', quantity: 1, unit_price: each, line_total: each, vat_rate: 25, vat_amount: each * 0.25, accountSuggestion: '5420' },
+        { description: 'Support', quantity: 1, unit_price: each, line_total: each, vat_rate: 25, vat_amount: each * 0.25, accountSuggestion: '6310' },
+      ],
+    })
+    // 3 500 + 3 500 kr against the 7 000 kr limit of a K2 year under BFNAR 2025:2.
+    const { result, params } = await stage(twoLines(3500))
+    expect(params!.items.map((line) => [line.accrual_period_start, line.accrual_balance_account])).toEqual([
+      ['2026-03-01', '1790'],
+      ['2026-03-01', '1730'],
+    ])
+    expect((result.preview.accruals as { lines: Array<{ line_number: number; source: string }> }).lines.map((line) => [line.line_number, line.source])).toEqual([
+      [1, 'underlag'],
+      [2, 'underlag'],
+    ])
+
+    // 3 400 + 3 400 kr is below the limit as a whole: nothing to spread, no empty fields.
+    const below = await stage(twoLines(3400))
+    expect(below.params!.items.some((line) => 'accrual_period_start' in line)).toBe(false)
+    expect(below.result.preview).not.toHaveProperty('accruals')
+
+    // A line the caller books in full is still part of the invoice the limit is measured on.
+    const oneNull = await stage(twoLines(3500), { line_overrides: [{ line_number: 1, accrual_period_start: null, accrual_period_end: null }] })
+    expect(oneNull.params!.items.map((line) => line.accrual_period_start ?? null)).toEqual([null, '2026-03-01'])
   })
 
   it('books a line in full when the caller says null', async () => {

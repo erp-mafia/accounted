@@ -1,7 +1,8 @@
 /**
  * The agent doors' periodisering (lib/operations/stated-period-defaults.ts):
- * a caller's own period held to the rules every door holds one to, and what
- * a read of the item says converting it will do.
+ * a caller's own period held to the rules every door holds one to, the
+ * stated period held to the limit on the invoice, and what a read of the
+ * item says converting it will do.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
@@ -29,6 +30,7 @@ describe('statedPeriodDefaults: a caller\'s own period', () => {
     invoiceDate: '2026-03-02',
     currency: 'SEK',
     exchangeRate: null,
+    invoiceAmount: 10000,
     reverseCharge: false,
     accountingMethod: 'accrual' as const,
   }
@@ -37,6 +39,7 @@ describe('statedPeriodDefaults: a caller\'s own period', () => {
     const { supabase, calls } = createQueuedMockSupabase()
     const result = await statedPeriodDefaults(supabase as unknown as SupabaseClient, 'company-1', {
       ...base,
+      invoiceAmount: 300,
       lines: [{ amount: 300, account: '6310', period: { start: '2026-04-01', end: '2026-09-30' } }],
     })
     expect(result.accruals).toEqual([{ accrual_period_start: '2026-04-01', accrual_period_end: '2026-09-30', accrual_balance_account: '1730' }])
@@ -83,6 +86,71 @@ describe('statedPeriodDefaults: a caller\'s own period', () => {
   })
 })
 
+describe('statedPeriodDefaults: the stated period, the limit measured on the invoice', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    checkPeriodLockMock.mockResolvedValue({ locked: false })
+  })
+
+  const stated = {
+    reading: reading('2026-03-01', '2026-06-30'),
+    invoiceDate: '2026-03-02',
+    currency: 'SEK',
+    exchangeRate: null,
+    reverseCharge: false,
+    accountingMethod: 'accrual' as const,
+    entityTypeHint: 'aktiebolag',
+  }
+  /** The reads accrualLimitForDate makes: the räkenskapsår, then the framework (K2 2026: 7 000 kr). */
+  const k2Year2026 = [
+    { data: [{ id: 'fp-2026', period_start: '2026-01-01', period_end: '2026-12-31' }] },
+    { data: { accounting_framework: 'k2' } },
+  ]
+  const run = async (invoiceAmount: number, lines: Parameters<typeof statedPeriodDefaults>[2]['lines']) => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany(k2Year2026)
+    return statedPeriodDefaults(supabase as unknown as SupabaseClient, 'company-1', { ...stated, invoiceAmount, lines })
+  }
+
+  it('puts it on every line above zero of an invoice at the limit, though each line is below it', async () => {
+    const result = await run(7000, [{ amount: 3500, account: '5420' }, { amount: 3500, account: '6310' }])
+    expect(result.accruals).toEqual([
+      { accrual_period_start: '2026-03-01', accrual_period_end: '2026-06-30', accrual_balance_account: '1790' },
+      { accrual_period_start: '2026-03-01', accrual_period_end: '2026-06-30', accrual_balance_account: '1730' },
+    ])
+    expect(result.skipped).toEqual([])
+  })
+
+  it('puts it on no line of an invoice below the limit as a whole', async () => {
+    const result = await run(6999.99, [{ amount: 3500, account: '5420' }, { amount: 3499.99, account: '6310' }])
+    expect(result.accruals).toEqual([null, null])
+  })
+
+  it('counts the lines that take none in the invoice: a line the caller said none for, and one with its own period', async () => {
+    // 2 000 kr alone is below the limit; on a 9 000 kr invoice it is not held against it.
+    const result = await run(9000, [
+      null,
+      { amount: 2000, account: '5420' },
+      { amount: 3000, account: '6310', period: { start: '2026-04-01', end: '2026-09-30' } },
+    ])
+    expect(result.accruals).toEqual([
+      null,
+      { accrual_period_start: '2026-03-01', accrual_period_end: '2026-06-30', accrual_balance_account: '1790' },
+      { accrual_period_start: '2026-04-01', accrual_period_end: '2026-09-30', accrual_balance_account: '1730' },
+    ])
+  })
+
+  it('leaves an öresavrundning line in the invoice month, though it counts in the invoice', async () => {
+    // 6 999.60 kr and 0.40 kr of rounding on 3740: a 7 000 kr invoice whose cost line alone is spread.
+    const result = await run(7000, [{ amount: 6999.6, account: '5420' }, { amount: 0.4, account: '3740' }])
+    expect(result.accruals).toEqual([
+      { accrual_period_start: '2026-03-01', accrual_period_end: '2026-06-30', accrual_balance_account: '1790' },
+      null,
+    ])
+    expect(result.skipped).toEqual([])
+  })
+})
+
 describe('accrualSummary', () => {
   it('names the line\'s months in kronor, none while the rate is unknown', () => {
     const accrual = { accrual_period_start: '2026-03-01', accrual_period_end: '2026-04-30', accrual_balance_account: '1790' }
@@ -112,6 +180,20 @@ describe('accrualSuggestionForReading', () => {
     const suggestion = await accrualSuggestionForReading(supabase as unknown as SupabaseClient, 'company-1', reading('2026-03-01', '2026-06-30'))
     expect(suggestion).toMatchObject({ period_start: '2026-03-01', period_end: '2026-06-30', months: 4, limit_sek: 7000 })
     expect(suggestion?.note).toMatch(/accrual_period_start: null/)
+    // The limit is the invoice's to reach, never a line's.
+    expect(suggestion?.note).toMatch(/each line above zero over these months \(periodisering\) when the invoice, its lines together, is 7000 kr or more/)
+  })
+
+  it('names no limit under K3: every line above zero is spread', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: { accounting_method: 'accrual', entity_type: 'aktiebolag' } },
+      { data: [{ id: 'fp-2026', period_start: '2026-01-01', period_end: '2026-12-31' }] },
+      { data: { accounting_framework: 'k3' } },
+    ])
+    const suggestion = await accrualSuggestionForReading(supabase as unknown as SupabaseClient, 'company-1', reading('2026-03-01', '2026-06-30'))
+    expect(suggestion?.limit_sek).toBeNull()
+    expect(suggestion?.note).toMatch(/each line above zero over these months \(periodisering\), unless/)
   })
 
   it('says nothing without a period of two months, under kontantmetoden, or when the company cannot be read', async () => {
