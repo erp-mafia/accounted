@@ -398,9 +398,11 @@ export interface ReverseChargeNonDeductibleVat<T> {
  * in the same proportion (ML 13 kap. 29 §: the deduction follows the part
  * of the ersättning that is deductible). The rows' non-deductible moms is
  * held between 0 and the group's moms, so the input leg never goes below 0
- * nor above the output, and the verifikat balances to the öre. A group whose base is not above 0 books
- * no reverse-charge lines at all (supplierInvoiceRowLines), and so nothing
- * here.
+ * nor above the output, and the verifikat balances to the öre. A group whose
+ * base nets below zero (a credit keyed in as an invoice) is split as the same
+ * group with every row's sign turned, and its amounts come back negative:
+ * the deduction taken back is the part that was deducted (7 kap. 48 §), as
+ * Kreditera books it. A group whose base is 0 books nothing.
  */
 export function reverseChargeNonDeductibleVat<T>(
   groups: ReadonlyMap<number, ReverseChargeRateGroup<T>>,
@@ -409,6 +411,17 @@ export function reverseChargeNonDeductibleVat<T>(
   const byRate = new Map<number, number>()
   const toOre = (kronor: number) => Math.round(roundOre(kronor) * 100)
   for (const [rate, group] of groups) {
+    if (rate > 0 && group.base < 0) {
+      const mirrored = reverseChargeNonDeductibleVat(new Map([[rate, {
+        ...group,
+        base: -group.base,
+        basisBase: -group.basisBase,
+        rows: group.rows.map((row) => ({ ...row, baseSek: -row.baseSek })),
+      }]]))
+      for (const [item, amount] of mirrored.byItem) byItem.set(item, roundOre((byItem.get(item) ?? 0) - amount))
+      for (const [mirroredRate, amount] of mirrored.byRate) byRate.set(mirroredRate, roundOre(-amount))
+      continue
+    }
     if (!(rate > 0) || !(group.base > 0) || !group.rows.some((row) => row.share !== null)) continue
     const groupVatOre = toOre(netVat(group.base, rate))
     // One order for every öre decision, whatever order the rows were read
@@ -648,7 +661,7 @@ export function supplierInvoiceRowLines(
     // leaves out what the rows moved to their cost lines above.
     const rcSupplierType = supplierType as 'eu_business' | 'non_eu_business' | 'swedish_business'
     for (const [rate, { base, basisBase }] of rcByRate) {
-      if (rate > 0 && base > 0) {
+      if (rate > 0 && roundOre(base) !== 0) {
         const rcLines = generateReverseChargePurchaseLines({
           base,
           rate,
