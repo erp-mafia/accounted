@@ -65,6 +65,7 @@ import {
 } from './lib/document-import-run'
 import { fetchFortnoxAssetPreview } from './lib/import-assets'
 import { countUnderlagOnReplacedCopies } from './lib/replaced-copy-underlag'
+import { countImportedVouchersWithoutUnderlag } from './lib/underlag-not-fetched'
 import { supportsUnderlagImport } from '@/lib/providers/underlag-import'
 import { reconcileSupplierInvoiceVouchers } from '@/lib/invoices/bulk-reconcile-supplier-vouchers'
 import { relinkRegistrationVouchers } from './lib/relink-registration-vouchers'
@@ -512,6 +513,20 @@ export const arcimMigrationExtension: Extension = {
             latestCompletedSieImport && consents.some(c => supportsUnderlagImport(c.provider as string))
               ? await countUnderlagOnReplacedCopies(supabase, companyId)
               : 0
+          // A ledger import whose underlag no run ever fetched: the
+          // connection says how many verifikat came in without them and how
+          // to get them, so the migration does not read as failed. Asked only
+          // where no run is kept for the connection's provider.
+          const underlagConsent = latestCompletedSieImport
+            ? consents.find(c => supportsUnderlagImport(c.provider as string)
+              && latestDocumentRun?.provider !== c.provider)
+            : undefined
+          const vouchersWithoutUnderlag = underlagConsent
+            ? await countImportedVouchersWithoutUnderlag(supabase, companyId)
+            : null
+          const underlagNotFetched = underlagConsent && vouchersWithoutUnderlag !== null
+            ? { provider: underlagConsent.provider, vouchers: vouchersWithoutUnderlag }
+            : null
           // The nightly top-up's switch and its latest run, for the Fortnox
           // row (lib/fortnox-topup.ts). Display only: a failed read leaves
           // the line out.
@@ -542,6 +557,7 @@ export const arcimMigrationExtension: Extension = {
             unfinishedConnect,
             latestDocumentImport,
             underlagOnReplacedCopies,
+            underlagNotFetched,
             fortnoxTopup,
             entityCounts: {
               customers: customerCount ?? 0,
