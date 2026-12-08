@@ -1,5 +1,5 @@
 /**
- * pg-real coverage for 20261207123000_bank_reconciliation_counts_twin_booked_rows.sql.
+ * pg-real coverage for 20261208204700_bank_reconciliation_counts_twin_booked_rows.sql.
  *
  * A bank account reached through a second connection gets a second
  * cash_accounts row (a reconnect twin: the same IBAN and currency). Rows the
