@@ -966,22 +966,19 @@ export default function TransactionsPage() {
     (account: { id: string; balance?: number | null }) => account.balance ?? listedBalances?.get(`bank:${account.id}`)?.balance ?? null,
     [listedBalances],
   )
+  const sekBalances = useMemo(() => cashAccounts.filter(
+    (a) => a.enabled && a.currency === 'SEK' && balanceOf(a) != null && (a.kind ?? 'bank') === 'bank',
+  ), [cashAccounts, balanceOf])
   const totalSourceBalance = useMemo(() => {
-    const sekBalances = cashAccounts.filter(
-      (a) => a.enabled && a.currency === 'SEK' && balanceOf(a) != null && (a.kind ?? 'bank') === 'bank',
-    )
     if (sekBalances.length === 0) return null
     return sekBalances.reduce((sum, a) => sum + (balanceOf(a) ?? 0), 0)
-  }, [cashAccounts, balanceOf])
+  }, [sekBalances, balanceOf])
   // The same accounts in the books: compared only when every one of them has its booked balance.
   const totalBookedBalance = useMemo(() => {
-    const included = cashAccounts.filter(
-      (a) => a.enabled && a.currency === 'SEK' && balanceOf(a) != null && (a.kind ?? 'bank') === 'bank',
-    )
-    const booked = included.map((a) => listedBalances?.get(`bank:${a.id}`)?.booked ?? null)
-    if (included.length === 0 || booked.some((b) => b == null)) return null
+    const booked = sekBalances.map((a) => listedBalances?.get(`bank:${a.id}`)?.booked ?? null)
+    if (sekBalances.length === 0 || booked.some((b) => b == null)) return null
     return booked.reduce<number>((sum, b) => sum + (b ?? 0), 0)
-  }, [cashAccounts, balanceOf, listedBalances])
+  }, [sekBalances, listedBalances])
 
   // The picker is shared by both view modes (convention 8), so 'bank:other'
   // must surface when EITHER dataset holds unassigned rows: history can hold
