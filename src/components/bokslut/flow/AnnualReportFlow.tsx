@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
-import { EllipsisHorizontalIcon } from '@/components/icons'
+import { EllipsisHorizontalIcon, ExclamationTriangleIcon } from '@/components/icons'
 import { useFiscalScope, useUrlFiscalPeriod } from '@/components/providers/FiscalScopeProvider'
 import { StepRail, type StepRailStep } from '@/components/bokslut/StepRail'
 import { AttnLine } from '@/components/ui/attn-line'
@@ -16,7 +16,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { EmptyNoFiscalYear, LoadError } from '@/components/ui/empty-state'
+import { EmptyNoFiscalYear, EmptyState } from '@/components/ui/empty-state'
 import { PageHeader } from '@/components/ui/page-header'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { useToast } from '@/components/ui/use-toast'
@@ -201,6 +201,7 @@ export function AnnualReportFlow() {
 function AnnualReportFlowYear({ periodId }: { periodId: string }) {
   const t = useTranslations('annualReportFlow')
   const tStudio = useTranslations('annualReportStudio')
+  const tCommon = useTranslations('common')
   const router = useRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
@@ -436,10 +437,19 @@ function AnnualReportFlowYear({ periodId }: { periodId: string }) {
   }, [ready, periodId, states, issues, fingerprints, lockingVersion, step, tried, canWrite, lockedTitle, goTo, nextStep, previousStep, approveAndContinue, markTried, reload])
 
   if (load?.status === 'failed') {
+    // The one page reads the year without the steps' approvals, so it is a
+    // way on while trying again cannot help (a read that keeps failing).
     return (
       <div className="space-y-8">
         <PageHeader title={t('title_plain')} />
-        <LoadError title={load.message} onRetry={() => setAttempt((n) => n + 1)} />
+        <EmptyState tone="error" icon={ExclamationTriangleIcon} title={load.message} description={tCommon('load_error_hint')}>
+          <Button variant="outline" size="toolbar" onClick={() => setAttempt((n) => n + 1)}>
+            {tCommon('retry')}
+          </Button>
+          <Button asChild variant="link">
+            <Link href={onePageHref(periodId)}>{t('load_error_one_page')}</Link>
+          </Button>
+        </EmptyState>
       </div>
     )
   }

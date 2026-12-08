@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { StatementRow } from '../../types'
-import { incomeStatementKeyRows } from '../key-figures'
+import { cashAtYearEnd, incomeStatementKeyRows } from '../key-figures'
 
 const row = (label: string, current: number | null, extra: Partial<StatementRow> = {}): StatementRow => ({
   label,
@@ -30,5 +30,22 @@ describe('incomeStatementKeyRows', () => {
     const figures = incomeStatementKeyRows([row('Nettoomsättning', null, { is_heading: true })])
 
     expect(figures).toEqual({ revenue: undefined, operatingResult: undefined, result: undefined })
+  })
+})
+
+describe('cashAtYearEnd', () => {
+  it('reads kassa och bank from the sum the balansräkning prints, never the heading of the same name', () => {
+    const assets: StatementRow[] = [
+      row('Kassa och bank', null, { is_heading: true, indent: 1 }),
+      row('Kassa och bank', 742300, { indent: 2 }),
+      row('Summa kassa och bank', 742300, { is_total: true, indent: 1 }),
+      row('Summa omsättningstillgångar', 942690, { is_total: true }),
+    ]
+
+    expect(cashAtYearEnd(assets)).toBe(742300)
+  })
+
+  it('is null when the report prints no kassa och bank', () => {
+    expect(cashAtYearEnd([row('Summa omsättningstillgångar', 1000, { is_total: true })])).toBeNull()
   })
 })
