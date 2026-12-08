@@ -651,6 +651,59 @@ describe('POST /api/transactions/bulk-book: mixed-currency guard', () => {
     expect(mockSupabase.rpc).not.toHaveBeenCalled()
   })
 
+  it('links a homogeneous non-SEK selection to a posted verifikat through the RPC, which measures it in that currency', async () => {
+    // A link posts no line, so no rate is needed: the RPC measures the rows
+    // against the verifikat's lines in USD (amount_in_currency).
+    enqueue({
+      data: [
+        { id: TX1, amount: 100, currency: 'USD', description: 'Stripe 1', date: '2026-12-01' },
+        { id: TX2, amount: 25, currency: 'USD', description: 'Stripe 2', date: '2026-12-01' },
+      ],
+      error: null,
+    })
+    enqueue({
+      data: { ok: true, mode: 'link_existing', journal_entry_id: JE, linked_tx_count: 2, tx_sum: 125 },
+      error: null,
+    })
+    enqueue({ data: [], error: null })
+
+    const request = createMockRequest('/api/transactions/bulk-book', {
+      method: 'POST',
+      body: { tx_ids: [TX1, TX2], existing_journal_entry_id: JE },
+    })
+    const response = await POST(request, createMockRouteParams({}))
+    const { status, body } = await parseJsonResponse<{ data: { mode: string; tx_sum: number } }>(response)
+    expect(status).toBe(200)
+    expect(body.data).toMatchObject({ mode: 'link_existing', tx_sum: 125 })
+    expect(mockSupabase.rpc).toHaveBeenCalledWith(
+      'bulk_book_transactions',
+      expect.objectContaining({ p_existing_journal_entry_id: JE, p_new_entry: null }),
+    )
+  })
+
+  it('passes on the RPC refusal of a verifikat whose line states no amount in the rows\' currency', async () => {
+    enqueue({
+      data: [
+        { id: TX1, amount: 100, currency: 'USD', description: 'Stripe 1', date: '2026-12-01' },
+        { id: TX2, amount: 25, currency: 'USD', description: 'Stripe 2', date: '2026-12-01' },
+      ],
+      error: null,
+    })
+    enqueue({
+      data: { ok: false, code: 'BULK_BOOK_VOUCHER_NO_FOREIGN_AMOUNT', details: { account: '1932', currency: 'USD' } },
+      error: null,
+    })
+
+    const request = createMockRequest('/api/transactions/bulk-book', {
+      method: 'POST',
+      body: { tx_ids: [TX1, TX2], existing_journal_entry_id: JE },
+    })
+    const response = await POST(request, createMockRouteParams({}))
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('BULK_BOOK_VOUCHER_NO_FOREIGN_AMOUNT')
+  })
+
   it('books a single-currency manual_lines selection', async () => {
     // Tx fetch: both SEK.
     enqueue({

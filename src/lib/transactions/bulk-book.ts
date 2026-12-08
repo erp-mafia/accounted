@@ -106,6 +106,7 @@ import { eventBus } from '@/lib/events/bus'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { roundOre } from '@/lib/money'
+import { ledgerLineAmountIn, type LedgerLineAmount } from '@/lib/bookkeeping/ledger-line-amount'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { formatCurrency } from '@/lib/utils'
 
@@ -211,10 +212,18 @@ export async function bulkBookTransactions(
     return { ok: false, code: 'BULK_BOOK_MIXED_CURRENCY', details: { currencies: Array.from(currencies).sort() } }
   }
   const currency = txTyped[0]!.currency ?? 'SEK'
-  // A homogeneous foreign batch is refused too: the line columns are always
-  // kronor and neither this path nor the RPC carries a rate. The FX-aware
-  // single-row flows book those.
-  if (currency !== 'SEK') return { ok: false, code: 'BULK_BOOK_FOREIGN_CURRENCY', details: { currency } }
+  // As the RPC reads it: anything but 'SEK' (an empty code too) is foreign.
+  const foreign = currency !== 'SEK'
+  // A new samlingsverifikat over a homogeneous foreign batch is refused too:
+  // the line columns are always kronor and neither this path nor the RPC
+  // carries a rate. The FX-aware single-row flows book those. A link to a
+  // posted verifikat posts nothing: its rows are measured against the
+  // verifikat's lines in their own currency (amount_in_currency,
+  // ledgerLineAmountIn), and a bank line that states none is refused
+  // (BULK_BOOK_VOUCHER_NO_FOREIGN_AMOUNT).
+  if (foreign && !body.existing_journal_entry_id) {
+    return { ok: false, code: 'BULK_BOOK_FOREIGN_CURRENCY', details: { currency } }
+  }
 
   // An ignored row can carry no verifikat: one row fails on the row's CHECK
   // in the RPC, and several were booked through their links, still ignored.
@@ -515,11 +524,11 @@ export async function bulkBookTransactions(
     let existingEntryDate: string | null = null
     // The lines whose bank net the RPC measures: the new verifikat's, or the
     // posted one's the rows link to.
-    let bankNetLines: ReadonlyArray<Parameters<typeof bankNetMismatch>[1][number]> = newEntryPayload?.lines ?? []
+    let bankNetLines: ReadonlyArray<BankNetLine> = newEntryPayload?.lines ?? []
     if (body.existing_journal_entry_id) {
       const { data: je, error: jeError } = await supabase
         .from('journal_entries')
-        .select('id, status, entry_date, source_type, journal_entry_lines(account_number, debit_amount, credit_amount)')
+        .select('id, status, entry_date, source_type, journal_entry_lines(account_number, debit_amount, credit_amount, currency, amount_in_currency)')
         .eq('id', body.existing_journal_entry_id)
         .eq('company_id', companyId)
         .maybeSingle()
@@ -529,7 +538,7 @@ export async function bulkBookTransactions(
         status: string
         entry_date: string
         source_type?: string | null
-        journal_entry_lines?: Parameters<typeof bankNetMismatch>[1] | null
+        journal_entry_lines?: BankNetLine[] | null
       }
       if (entry.status !== 'posted') {
         return { ok: false, code: 'BULK_BOOK_VOUCHER_NOT_POSTED', details: { status: entry.status } }
@@ -550,8 +559,14 @@ export async function bulkBookTransactions(
       return { ok: false, code: 'UNKNOWN_ERROR', error: err }
     }
     const bankRows = txTyped.map((t) => ({ ledger: ledgerByRow.get(t.id)!, amount: t.amount }))
-    const mismatch = bankNetMismatch(bankRows, bankNetLines)
-    if (mismatch) return bankNetRefusal(mismatch, bankRows.map((r) => r.ledger), !!body.existing_journal_entry_id)
+    if (foreign) {
+      // Only a link gets here: a new verifikat in another currency is refused above.
+      const refusal = foreignBankNetRefusal(bankRows, bankNetLines, currency)
+      if (refusal) return refusal
+    } else {
+      const mismatch = bankNetMismatch(bankRows, bankNetLines)
+      if (mismatch) return bankNetRefusal(mismatch, bankRows.map((r) => r.ledger), !!body.existing_journal_entry_id)
+    }
     const txSum = roundOre(txTyped.reduce((s, t) => s + t.amount, 0))
     const first = txTyped.find((t) => t.id === body.tx_ids[0]) ?? txTyped[0]!
     // Rows of several dates (a link only): the earliest and the latest.
@@ -567,7 +582,8 @@ export async function bulkBookTransactions(
         direction: first.amount > 0 ? 'income' : 'expense',
         // The first row's counterparty text, for a title the approver recognises.
         lead_description: String(first.merchant_name || first.description || '').trim().slice(0, 40),
-        // Signed SEK sum of the selected rows (this path is SEK-only).
+        // Signed sum of the selected rows in `currency`: kronor, unless rows
+        // in another currency are linked to a posted verifikat.
         tx_sum: txSum,
         tx_sum_abs: Math.abs(txSum),
         currency,
@@ -871,12 +887,18 @@ async function settlementLedgersByRow(
   log: Logger,
 ): Promise<Map<string, string>> {
   const cashAccountIds = Array.from(new Set(txs.map((t) => t.cash_account_id ?? null)))
+  // The rows share one currency (checked first); a row without a cash
+  // account settles on the company's account in it, as the RPC resolves it.
+  const currency = txs[0]?.currency ?? 'SEK'
   const ledgers = await Promise.all(
-    cashAccountIds.map((id) => resolveSettlementAccount(supabase, companyId, id, log)),
+    cashAccountIds.map((id) => resolveSettlementAccount(supabase, companyId, id, log, currency)),
   )
   const byCashAccount = new Map(cashAccountIds.map((id, i) => [id, ledgers[i]!]))
   return new Map(txs.map((t) => [t.id, byCashAccount.get(t.cash_account_id ?? null)!]))
 }
+
+/** A verifikat line as the bank net reads it; the foreign amount only for a link in another currency. */
+type BankNetLine = LedgerLineAmount & { account_number: string; debit_amount: number | string; credit_amount: number | string }
 
 /** A bank net the RPC refuses: the rows' sum against what the lines move on their ledgers. */
 export interface BankNetMismatch {
@@ -905,7 +927,7 @@ export interface BankNetMismatch {
  */
 export function bankNetMismatch(
   rows: ReadonlyArray<{ ledger: string; amount: number }>,
-  lines: ReadonlyArray<{ account_number: string; debit_amount: number | string; credit_amount: number | string }>,
+  lines: ReadonlyArray<BankNetLine>,
 ): BankNetMismatch | null {
   const net = (test: (account: string) => boolean) =>
     roundOre(
@@ -973,6 +995,65 @@ function bankNetRefusal(mismatch: BankNetMismatch, ledgers: string[], linkExisti
       `men raderna rör det med ${formatCurrency(moved)}.`,
     details,
   }
+}
+
+/**
+ * The bank net of a link in another currency than kronor, as
+ * bulk_book_transactions measures it: on each ledger the rows settle on, the
+ * verifikat's lines must move by those rows' sum in the rows' currency
+ * (ledgerLineAmountIn: the amount_in_currency of a line labelled in that
+ * currency, signed by its side; the kronor columns are never compared with
+ * a foreign amount). A line on such a ledger that states no amount in the
+ * currency cannot be measured, so the link is refused
+ * (BULK_BOOK_VOUCHER_NO_FOREIGN_AMOUNT) instead of guessed at some rate.
+ * Lines on other accounts are not read: the kronor rule's net over all of
+ * 1900-1999 has no one unit to add them in. Pure; null when the lines pass.
+ */
+export function foreignBankNetRefusal(
+  rows: ReadonlyArray<{ ledger: string; amount: number }>,
+  lines: ReadonlyArray<BankNetLine>,
+  currency: string,
+): Failure | null {
+  const ledgers = Array.from(new Set(rows.map((r) => r.ledger))).sort()
+  const txSum = roundOre(rows.reduce((s, r) => s + r.amount, 0))
+  for (const ledger of ledgers) {
+    const amounts = lines
+      .filter((l) => String(l.account_number) === ledger)
+      .map((l) => ledgerLineAmountIn(l, currency))
+    if (amounts.some((a) => a === null)) {
+      return {
+        ok: false,
+        code: 'BULK_BOOK_VOUCHER_NO_FOREIGN_AMOUNT',
+        messageSv:
+          `Verifikationens rad på ${ledger} anger inget belopp i ${currency}, så ` +
+          (rows.length === 1
+            ? 'transaktionen kan inte stämmas av mot den här. Koppla den ensam till verifikationen i stället.'
+            : `transaktionerna kan inte stämmas av mot den. Koppla dem till en verifikation som anger beloppet i ${currency}, eller bokför dem var för sig.`),
+        details: { account: ledger, currency, link_existing: true },
+      }
+    }
+    const net = roundOre(amounts.reduce<number>((s, a) => s + a!, 0))
+    const ledgerSum = roundOre(rows.filter((r) => r.ledger === ledger).reduce((s, r) => s + r.amount, 0))
+    if (Math.abs(net - ledgerSum) > 0.005) {
+      return {
+        ok: false,
+        code: 'BULK_BOOK_AMOUNT_MISMATCH',
+        messageSv:
+          `Verifikationen ska röra bankradernas konto ${ledger} med ${formatCurrency(ledgerSum, currency)}, ` +
+          `men raderna rör det med ${formatCurrency(net, currency)}.`,
+        details: {
+          tx_sum: txSum,
+          account: ledger,
+          account_tx_sum: ledgerSum,
+          account_net: net,
+          currency,
+          bank_accounts: ledgers,
+          link_existing: true,
+        },
+      }
+    }
+  }
+  return null
 }
 
 /**

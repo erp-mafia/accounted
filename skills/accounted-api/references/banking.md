@@ -5501,16 +5501,17 @@ Example response `200`:
 
 ### `POST /api/v1/companies/{companyId}/transactions/bulk-book`
 
-**Book several SEK bank transactions as one samlingsverifikat, or link them to one posted verifikat.**
+**Book several SEK bank transactions as one samlingsverifikat, or link them (in SEK or one other currency) to one posted verifikat.**
 `scope:transactions:write · risk:high · idempotent · dry-run`
 
-Puts up to 200 transactions on ONE verifikat (samlingsverifikation, BFL 5 kap 6 §), in exactly one of three ways: existing_journal_entry_id links them to an already-posted voucher whose bank net equals their sum (nothing new is posted; the rows may be of several dates, e.g. a month of Stripe fee rows settled by the verifikat of Stripe's monthly fee invoice); template_id + mode + entry_description expands a booking template per row (one_line_per_tx) or on the sum (sum_per_account); manual_lines + entry_description posts caller-built balanced lines. A new verifikat needs rows of one date. SEK only. The dry run answers the lines and the signed sum (tx_sum). Idempotent. Dry-runnable.
+Puts up to 200 transactions on ONE verifikat (samlingsverifikation, BFL 5 kap 6 §), in exactly one of three ways: existing_journal_entry_id links them to an already-posted voucher whose bank net equals their sum (nothing new is posted; the rows may be of several dates, e.g. a month of Stripe fee rows settled by the verifikat of Stripe's monthly fee invoice); template_id + mode + entry_description expands a booking template per row (one_line_per_tx) or on the sum (sum_per_account); manual_lines + entry_description posts caller-built balanced lines. A new verifikat needs rows of one date and SEK. A link may carry rows of one other currency (a Stripe balance in USD): they are measured against the verifikat's lines on their account in that currency (amount_in_currency), so every such line must state it. The dry run answers the lines and the signed sum (tx_sum, in the rows' currency). Idempotent. Dry-runnable.
 
 **Use when:** Many small same-day rows of one kind (Swish sales, card fees, a daily settlement) should be one verifikat, or one posted verifikat settles rows of several days (a samlingsfaktura of at most a month, such as Stripe's monthly fee invoice).
-**Do not use for:** A new verifikat over rows of several dates (a monthly samlingsverifikat is not legal: one per date), foreign-currency rows (book them one by one), or one row against invoices (POST /transactions/{id}/match-batch).
+**Do not use for:** A new verifikat over rows of several dates (a monthly samlingsverifikat is not legal: one per date), a new verifikat over foreign-currency rows (book them one by one), or one row against invoices (POST /transactions/{id}/match-batch).
 
 **Pitfalls:**
-- All rows must share one direction and currency SEK, and one date unless they are linked to an existing verifikat: BULK_BOOK_DATE_MISMATCH / BULK_BOOK_DIRECTION_MISMATCH / BULK_BOOK_MIXED_CURRENCY / BULK_BOOK_FOREIGN_CURRENCY otherwise.
+- All rows must share one direction and one currency, and one date unless they are linked to an existing verifikat: BULK_BOOK_DATE_MISMATCH / BULK_BOOK_DIRECTION_MISMATCH / BULK_BOOK_MIXED_CURRENCY otherwise. A new verifikat takes SEK rows only (BULK_BOOK_FOREIGN_CURRENCY).
+- Rows in another currency link only to a verifikat whose lines on their account state the amount in that currency, and the amounts must equal the rows' sum in it: BULK_BOOK_VOUCHER_NO_FOREIGN_AMOUNT / BULK_BOOK_AMOUNT_MISMATCH otherwise.
 - A row that looks already booked returns 409 TRANSACTION_BOOK_POSSIBLE_DUPLICATE naming it; resend with force=true only after reviewing the candidate (each dismissal is logged in behandlingshistorik).
 - manual_lines accounts must be active in the company's chart (BULK_BOOK_INVALID_ACCOUNT) and balance; amounts are kronor, account numbers strings.
 - The lines on 1900-1999 must net to the rows' sum (BULK_BOOK_AMOUNT_MISMATCH), so a transfer between two own cash accounts is refused: categorize the row with account_override set to the other cash account, then link the other row with POST /transactions/{id}/link-journal-entry.

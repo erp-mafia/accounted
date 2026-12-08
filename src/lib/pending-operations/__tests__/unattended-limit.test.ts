@@ -47,6 +47,7 @@ describe('priceOperation', () => {
     // largest settlement paths.
     expect(priceOperation('link_transaction_journal_entry', { transaction_amount: 12500 })).toBe(12500)
     expect(priceOperation('bulk_book_transactions', { tx_sum: 88000 })).toBe(88000)
+    expect(priceOperation('bulk_book_transactions', { tx_sum: 88000, currency: 'SEK' })).toBe(88000)
     expect(priceOperation('link_supplier_invoice_voucher', { payment_amount: 4300 })).toBe(4300)
     expect(priceOperation('match_batch_allocate', { total_allocated: 99000 })).toBe(99000)
     expect(priceOperation('mark_invoice_paid', { total: 6250 })).toBe(6250)
@@ -155,6 +156,12 @@ describe('priceOperation', () => {
     )
     expect(priceOperation('match_ready_supplier_payments', { payments: [row(null)] })).toBe(Number.POSITIVE_INFINITY)
     expect(priceOperation('match_ready_supplier_payments', { payments: [row(-10, 'left_out')] })).toBeNull()
+  })
+
+  it('prices a bulk link of rows in another currency over any ceiling, since tx_sum is not kronor', () => {
+    expect(
+      priceOperation('bulk_book_transactions', { mode: 'link_existing', tx_sum: 125, currency: 'USD' }),
+    ).toBe(Number.POSITIVE_INFINITY)
   })
 
   it('leaves genuinely unpriceable types unpriced rather than inventing a number', () => {

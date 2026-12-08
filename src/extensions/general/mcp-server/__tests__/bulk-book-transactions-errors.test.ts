@@ -257,11 +257,88 @@ describe('gnubok_bulk_book_transactions: duplicate-booking guard at stage', () =
     expect(findCalls('pending_operations', 'insert')).toHaveLength(0)
   })
 
-  it('refuses a foreign-currency batch the approval could never post (the hand-written tool staged it)', async () => {
-    const err = await stage([
-      { id: TX_1, amount: -100, currency: 'EUR', date: '2026-05-12', journal_entry_id: null },
-    ]).catch((e: unknown) => e)
+  it('refuses a new samlingsverifikat over foreign-currency rows the approval could never post (the hand-written tool staged it)', async () => {
+    const err = await stage(
+      [{ id: TX_1, amount: -100, currency: 'EUR', date: '2026-05-12', journal_entry_id: null }],
+      NEW_ENTRY,
+    ).catch((e: unknown) => e)
     expect(getStructuredError(err).code).toBe('BULK_BOOK_FOREIGN_CURRENCY')
+  })
+})
+
+/**
+ * Rows in another currency (a Stripe balance in USD) linked to one posted
+ * verifikat: measured in their currency against the verifikat's lines on
+ * their account, so the staging refuses what the RPC would and stages the rest.
+ */
+describe('gnubok_bulk_book_transactions: a link of rows in another currency', () => {
+  const usdRow = (id: string, amount: number) => ({
+    id,
+    amount,
+    currency: 'USD',
+    date: '2026-12-01',
+    journal_entry_id: null,
+    description: 'Stripe charge',
+    cash_account_id: 'cash-1932',
+  })
+  const day = (line: Record<string, unknown>) => ({
+    data: {
+      id: JE_1,
+      entry_date: '2026-12-01',
+      status: 'posted',
+      source_type: 'webshop_order',
+      journal_entry_lines: [line, { account_number: '3105', debit_amount: 0, credit_amount: 1312.5, currency: 'USD', amount_in_currency: 125 }],
+    },
+    error: null,
+  })
+
+  it('stages a link of USD rows to a day whose line states their sum in USD', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: [usdRow(TX_1, 100), usdRow(TX_2, 25)], error: null }) // transactions fetch
+    enqueue(day({ account_number: '1932', debit_amount: 1312.5, credit_amount: 0, currency: 'USD', amount_in_currency: 125 }))
+    enqueue({ data: { ledger_account: '1932', currency: 'USD' }, error: null }) // the rows' cash account
+    enqueue({ data: null, error: null }) // resolvePeriodStatusForDate: 2 layers
+    enqueue({ data: null, error: null })
+    enqueue({ data: [], error: null }) // open operations on these rows: none
+    enqueue({ data: { id: 'op-usd' }, error: null }) // pending_operations insert
+
+    await bulkBook.execute(
+      { tx_ids: [TX_1, TX_2], existing_journal_entry_id: JE_1 },
+      'company-1',
+      'user-1',
+      supabase as never,
+    )
+
+    expect(findCalls('pending_operations', 'insert')).toHaveLength(1)
+  })
+
+  it('refuses a day whose line on the account states no USD amount, and stages nothing', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: [usdRow(TX_1, 100), usdRow(TX_2, 25)], error: null })
+    enqueue(day({ account_number: '1932', debit_amount: 1312.5, credit_amount: 0, currency: 'SEK', amount_in_currency: null }))
+    enqueue({ data: { ledger_account: '1932', currency: 'USD' }, error: null })
+
+    const err = await bulkBook
+      .execute({ tx_ids: [TX_1, TX_2], existing_journal_entry_id: JE_1 }, 'company-1', 'user-1', supabase as never)
+      .catch((e: unknown) => e)
+
+    expect(getStructuredError(err).code).toBe('BULK_BOOK_VOUCHER_NO_FOREIGN_AMOUNT')
+    expect(findCalls('pending_operations', 'insert')).toHaveLength(0)
+  })
+
+  it('names both amounts in the currency when the rows do not sum to the line', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: [usdRow(TX_1, 100), usdRow(TX_2, 20)], error: null })
+    enqueue(day({ account_number: '1932', debit_amount: 1312.5, credit_amount: 0, currency: 'USD', amount_in_currency: 125 }))
+    enqueue({ data: { ledger_account: '1932', currency: 'USD' }, error: null })
+
+    const err = await bulkBook
+      .execute({ tx_ids: [TX_1, TX_2], existing_journal_entry_id: JE_1 }, 'company-1', 'user-1', supabase as never)
+      .catch((e: unknown) => e as Error & { code?: string })
+
+    expect((err as Error & { code?: string }).code).toBe('BULK_BOOK_AMOUNT_MISMATCH')
+    expect((err as Error).message).toContain('own bank account 1932 by 120 USD (debit in, credit out); they move it by 125 USD')
+    expect(findCalls('pending_operations', 'insert')).toHaveLength(0)
   })
 })
 

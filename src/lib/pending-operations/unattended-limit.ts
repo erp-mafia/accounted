@@ -35,7 +35,7 @@ import { roundOre } from '@/lib/money'
  *   categorize_transaction            amount              2003 rows
  *   create_supplier_invoice_from_inbox total               228 rows
  *   link_transaction_journal_entry    transaction_amount  1369 rows
- *   bulk_book_transactions            tx_sum               273 rows
+ *   bulk_book_transactions            tx_sum               273 rows (bulkBookPrice)
  *   link_supplier_invoice_voucher     payment_amount        55 rows
  *   match_batch_allocate              total_allocated       24 rows (a floor: batchAllocationPrice)
  *   mark_invoice_paid                 total                  3 rows
@@ -65,7 +65,7 @@ const PRICEABLE_OPERATIONS: Readonly<Record<string, readonly string[]>> = {
   categorize_transaction: ['amount'],
   create_supplier_invoice_from_inbox: ['total'],
   link_transaction_journal_entry: ['transaction_amount'],
-  bulk_book_transactions: ['tx_sum'],
+  // bulk_book_transactions: PRICED_BY_PREVIEW below.
   link_supplier_invoice_voucher: ['payment_amount'],
   // match_batch_allocate: PRICED_BY_PREVIEW below.
   mark_invoice_paid: ['total'],
@@ -111,6 +111,7 @@ const PRICED_BY_PREVIEW: Readonly<Record<string, (record: Record<string, unknown
   match_batch_allocate: batchAllocationPrice,
   bulk_send_invoices: bulkSendPrice,
   match_ready_supplier_payments: readySupplierPaymentsPrice,
+  bulk_book_transactions: bulkBookPrice,
 }
 
 /**
@@ -131,6 +132,18 @@ const UNKNOWN_PRICE = Number.POSITIVE_INFINITY
  */
 function bulkSendPrice(record: Record<string, unknown>): number {
   return readAmount(record, 'total_sek') ?? UNKNOWN_PRICE
+}
+
+/**
+ * bulk_book_transactions (gnubok_bulk_book_transactions): the rows' signed
+ * sum, tx_sum, in the preview's currency. Rows in another currency (only
+ * ever a link to a posted verifikat) have no price in kronor here, so they
+ * are over any ceiling and a person approves them. A preview staged before
+ * it carried a currency was kronor.
+ */
+function bulkBookPrice(record: Record<string, unknown>): number | null {
+  if (typeof record.currency === 'string' && !isLedgerCurrency(record.currency)) return UNKNOWN_PRICE
+  return readAmount(record, 'tx_sum')
 }
 
 /**
