@@ -55,6 +55,9 @@ export async function getJournalEntryDetail(ctx: OperationContext, id: string, r
   }
   return {
     ...chain,
+    // A failed correction-log read is unknown history, never an empty log: the page offers the
+    // history retry and keeps corrections closed, as for a failed chain read.
+    history_unavailable: chain.history_unavailable === true || !rattelse?.ok,
     owned_by: owner,
     period: period ? { ...period, filed_vat: filedVat } : null,
     references,

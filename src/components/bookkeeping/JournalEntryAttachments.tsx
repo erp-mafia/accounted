@@ -560,7 +560,6 @@ export default function JournalEntryAttachments({
                     // on /bookkeeping.
                     <button
                       type="button"
-                      aria-label={`${t(expandedDoc === doc.id ? 'hide_preview' : 'show_preview')}: ${doc.file_name}`}
                       onClick={() => handlePreviewToggle(doc)}
                       aria-expanded={isExpanded}
                       className="flex min-w-0 flex-1 items-center gap-2 text-left hover:text-primary transition-colors"
@@ -577,6 +576,8 @@ export default function JournalEntryAttachments({
                           <DocumentTextIcon className="h-4 w-4 text-muted-foreground shrink-0" />
                         )
                       )}
+                      {/* The accessible name is the action plus the visible file name; no attribute carries the name (replay records attributes as-is). */}
+                      <span className="sr-only">{t(isExpanded ? 'hide_preview' : 'show_preview')}: </span>
                       <span className={cn('truncate flex-1', struck && 'line-through text-muted-foreground')}>{doc.file_name}</span>
                     </button>
                   ) : (
