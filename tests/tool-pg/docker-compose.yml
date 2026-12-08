@@ -29,7 +29,11 @@ services:
       retries: 30
 
   postgrest:
-    image: postgrest/postgrest:v12.2.3
+    # The version Supabase's self-host releases v0.7 and v0.8 run; production
+    # is past v14.4 as well. Before v14.4 an update filtered with or() and
+    # returning its rows answered 42703 here while production ran it. Keep in
+    # step with .github/actions/tool-pg-stack/action.yml.
+    image: postgrest/postgrest:v14.12
     depends_on:
       postgres:
         condition: service_healthy
