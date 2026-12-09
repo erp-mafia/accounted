@@ -384,6 +384,80 @@ describe('classifyOssBookings + finalizeOssUnderlag', () => {
     expect(result.nil_return).toBe(false)
   })
 
+  it('leaves the orders to Sweden and outside the EU of a day verifikat out, without a warning', () => {
+    // A store with "Vi redovisar OSS" that books by day (book-day.ts): one
+    // verifikat holds the day's Swedish (3001/2611), export (3105) and OSS
+    // (3106/2670) orders. Only its OSS lines are read: the DE and NL orders'.
+    const day = { journal_entry_id: 'e1' }
+    const result = underlag(input({
+      entries: [entry('e1', { net: 1840, vat: 366.4 })],
+      orders: [
+        order('se', { ...day, customer_country: 'SE', vat_breakdown: [{ rate: 25, net: 1600, tax: 400 }], total: 2000, total_tax: 400 }),
+        order('us', { ...day, customer_country: 'US', vat_breakdown: [{ rate: 0, net: 900, tax: 0 }], total: 900, total_tax: 0 }),
+        order('no', { ...day, customer_country: 'NO', vat_breakdown: [{ rate: 0, net: 500, tax: 0 }], total: 500, total_tax: 0 }),
+        order('se-refund', { ...day, row_type: 'refund', parent_order_id: 'se0', customer_country: 'SE', vat_breakdown: [{ rate: 25, net: 80, tax: 20 }], total: 100, total_tax: 20 }),
+        order('de', day),
+        order('nl', { ...day, customer_country: 'NL', vat_breakdown: [{ rate: 21, net: 840, tax: 176.4 }], total: 1016.4, total_tax: 176.4 }),
+      ],
+    }))
+
+    expect(result.rows.map((row) => [row.country, row.vat_rate, row.net_sek, row.vat_sek, row.order_count])).toEqual([
+      ['DE', 19, 1000, 190, 1],
+      ['NL', 21, 840, 176.4, 1],
+    ])
+    expect(result.warnings).toEqual([])
+    expect(result.unaccounted).toEqual([])
+    expect(result.totals.vat_sek).toBe(result.ledger_vat_sek)
+  })
+
+  it('leaves a day verifikat whose OSS order has no VAT split to its accounts, not to its Swedish order', () => {
+    // The Swedish order does not explain the OSS lines, so the verifikat is
+    // listed rather than taken as accounted for by it.
+    const day = { journal_entry_id: 'e1' }
+    const result = underlag(input({
+      entries: [entry('e1')],
+      orders: [
+        order('se', { ...day, customer_country: 'SE', vat_breakdown: [{ rate: 25, net: 1600, tax: 400 }], total: 2000, total_tax: 400 }),
+        order('de', { ...day, vat_breakdown: [] }),
+      ],
+    }))
+
+    expect(result.rows).toEqual([])
+    expect(result.unaccounted.map((voucher) => voucher.journal_entry_id)).toEqual(['e1'])
+    expect(result.warnings.map((w) => [w.code, w.order_numbers])).toEqual([['vouchers_without_order', []]])
+  })
+
+  it('names the order without a country on a day verifikat, not the Swedish order beside it', () => {
+    const day = { journal_entry_id: 'e1' }
+    const result = underlag(input({
+      entries: [entry('e1')],
+      orders: [
+        order('se', { ...day, customer_country: 'SE', vat_breakdown: [{ rate: 25, net: 1600, tax: 400 }], total: 2000, total_tax: 400 }),
+        order('unknown', { ...day, customer_country: null }),
+      ],
+    }))
+
+    expect(result.rows).toEqual([])
+    expect(result.warnings.map((w) => [w.code, w.order_numbers])).toEqual([['orders_not_placeable', ['#unknown']]])
+    expect(result.nil_return).toBe(false)
+  })
+
+  it('still names an order outside the EU that carries VAT on a day verifikat with OSS orders', () => {
+    // Norway's VOEC VAT books on an account the company picks, which can be
+    // an OSS VAT account: the order may be on the OSS lines.
+    const day = { journal_entry_id: 'e1' }
+    const result = underlag(input({
+      entries: [entry('e1', { net: 1800, vat: 390 })],
+      orders: [
+        order('de', day),
+        order('no', { ...day, customer_country: 'NO', vat_breakdown: [{ rate: 25, net: 800, tax: 200 }], total: 1000, total_tax: 200 }),
+      ],
+    }))
+
+    expect(result.rows.map((row) => [row.country, row.vat_sek])).toEqual([['DE', 190]])
+    expect(result.warnings.map((w) => [w.code, w.order_numbers])).toEqual([['orders_not_placeable', ['#no']]])
+  })
+
   it('leaves 0 % buckets out of the declaration', () => {
     const result = underlag(input({
       entries: [entry('e1')],
