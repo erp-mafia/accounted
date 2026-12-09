@@ -34,6 +34,7 @@ import {
 } from '@/lib/reports/ink2/types'
 import { downloadFile, RENDERED_DOWNLOAD_TIMEOUT_MS } from '@/lib/browser/download-file'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
+import { Ink2OutsideFileNotice } from '@/components/reports/Ink2OutsideFileNotice'
 
 export function INK2DeclarationView({ periodId, ownerTaxHref = null }: { periodId: string; ownerTaxHref?: string | null }) {
   const t = useTranslations('reports')
@@ -400,6 +401,11 @@ export function INK2DeclarationView({ periodId, ownerTaxHref = null }: { periodI
             </Table>
           )}
         </div>
+      </section>
+
+      {/* What the declaration can need that the file does not hold. */}
+      <section className="px-1 text-sm text-muted-foreground">
+        <Ink2OutsideFileNotice />
       </section>
     </div>
   )

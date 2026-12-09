@@ -42,6 +42,7 @@ import { bolagsskattOn } from './corporate-tax'
 
 import { isEntityType, usesInk2 } from '@/lib/company/entity-type'
 import { companyIdentityFrom } from '@/lib/company/org-number'
+import { outsideFileWarnings } from './outside-file'
 // Re-exported so existing importers (ne-engine, tests) keep their paths.
 export { INK2R_ACCOUNT_MAPPINGS, isAccountInMapping }
 
@@ -692,6 +693,10 @@ export async function generateINK2Declaration(
       sruBlockers.push(resultWarning)
     }
   }
+
+  // What the books show the declaration needs outside the SRU file (page-1
+  // property and avkastningsskatt underlag, bilagor N3B and N12).
+  warnings.push(...outsideFileWarnings(closedTrialBalance.rows, preClosingTrialBalance.rows))
 
   return {
     fiscalYear: {

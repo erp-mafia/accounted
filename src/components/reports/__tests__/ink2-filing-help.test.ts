@@ -43,6 +43,27 @@ describe('INK2 filing help', () => {
   })
 })
 
+describe('INK2 help: what the SRU file does not contain', () => {
+  // Skatteverket, "Så här lämnar du in och fyller i inkomstdeklarationen",
+  // "Du kan behöva lämna bilagor", and SKV 294 for the page-1 underlag.
+  it('lists the page-1 underlag, every bilaga and the fritextbrev with when each is needed', () => {
+    const text = helpText('sv')
+    expect(text).toContain('Det här finns inte i SRU-filen')
+    expect(text).toContain('Skatteverket förifyller underlaget för alla fastigheter som företaget äger den 1 januari')
+    expect(text).toContain('avsättning enligt tryggandelagen')
+    for (const bilaga of ['N3B', 'N4', 'N7', 'N8', 'N9', 'N12']) expect(text).toContain(`Bilaga ${bilaga}:`)
+    expect(text).toContain('delägare i ett handelsbolag eller kommanditbolag')
+    expect(text).toContain('Övriga upplysningar (fritextbrev)')
+    expect(text).toContain('i stället för att ladda upp filen')
+  })
+
+  it('says the same in English', () => {
+    const text = helpText('en')
+    expect(text).toContain('Not in the SRU file')
+    for (const bilaga of ['N3B', 'N4', 'N7', 'N8', 'N9', 'N12']) expect(text).toContain(`Appendix ${bilaga}:`)
+  })
+})
+
 describe('INK2 in the year-end filing step', () => {
   it('says the upload is an utkast until it is signed on Mina sidor', () => {
     expect(sv.annualReportFlow.filing.ink2_body).toContain('Det som laddas upp är ett utkast')
