@@ -1463,6 +1463,32 @@ describe('generateINK2Declaration: the SRU file is refused when the form does no
     expect(() => generateSRUSubmission(result)).toThrow(Ink2SruBlockedError)
   })
 
+  it('refuses a net credit on 8811 instead of filing a negative 3.22 (7525, Numeriskt_B)', async () => {
+    // An återföring booked on 8811 (avsättning) instead of 8819: 8811 nets
+    // to a 40 000 credit. The books still tie; only the field cannot be filed.
+    // The 140 000 swing lands on the bank and, once closed, on 2099.
+    const reversedOn8811 = (rows: TrialBalanceRow[], preClosing: boolean) =>
+      rows.map((r) => {
+        if (r.account_number === '8811') return row('8811', r.account_name, preClosing ? -40_000 : 0)
+        if (r.account_number === '1930') return row('1930', r.account_name, 750_000)
+        if (r.account_number === '2099') return row('2099', r.account_name, preClosing ? 0 : -582_000)
+        return r
+      })
+    stubTrialBalances(reversedOn8811(CLOSED_ROWS, false), reversedOn8811(PRE_CLOSING_ROWS, true))
+
+    const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
+
+    expect(result.ink2r['7525']).toBe(-40_000)
+    expect(result.ink2r['7420']).toBe(0)
+    expect(result.totals.aretsResultat).toBe(582_000)
+    expect(result.sruBlockers).toEqual([
+      expect.stringContaining('Punkt 3.22 Avsättning till periodiseringsfond blir -40000 kr: konto 8811 har ett kreditsaldo netto'),
+    ])
+    expect(result.sruBlockers[0]).toContain('konto 8819')
+    expect(result.warnings[0]).toBe(result.sruBlockers[0])
+    expect(() => generateSRUSubmission(result)).toThrow(Ink2SruBlockedError)
+  })
+
   it('files the books that tie', async () => {
     const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
 

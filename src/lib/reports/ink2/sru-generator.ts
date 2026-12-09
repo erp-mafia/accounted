@@ -1,6 +1,7 @@
 import { sruAmount as formatAmount, sruDate as formatDate, sruTime as formatTime } from '@/lib/reports/sru/format'
 import { buildInfoSru, sruBlankettType, sruFile, sruText } from '@/lib/reports/sru/envelope'
 import { toRedovisare12 } from '@/lib/invariants/org-number'
+import { truncateToWholeKronor } from '@/lib/money'
 import type {
   INK2Declaration,
   INK2RSRUCode,
@@ -150,6 +151,47 @@ export class Ink2SruBlockedError extends Error {
 }
 
 /**
+ * The codes typed Numeriskt_B, "Heltal: 0 - 999999999999" (Vardeforrad), in
+ * Skatteverket's INK2, INK2R and INK2S field tables; the same codes in the
+ * 2025P4 and 2026P4 editions. A negative value there is a nivå 2-fel: "enstaka
+ * blankettblock tas inte emot" (Teknisk information om filöverföring).
+ */
+export const INK2_NUMERISKT_B_CODES = {
+  INK2: new Set(['7104', '7114', '7132', '7133', '7153', '7154', '7155', '7156', '80', '84', '86', '93', '95', '96', '97', '98']),
+  INK2R: new Set(['7420', '7450', '7525', '7550']),
+  INK2S: new Set([
+    '7650', '7654', '7656', '7657', '7658', '7659', '7660', '7661', '7663', '7666', '7670',
+    '7750', '7755', '7756', '7757', '7758', '7759', '7760', '7761', '7762', '7763', '7765', '7770',
+    '8023', '8026', '8028',
+  ]),
+} as const
+
+/**
+ * The Numeriskt_B fields the declaration would file below zero, as Swedish
+ * sentences. The engine keeps every one of them at 0 or above (sign twins,
+ * exclusive pairs, a blocker for 3.22); this is the last line, so a new
+ * field or a new path can never put a refused block in the file.
+ */
+export function negativeNumerisktBFields(declaration: INK2Declaration): string[] {
+  const found: string[] = []
+  const blocks = [
+    ['INK2', declaration.ink2],
+    ['INK2R', declaration.ink2r],
+    ['INK2S', declaration.ink2s],
+  ] as const
+  for (const [form, fields] of blocks) {
+    for (const [code, value] of Object.entries(fields)) {
+      if (typeof value === 'number' && INK2_NUMERISKT_B_CODES[form].has(code) && truncateToWholeKronor(value) < 0) {
+        found.push(
+          `Fält ${code} på ${form} är ${truncateToWholeKronor(value)} kr, men fältet kan inte vara negativt i SRU-filen. Skatteverket tar då inte emot blanketten, så filen skapas inte.`,
+        )
+      }
+    }
+  }
+  return found
+}
+
+/**
  * Generate complete SRU submission (INFO.SRU + BLANKETTER.SRU)
  */
 export function generateSRUSubmission(declaration: INK2Declaration): SRUSubmission {
@@ -157,6 +199,10 @@ export function generateSRUSubmission(declaration: INK2Declaration): SRUSubmissi
   // the company's. Every SRU door builds here, so this refuses them all.
   if (declaration.sruBlockers.length > 0) {
     throw new Ink2SruBlockedError(declaration.sruBlockers)
+  }
+  const negative = negativeNumerisktBFields(declaration)
+  if (negative.length > 0) {
+    throw new Ink2SruBlockedError(negative)
   }
   const now = new Date()
   const info = declaration.companyInfo
