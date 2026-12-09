@@ -33,6 +33,9 @@ export function sruIncomeYear(fiscalYearEnd: string): string {
  * The blankett type's period suffix, from the month the räkenskapsår ENDS in
  * (file-format.md §2, "Period suffix rules"):
  *   P1 January-April, P2 May-June, P3 July-August, P4 September-December.
+ * Only INK2-INK4 and their bilagor have P1-P3 (Skatteverket's period table,
+ * "(INK234 bilagor)"); an INK1 bilaga such as the NE is always P4
+ * (neBlankettType in lib/reports/ne-bilaga/sru-generator.ts).
  */
 export function sruPeriodSuffix(fiscalYearEnd: string): 'P1' | 'P2' | 'P3' | 'P4' {
   const endMonth = parseInt(fiscalYearEnd.substring(5, 7), 10)
