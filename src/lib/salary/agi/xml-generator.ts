@@ -908,17 +908,21 @@ const IU_BORTTAG_RE = /<(?:[\w.-]+:)?Borttag\b[^>]*>\s*(?:1|true)\s*</
 
 /**
  * Every IU in a declaration's XML, in order: FK215, FK570 and FK205. An IU
- * without a 12-digit BetalningsmottagarId or a Specifikationsnummer of 1 or
- * more is not one this generator writes and is left out: no borttag could
- * name it.
+ * whose identity cannot be read (no 12-digit BetalningsmottagarId, or no
+ * Specifikationsnummer of 1 or more) is kept as read, with '' or 0: left out
+ * it would stay on file with no borttag and no word, and kept it reaches the
+ * generator's refusal of a borttag it cannot name.
  */
 export function individuppgiftIdentities(xml: string): AGIIndividuppgiftIdentity[] {
   const identities: AGIIndividuppgiftIdentity[] = []
   for (const [, block] of xml.matchAll(IU_BLOCK_RE)) {
-    const payee = IU_PAYEE_RE.exec(block)?.[1]
+    const payee = IU_PAYEE_RE.exec(block)?.[1] ?? ''
     const spec = Number(IU_SPEC_RE.exec(block)?.[1] ?? 0)
-    if (!payee || !Number.isSafeInteger(spec) || spec < 1) continue
-    identities.push({ betalningsmottagarId: payee, specificationNumber: spec, borttag: IU_BORTTAG_RE.test(block) })
+    identities.push({
+      betalningsmottagarId: payee,
+      specificationNumber: Number.isSafeInteger(spec) ? spec : 0,
+      borttag: IU_BORTTAG_RE.test(block),
+    })
   }
   return identities
 }
@@ -930,7 +934,12 @@ export interface AGIStoredDeclaration {
   individuppgifter?: unknown
 }
 
-/** The snapshot entries of a stored declaration that say their IU repeats one on file. */
+/**
+ * The snapshot entries of a stored declaration that say their IU repeats one
+ * on file. Keyed by FK570 alone: within one company a specifikationsnummer
+ * names one employee (UNIQUE (company_id, specification_number)), and the
+ * IU's FK215 is matched against the XML it sits next to.
+ */
 function onFileSpecificationNumbers(snapshot: unknown): Set<number> {
   const numbers = new Set<number>()
   if (!Array.isArray(snapshot)) return numbers
@@ -960,10 +969,14 @@ function onFileSpecificationNumbers(snapshot: unknown): Set<number> {
  * Eget utrymme is cleared by deleting its inlämning, not by a borttag. A
  * period filed outside Accounted is not known here either.
  */
-export function filedIndividuppgifter(stored: AGIStoredDeclaration | null): AGIFiledIndividuppgift[] {
+export function filedIndividuppgifter(
+  stored: AGIStoredDeclaration | null,
+  /** Overrides the row's status when the caller knows better (agiFiledForRun). */
+  filedOverride?: boolean,
+): AGIFiledIndividuppgift[] {
   if (!stored?.xml_content) return []
   const identities = individuppgiftIdentities(stored.xml_content)
-  const filed = AGI_RECEIPT_STATUSES.includes(stored.status)
+  const filed = filedOverride ?? AGI_RECEIPT_STATUSES.includes(stored.status)
   const onFile = filed ? null : onFileSpecificationNumbers(stored.individuppgifter)
   const seen = new Set<string>()
   const result: AGIFiledIndividuppgift[] = []

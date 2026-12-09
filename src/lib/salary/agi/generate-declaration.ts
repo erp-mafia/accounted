@@ -1431,7 +1431,14 @@ export async function generateAgiDeclaration(
   const buildDeclaration = (
     row: StoredAgiDeclaration | null,
   ): { ok: true; xml: string; content: AgiDeclarationContent } | Extract<GenerateAgiDeclarationResult, { ok: false }> => {
-    const plan = planIndividuppgifter(employeeData, filedIndividuppgifter(row))
+    // A row this run holds is its own declaration, which generation only
+    // reaches unfiled (decideAgiWrite, agiFiledForRun): a legacy row that kept
+    // the corrected original's receipt status holds this run's XML, not
+    // what was filed.
+    const plan = planIndividuppgifter(
+      employeeData,
+      filedIndividuppgifter(row, row?.salary_run_id === run.id ? false : undefined),
+    )
     let xml: string
     try {
       xml = generateAGIXml(companyData, employeeData, totals, periodFiled, plan.withdrawn)

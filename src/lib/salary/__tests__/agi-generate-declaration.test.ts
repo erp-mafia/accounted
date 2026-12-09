@@ -623,6 +623,26 @@ describe('generateAgiDeclaration: a filed IU the correction no longer repeats is
     expectWithdrawsEmp2(result.xml)
   })
 
+  it('reads a legacy own row that kept the original receipt status as unfiled (agiFiledForRun), and withdraws nothing from it', async () => {
+    // A correction took over the filed row before the filing state was reset:
+    // the row says submitted, but holds the correction's own XML (emp2 added
+    // by the correction, never filed). Taking emp2 off again must not send a
+    // borttag for an IU Skatteverket never had.
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueCorrection(
+      enqueueMany,
+      [REGULAR_ROW],
+      { ...FILED_ROW, salary_run_id: 'run-1', individuppgifter: [] },
+      { ...CORRECTION, agi_generated_at: '2026-07-10T10:00:00Z' },
+    )
+
+    const result = await generateAgiDeclaration({ supabase: supabase as never, ...ARGS })
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.xml).not.toContain('Borttag')
+  })
+
   it("withdraws nothing on a period's first declaration", async () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     enqueueHappyPath(enqueueMany, [REGULAR_ROW])

@@ -1040,11 +1040,16 @@ describe('individuppgifter on file and their borttagsuppgift (TB 1.1.18.2, 9.2)'
     expect(individuppgiftIdentities(xml)).toEqual([{ betalningsmottagarId: EMP1, specificationNumber: 1, borttag: false }])
   })
 
-  it('leaves out an IU no borttag could name: no 12-digit FK215, or an FK570 below 1', () => {
+  it('keeps an IU no borttag could name, as read, so a correction refuses instead of leaving it on file', () => {
     const xml = filedXml
       .replace(`<gem:BetalningsmottagarId faltkod="215">${EMP1}<`, '<gem:BetalningsmottagarId faltkod="215">12345<')
       .replace('<gem:Specifikationsnummer faltkod="570">2<', '<gem:Specifikationsnummer faltkod="570">0<')
-    expect(individuppgiftIdentities(xml)).toEqual([])
+    expect(individuppgiftIdentities(xml)).toEqual([
+      { betalningsmottagarId: '', specificationNumber: 1, borttag: false },
+      { betalningsmottagarId: EMP2, specificationNumber: 0, borttag: false },
+    ])
+    const plan = planIndividuppgifter([employees[0]], filedIndividuppgifter({ status: 'accepted', xml_content: xml }))
+    expect(() => generateAGIXml(company, [employees[0]], totals, true, plan.withdrawn)).toThrow(AGIIncompleteDataError)
   })
 
   it('a filed declaration has every IU of its XML on file, its borttag IUs excepted', () => {
