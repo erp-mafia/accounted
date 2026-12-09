@@ -286,14 +286,15 @@ async function decisionStep(
  * included) may have written the day: when the day is in the calendar as
  * reported, the report is approved instead of released.
  *
- * The day's write is sent only within APPROVAL_WRITE_WINDOW_MS of asking for
- * the claim, on every deployment: a request that stalls longer before it
- * writes sends nothing and answers
- * EMPLOYEE_WORKED_HOURS_REPORT_APPROVAL_TIMED_OUT. A write sent in time
- * lands within PostgREST's pool wait and the statement timeout, well before
- * the claim can lapse. Not covered: a stall of minutes inside the one upsert
- * call itself before it reaches the database; closing that would take the
- * day's write inside the database, under the claim's row lock.
+ * The day's write names the claim (upsertWorkedDays reportClaim), and the
+ * database lets it through only while the claim is still the report's, in
+ * the write's own transaction under a share lock on the report
+ * (salary_worked_days_report_claim_held): a write that arrives after a
+ * colleague took the claim over or rejected the report is refused
+ * (WORKED_DAYS_CLAIM_LOST, answered as IN_PROGRESS) and writes nothing,
+ * however long the request stalled. Before that, a request that has spent
+ * APPROVAL_WRITE_WINDOW_MS since asking for the claim stops on its own and
+ * answers EMPLOYEE_WORKED_HOURS_REPORT_APPROVAL_TIMED_OUT.
  *
  * A claim that took over a lapsed one is never released: the lapsed claim
  * may have registered the day before its server stopped. On a refusal it
@@ -348,6 +349,7 @@ export async function decideWorkedHoursReport(
         days: [dayFromReport(report)],
         keepOmitted: true,
         stillOnTime: () => performance.now() - claimAskedAt < APPROVAL_WRITE_WINDOW_MS,
+        reportClaim: { reportId: report.id, claimedAt: report.decided_at ?? '' },
       })))
   if (!written.ok) {
     const refusal = { ok: false as const, code: workedDaysRefusalCode(written.code), details: written.details }
@@ -408,7 +410,8 @@ function dayFromReport(report: DecidedReport): WorkedDayInput {
  * write: half the two minutes after which the database lets a colleague take
  * the claim over (decide_employee_worked_hours_report), as Vercel's
  * maxDuration on the route; a self-hosted server enforces no deadline of its
- * own.
+ * own. An early stop only: the database refuses a write whose claim was
+ * taken over (salary_worked_days_report_claim_held).
  */
 export const APPROVAL_WRITE_WINDOW_MS = 60_000
 
@@ -479,13 +482,17 @@ async function periodTotalRefusal(
 /**
  * The registry code for a refusal of the worked-days write. The 24-hour cap
  * on one day's worked and absence hours comes back from ./worked-days.ts as
- * WORKED_HOURS_CONFLICT and a write stopped past the claim's deadline as
- * WORKED_DAYS_WRITE_TOO_LATE, which the registry names for this flow; the
- * rest (register locks, late days, permissions) are registry codes already.
+ * WORKED_HOURS_CONFLICT, a write stopped past the claim's deadline as
+ * WORKED_DAYS_WRITE_TOO_LATE and a write whose claim is no longer the
+ * report's as WORKED_DAYS_CLAIM_LOST, which the registry names for this
+ * flow; the rest (register locks, late days, permissions) are registry codes
+ * already.
  */
 function workedDaysRefusalCode(code: string): string {
   if (code === 'WORKED_HOURS_CONFLICT') return 'EMPLOYEE_WORKED_HOURS_REPORT_OVER_24'
   if (code === 'WORKED_DAYS_WRITE_TOO_LATE') return 'EMPLOYEE_WORKED_HOURS_REPORT_APPROVAL_TIMED_OUT'
+  // Someone else holds or decided the report now: this request wrote nothing.
+  if (code === 'WORKED_DAYS_CLAIM_LOST') return 'EMPLOYEE_WORKED_HOURS_REPORT_IN_PROGRESS'
   return code
 }
 

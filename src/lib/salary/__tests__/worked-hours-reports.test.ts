@@ -295,6 +295,8 @@ describe('decideWorkedHoursReport', () => {
       days: [{ work_date: '2026-12-07', hours: 7.5, start_time: '08:00:00', end_time: '16:00:00', notes: 'Inventering' }],
       keepOmitted: true,
       stillOnTime: expect.any(Function),
+      // The database lets the write through only while this claim is the report's.
+      reportClaim: { reportId: REPORT_ID, claimedAt: CLAIMED_AT },
     })
     expect(service.supabase.rpc).toHaveBeenNthCalledWith(2, ...step('approve', { p_claimed_at: CLAIMED_AT }))
   })
@@ -352,6 +354,22 @@ describe('decideWorkedHoursReport', () => {
     service.enqueue({ data: { ...claimed, status: 'pending', decided_at: null } })
     const result = await decideWorkedHoursReport(client, serviceClient, args('approve'))
     expect(result).toMatchObject({ ok: false, code: 'EMPLOYEE_WORKED_HOURS_REPORT_APPROVAL_TIMED_OUT' })
+    expect(service.supabase.rpc).toHaveBeenNthCalledWith(2, ...step('release', { p_claimed_at: CLAIMED_AT }))
+    expect(service.supabase.rpc).toHaveBeenCalledTimes(2)
+  })
+
+  it('a write the database refused because the claim was taken over meanwhile wrote nothing: someone else has the report', async () => {
+    service.enqueue({ data: claimed })
+    storedDays()
+    vi.mocked(upsertWorkedDays).mockResolvedValueOnce({
+      ok: false,
+      code: 'WORKED_DAYS_CLAIM_LOST',
+      details: { message: 'EMPLOYEE_WORKED_HOURS_REPORT_CLAIM_LOST: x', pg_code: '55P03' },
+    })
+    service.enqueue({ data: null, error: { message: 'EMPLOYEE_WORKED_HOURS_REPORT_IN_PROGRESS: the claim is no longer this one' } })
+    const result = await decideWorkedHoursReport(client, serviceClient, args('approve'))
+    expect(result).toMatchObject({ ok: false, code: 'EMPLOYEE_WORKED_HOURS_REPORT_IN_PROGRESS' })
+    // A refusal, not a lost answer: no read of the calendar, only the release, which no longer finds its claim.
     expect(service.supabase.rpc).toHaveBeenNthCalledWith(2, ...step('release', { p_claimed_at: CLAIMED_AT }))
     expect(service.supabase.rpc).toHaveBeenCalledTimes(2)
   })

@@ -488,6 +488,70 @@ describe('employee worked-hours reports (pg)', () => {
     await expect(getPool().query(claimSql, [seed.companyId, report.id, seed.member])).rejects.toThrow(/FORBIDDEN/)
   })
 
+  it("the approval's write of the day goes through only while its claim is the report's", async () => {
+    const report = await insertReport()
+    const claimTime = async () =>
+      (
+        await getPool().query<{ t: string }>(
+          `SELECT decided_at::text AS t FROM public.employee_worked_hours_reports WHERE id = $1`,
+          [report.id],
+        )
+      ).rows[0].t
+    /**
+     * The member's own write of a day, as the approval sends it: on their
+     * session, with the claim header PostgREST hands over as request.headers.
+     * Rolled back either way.
+     */
+    const write = (claimedAt: string | null, workDate = report.workDate) =>
+      withUserContext(seed.member, async (client) => {
+        if (claimedAt !== null) {
+          await client.query(`SELECT set_config('request.headers', $1, true)`, [
+            JSON.stringify({ 'x-accounted-worked-hours-claim': `${report.id} ${claimedAt}` }),
+          ])
+        }
+        await client.query('SAVEPOINT w')
+        try {
+          await client.query(
+            `INSERT INTO public.salary_worked_days (company_id, employee_id, work_date, hours)
+             VALUES ($1, $2, $3, 7.5)
+             ON CONFLICT (employee_id, work_date) DO UPDATE SET hours = EXCLUDED.hours`,
+            [seed.companyId, seed.employeeId, workDate],
+          )
+          return 'written'
+        } catch (err) {
+          await client.query('ROLLBACK TO SAVEPOINT w')
+          return (err as Error).message
+        }
+      })
+
+    await runAsServiceRole((client) => decide(client, { report: report.id, actor: seed.member, action: 'claim' }))
+    const first = await claimTime()
+    expect(await write(first)).toBe('written')
+    // Not the report's day, and not a claim of the report: refused.
+    expect(await write(first, freshDate())).toMatch(/EMPLOYEE_WORKED_HOURS_REPORT_CLAIM_LOST/)
+    expect(await write('2026-01-01 00:00:00+00')).toMatch(/EMPLOYEE_WORKED_HOURS_REPORT_CLAIM_LOST/)
+
+    // The claim lapses and a colleague takes it over: the first claim's write, however late, is refused.
+    await lapseClaim(report.id)
+    const lapsed = await claimTime()
+    expect(await write(lapsed)).toBe('written')
+    const retaken = await runAsServiceRole((client) => decide(client, { report: report.id, actor: seed.owner, action: 'claim' }))
+    expect(retaken.took_over).toBe(true)
+    expect(await write(lapsed)).toMatch(/EMPLOYEE_WORKED_HOURS_REPORT_CLAIM_LOST/)
+    const second = await claimTime()
+    expect(await write(second)).toBe('written')
+
+    // The takeover lapses too and the report is rejected (its day is not in the calendar): no claim writes it any more.
+    await lapseClaim(report.id)
+    const lapsedAgain = await claimTime()
+    const rejected = await runAsServiceRole((client) => decide(client, { report: report.id, actor: seed.member, action: 'reject' }))
+    expect(rejected.status).toBe('rejected')
+    expect(await write(lapsedAgain)).toMatch(/EMPLOYEE_WORKED_HOURS_REPORT_CLAIM_LOST/)
+
+    // A write without the header, the calendar's own, is not touched.
+    expect(await write(null)).toBe('written')
+  })
+
   it('the employee reads nothing in any table or view of the company, and no membership check names the company', async () => {
     // The employee's own payroll rows are there too: a report and an approved day.
     await insertReport()

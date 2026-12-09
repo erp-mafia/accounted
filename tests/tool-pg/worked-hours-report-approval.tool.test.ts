@@ -7,8 +7,10 @@
  * its upsert (upsertWorkedDays keepOmitted), so that merge happens inside
  * the statement: a colleague's edit of the day landing between the
  * approval's read of the day and its write is kept, not overwritten with
- * what the approval read. What an upsert's column list does on conflict is
- * PostgREST's and Postgres' answer; a mock cannot vouch for it.
+ * what the approval read. The write names its claim in a request header, and
+ * the database refuses it once a colleague has taken the claim over. What an
+ * upsert's column list does on conflict, and that a header reaches the
+ * database, are PostgREST's answers; a mock cannot vouch for them.
  */
 import { randomUUID } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -149,6 +151,33 @@ describe('approving a worked-hours report over a real PostgREST', () => {
     expect(await storedDay(workDate)).toEqual([
       { hours: 7.5, start_time: '08:00:00', end_time: '16:00:00', notes: 'Inventering' },
     ])
+  })
+
+  it('a write whose claim a colleague took over before it reached the database writes nothing', async () => {
+    const workDate = '2026-11-06'
+    await calendarDay(workDate, { start: '22:00', end: '06:00', notes: 'Nattpass' })
+    const reportId = await report(workDate, { start: '08:00', end: '16:00' })
+    // The approval stalls between its claim and its write; meanwhile the claim
+    // lapses and a colleague takes it over (a new claim time).
+    const { client, state } = overtakenBy(() =>
+      getPool().query(
+        `UPDATE public.employee_worked_hours_reports
+            SET decided_at = decided_at + interval '1 second', taken_over_at = now()
+          WHERE id = $1`,
+        [reportId],
+      ),
+    )
+
+    const result = await approve(client, reportId)
+
+    expect(state.edited).toBe(true)
+    expect(result).toMatchObject({ ok: false, code: 'EMPLOYEE_WORKED_HOURS_REPORT_IN_PROGRESS' })
+    expect(await storedDay(workDate)).toEqual([{ hours: 6, start_time: '22:00:00', end_time: '06:00:00', notes: 'Nattpass' }])
+    const { rows } = await getPool().query<{ status: string }>(
+      `SELECT status FROM public.employee_worked_hours_reports WHERE id = $1`,
+      [reportId],
+    )
+    expect(rows).toEqual([{ status: 'approving' }])
   })
 
   it('a report for a date with no day yet makes one with the reported hours and no shift or note', async () => {

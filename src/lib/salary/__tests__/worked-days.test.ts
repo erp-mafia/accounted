@@ -13,6 +13,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import {
   WORKED_DAYS_RANGE_MAX_DAYS,
+  WORKED_HOURS_CLAIM_HEADER,
   assertWorkedDaysEmployee,
   deleteWorkedDaysRange,
   listWorkedDays,
@@ -560,6 +561,46 @@ describe('upsertWorkedDays', () => {
 
       expect(result).toMatchObject({ ok: false, code: 'VALIDATION_ERROR' })
       expect(mock.findCall('salary_worked_days', 'upsert')).toBeUndefined()
+    })
+  })
+
+  describe('reportClaim: the write names the approval claim it belongs to', () => {
+    it('sends the report id and the claim time in the claim header', async () => {
+      mock.enqueue({ data: { id: EMPLOYEE_ID } })
+      enqueueNoLockingRuns()
+      mock.enqueue({ data: [ROW] })
+
+      const result = await upsertWorkedDays(supabase, {
+        companyId: COMPANY_ID,
+        employeeId: EMPLOYEE_ID,
+        days: [{ work_date: '2026-03-02', hours: 8 }],
+        reportClaim: { reportId: 'report-1', claimedAt: '2026-03-02T10:00:00.123456+00:00' },
+      })
+
+      expect(result.ok).toBe(true)
+      expect(mock.findCall('salary_worked_days', 'setHeader')).toEqual([
+        WORKED_HOURS_CLAIM_HEADER,
+        'report-1 2026-03-02T10:00:00.123456+00:00',
+      ])
+    })
+
+    it('names no claim on an ordinary write', async () => {
+      mock.enqueue({ data: { id: EMPLOYEE_ID } })
+      enqueueNoLockingRuns()
+      mock.enqueue({ data: [ROW] })
+
+      await upsertWorkedDays(supabase, { companyId: COMPANY_ID, employeeId: EMPLOYEE_ID, days: [{ work_date: '2026-03-02', hours: 8 }] })
+
+      expect(mock.findCall('salary_worked_days', 'setHeader')).toBeUndefined()
+    })
+
+    it('maps the refusal of a write whose claim is gone to WORKED_DAYS_CLAIM_LOST', () => {
+      expect(
+        mapWorkedDaysWriteError({
+          code: '55P03',
+          message: "EMPLOYEE_WORKED_HOURS_REPORT_CLAIM_LOST: the approval's claim on the report is no longer held",
+        }).code,
+      ).toBe('WORKED_DAYS_CLAIM_LOST')
     })
   })
 

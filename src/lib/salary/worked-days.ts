@@ -202,6 +202,9 @@ function dbDetails(error: { code?: string; message?: string }): Record<string, u
  *   shared with absence; the v1 route maps this to the structured
  *   ABSENCE_HOURS_CONFLICT code, the only hours-cap code in the registry.
  * - any other 23514 (hours range CHECK): invalid input (VALIDATION_ERROR).
+ * - 'EMPLOYEE_WORKED_HOURS_REPORT_CLAIM_LOST': a write that named a report's
+ *   approval claim (reportClaim) after the claim stopped being the report's
+ *   (WORKED_DAYS_CLAIM_LOST).
  * - everything else: INTERNAL_ERROR.
  *
  * `details` always carries the raw Postgres message and SQLSTATE so a caller
@@ -217,6 +220,9 @@ export function mapWorkedDaysWriteError(error: { code?: string; message?: string
   }
   if (error.message?.includes('Total tid')) {
     return { code: 'WORKED_HOURS_CONFLICT', details }
+  }
+  if (error.message?.includes('EMPLOYEE_WORKED_HOURS_REPORT_CLAIM_LOST')) {
+    return { code: 'WORKED_DAYS_CLAIM_LOST', details }
   }
   if (error.code === '23514') {
     return { code: 'VALIDATION_ERROR', details }
@@ -241,6 +247,13 @@ function toRow(input: WorkedDayInput, companyId: string, employeeId: string, car
     carried_to_run_id: carriedToRunId,
   }
 }
+
+/**
+ * The request header an approval of a reported day names its claim in: the
+ * report id and the claim's time. The trigger salary_worked_days_report_claim_held
+ * lets the write through only while that claim is still the report's.
+ */
+export const WORKED_HOURS_CLAIM_HEADER = 'x-accounted-worked-hours-claim'
 
 /** The fields an upsert with keepOmitted leaves out when the day leaves them undefined. */
 const KEPT_WHEN_OMITTED = ['notes', 'salary_run_employee_id', 'start_time', 'end_time'] as const
@@ -397,6 +410,13 @@ export async function upsertWorkedDays(
      * (lib/salary/worked-hours-reports.ts).
      */
     stillOnTime?: () => boolean
+    /**
+     * The approval claim on an employee's worked-hours report this write
+     * registers the day of. The upsert names it in WORKED_HOURS_CLAIM_HEADER,
+     * and the database refuses the write (WORKED_DAYS_CLAIM_LOST) once the
+     * claim is no longer the report's, however late the write arrives.
+     */
+    reportClaim?: { reportId: string; claimedAt: string }
   },
 ): Promise<WorkedDaysResult<{ count: number; days: WorkedDayRow[] | WorkedDayPreview[] }>> {
   const emp = await assertWorkedDaysEmployee(supabase, args.companyId, args.employeeId)
@@ -490,13 +510,16 @@ export async function upsertWorkedDays(
   if (invalidated) return invalidated
 
   if (args.stillOnTime && !args.stillOnTime()) return tooLate
-  const { data, error } = await supabase
+  const write = supabase
     .from('salary_worked_days')
     .upsert(
       rows.map((row, i) => upsertRow(args.days[i], row, args.keepOmitted === true)),
       { onConflict: 'employee_id,work_date' },
     )
     .select('id, work_date, hours, start_time, end_time, notes, salary_run_employee_id, carried_to_run_id, created_at, updated_at')
+  const { data, error } = await (args.reportClaim
+    ? write.setHeader(WORKED_HOURS_CLAIM_HEADER, `${args.reportClaim.reportId} ${args.reportClaim.claimedAt}`)
+    : write)
 
   if (error) {
     return { ok: false, ...mapWorkedDaysWriteError(error) }

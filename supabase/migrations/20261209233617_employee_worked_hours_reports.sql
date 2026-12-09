@@ -25,6 +25,10 @@
 --    report; a taken-over report too once its claim has lapsed and its day is
 --    not in the calendar as reported). The person who reported the hours
 --    never decides them, also when they write in the company.
+-- 3. salary_worked_days_report_claim_held(): a trigger on salary_worked_days
+--    that lets an approval's write of the day through only while its claim
+--    is still the report's, named in a request header. Writes without the
+--    header are not touched.
 --
 -- RLS: members of the company read the table. Nobody's session writes it:
 -- the employee's reads and writes go through the server's employment routes
@@ -391,5 +395,59 @@ REVOKE ALL ON FUNCTION public.decide_employee_worked_hours_report(uuid, uuid, uu
   FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.decide_employee_worked_hours_report(uuid, uuid, uuid, text, timestamptz, text)
   TO service_role;
+
+-- =============================================================================
+-- 3. An approved day is written only while the approval's claim is held
+-- =============================================================================
+-- An approval writes the day on the member's own session, between 'claim' and
+-- 'approve' (lib/salary/worked-hours-reports.ts). That upsert names its claim
+-- in one request header, x-accounted-worked-hours-claim: the report id and
+-- the claim's time. PostgREST hands request headers to the transaction as
+-- request.headers. Under a share lock on the report, the write goes through
+-- only while that claim is the report's (approving, claimed at that time, for
+-- that employee and date): a write that arrives after a colleague took the
+-- claim over or rejected the report is refused in its own transaction,
+-- however long the request stalled on the way. decide_employee_worked_hours_report
+-- locks the report FOR UPDATE, so it waits for a write holding the share lock,
+-- and a reject then sees the day. A write without the header (the calendar,
+-- the API, imports) is not touched; the header only ever narrows its own
+-- request's write, so it is trusted for nothing else.
+CREATE FUNCTION public.salary_worked_days_report_claim_held()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_claim text := nullif(current_setting('request.headers', true), '')::json ->> 'x-accounted-worked-hours-claim';
+BEGIN
+  IF v_claim IS NULL THEN
+    RETURN NEW;
+  END IF;
+  -- The report id, one space, then the claim's time (which may hold spaces).
+  PERFORM 1
+    FROM public.employee_worked_hours_reports r
+   WHERE r.id = split_part(v_claim, ' ', 1)::uuid
+     AND r.company_id = NEW.company_id
+     AND r.employee_id = NEW.employee_id
+     AND r.work_date = NEW.work_date
+     AND r.status = 'approving'
+     AND r.decided_at = substring(v_claim FROM position(' ' IN v_claim) + 1)::timestamptz
+   FOR SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'EMPLOYEE_WORKED_HOURS_REPORT_CLAIM_LOST: the approval''s claim on the report is no longer held'
+      USING ERRCODE = 'lock_not_available';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+-- Postgres checks EXECUTE on a trigger function only at CREATE TRIGGER
+-- (20261028041247): nothing calls it directly.
+REVOKE ALL ON FUNCTION public.salary_worked_days_report_claim_held() FROM PUBLIC, anon, authenticated;
+
+CREATE TRIGGER salary_worked_days_report_claim_held
+  BEFORE INSERT OR UPDATE ON public.salary_worked_days
+  FOR EACH ROW EXECUTE FUNCTION public.salary_worked_days_report_claim_held();
 
 NOTIFY pgrst, 'reload schema';
