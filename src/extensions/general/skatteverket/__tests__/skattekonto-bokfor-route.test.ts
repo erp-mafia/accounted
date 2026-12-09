@@ -20,6 +20,10 @@ import {
 import type { ExtensionContext } from '@/lib/extensions/types'
 import type { SkattekontoLedgerTwin } from '@/types/skatteverket'
 import { testRoutes } from '@/tests/helpers'
+import { AccountsNotInChartError } from '@/lib/bookkeeping/errors'
+import { REFUSAL_SAMPLES } from '@/lib/bookkeeping/__tests__/refusal-samples'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
+import { getErrorMessage } from '@/lib/errors/get-error-message'
 
 const ROUTE_PATH = '/skattekonto/transaktioner/:id/bokfor'
 const ROW_ID = '11111111-1111-4111-8111-111111111111'
@@ -120,6 +124,44 @@ describe('POST /skattekonto/transaktioner/:id/bokfor', () => {
     expect(res.status).toBe(423)
     expect(await res.json()).toEqual({ error: sentence, code: 'PERIOD_LOCKED' })
   })
+
+  // The booking named a counter account that is not active in the company's
+  // chart. The engine refuses that by name (ACCOUNTS_NOT_IN_CHART, 400), but
+  // the door knew only its own booking errors: the refusal fell to the
+  // extension's last resort, which answered 500 without a code and logged a
+  // Skatteverket API error. The sentence was the engine's own; the status
+  // called it a server failure, for something the person settles by
+  // activating the account.
+  it('answers an account that is not active in the chart with the engine\'s own 400 and code, naming the account', async () => {
+    vi.mocked(bokforSkattekontoTransaction).mockRejectedValue(new AccountsNotInChartError(['2512']))
+
+    const res = await findRoute().handler(makeRequest(), makeContext())
+
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({
+      error: 'Följande konton behöver aktiveras: 2512',
+      code: 'ACCOUNTS_NOT_IN_CHART',
+      details: { account_numbers: ['2512'] },
+    })
+  })
+
+  // The same holds for every typed error of the bookkeeping engine: its code,
+  // the status the registry gives the code, its own Swedish sentence and its
+  // details, in the { error, code } shape the panels read.
+  it.each(REFUSAL_SAMPLES.map((sample) => [`${sample.error.name} (${sample.error.code})`, sample] as const))(
+    'answers %s with its code and registry status, not a 500 without a code',
+    async (_label, { error, details }) => {
+      vi.mocked(bokforSkattekontoTransaction).mockRejectedValue(error)
+
+      const res = await findRoute().handler(makeRequest(), makeContext())
+      const body = (await res.json()) as { error: string; code?: string; details?: unknown }
+
+      expect(body.code).toBe(error.code)
+      expect(res.status).toBe(getErrorEntry(error.code)?.httpStatus)
+      expect(body.error).toBe(getErrorMessage(error))
+      expect(body.details).toEqual(details)
+    },
+  )
 
   it('creates the draft with the guard on when there is no body (the historical call)', async () => {
     vi.mocked(bokforSkattekontoTransaction).mockResolvedValue({ id: 'je-draft-1' } as never)

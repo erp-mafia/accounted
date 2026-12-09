@@ -1485,8 +1485,10 @@ export function accountsNotInChartResponse(err: AccountsNotInChartError) {
  * fall through to their existing generic handling.
  *
  * Response shape: { error: { code, message, details? } }
- * HTTP status: 404 for *_NOT_FOUND, 409 for concurrent/duplicate conflicts,
- * 500 for BOOKKEEPING_DATABASE_ERROR, 400 for a lock refusal and otherwise.
+ * HTTP status: the one the registry gives the code (404 for *_NOT_FOUND, 409
+ * for concurrent/duplicate conflicts, 500 for BOOKKEEPING_DATABASE_ERROR, 400
+ * for a lock refusal). lib/bookkeeping/__tests__/refusal-answers.test.ts asks
+ * that of every class isBookkeepingError accepts.
  */
 export function bookkeepingErrorResponse(err: unknown): NextResponse | null {
   if (err instanceof AccountsNotInChartError) {
@@ -1762,6 +1764,41 @@ export function bookkeepingErrorResponse(err: unknown): NextResponse | null {
     )
   }
 
+  // A booking refused for who posts it or how: the details the other doors
+  // answer (extractBookkeepingDetails), which the registry's next step names.
+  if (err instanceof UnattendedCommitLimitExceededError) {
+    return NextResponse.json(
+      { error: { code: err.code, message: err.message, details: { attempted: err.attempted, limit: err.limit } } },
+      { status: 403 }
+    )
+  }
+
+  if (err instanceof BookingReviewRequiredError || err instanceof AccrualDraftPostedByScheduleError) {
+    return NextResponse.json(
+      {
+        error: {
+          code: err.code,
+          message: err.message,
+          ...(err.journalEntryId ? { details: { journal_entry_id: err.journalEntryId } } : {}),
+        },
+      },
+      { status: 409 }
+    )
+  }
+
+  if (err instanceof BookingReviewLimitError) {
+    return NextResponse.json(
+      {
+        error: {
+          code: err.code,
+          message: err.message,
+          details: { amount_sek: err.amountSek, limit_sek: err.limitSek },
+        },
+      },
+      { status: 403 }
+    )
+  }
+
   if (err instanceof MeaninglessCorrectionError) {
     return NextResponse.json(
       {
@@ -1979,6 +2016,18 @@ export function bookkeepingErrorResponse(err: unknown): NextResponse | null {
       { error: { code: err.code, message: err.message, details: { blocked: err.blocked } } },
       { status: 400 }
     )
+  }
+
+  // A typed bookkeeping error answers as itself. One that carries nothing
+  // beside its code (CannotReverseCollectedPaymentError), or that joins
+  // isBookkeepingError before it has an arm above, answers its code with the
+  // status the registry gives it. Without this it was "not recognized", and
+  // most callers then answered a generic failure of their own: a 500 on two
+  // routes, a 400 on four.
+  if (isBookkeepingError(err)) {
+    const { code, message } = err as Error & { code: string }
+    const entry = getErrorEntry(code)
+    if (entry) return NextResponse.json({ error: { code, message } }, { status: entry.httpStatus })
   }
 
   return null

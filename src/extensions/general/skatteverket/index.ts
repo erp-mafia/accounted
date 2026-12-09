@@ -65,9 +65,10 @@ import {
   markConnectionRevoked,
   recordProbeResult,
 } from './lib/connection-store'
-import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
+import { errorResponseFromCode, extractBookkeepingDetails } from '@/lib/errors/get-structured-error'
 import { toError } from '@/lib/errors/to-error'
 import { userFacingFailure } from '@/lib/errors/get-error-message'
+import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { currentSkvEnvironment, hasOmbudReadAccess, isSystemReadActive, resolveReadAuth } from './lib/resolve-auth'
 import { probeCompanyGrants } from './lib/grant-probe'
 import { formatRedovisare } from '@/lib/skatteverket/format'
@@ -3179,6 +3180,32 @@ function sieImportHold(err: unknown): StructuredErrorEntry | null {
     : null
 }
 
+/**
+ * A typed error of the bookkeeping engine, which reaches handleSkvError today
+ * when a skattekonto row is booked (an account that is not active in the
+ * chart, a verifikat that does not balance, a required dimension): the books'
+ * own answer, not a failure of the contact with Skatteverket. Its code, the
+ * status the registry gives the code, its Swedish sentence (the registry's
+ * when the mapped one does not read as written for a person) and its
+ * details, in the { error, code } shape the panels read. It used to fall to
+ * handleSkvError's last resort: a 500 without a code, logged as an API error.
+ * Null for anything else, and for a code the registry does not hold.
+ */
+function bookkeepingRefusalResponse(err: unknown): NextResponse | null {
+  if (!isBookkeepingError(err)) return null
+  const { code, details } = extractBookkeepingDetails(err)
+  const entry = getErrorEntry(code)
+  if (!entry) return null
+  // A refusal is an expected answer; only the engine's own failure (a 500 in
+  // the registry) is an error.
+  if (entry.httpStatus >= 500) log.error(code, toError(err))
+  else log.warn(code, toError(err))
+  return NextResponse.json(
+    { error: userFacingFailure(err, entry.message_sv), code, ...(details ? { details } : {}) },
+    { status: entry.httpStatus },
+  )
+}
+
 function handleSkvError(err: unknown): NextResponse {
   if (err instanceof SkatteverketAuthError) {
     // MISSING_SCOPE returns 401: the existing token works, but it doesn't
@@ -3240,6 +3267,9 @@ function handleSkvError(err: unknown): NextResponse {
     const answer = skvUnavailableAnswer()
     return NextResponse.json({ error: answer.messageSv, code: answer.code }, { status: answer.httpStatus })
   }
+
+  const refused = bookkeepingRefusalResponse(err)
+  if (refused) return refused
 
   log.error('API error', err)
   return NextResponse.json(
