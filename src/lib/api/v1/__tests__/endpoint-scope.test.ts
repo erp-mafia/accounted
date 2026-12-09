@@ -76,13 +76,19 @@ describe('v1 route scopes come from the endpoint definitions', () => {
     expect(endpoints.filter((e) => e.scope === null).map((e) => `${e.method} ${e.path}`)).toEqual(['GET /api/v1/health'])
     // The withdrawal takes no scope because ownership is its gate: only the
     // key that staged a pending operation can take it back
-    // (lib/pending-operations/withdraw.ts).
+    // (lib/pending-operations/withdraw.ts). The person's own push tokens
+    // take none: a phone of the person whose key it is, no company's data.
     expect(
       endpoints
         .filter((e) => e.scope === 'authenticated')
         .map((e) => `${e.method} ${e.path}`)
         .sort(),
-    ).toEqual(['GET /api/v1/api-key', 'POST /api/v1/companies/:companyId/pending-operations/:id/withdraw'])
+    ).toEqual([
+      'DELETE /api/v1/me/devices/:token',
+      'GET /api/v1/api-key',
+      'POST /api/v1/companies/:companyId/pending-operations/:id/withdraw',
+      'POST /api/v1/me/devices',
+    ])
   })
 
   it.each([

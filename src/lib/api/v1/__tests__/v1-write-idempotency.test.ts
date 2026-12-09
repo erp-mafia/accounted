@@ -16,7 +16,8 @@
  *   3. a write without `:companyId` in its path replays the key itself
  *      (handlerIdempotency): withApiV1's cache is keyed by that segment, so
  *      without it the header is silently dropped, which is how
- *      POST /companies came to ignore it;
+ *      POST /companies came to ignore it. Unless it is listed as idempotent:
+ *      a repeat of it cannot write twice, so there is nothing to replay;
  *   4. the published `x-idempotent` tells the truth: true for a write that
  *      requires the key or cannot write twice, false for one that can.
  *
@@ -47,6 +48,14 @@ type RetryExemption = {
 
 /** `METHOD /path` of every v1 write that does not require Idempotency-Key. */
 const KEY_OPTIONAL_WRITES: Record<string, RetryExemption> = {
+  'POST /api/v1/me/devices': {
+    kind: 'idempotent',
+    reason: 'Upsert on the token (unique): a repeat converges on the same row, outside the books.',
+  },
+  'DELETE /api/v1/me/devices/:token': {
+    kind: 'idempotent',
+    reason: "Delete of the person's own token: a repeat finds nothing to remove.",
+  },
   'POST /api/v1/companies': {
     kind: 'compat',
     reason:
@@ -226,7 +235,9 @@ function retryContractProblems(
           '(operations do by default), or list it in KEY_OPTIONAL_WRITES with the reason a keyless repeat cannot write twice.',
       )
     }
-    if (!endpoint.path.includes(':companyId') && !contract.handlerIdempotency) {
+    // A keyless repeat of an idempotent write converges on its own, so a
+    // company-less one has nothing to replay (the person's push tokens).
+    if (!endpoint.path.includes(':companyId') && !contract.handlerIdempotency && exemption?.kind !== 'idempotent') {
       problems.push(
         `${key}: no :companyId in the path, so withApiV1 cannot replay Idempotency-Key here. Replay it in the handler ` +
           '(see POST /api/v1/companies) and declare { handlerIdempotency: true }.',

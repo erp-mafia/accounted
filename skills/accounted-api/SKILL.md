@@ -8,7 +8,7 @@ description: >-
   transactions and reconciliation, payroll (lön), VAT/moms and financial
   reports, SIE import/export, documents, webhooks. Covers auth with
   gnubok_sk_ API keys, conventions (dry-run, idempotency, cursor
-  pagination, scopes), and all 516 endpoints.
+  pagination, scopes), and all 518 endpoints.
 ---
 
 <!-- GENERATED FILE, do not edit. Source: lib/api/v1 registry + scripts/api-skill/overlays. Regenerate with `npm run apiskill:generate`. -->
@@ -225,10 +225,10 @@ call can undo it, e.g. invoice credit).
 
 ## Endpoint index
 
-API version `2026-05-12`, 516 operations. Paths are shown without
+API version `2026-05-12`, 518 operations. Paths are shown without
 their `/api/v1` prefix (full base URL: `https://app.accounted.se/api/v1`).
 
-### Core (25)
+### Core (27)
 
 Full detail: [references/core.md](references/core.md)
 
@@ -257,6 +257,8 @@ GET /companies/{companyId}/settings/skattekonto-account : Read which ledger acco
 PATCH /companies/{companyId}/settings/skattekonto-account : Choose the ledger account the skattekonto runs on: 1630, or 2012 in equity for an enskild firma [scope:companies:write risk:high idempotent dry-run reversible]
 PATCH /companies/{companyId}/settings/tax-profile : Change the tax and legal profile: VAT, F-skatt, employer registration, fiscal year, accounting method [scope:companies:write risk:high idempotent dry-run reversible]
 GET /health : Health check [risk:low idempotent]
+POST /me/devices : Register or refresh the phone's push token for the signed-in person [risk:low idempotent reversible]
+DELETE /me/devices/{token} : Remove the phone's push token when the person signs out [risk:low idempotent reversible]
 GET /operations/{id} : Poll a long-running operation by id [scope:operations:read risk:low idempotent]
 ```
 

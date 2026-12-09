@@ -33,6 +33,9 @@ import '@/app/api/v1/companies/[companyId]/pending-operations/[id]/route'
 import '@/app/api/v1/companies/[companyId]/pending-operations/[id]/approve/route'
 import '@/app/api/v1/companies/[companyId]/pending-operations/[id]/reject/route'
 import '@/app/api/v1/companies/[companyId]/pending-operations/[id]/withdraw/route'
+// The signed-in person's phones: push tokens (lib/notifications/push-devices.ts).
+import '@/app/api/v1/me/devices/route'
+import '@/app/api/v1/me/devices/[token]/route'
 
 // Phase 4 PR-2: journal-entries primitives + voucher-gap-explanations.
 import '@/app/api/v1/companies/[companyId]/journal-entries/route'

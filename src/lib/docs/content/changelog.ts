@@ -35,6 +35,12 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Devices: push notifications to the phone app (2026-12)
+
+- **\`POST /me/devices\`** (2026-12-09): register or refresh the Expo push token of the phone the app runs on (\`token\`, \`platform\` ios or android, optional \`app_version\`) for the person whose key it is. Answers the device: \`token\`, \`platform\`, \`app_version\`, \`created_at\`, \`updated_at\`. One row per token; the token is tied to the calling key, so revoking the key stops its notifications.
+- **\`DELETE /me/devices/{token}\`** (2026-12-09): remove the token on sign-out (204, or 404 when the person has no such token).
+- Any valid key of a person may call both; a service account's key is refused. A question filed for a company now notifies its own members who keep the books (not the accounting firm's team, never the person who asked) where the server has a push service configured: a generic sentence, with \`data.url\` (se.accounted.app:/questions/{id}) and \`data.company_id\` only. Additive.
+
 ### Årsredovisning: one signer roster, shown and bound (2026-12)
 
 - **Behaviour change: the signer roster after a lock is the whole roster** (2026-12-08). \`GET /fiscal-periods/{id}/arsredovisning/signatures\` answers the list the next finalize binds. Before, a signer added after a version was locked (\`POST .../signatures\`) became the whole roster of the next version, and the signers the locked version had were left off it. Now the first change to the roster after a lock starts from the locked roster: its signers are copied into unbound pending slots, with new \`signature_id\`s, and the change is made to that copy. Adding one person keeps everyone.
