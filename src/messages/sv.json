@@ -24458,6 +24458,7 @@
   "usage_limit": {
     "title": "{included, plural, =0 {{service} kostar {price} st} other {{service}: de # som ingår är använda}}",
     "body": "{included, plural, =0 {Varje kostar {price} exkl. moms.} other {Varje ytterligare kostar {price} exkl. moms.}} Skicka en förfrågan så öppnar vi för fler. Det läggs sedan på abonnemangets faktura i efterskott.",
+    "waiting": "{waiting} dokument som väntar på underskrift räknas mot det som ingår. Ett dokument som avböjs, avbryts eller går ut lämnar tillbaka sin plats.",
     "message_label": "Meddelande (valfritt)",
     "message_placeholder": "Hur många behöver ni ungefär?",
     "send": "Begär fler",

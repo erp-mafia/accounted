@@ -16,7 +16,7 @@ import { getBranding } from '@/lib/branding/service'
 import { getEmailService } from '@/lib/email/service'
 import { currentUsagePeriod } from '@/lib/payments/usage'
 import { getSupportRecipientEmail } from '@/lib/support'
-import { countCompanyUsage } from './counters'
+import { countCompanyUsage, countCompanyWaitingUsage } from './counters'
 import { formatOre, USAGE_INVOICE_LABELS, USAGE_PRICES, type UsageKind } from './kinds'
 import { readCompanyPayer } from './paying'
 import { companyUnitPriceOre } from './peppol-addon'
@@ -71,9 +71,10 @@ export async function requestMoreUsage(
   // A kind included once (signed documents) counts every unit so far against what is included in all.
   const once = price.includedOnce !== undefined
   const included = (once ? price.includedOnce : price.includedPerMonth) ?? 0
-  const [used, usedBefore, payer, companyRead, unitPrice] = await Promise.all([
+  const [used, usedBefore, waiting, payer, companyRead, unitPrice] = await Promise.all([
     countCompanyUsage(service, actor.companyId, input.kind, period),
     once ? countCompanyUsage(service, actor.companyId, input.kind, period, { before: true }) : Promise.resolve(0),
+    countCompanyWaitingUsage(service, actor.companyId, input.kind),
     readCompanyPayer(service, actor.companyId),
     service.from('companies').select('name, org_number').eq('id', actor.companyId).maybeSingle(),
     companyUnitPriceOre(service, actor.companyId, input.kind),
@@ -104,6 +105,8 @@ export async function requestMoreUsage(
     ['Begärt av', actor.email ?? actor.userId],
     ['Tjänst', USAGE_INVOICE_LABELS[input.kind]],
     once ? ['Använt totalt', `${usedBefore + used} av ${included} som ingår`] : [`Använt ${period}`, `${used} av ${included} som ingår`],
+    // Why a company with places left was stopped: documents out for signature hold them (gate.ts).
+    ...(waiting > 0 ? [['Väntar på underskrift', `${waiting} dokument, räknas mot det som ingår`] as [string, string]] : []),
     ['Pris därutöver', formatOre(unitPrice ?? 0)],
     ['Betalas av', payerText],
     ['Förfrågan', row.id],

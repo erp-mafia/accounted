@@ -2,9 +2,10 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import { usagePeriodBounds } from '@/lib/payments/usage'
-import { countCompanyUsage, countUsageByCompany } from '../counters'
+import { countCompanyUsage, countCompanyWaitingUsage, countUsageByCompany } from '../counters'
+import { USAGE_KINDS } from '../kinds'
 
-const { supabase, enqueue, reset, findCalls } = createQueuedMockSupabase()
+const { supabase, enqueue, reset, calls, findCalls } = createQueuedMockSupabase()
 const db = supabase as unknown as SupabaseClient
 
 beforeEach(() => {
@@ -103,6 +104,35 @@ describe('countCompanyUsage', () => {
   it('throws on a failed read instead of counting zero', async () => {
     enqueue({ error: { message: 'boom' } })
     await expect(countCompanyUsage(db, 'c1', 'peppol_send', '2026-10')).rejects.toThrow(/peppol_deliveries.*boom/)
+  })
+})
+
+describe('countCompanyWaitingUsage', () => {
+  it('counts signing requests out for signature: open, not past their expiry, never an annual report\'s', async () => {
+    enqueue({ count: 3 })
+    const now = new Date('2026-11-12T14:35:00.000Z')
+
+    expect(await countCompanyWaitingUsage(db, 'c1', 'signing', now)).toBe(3)
+    expect(findCalls('signing_requests', 'select')).toEqual([['id', { count: 'exact', head: true }]])
+    expect(findCalls('signing_requests', 'eq')).toEqual([
+      ['company_id', 'c1'],
+      ['status', 'open'],
+    ])
+    expect(findCalls('signing_requests', 'is')).toEqual([['annual_report_version_id', null]])
+    // An open request past its expiry stays open in the table: the date leaves it out.
+    expect(findCalls('signing_requests', 'gt')).toEqual([['expires_at', '2026-11-12T14:35:00.000Z']])
+  })
+
+  it('reads nothing for a kind whose units count when the action happens', async () => {
+    for (const kind of USAGE_KINDS.filter((k) => k !== 'signing')) {
+      expect(await countCompanyWaitingUsage(db, 'c1', kind)).toBe(0)
+    }
+    expect(calls).toEqual([])
+  })
+
+  it('throws on a failed read instead of counting zero', async () => {
+    enqueue({ error: { message: 'boom' } })
+    await expect(countCompanyWaitingUsage(db, 'c1', 'signing')).rejects.toThrow(/signing_requests.*boom/)
   })
 })
 

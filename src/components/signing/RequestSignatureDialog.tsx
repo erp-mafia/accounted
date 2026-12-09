@@ -56,6 +56,7 @@ interface RequestSignatureDialogProps {
  */
 export function RequestSignatureDialog({ documentId, fileName, onOpenChange, onCreated }: RequestSignatureDialogProps) {
   const t = useTranslations('signing')
+  const tUsage = useTranslations('usage_limit')
   const locale = useLocale() as ErrorLocale
   const nextKey = useRef(1)
   const [title, setTitle] = useState(() => titleFromFileName(fileName))
@@ -68,7 +69,7 @@ export function RequestSignatureDialog({ documentId, fileName, onOpenChange, onC
   const [showErrors, setShowErrors] = useState(false)
   const [created, setCreated] = useState<CreatedSigningRequest | null>(null)
   // Stopped at the signings the month includes: the service to ask for more of.
-  const [charge, setCharge] = useState<{ included: number; unitPriceOre: number } | null>(null)
+  const [charge, setCharge] = useState<{ included: number; unitPriceOre: number; waiting: number } | null>(null)
 
   // The company's members for the picker; without them the dialog takes typed people only.
   useEffect(() => {
@@ -115,6 +116,9 @@ export function RequestSignatureDialog({ documentId, fileName, onOpenChange, onC
   }, [rows])
   const formValid = title.trim() !== '' && daysValid && rowErrors.every((e) => !e.name && !e.email && !e.personalNumber)
   const mailed = rows.filter((r) => r.email.trim()).length
+  // A subscription refusal while documents are out for signature: the gate's
+  // Swedish text names them, the registry's English text cannot.
+  const refusedWaiting = locale === 'en' ? ((error as { error?: { details?: { waiting?: number } } } | null)?.error?.details?.waiting ?? 0) : 0
 
   async function submit() {
     setShowErrors(true)
@@ -139,8 +143,8 @@ export function RequestSignatureDialog({ documentId, fileName, onOpenChange, onC
       onCreated?.(result)
     } catch (err) {
       if (signingErrorCode(err) === 'USAGE_LIMIT_REACHED') {
-        const details = (signingErrorBody(err) as { error?: { details?: { included?: number; unit_price_ore?: number } } } | null)?.error?.details
-        setCharge({ included: details?.included ?? 0, unitPriceOre: details?.unit_price_ore ?? 0 })
+        const details = (signingErrorBody(err) as { error?: { details?: { included?: number; unit_price_ore?: number; waiting?: number } } } | null)?.error?.details
+        setCharge({ included: details?.included ?? 0, unitPriceOre: details?.unit_price_ore ?? 0, waiting: details?.waiting ?? 0 })
       } else {
         setError(signingErrorBody(err) ?? err)
       }
@@ -313,7 +317,10 @@ export function RequestSignatureDialog({ documentId, fileName, onOpenChange, onC
             {showErrors && !formValid ? (
               <AttnLine>{t('form_invalid', { max: SIGNING_MAX_TTL_DAYS })}</AttnLine>
             ) : error != null ? (
-              <AttnLine>{getErrorMessage(error, { locale, fallback: t('create_failed') })}</AttnLine>
+              <AttnLine>
+                {getErrorMessage(error, { locale, fallback: t('create_failed') })}
+                {refusedWaiting > 0 && ` ${tUsage('waiting', { waiting: refusedWaiting })}`}
+              </AttnLine>
             ) : null}
 
             <DialogFooter>
@@ -331,6 +338,7 @@ export function RequestSignatureDialog({ documentId, fileName, onOpenChange, onC
             kind="signing"
             included={charge.included}
             unitPriceOre={charge.unitPriceOre}
+            waiting={charge.waiting}
             open
             onOpenChange={(next) => {
               if (!next) setCharge(null)
