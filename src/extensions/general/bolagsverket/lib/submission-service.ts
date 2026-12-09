@@ -772,7 +772,7 @@ export async function submitRevisionsberattelse(
   // with Bolagsverket (an uncertain upload is reconciled first).
   const { data: arRows, error: arError } = await supabase
     .from('arsredovisning_submissions')
-    .select('id, annual_report_version_id, status, entry_point')
+    .select('id, annual_report_version_id, status')
     .eq('company_id', params.companyId)
     .eq('fiscal_period_id', params.fiscalPeriodId)
     .eq('environment', client.environment)
@@ -782,7 +782,7 @@ export async function submitRevisionsberattelse(
     .limit(1)
   if (arError) throw new Error(`Kunde inte läsa årsredovisningens inlämning: ${arError.message}`)
   const arsredovisning = (
-    arRows as Array<{ id: string; annual_report_version_id: string | null; status: string; entry_point?: string | null }> | null
+    arRows as Array<{ id: string; annual_report_version_id: string | null; status: string }> | null
   )?.[0]
   if (!arsredovisning) {
     throw new BolagsverketSubmissionError(
@@ -865,9 +865,11 @@ export async function submitRevisionsberattelse(
     handlingTyp: 'revisionsberattelse',
     taxonomyVersion,
     entryPoint,
-    // The årsredovisning's entry point, as its submission row holds it: the
-    // revisionsberättelse is part of that filing.
-    arsredovisningEntryPoint: arsredovisning.entry_point ?? null,
+    // No framework: the årsredovisning this completes is known here only from
+    // its submission row, which a company member may write, so it never picks
+    // the K3 notice (first-filing-notice.ts). That årsredovisning's own upload
+    // came first and claimed by the document it filed.
+    arsredovisningEntryPoint: null,
     xhtml: params.xhtml,
     documentName: `revisionsberattelse-${(period as { period_end: string }).period_end}-inlamnad.xhtml`,
     token: token.token,
@@ -902,9 +904,9 @@ interface UploadHandlingArgs {
   taxonomyVersion: string
   entryPoint: string
   /**
-   * The entry point of the årsredovisning the handling files, or for a
-   * revisionsberättelse the one it completes: its framework picks the
-   * first-filing notice (first-filing-notice.ts).
+   * The entry point of the årsredovisning document the handling files (its
+   * locked version's): its framework picks the first-filing notice
+   * (first-filing-notice.ts). Null for a revisionsberättelse.
    */
   arsredovisningEntryPoint: string | null
   xhtml: string

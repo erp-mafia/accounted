@@ -12,10 +12,13 @@
  * idnummer. Every later upload finds the claim taken and sends nothing,
  * however close in time.
  *
- * Each framework has its own first filing (firstFilingNotice): the
- * årsredovisning's entry point decides, so the first K3 filing is told
- * whatever K2 filed before it. K2 keeps the key it always had,
- * 'first_prod_filing'; K3's is 'first_prod_filing_k3'.
+ * Each framework has its own first filing (firstFilingNotice): the entry
+ * point of the årsredovisning document the upload files decides, so the
+ * first K3 filing is told whatever K2 filed before it. K2 keeps the key it
+ * always had, 'first_prod_filing'; K3's is 'first_prod_filing_k3'. A
+ * revisionsberättelse names no framework and claims K2's key, as every upload
+ * did before: the årsredovisning it completes is known only from a
+ * submission row, which must not pick the key (below).
  *
  * The claim is not decided from arsredovisning_submissions: a company member
  * may write their company's submission rows, so a forged row there could
@@ -49,9 +52,9 @@ export interface FirstFilingUpload {
   handlingTyp: string
   idnummer: string
   /**
-   * The taxonomy entry point of the årsredovisning the upload files (for a
-   * revisionsberättelse, of the årsredovisning it completes): its framework
-   * picks the notice.
+   * The taxonomy entry point of the årsredovisning document the upload files:
+   * its framework picks the notice. Null for a revisionsberättelse, which
+   * claims K2's notice.
    */
   entryPoint: string | null
 }

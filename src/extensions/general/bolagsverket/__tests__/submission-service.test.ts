@@ -1029,13 +1029,14 @@ describe('the revisor package: kompletteras and the separate revisionsberättels
       status: 'passed',
       artifact_hash: createHash('sha256').update(RB_XHTML).digest('hex'),
     })
-    // The first-filing notice reads the framework of the årsredovisning the
-    // revisionsberättelse completes, not the audit report's own taxonomy.
+    // The revisionsberättelse names no framework for the first-filing notice:
+    // the årsredovisning row it completes is one a company member may write,
+    // so even one that says K3 never picks the K3 notice.
     expect(noticeFirstProdFiling).toHaveBeenCalledWith(
       expect.objectContaining({
         submissionId: 'sub-rb',
         handlingTyp: 'revisionsberattelse',
-        entryPoint: 'k3-ab-risbs-2021-10-31',
+        entryPoint: null,
       }),
       expect.anything(),
     )
