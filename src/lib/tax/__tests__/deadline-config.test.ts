@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest'
-import { TAX_DEADLINE_CONFIGS, getAgiPaymentDueDate } from '../deadline-config'
-import type { CompanySettingsForDeadlines } from '../deadline-config'
+import { TAX_DEADLINE_CONFIGS, getAgiPaymentDueDate, groupedBeskattningsarEndMonth } from '../deadline-config'
+import type { CompanySettingsForDeadlines, DeadlineInstance } from '../deadline-config'
+import { adjustDeadlineToNextBankingDay } from '../swedish-holidays'
+import { formatDateISO } from '@/lib/calendar/utils'
 
 function getConfig(type: string) {
   return TAX_DEADLINE_CONFIGS.find((c) => c.type === type)!
@@ -430,7 +432,7 @@ describe('long-tail opt-in deadlines', () => {
     expect(dates[11]).toMatchObject({ day: 17, month: 0, year: 2031, period: '2030-12' })
   })
 
-  it('fyllnadsinbetalning: 12th of 2nd month over 30k, 3rd of 5th month for the rest (SFL 62:8, 65 kap.)', () => {
+  it('fyllnadsinbetalning: 12th of 2nd month over 30k, 3rd of 5th month for the rest (SFL 65 kap. 4 och 6 §§)', () => {
     const config = getConfig('fyllnadsinbetalning')
     // Calendar FY 2030: 12 Feb 2031 and 3 May 2031.
     const dates = config.generateDates(2031, makeSettings({ fyllnadsinbetalning_enabled: true }))
@@ -449,6 +451,81 @@ describe('long-tail opt-in deadlines', () => {
     expect(broken.map(({ day, month, year }) => ({ day, month, year }))).toEqual([
       { day: 12, month: 7, year: 2030 },
       { day: 3, month: 10, year: 2030 },
+    ])
+  })
+})
+
+describe('fyllnadsinbetalning for a broken räkenskapsår: the grouped beskattningsår (SFL 3 kap. 5 §)', () => {
+  const config = getConfig('fyllnadsinbetalning')
+
+  /** The dates one räkenskapsår gets, moved to a banking day as the generator does. */
+  function datesFor(endMonth: number, endYear: number, entity: CompanySettingsForDeadlines['entity_type'] = 'aktiebolag') {
+    const settings = makeSettings({
+      entity_type: entity,
+      fyllnadsinbetalning_enabled: true,
+      fiscal_year_start_month: endMonth === 12 ? 1 : endMonth + 1,
+    })
+    const label = endMonth === 12 ? `${endYear}` : `${endYear - 1}/${endYear}`
+    return [endYear, endYear + 1]
+      .flatMap((year) => config.generateDates(year, settings))
+      .filter((instance: DeadlineInstance) => instance.period.startsWith(`${label}-`))
+      .map((instance) => ({
+        period: instance.period,
+        due: formatDateISO(adjustDeadlineToNextBankingDay(new Date(instance.year, instance.month, instance.day))),
+      }))
+  }
+
+  it('matches Skatteverket\'s published table for every räkenskapsår ending outside April, June, August and December', () => {
+    // "Datum då skatten ska vara betald för att undvika kostnadsränta"
+    // (skatteverket.se, Deklarera åt ett aktiebolag eller en ekonomisk
+    // förening, and Ränta på skattekontot: "För företag med brutet
+    // räkenskapsår gäller datumen i tabellerna"):
+    //   Maj-juni 2026            12 augusti 2026   3 november 2026
+    //   Juli-augusti 2026        12 oktober 2026   4 januari 2027
+    //   September-december 2026  12 februari 2027  3 maj 2027
+    //   Januari-april 2027       14 juni 2027      3 september 2027
+    const published: Array<[endMonth: number, endYear: number, over30k: string, rest: string]> = [
+      [5, 2026, '2026-08-12', '2026-11-03'],
+      [7, 2026, '2026-10-12', '2027-01-04'],
+      [9, 2026, '2027-02-12', '2027-05-03'],
+      [10, 2026, '2027-02-12', '2027-05-03'],
+      [11, 2026, '2027-02-12', '2027-05-03'],
+      [1, 2027, '2027-06-14', '2027-09-03'],
+      [2, 2027, '2027-06-14', '2027-09-03'],
+      [3, 2027, '2027-06-14', '2027-09-03'],
+    ]
+    for (const [endMonth, endYear, over30k, rest] of published) {
+      const label = `${endYear - 1}/${endYear}`
+      expect(datesFor(endMonth, endYear), `räkenskapsår ending ${endYear}-${endMonth}`).toEqual([
+        { period: `${label}-over30k`, due: over30k },
+        { period: `${label}-rest`, due: rest },
+      ])
+    }
+  })
+
+  it('keeps the dates of a räkenskapsår that already ends in April, June, August or December', () => {
+    expect(datesFor(4, 2027).map(({ due }) => due)).toEqual(['2027-06-14', '2027-09-03'])
+    expect(datesFor(6, 2026).map(({ due }) => due)).toEqual(['2026-08-12', '2026-11-03'])
+    expect(datesFor(8, 2026).map(({ due }) => due)).toEqual(['2026-10-12', '2027-01-04'])
+    expect(datesFor(12, 2026).map(({ due }) => due)).toEqual(['2027-02-12', '2027-05-03'])
+  })
+
+  it('groups every juridisk person alike (the ideell förening page publishes the same table)', () => {
+    for (const entity of ['ekonomisk_forening', 'ideell_forening', 'bostadsrattsforening'] as const) {
+      expect(datesFor(9, 2026, entity), entity).toEqual(datesFor(9, 2026, 'aktiebolag'))
+    }
+    expect(datesFor(9, 2026, 'ideell_forening').map(({ due }) => due)).toEqual(['2027-02-12', '2027-05-03'])
+  })
+})
+
+describe('groupedBeskattningsarEndMonth (SFL 3 kap. 5 §)', () => {
+  it('maps each räkenskapsår end month to the end of its beskattningsår, as SKV 408 page 20 lists them', () => {
+    // SKV 408 utgåva 13, "Ränteberäkning vid brutet räkenskapsår": 1 februari-31
+    // januari to 1 april-31 mars count as 1 maj-30 april, 1 juni-31 maj as
+    // 1 juli-30 juni, 1 augusti-31 juli as 1 september-31 augusti, and
+    // 1 oktober-30 september to 1 december-30 november as 1 januari-31 december.
+    expect(Array.from({ length: 12 }, (_, i) => groupedBeskattningsarEndMonth(i + 1))).toEqual([
+      4, 4, 4, 4, 6, 6, 8, 8, 12, 12, 12, 12,
     ])
   })
 })

@@ -5942,7 +5942,7 @@
     "punktskatt_label": "Excise duty declaration (monthly)",
     "punktskatt_help": "For companies liable for excise duties (e.g. alcohol, tobacco, energy). Follows the ordinary tax declaration dates.",
     "fyllnadsinbetalning_label": "Extra preliminary tax payment (fyllnadsinbetalning)",
-    "fyllnadsinbetalning_help": "Extra preliminary tax payment to avoid interest on back taxes. Amounts over 30,000 kr by the 12th of the second month after the fiscal year, the rest by the 3rd of the fifth month."
+    "fyllnadsinbetalning_help": "Extra preliminary tax payment to avoid interest on back taxes. Amounts over 30,000 kr by the 12th of the second month after the tax year, the rest by the 3rd of the fifth month. For companies and associations whose fiscal year ends in a month other than April, June, August or December, the months count from the next 30 April, 30 June, 31 August or 31 December (SFL 3 kap. 5 §): a fiscal year ending in September gives 12 February and 3 May."
   },
   "settings_api_keys": {
     "title": "API keys",
