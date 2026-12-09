@@ -5942,7 +5942,7 @@
     "punktskatt_label": "Punktskattedeklaration (månadsvis)",
     "punktskatt_help": "För punktskattepliktiga företag (t.ex. alkohol, tobak, energi). Följer samma datum som skattedeklarationen.",
     "fyllnadsinbetalning_label": "Fyllnadsinbetalning",
-    "fyllnadsinbetalning_help": "Extra inbetalning av preliminärskatt för att undvika kostnadsränta på kvarskatt. Belopp över 30 000 kr senast den 12:e i andra månaden efter beskattningsåret, resten senast den 3:e i femte månaden."
+    "fyllnadsinbetalning_help": "Extra inbetalning av preliminärskatt för att undvika kostnadsränta på kvarskatt. Belopp över 30 000 kr senast den 12:e i andra månaden efter beskattningsåret, resten senast den 3:e i femte månaden. För bolag och föreningar vars räkenskapsår slutar en annan månad än april, juni, augusti eller december räknas månaderna från närmast följande 30 april, 30 juni, 31 augusti eller 31 december (SFL 3 kap. 5 §): slutar räkenskapsåret i september gäller 12 februari och 3 maj."
   },
   "settings_api_keys": {
     "title": "API-nycklar",
