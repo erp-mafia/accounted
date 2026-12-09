@@ -17522,9 +17522,12 @@ export const tools: McpTool[] = [
     // Rules in lib/invoices/register-booked-invoice.ts; staged under the
     // create_invoice pending type, told apart by params.mode.
     name: 'gnubok_register_booked_invoice',
-    keywords: ['reskontra', 'kundreskontra', 'importera reskontra', 'öppna poster', 'bokförd faktura', 'befintlig faktura', 'historisk faktura', 'systembyte', 'sie', 'kundfaktura', 'open items'],
+    // The link words: an agent with an unbooked invoice and the verifikat
+    // booked for it by hand asks to "koppla" them, and every query term must
+    // hit, so without these it found only link_invoice_to_voucher (payments).
+    keywords: ['reskontra', 'kundreskontra', 'importera reskontra', 'öppna poster', 'bokförd faktura', 'befintlig faktura', 'historisk faktura', 'systembyte', 'sie', 'kundfaktura', 'open items', 'koppla faktura till verifikat', 'koppla verifikat', 'befintlig verifikation', 'manuellt bokförd', 'link invoice to voucher', 'link invoice to journal entry'],
     title: 'Register Booked Invoice (Kundreskontra)',
-    description: 'Stage registering an already-booked customer invoice (e.g. from SIE) in the kundreskontra: own number, linked to its verifikat, nothing posted. Faktureringsmetoden only; cannot be undone. Approval counts the verifikat as backed: attach the invoice PDF in the same session.',
+    description: 'Stage linking a customer invoice to the verifikat that booked it: one in the register with no verifikat, or one from SIE (own number). Nothing posted. Faktureringsmetoden only; cannot be undone. Approval counts the verifikat as backed: attach the invoice PDF in the same session.',
     catalogVisibility: 'search',
     inputSchema: {
       type: 'object',
