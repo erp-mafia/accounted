@@ -133,14 +133,18 @@ export function CompanyStep() {
     value: profile.auditor_firm_name,
     parse: (text) => (text.trim() === '' ? null : text),
     format: (value) => value,
-    onCommit: (value) => void saveCompliance({ auditor_firm_name: value }),
+    onCommit: (value) => saveCompliance({ auditor_firm_name: value }),
   })
   const buildingShare = useFieldDraft<number>({
     value: profile.building_revenue_share_pct,
     parse: parsePercentField,
     format: (value) => PERCENT_FIELD.format(value),
-    onCommit: (value) => void saveCompliance({ building_revenue_share_pct: value }),
+    onCommit: (value) => saveCompliance({ building_revenue_share_pct: value }),
   })
+  // A refused save stays in its field as typed: what the page shows is not stored.
+  // Only a field on the page holds the step: one hidden by an answer cannot be left to try again.
+  const unsaved =
+    (profile.auditor_report_required === true && firm.failed) || (questions.buildingRevenueShare && buildingShare.failed)
 
   const factsAnswer = companyFactsAnswer(profile, questions.facts)
   // "Ja, något" opens the facts one by one; an answer of yes keeps them open.
@@ -449,8 +453,8 @@ export function CompanyStep() {
 
       <FlowFooter
         step="company"
-        note={canWrite ? <FlowSaveNote saving={saving} label={t('saves_itself')} /> : undefined}
-        disabled={saving || buildingShare.invalid}
+        note={canWrite ? <FlowSaveNote saving={saving} failed={unsaved} label={t('saves_itself')} /> : undefined}
+        disabled={saving || buildingShare.invalid || unsaved}
       />
     </div>
   )

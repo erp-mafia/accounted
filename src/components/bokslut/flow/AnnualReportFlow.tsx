@@ -47,6 +47,7 @@ import {
 } from '@/lib/bokslut/arsredovisning/registered-office-fill'
 import type { StepApprovalView } from '@/lib/bokslut/arsredovisning/step-approvals'
 import type { ArsredovisningData } from '@/lib/bokslut/arsredovisning/types'
+import { isAgmRecorded } from '@/lib/bokslut/arsredovisning/workflow-steps'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { AnnualReportFlowContext, type AnnualReportFlowContextValue, type FlowCompliance, type FlowTax } from './flow-context'
 import { ANNUAL_REPORT_PAGE_PATH, onePageHref } from './links'
@@ -359,6 +360,7 @@ function AnnualReportFlowYear({ periodId }: { periodId: string }) {
       locked: Boolean(lockingVersion),
       signatures,
       filing,
+      agmRecorded: isAgmRecorded(ready.report.forvaltningsberattelse),
     })
   }, [ready, fingerprints, lockingVersion])
 

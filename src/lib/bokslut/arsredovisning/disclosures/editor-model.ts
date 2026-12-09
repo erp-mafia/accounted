@@ -51,7 +51,7 @@ function same(a: unknown, b: unknown): boolean {
  * an answer cleared (the server merges, workflow-service.ts).
  */
 export function disclosureAnswersPatch(
-  saved: DisclosureAnswers,
+  saved: Readonly<Record<string, DisclosureAnswer | undefined>>,
   draft: Readonly<Record<string, DisclosureAnswer | undefined>>,
 ): Record<string, DisclosureAnswer | null> {
   const patch: Record<string, DisclosureAnswer | null> = {}
@@ -65,7 +65,7 @@ export function disclosureAnswersPatch(
 
 /** The narrative patch for the equity classifications, the same way. */
 export function equityOverridesPatch(
-  saved: Readonly<Record<string, EquityMovementKind>>,
+  saved: Readonly<Record<string, EquityMovementKind | undefined>>,
   draft: Readonly<Record<string, EquityMovementKind | undefined>>,
 ): Record<string, EquityMovementKind | null> {
   const patch: Record<string, EquityMovementKind | null> = {}
@@ -74,4 +74,55 @@ export function equityOverridesPatch(
     if ((saved[id] ?? null) !== after) patch[id] = after
   }
   return patch
+}
+
+/** The stored values, with the ids the person changed taken from the draft instead. */
+function withChanged<V>(
+  stored: Readonly<Record<string, V>>,
+  draft: Readonly<Record<string, V | undefined>>,
+  changed: readonly string[],
+): Record<string, V | undefined> {
+  if (changed.length === 0) return stored
+  const next: Record<string, V | undefined> = { ...stored }
+  for (const id of changed) next[id] = draft[id]
+  return next
+}
+
+/**
+ * The answers on screen once the stored ones are read again: the refresh
+ * after a save, or any later read of the page. An answer changed since
+ * `base` (what the last save sent, or the answers last read) stays as the
+ * person left it; every other answer reads as stored. So a refresh that
+ * lands while they type takes nothing typed after Spara, and what the save
+ * sent shows as the server stored it.
+ */
+export function answersAfterRead(
+  stored: DisclosureAnswers,
+  draft: Readonly<Record<string, DisclosureAnswer | undefined>>,
+  base: Readonly<Record<string, DisclosureAnswer | undefined>>,
+): Record<string, DisclosureAnswer | undefined> {
+  return withChanged(stored, draft, Object.keys(disclosureAnswersPatch(base, draft)))
+}
+
+/**
+ * What the answers count as read once a save is stored: the ids it sent as
+ * the draft held them when sent, every other id as last read. A read that
+ * landed while the save was out stays the base of what the save did not
+ * carry, so an answer stored elsewhere is not taken for the person's own.
+ */
+export function baseAfterSave<V>(
+  base: Readonly<Record<string, V | undefined>>,
+  sentDraft: Readonly<Record<string, V | undefined>>,
+  patch: Readonly<Record<string, unknown>>,
+): Record<string, V | undefined> {
+  return withChanged(base, sentDraft, Object.keys(patch))
+}
+
+/** The equity classifications on screen once the stored ones are read again, the same way. */
+export function overridesAfterRead(
+  stored: Readonly<Record<string, EquityMovementKind>>,
+  draft: Readonly<Record<string, EquityMovementKind | undefined>>,
+  base: Readonly<Record<string, EquityMovementKind | undefined>>,
+): Record<string, EquityMovementKind | undefined> {
+  return withChanged(stored, draft, Object.keys(equityOverridesPatch(base, draft)))
 }

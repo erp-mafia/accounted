@@ -160,6 +160,7 @@ describe('deriveFlowSteps', () => {
       locked: false,
       signatures: 'open',
       filing: 'open',
+      agmRecorded: false,
       ...overrides,
     }
   }
@@ -199,6 +200,34 @@ describe('deriveFlowSteps', () => {
     expect(firstOpenFlowStep(states)).toBe('directors_report')
   })
 
+  it('reads an approved step as changed while a required question is open on it, its content unchanged', () => {
+    // The K2 relief lapsed with later bookings: two answers are asked on Företaget, which reads the same.
+    const states = deriveFlowSteps(
+      facts({
+        approvals: { ...fingerprints },
+        issues: [
+          issue('AR-K2-PROPERTY-UNKNOWN', 'scope', 'error'),
+          issue('AR-K2-DEFERRED-TAX-UNKNOWN', 'scope', 'error'),
+        ],
+      }),
+    )
+    expect(states[0]).toMatchObject({ key: 'company', status: 'changed', required: 2 })
+    expect(states.slice(1, 7).every((state) => state.status === 'approved')).toBe(true)
+    expect(firstOpenFlowStep(states)).toBe('company')
+    expect(contentApproved(states)).toBe(false)
+  })
+
+  it('keeps an approved step approved while its questions only warn', () => {
+    const states = deriveFlowSteps(
+      facts({
+        approvals: { ...fingerprints },
+        issues: [issue('AR-K3-CASHFLOW-CONFIRMATION-MISSING', 'statements', 'warning')],
+      }),
+    )
+    expect(states[2]).toMatchObject({ key: 'balance_sheet', status: 'approved', questions: 1, required: 0 })
+    expect(contentApproved(states)).toBe(true)
+  })
+
   it('reads the content as settled once every step is approved, and opens on Underskrifter', () => {
     const states = deriveFlowSteps(facts({ approvals: { ...fingerprints } }))
     expect(contentApproved(states)).toBe(true)
@@ -210,6 +239,82 @@ describe('deriveFlowSteps', () => {
     expect(states.slice(0, 7).every((state) => state.status === 'done')).toBe(true)
     expect(states[7].status).toBe('waiting')
     expect(firstOpenFlowStep(states)).toBe('signatures')
+  })
+
+  it('asks for a confirmation opened after the lock while a new version can still be locked', () => {
+    // Version 1 is out for signature; a text saved since cleared the förvaltningsberättelse's
+    // confirmation, which holds "Lås ny version" until Förvaltningsberättelse records it again.
+    const unconfirmed = [issue('AR-MANAGEMENT-UNCONFIRMED', 'management_report', 'error')]
+    const out = deriveFlowSteps(
+      facts({ approvals: { ...fingerprints }, issues: unconfirmed, locked: true, signatures: 'waiting' }),
+    )
+    expect(out[6]).toMatchObject({ key: 'directors_report', status: 'changed' })
+    expect(out.slice(0, 6).every((state) => state.status === 'done')).toBe(true)
+    // The page still opens on Underskrifter, where "Lås ny version" links to the step.
+    expect(firstOpenFlowStep(out)).toBe('signatures')
+
+    // Signed, the årsstämma not held yet: the same while nothing is filed, and the page
+    // still opens on Lämna in, which does not need the confirmation.
+    const signed = deriveFlowSteps(
+      facts({ approvals: { ...fingerprints }, issues: unconfirmed, locked: true, signatures: 'done' }),
+    )
+    expect(signed[6].status).toBe('changed')
+    expect(firstOpenFlowStep(signed)).toBe('filing')
+
+    // Locked from the one-page view, never approved in the steps: asked for all the same.
+    const neverApproved = deriveFlowSteps(facts({ issues: unconfirmed, locked: true, signatures: 'waiting' }))
+    expect(neverApproved[6].status).toBe('open')
+
+    // Recorded again: frozen in the version once more.
+    const confirmed = deriveFlowSteps(facts({ approvals: { ...fingerprints }, locked: true, signatures: 'waiting' }))
+    expect(confirmed[6].status).toBe('done')
+  })
+
+  it('asks for a required question that came up after the lock while a new version can still be locked', () => {
+    const states = deriveFlowSteps(
+      facts({
+        approvals: { ...fingerprints },
+        issues: [issue('AR-K2-PROPERTY-UNKNOWN', 'scope', 'error'), issue('AR-K2-LISTED-UNKNOWN', 'scope')],
+        locked: true,
+        signatures: 'waiting',
+      }),
+    )
+    expect(states[0]).toMatchObject({ key: 'company', status: 'changed', required: 1 })
+    // A question that only warns does not hold a lock, so it does not open a frozen step.
+    const warned = deriveFlowSteps(
+      facts({ issues: [issue('AR-K2-LISTED-UNKNOWN', 'scope')], locked: true, signatures: 'waiting' }),
+    )
+    expect(warned[0].status).toBe('done')
+  })
+
+  it('keeps the content steps done once the årsstämma is recorded, though saving it opened the confirmation again', () => {
+    // Signed, then the stämma recorded in Lämna in: that save cleared the förvaltningsberättelse's
+    // confirmation (#4695). The report is adopted, and filing does not need the confirmation.
+    const unconfirmed = [issue('AR-MANAGEMENT-UNCONFIRMED', 'management_report', 'error')]
+    const signed = { approvals: { ...fingerprints }, issues: unconfirmed, locked: true, signatures: 'done' as const }
+    const adopted = deriveFlowSteps(facts({ ...signed, agmRecorded: true }))
+    expect(adopted[6]).toMatchObject({ key: 'directors_report', status: 'done' })
+    expect(adopted.slice(0, 7).every((state) => state.status === 'done')).toBe(true)
+    expect(firstOpenFlowStep(adopted)).toBe('filing')
+    // The same version before the stämma still asks for it: a new version can still be locked.
+    expect(deriveFlowSteps(facts({ ...signed, agmRecorded: false }))[6].status).toBe('changed')
+    // A required question that comes up after the stämma does not reopen a step either.
+    const property = [issue('AR-K2-PROPERTY-UNKNOWN', 'scope', 'error')]
+    expect(deriveFlowSteps(facts({ ...signed, issues: property, agmRecorded: true }))[0].status).toBe('done')
+  })
+
+  it('keeps the steps of a filed or registered version done, whatever the working copy asks', () => {
+    const asks = [
+      issue('AR-MANAGEMENT-UNCONFIRMED', 'management_report', 'error'),
+      issue('AR-K2-PROPERTY-UNKNOWN', 'scope', 'error'),
+    ]
+    for (const filing of ['waiting', 'done'] as const) {
+      const states = deriveFlowSteps(
+        facts({ approvals: { ...fingerprints }, issues: asks, locked: true, signatures: 'done', filing }),
+      )
+      expect(states.slice(0, 7).every((state) => state.status === 'done')).toBe(true)
+      expect(firstOpenFlowStep(states)).toBe('filing')
+    }
   })
 
   it('opens on Lämna in when everything is done', () => {
