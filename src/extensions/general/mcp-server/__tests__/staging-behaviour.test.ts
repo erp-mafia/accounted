@@ -333,6 +333,10 @@ const READ_ONLY_RPCS = new Set([
   // The verifikat list's missing-underlag filter: STABLE, the dry run of
   // gnubok_mark_no_document_required_by_filter counts the set it would mark.
   'list_verifikat_missing_underlag',
+  // Who a signer removal would take off the årsredovisning roster: STABLE,
+  // the gnubok_remove_arsredovisning_signature preview names the person with
+  // it; remove_annual_report_signer runs at approval.
+  'remove_annual_report_signer_preview',
 ])
 
 /**
@@ -1769,11 +1773,11 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
     args: { role: 'Styrelseledamot', signer_name: 'Anna Andersson' },
     empty: ['arsredovisning_signature_requests'],
   },
-  // An unbound pending slot: the preview names who is removed, deletes nothing.
+  // A slot on the roster: the read-only preview names who is removed, nothing is deleted.
   gnubok_remove_arsredovisning_signature: {
     args: {},
     rows: {
-      arsredovisning_signature_requests: { status: 'pending', annual_report_version_id: null, role: 'Styrelseledamot', signer_name: 'Anna Andersson' },
+      'rpc:remove_annual_report_signer_preview': { role: 'Styrelseledamot', signer_name: 'Anna Andersson' },
     },
   },
   // Filing with Bolagsverket: a signed version whose certificate signer

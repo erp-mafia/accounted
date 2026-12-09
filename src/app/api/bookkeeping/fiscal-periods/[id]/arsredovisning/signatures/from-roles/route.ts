@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { sessionFailureResponse } from '@/lib/operations/session'
-import { listSignatureRequests } from '@/lib/bokslut/arsredovisning/signature-service'
+import { listSignatureRequests, slotsOnRoster } from '@/lib/bokslut/arsredovisning/signature-service'
 import { addArsredovisningSignatory } from '@/lib/bokslut/arsredovisning/workflow-service'
 import { loadRoles } from '@/lib/bolaget/roles'
 import { rosterFromRoles } from '@/lib/bolaget/roster'
@@ -10,10 +10,10 @@ import { bolagetGateResponse, operationContext } from '@/lib/bolaget/session'
 
 async function candidates(ctx: Parameters<typeof operationContext>[0], periodId: string) {
   const [roles, roster] = await Promise.all([loadRoles(operationContext(ctx), null), listSignatureRequests(ctx.supabase, ctx.companyId, periodId)])
-  const pending = (roster as Array<{ signer_name: string; status: string; annual_report_version_id: string | null }>).filter(
-    (r) => r.status === 'pending' && r.annual_report_version_id === null,
-  )
-  return rosterFromRoles(roles, pending)
+  // Against the roster the next lock binds, as the add door checks it: after
+  // a lock that is the locked version's slots, so the board it already holds
+  // is not offered again.
+  return rosterFromRoles(roles, slotsOnRoster(roster))
 }
 
 /**
