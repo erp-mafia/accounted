@@ -1,4 +1,5 @@
 import { flagEnabled } from '@/lib/env/public-flags'
+import { companyFeatureOn } from '@/lib/company-features/rollout'
 import { hasK3ArsredovisningDocument, isEntityType } from '@/lib/company/entity-type'
 
 /**
@@ -12,9 +13,23 @@ import { hasK3ArsredovisningDocument, isEntityType } from '@/lib/company/entity-
  * against the disclosure matrix and the K3 scope checks instead, and a report
  * that passes them can be locked, BankID-signed and filed on paper. Digital
  * filing of K3 is a separate gate (capabilities.ts).
+ *
+ * A company the K3 switch names (k3SwitchedOnFor) gets the same for itself
+ * alone while the flag is off. `companyId` null asks the flag alone.
  */
-export function k3ArsredovisningEnabled(): boolean {
-  return flagEnabled(process.env.NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED)
+export function k3ArsredovisningEnabled(companyId: string | null): boolean {
+  return flagEnabled(process.env.NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED) || k3SwitchedOnFor(companyId)
+}
+
+/**
+ * The company's own K3 switch (company_features key k3_arsredovisning,
+ * K3_ARSREDOVISNING_COMPANY_IDS): its K3 årsredovisning and K3 iXBRL document
+ * as if both release flags were on, for that company alone, before K3 opens
+ * for everyone. It never opens direct filing of K3 to Bolagsverket, which
+ * stays behind the release flags (ixbrl/k3-release.ts: k3IxbrlReleased).
+ */
+export function k3SwitchedOnFor(companyId: string | null): boolean {
+  return companyFeatureOn('k3_arsredovisning', companyId)
 }
 
 /**
@@ -32,7 +47,7 @@ export function k3DocumentCoversForm(entityType: string): boolean {
   return isEntityType(entityType) && hasK3ArsredovisningDocument(entityType)
 }
 
-/** The K3 document is released for this form: the release flag is on and the document covers the form. */
-export function k3ArsredovisningReleasedFor(entityType: string): boolean {
-  return k3ArsredovisningEnabled() && k3DocumentCoversForm(entityType)
+/** The K3 document is released for this form and company: the release flag or the company's K3 switch is on, and the document covers the form. */
+export function k3ArsredovisningReleasedFor(entityType: string, companyId: string | null): boolean {
+  return k3ArsredovisningEnabled(companyId) && k3DocumentCoversForm(entityType)
 }

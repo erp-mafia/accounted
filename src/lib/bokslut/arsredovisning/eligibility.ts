@@ -5,7 +5,7 @@ import {
   supportsAccountingFramework,
   supportsIxbrl,
 } from '@/lib/company/entity-type'
-import { k3IxbrlEnabled } from '@/lib/bokslut/ixbrl/k3-release'
+import { k3IxbrlEnabled, k3IxbrlReleased } from '@/lib/bokslut/ixbrl/k3-release'
 import type {
   AnnualReportComplianceIssue,
   AnnualReportEligibilityResult,
@@ -435,17 +435,25 @@ export function evaluateAnnualReportEligibility(
       ),
     )
   }
-  // K3 files digitally only once its iXBRL document is switched on
-  // (NEXT_PUBLIC_K3_IXBRL_ENABLED). Until then the copy says what is and is
-  // not possible, and points at no paper flow: paper for K3 opens with the
-  // reviewed K3 document, not before.
-  if (input.framework === 'k3' && !k3IxbrlEnabled()) {
+  // K3 files digitally only once its iXBRL document is switched on for every
+  // company (NEXT_PUBLIC_K3_IXBRL_ENABLED). Until then the copy says what is
+  // and is not possible. Without the company's own K3 switch it points at no
+  // paper flow: paper for K3 opens with the reviewed K3 document, not before.
+  // With it (k3-release.ts) the K3 report is released and its iXBRL document
+  // built, so the copy points at paper: direct filing still waits for the flags.
+  if (input.framework === 'k3' && !k3IxbrlReleased()) {
     digitalIssues.push(
-      issue(
-        'AR-DIGITAL-FRAMEWORK',
-        'Accounted kan ännu inte lämna in en K3-årsredovisning digitalt: K3-dokumentet finns som PDF för granskning, men inget iXBRL-dokument skapas för det än.',
-        'Inlämningen av K3-årsredovisningar öppnas när K3-dokumentet har granskats och godkänts. Den som behöver lämna in innan dess gör det med ett annat program eller med hjälp av redovisningskonsult eller revisor.',
-      ),
+      k3IxbrlEnabled(profile.company_id)
+        ? issue(
+            'AR-DIGITAL-FRAMEWORK',
+            'Accounted lämnar ännu inte in K3-årsredovisningar digitalt. iXBRL-dokumentet går att förhandsgranska och ladda ned, men direktinlämningen av K3 är inte öppnad.',
+            'Lämna in årsredovisningen till Bolagsverket på papper.',
+          )
+        : issue(
+            'AR-DIGITAL-FRAMEWORK',
+            'Accounted kan ännu inte lämna in en K3-årsredovisning digitalt: K3-dokumentet finns som PDF för granskning, men inget iXBRL-dokument skapas för det än.',
+            'Inlämningen av K3-årsredovisningar öppnas när K3-dokumentet har granskats och godkänts. Den som behöver lämna in innan dess gör det med ett annat program eller med hjälp av redovisningskonsult eller revisor.',
+          ),
     )
   }
   if (profile.auditor_report_required === null) {

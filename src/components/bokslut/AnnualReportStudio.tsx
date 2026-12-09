@@ -40,7 +40,7 @@ import {
   type AnnualReportStepKey,
 } from '@/lib/bokslut/arsredovisning/workflow-steps'
 import { StepSectionHeader, annualReportStepAnchor } from '@/components/bokslut/StepSectionHeader'
-import { k3ArsredovisningEnabled } from '@/lib/bokslut/arsredovisning/k3-release'
+import type { ArsredovisningData } from '@/lib/bokslut/arsredovisning/types'
 import { AUDITOR_OPINIONS } from '@/lib/bokslut/arsredovisning/workflow-schemas'
 
 interface ComplianceResponse {
@@ -70,6 +70,12 @@ interface AnnualReportStudioProps {
   periodStart: string
   periodEnd: string
   framework: 'k2' | 'k3'
+  /**
+   * K3 only: the server's release answer for the report (report.k3_release).
+   * Anything but 'final' is a granskningsutkast. Read from the report, not a
+   * flag in the browser: a company's own K3 switch is known to the server only.
+   */
+  k3Release: ArsredovisningData['k3_release']
   hasUnsavedNarrative: boolean
   narrativeRevision: string | null
   /**
@@ -152,6 +158,7 @@ export function AnnualReportStudio({
   periodStart,
   periodEnd,
   framework,
+  k3Release,
   hasUnsavedNarrative,
   narrativeRevision,
   refreshKey = 0,
@@ -434,7 +441,7 @@ export function AnnualReportStudio({
             {tCommon('refresh_failed')}
           </AttnLine>
         </div>
-      ) : framework === 'k3' && !k3ArsredovisningEnabled() ? (
+      ) : framework === 'k3' && k3Release !== 'final' ? (
         <div className="px-1">
           <AttnLine>{t('k3_draft_notice')}</AttnLine>
         </div>

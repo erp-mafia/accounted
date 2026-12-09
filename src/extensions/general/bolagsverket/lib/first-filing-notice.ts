@@ -4,13 +4,18 @@
  * Bolagsverket asked, when it approved Accounted's filing software, to be told
  * when the first customer files in production, so it can follow that filing
  * up. Every upload Bolagsverket confirms in the prod environment offers itself
- * here; the first one claims the notice in bolagsverket_team_notices (one row,
- * primary key 'first_prod_filing', service role only) and mails the team
+ * here; the first one claims the notice in bolagsverket_team_notices (one row
+ * per framework, service role only) and mails the team
  * (getOpsAlertRecipients: OPS_ALERT_RECIPIENTS, else PEPPOL_ALERT_RECIPIENTS,
  * else SUPPORT_RECIPIENT_EMAIL) what Bolagsverket needs to find it: the
  * company, its organisationsnummer, the handling type and Bolagsverket's
  * idnummer. Every later upload finds the claim taken and sends nothing,
  * however close in time.
+ *
+ * Each framework has its own first filing (firstFilingNotice): the
+ * årsredovisning's entry point decides, so the first K3 filing is told
+ * whatever K2 filed before it. K2 keeps the key it always had,
+ * 'first_prod_filing'; K3's is 'first_prod_filing_k3'.
  *
  * The claim is not decided from arsredovisning_submissions: a company member
  * may write their company's submission rows, so a forged row there could
@@ -34,6 +39,7 @@ import { getEmailService } from '@/lib/email/service'
 import { escapeHtml } from '@/lib/email/user-text'
 import { isSelfHosted } from '@/lib/env/public-flags'
 import { formatOrgNumberDisplay } from '@/lib/invariants/org-number'
+import { getEntryPoint } from '@/lib/bokslut/ixbrl/taxonomy/entry-points'
 import type { ExtensionLogger } from '@/lib/extensions/types'
 
 export interface FirstFilingUpload {
@@ -42,6 +48,12 @@ export interface FirstFilingUpload {
   companyId: string
   handlingTyp: string
   idnummer: string
+  /**
+   * The taxonomy entry point of the årsredovisning the upload files (for a
+   * revisionsberättelse, of the årsredovisning it completes): its framework
+   * picks the notice.
+   */
+  entryPoint: string | null
 }
 
 export type FirstFilingNoticeResult =
@@ -53,7 +65,22 @@ export type FirstFilingNoticeResult =
   | 'sent'
   | 'failed'
 
-const NOTICE = 'first_prod_filing'
+export type FirstFilingNotice = 'first_prod_filing' | 'first_prod_filing_k3'
+
+/**
+ * The notice an upload claims, one per framework, read from the
+ * årsredovisning's entry point (its regelverk in the taxonomy registry). K2,
+ * and an entry point the registry does not know, keep 'first_prod_filing'.
+ */
+export function firstFilingNotice(entryPoint: string | null): FirstFilingNotice {
+  let regelverk: 'K2' | 'K3' | null = null
+  try {
+    regelverk = entryPoint ? getEntryPoint(entryPoint).regelverk : null
+  } catch {
+    // Not an årsredovisning entry point the registry knows: K2's notice, as before.
+  }
+  return regelverk === 'K3' ? 'first_prod_filing_k3' : 'first_prod_filing'
+}
 
 /**
  * How long the filing's answer waits for the team mail. The notice runs in
@@ -92,9 +119,10 @@ export async function noticeFirstProdFiling(
 
     // The claim and the company are read across companies: only the service role may.
     const client = serviceClient ?? createServiceClientNoCookies()
+    const notice = firstFilingNotice(upload.entryPoint)
     const { error: claimError } = await client
       .from('bolagsverket_team_notices')
-      .insert({ notice: NOTICE, submission_id: upload.submissionId })
+      .insert({ notice, submission_id: upload.submissionId })
     if (claimError) {
       const code = (claimError as { code?: string }).code ?? ''
       if (code === '23505') return 'not_first'
@@ -122,12 +150,16 @@ export async function noticeFirstProdFiling(
       `Handling: ${upload.handlingTyp}`,
       `Idnummer hos Bolagsverket: ${upload.idnummer}`,
     ]
-    const intro = 'Den första skarpa inlämningen till Bolagsverket har gått iväg.'
+    const k3 = notice === 'first_prod_filing_k3'
+    const intro = k3
+      ? 'Den första skarpa inlämningen av en K3-årsredovisning till Bolagsverket har gått iväg.'
+      : 'Den första skarpa inlämningen till Bolagsverket har gått iväg.'
     const outro =
       'Bolagsverket bad att få veta när den första kunden lämnar in skarpt, så att de kan följa upp. Svara i tråden där de godkände testfilerna.'
+    const subject = k3 ? 'Första skarpa K3-inlämningen till Bolagsverket' : 'Första skarpa inlämningen till Bolagsverket'
     const sending = email.sendEmail({
       to: recipients,
-      subject: `[${getBranding().appName.toLowerCase()}] Första skarpa inlämningen till Bolagsverket`,
+      subject: `[${getBranding().appName.toLowerCase()}] ${subject}`,
       text: [intro, '', ...lines.map((line) => `- ${line}`), '', outro].join('\n'),
       html: [
         `<p>${escapeHtml(intro)}</p>`,

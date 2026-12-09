@@ -117,6 +117,13 @@ export const COMPANY_FEATURES = {
     env: 'ANNUAL_REPORT_FLOW_COMPANY_IDS',
     gates: 'The årsredovisning as nine steps, one at a time, at /bookkeeping/year-end/arsredovisning (off: the single long page)',
   },
+  k3_arsredovisning: {
+    env: 'K3_ARSREDOVISNING_COMPANY_IDS',
+    // Named companies only: K3 opens for every company through its release
+    // flags (NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED, NEXT_PUBLIC_K3_IXBRL_ENABLED).
+    allTokens: [],
+    gates: 'K3 årsredovisning as if NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED and NEXT_PUBLIC_K3_IXBRL_ENABLED were on, for the company alone: a final K3 report (lock, BankID signatures, paper) and its K3 iXBRL document. Direct filing of K3 stays behind the global flags',
+  },
   open_payments: {
     env: 'OPENPAYMENTS_COMPANY_IDS',
     gates: 'Bank payments through Open Payments, whatever the plan (unset variable: the paid plan decides)',

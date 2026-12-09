@@ -58,7 +58,7 @@ import {
   signatoryShape,
   versionShape,
 } from '@/lib/bokslut/arsredovisning/workflow-schemas'
-import { k3IxbrlEnabled } from '@/lib/bokslut/ixbrl/k3-release'
+import { k3IxbrlReleased } from '@/lib/bokslut/ixbrl/k3-release'
 import { hasScope, type ApiKeyScope } from '@/lib/auth/api-keys'
 import { codedRefusal } from '@/lib/errors/refusal'
 import { defineOperation, type OperationOutcome } from './types'
@@ -841,8 +841,10 @@ export const arsredovisningValidateIxbrl = defineOperation({
     doNotUseFor:
       'The ÅRL/K2 completeness checks per stage (gnubok_validate_arsredovisning), or the document itself (GET .../arsredovisning/ixbrl, v1 only).',
     pitfalls: [
-      // K3 documents exist only behind NEXT_PUBLIC_K3_IXBRL_ENABLED (default off).
-      k3IxbrlEnabled()
+      // K3 documents exist only behind NEXT_PUBLIC_K3_IXBRL_ENABLED (default
+      // off). The docs say what every company gets: a company's own K3
+      // switch (k3-release.ts) is not read here.
+      k3IxbrlReleased()
         ? 'K2 and K3 aktiebolag: a K3 year is checked with the K3 rules (ACC-K3-*), and a K3 document built from fallbacks (equity from closing balances, the summary cash flow) does not pass.'
         : 'K2 aktiebolag only: the iXBRL generator does not produce K3 documents.',
       'A validation with issues still answers 200; read ok and error_count.',

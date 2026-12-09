@@ -4,7 +4,8 @@ import { seedCompany } from './fixtures'
 import { getPool, runAsServiceRole, withUserContext } from './setup'
 
 /**
- * pg-real coverage for migration 20261209093117_bolagsverket_team_notices.
+ * pg-real coverage for migrations 20261209093117_bolagsverket_team_notices
+ * and 20261209235236_bolagsverket_team_notices_per_framework.
  *
  * bolagsverket_team_notices is the claim ledger of the one-time team notices
  * about Bolagsverket filing (extensions/general/bolagsverket/lib/
@@ -14,6 +15,8 @@ import { getPool, runAsServiceRole, withUserContext } from './setup'
  *     notice;
  *   - the claim the notice relies on: the first INSERT goes in and a second
  *     one for the same notice fails on the primary key (23505);
+ *   - one notice per framework: K2's first_prod_filing and K3's
+ *     first_prod_filing_k3 are claimed independently;
  *   - known notices only.
  */
 
@@ -22,7 +25,7 @@ const CLAIM_SQL = `
   VALUES ($1, $2)
   RETURNING notice, submission_id::text AS submission_id`
 
-describe('bolagsverket_team_notices (migration 20261209093117)', () => {
+describe('bolagsverket_team_notices (migrations 20261209093117, 20261209235236)', () => {
   afterEach(async () => {
     await getPool().query(`DELETE FROM public.bolagsverket_team_notices`)
   })
@@ -84,9 +87,34 @@ describe('bolagsverket_team_notices (migration 20261209093117)', () => {
     expect(stored.rows).toEqual([{ submission_id: first }])
   })
 
-  it('knows only the first_prod_filing notice', async () => {
+  it('claims K3\'s first filing apart from K2\'s: each notice once', async () => {
+    const k2 = randomUUID()
+    const k3 = randomUUID()
+    await runAsServiceRole((client) => client.query(CLAIM_SQL, ['first_prod_filing', k2]))
+
+    // The first K3 filing after K2 has filed is still the first K3 filing.
+    const { rows } = await runAsServiceRole((client) => client.query(CLAIM_SQL, ['first_prod_filing_k3', k3]))
+    expect(rows).toEqual([{ notice: 'first_prod_filing_k3', submission_id: k3 }])
+
+    await expect(
+      runAsServiceRole((client) => client.query(CLAIM_SQL, ['first_prod_filing_k3', randomUUID()])),
+    ).rejects.toMatchObject({ code: '23505' })
+
+    const stored = await getPool().query<{ notice: string; submission_id: string }>(
+      `SELECT notice, submission_id::text AS submission_id FROM public.bolagsverket_team_notices ORDER BY notice`,
+    )
+    expect(stored.rows).toEqual([
+      { notice: 'first_prod_filing', submission_id: k2 },
+      { notice: 'first_prod_filing_k3', submission_id: k3 },
+    ])
+  })
+
+  it('knows only the first_prod_filing and first_prod_filing_k3 notices', async () => {
     await expect(
       getPool().query(CLAIM_SQL, ['every_filing', randomUUID()]),
+    ).rejects.toThrow(/bolagsverket_team_notices_notice_check/)
+    await expect(
+      getPool().query(CLAIM_SQL, ['first_prod_filing_k2', randomUUID()]),
     ).rejects.toThrow(/bolagsverket_team_notices_notice_check/)
   })
 })

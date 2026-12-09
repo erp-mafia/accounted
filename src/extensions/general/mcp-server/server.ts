@@ -30537,6 +30537,7 @@ export const tools: McpTool[] = [
           model.entity_type,
           model.report.accounting_framework,
           model.eligibility,
+          model.company_id,
         ),
       }
     },

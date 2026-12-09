@@ -19,7 +19,7 @@ import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { uploadDocument } from '@/lib/core/documents/document-service'
 import { generateIxbrlDocument, embedKontrollsumma } from '@/lib/bokslut/ixbrl/document/generate'
-import { k3IxbrlEnabled } from '@/lib/bokslut/ixbrl/k3-release'
+import { k3IxbrlReleased } from '@/lib/bokslut/ixbrl/k3-release'
 import { K3_AB_RISBS_2021_10_31 } from '@/lib/bokslut/ixbrl/taxonomy/entry-points'
 import { preflightRefusalCode, runPreflightChecks } from '@/lib/bokslut/ixbrl/validate/rules'
 import { validateIxbrlWithArelle } from '@/lib/bokslut/ixbrl/validate/arelle-client'
@@ -422,8 +422,9 @@ export async function checkArsredovisningFilable(
     )
   }
   // The K3 flag is a kill switch: a K3 version locked while it was on is
-  // not filed once it is off.
-  if (versionRow.entry_point === K3_AB_RISBS_2021_10_31.id && !k3IxbrlEnabled()) {
+  // not filed once it is off. It reads the release flags alone: a company's
+  // own K3 switch locks and signs a K3 version but never files it.
+  if (versionRow.entry_point === K3_AB_RISBS_2021_10_31.id && !k3IxbrlReleased()) {
     throw new BolagsverketSubmissionError(
       'BOLAGSVERKET_K3_FILING_CLOSED',
       'Connected filing of K3 annual reports is switched off (NEXT_PUBLIC_K3_IXBRL_ENABLED).',
@@ -670,6 +671,7 @@ export async function submitArsredovisning(
     handlingTyp,
     taxonomyVersion: versionRow.taxonomy_version,
     entryPoint: input.entryPointId,
+    arsredovisningEntryPoint: input.entryPointId,
     xhtml,
     documentName: `arsredovisning-${input.period.end}-inlamnad.xhtml`,
     token: token.token,
@@ -770,7 +772,7 @@ export async function submitRevisionsberattelse(
   // with Bolagsverket (an uncertain upload is reconciled first).
   const { data: arRows, error: arError } = await supabase
     .from('arsredovisning_submissions')
-    .select('id, annual_report_version_id, status')
+    .select('id, annual_report_version_id, status, entry_point')
     .eq('company_id', params.companyId)
     .eq('fiscal_period_id', params.fiscalPeriodId)
     .eq('environment', client.environment)
@@ -780,7 +782,7 @@ export async function submitRevisionsberattelse(
     .limit(1)
   if (arError) throw new Error(`Kunde inte läsa årsredovisningens inlämning: ${arError.message}`)
   const arsredovisning = (
-    arRows as Array<{ id: string; annual_report_version_id: string | null; status: string }> | null
+    arRows as Array<{ id: string; annual_report_version_id: string | null; status: string; entry_point?: string | null }> | null
   )?.[0]
   if (!arsredovisning) {
     throw new BolagsverketSubmissionError(
@@ -863,6 +865,9 @@ export async function submitRevisionsberattelse(
     handlingTyp: 'revisionsberattelse',
     taxonomyVersion,
     entryPoint,
+    // The årsredovisning's entry point, as its submission row holds it: the
+    // revisionsberättelse is part of that filing.
+    arsredovisningEntryPoint: arsredovisning.entry_point ?? null,
     xhtml: params.xhtml,
     documentName: `revisionsberattelse-${(period as { period_end: string }).period_end}-inlamnad.xhtml`,
     token: token.token,
@@ -896,6 +901,12 @@ interface UploadHandlingArgs {
   handlingTyp: HandlingTyp
   taxonomyVersion: string
   entryPoint: string
+  /**
+   * The entry point of the årsredovisning the handling files, or for a
+   * revisionsberättelse the one it completes: its framework picks the
+   * first-filing notice (first-filing-notice.ts).
+   */
+  arsredovisningEntryPoint: string | null
   xhtml: string
   documentName: string
   token: string
@@ -1226,8 +1237,9 @@ async function uploadHandling(deps: ServiceDeps, args: UploadHandlingArgs): Prom
 }
 
 /**
- * Bolagsverket confirmed the upload: the first one in production is told to
- * the team, so the team can tell Bolagsverket (never throws).
+ * Bolagsverket confirmed the upload: the first one in production, per
+ * framework, is told to the team, so the team can tell Bolagsverket (never
+ * throws).
  */
 async function offerFirstFilingNotice(
   deps: ServiceDeps,
@@ -1242,6 +1254,7 @@ async function offerFirstFilingNotice(
       companyId: args.companyId,
       handlingTyp: args.handlingTyp,
       idnummer,
+      entryPoint: args.arsredovisningEntryPoint,
     },
     deps.log,
   )

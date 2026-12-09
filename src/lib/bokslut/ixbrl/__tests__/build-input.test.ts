@@ -305,6 +305,23 @@ describe('buildIxbrlInput: a K3 year', () => {
     await expect(buildK3(K3_REPORT)).rejects.toThrow(K3_IXBRL_DISABLED_MESSAGE)
   })
 
+  it('builds the K3 input for the company the K3 switch names, the same document the flags build, and for no other', async () => {
+    vi.stubEnv('NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', '')
+    vi.stubEnv('NEXT_PUBLIC_K3_IXBRL_ENABLED', '')
+    vi.stubEnv('K3_ARSREDOVISNING_COMPANY_IDS', 'co2')
+    await expect(buildK3(K3_REPORT)).rejects.toThrow(K3_IXBRL_DISABLED_MESSAGE)
+
+    vi.stubEnv('K3_ARSREDOVISNING_COMPANY_IDS', 'co1')
+    const switched = await buildK3(K3_REPORT)
+    expect(switched.entryPointId).toBe('k3-ab-risbs-2021-10-31')
+
+    vi.stubEnv('K3_ARSREDOVISNING_COMPANY_IDS', '')
+    vi.stubEnv('NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', 'true')
+    vi.stubEnv('NEXT_PUBLIC_K3_IXBRL_ENABLED', 'true')
+    const released = await buildK3(K3_REPORT)
+    expect(generateIxbrlDocument(switched).xhtml).toBe(generateIxbrlDocument(released).xhtml)
+  })
+
   it('builds a previewable K3 input from a K2 mapping, which preflight refuses to file', async () => {
     vi.stubEnv('NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', 'true')
     vi.stubEnv('NEXT_PUBLIC_K3_IXBRL_ENABLED', 'true')

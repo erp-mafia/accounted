@@ -294,6 +294,69 @@ describe('evaluateAnnualReportEligibility', () => {
     expect(result.digital_filing_eligible).toBe(false)
     expect(result.digital_issues.some((item) => item.code === 'AR-DIGITAL-FRAMEWORK')).toBe(true)
   })
+
+  describe('with the company K3 switch (K3_ARSREDOVISNING_COMPANY_IDS)', () => {
+    // A K3 year inside the scope the K3 document covers: only the flags or
+    // the switch decide whether it files digitally.
+    const k3Year = (companyId: string) =>
+      evaluateAnnualReportEligibility({
+        entityType: 'aktiebolag',
+        framework: 'k3',
+        periodStart: '2026-01-01',
+        periodEnd: '2026-12-31',
+        profile: { ...completeProfile(), company_id: companyId, has_other_temporary_differences: false },
+        metrics,
+        k3: { firstYear: 'not_first', deferredTaxBooked: [], temporaryDifferenceHints: [] },
+      })
+
+    it('never makes the switched-on company eligible for direct filing while the K3 flags are off: it points at paper', () => {
+      vi.stubEnv('NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', '')
+      vi.stubEnv('NEXT_PUBLIC_K3_IXBRL_ENABLED', '')
+      vi.stubEnv('K3_ARSREDOVISNING_COMPANY_IDS', 'company-1')
+      const result = k3Year('company-1')
+      expect(result.digital_filing_eligible).toBe(false)
+      const framework = result.digital_issues.find((item) => item.code === 'AR-DIGITAL-FRAMEWORK')
+      expect(framework?.message).toContain('iXBRL-dokumentet går att förhandsgranska och ladda ned')
+      expect(framework?.remediation).toBe('Lämna in årsredovisningen till Bolagsverket på papper.')
+    })
+
+    it('says to every other company what it says today', () => {
+      vi.stubEnv('NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', '')
+      vi.stubEnv('NEXT_PUBLIC_K3_IXBRL_ENABLED', '')
+      vi.stubEnv('K3_ARSREDOVISNING_COMPANY_IDS', 'company-1')
+      const switchedOff = k3Year('company-2')
+      vi.stubEnv('K3_ARSREDOVISNING_COMPANY_IDS', '')
+      expect(switchedOff).toEqual(k3Year('company-2'))
+      expect(switchedOff.digital_issues.find((item) => item.code === 'AR-DIGITAL-FRAMEWORK')?.message).toContain(
+        'inget iXBRL-dokument skapas för det än',
+      )
+    })
+
+    it('lets the switched-on company file digitally once the K3 flags are on, as every company', () => {
+      vi.stubEnv('NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', 'true')
+      vi.stubEnv('NEXT_PUBLIC_K3_IXBRL_ENABLED', 'true')
+      vi.stubEnv('K3_ARSREDOVISNING_COMPANY_IDS', 'company-1')
+      const result = k3Year('company-1')
+      expect(result.digital_issues.some((item) => item.code === 'AR-DIGITAL-FRAMEWORK')).toBe(false)
+      expect(result.digital_filing_eligible).toBe(true)
+    })
+
+    it('changes nothing for a K2 year', () => {
+      const k2Year = () =>
+        evaluateAnnualReportEligibility({
+          entityType: 'aktiebolag',
+          framework: 'k2',
+          periodStart: '2026-01-01',
+          periodEnd: '2026-12-31',
+          profile: completeProfile(),
+          metrics,
+        })
+      vi.stubEnv('K3_ARSREDOVISNING_COMPANY_IDS', '')
+      const before = k2Year()
+      vi.stubEnv('K3_ARSREDOVISNING_COMPANY_IDS', 'company-1')
+      expect(k2Year()).toEqual(before)
+    })
+  })
 })
 
 describe('the K3 scope checks (fail closed)', () => {

@@ -11,15 +11,30 @@
  * (NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED, arsredovisning/k3-release.ts):
  * the iXBRL document is the same årsredovisning in another format, so it
  * never exists while the K3 report is still a watermarked granskningsutkast.
- * Every K3 iXBRL gate reads this one function, so flipping only the iXBRL
+ * Every K3 iXBRL gate reads these two functions, so flipping only the iXBRL
  * flag opens nothing.
+ *
+ * A company the K3 switch names (arsredovisning/k3-release.ts:
+ * k3SwitchedOnFor) gets its K3 document built and offered as if both flags
+ * were on, with its K3 report released. Direct filing of K3 reads the flags
+ * alone (k3IxbrlReleased): the switch never files.
  *
  * Read at call time, as a value (lib/env/public-flags), so tests and the
  * Docker image's runtime substitution both see the configured value.
  */
 import { flagEnabled } from '@/lib/env/public-flags'
-import { k3ArsredovisningEnabled } from '@/lib/bokslut/arsredovisning/k3-release'
+import { k3ArsredovisningEnabled, k3SwitchedOnFor } from '@/lib/bokslut/arsredovisning/k3-release'
 
-export function k3IxbrlEnabled(): boolean {
-  return k3ArsredovisningEnabled() && flagEnabled(process.env.NEXT_PUBLIC_K3_IXBRL_ENABLED)
+/** The K3 iXBRL document is built and offered for this company: the release flags are on, or the company's K3 switch is. */
+export function k3IxbrlEnabled(companyId: string | null): boolean {
+  return k3IxbrlReleased() || k3SwitchedOnFor(companyId)
+}
+
+/**
+ * The release flags alone, the same for every company: what direct filing of
+ * K3 to Bolagsverket and the documentation read. A company's own K3 switch
+ * never opens it.
+ */
+export function k3IxbrlReleased(): boolean {
+  return k3ArsredovisningEnabled(null) && flagEnabled(process.env.NEXT_PUBLIC_K3_IXBRL_ENABLED)
 }

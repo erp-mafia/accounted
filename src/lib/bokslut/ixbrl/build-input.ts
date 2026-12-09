@@ -114,10 +114,10 @@ export async function buildIxbrlInput(
   const period = periodRow.data
 
   // K2 resolves to K2 AB risbs; K3 to K3 AB risbs only while the K3 iXBRL
-  // document is switched on (k3-release.ts), else a message that says what
-  // is and is not possible.
+  // document is switched on for the company (k3-release.ts), else a message
+  // that says what is and is not possible.
   const framework = pdfData.accounting_framework
-  const entryPoint = resolveEntryPoint(framework, { k3Enabled: k3IxbrlEnabled() })
+  const entryPoint = resolveEntryPoint(framework, { k3Enabled: k3IxbrlEnabled(companyId) })
 
   // Previous period: jämförelsesiffror, when its trial balances loaded.
   let previousPeriod: { start: string; end: string } | null = null

@@ -487,7 +487,8 @@ export function validateAnnualReportCompleteness(
     }
     // The K3 document is released only for the form it is built for (the
     // aktiebolag, k3-release.ts): for any other form it stays a
-    // granskningsutkast whatever the flag says.
+    // granskningsutkast whatever the flag says. The release reads the flag or
+    // the company's own K3 switch (profile.company_id is the report's company).
     const entityType = report.company.entity_type
     if (!k3DocumentCoversForm(entityType)) {
       push(
@@ -500,7 +501,7 @@ export function validateAnnualReportCompleteness(
           : 'Accounteds K3-dokument är byggt för aktiebolag och ett granskningsutkast för den här företagsformen.',
         'Upprätta den slutliga årsredovisningen med redovisningskonsult eller revisor.',
       )
-    } else if (!k3ArsredovisningEnabled()) {
+    } else if (!k3ArsredovisningEnabled(profile.company_id)) {
       push(
         issues,
         'AR-K3-DRAFT-ONLY',

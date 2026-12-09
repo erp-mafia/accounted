@@ -18,7 +18,13 @@ vi.mock('@/lib/auth/api-keys', () => ({
 }))
 
 import { isSelfHosted } from '@/lib/env/public-flags'
-import { FIRST_FILING_MAIL_WAIT_MS, noticeFirstProdFiling, type FirstFilingUpload } from '../lib/first-filing-notice'
+import {
+  FIRST_FILING_MAIL_WAIT_MS,
+  firstFilingNotice,
+  noticeFirstProdFiling,
+  type FirstFilingUpload,
+} from '../lib/first-filing-notice'
+import { K2_AB_RISBS_2024_09_12, K3_AB_RISBS_2021_10_31 } from '@/lib/bokslut/ixbrl/taxonomy/entry-points'
 
 interface Answers {
   claim?: { error: { code?: string; message: string } | null }
@@ -60,9 +66,23 @@ const upload: FirstFilingUpload = {
   companyId: 'company-1',
   handlingTyp: 'arsredovisning_komplett',
   idnummer: 'BV-123',
+  entryPoint: K2_AB_RISBS_2024_09_12.id,
 }
 
 const company = { data: { name: 'Exempel AB', org_number: '5566778899' } }
+
+describe('firstFilingNotice', () => {
+  it('keeps the notice K2 always had, and gives K3 its own, read from the entry point', () => {
+    expect(firstFilingNotice(K2_AB_RISBS_2024_09_12.id)).toBe('first_prod_filing')
+    expect(firstFilingNotice(K3_AB_RISBS_2021_10_31.id)).toBe('first_prod_filing_k3')
+  })
+
+  it('falls back to K2\'s notice for an entry point it does not know, or none', () => {
+    expect(firstFilingNotice(null)).toBe('first_prod_filing')
+    expect(firstFilingNotice('')).toBe('first_prod_filing')
+    expect(firstFilingNotice('se-ar-rar-2020-12-01')).toBe('first_prod_filing')
+  })
+})
 
 describe('noticeFirstProdFiling', () => {
   beforeEach(() => {
@@ -92,6 +112,36 @@ describe('noticeFirstProdFiling', () => {
     expect(mail.text).toContain('Bolag: Exempel AB (556677-8899)')
     expect(mail.text).toContain('Handling: arsredovisning_komplett')
     expect(mail.text).toContain('Idnummer hos Bolagsverket: BV-123')
+  })
+
+  it('claims the K3 notice for the first K3 upload and says so in the mail', async () => {
+    const { client, inserts } = makeClient({ company })
+
+    const result = await noticeFirstProdFiling({ ...upload, entryPoint: K3_AB_RISBS_2021_10_31.id }, makeLog(), client)
+
+    expect(result).toBe('sent')
+    expect(inserts).toEqual([
+      { table: 'bolagsverket_team_notices', row: { notice: 'first_prod_filing_k3', submission_id: 'sub-1' } },
+    ])
+    const mail = sendEmail.mock.calls[0][0]
+    expect(mail.subject).toBe('[accounted] Första skarpa K3-inlämningen till Bolagsverket')
+    expect(mail.text).toContain('Den första skarpa inlämningen av en K3-årsredovisning till Bolagsverket har gått iväg.')
+    expect(mail.text).toContain('Idnummer hos Bolagsverket: BV-123')
+  })
+
+  it('sends nothing for a K3 upload once the K3 notice is claimed', async () => {
+    const { client, inserts } = makeClient({
+      claim: { error: { code: '23505', message: 'duplicate key value violates unique constraint' } },
+      company,
+    })
+
+    const result = await noticeFirstProdFiling({ ...upload, entryPoint: K3_AB_RISBS_2021_10_31.id }, makeLog(), client)
+
+    expect(result).toBe('not_first')
+    expect(inserts).toEqual([
+      { table: 'bolagsverket_team_notices', row: { notice: 'first_prod_filing_k3', submission_id: 'sub-1' } },
+    ])
+    expect(sendEmail).not.toHaveBeenCalled()
   })
 
   it('sends nothing when the notice was already claimed, and reads no company', async () => {
