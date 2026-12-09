@@ -14159,6 +14159,7 @@
     "entity_mark_bostadsrattsforening": "BRF",
     "name_ink2_declaration": "INK2",
     "ink2_k10_link": "K10-underlag",
+    "sru_address_link": "Fyll i postnummer och postort under Företagsuppgifter",
     "ink2_outside_title": "Det här finns inte i SRU-filen",
     "ink2_outside_intro": "Filen innehåller INK2 sidan 1 med punkt 1.1, 1.2, 1.4 och 1.5, räkenskapsschemat (INK2R) och de skattemässiga justeringar som räknas fram. Skatteverket anger när följande behövs:",
     "ink2_outside_property": "Fastighetsavgift och fastighetsskatt (punkt 1.8-1.15): Skatteverket förifyller underlaget för alla fastigheter som företaget äger den 1 januari. Kontrollera det förifyllda underlaget.",
