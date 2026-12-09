@@ -439,6 +439,64 @@ describe('GET /reports/periodisk-sammanstallning and /csv', () => {
     expect(text.startsWith('SKV574008;')).toBe(true)
     expect(text).toContain('DE123456789')
   })
+
+  const psCsv = () => get(getPsCsv, '/reports/periodisk-sammanstallning/csv?period_type=quarterly&year=2026&period=1')
+
+  it('CSV: line 2 opens with the stored momsregistreringsnummer, and services sit in the last column', async () => {
+    useClient({ company_settings: { data: { ...filer.data, vat_number: 'SE556677889901' }, error: null } })
+    m.ps.mockResolvedValue(report)
+    const res = await psCsv()
+    expect(res.status).toBe(200)
+    expect((await res.text()).split('\r\n')).toEqual([
+      'SKV574008;',
+      '556677889901;26-1;Anna;0701234567;a@b.se',
+      'DE123456789;;;42000;',
+      '',
+    ])
+  })
+
+  it('CSV: derives the momsregistreringsnummer from the org number when none is stored', async () => {
+    useClient({ company_settings: filer })
+    m.ps.mockResolvedValue(report)
+    const text = await (await psCsv()).text()
+    expect(text.split('\r\n')[1].startsWith('556677889901;26-1;')).toBe(true)
+  })
+
+  it('CSV: 400 PS_REPORT_MISSING_VAT_NUMBER when neither the settings nor the org number give one, before generating', async () => {
+    useClient({ company_settings: { data: { ...filer.data, org_number: '123', vat_number: null }, error: null } })
+    const res = await psCsv()
+    expect(res.status).toBe(400)
+    const body = await res.json()
+    expect(body.error.code).toBe('PS_REPORT_MISSING_VAT_NUMBER')
+    expect(body.error.details.field).toBe('vat_number')
+    expect(m.ps).not.toHaveBeenCalled()
+  })
+
+  it('CSV: 400 PS_REPORT_INVALID_FILER_INFO for a phone Skatteverket refuses, before generating', async () => {
+    useClient({ company_settings: { data: { ...filer.data, tax_contact_phone: '(08) 123 45 67' }, error: null } })
+    const res = await psCsv()
+    expect(res.status).toBe(400)
+    const body = await res.json()
+    expect(body.error.code).toBe('PS_REPORT_INVALID_FILER_INFO')
+    expect(body.error.details.field).toBe('tax_contact_phone')
+    expect(JSON.stringify(body.error)).toContain('08-1234567')
+    expect(m.ps).not.toHaveBeenCalled()
+  })
+
+  it('CSV: 400 PS_REPORT_INVALID_FILER_INFO for a contact name over 35 characters', async () => {
+    useClient({ company_settings: { data: { ...filer.data, tax_contact_name: 'A'.repeat(36) }, error: null } })
+    const res = await psCsv()
+    expect(res.status).toBe(400)
+    expect((await res.json()).error.details.field).toBe('tax_contact_name')
+  })
+
+  it('CSV: no e-mail needed, the field is left empty', async () => {
+    useClient({ company_settings: { data: { ...filer.data, tax_contact_email: null }, error: null } })
+    m.ps.mockResolvedValue(report)
+    const res = await psCsv()
+    expect(res.status).toBe(200)
+    expect((await res.text()).split('\r\n')[1]).toBe('556677889901;26-1;Anna;0701234567;')
+  })
 })
 
 describe('GET /reports/vat-declaration/eskd', () => {

@@ -2,9 +2,10 @@ import { describe, it, expect } from 'vitest'
 import {
   buildPeriodiskSammanstallningCsv,
   formatPeriodCode,
+  psFilerProblem,
   PsCsvBuildError,
 } from '../periodisk-sammanstallning-csv'
-import type { PeriodiskSammanstallningReport } from '../periodisk-sammanstallning'
+import type { PeriodiskSammanstallningReport, PsRow } from '../periodisk-sammanstallning'
 
 function mkReport(partial: Partial<PeriodiskSammanstallningReport> = {}): PeriodiskSammanstallningReport {
   return {
@@ -17,22 +18,65 @@ function mkReport(partial: Partial<PeriodiskSammanstallningReport> = {}): Period
   }
 }
 
+function row(country: string, vatNumber: string, amounts: Partial<Pick<PsRow, 'goods' | 'triangulation' | 'services'>>): PsRow {
+  return {
+    country,
+    vatNumber,
+    goods: amounts.goods ?? 0,
+    triangulation: amounts.triangulation ?? 0,
+    services: amounts.services ?? 0,
+    customerId: null,
+    customerName: null,
+    hasBlockingIssue: false,
+  }
+}
+
+/**
+ * Skatteverket's "Exempel 1" from "Lämna periodisk sammanställning med
+ * filöverföring" (skatteverket.se, read 2026-12-09), copied as published:
+ * "Fil med uppgifter om varuförsäljning, trepartshandel, tjänsteförsäljning
+ * samt överföring till avropslager." Two things in it this file never writes:
+ * the last row, a transfer to call-off stock (X), and the space the page
+ * shows between the semicolon and the e-mail, which is no part of an e-mail
+ * address (Exempel 2 and 3 show it too).
+ */
+const SKV_EXEMPEL_1 = [
+  'SKV574008;',
+  '556000016701;2001;Per Persson;0123-45690; post@filmkopia.se',
+  'FI01409351;16400;;;',
+  'DK31283522;21700;13600;;',
+  'ESA28480514;3200;;15300;',
+  'DE262875793;X;;',
+] as const
+
+const EXEMPEL_1_REPORT = mkReport({
+  period: { type: 'monthly', year: 2020, period: 1, start: '2020-01-01', end: '2020-01-31', label: 'Januari 2020' },
+  rows: [
+    row('FI', '01409351', { goods: 16400 }),
+    row('DK', '31283522', { goods: 21700, triangulation: 13600 }),
+    row('ES', 'A28480514', { goods: 3200, services: 15300 }),
+  ],
+  totals: { services: 15300, goods: 41300, triangulation: 13600, grand: 70200, rowCount: 3 },
+})
+
 const FILER = {
-  organizationNumber: '5560000167',
+  vatNumber: 'SE556000016701',
   contactName: 'Per Persson',
   contactPhone: '0123-45690',
   contactEmail: 'post@filmkopia.se',
 }
 
+const lines = (content: Buffer) => content.toString('latin1').split('\r\n')
+
 describe('formatPeriodCode', () => {
-  it('monthly: YYMM zero-padded', () => {
-    expect(formatPeriodCode('monthly', 2025, 5)).toBe('2505')
+  it("monthly: YYMM, Skatteverket's examples 2212 and 2301", () => {
+    expect(formatPeriodCode('monthly', 2022, 12)).toBe('2212')
+    expect(formatPeriodCode('monthly', 2023, 1)).toBe('2301')
     expect(formatPeriodCode('monthly', 2020, 1)).toBe('2001')
-    expect(formatPeriodCode('monthly', 2025, 12)).toBe('2512')
   })
-  it('quarterly: YY-Q with hyphen', () => {
-    expect(formatPeriodCode('quarterly', 2025, 2)).toBe('25-2')
+  it("quarterly: YY-Q, Skatteverket's examples 22-4 and 23-1", () => {
     expect(formatPeriodCode('quarterly', 2022, 4)).toBe('22-4')
+    expect(formatPeriodCode('quarterly', 2023, 1)).toBe('23-1')
   })
   it('throws on invalid month', () => {
     expect(() => formatPeriodCode('monthly', 2025, 13)).toThrow(PsCsvBuildError)
@@ -43,104 +87,123 @@ describe('formatPeriodCode', () => {
   })
 })
 
-describe('buildPeriodiskSammanstallningCsv', () => {
-  it('emits SKV574008 header + filer line + rows', () => {
-    const report = mkReport({
-      rows: [
-        { country: 'DE', vatNumber: '123456789', services: 10000, goods: 0, triangulation: 0, customerId: null, customerName: null, hasBlockingIssue: false },
-        { country: 'FI', vatNumber: '01409351', services: 0, goods: 5000, triangulation: 0, customerId: null, customerName: null, hasBlockingIssue: false },
-      ],
-      totals: { services: 10000, goods: 5000, triangulation: 0, grand: 15000, rowCount: 2 },
-    })
-
-    const { content } = buildPeriodiskSammanstallningCsv(report, FILER)
-    const text = content.toString('latin1')
-    const expected =
-      'SKV574008;\r\n' +
-      '5560000167;2505;Per Persson;0123-45690;post@filmkopia.se\r\n' +
-      'DE123456789;10000;;;\r\n' +
-      'FI01409351;;5000;;\r\n'
-    expect(text).toBe(expected)
+describe("buildPeriodiskSammanstallningCsv: Skatteverket's Exempel 1", () => {
+  it('writes the example byte for byte, CRLF and ISO-8859-1', () => {
+    const { content } = buildPeriodiskSammanstallningCsv(EXEMPEL_1_REPORT, FILER)
+    const expected = [
+      SKV_EXEMPEL_1[0],
+      SKV_EXEMPEL_1[1].replace('; post@', ';post@'),
+      SKV_EXEMPEL_1[2],
+      SKV_EXEMPEL_1[3],
+      SKV_EXEMPEL_1[4],
+    ].join('\r\n') + '\r\n'
+    expect(content.equals(Buffer.from(expected, 'latin1'))).toBe(true)
   })
 
+  it('puts goods, trepartshandel and services in that order', () => {
+    const [, , fi, dk, es] = lines(buildPeriodiskSammanstallningCsv(EXEMPEL_1_REPORT, FILER).content)
+    expect(fi).toBe(SKV_EXEMPEL_1[2])
+    expect(dk).toBe(SKV_EXEMPEL_1[3])
+    expect(es).toBe(SKV_EXEMPEL_1[4])
+  })
+
+  it('writes the 12-digit momsregistreringsnummer without SE, given with or without it', () => {
+    for (const vatNumber of ['SE556000016701', '556000016701']) {
+      const [, filerLine] = lines(buildPeriodiskSammanstallningCsv(EXEMPEL_1_REPORT, { ...FILER, vatNumber }).content)
+      expect(filerLine.startsWith('556000016701;2001;')).toBe(true)
+    }
+  })
+})
+
+describe('buildPeriodiskSammanstallningCsv', () => {
   it('emits empty fields rather than zeros', () => {
-    const report = mkReport({
-      rows: [{ country: 'DE', vatNumber: '123', services: 1000, goods: 0, triangulation: 0, customerId: null, customerName: null, hasBlockingIssue: false }],
-      totals: { services: 1000, goods: 0, triangulation: 0, grand: 1000, rowCount: 1 },
-    })
+    const report = mkReport({ rows: [row('DE', '123456789', { services: 1000 })] })
     const text = buildPeriodiskSammanstallningCsv(report, FILER).content.toString('latin1')
-    expect(text).toContain('DE123;1000;;;')
+    expect(text).toContain('DE123456789;;;1000;')
     expect(text).not.toContain(';0;')
   })
 
   it('renders negative amounts as signed integers', () => {
-    const report = mkReport({
-      rows: [{ country: 'DE', vatNumber: '123', services: -1234, goods: 0, triangulation: 0, customerId: null, customerName: null, hasBlockingIssue: false }],
-      totals: { services: -1234, goods: 0, triangulation: 0, grand: -1234, rowCount: 1 },
-    })
+    const report = mkReport({ rows: [row('DE', '123456789', { goods: -1234 })] })
     const text = buildPeriodiskSammanstallningCsv(report, FILER).content.toString('latin1')
-    expect(text).toContain('DE123;-1234;;;')
+    expect(text).toContain('DE123456789;-1234;;;')
   })
 
   it('latin1 encoding preserves Swedish characters', () => {
-    const report = mkReport()
-    const filer = { ...FILER, contactName: 'Åsa Östberg' }
-    const { content } = buildPeriodiskSammanstallningCsv(report, filer)
-    // Round-trip via latin1.
-    const text = content.toString('latin1')
-    expect(text).toContain('Åsa Östberg')
-    // Confirm bytes are single-byte latin1, not utf-8 (Å in utf-8 is 0xC3 0x85; in latin1 it's 0xC5).
-    const aRingByte = content.indexOf(0xC5)
-    expect(aRingByte).toBeGreaterThan(0)
+    const { content } = buildPeriodiskSammanstallningCsv(mkReport(), { ...FILER, contactName: 'Åsa Östberg' })
+    expect(content.toString('latin1')).toContain('Åsa Östberg')
+    // Å is 0xC5 in latin1 (0xC3 0x85 in utf-8).
+    expect(content.indexOf(0xC5)).toBeGreaterThan(0)
   })
 
   it('refuses to build with blocking errors', () => {
-    const report = mkReport({
-      warnings: [{ level: 'error', code: 'MISSING_COUNTRY', message: 'oops' }],
-    })
+    const report = mkReport({ warnings: [{ level: 'error', code: 'MISSING_COUNTRY', message: 'oops' }] })
     expect(() => buildPeriodiskSammanstallningCsv(report, FILER)).toThrow(PsCsvBuildError)
   })
 
-  it('refuses to build when filer info missing', () => {
-    const report = mkReport()
-    expect(() =>
-      buildPeriodiskSammanstallningCsv(report, { ...FILER, contactEmail: '' }),
-    ).toThrow(PsCsvBuildError)
-  })
-
   it('skips rows that round to zero in all buckets', () => {
-    const report = mkReport({
-      rows: [
-        { country: 'DE', vatNumber: '111', services: 100, goods: 0, triangulation: 0, customerId: null, customerName: null, hasBlockingIssue: false },
-        { country: 'FR', vatNumber: '222', services: 0, goods: 0, triangulation: 0, customerId: null, customerName: null, hasBlockingIssue: false },
-      ],
-      totals: { services: 100, goods: 0, triangulation: 0, grand: 100, rowCount: 2 },
-    })
+    const report = mkReport({ rows: [row('DE', '111111111', { services: 100 }), row('FR', '22222222222', {})] })
     const text = buildPeriodiskSammanstallningCsv(report, FILER).content.toString('latin1')
-    expect(text).toContain('DE111')
-    expect(text).not.toContain('FR222')
+    expect(text).toContain('DE111111111')
+    expect(text).not.toContain('FR22222222222')
   })
 
-  it('filename uses orgnr + YYMM for monthly', () => {
-    const report = mkReport()
-    const { filename } = buildPeriodiskSammanstallningCsv(report, FILER)
-    expect(filename).toBe('Periodisk_sammanstallning_5560000167_2505.csv')
+  it('filename carries the momsregistreringsnummer digits and YYMM for monthly', () => {
+    expect(buildPeriodiskSammanstallningCsv(mkReport(), FILER).filename).toBe('Periodisk_sammanstallning_556000016701_2505.csv')
   })
 
-  it('filename uses orgnr + YYQQ for quarterly', () => {
+  it('filename uses YYQQ for quarterly', () => {
     const report = mkReport({
       period: { type: 'quarterly', year: 2025, period: 2, start: '2025-04-01', end: '2025-06-30', label: 'Kvartal 2 2025' },
     })
-    const { filename } = buildPeriodiskSammanstallningCsv(report, FILER)
-    expect(filename).toBe('Periodisk_sammanstallning_5560000167_25Q2.csv')
+    expect(buildPeriodiskSammanstallningCsv(report, FILER).filename).toBe('Periodisk_sammanstallning_556000016701_25Q2.csv')
+  })
+})
+
+describe('line 2 within the limits the e-tjänst refuses a file for', () => {
+  const build = (filer: Omit<Partial<typeof FILER>, 'contactEmail'> & { contactEmail?: string | null }) =>
+    buildPeriodiskSammanstallningCsv(mkReport(), { ...FILER, ...filer })
+
+  it('refuses an organisationsnummer or anything else that is not 12 digits', () => {
+    for (const vatNumber of ['5560000167', '556000-0167', 'SE5560000167', 'SE55600001670101', '']) {
+      expect(() => build({ vatNumber })).toThrow(PsCsvBuildError)
+      expect(psFilerProblem({ ...FILER, vatNumber })?.field).toBe('vat_number')
+    }
   })
 
-  it('strips formatting from organization number', () => {
-    const { filename, content } = buildPeriodiskSammanstallningCsv(mkReport(), {
-      ...FILER,
-      organizationNumber: '556000-0167',
-    })
-    expect(filename).toContain('5560000167')
-    expect(content.toString('latin1')).toContain('5560000167;')
+  it('takes a name of 35 characters and refuses 36', () => {
+    expect(() => build({ contactName: 'A'.repeat(35) })).not.toThrow()
+    const problem = psFilerProblem({ ...FILER, contactName: 'A'.repeat(36) })
+    expect(problem).toMatchObject({ reason: 'INVALID_FILER_INFO', field: 'tax_contact_name' })
+    expect(problem?.sv).toContain('35')
+    expect(() => build({ contactName: 'A'.repeat(36) })).toThrow(PsCsvBuildError)
+  })
+
+  it('refuses a missing name or phone', () => {
+    expect(psFilerProblem({ ...FILER, contactName: '  ' })).toMatchObject({ reason: 'MISSING_FILER_INFO', field: 'tax_contact_name' })
+    expect(psFilerProblem({ ...FILER, contactPhone: '' })).toMatchObject({ reason: 'MISSING_FILER_INFO', field: 'tax_contact_phone' })
+  })
+
+  it('leaves out the spaces between digit groups and nothing else', () => {
+    expect(lines(build({ contactPhone: '08-123 45 67' }).content)[1]).toBe('556000016701;2505;Per Persson;08-1234567;post@filmkopia.se')
+    expect(lines(build({ contactPhone: '+46 70 123 45 67' }).content)[1]).toContain(';+46701234567;')
+  })
+
+  it('refuses a phone with other characters than digits, hyphens and a leading plus sign', () => {
+    for (const contactPhone of ['(08) 123 45 67', '08/1234567', '08-123+4567', '08.123.45.67', '---']) {
+      expect(psFilerProblem({ ...FILER, contactPhone })).toMatchObject({ reason: 'INVALID_FILER_INFO', field: 'tax_contact_phone' })
+      expect(() => build({ contactPhone })).toThrow(PsCsvBuildError)
+    }
+  })
+
+  it('takes a phone of 17 characters and refuses 18', () => {
+    expect(() => build({ contactPhone: '+4670-12345678901' })).not.toThrow()
+    expect(psFilerProblem({ ...FILER, contactPhone: '+4670-123456789012' })?.field).toBe('tax_contact_phone')
+  })
+
+  it('takes no e-mail: the field is optional and left empty', () => {
+    for (const contactEmail of ['', null, undefined]) {
+      expect(lines(build({ contactEmail }).content)[1]).toBe('556000016701;2505;Per Persson;0123-45690;')
+    }
   })
 })

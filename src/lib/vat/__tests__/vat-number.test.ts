@@ -3,6 +3,7 @@ import {
   normalizeVatNumber,
   isValidSwedishVatNumber,
   deriveSwedishVatNumber,
+  companyVatNumber,
   vatRegisteredWithoutOrgNumber,
 } from '@/lib/vat/vat-number'
 
@@ -83,5 +84,28 @@ describe('deriveSwedishVatNumber', () => {
     const derived = deriveSwedishVatNumber('198501010006')
     expect(derived).not.toBeNull()
     expect(isValidSwedishVatNumber(derived as string)).toBe(true)
+  })
+})
+
+describe('companyVatNumber', () => {
+  it('takes the stored number when it is SE followed by 12 digits, in canonical form', () => {
+    expect(companyVatNumber('SE556000016701', '5561234567')).toBe('SE556000016701')
+    expect(companyVatNumber('se 556000-0167 01', null)).toBe('SE556000016701')
+  })
+
+  it('derives from the org number when nothing is stored', () => {
+    expect(companyVatNumber(null, '556000-0167')).toBe('SE556000016701')
+    // Skatteverket's testpersonnummer 199001012385 (enskild firma).
+    expect(companyVatNumber('', '199001012385')).toBe('SE900101238501')
+  })
+
+  it('derives from the org number when the stored number is not SE and 12 digits', () => {
+    expect(companyVatNumber('SE19900101238501', '199001012385')).toBe('SE900101238501')
+    expect(companyVatNumber('5560000167', '5560000167')).toBe('SE556000016701')
+  })
+
+  it('is null when neither gives a number', () => {
+    expect(companyVatNumber(null, null)).toBeNull()
+    expect(companyVatNumber('SE123', '1234567890')).toBeNull()
   })
 })
