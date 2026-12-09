@@ -4,6 +4,7 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { chunk } from '@/lib/utils'
 import { NON_ISSUED_INVOICE_STATUSES_FILTER } from '@/lib/bookkeeping/matchable-statuses'
+import { paymentUnderlagDocuments } from '@/lib/core/documents/payment-underlag'
 import { MAX_CHAIN_WALK } from './correction-chain'
 
 /**
@@ -43,6 +44,11 @@ export interface UnderlagReference {
    * the list kept warning "Underlag saknas" on the same row (support case
    * 2026-07-27). The reference itself is still returned either way, so the
    * verifieringskedja stays followable; only the attachment claim is withheld.
+   *
+   * For an invoice this verifikat PAYS, an invoice without an anchored file
+   * of its own hands over the first current document on its registration
+   * verifikat instead (paymentUnderlagDocuments), as the missing-underlag
+   * surfaces count it.
    */
   document_id?: string
 }
@@ -64,13 +70,14 @@ interface SupplierInvoiceRow {
   id: string
   supplier_invoice_number: string | null
   document_id?: string | null
+  registration_journal_entry_id?: string | null
   /** Embedded document row; see UnderlagReference.document_id for why. */
   document?: { journal_entry_id: string | null } | { journal_entry_id: string | null }[] | null
 }
 
 /** Columns every supplier-invoice lookup below needs, incl. the anchor check. */
 const SUPPLIER_INVOICE_COLUMNS =
-  'id, supplier_invoice_number, document_id, document:document_attachments(journal_entry_id)'
+  'id, supplier_invoice_number, document_id, registration_journal_entry_id, document:document_attachments(journal_entry_id)'
 
 /**
  * A supplier invoice's document only counts as this verifikation's underlag
@@ -175,12 +182,16 @@ export async function getJournalEntryUnderlagReferences(
       .order('id', { ascending: true }).range(from, to),
   )
 
+  // The invoices this verifikat pays: an invoice without an anchored file of
+  // its own may hand over its registration verifikat's document instead.
+  const paidInvoices = new Map<string, SupplierInvoiceRow>()
   for (const si of (paymentLinks ?? []) as SupplierInvoiceRow[]) {
     const documentId = anchoredDocumentId(si)
     supplierInvoices.set(si.id, {
       number: si.supplier_invoice_number,
       ...(documentId ? { documentId } : {}),
     })
+    paidInvoices.set(si.id, si)
   }
 
   // Partial-payment rows → supplier_invoice_payments.
@@ -210,6 +221,25 @@ export async function getJournalEntryUnderlagReferences(
         number: si.supplier_invoice_number,
         ...(documentId ? { documentId } : {}),
       })
+      paidInvoices.set(si.id, si)
+    }
+  }
+
+  // A paid invoice without an anchored file of its own hands over its
+  // registration verifikat's first document (read only when one exists).
+  if (paidInvoices.size > 0) {
+    const backing = await paymentUnderlagDocuments(
+      supabase,
+      companyId,
+      [...paidInvoices.values()].map((si) => ({
+        id: si.id,
+        anchoredDocumentId: anchoredDocumentId(si),
+        registrationJournalEntryId: si.registration_journal_entry_id ?? null,
+      })),
+    )
+    for (const [invoiceId, documentId] of backing) {
+      const entry = supplierInvoices.get(invoiceId)
+      if (entry) entry.documentId = documentId
     }
   }
 
