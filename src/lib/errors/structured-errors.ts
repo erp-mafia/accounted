@@ -9296,12 +9296,12 @@ const SALARY: Record<string, StructuredErrorEntry> = {
   SALARY_RUN_DEVIATION_PERIOD_OVERLAP: {
     httpStatus: 409,
     message_sv:
-      'Avvikelseperioden överlappar en annan lönekörning: samma frånvarodagar skulle dras två gånger. Ange en avvikelseperiod som inte överlappar, eller byt inställning först inför nästa nya månad.',
+      'Avvikelseperioden överlappar en annan lönekörning: samma frånvarodagar skulle dras två gånger. Ange en avvikelseperiod som inte överlappar.',
     message_en:
-      'The deviation period overlaps another salary run: the same absence days would be deducted twice. Pass a non-overlapping deviation period, or change the setting before the next new month.',
+      'The deviation period overlaps another salary run: the same absence days would be deducted twice. Pass a non-overlapping deviation period.',
     remediation: {
       description:
-        'details.conflicting_run_id names the run that already reads these days. Pass deviation_period_start/deviation_period_end that start after its window, or leave the company setting unchanged.',
+        'details.conflicting_run_id names the run that already reads these days. Pass deviation_period_start/deviation_period_end that start after its window.',
     },
   },
   SALARY_RUN_PATCH_NOT_DRAFT: {

@@ -260,9 +260,45 @@ async function startAfterPreviousRun(
   const previousEnd = rows.map((row) => runDeviationWindow(row).end).reduce((a, b) => (b > a ? b : a))
   const start = addDaysIso(previousEnd, 1)
   if (start === window.start) return window
-  if (start > window.end) return { start, end: previousEnd }
+  if (start > window.end) return emptyOrUpToNextRun(supabase, companyId, params, start, previousEnd)
   if (daysInclusive(start, window.end) > DEVIATION_WINDOW_MAX_DAYS) return window
   return { start, end: window.end }
+}
+
+/**
+ * The window of a run the previous run already read up to: empty, unless the
+ * run of the month after exists and starts later. Then this run is created
+ * after it (a deleted draft created again), and the next run's window was
+ * set on the assumption that this one reads the days between. Read them here,
+ * or no run ever would.
+ */
+async function emptyOrUpToNextRun(
+  supabase: SupabaseClient,
+  companyId: string,
+  params: { periodYear: number; periodMonth: number },
+  start: string,
+  previousEnd: string,
+): Promise<DateWindow> {
+  const next = params.periodMonth === 12
+    ? { year: params.periodYear + 1, month: 1 }
+    : { year: params.periodYear, month: params.periodMonth + 1 }
+  const { data, error } = await supabase
+    .from('salary_runs')
+    .select('period_year, period_month, deviation_period_start, deviation_period_end')
+    .eq('company_id', companyId)
+    .eq('period_year', next.year)
+    .eq('period_month', next.month)
+  if (error) {
+    throw new Error(`Failed to load the next salary run: ${error.message}`)
+  }
+  const rows = (Array.isArray(data) ? data : []) as RunDeviationSource[]
+  const empty = { start, end: previousEnd }
+  if (rows.length === 0) return empty
+  const nextStart = rows.map((row) => runDeviationWindow(row).start).reduce((a, b) => (b < a ? b : a))
+  if (nextStart <= start) return empty
+  const end = addDaysIso(nextStart, -1)
+  if (daysInclusive(start, end) > DEVIATION_WINDOW_MAX_DAYS) return empty
+  return { start, end }
 }
 
 function windowsOverlap(a: DateWindow, b: DateWindow): boolean {

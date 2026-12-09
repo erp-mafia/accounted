@@ -394,6 +394,54 @@ describe('the first run after a switch from same_month to previous_month', () =>
     await expect(assertNoDeviationOverlap(db, 'c1', january.window)).resolves.toBeUndefined()
   })
 
+  it('a November draft deleted and created again after December reads November, which no run would read otherwise', async () => {
+    // October read October; November's draft read November; the company
+    // switched; December got the empty window. November's draft is deleted
+    // and created again: it reads November, not an empty window.
+    const octoberReadOctober = {
+      id: 'run-oct',
+      status: 'paid',
+      period_year: 2026,
+      period_month: 10,
+      deviation_period_start: '2026-10-01',
+      deviation_period_end: '2026-10-31',
+    }
+    const december = {
+      id: 'run-dec',
+      status: 'draft',
+      period_year: 2026,
+      period_month: 12,
+      deviation_period_start: '2026-12-01',
+      deviation_period_end: '2026-11-30',
+    }
+    const db = runsDb('previous_month', [octoberReadOctober, december])
+    const november = await resolveDeviationWindowForNewRun(db, 'c1', { periodYear: 2026, periodMonth: 11 })
+    expect(november.window).toEqual({ start: '2026-11-01', end: '2026-11-30' })
+    await expect(assertNoDeviationOverlap(db, 'c1', november.window)).resolves.toBeUndefined()
+  })
+
+  it('stays empty when the run of the month after starts where it would', async () => {
+    const december = {
+      id: 'run-dec',
+      status: 'draft',
+      period_year: 2026,
+      period_month: 12,
+      deviation_period_start: '2026-12-01',
+      deviation_period_end: '2026-11-30',
+    }
+    const january = {
+      id: 'run-jan',
+      status: 'draft',
+      period_year: 2027,
+      period_month: 1,
+      deviation_period_start: '2026-12-01',
+      deviation_period_end: '2026-12-31',
+    }
+    const db = runsDb('previous_month', [novemberReadNovember, january])
+    const resolved = await resolveDeviationWindowForNewRun(db, 'c1', { periodYear: 2026, periodMonth: 12 })
+    expect(resolved.window).toEqual({ start: december.deviation_period_start, end: december.deviation_period_end })
+  })
+
   it('an empty window overlaps nothing, not even a window across its edge', async () => {
     const db = runsDb('previous_month', [
       { ...novemberReadNovember, deviation_period_start: '2026-11-16', deviation_period_end: '2026-12-15' },
