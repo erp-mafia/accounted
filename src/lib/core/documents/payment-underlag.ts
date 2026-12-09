@@ -97,3 +97,94 @@ export async function paymentUnderlagDocuments(
   }
   return result
 }
+
+/** A supplier invoice as a payment read embeds it, with its own document's anchor. */
+interface PaidInvoiceRow {
+  id: string
+  document_id: string | null
+  registration_journal_entry_id: string | null
+  document: { journal_entry_id: string | null } | { journal_entry_id: string | null }[] | null
+}
+
+const PAID_INVOICE_COLUMNS =
+  'id, document_id, registration_journal_entry_id, document:document_attachments(journal_entry_id)'
+
+/** The invoice's own document, only when it is anchored to a journal entry. */
+function anchoredDocumentOf(invoice: PaidInvoiceRow): string | undefined {
+  const document = Array.isArray(invoice.document) ? invoice.document[0] : invoice.document
+  return invoice.document_id && document?.journal_entry_id ? invoice.document_id : undefined
+}
+
+/**
+ * Per verifikat, the documents that back it as the payment of the supplier
+ * invoices it pays (paymentUnderlagDocuments): the invoices whose
+ * payment_journal_entry_id is the verifikat, and those a
+ * supplier_invoice_payments row ties to it (a part payment, or one bank row
+ * paying several). A verifikat that pays no supplier invoice, or only
+ * invoices with no underlag, is absent. Only the company's own rows. Throws
+ * the first read error.
+ */
+export async function paymentUnderlagByEntry(
+  supabase: SupabaseDataClient,
+  companyId: string,
+  entryIds: readonly string[],
+): Promise<Map<string, Set<string>>> {
+  const byEntry = new Map<string, Set<string>>()
+  const slices = chunk([...new Set(entryIds)], ID_READ_CHUNK)
+  if (slices.length === 0) return byEntry
+  const [direct, partial] = await Promise.all([
+    Promise.all(
+      slices.map((slice) =>
+        fetchAllRows<PaidInvoiceRow & { payment_journal_entry_id: string }>(({ from, to }) =>
+          supabase
+            .from('supplier_invoices')
+            .select(`${PAID_INVOICE_COLUMNS}, payment_journal_entry_id`)
+            .eq('company_id', companyId)
+            .in('payment_journal_entry_id', slice)
+            .order('id', { ascending: true })
+            .range(from, to),
+        ),
+      ),
+    ),
+    Promise.all(
+      slices.map((slice) =>
+        fetchAllRows<{ journal_entry_id: string; supplier_invoice: PaidInvoiceRow | PaidInvoiceRow[] | null }>(
+          ({ from, to }) =>
+            supabase
+              .from('supplier_invoice_payments')
+              .select(`id, journal_entry_id, supplier_invoice:supplier_invoices(${PAID_INVOICE_COLUMNS})`)
+              .eq('company_id', companyId)
+              .in('journal_entry_id', slice)
+              .order('id', { ascending: true })
+              .range(from, to),
+        ),
+      ),
+    ),
+  ])
+
+  const payments: { entryId: string; invoice: PaidInvoiceRow }[] = []
+  for (const row of direct.flat()) payments.push({ entryId: row.payment_journal_entry_id, invoice: row })
+  for (const row of partial.flat()) {
+    const invoice = Array.isArray(row.supplier_invoice) ? row.supplier_invoice[0] : row.supplier_invoice
+    if (invoice) payments.push({ entryId: row.journal_entry_id, invoice })
+  }
+  if (payments.length === 0) return byEntry
+
+  const invoices = new Map<string, PaidSupplierInvoice>()
+  for (const { invoice } of payments) {
+    invoices.set(invoice.id, {
+      id: invoice.id,
+      anchoredDocumentId: anchoredDocumentOf(invoice),
+      registrationJournalEntryId: invoice.registration_journal_entry_id,
+    })
+  }
+  const backing = await paymentUnderlagDocuments(supabase, companyId, [...invoices.values()])
+  for (const { entryId, invoice } of payments) {
+    const documentId = backing.get(invoice.id)
+    if (!documentId) continue
+    const documents = byEntry.get(entryId) ?? new Set<string>()
+    documents.add(documentId)
+    byEntry.set(entryId, documents)
+  }
+  return byEntry
+}

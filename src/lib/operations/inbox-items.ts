@@ -63,7 +63,7 @@ const UNDERLAG_STATUS = z
   .enum(['anchored', 'unlinked', 'unlinked_locked', 'anchored_elsewhere', 'unknown'])
   .nullable()
   .describe(
-    'For a matched item whose transaction is booked: whether THIS item\'s document reached that verifikat (anchored) or not. Null otherwise.',
+    'For a matched item whose transaction is booked: whether THIS item\'s document reached that verifikat (anchored) or not. Anchored also when the document is the underlag of the supplier invoice that verifikat pays: it then stays on the invoice\'s own verifikat, usually its registration. Null otherwise.',
   )
 
 const InboxItemSummaryOut = z.object({

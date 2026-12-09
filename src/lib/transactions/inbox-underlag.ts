@@ -38,6 +38,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { linkToJournalEntry } from '@/lib/core/documents/document-service'
+import { paymentUnderlagByEntry } from '@/lib/core/documents/payment-underlag'
 import { claimInboxItemForEntry } from '@/lib/documents/inbox-item-claim'
 import { createLogger } from '@/lib/logger'
 import { chunk } from '@/lib/utils'
@@ -156,21 +157,32 @@ export async function resolveVoucherLinkedEntryIds(
  *  'anchored'           : document_attachments.journal_entry_id equals the
  *                         verifikat, or the item carries no document (there
  *                         is no underlag to link; the stamp is all that is
- *                         missing)
+ *                         missing), or the document is the underlag of the
+ *                         supplier invoice payment the verifikat books: it
+ *                         stays on the paid invoice's own verifikat (usually
+ *                         its registration) and backs the payment by
+ *                         hänvisning (paymentUnderlagByEntry, the rule every
+ *                         missing-underlag surface counts by). Then
+ *                         document_journal_entry_id names that verifikat, and
+ *                         nothing is to be moved
  *  'unlinked'           : the document references no verifikat yet
  *                         (transient: a re-run of the propagation links it)
  *  'unlinked_locked'    : unlinked, and the verifikat sits in a closed or
  *                         locked period, so enforce_period_lock_documents
  *                         rejects the link until someone unlocks the period
  *                         (not transient: a re-run fails the same way)
- *  'anchored_elsewhere' : the document references another verifikat
+ *  'anchored_elsewhere' : the document references another verifikat, and is
+ *                         not the underlag of a payment the verifikat books
  *                         (permanent: never stolen, a human decides)
  *
  * One batched select for N items, plus one lock-state read for the verifikat
- * of every unlinked item. Items whose document row cannot be read (select
- * error) are absent from the map: callers treat absence as unknown, never as
- * anchored. A failed lock-state read leaves the item 'unlinked' (the
- * propagation is what fails safely, so erring towards "retry" is harmless).
+ * of every unlinked item, and one payment-underlag read for the verifikat of
+ * every item whose document sits elsewhere. Items whose document row cannot
+ * be read (select error) are absent from the map: callers treat absence as
+ * unknown, never as anchored. A failed lock-state read leaves the item
+ * 'unlinked' (the propagation is what fails safely, so erring towards "retry"
+ * is harmless); a failed payment-underlag read leaves it 'anchored_elsewhere'
+ * (a person looks rather than a guess clearing it).
  */
 export type UnderlagAnchoring = 'anchored' | 'unlinked' | 'unlinked_locked' | 'anchored_elsewhere'
 
@@ -209,6 +221,7 @@ export async function resolveUnderlagAnchoring(
     entryByDoc.set(doc.id, doc.journal_entry_id)
   }
   const unlinked: typeof items = []
+  const elsewhere: typeof items = []
   for (const item of withDocument) {
     const docId = item.document_id as string
     if (!entryByDoc.has(docId)) continue // unreadable row: unknown, not anchored
@@ -220,8 +233,10 @@ export async function resolveUnderlagAnchoring(
           ? 'anchored'
           : 'anchored_elsewhere'
     if (status === 'unlinked') unlinked.push(item)
+    if (status === 'anchored_elsewhere') elsewhere.push(item)
     map.set(item.id, { status, document_journal_entry_id: current })
   }
+  if (elsewhere.length > 0) await anchorPaymentUnderlag(supabase, companyId, elsewhere, map)
   if (unlinked.length === 0) return map
 
   const lockedEntryIds = await lockedJournalEntryIds(
@@ -235,6 +250,43 @@ export async function resolveUnderlagAnchoring(
     }
   }
   return map
+}
+
+/**
+ * Re-read as anchored the items whose document, though on another verifikat,
+ * is the underlag of the supplier invoice payment their transaction's
+ * verifikat books. A payment has no receipt of its own: its underlag is the
+ * invoice (BFL 5 kap 7 §), whose file usually sits on the registration
+ * verifikat, so the payment verifikat rightly holds no copy. Whether the
+ * document backs the payment is the one rule the missing-underlag surfaces
+ * count by (paymentUnderlagByEntry); any other document on another verifikat
+ * stays a conflict for a person.
+ */
+async function anchorPaymentUnderlag(
+  supabase: SupabaseClient,
+  companyId: string,
+  elsewhere: Array<{ id: string; document_id: string | null; journalEntryId: string }>,
+  map: Map<string, UnderlagAnchoringResult>,
+): Promise<void> {
+  let backing: Map<string, Set<string>>
+  try {
+    backing = await paymentUnderlagByEntry(
+      supabase,
+      companyId,
+      elsewhere.map((item) => item.journalEntryId),
+    )
+  } catch (err) {
+    log.error('Failed to resolve payment underlag for inbox items anchored elsewhere', {
+      company_id: companyId,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return
+  }
+  for (const item of elsewhere) {
+    if (!backing.get(item.journalEntryId)?.has(item.document_id as string)) continue
+    const result = map.get(item.id)
+    if (result) map.set(item.id, { ...result, status: 'anchored' })
+  }
 }
 
 /**

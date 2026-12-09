@@ -199,6 +199,31 @@ describe('reconcileStrandedInboxUnderlag', () => {
     )
   })
 
+  it("counts an item anchored as a payment's underlag as anchored: no error, and no propagation to refuse it every run", async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: [item('i1', C1, TX1), item('i2', C1, TX2)] })
+    resolveBooked.mockResolvedValue(new Map([[TX1, JE1], [TX2, JE2]]))
+    resolveAnchoring.mockResolvedValue(
+      new Map([
+        // Its document stays on the paid invoice's registration verifikat.
+        ['i1', { status: 'anchored', document_journal_entry_id: 'je-registration' }],
+        // On the transaction's own verifikat: the stamp may still be missing.
+        ['i2', { status: 'anchored', document_journal_entry_id: JE2 }],
+      ]),
+    )
+
+    const summary = await reconcileStrandedInboxUnderlag(supabase as unknown as SupabaseClient, {
+      execute: true,
+      log: log as never,
+    })
+
+    expect(summary).toMatchObject({ alreadyAnchored: 2, anchoredElsewhere: 0, repaired: 0, historyAppended: 0 })
+    expect(propagate).toHaveBeenCalledTimes(1)
+    expect(propagate).toHaveBeenCalledWith(expect.anything(), C1, TX2, JE2)
+    expect(log.error).not.toHaveBeenCalled()
+    expect(log.warn).not.toHaveBeenCalled()
+  })
+
   it('treats an item the anchoring read could not classify as unlinked, never repaired', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: [item('i1', C1, TX1)] })
