@@ -165,7 +165,7 @@ export function CounterpartList({
                         {!row.partyId && row.aliasKeys.length ? (
                           <>
                             <DropdownMenuSeparator />
-                            <DropdownMenuItem onSelect={() => onNotSame(row)}>{t('cp_menu_not_same')}</DropdownMenuItem>
+                            <DropdownMenuItem onSelect={() => onNotSame(row)}>{t('cp_menu_not_same', { name: row.name })}</DropdownMenuItem>
                           </>
                         ) : null}
                       </DropdownMenuContent>
