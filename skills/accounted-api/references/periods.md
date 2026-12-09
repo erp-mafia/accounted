@@ -3418,7 +3418,7 @@ Response `200` (`application/pdf`).
 **The årsredovisning signer roster and its signatures.**
 `scope:reports:read · risk:low · idempotent`
 
-The current signer slots for the räkenskapsår: the unbound pending roster while one exists, otherwise the slots bound to the latest version with their status, signing date, method and evidence reference. The signature_id values are what PATCH and DELETE .../signatures/{signatureId} take; finalizing a version may create new slots bound to it. Read-only.
+The signer roster of the räkenskapsår, which is the list the next finalize binds: the unbound pending slots when the roster has changed since the last lock (they hold everyone, also the signers the locked version had), otherwise the slots bound to the latest version with their status, signing date, method and evidence reference. The signature_id values are what PATCH and DELETE .../signatures/{signatureId} take; the first roster change after a lock, and finalizing a version, give the slots new ids. Read-only.
 
 **Use when:** Before adding a signer (avoid duplicates) or to find the slot to record a signature on after a version is finalized.
 **Do not use for:** The report content (accounted_preview_arsredovisning) or the version list (accounted_list_arsredovisning_versions).
@@ -3483,13 +3483,15 @@ Example response `200`:
 **Add a board member or the VD to the årsredovisning signer roster.**
 `scope:bookkeeping:write · risk:medium · idempotent · dry-run · reversible`
 
-Adds a pending signer slot (role and name) to the roster for the räkenskapsår. ÅRL 2 kap. 7 § requires every ordinarie styrelseledamot and the VD, if any, to sign. This records who is to sign; it signs nothing and involves no BankID. Any roster change clears the signer roster confirmation. Answers 201 with the slot. Idempotent. Dry-runnable.
+Adds a pending signer slot (role and name) to the roster for the räkenskapsår. ÅRL 2 kap. 7 § requires every ordinarie styrelseledamot and the VD, if any, to sign. This records who is to sign; it signs nothing and involves no BankID. After a version has been locked, the first add starts the roster from the locked one, so the next finalize binds the locked version's signers and the one added. Any roster change clears the signer roster confirmation. Answers 201 with the slot. Idempotent. Dry-runnable.
 
 **Use when:** Setting up who signs, before finalizing a version (POST .../arsredovisning/versions action finalize).
 **Do not use for:** Recording that someone signed (PATCH .../signatures/{signatureId}) or filing with Bolagsverket.
 
 **Pitfalls:**
-- The same role and name twice on the unbound roster answers 409 ARSREDOVISNING_SIGNER_ALREADY_EXISTS.
+- A role and name already on the roster (GET .../signatures: the unbound slots, or the slots of the last locked version while nothing has changed since) answers 409 ARSREDOVISNING_SIGNER_ALREADY_EXISTS.
+- A signer added after a version was locked is bound by the next finalize, never by the version already locked: confirm the roster and finalize again.
+- An add that leaves the whole roster equal to the locked one, role and name to the letter (the one signer removed after the lock is added back, and nothing else changed), puts the period back on the locked version: the unbound slots are dropped, and the answer is 200 with that person's slot on the locked version. Any other add answers 201.
 - signer_name is the name as registered at Bolagsverket; a personnummer is refused (400).
 - Confirm the roster afterwards: PATCH .../compliance {"signer_roster_confirmed": true}.
 
@@ -3574,7 +3576,7 @@ Example response `200`:
 **Record that a signer signed the frozen årsredovisning version, or declined.**
 `scope:bookkeeping:write · risk:medium · idempotent · dry-run`
 
-status signed records the evidence of a signature made outside the product (a paper original or an advanced e-signature): the ready_for_signature version it is for, the method, where the original is kept (evidence_reference) and the signing time. status declined marks the slot declined. Only a pending slot of this period transitions, once. ÅRL requires each signer to date their signature; the date must fall between the version's finalization and today. Idempotent. Dry-runnable.
+status signed records the evidence of a signature made outside the product (a paper original or an advanced e-signature): the ready_for_signature version it is for, the method, where the original is kept (evidence_reference) and the signing time. status declined marks the slot declined. Only a pending slot of this period that a version has bound transitions, once. ÅRL requires each signer to date their signature; the date must fall between the version's finalization and today. Idempotent. Dry-runnable.
 
 **Use when:** The board has signed the printed or e-signed document and the signatures are to be registered.
 **Do not use for:** Adding signers (POST .../signatures), filing with Bolagsverket, or BankID signing in Accounted (POST .../versions/{versionId}/signing-request).
@@ -3582,6 +3584,7 @@ status signed records the evidence of a signature made outside the product (a pa
 **Pitfalls:**
 - A version that is not ready_for_signature answers 409 ARSREDOVISNING_VERSION_NOT_SIGNABLE.
 - A slot already signed or declined, bound to another version, or of another period answers 409 SIGNATURE_INVALID_TRANSITION.
+- A slot no version has bound (the roster changed after the last lock, or nothing is locked yet) answers 409 ARSREDOVISNING_SIGNER_ROSTER_CHANGED, for signed and declined alike: it is on the roster of the next finalize. Finalize a new version and record the signatures on its slots. To take someone off the roster, remove them (DELETE .../signatures/{signatureId}).
 - A signed_at before finalization or in the future answers 400 ARSREDOVISNING_SIGNATURE_DATE_INVALID.
 - evidence_reference is archive:<ref>, document:<id> or receipt:<ref>, not free text.
 - Recorded signatures cannot be undone: finalize a new version instead.
@@ -3673,17 +3676,20 @@ Example response `200`:
 
 ### `DELETE /api/v1/companies/{companyId}/fiscal-periods/{id}/arsredovisning/signatures/{signatureId}`
 
-**Remove a signer from the årsredovisning roster before a version binds it.**
+**Remove a signer from the årsredovisning roster.**
 `scope:bookkeeping:write · risk:low · idempotent · dry-run · reversible`
 
-Deletes a pending signer slot that no version has bound yet. A slot bound to a finalized version cannot be deleted: it is part of what gets signed. To drop that person, add every remaining signer again (POST .../signatures), confirm the roster (PATCH .../compliance {"signer_roster_confirmed": true}) and finalize a new version: finalizing binds the unbound pending slots, and copies the previous version's roster only when there are none. Any roster change clears the signer roster confirmation. Idempotent. Dry-runnable.
+Takes a signer off the roster the next finalize binds. signature_id is a slot GET .../signatures lists. An unbound pending slot is deleted. For a slot the last locked version has bound, the roster first starts from that locked roster (its signers are copied into unbound slots, unless the roster has already changed since the lock) and that person's copy is deleted. A slot a version has bound is never changed: the locked version keeps its signers, and the change reaches the document when the roster is confirmed (PATCH .../compliance {"signer_roster_confirmed": true}) and a new version is finalized. Any roster change clears the signer roster confirmation. Idempotent. Dry-runnable.
 
-**Use when:** A signer was added by mistake or has left the board before the version is finalized.
+**Use when:** A signer was added by mistake or has left the board, before or after a version was finalized.
 **Do not use for:** Declining a bound slot (PATCH .../signatures/{signatureId} {"status": "declined"}).
 
 **Pitfalls:**
-- Any signature_id other than a pending slot of this period that no version has bound (bound to a finalized version, signed, declined, already removed, of another period, or unknown) answers 409 ARSREDOVISNING_SIGNER_ROSTER_LOCKED. GET .../signatures lists the current roster with each slot's status and annual_report_version_id (null while unbound).
-- Finalizing again without adding the remaining signers first keeps the previous version's roster (a new version gets a copy of it), the person to drop included.
+- A signature_id that is not on the roster (unknown, already removed, of another period, signed or declined while unbound, or bound to a version older than the last locked one) answers 409 ARSREDOVISNING_SIGNER_ROSTER_LOCKED. GET .../signatures lists the roster.
+- A signer of a version filed or registered at Bolagsverket (that version's slot, or the person's copy on a roster changed since) answers 409 ARSREDOVISNING_SIGNER_ROSTER_LOCKED: the filed version keeps its signers. A signer added after the filing can still be removed.
+- The last signer on the roster cannot be removed while the last locked version has that person (409 ARSREDOVISNING_SIGNER_ROSTER_LOCKED): an empty roster reads as the locked one, so they would still be on it. Add the person who signs instead first (POST .../signatures), then remove this one.
+- The first change after a lock gives the slots new ids. The id of the locked slot still removes that person while they are on the roster; list the roster again for the new ids.
+- A removal that leaves the whole roster equal to the locked one, role and name to the letter (the one signer added after the lock is removed again, and nothing else changed), drops the unbound slots: GET .../signatures then answers the locked version's slots again.
 - Takes no body.
 
 | Parameter | In | Type | Required | Notes |

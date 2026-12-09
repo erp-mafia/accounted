@@ -29,13 +29,15 @@
  * An agent keeps the roster through proposals a person approves: adding a
  * board member (gnubok_add_arsredovisning_signature) and removing one added
  * by mistake or no longer on the board (gnubok_remove_arsredovisning_signature).
- * Removing reaches only the unbound roster: a slot a locked version has bound
- * stays with that version. A lock binds the unbound pending slots, and copies
- * the previous version's roster only when there are none
- * (prepare_annual_report_signature_slots). So to drop a person from a locked
- * roster the agent adds every remaining signer again, has the roster
- * confirmed and locks a new version: it binds only the slots added, and
- * supersedes the previous version when that awaits signatures or is signed.
+ * One roster, shown and bound: the roster is the unbound pending slots when
+ * there are any, otherwise the slots of the version locked last, and the
+ * next lock binds exactly that list. The first change after a lock starts
+ * from the locked roster: the database copies it into unbound slots
+ * (migration 20261208205500). So adding one person keeps everyone the locked
+ * version had, and removing a person a locked version has bound takes them
+ * off the copy, never off the version. The change reaches the document when
+ * the roster is confirmed and a new version is locked; that version
+ * supersedes the previous one when it awaits signatures or is signed.
  *
  * Filing with Bolagsverket is arsredovisning.file (./arsredovisning-filing.ts):
  * an agent stages it and the styrelseledamot or VD who signs the
@@ -450,7 +452,7 @@ export const arsredovisningListSignatories = defineOperation({
   docs: {
     summary: 'The årsredovisning signer roster and its signatures.',
     description:
-      'The current signer slots for the räkenskapsår: the unbound pending roster while one exists, otherwise the slots bound to the latest version with their status, signing date, method and evidence reference. The signature_id values are what PATCH and DELETE .../signatures/{signatureId} take; finalizing a version may create new slots bound to it. Read-only.',
+      'The signer roster of the räkenskapsår, which is the list the next finalize binds: the unbound pending slots when the roster has changed since the last lock (they hold everyone, also the signers the locked version had), otherwise the slots bound to the latest version with their status, signing date, method and evidence reference. The signature_id values are what PATCH and DELETE .../signatures/{signatureId} take; the first roster change after a lock, and finalizing a version, give the slots new ids. Read-only.',
     useWhen: 'Before adding a signer (avoid duplicates) or to find the slot to record a signature on after a version is finalized.',
     doNotUseFor: 'The report content (gnubok_preview_arsredovisning) or the version list (gnubok_list_arsredovisning_versions).',
     pitfalls: ['Declined slots are listed too; they do not appear in the document.'],
@@ -482,11 +484,13 @@ export const arsredovisningAddSignatory = defineOperation({
   docs: {
     summary: 'Add a board member or the VD to the årsredovisning signer roster.',
     description:
-      'Adds a pending signer slot (role and name) to the roster for the räkenskapsår. ÅRL 2 kap. 7 § requires every ordinarie styrelseledamot and the VD, if any, to sign. This records who is to sign; it signs nothing and involves no BankID. Any roster change clears the signer roster confirmation. Answers 201 with the slot. Idempotent. Dry-runnable.',
+      'Adds a pending signer slot (role and name) to the roster for the räkenskapsår. ÅRL 2 kap. 7 § requires every ordinarie styrelseledamot and the VD, if any, to sign. This records who is to sign; it signs nothing and involves no BankID. After a version has been locked, the first add starts the roster from the locked one, so the next finalize binds the locked version\'s signers and the one added. Any roster change clears the signer roster confirmation. Answers 201 with the slot. Idempotent. Dry-runnable.',
     useWhen: 'Setting up who signs, before finalizing a version (POST .../arsredovisning/versions action finalize).',
     doNotUseFor: 'Recording that someone signed (PATCH .../signatures/{signatureId}) or filing with Bolagsverket.',
     pitfalls: [
-      'The same role and name twice on the unbound roster answers 409 ARSREDOVISNING_SIGNER_ALREADY_EXISTS.',
+      'A role and name already on the roster (GET .../signatures: the unbound slots, or the slots of the last locked version while nothing has changed since) answers 409 ARSREDOVISNING_SIGNER_ALREADY_EXISTS.',
+      'A signer added after a version was locked is bound by the next finalize, never by the version already locked: confirm the roster and finalize again.',
+      'An add that leaves the whole roster equal to the locked one, role and name to the letter (the one signer removed after the lock is added back, and nothing else changed), puts the period back on the locked version: the unbound slots are dropped, and the answer is 200 with that person\'s slot on the locked version. Any other add answers 201.',
       'signer_name is the name as registered at Bolagsverket; a personnummer is refused (400).',
       'Confirm the roster afterwards: PATCH .../compliance {"signer_roster_confirmed": true}.',
     ],
@@ -525,12 +529,13 @@ export const arsredovisningRecordSignature = defineOperation({
   docs: {
     summary: 'Record that a signer signed the frozen årsredovisning version, or declined.',
     description:
-      'status signed records the evidence of a signature made outside the product (a paper original or an advanced e-signature): the ready_for_signature version it is for, the method, where the original is kept (evidence_reference) and the signing time. status declined marks the slot declined. Only a pending slot of this period transitions, once. ÅRL requires each signer to date their signature; the date must fall between the version\'s finalization and today. Idempotent. Dry-runnable.',
+      'status signed records the evidence of a signature made outside the product (a paper original or an advanced e-signature): the ready_for_signature version it is for, the method, where the original is kept (evidence_reference) and the signing time. status declined marks the slot declined. Only a pending slot of this period that a version has bound transitions, once. ÅRL requires each signer to date their signature; the date must fall between the version\'s finalization and today. Idempotent. Dry-runnable.',
     useWhen: 'The board has signed the printed or e-signed document and the signatures are to be registered.',
     doNotUseFor: 'Adding signers (POST .../signatures), filing with Bolagsverket, or BankID signing in Accounted (POST .../versions/{versionId}/signing-request).',
     pitfalls: [
       'A version that is not ready_for_signature answers 409 ARSREDOVISNING_VERSION_NOT_SIGNABLE.',
       'A slot already signed or declined, bound to another version, or of another period answers 409 SIGNATURE_INVALID_TRANSITION.',
+      'A slot no version has bound (the roster changed after the last lock, or nothing is locked yet) answers 409 ARSREDOVISNING_SIGNER_ROSTER_CHANGED, for signed and declined alike: it is on the roster of the next finalize. Finalize a new version and record the signatures on its slots. To take someone off the roster, remove them (DELETE .../signatures/{signatureId}).',
       'A signed_at before finalization or in the future answers 400 ARSREDOVISNING_SIGNATURE_DATE_INVALID.',
       'evidence_reference is archive:<ref>, document:<id> or receipt:<ref>, not free text.',
       'Recorded signatures cannot be undone: finalize a new version instead.',
@@ -583,6 +588,7 @@ export const arsredovisningRecordSignature = defineOperation({
   errorCodes: [
     'ARSREDOVISNING_VERSION_NOT_SIGNABLE',
     'SIGNATURE_INVALID_TRANSITION',
+    'ARSREDOVISNING_SIGNER_ROSTER_CHANGED',
     'ARSREDOVISNING_SIGNATURE_DATE_INVALID',
     'SIGNING_METHOD_RESERVED',
     'ARSREDOVISNING_SIGNING_TRACK_MIXED',
@@ -717,14 +723,13 @@ export const arsredovisningRequestSignatures = defineOperation({
 })
 
 /**
- * The MCP staging answer when the slot cannot be removed. The service answers
- * ARSREDOVISNING_SIGNER_ROSTER_LOCKED for every signature_id it cannot
- * delete (v1 keeps that answer), and the registry sentence names a locked
- * roster only; a wrong, stale or other-period id gets the same code. So the
- * agent is told what is known: no unbound pending slot with that id exists in
- * this period, where to find the ones that do, and the way to drop a person a
- * locked version has bound. English without Swedish letters, so message_sv
- * stays the registry's (isSwedishUserMessage).
+ * The MCP staging answer when nothing can be removed. The service answers
+ * ARSREDOVISNING_SIGNER_ROSTER_LOCKED for every signature_id that is not on
+ * the roster (v1 keeps that answer) and for the last signer on the roster
+ * whom the locked version has. So the agent is told what is known: which slots
+ * can be removed, where to find them, and that the person who signs instead
+ * is added before the last signer is removed. English without Swedish
+ * letters, so message_sv stays the registry's (isSwedishUserMessage).
  */
 function removeSignatoryRefusal(
   failure: { code: string },
@@ -735,23 +740,23 @@ function removeSignatoryRefusal(
   const signatureId = String(input.signature_id)
   const fiscalPeriodId = String(input.fiscal_period_id)
   const canList = !keyScopes || hasScope([...keyScopes], 'reports:read')
-  const dropBound =
-    'A slot bound to a locked version cannot be removed: to drop that person, add every remaining signer again with gnubok_add_arsredovisning_signature, confirm the roster with gnubok_update_arsredovisning_compliance (signer_roster_confirmed: true), then lock a new version with gnubok_create_arsredovisning_version.'
+  const lastSigner =
+    'The last signer on the roster cannot be removed while the locked version has that person (they would still be on the roster): add the person who signs instead with gnubok_add_arsredovisning_signature first, then remove this one.'
   return codedRefusal(
     failure.code,
-    `No unbound pending signer slot with signature_id ${signatureId} exists in fiscal period ${fiscalPeriodId}, and only such a slot can be removed. ` +
-      'The id may be wrong, or the slot may be bound to a locked version, signed, declined, already removed or in another fiscal period. ' +
+    `No signer with signature_id ${signatureId} can be removed from the roster of fiscal period ${fiscalPeriodId}. ` +
+      'The id may be wrong, already removed, in another fiscal period, signed or declined while unbound, or bound to a version older than the last locked one; the person may be on a version filed or registered at Bolagsverket, which keeps its signers; or the person is the last signer on the roster and the locked version has them. ' +
       (canList
-        ? 'gnubok_list_arsredovisning_signatories lists the current roster with each slot\'s status and annual_report_version_id (null while unbound).'
+        ? 'gnubok_list_arsredovisning_signatories lists the roster the next lock binds, with the signature_id of each slot.'
         : 'This key lacks the reports:read scope that gnubok_list_arsredovisning_signatories needs: ask the user to check the signer roster on the annual report page in Accounted.'),
     canList
       ? {
-          description: `List the slots, then stage the removal again with the signature_id of a pending slot whose annual_report_version_id is null. ${dropBound}`,
+          description: `List the roster, then stage the removal again with the signature_id of the person to remove. ${lastSigner}`,
           tool: 'gnubok_list_arsredovisning_signatories',
           args: { fiscal_period_id: fiscalPeriodId },
         }
       : {
-          description: `This key cannot list the slots (reports:read). Ask the user to check the signer roster on the annual report page in Accounted, or to reconnect the connector so its key carries reports:read. ${dropBound}`,
+          description: `This key cannot list the slots (reports:read). Ask the user to check the signer roster on the annual report page in Accounted, or to reconnect the connector so its key carries reports:read. ${lastSigner}`,
         },
   )
 }
@@ -763,14 +768,17 @@ export const arsredovisningRemoveSignatory = defineOperation({
   risk: 'low',
   reversible: true,
   docs: {
-    summary: 'Remove a signer from the årsredovisning roster before a version binds it.',
+    summary: 'Remove a signer from the årsredovisning roster.',
     description:
-      'Deletes a pending signer slot that no version has bound yet. A slot bound to a finalized version cannot be deleted: it is part of what gets signed. To drop that person, add every remaining signer again (POST .../signatures), confirm the roster (PATCH .../compliance {"signer_roster_confirmed": true}) and finalize a new version: finalizing binds the unbound pending slots, and copies the previous version\'s roster only when there are none. Any roster change clears the signer roster confirmation. Idempotent. Dry-runnable.',
-    useWhen: 'A signer was added by mistake or has left the board before the version is finalized.',
+      'Takes a signer off the roster the next finalize binds. signature_id is a slot GET .../signatures lists. An unbound pending slot is deleted. For a slot the last locked version has bound, the roster first starts from that locked roster (its signers are copied into unbound slots, unless the roster has already changed since the lock) and that person\'s copy is deleted. A slot a version has bound is never changed: the locked version keeps its signers, and the change reaches the document when the roster is confirmed (PATCH .../compliance {"signer_roster_confirmed": true}) and a new version is finalized. Any roster change clears the signer roster confirmation. Idempotent. Dry-runnable.',
+    useWhen: 'A signer was added by mistake or has left the board, before or after a version was finalized.',
     doNotUseFor: 'Declining a bound slot (PATCH .../signatures/{signatureId} {"status": "declined"}).',
     pitfalls: [
-      'Any signature_id other than a pending slot of this period that no version has bound (bound to a finalized version, signed, declined, already removed, of another period, or unknown) answers 409 ARSREDOVISNING_SIGNER_ROSTER_LOCKED. GET .../signatures lists the current roster with each slot\'s status and annual_report_version_id (null while unbound).',
-      'Finalizing again without adding the remaining signers first keeps the previous version\'s roster (a new version gets a copy of it), the person to drop included.',
+      'A signature_id that is not on the roster (unknown, already removed, of another period, signed or declined while unbound, or bound to a version older than the last locked one) answers 409 ARSREDOVISNING_SIGNER_ROSTER_LOCKED. GET .../signatures lists the roster.',
+      'A signer of a version filed or registered at Bolagsverket (that version\'s slot, or the person\'s copy on a roster changed since) answers 409 ARSREDOVISNING_SIGNER_ROSTER_LOCKED: the filed version keeps its signers. A signer added after the filing can still be removed.',
+      'The last signer on the roster cannot be removed while the last locked version has that person (409 ARSREDOVISNING_SIGNER_ROSTER_LOCKED): an empty roster reads as the locked one, so they would still be on it. Add the person who signs instead first (POST .../signatures), then remove this one.',
+      'The first change after a lock gives the slots new ids. The id of the locked slot still removes that person while they are on the roster; list the roster again for the new ids.',
+      'A removal that leaves the whole roster equal to the locked one, role and name to the letter (the one signer added after the lock is removed again, and nothing else changed), drops the unbound slots: GET .../signatures then answers the locked version\'s slots again.',
       'Takes no body.',
     ],
     example: { response: { data: { signature_id: '5b1c…', deleted: true }, meta: META } },
@@ -787,7 +795,7 @@ export const arsredovisningRemoveSignatory = defineOperation({
     name: 'gnubok_remove_arsredovisning_signature',
     title: 'Remove Annual Report Signer',
     description:
-      'Stage removing a signer from the årsredovisning roster before a version binds it; clears the roster confirmation. To drop one a locked version has bound: re-add every remaining signer with gnubok_add_arsredovisning_signature, confirm the roster, lock a new version.',
+      'Stage removing a signer from the årsredovisning roster the next lock binds, also one a locked version has bound (that version keeps its slots). Confirm the roster and lock a new version for the change to count. Clears the roster confirmation.',
     visibility: 'search',
     keywords: ['ta bort undertecknare', 'undertecknare', 'styrelseledamot', 'avgått', 'årsredovisning', 'underskrift'],
     stage: {

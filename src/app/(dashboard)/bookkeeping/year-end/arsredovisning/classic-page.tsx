@@ -33,6 +33,7 @@ import {
 } from '@/components/icons'
 import { useToast } from '@/components/ui/use-toast'
 import { AttnLine } from '@/components/ui/attn-line'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { formatRowAmount } from '@/lib/utils'
 import { useFiscalScope, useUrlFiscalPeriod } from '@/components/providers/FiscalScopeProvider'
 import { onePageYearPath } from '@/components/bokslut/flow/links'
@@ -137,6 +138,7 @@ export default function ArsredovisningPage() {
   const tSteps = useTranslations('annualReportSteps')
   const tHelp = useTranslations('annualReportHelp')
   const tSign = useTranslations('annualReportSigning')
+  const tFlow = useTranslations('annualReportFlow')
   const tBoard = useTranslations('bolaget_roles')
   // Avtal och åtaganden (Bolaget): what the registers write when a field is left empty.
   const tCommitments = useTranslations('bolaget_commitments')
@@ -255,6 +257,8 @@ export default function ArsredovisningPage() {
   const [k3DisclosuresDirty, setK3DisclosuresDirty] = useState(false)
   const [narrativeRevision, setNarrativeRevision] = useState<string | null>(null)
 
+  // The signer a locked version has bound whose removal waits for a yes.
+  const [boundSignerToRemove, setBoundSignerToRemove] = useState<SignatureRequest | null>(null)
   // Add-signer form
   const [signerName, setSignerName] = useState('')
   // Board members and VD from Styrelse och firmateckning not yet on the
@@ -513,6 +517,10 @@ export default function ArsredovisningPage() {
   useEffect(() => {
     activePeriodRef.current = periodId
   }, [periodId])
+  // The roster read started last (reloadSigning): only its answer is
+  // applied. An older read that answers later can predate an add or a
+  // removal and would take it off the screen.
+  const rosterReadRef = useRef(0)
 
   // The document data read again quietly after a save: what is decided
   // server-side (the cash-flow verdict, generated note texts, the K3
@@ -870,6 +878,32 @@ export default function ArsredovisningPage() {
     ],
   )
 
+  // A BankID request was sent, reminded or cancelled, a signature landed, or
+  // the roster changed: the slots, the requests and the compliance check are
+  // read again. After a roster change the read is what shows the list the
+  // next lock binds: the first change after a lock copies the locked roster
+  // into new slots (migration 20261208205500), so the slots on screen are
+  // not the ones stored any more.
+  const reloadSigning = useCallback(() => {
+    if (!periodId) return
+    const read = ++rosterReadRef.current
+    fetch(`/api/bookkeeping/fiscal-periods/${periodId}/arsredovisning/signatures`)
+      .then((response) => {
+        if (!response.ok) throw new Error(String(response.status))
+        return response.json()
+      })
+      .then((body: { data?: SignatureRequest[] }) => {
+        if (!Array.isArray(body?.data)) throw new Error('no roster')
+        if (activePeriodRef.current !== periodId || rosterReadRef.current !== read) return
+        setSignatures(body.data)
+        setSignaturesFailed(false)
+      })
+      // A refresh: a roster on screen stays, a failed one stays failed.
+      .catch(() => undefined) // the roster section already shows the read that failed
+    setSigningReload((n) => n + 1)
+    refreshCompliance()
+  }, [periodId, refreshCompliance])
+
   const handleAddSigner = useCallback(async () => {
     if (!periodId || !signerName.trim()) return
     try {
@@ -896,7 +930,7 @@ export default function ArsredovisningPage() {
         setSignatures((prev) => withAddedSigners(prev, [body.data as SignatureRequest]))
       }
       setSignerName('')
-      refreshCompliance()
+      reloadSigning()
       toast({ title: 'Undertecknare tillagd', description: `${signerRole}: ${signerName}` })
     } catch (err) {
       toast({
@@ -905,7 +939,7 @@ export default function ArsredovisningPage() {
         variant: 'destructive',
       })
     }
-  }, [periodId, refreshCompliance, signerName, signerRole, toast])
+  }, [periodId, reloadSigning, signerName, signerRole, toast])
 
   // Ask the roles which board members and VD are missing from the roster.
   useEffect(() => {
@@ -934,12 +968,12 @@ export default function ArsredovisningPage() {
       }
       const added = (body?.data?.added ?? []) as SignatureRequest[]
       if (activePeriodRef.current === periodId) setSignatures((prev) => withAddedSigners(prev, added))
-      refreshCompliance()
+      reloadSigning()
       toast({ title: tBoard('roster_added', { count: added.length }) })
     } finally {
       setAddingBoard(false)
     }
-  }, [periodId, refreshCompliance, tBoard, toast])
+  }, [periodId, reloadSigning, tBoard, toast])
 
   const handleRemoveSigner = useCallback(
     async (signatureId: string) => {
@@ -954,7 +988,7 @@ export default function ArsredovisningPage() {
           throw new Error(getUserErrorMessage(body?.error))
         }
         setSignatures((current) => current.filter((signature) => signature.id !== signatureId))
-        refreshCompliance()
+        reloadSigning()
         toast({ title: tStudio('signer_removed') })
       } catch (err) {
         toast({
@@ -964,29 +998,8 @@ export default function ArsredovisningPage() {
         })
       }
     },
-    [periodId, refreshCompliance, tStudio, toast],
+    [periodId, reloadSigning, tStudio, toast],
   )
-
-  // A BankID request was sent, reminded or cancelled, or a signature landed:
-  // the slots, the requests and the compliance check are read again.
-  const reloadSigning = useCallback(() => {
-    if (!periodId) return
-    fetch(`/api/bookkeeping/fiscal-periods/${periodId}/arsredovisning/signatures`)
-      .then((response) => {
-        if (!response.ok) throw new Error(String(response.status))
-        return response.json()
-      })
-      .then((body: { data?: SignatureRequest[] }) => {
-        if (!Array.isArray(body?.data)) throw new Error('no roster')
-        if (activePeriodRef.current !== periodId) return
-        setSignatures(body.data)
-        setSignaturesFailed(false)
-      })
-      // A refresh: a roster on screen stays, a failed one stays failed.
-      .catch(() => undefined) // the roster section already shows the read that failed
-    setSigningReload((n) => n + 1)
-    refreshCompliance()
-  }, [periodId, refreshCompliance])
 
   // A deep link to a step (#ar-step-agm from the member signing page) lands
   // there once the page has rendered its sections.
@@ -1099,6 +1112,21 @@ export default function ArsredovisningPage() {
       : null
   })()
   const signingSlots = signingVersionId ? signatures.filter((sig) => sig.annual_report_version_id === signingVersionId) : []
+  // The roster changed after a lock (someone added or removed): the slots on
+  // screen are the unbound roster the next lock binds, not the locked
+  // version's, and a signature is recorded only on a slot a version has
+  // bound. As in step 8, the new version is locked first.
+  const rosterChangedAfterLock =
+    lockedVersions.length > 0 && signatures.some((sig) => sig.annual_report_version_id === null && sig.status === 'pending')
+  // A slot a version has bound leaves the roster while that version can be
+  // locked again (ready_for_signature, signed) or after the year was reopened
+  // (superseded), as in step 8. A version filed or registered at Bolagsverket
+  // keeps its signers (the database refuses the removal too).
+  const removableBoundVersionIds = new Set(
+    versions
+      .filter((version) => ['ready_for_signature', 'signed', 'superseded'].includes(version.status))
+      .map((version) => version.id),
+  )
   const signingTrack = deriveArsredovisningSigningTrack(signingSlots, versionSigningRequests ?? [])
   // One track per version: a BankID request open, or a BankID signature
   // made, closes recording by hand; while both ways are open and BankID is
@@ -1767,7 +1795,11 @@ export default function ArsredovisningPage() {
                     <p className="text-sm font-medium">{sig.signer_name}</p>
                     <p className="text-xs text-muted-foreground">{sig.role}</p>
                   </div>
-                  {sig.status === 'pending' && sig.annual_report_version_id === null && (
+                  {/* An unbound slot is removed at once. A slot a version has bound stays
+                      with that version: the person leaves the roster of the next lock, after a yes. */}
+                  {(sig.annual_report_version_id === null
+                    ? sig.status === 'pending'
+                    : removableBoundVersionIds.has(sig.annual_report_version_id)) && (
                     <Button
                       size="icon"
                       variant="ghost"
@@ -1775,7 +1807,9 @@ export default function ArsredovisningPage() {
                       aria-label={tStudio('remove_signer')}
                       disabled={!canWrite}
                       title={lockedTitle}
-                      onClick={() => void handleRemoveSigner(sig.id)}
+                      onClick={() =>
+                        sig.annual_report_version_id === null ? void handleRemoveSigner(sig.id) : setBoundSignerToRemove(sig)
+                      }
                     >
                       <TrashIcon className="h-4 w-4" />
                     </Button>
@@ -2014,6 +2048,11 @@ export default function ArsredovisningPage() {
           {pendingSignatureCount > 0 && signReadinessHint && (
             <p className="text-xs leading-5 text-muted-foreground">{signReadinessHint}</p>
           )}
+          {canWrite && rosterChangedAfterLock && (
+            <AttnLine action={{ label: tSteps('section_lock'), onClick: () => goToStep('lock') }}>
+              {tFlow('signatures.relock_roster_changed')}
+            </AttnLine>
+          )}
           {signatures.filter((sig) => signingTrack.kind !== 'bankid' || isAuditorRole(sig.role)).map((sig) => (
             <div
               key={sig.id}
@@ -2038,6 +2077,8 @@ export default function ArsredovisningPage() {
                       title={lockedTitle}
                       disabled={
                         !canWrite ||
+                        // On the roster of the next lock, not on a locked version.
+                        sig.annual_report_version_id === null ||
                         !selectedSignatureVersionId ||
                         !SIGNATURE_EVIDENCE_REFERENCE_PATTERN.test(signatureEvidence.trim()) ||
                         !signatureDate
@@ -2212,6 +2253,19 @@ export default function ArsredovisningPage() {
       {data.accounting_framework === 'k2' && periodId && (
         <DigitalInlamning periodId={periodId} />
       )}
+
+      <ConfirmDialog
+        open={boundSignerToRemove !== null}
+        onOpenChange={(open) => {
+          if (!open) setBoundSignerToRemove(null)
+        }}
+        title={tStudio('remove_bound_signer_title')}
+        description={tStudio('remove_bound_signer_body', { name: boundSignerToRemove?.signer_name ?? '' })}
+        confirmLabel={tStudio('remove_signer')}
+        onConfirm={async () => {
+          if (boundSignerToRemove) await handleRemoveSigner(boundSignerToRemove.id)
+        }}
+      />
     </div>
   )
 }

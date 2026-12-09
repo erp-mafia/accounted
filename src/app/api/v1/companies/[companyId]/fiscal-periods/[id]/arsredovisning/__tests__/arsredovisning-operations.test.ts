@@ -145,8 +145,14 @@ const BOOKS = new Set([
   'annual_report_versions',
   'arsredovisning_signature_requests',
 ])
+/** RPCs that only read (STABLE in the database): a dry run may call them. */
+const READ_ONLY_RPCS = new Set(['remove_annual_report_signer_preview'])
 const wrote = (client: Client) =>
-  client.calls.some((c) => (BOOKS.has(c.table) && WRITES.has(c.method)) || (c.table === 'rpc' && !isIdempotencyClaim(c)))
+  client.calls.some(
+    (c) =>
+      (BOOKS.has(c.table) && WRITES.has(c.method)) ||
+      (c.table === 'rpc' && !isIdempotencyClaim(c) && !READ_ONLY_RPCS.has(c.method)),
+  )
 
 const COMPANY_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const PERIOD_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
@@ -669,12 +675,61 @@ describe('.../arsredovisning/signatures', () => {
     expect(wrote(client)).toBe(false)
   })
 
-  it('POST 409 ARSREDOVISNING_SIGNER_ALREADY_EXISTS for the same unbound role and name', async () => {
-    const client = use({ fiscal_periods: PERIOD, arsredovisning_signature_requests: { data: { id: 'sig-0' }, error: null } })
+  it('POST 409 ARSREDOVISNING_SIGNER_ALREADY_EXISTS for a role and name already on the roster, in any case', async () => {
+    const client = use({ fiscal_periods: PERIOD, arsredovisning_signature_requests: { data: [signatureRow()], error: null } })
+    const res = await post({ role: 'Styrelseledamot', signer_name: ' anna ANDERSSON ' })
+    expect(res.status).toBe(409)
+    expect((await res.json()).error.code).toBe('ARSREDOVISNING_SIGNER_ALREADY_EXISTS')
+    expect(wrote(client)).toBe(false)
+  })
+
+  it('POST 409 ARSREDOVISNING_SIGNER_ALREADY_EXISTS for a person the last locked version has bound', async () => {
+    // Nothing has changed since the lock: the roster is the locked version's
+    // slots, and the next lock binds that person once.
+    const client = use({
+      fiscal_periods: PERIOD,
+      arsredovisning_signature_requests: { data: [signatureRow({ annual_report_version_id: VERSION_ID, status: 'signed' })], error: null },
+    })
     const res = await post(valid)
     expect(res.status).toBe(409)
     expect((await res.json()).error.code).toBe('ARSREDOVISNING_SIGNER_ALREADY_EXISTS')
     expect(wrote(client)).toBe(false)
+  })
+
+  it('POST 409 for a person whose slot on the locked version was declined: a lock copies that slot too', async () => {
+    const client = use({
+      fiscal_periods: PERIOD,
+      arsredovisning_signature_requests: {
+        data: [signatureRow({ id: 'sig-declined', status: 'declined', annual_report_version_id: VERSION_ID })],
+        error: null,
+      },
+    })
+    const res = await post(valid)
+    expect(res.status).toBe(409)
+    expect((await res.json()).error.code).toBe('ARSREDOVISNING_SIGNER_ALREADY_EXISTS')
+    expect(wrote(client)).toBe(false)
+  })
+
+  it('POST 201 for a person whose only slot was declined while unbound: that slot is on no roster', async () => {
+    use({
+      fiscal_periods: PERIOD,
+      arsredovisning_signature_requests: [
+        { data: [signatureRow({ id: 'sig-declined', status: 'declined' })], error: null },
+        { data: signatureRow(), error: null },
+        { data: [signatureRow({ id: 'sig-declined', status: 'declined' }), signatureRow()], error: null },
+      ],
+    })
+    expect((await post(valid)).status).toBe(201)
+  })
+
+  it('POST 409 ARSREDOVISNING_SIGNER_ALREADY_EXISTS when the same person was added in between (the unique index refuses the row)', async () => {
+    use({
+      fiscal_periods: PERIOD,
+      arsredovisning_signature_requests: [NONE, { data: null, error: { code: '23505', message: 'duplicate key value' } }],
+    })
+    const res = await post(valid)
+    expect(res.status).toBe(409)
+    expect((await res.json()).error.code).toBe('ARSREDOVISNING_SIGNER_ALREADY_EXISTS')
   })
 
   it('POST dry run writes nothing', async () => {
@@ -688,13 +743,38 @@ describe('.../arsredovisning/signatures', () => {
   it('POST 201 adds a pending slot', async () => {
     const client = use({
       fiscal_periods: PERIOD,
-      arsredovisning_signature_requests: [NONE, { data: signatureRow(), error: null }],
+      // The roster before, the inserted slot, the roster after (the slot is on it).
+      arsredovisning_signature_requests: [NONE, { data: signatureRow(), error: null }, { data: [signatureRow()], error: null }],
     })
     const res = await post(valid)
     expect(res.status).toBe(201)
     expect((await res.json()).data).toMatchObject({ signature_id: SIGNATURE_ID, status: 'pending', annual_report_version_id: null })
     const insert = client.calls.find((c) => c.table === 'arsredovisning_signature_requests' && c.method === 'insert')
     expect(insert?.args[0]).toMatchObject({ company_id: COMPANY_ID, fiscal_period_id: PERIOD_ID, status: 'pending' })
+  })
+
+  it('POST 200 with the locked slot when the add puts the roster back on the locked version', async () => {
+    // Anna was removed after the lock and is added back: the database drops
+    // the unbound slots, the new one with them, and the roster is the locked
+    // version's slots again.
+    const LOCKED_ID = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
+    use({
+      fiscal_periods: PERIOD,
+      arsredovisning_signature_requests: [
+        { data: [signatureRow({ id: 'sig-erik', role: 'VD', signer_name: 'Erik Eriksson' })], error: null },
+        { data: signatureRow(), error: null },
+        {
+          data: [
+            signatureRow({ id: LOCKED_ID, annual_report_version_id: VERSION_ID, status: 'signed' }),
+            signatureRow({ id: 'sig-erik-locked', role: 'VD', signer_name: 'Erik Eriksson', annual_report_version_id: VERSION_ID }),
+          ],
+          error: null,
+        },
+      ],
+    })
+    const res = await post(valid)
+    expect(res.status).toBe(200)
+    expect((await res.json()).data).toMatchObject({ signature_id: LOCKED_ID, annual_report_version_id: VERSION_ID, status: 'signed' })
   })
 })
 
@@ -737,10 +817,24 @@ describe('PATCH/DELETE .../arsredovisning/signatures/:signatureId', () => {
     expect((await res.json()).error.code).toBe('SIGNATURE_INVALID_TRANSITION')
   })
 
+  it('409 ARSREDOVISNING_SIGNER_ROSTER_CHANGED for a slot still on the unbound roster: a signature binds nothing', async () => {
+    // Someone was added or removed after the version was locked. The unbound
+    // slots are the roster of the next lock, not slots of this version.
+    const client = use({
+      annual_report_versions: READY,
+      arsredovisning_signature_requests: { data: { id: SIGNATURE_ID, status: 'pending', annual_report_version_id: null }, error: null },
+    })
+    const res = await patch(signed)
+    expect(res.status).toBe(409)
+    expect((await res.json()).error.code).toBe('ARSREDOVISNING_SIGNER_ROSTER_CHANGED')
+    expect(wrote(client)).toBe(false)
+    expect(serviceClientMock).not.toHaveBeenCalled()
+  })
+
   it('400 ARSREDOVISNING_SIGNATURE_DATE_INVALID before finalization or in the future', async () => {
     const client = use({
       annual_report_versions: { data: { ...READY.data, finalized_at: '2026-03-02T08:00:00.000Z' }, error: null },
-      arsredovisning_signature_requests: { data: { id: SIGNATURE_ID, status: 'pending', annual_report_version_id: null }, error: null },
+      arsredovisning_signature_requests: { data: { id: SIGNATURE_ID, status: 'pending', annual_report_version_id: VERSION_ID }, error: null },
     })
     const res = await patch(signed)
     expect(res.status).toBe(400)
@@ -752,7 +846,7 @@ describe('PATCH/DELETE .../arsredovisning/signatures/:signatureId', () => {
   it('a dry run of a signature checks everything and writes nothing', async () => {
     const client = use({
       annual_report_versions: READY,
-      arsredovisning_signature_requests: { data: { id: SIGNATURE_ID, status: 'pending', annual_report_version_id: null }, error: null },
+      arsredovisning_signature_requests: { data: { id: SIGNATURE_ID, status: 'pending', annual_report_version_id: VERSION_ID }, error: null },
     })
     const res = await patch(signed, '?dry_run=true')
     expect(res.status).toBe(200)
@@ -776,13 +870,23 @@ describe('PATCH/DELETE .../arsredovisning/signatures/:signatureId', () => {
     const update = client.calls.find((c) => c.table === 'arsredovisning_signature_requests' && c.method === 'update')
     expect(update?.args[0]).toMatchObject({ status: 'signed', evidence_recorded_by: 'user-1', annual_report_version_id: VERSION_ID })
     expect(client.calls).toContainEqual({ table: 'arsredovisning_signature_requests', method: 'eq', args: ['fiscal_period_id', PERIOD_ID] })
+    // Only a slot the version has bound: the update never reaches an unbound one.
+    expect(client.calls).toContainEqual({ table: 'arsredovisning_signature_requests', method: 'eq', args: ['annual_report_version_id', VERSION_ID] })
+    expect(client.calls.some((c) => c.table === 'arsredovisning_signature_requests' && c.method === 'or')).toBe(false)
   })
 
-  it('declines a pending slot, and 409 when it is no longer pending', async () => {
-    use({ arsredovisning_signature_requests: { data: signatureRow({ status: 'declined' }), error: null } })
+  it('declines a pending slot the locked version has bound, and 409 when it is no longer pending', async () => {
+    const client = use({
+      arsredovisning_signature_requests: [
+        { data: { id: SIGNATURE_ID, annual_report_version_id: VERSION_ID }, error: null },
+        { data: signatureRow({ status: 'declined', annual_report_version_id: VERSION_ID }), error: null },
+      ],
+    })
     const res = await patch({ status: 'declined' })
     expect(res.status).toBe(200)
     expect((await res.json()).data.status).toBe('declined')
+    // The write itself never reaches a slot no version has bound.
+    expect(client.calls).toContainEqual({ table: 'arsredovisning_signature_requests', method: 'not', args: ['annual_report_version_id', 'is', null] })
 
     use({ arsredovisning_signature_requests: NONE })
     const refused = await patch({ status: 'declined' })
@@ -790,13 +894,35 @@ describe('PATCH/DELETE .../arsredovisning/signatures/:signatureId', () => {
     expect((await refused.json()).error.code).toBe('SIGNATURE_INVALID_TRANSITION')
   })
 
-  it('DELETE removes an unbound pending slot; a dry run writes nothing; a bound slot is 409', async () => {
-    // The whole row, cut to the columns the service selects: the preview names
-    // the person only when the dry run asks for role and signer_name.
-    const dry = use({ arsredovisning_signature_requests: { data: signatureRow(), error: null, projectSelect: true } })
+  it('409 ARSREDOVISNING_SIGNER_ROSTER_CHANGED for a decline on a slot still on the unbound roster, dry run or not', async () => {
+    // After a roster change the unbound slots hold copies of the locked
+    // version's signers. Declined there, the person would leave the roster
+    // the next lock binds: taking someone off the roster is DELETE.
+    const unbound = { data: { id: SIGNATURE_ID, annual_report_version_id: null }, error: null }
+    const client = use({ arsredovisning_signature_requests: unbound })
+    const res = await patch({ status: 'declined' })
+    expect(res.status).toBe(409)
+    expect((await res.json()).error.code).toBe('ARSREDOVISNING_SIGNER_ROSTER_CHANGED')
+    expect(wrote(client)).toBe(false)
+    expect(serviceClientMock).not.toHaveBeenCalled()
+
+    const dry = use({ arsredovisning_signature_requests: unbound })
+    const preview = await patch({ status: 'declined' }, '?dry_run=true')
+    expect(preview.status).toBe(409)
+    expect((await preview.json()).error.code).toBe('ARSREDOVISNING_SIGNER_ROSTER_CHANGED')
+    expect(wrote(dry)).toBe(false)
+  })
+
+  it('DELETE takes the signer off the roster through the database; a dry run asks its read-only preview; nothing removable is 409', async () => {
+    const REMOVED = { data: [{ role: 'Styrelseledamot', signer_name: 'Anna Andersson' }], error: null }
+    const scope = { p_company_id: COMPANY_ID, p_fiscal_period_id: PERIOD_ID, p_signature_id: SIGNATURE_ID }
+
+    const dry = use({ 'rpc:remove_annual_report_signer_preview': REMOVED })
     const preview = await del('?dry_run=true')
     expect(preview.status).toBe(200)
     expect(wrote(dry)).toBe(false)
+    expect(dry.calls).toContainEqual({ table: 'rpc', method: 'remove_annual_report_signer_preview', args: [scope] })
+    expect(dry.calls.some((c) => c.table === 'rpc' && c.method === 'remove_annual_report_signer')).toBe(false)
     // The preview names who is removed: the approver of a staged removal reads a name, not a slot id.
     expect((await preview.json()).data.preview).toMatchObject({
       signature_id: SIGNATURE_ID,
@@ -805,19 +931,31 @@ describe('PATCH/DELETE .../arsredovisning/signatures/:signatureId', () => {
       clears_signer_roster_confirmation: true,
     })
 
-    const client = use({ arsredovisning_signature_requests: { data: signatureRow(), error: null, projectSelect: true } })
+    // The slot may be unbound or bound by the last locked version: the
+    // database decides, copies the locked roster when needed and deletes the
+    // person's unbound slot. No door deletes a row itself.
+    const client = use({ 'rpc:remove_annual_report_signer': REMOVED })
     const res = await del()
     expect(res.status).toBe(200)
     expect((await res.json()).data).toEqual({ signature_id: SIGNATURE_ID, deleted: true })
-    expect(client.calls.some((c) => c.table === 'arsredovisning_signature_requests' && c.method === 'delete')).toBe(true)
+    expect(client.calls).toContainEqual({
+      table: 'rpc',
+      method: 'remove_annual_report_signer',
+      args: [{ ...scope, p_user_id: 'user-1' }],
+    })
+    expect(client.calls.some((c) => c.table === 'arsredovisning_signature_requests' && c.method === 'delete')).toBe(false)
 
-    use({ arsredovisning_signature_requests: NONE })
+    // No row back: not on the roster, or its last signer whom the locked version has.
+    use({ 'rpc:remove_annual_report_signer': { data: [], error: null } })
     const locked = await del()
     expect(locked.status).toBe(409)
     // v1 keeps the registry's answer; the reworded refusal is the MCP staging door's alone.
     const lockedError = (await locked.json()).error
     expect(lockedError.code).toBe('ARSREDOVISNING_SIGNER_ROSTER_LOCKED')
     expect(JSON.stringify(lockedError)).not.toContain('gnubok_list_arsredovisning_signatories')
+
+    use({ 'rpc:remove_annual_report_signer': { data: null, error: { message: 'no write access' } } })
+    expect((await del()).status).toBe(500)
   })
 })
 

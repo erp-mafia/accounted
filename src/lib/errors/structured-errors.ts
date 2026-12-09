@@ -11841,9 +11841,17 @@ const BOLAGSVERKET: Record<string, StructuredErrorEntry> = {
   ARSREDOVISNING_SIGNER_ROSTER_LOCKED: {
     httpStatus: 409,
     message_sv:
-      'Undertecknarlistan är låst eftersom en årsredovisningsversion redan väntar på underskrift.',
+      'Undertecknaren kan inte tas bort. Raden finns inte i den aktuella undertecknarlistan, personen finns i en version som är inlämnad eller registrerad hos Bolagsverket, eller så är personen den enda på listan och finns i den låsta versionen: då skulle hen stå kvar, så lägg först till den som ska skriva under i stället.',
     message_en:
-      'The signer roster is locked because an annual report version is already awaiting signatures.',
+      'The signer cannot be removed. The slot is not on the current signer roster, the person is on a version filed or registered with Bolagsverket, or the person is the only one on the roster and is on the locked version: they would still be on the roster, so first add the person who signs instead.',
+    retryable: false,
+  },
+  ARSREDOVISNING_SIGNER_ROSTER_CHANGED: {
+    httpStatus: 409,
+    message_sv:
+      'Raden står på undertecknarlistan som nästa låsning binder, inte på den låsta versionen (listan har ändrats sedan versionen låstes, eller så är ingen version låst än), så en underskrift eller ett avböjande kan inte registreras på den. Kontrollera att alla som ska skriva under finns på listan, bekräfta den och lås en ny version. Registrera underskrifterna där.',
+    message_en:
+      'The slot is on the signer roster the next lock binds, not on the locked version (the roster has changed since the version was locked, or no version is locked yet), so a signature or a decline cannot be recorded on it. Check that everyone who signs is on the roster, confirm it and lock a new version. Record the signatures there.',
     retryable: false,
   },
   ARSREDOVISNING_SIGNER_ALREADY_EXISTS: {

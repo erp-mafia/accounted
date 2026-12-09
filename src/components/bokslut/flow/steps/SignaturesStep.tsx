@@ -505,7 +505,10 @@ export function SignaturesStep() {
                         onChange={(next) => assign(slot.id, next)}
                       />
                     ) : null}
-                    {canWrite && slot.annual_report_version_id === null && slot.status === 'pending' ? (
+                    {/* Before a lock every slot of the roster can go: an unbound one is deleted, and
+                        for one a reopened year's version has bound, the roster starts from that
+                        version's and the person leaves the copy (the route decides; the version keeps its slot). */}
+                    {canWrite && (slot.annual_report_version_id !== null || slot.status === 'pending') ? (
                       <Button
                         variant="ghost"
                         size="icon-toolbar"
@@ -630,17 +633,19 @@ export function SignaturesStep() {
   // and held back by the same blocking errors as its "Lås version".
   const relockable = lockingVersion.status === 'ready_for_signature' || lockingVersion.status === 'signed'
   const blocking = compliance.validation.issues.filter((issue) => issue.severity === 'error')
-  // Someone added after the lock (on the one-page view or by an agent): a lock now binds only the
-  // people added (#4676), so the new version is locked where that roster shows, not here.
-  const addedAfterLock = (slots ?? []).some((slot) => slot.annual_report_version_id === null && slot.status === 'pending')
-  const relockHeld = !canWrite || busy !== null || blocking.length > 0 || addedAfterLock || readFailed
+  // The roster changed after the lock (someone added or removed, on the one-page view or by an
+  // agent): the unbound slots are the whole roster the next lock binds. This step shows the locked
+  // version's signing, not that list, and its lock does not confirm it. So the new version is
+  // locked where the person sees and confirms the list: on the one-page view.
+  const rosterChangedAfterLock = (slots ?? []).some((slot) => slot.annual_report_version_id === null && slot.status === 'pending')
+  const relockHeld = !canWrite || busy !== null || blocking.length > 0 || rosterChangedAfterLock || readFailed
   const relock = async () => {
     if (!relockable || relockHeld) return
     setBusy('relock')
     setRefusal([])
     setSendError(null)
     setCreated(null)
-    // Nothing is added to the roster first: with no unbound slot the lock copies this version's roster.
+    // The roster is untouched here: with no unbound slot the lock copies this version's roster.
     let relocked = false
     try {
       const version = await lockVersion()
@@ -845,7 +850,7 @@ export function SignaturesStep() {
               {t('signatures.relock')}
             </Button>
           </div>
-          {canWrite && addedAfterLock ? (
+          {canWrite && rosterChangedAfterLock ? (
             <AttnLine action={{ label: t('signatures.open_one_page'), href: paperHref }}>
               {t('signatures.relock_roster_changed')}
             </AttnLine>
