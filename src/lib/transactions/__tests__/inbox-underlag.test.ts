@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { createQueuedMockSupabase } from '@/tests/helpers'
+import { createQueuedMockSupabase, createRowsMockSupabase } from '@/tests/helpers'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 vi.mock('@/lib/core/documents/document-service', () => ({
@@ -542,6 +542,90 @@ describe('resolveUnderlagAnchoring', () => {
       { id: 'i-a', document_id: 'doc-a', journalEntryId: JE1 },
     ])
     expect(map.has('i-a')).toBe(false)
+  })
+
+  /** A current, unstruck document on a verifikat. */
+  const doc = (id: string, journalEntryId: string, createdAt: string) => ({
+    id,
+    company_id: COMPANY,
+    journal_entry_id: journalEntryId,
+    is_current_version: true,
+    link_struck_at: null,
+    created_at: createdAt,
+  })
+
+  it("reads a document on the paid invoice's registration verifikat as the payment's underlag, not as a conflict", async () => {
+    // An invoice registered without a file of its own, its document on the
+    // registration verifikat; the bank row the item is matched to is booked
+    // as the payment (JE1, payment_journal_entry_id) or as a part payment
+    // (JE2, a supplier_invoice_payments row). The payment verifikat holds no
+    // copy, and needs none: its underlag is the invoice (BFL 5 kap 7 §).
+    const { supabase } = createRowsMockSupabase({
+      document_attachments: [
+        doc('doc-invoice', 'je-registration', '2026-11-27T09:23:56Z'),
+        doc('doc-invoice-2', 'je-registration-2', '2026-11-27T09:23:57Z'),
+        doc('doc-unrelated', 'je-unrelated', '2026-11-27T09:23:58Z'),
+      ],
+      supplier_invoices: [
+        { id: 'si-1', company_id: COMPANY, document_id: null, document: null, registration_journal_entry_id: 'je-registration', payment_journal_entry_id: JE1 },
+        { id: 'si-2', company_id: COMPANY, document_id: null, document: null, registration_journal_entry_id: 'je-registration-2', payment_journal_entry_id: null },
+      ],
+      supplier_invoice_payments: [
+        {
+          id: 'sip-1',
+          company_id: COMPANY,
+          journal_entry_id: JE2,
+          supplier_invoice: { id: 'si-2', document_id: null, document: null, registration_journal_entry_id: 'je-registration-2' },
+        },
+      ],
+    })
+
+    const map = await resolveUnderlagAnchoring(supabase as unknown as SupabaseClient, COMPANY, [
+      { id: 'i-paid', document_id: 'doc-invoice', journalEntryId: JE1 },
+      { id: 'i-part-paid', document_id: 'doc-invoice-2', journalEntryId: JE2 },
+      // A document on a verifikat the booking does not pay: still a person's call.
+      { id: 'i-unrelated', document_id: 'doc-unrelated', journalEntryId: JE1 },
+      // Another invoice's document is not this payment's underlag either.
+      { id: 'i-other-invoice', document_id: 'doc-invoice-2', journalEntryId: JE1 },
+    ])
+
+    expect(map.get('i-paid')).toEqual({ status: 'anchored', document_journal_entry_id: 'je-registration' })
+    expect(map.get('i-part-paid')).toEqual({ status: 'anchored', document_journal_entry_id: 'je-registration-2' })
+    expect(map.get('i-unrelated')).toEqual({ status: 'anchored_elsewhere', document_journal_entry_id: 'je-unrelated' })
+    expect(map.get('i-other-invoice')).toEqual({ status: 'anchored_elsewhere', document_journal_entry_id: 'je-registration-2' })
+  })
+
+  it("keeps a second document on the registration verifikat a conflict when the invoice's own file backs the payment", async () => {
+    // The one rule (paymentUnderlagDocuments): an invoice whose own file is
+    // anchored hands over that file, not whatever else its verifikat holds.
+    const { supabase } = createRowsMockSupabase({
+      document_attachments: [
+        doc('doc-own', 'je-registration', '2026-11-27T09:00:00Z'),
+        doc('doc-extra', 'je-registration', '2026-11-27T08:00:00Z'),
+      ],
+      supplier_invoices: [
+        { id: 'si-1', company_id: COMPANY, document_id: 'doc-own', document: { journal_entry_id: 'je-registration' }, registration_journal_entry_id: 'je-registration', payment_journal_entry_id: JE1 },
+      ],
+      supplier_invoice_payments: [],
+    })
+
+    const map = await resolveUnderlagAnchoring(supabase as unknown as SupabaseClient, COMPANY, [
+      { id: 'i-own', document_id: 'doc-own', journalEntryId: JE1 },
+      { id: 'i-extra', document_id: 'doc-extra', journalEntryId: JE1 },
+    ])
+
+    expect(map.get('i-own')?.status).toBe('anchored')
+    expect(map.get('i-extra')?.status).toBe('anchored_elsewhere')
+  })
+
+  it('leaves the item anchored elsewhere when the payment read fails: a person looks, no guess clears it', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: [{ id: 'doc-a', journal_entry_id: 'je-registration' }] })
+    enqueue({ data: null, error: { message: 'boom' } })
+    const map = await resolveUnderlagAnchoring(supabase as unknown as SupabaseClient, COMPANY, [
+      { id: 'i-a', document_id: 'doc-a', journalEntryId: JE1 },
+    ])
+    expect(map.get('i-a')).toEqual({ status: 'anchored_elsewhere', document_journal_entry_id: 'je-registration' })
   })
 })
 

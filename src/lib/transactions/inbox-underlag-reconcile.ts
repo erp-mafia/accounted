@@ -16,7 +16,10 @@
  *  - permanent: the item's document is already anchored to a DIFFERENT
  *    verifikat. Never stolen; the run counts and logs it so it is visible
  *    outside ad-hoc log greps, and the inbox keeps the item in "Att göra"
- *    (underlag_status enrichment) until someone decides.
+ *    (underlag_status enrichment) until someone decides. Not when the
+ *    document is the underlag of the supplier invoice payment the verifikat
+ *    books (on the paid invoice's registration verifikat): that reads
+ *    anchored, as the missing-underlag surfaces count it.
  *
  * The scan reads every matched, unconsumed item (cheap: four columns per
  * row) and bounds the WORK instead: at most `maxItems` unlinked items are
@@ -83,7 +86,11 @@ export interface ReconcileStrandedInboxUnderlagSummary {
   strandedOnBooked: number
   /** execute only: items whose underlag was unlinked before and anchored after this run. */
   repaired: number
-  /** Items whose underlag already referenced the verifikat (only the stamp was missing). */
+  /**
+   * Items whose underlag already referenced the verifikat (only the stamp was
+   * missing), or backs the supplier invoice payment it books (its document on
+   * the paid invoice's registration verifikat).
+   */
   alreadyAnchored: number
   /**
    * Items whose underlag references no verifikat. execute: the link failed
@@ -278,6 +285,17 @@ function needsLink(before: UnderlagAnchoringResult | undefined): boolean {
   return before === undefined || before.status === 'unlinked'
 }
 
+/**
+ * Anchored on the transaction's own verifikat, or with no document to carry:
+ * the propagation may still have a pin to anchor and a stamp to write. An
+ * item anchored as a payment's underlag has its document on another
+ * verifikat (the paid invoice's registration) and nothing to propagate.
+ */
+function anchoredOnEntry(before: UnderlagAnchoringResult | undefined, journalEntryId: string | undefined): boolean {
+  if (before?.status !== 'anchored') return false
+  return before.document_journal_entry_id === null || before.document_journal_entry_id === journalEntryId
+}
+
 async function reconcileCompany(
   supabase: SupabaseClient,
   companyId: string,
@@ -334,10 +352,14 @@ async function reconcileCompany(
   // Neither claims budget: the stamp is what shrinks the candidate set, so
   // this leg is self-limiting. Transactions whose items are all locked or
   // anchored elsewhere are still skipped: the link would fail identically,
-  // and the conflict is a human decision.
+  // and the conflict is a human decision. So is an item anchored as a
+  // payment's underlag: its document stays on the paid invoice's
+  // registration verifikat, which the propagation never moves it off, so it
+  // would only log that refusal every run.
   const txIdsToComplete = new Set<string>()
   for (const item of stranded) {
-    if (toLink.has(item.id) || before.get(item.id)?.status === 'anchored') {
+    const journalEntryId = bookedByTx.get(item.matched_transaction_id)
+    if (toLink.has(item.id) || anchoredOnEntry(before.get(item.id), journalEntryId)) {
       txIdsToComplete.add(item.matched_transaction_id)
     }
   }
