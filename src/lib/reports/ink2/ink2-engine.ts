@@ -42,6 +42,7 @@ import { bolagsskattOn } from './corporate-tax'
 
 import { isEntityType, usesInk2 } from '@/lib/company/entity-type'
 import { companyIdentityFrom } from '@/lib/company/org-number'
+import { ink2FieldTableWarning, resolveInk2FieldTable } from './field-table'
 import { outsideFileWarnings } from './outside-file'
 // Re-exported so existing importers (ne-engine, tests) keep their paths.
 export { INK2R_ACCOUNT_MAPPINGS, isAccountInMapping }
@@ -694,6 +695,11 @@ export async function generateINK2Declaration(
     }
   }
 
+  // The edition of Skatteverket's field table the file follows.
+  const fieldTable = resolveInk2FieldTable(period.period_end)
+  const fieldTableWarning = ink2FieldTableWarning(fieldTable)
+  if (fieldTableWarning) warnings.push(fieldTableWarning)
+
   // What the books show the declaration needs outside the SRU file (page-1
   // property and avkastningsskatt underlag, bilagor N3B and N12).
   warnings.push(...outsideFileWarnings(closedTrialBalance.rows, preClosingTrialBalance.rows))
@@ -725,6 +731,7 @@ export async function generateINK2Declaration(
       city: settings?.city || null,
       email: settings?.email || null,
     },
+    fieldTableEdition: fieldTable.table.beskattningsperiod,
     // The reasons the file is refused come first, as on the NE-bilaga.
     warnings: [...sruBlockers, ...warnings.filter((warning) => !sruBlockers.includes(warning))],
     sruBlockers,

@@ -2,12 +2,12 @@ import { describe, it, expect } from 'vitest'
 import {
   generateSRUSubmission,
   getZipFilename,
-  INK2_NUMERISKT_B_CODES,
   Ink2SruBlockedError,
   negativeNumerisktBFields,
 } from '../sru-generator'
 import { validateInk2BlanketterSru } from '@/tests/sru-validators'
 import type { INK2Declaration } from '../types'
+import { INK2_FIELD_TABLES, ink2NonNegativeCodes } from '../field-table'
 
 function makeDeclaration(overrides?: Partial<INK2Declaration>): INK2Declaration {
   const defaultInk2r = {
@@ -84,6 +84,7 @@ function makeDeclaration(overrides?: Partial<INK2Declaration>): INK2Declaration 
       city: 'Stockholm',
       email: 'test@example.com',
     },
+    fieldTableEdition: '2025P4',
     warnings: [],
     sruBlockers: [],
     ...overrides,
@@ -389,7 +390,7 @@ describe('INK2 SRU Generator', () => {
     it('lets Numeriskt_A fields be negative', () => {
       // 7522 is Numeriskt_A, "Heltal: (-999999999999) - 999999999999".
       const declaration = makeDeclaration({ ink2r: { ...makeDeclaration().ink2r, '7522': -3000 } })
-      expect(INK2_NUMERISKT_B_CODES.INK2R.has('7522')).toBe(false)
+      expect(ink2NonNegativeCodes(INK2_FIELD_TABLES['2025P4'], 'INK2R').has('7522')).toBe(false)
       expect(negativeNumerisktBFields(declaration)).toEqual([])
     })
 
