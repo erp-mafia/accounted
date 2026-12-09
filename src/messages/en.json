@@ -22670,7 +22670,14 @@
     "nothing_signed_until": "Nothing is signed until you approve it in the BankID app.",
     "error_name_mismatch": "The name in your BankID does not match the name in the document, so the signature was not saved. Ask {requester} to correct the name and send a new signing.",
     "ar_next_body": "Once the whole board has signed, the annual general meeting is next. Enter the meeting date in the annual report and then go on to digital filing, where the certificate of adoption is signed at Bolagsverket.",
-    "ar_next_link": "To the annual report"
+    "ar_next_link": "To the annual report",
+    "lead_until": "You can sign until {date}.",
+    "questions_reply": "Questions about the document? Reply to the mail with the link.",
+    "sign_check_read": "{count, plural, one {You have read the whole page.} other {You have read all # pages.}}",
+    "sign_check_title": "You sign “{title}”.",
+    "sign_check_fingerprint": "The checksum in the BankID app:",
+    "signed_waiting_named": "Waiting for {names}. You don't need to do anything more. Once everyone has signed, you can download the signed copy from this link.",
+    "and": "and"
   },
   "bankid_link_page": {
     "meta_title": "Approve with BankID",
@@ -22791,9 +22798,9 @@
     "field_message": "Message (optional)",
     "field_message_placeholder": "Shown in the mail and on the signing page",
     "field_days": "Open for days",
-    "field_days_hint": "Between 1 and {max} days. After that the signing expires.",
-    "outcome_all_mailed": "{count, plural, one {The signer gets} other {All # signers get}} a mail with a personal link. The signing is open for {days, plural, one {# day} other {# days}}.",
-    "outcome_some_links": "{mailed, plural, =0 {Nobody gets a mail} one {One gets a mail} other {# get a mail}}, and for the others you get a link to send yourself. The signing is open for {days, plural, one {# day} other {# days}}.",
+    "field_days_hint": "Until {date}. At most {max} days.",
+    "outcome_all_mailed": "{count, plural, one {The signer gets} other {All # signers get}} a mail with a personal link and can sign until {date}.",
+    "outcome_some_links": "{mailed, plural, =0 {Nobody gets a mail} one {One gets a mail} other {# get a mail}}, and for the others you get a link to send yourself. The signing is open until {date}.",
     "create_failed": "The signing could not be sent",
     "send": "Send for signing",
     "cancel": "Cancel",
@@ -22839,7 +22846,17 @@
     "upload_for_signing_kept": "{name} is in the archive. Request signing from the document's page whenever you like.",
     "upload_for_signing_open_document": "Open the document",
     "form_invalid": "Give every signer a name, check the email addresses (none twice) and enter between 1 and {max} days.",
-    "signer_name_mismatch": "The BankID name did not match"
+    "signer_name_mismatch": "The BankID name did not match",
+    "signer_opened_on": "Opened {date}",
+    "signer_not_opened": "Not opened",
+    "signer_reminded_on": "reminded {date}",
+    "fresh_link_hint_mailed": "New link for {name}. The previous link works too.",
+    "outcome_auto_reminder": "Anyone who has not signed is reminded automatically three days before.",
+    "replace_link": "New link",
+    "replace_link_confirm_title": "Send a new link to {name}?",
+    "replace_link_confirm_body": "The links {name} already has stop working, and a new link is mailed to {email}. Use it if a link reached the wrong person.",
+    "replace_link_confirm": "Send new link",
+    "replaced_link": "New link sent to {email}. The earlier links no longer work."
   },
   "annualReportSigning": {
     "panel_title": "Sign with BankID",

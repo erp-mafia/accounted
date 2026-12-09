@@ -22670,7 +22670,14 @@
     "nothing_signed_until": "Inget är signerat förrän du godkänner i BankID-appen.",
     "error_name_mismatch": "Namnet i ditt BankID stämmer inte med namnet i dokumentet, så underskriften sparades inte. Be {requester} att rätta namnet och skicka en ny signering.",
     "ar_next_body": "När alla i styrelsen har skrivit under är årsstämman nästa steg. Ange datumet för stämman i årsredovisningen och gå sedan vidare till digital inlämning, där fastställelseintyget skrivs under hos Bolagsverket.",
-    "ar_next_link": "Till årsredovisningen"
+    "ar_next_link": "Till årsredovisningen",
+    "lead_until": "Du kan signera till {date}.",
+    "questions_reply": "Har du frågor om dokumentet? Svara på mejlet med länken.",
+    "sign_check_read": "{count, plural, one {Du har läst hela sidan.} other {Du har läst alla # sidor.}}",
+    "sign_check_title": "Du skriver under ”{title}”.",
+    "sign_check_fingerprint": "Kontrollsumman i BankID-appen:",
+    "signed_waiting_named": "Väntar på {names}. Du behöver inte göra något mer. När alla har signerat kan du ladda ner den signerade kopian via den här länken.",
+    "and": "och"
   },
   "bankid_link_page": {
     "meta_title": "Godkänn med BankID",
@@ -22791,9 +22798,9 @@
     "field_message": "Meddelande (valfritt)",
     "field_message_placeholder": "Står i mejlet och på signeringssidan",
     "field_days": "Öppen i antal dagar",
-    "field_days_hint": "Mellan 1 och {max} dagar. Därefter går signeringen ut.",
-    "outcome_all_mailed": "{count, plural, one {Undertecknaren får} other {Alla # undertecknare får}} ett mejl med en personlig länk. Signeringen är öppen i {days, plural, one {# dag} other {# dagar}}.",
-    "outcome_some_links": "{mailed, plural, =0 {Ingen får ett mejl} one {En får ett mejl} other {# får ett mejl}}, och för de övriga får du en länk att skicka själv. Signeringen är öppen i {days, plural, one {# dag} other {# dagar}}.",
+    "field_days_hint": "Till {date}. Högst {max} dagar.",
+    "outcome_all_mailed": "{count, plural, one {Undertecknaren får} other {Alla # undertecknare får}} ett mejl med en personlig länk och kan signera till {date}.",
+    "outcome_some_links": "{mailed, plural, =0 {Ingen får ett mejl} one {En får ett mejl} other {# får ett mejl}}, och för de övriga får du en länk att skicka själv. Signeringen är öppen till {date}.",
     "create_failed": "Signeringen kunde inte skickas",
     "send": "Skicka för signering",
     "cancel": "Avbryt",
@@ -22839,7 +22846,17 @@
     "upload_for_signing_kept": "{name} ligger i arkivet. Du begär signering från dokumentets sida när du vill.",
     "upload_for_signing_open_document": "Öppna dokumentet",
     "form_invalid": "Ge varje undertecknare ett namn, kontrollera e-postadresserna (ingen två gånger) och ange mellan 1 och {max} dagar.",
-    "signer_name_mismatch": "BankID-namnet stämde inte"
+    "signer_name_mismatch": "BankID-namnet stämde inte",
+    "signer_opened_on": "Öppnade {date}",
+    "signer_not_opened": "Har inte öppnat",
+    "signer_reminded_on": "påmind {date}",
+    "fresh_link_hint_mailed": "Ny länk till {name}. Den förra länken fungerar också.",
+    "outcome_auto_reminder": "Den som inte har signerat påminns automatiskt tre dagar innan.",
+    "replace_link": "Ny länk",
+    "replace_link_confirm_title": "Skicka en ny länk till {name}?",
+    "replace_link_confirm_body": "Länkarna som {name} redan har slutar fungera, och en ny länk mejlas till {email}. Använd det om en länk har hamnat hos fel person.",
+    "replace_link_confirm": "Skicka ny länk",
+    "replaced_link": "Ny länk skickad till {email}. De tidigare länkarna fungerar inte längre."
   },
   "annualReportSigning": {
     "panel_title": "Skriv under med BankID",
