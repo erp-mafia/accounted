@@ -96,6 +96,11 @@
  * uploads are only the files behind each verifikat, so without it an old
  * invoice the customer never uploaded a file for had no copy at all. A
  * refusal of the invoice registers is reported, and the uploads carry on.
+ * Bokio renders an invoice only while it is in published status, so a
+ * credited invoice's copy is refused (400 operation-not-allowed), and no
+ * other endpoint of its company API serves it: that answer is kept like
+ * Fortnox's (customer-invoice-copy-refusals.ts) and the invoice is named as
+ * one to keep from Bokio.
  *
  * Resumable: one call works through the provider's attachment list (sorted
  * by provider id so the order is stable between calls) until `timeBudgetMs`
@@ -398,10 +403,11 @@ export interface CustomerInvoiceCopyCounts {
   /** Could not be fetched or stored (counted, not thrown). */
   failed: number
   /**
-   * Among `failed`: Fortnox answered that it will not hand this invoice out
-   * (a client error on the one invoice), in this run or in an earlier one
-   * that is still remembered (customer-invoice-copy-refusals.ts). Asking
-   * again does not help, so these are not asked on every run.
+   * Among `failed`: the provider (Fortnox, Bokio) answered that it will not
+   * hand this invoice out (a client error on the one invoice), in this run
+   * or in an earlier one that is still remembered
+   * (customer-invoice-copy-refusals.ts). Asking again does not help, so
+   * these are not asked on every run, and their failed samples say so.
    */
   refused: number
 }
@@ -680,6 +686,16 @@ const INVOICE_ID_CHUNK = 200
 /** The reference an imported copy's delivery carries: unique per invoice. */
 function importedCopyReference(copy: CustomerInvoiceCopy): string {
   return `invoice:${copy.documentNumber}:${copy.invoiceId}`
+}
+
+/**
+ * The key a provider's refusal of a copy is kept under: the key the copy is
+ * fetched by. That is the provider's own id where it has one (Bokio: an
+ * invoice and a credit note may share a printed number), else the document
+ * number (Fortnox's DocumentNumber).
+ */
+function copyRefusalKey(copy: CustomerInvoiceCopy): string {
+  return copy.providerInvoiceId ?? copy.documentNumber
 }
 
 /**
@@ -1321,11 +1337,12 @@ export async function importProviderDocuments(
     kind: FailedUnderlagSample['kind'],
     label: string,
     journalEntryId: string | null,
+    refused = false,
   ) => {
     result.failed++
     if (result.failedSamples.length >= MAX_FAILED_SAMPLES) return
     const date = journalEntryId ? (entryDateById.get(journalEntryId) ?? '').slice(0, 10) : ''
-    result.failedSamples.push({ uploadId, kind, label, date, journalEntryId })
+    result.failedSamples.push({ uploadId, kind, label, date, journalEntryId, ...(refused ? { refused: true as const } : {}) })
   }
 
   // Scopes Fortnox refused for supplier-invoice files in this call: the rest
@@ -1392,13 +1409,14 @@ export async function importProviderDocuments(
     })
   }
 
-  // Copies Fortnox would not hand out (customer-invoice-copy-refusals.ts):
-  // the ones an earlier run was told about are counted without a call, the
-  // ones this call is told about are kept for the next run. Best effort both
-  // ways: without the memory every copy is simply asked, as before.
+  // Copies the provider would not hand out (customer-invoice-copy-refusals.ts,
+  // which decides what counts as such an answer): the ones an earlier run
+  // was told about are counted without a call, the ones this call is told
+  // about are kept for the next run. Best effort both ways: without the
+  // memory every copy is simply asked, as before.
   const copyRefusalScope = { companyId, userId, accountKey: migrationAccountKey }
   let knownCopyRefusals = new Map<string, CopyRefusal>()
-  if (provider === 'fortnox' && attachments.some((a) => a.customerInvoice && !a.customerInvoice.archived)) {
+  if (attachments.some((a) => a.customerInvoice && !a.customerInvoice.archived)) {
     try {
       knownCopyRefusals = await readCopyRefusals(supabase, companyId, migrationAccountKey, now())
     } catch (error) {
@@ -1423,10 +1441,10 @@ export async function importProviderDocuments(
     }
   }
   /**
-   * A failed copy: counted, and when Fortnox's answer is about this one
-   * invoice and final, remembered instead of logged. One line per call names
-   * the answers (below the sweep); an error per invoice per run said nothing
-   * new 297 times in two days.
+   * A failed copy: counted, and when the provider's answer is about this one
+   * invoice and final, remembered instead of logged, and named as refused. One
+   * line per call names the answers (below the sweep); an error per invoice
+   * per run said nothing new 297 times in two days.
    */
   const copyFailed = async (
     copy: CustomerInvoiceCopy,
@@ -1435,9 +1453,9 @@ export async function importProviderDocuments(
     uploadId: string,
     journalEntryId: string | null,
   ) => {
-    recordFailed(uploadId, 'customer_invoice', copy.documentNumber, journalEntryId)
-    copyCounts.failed++
     const refused = permanentCopyRefusal(error, now())
+    recordFailed(uploadId, 'customer_invoice', copy.documentNumber, journalEntryId, refused !== null)
+    copyCounts.failed++
     if (!refused) {
       log.error(what, error as Error, {
         uploadId,
@@ -1448,7 +1466,7 @@ export async function importProviderDocuments(
       return
     }
     copyCounts.refused++
-    newCopyRefusals.set(copy.documentNumber, refused)
+    newCopyRefusals.set(copyRefusalKey(copy), refused)
     // Kept in batches too, so a sweep that ends on a refused connection
     // still leaves most of what it learned.
     if (newCopyRefusals.size - copyRefusalsUnkept >= 50) await keepNewCopyRefusals()
@@ -1540,17 +1558,18 @@ export async function importProviderDocuments(
     if (copy.archived) {
       result.skipped++
       copyCounts.skipped++
-      if (knownCopyRefusals.has(copy.documentNumber)) settledCopies.add(copy.documentNumber)
+      if (knownCopyRefusals.has(copyRefusalKey(copy))) settledCopies.add(copyRefusalKey(copy))
       return
     }
     if (customerInvoiceCopiesRefused) return
-    // Fortnox refused this very invoice lately: counted, not asked again.
-    if (knownCopyRefusals.has(copy.documentNumber)) {
+    // The provider refused this very invoice lately: counted, not asked again.
+    if (knownCopyRefusals.has(copyRefusalKey(copy))) {
       recordFailed(
         attachment.id,
         'customer_invoice',
         copy.documentNumber,
         copy.journalEntryId && liveEntryIds.has(copy.journalEntryId) ? copy.journalEntryId : null,
+        true,
       )
       copyCounts.failed++
       copyCounts.refused++
@@ -1965,10 +1984,11 @@ export async function importProviderDocuments(
 
   await keepNewCopyRefusals()
   if (newCopyRefusals.size > 0) {
-    // Once per call, with Fortnox's own code and sentence: what is needed to
-    // know the cause. No invoice is named.
-    log.warn('fortnox would not hand out customer invoice copies: kept, not asked again for a while', {
+    // Once per call, with the provider's own code (and Fortnox's sentence):
+    // what is needed to know the cause. No invoice is named.
+    log.warn('provider would not hand out customer invoice copies: kept, not asked again for a while', {
       companyId,
+      provider,
       refused: newCopyRefusals.size,
       retryAfterDays: COPY_REFUSAL_RETRY_AFTER_MS / 86_400_000,
       causes: copyRefusalCauses(newCopyRefusals.values()),

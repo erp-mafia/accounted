@@ -2571,7 +2571,9 @@ const FAILED_UNDERLAG_ITEM = {
  * verifikat (a link when the verifikat is here) or its invoice, in the
  * source's own numbering. A count alone left a byrå unable to find the few
  * among thousands of verifikat without underlag before cancelling the old
- * system. Runs stored before the names were kept show nothing here.
+ * system. Runs stored before the names were kept show nothing here. A copy
+ * the provider will not hand out (a credited Bokio invoice) says so: asking
+ * again does not bring it, so its copy is kept from the provider.
  */
 function FailedUnderlagList({
   samples,
@@ -2590,7 +2592,8 @@ function FailedUnderlagList({
       <ul className="space-y-0.5 tabular-nums">
         {samples.map((sample) => {
           const name = t(FAILED_UNDERLAG_ITEM[sample.kind], { label: sample.label, provider })
-          const text = sample.date ? `${name}, ${formatDate(sample.date)}` : name
+          const dated = sample.date ? `${name}, ${formatDate(sample.date)}` : name
+          const text = sample.refused ? `${dated}: ${t('ext_arcim_documents_failed_item_refused', { provider })}` : dated
           return (
             <li key={sample.uploadId}>
               {sample.journalEntryId ? (
@@ -2976,7 +2979,7 @@ export function DocumentImportFollowUp({
           : null,
         // Among "Kunde inte hämtas" below: the ones a retry will not bring.
         (customerInvoicePdfs?.refused ?? 0) > 0
-          ? t('ext_arcim_documents_customer_invoice_pdfs_refused', { count: customerInvoicePdfs?.refused ?? 0 })
+          ? t('ext_arcim_documents_customer_invoice_pdfs_refused', { count: customerInvoicePdfs?.refused ?? 0, provider })
           : null,
       ].filter((part): part is string => part !== null)
       const customerSummary = customerParts.length > 0

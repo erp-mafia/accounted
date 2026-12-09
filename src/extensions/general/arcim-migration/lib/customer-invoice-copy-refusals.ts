@@ -1,69 +1,89 @@
 /**
- * Customer invoice copies Fortnox will not hand out.
+ * Customer invoice copies the provider will not hand out (Fortnox, Bokio).
  *
- * The underlag import asks Fortnox for each migrated customer invoice as PDF
- * (the preview action, import-documents.ts). For some invoices Fortnox answers
- * with a client error on that one invoice (400 Bad Request, 297 times in two
- * days for four companies in the production logs of 2026-11-12), and asking
- * again gives the same answer. Each run used to ask every such invoice again
- * and log an error for each.
+ * The underlag import asks the provider for each migrated customer invoice
+ * as PDF (import-documents.ts). For some invoices it answers with a client
+ * error on that one invoice, and asking again gives the same answer: Fortnox
+ * on its preview action (400 Bad Request, 297 times in two days for four
+ * companies in the production logs of 2026-11-12), Bokio for an invoice that
+ * is no longer in published status, such as a credited one (its company API
+ * renders an invoice's PDF only while it is published, and answers 400
+ * operation-not-allowed otherwise). Each run used to ask every such invoice
+ * again and log an error for each.
  *
- * An answer like that is now kept per invoice, with Fortnox's own code and
- * sentence as the reason, in extension_data under the company. A later run
- * counts the invoice as not fetched without a call, until the answer is
- * COPY_REFUSAL_RETRY_AFTER_MS old: then it is asked once more, so a cause
- * that was cured in Fortnox (or in our request) is picked up without anybody
- * clearing anything.
+ * An answer like that is now kept per invoice, with the provider's own code
+ * as the reason (and Fortnox's sentence; Bokio's sentence is free text, so
+ * only its code is kept, as bokioErrorCode reads it), in extension_data under
+ * the company. A later run counts the invoice as not fetched without a call,
+ * until the answer is COPY_REFUSAL_RETRY_AFTER_MS old: then it is asked once
+ * more, so a cause that was cured in the provider (or in our request) is
+ * picked up without anybody clearing anything.
  *
  * Only answers that are about the one invoice are kept. A dead token (401), a
- * refused scope or licence (fortnoxRefusal), a rate limit (429) and anything
- * a retry may cure (408, 425, 5xx, a timeout) are handled by their own paths.
+ * refused scope or licence (fortnoxRefusal; a Bokio 403 refuses the whole
+ * register), a rate limit (429) and anything a retry may cure (408, 425,
+ * 5xx, a timeout) are handled by their own paths.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { BokioApiError, bokioErrorCode } from '@/lib/providers/bokio/client'
 import { FortnoxApiError, fortnoxApiErrorCode, fortnoxErrorMessage } from '@/lib/providers/fortnox/client'
 
 const EXTENSION_ID = 'arcim-migration'
 
-/** extension_data key, per company: `{ [accountKey]: { [documentNumber]: CopyRefusal } }`. */
+/**
+ * extension_data key, per company: `{ [accountKey]: { [invoiceKey]: CopyRefusal } }`,
+ * with the invoice keyed as import-documents.ts fetches it (copyRefusalKey):
+ * Fortnox's document number, Bokio's own id.
+ */
 export const CUSTOMER_INVOICE_COPY_REFUSALS_KEY = 'customer_invoice_copy_refusals'
 
 /** A kept refusal stops the calls for this long, then the invoice is asked once more. */
 export const COPY_REFUSAL_RETRY_AFTER_MS = 7 * 24 * 60 * 60_000
 
-/** Refusals kept per Fortnox account; past it the newest are not kept (and so asked again). */
+/** Refusals kept per provider account; past it the newest are not kept (and so asked again). */
 export const MAX_KEPT_COPY_REFUSALS = 5000
 
 /** Client errors a later call may cure: never kept. */
 const RETRYABLE_CLIENT_STATUSES = new Set([401, 408, 425, 429])
 
 export interface CopyRefusal {
-  /** The HTTP status Fortnox answered with. */
+  /** The HTTP status the provider answered with. */
   status: number
-  /** Fortnox's numeric error code (ErrorInformation.code), when the body names one. */
+  /**
+   * The provider's error code, when the body names one: Fortnox's numeric
+   * ErrorInformation.code, Bokio's `code` (operation-not-allowed).
+   */
   code: string | null
-  /** Fortnox's own sentence, when the body carries one. */
+  /** Fortnox's own sentence, when the body carries one. Never Bokio's free text. */
   message: string | null
-  /** When Fortnox answered (ISO). */
+  /** When the provider answered (ISO). */
   at: string
 }
 
 type RefusalsByAccount = Record<string, Record<string, CopyRefusal>>
 
+/** What a provider answered, as a refusal keeps it; null for anything that is not a provider's answer. */
+function providerAnswer(error: unknown): Omit<CopyRefusal, 'at'> | null {
+  if (error instanceof FortnoxApiError) {
+    return { status: error.statusCode, code: fortnoxApiErrorCode(error) ?? null, message: fortnoxErrorMessage(error) }
+  }
+  if (error instanceof BokioApiError) {
+    return { status: error.statusCode, code: bokioErrorCode(error.body), message: null }
+  }
+  return null
+}
+
 /**
- * What Fortnox answered when the answer is about this one invoice and will
- * not change by asking again; null for everything else.
+ * What the provider answered when the answer is about this one invoice and
+ * will not change by asking again; null for everything else.
  */
 export function permanentCopyRefusal(error: unknown, nowMs: number): CopyRefusal | null {
-  if (!(error instanceof FortnoxApiError)) return null
-  const status = error.statusCode
+  const answer = providerAnswer(error)
+  if (!answer) return null
+  const { status } = answer
   if (status < 400 || status >= 500 || RETRYABLE_CLIENT_STATUSES.has(status)) return null
-  return {
-    status,
-    code: fortnoxApiErrorCode(error) ?? null,
-    message: fortnoxErrorMessage(error),
-    at: new Date(nowMs).toISOString(),
-  }
+  return { ...answer, at: new Date(nowMs).toISOString() }
 }
 
 function isCopyRefusal(value: unknown): value is CopyRefusal {
@@ -72,7 +92,7 @@ function isCopyRefusal(value: unknown): value is CopyRefusal {
   return typeof refusal.status === 'number' && typeof refusal.at === 'string' && Number.isFinite(Date.parse(refusal.at))
 }
 
-/** The account's kept refusals that still hold at `nowMs`, by Fortnox document number. */
+/** The account's kept refusals that still hold at `nowMs`, by invoice key. */
 export function currentCopyRefusals(value: unknown, accountKey: string, nowMs: number): Map<string, CopyRefusal> {
   const current = new Map<string, CopyRefusal>()
   const account = value && typeof value === 'object' ? (value as RefusalsByAccount)[accountKey] : undefined
