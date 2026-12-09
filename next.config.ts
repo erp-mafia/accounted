@@ -235,12 +235,6 @@ const nextConfig: NextConfig = {
         destination: '/import?mode=stripe',
         permanent: false,
       },
-      // The Inköp landing until 2026-09-09: the invoice list says more.
-      {
-        source: '/purchases',
-        destination: '/supplier-invoices',
-        permanent: false,
-      },
       // The Avstämning account list merged into Konton (2026-10-18): the bare
       // address lands on that list; ?account= still opens one account's
       // reconciliation here. The query string is forwarded (?autorun=1).
