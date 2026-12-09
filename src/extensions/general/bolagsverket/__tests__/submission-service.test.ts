@@ -33,10 +33,14 @@ vi.mock('@/lib/auth/api-keys', () => ({
     throw new Error('service client not expected in these tests')
   }),
 }))
+vi.mock('../lib/first-filing-notice', () => ({
+  noticeFirstProdFiling: vi.fn(async () => 'not_prod'),
+}))
 
 import { uploadDocument } from '@/lib/core/documents/document-service'
 import { validateIxbrlWithArelle } from '@/lib/bokslut/ixbrl/validate/arelle-client'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
+import { noticeFirstProdFiling } from '../lib/first-filing-notice'
 import { runPreflightChecks } from '@/lib/bokslut/ixbrl/validate/rules'
 import {
   applyHandelse,
@@ -613,6 +617,51 @@ describe('submitArsredovisning', () => {
     const unknownUpdate = updates.find((u) => u.payload.status === 'unknown')
     expect(unknownUpdate).toBeDefined()
     expect(unknownUpdate!.payload.error_message).toContain('inlamning exploded')
+    // Bolagsverket never confirmed it: not a filing to tell anyone about.
+    expect(noticeFirstProdFiling).not.toHaveBeenCalled()
+  })
+
+  it('offers an upload Bolagsverket confirmed to the first-filing notice even when the local status cannot be saved', async () => {
+    const { supabase } = makeRecordingSupabase([
+      { data: { org_number: '5560001111' } }, // getOrgnr
+      {
+        data: {
+          id: 'version-1',
+          status: 'signed',
+          ixbrl_data: makeInput(),
+          taxonomy_version: '2024-09-12',
+          validation_summary: eligibleValidation,
+        },
+      },
+      { data: [] },                            // no active submission
+      { data: { id: 'acc-1' } },               // avtal acceptance exists
+      { data: [{ signer_name: 'Anna Svensson', role: 'VD', signed_at: '2026-03-01T10:00:00Z', status: 'signed', signing_method: 'paper_original', evidence_reference: 'Arkiv A-1' }] },
+      { data: null },                          // no AGM recorded after the lock
+      { data: null },                          // no profile: no revisorspåteckning
+      {},                                      // local validation run
+      {},                                      // Arelle validation run
+      { data: null },                          // no exact request
+      { data: { id: 'sub-1' } },               // insert submission row
+      {},                                      // update → kontrollerad
+      {},                                      // archive link update
+      {},                                      // update → sending
+      { error: { message: 'connection reset' } }, // update → uploaded fails
+    ])
+    const recovery = makeRecordingSupabase([{}])
+    vi.mocked(createServiceClientNoCookies).mockReturnValueOnce(recovery.supabase as never)
+
+    const result = await submitArsredovisning(
+      { supabase, client: makeClientMock(), appUrl: 'https://app.test', log: makeLog() },
+      submitParams,
+    )
+
+    expect(result.outcome).toBe('state_unknown')
+    expect(recovery.updates[0]?.payload).toMatchObject({ status: 'unknown', idnummer: '49679' })
+    expect(noticeFirstProdFiling).toHaveBeenCalledTimes(1)
+    expect(noticeFirstProdFiling).toHaveBeenCalledWith(
+      expect.objectContaining({ submissionId: 'sub-1', idnummer: '49679' }),
+      expect.anything(),
+    )
   })
 
   it('blocks filing when the exact uploaded bytes cannot be archived first', async () => {
@@ -707,6 +756,18 @@ describe('submitArsredovisning', () => {
     expect(result.outcome).toBe('uploaded')
     expect(updates.some((update) => update.payload.status === 'draft')).toBe(true)
     expect(updates.some((update) => update.payload.status === 'uploaded')).toBe(true)
+    // A confirmed upload is offered to the first-filing notice, which decides itself.
+    expect(noticeFirstProdFiling).toHaveBeenCalledTimes(1)
+    expect(noticeFirstProdFiling).toHaveBeenCalledWith(
+      expect.objectContaining({
+        environment: 'test',
+        submissionId: 'sub-1',
+        companyId: submitParams.companyId,
+        handlingTyp: 'arsredovisning_komplett',
+        idnummer: '49679',
+      }),
+      expect.anything(),
+    )
     expect(validateIxbrlWithArelle).toHaveBeenCalledWith(
       expect.stringContaining('checksum:ksum'),
     )

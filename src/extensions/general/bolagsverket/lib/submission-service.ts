@@ -33,6 +33,7 @@ import {
 import { ACTIVE_SUBMISSION_STATUSES, ARSREDOVISNING_HANDLING_TYPES } from '@/lib/bokslut/arsredovisning/bolagsverket-submissions'
 import { BolagsverketClient } from './client'
 import type { ExtensionLogger } from '@/lib/extensions/types'
+import { noticeFirstProdFiling } from './first-filing-notice'
 import type {
   ArsredovisningSubmission,
   HandelseMeddelande,
@@ -976,6 +977,8 @@ async function uploadHandling(deps: ServiceDeps, args: UploadHandlingArgs): Prom
           dbError: recoveryError.message,
         })
       }
+      // Bolagsverket has the document, whatever the local status says.
+      await offerFirstFilingNotice(deps, args, submissionId, svar.handlingsinfo.idnummer)
       return {
         outcome: 'state_unknown',
         submissionId,
@@ -1007,6 +1010,8 @@ async function uploadHandling(deps: ServiceDeps, args: UploadHandlingArgs): Prom
     throw err // preserved for the route's error mapping (5xx / upstream status)
   }
 
+  await offerFirstFilingNotice(deps, args, submissionId, svar.handlingsinfo.idnummer)
+
   return {
     outcome: 'uploaded',
     submissionId,
@@ -1016,6 +1021,28 @@ async function uploadHandling(deps: ServiceDeps, args: UploadHandlingArgs): Prom
     url: svar.url,
     utfall,
   }
+}
+
+/**
+ * Bolagsverket confirmed the upload: the first one in production is told to
+ * the team, so the team can tell Bolagsverket (never throws).
+ */
+async function offerFirstFilingNotice(
+  deps: ServiceDeps,
+  args: UploadHandlingArgs,
+  submissionId: string,
+  idnummer: string,
+): Promise<void> {
+  await noticeFirstProdFiling(
+    {
+      environment: deps.client.environment,
+      submissionId,
+      companyId: args.companyId,
+      handlingTyp: args.handlingTyp,
+      idnummer,
+    },
+    deps.log,
+  )
 }
 
 /** Event + händelseprenumeration after a confirmed upload. */
