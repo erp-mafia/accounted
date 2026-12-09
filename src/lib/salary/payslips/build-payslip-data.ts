@@ -18,7 +18,7 @@
  */
 import { effectiveRow, type EffectiveFiguresInput } from '@/lib/salary/effective-figures'
 import type { PayslipData, PayslipLineItem } from '@/lib/salary/pdf/payslip-template'
-import { hasCustomDeviationWindow, runDeviationWindow } from '@/lib/salary/deviation-period'
+import { hasCustomDeviationWindow, isEmptyDeviationWindow, runDeviationWindow } from '@/lib/salary/deviation-period'
 import { decryptPersonnummer, maskPersonnummer } from '@/lib/salary/personnummer'
 import { VAXA_STOD_REFUND_STEP_LABEL } from '@/lib/salary/vaxa-stod'
 import { comparePayslipLines, isTextRow } from '@/lib/salary/text-rows'
@@ -277,7 +277,9 @@ export function buildPayslipData(params: {
     // salary: the employee otherwise cannot tell why August's sick day sits
     // on the September payslip.
     deviationPeriodLabel: hasCustomDeviationWindow(run)
-      ? `${runDeviationWindow(run).start} - ${runDeviationWindow(run).end}`
+      ? isEmptyDeviationWindow(runDeviationWindow(run))
+        ? 'Inga avvikelser'
+        : `${runDeviationWindow(run).start} - ${runDeviationWindow(run).end}`
       : null,
     lineItems,
     grossSalary: effective.gross_salary,

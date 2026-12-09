@@ -14556,6 +14556,7 @@
     "payment_date_edit_aria": "Ändra utbetalningsdag",
     "agi_period_note": "AGI redovisas för {period} (utbetalningsmånaden)",
     "deviation_period_note": "Avvikelser {start} till {end}",
+    "deviation_period_none_note": "Inga avvikelser i den här körningen (nästa körning läser denna månads)",
     "toast_payment_date_updated": "Utbetalningsdag uppdaterad",
     "toast_payment_date_updated_hint": "Klicka Beräkna om så att skatt och avgifter följer den nya utbetalningsdagen.",
     "header_employees": "{count, plural, one {# anställd} other {# anställda}}",

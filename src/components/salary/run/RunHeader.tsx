@@ -40,7 +40,7 @@ import {
   TrashIcon,
 } from '@/components/icons'
 import { formatDate } from '@/lib/utils'
-import { hasCustomDeviationWindow, runDeviationWindow } from '@/lib/salary/deviation-period'
+import { hasCustomDeviationWindow, isEmptyDeviationWindow, runDeviationWindow } from '@/lib/salary/deviation-period'
 import { useEmailSending } from '@/contexts/CompanyContext'
 import { periodLabelOf, type RunDetail } from './types'
 import { salaryRunStatusDisplay } from '@/lib/salary/run-status-display'
@@ -247,10 +247,12 @@ export function RunHeader({
   if (deviationWindow) {
     metaParts.push(
       <span key="deviation-period" className="tabular-nums">
-        {t('deviation_period_note', {
-          start: formatDate(deviationWindow.start),
-          end: formatDate(deviationWindow.end),
-        })}
+        {isEmptyDeviationWindow(deviationWindow)
+          ? t('deviation_period_none_note')
+          : t('deviation_period_note', {
+              start: formatDate(deviationWindow.start),
+              end: formatDate(deviationWindow.end),
+            })}
       </span>,
     )
   }

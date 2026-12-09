@@ -102,6 +102,19 @@ describe('salary_runs deviation window', () => {
     await expect(
       insertRun({ userId, companyId, month: 9, start: '2026-08-31', end: '2026-08-01' }),
     ).rejects.toMatchObject({ code: '23514' })
+    await expect(
+      insertRun({ userId, companyId, month: 12, start: '2026-12-02', end: '2026-11-30' }),
+    ).rejects.toMatchObject({ code: '23514' })
+  })
+
+  it('accepts an empty window, start the day after end: the first run after a switch to previous_month', async () => {
+    const { userId, companyId } = await seed()
+    await expect(
+      insertRun({ userId, companyId, month: 11, start: '2026-11-01', end: '2026-11-30' }),
+    ).resolves.toBeDefined()
+    await expect(
+      insertRun({ userId, companyId, month: 12, start: '2026-12-01', end: '2026-11-30' }),
+    ).resolves.toBeDefined()
   })
 
   it('caps the window at two months (62 days inclusive), same as the application', async () => {

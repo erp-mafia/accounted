@@ -342,7 +342,7 @@ describe('POST /api/v1/companies/:companyId/salary-runs', () => {
     const res = await createSalaryRun(
       makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/salary-runs`, {
         method: 'POST',
-        body: JSON.stringify(validBody),
+        body: JSON.stringify({ ...validBody, deviation_period_start: '2026-04-01', deviation_period_end: '2026-04-30' }),
       }),
       companyParams(COMPANY_ID),
     )

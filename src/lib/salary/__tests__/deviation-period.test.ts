@@ -4,6 +4,7 @@ import {
   assertNoDeviationOverlap,
   defaultDeviationWindow,
   hasCustomDeviationWindow,
+  isEmptyDeviationWindow,
   monthWindow,
   previousMonth,
   resolveDeviationWindowForNewRun,
@@ -98,8 +99,15 @@ describe('validateExplicitWindow', () => {
     })
   })
 
+  it('accepts an empty window: start the day after end', () => {
+    expect(validateExplicitWindow('2026-12-01', '2026-11-30')).toEqual({ start: '2026-12-01', end: '2026-11-30' })
+    expect(isEmptyDeviationWindow({ start: '2026-12-01', end: '2026-11-30' })).toBe(true)
+    expect(isEmptyDeviationWindow({ start: '2026-11-30', end: '2026-11-30' })).toBe(false)
+  })
+
   it.each([
     ['one bound only', '2026-08-01', undefined],
+    ['inverted by two days', '2026-12-02', '2026-11-30'],
     ['non-ISO', '01/08/2026', '2026-08-31'],
     ['inverted', '2026-08-31', '2026-08-01'],
     ['over two months', '2026-06-01', '2026-08-31'],
@@ -219,13 +227,13 @@ describe('resolveDeviationWindowForNewRun: no days between two runs', () => {
     })
   })
 
-  it('a window that would overlap the month before is left to the overlap guard', async () => {
+  it('a window the month before already read part of starts after it', async () => {
     const db = mockDb({
       company_settings: { data: { salary_deviation_period: 'previous_month' } },
-      salary_runs: { data: [{ ...octoberReadSeptember, deviation_period_start: '2026-10-01', deviation_period_end: '2026-10-31' }] },
+      salary_runs: { data: [{ ...octoberReadSeptember, deviation_period_start: '2026-09-01', deviation_period_end: '2026-10-15' }] },
     })
     expect((await resolveDeviationWindowForNewRun(db, 'c1', { periodYear: 2026, periodMonth: 11 })).window).toEqual({
-      start: '2026-10-01',
+      start: '2026-10-16',
       end: '2026-10-31',
     })
   })
@@ -305,6 +313,94 @@ describe('resolveDeviationWindowForNewRun: no days between two runs', () => {
     await expect(resolveDeviationWindowForNewRun(db, 'c1', { periodYear: 2026, periodMonth: 11 })).rejects.toThrow(
       /Failed to load the previous salary run/,
     )
+  })
+})
+
+/**
+ * A salary_runs mock that applies the .eq/.neq filters, so the previous-run
+ * read and the overlap read see the rows a real query would.
+ */
+function runsDb(setting: string, runs: Array<Record<string, unknown>>) {
+  const runsChain = () => {
+    const filters: Array<(row: Record<string, unknown>) => boolean> = []
+    const c: Record<string, unknown> = {}
+    c.select = () => c
+    c.eq = (column: string, value: unknown) => {
+      filters.push((row) => column === 'company_id' || row[column] === value)
+      return c
+    }
+    c.neq = (column: string, value: unknown) => {
+      filters.push((row) => row[column] !== value)
+      return c
+    }
+    c.then = (resolve: (v: unknown) => unknown, reject?: (e: unknown) => unknown) =>
+      Promise.resolve({ data: runs.filter((row) => filters.every((f) => f(row))), error: null }).then(resolve, reject)
+    return c
+  }
+  return {
+    from: (table: string) =>
+      table === 'salary_runs' ? runsChain() : chain({ data: { salary_deviation_period: setting } }),
+  } as unknown as SupabaseClient
+}
+
+describe('the first run after a switch from same_month to previous_month', () => {
+  // November ran under same_month and read November. Then the company
+  // switched. Every November day is read; December's days belong to
+  // January's run under previous_month. December's run has no day left.
+  const novemberReadNovember = {
+    id: 'run-nov',
+    status: 'paid',
+    period_year: 2026,
+    period_month: 11,
+    deviation_period_start: '2026-11-01',
+    deviation_period_end: '2026-11-30',
+  }
+
+  it('reads no deviations: an empty window that starts the day after November\'s ended', async () => {
+    const db = runsDb('previous_month', [novemberReadNovember])
+    const resolved = await resolveDeviationWindowForNewRun(db, 'c1', { periodYear: 2026, periodMonth: 12 })
+    expect(resolved.window).toEqual({ start: '2026-12-01', end: '2026-11-30' })
+    expect(isEmptyDeviationWindow(resolved.window)).toBe(true)
+    await expect(assertNoDeviationOverlap(db, 'c1', resolved.window)).resolves.toBeUndefined()
+  })
+
+  it('then January reads all of December, and no day is read twice or never', async () => {
+    const december = {
+      id: 'run-dec',
+      status: 'draft',
+      period_year: 2026,
+      period_month: 12,
+      deviation_period_start: '2026-12-01',
+      deviation_period_end: '2026-11-30',
+    }
+    const db = runsDb('previous_month', [novemberReadNovember, december])
+    const january = await resolveDeviationWindowForNewRun(db, 'c1', { periodYear: 2027, periodMonth: 1 })
+    expect(january.window).toEqual({ start: '2026-12-01', end: '2026-12-31' })
+    await expect(assertNoDeviationOverlap(db, 'c1', january.window)).resolves.toBeUndefined()
+  })
+
+  it('after an explicit December window, January starts the day after it', async () => {
+    const december = {
+      id: 'run-dec',
+      status: 'paid',
+      period_year: 2026,
+      period_month: 12,
+      deviation_period_start: '2026-12-01',
+      deviation_period_end: '2026-12-01',
+    }
+    const db = runsDb('previous_month', [novemberReadNovember, december])
+    const january = await resolveDeviationWindowForNewRun(db, 'c1', { periodYear: 2027, periodMonth: 1 })
+    expect(january.window).toEqual({ start: '2026-12-02', end: '2026-12-31' })
+    await expect(assertNoDeviationOverlap(db, 'c1', january.window)).resolves.toBeUndefined()
+  })
+
+  it('an empty window overlaps nothing, not even a window across its edge', async () => {
+    const db = runsDb('previous_month', [
+      { ...novemberReadNovember, deviation_period_start: '2026-11-16', deviation_period_end: '2026-12-15' },
+    ])
+    await expect(
+      assertNoDeviationOverlap(db, 'c1', { start: '2026-12-01', end: '2026-11-30' }),
+    ).resolves.toBeUndefined()
   })
 })
 

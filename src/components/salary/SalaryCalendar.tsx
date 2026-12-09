@@ -165,6 +165,8 @@ export function SalaryCalendar({
   const isHourly = salaryType === 'hourly'
   const periodStartDate = useMemo(() => parseISO(periodStart), [periodStart])
   const periodEndDate = useMemo(() => parseISO(periodEnd), [periodEnd])
+  // An empty window (start the day after end) reads no day: nothing to fill.
+  const windowEmpty = periodStart > periodEnd
   const scheduledDayHours = defaultDayHours(hoursPerWeek, workdaysPerWeek)
 
   // Initialised once per mount: the month the user navigates to afterwards
@@ -313,7 +315,7 @@ export function SalaryCalendar({
   }
 
   const handleFillWeekdays = () => {
-    if (readOnly || !canEnterWorked) return
+    if (readOnly || !canEnterWorked || windowEmpty) return
     const weekdays = eachDayOfInterval({ start: periodStartDate, end: periodEndDate })
       .filter(d => {
         const dow = d.getDay()
@@ -394,7 +396,7 @@ export function SalaryCalendar({
           </Button>
           {loading && <SpinnerIcon className="h-4 w-4 animate-spin text-muted-foreground" />}
         </div>
-        {canEnterWorked && !readOnly && (
+        {canEnterWorked && !readOnly && !windowEmpty && (
           <Button
             variant="outline"
             onClick={handleFillWeekdays}

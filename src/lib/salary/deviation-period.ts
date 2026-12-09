@@ -18,6 +18,13 @@ import { addDaysIso } from '@/lib/dates/iso'
  * columns, never the setting, so flipping the setting later cannot move an
  * already-calculated run. NULL columns mean "the pay month itself", which is
  * exactly what every run created before the columns existed meant.
+ *
+ * A window can be empty: start the day after end (isEmptyDeviationWindow).
+ * That is the first run after a switch from same_month to previous_month,
+ * which has no day left to read (startAfterPreviousRun). It pays the fixed
+ * salary and reads no absence or worked days; every date filter
+ * (date >= start AND date <= end) matches nothing, and the late days carried
+ * to the run still reach it.
  */
 
 export const SALARY_DEVIATION_PERIOD_SETTINGS = ['same_month', 'previous_month'] as const
@@ -26,8 +33,13 @@ export type SalaryDeviationPeriodSetting = (typeof SALARY_DEVIATION_PERIOD_SETTI
 export interface DateWindow {
   /** ISO date, inclusive. */
   start: string
-  /** ISO date, inclusive. */
+  /** ISO date, inclusive. The day before start for an empty window. */
   end: string
+}
+
+/** A window that reads no day: start is the day after end. */
+export function isEmptyDeviationWindow(window: DateWindow): boolean {
+  return window.start > window.end
 }
 
 /** Longest explicit window accepted: two months. Anything longer is a typo. */
@@ -115,7 +127,8 @@ function daysInclusive(start: string, end: string): number {
 
 /**
  * Validate an explicit window from an API caller. Both bounds, ISO dates,
- * not inverted, at most two months long.
+ * at most two months long, and not inverted, except the empty window (start
+ * the day after end), which a staged run carries from the resolver.
  */
 export function validateExplicitWindow(start: unknown, end: unknown): DateWindow {
   const invalid = (reason: string) =>
@@ -142,8 +155,8 @@ export function validateExplicitWindow(start: unknown, end: unknown): DateWindow
   ) {
     throw invalid('dates must be real calendar dates')
   }
-  if (startMs > endMs) {
-    throw invalid('deviation_period_start must not be after deviation_period_end')
+  if (startMs > endMs && start !== addDaysIso(end, 1)) {
+    throw invalid('deviation_period_start must not be after deviation_period_end, except the day after it (no deviations)')
   }
   if (daysInclusive(start, end) > DEVIATION_WINDOW_MAX_DAYS) {
     throw invalid(`the window must not exceed ${DEVIATION_WINDOW_MAX_DAYS} days`)
@@ -204,15 +217,26 @@ export async function resolveDeviationWindowForNewRun(
 
 /**
  * The setting's window, started the day after the window of the run of the
- * month before when that one ended earlier. Otherwise the days between are
- * read by no run: after a switch from previous_month to same_month, October's
- * run read September and November's would read November, so October's
- * absence, sick days, VAB and worked hours would be deducted, paid and
- * reported nowhere. Read by November, they are deducted or paid there and
- * their frånvarouppgifter go in November's AGI, the period whose pay they
- * affect (Skatteverket, Teknisk beskrivning 1.1.18.2, 5.6 and 8.4). Only the
- * run of the month before counts: a month without a run paid nobody. A window
- * that would pass DEVIATION_WINDOW_MAX_DAYS stays as the setting says.
+ * month before ended, so every day is read by exactly one run.
+ *
+ * When that run ended earlier, the days between are read by no run otherwise:
+ * after a switch from previous_month to same_month, October's run read
+ * September and November's would read November, so October's absence, sick
+ * days, VAB and worked hours would be deducted, paid and reported nowhere.
+ * Read by November, they are deducted or paid there and their
+ * frånvarouppgifter go in November's AGI, the period whose pay they affect
+ * (Skatteverket, Teknisk beskrivning 1.1.18.2, 5.6 and 8.4).
+ *
+ * When that run ended later, it already read the start of this window: after
+ * a switch from same_month to previous_month, November's run read November
+ * and December's would read November again. December starts after it, which
+ * leaves it empty: it pays the fixed salary and reads no deviations, and
+ * January reads December. Each day is still deducted, paid and reported
+ * once, in the run that read it.
+ *
+ * Only the run of the month before counts: a month without a run paid nobody.
+ * A window that would pass DEVIATION_WINDOW_MAX_DAYS stays as the setting
+ * says.
  */
 async function startAfterPreviousRun(
   supabase: SupabaseClient,
@@ -235,11 +259,14 @@ async function startAfterPreviousRun(
   // An original and its corrections share one window; the latest end is the edge.
   const previousEnd = rows.map((row) => runDeviationWindow(row).end).reduce((a, b) => (b > a ? b : a))
   const start = addDaysIso(previousEnd, 1)
-  if (start >= window.start || daysInclusive(start, window.end) > DEVIATION_WINDOW_MAX_DAYS) return window
+  if (start === window.start) return window
+  if (start > window.end) return { start, end: previousEnd }
+  if (daysInclusive(start, window.end) > DEVIATION_WINDOW_MAX_DAYS) return window
   return { start, end: window.end }
 }
 
 function windowsOverlap(a: DateWindow, b: DateWindow): boolean {
+  if (isEmptyDeviationWindow(a) || isEmptyDeviationWindow(b)) return false
   return a.start <= b.end && b.start <= a.end
 }
 
@@ -251,10 +278,11 @@ function windowsOverlap(a: DateWindow, b: DateWindow): boolean {
  * and must keep blocking a third, unrelated run. (Correction runs are created
  * by the correct route, which inherits the window and never calls this.)
  *
- * The typical trigger is a mid-stream switch of the company setting: the
- * August run already read August, so a September run under 'previous_month'
- * would read August again. The error names the conflicting run so the
- * caller can pass an explicit non-overlapping window instead.
+ * A switch of the company setting does not trip it on its own: the resolver
+ * starts a window after the previous month's run (startAfterPreviousRun).
+ * What remains is an explicit window, or a run of an earlier month than the
+ * one before. The error names the conflicting run so the caller can pass a
+ * non-overlapping window instead. An empty window overlaps nothing.
  *
  * `samePeriod`: an extra run of that period (several runs in one month,
  * extra-runs.ts) may share the window of the period's other runs. Their
