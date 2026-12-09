@@ -363,3 +363,73 @@ describe('delete_last_voucher undoing a correction of a correction of a registra
     expect(pointers).toEqual([null, correctionId, null, registrationId])
   })
 })
+
+describe("delete_last_voucher and another company's invoice that the chain's root names", () => {
+  /**
+   * A1 registration of the company whose source_id names another company's
+   * invoice, A2 storno of A1, A3 correction of A1. The release, the refusal
+   * and the hand-back each read only the caller's company.
+   */
+  async function chainRootingInOtherCompany() {
+    const other = await seedCashCompany('accrual')
+    const otherInvoiceId = await insertSupplierInvoice(other)
+    const company = await seedCashCompany('accrual')
+    const registrationId = await insertPostedJournalEntry({
+      userId: company.userId,
+      companyId: company.companyId,
+      fiscalPeriodId: company.fiscalPeriodId,
+      voucherNumber: 1,
+      sourceType: 'supplier_invoice_registered',
+      sourceId: otherInvoiceId,
+      lines: REGISTRATION_LINES,
+    })
+    const stornoId = await stornoOf(company, registrationId, 2)
+    const correctionId = await correctionOf(company, registrationId, 3)
+    return { other, otherInvoiceId, company, registrationId, stornoId, correctionId }
+  }
+
+  it('hands nothing back to it when a storno of a correction is deleted', async () => {
+    const { otherInvoiceId, company, correctionId } = await chainRootingInOtherCompany()
+    const secondStornoId = await stornoOf(company, correctionId, 4)
+
+    const result = await withUserContext(company.userId, async (c) => {
+      await deleteLast(c, company.companyId, secondStornoId)
+      await c.query('RESET ROLE')
+      return {
+        other: await registrationPointer(otherInvoiceId, c),
+        correction: await entryStatus(correctionId, c),
+        reanchored: (await registerEffects(secondStornoId, c))?.reanchored_supplier_invoice_id ?? null,
+      }
+    })
+
+    expect(result).toEqual({ other: null, correction: 'posted', reanchored: null })
+  })
+
+  it('is not refused by it while it is booked on a registration of its own', async () => {
+    const { other, otherInvoiceId, company, registrationId, stornoId, correctionId } =
+      await chainRootingInOtherCompany()
+    const otherRegistrationId = await insertPostedJournalEntry({
+      userId: other.userId,
+      companyId: other.companyId,
+      fiscalPeriodId: other.fiscalPeriodId,
+      voucherNumber: 1,
+      sourceType: 'supplier_invoice_registered',
+      sourceId: otherInvoiceId,
+      lines: REGISTRATION_LINES,
+    })
+    await setRegistrationPointer(otherInvoiceId, otherRegistrationId)
+
+    const result = await withUserContext(company.userId, async (c) => {
+      await deleteLast(c, company.companyId, correctionId)
+      await deleteLast(c, company.companyId, stornoId)
+      await c.query('RESET ROLE')
+      return {
+        other: await registrationPointer(otherInvoiceId, c),
+        registration: await entryStatus(registrationId, c),
+        released: (await registerEffects(correctionId, c))?.released_supplier_invoice_ids ?? null,
+      }
+    })
+
+    expect(result).toEqual({ other: otherRegistrationId, registration: 'posted', released: null })
+  })
+})
