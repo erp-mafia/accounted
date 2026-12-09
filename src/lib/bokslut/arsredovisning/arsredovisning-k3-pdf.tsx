@@ -360,7 +360,8 @@ export function ArsredovisningK3PDF({
         {data.equity_specification?.placement === 'management_report' && (
           <>
             <Text style={styles.sectionTitle}>Förändring av eget kapital (kr)</Text>
-            <EquitySpecificationTable year={data.equity_specification.current} />
+            <EquitySpecificationTable year={data.equity_specification.current} framework={data.equity_specification.row_labels} />
+            {data.equity_specification.comment && <Text style={styles.paragraph}>{data.equity_specification.comment}</Text>}
           </>
         )}
 
@@ -604,12 +605,15 @@ export function ArsredovisningK3PDF({
             <EquitySpecificationTable
               year={data.equity_specification.previous}
               caption={data.equity_specification.previous.name}
+              framework={data.equity_specification.row_labels}
             />
           )}
           <EquitySpecificationTable
             year={data.equity_specification.current}
             caption={data.equity_specification.current.name}
+            framework={data.equity_specification.row_labels}
           />
+          {data.equity_specification.comment && <Text style={styles.paragraph}>{data.equity_specification.comment}</Text>}
         </Page>
       )}
 

@@ -68,7 +68,7 @@ import {
 import { k2EquityPosts, loadEquityEntries, loadEquitySpecification } from './equity-specification'
 import { K3_SPLITS, k3BrPostForAccount, k3EquityPosts, toK3Presentation } from './k3-presentation'
 import { inYearOpeningWarnings, moveInYearOpenings, type InYearOpeningOutcome } from './in-year-opening'
-import { USER_CLASSIFIABLE_KINDS, type EquityMovementKind } from './equity-kinds'
+import { EQUITY_REQUIREMENT_ID, USER_CLASSIFIABLE_KINDS, type EquityMovementKind } from './equity-kinds'
 import {
   collectDisclosureFacts,
   DISCLOSURE_REQUIREMENTS,
@@ -459,10 +459,13 @@ export async function buildArsredovisningReport(
     currentYearDerived: Boolean(mapping.currentYearDerived),
     overrides: equityMovementOverridesFrom(narrative?.equity_movement_overrides),
     placement: k3Presentation && narrative?.equity_statement_separate ? 'separate_statement' : 'management_report',
-    // A K2 report names the rows as the K2 taxonomy does, as its iXBRL
-    // document must (build-input.ts); the report says so itself, so a
+    // A report names the rows as its regelverk's taxonomy does, as its iXBRL
+    // document must (build-input.ts), and a K3 report shows the rows K3's
+    // eget kapital matrix has of its own; the report says so itself, so a
     // version locked before those labels keeps the ones it was signed with.
-    rowLabels: accountingFramework === 'k2' ? 'k2' : undefined,
+    rowLabels: accountingFramework,
+    // K3: the user's comment on the changes, the text of the requirement's answer.
+    comment: accountingFramework === 'k3' ? k3DisclosureAnswers(narrative)[EQUITY_REQUIREMENT_ID]?.text : null,
   })
   const memberDisclosures = isForening ? memberDisclosuresFrom(narrative) : null
   const proposedDividend = narrative?.proposed_dividend ?? 0

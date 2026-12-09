@@ -11,7 +11,7 @@ import { XMLValidator } from 'fast-xml-parser'
 import { generateIxbrlDocument } from '../document/generate'
 import { generateK2IxbrlDocument } from '../document/k2-document'
 import { generateK3IxbrlDocument } from '../document/k3-document'
-import { k3CashFlowFromStatement, k3EquityFromClosingBalances } from '../k3-adapters'
+import { k3CashFlowFromStatement, k3EquityFromClosingBalances, k3EquityFromSpecification } from '../k3-adapters'
 import { getRegistry } from '../taxonomy/registry'
 import { K3_EQUITY_PREVIOUS_YEAR, makeInput, makeK3Input } from './fixtures'
 
@@ -143,6 +143,59 @@ describe('generateK3IxbrlDocument', () => {
       expect(separate).toContain('<xbrli:context id="balans2">')
       expect(separate).toMatch(/<xbrli:context id="balans2">[\s\S]*?<xbrli:instant>2023-12-31<\/xbrli:instant>/)
       expect(facts(separate, 'EgetKapital').balans2).toBe('85000')
+    })
+
+    it('names the rows as K3\'s matrix does, tags its own rows and prints the user\'s comment under the table (exempel 1)', () => {
+      const input = makeK3Input()
+      input.br = { ...input.br, FondUtvecklingsutgifter: { current: 30_000, previous: 0 }, BalanseratResultat: { current: 70_000, previous: 60_000 } }
+      const COMMENT = 'Fonden för utvecklingsutgifter avser bolagets eget utvecklingsarbete.'
+      input.k3!.equity = k3EquityFromSpecification(
+        {
+          kinds: ['resultatdisposition', 'aktivering_utvecklingsutgifter', 'arets_resultat'],
+          row_labels: 'k3',
+          comment: COMMENT,
+          current: {
+            posts: [
+              { concept: 'Aktiekapital', label: 'Aktiekapital', bound: true, opening: 25_000, closing: 25_000, movements: {} },
+              { concept: 'FondUtvecklingsutgifter', label: 'Fond för utvecklingsutgifter', bound: true, opening: 0, closing: 30_000, movements: { aktivering_utvecklingsutgifter: 30_000 } },
+              { concept: 'BalanseratResultat', label: 'Balanserat resultat', bound: false, opening: 60_000, closing: 70_000, movements: { resultatdisposition: 40_000, aktivering_utvecklingsutgifter: -30_000 } },
+              { concept: 'AretsResultatEgetKapital', label: 'Årets resultat', bound: false, opening: 40_000, closing: 120_000, movements: { resultatdisposition: -40_000, arets_resultat: 120_000 } },
+            ],
+          },
+        },
+        input.br,
+      )
+      const { xhtml: k3Rows, warnings: k3Warnings } = generateK3IxbrlDocument(input)
+      expect(XMLValidator.validate(k3Rows)).toBe(true)
+      expect(k3Warnings.filter((w) => w.startsWith('Förändringar i eget kapital'))).toEqual([])
+      for (const label of ['Ingående balans', 'Balanseras i ny räkning', 'Aktivering av utvecklingsutgifter', 'Utgående balans']) {
+        expect(k3Rows).toContain(`<th>${label}</th>`)
+      }
+      expect(k3Rows).not.toContain('Belopp vid årets ingång')
+      expect(facts(k3Rows, 'ForandringEgetKapitalFondUtvecklingsutgifterAktiveringUtvecklingsutgifter')).toEqual({ period0: '30000' })
+      expect(facts(k3Rows, 'ForandringEgetKapitalBalanseratResultatAktiveringUtvecklingsutgifter')).toEqual({ period0: '30000' })
+      expect(facts(k3Rows, 'ForandringEgetKapitalTotaltAktiveringUtvecklingsutgifter')).toEqual({ period0: '0' })
+      const tagged = `<ix:nonNumeric contextRef="period0" name="se-gen-base:ForandringEgetKapitalKommentar"><p>${COMMENT}</p></ix:nonNumeric>`
+      expect(k3Rows.split(tagged)).toHaveLength(2)
+      const table = k3Rows.indexOf('<h3>Förändringar i eget kapital</h3>')
+      expect(k3Rows.indexOf(tagged)).toBeGreaterThan(k3Rows.indexOf('</table>', table))
+      expect(k3Rows.indexOf(tagged)).toBeLessThan(k3Rows.indexOf('<h3>Resultatdisposition</h3>'))
+
+      // As a statement of its own: under the year's table, the last one.
+      input.k3!.equity = { ...input.k3!.equity, placement: 'separate_statement', previous: K3_EQUITY_PREVIOUS_YEAR.posts }
+      const separate = generateK3IxbrlDocument(input).xhtml
+      expect(XMLValidator.validate(separate)).toBe(true)
+      expect(separate.split(tagged)).toHaveLength(2)
+      const statement = separate.indexOf('<h2>Förändring av eget kapital (kr)</h2>')
+      const lastTable = separate.indexOf('</table>', separate.indexOf('<h3>2025-01-01', statement))
+      expect(lastTable).toBeGreaterThan(statement)
+      expect(separate.indexOf(tagged)).toBeGreaterThan(lastTable)
+      expect(separate.indexOf(tagged)).toBeLessThan(separate.indexOf('<h2>Noter</h2>'))
+
+      // No comment, no fact.
+      const { comment: _omitted, ...withoutComment } = input.k3!.equity
+      input.k3!.equity = withoutComment
+      expect(generateK3IxbrlDocument(input).xhtml).not.toContain('ForandringEgetKapitalKommentar')
     })
 
     it('shows the fallback built from closing balances the same way', () => {

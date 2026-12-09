@@ -1,6 +1,6 @@
 export default {
   rule: 'equity-movement-row-label',
-  says: 'The row label of a kind of movement in the specification of changes in equity comes from equityMovementLabel, which knows what the year\'s regelverk calls the row: the K2 taxonomy\'s own rubrik for a K2 year.',
+  says: 'The row label of a kind of movement in the specification of changes in equity comes from equityMovementLabel, which knows what the year\'s regelverk calls the row: the K2 taxonomy\'s own rubrik for a K2 year, the K3 eget kapital matrix\'s for a K3 year.',
   home: 'src/lib/bokslut/arsredovisning/equity-kinds.ts: equityMovementLabel',
   why: 'The iXBRL adapter kept a table of the labels of its own, without the two insats kinds (their rows printed the kind\'s key), and a second table would not have followed the PDF when a K2 year got the K2 taxonomy\'s rubriker.',
   match: [

@@ -529,3 +529,84 @@ export function statementHead(title: string, current: string, previous: string):
       el('th', { class: 'num' }, previous ? escapeText(previous) : ''),
   )
 }
+
+// ---- sums -----------------------------------------------------------------------
+
+/** One row a sum adds: a post, or a sum printed above it (its figure is the reported total). */
+export interface StatementSumRow {
+  concept: string
+  /** A sum's row: the total it prints. Absent for a post. */
+  total?: TotalKey
+  /** +1 when the row has the sum's balance (debit or credit), -1 when it has the other. */
+  weight: 1 | -1
+}
+
+export interface StatementSum {
+  label: string
+  concept: string
+  total: TotalKey
+  rows: StatementSumRow[]
+}
+
+/**
+ * What each sum of a row list adds up, read off the list itself: a
+ * subtotal sums the rows of the heading it closes (the posts and the sums
+ * printed under it), or, with no heading open, the sums above it since the
+ * last one (Rörelseresultat sums the rörelseintäkter and rörelsekostnader);
+ * the closing total sums whatever is still open. A row adds with the sign
+ * its balance gives it against the sum's, as K2's calculation linkbase
+ * weighs the same rows (a debit cost under a credit result subtracts).
+ * The K3 forms have no calculation linkbase (Guide K3-taxonomier 2.1.3),
+ * so this is what K3's sums are checked against (validate/k3-rules.ts).
+ * Throws on a list shaped otherwise, or a row whose balance is unknown.
+ */
+export function statementSums(
+  rows: readonly StatementNode[],
+  balanceOf: (concept: string) => 'debit' | 'credit' | null,
+): StatementSum[] {
+  type Scope = { level: 'root' | HeadingNode['level']; rows: Array<Omit<StatementSumRow, 'weight'>> }
+  type Leaf = Exclude<StatementNode, { kind: 'group' }>
+  const flat = (nodes: readonly StatementNode[]): Leaf[] =>
+    nodes.flatMap((node) => (node.kind === 'group' ? flat(node.children) : [node]))
+  const balance = (concept: string): 'debit' | 'credit' => {
+    const value = balanceOf(concept)
+    if (!value) throw new Error(`statementSums: ${concept} has no debit or credit balance`)
+    return value
+  }
+  const stack: Scope[] = [{ level: 'root', rows: [] }]
+  const sums: StatementSum[] = []
+  for (const node of flat(rows)) {
+    const top = stack[stack.length - 1]
+    if (node.kind === 'heading') {
+      const opensIn = node.level === 'section' ? 'root' : 'section'
+      if (top.level !== opensIn) throw new Error(`statementSums: "${node.label}" opens inside an open ${top.level}`)
+      stack.push({ level: node.level, rows: [] })
+      continue
+    }
+    if (node.kind === 'post') {
+      top.rows.push({ concept: node.concept })
+      continue
+    }
+    let added: Scope['rows']
+    if (node.rowClass === 'total') {
+      added = stack.flatMap((scope) => scope.rows)
+      stack.splice(0, stack.length, { level: 'root', rows: [] })
+    } else if (top.level === 'root') {
+      added = top.rows
+      top.rows = []
+    } else {
+      stack.pop()
+      added = top.rows
+    }
+    if (added.length === 0) throw new Error(`statementSums: "${node.label}" has no rows to add`)
+    const own = balance(node.concept)
+    sums.push({
+      label: node.label,
+      concept: node.concept,
+      total: node.total,
+      rows: added.map((row) => ({ ...row, weight: balance(row.concept) === own ? 1 : -1 })),
+    })
+    stack[stack.length - 1].rows.push({ concept: node.concept, total: node.total })
+  }
+  return sums
+}

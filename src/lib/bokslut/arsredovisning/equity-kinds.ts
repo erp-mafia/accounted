@@ -26,6 +26,13 @@ export type EquityMovementKind =
   | 'fondemission'
   | 'omforing'
   | 'ovrigt'
+  // K3 only (K3_ONLY_KINDS): rows of K3's eget kapital matrix that are
+  // omföringar or direct-to-equity items of their own.
+  | 'forandring_reservfond'
+  | 'tackning_forlust'
+  | 'aktivering_utvecklingsutgifter'
+  | 'upplosning_fond_utvecklingsutgifter'
+  | 'skatteeffekt'
 
 export interface EquityMovementKindInfo {
   kind: EquityMovementKind
@@ -48,9 +55,14 @@ export const EQUITY_MOVEMENT_KINDS: readonly EquityMovementKindInfo[] = [
   { kind: 'insatser_aterbetalda', label: 'Återbetalda insatser', group: 'd' },
   { kind: 'andra_vardeoverforingar', label: 'Andra värdeöverföringar till ägare', group: 'd' },
   { kind: 'fondemission', label: 'Fondemission', group: 'e' },
+  { kind: 'forandring_reservfond', label: 'Förändring av reservfond', group: 'e' },
+  { kind: 'tackning_forlust', label: 'Täckning av förlust', group: 'e' },
+  { kind: 'aktivering_utvecklingsutgifter', label: 'Aktivering av utvecklingsutgifter', group: 'e' },
+  { kind: 'upplosning_fond_utvecklingsutgifter', label: 'Upplösning av fond för utvecklingsutgifter', group: 'e' },
   { kind: 'omforing', label: 'Omföring mellan poster i eget kapital', group: 'e' },
   { kind: 'uppskrivning', label: 'Uppskrivning av anläggningstillgångar', group: 'c' },
   { kind: 'verkligt_varde', label: 'Förändring av verkligt värde', group: 'c' },
+  { kind: 'skatteeffekt', label: 'Skatteeffekt', group: 'c' },
   { kind: 'ovriga_direkt_mot_eget_kapital', label: 'Övriga poster redovisade direkt mot eget kapital', group: 'c' },
   { kind: 'ovrigt', label: 'Övriga förändringar', group: 'unclassified' },
   { kind: 'arets_resultat', label: 'Årets resultat', group: 'a' },
@@ -73,10 +85,69 @@ const K2_LABELS: Partial<Record<EquityMovementKind, string>> = {
   uppskrivning: 'Uppskrivning av anläggningstillgång',
 }
 
-/** The row label of a kind, as the year's regelverk prints it (K3 when not said). */
-export function equityMovementLabel(kind: EquityMovementKind, framework: 'k2' | 'k3' = 'k3'): string {
-  return (framework === 'k2' ? K2_LABELS[kind] : undefined) ?? KIND_INFO.get(kind)?.label ?? kind
+/**
+ * The row labels of a K3 årsredovisning where the K3 taxonomy names the row
+ * differently: the row headings of its eget kapital matrix
+ * (forandring-eget-kapital-k3-k3k-20211031-ab, sheet K3 ÅR), which the
+ * K3 example årsredovisningar on taxonomier.se print. The kinds only K3 has carry those
+ * headings as their general label already.
+ */
+const K3_LABELS: Partial<Record<EquityMovementKind, string>> = {
+  andrad_redovisningsprincip: 'Effekt av byte av redovisningsprincip',
+  resultatdisposition: 'Balanseras i ny räkning',
+  aktieagartillskott: 'Erhållna aktieägartillskott',
+  aterbetalt_tillskott: 'Återbetalning av aktieägartillskott',
+  uppskrivning: 'Uppskrivning av anläggningstillgång',
+  verkligt_varde: 'Värdering till verkligt värde',
 }
+
+/**
+ * Whose taxonomy names the rows: 'k2' or 'k3' on a report built since that
+ * regelverk's row labels existed; absent on a version locked before, which
+ * keeps the general labels it was signed with.
+ */
+export type EquityRowLabels = 'k2' | 'k3'
+
+const TAXONOMY_LABELS: Record<EquityRowLabels, Partial<Record<EquityMovementKind, string>>> = { k2: K2_LABELS, k3: K3_LABELS }
+
+/** The row label of a kind, as the year's regelverk prints it (the general label when not said). */
+export function equityMovementLabel(kind: EquityMovementKind, rowLabels?: EquityRowLabels): string {
+  return (rowLabels ? TAXONOMY_LABELS[rowLabels][kind] : undefined) ?? KIND_INFO.get(kind)?.label ?? kind
+}
+
+/**
+ * The opening and closing rows: Ingående and Utgående balans in K3's matrix
+ * and the K3 examples on taxonomier.se, Belopp vid årets ingång and utgång
+ * otherwise (K2, and a version locked before the K3 labels).
+ */
+export function equityBalanceLabel(row: 'opening' | 'closing', rowLabels?: EquityRowLabels): string {
+  if (rowLabels === 'k3') return row === 'opening' ? 'Ingående balans' : 'Utgående balans'
+  return row === 'opening' ? 'Belopp vid årets ingång' : 'Belopp vid årets utgång'
+}
+
+/**
+ * Kinds only a K3 specification has (rowLabels 'k3'): the K2 taxonomy's
+ * mapping has no row for them, so a K2 report keeps them in omföring and
+ * övriga förändringar as it always has, and ignores a user's choice of one.
+ */
+export const K3_ONLY_KINDS: ReadonlySet<EquityMovementKind> = new Set<EquityMovementKind>([
+  'forandring_reservfond',
+  'tackning_forlust',
+  'aktivering_utvecklingsutgifter',
+  'upplosning_fond_utvecklingsutgifter',
+  'skatteeffekt',
+])
+
+/**
+ * The K3 disclosure requirement of the specification of changes in equity
+ * (disclosures/k3-mindre.ts; ÅRL 6 kap. 2 § andra stycket, K3 6.3). The
+ * specification itself is generated from the books; the text of the answer
+ * is the user's own comment, printed under it and tagged
+ * ForandringEgetKapitalKommentar ("Kommentar till förändringar i eget
+ * kapital" in the K3 taxonomy, k3-ab-arsredovisning-2021-10-31, sheet
+ * Förändringar i eget kapital).
+ */
+export const EQUITY_REQUIREMENT_ID = 'fb.eget_kapital'
 
 /** Kinds the user may assign to a verifikat the ledger cannot classify. */
 export const USER_CLASSIFIABLE_KINDS: readonly EquityMovementKind[] = [
@@ -91,4 +162,9 @@ export const USER_CLASSIFIABLE_KINDS: readonly EquityMovementKind[] = [
   'nyemission',
   'andra_vardeoverforingar',
   'omforing',
+  // K3 only: a fund taken to cover a loss (ÅRL 4 kap. 7 § första stycket 2)
+  // is a decision the accounts do not show; the tax on an item booked
+  // against equity (K3 29.8, 29.22) may be booked on its own.
+  'tackning_forlust',
+  'skatteeffekt',
 ]

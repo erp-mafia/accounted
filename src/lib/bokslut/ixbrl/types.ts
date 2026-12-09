@@ -257,6 +257,18 @@ export interface K3EquityInput {
   placement: 'management_report' | 'separate_statement'
   /** The jämförelseår's posts, when the specification could read that year. */
   previous: K3EquityPost[] | null
+  /**
+   * 'k3' when the specification follows the K3 taxonomy's rows (its
+   * row_labels): the K3 row labels, and the movements K3's eget kapital
+   * matrix has of its own tagged (document/equity-table.ts). Absent on the
+   * K2 document's input and on a K3 version built before those rows.
+   */
+  rowLabels?: 'k3'
+  /**
+   * The user's comment on the changes, printed under the year's table and
+   * tagged ForandringEgetKapitalKommentar (K3 document only).
+   */
+  comment?: string
 }
 
 /** A kassaflödesanalys row (K3 chapter 7 layout), signed cash effect in whole SEK. */

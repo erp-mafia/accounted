@@ -106,7 +106,7 @@ export function EquityTable({
       </div>
     )
   }
-  const table = equityTableOnScreen(specification.current, specification.row_labels ?? 'k3')
+  const table = equityTableOnScreen(specification.current, specification.row_labels)
   return (
     <div className="overflow-x-auto">
       <table className="w-full border-collapse text-[13px]">

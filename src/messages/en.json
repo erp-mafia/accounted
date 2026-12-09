@@ -16165,6 +16165,7 @@
     "equity_description": "These vouchers change equity against accounts that do not show what the change is. State what each voucher is (K3 point 6.3).",
     "equity_kind_label": "Kind of change",
     "equity_separate": "Show the changes in equity as a statement of its own instead of in the management report",
+    "equity_comment": "Comment on the changes in equity (optional): printed under the specification",
     "save": "Save K3 disclosures",
     "saved": "The K3 disclosures have been saved",
     "save_error": "Could not save the K3 disclosures"

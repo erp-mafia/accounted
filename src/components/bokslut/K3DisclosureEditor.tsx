@@ -35,6 +35,7 @@ import type {
   DisclosureEvaluation,
 } from '@/lib/bokslut/arsredovisning/disclosures/types'
 import {
+  EQUITY_REQUIREMENT_ID,
   USER_CLASSIFIABLE_KINDS,
   equityMovementLabel,
   type EquityMovementKind,
@@ -281,7 +282,7 @@ export function K3DisclosureEditor({
                 <SelectContent>
                   {USER_CLASSIFIABLE_KINDS.map((kind) => (
                     <SelectItem key={kind} value={kind}>
-                      {equityMovementLabel(kind)}
+                      {equityMovementLabel(kind, 'k3')}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -290,6 +291,17 @@ export function K3DisclosureEditor({
           ))}
         </div>
       )}
+
+      <div className="space-y-2">
+        <Label htmlFor="k3d-equity-comment">{t('equity_comment')}</Label>
+        <Textarea
+          id="k3d-equity-comment"
+          value={draft[EQUITY_REQUIREMENT_ID]?.text ?? ''}
+          onChange={(event) => setAnswer(EQUITY_REQUIREMENT_ID, { text: event.target.value })}
+          rows={3}
+          maxLength={8000}
+        />
+      </div>
 
       <label className="flex cursor-pointer items-center gap-3 text-sm">
         <Checkbox

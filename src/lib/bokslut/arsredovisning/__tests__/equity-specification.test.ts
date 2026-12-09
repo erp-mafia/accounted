@@ -8,9 +8,11 @@ import {
   k2EquityPosts,
   k2EquityTableInput,
   type EquityEntry,
+  type EquityMovementKind,
   type EquityYearInput,
 } from '../equity-specification'
 import { K2_BR_LAYOUT } from '@/lib/bokslut/ixbrl/k2-mapper'
+import { k3EquityPosts } from '../k3-presentation'
 
 const POSTS = k2EquityPosts('aktiebolag')
 
@@ -703,5 +705,175 @@ describe('k2EquityTableInput', () => {
       buildEquitySpecification({ posts: POSTS, current, previous: null, balanceSheet: balanceSheet({ Aktiekapital: 25_000 }, null) }),
     )
     expect(input.forandringAktiekapital).toBe(0)
+  })
+})
+
+/** A year's movements per post, for the classification tests below. */
+const movementsOf = (spec: { posts: Array<{ concept: string; movements: object }> }) =>
+  Object.fromEntries(spec.posts.filter((p) => Object.keys(p.movements).length > 0).map((p) => [p.concept, p.movements]))
+
+/** developmentFundLines: one year-end verifikat, 300 000 capitalised and 40 000 written off, on 2091. */
+const developmentFundTransfer = (extra: Partial<EquityEntry> = {}) =>
+  entry([['2091', 300_000, 0], ['2089', 0, 300_000], ['2089', 40_000, 0], ['2091', 0, 40_000]], { source_type: 'year_end', ...extra })
+
+describe('K2 years read as before (pins: K2 output does not change)', () => {
+  it('reads the development fund transfer as one omföring, net, on the reservfond K2 folds 2089 into', () => {
+    const spec = computeEquitySpecificationYear(POSTS, year([tb('2089', 100_000, 360_000), tb('2091', 500_000, 240_000)], [developmentFundTransfer()]))
+    expect(movementsOf(spec)).toEqual({ Reservfond: { omforing: 260_000 }, BalanseratResultat: { omforing: -260_000 } })
+    expect(spec.unclassified).toEqual([])
+  })
+
+  it('reads a transfer to the reservfond as an omföring', () => {
+    const spec = computeEquitySpecificationYear(POSTS, year([tb('2086', 0, 10_000), tb('2098', 100_000, 90_000)], [entry([['2098', 10_000, 0], ['2086', 0, 10_000]])]))
+    expect(movementsOf(spec)).toEqual({ Reservfond: { omforing: 10_000 }, BalanseratResultat: { omforing: -10_000 } })
+  })
+
+  it('leaves an uppskrivning booked with its deferred tax, and the tax booked on its own, for the user', () => {
+    const revaluation = entry([['1110', 1_000_000, 0], ['2085', 0, 794_000], ['2240', 0, 206_000]])
+    const taxOnly = entry([['2085', 2_060, 0], ['2240', 0, 2_060]])
+    const spec = computeEquitySpecificationYear(POSTS, year([tb('2085', 0, 791_940)], [revaluation, taxOnly]))
+    expect(movementsOf(spec)).toEqual({ Uppskrivningsfond: { ovrigt: 791_940 } })
+    expect(spec.unclassified).toHaveLength(2)
+  })
+
+  it('prints an omföring with the general label among the K2 labels', () => {
+    const spec = buildEquitySpecification({
+      posts: POSTS,
+      current: year([tb('2089', 100_000, 360_000), tb('2091', 500_000, 240_000)], [developmentFundTransfer()]),
+      previous: null,
+      balanceSheet: balanceSheet({ Reservfond: 360_000, BalanseratResultat: 240_000 }, null),
+      rowLabels: 'k2',
+    })
+    expect(spec.kinds).toEqual(['omforing'])
+    expect(equitySpecificationTable(spec.current, 'k2').rows.map((r) => r.label)).toEqual([
+      'Belopp vid årets ingång',
+      'Omföring mellan poster i eget kapital',
+      'Belopp vid årets utgång',
+    ])
+  })
+})
+
+describe('K3 years: the rows K3\'s eget kapital matrix has of its own', () => {
+  const K3_POSTS = k3EquityPosts('aktiebolag')
+  const k3Year = (tbRows: EquityYearInput['tbRows'], entries: EquityEntry[], overrides: Record<string, EquityMovementKind> = {}) =>
+    computeEquitySpecificationYear(K3_POSTS, year(tbRows, entries), overrides, [], 'k3')
+
+  it('shows the year-end development fund transfer as aktivering and upplösning, gross (ÅRL 4 kap. 2 och 8 §§)', () => {
+    const spec = k3Year([tb('2089', 100_000, 360_000), tb('2091', 500_000, 240_000)], [developmentFundTransfer()])
+    expect(movementsOf(spec)).toEqual({
+      FondUtvecklingsutgifter: { aktivering_utvecklingsutgifter: 300_000, upplosning_fond_utvecklingsutgifter: -40_000 },
+      BalanseratResultat: { aktivering_utvecklingsutgifter: -300_000, upplosning_fond_utvecklingsutgifter: 40_000 },
+    })
+    expect(spec.totals.movements).toEqual({})
+    expect(spec.unclassified).toEqual([])
+  })
+
+  it('reads a one-way transfer net, with fri överkursfond as a source of aktivering', () => {
+    const toFund = k3Year([tb('2089', 0, 50_000), tb('2097', 80_000, 30_000)], [entry([['2097', 50_000, 0], ['2089', 0, 50_000]])])
+    expect(movementsOf(toFund)).toEqual({
+      FondUtvecklingsutgifter: { aktivering_utvecklingsutgifter: 50_000 },
+      Overkursfond: { aktivering_utvecklingsutgifter: -50_000 },
+    })
+    const back = k3Year([tb('2089', 50_000, 20_000), tb('2091', 0, 30_000)], [entry([['2089', 30_000, 0], ['2091', 0, 30_000]])])
+    expect(movementsOf(back)).toEqual({
+      FondUtvecklingsutgifter: { upplosning_fond_utvecklingsutgifter: -30_000 },
+      BalanseratResultat: { upplosning_fond_utvecklingsutgifter: 30_000 },
+    })
+  })
+
+  it('shows the reservfond against fritt eget kapital as Förändring av reservfond, and a covered loss when the user says so', () => {
+    const toFund = entry([['2098', 10_000, 0], ['2086', 0, 10_000]])
+    const fromFund = entry([['2086', 4_000, 0], ['2098', 0, 4_000]], { id: 'je-tackning' })
+    const tbRows = [tb('2086', 0, 6_000), tb('2098', 100_000, 94_000)]
+    expect(movementsOf(k3Year(tbRows, [toFund, fromFund]))).toEqual({
+      Reservfond: { forandring_reservfond: 6_000 },
+      BalanseratResultat: { forandring_reservfond: -6_000 },
+    })
+    const covered = k3Year(tbRows, [toFund, fromFund], { 'je-tackning': 'tackning_forlust' })
+    expect(movementsOf(covered)).toEqual({
+      Reservfond: { forandring_reservfond: 10_000, tackning_forlust: -4_000 },
+      BalanseratResultat: { forandring_reservfond: -10_000, tackning_forlust: 4_000 },
+    })
+    expect(covered.user_classified?.map((e) => e.kind)).toEqual(['tackning_forlust'])
+  })
+
+  it('keeps the deferred tax on an uppskrivning and a fair value change as Skatteeffekt (K3 6.3, 29.22)', () => {
+    const revaluation = entry([['1110', 1_000_000, 0], ['2085', 0, 794_000], ['2240', 0, 206_000]])
+    const taxOnly = entry([['2085', 2_060, 0], ['2240', 0, 2_060]])
+    const fairValue = entry([['1350', 100_000, 0], ['2096', 0, 79_400], ['2240', 0, 20_600]])
+    const spec = k3Year([tb('2085', 0, 791_940), tb('2096', 0, 79_400)], [revaluation, taxOnly, fairValue])
+    expect(movementsOf(spec)).toEqual({
+      Uppskrivningsfond: { uppskrivning: 1_000_000, skatteeffekt: -208_060 },
+      FondVerkligtVarde: { verkligt_varde: 100_000, skatteeffekt: -20_600 },
+    })
+    expect(spec.unclassified).toEqual([])
+  })
+
+  it('leaves balanserat resultat booked against deferred tax (the K3 transition voucher) for the user', () => {
+    const transition = entry([['2091', 50_000, 0], ['2240', 0, 50_000]], { source_type: 'system' })
+    const spec = k3Year([tb('2091', 200_000, 150_000)], [transition])
+    expect(movementsOf(spec)).toEqual({ BalanseratResultat: { ovrigt: -50_000 } })
+    expect(spec.unclassified).toHaveLength(1)
+  })
+
+  it('undoes a storno of the development fund transfer row by row', () => {
+    const original = developmentFundTransfer({ id: 'je-fund' })
+    const storno = entry(
+      [['2091', 0, 300_000], ['2089', 300_000, 0], ['2089', 0, 40_000], ['2091', 40_000, 0]],
+      { id: 'je-fund-storno', reverses_id: 'je-fund', source_type: 'storno' },
+    )
+    const spec = k3Year([tb('2089', 100_000, 100_000), tb('2091', 500_000, 500_000)], [storno, original])
+    expect(movementsOf(spec)).toEqual({})
+    expect(spec.totals.movements).toEqual({})
+  })
+
+  it('takes a K3 kind the user chose only on a K3 year', () => {
+    const entries = [entry([['2091', 40_000, 0], ['2240', 0, 40_000]], { id: 'je-skatt' })]
+    const tbRows = [tb('2091', 100_000, 60_000)]
+    const k2 = computeEquitySpecificationYear(POSTS, year(tbRows, entries), { 'je-skatt': 'skatteeffekt' })
+    expect(k2.totals.movements).toEqual({ ovrigt: -40_000 })
+    expect(k2.user_classified).toBeUndefined()
+    expect(k3Year(tbRows, entries, { 'je-skatt': 'skatteeffekt' }).totals.movements).toEqual({ skatteeffekt: -40_000 })
+  })
+
+  it('carries the user\'s comment, trimmed, and nothing when there is none', () => {
+    const base = {
+      posts: K3_POSTS,
+      current: year([tb('2091', 100_000, 100_000)], []),
+      previous: null,
+      balanceSheet: balanceSheet({ BalanseratResultat: 100_000 }, null),
+      rowLabels: 'k3' as const,
+    }
+    expect(buildEquitySpecification({ ...base, comment: '  Fonden avser eget utvecklingsarbete.\n' }).comment).toBe('Fonden avser eget utvecklingsarbete.')
+    expect(buildEquitySpecification({ ...base, comment: '   ' })).not.toHaveProperty('comment')
+    expect(buildEquitySpecification({ ...base, comment: null })).not.toHaveProperty('comment')
+    expect(buildEquitySpecification(base)).not.toHaveProperty('comment')
+  })
+
+  it('names the specification\'s rows as K3\'s matrix does, in its order', () => {
+    const spec = buildEquitySpecification({
+      posts: K3_POSTS,
+      current: year(
+        [tb('2089', 100_000, 360_000), tb('2091', 500_000, 360_000), tb('2099', 120_000, 90_000)],
+        [
+          entry([['2099', 120_000, 0], ['2091', 0, 120_000]]),
+          developmentFundTransfer(),
+          entry([['8999', 90_000, 0], ['2099', 0, 90_000]], { source_type: 'year_end' }),
+        ],
+      ),
+      previous: null,
+      balanceSheet: balanceSheet({ FondUtvecklingsutgifter: 360_000, BalanseratResultat: 360_000, AretsResultatEgetKapital: 90_000 }, null),
+      rowLabels: 'k3',
+    })
+    expect(spec.row_labels).toBe('k3')
+    expect(spec.kinds).toEqual(['resultatdisposition', 'aktivering_utvecklingsutgifter', 'upplosning_fond_utvecklingsutgifter', 'arets_resultat'])
+    expect(equitySpecificationTable(spec.current, 'k3').rows.map((r) => r.label)).toEqual([
+      'Ingående balans',
+      'Balanseras i ny räkning',
+      'Aktivering av utvecklingsutgifter',
+      'Upplösning av fond för utvecklingsutgifter',
+      'Årets resultat',
+      'Utgående balans',
+    ])
   })
 })

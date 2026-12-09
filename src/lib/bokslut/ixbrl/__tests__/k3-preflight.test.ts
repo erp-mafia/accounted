@@ -6,6 +6,8 @@ import { K3_EQUITY_PREVIOUS_YEAR, makeInput, makeK3Input } from './fixtures'
 
 const codes = (input: ReturnType<typeof makeK3Input>) => runK3PreflightChecks(input).map((issue) => issue.code)
 
+const kr = (amount: number) => `${amount.toLocaleString('sv-SE')} kr`
+
 function setRow(input: ReturnType<typeof makeK3Input>, key: string, field: 'current' | 'previous', amount: number) {
   const row = input.k3!.cashFlow!.rows.find((candidate) => candidate.key === key)!
   row[field] = amount
@@ -73,7 +75,92 @@ describe('runK3PreflightChecks', () => {
       const post = input.k3!.equity.posts[0]
       post.opening = 20_000
       post.movements.nyemission = 5_000
-      expect(codes(input)).toEqual(['ACC-K3-EQUITY-TOTAL'])
+      expect(codes(input)).toEqual(['ACC-K3-EQUITY-TOTAL', 'ACC-K3-EQUITY-OPENING'])
+    })
+
+    it('ties each opening to the balance sheet’s comparison figure for its post, not only the total', () => {
+      const input = makeK3Input()
+      const [aktiekapital, balanserat] = input.k3!.equity.posts
+      aktiekapital.opening = 20_000
+      aktiekapital.movements.nyemission = 5_000
+      balanserat.opening = 65_000
+      balanserat.movements.resultatdisposition = 35_000
+      const issues = runK3PreflightChecks(input)
+      expect(issues.map((issue) => issue.code)).toEqual(['ACC-K3-EQUITY-OPENING', 'ACC-K3-EQUITY-OPENING'])
+      expect(issues[0].message).toBe(
+        `Aktiekapital: ingående ${kr(20_000)} i förändringarna av eget kapital stämmer inte med balansräkningens jämförelsetal ${kr(25_000)}.`,
+      )
+      expect(issues.every((issue) => issue.severity === 'error')).toBe(true)
+    })
+
+    it('flags an equity post the balance sheet compares that the specification leaves out', () => {
+      const input = makeK3Input()
+      input.br.Reservfond = { current: 0, previous: 1_000 }
+      expect(runK3PreflightChecks(input).filter((issue) => issue.code === 'ACC-K3-EQUITY-OPENING').map((issue) => issue.message)).toEqual([
+        `Reservfond: ingående 0 kr i förändringarna av eget kapital stämmer inte med balansräkningens jämförelsetal ${kr(1_000)}.`,
+      ])
+    })
+
+    it('compares no opening in a first year', () => {
+      const input = makeK3Input()
+      input.k3!.equity.posts[0].opening = 20_000
+      input.k3!.equity.posts[0].movements.nyemission = 5_000
+      input.previousPeriod = null
+      expect(codes(input)).not.toContain('ACC-K3-EQUITY-OPENING')
+    })
+  })
+
+  describe('sums of the resultaträkning and balansräkning', () => {
+    const sumIssues = (input: ReturnType<typeof makeK3Input>) => runK3PreflightChecks(input).filter((issue) => issue.code === 'ACC-K3-SUM')
+
+    it('finds every sum adding up in a statement that balances, both years', () => {
+      const input = makeK3Input()
+      expect(input.totals.tillgangar.previous).not.toBeNull()
+      expect(input.totals.aretsResultat.previous).not.toBeNull()
+      expect(sumIssues(input)).toEqual([])
+    })
+
+    it('flags a subtotal one krona off, and the sum it adds into', () => {
+      const input = makeK3Input()
+      input.totals.kortfristigaFordringar = { ...input.totals.kortfristigaFordringar, current: input.totals.kortfristigaFordringar.current + 1 }
+      const issues = sumIssues(input)
+      expect(issues.map((issue) => issue.message)).toEqual([
+        `Balansräkningen (räkenskapsåret): "Summa kortfristiga fordringar" är ${kr(input.totals.kortfristigaFordringar.current)}, men raderna den summerar ger ${kr(input.totals.kortfristigaFordringar.current - 1)}.`,
+        `Balansräkningen (räkenskapsåret): "Summa omsättningstillgångar" är ${kr(input.totals.omsattningstillgangar.current)}, men raderna den summerar ger ${kr(input.totals.omsattningstillgangar.current + 1)}.`,
+      ])
+      expect(issues.every((issue) => issue.severity === 'error')).toBe(true)
+    })
+
+    it('flags a post one krona off in the comparison year', () => {
+      const input = makeK3Input()
+      const nettoomsattning = input.rr.Nettoomsattning
+      input.rr.Nettoomsattning = { ...nettoomsattning, previous: (nettoomsattning.previous ?? 0) + 1 }
+      expect(sumIssues(input).map((issue) => issue.message)).toEqual([
+        expect.stringMatching(/^Resultaträkningen \(jämförelseåret\): "Summa rörelseintäkter, lagerförändringar m\.m\." /),
+      ])
+    })
+
+    it('subtracts costs: a cost one krona higher with an unchanged result is off', () => {
+      const input = makeK3Input()
+      const kostnad = input.rr.OvrigaExternaKostnader
+      input.rr.OvrigaExternaKostnader = { ...kostnad, current: kostnad.current + 1 }
+      input.totals.rorelsekostnader = { ...input.totals.rorelsekostnader, current: input.totals.rorelsekostnader.current + 1 }
+      expect(sumIssues(input).map((issue) => issue.message)).toEqual([expect.stringContaining('"Rörelseresultat"')])
+    })
+
+    it('adds K3’s own posts into their sums', () => {
+      const input = makeK3Input()
+      input.br.UppskjutenSkattefordran = { current: 4_000, previous: 0 }
+      expect(sumIssues(input).map((issue) => issue.message)).toEqual([expect.stringContaining('"Summa finansiella anläggningstillgångar"')])
+    })
+
+    it('checks no comparison year the statement does not have', () => {
+      const input = makeK3Input()
+      for (const key of Object.keys(input.totals) as Array<keyof typeof input.totals>) {
+        input.totals[key] = { ...input.totals[key], previous: null }
+      }
+      input.rr.Nettoomsattning = { ...input.rr.Nettoomsattning, previous: 1 }
+      expect(sumIssues(input)).toEqual([])
     })
   })
 

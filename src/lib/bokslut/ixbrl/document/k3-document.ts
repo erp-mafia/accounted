@@ -61,7 +61,7 @@ function renderEquity(
   ctx: Ctx,
   warnings: string[],
 ): string {
-  const current = renderEquityTable(
+  const table = renderEquityTable(
     writer,
     registry,
     equity,
@@ -69,6 +69,11 @@ function renderEquity(
     { period: ctx.period0, opening: ctx.balans1, closing: ctx.balans0 },
     warnings,
   )
+  // The user's comment under the year's table, as the K3 example
+  // årsredovisning on taxonomier.se prints it (exempel 1).
+  const current = table && equity.comment
+    ? table + writer.textHtml('ForandringEgetKapitalKommentar', ctx.period0, paragraphs(equity.comment))
+    : table
   if (equity.placement === 'management_report') {
     return current ? el('h3', {}, 'Förändringar i eget kapital') + current : ''
   }

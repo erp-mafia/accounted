@@ -576,6 +576,21 @@ describe('K2 document: what the table does without a concept, a post or a specif
     ])
   })
 
+  it('tags none of the rows K3 has of its own, though the K2 taxonomy holds some of their concepts', () => {
+    const { input, specification, post } = criteriaYear()
+    specification.kinds.push({ kind: 'forandring_reservfond', label: 'Förändring av reservfond' })
+    post('BalanseratResultat').movements.forandring_reservfond = -5_000
+    specification.posts.push({ concept: 'Reservfond', label: 'Reservfond', bound: true, opening: 0, closing: 0, movements: { forandring_reservfond: 5_000 } })
+    const { xhtml, warnings } = generateK2IxbrlDocument(input)
+    expect(XMLValidator.validate(xhtml)).toBe(true)
+    expect(xhtml).not.toContain('ForandringReservfond')
+    expect(printedRow(equityTable(xhtml), 'Förändring av reservfond')).toEqual([null, null, -5_000, null, 5_000, 0])
+    expect(printedRow(equityTable(xhtml), 'Belopp vid årets ingång')).toBeDefined()
+    expect(equityWarnings(warnings)).toEqual([
+      'Förändringar i eget kapital: Förändring av reservfond (Balanserat resultat), Förändring av reservfond (Reservfond), Förändring av reservfond (totalt) har inget eget begrepp i taxonomin och lämnas otaggade: granska raderna innan inlämning.',
+    ])
+  })
+
   it('prints a krona that rounding leaves on a transfer\'s total untagged: the concept is a change within eget kapital', () => {
     const { input, post } = criteriaYear()
     // The 30 000 carried forward, printed as 30 000 out and 30 001 in.

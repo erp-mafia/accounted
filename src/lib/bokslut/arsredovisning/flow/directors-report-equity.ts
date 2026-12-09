@@ -9,11 +9,11 @@
  * equal row for row, so the screen cannot show a table the PDF does not print.
  */
 import { isZeroOre } from '@/lib/money'
-import { EQUITY_MOVEMENT_KINDS, equityMovementLabel } from '../equity-kinds'
+import { EQUITY_MOVEMENT_KINDS, equityBalanceLabel, equityMovementLabel, type EquityRowLabels } from '../equity-kinds'
 import type { EquitySpecificationYear, EquityTable, EquityTableRow } from '../equity-specification'
 
 /** The year's table: opening balance, each kind of movement the year has, closing balance. */
-export function equityTableOnScreen(year: EquitySpecificationYear, framework: 'k2' | 'k3' = 'k3'): EquityTable {
+export function equityTableOnScreen(year: EquitySpecificationYear, rowLabels?: EquityRowLabels): EquityTable {
   const balance = (key: 'opening' | 'closing', label: string): EquityTableRow => ({
     key,
     label,
@@ -26,11 +26,11 @@ export function equityTableOnScreen(year: EquitySpecificationYear, framework: 'k
     const cells = year.posts.map((post) => post.movements[kind] ?? 0)
     // A kind the year never moved prints no row (a stated total, even zero, does).
     if (total === undefined && cells.every((cell) => isZeroOre(cell))) return []
-    return [{ key: kind, label: equityMovementLabel(kind, framework), cells, total: total ?? 0, is_total: false }]
+    return [{ key: kind, label: equityMovementLabel(kind, rowLabels), cells, total: total ?? 0, is_total: false }]
   })
   return {
     year: year.name,
     columns: year.posts.map(({ concept, label }) => ({ concept, label })),
-    rows: [balance('opening', 'Belopp vid årets ingång'), ...movements, balance('closing', 'Belopp vid årets utgång')],
+    rows: [balance('opening', equityBalanceLabel('opening', rowLabels)), ...movements, balance('closing', equityBalanceLabel('closing', rowLabels))],
   }
 }

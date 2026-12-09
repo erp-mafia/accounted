@@ -27,7 +27,7 @@
  * are not on main yet, and core must not import a module that does not exist.
  */
 
-import { equityMovementLabel, type EquityMovementKind } from '@/lib/bokslut/arsredovisning/equity-kinds'
+import { equityMovementLabel, type EquityMovementKind, type EquityRowLabels } from '@/lib/bokslut/arsredovisning/equity-kinds'
 import { roundOre } from '@/lib/money'
 import { KASSAFLODESANALYS_LAYOUT } from '@/lib/reports/kassaflodesanalys-layout'
 import type {
@@ -115,6 +115,8 @@ interface EquitySpecificationLike {
   previous?: EquitySpecificationYearLike | null
   kinds: string[]
   placement?: 'management_report' | 'separate_statement'
+  row_labels?: EquityRowLabels
+  comment?: string
 }
 
 function isEquitySpecification(value: unknown): value is EquitySpecificationLike {
@@ -133,7 +135,8 @@ function whole(amount: number): number {
  * year's regelverk (equity-kinds.ts), so the PDF and the iXBRL document
  * cannot name a row differently.
  */
-const kindLabel = (kind: string, framework: 'k2' | 'k3'): string => equityMovementLabel(kind as EquityMovementKind, framework)
+const kindLabel = (kind: string, rowLabels: EquityRowLabels | undefined): string =>
+  equityMovementLabel(kind as EquityMovementKind, rowLabels)
 
 function specificationPosts(year: EquitySpecificationYearLike, br: ConceptAmounts, field: 'current' | 'previous'): K3EquityPost[] {
   return year.posts.map((post) => ({
@@ -152,17 +155,24 @@ function specificationPosts(year: EquitySpecificationYearLike, br: ConceptAmount
   }))
 }
 
+/**
+ * The input from a specification, with the row labels it was built for
+ * (its row_labels) unless the document names its own: the K2 document
+ * always prints the K2 taxonomy's.
+ */
 export function k3EquityFromSpecification(
   spec: EquitySpecificationLike,
   br: ConceptAmounts,
-  framework: 'k2' | 'k3' = 'k3',
+  rowLabels: EquityRowLabels | undefined = spec.row_labels,
 ): K3EquityInput {
   return {
     source: 'ledger',
-    kinds: spec.kinds.map((kind) => ({ kind, label: kindLabel(kind, framework) })),
+    kinds: spec.kinds.map((kind) => ({ kind, label: kindLabel(kind, rowLabels) })),
     posts: specificationPosts(spec.current, br, 'current'),
     placement: spec.placement === 'separate_statement' ? 'separate_statement' : 'management_report',
     previous: spec.previous ? specificationPosts(spec.previous, br, 'previous') : null,
+    ...(rowLabels === 'k3' ? { rowLabels } : {}),
+    ...(typeof spec.comment === 'string' && spec.comment.trim() ? { comment: spec.comment } : {}),
   }
 }
 
@@ -174,7 +184,7 @@ export function k3EquityFromSpecification(
  * a reading of balances, not of the year's verifikat, so preflight refuses
  * to file it.
  */
-export function k3EquityFromClosingBalances(br: ConceptAmounts, framework: 'k2' | 'k3' = 'k3'): K3EquityInput {
+export function k3EquityFromClosingBalances(br: ConceptAmounts, rowLabels?: EquityRowLabels): K3EquityInput {
   const ib = (concept: string) => br[concept]?.previous ?? 0
   const ub = (concept: string) => br[concept]?.current ?? 0
   const carried = ib('AretsResultatEgetKapital')
@@ -202,7 +212,7 @@ export function k3EquityFromClosingBalances(br: ConceptAmounts, framework: 'k2' 
   const kinds = ['resultatdisposition', 'utdelning', 'nyemission', 'ovrigt', 'arets_resultat']
   return {
     source: 'closing_balances',
-    kinds: kinds.map((kind) => ({ kind, label: kindLabel(kind, framework) })),
+    kinds: kinds.map((kind) => ({ kind, label: kindLabel(kind, rowLabels) })),
     posts,
     placement: 'management_report',
     previous: null,
@@ -211,13 +221,14 @@ export function k3EquityFromClosingBalances(br: ConceptAmounts, framework: 'k2' 
 
 /**
  * The equity input for a report: its specification when it has one, else
- * the fallback. The K2 document reads the same input, with the K2 row labels.
+ * the fallback. The K2 document reads the same input, with the K2 row labels;
+ * the K3 document with the ones the specification was built for.
  */
-export function k3EquityInput(report: unknown, br: ConceptAmounts, framework: 'k2' | 'k3' = 'k3'): K3EquityInput {
+export function k3EquityInput(report: unknown, br: ConceptAmounts, rowLabels?: EquityRowLabels): K3EquityInput {
   const spec = (report as { equity_specification?: unknown } | null)?.equity_specification
   return isEquitySpecification(spec)
-    ? k3EquityFromSpecification(spec, br, framework)
-    : k3EquityFromClosingBalances(br, framework)
+    ? k3EquityFromSpecification(spec, br, rowLabels ?? spec.row_labels)
+    : k3EquityFromClosingBalances(br, rowLabels)
 }
 
 // ---- 3. kassaflödesanalys ---------------------------------------------------

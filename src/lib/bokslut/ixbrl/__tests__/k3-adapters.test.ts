@@ -137,8 +137,26 @@ describe('equity specification', () => {
       'Omföring mellan poster i eget kapital',
       'Inbetalda insatser',
     ])
-    expect(labels()).toEqual(labels('k3'))
-    expect(labels('k3').slice(0, 4)).toEqual(['Disposition enligt stämmans beslut', 'Utdelning', 'Erhållna tillskott', 'Återbetalda tillskott'])
+    // A specification that names no label set (a version locked before them): the general labels.
+    expect(labels().slice(0, 4)).toEqual(['Disposition enligt stämmans beslut', 'Utdelning', 'Erhållna tillskott', 'Återbetalda tillskott'])
+    // A K3 year: the row headings of K3's eget kapital matrix.
+    expect(labels('k3')).toEqual([
+      'Balanseras i ny räkning',
+      'Utdelning',
+      'Erhållna aktieägartillskott',
+      'Återbetalning av aktieägartillskott',
+      'Fondemission',
+      'Uppskrivning av anläggningstillgång',
+      'Omföring mellan poster i eget kapital',
+      'Inbetalda insatser',
+    ])
+    expect(k3EquityFromSpecification({ ...spec, row_labels: 'k3' as const }, br).kinds.map((kind) => kind.label)).toEqual(labels('k3'))
+    expect(k3EquityFromSpecification({ ...spec, row_labels: 'k3' as const }, br).rowLabels).toBe('k3')
+    expect(k3EquityFromSpecification({ ...spec, row_labels: 'k3' as const }, br, 'k2')).not.toHaveProperty('rowLabels')
+    // The user's comment goes with the specification; none, or only blanks, adds nothing.
+    expect(k3EquityFromSpecification({ ...spec, comment: 'Fonden avser eget utvecklingsarbete.' }, br).comment).toBe('Fonden avser eget utvecklingsarbete.')
+    expect(k3EquityFromSpecification({ ...spec, comment: '  ' }, br)).not.toHaveProperty('comment')
+    expect(k3EquityFromSpecification(spec, br)).not.toHaveProperty('comment')
     // The same source as the PDF's table, so the two documents name a row alike.
     expect(k3EquityInput({ equity_specification: spec }, br, 'k2').kinds[0].label).toBe('Balanseras i ny räkning')
   })

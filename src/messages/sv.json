@@ -16165,6 +16165,7 @@
     "equity_description": "De här verifikaten ändrar eget kapital mot konton som inte visar vad förändringen är. Ange vad varje verifikat är (K3 punkt 6.3).",
     "equity_kind_label": "Typ av förändring",
     "equity_separate": "Visa förändringen i eget kapital som en egen räkning i stället för i förvaltningsberättelsen",
+    "equity_comment": "Kommentar till förändringar i eget kapital (frivillig): skrivs ut under specifikationen",
     "save": "Spara K3-upplysningar",
     "saved": "K3-upplysningarna har sparats",
     "save_error": "Kunde inte spara K3-upplysningarna"
