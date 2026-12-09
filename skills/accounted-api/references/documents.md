@@ -2165,13 +2165,13 @@ Example response `200`:
 **Mail a pending signer again, once a day at most; the mail carries a new link, and the link they already have keeps working.**
 `scope:documents:write · risk:low · idempotent · dry-run`
 
-For an open request and a signer who has not signed and has an email. Refused while the signer is in a BankID signing right now. The answer carries the new link only when no mail went out. Dry-runnable.
+For an open request and a signer who has not signed and has an email. Refused while the signer is in a BankID signing right now. The answer carries the new link only when no mail went out. With revoke_earlier_links every link the signer already has stops working and the new one is mailed at once (no daily interval): use it when a link reached the wrong person. Dry-runnable.
 
-**Use when:** A signer has not signed after a while.
+**Use when:** A signer has not signed after a while, or a link of theirs reached the wrong person (revoke_earlier_links).
 **Do not use for:** A signer without an email (hand them the link you got at creation) or a closed request.
 
 **Pitfalls:**
-- SIGNING_REMIND_TOO_SOON: one mail per signer per 24 hours, the first mail included.
+- SIGNING_REMIND_TOO_SOON: one mail per signer per 24 hours, the first mail included (not for revoke_earlier_links).
 - SIGNING_SESSION_ACTIVE: the signer started BankID in the last few minutes; try later.
 - A signer without an email gets a new link in the answer instead, and their old link stops working.
 
@@ -2182,6 +2182,18 @@ For an open request and a signer who has not signed and has an email. Refused wh
 | `signerId` | path | `string` | yes |  |
 | `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
 | `stage` | query | `string` | no | true stages the write for approval instead of committing it: 202 with the pending operation to approve via POST /pending-operations/{id}/approve. Absent or false commits; other values are 400. A `reason` in the body (why you propose it, at most 500 characters) is shown to the approver as agent_reason and kept with the decision. |
+
+Request body:
+```ts
+{ revoke_earlier_links?: boolean }
+```
+
+Example request:
+```json
+{
+  "revoke_earlier_links": false
+}
+```
 
 Response `200`:
 ```ts

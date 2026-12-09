@@ -331,17 +331,21 @@ export const signingRequestsRemind = defineOperation({
   docs: {
     summary: 'Mail a pending signer again, once a day at most; the mail carries a new link, and the link they already have keeps working.',
     description:
-      'For an open request and a signer who has not signed and has an email. Refused while the signer is in a BankID signing right now. The answer carries the new link only when no mail went out. Dry-runnable.',
-    useWhen: 'A signer has not signed after a while.',
+      'For an open request and a signer who has not signed and has an email. Refused while the signer is in a BankID signing right now. The answer carries the new link only when no mail went out. With revoke_earlier_links every link the signer already has stops working and the new one is mailed at once (no daily interval): use it when a link reached the wrong person. Dry-runnable.',
+    useWhen: 'A signer has not signed after a while, or a link of theirs reached the wrong person (revoke_earlier_links).',
     doNotUseFor: 'A signer without an email (hand them the link you got at creation) or a closed request.',
     pitfalls: [
-      'SIGNING_REMIND_TOO_SOON: one mail per signer per 24 hours, the first mail included.',
+      'SIGNING_REMIND_TOO_SOON: one mail per signer per 24 hours, the first mail included (not for revoke_earlier_links).',
       'SIGNING_SESSION_ACTIVE: the signer started BankID in the last few minutes; try later.',
       'A signer without an email gets a new link in the answer instead, and their old link stops working.',
     ],
-    example: { response: { data: { signing_request_id: '8e1d…', signer_id: '2c7b…', email_sent: true, url: null }, meta: META } },
+    example: { request: { revoke_earlier_links: false }, response: { data: { signing_request_id: '8e1d…', signer_id: '2c7b…', email_sent: true, url: null }, meta: META } },
   },
-  input: z.object({ signing_request_id: SIGNING_REQUEST_ID, signer_id: SIGNER_ID }),
+  input: z.object({
+    signing_request_id: SIGNING_REQUEST_ID,
+    signer_id: SIGNER_ID,
+    revoke_earlier_links: z.boolean().optional().describe('Take back every link the signer already has (a forwarded or leaked link) and mail a new one at once. Default false: the links they have keep working.'),
+  }),
   output: z.object({ signing_request_id: z.string().uuid(), signer_id: z.string().uuid(), email_sent: z.boolean(), url: z.string().nullable() }),
   errorCodes: ['SIGNING_REQUEST_NOT_FOUND', 'SIGNING_REQUEST_CLOSED', 'SIGNING_SIGNER_NOT_FOUND', 'SIGNING_SIGNER_NOT_PENDING', 'SIGNING_REMIND_NO_EMAIL', 'SIGNING_REMIND_TOO_SOON', 'SIGNING_SESSION_ACTIVE', 'FORBIDDEN'],
   http: {
@@ -352,12 +356,13 @@ export const signingRequestsRemind = defineOperation({
   mcp: {
     name: 'gnubok_remind_signer',
     title: 'Remind Signer',
-    description: 'Stage mailing a pending signer of a signing request again (once a day at most; the new mail carries a new link, and the link they already have keeps working).',
+    description: 'Stage mailing a pending signer of a signing request again (once a day at most; the new mail carries a new link, and the link they already have keeps working). revoke_earlier_links takes back every link they have, at once, for a link that reached the wrong person.',
     visibility: 'search',
     keywords: ['påminn undertecknare', 'påminnelse signering', 'skicka signeringslänk igen'],
     stage: { pendingType: 'remind_signature', title: () => stagedTitle('remind_signature')`Påminn om signering` },
   },
-  run: (ctx, input, { dryRun }) => remindSigner(ctx, { signingRequestId: input.signing_request_id, signerId: input.signer_id, dryRun }),
+  run: (ctx, input, { dryRun }) =>
+    remindSigner(ctx, { signingRequestId: input.signing_request_id, signerId: input.signer_id, dryRun, ...(input.revoke_earlier_links ? { revokeEarlier: true } : {}) }),
 })
 
 export const signingRequestsCancel = defineOperation({
