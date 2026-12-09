@@ -22939,7 +22939,8 @@
     "manual_when": "För ett original på papper eller en annan e-signeringstjänst, till exempel när någon i styrelsen saknar svenskt BankID. Hela versionen skrivs då under på det sättet.",
     "method_paper": "Undertecknat original på papper",
     "method_e_signature": "E-signatur i en annan tjänst (till exempel Scrive med BankID)",
-    "board_name_rule": "Skriver styrelsen under med BankID ska varje namn stå som i personens BankID, med för- och efternamn: annars sparas inte underskriften."
+    "board_name_rule": "Skriver styrelsen under med BankID ska varje namn stå som i personens BankID, med för- och efternamn: annars sparas inte underskriften.",
+    "requests_load_failed": "BankID-förfrågningarna för versionen kunde inte läsas. Försök igen innan styrelsens underskrifter väljs eller registreras."
   },
   "salary_correction_payment": {
     "difference_only": "Rättelse: endast skillnaden mot den tidigare körningen betalas ut.",

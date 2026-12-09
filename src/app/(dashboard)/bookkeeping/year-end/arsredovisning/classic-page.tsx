@@ -282,7 +282,7 @@ export default function ArsredovisningPage() {
       ? signatures[0]!.annual_report_version_id
       : null
   const signingVersionId = selectedSignatureVersionId || bankIdSignedVersionId || null
-  const versionSigningRequests = useVersionSigningRequests(signingVersionId, signingReload)
+  const { requests: versionSigningRequests, failed: signingRequestsFailed } = useVersionSigningRequests(signingVersionId, signingReload)
 
   // The compliance check as the studio last loaded it (null while loading)
   // and a counter that makes the studio reload it after a signer change:
@@ -1008,6 +1008,8 @@ export default function ArsredovisningPage() {
       .filter((version) => ['ready_for_signature', 'signed', 'superseded'].includes(version.status))
       .map((version) => version.id),
   )
+  // While the requests load, or after a read that failed, they are unknown, not none: a
+  // version the slots leave on no track offers neither way until a read succeeds.
   const signingTrack = deriveArsredovisningSigningTrack(signingSlots, versionSigningRequests ?? [])
   // One track per version: a BankID request open, or a BankID signature
   // made, closes recording by hand; while both ways are open and BankID is
@@ -1801,7 +1803,12 @@ export default function ArsredovisningPage() {
               )}
             </div>
           </div>
-          {signingVersionId && (signingAvailable || signingTrack.kind === 'bankid') && (
+          {signingVersionId && signingRequestsFailed ? (
+            <AttnLine action={{ label: tCommon('retry'), onClick: () => setSigningReload((n) => n + 1) }}>
+              {tSign('requests_load_failed')}
+            </AttnLine>
+          ) : null}
+          {signingVersionId && !signingRequestsFailed && (signingAvailable || signingTrack.kind === 'bankid') && (
             <ArsredovisningBankIdSigning
               fiscalPeriodId={periodId}
               versionId={signingVersionId}
@@ -1814,7 +1821,7 @@ export default function ArsredovisningPage() {
           )}
           {manualBlocked ? (
             <p className="text-[13px] text-muted-foreground">{tSign('manual_blocked_bankid')}</p>
-          ) : (
+          ) : versionSigningRequests === null && signingTrack.kind === 'none' ? null : (
             <>
               {signingAvailable && signingTrack.kind === 'none' && (
                 <div className="space-y-1">
