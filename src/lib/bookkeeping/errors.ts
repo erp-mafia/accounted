@@ -688,6 +688,35 @@ export class ContractRevenueRefusedError extends Error {
   }
 }
 
+/** What commit_finance_lease_year raises as PT409, the message being the code. */
+const FINANCE_LEASE_REFUSALS = [
+  'FINANCE_LEASE_NOT_K3',
+  'FINANCE_LEASE_NOT_ENABLED',
+  'FINANCE_LEASE_YEAR_ALREADY_POSTED',
+  'FINANCE_LEASE_STALE',
+] as const
+
+export type FinanceLeaseRefusal = (typeof FINANCE_LEASE_REFUSALS)[number]
+
+/** The refusal commit_finance_lease_year raised (PT409 with this message), or null. */
+export function financeLeaseRefusalFromRpc(message: string): FinanceLeaseRefusal | null {
+  return (FINANCE_LEASE_REFUSALS as readonly string[]).includes(message) ? (message as FinanceLeaseRefusal) : null
+}
+
+/**
+ * commit_finance_lease_year refused a year of finansiella leasingavtal (409):
+ * the year is not reported under K3, the company keeps the 20.29 relief, the
+ * year is booked already (a retry, a double click), or the register changed
+ * since the year was computed. Nothing was posted.
+ */
+export class FinanceLeaseRefusedError extends Error {
+  readonly code = 'FINANCE_LEASE_REFUSED'
+  constructor(public readonly reason: FinanceLeaseRefusal) {
+    super(reason)
+    this.name = 'FinanceLeaseRefusedError'
+  }
+}
+
 export class AssetDepreciationRefusedError extends Error {
   readonly code = ASSET_DEPRECIATION_REFUSED
   constructor(public readonly reason: AssetDepreciationRefusal) {
@@ -1218,6 +1247,8 @@ export type BookkeepingOperation =
   | 'fetch_contract_revenue_entry'
   | 'commit_k3_transition'
   | 'fetch_k3_transition_entry'
+  | 'commit_finance_lease_year'
+  | 'fetch_finance_lease_year_entry'
   | 'load_collected_payment_rows'
   | 'load_collections_rebook'
   | 'create_reversal_entry'

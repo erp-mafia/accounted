@@ -4,6 +4,11 @@ import type { BusinessEventDraft } from '@/lib/posting/types'
 import { mappingVersion } from '@/lib/posting/mapping-version'
 import { linkBasisColumns } from '@/lib/links/stamp'
 import { postingEvidence } from '@/lib/core/bookkeeping/year-end-business-events'
+import { frameworkForYear } from '@/lib/bokslut/framework-for-year'
+import { cancelDraftEntry } from '@/lib/bookkeeping/engine'
+import { FinanceLeaseRefusedError } from '@/lib/bookkeeping/errors'
+import { accountRutaFor } from '@/lib/bookkeeping/import-vat-base'
+import { fetchDynamicVatAccounts } from '@/lib/reports/vat-revenue-accounts'
 import type { JournalEntry } from '@/types'
 import {
   accruedInterestAt,
@@ -13,7 +18,7 @@ import {
   type LeaseAccounts,
   type LeaseSchedule,
 } from './finance-lease'
-import { bookFinanceLeasesYearEnd } from './posting'
+import { draftFinanceLeasesYearEnd } from './posting'
 
 /**
  * The lessee's register of finansiella leasingavtal (finance_leases) and the
@@ -22,6 +27,12 @@ import { bookFinanceLeasesYearEnd } from './posting'
  * (finance_lease_postings). Opt-in: company_settings.
  * finance_lease_capitalisation, the company's choice against the 20.29
  * relief.
+ *
+ * Booked only in a year reported under K3: K2 reports every lease as
+ * operational, the leased asset staying with the lessor (BFNAR 2016:10
+ * punkt 7.10 and 9.4, kommentarerna). The year's verifikat are drafted here
+ * and numbered by commit_finance_lease_year, which records the year first,
+ * all in one transaction, so a retry or a double click books nothing twice.
  */
 
 export interface FinanceLeaseRow {
@@ -60,7 +71,10 @@ export class FinanceLeaseError extends Error {
       | 'FINANCE_LEASE_NOT_FOUND'
       | 'FINANCE_LEASE_NO_PERIOD'
       | 'FINANCE_LEASE_YEAR_ALREADY_POSTED'
-      | 'FINANCE_LEASE_START_NOT_BOOKED',
+      | 'FINANCE_LEASE_START_NOT_BOOKED'
+      | 'FINANCE_LEASE_NOT_K3'
+      | 'FINANCE_LEASE_ACCOUNT_VAT'
+      | 'FINANCE_LEASE_STALE',
     readonly details?: Record<string, unknown>,
   ) {
     super(code)
@@ -125,12 +139,61 @@ export async function getFinanceLease(
   return { row, schedule: leaseSchedule(leaseFromRow(row)) }
 }
 
+type LeaseAccountColumns = Pick<
+  FinanceLeaseRow,
+  | 'name'
+  | 'asset_account'
+  | 'accumulated_depreciation_account'
+  | 'liability_account'
+  | 'lease_cost_account'
+  | 'interest_account'
+  | 'accrued_interest_account'
+  | 'depreciation_account'
+  | 'direct_cost_account'
+>
+
+/**
+ * The lease's verifikat only move amounts between its own accounts, at the
+ * start and on balansdagen: none of them is a purchase. The momsdeklaration
+ * reports transactions, taxed on their ersättning (ML 2023:200 5 kap. 2 §,
+ * 8 kap. 2 §), rutor 20-24 and 50 the value of the purchases and imports the
+ * buyer reports VAT on. An account a ruta reads would carry the register's
+ * lines into the declaration: the year-end credit of the year's payments on
+ * a lease cost account with a reverse-charge or import momskod would cut
+ * ruta 21, 22 or 50 of the period that holds balansdagen. Such an account is
+ * refused, as the declaration resolves the company's rutor today.
+ */
+async function assertLeaseAccountsOutsideVat(
+  supabase: SupabaseClient,
+  companyId: string,
+  leases: readonly LeaseAccountColumns[],
+): Promise<void> {
+  const rutaOf = accountRutaFor(await fetchDynamicVatAccounts(supabase, companyId))
+  for (const lease of leases) {
+    const accounts = [
+      lease.asset_account,
+      lease.accumulated_depreciation_account,
+      lease.liability_account,
+      lease.lease_cost_account,
+      lease.interest_account,
+      lease.accrued_interest_account,
+      lease.depreciation_account,
+      ...(lease.direct_cost_account ? [lease.direct_cost_account] : []),
+    ]
+    for (const account of accounts) {
+      const ruta = rutaOf(account)
+      if (ruta) throw new FinanceLeaseError('FINANCE_LEASE_ACCOUNT_VAT', { lease: lease.name, account, ruta })
+    }
+  }
+}
+
 export async function createFinanceLease(
   supabase: SupabaseClient,
   companyId: string,
   userId: string,
   input: FinanceLeaseInput,
 ): Promise<FinanceLeaseRow> {
+  await assertLeaseAccountsOutsideVat(supabase, companyId, [input])
   const { data, error } = await supabase
     .from('finance_leases')
     .insert({
@@ -196,9 +259,11 @@ export interface BookFinanceLeaseYearResult {
 /**
  * Books one financial year: the start of every lease that begins in it,
  * then the year-end adjustment for every lease running in it. Refused while
- * the company has not chosen capitalisation, for a year already booked, and
- * for a lease that began before the year without its start booked (its
- * earlier year comes first).
+ * the company has not chosen capitalisation, in a year not reported under
+ * K3, for a year already booked, for a lease that began before the year
+ * without its start booked (its earlier year comes first), and for a lease
+ * whose accounts a momsruta reads. The verifikat are drafted here and
+ * committed together by commit_finance_lease_year.
  */
 export async function bookFinanceLeaseYear(
   supabase: SupabaseClient,
@@ -218,6 +283,11 @@ export async function bookFinanceLeaseYear(
   if (periodError) throw periodError
   if (!period) throw new FinanceLeaseError('FINANCE_LEASE_NO_PERIOD')
 
+  // K3 20.5 is booked here; K2 reports every lease as operational (BFNAR
+  // 2016:10 punkt 7.10 and 9.4, kommentarerna). The year's own framework.
+  const framework = await frameworkForYear(supabase, companyId, fiscalPeriodId)
+  if (framework !== 'k3') throw new FinanceLeaseError('FINANCE_LEASE_NOT_K3', { framework })
+
   const { data: posted, error: postedError } = await supabase
     .from('finance_lease_postings')
     .select('id')
@@ -232,54 +302,71 @@ export async function bookFinanceLeaseYear(
   if (unbooked.length > 0) {
     throw new FinanceLeaseError('FINANCE_LEASE_START_NOT_BOOKED', { leases: unbooked.map((row) => row.name) })
   }
+  await assertLeaseAccountsOutsideVat(supabase, companyId, rows)
 
-  const initialEntries: JournalEntry[] = []
-  for (const row of rows.filter((r) => !r.initial_entry_id)) {
-    const lease = leaseFromRow(row)
-    const schedule = leaseSchedule(lease)
-    const entry = await postingPort.postJournalEntry({
+  // The drafts hold no number until commit_finance_lease_year numbers them.
+  // A failure on the way leaves none behind: a stray start or year-end draft
+  // committed on its own later would post the lease or the year twice.
+  const starts: Array<{ leaseId: string; draft: JournalEntry }> = []
+  let yearEnd: JournalEntry | null = null
+  try {
+    for (const row of rows.filter((r) => !r.initial_entry_id)) {
+      const lease = leaseFromRow(row)
+      const schedule = leaseSchedule(lease)
+      const draft = await postingPort.draftJournalEntry({
+        supabase,
+        companyId,
+        userId,
+        event: () => initialRecognitionEvent({ startDate: row.start_date, amount: schedule.initialAsset }),
+        input: {
+          fiscal_period_id: fiscalPeriodId,
+          entry_date: row.start_date,
+          description: `Finansiellt leasingavtal ${row.name}: tillgång och skuld`,
+          source_type: 'system',
+          voucher_series: 'A',
+          lines: initialRecognitionLines(lease, schedule, accountsFromRow(row), row.direct_cost_account ?? accountsFromRow(row).leaseCost),
+        },
+      })
+      starts.push({ leaseId: row.id, draft })
+    }
+
+    yearEnd = await draftFinanceLeasesYearEnd({
       supabase,
       companyId,
       userId,
-      event: () => initialRecognitionEvent({ startDate: row.start_date, amount: schedule.initialAsset }),
-      input: {
-        fiscal_period_id: fiscalPeriodId,
-        entry_date: row.start_date,
-        description: `Finansiellt leasingavtal ${row.name}: tillgång och skuld`,
-        source_type: 'system',
-        voucher_series: 'A',
-        lines: initialRecognitionLines(lease, schedule, accountsFromRow(row), row.direct_cost_account ?? accountsFromRow(row).leaseCost),
-      },
+      fiscalPeriodId,
+      periodStart: period.period_start,
+      periodEnd: period.period_end,
+      leases: rows.map((row) => {
+        const lease = leaseFromRow(row)
+        return {
+          lease,
+          accounts: accountsFromRow(row),
+          openingAccruedInterest: accruedInterestAt(lease, leaseSchedule(lease), period.period_start),
+        }
+      }),
     })
-    const { error: linkError } = await supabase
-      .from('finance_leases')
-      .update({ initial_entry_id: entry.id })
-      .eq('company_id', companyId)
-      .eq('id', row.id)
-    if (linkError) throw linkError
-    initialEntries.push(entry)
+
+    // The year, the starts and their links, and the year-end verifikat in one
+    // transaction: a second booking of the year (a retry, a double click) is
+    // refused there before any number is drawn.
+    const committed = await postingPort.commitSqlPosting({
+      supabase,
+      companyId,
+      userId,
+      fn: 'commit_finance_lease_year',
+      args: [{ fiscalPeriodId, starts, yearEnd }],
+    })
+    return { initialEntries: committed.starts, yearEndEntry: committed.yearEnd }
+  } catch (err) {
+    for (const draft of [...starts.map((start) => start.draft), ...(yearEnd ? [yearEnd] : [])]) {
+      await cancelDraftEntry(supabase, companyId, userId, draft.id).catch(() => {
+        // Safe to ignore: cancelDraftEntry cancels a draft only (a posted
+        // verifikat is refused, never touched) and logs its own database
+        // failure; the error that stopped the booking is the answer.
+      })
+    }
+    if (err instanceof FinanceLeaseRefusedError) throw new FinanceLeaseError(err.reason)
+    throw err
   }
-
-  const yearEndEntry = await bookFinanceLeasesYearEnd({
-    supabase,
-    companyId,
-    userId,
-    fiscalPeriodId,
-    periodStart: period.period_start,
-    periodEnd: period.period_end,
-    leases: rows.map((row) => {
-      const lease = leaseFromRow(row)
-      return {
-        lease,
-        accounts: accountsFromRow(row),
-        openingAccruedInterest: accruedInterestAt(lease, leaseSchedule(lease), period.period_start),
-      }
-    }),
-  })
-
-  const { error: insertError } = await supabase
-    .from('finance_lease_postings')
-    .insert({ company_id: companyId, fiscal_period_id: fiscalPeriodId, journal_entry_id: yearEndEntry?.id ?? null })
-  if (insertError) throw insertError
-  return { initialEntries, yearEndEntry }
 }

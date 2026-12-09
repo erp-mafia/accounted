@@ -5,6 +5,7 @@ import type {
   commitAssetValueAdjustment,
   commitContractRevenue,
   commitDeferredTax,
+  commitFinanceLeaseYear,
   commitK3Transition,
   commitAccrualDissolution,
   commitAccrualInstallment,
@@ -276,6 +277,7 @@ export interface SqlPostingDoors {
   commit_deferred_tax: typeof commitDeferredTax
   commit_contract_revenue: typeof commitContractRevenue
   commit_k3_transition: typeof commitK3Transition
+  commit_finance_lease_year: typeof commitFinanceLeaseYear
   commit_accrual_installment: typeof commitAccrualInstallment
   commit_accrual_dissolution: typeof commitAccrualDissolution
   book_counterparty_setoff: typeof commitCounterpartySetoff

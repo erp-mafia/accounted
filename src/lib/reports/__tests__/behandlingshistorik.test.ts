@@ -611,6 +611,22 @@ describe('auditRowToEvent: system changes', () => {
     expect(ev.details).toEqual(['Momsperiod: Kvartal → Helår'])
   })
 
+  it('company_settings: the K3 leasing choice and the monthly FX revaluation are bookkeeping choices', () => {
+    const ev = auditRowToEvent(
+      auditRow({
+        table_name: 'company_settings',
+        action: 'UPDATE',
+        old_state: { finance_lease_capitalisation: false, fx_revaluation_monthly: false },
+        new_state: { finance_lease_capitalisation: true, fx_revaluation_monthly: true },
+      }),
+    )
+    expect(ev).toMatchObject({ category: 'installningar', code: 'settings.updated' })
+    expect(ev!.details).toEqual([
+      'Finansiella leasingavtal som tillgång och skuld (K3 kap. 20): Nej → Ja',
+      'Valutaomvärdering varje månadsskifte: Nej → Ja',
+    ])
+  })
+
   it('company_settings: a lock date the automatic lock moved names the nightly job, not a person', () => {
     // The row write_audit_log writes for the job's UPDATE: the cron actor, and
     // in user_id the settings row's own user, who did nothing here.

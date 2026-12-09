@@ -12513,6 +12513,27 @@ const ASSETS: Record<string, StructuredErrorEntry> = {
     message_sv: 'Ett leasingavtal började ett tidigare räkenskapsår och dess start är inte bokförd. Bokför det året först.',
     message_en: 'A lease began in an earlier financial year and its start is not booked. Book that year first.',
   },
+  // K2 reports every lease as operational (BFNAR 2016:10 punkt 7.10 and 9.4,
+  // kommentarerna); the register books K3 20.5.
+  FINANCE_LEASE_NOT_K3: {
+    httpStatus: 409,
+    message_sv:
+      'Finansiella leasingavtal bokförs här som tillgång och skuld enligt K3 kapitel 20, och räkenskapsåret upprättas inte enligt K3. Enligt K2 redovisas alla leasingavtal som operationella.',
+    message_en:
+      'Finance leases are booked here as an asset and a liability under K3 chapter 20, and the financial year is not prepared under K3. Under K2 every lease is reported as operational.',
+  },
+  FINANCE_LEASE_ACCOUNT_VAT: {
+    httpStatus: 409,
+    message_sv:
+      'Ett av leasingavtalets konton läses av momsdeklarationen, till exempel ett kostnadskonto med momskod för omvänd betalningsskyldighet eller import. Avtalets bokningar flyttar bara belopp mellan kontona och får inte ändra någon ruta, så välj ett konto som ingen ruta läser.',
+    message_en:
+      "One of the lease's accounts is read by the VAT return, for example a cost account with a reverse charge or import VAT code. The lease's bookings only move amounts between accounts and must not change any box, so choose an account no box reads.",
+  },
+  FINANCE_LEASE_STALE: {
+    httpStatus: 409,
+    message_sv: 'Leasingregistret ändrades medan året bokfördes, till exempel av en annan bokning eller ett nytt avtal. Ladda om sidan och försök igen.',
+    message_en: 'The lease register changed while the year was being booked, for example by another booking or a new lease. Reload the page and try again.',
+  },
 }
 
 // Year-end stock count (inventeringslista, LIV 1955:257): lib/bokslut/stock-count

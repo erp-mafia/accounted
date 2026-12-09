@@ -15,9 +15,10 @@ import {
 } from './finance-lease'
 
 /**
- * Books the year-end adjustment for the company's finansiella leasingavtal
- * (K3 20.9, 20.11) through the posting port: one year_end verifikat for
- * every lease, so the engine draws the number and the period lock and the
+ * Drafts the year-end adjustment for the company's finansiella leasingavtal
+ * (K3 20.9, 20.11) through the posting port: one year_end draft for every
+ * lease, numbered with the year's starts by commit_finance_lease_year
+ * (register.ts), so the engine draws the number and the period lock and the
  * balance trigger apply.
  */
 
@@ -53,11 +54,12 @@ export function financeLeaseYearEndLines(args: Pick<BookFinanceLeasesArgs, 'peri
   })
 }
 
-export async function bookFinanceLeasesYearEnd(args: BookFinanceLeasesArgs): Promise<JournalEntry | null> {
+/** The year-end adjustment's draft, or null when the year has no line to book. */
+export async function draftFinanceLeasesYearEnd(args: BookFinanceLeasesArgs): Promise<JournalEntry | null> {
   const lines = financeLeaseYearEndLines(args)
   if (lines.length === 0) return null
   const amount = lines.reduce((sum, line) => sum + line.debit_amount, 0)
-  return postingPort.postJournalEntry({
+  return postingPort.draftJournalEntry({
     supabase: args.supabase,
     companyId: args.companyId,
     userId: args.userId,

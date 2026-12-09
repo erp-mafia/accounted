@@ -14,6 +14,7 @@ vi.mock('@/lib/bokslut/leasing/register', async (importOriginal) => ({
 
 import { requireAuth } from '@/lib/auth/require-auth'
 import {
+  FinanceLeaseError,
   createFinanceLease,
   financeLeaseCapitalisationChosen,
   listFinanceLeases,
@@ -134,5 +135,14 @@ describe('POST /api/bookkeeping/finance-leases', () => {
         guaranteed_residual: 0,
       }),
     )
+  })
+
+  it('returns 409 for an account the momsdeklaration reads', async () => {
+    vi.mocked(createFinanceLease).mockRejectedValue(
+      new FinanceLeaseError('FINANCE_LEASE_ACCOUNT_VAT', { lease: 'Grävmaskin', account: '5220', ruta: 'ruta21' }),
+    )
+    const res = await post(body)
+    expect(res.status).toBe(409)
+    expect((await res.json()).error.code).toBe('FINANCE_LEASE_ACCOUNT_VAT')
   })
 })

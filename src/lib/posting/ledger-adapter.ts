@@ -6,6 +6,7 @@ import {
   commitAssetValueAdjustment,
   commitContractRevenue,
   commitDeferredTax,
+  commitFinanceLeaseYear,
   commitK3Transition,
   commitAssetDepreciation,
   commitAssetDisposal,
@@ -139,6 +140,8 @@ function sqlPostingDoor(fn: SqlPostingFunction): SqlPostingDoors[SqlPostingFunct
       return commitContractRevenue
     case 'commit_k3_transition':
       return commitK3Transition
+    case 'commit_finance_lease_year':
+      return commitFinanceLeaseYear
     case 'commit_accrual_installment':
       return commitAccrualInstallment
     case 'commit_accrual_dissolution':

@@ -28,8 +28,8 @@ const DATABASE_REFUSALS: ReadonlyArray<{ pattern: RegExp; code: DatabaseRefusalC
   // fiscal period" and "Bookkeeping is locked through <date>". The engine
   // carries the refusal of commit_asset_disposal,
   // commit_asset_component_replacement, commit_asset_value_adjustment,
-  // commit_deferred_tax, commit_contract_revenue and commit_k3_transition to
-  // the doors, met for example when the year is locked or the lock date moves
+  // commit_deferred_tax, commit_contract_revenue, commit_k3_transition and
+  // commit_finance_lease_year to the doors, met for example when the year is locked or the lock date moves
   // after the draft was inserted, and they answered it as a retryable 500.
   // split_asset_at_k3_transition and commit_opening_balance_replacement use
   // the same words; their callers answer or skip the refusal themselves.
