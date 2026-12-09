@@ -38,8 +38,9 @@ import {
   type PeriodiskSammanstallningReport,
   type PsPeriodType,
 } from '@/lib/reports/periodisk-sammanstallning'
-import { buildPeriodiskSammanstallningCsv, PsCsvBuildError } from '@/lib/reports/periodisk-sammanstallning-csv'
+import { buildPeriodiskSammanstallningCsv, PsCsvBuildError, psFilerProblem } from '@/lib/reports/periodisk-sammanstallning-csv'
 import { calculateVatDeclaration } from '@/lib/reports/vat-declaration'
+import { companyVatNumber } from '@/lib/vat/vat-number'
 import { buildESkdFile } from '@/lib/reports/vat-eskd-file'
 import { generateKassaflodesanalysWithStatement, type KassaflodesanalysFullReport } from '@/lib/reports/kassaflodesanalys'
 import { generateBokslutsbilagor } from '@/lib/reports/bokslutsbilagor'
@@ -285,9 +286,11 @@ export async function getPeriodiskSammanstallning(
 }
 
 /**
- * The SKV 574008 CSV for upload to Skatteverket. Refused while the tax
- * contact on company_settings is incomplete or the report has blocking
- * warnings, as the dashboard download is.
+ * The SKV 574008 CSV for upload to Skatteverket. Refused before the report is
+ * built while line 2 would make the e-tjänst turn the file away (no
+ * momsregistreringsnummer, a tax contact missing or outside Skatteverket's
+ * limits), and refused while the report has blocking warnings, as the
+ * dashboard download is.
  */
 export async function getPeriodiskSammanstallningCsv(
   ctx: OperationContext,
@@ -295,41 +298,39 @@ export async function getPeriodiskSammanstallningCsv(
 ): Promise<OperationOutcome<ReportFile>> {
   const { data: settings } = await ctx.supabase
     .from('company_settings')
-    .select('org_number, tax_contact_name, tax_contact_phone, tax_contact_email')
+    .select('vat_number, tax_contact_name, tax_contact_phone, tax_contact_email')
     .eq('company_id', ctx.companyId)
     .single()
-  if (
-    !settings?.org_number ||
-    !settings?.tax_contact_name ||
-    !settings?.tax_contact_phone ||
-    !settings?.tax_contact_email
-  ) {
-    return { ok: false, code: 'PS_REPORT_MISSING_FILER_INFO' }
-  }
 
   let report: PeriodiskSammanstallningReport
   try {
+    // Line 2 opens with the company's 12-digit momsregistreringsnummer: the
+    // one on the settings, else the one its organisationsnummer gives.
+    const filer = {
+      vatNumber: companyVatNumber(settings?.vat_number, await readCompanyOrgNumber(ctx.supabase, ctx.companyId)) ?? '',
+      contactName: settings?.tax_contact_name ?? '',
+      contactPhone: settings?.tax_contact_phone ?? '',
+      contactEmail: settings?.tax_contact_email ?? null,
+    }
+    const problem = psFilerProblem(filer)
+    if (problem) {
+      const code = problem.field === 'vat_number'
+        ? 'PS_REPORT_MISSING_VAT_NUMBER'
+        : problem.reason === 'INVALID_FILER_INFO' ? 'PS_REPORT_INVALID_FILER_INFO' : 'PS_REPORT_MISSING_FILER_INFO'
+      return { ok: false, code, details: { field: problem.field }, messageSv: problem.sv, messageEn: problem.en }
+    }
+
     report = await generatePeriodiskSammanstallning(
       ctx.supabase, ctx.companyId, input.period_type, input.year, input.period,
     )
-    const csv = buildPeriodiskSammanstallningCsv(report, {
-      organizationNumber: settings.org_number,
-      contactName: settings.tax_contact_name,
-      contactPhone: settings.tax_contact_phone,
-      contactEmail: settings.tax_contact_email,
-    })
+    const csv = buildPeriodiskSammanstallningCsv(report, filer)
     return {
       ok: true,
       data: { filename: csv.filename, contentType: csv.mimeType, bytes: new Uint8Array(csv.content) },
     }
   } catch (err) {
-    if (err instanceof PsCsvBuildError) {
-      if (err.reason === 'BLOCKING_WARNINGS') {
-        return { ok: false, code: 'PS_REPORT_CSV_BLOCKED_BY_ERRORS', details: { message: getUserErrorMessage(err) } }
-      }
-      if (err.reason === 'MISSING_FILER_INFO') {
-        return { ok: false, code: 'PS_REPORT_MISSING_FILER_INFO', details: { message: getUserErrorMessage(err) } }
-      }
+    if (err instanceof PsCsvBuildError && err.reason === 'BLOCKING_WARNINGS') {
+      return { ok: false, code: 'PS_REPORT_CSV_BLOCKED_BY_ERRORS', details: { message: getUserErrorMessage(err) } }
     }
     ctx.log.error('periodisk sammanställning CSV failed', err as Error, { ...input })
     return {

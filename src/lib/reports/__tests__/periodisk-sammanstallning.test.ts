@@ -90,7 +90,7 @@ import { calculatePeriodDates, formatPeriodLabel } from '../period-dates'
 import { buildPeriodiskSammanstallningCsv, PsCsvBuildError } from '../periodisk-sammanstallning-csv'
 
 const FILER = {
-  organizationNumber: '5560000167',
+  vatNumber: 'SE556000016701',
   contactName: 'Test Person',
   contactPhone: '0123-45690',
   contactEmail: 'ps@example.com',
@@ -1158,7 +1158,8 @@ describe('EU sales the declaration counts but no invoice names a buyer for (crm#
     expect(report.warnings.map((w) => [w.code, w.level])).toEqual([['UNATTRIBUTED_EU_SALE', 'warning']])
     expect(report.warnings[0].amount).toBe(2500)
     const csv = buildPeriodiskSammanstallningCsv(report, FILER).content.toString('utf-8')
-    expect(csv).toContain('DE123456789;10000;')
+    // Skatteverket's columns: varor, trepartshandel, tjänster.
+    expect(csv).toContain('DE123456789;;;10000;')
   })
 
   it.each([

@@ -5623,8 +5623,18 @@ const PS_REPORT: Record<string, StructuredErrorEntry> = {
   },
   PS_REPORT_MISSING_FILER_INFO: {
     httpStatus: 400,
-    message_sv: 'Kontaktuppgifter saknas. Fyll i namn, telefon och e-post under Inställningar.',
-    message_en: 'Tax contact information is missing on company_settings.',
+    message_sv: 'Kontaktperson för skatteärenden saknas: Skatteverket kräver namn och telefon. Fyll i dem under Inställningar → Bokföring → Moms och skatt.',
+    message_en: 'The tax matters contact is missing: Skatteverket requires a name and a phone number (company_settings.tax_contact_name, tax_contact_phone).',
+  },
+  PS_REPORT_INVALID_FILER_INFO: {
+    httpStatus: 400,
+    message_sv: 'Kontaktpersonens namn eller telefonnummer följer inte Skatteverkets format för filen: namnet högst 35 tecken, telefonnumret endast siffror, bindestreck och ett inledande plustecken, högst 17 tecken. Ändra under Inställningar → Bokföring → Moms och skatt.',
+    message_en: "The tax contact's name or phone number does not follow Skatteverket's file format: a name of at most 35 characters, a phone number of digits, hyphens and a leading plus sign only, at most 17 characters.",
+  },
+  PS_REPORT_MISSING_VAT_NUMBER: {
+    httpStatus: 400,
+    message_sv: 'Företagets momsregistreringsnummer (SE följt av 12 siffror) saknas. Fyll i det under Inställningar → Bokföring → Moms och skatt.',
+    message_en: "The company's VAT registration number (SE followed by 12 digits) is missing, and the organisation number gives none (company_settings.vat_number).",
   },
 }
 

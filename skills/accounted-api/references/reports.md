@@ -3260,7 +3260,7 @@ Builds the periodisk sammanställning for a month or quarter: one row per EU cus
 **Pitfalls:**
 - Warnings with level error block the CSV download (PS_REPORT_CSV_BLOCKED_BY_ERRORS): fix them first.
 - Amounts are whole kronor, as the CSV takes them.
-- The CSV also needs the tax contact (name, phone, email) on the company settings.
+- The CSV also needs the company's momsregistreringsnummer and the tax contact (name and phone; email optional) on the company settings.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -3336,14 +3336,16 @@ Example response `200`:
 **Periodisk sammanställning as the SKV 574008 CSV file, for upload at skatteverket.se.**
 `scope:reports:read · risk:low · idempotent`
 
-The EU sales list for a month or quarter in the file format Skatteverket's e-tjänst takes (SKV 574008): a header with the org number, period code and tax contact, then one row per customer VAT number with varor, trepartshandel and tjänster in whole kronor. Refused while the report has blocking warnings or the tax contact is incomplete. Nothing is sent to Skatteverket.
+The EU sales list for a month or quarter in the file format Skatteverket's e-tjänst Filöverföring takes (SKV574008): a header with the company's 12-digit momsregistreringsnummer, the period code and the tax contact, then one row per customer VAT number with varor, trepartshandel and tjänster in that order, in whole kronor. Refused while the report has blocking warnings or the header would make the e-tjänst refuse the file. Nothing is sent to Skatteverket.
 
 **Use when:** The periodisk sammanställning is reviewed and is to be uploaded at skatteverket.se.
 **Do not use for:** Reading the rows and warnings (GET /reports/periodisk-sammanstallning).
 
 **Pitfalls:**
 - Blocking warnings answer 400 PS_REPORT_CSV_BLOCKED_BY_ERRORS: fix them (read the JSON) first.
-- A missing tax contact (name, phone, email on the company settings) answers 400 PS_REPORT_MISSING_FILER_INFO.
+- A missing tax contact (name and phone on the company settings; the email is optional) answers 400 PS_REPORT_MISSING_FILER_INFO.
+- A contact name over 35 characters, or a phone with anything but digits, hyphens and a leading plus sign or over 17 characters (spaces are left out), answers 400 PS_REPORT_INVALID_FILER_INFO: Skatteverket refuses such a file.
+- No momsregistreringsnummer (company_settings.vat_number, else the organisationsnummer and 01) answers 400 PS_REPORT_MISSING_VAT_NUMBER.
 - Refused while an SIE import is unfinished.
 
 | Parameter | In | Type | Required | Notes |

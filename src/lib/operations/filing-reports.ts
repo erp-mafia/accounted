@@ -461,7 +461,7 @@ export const reportsPeriodiskSammanstallning = defineOperation({
     pitfalls: [
       'Warnings with level error block the CSV download (PS_REPORT_CSV_BLOCKED_BY_ERRORS): fix them first.',
       'Amounts are whole kronor, as the CSV takes them.',
-      'The CSV also needs the tax contact (name, phone, email) on the company settings.',
+      'The CSV also needs the company\'s momsregistreringsnummer and the tax contact (name and phone; email optional) on the company settings.',
     ],
     example: {
       request: { period_type: 'quarterly', year: 2026, period: 2 },

@@ -45,6 +45,24 @@ export function deriveSwedishVatNumber(orgNumber: string | null | undefined): st
 }
 
 /**
+ * The company's own momsregistreringsnummer as a filing to Skatteverket
+ * carries it (SE followed by 12 digits): the number stored on the company
+ * settings when it reads as one, else the one its organisationsnummer gives
+ * ({@link deriveSwedishVatNumber}). Null when neither does, so the filing is
+ * refused by name instead of carrying a number Skatteverket turns away
+ * (the periodisk sammanställning file: "Den uppgiftsskyldiges
+ * momsregistreringsnummer är formellt felaktigt eller saknas").
+ */
+export function companyVatNumber(
+  storedVatNumber: string | null | undefined,
+  orgNumber: string | null | undefined,
+): string | null {
+  const stored = normalizeVatNumber(storedVatNumber ?? '')
+  if (isValidSwedishVatNumber(stored)) return stored
+  return deriveSwedishVatNumber(orgNumber)
+}
+
+/**
  * Whether a company would be VAT-registered without an organisationsnummer:
  * its momsregistreringsnummer, printed on every invoice (ML 17 kap 24 §),
  * derives from that number, so the combination is refused wherever a company

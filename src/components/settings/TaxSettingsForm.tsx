@@ -401,7 +401,7 @@ export function TaxSettingsForm({
             id="tax_contact_phone"
             name="tax_contact_phone"
             defaultValue={settings.tax_contact_phone || ''}
-            placeholder="08-123 45 67"
+            placeholder="08-1234567"
           />
         </SettingsRow>
         <SettingsRow label={t('tax_contact_email_label')} htmlFor="tax_contact_email" align="baseline">
