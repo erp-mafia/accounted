@@ -670,4 +670,53 @@ describe('remindSigner', () => {
     expect(await remind()).toEqual({ ok: false, code: 'SIGNING_SIGNER_NOT_PENDING' })
     expect(mail.sendSigningRequestMail).not.toHaveBeenCalled()
   })
+
+  describe('the link the signer already has', () => {
+    const OLD = 'cd'.repeat(32)
+    /** The signer row, and its current token hash when the reminder reads it. */
+    const withCurrentHash: TableMockResolver = (calls) => {
+      if (calls.some((c) => c.method === 'update')) return { data: rotated }
+      if (calls.some((c) => c.method === 'select' && c.args[0] === 'token_hash')) return { data: { token_hash: OLD } }
+      return { data: signer }
+    }
+
+    it('keeps working: its hash is kept as an earlier link before the new one replaces it', async () => {
+      db.setTable('signing_request_signers', withCurrentHash)
+      db.setTable('signing_signer_private', { data: null })
+      expect((await remind()).ok).toBe(true)
+      expect(db.payloads('signing_signer_private', 'insert')).toEqual([{ signer_id: SIGNER, company_id: COMPANY, earlier_token_hashes: [OLD] }])
+      // Kept first, replaced after: a failure in between leaves both links working, never neither.
+      const order = db.calls.filter((c) => (c.table === 'signing_signer_private' && c.method === 'insert') || (c.table === 'signing_request_signers' && c.method === 'update')).map((c) => c.table)
+      expect(order).toEqual(['signing_signer_private', 'signing_request_signers'])
+    })
+
+    it('joins the earlier links already kept, the newest twenty', async () => {
+      const kept = Array.from({ length: 20 }, (_, i) => i.toString(16).padStart(2, '0').repeat(32))
+      db.setTable('signing_request_signers', withCurrentHash)
+      db.setTable('signing_signer_private', { data: { earlier_token_hashes: kept } })
+      expect((await remind()).ok).toBe(true)
+      expect(db.payloads('signing_signer_private', 'insert')).toEqual([])
+      expect(db.payloads('signing_signer_private', 'update')).toEqual([{ earlier_token_hashes: [...kept.slice(1), OLD] }])
+    })
+
+    it('stops working for a signer without an address: the sender asked for a new link, perhaps to take the old one back', async () => {
+      signer = signerRow({ email: null })
+      db.setTable('signing_request_signers', withCurrentHash)
+      expect((await remind()).ok).toBe(true)
+      expect(db.payloads('signing_signer_private', 'insert')).toEqual([])
+      expect(db.payloads('signing_signer_private', 'update')).toEqual([])
+    })
+  })
+
+  it("sends the reminder with the sender's address as reply-to, so the signer's answer reaches them", async () => {
+    Object.assign(db.supabase, { auth: { admin: { getUserById: vi.fn().mockResolvedValue({ data: { user: { email: 'karin@byra.se' } } }) } } })
+    expect((await remind()).ok).toBe(true)
+    expect(mail.sendSigningRequestMail.mock.calls[0]![0]).toMatchObject({ replyTo: 'karin@byra.se', reminder: true })
+  })
+
+  it('still reminds when the sender\'s address cannot be read, without a reply-to', async () => {
+    Object.assign(db.supabase, { auth: { admin: { getUserById: vi.fn().mockRejectedValue(new Error('down')) } } })
+    expect((await remind()).ok).toBe(true)
+    expect(mail.sendSigningRequestMail.mock.calls[0]![0]).toMatchObject({ replyTo: null })
+  })
 })

@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useLocale, useTranslations } from 'next-intl'
+import { useFormatter, useLocale, useTranslations } from 'next-intl'
 import { PlusIcon, XMarkIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -50,14 +50,19 @@ interface RequestSignatureDialogProps {
  * Begär signering: an archived PDF out for BankID signing. A title (from the
  * file name), the signers (name and address, a member of the company picked
  * from the list, optionally locked to a personnummer), a message and how many
- * days it stays open. The outcome is said before it is sent: who gets a mail
- * and for how long. After: who got the mail, and the link to copy for each
- * signer no mail reached (the server answers it only for them).
+ * days it stays open, said as the date it ends. The outcome is said before it
+ * is sent: who gets a mail, until when, and that whoever has not signed is
+ * reminded automatically (lib/signing/auto-reminders.ts). After: who got the
+ * mail, and the link to copy for each signer no mail reached (the server
+ * answers it only for them).
  */
 export function RequestSignatureDialog({ documentId, fileName, onOpenChange, onCreated }: RequestSignatureDialogProps) {
   const t = useTranslations('signing')
   const tUsage = useTranslations('usage_limit')
   const locale = useLocale() as ErrorLocale
+  const format = useFormatter()
+  /** When the dialog opened: the date the links run out is counted from here (the server counts from the send, moments later). */
+  const [openedAt] = useState(() => Date.now())
   const nextKey = useRef(1)
   const [title, setTitle] = useState(() => titleFromFileName(fileName))
   const [rows, setRows] = useState<SignerRow[]>(() => [emptyRow(0)])
@@ -116,6 +121,9 @@ export function RequestSignatureDialog({ documentId, fileName, onOpenChange, onC
   }, [rows])
   const formValid = title.trim() !== '' && daysValid && rowErrors.every((e) => !e.name && !e.email && !e.personalNumber)
   const mailed = rows.filter((r) => r.email.trim()).length
+  // The day the links run out, said as a date: "till 23 december" reads at a glance, "14 dagar" has to be counted.
+  const shownDays = daysValid ? daysNumber : SIGNING_DEFAULT_TTL_DAYS
+  const until = format.dateTime(new Date(openedAt + shownDays * 24 * 60 * 60 * 1000), { day: 'numeric', month: 'long' })
   // A subscription refusal while documents are out for signature: the gate's
   // Swedish text names them, the registry's English text cannot.
   const refusedWaiting = locale === 'en' ? ((error as { error?: { details?: { waiting?: number } } } | null)?.error?.details?.waiting ?? 0) : 0
@@ -305,14 +313,14 @@ export function RequestSignatureDialog({ documentId, fileName, onOpenChange, onC
                 className="w-24 tabular-nums"
               />
               <span id="signing-days-hint" className="block text-xs text-muted-foreground">
-                {t('field_days_hint', { max: SIGNING_MAX_TTL_DAYS })}
+                {t('field_days_hint', { max: SIGNING_MAX_TTL_DAYS, date: until })}
               </span>
             </label>
 
             <p className="text-xs text-muted-foreground">
               {mailed === rows.length
-                ? t('outcome_all_mailed', { count: rows.length, days: daysValid ? daysNumber : SIGNING_DEFAULT_TTL_DAYS })
-                : t('outcome_some_links', { count: rows.length, mailed, days: daysValid ? daysNumber : SIGNING_DEFAULT_TTL_DAYS })}
+                ? t('outcome_all_mailed', { count: rows.length, date: until })
+                : t('outcome_some_links', { count: rows.length, mailed, date: until })}
             </p>
             {showErrors && !formValid ? (
               <AttnLine>{t('form_invalid', { max: SIGNING_MAX_TTL_DAYS })}</AttnLine>

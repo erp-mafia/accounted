@@ -1830,7 +1830,7 @@ Response `200`:
 ```ts
 {
   data: {
-    signing_requests: { signing_request_id: string, title: string, message: string | null, state: "open" | "completed" | "declined" | "cancelled" | "expired", document_id: string, document_sha256: string, annual_report_version_id: string | null, created_by: string, created_via: "app" | "api" | "mcp", created_at: string, expires_at: string, completed_at: string | null, declined_at: string | null, cancelled_at: string | null, signed_document_id: string | null, evidence_document_id: string | null, signers: { signer_id: string, position: number, name: string, email: string | null, role_label: string | null, user_id: string | null, annual_report_signature_id: string | null, lock: "none" | "member" | "personnummer", status: "pending" | "signed" | "declined", signed_at: string | null, bankid_name: string | null, declined_at: string | null, decline_reason: string | null, last_error_code: string | null, link_sent_at: string | null, last_reminded_at: string | null }[] }[]
+    signing_requests: { signing_request_id: string, title: string, message: string | null, state: "open" | "completed" | "declined" | "cancelled" | "expired", document_id: string, document_sha256: string, annual_report_version_id: string | null, created_by: string, created_via: "app" | "api" | "mcp", created_at: string, expires_at: string, completed_at: string | null, declined_at: string | null, cancelled_at: string | null, signed_document_id: string | null, evidence_document_id: string | null, signers: { signer_id: string, position: number, name: string, email: string | null, role_label: string | null, user_id: string | null, annual_report_signature_id: string | null, lock: "none" | "member" | "personnummer", status: "pending" | "signed" | "declined", signed_at: string | null, bankid_name: string | null, declined_at: string | null, decline_reason: string | null, last_error_code: string | null, link_sent_at: string | null, last_reminded_at: string | null, opened_at: string | null }[] }[]
   },
   meta: {
     request_id: string,
@@ -1883,7 +1883,8 @@ Example response `200`:
             "decline_reason": null,
             "last_error_code": null,
             "link_sent_at": "2026-10-25T09:00:01.000Z",
-            "last_reminded_at": null
+            "last_reminded_at": null,
+            "opened_at": "2026-10-25T10:12:40.000Z"
           }
         ]
       }
@@ -2043,7 +2044,7 @@ Response `200`:
     cancelled_at: string | null,
     signed_document_id: string | null,
     evidence_document_id: string | null,
-    signers: { signer_id: string, position: number, name: string, email: string | null, role_label: string | null, user_id: string | null, annual_report_signature_id: string | null, lock: "none" | "member" | "personnummer", status: "pending" | "signed" | "declined", signed_at: string | null, bankid_name: string | null, declined_at: string | null, decline_reason: string | null, last_error_code: string | null, link_sent_at: string | null, last_reminded_at: string | null }[]
+    signers: { signer_id: string, position: number, name: string, email: string | null, role_label: string | null, user_id: string | null, annual_report_signature_id: string | null, lock: "none" | "member" | "personnummer", status: "pending" | "signed" | "declined", signed_at: string | null, bankid_name: string | null, declined_at: string | null, decline_reason: string | null, last_error_code: string | null, link_sent_at: string | null, last_reminded_at: string | null, opened_at: string | null }[]
   },
   meta: {
     request_id: string,
@@ -2094,7 +2095,8 @@ Example response `200`:
         "decline_reason": null,
         "last_error_code": null,
         "link_sent_at": "2026-10-25T09:00:01.000Z",
-        "last_reminded_at": null
+        "last_reminded_at": null,
+        "opened_at": "2026-10-25T10:12:40.000Z"
       }
     ]
   },
@@ -2160,7 +2162,7 @@ Example response `200`:
 
 ### `POST /api/v1/companies/{companyId}/signing-requests/{id}/signers/{signerId}/remind`
 
-**Mail a pending signer again, once a day at most; the mail carries a new link and the old one stops working.**
+**Mail a pending signer again, once a day at most; the mail carries a new link, and the link they already have keeps working.**
 `scope:documents:write · risk:low · idempotent · dry-run`
 
 For an open request and a signer who has not signed and has an email. Refused while the signer is in a BankID signing right now. The answer carries the new link only when no mail went out. Dry-runnable.
@@ -2171,7 +2173,7 @@ For an open request and a signer who has not signed and has an email. Refused wh
 **Pitfalls:**
 - SIGNING_REMIND_TOO_SOON: one mail per signer per 24 hours, the first mail included.
 - SIGNING_SESSION_ACTIVE: the signer started BankID in the last few minutes; try later.
-- The old link stops working: only the newest link signs.
+- A signer without an email gets a new link in the answer instead, and their old link stops working.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|

@@ -27,6 +27,7 @@ import type { Logger } from '@/lib/logger'
 import type { OperationOutcome } from '@/lib/operations/types'
 import { resolveBankIdSigning, type BankIdSigningFailure, type CollectedBankIdSignature } from './bankid-provider'
 import { signingSenderBrand } from './brand'
+import { notifySenderOfProgress } from './notify-sender'
 import { describeRequester } from './requests'
 import { sealSigningRequest } from './seal'
 import { bankIdNameMatchesSlot, subjectForSigning, subjectStatement } from './subjects'
@@ -64,17 +65,47 @@ async function loadScope(service: SupabaseClient, signer: SigningSignerRow | nul
   return { ok: true, request, signer }
 }
 
-/** Resolve a clear link token (service role; strict hash equality). Never log the token. */
+/**
+ * Resolve a clear link token (service role; strict hash equality). Never log
+ * the token. The current link, or one a reminder replaced: its hash is kept
+ * in signing_signer_private.earlier_token_hashes, so the first mail's link
+ * keeps opening its signer.
+ */
 export async function resolveSignerByToken(service: SupabaseClient, token: string): Promise<ResolveSignerResult> {
   if (!isValidSigningTokenFormat(token)) return { ok: false, reason: 'invalid_format' }
-  const { data, error } = await service.from('signing_request_signers').select('id, company_id, signing_request_id, position, name, email, role_label, user_id, lock_kind, annual_report_signature_id, link_sent_at, last_reminded_at, status, bankid_session_id, bankid_session_started_at, signed_at, bankid_given_name, bankid_surname, declined_at, decline_reason, last_error_code, created_at').eq('token_hash', hashSigningToken(token)).maybeSingle()
+  const hash = hashSigningToken(token)
+  const { data, error } = await service.from('signing_request_signers').select('id, company_id, signing_request_id, position, name, email, role_label, user_id, lock_kind, annual_report_signature_id, link_sent_at, last_reminded_at, first_opened_at, status, bankid_session_id, bankid_session_started_at, signed_at, bankid_given_name, bankid_surname, declined_at, decline_reason, last_error_code, created_at').eq('token_hash', hash).maybeSingle()
   if (error) throw error
-  return loadScope(service, (data as SigningSignerRow | null) ?? null)
+  if (data) return loadScope(service, data as SigningSignerRow)
+  const { data: earlier, error: earlierError } = await service.from('signing_signer_private').select('signer_id').contains('earlier_token_hashes', [hash]).limit(1).maybeSingle()
+  if (earlierError) throw earlierError
+  const signerId = (earlier as { signer_id?: string } | null)?.signer_id
+  if (!signerId) return { ok: false, reason: 'not_found' }
+  const { data: byId, error: byIdError } = await service.from('signing_request_signers').select('id, company_id, signing_request_id, position, name, email, role_label, user_id, lock_kind, annual_report_signature_id, link_sent_at, last_reminded_at, first_opened_at, status, bankid_session_id, bankid_session_started_at, signed_at, bankid_given_name, bankid_surname, declined_at, decline_reason, last_error_code, created_at').eq('id', signerId).maybeSingle()
+  if (byIdError) throw byIdError
+  return loadScope(service, (byId as SigningSignerRow | null) ?? null)
+}
+
+/**
+ * The signer opened their signing page: noted once, while they are still to
+ * sign, so the sender sees who has looked at the document. Best effort: a
+ * failed write never stands in the way of the page.
+ */
+export async function noteSignerOpened(scope: Pick<SignerScope, 'service' | 'signer' | 'log'>, now: number = Date.now()): Promise<void> {
+  const { service, signer, log } = scope
+  if (signer.status !== 'pending' || signer.first_opened_at) return
+  const { error } = await service
+    .from('signing_request_signers')
+    .update({ first_opened_at: new Date(now).toISOString() })
+    .eq('id', signer.id)
+    .eq('status', 'pending')
+    .is('first_opened_at', null)
+  if (error) log.warn('signing page open not noted', { signerId: signer.id, code: error.code })
 }
 
 /** Resolve a signer for the logged-in member who is that signer. */
 export async function resolveMemberSigner(service: SupabaseClient, signerId: string, userId: string): Promise<ResolveSignerResult> {
-  const { data, error } = await service.from('signing_request_signers').select('id, company_id, signing_request_id, position, name, email, role_label, user_id, lock_kind, annual_report_signature_id, link_sent_at, last_reminded_at, status, bankid_session_id, bankid_session_started_at, signed_at, bankid_given_name, bankid_surname, declined_at, decline_reason, last_error_code, created_at').eq('id', signerId).maybeSingle()
+  const { data, error } = await service.from('signing_request_signers').select('id, company_id, signing_request_id, position, name, email, role_label, user_id, lock_kind, annual_report_signature_id, link_sent_at, last_reminded_at, first_opened_at, status, bankid_session_id, bankid_session_started_at, signed_at, bankid_given_name, bankid_surname, declined_at, decline_reason, last_error_code, created_at').eq('id', signerId).maybeSingle()
   if (error) throw error
   const signer = (data as SigningSignerRow | null) ?? null
   if (signer && signer.user_id !== userId) return { ok: false, reason: 'not_signer' }
@@ -111,6 +142,8 @@ export interface SignerPageData {
     /** Locked to one person's BankID (the page says so). */
     locked: boolean
     last_error_code: string | null
+    /** The link came by mail: a reply to that mail reaches the sender (the page says so). */
+    mailed: boolean
   }
   /** Everyone asked to sign, without their addresses, and when each signed. */
   signers: Array<{ position: number; name: string; role_label: string | null; status: SigningSignerRow['status']; signed_at: string | null }>
@@ -149,6 +182,7 @@ export async function describeForSigner(scope: SignerScope, now: number = Date.n
       bankid_name: bankidName || null,
       locked: signer.lock_kind !== 'none',
       last_error_code: signer.last_error_code,
+      mailed: Boolean(signer.email),
     },
     signers: (others ?? []) as SignerPageData['signers'],
   }
@@ -456,6 +490,9 @@ export async function pollSignature(scope: SignerScope, now: number = Date.now()
         companyId: request.company_id,
       },
     })
+  } else {
+    // Others still have to sign: the sender hears this one did (the last signature mails the signed copy instead).
+    await notifySenderOfProgress({ service, kind: 'signed', request, signer, log })
   }
   return { ok: true, data: { state: 'signed', signed_at: result.signed_at ?? null, completed: result.completed === true } }
 }
@@ -472,8 +509,9 @@ export async function cancelSignatureSession(scope: SignerScope): Promise<Operat
 }
 
 /**
- * The signer declines: their row and the request close, the sender sees the
- * reason. Signatures others already made stay, as evidence.
+ * The signer declines: their row and the request close, and the sender is
+ * mailed with the reason (./notify-sender.ts). Signatures others already
+ * made stay, as evidence.
  */
 export async function declineSignature(
   scope: SignerScope,
@@ -506,5 +544,6 @@ export async function declineSignature(
     type: 'signing.declined',
     payload: { signingRequestId: request.id, signerId: signer.id, position: signer.position, userId: request.created_by, companyId: request.company_id },
   })
+  await notifySenderOfProgress({ service, kind: 'declined', request, signer, reason, log: scope.log })
   return { ok: true, data: { declined: true } }
 }

@@ -42,8 +42,9 @@ interface SigningRequestCardProps {
 }
 
 /**
- * One signing request: who is asked and where each stands, Påminn for a
- * pending signer with an address (a new link; the old one stops working),
+ * One signing request: who is asked and where each stands (signed, or still
+ * to sign and whether they have opened it), Påminn for a pending signer with
+ * an address (a new link; the one they already have keeps working),
  * Avbryt signeringen while it is open, and once completed the signed PDF and
  * the evidence package, each an archive document of its own.
  */
@@ -103,7 +104,15 @@ export function SigningRequestCard({ request, available, onChanged, showHeading 
     if (s.status === 'declined') return <Badge variant="warning">{t('signer_declined')}</Badge>
     if (s.last_error_code === 'SIGNING_SIGNER_MISMATCH') return <span className="text-xs text-muted-foreground">{t('signer_wrong_bankid')}</span>
     if (s.last_error_code === 'SIGNING_NAME_MISMATCH') return <span className="text-xs text-muted-foreground">{t('signer_name_mismatch')}</span>
-    return <span className="text-xs text-muted-foreground">{t('signer_pending')}</span>
+    if (!open) return <span className="text-xs text-muted-foreground">{t('signer_pending')}</span>
+    // Still to sign: whether they have even looked, and when they were last reminded, decides whether to chase.
+    const seen = s.opened_at ? t('signer_opened_on', { date: formatDateLong(s.opened_at) }) : t('signer_not_opened')
+    return (
+      <span className="text-xs text-muted-foreground">
+        {seen}
+        {s.last_reminded_at ? `, ${t('signer_reminded_on', { date: formatDateLong(s.last_reminded_at) })}` : null}
+      </span>
+    )
   }
 
   return (
@@ -162,7 +171,7 @@ export function SigningRequestCard({ request, available, onChanged, showHeading 
               ) : null}
               {fresh ? (
                 <div className="space-y-1 pt-1">
-                  <p className="m-0 text-xs text-muted-foreground">{t('fresh_link_hint', { name: s.name })}</p>
+                  <p className="m-0 text-xs text-muted-foreground">{s.email ? t('fresh_link_hint_mailed', { name: s.name }) : t('fresh_link_hint', { name: s.name })}</p>
                   <CopyLink url={fresh} label={t('link_label', { name: s.name })} />
                 </div>
               ) : null}

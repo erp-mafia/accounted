@@ -18,8 +18,20 @@ export const SIGNING_ROLE_MAX = 100
 export const SIGNING_DECLINE_REASON_MAX = 500
 /** The largest PDF that can be sent for signing (the signer's page loads it whole). */
 export const SIGNING_MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
+/** A BankID start this recent means the signer may be signing right now: a new link (which ends the session) waits. */
+export const SIGNING_SESSION_ACTIVE_MS = 5 * 60 * 1000
 /** A signer is reminded at most this often. */
 export const SIGNING_REMIND_INTERVAL_MS = 24 * 60 * 60 * 1000
+/** A reminder replaces the link, and the earlier ones keep opening the signer: at most this many are kept. */
+export const SIGNING_EARLIER_LINKS_MAX = 20
+/**
+ * The automatic reminder (lib/signing/auto-reminders.ts): a pending signer
+ * with an address is mailed again once this little time is left, and on the
+ * last day, never sooner than SIGNING_AUTO_REMIND_QUIET_MS after the last
+ * mail they got (the request, or any reminder).
+ */
+export const SIGNING_AUTO_REMIND_BEFORE_MS = 3 * 24 * 60 * 60 * 1000
+export const SIGNING_AUTO_REMIND_QUIET_MS = 2 * 24 * 60 * 60 * 1000
 
 export type SigningRequestStatus = 'open' | 'completed' | 'declined' | 'cancelled'
 /** What a reader sees: an open request past its expiry reads as expired. */
@@ -67,6 +79,8 @@ export interface SigningSignerRow {
   annual_report_signature_id: string | null
   link_sent_at: string | null
   last_reminded_at: string | null
+  /** When the signer first opened their signing page, while pending (migration 20261209120000). */
+  first_opened_at: string | null
   status: SignerStatus
   bankid_session_id: string | null
   bankid_session_started_at: string | null
