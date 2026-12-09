@@ -9,7 +9,7 @@ import { insertAuthUser, insertCashAccount, insertCompanyMember, seedCompany } f
 // counter_account change, and create_manual_payment_order (its payee and
 // payee_check decided by the function, the 'created' event, idempotent replay
 // and its mismatch, the counter-account and payload refusals, the write-role,
-// sandbox and EXECUTE guards).
+// tenant, sandbox and EXECUTE guards).
 
 const DEBTOR = {
   iban: 'SE4550000000058398257466',
@@ -317,6 +317,23 @@ describe('create_manual_payment_order', () => {
     )
     expect(rows).toHaveLength(3)
     for (const row of rows) expect([row.rolname, row.can]).toEqual([row.rolname, row.rolname === 'service_role'])
+  })
+
+  it("keeps to the company it is called for: an invoicer, another company's member, bank account or chart is refused", async () => {
+    const ctx = await seedPayer()
+    const other = await seedPayer()
+    const invoicer = await insertAuthUser()
+    await insertCompanyMember({ companyId: ctx.companyId, userId: invoicer, role: 'invoicer' })
+    await expect(createManualOrder(ctx, { userId: invoicer })).rejects.toThrow(/no write role/)
+    // The owner of another company acts for nothing here.
+    await expect(createManualOrder(ctx, { userId: other.userId })).rejects.toThrow(/no write role/)
+    // The money leaves only from the company's own account (the composite FK).
+    await expect(createManualOrder({ ...ctx, cashAccountId: other.cashAccountId })).rejects.toThrow(/fk_payment_orders_cash_account/)
+    // A counter account only another company's chart holds is no account here.
+    await insertAccount(other.companyId, other.userId, '2891')
+    expect(await createManualOrder(ctx, { counterAccount: '2891' })).toMatchObject({ ok: false, code: 'counter_account_invalid' })
+    expect(await count(ctx.companyId)).toBe(0)
+    expect(await count(other.companyId)).toBe(0)
   })
 })
 

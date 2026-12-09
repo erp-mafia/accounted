@@ -14161,6 +14161,17 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
         'A person rejected this bankgiro, plusgiro or bank account for a supplier, which holds every payment to it; a manual payment cannot go around that. Confirm the account on the supplier invoice that states it first.',
     },
   },
+  MANUAL_PAYMENT_ATTEST_POLICY: {
+    httpStatus: 403,
+    message_sv:
+      'Företaget attesterar leverantörsfakturor innan de betalas, och en betalning utan faktura har inget som kan attesteras. Därför går den inte att göra här. Betala i internetbanken och bokför bankraden efteråt.',
+    message_en:
+      'The company attests supplier invoices before they are paid, and a payment without an invoice has nothing to attest. So it cannot be made here. Pay it in the online bank and book the bank row afterwards.',
+    remediation: {
+      description:
+        'The company keeps faktureringsmetoden with its attest policy on, so supplier payments wait for an attester. A manual payment has no invoice for an attester to see, so it is refused rather than let past the attest; the same answer comes when the policy cannot be read.',
+    },
+  },
   PAYMENT_ORDERS_PAYEE_MISMATCH: {
     httpStatus: 409,
     message_sv: 'Kontot stämmer inte med det som fakturan eller leverantörskortet anger. Förbered betalningen igen.',

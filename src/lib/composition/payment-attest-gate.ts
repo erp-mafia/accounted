@@ -1,8 +1,9 @@
 /**
  * The attest gate the payment paths consult (contract:
  * lib/payments/attest-gate.ts). Written out by hand and imported statically
- * by lib/payments/batch-service.ts and lib/payments/orders/prepare.ts: no
- * lazy registration, no lib/init, no event bus.
+ * by lib/payments/batch-service.ts, lib/payments/orders/prepare.ts and
+ * lib/payments/orders/prepare-manual.ts: no lazy registration, no lib/init,
+ * no event bus.
  *
  * blockedInvoiceIds wraps the function both paths called before the gate
  * existed, unchanged, with the same arguments: one read, the same answer, and

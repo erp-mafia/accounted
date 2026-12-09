@@ -203,6 +203,23 @@ describe('prepareManualPaymentOrder', () => {
     expect(await prepareManualPaymentOrder(ctx, BASE)).toEqual({ ok: false, code: 'PAYMENTS_UNAVAILABLE', details: { reason: 'sandbox' } })
   })
 
+  it('is refused where supplier payments wait for an attest, and when the policy cannot be read: nothing to attest', async () => {
+    db.setTable('company_attest_policies', { data: { enabled: true } })
+    expect(await prepareManualPaymentOrder(ctx, BASE)).toEqual({ ok: false, code: 'MANUAL_PAYMENT_ATTEST_POLICY' })
+
+    db.setTable('company_attest_policies', { error: { message: 'connection reset' } })
+    expect(await prepareManualPaymentOrder(ctx, BASE)).toEqual({ ok: false, code: 'MANUAL_PAYMENT_ATTEST_POLICY' })
+    expect(db.findCalls('rpc:create_manual_payment_order', 'rpc')).toHaveLength(0)
+
+    // Kontantmetoden has no attest step, policy or not; nor has a policy switched off.
+    db.setTable('company_attest_policies', { data: { enabled: true } })
+    db.setTable('company_settings', { data: { is_sandbox: false, accounting_method: 'cash' } })
+    expect(await prepareManualPaymentOrder(ctx, BASE)).toMatchObject({ ok: true })
+    db.setTable('company_attest_policies', { data: { enabled: false } })
+    db.setTable('company_settings', { data: { is_sandbox: false, accounting_method: 'accrual' } })
+    expect(await prepareManualPaymentOrder(ctx, BASE)).toMatchObject({ ok: true })
+  })
+
   it("names the database's refusal by its code", async () => {
     db.setTable('rpc:create_manual_payment_order', { data: { ok: false, code: 'counter_account_invalid', details: { counter_account: '2393' } } })
     expect(await prepareManualPaymentOrder(ctx, BASE)).toMatchObject({ ok: false, code: 'MANUAL_PAYMENT_COUNTER_ACCOUNT_INVALID' })

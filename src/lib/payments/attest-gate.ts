@@ -4,13 +4,14 @@
  * given (attest_required, batch-eligibility.ts), and whether the company
  * attests supplier invoices at all (the unattested warning). The payment file
  * (batch-service.ts) and the bank payment preparation (orders/prepare.ts)
- * both ask it before they pay.
+ * both ask it before they pay; a manual payment (orders/prepare-manual.ts),
+ * which has no invoice to attest, is refused where the company attests.
  *
  * The policy is supplier invoices' own rule
  * (lib/supplier-invoices/attest-policy-read.ts) and payments sits below that
  * block, so this file is payments' side of the contract and imports nothing
  * at runtime: the gate itself is wired in
- * lib/composition/payment-attest-gate.ts, which both paths import statically.
+ * lib/composition/payment-attest-gate.ts, which these paths import statically.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { ModuleId } from '@/lib/modules/manifest'
@@ -31,7 +32,7 @@ export interface PaymentAttestGate {
    * faktureringsmetoden with the attest policy on. Elsewhere nothing waits
    * for attest, so payment does not warn that an invoice is not attested
    * (unattested, batch-eligibility.ts). A failed read answers true: the
-   * warning never blocks.
+   * warning never blocks, and a manual payment, refused on true, fails closed.
    */
   attestsSupplierInvoices(supabase: SupabaseClient, companyId: string): Promise<boolean>
 }

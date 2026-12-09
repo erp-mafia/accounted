@@ -15,6 +15,11 @@
  * approved (lifecycle.ts). Nothing reaches the bank here: the draft is
  * approved and signed with BankID under Betalningar like any other.
  *
+ * A company whose supplier payments wait for an attest (the attest policy on,
+ * faktureringsmetoden: PAYMENT_ATTEST_GATE.attestsSupplierInvoices) gets no
+ * manual payment: it has no invoice to attest, so it would be a payment to
+ * any account that no attester saw. A policy that cannot be read refuses too.
+ *
  * The counter account follows manual-counter-account.ts: a balance-sheet
  * account the payment settles, never a bank account or an account another
  * flow owns. The database checks the class, the chart and the bank accounts
@@ -25,6 +30,7 @@
  * the rails the supplier payment already validates (resolveSupplierPayee).
  */
 
+import { PAYMENT_ATTEST_GATE } from '@/lib/composition/payment-attest-gate'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { roundOre } from '@/lib/money'
 import { earliestExecutionDateIso, executionDateFor } from '@/lib/payments/bank-days'
@@ -133,6 +139,11 @@ export async function prepareManualPaymentOrder(
   // Never from the sandbox: a demo visitor must not reach a real bank.
   if (await isSandboxCompany(supabase, companyId)) {
     return { ok: false, code: 'PAYMENTS_UNAVAILABLE', details: { reason: 'sandbox' } }
+  }
+  // An attest step before supplier payments has nothing to attest here: the
+  // payment is refused rather than let past it. A failed read answers true.
+  if (await PAYMENT_ATTEST_GATE.attestsSupplierInvoices(supabase, companyId)) {
+    return { ok: false, code: 'MANUAL_PAYMENT_ATTEST_POLICY' }
   }
   if (input.executionDate && input.executionDate < input.today) {
     return { ok: false, code: 'VALIDATION_ERROR', details: { field: 'execution_date', reason: 'in_the_past' } }
