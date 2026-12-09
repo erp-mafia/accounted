@@ -3,7 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Invoice, InvoiceItem } from '@/types'
 import { makeInvoice, createQueuedMockSupabase } from '@/tests/helpers'
 import { encryptPersonnummer } from '@/lib/salary/personnummer'
-import { listRotRutCandidates } from '@/lib/invoices/rot-rut-service'
+import { createRotRutPayoutRequest, listRotRutCandidates } from '@/lib/invoices/rot-rut-service'
 
 /**
  * listRotRutCandidates: the begäran-dialog list must never drop an invoice
@@ -117,6 +117,22 @@ describe('listRotRutCandidates', () => {
       pris_for_arbete: 12500,
       begart_belopp: 3000,
     })
+  })
+
+  it('reads each row\'s article type and lists material and övrig kostnad as the file states them', async () => {
+    const invoice = makeRotRow({}, [
+      makeRotItem(),
+      { ...makeRotItem({ id: 'item-2', sort_order: 1, line_total: 2000, vat_amount: 500, deduction_type: null, deduction_amount: 0, labor_hours: null, work_type: null }), article: { type: 'vara' } } as InvoiceItem,
+      { ...makeRotItem({ id: 'item-3', sort_order: 2, line_total: 400, vat_amount: 100, deduction_type: null, deduction_amount: 0, labor_hours: null, work_type: null }), article: { type: 'tjanst' } } as InvoiceItem,
+    ])
+    const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
+    enqueueMany([{ data: [invoice] }, { data: [] }, { data: [] }])
+    const result = await listRotRutCandidates(supabase as unknown as SupabaseClient, 'company-1', 'rot', TODAY)
+
+    const selects = findCalls('invoices', 'select')
+    expect(selects).toHaveLength(2)
+    for (const [columns] of selects) expect(columns).toContain('items:invoice_items(*, article:articles(type))')
+    expect(result.ok && result.eligible[0]).toMatchObject({ pris_for_arbete: 12500, material_kostnad: 2500, ovrig_kostnad: 500 })
   })
 
   it('keeps a paid RUT invoice visible under rot as blocked with a pointer to RUT', async () => {
@@ -346,5 +362,30 @@ describe('listRotRutCandidates', () => {
 
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.dbError).toMatchObject({ message: 'boom' })
+  })
+})
+
+describe('createRotRutPayoutRequest', () => {
+  it('builds the file from rows that carry their article type', async () => {
+    const invoice = makeRotRow({}, [
+      makeRotItem(),
+      { ...makeRotItem({ id: 'item-2', sort_order: 1, line_total: 2000, vat_amount: 500, deduction_type: null, deduction_amount: 0, labor_hours: null, work_type: null }), article: { type: 'vara' } } as InvoiceItem,
+    ])
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: [invoice] },
+      { data: { id: 'request-1' } },
+      { data: null },
+    ])
+    const result = await createRotRutPayoutRequest(supabase as unknown as SupabaseClient, 'company-1', 'user-1', {
+      type: 'rot',
+      invoiceIds: [invoice.id],
+      today: TODAY,
+    })
+
+    expect(findCall('invoices', 'select')?.[0]).toContain('items:invoice_items(*, article:articles(type))')
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.file.xml).toMatch(/<ns2:Bygg>\s*<ns2:AntalTimmar>25<\/ns2:AntalTimmar>\s*<ns2:Materialkostnad>2500<\/ns2:Materialkostnad>/)
   })
 })
