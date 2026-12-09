@@ -10,7 +10,7 @@ import {
   setActiveCompany,
 } from './fixtures'
 
-// pg-real coverage for 20261208210000_employee_worked_hours_reports: the
+// pg-real coverage for 20261209233617_employee_worked_hours_reports: the
 // hours an employee reports through their own login. Their session reads and
 // writes nothing of it (the server does, for them), nor anything else of the
 // company; members read the reports of their own company; one report waits
