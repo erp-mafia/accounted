@@ -1429,15 +1429,17 @@ export async function generateAgiDeclaration(
   // beskrivning 1.1.18.2, 9.1 and 9.2). Built again after a re-read, since
   // what is on file follows the row.
   const buildDeclaration = (
-    row: StoredAgiDeclaration | null,
+    write: AgiWriteTarget,
   ): { ok: true; xml: string; content: AgiDeclarationContent } | Extract<GenerateAgiDeclarationResult, { ok: false }> => {
-    // A row this run holds is its own declaration, which generation only
-    // reaches unfiled (decideAgiWrite, agiFiledForRun): a legacy row that kept
-    // the corrected original's receipt status holds this run's XML, not
-    // what was filed.
+    // A row rewritten in place (update_own) is unfiled: decideAgiWrite
+    // answers the run's own filed row before this (agiFiledForRun), and
+    // decideMonthAgiWrite writes a month's filed row only by taking it over.
+    // So a legacy own row that kept the corrected original's receipt status
+    // reads as the unfiled XML it holds, and a taken-over row by its status,
+    // whichever of a month's runs holds it and generates.
     const plan = planIndividuppgifter(
       employeeData,
-      filedIndividuppgifter(row, row?.salary_run_id === run.id ? false : undefined),
+      filedIndividuppgifter(write.row, write.decision === 'update_own' ? false : undefined),
     )
     let xml: string
     try {
@@ -1485,7 +1487,7 @@ export async function generateAgiDeclaration(
       },
     }
   }
-  let declaration = buildDeclaration(target.row)
+  let declaration = buildDeclaration(target)
   if (!declaration.ok) return declaration
   const keys: AgiDeclarationKeys = {
     company_id: companyId,
@@ -1508,7 +1510,7 @@ export async function generateAgiDeclaration(
       // winner wrote: the caller is told what this write is. The XML follows
       // the row: what is on file for the period is read from it.
       isCorrection = target.row !== null
-      declaration = buildDeclaration(target.row)
+      declaration = buildDeclaration(target)
       if (!declaration.ok) return declaration
     }
     const { xml, content } = declaration

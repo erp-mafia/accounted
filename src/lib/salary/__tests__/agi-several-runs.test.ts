@@ -6,6 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { decideMonthAgiWrite, generateAgiDeclaration } from '../agi/generate-declaration'
+import { generateAGIXml } from '../agi/xml-generator'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import { eventBus } from '@/lib/events'
 import type { Logger } from '@/lib/logger'
@@ -17,6 +18,7 @@ vi.mock('../personnummer', () => ({
   decryptPersonnummer: (encrypted: string) => {
     if (encrypted === 'emp1_encrypted') return '199001011234'
     if (encrypted === 'emp3_encrypted') return '197703031234'
+    if (encrypted === 'emp7_encrypted') return '198505051234'
     return '000000000000'
   },
 }))
@@ -245,6 +247,63 @@ describe('generateAgiDeclaration: two runs paid out in one month', () => {
       kvittensnummer: null,
       total_avgifter: 17282,
     })
+  })
+
+  it('withdraws a filed IU no run of the month repeats, also when the run generating the rättelse holds the filed row (TB 1.1.18.2, 9.2)', async () => {
+    // The month was filed for run A and a run since replaced, whose person
+    // (FK570 7) is on no live run of the month now. Run A holds the filed row
+    // and generates the month's rättelse: the row is filed, so that person's
+    // IU is withdrawn, as it is when run B generates.
+    const filedXml = generateAGIXml(
+      {
+        orgNumber: '556123-4567',
+        entityType: 'aktiebolag',
+        companyName: 'Test AB',
+        periodYear: 2026,
+        periodMonth: 11,
+        contactName: 'Anna Admin',
+        contactPhone: '0701234567',
+        contactEmail: 'agi@test.se',
+      },
+      [
+        { personnummer: 'emp1_encrypted', specificationNumber: 1, grossSalary: 30002, taxWithheld: 9000, avgifterBasis: 30002 },
+        { personnummer: 'emp7_encrypted', specificationNumber: 7, grossSalary: 20000, taxWithheld: 6000, avgifterBasis: 20000 },
+      ],
+      { totalTax: 15000, totalAvgifterBasis: 50002, totalAvgifterAmount: 15710, avgifterByCategory: {} },
+    )
+    const stored = {
+      id: 'agi-1',
+      salary_run_id: 'run-a',
+      salary_run_ids: ['run-a', 'run-replaced'],
+      status: 'submitted',
+      submitted_at: '2026-12-02T10:00:00Z',
+      xml_content: filedXml,
+      individuppgifter: [],
+      total_gross: 50002,
+      total_tax: 15000,
+      total_avgifter_basis: 50002,
+      total_avgifter: 15710,
+      employee_count: 2,
+    }
+    const { supabase, enqueueMany, enqueue, findCall } = createQueuedMockSupabase()
+    enqueueMonth(enqueueMany, { stored })
+    enqueue({ data: [{ id: 'agi-1' }] }) // agi_declarations update (takeover)
+    enqueue({ data: null }) // stamp
+
+    const result = await generateAgiDeclaration({ ...ARGS, supabase: supabase as never })
+    if (!result.ok) throw new Error(`expected ok, got ${result.code}`)
+
+    const blocks = result.xml.split('<gem:IU>').slice(1).map((block) => block.split('</gem:IU>')[0])
+    expect(blocks).toHaveLength(3)
+    const borttags = blocks.filter((block) => block.includes('faltkod="205"'))
+    expect(borttags).toHaveLength(1)
+    expect(borttags[0]).toContain('<gem:BetalningsmottagarId faltkod="215">198505051234</gem:BetalningsmottagarId>')
+    expect(borttags[0]).toContain('<gem:Specifikationsnummer faltkod="570">7</gem:Specifikationsnummer>')
+    // The HU sums the two people who stay on file.
+    expect(field(result.xml, '497')).toEqual([16500])
+    const update = findCall('agi_declarations', 'update')?.[0] as Record<string, unknown>
+    expect(update).toMatchObject({ salary_run_id: 'run-a', salary_run_ids: ['run-a', 'run-b'], status: 'generated' })
+    expect(update.xml_content).toBe(result.xml)
   })
 
   it('keeps a company outside the list on one run per declaration', async () => {
