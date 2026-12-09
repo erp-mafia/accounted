@@ -24,13 +24,21 @@
  *   - unlink and delete_last_voucher give such an invoice its amount back;
  *   - attach_supplier_invoice_settlement_voucher does not read a credit's
  *     negative row as room on the 244x debit.
+ *   - the credit side reads only the caller's company, and a viewer cannot
+ *     write a credit's payment row.
  *
  * All amounts are synthetic.
  */
 import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { getPool, withUserContext } from './setup'
-import { insertPostedJournalEntry, seedCompany, type PostedJournalEntryLine } from './fixtures'
+import {
+  insertAuthUser,
+  insertCompanyMember,
+  insertPostedJournalEntry,
+  seedCompany,
+  type PostedJournalEntryLine,
+} from './fixtures'
 
 type Seeded = Awaited<ReturnType<typeof seedCompany>>
 
@@ -391,5 +399,51 @@ describe('attach_supplier_invoice_settlement_voucher: a credit row on the verifi
       [settled, setOff, company.userId, company.companyId],
     )
     expect(rows[0].result).toMatchObject({ ok: false, code: 'ATTACH_SI_SETTLEMENT_EXCEEDS_VOUCHER' })
+  })
+})
+
+describe('link_supplier_invoice_to_voucher on a credit: whose rows it reads and who may link', () => {
+  it("is not refused by another company's invoice that names the refund as its registration", async () => {
+    // The registration refusal reads the caller's company only: another
+    // company's row cannot block the link (20261208210000).
+    const company = await seedAccrualCompany()
+    const invoiceId = await seedRegisteredInvoice(company, -1250)
+    const voucherId = await seedVoucher(company, refund(1250))
+    const other = await seedAccrualCompany()
+    const otherInvoiceId = await seedRegisteredInvoice(other, 1250)
+    await getPool().query(`UPDATE public.supplier_invoices SET registration_journal_entry_id = $2 WHERE id = $1`, [
+      otherInvoiceId,
+      voucherId,
+    ])
+
+    expect(await link(company, invoiceId, voucherId)).toMatchObject({
+      ok: true,
+      settlement_side: 'ap_credit',
+      invoice_status: 'paid',
+      payment_amount: -1250,
+    })
+  })
+
+  it('refuses a viewer of the company, and nothing is written', async () => {
+    const company = await seedAccrualCompany()
+    const invoiceId = await seedRegisteredInvoice(company, -1250)
+    const voucherId = await seedVoucher(company, refund(1250))
+    const viewerId = await insertAuthUser()
+    await insertCompanyMember({ companyId: company.companyId, userId: viewerId, role: 'viewer' })
+
+    // Refused by the company write gate the link takes first
+    // (lock_cash_account_company), before anything is read or written.
+    await expect(
+      withUserContext(viewerId, (client) =>
+        client.query(`SELECT public.link_supplier_invoice_to_voucher($1, $2, $3, $4) AS result`, [
+          invoiceId,
+          voucherId,
+          viewerId,
+          company.companyId,
+        ]),
+      ),
+    ).rejects.toThrow(/CASH_ACCOUNT_COMPANY_WRITE_DENIED/)
+    expect(await invoiceRow(invoiceId)).toEqual({ status: 'registered', paid: 0, remaining: -1250 })
+    expect(await paymentAmounts(invoiceId)).toEqual([])
   })
 })
