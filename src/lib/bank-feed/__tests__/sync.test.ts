@@ -9,7 +9,7 @@ vi.mock('@/lib/core/documents/document-service', () => ({ uploadDocument: (...a:
 vi.mock('../page-arrival', () => ({ recordBankFeedPageArrival: (...a: unknown[]) => mocks.arrival(...a) }))
 vi.mock('@/lib/transactions/ingest', () => ({ ingestTransactions: (...a: unknown[]) => mocks.ingest(...a) }))
 
-import { ConsentOverError, type BankFeedConnect } from '../connect'
+import { BANK_FEED_NOT_FOUND, BankFeedRefusedError, ConsentOverError, type BankFeedConnect } from '../connect'
 import { accountDedupScope, enrichmentOf, mapBankFeedRows, syncOpenPaymentsAccount, type BankFeedAccount } from '../sync'
 
 const PARTY = { orgNumber: '5595386219', accountContext: 'corporate' as const, bic: 'SWEDSESS', personalNumber: null, psuIpAddress: null, psuUserAgent: null, affiliatedAspspId: null }
@@ -326,6 +326,11 @@ describe('syncOpenPaymentsAccount', () => {
     const acc = account()
     await expect(syncOpenPaymentsAccount({} as never, { companyId: 'co-1', userId: 'user-1', connectionId: 'conn-1', account: acc, fromDate: '2026-09-01', toDate: '2026-10-12', bankRoute: ROUTE, party: PARTY, connect: flaky })).resolves.toMatchObject({ imported: 1 })
     expect(acc.balance).toBeUndefined()
+    // A balance read answered 404 just after the same account's transactions
+    // were read is no sign the bank lost the account: the sync stands, so the
+    // feed never asks for a renewal on it.
+    const unknown = fakeConnect({ balances: vi.fn().mockRejectedValue(new BankFeedRefusedError('not found', { code: BANK_FEED_NOT_FOUND, status: 404 })) })
+    await expect(syncOpenPaymentsAccount({} as never, { companyId: 'co-1', userId: 'user-1', connectionId: 'conn-1', account: account(), fromDate: '2026-09-01', toDate: '2026-10-12', bankRoute: ROUTE, party: PARTY, connect: unknown })).resolves.toMatchObject({ imported: 1 })
   })
 
   it('hands back what the service says about the bank\'s enrichment, and how many stored rows the re-read updated', async () => {

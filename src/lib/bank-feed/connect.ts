@@ -122,6 +122,31 @@ export class BankFeedRefusedError extends BankFeedError {
 }
 
 /**
+ * The codes Connect fills in for a provider failure whose answer carried no
+ * code (errorCodeFrom in Connect's lib/open-payments/errors.ts): a gateway's
+ * or a proxy's 404, not an answer about the consent or the account.
+ */
+const PROVIDER_FILLED_CODE = /^(GATEWAY_ERROR|NOT_FOUND|VALIDATION_ERROR|UNKNOWN|HTTP_\d{3})$/
+
+/**
+ * The answer that the bank does not know the consent or the account a read
+ * named: Connect's not-found code (a 404 to a read; "Invalid account id" for
+ * an account the bank no longer knows) carrying a code from the provider's
+ * answer (UNEXPECTED_ERROR in that case, RESOURCE_UNKNOWN in the standard).
+ * Connect gives the same not-found code to any 404 on a read, so one whose
+ * code Connect filled in (the provider's gateway, a proxy) is not this
+ * answer, and neither is a 404 without Connect's code (Connect's own route,
+ * a consent that is not this key's). A sync reads it through the feed
+ * (./feed.ts), which asks for a renewal only once the answer has lasted
+ * the cron's six-hour hold.
+ */
+export function isUnknownToBank(error: unknown): boolean {
+  if (!(error instanceof BankFeedRefusedError) || error.code !== BANK_FEED_NOT_FOUND) return false
+  const providerCode = error.providerCode?.trim().toUpperCase()
+  return Boolean(providerCode) && !PROVIDER_FILLED_CODE.test(providerCode!)
+}
+
+/**
  * Our code for a refusal that names the X-AffiliatedASPSP-ID header: the bank
  * takes no request without one of its offices chosen (for #208). The provider
  * answers it as a bare FORMAT_ERROR with the reason only in its prose, and

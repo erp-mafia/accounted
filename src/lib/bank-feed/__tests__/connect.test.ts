@@ -16,6 +16,7 @@ import {
   clearBankDetailsCache,
   createBankFeedConnect,
   getBankFeedConnect,
+  isUnknownToBank,
   setBankFeedConnectForTests,
   toBankFeedError,
   AFFILIATED_ASPSP_ID_MISSING,
@@ -220,6 +221,28 @@ describe('createBankFeedConnect', () => {
     expect(toBankFeedError(new Error('boom'), 'banks')).toBeInstanceOf(BankFeedRefusedError)
     const passthrough = new ConsentOverError('already typed')
     expect(toBankFeedError(passthrough, 'banks')).toBe(passthrough)
+  })
+
+  it('reads Connect\'s not-found answer as the bank not knowing the consent or account only when it carries the bank\'s own code', async () => {
+    const read = (status: number, body: unknown) =>
+      failure(adapter(fetchAnswering(status, body)).syncTransactions('co-1', { party: PARTY, consentId: 'c-1', accountUid: 'A', accountCurrency: 'SEK', dateFrom: '2026-12-01' }))
+    const notFound = (providerCode?: string) => read(404, { error: 'The bank does not know this consent, account or authorisation', code: 'CONNECTOR_AIS_NOT_FOUND', ...(providerCode ? { providerCode } : {}) })
+    // What a bank answered for an account it no longer knew, as Connect relays it, and the standard code for an unknown account.
+    expect(isUnknownToBank(await read(404, { error: 'The bank does not know this consent, account or authorisation', code: 'CONNECTOR_AIS_NOT_FOUND', providerCode: 'UNEXPECTED_ERROR', detail: 'UNEXPECTED_ERROR: Invalid account id: Invalid account id;' }))).toBe(true)
+    expect(isUnknownToBank(await notFound('RESOURCE_UNKNOWN'))).toBe(true)
+    // Connect gives every 404 on a read the same code: without the bank's own code it is a gateway's or a proxy's answer.
+    for (const filled of [undefined, 'GATEWAY_ERROR', 'NOT_FOUND', 'VALIDATION_ERROR', 'UNKNOWN', 'HTTP_404']) {
+      expect(isUnknownToBank(await notFound(filled)), String(filled)).toBe(false)
+    }
+    // A 404 without Connect's not-found code: no envelope, a consent that is not this key's, an unknown route.
+    expect(isUnknownToBank(await read(404, undefined))).toBe(false)
+    expect(isUnknownToBank(await read(404, { error: 'Unknown consent for this key', code: 'CONNECTOR_NOT_OWNED' }))).toBe(false)
+    expect(isUnknownToBank(await read(404, { error: 'Unknown bank reading operation', code: 'CONNECTOR_PATH_NOT_ALLOWED' }))).toBe(false)
+    // Neither is any other answer: a consent that is over has its own error.
+    expect(isUnknownToBank(await read(410, { error: 'over', code: 'CONNECTOR_BANK_SESSION_EXPIRED' }))).toBe(false)
+    expect(isUnknownToBank(await read(422, { error: 'no', code: 'CONNECTOR_AIS_REFUSED', providerCode: 'RESOURCE_UNKNOWN' }))).toBe(false)
+    expect(isUnknownToBank(new Error('boom'))).toBe(false)
+    expect(isUnknownToBank(null)).toBe(false)
   })
 
   it('names a refusal over the affiliated-bank header, which the provider answers as a bare FORMAT_ERROR (for #208)', () => {

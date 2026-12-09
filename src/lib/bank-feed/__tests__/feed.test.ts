@@ -57,6 +57,7 @@ import {
   runOpenPaymentsSync,
   shouldAskForEnrichment,
   SYNC_FAILED_MESSAGE,
+  UNKNOWN_TO_BANK_MESSAGE,
 } from '../feed'
 
 const NOW = Date.parse('2026-10-12T10:00:00Z')
@@ -767,6 +768,86 @@ describe('runOpenPaymentsSync', () => {
     expect(mocks.holdLease).not.toHaveBeenCalled()
     expect(mocks.emit).toHaveBeenCalledWith(expect.objectContaining({ type: 'bank_connection.sync_failed', payload: expect.objectContaining({ errorClass: 'consent_refused', status: 'expired', ebCode: 'AUTHENTICATION_FAILED' }) }))
     expect(log.error).not.toHaveBeenCalled()
+  })
+
+  // A transactions read the bank answered "Invalid account id" (404, Connect's
+  // CONNECTOR_AIS_NOT_FOUND) the same way on every run for days, while the
+  // row said "try again in a while" and the cron spent the consent's
+  // unattended reads on it. Only a new consent lists the accounts again.
+  describe('a read the bank answers as not knowing the consent or an account', () => {
+    const unknownAccount = () => new BankFeedRefusedError('Connector ais.syncTransactions: The bank does not know this consent, account or authorisation', { code: 'BANK_FEED_NOT_FOUND', status: 404, providerCode: 'UNEXPECTED_ERROR' })
+    const HOLD = 6 * 60 * 60 * 1000
+    /** A row the bank's answer already parked in error, that long ago. */
+    const saidAgo = (ms: number) => row({ status: 'error', error_message: UNKNOWN_TO_BANK_MESSAGE, sync_result_started_at: new Date(NOW - ms).toISOString() })
+
+    it('the first time, leaves the row in error with the renewal sentence and reads it again after the hold', async () => {
+      mocks.syncAccount.mockRejectedValueOnce(unknownAccount())
+      const { supabase, calls } = stub({ bank_connections: [{ data: row(), error: null }], sie_imports: [{ data: null, error: null }] })
+      expect(await run(supabase, { trigger: 'cron', unattended: true })).toMatchObject({ ok: false, code: 'BANK_SYNC_FAILED', status: 'error' })
+      expect(mocks.persistFailure).toHaveBeenCalledWith(supabase, expect.objectContaining({ status: 'error', message: UNKNOWN_TO_BANK_MESSAGE, startedAt: new Date(NOW).toISOString() }))
+      expect(UNKNOWN_TO_BANK_MESSAGE).toContain('Förnya kopplingen med BankID')
+      expect(UNKNOWN_TO_BANK_MESSAGE).not.toContain('Försök igen')
+      expect(mocks.holdLease).toHaveBeenCalledWith(supabase, 'conn-1', NOW + HOLD)
+      // The next run reads the sentence and its time back from the row.
+      const select = calls.find((c) => c.table === 'bank_connections' && c.method === 'select')?.args[0]
+      expect(String(select)).toMatch(/\berror_message\b/)
+      expect(String(select)).toMatch(/\bsync_result_started_at\b/)
+    })
+
+    it('said again at least the hold later, flips the row to expired and stops asking, for the cron and for a person alike', async () => {
+      mocks.syncAccount.mockRejectedValueOnce(unknownAccount())
+      const { supabase } = stub({ bank_connections: [{ data: saidAgo(HOLD), error: null }], sie_imports: [{ data: null, error: null }] })
+      expect(await run(supabase, { trigger: 'cron', unattended: true })).toMatchObject({ ok: false, code: 'BANK_SESSION_EXPIRED', status: 'expired' })
+      expect(mocks.persistFailure).toHaveBeenCalledWith(supabase, expect.objectContaining({ status: 'expired', message: UNKNOWN_TO_BANK_MESSAGE }))
+      expect(mocks.holdLease).not.toHaveBeenCalled()
+      expect(mocks.emit).toHaveBeenCalledWith(expect.objectContaining({ type: 'bank_connection.sync_failed', payload: expect.objectContaining({ errorClass: 'session_expired', status: 'expired', httpStatus: 404, ebCode: 'UNEXPECTED_ERROR' }) }))
+      expect(log.error).not.toHaveBeenCalled()
+
+      mocks.syncAccount.mockRejectedValueOnce(unknownAccount())
+      const person = stub({ bank_connections: [{ data: saidAgo(2 * DAY), error: null }], company_members: [{ data: { role: 'owner' }, error: null }], sie_imports: [{ data: null, error: null }] })
+      expect(await run(person.supabase, { trigger: 'manual', signer: PRESENT })).toMatchObject({ ok: false, code: 'BANK_SESSION_EXPIRED', status: 'expired' })
+    })
+
+    it('said again sooner (a person\'s Synka nu, an agent), changes nothing on the row, so the first answer\'s time still counts', async () => {
+      for (const trigger of ['manual', 'agent'] as const) {
+        mocks.persistFailure.mockClear()
+        mocks.syncAccount.mockRejectedValueOnce(unknownAccount())
+        const { supabase } = stub({ bank_connections: [{ data: saidAgo(HOLD - 60_000), error: null }], company_members: [{ data: { role: 'owner' }, error: null }], sie_imports: [{ data: null, error: null }] })
+        expect(await run(supabase, { trigger, ...(trigger === 'manual' ? { signer: PRESENT } : {}) }), trigger).toMatchObject({ ok: false, code: 'BANK_SYNC_FAILED', status: 'error' })
+        expect(mocks.persistFailure, trigger).not.toHaveBeenCalled()
+      }
+    })
+
+    it('counts from the start again after another failure left its own sentence', async () => {
+      mocks.syncAccount.mockRejectedValueOnce(unknownAccount())
+      const { supabase } = stub({ bank_connections: [{ data: row({ status: 'error', error_message: SYNC_FAILED_MESSAGE, sync_result_started_at: new Date(NOW - 2 * DAY).toISOString() }), error: null }], sie_imports: [{ data: null, error: null }] })
+      expect(await run(supabase, { trigger: 'cron', unattended: true })).toMatchObject({ ok: false, code: 'BANK_SYNC_FAILED', status: 'error' })
+      expect(mocks.persistFailure).toHaveBeenCalledWith(supabase, expect.objectContaining({ status: 'error', message: UNKNOWN_TO_BANK_MESSAGE }))
+    })
+
+    it('never counts a 404 whose code Connect filled in, or one without Connect\'s code, however long it lasts', async () => {
+      const others = [
+        ...[null, 'GATEWAY_ERROR', 'NOT_FOUND', 'HTTP_404'].map((providerCode) => new BankFeedRefusedError('not found', { code: 'BANK_FEED_NOT_FOUND', status: 404, providerCode })),
+        ...['HTTP_404', 'CONNECTOR_NOT_OWNED', 'CONNECTOR_PATH_NOT_ALLOWED'].map((code) => new BankFeedRefusedError('not found', { code, status: 404 })),
+      ]
+      for (const error of others) {
+        const label = `${error.code} ${error.providerCode}`
+        mocks.persistFailure.mockClear()
+        mocks.holdLease.mockClear()
+        mocks.syncAccount.mockRejectedValueOnce(error)
+        const { supabase } = stub({ bank_connections: [{ data: saidAgo(2 * DAY), error: null }], sie_imports: [{ data: null, error: null }] })
+        expect(await run(supabase, { trigger: 'cron', unattended: true }), label).toMatchObject({ ok: false, code: 'BANK_SYNC_FAILED', status: 'error' })
+        expect(mocks.persistFailure, label).toHaveBeenCalledWith(supabase, expect.objectContaining({ status: 'error', message: SYNC_FAILED_MESSAGE }))
+        expect(mocks.holdLease, label).toHaveBeenCalledWith(supabase, 'conn-1', NOW + 6 * 60 * 60 * 1000)
+      }
+    })
+
+    it('keeps a permanent code\'s own sentence when the not-found answer carries one', async () => {
+      mocks.syncAccount.mockRejectedValueOnce(new BankFeedRefusedError('not found', { code: 'BANK_FEED_NOT_FOUND', status: 404, providerCode: 'PSU_ACCOUNT_MISSING' }))
+      const { supabase } = stub({ bank_connections: [{ data: row(), error: null }], sie_imports: [{ data: null, error: null }] })
+      expect(await run(supabase, { trigger: 'cron', unattended: true })).toMatchObject({ ok: false, code: 'BANK_SESSION_EXPIRED', status: 'expired' })
+      expect(mocks.persistFailure).toHaveBeenCalledWith(supabase, expect.objectContaining({ status: 'expired', message: consentRefusedMessage('PSU_ACCOUNT_MISSING') }))
+    })
   })
 
   it('treats a lower-case permanent code the same, and leaves a refusal without a permanent code in error for the next run', async () => {
