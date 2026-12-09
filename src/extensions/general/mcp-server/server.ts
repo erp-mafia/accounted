@@ -144,7 +144,7 @@ import {
 } from '@/lib/bookkeeping/voucher-line-vat-code'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
 import { hasSIEFileExtension, SIE_FILE_EXTENSIONS_EN } from '@/lib/import/sie-file-extensions'
-import { isSlpPensionAccount } from '@/lib/bookkeeping/slp-lines'
+import { generateSlpLines, isSlpPensionAccount, SLP_RATE } from '@/lib/bookkeeping/slp-lines'
 import { invoiceMonthOnlyAccrualRows } from '@/lib/bookkeeping/accruals/compute'
 import { accrualSuggestionForReading, accrualSummary, statedPeriodDefaults } from '@/lib/operations/stated-period-defaults'
 import { invoiceAmountOfRows } from '@/lib/bookkeeping/accruals/stated-period'
@@ -569,7 +569,7 @@ import {
   supplierInvoicePayableTotal,
 } from '@/lib/supplier-invoices/create'
 import { deductStagedLines, shareStagedReverseChargeLines } from '@/lib/supplier-invoices/limited-deduction'
-import { reverseChargeDeductionRowConflict } from '@/lib/bookkeeping/supplier-invoice-registration-lines'
+import { reverseChargeDeductionRowConflict, slpBaseSek } from '@/lib/bookkeeping/supplier-invoice-registration-lines'
 import { inferVatTreatment } from '@/lib/supplier-invoices/form-payload'
 import { OperationError, throwOutcomeFailure } from '@/lib/operations/errors'
 import { customerMatchExpectedLines } from '@/lib/invoices/customer-match-expected-lines'
@@ -21114,6 +21114,13 @@ export const tools: McpTool[] = [
         log,
       )
 
+      // Särskild löneskatt the registration books on top of the rows
+      // (supplierInvoiceRowLines): the same base and pair, so the preview
+      // names the 7533/2514 amount the approval posts. Without a rate there
+      // is no SEK base, and the approval refuses (exchange_rate_hint).
+      const slpBase = exchangeRateSource === 'lookup_failed' ? 0 : slpBaseSek(lineItems, currency, exchangeRate)
+      const [slpDebit, slpCredit] = generateSlpLines(slpBase)
+
       const previewData = {
         inbox_item_id: inboxItemId,
         supplier_id: supplierId,
@@ -21192,6 +21199,18 @@ export const tools: McpTool[] = [
                 vat_registered: false,
                 seller_vat_added_to_cost: sellerVatFold.sellerVat,
                 note: vatRegistrationNote,
+              },
+            }
+          : {}),
+        ...(slpDebit && slpCredit
+          ? {
+              slp: {
+                base: roundOre(slpBase),
+                rate: SLP_RATE,
+                amount: slpDebit.debit_amount,
+                debit_account: slpDebit.account_number,
+                credit_account: slpCredit.account_number,
+                note: `Särskild löneskatt på pensionskostnader: the lines flagged apply_slp (base ${roundOre(slpBase)} SEK) also book ${slpDebit.debit_amount} SEK on approval, debit ${slpDebit.account_number} and credit ${slpCredit.account_number}. The pair nets to zero, so 2440 stays the invoice total.`,
               },
             }
           : {}),

@@ -925,6 +925,75 @@ describe('gnubok_create_supplier_invoice_from_inbox: execute', () => {
     expect(params.items[0].apply_slp).toBe(true)
   })
 
+  it('names in the preview the särskild löneskatt pair the registration books on approval', async () => {
+    const inserts: Array<Record<string, unknown>> = []
+    const supabase = makeMock({
+      inbox: {
+        id: 'inbox-slp-3',
+        status: 'received',
+        extracted_data: {
+          ...baseExtracted,
+          totals: { subtotal: 21143.22, vat: 0, total: 21143.22 },
+          lineItems: [
+            { description: 'Avtalspension', quantity: 1, unit_price: 16989.12, line_total: 16989.12, vat_rate: 0, vat_amount: 0 },
+            { description: 'Extra pensionsavsättning', quantity: 1, unit_price: 3946.4, line_total: 3946.4, vat_rate: 0, vat_amount: 0 },
+            { description: 'Premiebefrielseförsäkring', quantity: 1, unit_price: 207.7, line_total: 207.7, vat_rate: 0, vat_amount: 0 },
+          ],
+        },
+        matched_supplier_id: 'supplier-1',
+        created_supplier_invoice_id: null,
+        document_id: 'doc-slp-3',
+      },
+      inserts,
+    })
+    const tool = tools.find((t) => t.name === 'gnubok_create_supplier_invoice_from_inbox')!
+    const result = (await tool.execute(
+      {
+        inbox_item_id: 'inbox-slp-3',
+        vat_treatment_override: 'exempt',
+        line_overrides: [1, 2, 3].map((line_number) => ({ line_number, account_number: '7410', apply_slp: true })),
+      },
+      'company-1', 'user-1', supabase,
+    )) as { staged: boolean; preview: Record<string, unknown> }
+
+    expect(result.staged).toBe(true)
+    // The approval books 7533 D / 2514 K on top of the invoice rows; a
+    // preview that showed only the rows read as SLP missing.
+    const booked = await registrationLines(inserts[0].params as StagedParams)
+    const booked7533 = booked.find((l) => l.account_number === '7533')?.debit_amount
+    const booked2514 = booked.find((l) => l.account_number === '2514')?.credit_amount
+    expect(booked7533).toBe(5129.35)
+    expect(booked2514).toBe(5129.35)
+    expect(result.preview.slp).toMatchObject({
+      base: 21143.22,
+      rate: 0.2426,
+      amount: booked7533,
+      debit_account: '7533',
+      credit_account: '2514',
+    })
+  })
+
+  it('names no särskild löneskatt in the preview of an invoice without a flagged line', async () => {
+    const supabase = makeMock({
+      inbox: {
+        id: 'inbox-slp-4',
+        status: 'received',
+        extracted_data: baseExtracted,
+        matched_supplier_id: 'supplier-1',
+        created_supplier_invoice_id: null,
+        document_id: 'doc-slp-4',
+      },
+    })
+    const tool = tools.find((t) => t.name === 'gnubok_create_supplier_invoice_from_inbox')!
+    const result = (await tool.execute(
+      { inbox_item_id: 'inbox-slp-4' },
+      'company-1', 'user-1', supabase,
+    )) as { staged: boolean; preview: Record<string, unknown> }
+
+    expect(result.staged).toBe(true)
+    expect(result.preview).not.toHaveProperty('slp')
+  })
+
   it('invoice_date_override rescues an inbox item with no extracted invoiceDate', async () => {
     const extractedNoDate = {
       ...baseExtracted,

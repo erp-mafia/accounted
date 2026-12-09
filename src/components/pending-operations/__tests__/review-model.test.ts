@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { PendingOperation } from '@/types'
+import { formatCurrency } from '@/lib/utils'
 import {
   APPROVAL_PREVIEW_ROWS,
   approvalPreviewOf,
@@ -666,6 +667,32 @@ describe('the review template of the types a person checks against a file', () =
       ['subtotal', 'vat_amount', 'total'],
     ])
     expect(groups?.[1][2]).toMatchObject({ strong: true, value: { kind: 'money', amount: 4411, currency: 'SEK' } })
+  })
+
+  it('states the särskild löneskatt pair a supplier invoice from the inbox books on top of its rows', () => {
+    const staged = {
+      extracted_supplier_name: 'Simulerad Pension AB',
+      subtotal: 21143.22,
+      vat_amount: 0,
+      total: 21143.22,
+      currency: 'SEK',
+    }
+    const groups = proposalFacts('create_supplier_invoice_from_inbox', {
+      ...staged,
+      slp: { base: 21143.22, rate: 0.2426, amount: 5129.35, debit_account: '7533', credit_account: '2514' },
+    })
+    expect(groups?.[2]).toEqual([
+      {
+        id: 'slp',
+        label: { key: 'preview_field.slp' },
+        value: {
+          kind: 'message',
+          key: 'preview_slp_value',
+          values: { amount: formatCurrency(5129.35, 'SEK'), debit: '7533', credit: '2514' },
+        },
+      },
+    ])
+    expect(proposalFacts('create_supplier_invoice_from_inbox', staged)).toHaveLength(2)
   })
 
   it('states the invoice of a match: the bank row is the underlag', () => {
