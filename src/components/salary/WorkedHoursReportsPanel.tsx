@@ -6,7 +6,9 @@
  * employer. Approving registers the day in the payroll calendar, the
  * calendar's own write path (register locks apply); rejecting keeps the
  * report with the decision. Approve all approves the listed reports one at a
- * time and stops at the first refusal.
+ * time and stops at the first refusal. A report the reader made through an
+ * employee login of their own shows no buttons and approve all passes it:
+ * someone else decides it.
  *
  * Renders nothing until something waits, or a line with a retry when the
  * list could not be read: on the payroll page for the whole company, beside
@@ -32,6 +34,8 @@ interface PendingReport {
   start_time: string | null
   end_time: string | null
   note: string | null
+  /** Made by the reader through an employee login of their own: someone else decides it. */
+  own: boolean
 }
 
 export function WorkedHoursReportsPanel({ employeeId, canWrite, onDecided, className }: EmployeeReportsPanelProps) {
@@ -95,7 +99,7 @@ export function WorkedHoursReportsPanel({ employeeId, canWrite, onDecided, class
     setApprovingAll(true)
     let approved = 0
     try {
-      for (const report of reports) {
+      for (const report of reports.filter((r) => !r.own)) {
         if (!(await decide(report, 'approve'))) break
         approved += 1
       }
@@ -131,6 +135,7 @@ export function WorkedHoursReportsPanel({ employeeId, canWrite, onDecided, class
   }
 
   const busy = busyId !== null || approvingAll
+  const decidable = reports.filter((r) => !r.own).length
 
   return (
     <DetailSection
@@ -138,7 +143,7 @@ export function WorkedHoursReportsPanel({ employeeId, canWrite, onDecided, class
       kicker={t('requests_title', { count: reports.length })}
       help={<HelpPopover>{t('requests_help')}</HelpPopover>}
       aside={
-        canWrite && reports.length > 1 ? (
+        canWrite && decidable > 1 ? (
           <Button
             type="button"
             variant="row"
@@ -187,7 +192,12 @@ export function WorkedHoursReportsPanel({ employeeId, canWrite, onDecided, class
                     report.note ?? ''
                   )}
                 </td>
-                {canWrite && (
+                {canWrite && report.own && (
+                  <td className={cn(TD_CLASS, 'whitespace-nowrap text-right text-xs text-muted-foreground')}>
+                    {t('requests_own')}
+                  </td>
+                )}
+                {canWrite && !report.own && (
                   <td className={cn(TD_CLASS, 'whitespace-nowrap text-right')}>
                     <span className="inline-flex gap-1">
                       <Button type="button" variant="row" disabled={busy} onClick={() => void reject(report)}>

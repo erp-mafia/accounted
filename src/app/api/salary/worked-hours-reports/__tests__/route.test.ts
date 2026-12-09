@@ -60,14 +60,39 @@ describe('GET /api/salary/worked-hours-reports', () => {
           decided_at: null,
           decision_note: null,
           created_at: '2026-12-07T07:00:00Z',
+          requested_by: 'employee-user',
+        },
+        {
+          id: 'req-2',
+          employee_id: 'emp-2',
+          work_date: '2026-12-08',
+          hours: '8.00',
+          start_time: null,
+          end_time: null,
+          note: null,
+          status: 'pending',
+          decided_at: null,
+          decision_note: null,
+          created_at: '2026-12-08T07:00:00Z',
+          requested_by: 'user-1',
         },
       ],
     })
-    enqueue({ data: [{ id: 'emp-1', first_name: 'Anna', last_name: 'Andersson' }] })
-    const { status, body } = await parseJsonResponse<{ data: Array<{ id: string; employee_name: string }> }>(
+    enqueue({
+      data: [
+        { id: 'emp-1', first_name: 'Anna', last_name: 'Andersson' },
+        { id: 'emp-2', first_name: 'Mia', last_name: 'Medlem' },
+      ],
+    })
+    const { status, body } = await parseJsonResponse<{ data: Array<Record<string, unknown>> }>(
       await GET(createMockRequest('/api/salary/worked-hours-reports'), {} as never),
     )
     expect(status).toBe(200)
-    expect(body.data).toEqual([expect.objectContaining({ id: 'req-1', hours: 6, employee_name: 'Anna Andersson' })])
+    expect(body.data).toEqual([
+      expect.objectContaining({ id: 'req-1', hours: 6, employee_name: 'Anna Andersson', own: false }),
+      // The reader's own report, made through an employee login of their own: someone else decides it.
+      expect.objectContaining({ id: 'req-2', employee_name: 'Mia Medlem', own: true }),
+    ])
+    expect(body.data[0]).not.toHaveProperty('requested_by')
   })
 })

@@ -25156,7 +25156,8 @@
     "requests_reject_confirm_body": "No time is registered. The report is kept as rejected and the employee sees the decision.",
     "requests_approve_overwrites": "Approve replaces the worked time already on that day in the calendar.",
     "requests_load_failed": "Could not load the worked time waiting for approval.",
-    "requests_retry": "Try again"
+    "requests_retry": "Try again",
+    "requests_own": "Your own time report: someone else approves it"
   },
   "inbox_unsaved": {
     "headline": "{count, plural, =1 {1 document from e-mail was not saved} other {# documents from e-mail were not saved}}",

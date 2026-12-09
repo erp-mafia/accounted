@@ -2,15 +2,22 @@ import { randomUUID } from 'node:crypto'
 import { beforeAll, describe, expect, it } from 'vitest'
 import type { PoolClient } from 'pg'
 import { getPool, runAsServiceRole, withUserContext } from './setup'
-import { insertAuthUser, insertCompanyMember, seedCompany, setActiveCompany } from './fixtures'
+import {
+  insertAuthUser,
+  insertCompanyMember,
+  insertPostedJournalEntry,
+  seedCompany,
+  setActiveCompany,
+} from './fixtures'
 
 // pg-real coverage for 20261208210000_employee_worked_hours_reports: the
 // hours an employee reports through their own login. Their session reads and
-// writes nothing of it (the server does, for them); members read the
-// reports of their own company; one report waits per employee and day; a
-// report is decided through decide_employee_worked_hours_report only, as the
-// person deciding, with the same claim, takeover and reject rules as an
-// absence report's.
+// writes nothing of it (the server does, for them), nor anything else of the
+// company; members read the reports of their own company; one report waits
+// per employee and day, for a day of the employment; a report is decided
+// through decide_employee_worked_hours_report only, as the person deciding,
+// never by the person who reported it, with the same claim, takeover and
+// reject rules as an absence report's.
 
 interface Seed {
   companyId: string
@@ -18,10 +25,14 @@ interface Seed {
   owner: string
   member: string
   viewer: string
+  invoicer: string
   otherOwner: string
   employeeUser: string
   employeeId: string
   loginId: string
+  /** The member above, also employed in the company with an employee login of their own. */
+  memberEmployeeId: string
+  memberLoginId: string
 }
 
 let seed: Seed
@@ -52,15 +63,57 @@ type Shift = { start: string; end: string } | null
 async function insertReport(
   workDate: string = freshDate(),
   shift: Shift = { start: '08:00', end: '16:00' },
+  by: { employeeId: string; loginId: string; user: string } = {
+    employeeId: seed.employeeId,
+    loginId: seed.loginId,
+    user: seed.employeeUser,
+  },
 ): Promise<{ id: string; workDate: string }> {
   const id = randomUUID()
   await getPool().query(
     `INSERT INTO public.employee_worked_hours_reports
        (id, company_id, employee_id, login_id, requested_by, work_date, hours, start_time, end_time)
      VALUES ($1, $2, $3, $4, $5, $6, 7.5, $7::time, $8::time)`,
-    [id, seed.companyId, seed.employeeId, seed.loginId, seed.employeeUser, workDate, shift?.start ?? null, shift?.end ?? null],
+    [id, seed.companyId, by.employeeId, by.loginId, by.user, workDate, shift?.start ?? null, shift?.end ?? null],
   )
   return { id, workDate }
+}
+
+async function insertEmployee(params: {
+  companyId: string
+  firstName: string
+  createdBy: string
+  employmentStart?: string
+  employmentEnd?: string | null
+}): Promise<string> {
+  const id = randomUUID()
+  await getPool().query(
+    `INSERT INTO public.employees
+       (id, company_id, user_id, first_name, last_name, personnummer, personnummer_last4, employment_start,
+        employment_end, salary_type, hourly_rate, email)
+     VALUES ($1, $2, $3, $4, 'Timanställd', $5, '0000', $6, $7, 'hourly', 180, $8)`,
+    [
+      id,
+      params.companyId,
+      params.createdBy,
+      params.firstName,
+      `enc-payload-${id}`,
+      params.employmentStart ?? '2026-01-01',
+      params.employmentEnd ?? null,
+      `${params.firstName.toLowerCase()}-${id}@test.invalid`,
+    ],
+  )
+  return id
+}
+
+async function insertLogin(companyId: string, employeeId: string, userId: string, invitedBy: string): Promise<string> {
+  const id = randomUUID()
+  await getPool().query(
+    `INSERT INTO public.employee_logins (id, company_id, employee_id, email, user_id, invited_by, accepted_at)
+     VALUES ($1, $2, $3, $4, $5, $6, now())`,
+    [id, companyId, employeeId, `login-${id}@test.invalid`, userId, invitedBy],
+  )
+  return id
 }
 
 async function statusOf(id: string): Promise<{ status: string; decided_by: string | null }> {
@@ -113,35 +166,97 @@ async function insertWorkedDay(workDate: string, hours: number, start: string | 
 }
 
 const rejectSql = `SELECT public.decide_employee_worked_hours_report($1, $2, $3, 'reject')`
+const claimSql = `SELECT public.decide_employee_worked_hours_report($1, $2, $3, 'claim')`
+
+/** Every table and view of the public schema with a company_id column. */
+async function companyRelations(): Promise<string[]> {
+  const { rows } = await getPool().query<{ name: string }>(
+    `SELECT c.relname AS name
+       FROM pg_class c
+       JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'public'
+        AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+        AND EXISTS (
+          SELECT 1 FROM pg_attribute a
+           WHERE a.attrelid = c.oid AND a.attname = 'company_id' AND a.attnum > 0 AND NOT a.attisdropped
+        )
+      ORDER BY 1`,
+  )
+  return rows.map((r) => r.name)
+}
+
+/** The company's rows each relation shows the user's session; -1 where the session may not read it at all. */
+async function companyRowsSeenBy(user: string, relations: string[]): Promise<Record<string, number>> {
+  return withUserContext(user, async (client) => {
+    const seen: Record<string, number> = {}
+    for (const name of relations) {
+      await client.query('SAVEPOINT sweep')
+      try {
+        const { rows } = await client.query<{ n: number }>(
+          `SELECT count(*)::int AS n FROM public."${name.replace(/"/g, '""')}" WHERE company_id = $1`,
+          [seed.companyId],
+        )
+        seen[name] = rows[0].n
+        await client.query('RELEASE SAVEPOINT sweep')
+      } catch (err) {
+        await client.query('ROLLBACK TO SAVEPOINT sweep')
+        if (!/permission denied/i.test((err as Error).message)) throw new Error(`${name}: ${(err as Error).message}`)
+        seen[name] = -1
+      }
+    }
+    return seen
+  })
+}
 
 beforeAll(async () => {
   const pool = getPool()
-  const { userId: owner, companyId } = await seedCompany()
+  const { userId: owner, companyId, fiscalPeriodId } = await seedCompany()
   const { userId: otherOwner, companyId: otherCompanyId } = await seedCompany()
   const member = await insertAuthUser()
   const viewer = await insertAuthUser()
+  const invoicer = await insertAuthUser()
   await insertCompanyMember({ companyId, userId: member, role: 'member' })
   await insertCompanyMember({ companyId, userId: viewer, role: 'viewer' })
-  for (const user of [owner, member, viewer]) await setActiveCompany(user, companyId)
+  await insertCompanyMember({ companyId, userId: invoicer, role: 'invoicer' })
+  for (const user of [owner, member, viewer, invoicer]) await setActiveCompany(user, companyId)
   await setActiveCompany(otherOwner, otherCompanyId)
 
   const employeeUser = await insertAuthUser()
-  const employeeId = randomUUID()
+  const employeeId = await insertEmployee({ companyId, firstName: 'Anna', createdBy: owner })
+  const loginId = await insertLogin(companyId, employeeId, employeeUser, owner)
+  const memberEmployeeId = await insertEmployee({ companyId, firstName: 'Mia', createdBy: owner })
+  const memberLoginId = await insertLogin(companyId, memberEmployeeId, member, owner)
+
+  // The rest of the company the employee must not reach: the books, a pay
+  // run and a document.
+  await insertPostedJournalEntry({ userId: owner, companyId, fiscalPeriodId })
   await pool.query(
-    `INSERT INTO public.employees
-       (id, company_id, user_id, first_name, last_name, personnummer, personnummer_last4, employment_start,
-        salary_type, hourly_rate, email)
-     VALUES ($1, $2, $3, 'Anna', 'Timanställd', $4, '0000', '2026-01-01', 'hourly', 180, $5)`,
-    [employeeId, companyId, owner, `enc-payload-${employeeId}`, `anna-${employeeId}@test.invalid`],
+    `INSERT INTO public.salary_runs (company_id, user_id, period_year, period_month, payment_date)
+     VALUES ($1, $2, 2026, 9, '2026-09-25')`,
+    [companyId, owner],
   )
-  const loginId = randomUUID()
+  const documentId = randomUUID()
   await pool.query(
-    `INSERT INTO public.employee_logins (id, company_id, employee_id, email, user_id, invited_by, accepted_at)
-     VALUES ($1, $2, $3, $4, $5, $6, now())`,
-    [loginId, companyId, employeeId, `login-${loginId}@test.invalid`, employeeUser, owner],
+    `INSERT INTO public.document_attachments
+       (id, user_id, company_id, file_name, mime_type, file_size_bytes, storage_path, sha256_hash, upload_source)
+     VALUES ($1, $2, $3, 'kvitto.pdf', 'application/pdf', 1024, $4, $5, 'file_upload')`,
+    [documentId, owner, companyId, `documents/${companyId}/${documentId}.pdf`, 'ab'.repeat(32)],
   )
 
-  seed = { companyId, otherCompanyId, owner, member, viewer, otherOwner, employeeUser, employeeId, loginId }
+  seed = {
+    companyId,
+    otherCompanyId,
+    owner,
+    member,
+    viewer,
+    invoicer,
+    otherOwner,
+    employeeUser,
+    employeeId,
+    loginId,
+    memberEmployeeId,
+    memberLoginId,
+  }
 })
 
 describe('employee worked-hours reports (pg)', () => {
@@ -360,7 +475,6 @@ describe('employee worked-hours reports (pg)', () => {
 
   it('refuses a person who does not write in the company, another company and a direct caller', async () => {
     const report = await insertReport()
-    const claimSql = `SELECT public.decide_employee_worked_hours_report($1, $2, $3, 'claim')`
     const outcome = await runAsServiceRole(async (client) => [
       await expectRefused(client, claimSql, [seed.companyId, report.id, seed.viewer]),
       await expectRefused(client, claimSql, [seed.companyId, report.id, seed.employeeUser]),
@@ -372,5 +486,168 @@ describe('employee worked-hours reports (pg)', () => {
     expect((await statusOf(report.id)).status).toBe('pending')
 
     await expect(getPool().query(claimSql, [seed.companyId, report.id, seed.member])).rejects.toThrow(/FORBIDDEN/)
+  })
+
+  it('the employee reads nothing in any table or view of the company, and no membership check names the company', async () => {
+    // The employee's own payroll rows are there too: a report and an approved day.
+    await insertReport()
+    const day = await insertWorkedDay(freshDate(), 8, null, null)
+    await getPool().query(
+      `INSERT INTO storage.buckets (id, name, public) VALUES ('documents', 'documents', false) ON CONFLICT (id) DO NOTHING`,
+    )
+    // Real Supabase grants this; the bare image may not, and a missing grant would prove nothing.
+    await getPool().query(`GRANT SELECT ON storage.objects TO authenticated`).catch(() => {})
+    const objectName = `documents/${seed.companyId}/${seed.owner}/1700000000000_kvitto.pdf`
+    await getPool().query(`INSERT INTO storage.objects (bucket_id, name) VALUES ('documents', $1)`, [objectName])
+    try {
+      const relations = await companyRelations()
+      expect(relations.length).toBeGreaterThan(100)
+
+      // A member sees the seeded payroll, books and documents, so the zeros below are real.
+      const member = await companyRowsSeenBy(seed.owner, relations)
+      for (const table of [
+        'employees',
+        'employee_logins',
+        'employee_worked_hours_reports',
+        'salary_worked_days',
+        'salary_runs',
+        'journal_entries',
+        'document_attachments',
+        'company_members',
+        'fiscal_periods',
+      ]) {
+        expect(member[table], table).toBeGreaterThan(0)
+      }
+
+      const employee = await companyRowsSeenBy(seed.employeeUser, relations)
+      expect(Object.entries(employee).filter(([, n]) => n > 0)).toEqual([])
+
+      const outside = await withUserContext(seed.employeeUser, async (client) => {
+        const { rows } = await client.query<{
+          company: number
+          objects: number
+          active: string | null
+          companies: number
+          can_write: boolean
+          can_write_company: boolean
+          has_login: boolean
+        }>(
+          `SELECT (SELECT count(*)::int FROM public.companies WHERE id = $1) AS company,
+                  (SELECT count(*)::int FROM storage.objects WHERE name = $2) AS objects,
+                  public.current_active_company_id() AS active,
+                  (SELECT count(*)::int FROM public.user_company_ids()) AS companies,
+                  public.current_user_can_write() AS can_write,
+                  public.caller_can_write_company($1) AS can_write_company,
+                  public.caller_has_employee_login() AS has_login`,
+          [seed.companyId, objectName],
+        )
+        return rows[0]
+      })
+      expect(outside).toEqual({
+        company: 0,
+        objects: 0,
+        active: null,
+        companies: 0,
+        can_write: false,
+        can_write_company: false,
+        // The one thing the login gives: the middleware sends them to /anstalld.
+        has_login: true,
+      })
+    } finally {
+      await getPool().query(`DELETE FROM storage.objects WHERE bucket_id = 'documents' AND name = $1`, [objectName])
+      await getPool().query(`DELETE FROM public.salary_worked_days WHERE id = $1`, [day])
+    }
+  })
+
+  it('a writer of the company who reported hours through their own employee login decides none of them', async () => {
+    const report = await insertReport(undefined, undefined, {
+      employeeId: seed.memberEmployeeId,
+      loginId: seed.memberLoginId,
+      user: seed.member,
+    })
+    const refused = await runAsServiceRole(async (client) => ({
+      claim: await expectRefused(client, claimSql, [seed.companyId, report.id, seed.member]),
+      reject: await expectRefused(client, rejectSql, [seed.companyId, report.id, seed.member]),
+    }))
+    expect(refused.claim).toMatch(/EMPLOYEE_WORKED_HOURS_REPORT_OWN/)
+    expect(refused.reject).toMatch(/EMPLOYEE_WORKED_HOURS_REPORT_OWN/)
+    expect(await statusOf(report.id)).toMatchObject({ status: 'pending', decided_by: null })
+
+    // Another writer of the company decides it.
+    const claimed = await runAsServiceRole((client) => decide(client, { report: report.id, actor: seed.owner, action: 'claim' }))
+    expect(claimed.status).toBe('approving')
+  })
+
+  it('an invoicer reads no report and decides none', async () => {
+    const report = await insertReport()
+    const seen = await withUserContext(seed.invoicer, async (client) => {
+      const { rows } = await client.query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM public.employee_worked_hours_reports WHERE company_id = $1`,
+        [seed.companyId],
+      )
+      return rows[0].n
+    })
+    expect(seen).toBe(0)
+    const refused = await runAsServiceRole((client) => expectRefused(client, claimSql, [seed.companyId, report.id, seed.invoicer]))
+    expect(refused).toMatch(/FORBIDDEN/)
+  })
+
+  it('a waiting report whose day the employment no longer holds is not approved, and can be rejected', async () => {
+    const user = await insertAuthUser()
+    const employeeId = await insertEmployee({ companyId: seed.companyId, firstName: 'Sara', createdBy: seed.owner })
+    const loginId = await insertLogin(seed.companyId, employeeId, user, seed.owner)
+    const report = await insertReport('2026-11-20', null, { employeeId, loginId, user })
+    // The employer enters an end date before the reported day, after it was reported.
+    await getPool().query(`UPDATE public.employees SET employment_end = '2026-11-15' WHERE id = $1`, [employeeId])
+
+    const refused = await runAsServiceRole((client) => expectRefused(client, claimSql, [seed.companyId, report.id, seed.owner]))
+    expect(refused).toMatch(/EMPLOYEE_WORKED_HOURS_REPORT_DAY_NOT_EMPLOYED/)
+    expect((await statusOf(report.id)).status).toBe('pending')
+
+    const rejected = await runAsServiceRole((client) => decide(client, { report: report.id, actor: seed.owner, action: 'reject' }))
+    expect(rejected.status).toBe('rejected')
+  })
+
+  it('a report is for a day of the employment; an employee made inactive loses the login and the reports stay', async () => {
+    const leaverUser = await insertAuthUser()
+    const leaverId = await insertEmployee({
+      companyId: seed.companyId,
+      firstName: 'Lars',
+      createdBy: seed.owner,
+      employmentStart: '2026-03-01',
+      employmentEnd: '2026-06-30',
+    })
+    const leaverLogin = await insertLogin(seed.companyId, leaverId, leaverUser, seed.owner)
+    const insert = (workDate: string) =>
+      runAsServiceRole((client) =>
+        client.query(
+          `INSERT INTO public.employee_worked_hours_reports
+             (company_id, employee_id, login_id, requested_by, work_date, hours)
+           VALUES ($1, $2, $3, $4, $5, 8) RETURNING id`,
+          [seed.companyId, leaverId, leaverLogin, leaverUser, workDate],
+        ),
+      )
+    await expect(insert('2026-02-28')).rejects.toThrow(/EMPLOYEE_WORKED_HOURS_REPORT_OUTSIDE_EMPLOYMENT/)
+    await expect(insert('2026-07-01')).rejects.toThrow(/EMPLOYEE_WORKED_HOURS_REPORT_OUTSIDE_EMPLOYMENT/)
+    const first = await insert('2026-03-01')
+    const last = await insert('2026-06-30')
+    const ids = [first.rows[0].id, last.rows[0].id]
+
+    await getPool().query(`UPDATE public.employees SET is_active = false WHERE id = $1`, [leaverId])
+    const { rows: logins } = await getPool().query<{ revoked: boolean }>(
+      `SELECT revoked_at IS NOT NULL AS revoked FROM public.employee_logins WHERE id = $1`,
+      [leaverLogin],
+    )
+    expect(logins).toEqual([{ revoked: true }])
+    const hasLogin = await withUserContext(leaverUser, async (client) => {
+      const { rows } = await client.query<{ ok: boolean }>(`SELECT public.caller_has_employee_login() AS ok`)
+      return rows[0].ok
+    })
+    expect(hasLogin).toBe(false)
+    const { rows: kept } = await getPool().query<{ status: string }>(
+      `SELECT status FROM public.employee_worked_hours_reports WHERE id = ANY($1::uuid[])`,
+      [ids],
+    )
+    expect(kept).toEqual([{ status: 'pending' }, { status: 'pending' }])
   })
 })

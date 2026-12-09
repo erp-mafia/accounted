@@ -26,7 +26,7 @@ import { PRE_APPROVAL_STATUSES } from './calculation-state'
 import { runDeviationWindow, type RunDeviationSource } from './deviation-period'
 import type { ResolvedEmployment } from './employee-logins'
 import { withEmployeeNames } from './employee-names'
-import { listWorkedDays, upsertWorkedDays, type WorkedDayInput, type WorkedDayRow } from './worked-days'
+import { listWorkedDays, upsertWorkedDays, type WorkedDayInput } from './worked-days'
 
 export type WorkedHoursReportResult<T> =
   | { ok: true; data: T }
@@ -49,9 +49,14 @@ export interface WorkedHoursReportRow {
   created_at: string
 }
 
-/** A report as the employer's list shows it: with the employee's name. */
+/**
+ * A report as the employer's list shows it: with the employee's name, and
+ * own when the person reading the list made it through an employee login of
+ * their own, which they do not decide (decide_employee_worked_hours_report).
+ */
 export interface CompanyWorkedHoursReportRow extends WorkedHoursReportRow {
   employee_name: string
+  own: boolean
 }
 
 export interface NewWorkedHoursReport {
@@ -126,6 +131,10 @@ export async function createWorkedHoursReport(
   if (error) {
     // employee_worked_hours_reports_one_open_per_day: a report for the day waits already.
     if (error.code === '23505') return { ok: false, code: 'EMPLOYEE_WORKED_HOURS_REPORT_DUPLICATE' }
+    // employee_worked_hours_reports_within_employment: before the start or after the end date.
+    if (error.message?.includes('EMPLOYEE_WORKED_HOURS_REPORT_OUTSIDE_EMPLOYMENT')) {
+      return { ok: false, code: 'EMPLOYEE_WORKED_HOURS_REPORT_OUTSIDE_EMPLOYMENT' }
+    }
     return { ok: false, code: error.code === '23514' ? 'VALIDATION_ERROR' : 'INTERNAL_ERROR' }
   }
   return { ok: true, data: normalize(data as WorkedHoursReportRow) }
@@ -166,17 +175,21 @@ export async function withdrawWorkedHoursReport(
   }
 }
 
-/** The company's waiting reports (and any being approved), oldest day first, optionally for one employee. Member's session. */
+/**
+ * The company's waiting reports (and any being approved), oldest day first,
+ * optionally for one employee, each marked own when userId made it. Member's
+ * session.
+ */
 export async function listPendingWorkedHoursReports(
   supabase: SupabaseClient,
-  args: { companyId: string; employeeId?: string },
+  args: { companyId: string; employeeId?: string; userId: string },
 ): Promise<WorkedHoursReportResult<CompanyWorkedHoursReportRow[]>> {
-  let rows: WorkedHoursReportRow[]
+  let rows: Array<WorkedHoursReportRow & { requested_by: string }>
   try {
-    rows = await fetchAllRows<WorkedHoursReportRow>(({ from, to }) => {
+    rows = await fetchAllRows<WorkedHoursReportRow & { requested_by: string }>(({ from, to }) => {
       let query = supabase
         .from('employee_worked_hours_reports')
-        .select('id, employee_id, work_date, hours, start_time, end_time, note, status, decided_at, decision_note, created_at')
+        .select('id, employee_id, work_date, hours, start_time, end_time, note, status, decided_at, decision_note, created_at, requested_by')
         .eq('company_id', args.companyId)
         // An approving report is listed too: a claim whose server stopped
         // mid-way lapses and is approved again from here.
@@ -191,7 +204,11 @@ export async function listPendingWorkedHoursReports(
   } catch {
     return { ok: false, code: 'INTERNAL_ERROR' }
   }
-  return withEmployeeNames(supabase, args.companyId, rows.map(normalize))
+  return withEmployeeNames(
+    supabase,
+    args.companyId,
+    rows.map(({ requested_by, ...row }) => ({ ...normalize(row), own: requested_by === args.userId })),
+  )
 }
 
 /** What decide_employee_worked_hours_report answers: the report after the step. */
@@ -217,6 +234,8 @@ export function workedHoursDecisionRefusalCode(error: { message?: string } | nul
     'EMPLOYEE_WORKED_HOURS_REPORT_IN_PROGRESS',
     'EMPLOYEE_WORKED_HOURS_REPORT_DECIDED',
     'EMPLOYEE_WORKED_HOURS_REPORT_DAY_REGISTERED',
+    'EMPLOYEE_WORKED_HOURS_REPORT_OWN',
+    'EMPLOYEE_WORKED_HOURS_REPORT_DAY_NOT_EMPLOYED',
     'FORBIDDEN',
   ]) {
     if (message.includes(code)) return code
@@ -258,11 +277,23 @@ async function decisionStep(
  * Approving claims the report first (pending -> approving): from then on a
  * withdraw by the employee or a reject by a colleague cannot reach it. Then
  * the day is registered (upsertWorkedDays, an idempotent upsert of the day
- * merged with what the calendar held on it, see dayFromReport), and only
- * then is the report approved. A calendar refusal (a run already read the date, or the day's
- * worked and absence hours would pass 24), or a total of hours set on an open
- * run for the period (periodTotalRefusal), releases the claim, so the report
- * waits again and keeps no day.
+ * merged with what the calendar holds on it in the same statement, see
+ * dayFromReport), and only then is the report approved. A calendar refusal
+ * (a run already read the date, or the day's worked and absence hours would
+ * pass 24), or a total of hours set on an open run for the period
+ * (periodTotalRefusal), releases the claim, so the report waits again and
+ * keeps no day. A failure that is no refusal (INTERNAL_ERROR, a lost answer
+ * included) may have written the day: when the day is in the calendar as
+ * reported, the report is approved instead of released.
+ *
+ * The day's write is sent only within APPROVAL_WRITE_WINDOW_MS of asking for
+ * the claim, on every deployment: a request that stalls longer before it
+ * writes sends nothing and answers
+ * EMPLOYEE_WORKED_HOURS_REPORT_APPROVAL_TIMED_OUT. A write sent in time
+ * lands within PostgREST's pool wait and the statement timeout, well before
+ * the claim can lapse. Not covered: a stall of minutes inside the one upsert
+ * call itself before it reaches the database; closing that would take the
+ * day's write inside the database, under the claim's row lock.
  *
  * A claim that took over a lapsed one is never released: the lapsed claim
  * may have registered the day before its server stopped. On a refusal it
@@ -292,6 +323,9 @@ export async function decideWorkedHoursReport(
     return { ok: true, data: { id: rejected.data.id, status: 'rejected', days_registered: 0 } }
   }
 
+  // Started before the claim is asked for, so the claim's own time in the
+  // database is never earlier than this clock's start.
+  const claimAskedAt = performance.now()
   const claimed = await decisionStep(service, { ...step, action: 'claim' })
   if (!claimed.ok) return claimed
   const report = claimed.data
@@ -311,23 +345,33 @@ export async function decideWorkedHoursReport(
       (await upsertWorkedDays(supabase, {
         companyId: args.companyId,
         employeeId: report.employee_id,
-        days: [dayFromReport(report, storedDay)],
+        days: [dayFromReport(report)],
+        keepOmitted: true,
+        stillOnTime: () => performance.now() - claimAskedAt < APPROVAL_WRITE_WINDOW_MS,
       })))
   if (!written.ok) {
     const refusal = { ok: false as const, code: workedDaysRefusalCode(written.code), details: written.details }
     if (!report.took_over) {
-      // This claim wrote no day (the upsert is one statement): the report
-      // waits again. Should the release itself fail, the claim lapses on its own.
-      await decisionStep(service, { ...step, action: 'release', claimedAt: report.decided_at })
-      return refusal
+      // A refusal wrote no day (the upsert is one statement): the report
+      // waits again. A failure without a refusal may have written it, an
+      // answer that never came back included: then the report is approved
+      // when its day is in the calendar as reported, so a report that waits
+      // again (and can be rejected) never has its day there. Should the
+      // release itself fail, the claim lapses on its own.
+      const mayHaveWritten = written.code === 'INTERNAL_ERROR'
+      if (!mayHaveWritten || (await registeredReportDay(supabase, args.companyId, report)) !== 'registered') {
+        await decisionStep(service, { ...step, action: 'release', claimedAt: report.decided_at })
+        return refusal
+      }
+    } else {
+      // A takeover: the lapsed claim's day may be in the calendar, so the
+      // report is never released. Approved when the day is there as reported;
+      // otherwise it stays approving and the person sees the refusal, or that
+      // the day already there has other hours and was kept.
+      const present = await registeredReportDay(supabase, args.companyId, report)
+      if (present === 'other') return { ok: false, code: 'EMPLOYEE_WORKED_HOURS_REPORT_DAY_KEPT' }
+      if (present === 'missing') return refusal
     }
-    // A takeover: the lapsed claim's day may be in the calendar, so the
-    // report is never released. Approved when the day is there as reported;
-    // otherwise it stays approving and the person sees the refusal, or that
-    // the day already there has other hours and was kept.
-    const present = await registeredReportDay(supabase, args.companyId, report)
-    if (present === 'other') return { ok: false, code: 'EMPLOYEE_WORKED_HOURS_REPORT_DAY_KEPT' }
-    if (present === 'missing') return refusal
   }
 
   const approved = await decisionStep(service, {
@@ -341,23 +385,32 @@ export async function decideWorkedHoursReport(
 }
 
 /**
- * The day an approval writes, merged with what the calendar already holds on
- * that date as the calendar's own batch write does: the reported hours
- * always win, the reported shift and note when there is one, and otherwise
- * the day keeps its stored times (the shift-premium window) and note. The
- * run link is the calendar's and is always kept.
+ * The day an approval writes, merged with what the calendar holds on that
+ * date as the calendar's own batch write does: the reported hours always
+ * win, the reported shift and note when there is one, and otherwise the day
+ * keeps its stored times (the shift-premium window) and note. The run link
+ * is the calendar's and is always kept. A field the report leaves out is not
+ * named (upsertWorkedDays keepOmitted), so the merge happens inside the
+ * upsert statement and a colleague's edit of the day just before it is kept.
  */
-function dayFromReport(report: DecidedReport, stored: WorkedDayRow | undefined): WorkedDayInput {
+function dayFromReport(report: DecidedReport): WorkedDayInput {
   const reportedShift = report.start_time != null && report.end_time != null
   return {
     work_date: report.work_date,
     hours: Number(report.hours),
-    start_time: reportedShift ? report.start_time : (stored?.start_time ?? null),
-    end_time: reportedShift ? report.end_time : (stored?.end_time ?? null),
-    notes: report.note ?? stored?.notes ?? null,
-    salary_run_employee_id: stored?.salary_run_employee_id ?? null,
+    ...(reportedShift ? { start_time: report.start_time, end_time: report.end_time } : {}),
+    ...(report.note != null ? { notes: report.note } : {}),
   }
 }
+
+/**
+ * How long after asking for the claim an approval may still send its day's
+ * write: half the two minutes after which the database lets a colleague take
+ * the claim over (decide_employee_worked_hours_report), as Vercel's
+ * maxDuration on the route; a self-hosted server enforces no deadline of its
+ * own.
+ */
+export const APPROVAL_WRITE_WINDOW_MS = 60_000
 
 /**
  * A refusal when an open run (draft or review) whose avvikelseperiod holds
@@ -426,11 +479,14 @@ async function periodTotalRefusal(
 /**
  * The registry code for a refusal of the worked-days write. The 24-hour cap
  * on one day's worked and absence hours comes back from ./worked-days.ts as
- * WORKED_HOURS_CONFLICT, which the registry names for this flow; the rest
- * (register locks, late days, permissions) are registry codes already.
+ * WORKED_HOURS_CONFLICT and a write stopped past the claim's deadline as
+ * WORKED_DAYS_WRITE_TOO_LATE, which the registry names for this flow; the
+ * rest (register locks, late days, permissions) are registry codes already.
  */
 function workedDaysRefusalCode(code: string): string {
-  return code === 'WORKED_HOURS_CONFLICT' ? 'EMPLOYEE_WORKED_HOURS_REPORT_OVER_24' : code
+  if (code === 'WORKED_HOURS_CONFLICT') return 'EMPLOYEE_WORKED_HOURS_REPORT_OVER_24'
+  if (code === 'WORKED_DAYS_WRITE_TOO_LATE') return 'EMPLOYEE_WORKED_HOURS_REPORT_APPROVAL_TIMED_OUT'
+  return code
 }
 
 /**

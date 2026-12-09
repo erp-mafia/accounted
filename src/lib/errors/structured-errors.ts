@@ -9190,6 +9190,30 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     message_sv: 'Arbetad tid och frånvaro blir tillsammans mer än 24 timmar den dagen. Ändra frånvaron i kalendern först.',
     message_en: 'Worked hours and absence together come to more than 24 hours that day. Change the absence in the calendar first.',
   },
+  EMPLOYEE_WORKED_HOURS_REPORT_OWN: {
+    httpStatus: 403,
+    message_sv:
+      'Du kan inte godkänna eller avslå din egen tidrapport. Be någon annan som sköter lönen, eller för in timmarna direkt i kalendern.',
+    message_en:
+      'You cannot approve or reject your own time report. Ask someone else who runs payroll, or enter the hours directly in the calendar.',
+  },
+  EMPLOYEE_WORKED_HOURS_REPORT_OUTSIDE_EMPLOYMENT: {
+    httpStatus: 400,
+    message_sv: 'Dagen ligger utanför din anställning, före startdatumet eller efter slutdatumet. Kontakta din arbetsgivare om datumen är fel.',
+    message_en: 'The day is outside your employment, before its start date or after its end date. Contact your employer if the dates are wrong.',
+  },
+  EMPLOYEE_WORKED_HOURS_REPORT_APPROVAL_TIMED_OUT: {
+    httpStatus: 503,
+    message_sv: 'Godkännandet tog för lång tid och avbröts innan dagen skrevs i kalendern. Försök igen om ett par minuter.',
+    message_en: 'The approval took too long and was stopped before the day was written to the calendar. Try again in a couple of minutes.',
+  },
+  EMPLOYEE_WORKED_HOURS_REPORT_DAY_NOT_EMPLOYED: {
+    httpStatus: 409,
+    message_sv:
+      'Dagen i tidrapporten ligger utanför anställningen, före startdatumet eller efter slutdatumet. Avslå tidrapporten, eller ändra anställningens datum först.',
+    message_en:
+      'The day in the time report is outside the employment, before its start date or after its end date. Reject the time report, or change the employment dates first.',
+  },
   EMPLOYEE_DUPLICATE_PERSONNUMMER: {
     httpStatus: 409,
     message_sv: 'En anställd med samma personnummer finns redan.',

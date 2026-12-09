@@ -12,14 +12,19 @@
 --    kept whatever the decision. A guard keeps what the employee reported
 --    unchanged and allows only the status steps below. One waiting report per
 --    employee and day: a second one for the same day is refused until the
---    first is withdrawn or decided.
+--    first is withdrawn or decided. A report is for a day of the employment:
+--    not before employment_start, not after employment_end, so an employee
+--    who has left reports no day after the last one, and a waiting report
+--    whose day the employment no longer holds is not approved
+--    (worked_hours_day_in_employment, the one definition).
 -- 2. decide_employee_worked_hours_report(): the one way a report is decided,
 --    server only, with the steps of decide_employee_absence_request as it
 --    stands after 20261207170000: 'claim' (pending -> approving, or a lapsed
 --    claim taken over), 'approve' once the day is registered, 'release'
 --    (approving -> pending, never after a takeover), 'reject' (a pending
 --    report; a taken-over report too once its claim has lapsed and its day is
---    not in the calendar as reported).
+--    not in the calendar as reported). The person who reported the hours
+--    never decides them, also when they write in the company.
 --
 -- RLS: members of the company read the table. Nobody's session writes it:
 -- the employee's reads and writes go through the server's employment routes
@@ -154,6 +159,49 @@ CREATE TRIGGER employee_worked_hours_reports_guard
   BEFORE UPDATE ON public.employee_worked_hours_reports
   FOR EACH ROW EXECUTE FUNCTION public.employee_worked_hours_reports_guard();
 
+-- A report is for a day of the employment. The employee keeps the login until
+-- they are removed (is_active, 20261207003000) and may still report their
+-- last days after the end date, but no day after it, and none before the
+-- start. The one definition, asked by the insert trigger below and when a
+-- waiting report is claimed for approval (decide_employee_worked_hours_report).
+CREATE FUNCTION public.worked_hours_day_in_employment(p_company_id uuid, p_employee_id uuid, p_work_date date)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+      FROM public.employees e
+     WHERE e.id = p_employee_id
+       AND e.company_id = p_company_id
+       AND e.employment_start <= p_work_date
+       AND (e.employment_end IS NULL OR p_work_date <= e.employment_end)
+  );
+$$;
+
+REVOKE ALL ON FUNCTION public.worked_hours_day_in_employment(uuid, uuid, date) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.worked_hours_day_in_employment(uuid, uuid, date) TO service_role;
+
+-- work_date never changes (the guard above), so INSERT only.
+CREATE FUNCTION public.employee_worked_hours_reports_within_employment()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public
+AS $$
+BEGIN
+  IF NOT public.worked_hours_day_in_employment(NEW.company_id, NEW.employee_id, NEW.work_date) THEN
+    RAISE EXCEPTION 'EMPLOYEE_WORKED_HOURS_REPORT_OUTSIDE_EMPLOYMENT: % is not a day of the employment', NEW.work_date
+      USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER employee_worked_hours_reports_within_employment
+  BEFORE INSERT ON public.employee_worked_hours_reports
+  FOR EACH ROW EXECUTE FUNCTION public.employee_worked_hours_reports_within_employment();
+
 -- The table-level writer guard (20260902093000), as on every company table.
 CREATE TRIGGER aa_enforce_company_writer_role
   BEFORE INSERT OR UPDATE OR DELETE ON public.employee_worked_hours_reports
@@ -222,8 +270,24 @@ BEGIN
     RAISE EXCEPTION 'EMPLOYEE_WORKED_HOURS_REPORT_NOT_FOUND: report % not found', p_report_id
       USING ERRCODE = 'no_data_found';
   END IF;
+  -- An employee who also writes in the company does not approve or reject
+  -- their own hours: someone else does. They withdraw a waiting report
+  -- through their own employee door instead.
+  IF v_row.requested_by = p_actor THEN
+    RAISE EXCEPTION 'EMPLOYEE_WORKED_HOURS_REPORT_OWN: the person who reported the hours does not decide them'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
 
   IF p_action = 'claim' THEN
+    -- A waiting report is approved only for a day of the employment: the
+    -- employer may have set the end date, or moved the start, after the
+    -- report was made. Then it can be rejected. A takeover goes on with an
+    -- approval already under way, so the report never gets stuck approving.
+    IF v_row.status = 'pending'
+       AND NOT public.worked_hours_day_in_employment(v_row.company_id, v_row.employee_id, v_row.work_date) THEN
+      RAISE EXCEPTION 'EMPLOYEE_WORKED_HOURS_REPORT_DAY_NOT_EMPLOYED: % is not a day of the employment', v_row.work_date
+        USING ERRCODE = 'check_violation';
+    END IF;
     IF v_row.status = 'pending' THEN
       UPDATE public.employee_worked_hours_reports
          SET status = 'approving', decided_by = p_actor, decided_at = v_now, decision_note = NULL
@@ -321,7 +385,7 @@ END;
 $function$;
 
 COMMENT ON FUNCTION public.decide_employee_worked_hours_report(uuid, uuid, uuid, text, timestamptz, text) IS
-  'Decides an employee''s worked-hours report under a row lock, server only: claim (pending -> approving, or a lapsed claim taken over), approve (approving -> approved, once the day is registered), release (approving -> pending, never after a takeover), reject (pending -> rejected; a taken-over report whose claim lapsed and whose day is not in the calendar as reported too). took_over in the answer: the claim took over a lapsed one.';
+  'Decides an employee''s worked-hours report under a row lock, server only: claim (pending -> approving, or a lapsed claim taken over), approve (approving -> approved, once the day is registered), release (approving -> pending, never after a takeover), reject (pending -> rejected; a taken-over report whose claim lapsed and whose day is not in the calendar as reported too). The person who reported the hours decides none of these. took_over in the answer: the claim took over a lapsed one.';
 
 REVOKE ALL ON FUNCTION public.decide_employee_worked_hours_report(uuid, uuid, uuid, text, timestamptz, text)
   FROM PUBLIC, anon, authenticated;

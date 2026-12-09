@@ -25156,7 +25156,8 @@
     "requests_reject_confirm_body": "Ingen tid registreras. Rapporten sparas som avslagen och den anställda ser beslutet.",
     "requests_approve_overwrites": "Godkänn ersätter den arbetade tid som redan står på dagen i kalendern.",
     "requests_load_failed": "Det gick inte att hämta arbetad tid att godkänna.",
-    "requests_retry": "Försök igen"
+    "requests_retry": "Försök igen",
+    "requests_own": "Din egen tidrapport: någon annan godkänner den"
   },
   "inbox_unsaved": {
     "headline": "{count, plural, =1 {1 underlag från e-post sparades inte} other {# underlag från e-post sparades inte}}",
