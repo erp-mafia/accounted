@@ -1,8 +1,9 @@
 import { describe, it, expect } from 'vitest'
-import { TAX_DEADLINE_CONFIGS, getAgiPaymentDueDate, groupedBeskattningsarEndMonth } from '../deadline-config'
+import { TAX_DEADLINE_CONFIGS, getAgiPaymentDueDate, getApplicableDeadlineConfigs, groupedBeskattningsarEndMonth } from '../deadline-config'
 import type { CompanySettingsForDeadlines, DeadlineInstance } from '../deadline-config'
 import { adjustDeadlineToNextBankingDay } from '../swedish-holidays'
 import { formatDateISO } from '@/lib/calendar/utils'
+import { ENTITY_TYPES } from '@/lib/company/entity-type'
 
 function getConfig(type: string) {
   return TAX_DEADLINE_CONFIGS.find((c) => c.type === type)!
@@ -783,6 +784,12 @@ describe('ekonomisk förening: juridisk person deadlines with the association wo
     expect(forening.description).toContain('EFL 6 kap. 9 §')
   })
 
+  it('gives an ekonomisk förening one INK2 row, the one the product prepares', () => {
+    const ink2 = getApplicableDeadlineConfigs(ekf()).filter((c) => c.type === 'inkomstdeklaration_ekonomisk_forening')
+    expect(ink2).toHaveLength(1)
+    expect(ink2[0].titleTemplate).toBe('Inkomstdeklaration 2 {periodLabel}')
+  })
+
   it('never offers the enskild firma or ideell förening rules to an ekonomisk förening', () => {
     expect(getConfig('inkomstdeklaration_ef').condition(ekf())).toBe(false)
     // Helårsmoms follows the juridisk person schedule (SFL 26 kap. 33 §).
@@ -790,6 +797,97 @@ describe('ekonomisk förening: juridisk person deadlines with the association wo
     expect(yearly.generateDates(2027, ekf({ moms_period: 'yearly', vat_filing_method: 'paper' }))[0]).toMatchObject(
       yearly.generateDates(2027, makeSettings({ entity_type: 'aktiebolag', moms_period: 'yearly', vat_filing_method: 'paper' }))[0],
     )
+  })
+})
+
+describe('bostadsrättsförening: an ekonomisk förening (BRL 1 kap. 1 §) with the same statutory deadlines', () => {
+  const brf = (over: Partial<Parameters<typeof makeSettings>[0]> = {}) =>
+    makeSettings({ entity_type: 'bostadsrattsforening', ...over })
+  const typesFor = (settings: CompanySettingsForDeadlines) =>
+    getApplicableDeadlineConfigs(settings).map((c) => c.type)
+
+  it('files INK2 on the ekonomisk förening schedule, prepared outside Accounted', () => {
+    // "Alla bostadsrättsföreningar ska lämna in Inkomstdeklaration 2."
+    // (skatteverket.se, Deklarera åt en bostadsrättsförening)
+    const ink2 = getApplicableDeadlineConfigs(brf()).filter((c) => c.type === 'inkomstdeklaration_ekonomisk_forening')
+    expect(ink2).toHaveLength(1)
+    expect(ink2[0].titleTemplate).toBe('Inkomstdeklaration 2 {periodLabel} (upprättas utanför Accounted)')
+    expect(ink2[0].description).toContain('upprättas utanför Accounted')
+    expect(ink2[0].linkedReportType).toBeNull()
+    expect(ink2[0].priority).toBe('critical')
+    const forening = getConfig('inkomstdeklaration_ekonomisk_forening')
+    for (const month of [1, 5, 7, 9]) {
+      expect(ink2[0].generateDates(2027, brf({ fiscal_year_start_month: month }))).toEqual(
+        forening.generateDates(2027, makeSettings({ entity_type: 'ekonomisk_forening', fiscal_year_start_month: month })),
+      )
+    }
+    // Calendar year 2026: 1 August 2027 (moved to Monday 2 August by the generator).
+    expect(ink2[0].generateDates(2027, brf())).toEqual([
+      expect.objectContaining({ day: 1, month: 7, year: 2027, period: '2026' }),
+    ])
+  })
+
+  it('files årsredovisning and revisionsberättelse with Bolagsverket and holds the föreningsstämma like an ekonomisk förening', () => {
+    const types = typesFor(brf())
+    expect(types).toEqual(expect.arrayContaining(['arsredovisning_ekonomisk_forening', 'foreningsstamma']))
+    for (const type of ['arsredovisning_ekonomisk_forening', 'foreningsstamma'] as const) {
+      const config = getConfig(type)
+      for (const year of [2026, 2027]) {
+        expect(config.generateDates(year, brf({ fiscal_year_start_month: 7 })), `${type} ${year}`).toEqual(
+          config.generateDates(year, makeSettings({ entity_type: 'ekonomisk_forening', fiscal_year_start_month: 7 })),
+        )
+      }
+    }
+    expect(getConfig('foreningsstamma').generateDates(2027, brf())[0]).toMatchObject({ day: 30, month: 5, year: 2027, period: '2026' })
+    expect(getConfig('arsredovisning_ekonomisk_forening').generateDates(2027, brf())[0]).toMatchObject({ day: 31, month: 6, year: 2027, period: '2026' })
+  })
+
+  it('gets none of the aktiebolag, enskild firma or ideell förening rows', () => {
+    const types = typesFor(brf())
+    for (const type of ['inkomstdeklaration_ab', 'arsredovisning', 'arsstamma', 'inkomstdeklaration_ef', 'inkomstdeklaration_ideell_forening']) {
+      expect(types, type).not.toContain(type)
+    }
+  })
+
+  // The BRF INK2 row shares its type with the ekonomisk förening row on
+  // purpose: redate_fiscal_period, delete_empty_fiscal_period, the
+  // årsredovisning flow's INK2 lookup and the calendar export name the type,
+  // so a row of another type would fall out of all of them. Two configs of
+  // one type are safe only while no company gets both.
+  it('shares its type with the ekonomisk förening INK2 row, and no form gets both', () => {
+    const counts = new Map<string, number>()
+    for (const config of TAX_DEADLINE_CONFIGS) counts.set(config.type, (counts.get(config.type) ?? 0) + 1)
+    expect([...counts].filter(([, n]) => n > 1).map(([type]) => type)).toEqual(['inkomstdeklaration_ekonomisk_forening'])
+
+    for (const entity of ENTITY_TYPES) {
+      const types = typesFor(
+        makeSettings({
+          entity_type: entity,
+          moms_period: 'monthly',
+          pays_salaries: true,
+          employer_registered: true,
+          vat_has_eu_trade: true,
+          periodisk_sammanstallning_enabled: true,
+          kontrolluppgifter_enabled: true,
+          rot_rut_enabled: true,
+          oss_enabled: true,
+          ioss_enabled: true,
+          intrastat_enabled: true,
+          punktskatt_enabled: true,
+          fyllnadsinbetalning_enabled: true,
+        }),
+      )
+      expect(types.length, entity).toBe(new Set(types).size)
+    }
+  })
+
+  it('leaves the aktiebolag, enskild firma and ideell förening without the förening rows', () => {
+    for (const entity of ['aktiebolag', 'enskild_firma', 'ideell_forening'] as const) {
+      const types = typesFor(makeSettings({ entity_type: entity }))
+      for (const type of ['inkomstdeklaration_ekonomisk_forening', 'arsredovisning_ekonomisk_forening', 'foreningsstamma']) {
+        expect(types, `${entity}: ${type}`).not.toContain(type)
+      }
+    }
   })
 })
 
