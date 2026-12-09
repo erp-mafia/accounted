@@ -243,6 +243,40 @@ describe('årsredovisning signer roster: one roster, shown and bound', () => {
     ])
   })
 
+  it('records the board of one version in one medium: paper or electronic, not both (ÅRL 2 kap. 5 och 7 §§)', async () => {
+    const company = await seedCompany()
+    await add(company, 'Styrelseledamot', 'Anna Andersson')
+    await add(company, 'VD', 'Erik Eriksson')
+    const version = await lock(company, 'a')
+    const slots = await roster(company)
+    const anna = slots.find((slot) => slot.signer_name === 'Anna Andersson')!
+    const erik = slots.find((slot) => slot.signer_name === 'Erik Eriksson')!
+    const paper = {
+      status: 'signed' as const,
+      annual_report_version_id: version,
+      signing_method: 'paper_original' as const,
+      evidence_reference: 'archive:AR-1',
+    }
+    const electronic = { ...paper, signing_method: 'advanced_e_signature' as const, evidence_reference: 'receipt:esign-1' }
+
+    expect(
+      await recordArsredovisningSignature(context(company), company.fiscalPeriodId, anna.id, paper, { dryRun: false }),
+    ).toMatchObject({ ok: true, data: { status: 'signed', signing_method: 'paper_original' } })
+
+    // Anna signed the paper original: an e-signature for Erik is refused, dry run or not, and his slot stays pending.
+    for (const dryRun of [true, false]) {
+      expect(
+        await recordArsredovisningSignature(context(company), company.fiscalPeriodId, erik.id, electronic, { dryRun }),
+      ).toMatchObject({ ok: false, code: 'ARSREDOVISNING_BOARD_MEDIUM_MIXED' })
+    }
+    expect((await roster(company)).find((slot) => slot.id === erik.id)).toMatchObject({ status: 'pending', signing_method: null })
+
+    // On the same paper original his signature is recorded.
+    expect(
+      await recordArsredovisningSignature(context(company), company.fiscalPeriodId, erik.id, paper, { dryRun: false }),
+    ).toMatchObject({ ok: true, data: { status: 'signed', signing_method: 'paper_original' } })
+  })
+
   it('records a decline only on a slot a version has bound: the locked signers stay on the roster the next lock binds', async () => {
     const company = await seedCompany()
     await add(company, 'Styrelseledamot', 'Anna Andersson')

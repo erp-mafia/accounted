@@ -623,21 +623,27 @@ export async function recordArsredovisningSignature(
       }
 
       // A version that carries a BankID signature stays on that track, also
-      // after its signing request was cancelled. The revisor's påteckning is
-      // not on the board's BankID request (bankid-signing.ts): it is recorded
-      // by hand, in the board's medium (pateckningGate).
+      // after its signing request was cancelled. Recorded by hand, the board
+      // signs one original in one medium: paper, or electronic with an
+      // avancerad elektronisk underskrift (ÅRL 2 kap. 5 §, 7 § sjätte
+      // stycket). The revisor's påteckning is not on the board's BankID
+      // request (bankid-signing.ts): it is recorded by hand, in the board's
+      // medium (pateckningGate).
       const auditor = isAuditorRole((requestRow as { role?: string }).role)
       if (!auditor) {
-        const { data: bankidSigned, error: bankidError } = await ctx.supabase
+        const { data: signedSlots, error: signedError } = await ctx.supabase
           .from('arsredovisning_signature_requests')
-          .select('id')
+          .select('role, signing_method')
           .eq('company_id', ctx.companyId)
           .eq('annual_report_version_id', input.annual_report_version_id)
           .eq('status', 'signed')
-          .eq('signing_method', 'bankid')
-          .limit(1)
-        if (bankidError) throw new Error(`Failed to read the version's signatures: ${bankidError.message}`)
-        if (Array.isArray(bankidSigned) && bankidSigned.length > 0) return { ok: false, code: 'ARSREDOVISNING_SIGNING_TRACK_MIXED' }
+        if (signedError) throw new Error(`Failed to read the version's signatures: ${signedError.message}`)
+        const signed = (Array.isArray(signedSlots) ? signedSlots : []) as Array<{ role: string; signing_method: string | null }>
+        if (signed.some((slot) => slot.signing_method === 'bankid')) return { ok: false, code: 'ARSREDOVISNING_SIGNING_TRACK_MIXED' }
+        const medium = signatureMedium(input.signing_method)
+        if (signed.some((slot) => !isAuditorRole(slot.role) && signatureMedium(slot.signing_method) !== medium)) {
+          return { ok: false, code: 'ARSREDOVISNING_BOARD_MEDIUM_MIXED' }
+        }
       }
       const signedAt = input.signed_at ?? new Date().toISOString()
       if (!isSignatureDateAllowed(signedAt, version.finalized_at)) {

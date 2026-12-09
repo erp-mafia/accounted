@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Årsredovisning: the board signs one version in one medium (2026-12)
+
+- **Behaviour change: \`PATCH /fiscal-periods/{id}/arsredovisning/signatures/{signatureId}\` with \`status: "signed"\` on a board slot answers \`409 ARSREDOVISNING_BOARD_MEDIUM_MIXED\` when another board slot of the same version is already signed in the other medium** (2026-12-09). \`paper_original\` is paper; \`advanced_e_signature\` is electronic. An årsredovisning is drawn up either on paper or in electronic form, and in electronic form it is signed with an avancerad elektronisk underskrift (ÅRL 2 kap. 5 §, 7 §). Before, one board member could be recorded on paper and another with an e-signature on the same version. The revisor's påteckning keeps its own rule (\`409 ARSREDOVISNING_PATECKNING_MEDIUM_MIXED\`). The API version date is unchanged.
+
 ### Årsredovisning: one signer roster, shown and bound (2026-12)
 
 - **Behaviour change: the signer roster after a lock is the whole roster** (2026-12-08). \`GET /fiscal-periods/{id}/arsredovisning/signatures\` answers the list the next finalize binds. Before, a signer added after a version was locked (\`POST .../signatures\`) became the whole roster of the next version, and the signers the locked version had were left off it. Now the first change to the roster after a lock starts from the locked roster: its signers are copied into unbound pending slots, with new \`signature_id\`s, and the change is made to that copy. Adding one person keeps everyone.

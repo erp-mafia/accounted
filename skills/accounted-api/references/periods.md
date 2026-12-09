@@ -3590,6 +3590,7 @@ status signed records the evidence of a signature made outside the product (a pa
 - Recorded signatures cannot be undone: finalize a new version instead.
 - signing_method bankid answers 422 SIGNING_METHOD_RESERVED: it is set only when the board signs with BankID in Accounted. A BankID signature made in another service is advanced_e_signature.
 - A slot covered by an open or partly signed BankID signing request answers 409 ARSREDOVISNING_SIGNING_TRACK_MIXED: a version is signed one way.
+- A board slot is recorded in the medium the version's other board slots were signed in: paper_original next to paper_original, advanced_e_signature next to advanced_e_signature. The other medium answers 409 ARSREDOVISNING_BOARD_MEDIUM_MIXED: an årsredovisning is either on paper or electronic (ÅRL 2 kap. 5 och 7 §§).
 - A revisor's slot (the revisorspåteckning) is recorded only after every board slot of the version is signed (409 ARSREDOVISNING_PATECKNING_BEFORE_BOARD), in the board's medium: advanced_e_signature when the board signed electronically, paper_original when it signed on paper (409 ARSREDOVISNING_PATECKNING_MEDIUM_MIXED), and once the profile's auditor_opinion is answered (409 ARSREDOVISNING_PATECKNING_OPINION_MISSING). The opinion and auditor_firm_name are frozen on the slot as it is signed.
 - A version that a version locked later replaces answers 409 ARSREDOVISNING_VERSION_REPLACED: record the signature on the version in details.replaced_by_version_id.
 
