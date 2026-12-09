@@ -546,6 +546,10 @@ export function PaymentOrdersPage() {
               {section === 'in_progress' && rows.some((o) => o.sign_second) && (
                 <p className="text-xs text-muted-foreground">{t('second_signer_hint', { count: rows.filter((o) => o.sign_second).length })}</p>
               )}
+              {/* A stopped signing left payments unsigned at the bank that it could not cancel: nothing pays them, Avbryt lets them go. */}
+              {section === 'in_progress' && rows.some((o) => o.signing_stopped) && (
+                <AttnLine>{t('signing_stopped_hint', { count: rows.filter((o) => o.signing_stopped).length })}</AttnLine>
+              )}
               <div className="-mx-2 overflow-x-auto">
                 <table className="w-full border-collapse text-[13px]">
                   <thead>
@@ -591,6 +595,10 @@ export function PaymentOrdersPage() {
                           ) : order.bank_confirming ? (
                             <Badge variant="outline" className="font-normal">
                               {tStatus('status_bank_confirming')}
+                            </Badge>
+                          ) : order.signing_stopped ? (
+                            <Badge variant="warning" className="font-normal">
+                              {tStatus('status_signing_stopped')}
                             </Badge>
                           ) : variant ? (
                             <Badge variant={variant} className="font-normal">

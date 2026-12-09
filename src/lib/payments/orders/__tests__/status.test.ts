@@ -5,6 +5,7 @@ import {
   countsAsUsedBankPayment,
   canMovePaymentOrder,
   isBankConfirming,
+  isKeptInStoppedSigning,
   isOpenPaymentOrder,
   OPEN_PAYMENT_ORDER_CANDIDATE_STATUSES,
   PAYMENT_ORDER_STATUSES,
@@ -87,6 +88,31 @@ describe('isBankConfirming', () => {
     expect(isBankConfirming({ status: 'accepted' }, 'signed')).toBe(false)
     expect(isBankConfirming({ status: 'submitted' }, 'signed')).toBe(false)
     expect(isBankConfirming({ status: 'awaiting_signature', outcome_unknown_at: '2026-10-16T12:15:00Z' }, 'signed')).toBe(false)
+  })
+})
+
+describe('isKeptInStoppedSigning', () => {
+  // Unsigned at the bank (RCVD) after a signing that stopped and whose cancel the bank refused.
+  const kept = { status: 'submitted', provider_payment_id: 'pay-1', outcome_unknown_at: null, batch_id: 'batch-1' }
+
+  it('is a payment the bank kept unsigned in a signing that stopped: nothing moves it on, a person cancels it', () => {
+    expect(isKeptInStoppedSigning(kept, 'failed')).toBe(true)
+  })
+
+  it('is not the same payment in a signing nobody is in (Signera igen), nor one still being signed or signed', () => {
+    expect(isKeptInStoppedSigning(kept, 'created')).toBe(false)
+    for (const batch of ['awaiting_signature', 'signed', 'awaiting_second_signer', null, undefined]) {
+      expect(isKeptInStoppedSigning(kept, batch)).toBe(false)
+    }
+    for (const status of ['awaiting_signature', 'awaiting_second_signer', 'accepted', 'executed', 'cancelled', 'rejected', 'failed', 'approved']) {
+      expect(isKeptInStoppedSigning({ ...kept, status }, 'failed')).toBe(false)
+    }
+  })
+
+  it('is not an order of that signing the bank holds nothing for, or whose outcome is unknown (settled with Hantera)', () => {
+    expect(isKeptInStoppedSigning({ ...kept, provider_payment_id: null }, 'failed')).toBe(false)
+    expect(isKeptInStoppedSigning({ ...kept, outcome_unknown_at: '2026-12-08T12:35:08Z' }, 'failed')).toBe(false)
+    expect(isKeptInStoppedSigning({ ...kept, batch_id: null }, 'failed')).toBe(false)
   })
 })
 

@@ -6,7 +6,7 @@ import { sessionFailureResponse } from '@/lib/operations/session'
 import { preparePaymentOrders } from '@/lib/payments/orders/prepare'
 import type { SkattekontoPaymentWarning } from '@/lib/payments/orders/prepare-skattekonto'
 import { skattekontoOrdersDuplicates } from '@/lib/payments/orders/skattekonto-day'
-import { isBankConfirming, isSignableAgain, PAYMENT_ORDER_STATUSES } from '@/lib/payments/orders/status'
+import { isBankConfirming, isKeptInStoppedSigning, isSignableAgain, PAYMENT_ORDER_STATUSES } from '@/lib/payments/orders/status'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { INVOICE_DOCUMENT_COLUMNS } from '@/lib/payments/orders/invoice-document'
 import { secondSignatureHere, secondSignatureViaApi } from '@/lib/payments/orders/second-signature'
@@ -27,6 +27,9 @@ const PrepareSchema = z.object({
  * ?salary_run_id=... one salary run's payments.
  * bank_confirming: signed, and the bank has not confirmed the payment yet.
  * sign_again: unsigned at the bank in a signing nobody is in (isSignableAgain).
+ * signing_stopped: unsigned at the bank in a signing that stopped, kept there
+ * because the bank did not confirm its cancel: not on its way, a person
+ * cancels it (isKeptInStoppedSigning).
  * sign_second: the bank waits for another signatory and takes that signature
  * through the API, so they sign here: decided per signing, as Kontrasignera
  * signs the whole basket (second-signature.ts).
@@ -50,7 +53,7 @@ export const GET = withRouteContext('payment_orders.list', async (request, { sup
   // such as the idempotency key. provider_error_message is a sanitised text.
   // The invoice brings what its document states, so the approver checks the
   // payment against the supplier's own invoice. provider_payment_id is read
-  // for sign_again only and left out of the answer.
+  // for sign_again and signing_stopped only and left out of the answer.
   let query = supabase
     .from('payment_orders')
     .select(
@@ -69,8 +72,9 @@ export const GET = withRouteContext('payment_orders.list', async (request, { sup
   // An order still awaiting_signature in a signing that finished is not
   // waiting for anyone: the bank is confirming it (isBankConfirming). A
   // submitted order whose payment waits at the bank can be signed again when
-  // nobody is in its signing (isSignableAgain). Only those orders' signings
-  // are read.
+  // nobody is in its signing (isSignableAgain), and waits for a person to
+  // cancel it when its signing stopped (isKeptInStoppedSigning). Only those
+  // orders' signings are read.
   const signingIds = [
     ...new Set(
       rows
@@ -100,6 +104,7 @@ export const GET = withRouteContext('payment_orders.list', async (request, { sup
       row,
       bank_confirming: isBankConfirming(row, signing),
       sign_again: isSignableAgain(row, signing),
+      signing_stopped: isKeptInStoppedSigning(row, signing),
       sign_second: row.status === 'awaiting_second_signer' && row.batch_id !== null && secondHere.has(row.batch_id),
     }
   })
