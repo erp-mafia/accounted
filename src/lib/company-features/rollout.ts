@@ -17,8 +17,14 @@
  * (a browser bundle, a script, a unit test) the snapshot stays empty and the
  * variables decide alone.
  *
+ * The snapshot and the loader live on globalThis (lib/global-singleton.ts):
+ * the instrumentation hook loads the table through its own copy of this
+ * module, and a route reads through another, so module-level state filled at
+ * start was never seen by a route and every row read as off.
+ *
  * Isomorphic: this file imports nothing from the server.
  */
+import { globalSingleton } from '@/lib/global-singleton'
 import { COMPANY_FEATURES, type CompanyFeatureKey } from './registry'
 
 type Env = Readonly<Record<string, string | undefined>>
@@ -58,8 +64,13 @@ interface Snapshot {
 
 const NONE: ReadonlySet<string> = new Set()
 
-let snapshot: Snapshot | null = null
-let refresher: (() => void) | null = null
+interface SnapshotState {
+  snapshot: Snapshot | null
+  refresher: (() => void) | null
+}
+
+/** One per process, shared by every copy of this module. */
+const state = globalSingleton<SnapshotState>('companyFeatures', () => ({ snapshot: null, refresher: null }))
 
 /** Replaces the snapshot with the enabled rows of company_features. */
 export function setCompanyFeatureRows(
@@ -72,7 +83,7 @@ export function setCompanyFeatureRows(
     companies.add(row.company_id.toLowerCase())
     byFeature.set(row.feature_key, companies)
   }
-  snapshot = { byFeature, loadedAt: now }
+  state.snapshot = { byFeature, loadedAt: now }
 }
 
 /**
@@ -81,29 +92,29 @@ export function setCompanyFeatureRows(
  * database that is down is not asked on every read.
  */
 export function keepCompanyFeatureRows(now: number = Date.now()): void {
-  snapshot = { byFeature: snapshot?.byFeature ?? new Map(), loadedAt: now }
+  state.snapshot = { byFeature: state.snapshot?.byFeature ?? new Map(), loadedAt: now }
 }
 
 /** The server's loader (load.ts), called when a read finds the snapshot stale. It must not throw. */
 export function registerCompanyFeaturesRefresher(refresh: (() => void) | null): void {
-  refresher = refresh
+  state.refresher = refresh
 }
 
 /** For tests: forget the snapshot and the loader. */
 export function resetCompanyFeatureSnapshot(): void {
-  snapshot = null
-  refresher = null
+  state.snapshot = null
+  state.refresher = null
 }
 
 /** Whether the snapshot is missing or older than the TTL. */
 export function companyFeaturesStale(now: number = Date.now()): boolean {
-  return !snapshot || now - snapshot.loadedAt > COMPANY_FEATURES_TTL_MS
+  return !state.snapshot || now - state.snapshot.loadedAt > COMPANY_FEATURES_TTL_MS
 }
 
 /** The companies the table switched the feature on for (lowercased ids). */
 function tableCompanies(key: CompanyFeatureKey): ReadonlySet<string> {
-  if (refresher && companyFeaturesStale()) refresher()
-  return snapshot?.byFeature.get(key) ?? NONE
+  if (state.refresher && companyFeaturesStale()) state.refresher()
+  return state.snapshot?.byFeature.get(key) ?? NONE
 }
 
 /** Whether company_features alone switched the feature on for this company. */

@@ -139,3 +139,26 @@ describe('the snapshot', () => {
     expect(refresh).not.toHaveBeenCalled()
   })
 })
+
+describe('one snapshot per process', () => {
+  // Production holds several copies of this module (the instrumentation hook
+  // loads the table through one, a route reads through another): a row loaded
+  // through one copy has to be on in every other.
+  it('a second copy of the module sees the rows the first one loaded', async () => {
+    setCompanyFeatureRows([{ company_id: A, feature_key: 'signing' }])
+    let refreshed = 0
+    registerCompanyFeaturesRefresher(() => {
+      refreshed += 1
+    })
+
+    vi.resetModules()
+    const other = await import('../rollout')
+    expect(other.companyFeatureInTable('signing', A)).toBe(true)
+    expect(other.companyFeatureOn('signing', B, {})).toBe(false)
+
+    vi.useFakeTimers()
+    vi.setSystemTime(Date.now() + COMPANY_FEATURES_TTL_MS + 1)
+    other.companyFeatureInTable('signing', A)
+    expect(refreshed).toBe(1)
+  })
+})
