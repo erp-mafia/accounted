@@ -67,6 +67,7 @@ export function signerRow(overrides: Partial<SigningSignerRow> = {}): SigningSig
     annual_report_signature_id: null,
     link_sent_at: null,
     last_reminded_at: null,
+    first_opened_at: null,
     status: 'pending',
     bankid_session_id: null,
     bankid_session_started_at: null,

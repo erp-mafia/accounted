@@ -945,3 +945,57 @@ describe('signing_requests.pg: the signers audit trail', () => {
     expect(updated[1]!.old_state).not.toHaveProperty('token_hash')
   })
 })
+
+describe('signing_requests.pg: opened, and the links a reminder replaced (20261209120000)', () => {
+  const hex = (seed: string) => sha(`earlier-${seed}`)
+
+  it('lets members read when a signer first opened the document, and the server note it once while pending', async () => {
+    const { owner, requestId, signerIds } = await plainRequest(1)
+    await getPool().query(`UPDATE public.signing_request_signers SET first_opened_at = now() WHERE id = $1 AND first_opened_at IS NULL`, [signerIds[0]])
+    await withUserContext(owner.userId, async (client) => {
+      const { rows } = await client.query<{ first_opened_at: Date | null }>(`SELECT first_opened_at FROM public.signing_request_signers WHERE signing_request_id = $1`, [requestId])
+      expect(rows).toHaveLength(1)
+      expect(rows[0]!.first_opened_at).not.toBeNull()
+    })
+    // A session still writes nothing.
+    await withUserContext(owner.userId, async (client) => {
+      await expect(client.query(`UPDATE public.signing_request_signers SET first_opened_at = now() WHERE id = $1`, [signerIds[0]])).rejects.toThrow(/permission denied/i)
+    })
+  })
+
+  it("keeps the earlier links' hashes on the private table, out of every member's reach and out of audit_log", async () => {
+    const { owner, signerIds } = await plainRequest(1)
+    await getPool().query(`INSERT INTO public.signing_signer_private (signer_id, company_id, earlier_token_hashes) VALUES ($1, $2, ARRAY[$3])`, [signerIds[0], owner.companyId, hex('a')])
+    const { rows } = await getPool().query<{ signer_id: string }>(`SELECT signer_id FROM public.signing_signer_private WHERE earlier_token_hashes @> ARRAY[$1]`, [hex('a')])
+    expect(rows.map((r) => r.signer_id)).toEqual([signerIds[0]])
+    await withUserContext(owner.userId, async (client) => {
+      await expect(client.query(`SELECT earlier_token_hashes FROM public.signing_signer_private`)).rejects.toThrow(/permission denied/i)
+    })
+    const audit = await getPool().query<{ n: number }>(`SELECT count(*)::int AS n FROM public.audit_log WHERE table_name = 'signing_signer_private' AND record_id = $1`, [signerIds[0]])
+    expect(audit.rows[0]!.n).toBe(0)
+  })
+
+  it('takes only SHA-256 hex hashes, at most twenty', async () => {
+    const { owner, signerIds } = await plainRequest(1)
+    await expect(
+      getPool().query(`INSERT INTO public.signing_signer_private (signer_id, company_id, earlier_token_hashes) VALUES ($1, $2, ARRAY['not-a-hash'])`, [signerIds[0], owner.companyId]),
+    ).rejects.toThrow(/signing_signer_private_earlier_token_hashes_shape/)
+    const twentyOne = Array.from({ length: 21 }, (_, i) => hex(String(i)))
+    await expect(
+      getPool().query(`INSERT INTO public.signing_signer_private (signer_id, company_id, earlier_token_hashes) VALUES ($1, $2, $3::text[])`, [signerIds[0], owner.companyId, twentyOne]),
+    ).rejects.toThrow(/signing_signer_private_earlier_token_hashes_shape/)
+    await getPool().query(`INSERT INTO public.signing_signer_private (signer_id, company_id, earlier_token_hashes) VALUES ($1, $2, $3::text[])`, [signerIds[0], owner.companyId, twentyOne.slice(1)])
+  })
+
+  it('keeps the earlier links through the signature, and freezes them with it', async () => {
+    const { owner, signerIds, sessions } = await plainRequest(1)
+    await getPool().query(`INSERT INTO public.signing_signer_private (signer_id, company_id, earlier_token_hashes) VALUES ($1, $2, ARRAY[$3])`, [signerIds[0], owner.companyId, hex('b')])
+    expect(await record(signerIds[0]!, sessions[0]!)).toMatchObject({ ok: true, completed: true })
+    const { rows } = await getPool().query<{ earlier_token_hashes: string[]; signature_xml: string | null }>(
+      `SELECT earlier_token_hashes, signature_xml FROM public.signing_signer_private WHERE signer_id = $1`,
+      [signerIds[0]],
+    )
+    expect(rows[0]).toMatchObject({ earlier_token_hashes: [hex('b')], signature_xml: evidence().signature_xml })
+    await expect(getPool().query(`UPDATE public.signing_signer_private SET earlier_token_hashes = '{}' WHERE signer_id = $1`, [signerIds[0]])).rejects.toThrow(/SIGNING_SIGNER_FINAL/)
+  })
+})

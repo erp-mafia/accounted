@@ -56,7 +56,8 @@ const SignerOut = z.object({
   decline_reason: z.string().nullable(),
   last_error_code: z.string().nullable().describe('Why the latest attempt was refused, e.g. SIGNING_SIGNER_MISMATCH.'),
   link_sent_at: z.string().nullable(),
-  last_reminded_at: z.string().nullable(),
+  last_reminded_at: z.string().nullable().describe('The latest reminder or new link, from the sender or the automatic reminder.'),
+  opened_at: z.string().nullable().describe('When the signer first opened the document, while still to sign; null when they have not opened it.'),
 })
 
 const SigningRequestOut = z.object({
@@ -114,6 +115,7 @@ const EXAMPLE_REQUEST = {
       last_error_code: null,
       link_sent_at: '2026-10-25T09:00:01.000Z',
       last_reminded_at: null,
+      opened_at: '2026-10-25T10:12:40.000Z',
     },
   ],
 }
@@ -327,7 +329,7 @@ export const signingRequestsRemind = defineOperation({
   risk: 'low',
   reversible: false,
   docs: {
-    summary: 'Mail a pending signer again, once a day at most; the mail carries a new link and the old one stops working.',
+    summary: 'Mail a pending signer again, once a day at most; the mail carries a new link, and the link they already have keeps working.',
     description:
       'For an open request and a signer who has not signed and has an email. Refused while the signer is in a BankID signing right now. The answer carries the new link only when no mail went out. Dry-runnable.',
     useWhen: 'A signer has not signed after a while.',
@@ -335,7 +337,7 @@ export const signingRequestsRemind = defineOperation({
     pitfalls: [
       'SIGNING_REMIND_TOO_SOON: one mail per signer per 24 hours, the first mail included.',
       'SIGNING_SESSION_ACTIVE: the signer started BankID in the last few minutes; try later.',
-      'The old link stops working: only the newest link signs.',
+      'A signer without an email gets a new link in the answer instead, and their old link stops working.',
     ],
     example: { response: { data: { signing_request_id: '8e1d…', signer_id: '2c7b…', email_sent: true, url: null }, meta: META } },
   },
@@ -350,7 +352,7 @@ export const signingRequestsRemind = defineOperation({
   mcp: {
     name: 'gnubok_remind_signer',
     title: 'Remind Signer',
-    description: 'Stage mailing a pending signer of a signing request again (once a day at most; the new mail carries a new link).',
+    description: 'Stage mailing a pending signer of a signing request again (once a day at most; the new mail carries a new link, and the link they already have keeps working).',
     visibility: 'search',
     keywords: ['påminn undertecknare', 'påminnelse signering', 'skicka signeringslänk igen'],
     stage: { pendingType: 'remind_signature', title: () => stagedTitle('remind_signature')`Påminn om signering` },

@@ -3,7 +3,7 @@
 import { useCallback, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import Link from 'next/link'
 import { useFormatter, useLocale, useTranslations } from 'next-intl'
-import { ArrowDownIcon, ArrowDownTrayIcon, CheckCircleIcon } from '@/components/icons'
+import { ArrowDownIcon, ArrowDownTrayIcon, CheckCircleIcon, CheckIcon } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { AttnLine } from '@/components/ui/attn-line'
@@ -366,6 +366,7 @@ export function SigningPage({ basePath, initial, variant, nextStep = null }: Sig
       <p className="text-sm text-foreground/80 sm:text-[15px]" data-ph-mask="">
         {requester === request.company_name ? t('lead_company', { company: request.company_name }) : t('lead', { requester })}
         {pageCount ? ` ${t('lead_pages', { count: pageCount })}` : null}
+        {` ${t('lead_until', { date: day(request.expires_at) })}`}
       </p>
       {request.message && (
         <p className="whitespace-pre-line text-sm italic text-muted-foreground" data-ph-mask="">
@@ -435,6 +436,7 @@ export function SigningPage({ basePath, initial, variant, nextStep = null }: Sig
         <button type="button" className={cn(QUIET_LINK_CLASS, 'text-[13px]')} onClick={() => setStage({ kind: 'declining' })}>
           {t('decline_link')}
         </button>
+        {isPublic && signer.mailed && <p className="text-xs leading-5 text-muted-foreground">{t('questions_reply')}</p>}
         <p className="text-xs leading-5 text-muted-foreground">{isPublic ? `${t('footer_personal')} ${t('nothing_signed_until')}` : t('nothing_signed_until')}</p>
       </div>
     </>
@@ -503,6 +505,25 @@ export function SigningPage({ basePath, initial, variant, nextStep = null }: Sig
               <DialogDescription className="text-[13px]" data-ph-mask="">
                 {signer.role_label ? t('sign_intro_role', { name: signer.name, role: signer.role_label }) : t('sign_intro', { name: signer.name })}
               </DialogDescription>
+              {/* What the BankID app is about to show, to check against before approving there. */}
+              <ul className="m-0 w-full list-none space-y-1.5 p-0 text-left text-[13px]" data-ph-mask="">
+                {reachedEnd && pageCount ? (
+                  <li className="flex items-start gap-2">
+                    <CheckIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    {t('sign_check_read', { count: pageCount })}
+                  </li>
+                ) : null}
+                <li className="flex items-start gap-2">
+                  <CheckIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  {t('sign_check_title', { title: request.title })}
+                </li>
+                <li className="flex items-start gap-2">
+                  <CheckIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    {t('sign_check_fingerprint')} <span className="font-mono text-xs">{request.sha256.slice(0, SHORT_FINGERPRINT)}</span>
+                  </span>
+                </li>
+              </ul>
               {method === 'qr' && !scanned && <BankIdQrCode qrStartToken={stage.session.qrStartToken} qrStartSecret={stage.session.qrStartSecret} />}
               <p className="text-[13px]" role="status" aria-live="polite">
                 {t(pendingHintKey(stage.hint, method))}
@@ -557,6 +578,10 @@ export function SigningPage({ basePath, initial, variant, nextStep = null }: Sig
   // End states: signed, declined, closed, the link gone
   // ---------------------------------------------------------------------------
 
+  /** Everyone still to sign, by name, for "Väntar på ...". */
+  const waiting = data.signers.filter((s) => s.status === 'pending' && s.position !== signer.position).map((s) => s.name)
+  const nameList = (names: string[]) => (names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} ${t('and')} ${names[names.length - 1]}`)
+
   function endState(): { title: string; lines: string[]; closing: string | null; check: boolean } {
     if (stage.kind === 'link_gone') return { title: t('link_gone_title'), lines: [t('link_gone_body', { requester })], closing: null, check: false }
     if (signer.status === 'signed') {
@@ -568,7 +593,7 @@ export function SigningPage({ basePath, initial, variant, nextStep = null }: Sig
       return {
         title: t('signed_title'),
         lines: [`${withStop(request.title)} ${when}`],
-        closing: request.state === 'completed' ? t('signed_all', { requester }) : t('signed_waiting_others', { requester }),
+        closing: request.state === 'completed' ? t('signed_all', { requester }) : waiting.length > 0 ? t('signed_waiting_named', { names: nameList(waiting) }) : t('signed_waiting_others', { requester }),
         check: true,
       }
     }
