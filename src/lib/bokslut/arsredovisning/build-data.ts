@@ -86,6 +86,7 @@ import {
   writeDownsOutsideRegisterByPost,
 } from './ledger-fixed-asset-notes'
 import { hasMedelantalOverride, resolveMedelantalAnstallda } from '@/lib/salary/medelantal'
+import type { PreviousYearGap } from './eligibility'
 import { ANNUAL_MEETING_MONTHS, deadlineAfterYearEnd } from '@/lib/tax/annual-report-deadlines'
 import type {
   ArsredovisningData,
@@ -164,6 +165,8 @@ export interface K3BuildContext {
   facts: Omit<DisclosureFacts, 'publicCompany'>
   answers: DisclosureAnswers
   previousYear: PreviousYearFramework
+  /** The previous year holds no bookkeeping, or its figures could not be read: the size class cannot rest on them. */
+  previousYearGap?: PreviousYearGap | null
 }
 
 export interface ArsredovisningBuild {
@@ -383,7 +386,11 @@ export async function buildArsredovisningReport(
   // Previous fiscal year comparison (jämförelsesiffror): a TB failure
   // downgrades to "no comparison year" with a warning instead of blocking.
   const previousTb = prevPeriodRow ? tbPairs.get(prevPeriodRow.id) ?? null : null
+  // The two checks below also tell K3's size class (eligibility.ts) that the
+  // previous year gives no figures of its own.
+  let previousYearGap: PreviousYearGap | null = null
   if (prevPeriodRow && !previousTb) {
+    previousYearGap = 'unreadable'
     statementWarnings.push(
       'Jämförelsesiffror kunde inte hämtas för föregående räkenskapsår, balans- och resultaträkningen visas utan jämförelseår. Kontrollera det föregående årets bokföring.',
     )
@@ -399,6 +406,7 @@ export async function buildArsredovisningReport(
     previousTb.full.length === 0 &&
     previousTb.preClosing.length === 0
   ) {
+    previousYearGap = 'empty'
     statementWarnings.push(
       `Föregående räkenskapsår (${prevPeriodRow.name}) saknar bokföring i Accounted, så jämförelsesiffrorna visar 0 kr. ÅRL 3 kap. 5 § kräver föregående års belopp för varje post. Bokför eller SIE-importera året innan årsredovisningen lämnas in; ett klarmarkerat år öppnas igen under Inställningar > Bokföring > Räkenskapsår.`,
     )
@@ -603,6 +611,7 @@ export async function buildArsredovisningReport(
       facts,
       answers: k3DisclosureAnswers(narrative),
       previousYear: await previousYearFrameworkOf(supabase, companyId, prevPeriodRow?.id ?? null),
+      previousYearGap,
     }
   }
   const balansrakning = {

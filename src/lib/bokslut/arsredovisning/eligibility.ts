@@ -130,6 +130,13 @@ function usesNewK2Restrictions(periodStart: string, periodEnd: string): boolean 
   return periodStart > '2025-06-30' && periodEnd >= '2026-12-31'
 }
 
+/**
+ * Why a previous year that Accounted holds gives no figures of its own
+ * (build-data.ts finds both): 'empty' when it holds no bookkeeping, so its
+ * figures read 0 kr; 'unreadable' when its figures could not be read.
+ */
+export type PreviousYearGap = 'empty' | 'unreadable'
+
 /** What the K3 scope checks read from the books and the framework records (model.ts). */
 export interface K3ScopeInput {
   firstYear: K3FirstYearStatus
@@ -137,6 +144,8 @@ export interface K3ScopeInput {
   deferredTaxBooked: readonly string[]
   /** Assets that often carry temporary differences (temporaryDifferenceSignals().hints). */
   temporaryDifferenceHints: readonly string[]
+  /** Null or absent when the previous year's figures are read, or there is no previous year. */
+  previousYearGap?: PreviousYearGap | null
 }
 
 export interface EvaluateAnnualReportEligibilityInput {
@@ -148,6 +157,30 @@ export interface EvaluateAnnualReportEligibilityInput {
   metrics: AnnualReportSizeMetrics
   /** K3 only; absent means nothing is known, so the K3 checks fail closed. */
   k3?: K3ScopeInput
+}
+
+/**
+ * AR-K3-SIZE-UNKNOWN for a year whose previous year gives no figures, worded
+ * for the reason. Only a year with no previous year in Accounted can be the
+ * company's first (model.ts k3FirstYearStatus), so only 'missing' offers that
+ * answer: an empty previous year does not clear the question, and figures
+ * that could not be read are read again.
+ */
+const PREVIOUS_YEAR_WITHOUT_FIGURES: Record<'missing' | PreviousYearGap, { reason: string; remediation: string }> = {
+  missing: {
+    reason: 'Föregående räkenskapsår finns inte i Accounted',
+    remediation:
+      'Är det här bolagets första räkenskapsår, ange i avsnittet Omfattning och regelverk att bolaget inte har upprättat någon tidigare årsredovisning. Annars bokför eller SIE-importera föregående räkenskapsår i Accounted, så att jämförelsetalen och storleken kan tas fram.',
+  },
+  empty: {
+    reason: 'Föregående räkenskapsår saknar bokföring i Accounted',
+    remediation:
+      'Bokför eller SIE-importera föregående räkenskapsår i Accounted, så att jämförelsetalen och storleken kan tas fram; ett klarmarkerat år öppnas igen under Inställningar > Bokföring > Räkenskapsår.',
+  },
+  unreadable: {
+    reason: 'Föregående räkenskapsårs siffror kunde inte läsas',
+    remediation: 'Försök igen, och kontakta supporten om felet kvarstår.',
+  },
 }
 
 /**
@@ -163,7 +196,7 @@ function k3ScopeIssues(
   profile: AnnualReportProfile,
   size: AnnualReportEligibilityResult['size_classification'],
   k3: K3ScopeInput | undefined,
-  previousYearMissing: boolean,
+  previousYearWithoutFigures: 'missing' | PreviousYearGap | null,
 ): void {
   requireAnswer(
     issues,
@@ -182,12 +215,13 @@ function k3ScopeIssues(
       ),
     )
   } else if (size === 'unknown') {
+    const without = previousYearWithoutFigures ? PREVIOUS_YEAR_WITHOUT_FIGURES[previousYearWithoutFigures] : null
     issues.push(
-      previousYearMissing
+      without
         ? issue(
             'AR-K3-SIZE-UNKNOWN',
-            'Accounted har inga siffror för föregående räkenskapsår, så det går inte att avgöra om bolaget är ett större företag: gränsvärdena i ÅRL 1 kap. 3 § gäller vart och ett av de två senaste räkenskapsåren. Accounteds K3-dokument omfattar bara mindre företag.',
-            'Är det här bolagets första räkenskapsår, ange i avsnittet Omfattning och regelverk att bolaget inte har upprättat någon tidigare årsredovisning. Annars bokför eller SIE-importera föregående räkenskapsår i Accounted, så att jämförelsetalen och storleken kan tas fram.',
+            `${without.reason}, så det går inte att avgöra om bolaget är ett större företag: gränsvärdena i ÅRL 1 kap. 3 § gäller vart och ett av de två senaste räkenskapsåren. Accounteds K3-dokument omfattar bara mindre företag.`,
+            without.remediation,
           )
         : issue(
             'AR-K3-SIZE-UNKNOWN',
@@ -272,11 +306,16 @@ export function evaluateAnnualReportEligibility(
 ): AnnualReportEligibilityResult {
   const issues: AnnualReportComplianceIssue[] = []
   const profile = input.profile
+  // K3 reads a previous year that holds no bookkeeping (its figures read
+  // 0 kr) or whose figures could not be read as a year without figures; K2
+  // reads the figures as they come.
+  const previousYearGap = input.framework === 'k3' ? (input.k3?.previousYearGap ?? null) : null
+  const sizeMetrics = previousYearGap ? { current: input.metrics.current, previous: null } : input.metrics
   // K3 asks whether a year with no previous year in Accounted is the
   // company's first (the answer on the previous årsredovisning, model.ts
   // k3FirstYearStatus: new_company); K2 does not ask, and reads every such
   // year as a first year.
-  const size = sizeClassification(input.metrics, input.framework === 'k2' || input.k3?.firstYear === 'new_company')
+  const size = sizeClassification(sizeMetrics, input.framework === 'k2' || input.k3?.firstYear === 'new_company')
   const relief = reliefClassification(input.metrics)
 
   // The form's profile says whether the product prepares an årsredovisning
@@ -476,7 +515,9 @@ export function evaluateAnnualReportEligibility(
     }
   }
 
-  if (input.framework === 'k3') k3ScopeIssues(issues, profile, size, input.k3, input.metrics.previous === null)
+  if (input.framework === 'k3') {
+    k3ScopeIssues(issues, profile, size, input.k3, previousYearGap ?? (input.metrics.previous === null ? 'missing' : null))
+  }
 
   if (profile.reporting_currency !== 'SEK') {
     issues.push(

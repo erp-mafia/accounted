@@ -426,7 +426,7 @@ describe('the K3 scope checks (fail closed)', () => {
       const result = evaluate({ metrics: noPrevious })
       expect(result.size_classification).toBe('unknown')
       expect(codes(result)).toEqual(['AR-K3-SIZE-UNKNOWN'])
-      expect(result.issues[0].message).toMatch(/^Accounted har inga siffror för föregående räkenskapsår/)
+      expect(result.issues[0].message).toMatch(/^Föregående räkenskapsår finns inte i Accounted/)
       expect(result.issues[0].remediation).toContain('första räkenskapsår')
       const step = issuesByFlowStep(result.issues).company
       expect(requiredQuestions(step).map((issue) => issue.code)).toEqual(['AR-K3-SIZE-UNKNOWN'])
@@ -444,6 +444,37 @@ describe('the K3 scope checks (fail closed)', () => {
         'AR-K3-SIZE-UNKNOWN',
         'AR-K3-FIRST-YEAR-UNSUPPORTED',
       ])
+    })
+
+    // A previous year that Accounted holds but that gives no figures of its
+    // own (build-data.ts): its 0 kr are not the year's figures.
+    const large = { employees: 60, balance_sheet_total: 50_000_000, net_revenue: 90_000_000 }
+    const zero = { employees: 0, balance_sheet_total: 0, net_revenue: 0 }
+
+    it('is asked about when the previous year holds no bookkeeping, and the first-year answer does not clear it', () => {
+      const empty = evaluate({
+        metrics: { current: large, previous: zero },
+        k3: { ...k3, firstYear: 'not_first', previousYearGap: 'empty' },
+      })
+      expect(empty.size_classification).toBe('unknown')
+      expect(codes(empty)).toEqual(['AR-K3-SIZE-UNKNOWN'])
+      expect(empty.issues[0].message).toMatch(/^Föregående räkenskapsår saknar bokföring i Accounted/)
+      expect(empty.issues[0].remediation).not.toContain('första räkenskapsår')
+      expect(requiredQuestions(issuesByFlowStep(empty.issues).company).map((issue) => issue.code)).toEqual([
+        'AR-K3-SIZE-UNKNOWN',
+      ])
+      // "No earlier årsredovisning" against a year Accounted holds is not a first year (k3FirstYearStatus).
+      expect(
+        codes(evaluate({ metrics: { current: large, previous: zero }, k3: { ...k3, firstYear: 'unknown', previousYearGap: 'empty' } })),
+      ).toEqual(['AR-K3-SIZE-UNKNOWN', 'AR-K3-FIRST-YEAR-UNKNOWN'])
+    })
+
+    it('says that figures which could not be read are read again, not answered', () => {
+      const unreadable = evaluate({ metrics: noPrevious, k3: { ...k3, firstYear: 'unknown', previousYearGap: 'unreadable' } })
+      expect(unreadable.size_classification).toBe('unknown')
+      const size = unreadable.issues.find((issue) => issue.code === 'AR-K3-SIZE-UNKNOWN')
+      expect(size?.message).toMatch(/^Föregående räkenskapsårs siffror kunde inte läsas/)
+      expect(size?.remediation).toBe('Försök igen, och kontakta supporten om felet kvarstår.')
     })
 
     it('leaves a year with its previous year in Accounted classified from both years', () => {
@@ -540,5 +571,13 @@ describe("K2's moderföretag and size checks", () => {
     expect(result.k2_relief_rule).toBe('eligible')
     expect(result.issues).toEqual([])
     expect(result.k2_eligible).toBe(true)
+  })
+
+  it('reads a previous year without bookkeeping from its figures, 0 kr', () => {
+    const large = { employees: 60, balance_sheet_total: 50_000_000, net_revenue: 90_000_000 }
+    const result = k2(completeProfile(), { current: large, previous: { employees: 0, balance_sheet_total: 0, net_revenue: 0 } })
+    expect(result.size_classification).toBe('smaller')
+    expect(result.k2_relief_rule).toBe('eligible')
+    expect(result.issues).toEqual([])
   })
 })
