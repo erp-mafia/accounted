@@ -1718,7 +1718,6 @@ export default function ArsredovisningPage() {
                   <SelectContent>
                     <SelectItem value="Styrelseledamot">Styrelseledamot</SelectItem>
                     <SelectItem value="Styrelseordförande">Styrelseordförande</SelectItem>
-                    <SelectItem value="VD">VD</SelectItem>
                     <SelectItem value="Verkställande direktör">Verkställande direktör</SelectItem>
                     {/* The revisor's slot holds the revisorspåteckning (ABL 9 kap. 28 §). */}
                     <SelectItem value="Auktoriserad revisor">Auktoriserad revisor</SelectItem>

@@ -10,7 +10,7 @@ import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import type { SignatureRequest } from '@/lib/bokslut/arsredovisning/signature-service'
-import { SIGNER_ROLES } from '@/lib/bokslut/arsredovisning/workflow-schemas'
+import { SIGNER_ROLE_CHOICES } from '@/lib/bokslut/arsredovisning/workflow-schemas'
 import { cn } from '@/lib/utils'
 
 /**
@@ -184,7 +184,7 @@ export function AddSignerForm({
 }) {
   const t = useTranslations('annualReportFlow.signatures')
   const tCommon = useTranslations('common')
-  const [role, setRole] = React.useState<string>(SIGNER_ROLES[0])
+  const [role, setRole] = React.useState<string>(SIGNER_ROLE_CHOICES[0])
   const [name, setName] = React.useState('')
   const nameId = React.useId()
   const roleId = React.useId()
@@ -215,7 +215,7 @@ export function AddSignerForm({
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {SIGNER_ROLES.map((option) => (
+            {SIGNER_ROLE_CHOICES.map((option) => (
               <SelectItem key={option} value={option}>
                 {option}
               </SelectItem>
