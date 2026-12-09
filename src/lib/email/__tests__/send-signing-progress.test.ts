@@ -17,7 +17,7 @@ const data = {
     { name: 'Bo Berg', role: null, status: 'pending' as const, signedAt: null },
   ],
   expiresAt: '2026-12-23T09:00:00.000Z',
-  reason: null,
+  reason: null as string | null,
   requestsUrl: 'https://app.accounted.se/arkiv/signeringar',
 }
 const send = (kind: 'signed' | 'declined', extra: Partial<typeof data> = {}) =>
