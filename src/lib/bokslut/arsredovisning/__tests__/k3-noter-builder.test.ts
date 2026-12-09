@@ -136,6 +136,26 @@ describe('buildK3RedovisningsPrinciper', () => {
     expect(note.body).toMatch(/Komponentavskrivning/)
     expect(note.body).toMatch(/betydande komponenter/)
   })
+
+  it('carries each paragraph with the concept the iXBRL document tags it with, the body their text', () => {
+    const note = principles({ hasComponents: true })
+    expect(note.conceptTexts?.map((part) => [part.concept, part.text.split(':')[0]])).toEqual([
+      ['RedovisningsVarderingsprinciper', 'Årsredovisningen är upprättad i enlighet med Årsredovisningslagen (1995'],
+      ['RedovisningsVarderingsprinciper', 'Värderingsprinciper'],
+      ['RedovisningsVarderingsprinciper', 'Komponentavskrivning'],
+      ['RedovisningsprinciperSkatter', 'Uppskjuten skatt'],
+      ['RedovisningsprinciperIntakter', 'Intäktsredovisning'],
+      ['RedovisningsprinciperLeasing', 'Leasing'],
+      ['RedovisningsprinciperFinansiellaInstrument', 'Finansiella instrument'],
+    ])
+    expect(note.body).toBe(note.conceptTexts?.map((part) => part.text).join('\n\n'))
+  })
+
+  it('carries no Skatter part when the deferred-tax paragraph is left out', () => {
+    const note = principles({ deferredTax: 'unknown' })
+    expect(note.conceptTexts?.map((part) => part.concept)).not.toContain('RedovisningsprinciperSkatter')
+    expect(note.body).toBe(note.conceptTexts?.map((part) => part.text).join('\n\n'))
+  })
 })
 
 describe('K3 noter: the two deferred-tax notes never contradict each other', () => {

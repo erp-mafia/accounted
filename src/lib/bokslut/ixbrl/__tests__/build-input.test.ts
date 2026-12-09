@@ -370,4 +370,21 @@ describe('buildIxbrlInput: the notes', () => {
       { number: 2, title: 'Avskrivningar', body: 'Avskrivningar görs linjärt över bedömd nyttjandeperiod:\n• Inventarier: 5 år', depreciationPrinciples: rows },
     ])
   })
+
+  it('carries the concepts a K3 note is tagged with, and nothing on a note without them', async () => {
+    const parts = [
+      { concept: 'RedovisningsVarderingsprinciper', text: 'K3.' },
+      { concept: 'RedovisningsprinciperLeasing', text: 'Leasing: operationell.' },
+    ]
+    const input = await build(PREVIOUS, [
+      { number: 1, title: 'Redovisnings- och värderingsprinciper', body: 'K3.\n\nLeasing: operationell.', key: 'redovisningsprinciper', conceptTexts: parts },
+      { number: 2, title: 'Uppskrivningsfond', body: 'Ökad genom uppskrivning.', concept: 'NotUppskrivningsfond' },
+      { number: 3, title: 'Medelantal anställda', body: '2' },
+    ])
+    expect(input.noter).toEqual([
+      { number: 1, title: 'Redovisnings- och värderingsprinciper', body: 'K3.\n\nLeasing: operationell.', conceptTexts: parts },
+      { number: 2, title: 'Uppskrivningsfond', body: 'Ökad genom uppskrivning.', concept: 'NotUppskrivningsfond' },
+      { number: 3, title: 'Medelantal anställda', body: '2' },
+    ])
+  })
 })

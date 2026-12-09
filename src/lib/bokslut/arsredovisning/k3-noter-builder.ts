@@ -1,7 +1,8 @@
-import type { NoteEntry } from './types'
+import type { NoteConceptText, NoteEntry } from './types'
 import type { DeferredTaxMovement } from '@/lib/bokslut/tax-provision/deferred-tax-service'
 import { roundOre } from '@/lib/money'
 import { MARK_NOT_DEPRECIATED } from './anlaggningstillgangar-note'
+import { noteBodyOf } from './note-concept-texts'
 import { formatNoteKronor } from './pdf-format'
 
 /**
@@ -64,16 +65,25 @@ export function buildK3RedovisningsPrinciper(params: {
 }): NoteEntry {
   const { hasComponents, deferredTax, hasCapitalizedLease, holdsLand = false } = params
   const sides = params.deferredTaxSides ?? { liability: true, asset: false }
-  const paragraphs: string[] = [
+  // The statement of the law and the normgivning applied, then the general
+  // valuation and depreciation text: one RedovisningsVarderingsprinciper
+  // fact in the iXBRL document, as the general valuation text is in
+  // Bolagsverket's K3 example 3.
+  const general: string[] = [
     'Årsredovisningen är upprättad i enlighet med Årsredovisningslagen (1995:1554) och Bokföringsnämndens allmänna råd BFNAR 2012:1 Årsredovisning och koncernredovisning (K3).',
     'Värderingsprinciper: Tillgångar och skulder värderas till anskaffningsvärde om inget annat anges. Materiella anläggningstillgångar redovisas till anskaffningsvärde med avdrag för ackumulerade avskrivningar och eventuella nedskrivningar. Avskrivning sker linjärt över tillgångens bedömda nyttjandeperiod.' +
       (holdsLand ? ` ${MARK_NOT_DEPRECIATED}` : ''),
   ]
   if (hasComponents) {
-    paragraphs.push(
+    general.push(
       'Komponentavskrivning: Materiella anläggningstillgångar med betydande komponenter som har väsentligt olika nyttjandeperioder delas upp och varje komponent skrivs av separat. Anskaffningsvärdet fördelas på komponenterna baserat på relativ andel av tillgångens värde.',
     )
   }
+  // Every other paragraph with the most detailed concept the K3 taxonomy has
+  // for what it says (Tillämpningsanvisning iXBRL §2.3.2), read off the
+  // concepts' documentation in the K3 element list (rev 2026-08-31, sheet
+  // Noter).
+  const paragraphs: NoteConceptText[] = general.map((text) => ({ concept: 'RedovisningsVarderingsprinciper', text }))
   // The uppskjuten skatt and leasing paragraphs below describe what the
   // BOOKS show, never a policy the document cannot back up. No code
   // capitalizes leases, so every lease is expensed as operational under the
@@ -131,16 +141,23 @@ export function buildK3RedovisningsPrinciper(params: {
   const leasingParagraph = hasCapitalizedLease
     ? 'Leasing: Leasingavgifter för operationella leasingavtal kostnadsförs linjärt i resultaträkningen över leasingperioden. Balansräkningen innehåller leasade tillgångar som redovisas som anläggningstillgång med tillhörande avskrivningar.'
     : 'Leasing: Samtliga leasingavtal redovisas som operationella leasingavtal med stöd av undantaget i K3 punkt 20.29, som medger att även finansiella leasingavtal redovisas som operationella i juridisk person. Leasingavgifterna kostnadsförs linjärt i resultaträkningen över leasingperioden.'
-  if (deferredTaxParagraph) paragraphs.push(deferredTaxParagraph)
+  if (deferredTaxParagraph) paragraphs.push({ concept: 'RedovisningsprinciperSkatter', text: deferredTaxParagraph })
   paragraphs.push(
-    'Intäktsredovisning: Intäkter redovisas till det verkliga värdet av det som erhållits eller kommer att erhållas och redovisas när väsentliga risker och förmåner har överförts till köparen, beloppet kan mätas tillförlitligt och det är sannolikt att de ekonomiska fördelarna tillfaller företaget.',
-    leasingParagraph,
-    'Finansiella instrument: Finansiella instrument redovisas initialt till anskaffningsvärde inklusive transaktionskostnader. Kundfordringar värderas till det belopp som beräknas inflyta. Övriga finansiella tillgångar och skulder redovisas till upplupet anskaffningsvärde.',
+    {
+      concept: 'RedovisningsprinciperIntakter',
+      text: 'Intäktsredovisning: Intäkter redovisas till det verkliga värdet av det som erhållits eller kommer att erhållas och redovisas när väsentliga risker och förmåner har överförts till köparen, beloppet kan mätas tillförlitligt och det är sannolikt att de ekonomiska fördelarna tillfaller företaget.',
+    },
+    { concept: 'RedovisningsprinciperLeasing', text: leasingParagraph },
+    {
+      concept: 'RedovisningsprinciperFinansiellaInstrument',
+      text: 'Finansiella instrument: Finansiella instrument redovisas initialt till anskaffningsvärde inklusive transaktionskostnader. Kundfordringar värderas till det belopp som beräknas inflyta. Övriga finansiella tillgångar och skulder redovisas till upplupet anskaffningsvärde.',
+    },
   )
   return {
     number: 1,
     title: 'Redovisnings- och värderingsprinciper',
-    body: paragraphs.join('\n\n'),
+    body: noteBodyOf(paragraphs),
+    conceptTexts: paragraphs,
   }
 }
 

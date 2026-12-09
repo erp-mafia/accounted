@@ -122,6 +122,45 @@ describe('applyK3Disclosures', () => {
     expect(value.noter[3].body).toBe('Inga väsentliga händelser har inträffat efter räkenskapsårets slut.')
   })
 
+  it('carries each principle and note with its taxonomy concept, the text unchanged', () => {
+    const value = report()
+    value.noter[0].conceptTexts = [{ concept: 'RedovisningsVarderingsprinciper', text: 'Årsredovisningen är upprättad enligt K3.' }]
+    applyK3Disclosures(
+      value,
+      context({
+        'pr.varulager': { choice: 'fifo' },
+        'not.avvikelser': { applies: true, text: 'Skälen för avvikelsen.' },
+        'not.handelser_efter_balansdagen': { applies: false },
+      }),
+      eligibility('smaller'),
+      profile,
+      'not_first',
+    )
+    const [principles, avvikelser, medelantal, handelser] = value.noter
+    expect(principles.conceptTexts).toEqual([
+      { concept: 'RedovisningsVarderingsprinciper', text: 'Årsredovisningen är upprättad enligt K3.' },
+      { concept: 'RedovisningsprinciperVarulager', text: expect.stringMatching(/^Varulager: Varulagret värderas/) },
+    ])
+    expect(principles.body).toBe(`Årsredovisningen är upprättad enligt K3.\n\n${principles.conceptTexts?.[1].text}`)
+    expect(avvikelser.concept).toBe('RedovisningsprinciperAvvikelserGrundlaggandePrinciper')
+    expect(avvikelser.body).toBe('Skälen för avvikelsen.')
+    expect(medelantal.concept).toBeUndefined()
+    expect(handelser.concept).toBe('NotVasentligaHandelserRakenskapsaretsSlut')
+  })
+
+  it('takes a note 1 the user rewrote as one part of the general principles concept', () => {
+    const value = report()
+    // The builder's parts no longer make the body: the user's own text replaced it.
+    value.noter[0].conceptTexts = [{ concept: 'RedovisningsprinciperIntakter', text: 'Intäktsredovisning: den genererade texten.' }]
+    applyK3Disclosures(value, context({ 'pr.varulager': { choice: 'fifo' } }), eligibility('smaller'), profile, 'not_first')
+    const principles = value.noter[0]
+    expect(principles.conceptTexts).toEqual([
+      { concept: 'RedovisningsVarderingsprinciper', text: 'Årsredovisningen är upprättad enligt K3.' },
+      { concept: 'RedovisningsprinciperVarulager', text: expect.stringMatching(/^Varulager: /) },
+    ])
+    expect(principles.body).toMatch(/^Årsredovisningen är upprättad enligt K3\.\n\nVarulager: /)
+  })
+
   it('evaluates the större list for a större företag and leaves open questions open', () => {
     const value = report()
     const evaluations = applyK3Disclosures(value, context({}), eligibility('larger'), profile, 'not_first')

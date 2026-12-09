@@ -49,14 +49,19 @@ describe('golden: official K3 exempel-1', () => {
     expect(generated).toContain(schemaRef)
   })
 
-  it('every K3 concept the official example tags exists in our K3 registry', () => {
+  it('every concept the official example tags exists in our K3 registry', () => {
     const registry = getRegistry('k3-ab-2021-10-31')
-    // se-misc-base is the separate "race" taxonomy for information outside
-    // the årsredovisning taxonomy; the K3 document never uses it.
-    const missing = [...factNames(official)]
-      .filter((qname) => !qname.startsWith('se-misc-base:'))
-      .filter((qname) => !registry.concepts[qname.split(':')[1]])
+    const missing = [...factNames(official)].filter((qname) => !registry.concepts[qname.split(':')[1]])
     expect(missing).toEqual([])
+  })
+
+  it('both reference the race taxonomy and state whether information is left untagged', () => {
+    const race = 'http://xbrl.taxonomier.se/se/fr/misc/race/2017-09-30/se-misc-race-2017-09-30.xsd'
+    expect(official).toContain(race)
+    expect(generated).toContain(race)
+    const status = /<ix:nonNumeric [^>]*name="se-misc-base:ArsredovisningEjTaggadInformation"[^>]*>(?:true|false)<\/ix:nonNumeric>/
+    expect(official).toMatch(status)
+    expect(generated).toMatch(status)
   })
 
   it('declares the K3 units the way the official example does', () => {

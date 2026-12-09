@@ -250,6 +250,121 @@ describe('generateK3IxbrlDocument', () => {
     )
   })
 
+  describe('notes tagged with the concepts they carry', () => {
+    const parts = [
+      { concept: 'RedovisningsVarderingsprinciper', text: 'Årsredovisningen är upprättad enligt K3.' },
+      { concept: 'RedovisningsVarderingsprinciper', text: 'Värderingsprinciper: anskaffningsvärde.' },
+      { concept: 'RedovisningsprinciperIntakter', text: 'Intäktsredovisning: vid leverans.' },
+      { concept: 'RedovisningsprinciperVarulager', text: 'Varulager: först in, först ut.' },
+    ]
+    const withPrinciples = (body: string) => {
+      const input = makeK3Input()
+      input.noter[0] = { ...input.noter[0], body, conceptTexts: parts }
+      return generateK3IxbrlDocument(input).xhtml
+    }
+
+    it('tags each principle of note 1 with its own concept, one fact per concept', () => {
+      const document = withPrinciples(parts.map((part) => part.text).join('\n\n'))
+      expect(XMLValidator.validate(document)).toBe(true)
+      expect(document).toContain(
+        '<ix:nonNumeric contextRef="period0" name="se-gen-base:RedovisningsVarderingsprinciper"><p>Årsredovisningen är upprättad enligt K3.</p>\n<p>Värderingsprinciper: anskaffningsvärde.</p></ix:nonNumeric>',
+      )
+      expect(document).toContain(
+        '<ix:nonNumeric contextRef="period0" name="se-gen-base:RedovisningsprinciperIntakter"><p>Intäktsredovisning: vid leverans.</p></ix:nonNumeric>',
+      )
+      expect(document).toContain(
+        '<ix:nonNumeric contextRef="period0" name="se-gen-base:RedovisningsprinciperVarulager"><p>Varulager: först in, först ut.</p></ix:nonNumeric>',
+      )
+      expect(document.match(/name="se-gen-base:RedovisningsVarderingsprinciper"/g)).toHaveLength(1)
+    })
+
+    it('tags a note 1 the user rewrote as one fact of the general concept', () => {
+      const document = withPrinciples('Egen text om principerna.')
+      expect(document).toContain(
+        '<ix:nonNumeric contextRef="period0" name="se-gen-base:RedovisningsVarderingsprinciper"><p>Egen text om principerna.</p></ix:nonNumeric>',
+      )
+      expect(document).not.toContain('se-gen-base:RedovisningsprinciperIntakter')
+    })
+
+    it('tags a note of the disclosure matrix with its concept, not as a second principles fact', () => {
+      const input = makeK3Input()
+      input.noter = [
+        ...input.noter,
+        {
+          number: input.noter.length + 1,
+          title: 'Avvikelser från redovisningsprinciper',
+          body: 'Skälen för avvikelsen.',
+          concept: 'RedovisningsprinciperAvvikelserGrundlaggandePrinciper',
+        },
+      ]
+      const document = generateK3IxbrlDocument(input).xhtml
+      expect(document).toContain(
+        '<ix:nonNumeric contextRef="period0" name="se-gen-base:RedovisningsprinciperAvvikelserGrundlaggandePrinciper"><p>Skälen för avvikelsen.</p></ix:nonNumeric>',
+      )
+      expect(document.match(/name="se-gen-base:RedovisningsVarderingsprinciper"/g)).toHaveLength(1)
+    })
+  })
+
+  describe('ArsredovisningEjTaggadInformation', () => {
+    const flag = (document: string) =>
+      /<ix:nonNumeric contextRef="period0" name="se-misc-base:ArsredovisningEjTaggadInformation">(true|false)<\/ix:nonNumeric>/.exec(
+        document,
+      )?.[1]
+
+    it('references the race taxonomy that holds it, in the order of K3 example 1', () => {
+      expect([...xhtml.matchAll(/<link:schemaRef [^>]*xlink:href="([^"]+)"/g)].map((match) => match[1])).toEqual([
+        'http://xbrl.taxonomier.se/se/fr/gaap/k3/risbs/2021-10-31/se-k3-risbs-2021-10-31.xsd',
+        'http://xbrl.taxonomier.se/se/fr/misc/race/2017-09-30/se-misc-race-2017-09-30.xsd',
+        'http://xbrl.taxonomier.se/se/fr/gaap/coa/rplc/2020-12-01/se-coa-rplc-2020-12-01.xsd',
+      ])
+      expect(xhtml).toContain('xmlns:se-misc-base="http://www.taxonomier.se/se/fr/misc-base/2017-09-30"')
+    })
+
+    it('is true while a note prints information untagged (the sentence on long-term debt)', () => {
+      expect(xhtml).toContain('<p>Inga skulder förfaller senare än fem år efter balansdagen.</p>')
+      expect(flag(xhtml)).toBe('true')
+    })
+
+    it('is false once every piece of information is tagged', () => {
+      const input = makeK3Input()
+      input.noter = input.noter.filter((note) => note.title !== 'Långfristiga skulder')
+      expect(flag(generateK3IxbrlDocument(input).xhtml)).toBe('false')
+    })
+  })
+
+  describe('kontrollbalansräkning', () => {
+    const kontrollbalansFacts = (document: string) =>
+      [...document.matchAll(/name="se-gen-base:Kontrollbalansrakning">([^<]*)</g)].map((match) => match[1])
+
+    it('prints the fixed sentence when no item of the disclosure matrix speaks for it', () => {
+      const input = makeK3Input()
+      input.forvaltningsberattelse.kontrollbalansrakningUpprattad = true
+      expect(kontrollbalansFacts(generateK3IxbrlDocument(input).xhtml)).toEqual([
+        'Kontrollbalansräkning har upprättats under räkenskapsåret enligt ABL 25 kap.',
+      ])
+    })
+
+    it('tags only the company’s own text when the matrix item printed it, as the K3 PDF does', () => {
+      const input = makeK3Input()
+      input.forvaltningsberattelse.kontrollbalansrakningUpprattad = true
+      input.k3!.forvaltningsberattelse = [
+        ...input.k3!.forvaltningsberattelse,
+        { concept: 'Kontrollbalansrakning', heading: 'Kontrollbalansräkning', text: 'En kontrollbalansräkning upprättades i mars.' },
+      ]
+      const document = generateK3IxbrlDocument(input).xhtml
+      expect(document.match(/name="se-gen-base:Kontrollbalansrakning"/g)).toHaveLength(1)
+      expect(document).toContain(
+        'name="se-gen-base:Kontrollbalansrakning"><p>En kontrollbalansräkning upprättades i mars.</p></ix:nonNumeric>',
+      )
+      expect(document).not.toContain('har upprättats under räkenskapsåret enligt ABL 25 kap.')
+    })
+  })
+
+  it('heads the description of the business "Verksamheten", as the K3 PDF and the taxonomy do', () => {
+    expect(xhtml).toMatch(/<h3>Verksamheten<\/h3>\n<ix:nonNumeric contextRef="period0" name="se-gen-base:VerksamhetenArtInriktning">/)
+    expect(xhtml).not.toContain('Allmänt om verksamheten')
+  })
+
   it('refuses a K2 entry point and an input without its K3 part', () => {
     expect(() => generateK3IxbrlDocument(makeInput())).toThrow(/not a K3 entry point/)
     const input = makeK3Input()

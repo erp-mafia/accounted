@@ -194,6 +194,24 @@ function isReactElement(node: unknown): node is WatermarkElement {
   )
 }
 
+/** Every string child in the unrendered element tree, components expanded as findWatermarkNodes does. */
+function collectTexts(node: unknown, found: string[]): void {
+  if (Array.isArray(node)) {
+    for (const child of node) collectTexts(child, found)
+    return
+  }
+  if (typeof node === 'string') {
+    found.push(node)
+    return
+  }
+  if (!isReactElement(node)) return
+  if (typeof node.type === 'function') {
+    collectTexts((node.type as (props: unknown) => unknown)(node.props), found)
+    return
+  }
+  collectTexts(node.props.children, found)
+}
+
 /**
  * Walks the unrendered element tree, expanding plain function components
  * (react-pdf primitives are strings like 'TEXT', so only local helpers such
@@ -287,6 +305,30 @@ describe('ArsredovisningK3PDF', () => {
     const found: WatermarkElement[] = []
     findWatermarkNodes(ArsredovisningPDF({ data }), found)
     expect(found.length).toBe(0)
+  })
+
+  it('heads the description of the business "Verksamheten", as the iXBRL document and the taxonomy do', () => {
+    const texts: string[] = []
+    collectTexts(ArsredovisningK3PDF({ data: makeMinimalK3Data() }), texts)
+    expect(texts).toContain('Verksamheten')
+    expect(texts).not.toContain('Verksamhet')
+  })
+
+  it('prints the fixed kontrollbalansräkning sentence only when no matrix item speaks for it', () => {
+    const fixed = 'Kontrollbalansräkning har upprättats under räkenskapsåret enligt ABL 25 kap.'
+    const data = makeMinimalK3Data()
+    data.forvaltningsberattelse.kontrollbalans_required = true
+    const alone: string[] = []
+    collectTexts(ArsredovisningK3PDF({ data }), alone)
+    expect(alone).toContain(fixed)
+
+    data.k3_forvaltningsberattelse = [
+      { concept: 'Kontrollbalansrakning', heading: 'Kontrollbalansräkning', text: 'En kontrollbalansräkning upprättades i mars.' },
+    ]
+    const withItem: string[] = []
+    collectTexts(ArsredovisningK3PDF({ data }), withItem)
+    expect(withItem).toContain('En kontrollbalansräkning upprättades i mars.')
+    expect(withItem).not.toContain(fixed)
   })
 
   it('renders with multiple signatures', async () => {

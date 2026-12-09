@@ -6,6 +6,13 @@
  * Entries that apply to större företag too carry both sizes; the större-only
  * entries (ÅRL 5 kap. 25-48 §§, K3 3.12-3.13, 8.4-8.5, 2.2, ...) are P4's
  * list, added in index.ts with `sizes: ['larger']`.
+ *
+ * `concept` is the concept the iXBRL document tags the printed text with:
+ * the most detailed one the K3 taxonomy has for it (Tillämpningsanvisning
+ * iXBRL §2.3.2). For a principle or a note it is the concept of the K3
+ * element list (rev 2026-08-31, sheet Noter) whose documentation and
+ * references name the same disclosure as the entry's sources; an entry
+ * without one prints untagged.
  */
 import type { ContractRevenueMethod } from '@/lib/bokslut/pagaende-arbeten/calculator'
 import { CONTRACT_REVENUE_METHOD_NAMES, contractRevenueMethodInText } from '@/lib/bokslut/pagaende-arbeten/methods'
@@ -238,6 +245,7 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     id: 'pr.intakter_uppdrag',
     code: 'AR-K3-PRINCIPLES-CONTRACTS',
     title: 'Pågående uppdrag',
+    concept: 'RedovisningsprinciperIntakterTjansteEntreprenaduppdrag',
     sources: ['K3 23.29 b', 'K3 23.31'],
     frameworks: K3,
     sizes: ALL_SIZES,
@@ -277,6 +285,7 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     id: 'pr.varulager',
     code: 'AR-K3-PRINCIPLES-INVENTORY',
     title: 'Varulager',
+    concept: 'RedovisningsprinciperVarulager',
     sources: ['ÅRL 4 kap. 9 §', 'K3 13', 'K3 13.14', 'K3 8.3 andra stycket'],
     frameworks: K3,
     sizes: ALL_SIZES,
@@ -311,6 +320,7 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     id: 'pr.utveckling',
     code: 'AR-K3-PRINCIPLES-DEVELOPMENT',
     title: 'Internt upparbetade immateriella tillgångar',
+    concept: 'RedovisningsprinciperAktiveringInterntUpparbetadeImmateriellaAnlaggningstillgangar',
     sources: ['K3 18.7', 'K3 18.28 kommentar', 'ÅRL 4 kap. 2 §'],
     frameworks: K3,
     sizes: ALL_SIZES,
@@ -348,6 +358,7 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     id: 'pr.goodwill',
     code: 'AR-K3-PRINCIPLES-GOODWILL',
     title: 'Goodwill',
+    concept: 'RedovisningsprinciperAvskrivningImmateriellaAnlaggningstillgangar',
     sources: ['ÅRL 5 kap. 9 §', 'K3 18.20'],
     frameworks: K3,
     sizes: ALL_SIZES,
@@ -362,6 +373,7 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     id: 'pr.bidrag',
     code: 'AR-K3-PRINCIPLES-GRANTS',
     title: 'Offentliga bidrag',
+    concept: 'RedovisningsprinciperOffentligaBidrag',
     sources: ['K3 24.5', 'K3 24.8'],
     frameworks: K3,
     sizes: ALL_SIZES,
@@ -377,6 +389,7 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     id: 'pr.valuta',
     code: 'AR-K3-PRINCIPLES-FX',
     title: 'Fordringar och skulder i utländsk valuta',
+    concept: 'RedovisningsprinciperOmrakningRedovisningsvaluta',
     sources: ['K3 8.3A', 'K3 30.3', 'K3 30.7'],
     frameworks: K3,
     sizes: ALL_SIZES,
@@ -422,6 +435,7 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     id: 'not.avvikelser',
     code: 'AR-K3-NOTE-DEPARTURES',
     title: 'Avvikelser från redovisningsprinciper',
+    concept: 'RedovisningsprinciperAvvikelserGrundlaggandePrinciper',
     sources: ['ÅRL 2 kap. 3 § tredje stycket', 'ÅRL 2 kap. 4 § andra stycket', 'ÅRL 5 kap. 5 §'],
     frameworks: K3,
     sizes: ALL_SIZES,
@@ -438,6 +452,7 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     id: 'not.principbyte',
     code: 'AR-K3-NOTE-POLICY-CHANGE',
     title: 'Byte av redovisningsprincip',
+    concept: 'RedovisningsprinciperByteRedovisningsprincip',
     sources: ['K3 10.6', 'K3 10.7', 'ÅRL 3 kap. 5 §', 'ÅRL 5 kap. 7 §'],
     frameworks: K3,
     sizes: ALL_SIZES,
@@ -458,6 +473,7 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     id: 'not.rattelse',
     code: 'AR-K3-NOTE-ERROR-CORRECTION',
     title: 'Rättelse av fel',
+    concept: 'NotRattelseFel',
     sources: ['K3 10.12 tredje stycket', 'K3 10.14'],
     frameworks: K3,
     sizes: ALL_SIZES,
@@ -491,6 +507,7 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     id: 'not.exceptionella_poster',
     code: 'AR-K3-NOTE-EXCEPTIONAL',
     title: 'Exceptionella intäkter och kostnader',
+    concept: 'NotExceptionellaIntakterKostnader',
     sources: ['ÅRL 5 kap. 19 §'],
     frameworks: K3,
     sizes: ALL_SIZES,
@@ -507,6 +524,7 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     id: 'not.arrangemang',
     code: 'AR-K3-NOTE-OFF-BALANCE',
     title: 'Ekonomiska arrangemang som inte redovisas i balansräkningen',
+    concept: 'NotEkonomiskaArrangemangInteRedovisasBalansrakningen',
     sources: ['ÅRL 5 kap. 17 §'],
     frameworks: K3,
     sizes: ALL_SIZES,
@@ -607,6 +625,7 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     id: 'not.uppskrivningsfond',
     code: 'AR-K3-NOTE-REVALUATION-RESERVE',
     title: 'Uppskrivningsfond',
+    concept: 'NotUppskrivningsfond',
     sources: ['ÅRL 5 kap. 11 §', 'K3 6.3 kommentar'],
     frameworks: K3,
     sizes: ALL_SIZES,
@@ -642,6 +661,7 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     id: 'not.narstaende_publikt',
     code: 'AR-K3-NOTE-RELATED-PARTIES',
     title: 'Transaktioner med närstående',
+    concept: 'NotTransaktionerNarstaende',
     sources: ['ÅRL 5 kap. 23 § andra stycket', 'ÅRL 5 kap. 24 §'],
     frameworks: K3,
     sizes: ['smaller'],
@@ -732,6 +752,7 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     id: 'not.forsta_k3_aret',
     code: 'AR-K3-NOTE-FIRST-YEAR',
     title: 'Första gången K3 tillämpas',
+    concept: 'RedovisningsprinciperUpplysningForstaTillampningK3',
     sources: ['K3 35.3', 'K3 35.31', 'K3 35.33', 'BFNAR 2012:4 punkt 3'],
     frameworks: K3,
     sizes: ALL_SIZES,

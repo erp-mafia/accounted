@@ -82,7 +82,11 @@ export const K2_AB_RISBS_2024_09_12: TaxonomyEntryPoint = {
  * se-gaap-ext on the 2021-10-31 generation, the fastställelseintyg on
  * comp-base 2020-12-01. The entry point imports the forms fcd, fdr, fscie,
  * fisbn, fbs, fcf, fdisc and fsign; its registry holds exactly their
- * concepts (scripts/generate-taxonomy-registry.ts).
+ * concepts (scripts/generate-taxonomy-registry.ts), and those of the form of
+ * the "race" taxonomy se-misc-race 2017-09-30 (utökad information), which
+ * the document references between the two, in the order of Bolagsverket's
+ * K3 example 1: it holds the tagging status ArsredovisningEjTaggadInformation
+ * (Tillämpningsanvisning iXBRL §2.22) that both K3 examples carry.
  */
 export const K3_AB_RISBS_2021_10_31: TaxonomyEntryPoint = {
   id: 'k3-ab-risbs-2021-10-31',
@@ -93,6 +97,7 @@ export const K3_AB_RISBS_2021_10_31: TaxonomyEntryPoint = {
   faststallelseintygVersion: '2020-12-01',
   schemaRefs: [
     'http://xbrl.taxonomier.se/se/fr/gaap/k3/risbs/2021-10-31/se-k3-risbs-2021-10-31.xsd',
+    'http://xbrl.taxonomier.se/se/fr/misc/race/2017-09-30/se-misc-race-2017-09-30.xsd',
     'http://xbrl.taxonomier.se/se/fr/gaap/coa/rplc/2020-12-01/se-coa-rplc-2020-12-01.xsd',
   ],
   namespaces: {
@@ -108,6 +113,7 @@ export const K3_AB_RISBS_2021_10_31: TaxonomyEntryPoint = {
     'se-bol-base': 'http://www.bolagsverket.se/se/fr/comp-base/2020-12-01',
     'se-gaap-ext': 'http://www.taxonomier.se/se/fr/gaap/gaap-ext/2021-10-31',
     'se-k3-type': 'http://www.taxonomier.se/se/fr/k3/datatype',
+    'se-misc-base': 'http://www.taxonomier.se/se/fr/misc-base/2017-09-30',
   },
   registryId: 'k3-ab-2021-10-31',
   units: { antalAnstallda: { id: 'antal-personer', measure: 'se-k3-type:AntalPersoner' } },

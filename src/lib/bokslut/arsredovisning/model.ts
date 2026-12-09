@@ -17,6 +17,7 @@ import {
   type K3FirstYearStatus,
 } from './disclosures'
 import { k3ArsredovisningReleasedFor } from './k3-release'
+import { currentConceptTexts, noteBodyOf } from './note-concept-texts'
 import type { NoteEntry } from './types'
 import type { PreviousYearFramework } from '@/lib/company/accounting-framework'
 import { listSignatureRequests } from './signature-service'
@@ -231,13 +232,23 @@ export function applyK3Disclosures(
     text: e.content as string,
   }))
 
-  const principles = printed('principles').map((e) => e.content as string)
+  // Each principle and note keeps the concept the iXBRL document tags it
+  // with (Tillämpningsanvisning iXBRL §2.3.2: the most detailed concept).
+  // A user's own text for note 1 is one part, of the general concept.
+  const principles = printed('principles').map((e) => ({ concept: e.concept, text: e.content as string }))
   const notes = report.noter.map((note) => ({ ...note }))
   const principlesNote = notes.find((note) => note.key === 'redovisningsprinciper')
   if (principlesNote && principles.length > 0) {
-    principlesNote.body = [principlesNote.body, ...principles].join('\n\n')
+    const own = currentConceptTexts(principlesNote) ?? [
+      { concept: 'RedovisningsVarderingsprinciper', text: principlesNote.body },
+    ]
+    principlesNote.conceptTexts = [...own, ...principles]
+    principlesNote.body = noteBodyOf(principlesNote.conceptTexts)
   }
-  const matrixNotes = printed('note').map((e) => ({ id: e.id, note: { number: 0, title: e.title, body: e.content as string } }))
+  const matrixNotes = printed('note').map((e) => ({
+    id: e.id,
+    note: { number: 0, title: e.title, body: e.content as string, ...(e.concept ? { concept: e.concept } : {}) },
+  }))
   const early = matrixNotes.filter((n) => NOTES_AFTER_PRINCIPLES.has(n.id)).map((n) => n.note)
   const late = matrixNotes.filter((n) => !NOTES_AFTER_PRINCIPLES.has(n.id)).map((n) => n.note)
   const principlesIndex = principlesNote ? notes.indexOf(principlesNote) + 1 : 0

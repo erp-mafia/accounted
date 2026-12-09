@@ -15,10 +15,11 @@
       "fbs",
       "fcf",
       "fdisc",
-      "fsign"
+      "fsign",
+      "misc-face"
     ],
-    "conceptCount": 1989,
-    "tupleCount": 53
+    "conceptCount": 2010,
+    "tupleCount": 57
   },
   "concepts": {
     "AckumuleradeOveravskrivningar": {
@@ -2556,6 +2557,18 @@
         "fscie",
         "fbs",
         "fdisc"
+      ]
+    },
+    "ArsredovisningEjTaggadInformation": {
+      "ns": "se-misc-base",
+      "label": "Årsredovisning innehåller ej taggad information",
+      "abstract": false,
+      "dataType": "xbrli:booleanItemType",
+      "balance": null,
+      "periodType": "duration",
+      "kind": "item",
+      "sections": [
+        "misc-face"
       ]
     },
     "Arsstamma": {
@@ -17584,6 +17597,145 @@
         "fbs"
       ]
     },
+    "OdefinieradeBegreppAbstract": {
+      "ns": "se-misc-base",
+      "label": "Odefinierade begrepp (Presentation)",
+      "abstract": true,
+      "dataType": "xbrli:stringItemType",
+      "balance": null,
+      "periodType": "duration",
+      "kind": "item",
+      "sections": [
+        "misc-face"
+      ]
+    },
+    "OdefinieratBegreppMonetart": {
+      "ns": "se-misc-base",
+      "label": "Monetärt värde för odefinierat begrepp",
+      "abstract": false,
+      "dataType": "xbrli:monetaryItemType",
+      "balance": null,
+      "periodType": "duration",
+      "kind": "item",
+      "sections": [
+        "misc-face",
+        "tuple-model"
+      ]
+    },
+    "OdefinieratBegreppMonetartCredit": {
+      "ns": "se-misc-base",
+      "label": "Monetärt kredit värde för odefinierat begrepp",
+      "abstract": false,
+      "dataType": "xbrli:monetaryItemType",
+      "balance": "credit",
+      "periodType": "duration",
+      "kind": "item",
+      "sections": [
+        "misc-face",
+        "tuple-model"
+      ]
+    },
+    "OdefinieratBegreppMonetartDebit": {
+      "ns": "se-misc-base",
+      "label": "Monetärt debet värde för odefinierat begrepp",
+      "abstract": false,
+      "dataType": "xbrli:monetaryItemType",
+      "balance": "debit",
+      "periodType": "duration",
+      "kind": "item",
+      "sections": [
+        "misc-face",
+        "tuple-model"
+      ]
+    },
+    "OdefinieratBegreppMonetartTuple": {
+      "ns": "se-misc-base",
+      "label": "Odefinierade monetära begrepp (Tabell)",
+      "abstract": false,
+      "dataType": null,
+      "balance": null,
+      "periodType": null,
+      "kind": "tuple",
+      "sections": [
+        "misc-face"
+      ]
+    },
+    "OdefinieratBegreppNamn": {
+      "ns": "se-misc-base",
+      "label": "Namn på odefinierat begrepp",
+      "abstract": false,
+      "dataType": "xbrli:stringItemType",
+      "balance": null,
+      "periodType": "duration",
+      "kind": "item",
+      "sections": [
+        "misc-face",
+        "tuple-model"
+      ]
+    },
+    "OdefinieratBegreppNumeriskt": {
+      "ns": "se-misc-base",
+      "label": "Numerärt värde för odefinierat begrepp",
+      "abstract": false,
+      "dataType": "xbrli:pureItemType",
+      "balance": null,
+      "periodType": "duration",
+      "kind": "item",
+      "sections": [
+        "misc-face",
+        "tuple-model"
+      ]
+    },
+    "OdefinieratBegreppNumerisktTuple": {
+      "ns": "se-misc-base",
+      "label": "Odefinierade numeriska begrepp (Tabell)",
+      "abstract": false,
+      "dataType": null,
+      "balance": null,
+      "periodType": null,
+      "kind": "tuple",
+      "sections": [
+        "misc-face"
+      ]
+    },
+    "OdefinieratBegreppText": {
+      "ns": "se-misc-base",
+      "label": "Textuellt värde för ett i taxonomin odefinierat begrepp",
+      "abstract": false,
+      "dataType": "xbrli:stringItemType",
+      "balance": null,
+      "periodType": "duration",
+      "kind": "item",
+      "sections": [
+        "misc-face",
+        "tuple-model"
+      ]
+    },
+    "OdefinieratBegreppTextTuple": {
+      "ns": "se-misc-base",
+      "label": "Odefinierade textuella begrepp (Tabell)",
+      "abstract": false,
+      "dataType": null,
+      "balance": null,
+      "periodType": null,
+      "kind": "tuple",
+      "sections": [
+        "misc-face"
+      ]
+    },
+    "OdefinieratBegreppTillhorTaxonomi": {
+      "ns": "se-misc-base",
+      "label": "Tillhörighet för det odefinerade begreppet",
+      "abstract": false,
+      "dataType": "se-misc-base:OdefinieratBegreppTillhorTaxonomiTyp",
+      "balance": null,
+      "periodType": "duration",
+      "kind": "item",
+      "sections": [
+        "misc-face",
+        "tuple-model"
+      ]
+    },
     "Omsattningstillgangar": {
       "ns": "se-gen-base",
       "label": "Omsättningstillgångar",
@@ -20731,6 +20883,82 @@
         "fcd"
       ]
     },
+    "ReferensInstansDokumentFran": {
+      "ns": "se-misc-base",
+      "label": "Utgångspunkt(er) för referens i ett instansdokument",
+      "abstract": false,
+      "dataType": "xbrli:anyURIItemType",
+      "balance": null,
+      "periodType": "duration",
+      "kind": "item",
+      "sections": [
+        "misc-face",
+        "tuple-model"
+      ]
+    },
+    "ReferensInstansDokumentNamn": {
+      "ns": "se-misc-base",
+      "label": "Namn alternativt benämning för referens i ett instansdokument",
+      "abstract": false,
+      "dataType": "xbrli:stringItemType",
+      "balance": null,
+      "periodType": "duration",
+      "kind": "item",
+      "sections": [
+        "misc-face",
+        "tuple-model"
+      ]
+    },
+    "ReferensInstansDokumentTill": {
+      "ns": "se-misc-base",
+      "label": "Destination(er) för referens i ett instansdokument",
+      "abstract": false,
+      "dataType": "xbrli:anyURIItemType",
+      "balance": null,
+      "periodType": "duration",
+      "kind": "item",
+      "sections": [
+        "misc-face",
+        "tuple-model"
+      ]
+    },
+    "ReferensInstansDokumentTuple": {
+      "ns": "se-misc-base",
+      "label": "Referens i ett instansdokument (Tabell)",
+      "abstract": false,
+      "dataType": null,
+      "balance": null,
+      "periodType": null,
+      "kind": "tuple",
+      "sections": [
+        "misc-face"
+      ]
+    },
+    "ReferensInstansDokumentTyp": {
+      "ns": "se-misc-base",
+      "label": "Typ av referens i ett instansdokumentet",
+      "abstract": false,
+      "dataType": "se-misc-base:ReferensInstansDokumentReferensTyp",
+      "balance": null,
+      "periodType": "duration",
+      "kind": "item",
+      "sections": [
+        "misc-face",
+        "tuple-model"
+      ]
+    },
+    "ReferenserInstansDokumentAbstract": {
+      "ns": "se-misc-base",
+      "label": "Referenser inom ett instansdokument (Presentation)",
+      "abstract": true,
+      "dataType": "xbrli:stringItemType",
+      "balance": null,
+      "periodType": "duration",
+      "kind": "item",
+      "sections": [
+        "misc-face"
+      ]
+    },
     "Reservfond": {
       "ns": "se-gen-base",
       "label": "Reservfond",
@@ -21378,6 +21606,18 @@
       "kind": "item",
       "sections": [
         "fisbn"
+      ]
+    },
+    "RevisionsberattelseEjTaggadInformation": {
+      "ns": "se-misc-base",
+      "label": "Revisionsberättelse innehåller ej taggad information",
+      "abstract": false,
+      "dataType": "xbrli:booleanItemType",
+      "balance": null,
+      "periodType": "duration",
+      "kind": "item",
+      "sections": [
+        "misc-face"
       ]
     },
     "RevisorerRevisionsforetagErsattning": {
@@ -22917,6 +23157,18 @@
         "fdisc"
       ]
     },
+    "StatusTaggningInformationAbstract": {
+      "ns": "se-misc-base",
+      "label": "Status för taggning av information",
+      "abstract": true,
+      "dataType": "xbrli:stringItemType",
+      "balance": null,
+      "periodType": "duration",
+      "kind": "item",
+      "sections": [
+        "misc-face"
+      ]
+    },
     "StyrelsensYttrandeVinstutdelning": {
       "ns": "se-gen-base",
       "label": "Styrelsens yttrande om vinstutdelning",
@@ -23902,6 +24154,18 @@
       "sections": [
         "fdr",
         "fdisc"
+      ]
+    },
+    "UtokadInformationAbstract": {
+      "ns": "se-misc-base",
+      "label": "UtokadInformationAbstract",
+      "abstract": true,
+      "dataType": "xbrli:stringItemType",
+      "balance": null,
+      "periodType": "duration",
+      "kind": "item",
+      "sections": [
+        "misc-face"
       ]
     },
     "UtstalldaAktieoptioner": {
@@ -24971,6 +25235,76 @@
         }
       ]
     },
+    "OdefinieratBegreppMonetartTuple": {
+      "ns": "se-misc-base",
+      "members": [
+        {
+          "name": "OdefinieratBegreppNamn",
+          "ns": "se-misc-base",
+          "required": true
+        },
+        {
+          "name": "OdefinieratBegreppMonetart",
+          "ns": "se-misc-base",
+          "required": false
+        },
+        {
+          "name": "OdefinieratBegreppMonetartCredit",
+          "ns": "se-misc-base",
+          "required": false
+        },
+        {
+          "name": "OdefinieratBegreppMonetartDebit",
+          "ns": "se-misc-base",
+          "required": false
+        },
+        {
+          "name": "OdefinieratBegreppTillhorTaxonomi",
+          "ns": "se-misc-base",
+          "required": true
+        }
+      ]
+    },
+    "OdefinieratBegreppNumerisktTuple": {
+      "ns": "se-misc-base",
+      "members": [
+        {
+          "name": "OdefinieratBegreppNamn",
+          "ns": "se-misc-base",
+          "required": true
+        },
+        {
+          "name": "OdefinieratBegreppNumeriskt",
+          "ns": "se-misc-base",
+          "required": true
+        },
+        {
+          "name": "OdefinieratBegreppTillhorTaxonomi",
+          "ns": "se-misc-base",
+          "required": true
+        }
+      ]
+    },
+    "OdefinieratBegreppTextTuple": {
+      "ns": "se-misc-base",
+      "members": [
+        {
+          "name": "OdefinieratBegreppNamn",
+          "ns": "se-misc-base",
+          "required": true
+        },
+        {
+          "name": "OdefinieratBegreppText",
+          "ns": "se-misc-base",
+          "required": true
+        },
+        {
+          "name": "OdefinieratBegreppTillhorTaxonomi",
+          "ns": "se-misc-base",
+          "required": true
+        }
+      ]
+    },
     "OvrigaAvsattningarSpecifikationTuple": {
       "ns": "se-gaap-ext",
       "members": [
@@ -25163,6 +25497,31 @@
           "name": "RedovisadPensionskostnadEnligtIAS",
           "ns": "se-gen-base",
           "required": false
+        }
+      ]
+    },
+    "ReferensInstansDokumentTuple": {
+      "ns": "se-misc-base",
+      "members": [
+        {
+          "name": "ReferensInstansDokumentNamn",
+          "ns": "se-misc-base",
+          "required": true
+        },
+        {
+          "name": "ReferensInstansDokumentFran",
+          "ns": "se-misc-base",
+          "required": true
+        },
+        {
+          "name": "ReferensInstansDokumentTill",
+          "ns": "se-misc-base",
+          "required": true
+        },
+        {
+          "name": "ReferensInstansDokumentTyp",
+          "ns": "se-misc-base",
+          "required": true
         }
       ]
     },

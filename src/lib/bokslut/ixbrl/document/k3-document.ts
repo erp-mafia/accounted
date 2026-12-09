@@ -16,9 +16,11 @@
  *     förvaltningsberättelse as K3 3.10 allows and the example does;
  *   - resultaträkning and balansräkning in the K3 forms' order and names
  *     (fisbn, fbs), K3's own posts included;
- *   - the kassaflödesanalys (fcf) when the report includes one.
+ *   - the kassaflödesanalys (fcf) when the report includes one;
+ *   - the tagging status ArsredovisningEjTaggadInformation of the "race"
+ *     taxonomy (se-misc-base), as both K3 examples carry it.
  * Every fact goes through the K3 registry: a concept outside the K3 risbs
- * forms fails generation instead of reaching Bolagsverket.
+ * and race forms fails generation instead of reaching Bolagsverket.
  */
 
 import { formatOrgNumberDisplay } from '@/lib/invariants/org-number'
@@ -45,7 +47,13 @@ import {
   renderStatementRows,
   statementHead,
 } from './statements'
+import { carriesUntaggedInformation } from './tagging-status'
 import { el, escapeText, paragraphs } from './xml'
+import {
+  KONTROLLBALANS_CONCEPT,
+  KONTROLLBALANS_FIXED_SENTENCE,
+  printsFixedKontrollbalansSentence,
+} from '@/lib/bokslut/arsredovisning/k3-kontrollbalans'
 
 /**
  * The equity specification where the report places it: in the
@@ -194,8 +202,9 @@ export function generateK3IxbrlDocument(input: IxbrlArsredovisningInput): Genera
     const fb = input.forvaltningsberattelse
     const parts: string[] = [
       el('h2', {}, 'Förvaltningsberättelse'),
+      // The heading the K3 PDF prints and the taxonomy's (VerksamhetenAbstract,
+      // fdr), the text right below it, as in Bolagsverket's K3 examples 1 and 3.
       el('h3', {}, 'Verksamheten'),
-      el('h4', {}, 'Allmänt om verksamheten'),
       writer.textHtml('VerksamhetenArtInriktning', 'period0', paragraphs(fb.allmantOmVerksamheten)),
       el('h4', {}, 'Väsentliga händelser under räkenskapsåret'),
       writer.textHtml('ViktigaForhallandenVasentligaHandelser', 'period0', paragraphs(fb.vasentligaHandelser)),
@@ -213,18 +222,12 @@ export function generateK3IxbrlDocument(input: IxbrlArsredovisningInput): Genera
         warnings.push(`Förvaltningsberättelsen: "${item.heading}" har inget K3-begrepp (${item.concept}) och lämnas otaggad.`)
       }
     }
-    if (fb.kontrollbalansrakningUpprattad) {
+    // Under the same condition as the K3 PDF (k3-kontrollbalans.ts): not
+    // next to the matrix item that already tags the company's own text.
+    if (printsFixedKontrollbalansSentence(fb.kontrollbalansrakningUpprattad === true, k3.forvaltningsberattelse)) {
       parts.push(
         el('h4', {}, 'Kontrollbalansräkning'),
-        el(
-          'p',
-          {},
-          writer.textPlain(
-            'Kontrollbalansrakning',
-            'period0',
-            'Kontrollbalansräkning har upprättats under räkenskapsåret enligt ABL 25 kap.',
-          ),
-        ),
+        el('p', {}, writer.textPlain(KONTROLLBALANS_CONCEPT, 'period0', KONTROLLBALANS_FIXED_SENTENCE)),
       )
     }
     const flerars = renderFlerarsoversikt(writer, fb.flerarsoversikt, { tkr: fb.flerarsoversiktTkr })
@@ -277,6 +280,11 @@ export function generateK3IxbrlDocument(input: IxbrlArsredovisningInput): Genera
 
   // ====== Noter ======
   pages.push(...renderNotes(writer, registry, input, ctx, warnings))
+
+  // Whether the årsredovisning holds information left untagged
+  // (tagging-status.ts), read off the pages as rendered: the title page and
+  // the signatures are the form's own text, as in both K3 examples.
+  writer.hiddenBoolean('ArsredovisningEjTaggadInformation', 'period0', carriesUntaggedInformation(pages.slice(1)))
 
   // ====== Underskrifter ======
   pages.push(renderSignatures(writer, registry, input))
