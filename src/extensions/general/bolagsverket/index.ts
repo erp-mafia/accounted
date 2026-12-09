@@ -12,13 +12,17 @@ import {
   isBolagsverketEnvironment,
 } from './lib/client'
 import {
+  ACTIVE_SUBMISSION_STATUSES,
   applyHandelse,
   BolagsverketSubmissionError,
   checkArsredovisningFilable,
+  checkFilingPreflight,
+  ensureSubscription,
   handleWebhook,
   loadVersionSignatureEvidence,
   MAX_HANDLING_BYTES,
   getOrgnr,
+  settleStaleSending,
   submitArsredovisning,
   submitRevisionsberattelse,
   type SubmitResult,
@@ -372,7 +376,10 @@ function filingFailure(described: { code: string; reason?: string; status?: numb
  */
 const filingServices: BolagsverketFilingServices = {
   // The staging dry run: every local check the filing makes, in the route's
-  // order, and the environment it would go to. Nothing is sent.
+  // order, and the environment it would go to. Nothing is sent. The checks
+  // before filing run on the document as it would be sent, the årsstämma
+  // recorded since the lock included, so a stämma recorded wrong is refused
+  // here, not after Bolagsverket's token call at the approval.
   previewArsredovisningFiling: async (supabase, userId, companyId, input) => {
     const ctx: FilingContext = { supabase: supabase as FilingContext['supabase'], userId, companyId, log: servicesLog }
     try {
@@ -387,8 +394,9 @@ const filingServices: BolagsverketFilingServices = {
         fiscalPeriodId: input.fiscal_period_id,
         annualReportVersionId: input.annual_report_version_id,
       }
-      await checkArsredovisningFilable(ctx.supabase, params)
-      await loadVersionSignatureEvidence(ctx.supabase, params)
+      const { versionRow } = await checkArsredovisningFilable(ctx.supabase, params)
+      const signatures = await loadVersionSignatureEvidence(ctx.supabase, params)
+      await checkFilingPreflight(ctx.supabase, params, versionRow, signatures)
       return { ok: true, data: { environment } }
     } catch (err) {
       return filingFailure(describeError(err))
@@ -481,6 +489,9 @@ export const bolagsverketExtension: Extension = {
       handler: async (request, ctx) => {
         const url = new URL(request.url)
         const fiscalPeriodId = url.searchParams.get('fiscal_period_id')
+        // A sending whose request was cut off reads as unknown, never as a
+        // filing still on its way.
+        await settleStaleSending(ctx.supabase, ctx.companyId, ctx.log)
         let query = ctx.supabase
           .from('arsredovisning_submissions')
           .select(
@@ -613,7 +624,12 @@ export const bolagsverketExtension: Extension = {
     },
     {
       // Polling fallback: fetch händelser kept by Bolagsverket (~1 year) in
-      // case webhook deliveries were missed (GUIDE §5.4.4).
+      // case webhook deliveries were missed (GUIDE §5.4.4). Bolagsverket keeps
+      // only the händelser a subscription asked for, so while a filing of the
+      // company's is still open with it, a company without one (its creation
+      // after the upload failed) gets it here first, through the path the
+      // upload uses, and one that has run out is renewed. With nothing open,
+      // Bolagsverket is asked for no subscription.
       method: 'POST',
       path: '/poll-events',
       handler: async (request, ctx) => {
@@ -626,29 +642,80 @@ export const bolagsverketExtension: Extension = {
           parsed = {}
         }
         try {
+          await settleStaleSending(ctx.supabase, ctx.companyId, ctx.log)
           const client = await clientFor(ctx)
           const orgnr = await getOrgnr(ctx.supabase, ctx.companyId)
           const { data: sub } = await ctx.supabase
             .from('bolagsverket_subscriptions')
-            .select('url')
+            .select('url, expires_at')
             .eq('company_id', ctx.companyId)
             .eq('orgnr', orgnr)
             .eq('environment', client.environment)
             .maybeSingle()
-          if (!sub) {
-            return errorResponseFromCode('BOLAGSVERKET_NO_SUBSCRIPTION', ctx.log, {
-              requestId: ctx.requestId,
-            })
+          // Bolagsverket drops a subscription after six months: while a filing
+          // is open, one that has run out is renewed like a missing one.
+          const subscription = sub as { url: string; expires_at: string | null } | null
+          let subscriptionUrl =
+            subscription && !(subscription.expires_at && Date.parse(subscription.expires_at) <= Date.now())
+              ? subscription.url
+              : null
+          if (!subscriptionUrl) {
+            const { data: openRows, error: openError } = await ctx.supabase
+              .from('arsredovisning_submissions')
+              .select('id')
+              .eq('company_id', ctx.companyId)
+              .eq('environment', client.environment)
+              .in('status', [...ACTIVE_SUBMISSION_STATUSES])
+              .limit(1)
+            if (openError) {
+              ctx.log.warn('could not tell whether a filing is open with Bolagsverket: asking for no subscription', {
+                companyId: ctx.companyId,
+                dbError: openError.message,
+              })
+            }
+            const open = !openError && ((openRows as Array<{ id: string }> | null) ?? []).length > 0
+            // Nothing open and nothing subscribed: nothing for Bolagsverket to report.
+            if (!open && !subscription) return NextResponse.json({ data: { applied: 0 } })
+            if (open) {
+              const appUrl = appUrlOrNull()
+              if (appUrl) {
+                try {
+                  subscriptionUrl = (
+                    await ensureSubscription({ supabase: ctx.supabase, client, appUrl, log: ctx.log }, ctx.companyId, ctx.userId, orgnr)
+                  ).url
+                } catch (err) {
+                  // A run-out subscription that could not be renewed is
+                  // polled as it stands, as before; a missing one leaves
+                  // nothing to poll with.
+                  if (!subscription) throw err
+                  ctx.log.warn('could not renew the Bolagsverket subscription: polling with the stored one', {
+                    companyId: ctx.companyId,
+                    error: err instanceof Error ? err.message : String(err),
+                  })
+                }
+              } else if (!subscription) {
+                return errorResponseFromCode('BOLAGSVERKET_CONFIG_MISSING', ctx.log, {
+                  requestId: ctx.requestId,
+                  reason: 'NEXT_PUBLIC_APP_URL is missing or not an absolute URL',
+                  details: { missing: 'NEXT_PUBLIC_APP_URL' },
+                })
+              }
+            }
+            subscriptionUrl ??= subscription?.url ?? null
+            if (!subscriptionUrl) return NextResponse.json({ data: { applied: 0 } })
           }
           const svar = await client.hamtaHandelser({
-            url: (sub as { url: string }).url,
+            url: subscriptionUrl,
             orgnr: [orgnr],
             ...(parsed.fromtidpunkt ? { fromtidpunkt: parsed.fromtidpunkt } : {}),
           })
-          for (const message of svar.meddelanden) {
-            await applyHandelse(ctx.supabase, message, [ctx.companyId], ctx.log)
+          // In the order Bolagsverket numbered them (nr, per company), so a
+          // registrerad listed before its inkommen still lands last.
+          const meddelanden = [...svar.meddelanden].sort((a, b) => a.nr - b.nr)
+          for (const message of meddelanden) {
+            await applyHandelse(ctx.supabase, message, [ctx.companyId], ctx.log, [client.environment])
           }
-          return NextResponse.json({ data: { applied: svar.meddelanden.length } })
+          return NextResponse.json({ data: { applied: meddelanden.length } })
         } catch (err) {
           return apiErrorResponse(err, ctx)
         }

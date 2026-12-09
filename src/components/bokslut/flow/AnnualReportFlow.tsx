@@ -47,7 +47,8 @@ import {
 } from '@/lib/bokslut/arsredovisning/registered-office-fill'
 import type { StepApprovalView } from '@/lib/bokslut/arsredovisning/step-approvals'
 import type { ArsredovisningData } from '@/lib/bokslut/arsredovisning/types'
-import { isAgmRecorded } from '@/lib/bokslut/arsredovisning/workflow-steps'
+import { isAgmHeld } from '@/lib/bokslut/arsredovisning/agm-date-checks'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import {
   AnnualReportFlowContext,
@@ -367,7 +368,12 @@ function AnnualReportFlowYear({ periodId }: { periodId: string }) {
       locked: Boolean(lockingVersion),
       signatures,
       filing,
-      agmRecorded: isAgmRecorded(ready.report.forvaltningsberattelse),
+      // Held, as step 9 counts it: a saved date the filing would refuse is not.
+      agmRecorded: isAgmHeld(ready.report.forvaltningsberattelse, {
+        periodEnd: ready.report.fiscal_period.period_end,
+        signedAt: ready.report.signatures.map((signature) => signature.signed_at),
+        today: todayIsoStockholm(),
+      }),
     })
   }, [ready, fingerprints, lockingVersion])
 

@@ -65,10 +65,10 @@ import { useViewerLock } from '@/components/ui/viewer-lock'
 import { StepSectionHeader, annualReportStepAnchor } from '@/components/bokslut/StepSectionHeader'
 import {
   deriveAnnualReportWorkflow,
-  isAgmRecorded,
   type AnnualReportStep,
   type AnnualReportStepKey,
 } from '@/lib/bokslut/arsredovisning/workflow-steps'
+import { agmDateIssues, agmDateIssueText, isAgmHeld } from '@/lib/bokslut/arsredovisning/agm-date-checks'
 import { useFiscalPeriods } from '@/lib/reference-data/hooks'
 import type { ArsredovisningData } from '@/lib/bokslut/arsredovisning/types'
 import type { SignatureRequest } from '@/lib/bokslut/arsredovisning/signature-service'
@@ -964,6 +964,15 @@ export default function ArsredovisningPage() {
   const filingPdfUrl = filingVersion ? `${pdfUrl}?version=${filingVersion.id}` : null
   const agmDeadline = deadlineAfterYearEnd(data.fiscal_period.period_end, ANNUAL_MEETING_MONTHS)
   const bolagsverketDeadline = deadlineAfterYearEnd(data.fiscal_period.period_end, BOLAGSVERKET_FILING_MONTHS)
+  // The stämma date's own checks, the ones the filing runs (agm-date-checks.ts):
+  // shown next to the date as it is typed, and a saved date one of them stops
+  // does not count as a recorded stämma.
+  const agmFacts = {
+    periodEnd: data.fiscal_period.period_end,
+    signedAt: data.signatures.map((signature) => signature.signed_at),
+    today: todayIsoStockholm(),
+  }
+  const agmDateInputIssues = agmDateIssues({ ...agmFacts, agmDate })
   const blockingCount = complianceSummary
     ? complianceSummary.issues.filter((issue) => issue.severity === 'error').length
     : null
@@ -1031,11 +1040,14 @@ export default function ArsredovisningPage() {
           unsavedAgm: hasUnsavedAgm,
           signers: signatures,
           versions,
-          agmRecorded: isAgmRecorded({
-            agm_date: savedAgmDate,
-            agm_disposition_outcome: savedAgmDispositionOutcome,
-            agm_disposition_decision: savedAgmDispositionDecision,
-          }),
+          agmRecorded: isAgmHeld(
+            {
+              agm_date: savedAgmDate,
+              agm_disposition_outcome: savedAgmDispositionOutcome,
+              agm_disposition_decision: savedAgmDispositionDecision,
+            },
+            agmFacts,
+          ),
         })
       : null
   const primaryAction = workflow?.next?.action ?? null
@@ -1919,6 +1931,9 @@ export default function ArsredovisningPage() {
               Datum då årsstämman fastställde årsredovisningen: fyller i datumraden på
               fastställelseintyget i PDF:en (krävs för inlämning till Bolagsverket).
             </p>
+            {agmDateInputIssues.map((issue) => (
+              <AttnLine key={issue.code}>{agmDateIssueText(issue)}</AttnLine>
+            ))}
           </div>
           <div className="space-y-2">
             <Label htmlFor="ar-agm-outcome">Årsstämmans beslut om resultatdisposition</Label>
@@ -1975,7 +1990,9 @@ export default function ArsredovisningPage() {
               <li>{tSteps('filing_paper_step_sign')}</li>
               <li>{tSteps('filing_paper_step_agm', { date: agmDeadline })}</li>
               <li>{tSteps('filing_paper_step_certify')}</li>
-              <li>{tSteps('filing_paper_step_send', { date: bolagsverketDeadline })}</li>
+              <li>
+                {tSteps('filing_paper_step_send')} {tSteps('filing_due_after_meeting', { date: bolagsverketDeadline })}
+              </li>
             </ol>
             <p className="text-xs text-muted-foreground">{tSteps('filing_pdf_not_digital')}</p>
           </div>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { runPreflightChecks } from '../validate/rules'
+import { preflightRefusalCode, runPreflightChecks } from '../validate/rules'
 import { makeInput } from './fixtures'
 import type { IxbrlArsredovisningInput } from '../types'
 
@@ -193,5 +193,49 @@ describe('runPreflightChecks', () => {
     const result = runPreflightChecks(input, TODAY)
     expect(result.warnings.some((issue) => issue.message.includes('9999'))).toBe(true)
     expect(result.ok).toBe(true)
+  })
+})
+
+describe('preflightRefusalCode', () => {
+  const refusal = (input: IxbrlArsredovisningInput) => preflightRefusalCode(runPreflightChecks(input, TODAY).issues)
+
+  it("names the årsstämma's record when it alone fails: a date missing, in the future or before the signatures, or no decision", () => {
+    const noDate = makeInput()
+    noDate.faststallelseintyg.arsstammaDatum = null
+    expect(refusal(noDate)).toBe('BOLAGSVERKET_AGM_NOT_RECORDED')
+
+    const future = makeInput()
+    future.faststallelseintyg.arsstammaDatum = '2026-09-01'
+    expect(refusal(future)).toBe('BOLAGSVERKET_AGM_NOT_RECORDED')
+
+    const beforeSigning = makeInput()
+    beforeSigning.faststallelseintyg.arsstammaDatum = '2026-02-20'
+    beforeSigning.underskrifter.signers[1].signedDate = '2026-02-21'
+    expect(refusal(beforeSigning)).toBe('BOLAGSVERKET_AGM_NOT_RECORDED')
+
+    const noDecision = makeInput()
+    noDecision.faststallelseintyg.resultatdispositionOutcome = null
+    expect(refusal(noDecision)).toBe('BOLAGSVERKET_AGM_NOT_RECORDED')
+  })
+
+  it('names the document when anything else fails, beside the stämma or alone', () => {
+    const both = makeInput()
+    both.faststallelseintyg.arsstammaDatum = '2026-09-01'
+    both.forvaltningsberattelse.allmantOmVerksamheten = ''
+    expect(refusal(both)).toBe('BOLAGSVERKET_PREFLIGHT_FAILED')
+
+    const documentOnly = makeInput()
+    documentOnly.company.name = '  '
+    expect(refusal(documentOnly)).toBe('BOLAGSVERKET_PREFLIGHT_FAILED')
+  })
+
+  it('reads errors only: a warning never makes a refusal the stämma one', () => {
+    expect(
+      preflightRefusalCode([
+        { code: '1178', severity: 'error' },
+        { code: 'ACC-WARN', severity: 'warn' },
+      ]),
+    ).toBe('BOLAGSVERKET_AGM_NOT_RECORDED')
+    expect(preflightRefusalCode([{ code: '1165', severity: 'warn' }])).toBe('BOLAGSVERKET_PREFLIGHT_FAILED')
   })
 })

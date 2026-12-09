@@ -9,13 +9,16 @@ vi.mock('../lib/submission-service', async (importOriginal) => {
     submitArsredovisning: vi.fn(),
     checkArsredovisningFilable: vi.fn(),
     loadVersionSignatureEvidence: vi.fn(),
+    checkFilingPreflight: vi.fn(),
   }
 })
 
 import { bolagsverketExtension } from '../index'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 import {
   BolagsverketSubmissionError,
   checkArsredovisningFilable,
+  checkFilingPreflight,
   loadVersionSignatureEvidence,
   submitArsredovisning,
 } from '../lib/submission-service'
@@ -40,6 +43,9 @@ function client(role: string | null = 'owner', environment = 'test') {
   }).supabase
 }
 
+const VERSION_ROW = { id: VERSION, status: 'signed', version_number: 2 } as never
+const SIGNATURES = [{ id: 'slot-1' }] as never
+
 const ORIGINAL = {
   app: process.env.NEXT_PUBLIC_APP_URL,
   enabled: process.env.BOLAGSVERKET_FILING_ENABLED,
@@ -51,8 +57,9 @@ beforeEach(() => {
   process.env.NEXT_PUBLIC_APP_URL = 'http://localhost:3000'
   process.env.BOLAGSVERKET_FILING_ENABLED = 'true'
   delete process.env.BOLAGSVERKET_ENV
-  vi.mocked(checkArsredovisningFilable).mockResolvedValue({ orgnr: '5560000000', versionRow: {} as never })
-  vi.mocked(loadVersionSignatureEvidence).mockResolvedValue([])
+  vi.mocked(checkArsredovisningFilable).mockResolvedValue({ orgnr: '5560000000', versionRow: VERSION_ROW })
+  vi.mocked(loadVersionSignatureEvidence).mockResolvedValue(SIGNATURES)
+  vi.mocked(checkFilingPreflight).mockResolvedValue(undefined)
 })
 
 afterEach(() => {
@@ -100,6 +107,28 @@ describe('bolagsverket services: the MCP door reaches the route\'s own filing pa
     const params = { companyId: 'company-1', fiscalPeriodId: PERIOD, annualReportVersionId: VERSION }
     expect(checkArsredovisningFilable).toHaveBeenCalledWith(expect.anything(), params)
     expect(loadVersionSignatureEvidence).toHaveBeenCalledWith(expect.anything(), params)
+    // The checks before filing, on the document as it would be sent.
+    expect(checkFilingPreflight).toHaveBeenCalledWith(expect.anything(), params, VERSION_ROW, SIGNATURES)
+    expect(submitArsredovisning).not.toHaveBeenCalled()
+  })
+
+  it('preview: a stämma recorded wrong is refused at staging, worded by its cause, never as a new lock', async () => {
+    const issues = [{ code: '1178', severity: 'error', message: 'Datum för årsstämman får inte vara senare än dagens datum.' }]
+    vi.mocked(checkFilingPreflight).mockRejectedValue(
+      new BolagsverketSubmissionError('BOLAGSVERKET_AGM_NOT_RECORDED', 'agm', { issues }),
+    )
+    const result = await services.previewArsredovisningFiling(client(), 'user-1', 'company-1', {
+      fiscal_period_id: PERIOD,
+      annual_report_version_id: VERSION,
+    })
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'BOLAGSVERKET_AGM_NOT_RECORDED',
+      http_status: 409,
+      error: getErrorEntry('BOLAGSVERKET_AGM_NOT_RECORDED')!.message_sv,
+      details: { issues },
+    })
+    expect((result as { error: string }).error).not.toMatch(/lås en ny version|skriv under/i)
     expect(submitArsredovisning).not.toHaveBeenCalled()
   })
 

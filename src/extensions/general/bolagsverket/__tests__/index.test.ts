@@ -9,11 +9,23 @@ vi.mock('../lib/submission-service', async (importOriginal) => {
     ...actual,
     submitArsredovisning: vi.fn(),
     submitRevisionsberattelse: vi.fn(),
+    ensureSubscription: vi.fn(),
+    applyHandelse: vi.fn(),
+    settleStaleSending: vi.fn(async () => 0),
   }
 })
 
 import { bolagsverketExtension } from '../index'
-import { BolagsverketSubmissionError, submitArsredovisning, submitRevisionsberattelse } from '../lib/submission-service'
+import {
+  applyHandelse,
+  BolagsverketSubmissionError,
+  ensureSubscription,
+  settleStaleSending,
+  submitArsredovisning,
+  submitRevisionsberattelse,
+} from '../lib/submission-service'
+import { BolagsverketClient } from '../lib/client'
+import type { HandelseMeddelande } from '../types'
 
 function route(method: string, path: string) {
   const found = bolagsverketExtension.apiRoutes?.find(
@@ -378,5 +390,175 @@ describe('the reads that name the company to Bolagsverket, for a company without
     expect(status).toBe(400)
     expect(body.error.code).toBe('SKV_ORG_NUMBER_MISSING')
     expect(body.error.message).toBe(getErrorEntry('SKV_ORG_NUMBER_MISSING')!.message_sv)
+  })
+})
+
+describe('POST /poll-events: the status refresh follows the filing even when the subscription failed', () => {
+  const HOOK = 'http://localhost:3000/api/extensions/ext/bolagsverket/webhook'
+  const handelse = {
+    typ: 'AR-v2',
+    id: '5560001111',
+    nr: 4,
+    tid: '2027-05-21T10:00:00.000+02:00',
+    data: { version: '2.0', handlingsinfo: [{ handling: 'arsredovisning', idnummer: '49679' }], status: 'arsred_inkommen' },
+  } as HandelseMeddelande
+
+  /** `open`: a filing of the company's is still open with Bolagsverket (sending, unknown, uploaded, inkommen, ...). */
+  function company(subscription: { url: string; expires_at: string | null } | null, open = true) {
+    return createTableMockSupabase({
+      company_members: { data: { role: 'owner' }, error: null },
+      extension_data: { data: { value: { environment: 'test' } }, error: null },
+      company_settings: { data: { org_number: '556000-1111' }, error: null },
+      companies: { data: { org_number: '556000-1111' }, error: null },
+      bolagsverket_subscriptions: { data: subscription, error: null },
+      arsredovisning_submissions: { data: open ? [{ id: 'sub-1' }] : [], error: null },
+    })
+  }
+
+  function pollReturns(meddelanden: HandelseMeddelande[]) {
+    return vi.spyOn(BolagsverketClient.prototype, 'hamtaHandelser').mockResolvedValue({ meddelanden } as never)
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('creates the subscription first through the upload\'s path, then polls with it and applies what it finds', async () => {
+    vi.mocked(ensureSubscription).mockResolvedValue({ url: HOOK })
+    const poll = pollReturns([handelse])
+    const { supabase } = company(null)
+    const ctx = makeCtx(supabase)
+
+    const res = await route('POST', '/poll-events').handler(makePost('/poll-events', {}), ctx)
+    const { status, body } = await parseJsonResponse<{ data: { applied: number } }>(res as Response)
+
+    expect(status).toBe(200)
+    expect(body.data.applied).toBe(1)
+    expect(settleStaleSending).toHaveBeenCalledWith(supabase, 'company-1', ctx.log)
+    expect(ensureSubscription).toHaveBeenCalledWith(
+      { supabase, client: expect.any(BolagsverketClient), appUrl: 'http://localhost:3000', log: ctx.log },
+      'company-1',
+      'user-1',
+      '5560001111',
+    )
+    expect(poll).toHaveBeenCalledWith({ url: HOOK, orgnr: ['5560001111'] })
+    expect(applyHandelse).toHaveBeenCalledWith(supabase, handelse, ['company-1'], ctx.log, ['test'])
+  })
+
+  it('renews a subscription that has run out, like a missing one', async () => {
+    vi.mocked(ensureSubscription).mockResolvedValue({ url: HOOK })
+    pollReturns([])
+    const { supabase } = company({ url: 'https://old.example/hook', expires_at: '2020-01-01T00:00:00.000Z' })
+
+    const res = await route('POST', '/poll-events').handler(makePost('/poll-events', {}), makeCtx(supabase))
+
+    expect((res as Response).status).toBe(200)
+    expect(ensureSubscription).toHaveBeenCalledTimes(1)
+  })
+
+  it('polls with a live subscription as it stands, creating nothing', async () => {
+    const poll = pollReturns([])
+    const { supabase } = company({ url: 'https://live.example/hook', expires_at: '2999-01-01T00:00:00.000Z' })
+
+    const res = await route('POST', '/poll-events').handler(
+      makePost('/poll-events', { fromtidpunkt: '2027-05-01T00:00:00' }),
+      makeCtx(supabase),
+    )
+
+    expect((res as Response).status).toBe(200)
+    expect(ensureSubscription).not.toHaveBeenCalled()
+    expect(poll).toHaveBeenCalledWith({ url: 'https://live.example/hook', orgnr: ['5560001111'], fromtidpunkt: '2027-05-01T00:00:00' })
+  })
+
+  it('answers BOLAGSVERKET_CONFIG_MISSING, not a missing subscription, when the install has no URL to register', async () => {
+    delete process.env.NEXT_PUBLIC_APP_URL
+    const poll = pollReturns([])
+    const { supabase } = company(null)
+
+    const res = await route('POST', '/poll-events').handler(makePost('/poll-events', {}), makeCtx(supabase))
+    const { status, body } = await parseJsonResponse<ErrorEnvelope>(res as Response)
+
+    expect(status).toBe(503)
+    expect(body.error.code).toBe('BOLAGSVERKET_CONFIG_MISSING')
+    expect(ensureSubscription).not.toHaveBeenCalled()
+    expect(poll).not.toHaveBeenCalled()
+  })
+
+  it('asks Bolagsverket for no subscription when no filing of the company is open, and fetches nothing without one', async () => {
+    const poll = pollReturns([handelse])
+    const { supabase } = company(null, false)
+
+    const res = await route('POST', '/poll-events').handler(makePost('/poll-events', {}), makeCtx(supabase))
+    const { status, body } = await parseJsonResponse<{ data: { applied: number } }>(res as Response)
+
+    expect(status).toBe(200)
+    expect(body.data.applied).toBe(0)
+    expect(ensureSubscription).not.toHaveBeenCalled()
+    expect(poll).not.toHaveBeenCalled()
+  })
+
+  it('polls with a run-out subscription as it stands, renewing nothing, when no filing is open', async () => {
+    const poll = pollReturns([])
+    const { supabase } = company({ url: 'https://old.example/hook', expires_at: '2020-01-01T00:00:00.000Z' }, false)
+
+    const res = await route('POST', '/poll-events').handler(makePost('/poll-events', {}), makeCtx(supabase))
+
+    expect((res as Response).status).toBe(200)
+    expect(ensureSubscription).not.toHaveBeenCalled()
+    expect(poll).toHaveBeenCalledWith({ url: 'https://old.example/hook', orgnr: ['5560001111'] })
+  })
+
+  it('polls with a run-out subscription as it stands when Bolagsverket refuses to renew it', async () => {
+    vi.mocked(ensureSubscription).mockRejectedValue(new Error('subscription refused'))
+    const poll = pollReturns([])
+    const { supabase } = company({ url: 'https://old.example/hook', expires_at: '2020-01-01T00:00:00.000Z' })
+    const ctx = makeCtx(supabase)
+
+    const res = await route('POST', '/poll-events').handler(makePost('/poll-events', {}), ctx)
+
+    expect((res as Response).status).toBe(200)
+    expect(poll).toHaveBeenCalledWith({ url: 'https://old.example/hook', orgnr: ['5560001111'] })
+    expect(ctx.log.warn).toHaveBeenCalledWith(expect.stringMatching(/could not renew/), expect.objectContaining({ error: 'subscription refused' }))
+  })
+
+  it('applies the händelser in the order Bolagsverket numbered them', async () => {
+    const registrerad = { ...handelse, nr: 5, data: { ...handelse.data, status: 'arsred_registrerad' } } as HandelseMeddelande
+    pollReturns([registrerad, handelse])
+    const { supabase } = company({ url: 'https://live.example/hook', expires_at: '2999-01-01T00:00:00.000Z' })
+
+    const res = await route('POST', '/poll-events').handler(makePost('/poll-events', {}), makeCtx(supabase))
+
+    expect((res as Response).status).toBe(200)
+    expect(vi.mocked(applyHandelse).mock.calls.map((call) => (call[1] as HandelseMeddelande).nr)).toEqual([4, 5])
+  })
+
+  it("answers Bolagsverket's refusal of the subscription as the route's error", async () => {
+    vi.mocked(ensureSubscription).mockRejectedValue(new Error('subscription refused'))
+    const poll = pollReturns([])
+    const { supabase } = company(null)
+
+    const res = await route('POST', '/poll-events').handler(makePost('/poll-events', {}), makeCtx(supabase))
+
+    expect((res as Response).status).toBeGreaterThanOrEqual(500)
+    expect(poll).not.toHaveBeenCalled()
+  })
+})
+
+describe('GET /submissions', () => {
+  it('settles a sending whose request was cut off before it lists the attempts', async () => {
+    const { supabase } = createTableMockSupabase({
+      arsredovisning_submissions: { data: [{ id: 'sub-1', status: 'unknown' }], error: null },
+    })
+    const ctx = makeCtx(supabase)
+
+    const res = await route('GET', '/submissions').handler(
+      new Request('http://localhost/api/extensions/ext/bolagsverket/submissions?fiscal_period_id=period-1'),
+      ctx,
+    )
+    const { status, body } = await parseJsonResponse<{ data: Array<{ id: string }> }>(res as Response)
+
+    expect(status).toBe(200)
+    expect(body.data).toEqual([{ id: 'sub-1', status: 'unknown' }])
+    expect(settleStaleSending).toHaveBeenCalledWith(supabase, 'company-1', ctx.log)
   })
 })

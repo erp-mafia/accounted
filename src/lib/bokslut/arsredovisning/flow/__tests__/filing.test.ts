@@ -121,6 +121,20 @@ describe('bolagsverketProgress', () => {
     expect(bolagsverketProgress(filed, [submission({ status: 'avslutad' })])).toMatchObject({ reached: 0, attention: 'avslutad' })
     expect(bolagsverketProgress(filed, [submission({ status: 'error' })])).toMatchObject({ reached: 0, attention: 'error' })
   })
+
+  it("flags a version Bolagsverket's kontroll stopped with errors, but not one with warnings only", () => {
+    const stopped = submission({
+      status: 'kontrollerad',
+      uploaded_at: null,
+      kontrollera_utfall: [{ typ: 'warn' }, { typ: 'ERROR' }],
+    })
+    expect(bolagsverketProgress(signed, [stopped])).toMatchObject({ reached: 0, attention: 'kontrollera_stopped' })
+    const warned = submission({ status: 'kontrollerad', uploaded_at: null, kontrollera_utfall: [{ typ: 'warn' }] })
+    expect(bolagsverketProgress(signed, [warned])).toMatchObject({ reached: 0, attention: null })
+    expect(bolagsverketProgress(signed, [submission({ status: 'kontrollerad', uploaded_at: null })]).attention).toBeNull()
+    // A new version starts clean: the stop belongs to the version it checked.
+    expect(bolagsverketProgress({ id: 'v3', status: 'signed' }, [stopped])).toMatchObject({ reached: 0, attention: null })
+  })
 })
 
 describe('filingHubProgress', () => {

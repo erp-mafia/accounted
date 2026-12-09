@@ -47,6 +47,8 @@ import {
   type BolagsverketFilingServices,
   type FilingKontrollUtfall,
 } from './bolagsverket-filing-types'
+import { preflightRefusalCode, type PreflightIssue } from '@/lib/bokslut/ixbrl/validate/rules'
+import { kontrolleraStopsFiling } from './bolagsverket-submissions'
 import { listAnnualReportVersions } from './version-service'
 import { isAuditorRole } from './workflow-schemas'
 
@@ -346,10 +348,17 @@ export async function fileArsredovisningWithBolagsverket(
           details: { avtalstext: result.avtalstext, avtalstext_andrad: result.avtalstextAndrad },
         }
       case 'preflight_failed':
-        return { ok: false, code: 'BOLAGSVERKET_PREFLIGHT_FAILED', details: { issues: maskPersonnummerDeep(result.issues) } }
+        // The preview refuses these before Bolagsverket is called; this is a
+        // stämma changed between the preview and the token. Worded by cause:
+        // the årsstämma's record, or the document.
+        return {
+          ok: false,
+          code: preflightRefusalCode(result.issues as PreflightIssue[]),
+          details: { issues: maskPersonnummerDeep(result.issues) },
+        }
       case 'kontrollera_stopped': {
         const utfall = maskPersonnummerDeep(slimUtfall(result.utfall))
-        if (result.utfall.some((item) => item.typ?.toLowerCase() === 'error')) {
+        if (kontrolleraStopsFiling(result.utfall)) {
           return { ok: false, code: 'BOLAGSVERKET_KONTROLLERA_STOPPED', details: { submission_id: result.submissionId, utfall } }
         }
         // Warnings only: the approver reads them and may file anyway.

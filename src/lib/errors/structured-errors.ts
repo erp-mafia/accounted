@@ -11641,12 +11641,6 @@ const BOLAGSVERKET: Record<string, StructuredErrorEntry> = {
     message_en:
       'Server configuration required by the Bolagsverket integration is missing (see details).',
   },
-  BOLAGSVERKET_NO_SUBSCRIPTION: {
-    httpStatus: 404,
-    message_sv: 'Ingen händelseprenumeration finns för företaget ännu.',
-    message_en:
-      'No Bolagsverket event subscription exists for this company yet. One is created on the first submission.',
-  },
   BOLAGSVERKET_NOT_RELEASED: {
     httpStatus: 503,
     message_sv:
@@ -11665,6 +11659,16 @@ const BOLAGSVERKET: Record<string, StructuredErrorEntry> = {
     httpStatus: 409,
     message_sv: 'Årsredovisningsversionen måste vara låst och undertecknad före inlämning.',
     message_en: 'The annual report version must be finalized and signed before submission.',
+    retryable: false,
+  },
+  // A version replaced by a later lock: only the year's newest locked version
+  // (lockingVersion) is filed. Older data can still hold two live versions.
+  BOLAGSVERKET_VERSION_NOT_NEWEST: {
+    httpStatus: 409,
+    message_sv:
+      'En senare version av årsredovisningen är låst. Bara den senaste låsta versionen kan lämnas in, och först när den är undertecknad.',
+    message_en:
+      'A later version of the årsredovisning is locked (details.newest_version_number). Only the newest locked version can be filed, once it is signed.',
     retryable: false,
   },
   BOLAGSVERKET_DIGITAL_INELIGIBLE: {
@@ -11776,6 +11780,21 @@ const BOLAGSVERKET: Record<string, StructuredErrorEntry> = {
       'Årsredovisningen klarar inte kontrollen före inlämning. Rätta felen, lås en ny version och skriv under den igen.',
     message_en:
       'The årsredovisning fails the checks run before filing (details.issues). Correct them, lock a new version and have it signed again.',
+    retryable: false,
+  },
+  // The checks before filing fail only on the årsstämma's record (its date
+  // or its decision on the result, saved after the board signed): recording
+  // the stämma puts it right, the signed version stays as it is.
+  BOLAGSVERKET_AGM_NOT_RECORDED: {
+    httpStatus: 409,
+    message_sv:
+      'Årsstämman är inte rätt registrerad: datumet eller beslutet om resultatdisposition saknas eller stämmer inte. Registrera årsstämman rätt under Lämna in på årsredovisningssidan och lämna sedan in igen.',
+    message_en:
+      "The årsstämma is not recorded correctly (details.issues): its date or its decision on the result is missing or wrong. Record the årsstämma correctly under Lämna in on the årsredovisning page, then file again. The signed version stays as it is.",
+    remediation: {
+      description:
+        'Show details.issues. A person records the årsstämma (its date and its decision on the result) in Accounted; the same signed version is then filed.',
+    },
     retryable: false,
   },
   ARSREDOVISNING_FILING_NO_CERTIFICATE_SIGNER: {

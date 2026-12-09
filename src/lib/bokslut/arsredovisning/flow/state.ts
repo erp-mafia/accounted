@@ -139,11 +139,13 @@ export function flowStepFingerprints(input: FlowContentInput): Record<Approvable
 /**
  * The version that froze the content: out for signature, signed, filed or
  * registered. While one stands, the content steps show it and are not
- * approved again; a change then means a new version.
+ * approved again; a change then means a new version. It is also the only
+ * version a filing may send: the bolagsverket extension refuses any other
+ * (checkArsredovisningFilable), and the one-page view offers only it.
  */
-export function lockingVersion(
-  versions: readonly AnnualReportVersionSummary[],
-): AnnualReportVersionSummary | null {
+export function lockingVersion<V extends Pick<AnnualReportVersionSummary, 'status' | 'version_number'>>(
+  versions: readonly V[],
+): V | null {
   const locked = versions.filter((version) =>
     version.status === 'ready_for_signature' ||
     version.status === 'signed' ||
