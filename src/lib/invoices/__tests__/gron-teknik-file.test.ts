@@ -209,7 +209,7 @@ describe('buildGronTeknikFile', () => {
 
   it('names the invoice in the warnings it carries over', () => {
     const late = gronInvoice({ paid_at: '2025-06-01T09:00:00Z' })
-    const result = buildGronTeknikFile({ name: 'GT', utforare: UTFORARE, invoices: [late], today: '2026-02-02' })
+    const result = buildGronTeknikFile({ name: 'GT', utforare: UTFORARE, invoices: [late], today: '2026-02-03' })
     expect(result.warnings).toEqual([expect.stringMatching(/^Faktura 123456: Betalningen \(2025-06-01\) har passerat/)])
   })
 })

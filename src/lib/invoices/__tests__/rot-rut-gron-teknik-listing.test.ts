@@ -209,11 +209,15 @@ describe('listGronTeknikCandidates: the request window', () => {
     const lastYear = row('inv-2025', [item()], { paid_at: '2025-12-20T10:00:00Z' })
     const thisYear = row('inv-2026', [item()], { paid_at: '2026-01-10T10:00:00Z' })
     const inJanuary = await listGronTeknikCandidates(mockedSupabase([late, lastYear, thisYear]), 'company-1', '2026-01-31')
-    const inFebruary = await listGronTeknikCandidates(mockedSupabase([late, lastYear, thisYear]), 'company-1', '2026-02-01')
-    expect(inJanuary.ok && inFebruary.ok).toBe(true)
-    if (!inJanuary.ok || !inFebruary.ok) return
+    // 31 January 2026 was a Saturday, so 2025 payments were on time through
+    // Monday 2 February (lag 1930:173 2 §).
+    const onMonday = await listGronTeknikCandidates(mockedSupabase([late, lastYear, thisYear]), 'company-1', '2026-02-02')
+    const inFebruary = await listGronTeknikCandidates(mockedSupabase([late, lastYear, thisYear]), 'company-1', '2026-02-03')
+    expect(inJanuary.ok && onMonday.ok && inFebruary.ok).toBe(true)
+    if (!inJanuary.ok || !onMonday.ok || !inFebruary.ok) return
     const pastOn = (list: typeof inJanuary.eligible) => Object.fromEntries(list.map((e) => [e.invoice_id, e.past_deadline]))
     expect(pastOn(inJanuary.eligible)).toEqual({ 'inv-2024': true, 'inv-2025': false, 'inv-2026': false })
+    expect(pastOn(onMonday.eligible)).toEqual({ 'inv-2024': true, 'inv-2025': false, 'inv-2026': false })
     expect(pastOn(inFebruary.eligible)).toEqual({ 'inv-2024': true, 'inv-2025': true, 'inv-2026': false })
   })
 })

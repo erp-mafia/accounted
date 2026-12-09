@@ -1401,6 +1401,31 @@ export function getAgiPaymentDueDate(
 }
 
 /**
+ * The last day (YYYY-MM-DD) a begäran om utbetalning for ROT, RUT or grön
+ * teknik may reach Skatteverket for work the buyer paid in `paymentYear`: the
+ * rot_rut_begaran row's date, 31 January the year after ("senast den 31
+ * januari året efter det beskattningsår då arbetet betalades", lag 2009:194
+ * 8 §; lag 2020:1066 8 §), moved to the next banking day as the row is ("får
+ * åtgärden vidtas nästa vardag", lag 1930:173 2 §). Read from the config
+ * above, so the file warning and the deadline list never disagree: 31 January
+ * 2027 is a Sunday, so 2026 payments may be requested on Monday 1 February.
+ */
+export function getRotRutBegaranLastDay(paymentYear: number): string | null {
+  const config = TAX_DEADLINE_CONFIGS.find((c) => c.type === 'rot_rut_begaran')
+  if (!config) return null
+  // The generator reads only these fields.
+  const generatorSettings = {
+    rot_rut_enabled: true,
+    rot_rut_payment_years: [paymentYear],
+  } as CompanySettingsForDeadlines
+  const instance = config.generateDates(paymentYear + 1, generatorSettings)[0]
+  if (!instance) return null
+  // Local noon: the day never shifts whatever the process time zone is.
+  const due = getNextBankingDay(new Date(instance.year, instance.month, instance.day, 12))
+  return `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, '0')}-${String(due.getDate()).padStart(2, '0')}`
+}
+
+/**
  * Helper to get month label in Swedish
  */
 function getMonthLabel(month: number, year: number): string {

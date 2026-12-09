@@ -3,6 +3,8 @@ import type { Invoice, InvoiceItem } from '@/types'
 import { roundOre, truncateToWholeKronor } from '@/lib/money'
 import { decryptPersonnummer } from '@/lib/salary/personnummer'
 import { invoiceCustomerOutstanding } from '@/lib/bookkeeping/customer-share'
+import { isPastDue } from '@/lib/dates/iso'
+import { getRotRutBegaranLastDay } from '@/lib/tax/deadline-config'
 import {
   deductionSekConverter,
   laborCostShare,
@@ -572,13 +574,17 @@ export function evaluateInvoiceForFile(
 
 /**
  * The 31 January deadline: a begäran must reach Skatteverket no later than
- * 31 January the year AFTER the buyer paid. Returns true when `paidDate`'s
- * window has closed as of `today` (both YYYY-MM-DD).
+ * 31 January the year AFTER the buyer paid, or the next banking day when that
+ * is a weekend or holiday (getRotRutBegaranLastDay, the deadline row's own
+ * date). Returns true when `paidDate`'s window has closed as of `today` (both
+ * YYYY-MM-DD): the last day itself is still on time.
  */
 export function isPastRequestDeadline(paidDate: string, today: string): boolean {
-  const paidYear = Number(paidDate.slice(0, 4))
-  const deadline = `${paidYear + 1}-01-31`
-  return today > deadline
+  // A paid date that is not a date has no deadline to pass.
+  const year = paidDate.slice(0, 4)
+  if (!/^\d{4}$/.test(year)) return false
+  const lastDay = getRotRutBegaranLastDay(Number(year))
+  return lastDay !== null && isPastDue(lastDay, today)
 }
 
 export function buildRotRutFile(params: {

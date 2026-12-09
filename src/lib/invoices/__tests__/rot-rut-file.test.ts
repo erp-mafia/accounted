@@ -962,10 +962,25 @@ describe('deadline + helpers', () => {
     expect(result.warnings[0]).toContain('31 januari')
   })
 
+  it('isPastRequestDeadline answers false for a paid date that is not a date', () => {
+    expect(isPastRequestDeadline('', '2026-03-01')).toBe(false)
+    expect(isPastRequestDeadline('okänt', '2026-03-01')).toBe(false)
+  })
+
   it('isPastRequestDeadline boundary behavior', () => {
+    // 31 January 2026 was a Saturday: the last day was Monday 2 February.
     expect(isPastRequestDeadline('2025-06-01', '2026-01-31')).toBe(false)
-    expect(isPastRequestDeadline('2025-06-01', '2026-02-01')).toBe(true)
+    expect(isPastRequestDeadline('2025-06-01', '2026-02-02')).toBe(false)
+    expect(isPastRequestDeadline('2025-06-01', '2026-02-03')).toBe(true)
+    // 31 January 2025 was a Friday: no shift.
+    expect(isPastRequestDeadline('2024-06-01', '2025-01-31')).toBe(false)
+    expect(isPastRequestDeadline('2024-06-01', '2025-02-01')).toBe(true)
     expect(isPastRequestDeadline('2026-01-15', '2026-07-02')).toBe(false)
+    // 31 January 2027 is a Sunday: 2026 payments may still be requested on
+    // Monday 1 February (lag 1930:173 2 §), the deadline row's own date.
+    expect(isPastRequestDeadline('2026-12-30', '2027-01-31')).toBe(false)
+    expect(isPastRequestDeadline('2026-12-30', '2027-02-01')).toBe(false)
+    expect(isPastRequestDeadline('2026-12-30', '2027-02-02')).toBe(true)
   })
 
   it('normalizeBrfOrgNr handles 10/12 digits and rejects the rest', () => {
