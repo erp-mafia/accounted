@@ -1,5 +1,5 @@
 -- device_push_tokens: the push tokens of a person's own phones, so a filed
--- question reaches the phone app (src/lib/push).
+-- question reaches the phone app (src/lib/questions/push.ts).
 --
 --   token        the Expo push token the app was given, e.g. ExponentPushToken[...]:
 --                one row per token, whoever registered it last
@@ -12,7 +12,8 @@
 -- Person-level, not company-level: one phone hears about every company the
 -- person answers for. The server writes it (POST and DELETE
 -- /api/v1/me/devices, and the sender dropping a token the push service no
--- longer knows); a person reads and removes only their own rows.
+-- longer knows); a person reads (all but the token) and removes only their
+-- own rows.
 --
 -- No audit trigger: write_audit_log writes a company's behandlingshistorik,
 -- and a device token is no record of a company.
@@ -35,7 +36,7 @@ CREATE TABLE public.device_push_tokens (
 );
 
 COMMENT ON TABLE public.device_push_tokens IS
-  'Push tokens of a person''s own phones (Expo), one row per token. Written by the server (src/lib/push); a person reads and removes their own.';
+  'Push tokens of a person''s own phones (Expo), one row per token. Written by the server (src/lib/notifications/push-devices.ts); a person reads all but the token, and removes, their own.';
 COMMENT ON COLUMN public.device_push_tokens.api_key_id IS
   'The API key the app registered the token with, when it did: deleting the key removes the token, and a token whose key is revoked is not pushed to.';
 
@@ -54,7 +55,12 @@ CREATE POLICY "delete own device_push_tokens"
   TO authenticated
   USING (user_id = (SELECT auth.uid()));
 
-GRANT SELECT, DELETE ON TABLE public.device_push_tokens TO authenticated;
+-- The token itself is withheld from a person's session: whoever holds a
+-- token can address that phone through the push service, and the app knows
+-- its own token anyway.
+GRANT SELECT (id, user_id, platform, app_version, api_key_id, created_at, updated_at)
+  ON public.device_push_tokens TO authenticated;
+GRANT DELETE ON TABLE public.device_push_tokens TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.device_push_tokens TO service_role;
 -- no-grant: anon on public.device_push_tokens (a person's own devices: signed-in only)
 

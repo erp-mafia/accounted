@@ -5,9 +5,10 @@ import { insertAuthUser } from './fixtures'
 
 /**
  * The push tokens of a person's phones (migration
- * 20261209163000_device_push_tokens.sql, src/lib/push): a person reads and
- * removes only their own, never writes one (the server does), one row per
- * token, and a token goes with the key it was registered through.
+ * 20261209163000_device_push_tokens.sql, src/lib/notifications/push-devices.ts):
+ * a person reads (all but the token itself) and removes only their own, never
+ * writes one (the server does), one row per token, and a token goes with the
+ * key it was registered through.
  */
 
 async function insertToken(userId: string, overrides: { token?: string; apiKeyId?: string | null; platform?: string } = {}): Promise<{ id: string; token: string }> {
@@ -58,6 +59,14 @@ describe('device_push_tokens (pg)', () => {
     expect(removed).toEqual({ own: 1, foreign: 0 })
     const { rows } = await getPool().query(`SELECT id FROM public.device_push_tokens WHERE id = $1`, [theirs.id])
     expect(rows).toHaveLength(1)
+  })
+
+  it('withholds the token itself from a person\'s session', async () => {
+    const me = await insertAuthUser()
+    await insertToken(me)
+    await expect(withUserContext(me, (client) => client.query(`SELECT token FROM public.device_push_tokens`))).rejects.toMatchObject({
+      code: '42501',
+    })
   })
 
   it('refuses a person\'s own insert and update: the server writes the tokens', async () => {
