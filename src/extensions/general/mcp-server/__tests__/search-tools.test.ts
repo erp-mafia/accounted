@@ -344,6 +344,27 @@ describe('gnubok_search_tools', () => {
       expect(result.tools[0]?.name).toBe('gnubok_delete_inbox_item')
     })
 
+    // An invoice in the register that was never booked, and a verifikat booked
+    // for it by hand: register_booked_invoice links the two, but an agent
+    // asking to link them found only link_invoice_to_voucher (payments) and
+    // said no tool could.
+    it.each([
+      'koppla faktura verifikat',
+      'koppla faktura till verifikat',
+      'koppla befintlig faktura till bokfört verifikat',
+      'link invoice voucher',
+      'link invoice to journal entry',
+    ])('%j finds gnubok_register_booked_invoice', async (query) => {
+      const result = await call({ query, detail: 'name', limit: 10 })
+      expect(result.tools.map((t) => t.name)).toContain('gnubok_register_booked_invoice')
+    })
+
+    it('register_booked_invoice says it links an invoice the register already holds', () => {
+      const tool = tools.find((t) => t.name === 'gnubok_register_booked_invoice')!
+      expect(tool.description).toMatch(/^Stage linking a customer invoice to the verifikat that booked it/)
+      expect(tool.description).toMatch(/in the register with no verifikat/)
+    })
+
     it('keywords are matcher-side only: never serialized into search results', async () => {
       // A keyword-only match proves the keywords were consulted; the payload
       // must still not carry them at any detail level.
