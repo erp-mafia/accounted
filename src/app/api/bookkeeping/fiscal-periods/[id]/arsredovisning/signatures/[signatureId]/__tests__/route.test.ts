@@ -116,13 +116,65 @@ describe('annual report signature transition', () => {
     enqueue({ data: [] })
     enqueue({ data: { id: versionId, status: 'ready_for_signature', finalized_at: '2026-03-01T08:00:00.000Z' } })
     enqueue({ data: { id: SIGNATURE_1, annual_report_version_id: versionId, status: 'pending', role: 'Styrelseledamot' } })
-    enqueue({ data: [{ id: 'signature-2' }] })
+    // The version's signed slots: one filled by a BankID signature.
+    enqueue({ data: [{ role: 'Styrelseledamot', signing_method: 'bankid' }] })
     const { status, body } = await parseJsonResponse<{ error: { code: string } }>(
       await PATCH(createMockRequest('/x', { method: 'PATCH', body: signedBody }), params),
     )
     expect(status).toBe(409)
     expect(body.error.code).toBe('ARSREDOVISNING_SIGNING_TRACK_MIXED')
     expect(createServiceClientMock).not.toHaveBeenCalled()
+  })
+
+  describe("the board's medium (ÅRL 2 kap. 5 och 7 §§)", () => {
+    const pendingBoard = { id: SIGNATURE_1, annual_report_version_id: versionId, status: 'pending', role: 'Styrelseledamot' }
+    const electronicBody = { ...signedBody, signing_method: 'advanced_e_signature', evidence_reference: 'receipt:esign-1' }
+
+    /** Up to the version's signed slots: no BankID request covers the slot, the version, the board slot. */
+    function boardSlot(enqueue: (result: { data?: unknown }) => void, signedSlots: unknown[]) {
+      enqueue({ data: [] })
+      enqueue({ data: { id: versionId, status: 'ready_for_signature', finalized_at: '2026-03-01T08:00:00.000Z' } })
+      enqueue({ data: pendingBoard })
+      enqueue({ data: signedSlots })
+    }
+
+    it('refuses an e-signature for a board member when another signed the paper original', async () => {
+      const { enqueue, findCall } = setup()
+      boardSlot(enqueue, [{ role: 'Styrelseledamot', signing_method: 'paper_original' }])
+      const { status, body } = await parseJsonResponse<{ error: { code: string; message: string } }>(
+        await PATCH(createMockRequest('/x', { method: 'PATCH', body: electronicBody }), params),
+      )
+      expect(status).toBe(409)
+      expect(body.error.code).toBe('ARSREDOVISNING_BOARD_MEDIUM_MIXED')
+      expect(body.error.message).toMatch(/ÅRL 2 kap\. 5 och 7 §§/)
+      expect(findCall('arsredovisning_signature_requests', 'update')).toBeUndefined()
+      expect(createServiceClientMock).not.toHaveBeenCalled()
+    })
+
+    it('refuses a paper signature for a board member when another signed electronically in another service', async () => {
+      const { enqueue } = setup()
+      boardSlot(enqueue, [{ role: 'Verkställande direktör', signing_method: 'advanced_e_signature' }])
+      const { status, body } = await parseJsonResponse<{ error: { code: string } }>(
+        await PATCH(createMockRequest('/x', { method: 'PATCH', body: signedBody }), params),
+      )
+      expect(status).toBe(409)
+      expect(body.error.code).toBe('ARSREDOVISNING_BOARD_MEDIUM_MIXED')
+      expect(createServiceClientMock).not.toHaveBeenCalled()
+    })
+
+    it('records a board signature in the medium the board already signed in', async () => {
+      const { enqueue, findCall } = setup()
+      boardSlot(enqueue, [{ role: 'Styrelseledamot', signing_method: 'advanced_e_signature' }])
+      // No version of the period was locked after it.
+      enqueue({ data: [] })
+      enqueue({ data: { id: SIGNATURE_1, status: 'signed', signing_method: 'advanced_e_signature' } })
+      const { status } = await parseJsonResponse(await PATCH(createMockRequest('/x', { method: 'PATCH', body: electronicBody }), params))
+      expect(status).toBe(200)
+      expect(findCall('arsredovisning_signature_requests', 'update')?.[0]).toMatchObject({
+        status: 'signed',
+        signing_method: 'advanced_e_signature',
+      })
+    })
   })
 
   describe("the revisor's påteckning", () => {
@@ -295,15 +347,15 @@ describe('annual report signature transition', () => {
     enqueue({ data: [] })
     enqueue({ data: { id: versionId, status: 'ready_for_signature', finalized_at: '2026-03-01T08:00:00.000Z' } })
     enqueue({ data: { id: SIGNATURE_1, annual_report_version_id: null, status: 'pending', role: 'Styrelseledamot' } })
-    // What the version's track read would answer: a slot signed with BankID.
-    enqueue({ data: [{ id: 'signature-2' }] })
+    // What the version's signed slots would answer: one signed with BankID.
+    enqueue({ data: [{ role: 'Styrelseledamot', signing_method: 'bankid' }] })
     const { status, body } = await parseJsonResponse<{ error: { code: string } }>(
       await PATCH(createMockRequest('/x', { method: 'PATCH', body: signedBody }), params),
     )
     expect(status).toBe(409)
     expect(body.error.code).toBe('ARSREDOVISNING_SIGNER_ROSTER_CHANGED')
-    // The slot's binding is decided first: the track is never read.
-    expect(findCalls('arsredovisning_signature_requests', 'limit')).toHaveLength(0)
+    // The slot's binding is decided first: the version's signed slots are never read.
+    expect(findCalls('arsredovisning_signature_requests', 'eq').filter(([column, value]) => column === 'status' && value === 'signed')).toHaveLength(0)
   })
 
   it('refuses a decline on a slot no version has bound: the person would leave the roster the next lock binds', async () => {

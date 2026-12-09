@@ -15660,6 +15660,13 @@ const SIGNING: Record<string, StructuredErrorEntry> = {
     message_en:
       "The auditor's endorsement is recorded once the whole board has signed this version: it refers to the audit report on the signed annual report.",
   },
+  ARSREDOVISNING_BOARD_MEDIUM_MIXED: {
+    httpStatus: 409,
+    message_sv:
+      'Styrelsen skriver under samma årsredovisning på samma sätt: alla på papper eller alla elektroniskt (avancerad e-signatur). Den här versionen har redan en underskrift på det andra sättet. En årsredovisning är antingen på papper eller elektronisk (ÅRL 2 kap. 5 och 7 §§).',
+    message_en:
+      'The board signs the same annual report the same way: all on paper or all electronically (advanced e-signature). This version already has a signature the other way. An annual report is either on paper or electronic (ÅRL 2:5 and 2:7).',
+  },
   ARSREDOVISNING_PATECKNING_MEDIUM_MIXED: {
     httpStatus: 409,
     message_sv:
