@@ -31,6 +31,7 @@ import { followReceiptOnSupplierPayment } from '@/lib/events/handlers/inbox-comp
 import { PERSISTED_EVENT_TYPES, writeEventLog } from '@/lib/events/handlers/event-log-handler'
 import { detectorsByEventType, runEventDetectors } from '@/lib/suggestions/handler'
 import { handleSupplierInvoiceRegistered } from '@/lib/supplier-invoices/attest-notify'
+import { pushFiledQuestion } from '@/lib/questions/push'
 
 const SUGGESTION_DETECTORS = detectorsByEventType()
 
@@ -136,6 +137,17 @@ export const EVENT_CONSUMERS: readonly EventConsumer[] = Object.freeze([
   // with the consumers the outbox dispatcher may run (./async-event-consumers.ts):
   // EVENT_DELIVERY_WEBHOOKS=outbox moves it there.
   WEBHOOKS_EVENT_CONSUMER,
+  // A filed question reaches the phones of the company's own people who
+  // answer it (lib/questions/push.ts): a generic notification, only where a
+  // push service is configured.
+  eventConsumer({
+    id: 'question-push',
+    owner: 'platform',
+    eventTypes: ['company_question.filed'],
+    handle: async (event) => {
+      await pushFiledQuestion(event.payload)
+    },
+  }),
   // Suggestion detectors (lib/suggestions): the events that can call for a
   // package switch (an employee registered, a till or webshop connected)
   // stage it for a person to approve. Never an automatic change.

@@ -63,6 +63,7 @@ const ERASED = new Set([
   'notification_log.user_id',
   'notification_settings.user_id',
   'push_subscriptions.user_id',
+  'device_push_tokens.user_id',
   'sandbox_seed_attempts.user_id',
   'user_preferences.user_id',
   // Conversations
@@ -406,6 +407,7 @@ const DELETED_FOR_USER = [
   'chat_messages',
   'chat_sessions',
   'company_members',
+  'device_push_tokens',
   'email_change_requests',
   'idempotency_keys',
   'mcp_tasks',
@@ -569,6 +571,11 @@ describe('account erasure (pg)', () => {
       await client.query(
         `INSERT INTO public.push_subscriptions (user_id, endpoint, p256dh, auth)
          VALUES ($1, 'https://push.example.test/1', 'p256dh', 'auth')`,
+        [userId],
+      )
+      await client.query(
+        `INSERT INTO public.device_push_tokens (user_id, token, platform)
+         VALUES ($1, 'ExponentPushToken[pg-erasure]', 'ios')`,
         [userId],
       )
       await client.query(`INSERT INTO public.notification_settings (user_id) VALUES ($1)`, [userId])

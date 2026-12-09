@@ -157,6 +157,7 @@ describe('path parameter typing', () => {
       'connections/:connectionId': null,
       'customers/:id': 'customer',
       'deadlines/:id': null,
+      'devices/:token': null,
       'days/:dayId': null,
       'dividends/:id': null,
       'dimensions/:id': 'dimension',

@@ -2,7 +2,7 @@
 
 # Core endpoints
 
-Connectivity, the calling key's own grant, company discovery, a company in the public register by organisationsnummer (company-lookup), which modules a company can use (capabilities), its packages with their status and the staged switch (packages), async-operation polling, company settings, and service accounts (an integration's own principal, with a human sponsor). Every session starts with GET /companies to resolve the companyId that all other URLs need.
+Connectivity, the calling key's own grant, the person's phones for push notifications (me/devices), company discovery, a company in the public register by organisationsnummer (company-lookup), which modules a company can use (capabilities), its packages with their status and the staged switch (packages), async-operation polling, company settings, and service accounts (an integration's own principal, with a human sponsor). Every session starts with GET /companies to resolve the companyId that all other URLs need.
 
 Conventions (auth, envelope, pagination, dry-run, idempotency, standard errors)
 are in SKILL.md and are not repeated per endpoint.
@@ -2531,6 +2531,98 @@ Example response `200`:
   }
 }
 ```
+
+---
+
+### `POST /api/v1/me/devices`
+
+**Register or refresh the phone's push token for the signed-in person.**
+`risk:low · idempotent · reversible`
+
+Stores the Expo push token of the phone the app runs on for the person whose key this is, so the server can notify the phone (a question to the company, for now). Send it on sign-in and whenever the token changes; a repeat refreshes `platform`, `app_version` and the key the token is tied to. A token another person registered moves to this person. The token is tied to the calling key: revoking the key stops the notifications. Notifications are generic ("Din byrå har en fråga"); their `data` holds only `url` (the app link, se.accounted.app:/questions/{id}) and `company_id`.
+
+**Use when:** The phone app signed in, or Expo gave it a new push token.
+**Do not use for:** Webhooks for an integration: POST /companies/{companyId}/webhooks. Signing out: DELETE /me/devices/{token}.
+
+**Pitfalls:**
+- Any valid key of a person may call it, whatever its scopes; a service account's key is refused (403).
+- A notification is sent only where the server has a push service configured; registering always succeeds.
+- A token Expo reports as DeviceNotRegistered is removed: register again when the app gets a new one.
+
+Request body:
+```ts
+{ token: string, platform: "ios" | "android", app_version?: string }
+```
+
+Example request:
+```json
+{
+  "token": "ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]",
+  "platform": "ios",
+  "app_version": "1.0.0"
+}
+```
+
+Response `200`:
+```ts
+{
+  data: {
+    token: string,
+    platform: "ios" | "android",
+    app_version: string | null,
+    created_at: string,
+    updated_at: string
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "token": "ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]",
+    "platform": "ios",
+    "app_version": "1.0.0",
+    "created_at": "2026-12-09T08:00:00.000Z",
+    "updated_at": "2026-12-09T08:00:00.000Z"
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `DELETE /api/v1/me/devices/{token}`
+
+**Remove the phone's push token when the person signs out.**
+`risk:low · idempotent · reversible`
+
+Removes the Expo push token from the signed-in person's devices, so the phone is no longer notified. URL-encode the token in the path (ExponentPushToken%5B...%5D). Answers 204; 404 when the person has no such token.
+
+**Use when:** The person signs out of the phone app.
+**Do not use for:** Revoking the app's access: revoke its key under Agenter, which also stops its notifications.
+
+**Pitfalls:**
+- Call it before the key is revoked: a revoked key can no longer call it (its notifications stop anyway).
+- A 404 means there was nothing to remove; treat it as done.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `token` | path | `string` | yes |  |
+
+Response `204`.
 
 ---
 

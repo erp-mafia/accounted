@@ -154,6 +154,8 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     v1Segments: [
       'health',
       'api-key',
+      // The signed-in person's own phones (push tokens).
+      'me',
       'companies',
       'capabilities',
       'packages',

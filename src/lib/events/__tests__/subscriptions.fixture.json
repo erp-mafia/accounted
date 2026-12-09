@@ -50,6 +50,7 @@
   "company_question.filed": [
     "event-log",
     "webhooks",
+    "question-push",
     "ext:whatsapp-inbox"
   ],
   "company_question.prepared": [
