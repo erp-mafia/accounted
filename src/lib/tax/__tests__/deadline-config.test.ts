@@ -423,10 +423,36 @@ describe('long-tail opt-in deadlines', () => {
     expect(dates[0]).toMatchObject({ day: 14, month: 1, year: 2030, period: '2030-01' })
   })
 
-  it('punktskatt: ordinary skattedeklaration schedule (12th, 17th in Jan/Aug)', () => {
+  it('punktskatt, VAT-registered at or below 40 MSEK: the 12th of the second month, 17th in Jan/Aug (SFL 26 kap. 26 §)', () => {
+    const config = getConfig('punktskatt_monthly')
+    const dates = config.generateDates(2026, makeSettings({ punktskatt_enabled: true, vat_registered: true }))
+    expect(dates).toHaveLength(12)
+    // The 26 § column "Punktskattedeklaration för redovisningsperioden":
+    // "januari ... 12 mars", "juni ... 17 augusti", "november ... 17 januari",
+    // "december ... 12 februari".
+    expect(dates[0]).toMatchObject({ day: 12, month: 2, year: 2026, period: '2026-01' })
+    expect(dates[5]).toMatchObject({ day: 17, month: 7, year: 2026, period: '2026-06' })
+    expect(dates[10]).toMatchObject({ day: 17, month: 0, year: 2027, period: '2026-11' })
+    expect(dates[11]).toMatchObject({ day: 12, month: 1, year: 2027, period: '2026-12' })
+    // The same column a monthly momsdeklaration follows (26 kap. 27 §).
+    expect(dates).toEqual(getConfig('moms_monthly').generateDates(2026, makeSettings({ moms_period: 'monthly' })))
+  })
+
+  it('punktskatt, VAT-registered above 40 MSEK: the 26th of the following month (SFL 26 kap. 30 §)', () => {
+    const config = getConfig('punktskatt_monthly')
+    const dates = config.generateDates(2026, makeSettings({
+      punktskatt_enabled: true,
+      vat_registered: true,
+      vat_taxable_base_over_40m: true,
+    }))
+    expect(dates[0]).toMatchObject({ day: 26, month: 1, year: 2026, period: '2026-01' })
+    expect(dates[11]).toMatchObject({ day: 26, month: 0, year: 2027, period: '2026-12' })
+  })
+
+  it('punktskatt without VAT: the 12th of the following month, 17th in Jan/Aug (SFL 26 kap. 32 §)', () => {
     const config = getConfig('punktskatt_monthly')
     expect(config.condition(makeSettings({ punktskatt_enabled: true, vat_registered: false }))).toBe(true)
-    const dates = config.generateDates(2030, makeSettings({ punktskatt_enabled: true }))
+    const dates = config.generateDates(2030, makeSettings({ punktskatt_enabled: true, vat_registered: false }))
     expect(dates[0]).toMatchObject({ day: 12, month: 1, year: 2030, period: '2030-01' })
     expect(dates[6]).toMatchObject({ day: 17, month: 7, year: 2030, period: '2030-07' })
     expect(dates[11]).toMatchObject({ day: 17, month: 0, year: 2031, period: '2030-12' })

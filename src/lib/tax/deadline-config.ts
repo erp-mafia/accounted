@@ -986,9 +986,15 @@ export const TAX_DEADLINE_CONFIGS: TaxDeadlineConfig[] = [
       }),
   },
 
-  // Punktskattedeklaration (monthly): excise duties follow the ordinary
-  // skattedeklaration schedule (SFL 26 kap.): the 12th of the following
-  // month (17th in January and August), the 26th for storföretag.
+  // Punktskattedeklaration (monthly), SFL 26 kap.:
+  // - VAT-registered: the punktskatt column of the momsdeklaration tables,
+  //   the same dates a monthly momsdeklaration has (27 § points to it), so
+  //   they come from getVatDeadlineForPeriod. At or below 40 MSEK (26 §) the
+  //   12th of the second month after the period, the 17th in January and
+  //   August ("december ... 12 februari", "juni ... 17 augusti"); above it
+  //   (30 §) the 26th of the following month.
+  // - Not VAT-registered (32 §): the 12th of the following month, the 17th in
+  //   January and August.
   {
     type: 'punktskatt_monthly',
     titleTemplate: 'Punktskattedeklaration {periodLabel}',
@@ -997,14 +1003,17 @@ export const TAX_DEADLINE_CONFIGS: TaxDeadlineConfig[] = [
     priority: 'important',
     linkedReportType: null,
     generateDates: (year, settings) => {
-      const storforetag = settings.vat_registered && settings.vat_taxable_base_over_40m
+      if (settings.vat_registered) {
+        return Array.from(
+          { length: 12 },
+          (_, month) => getVatDeadlineForPeriod('monthly', year, month + 1, settings)!,
+        )
+      }
       const instances: DeadlineInstance[] = []
       for (let month = 0; month < 12; month++) {
         const deadlineMonth = (month + 1) % 12
         const deadlineYear = month === 11 ? year + 1 : year
-        const day = storforetag
-          ? 26
-          : (deadlineMonth === 0 || deadlineMonth === 7 ? 17 : 12)
+        const day = deadlineMonth === 0 || deadlineMonth === 7 ? 17 : 12
         instances.push({
           day,
           month: deadlineMonth,
