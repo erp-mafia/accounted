@@ -118,6 +118,16 @@ export const PENDING_OPERATIONS_HTML = `<!DOCTYPE html>
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   }
   .arm-note { font-size: 11px; color: var(--error); display: block; margin-top: 2px; }
+  .review { display: grid; gap: 10px; }
+  .review .label {
+    display: block; font-size: 11px; font-weight: 500; text-transform: uppercase;
+    letter-spacing: 0.05em; color: var(--text-muted); margin-bottom: 3px;
+  }
+  .review .why { white-space: pre-wrap; }
+  .kontering { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .kontering th, .kontering td { padding: 3px 12px 3px 0; border-bottom: none; }
+  .kontering th { padding-top: 0; }
+  .kontering .num { text-align: right; white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -249,9 +259,8 @@ export const PENDING_OPERATIONS_HTML = `<!DOCTYPE html>
       html += '<td class="actions">' + actionCell(op, i) + '</td>';
       html += '</tr>';
 
-      if (op._expanded && op.preview_data) {
-        html += '<tr class="preview-row"><td colspan="4"><pre>' +
-          esc(JSON.stringify(op.preview_data, null, 2)) + '</pre></td></tr>';
+      if (op._expanded && (op.preview_data || op.agent_reason)) {
+        html += '<tr class="preview-row"><td colspan="4">' + reviewHtml(op) + '</td></tr>';
       }
     });
 
@@ -311,6 +320,61 @@ export const PENDING_OPERATIONS_HTML = `<!DOCTYPE html>
       html += '<button class="approve" data-approve="' + i + '">Godk\\u00e4nn</button>';
     }
     return html;
+  }
+
+  // The expanded row: the stager's reason (agent_reason) and the kontering
+  // the approval posts, found in the preview the way the app's review finds
+  // it (components/pending-operations/review-model.ts, stagedPostingLines).
+  // A preview with neither shows as before, as its raw data.
+  function reviewHtml(op) {
+    const reason = typeof op.agent_reason === 'string' ? op.agent_reason.trim() : '';
+    const lines = postingLines(op.preview_data);
+    if (!reason && !lines.length) {
+      return op.preview_data ? '<pre>' + esc(JSON.stringify(op.preview_data, null, 2)) + '</pre>' : '';
+    }
+    let html = '<div class="review">';
+    if (reason) {
+      html += '<div><span class="label">Varf\\u00f6r</span><div class="why">' + esc(reason) + '</div></div>';
+    }
+    if (lines.length) {
+      html += '<div><span class="label">Kontering</span><table class="kontering"><thead><tr>' +
+        '<th>Konto</th><th class="num">Debet</th><th class="num">Kredit</th></tr></thead><tbody>';
+      lines.forEach(function(line) {
+        const account = line.account_number != null ? line.account_number : line.account;
+        const name = line.account_name || line.line_description || '';
+        html += '<tr><td>' + esc(account) + (name ? ' ' + esc(name) : '') + '</td>' +
+          '<td class="num">' + money(line.debit_amount != null ? line.debit_amount : line.debit) + '</td>' +
+          '<td class="num">' + money(line.credit_amount != null ? line.credit_amount : line.credit) + '</td></tr>';
+      });
+      html += '</tbody></table></div>';
+    }
+    return html + '</div>';
+  }
+
+  // A kontering row as the staged previews write one (review-model.ts, isPostingLine).
+  function isPostingLines(value) {
+    return Array.isArray(value) && value.length > 0 && value.every(function(line) {
+      return !!line && typeof line === 'object' &&
+        ('account' in line || 'account_number' in line) &&
+        ('debit' in line || 'credit' in line || 'debit_amount' in line || 'credit_amount' in line);
+    });
+  }
+
+  function postingLines(data) {
+    if (!data || typeof data !== 'object') return [];
+    if (isPostingLines(data.lines)) return data.lines;
+    if (isPostingLines(data.preview_lines)) return data.preview_lines;
+    for (const key in data) {
+      const nested = data[key];
+      if (nested && typeof nested === 'object' && isPostingLines(nested.lines)) return nested.lines;
+    }
+    return [];
+  }
+
+  function money(value) {
+    const n = Number(value);
+    if (value == null || value === '' || !isFinite(n) || n === 0) return '';
+    return n.toLocaleString('sv-SE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
 
   function esc(s) { const d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; }

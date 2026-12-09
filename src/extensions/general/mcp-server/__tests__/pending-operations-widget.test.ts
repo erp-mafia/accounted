@@ -232,6 +232,68 @@ describe('Pending operations widget', () => {
     })
   })
 
+  describe('the expanded row', () => {
+    // The widget's own helpers, cut out of its script and run here: the row a
+    // click on a title opens shows the reason and the kontering, not raw JSON.
+    const helpers = () => {
+      const html = findUiWidget('ui://pending-operations/app.html')!.html
+      const source = (name: string) => {
+        const start = html.indexOf(`function ${name}(`)
+        let depth = 0
+        for (let i = html.indexOf('{', start); i < html.length; i++) {
+          if (html[i] === '{') depth++
+          if (html[i] === '}' && --depth === 0) return html.slice(start, i + 1)
+        }
+        throw new Error(`no ${name} in the widget`)
+      }
+      const esc = (s: unknown) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      const body = ['reviewHtml', 'isPostingLines', 'postingLines', 'money'].map(source).join('\n')
+      return new Function('esc', `${body}\nreturn { reviewHtml, postingLines }`)(esc) as {
+        reviewHtml: (op: Record<string, unknown>) => string
+        postingLines: (data: unknown) => unknown[]
+      }
+    }
+
+    const bulkBook = {
+      agent_reason: 'Apple Store 14 990 kr: datorn är till bolaget.',
+      preview_data: {
+        tx_sum: -16276,
+        lines: [
+          { account_number: '5410', account_name: 'Förbrukningsinventarier', debit_amount: 11992, credit_amount: 0 },
+          { account_number: '2641', account_name: 'Ingående moms', debit_amount: 4284, credit_amount: 0 },
+          { account_number: '1930', account_name: 'Företagskonto', debit_amount: 0, credit_amount: 16276 },
+        ],
+      },
+    }
+
+    it('shows Varför and the kontering the approval posts', () => {
+      const out = helpers().reviewHtml(bulkBook)
+      expect(out).toContain('Varför')
+      expect(out).toContain('Apple Store 14 990 kr: datorn är till bolaget.')
+      expect(out).toContain('Kontering')
+      expect(out).toContain('5410 Förbrukningsinventarier')
+      expect(out).toContain('1930 Företagskonto')
+      expect(out).not.toContain('<pre>')
+    })
+
+    it('shows the kontering alone when the stager gave no reason', () => {
+      const out = helpers().reviewHtml({ preview_data: bulkBook.preview_data })
+      expect(out).not.toContain('Varför')
+      expect(out).toContain('Kontering')
+    })
+
+    it('finds lines one level down, the way the app review does', () => {
+      expect(helpers().postingLines({ journal_entry: { lines: bulkBook.preview_data.lines } })).toHaveLength(3)
+      expect(helpers().postingLines({ lines: [{ note: 'not a kontering row' }] })).toHaveLength(0)
+    })
+
+    it('falls back to the raw preview when it has neither a reason nor lines', () => {
+      const out = helpers().reviewHtml({ preview_data: { customer_name: 'Grönfors AB' } })
+      expect(out).toContain('<pre>')
+      expect(out).toContain('Grönfors AB')
+    })
+  })
+
   describe('protocol: resources/list + resources/read', () => {
     it('lists the widget with the MCP Apps mime type', async () => {
       const res = await handleMcpRequest(mcpRequest('resources/list'))
