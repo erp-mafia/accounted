@@ -1,9 +1,16 @@
-import { sekOfForeign } from '@/lib/bookkeeping/currency-utils'
+import { isKronorCurrency, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { OWED_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { fetchExchangeRate } from '@/lib/currency/riksbanken'
 import { fxDifferenceLine } from '@/lib/bookkeeping/ore-rounding'
+import {
+  assessForeignCashAccounts,
+  revalueCashAccounts,
+  type ExcludedCashAccount,
+  type ForeignCashAccountBalance,
+} from '@/lib/bookkeeping/cash-account-revaluation'
+import { roundOre } from '@/lib/money'
 import { postingEvidence, yearEndStornoBusinessEvent } from '@/lib/core/bookkeeping/year-end-business-events'
 import type { LinkBasisColumns } from '@/lib/links/link-basis'
 import { linkBasisColumns } from '@/lib/links/stamp'
@@ -85,6 +92,13 @@ export interface CurrencyRevaluationPreviewWithExclusions extends CurrencyRevalu
   unconvertedFxCount: number
   /** Currencies with no Riksbanken observation for the closing date. */
   missingClosingRates: MissingClosingRate[]
+  /**
+   * Foreign-currency cash accounts holding a balance that the valuation
+   * leaves out: not avstämda through balansdagen, or with no readable balance
+   * in their currency (lib/bookkeeping/cash-account-revaluation.ts). Valuing
+   * them would book missing bookkeeping as a kursdifferens.
+   */
+  excludedCashAccounts: ExcludedCashAccount[]
 }
 
 export interface CurrencyRevaluationResultWithExclusions extends CurrencyRevaluationResult {
@@ -291,8 +305,16 @@ export async function previewCurrencyRevaluation(
   supabase: SupabaseClient,
   companyId: string,
   closingDate: string,
-  /** The posting path's fail-closed scope; the preview reads its own otherwise. */
-  options: { scope?: FxExposureScope } = {}
+  options: {
+    /** The posting path's fail-closed scope; the preview reads its own otherwise. */
+    scope?: FxExposureScope
+    /**
+     * Value the foreign-currency cash accounts too (19xx against 8331/8336).
+     * The balansdag valuation does; the monthly one (an option for monthly
+     * reports at current rates) values the invoices only, as it always has.
+     */
+    cashAccounts?: boolean
+  } = {}
 ): Promise<CurrencyRevaluationPreviewWithExclusions> {
   const emptyPreview: CurrencyRevaluationPreviewWithExclusions = {
     items: [],
@@ -304,14 +326,19 @@ export async function previewCurrencyRevaluation(
     unconvertedFx: [],
     unconvertedFxCount: 0,
     missingClosingRates: [],
+    excludedCashAccounts: [],
   }
 
   const scope = options.scope ?? (await fetchFxExposureScope(supabase, companyId))
 
-  const [receivables, payables] = await Promise.all([
+  const [receivables, payables, cashAccounts] = await Promise.all([
     getOpenForeignCurrencyReceivables(supabase, companyId, closingDate),
     getOpenForeignCurrencyPayables(supabase, companyId, closingDate),
+    options.cashAccounts === false
+      ? { revaluable: [] as ForeignCashAccountBalance[], excluded: [] as ExcludedCashAccount[] }
+      : assessForeignCashAccounts(supabase, companyId, closingDate),
   ])
+  const excludedCashAccounts = cashAccounts.excluded
 
   // For a historical balansdagen the live status/paid_amount columns describe
   // today, not the balance sheet being valued: reconstruct each row's
@@ -394,14 +421,16 @@ export async function previewCurrencyRevaluation(
     revaluablePayables.push({ si, outstanding })
   }
 
+  for (const account of cashAccounts.revaluable) currencies.add(account.currency)
+
   if (currencies.size === 0) {
-    return { ...emptyPreview, unconvertedFx, unconvertedFxCount: unconvertedFx.length }
+    return { ...emptyPreview, unconvertedFx, unconvertedFxCount: unconvertedFx.length, excludedCashAccounts }
   }
 
   // Fetch closing rates one currency at a time through fetchExchangeRate: it
   // is the documented booking path and returns null rather than a made-up
   // rate, which matters because this function's output is posted to
-  // 3960/7960. Passing `supabase` uses the shared exchange_rates cache, so a
+  // 3960/7960 and 8331/8336. Passing `supabase` uses the shared exchange_rates cache, so a
   // balansdagen rate stays reproducible.
   const currencyList = Array.from(currencies)
   const fetched = await Promise.all(
@@ -551,9 +580,16 @@ export async function previewCurrencyRevaluation(
   if (credit3960 > 0) lines.push(fxDifferenceLine(credit3960, unrealised))
   if (debit7960 > 0) lines.push(fxDifferenceLine(-debit7960, unrealised))
 
-  const totalGain = Math.round(credit3960 * 100) / 100
-  const totalLoss = Math.round(debit7960 * 100) / 100
-  const netEffect = Math.round((totalGain - totalLoss) * 100) / 100
+  // The valutakonton, a financial item: their 19xx lines and 8331/8336 follow
+  // the invoices' in the same verifikat.
+  const cash = revalueCashAccounts(cashAccounts.revaluable, rateMap)
+  items.push(...cash.items)
+  lines.push(...cash.lines)
+
+  // Gain and loss on the result, 3960/7960 and 8331/8336 together.
+  const totalGain = roundOre(credit3960 + cash.gain)
+  const totalLoss = roundOre(debit7960 + cash.loss)
+  const netEffect = roundOre(totalGain - totalLoss)
 
   return {
     items,
@@ -565,6 +601,7 @@ export async function previewCurrencyRevaluation(
     unconvertedFx,
     unconvertedFxCount: unconvertedFx.length,
     missingClosingRates,
+    excludedCashAccounts,
   }
 }
 
@@ -573,10 +610,10 @@ export async function previewCurrencyRevaluation(
  * ledger.currency_revaluation), for the posting port: recorded while
  * POSTING_EVENTS is shadow or strict, never built while it is off. Pure.
  * The subject is the fiscal period valued, dated balansdagen; the amount is
- * the net effect on the result (unrealised gains on 3960 less losses on
- * 7960), a SEK magnitude, filed under finance.banking (whose key names
- * currency results). No party: one verifikat values every open receivable
- * and payable.
+ * the net effect on the result (unrealised gains on 3960 and 8331 less losses
+ * on 7960 and 8336), a SEK magnitude, filed under finance.banking (whose key
+ * names currency results). No party: one verifikat values every open
+ * receivable and payable and every valutakonto.
  */
 export function currencyRevaluationBusinessEvent(args: {
   fiscalPeriodId: string
@@ -688,11 +725,16 @@ export interface PostedRevaluationLine {
   debit_amount: number | string | null
   credit_amount: number | string | null
   line_description?: string | null
+  currency?: string | null
+  amount_in_currency?: number | string | null
 }
 
 /**
  * The lines of a revaluation's återföring: every line of the posted
- * revaluation on the opposite side, öre-rounded. Pure.
+ * revaluation on the opposite side, öre-rounded. Pure. A valutakonto's line
+ * keeps its currency and its 0 in it, for the reason the revaluation stamps
+ * them (lib/bookkeeping/cash-account-revaluation.ts): unlabelled, the
+ * återföring would leave the account without a balance in its currency.
  */
 export function revaluationReversalLines(lines: PostedRevaluationLine[]): CreateJournalEntryLineInput[] {
   return lines.map((line) => ({
@@ -700,6 +742,9 @@ export function revaluationReversalLines(lines: PostedRevaluationLine[]): Create
     debit_amount: Math.round((Number(line.credit_amount) || 0) * 100) / 100,
     credit_amount: Math.round((Number(line.debit_amount) || 0) * 100) / 100,
     line_description: `Återföring: ${line.line_description ?? ''}`.trim(),
+    ...(isKronorCurrency(line.currency)
+      ? {}
+      : { currency: line.currency as string, amount_in_currency: Number(line.amount_in_currency) || 0 }),
   }))
 }
 
@@ -766,7 +811,7 @@ export async function syncCurrencyRevaluationReversals(
 ): Promise<CurrencyRevaluationReversals> {
   const { data: revaluationData, error: revaluationError } = await supabase
     .from('journal_entries')
-    .select('id, entry_date, status, lines:journal_entry_lines(account_number, debit_amount, credit_amount, line_description)')
+    .select('id, entry_date, status, lines:journal_entry_lines(account_number, debit_amount, credit_amount, line_description, currency, amount_in_currency)')
     .eq('company_id', companyId)
     .eq('fiscal_period_id', closedPeriodId)
     .eq('source_type', 'currency_revaluation')

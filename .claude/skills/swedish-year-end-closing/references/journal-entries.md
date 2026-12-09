@@ -15,6 +15,7 @@ All entries dated on balance sheet date (e.g., 2025-12-31). These are the core e
 - [Accrued income (work performed, invoice pending)](#accrued-income-work-performed-invoice-pending)
 - [Deferred revenue (advance payment for future service)](#deferred-revenue-advance-payment-for-future-service)
 - [Accrued audit/accounting fees](#accrued-auditaccounting-fees)
+- [Foreign-currency items at balansdagen (valutaomräkning)](#foreign-currency-items-at-balansdagen-valutaomräkning)
 - [Periodiseringsfond avsättning (AB, 25% of 400,000 = 100,000)](#periodiseringsfond-avsättning-ab-25-of-400000--100000)
 - [Tax provision (AB, taxable profit 500,000 × 20.6% = 103,000)](#tax-provision-ab-taxable-profit-500000--206--103000)
 - [Result closing (AB, profit 397,000 after tax)](#result-closing-ab-profit-397000-after-tax)
@@ -94,6 +95,23 @@ Recognized monthly: Debit 2970 / Credit 3010.
 Debit  6420  Revision och bokslut
 Credit 2992  Beräknat arvode för revision
 ```
+
+## Foreign-currency items at balansdagen (valutaomräkning)
+Monetary items in foreign currency are translated at balansdagens kurs (ÅRL 4 kap 13 §; see `closing-process.md`, Phase 1). The account for the difference follows the item's nature.
+
+Kundfordran in EUR valued up (rörelsekaraktär):
+```
+Debit  1510  Kundfordringar
+Credit 3960  Valutakursvinster på fordringar och skulder av rörelsekaraktär
+```
+A loss: Debit 7960, Credit 1510. A leverantörsskuld that grows: Debit 7960, Credit 2440.
+
+Valutakonto in EUR valued up (financial item), e.g. 10 000 EUR carried at 112 000 SEK, balansdagens kurs 11,50 = 115 000 SEK:
+```
+Debit  1932  Bankkonto EUR (or 1980 Valutakonton)   3 000
+Credit 8331  Valutakursvinster på kortfristiga fordringar och placeringar   3 000
+```
+A loss: Debit 8336 Valutakursförluster på kortfristiga fordringar och placeringar, Credit the bank account. A loan in foreign currency: 8431 vinst / 8436 förlust (8430 Valutakursdifferenser på skulder).
 
 ## Periodiseringsfond avsättning (AB, 25% of 400,000 = 100,000)
 ```

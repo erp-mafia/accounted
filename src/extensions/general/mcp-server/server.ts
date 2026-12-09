@@ -27063,7 +27063,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_run_currency_revaluation',
     keywords: ['valutaomvärdering', 'valutakurs', 'kursvinst'],
     title: 'Run Currency Revaluation',
-    description: 'Stage currency revaluation: revalue open FX receivables/payables to closing-date rate (posts 3960/7960). One per period max.',
+    description: 'Stage currency revaluation: revalue open FX receivables/payables to closing-date rate (posts 3960/7960) and the kronor of foreign-currency bank accounts avstämda through that date (19xx against 8331/8336). One per period max.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -27097,6 +27097,8 @@ export const tools: McpTool[] = [
           posts_to: [
             resolveAccountRole(PINNED_JURISDICTION, 'operating_fx_gain'),
             resolveAccountRole(PINNED_JURISDICTION, 'operating_fx_loss'),
+            resolveAccountRole(PINNED_JURISDICTION, 'financial_fx_gain'),
+            resolveAccountRole(PINNED_JURISDICTION, 'financial_fx_loss'),
           ],
         },
         actor,

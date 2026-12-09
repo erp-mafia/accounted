@@ -28,7 +28,7 @@ function stagedPreview(): Record<string, unknown> {
 }
 
 describe('staged previews that read account roles', () => {
-  it('the currency revaluation preview names 3960 and 7960', async () => {
+  it('the currency revaluation preview names 3960 and 7960, and 8331 and 8336 for the valutakonton', async () => {
     await revaluation.execute(
       { fiscal_period_id: '11111111-1111-4111-8111-111111111111', closing_date: '2026-12-31' },
       'company-1',
@@ -36,7 +36,7 @@ describe('staged previews that read account roles', () => {
       supabase as never,
       { type: 'api_key' } as never,
     )
-    expect(stagedPreview().posts_to).toEqual(['3960', '7960'])
+    expect(stagedPreview().posts_to).toEqual(['3960', '7960', '8331', '8336'])
   })
 
   it('the ROT/RUT payout link preview nets the voucher on 1513 and the bank', async () => {

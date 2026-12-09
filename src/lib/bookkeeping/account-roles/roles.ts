@@ -48,6 +48,10 @@ export const ACCOUNT_ROLES = [
   'operating_fx_gain',
   /** Exchange-rate losses on operating receivables and payables (not on financial items). */
   'operating_fx_loss',
+  /** Exchange-rate gains on short-term financial items: a bank account kept in a foreign currency. */
+  'financial_fx_gain',
+  /** Exchange-rate losses on short-term financial items: a bank account kept in a foreign currency. */
+  'financial_fx_loss',
   /** Input VAT the buyer self-assesses on a reverse-charge acquisition from abroad (EU or third country). */
   'input_vat_reverse_charge_foreign',
   /** Input VAT the buyer self-assesses on a domestic reverse-charge purchase. */

@@ -67,7 +67,7 @@ Tabellen avser BAS 2025 v.1.0 (bas.se/kontoplaner/bas-2025). **Genomgående namn
 | 1686 | Fordringar för kontokort och kuponger | **Clearingkonto Stripe/Klarna/Adyen/PayPal/Shopify Payments**: ej 1684. BAS 2026 flyttade kontot från 1580 till 1686 (1580 finns inte i BAS 2026); en huvudbok som fortfarande bokar på 1580/1581-1589 ska mappas om till 1686. Dela per provider med objekt/dimension eller företagsegna underkonton. Saldo = orderintäkt mottagen av provider men ej utbetald till bank. |
 | 1513 | Kundfordringar, delad faktura | Klarna Pay Later/Slice it innan settlement, B2B-avbetalningsplaner. |
 | 1930 | Företagskonto / checkkonto | Mottagarkonto för payout efter clearing från 1686. |
-| 1980 | Valutakonton | EUR/USD-konton för Stripe/PayPal-payouts som ligger kvar i FX innan växling: krav på månadsslutsvärdering till balansdagskurs (ÅRL 4 kap. 13 §). |
+| 1980 | Valutakonton | EUR/USD-konton för Stripe/PayPal-payouts som ligger kvar i FX innan växling: värderas till balansdagens kurs på balansdagen (ÅRL 4 kap. 13 §), kursdifferensen till 8331/8336. Värdering vid varje månadsslut är ett val, inget krav. |
 | 2420 | Förskott från kunder | Betald order ej levererad: får ej intäktsföras (BFNAR 2013:2 leveransprincipen). |
 | 2421 | Ej inlösta presentkort | Skuld för MPV (flerfunktionsvoucher) tills inlösen eller civilrättslig preskription. SPV (enfunktionsvoucher) bokförs som intäkt + moms redan vid försäljning av kortet. |
 | 2614 | Utgående moms, omvänd betalningsskyldighet, 25 % | EU-tjänster från Meta/Google/Klaviyo/Shopify (reverse charge) + EU-varuförvärv 4515, **ej** OSS-distansförsäljning. |
