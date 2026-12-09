@@ -138,12 +138,12 @@ describe('GET /reports/ink3', () => {
 
   it('422 TAX_DECL_INK3_PERIOD_NOT_SUPPORTED for a räkenskapsår without pinned field codes', async () => {
     useClient({ fiscal_periods: PERIOD, company_settings: IDEELL })
-    generate.mockRejectedValue(new Ink3PeriodNotSupportedError('2025P4', ['2026P4']))
+    generate.mockRejectedValue(new Ink3PeriodNotSupportedError('2025P2', ['2025P4', '2026P4']))
     const res = await get(PATH)
     expect(res.status).toBe(422)
     const body = await res.json()
     expect(body.error.code).toBe('TAX_DECL_INK3_PERIOD_NOT_SUPPORTED')
-    expect(body.error.details).toMatchObject({ beskattningsperiod: '2025P4', supported: ['2026P4'] })
+    expect(body.error.details).toMatchObject({ beskattningsperiod: '2025P2', supported: ['2025P4', '2026P4'] })
   })
 
   it('200 with the underlag and a qualified fiscal period id', async () => {
