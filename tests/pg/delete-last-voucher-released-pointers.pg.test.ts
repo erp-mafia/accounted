@@ -22,11 +22,12 @@ import { getPool, withUserContext } from '@/tests/pg/setup'
  *     (source_type 'supplier_invoice_registered', source_id = the invoice)
  *     whose pointer the reversal hook cleared: deleting the storno posts the
  *     registration again and the invoice names it again.
- * Each is named in the audit snapshot's register_effects.
+ * Each is named in the audit snapshot's register_effects. An invoice booked
+ * on another registration since refuses the storno's delete
+ * (20261208200000).
  *
  * And left as they are: a tax row linked to another verifikat or ignored
- * since, an invoice booked on another verifikat since, a retired ('reversed')
- * invoice, another company's rows, the rows a storno of another source type
+ * since, a retired ('reversed') invoice, another company's rows, the rows a storno of another source type
  * names, and a system verifikat with no tax row behind it.
  *
  * The storno and the releases are written the way the engine leaves them
@@ -477,8 +478,10 @@ describe('delete_last_voucher on a storno of a supplier invoice registration', (
     expect(result).toEqual({ pointer: originalId, original: 'posted', storno: null, reanchored: invoiceId })
   })
 
-  it('leaves an invoice booked on another registration since', async () => {
-    const { company, invoiceId, originalId, stornoId } = await reversedRegistration()
+  it('refuses the delete while the invoice is booked on another registration since', async () => {
+    // Posting the original again would book the purchase twice
+    // (20261208200000_delete_correction_releases_registration).
+    const { company, invoiceId, stornoId } = await reversedRegistration()
     const rebookedId = await otherVerifikat(company, {
       sourceType: 'supplier_invoice_registered',
       sourceId: invoiceId,
@@ -486,18 +489,9 @@ describe('delete_last_voucher on a storno of a supplier invoice registration', (
     })
     await setRegistrationPointer(invoiceId, rebookedId)
 
-    const result = await withUserContext(company.userId, async (c) => {
-      await deleteLast(c, company.companyId, stornoId)
-      await c.query('RESET ROLE')
-      const effects = await registerEffects(stornoId, c)
-      return {
-        pointer: await registrationPointer(invoiceId, c),
-        original: await entryStatus(originalId, c),
-        reanchored: effects ? 'reanchored_supplier_invoice_id' in effects : null,
-      }
-    })
-
-    expect(result).toEqual({ pointer: rebookedId, original: 'posted', reanchored: false })
+    await expect(
+      withUserContext(company.userId, (c) => deleteLast(c, company.companyId, stornoId)),
+    ).rejects.toThrow(/leverantörsfakturan som det makulerade verifikatet bokade är bokförd igen/)
   })
 
   it('leaves a retired invoice (status reversed) without a pointer', async () => {
