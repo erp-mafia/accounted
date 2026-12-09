@@ -17,6 +17,7 @@ import {
   buildingTaxAdjustment,
   deductedBeforePlanOf,
   isTaxRealProperty,
+  realPropertyOnTaxPlan,
   takesTaxPlan,
   taxPlanForYear,
   taxValueAt,
@@ -143,23 +144,22 @@ export interface BuildingTemporaryDifference {
  * tax plan, for the K3 deferred tax: the carrying amount at the balansdag
  * (carryingAmountAt: per component for a component asset) against the tax
  * value (mark at cost, the rest on its tax plan). Assets without a tax plan
- * are left out: their tax value is not known.
+ * are left out: their tax value is not known (realPropertyWithoutTaxPlan
+ * names them).
  */
 export async function loadBuildingTemporaryDifferences(
   supabase: SupabaseClient,
   companyId: string,
   period: Pick<FiscalPeriod, 'id' | 'period_start' | 'period_end'>,
-  /** The first day of the fiscal year the figures belong to, for which plans reach it (default period_start). */
-  options: { yearStart?: string } = {},
+  options: {
+    /** The first day of the fiscal year the figures belong to, for which plans reach it (default period_start). */
+    yearStart?: string
+    /** The register as the caller already read it (listAssets); read here when absent. */
+    assets?: readonly Asset[]
+  } = {},
 ): Promise<BuildingTemporaryDifference[]> {
   const yearStart = options.yearStart ?? period.period_start
-  const assets = (await listAssets(supabase, companyId)).filter(
-    (asset) =>
-      isTaxRealProperty(asset) &&
-      asset.acquisition_date <= period.period_end &&
-      !(asset.disposed_at && asset.disposed_at <= period.period_end) &&
-      taxPlanForYear(asset, yearStart) !== null,
-  )
+  const assets = realPropertyOnTaxPlan(options.assets ?? (await listAssets(supabase, companyId)), period, yearStart)
   if (assets.length === 0) return []
   const [carrying, bookBeforePlans] = await Promise.all([
     loadCarryingAmountsAt(supabase, companyId, assets, period.period_end),

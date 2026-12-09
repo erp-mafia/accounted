@@ -1,7 +1,8 @@
 /**
  * Uppskjuten skatt for one K3 fiscal year (BFNAR 2012:1 kap. 29): the
  * user's inputs, the proposal the year-end wizard shows, the posting, and the
- * movements the K3 note on uppskjuten skatt reads. The arithmetic is in
+ * posted items per kind the K3 årsredovisning holds the balance sheet
+ * against (arsredovisning/k3-deferred-tax.ts). The arithmetic is in
  * deferred-tax.ts.
  *
  * The temporary differences:
@@ -26,6 +27,7 @@ import { postingPort } from '@/lib/posting/port'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { codedRefusal } from '@/lib/errors/refusal'
 import { roundOre } from '@/lib/money'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import type { ProposedDisposition } from '../types'
 import { BOLAGSSKATT_RATE } from './bolagsskatt-calculator'
 import {
@@ -40,6 +42,9 @@ import {
   type DeferredTaxKind,
   type TemporaryDifferenceInput,
 } from './deferred-tax'
+import { deferredTaxPostingYears } from './deferred-tax-postings'
+import { listAssets } from '@/lib/bokslut/assets/asset-service'
+import { realPropertyWithoutTaxPlan } from '@/lib/bokslut/assets/building-tax'
 import { loadBuildingTemporaryDifferences } from '@/lib/bokslut/assets/building-tax-service'
 import type { JournalEntry } from '@/types'
 
@@ -210,6 +215,14 @@ export interface DeferredTaxSnapshot {
    * booked by hand, last year's loss) back through 8940 unasked.
    */
   needsInputs: boolean
+  /**
+   * The register's buildings, förbättringsutgifter på annans fastighet and
+   * markanläggningar held on the balansdag whose tax plan does not reach
+   * the year, by name: left out of the items, since their tax value is not
+   * known (realPropertyWithoutTaxPlan). The K3 årsredovisning refuses the
+   * year while any is (eligibility.ts).
+   */
+  withoutTaxPlan: string[]
 }
 
 /**
@@ -220,6 +233,16 @@ export interface DeferredTaxSnapshot {
 export function closingDeficitOf(bolagsskatt: ProposedDisposition | null | undefined): number {
   const taxable = Number((bolagsskatt?.computation as { taxableResult?: unknown } | undefined)?.taxableResult)
   return Number.isFinite(taxable) && taxable < 0 ? roundOre(-taxable) : 0
+}
+
+/**
+ * The year-end's word, before anything is booked, on the assets the deferred
+ * tax leaves out for want of a tax plan (DeferredTaxSnapshot.withoutTaxPlan):
+ * the K3 årsredovisning refuses the year until each has one.
+ */
+export function deferredTaxWithoutTaxPlanWarning(names: readonly string[]): string {
+  const them = names.length === 1 ? 'tillgången' : 'tillgångarna'
+  return `Skattemässig avskrivningsplan saknas för ${names.join(', ')}, så ${them} ingår inte i den uppskjutna skatten: utan planen är det skattemässiga värdet okänt (K3 29.14). Ange planen på tillgången under Anläggningstillgångar innan dispositionerna bokförs. Årsredovisningen för året kan inte upprättas förrän varje sådan tillgång har en plan.`
 }
 
 /** The temporary differences of the year (see the module comment). */
@@ -282,7 +305,8 @@ export async function buildDeferredTaxProposal(
         return data as { id: string; period_start: string; period_end: string } | null
       }),
   ])
-  const buildings = period ? await loadBuildingTemporaryDifferences(supabase, companyId, period) : []
+  const assets = period ? await listAssets(supabase, companyId) : []
+  const buildings = period ? await loadBuildingTemporaryDifferences(supabase, companyId, period, { assets }) : []
   const closingDeficit = roundOre(Math.max(0, options.closingDeficit))
   const items = deferredTaxItems(
     assessment,
@@ -308,6 +332,7 @@ export async function buildDeferredTaxProposal(
     closing: posting.closing,
     change: posting.change,
     needsInputs: !saved && ledgerHolds,
+    withoutTaxPlan: period ? realPropertyWithoutTaxPlan(assets, period).map((asset) => asset.name) : [],
   }
   if (snapshot.needsInputs || posting.lines.length === 0) return { proposal: null, snapshot }
   return {
@@ -387,11 +412,13 @@ export interface DeferredTaxMovement {
   closing: number
 }
 
+/** The deferred tax per kind the posted items hold at the start and at the end of a year. */
+export type DeferredTaxByKind = Array<{ kind: DeferredTaxKind; opening: number; closing: number }>
+
 /**
- * The year's movements in deferred tax for the K3 note (ÅRL 5:36 for
- * större företag, K3 29.34-29.35): 2240 and 1370 from the ledger, and per
- * kind from the posted items of this year and the latest earlier year. The
- * seam the K3 årsredovisning reads (K3 plan phase 1).
+ * The year's movements in deferred tax: 2240 and 1370 from the ledger, and
+ * per kind from the posted items (postedDeferredTaxByKind). The amounts and
+ * changes a större företag discloses (ÅRL 5 kap. 36 §, K3 29.34-29.35).
  */
 export async function deferredTaxMovements(
   supabase: SupabaseClient,
@@ -400,7 +427,7 @@ export async function deferredTaxMovements(
 ): Promise<{
   liability: DeferredTaxMovement
   asset: DeferredTaxMovement
-  byKind: Array<{ kind: DeferredTaxKind; opening: number; closing: number }>
+  byKind: DeferredTaxByKind
 }> {
   const balances = await deferredTaxBalances(supabase, companyId, fiscalPeriodId)
   const { data: period, error: periodError } = await supabase
@@ -411,31 +438,6 @@ export async function deferredTaxMovements(
     .maybeSingle()
   if (periodError) throw new Error(`Kunde inte läsa räkenskapsåret: ${periodError.message}`)
   const periodStart = (period as { period_start: string } | null)?.period_start ?? ''
-
-  const { data: rows, error } = await supabase
-    .from('deferred_tax_items')
-    .select('kind, deferred_tax, fiscal_period_id, fiscal_period:fiscal_periods!deferred_tax_items_fiscal_period_id_fkey(period_end), journal_entry:journal_entries!deferred_tax_items_journal_entry_id_fkey(status)')
-    .eq('company_id', companyId)
-  if (error) throw new Error(`Kunde inte läsa posterna för uppskjuten skatt: ${error.message}`)
-  type Row = {
-    kind: DeferredTaxKind
-    deferred_tax: number | string
-    fiscal_period_id: string
-    fiscal_period: { period_end: string } | { period_end: string }[] | null
-    journal_entry: { status: string } | { status: string }[] | null
-  }
-  const one = <T,>(value: T | T[] | null): T | null => (Array.isArray(value) ? value[0] ?? null : value)
-  const posted = ((rows ?? []) as Row[]).filter((row) => one(row.journal_entry)?.status === 'posted')
-  const thisYear = posted.filter((row) => row.fiscal_period_id === fiscalPeriodId)
-  const earlierEnds = posted
-    .map((row) => one(row.fiscal_period)?.period_end ?? '')
-    .filter((end) => end !== '' && end < periodStart)
-    .sort()
-  const latestEarlierEnd = earlierEnds[earlierEnds.length - 1]
-  const earlier = posted.filter((row) => latestEarlierEnd && one(row.fiscal_period)?.period_end === latestEarlierEnd)
-  const sumBy = (list: Row[], kind: DeferredTaxKind) =>
-    roundOre(list.filter((row) => row.kind === kind).reduce((sum, row) => sum + (Number(row.deferred_tax) || 0), 0))
-  const kinds: DeferredTaxKind[] = ['loss_carryforward', 'building', 'manual']
   const movement = (opening: number, closing: number): DeferredTaxMovement => ({
     opening,
     change: roundOre(closing - opening),
@@ -444,13 +446,62 @@ export async function deferredTaxMovements(
   return {
     liability: movement(balances.openingLiability, balances.liability),
     asset: movement(balances.openingAsset, balances.asset),
-    byKind: kinds
-      .map((kind) => ({
-        kind,
-        opening: sumBy(earlier, kind),
-        // A year with nothing posted keeps the latest earlier year's items.
-        closing: thisYear.length > 0 ? sumBy(thisYear, kind) : sumBy(earlier, kind),
-      }))
-      .filter((row) => row.opening !== 0 || row.closing !== 0),
+    byKind: await postedDeferredTaxByKind(supabase, companyId, { id: fiscalPeriodId, period_start: periodStart }),
   }
+}
+
+/**
+ * The deferred tax per kind the posted deferred tax vouchers carry
+ * (deferred_tax_items, written with the voucher by commit_deferred_tax): at
+ * the start of the year the items of the latest earlier year with a
+ * posting (deferredTaxPostingYears); at the end this year's when it has
+ * one, else those same earlier ones (the deferred tax did not move). A
+ * posting with no items closed the deferred tax at zero. A kind with nothing
+ * at either end is left out. Positive is a liability, negative an asset.
+ */
+export async function postedDeferredTaxByKind(
+  supabase: SupabaseClient,
+  companyId: string,
+  period: { id: string; period_start: string },
+): Promise<DeferredTaxByKind> {
+  type Row = {
+    kind: DeferredTaxKind
+    deferred_tax: number | string
+    fiscal_period_id: string
+    fiscal_period: { period_end: string } | { period_end: string }[] | null
+    journal_entry: { status: string } | { status: string }[] | null
+  }
+  const [rows, postingYears] = await Promise.all([
+    fetchAllRows<Row>(({ from, to }) =>
+      supabase
+        .from('deferred_tax_items')
+        .select('kind, deferred_tax, fiscal_period_id, fiscal_period:fiscal_periods!deferred_tax_items_fiscal_period_id_fkey(period_end), journal_entry:journal_entries!deferred_tax_items_journal_entry_id_fkey(status)')
+        .eq('company_id', companyId)
+        .order('id', { ascending: true })
+        .range(from, to),
+    ),
+    deferredTaxPostingYears(supabase, companyId),
+  ])
+  const one = <T,>(value: T | T[] | null): T | null => (Array.isArray(value) ? value[0] ?? null : value)
+  const posted = rows.filter((row) => one(row.journal_entry)?.status === 'posted')
+  // A posted item is a posting of its year too, whatever its voucher looks like.
+  for (const row of posted) {
+    const end = one(row.fiscal_period)?.period_end
+    if (end && !postingYears.has(row.fiscal_period_id)) postingYears.set(row.fiscal_period_id, end)
+  }
+  const earlier = [...postingYears]
+    .filter(([, end]) => end < period.period_start)
+    .sort(([, a], [, b]) => (a < b ? -1 : a > b ? 1 : 0))
+  const openingYear = earlier.length > 0 ? earlier[earlier.length - 1][0] : null
+  const closingYear = postingYears.has(period.id) ? period.id : openingYear
+  const sumBy = (year: string | null, kind: DeferredTaxKind) =>
+    roundOre(
+      posted
+        .filter((row) => year !== null && row.fiscal_period_id === year && row.kind === kind)
+        .reduce((sum, row) => sum + (Number(row.deferred_tax) || 0), 0),
+    )
+  const kinds: DeferredTaxKind[] = ['loss_carryforward', 'building', 'manual']
+  return kinds
+    .map((kind) => ({ kind, opening: sumBy(openingYear, kind), closing: sumBy(closingYear, kind) }))
+    .filter((row) => row.opening !== 0 || row.closing !== 0)
 }

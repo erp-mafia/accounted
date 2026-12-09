@@ -33,6 +33,7 @@ import { useFlowSave } from '../use-flow-save'
 const COMPANY_SETTINGS = '/settings/company'
 const FISCAL_YEAR_SETTINGS = '/settings/fiscal-years'
 const BOOKKEEPING_SETTINGS = '/settings/bookkeeping'
+const ASSET_REGISTER = '/assets'
 
 /** An ISO date written out ("1 januari 2026"), read as the calendar date it names. */
 function longDate(iso: string, locale: string): string {
@@ -114,7 +115,7 @@ export function CompanyStep() {
   const t = useTranslations('annualReportFlow.company')
   const tStudio = useTranslations('annualReportStudio')
   const locale = useLocale()
-  const { report, compliance, issues, tried, canWrite, lockedTitle } = useAnnualReportFlow()
+  const { report, compliance, issues, tried, canWrite, lockedTitle, periodId } = useAnnualReportFlow()
   const { saving, inFlight, saveCompliance } = useFlowSave({ failedTitle: t('save_failed') })
   const [factsOpened, setFactsOpened] = React.useState(false)
 
@@ -187,6 +188,11 @@ export function CompanyStep() {
     if (code.startsWith('AR-FISCAL-PERIOD-')) return { label: t('action_fiscal_year'), href: FISCAL_YEAR_SETTINGS }
     // Every other K2 finding on this step is a reason the company may not use K2.
     if (code.startsWith('AR-K2-')) return { label: t('action_framework'), href: BOOKKEEPING_SETTINGS }
+    // The year-end computes and posts the deferred tax; the register holds the tax plans.
+    if (code === 'AR-K3-DEFERRED-TAX-MISMATCH' || code === 'AR-K3-DEFERRED-TAX-NOT-BOOKED') {
+      return { label: t('action_bokslut'), href: `/bookkeeping/year-end?period=${encodeURIComponent(periodId)}` }
+    }
+    if (code === 'AR-K3-TAX-PLAN-MISSING') return { label: t('action_assets'), href: ASSET_REGISTER }
     return undefined
   }
 

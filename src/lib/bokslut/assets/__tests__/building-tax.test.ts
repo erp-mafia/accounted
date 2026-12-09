@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   buildingTaxAdjustment,
   isTaxRealProperty,
+  realPropertyOnTaxPlan,
+  realPropertyWithoutTaxPlan,
   takesTaxPlan,
   taxDepreciationForYear,
   taxPlanForYear,
@@ -111,6 +113,31 @@ describe('the tax plan', () => {
   it('gives the tax value at a balansdag', () => {
     // 2020-2026: seven years at 2 %.
     expect(taxValueAt(taxPlanOf(building())!, '2026-12-31')).toBe(860_000)
+  })
+})
+
+describe('the real property the K3 deferred tax is computed on (K3 29.14)', () => {
+  const onPlan = building({ id: 'on-plan', name: 'Kontorshus' })
+  const noRate = building({ id: 'no-rate', name: 'Lagerhus', tax_depreciation_rate: null })
+  const lateDeclared = building({ id: 'late', name: 'Verkstad', tax_plan_applies_from: '2027-01-01' })
+  const leasehold = building({ id: 'lease', name: 'Ombyggnad', category: 'leasehold_improvement', tax_depreciation_rate: null })
+  const mark = building({ id: 'mark', name: 'Tomt', category: 'land', tax_depreciation_rate: null })
+  const sold = building({ id: 'sold', name: 'Sålt hus', tax_depreciation_rate: null, disposed_at: '2026-06-30' })
+  const bought = building({ id: 'bought', name: 'Nytt hus', tax_depreciation_rate: null, acquisition_date: '2027-02-01' })
+  const machine = building({ id: 'machine', name: 'Svarv', category: 'machinery', tax_depreciation_rate: null })
+  const register = [onPlan, noRate, lateDeclared, leasehold, mark, sold, bought, machine]
+
+  it('splits what is held on the balansdag by whether a tax plan reaches the year', () => {
+    expect(realPropertyOnTaxPlan(register, Y2026).map((asset) => asset.id)).toEqual(['on-plan'])
+    // Mark takes no plan and is never missing one; what was sold or not yet
+    // bought on the balansdag, and an inventarie, are not asked about.
+    expect(realPropertyWithoutTaxPlan(register, Y2026).map((asset) => asset.name)).toEqual(['Lagerhus', 'Verkstad', 'Ombyggnad'])
+  })
+
+  it('reads a plan stated after a closed year as reaching only the years after it', () => {
+    const Y2027 = { period_start: '2027-01-01', period_end: '2027-12-31' }
+    expect(realPropertyOnTaxPlan([lateDeclared], Y2027).map((asset) => asset.id)).toEqual(['late'])
+    expect(realPropertyWithoutTaxPlan([lateDeclared], Y2027)).toEqual([])
   })
 })
 

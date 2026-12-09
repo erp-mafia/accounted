@@ -29,7 +29,6 @@ const facts: DisclosureFacts = {
   contractsInProgress: 0,
   shareholderLoans: 0,
   ownShares: false,
-  deferredTaxInBooks: { asset: 0, liability: 0, expense: 0 },
   buildingAssets: false,
   componentAssets: false,
   financialFixedAssets: false,

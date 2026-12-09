@@ -39,7 +39,11 @@ function eligibility(framework: 'k2' | 'k3', year: typeof YEAR_2025, metrics: An
     ...year,
     profile,
     metrics,
-    k3: { firstYear: profile.previous_year_framework === null ? 'unknown' : 'not_first', deferredTaxBooked: [], temporaryDifferenceHints: [] },
+    k3: {
+      firstYear: profile.previous_year_framework === null ? 'unknown' : 'not_first',
+      temporaryDifferenceHints: [],
+      deferredTax: { balanceSheet: 0, items: 0, booked: false, withoutTaxPlan: [] },
+    },
   })
 }
 

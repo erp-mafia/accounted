@@ -15,7 +15,11 @@ import {
   type ExistingFond,
 } from './reserves/periodiseringsfond-service'
 import { calculateOveravskrivningar } from './reserves/overavskrivningar-calculator'
-import { buildDeferredTaxProposal, closingDeficitOf } from './tax-provision/deferred-tax-service'
+import {
+  buildDeferredTaxProposal,
+  closingDeficitOf,
+  deferredTaxWithoutTaxPlanWarning,
+} from './tax-provision/deferred-tax-service'
 import { buildDevelopmentFundProposal } from './development-fund'
 import { explainZeroedTax } from './zeroed-tax'
 import type {
@@ -523,6 +527,9 @@ export async function buildDispositionsProposal(
     warnings.push(
       `Bokföringen har uppskjuten skatt (netto ${deferred.snapshot.opening} kr på 2240 och 1370) men inget underlag för uppskjuten skatt är sparat för året. Ingen uppskjuten skatt föreslås förrän underlaget är sparat, så att saldot inte återförs mot 8940 av misstag (K3 kap. 29).`,
     )
+  }
+  if (deferred && deferred.snapshot.withoutTaxPlan.length > 0) {
+    warnings.push(deferredTaxWithoutTaxPlanWarning(deferred.snapshot.withoutTaxPlan))
   }
 
   // The fond för utvecklingsutgifter (K3, ÅRL 4 kap. 2 §): an equity

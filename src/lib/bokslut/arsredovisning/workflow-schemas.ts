@@ -347,7 +347,7 @@ export const complianceShape = {
     .optional()
     .describe('K3: the framework of the previous årsredovisning (none: this is the first one).'),
   has_other_temporary_differences: NullableBoolean.optional().describe(
-    'K3: temporary differences other than obeskattade reserver (buildings, underskottsavdrag, ...).',
+    'K3: temporary differences other than obeskattade reserver (K3 29.14), for example on buildings, or an underskottsavdrag that can probably be used (K3 29.19 c, 29.29).',
   ),
   reporting_currency: z.enum(['SEK', 'EUR']).optional(),
   auditor_report_required: NullableBoolean.optional(),

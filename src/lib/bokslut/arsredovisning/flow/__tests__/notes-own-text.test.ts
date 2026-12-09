@@ -35,7 +35,6 @@ const facts: Omit<DisclosureFacts, 'publicCompany'> = {
   contractsInProgress: 40000,
   shareholderLoans: 0,
   ownShares: false,
-  deferredTaxInBooks: { asset: 0, liability: 0, expense: 0 },
   buildingAssets: false,
   componentAssets: false,
   financialFixedAssets: false,
@@ -67,6 +66,7 @@ const context = (answers: K3BuildContext['answers']): K3BuildContext => ({
   facts,
   answers,
   previousYear: { fiscal_period_id: 'fp-2025', framework: 'k3', source: 'election', reliable: true },
+  deferredTax: { balanceSheet: 0, items: 0, booked: false, withoutTaxPlan: [] },
 })
 
 const statement = makeFullCashFlowStatement()

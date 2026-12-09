@@ -629,6 +629,10 @@ const LEDGER_SCAN_SANCTIONED = new Set([
   // from generateTrialBalance, and the resultatavslut is read on purpose as
   // the year's result (ÅRL 6 kap. 2 §, K3 6.3).
   'lib/bokslut/arsredovisning/equity-specification.ts',
+  // Recognises the year's deferred tax voucher by its accounts, the shape
+  // commit_deferred_tax pins (a posted year_end voucher on 8940, 2240 and
+  // 1370 only); it reads no amounts.
+  'lib/bokslut/tax-provision/deferred-tax-postings.ts',
 ])
 
 const LEDGER_SCAN_RE =

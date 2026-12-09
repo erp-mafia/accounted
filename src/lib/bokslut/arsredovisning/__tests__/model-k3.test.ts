@@ -35,7 +35,6 @@ const facts: Omit<DisclosureFacts, 'publicCompany'> = {
   contractsInProgress: 0,
   shareholderLoans: 0,
   ownShares: false,
-  deferredTaxInBooks: { asset: 0, liability: 0, expense: 0 },
   buildingAssets: false,
   componentAssets: false,
   financialFixedAssets: false,
@@ -128,7 +127,8 @@ describe('k3PreviousYear', () => {
 })
 
 describe('applyK3Disclosures', () => {
-  const context = (answers: K3BuildContext['answers']): K3BuildContext => ({ facts, answers, previousYear })
+  const deferredTax = { balanceSheet: 0, items: 0, booked: false, withoutTaxPlan: [] }
+  const context = (answers: K3BuildContext['answers']): K3BuildContext => ({ facts, answers, previousYear, deferredTax })
 
   it('prints the answers where they belong and renumbers the notes', () => {
     const value = report()

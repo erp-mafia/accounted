@@ -122,6 +122,46 @@ export function taxPlanForYear(
   return appliesFrom && yearStart < appliesFrom ? null : plan
 }
 
+type TaxPlanAsset = Parameters<typeof taxPlanForYear>[0] & Pick<Asset, 'acquisition_date' | 'disposed_at'>
+
+/** Held on the balansdag: acquired by then and not disposed of by then. */
+function heldOn(asset: Pick<Asset, 'acquisition_date' | 'disposed_at'>, balansdag: string): boolean {
+  return asset.acquisition_date <= balansdag && !(asset.disposed_at && asset.disposed_at <= balansdag)
+}
+
+/**
+ * The real property the K3 deferred tax is computed on: held on the
+ * balansdag, with a tax plan that reaches the fiscal year starting
+ * yearStart, so its tax value (K3 29.15, 29.17) and its temporary
+ * difference (29.14) are known. Mark takes no plan of its own (taxPlanOf)
+ * and is never here.
+ */
+export function realPropertyOnTaxPlan<A extends TaxPlanAsset>(
+  assets: readonly A[],
+  period: Period,
+  yearStart: string = period.period_start,
+): A[] {
+  return assets.filter(
+    (asset) => isTaxRealProperty(asset) && heldOn(asset, period.period_end) && taxPlanForYear(asset, yearStart) !== null,
+  )
+}
+
+/**
+ * The rest of it: the assets that take a tax plan of their own, held on the
+ * balansdag, whose plan does not reach the year. Their tax value is not
+ * known, so the temporary difference the deferred tax is computed on is not
+ * either (K3 29.14, 29.19).
+ */
+export function realPropertyWithoutTaxPlan<A extends TaxPlanAsset>(
+  assets: readonly A[],
+  period: Period,
+  yearStart: string = period.period_start,
+): A[] {
+  return assets.filter(
+    (asset) => takesTaxPlan(asset.category) && heldOn(asset, period.period_end) && taxPlanForYear(asset, yearStart) === null,
+  )
+}
+
 /** Months the plan runs within [start, endInclusive], as a share of 12 a year. */
 function planYears(plan: TaxPlan, start: string, endInclusive: string, cap?: string): number {
   const from = laterIso(start, plan.from)

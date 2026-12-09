@@ -44,6 +44,7 @@ import {
   K3_CASH_FLOW_FAILED_WARNING, K3_CASH_FLOW_TAX_ALLOCATION_WARNING,
 } from '../build-data'
 import { balanceFileEquityIssues } from '../equity-specification'
+import { K3_DEFERRED_TAX_PRINCIPLE } from '../k3-noter-builder'
 import { generateIncomeStatement } from '@/lib/reports/income-statement'
 import { generateBalanceSheet } from '@/lib/reports/balance-sheet'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
@@ -98,6 +99,8 @@ function makeSupabase(opts: {
   sieFiles?: Record<string, string>
   /** More columns of the year's narrative row (a narrative is read when set). */
   narrativeFields?: Record<string, unknown>
+  /** deferred_tax_items rows, as postedDeferredTaxByKind reads them; none unless planted. */
+  deferredTaxItems?: unknown[]
 }): ChainableMock {
   const from = vi.fn((table: string) => {
     if (table === 'sie_imports') {
@@ -133,6 +136,17 @@ function makeSupabase(opts: {
           }),
         }),
       }
+    }
+    if (table === 'deferred_tax_items') {
+      // postedDeferredTaxByKind: select().eq(company_id).order(id), paged
+      // (pageReadsThroughTheMock).
+      const query = {
+        select: () => query,
+        eq: () => query,
+        order: () => query,
+        range: () => Promise.resolve({ data: opts.deferredTaxItems ?? [], error: null }),
+      }
+      return query
     }
     if (table === 'fiscal_period_frameworks' && opts.yearFramework) {
       return {
@@ -686,37 +700,68 @@ describe('buildArsredovisningData: K3', () => {
     expect(principles!.body).toContain('BFNAR 2012:1')
   })
 
-  it('emits an "Uppskjutna skatter" note with 2240 movement when balances exist', async () => {
+  it('prints no note on uppskjuten skatt: a mindre företag discloses none (ÅRL 5 kap. 36 §, K3 29.34-29.36)', async () => {
+    // The planted trial balance carries a skatteskuld (2240) and the year's
+    // change (8940): the balance sheet shows the post, no note repeats it.
     const supabase = makeSupabase({ accountingFramework: 'k3' })
     // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
     const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
-    const uppskjuten = data.noter.find((n) => n.title === 'Uppskjutna skatter')
-    expect(uppskjuten).toBeDefined()
-    // Opening 50 000, change +20 600, closing 70 600
-    expect(uppskjuten!.body).toMatch(/Ingående saldo.*50/)
-    expect(uppskjuten!.body).toMatch(/Utgående saldo.*70/)
+    expect(data.noter.find((n) => /uppskjut/i.test(n.title))).toBeUndefined()
+    // The document names the posts, never the accounts: no note names one.
+    for (const note of data.noter) expect(note.body).not.toMatch(/\b(2240|1370|8940)\b/)
   })
 
-  it('makes the principles note acknowledge the 2240 balance the movement note discloses', async () => {
-    // The planted trial balance carries a legacy 2240/8940 pair, so the
-    // document contains BOTH notes. They must tell one story: the policy
-    // paragraph may not deny a separately recognised deferred tax on
-    // obeskattade reserver while the next note discloses exactly that.
-    const supabase = makeSupabase({ accountingFramework: 'k3' })
+  it('states the K3 principle for uppskjuten skatt, with or without deferred tax in the books', async () => {
+    const principlesOf = async () => {
+      // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+      const data = await buildArsredovisningData(makeSupabase({ accountingFramework: 'k3' }), 'co1', 'fp1')
+      return data.noter.find((n) => n.title.startsWith('Redovisnings'))!.body
+    }
+    const withBalance = await principlesOf()
+    mockedTrialBalance.mockResolvedValue({ rows: [], totalDebit: 0, totalCredit: 0, isBalanced: true })
+    const withoutBalance = await principlesOf()
+    for (const body of [withBalance, withoutBalance]) {
+      expect(body.split('\n\n')).toContain(K3_DEFERRED_TAX_PRINCIPLE)
+    }
+  })
+
+  /**
+   * Runs every paged read (fetchAllRows) against the table mock: the posted
+   * deferred tax items answer, and any other paged read, which the mock does
+   * not chain, answers nothing, as it does by default.
+   */
+  function pageReadsThroughTheMock() {
+    mockFetchAllRows.mockImplementation(
+      async (queryFn: (range: { from: number; to: number }) => PromiseLike<{ data: unknown[] | null }>) => {
+        try {
+          return (await queryFn({ from: 0, to: 999 })).data ?? []
+        } catch {
+          return []
+        }
+      },
+    )
+  }
+
+  it('hands the K3 scope checks the deferred tax of the balance sheet and of the posted items', async () => {
+    pageReadsThroughTheMock()
+    const supabase = makeSupabase({
+      accountingFramework: 'k3',
+      deferredTaxItems: [
+        {
+          kind: 'building',
+          deferred_tax: 70_600,
+          fiscal_period_id: 'fp1',
+          fiscal_period: { period_end: '2025-12-31' },
+          journal_entry: { status: 'posted' },
+        },
+      ],
+    })
     // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
-    const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
-    const principles = data.noter.find((n) => n.title.startsWith('Redovisnings'))!
-    const uppskjuten = data.noter.find((n) => n.title === 'Uppskjutna skatter')!
-    expect(uppskjuten).toBeDefined()
-    expect(principles.body).toContain('konto 2240')
-    expect(principles.body).toContain('Uppskjutna skatter')
-    expect(principles.body).not.toContain('särredovisas inte')
+    const build = await buildArsredovisningReport(supabase, 'co1', 'fp1')
+    expect(build.k3?.deferredTax).toEqual({ balanceSheet: 70_600, items: 70_600, booked: true, withoutTaxPlan: [] })
   })
 
-  it('discloses an uppskjuten skattefordran on 1370 that the K3 deferred tax posting booked', async () => {
-    // commit_deferred_tax books 8940 against 2240 and 1370 (a deductible
-    // difference or a recognised loss): the fordran is a post of the K3
-    // balance sheet, so the note and the principles must show it too.
+  it('reads a skattefordran the year-end did not post as one no computation stands behind', async () => {
     mockedTrialBalance.mockResolvedValue({
       rows: [
         {
@@ -730,99 +775,48 @@ describe('buildArsredovisningData: K3', () => {
           closing_debit: 40_900,
           closing_credit: 0,
         },
-        {
-          account_number: '8940',
-          account_name: 'Uppskjuten skatt',
-          account_class: 8,
-          opening_debit: 0,
-          opening_credit: 0,
-          period_debit: 0,
-          period_credit: 30_900,
-          closing_debit: 0,
-          closing_credit: 30_900,
-        },
       ],
       totalDebit: 30_900,
       totalCredit: 30_900,
       isBalanced: true,
     })
-    const supabase = makeSupabase({ accountingFramework: 'k3' })
     // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
-    const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
-    const uppskjuten = data.noter.find((n) => n.title === 'Uppskjutna skatter')
-    expect(uppskjuten).toBeDefined()
-    expect(uppskjuten!.body).toMatch(/Ingående saldo \(1370\): 10\s000 kr/)
-    expect(uppskjuten!.body).toMatch(/Årets förändring: 30\s900 kr/)
-    expect(uppskjuten!.body).toMatch(/Utgående saldo \(1370\): 40\s900 kr/)
-    expect(uppskjuten!.body).toMatch(/\(8940\): \u221230\s900 kr/)
-    expect(uppskjuten!.body).not.toContain('2240')
-    const principles = data.noter.find((n) => n.title.startsWith('Redovisnings'))!
-    expect(principles.body).toContain('Uppskjuten skattefordran redovisas på konto 1370.')
-    expect(principles.body).not.toContain('särredovisas inte')
+    const build = await buildArsredovisningReport(makeSupabase({ accountingFramework: 'k3' }), 'co1', 'fp1')
+    expect(build.k3?.deferredTax).toEqual({ balanceSheet: -40_900, items: 0, booked: true, withoutTaxPlan: [] })
   })
 
-  it('denies the split in the principles note when no 2240/8940 activity exists', async () => {
-    // What the engine produces today: no deferred tax is booked, so there is
-    // no movement note and the policy paragraph states the gross treatment.
-    mockedTrialBalance.mockResolvedValue({
-      rows: [],
-      totalDebit: 0,
-      totalCredit: 0,
-      isBalanced: true,
-    })
-    const supabase = makeSupabase({ accountingFramework: 'k3' })
+  it('names a building in the register whose tax plan does not reach the year', async () => {
+    // The register's notes read the year list (fetchAllRows answers every paged read with it).
+    mockFetchAllRows.mockResolvedValue([{ id: 'fp1', name: '2025', period_start: '2025-01-01', period_end: '2025-12-31' }])
+    mockedListAssets.mockResolvedValue([
+      {
+        id: 'b-1',
+        name: 'Kontorshus',
+        category: 'building',
+        acquisition_date: '2020-01-01',
+        acquisition_cost: 1_000_000,
+        disposed_at: null,
+        components: [],
+        value_adjustments: [],
+        k3_components: null,
+        tax_depreciation_rate: null,
+        tax_depreciation_from: null,
+        tax_primary_allowance: false,
+        tax_plan_applies_from: null,
+      },
+    ] as never)
     // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
-    const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
-    expect(data.noter.find((n) => n.title === 'Uppskjutna skatter')).toBeUndefined()
-    const principles = data.noter.find((n) => n.title.startsWith('Redovisnings'))!
-    expect(principles.body).toContain(
-      'Uppskjuten skatt hänförlig till obeskattade reserver särredovisas inte i juridisk person',
-    )
-    expect(principles.body).not.toMatch(/2240/)
+    const build = await buildArsredovisningReport(makeSupabase({ accountingFramework: 'k3' }), 'co1', 'fp1')
+    expect(build.k3?.deferredTax.withoutTaxPlan).toEqual(['Kontorshus'])
   })
 
-  it('keeps the pair consistent when the provision is fully reversed to a zero closing balance', async () => {
-    // Opening 50 000, reversed in full: the movement note is still emitted,
-    // so the principles paragraph must stay on the "recognised" branch and
-    // must not assert a closing balance that no longer exists.
-    mockedTrialBalance.mockResolvedValue({
-      rows: [
-        {
-          account_number: '2240',
-          account_name: 'Uppskjuten skatteskuld',
-          account_class: 2,
-          opening_debit: 0,
-          opening_credit: 50_000,
-          period_debit: 50_000,
-          period_credit: 0,
-          closing_debit: 0,
-          closing_credit: 0,
-        },
-        {
-          account_number: '8940',
-          account_name: 'Uppskjuten skatt',
-          account_class: 8,
-          opening_debit: 0,
-          opening_credit: 0,
-          period_debit: 0,
-          period_credit: 50_000,
-          closing_debit: 0,
-          closing_credit: 50_000,
-        },
-      ],
-      totalDebit: 50_000,
-      totalCredit: 50_000,
-      isBalanced: true,
-    })
-    const supabase = makeSupabase({ accountingFramework: 'k3' })
+  it('reads no deferred tax for a K2 report', async () => {
+    pageReadsThroughTheMock()
+    const supabase = makeSupabase({ accountingFramework: 'k2' })
     // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
-    const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
-    const uppskjuten = data.noter.find((n) => n.title === 'Uppskjutna skatter')!
-    expect(uppskjuten).toBeDefined()
-    expect(uppskjuten.body).toMatch(/Utgående saldo \(2240\): 0 kr/)
-    const principles = data.noter.find((n) => n.title.startsWith('Redovisnings'))!
-    expect(principles.body).not.toContain('särredovisas inte')
-    expect(principles.body).not.toContain('i balansräkningen')
+    const build = await buildArsredovisningReport(supabase, 'co1', 'fp1')
+    expect(build.k3 ?? null).toBeNull()
+    expect(supabase.from.mock.calls.map(([table]) => table)).not.toContain('deferred_tax_items')
   })
 
   // ── Leasing paragraph: which balances contradict "all leases operational" ──

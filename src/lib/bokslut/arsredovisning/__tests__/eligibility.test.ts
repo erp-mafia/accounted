@@ -3,8 +3,12 @@ import { getAnnualReportCapabilities } from '../capabilities'
 import { emptyAnnualReportProfile, type AnnualReportProfile } from '../compliance-types'
 import { evaluateAnnualReportEligibility } from '../eligibility'
 import { issuesByFlowStep, requiredQuestions } from '../flow/issues'
+import type { K3DeferredTaxState } from '../k3-deferred-tax'
 import en from '@/messages/en.json'
 import sv from '@/messages/sv.json'
+
+/** No deferred tax in the books or the posted items, and every building on its tax plan. */
+const NO_DEFERRED_TAX: K3DeferredTaxState = { balanceSheet: 0, items: 0, booked: false, withoutTaxPlan: [] }
 
 const metrics = {
   current: { employees: 2, balance_sheet_total: 1_000_000, net_revenue: 2_000_000 },
@@ -264,8 +268,8 @@ describe('evaluateAnnualReportEligibility', () => {
     vi.stubEnv('NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', 'true')
     vi.stubEnv('NEXT_PUBLIC_K3_IXBRL_ENABLED', 'true')
     // A K3 year inside the scope the K3 document covers (the K3 scope
-    // checks): a mindre aktiebolag, not its first K3 year, no temporary
-    // differences beyond obeskattade reserver.
+    // checks): a mindre aktiebolag, not its first K3 year, no deferred tax
+    // the year-end did not compute.
     const result = evaluateAnnualReportEligibility({
       entityType: 'aktiebolag',
       framework: 'k3',
@@ -273,7 +277,7 @@ describe('evaluateAnnualReportEligibility', () => {
       periodEnd: '2026-12-31',
       profile: { ...completeProfile(), has_other_temporary_differences: false },
       metrics,
-      k3: { firstYear: 'not_first', deferredTaxBooked: [], temporaryDifferenceHints: [] },
+      k3: { firstYear: 'not_first', temporaryDifferenceHints: [], deferredTax: NO_DEFERRED_TAX },
     })
     expect(result.digital_issues.some((item) => item.code === 'AR-DIGITAL-FRAMEWORK')).toBe(false)
     expect(result.digital_filing_eligible).toBe(true)
@@ -291,7 +295,7 @@ describe('evaluateAnnualReportEligibility', () => {
       periodEnd: '2026-12-31',
       profile: { ...completeProfile(), has_other_temporary_differences: false },
       metrics,
-      k3: { firstYear: 'not_first', deferredTaxBooked: [], temporaryDifferenceHints: [] },
+      k3: { firstYear: 'not_first', temporaryDifferenceHints: [], deferredTax: NO_DEFERRED_TAX },
     })
     expect(result.digital_filing_eligible).toBe(false)
     expect(result.digital_issues.some((item) => item.code === 'AR-DIGITAL-FRAMEWORK')).toBe(true)
@@ -308,7 +312,7 @@ describe('evaluateAnnualReportEligibility', () => {
         periodEnd: '2026-12-31',
         profile: { ...completeProfile(), company_id: companyId, has_other_temporary_differences: false },
         metrics,
-        k3: { firstYear: 'not_first', deferredTaxBooked: [], temporaryDifferenceHints: [] },
+        k3: { firstYear: 'not_first', temporaryDifferenceHints: [], deferredTax: NO_DEFERRED_TAX },
       })
 
     it('never makes the switched-on company eligible for direct filing while the K3 flags are off: it points at paper', () => {
@@ -335,7 +339,7 @@ describe('evaluateAnnualReportEligibility', () => {
           periodEnd: '2026-12-31',
           profile: { ...completeProfile(), has_other_temporary_differences: false },
           metrics,
-          k3: { firstYear: 'not_first', deferredTaxBooked: [], temporaryDifferenceHints: [] },
+          k3: { firstYear: 'not_first', temporaryDifferenceHints: [], deferredTax: NO_DEFERRED_TAX },
         })
         const framework = result.digital_issues.find((item) => item.code === 'AR-DIGITAL-FRAMEWORK')
         // As capabilities.ts says for the form: neither paper nor iXBRL.
@@ -431,8 +435,8 @@ describe('the K3 scope checks (fail closed)', () => {
   const k3Profile = () => ({ ...completeProfile(), has_other_temporary_differences: false })
   const k3 = {
     firstYear: 'not_first' as const,
-    deferredTaxBooked: [] as string[],
     temporaryDifferenceHints: [] as string[],
+    deferredTax: NO_DEFERRED_TAX,
   }
   const evaluate = (overrides: Partial<Parameters<typeof evaluateAnnualReportEligibility>[0]> = {}) =>
     evaluateAnnualReportEligibility({
@@ -474,18 +478,64 @@ describe('the K3 scope checks (fail closed)', () => {
     expect(codes(evaluate({ k3: { ...k3, firstYear: 'new_company' } }))).not.toContain('AR-K3-FIRST-YEAR-UNKNOWN')
   })
 
-  it('blocks booked deferred tax whatever the answer, and asks the question otherwise', () => {
-    const booked = evaluate({ k3: { ...k3, deferredTaxBooked: ['uppskjuten skatteskuld är bokförd (konto 2240)'] } })
-    expect(codes(booked)).toContain('AR-K3-TEMPORARY-DIFFERENCES-UNSUPPORTED')
-    expect(booked.issues.find((i) => i.code === 'AR-K3-TEMPORARY-DIFFERENCES-UNSUPPORTED')?.message).toMatch(/2240/)
+  it('accepts deferred tax the year-end computed and posted, whatever the answer', () => {
+    const deferredTax = { balanceSheet: 41_200, items: 41_200, booked: true, withoutTaxPlan: [] }
+    expect(evaluate({ k3: { ...k3, deferredTax } }).issues).toEqual([])
+    const yes = { ...k3Profile(), has_other_temporary_differences: true }
+    expect(evaluate({ profile: yes, k3: { ...k3, deferredTax } }).issues).toEqual([])
+    // A skattefordran on an underskott, to the öre.
+    const asset = { balanceSheet: -2_543.07, items: -2_543.07, booked: true, withoutTaxPlan: [] }
+    expect(evaluate({ k3: { ...k3, deferredTax: asset } }).issues).toEqual([])
+  })
+
+  it('blocks deferred tax in the balance sheet the posted items do not add up to (K3 29.19)', () => {
+    // Booked by hand or imported: no computation stands behind it.
+    const imported = evaluate({ k3: { ...k3, deferredTax: { balanceSheet: 12_000, items: 0, booked: true, withoutTaxPlan: [] } } })
+    const issue = imported.issues.find((i) => i.code === 'AR-K3-DEFERRED-TAX-MISMATCH')
+    expect(issue?.severity).toBe('error')
+    expect(issue?.section).toBe('scope')
+    expect(issue?.message).toMatch(/skatteskuld 12\s000\skr/)
+    expect(issue?.message).toMatch(/K3 29\.19/)
+    // The finding names no account; the way out names the two the year-end
+    // posts on, so a balance elsewhere is moved there before, not counted twice.
+    expect(issue?.message).not.toMatch(/2240|1370|8940/)
+    expect(issue?.remediation).toMatch(/konto 2240 och 1370, så uppskjuten skatt på ett annat konto behöver först flyttas dit/)
+    // A skattefordran the year-end no longer stands behind, and one öre apart.
+    const asset = evaluate({ k3: { ...k3, deferredTax: { balanceSheet: -5_000, items: 0, booked: true, withoutTaxPlan: [] } } })
+    expect(asset.issues.find((i) => i.code === 'AR-K3-DEFERRED-TAX-MISMATCH')?.message).toMatch(/skattefordran 5\s000\skr/)
+    const ore = evaluate({ k3: { ...k3, deferredTax: { balanceSheet: 100.01, items: 100, booked: true, withoutTaxPlan: [] } } })
+    expect(codes(ore)).toContain('AR-K3-DEFERRED-TAX-MISMATCH')
+  })
+
+  it('blocks real property whose tax plan does not reach the year (K3 29.14)', () => {
+    const result = evaluate({
+      k3: { ...k3, deferredTax: { ...NO_DEFERRED_TAX, withoutTaxPlan: ['Kontorshuset', 'Parkeringen'] } },
+    })
+    const issue = result.issues.find((i) => i.code === 'AR-K3-TAX-PLAN-MISSING')
+    expect(issue?.severity).toBe('error')
+    expect(issue?.message).toContain('Kontorshuset, Parkeringen')
+    expect(issue?.message).toMatch(/K3 29\.14/)
+  })
+
+  it('leads a yes with nothing booked to the year-end deferred tax, without blocking', () => {
     const yes = evaluate({ profile: { ...k3Profile(), has_other_temporary_differences: true } })
-    expect(codes(yes)).toContain('AR-K3-TEMPORARY-DIFFERENCES-UNSUPPORTED')
+    expect(yes.issues).toHaveLength(1)
+    expect(yes.issues[0]).toMatchObject({ code: 'AR-K3-DEFERRED-TAX-NOT-BOOKED', severity: 'warning', section: 'scope' })
+    expect(yes.issues[0].remediation).toMatch(/Uppskjuten skatt i steget Dispositioner/)
+    // The retired refusal is gone for good.
+    expect(codes(yes)).not.toContain('AR-K3-TEMPORARY-DIFFERENCES-UNSUPPORTED')
+  })
+
+  it('asks the question when unanswered, with the hints to check', () => {
     const unanswered = evaluate({
       profile: { ...k3Profile(), has_other_temporary_differences: null },
       k3: { ...k3, temporaryDifferenceHints: ['företaget har byggnader eller markanläggningar'] },
     })
     const issue = unanswered.issues.find((i) => i.code === 'AR-K3-TEMPORARY-DIFFERENCES-UNKNOWN')
     expect(issue?.message).toMatch(/byggnader eller markanläggningar/)
+    // Without the K3 inputs the question is still asked, and the year fails closed.
+    const blind = evaluate({ profile: { ...k3Profile(), has_other_temporary_differences: null }, k3: undefined })
+    expect(codes(blind)).toEqual(expect.arrayContaining(['AR-K3-TEMPORARY-DIFFERENCES-UNKNOWN', 'AR-K3-FIRST-YEAR-UNKNOWN']))
   })
 
   // ÅRL 7 kap. 1 och 3 §§: a moderföretag prepares koncernredovisning unless

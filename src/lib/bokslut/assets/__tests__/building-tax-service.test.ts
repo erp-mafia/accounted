@@ -212,4 +212,13 @@ describe('a plan stated after closed years', () => {
     const [difference] = await loadBuildingTemporaryDifferences(supabase as never, 'co', Y2026)
     expect(difference).toMatchObject({ carryingAmount: 40_000, taxValue: 55_000 })
   })
+
+  it('takes the register as the caller read it, and leaves out what has no plan for the year', async () => {
+    const { supabase, tables } = ledger(lease)
+    const unplanned = { ...lease, id: 'l-3', name: 'Utan plan', tax_depreciation_rate: null }
+    const differences = await loadBuildingTemporaryDifferences(supabase as never, 'co', Y2026, { assets: [lease, unplanned] })
+    expect(differences.map((difference) => difference.name)).toEqual(['Ombyggnad'])
+    // The register is not read a second time.
+    expect(tables()).not.toContain('assets')
+  })
 })

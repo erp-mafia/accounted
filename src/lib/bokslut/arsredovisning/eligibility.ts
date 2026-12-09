@@ -7,6 +7,8 @@ import {
 } from '@/lib/company/entity-type'
 import { k3IxbrlEnabledFor, k3IxbrlReleased } from '@/lib/bokslut/ixbrl/k3-release'
 import { k3ArsredovisningReleasedFor } from './k3-release'
+import { roundOre } from '@/lib/money'
+import { formatCurrency } from '@/lib/utils'
 import type {
   AnnualReportComplianceIssue,
   AnnualReportEligibilityResult,
@@ -14,6 +16,8 @@ import type {
   AnnualReportSizeMetrics,
 } from './compliance-types'
 import type { K3FirstYearStatus } from './disclosures/types'
+import type { K3DeferredTaxState } from './k3-deferred-tax'
+import { DEFERRED_TAX_ASSET_ACCOUNT, DEFERRED_TAX_LIABILITY_ACCOUNT } from '@/lib/bokslut/tax-provision/deferred-tax'
 
 const LARGE_COMPANY_THRESHOLDS = {
   employees: 50,
@@ -147,12 +151,12 @@ export type PreviousYearGap = 'empty' | 'opening_balances' | 'unreadable'
 /** What the K3 scope checks read from the books and the framework records (model.ts). */
 export interface K3ScopeInput {
   firstYear: K3FirstYearStatus
-  /** Deferred tax recorded in the books (facts.ts temporaryDifferenceSignals().booked). */
-  deferredTaxBooked: readonly string[]
   /** Assets that often carry temporary differences (temporaryDifferenceSignals().hints). */
   temporaryDifferenceHints: readonly string[]
   /** Null or absent when the previous year's figures are read, or there is no previous year. */
   previousYearGap?: PreviousYearGap | null
+  /** The deferred tax in the balance sheet against the year-end's own computation. */
+  deferredTax: K3DeferredTaxState
 }
 
 export interface EvaluateAnnualReportEligibilityInput {
@@ -199,10 +203,12 @@ const PREVIOUS_YEAR_WITHOUT_FIGURES: Record<'missing' | PreviousYearGap, { reaso
 /**
  * The scope Accounted's K3 document covers: a mindre aktiebolag (K3 for
  * större företag is not built), a year that is not the first K3 year after
- * K2 (K3 kapitel 35: the transition is not built), and no temporary
- * differences beyond obeskattade reserver (K3 kapitel 29: deferred tax is
- * not built). Everything outside it fails closed with a stable code; an
- * unanswered question is a blocker, never a no.
+ * K2 (K3 kapitel 35: the transition is not built), and uppskjuten skatt the
+ * year-end computed on the temporary differences and underskottsavdrag (K3
+ * 29.14, 29.19), which is what the document's principle states
+ * (k3-noter-builder.ts K3_DEFERRED_TAX_PRINCIPLE). Everything outside it
+ * fails closed with a stable code; an unanswered question is a blocker,
+ * never a no.
  */
 function k3ScopeIssues(
   issues: AnnualReportComplianceIssue[],
@@ -287,17 +293,71 @@ function k3ScopeIssues(
     )
   }
 
-  const booked = k3?.deferredTaxBooked ?? []
-  if (booked.length > 0 || profile.has_other_temporary_differences === true) {
+  deferredTaxIssues(issues, profile, k3)
+}
+
+/** A net deferred tax in words: positive is a skatteskuld, negative a skattefordran. */
+function netDeferredTax(amount: number): string {
+  if (amount > 0) return `skatteskuld ${formatCurrency(amount)}`
+  if (amount < 0) return `skattefordran ${formatCurrency(-amount)}`
+  return formatCurrency(0)
+}
+
+/**
+ * Uppskjuten skatt in a K3 year. The year-end computes it on the temporary
+ * differences (K3 29.14: the carrying amount against the tax value of an
+ * asset or a liability) and the underskottsavdrag (29.19 c, at most what
+ * will probably be used, 29.29), and posts it with its items
+ * (deferred-tax-service.ts). The document states that principle and carries
+ * the posts the balance sheet holds (29.19 sista stycket), so:
+ *   - a balance sheet whose deferred tax is not what the posted items add up
+ *     to holds deferred tax no computation stands behind: an error;
+ *   - real property the year-end leaves out for want of a tax plan has a
+ *     temporary difference nobody computed: an error;
+ *   - temporary differences the profile states but no deferred tax booked:
+ *     a deviation that leads to the year-end's deferred tax, since the
+ *     computation may rightly come to nothing (an underskott not probably
+ *     used, 29.29).
+ * An unanswered question stays a blocker, with the hints to check. Without
+ * the K3 inputs only the profile is read: AR-K3-FIRST-YEAR-UNKNOWN already
+ * fails the year closed.
+ */
+function deferredTaxIssues(
+  issues: AnnualReportComplianceIssue[],
+  profile: AnnualReportProfile,
+  k3: K3ScopeInput | undefined,
+): void {
+  const deferredTax = k3?.deferredTax
+  if (deferredTax && Math.abs(roundOre(deferredTax.balanceSheet - deferredTax.items)) >= 0.005) {
     issues.push(
       issue(
-        'AR-K3-TEMPORARY-DIFFERENCES-UNSUPPORTED',
-        booked.length > 0
-          ? `Bokföringen visar uppskjuten skatt (${booked.join('; ')}). Accounteds K3-dokument redovisar ännu inte uppskjuten skatt på andra temporära skillnader än obeskattade reserver (K3 kapitel 29).`
-          : 'Bolaget har temporära skillnader utöver obeskattade reserver. Accounteds K3-dokument redovisar ännu inte uppskjuten skatt på dem (K3 kapitel 29).',
-        'Upprätta årsredovisningen med redovisningskonsult eller revisor.',
+        'AR-K3-DEFERRED-TAX-MISMATCH',
+        `Den uppskjutna skatten i balansräkningen (${netDeferredTax(deferredTax.balanceSheet)}) stämmer inte med den som bokslutet har beräknat och bokfört på de temporära skillnaderna och underskottsavdragen (${netDeferredTax(deferredTax.items)}). Uppskjuten skatt redovisas på temporära skillnader och underskottsavdrag (K3 29.19), så hela beloppet behöver ett underlag i bokslutet.`,
+        `Ange de skillnader som förklarar beloppet i bokslutet för året, under Uppskjuten skatt i steget Dispositioner, och bokför årets uppskjutna skatt. Uppskjuten skatt som har bokförts för hand eller kommit med en SIE-import behöver också ingå i underlaget. Bokslutet bokför den uppskjutna skatten på konto ${DEFERRED_TAX_LIABILITY_ACCOUNT} och ${DEFERRED_TAX_ASSET_ACCOUNT}, så uppskjuten skatt på ett annat konto behöver först flyttas dit med en verifikation.`,
       ),
     )
+  }
+  if (deferredTax && deferredTax.withoutTaxPlan.length > 0) {
+    issues.push(
+      issue(
+        'AR-K3-TAX-PLAN-MISSING',
+        `Skattemässig avskrivningsplan saknas för räkenskapsåret för ${deferredTax.withoutTaxPlan.join(', ')}. Utan planen är det skattemässiga värdet okänt, så den uppskjutna skatten på skillnaden mot det redovisade värdet kan inte beräknas (K3 29.14 och 29.19).`,
+        'Ange planen på tillgången under Anläggningstillgångar och bokför sedan årets uppskjutna skatt i bokslutet. En plan som anges efter att räkenskapsåret har stängts eller låsts gäller först från nästa räkenskapsår.',
+      ),
+    )
+  }
+  if (profile.has_other_temporary_differences === true) {
+    if (!deferredTax?.booked) {
+      issues.push({
+        code: 'AR-K3-DEFERRED-TAX-NOT-BOOKED',
+        severity: 'warning',
+        section: 'scope',
+        message:
+          'Bolaget har angett att det har temporära skillnader utöver obeskattade reserver, men ingen uppskjuten skatt är bokförd. Uppskjuten skatt redovisas på dem (K3 29.19).',
+        remediation:
+          'Ange skillnaderna i bokslutet för året, under Uppskjuten skatt i steget Dispositioner, och bokför årets uppskjutna skatt. Blir den noll, till exempel för att ett underskott inte bedöms kunna utnyttjas (K3 29.29), behöver inget bokföras.',
+      })
+    }
   } else if (profile.has_other_temporary_differences === null) {
     const hints = k3?.temporaryDifferenceHints ?? []
     issues.push(
