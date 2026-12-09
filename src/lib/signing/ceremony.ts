@@ -69,7 +69,10 @@ async function loadScope(service: SupabaseClient, signer: SigningSignerRow | nul
  * Resolve a clear link token (service role; strict hash equality). Never log
  * the token. The current link, or one a reminder replaced: its hash is kept
  * in signing_signer_private.earlier_token_hashes, so the first mail's link
- * keeps opening its signer.
+ * keeps opening its signer, but only while the request is open and the
+ * signer still has to sign. A closed request (and its signed copy) opens on
+ * the newest link alone, so an old link that was forwarded or leaked stops
+ * at the end of the signing.
  */
 export async function resolveSignerByToken(service: SupabaseClient, token: string): Promise<ResolveSignerResult> {
   if (!isValidSigningTokenFormat(token)) return { ok: false, reason: 'invalid_format' }
@@ -83,7 +86,9 @@ export async function resolveSignerByToken(service: SupabaseClient, token: strin
   if (!signerId) return { ok: false, reason: 'not_found' }
   const { data: byId, error: byIdError } = await service.from('signing_request_signers').select('id, company_id, signing_request_id, position, name, email, role_label, user_id, lock_kind, annual_report_signature_id, link_sent_at, last_reminded_at, first_opened_at, status, bankid_session_id, bankid_session_started_at, signed_at, bankid_given_name, bankid_surname, declined_at, decline_reason, last_error_code, created_at').eq('id', signerId).maybeSingle()
   if (byIdError) throw byIdError
-  return loadScope(service, (byId as SigningSignerRow | null) ?? null)
+  const scope = await loadScope(service, (byId as SigningSignerRow | null) ?? null)
+  if (scope.ok && (requestState(scope.request) !== 'open' || scope.signer.status !== 'pending')) return { ok: false, reason: 'not_found' }
+  return scope
 }
 
 /**
@@ -142,7 +147,7 @@ export interface SignerPageData {
     /** Locked to one person's BankID (the page says so). */
     locked: boolean
     last_error_code: string | null
-    /** The link came by mail: a reply to that mail reaches the sender (the page says so). */
+    /** A mail with the link went out to the signer: a reply to it reaches the sender (the page says so). */
     mailed: boolean
   }
   /** Everyone asked to sign, without their addresses, and when each signed. */
@@ -182,7 +187,7 @@ export async function describeForSigner(scope: SignerScope, now: number = Date.n
       bankid_name: bankidName || null,
       locked: signer.lock_kind !== 'none',
       last_error_code: signer.last_error_code,
-      mailed: Boolean(signer.email),
+      mailed: Boolean(signer.email && (signer.link_sent_at || signer.last_reminded_at)),
     },
     signers: (others ?? []) as SignerPageData['signers'],
   }

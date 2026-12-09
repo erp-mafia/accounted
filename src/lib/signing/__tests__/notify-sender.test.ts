@@ -83,6 +83,11 @@ describe('notifySenderOfProgress', () => {
     expect(progress.sendSigningProgressMail).toHaveBeenCalledTimes(1)
   })
 
+  it('mails nothing when the sender typed their own address instead of picking themselves', async () => {
+    await notify({ kind: 'declined', signer: signerRow({ user_id: null, email: ' Karin@Byra.se ' }) })
+    expect(progress.sendSigningProgressMail).not.toHaveBeenCalled()
+  })
+
   it("mails nothing when the sender's address cannot be read", async () => {
     getUserById.mockResolvedValue({ data: { user: null } })
     await notify()

@@ -22796,7 +22796,7 @@
     "field_message_placeholder": "Shown in the mail and on the signing page",
     "field_days": "Open for days",
     "field_days_hint": "Until {date}. At most {max} days.",
-    "outcome_all_mailed": "{count, plural, one {The signer gets} other {All # signers get}} a mail with a personal link and can sign until {date}. Anyone who has not signed is reminded automatically three days before.",
+    "outcome_all_mailed": "{count, plural, one {The signer gets} other {All # signers get}} a mail with a personal link and can sign until {date}.",
     "outcome_some_links": "{mailed, plural, =0 {Nobody gets a mail} one {One gets a mail} other {# get a mail}}, and for the others you get a link to send yourself. The signing is open until {date}.",
     "create_failed": "The signing could not be sent",
     "send": "Send for signing",
@@ -22847,7 +22847,8 @@
     "signer_opened_on": "Opened {date}",
     "signer_not_opened": "Not opened",
     "signer_reminded_on": "reminded {date}",
-    "fresh_link_hint_mailed": "New link for {name}. The link in the first mail works too."
+    "fresh_link_hint_mailed": "New link for {name}. The previous link works too.",
+    "outcome_auto_reminder": "Anyone who has not signed is reminded automatically three days before."
   },
   "annualReportSigning": {
     "panel_title": "Sign with BankID",

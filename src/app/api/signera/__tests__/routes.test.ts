@@ -194,7 +194,7 @@ describe('GET /api/signera/:token', () => {
         expires_at: EXPIRES,
         signed_copy: false,
       },
-      signer: { position: 1, name: 'Anna Andersson', role_label: 'VD', status: 'pending', signed_at: null, bankid_name: null, locked: true, last_error_code: null, mailed: true },
+      signer: { position: 1, name: 'Anna Andersson', role_label: 'VD', status: 'pending', signed_at: null, bankid_name: null, locked: true, last_error_code: null, mailed: false },
       signers: [
         { position: 1, name: 'Anna Andersson', role_label: 'VD', status: 'pending', signed_at: null },
         { position: 2, name: 'Erik Eriksson', role_label: null, status: 'signed', signed_at: SIGNED_AT },
