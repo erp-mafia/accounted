@@ -159,6 +159,8 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
       'packages',
       'operations',
       'pending-operations',
+      // The question list as the person answering it reads it (lib/questions).
+      'questions',
       'webhooks',
       'webhook-deliveries',
       'service-accounts',
