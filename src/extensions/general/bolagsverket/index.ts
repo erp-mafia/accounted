@@ -10,6 +10,7 @@ import {
   BolagsverketApiError,
   configFromEnv,
   isBolagsverketEnvironment,
+  bolagsverketErrorDetail,
 } from './lib/client'
 import {
   ACTIVE_SUBMISSION_STATUSES,
@@ -687,10 +688,16 @@ export const bolagsverketExtension: Extension = {
                   // A run-out subscription that could not be renewed is
                   // polled as it stands, as before; a missing one leaves
                   // nothing to poll with.
-                  if (!subscription) throw err
+                  if (!subscription) {
+                    ctx.log.warn('could not create the Bolagsverket subscription for an open filing', {
+                      companyId: ctx.companyId,
+                      ...bolagsverketErrorDetail(err),
+                    })
+                    throw err
+                  }
                   ctx.log.warn('could not renew the Bolagsverket subscription: polling with the stored one', {
                     companyId: ctx.companyId,
-                    error: err instanceof Error ? err.message : String(err),
+                    ...bolagsverketErrorDetail(err),
                   })
                 }
               } else if (!subscription) {

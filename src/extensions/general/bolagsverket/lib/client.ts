@@ -251,6 +251,27 @@ export function extractFelkod(body: string): string | null {
   return match ? match[1] : null
 }
 
+/**
+ * What Bolagsverket answered, for a log line: the HTTP status, the felkod
+ * when the body carries one, and the start of the body itself. The message a
+ * person sees falls back to "Bolagsverket svarade med fel (HTTP 400)." for a
+ * felkod BOLAGSVERKET_ERROR_MESSAGES does not name, so without these fields a
+ * refused call cannot be told apart from another one.
+ */
+export function bolagsverketErrorDetail(err: unknown): {
+  error: string
+  upstreamStatus?: number
+  felkod?: string | null
+  upstreamBody?: string
+} {
+  const error = err instanceof Error ? err.message : String(err)
+  if (!(err instanceof BolagsverketApiError)) return { error }
+  // A subscription request carries the webhook's auth secret: should an answer
+  // ever echo the request, the secret is masked before it reaches a log.
+  const upstreamBody = err.body.replace(/("auth"\s*:\s*")[^"]*"/gi, '$1[redacted]"').slice(0, 500)
+  return { error, upstreamStatus: err.status, felkod: extractFelkod(err.body), upstreamBody }
+}
+
 function mapError(status: number, body: string): BolagsverketApiError {
   const felkod = extractFelkod(body)
   const known = felkod ? BOLAGSVERKET_ERROR_MESSAGES[felkod] : null
