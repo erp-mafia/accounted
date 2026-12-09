@@ -18,22 +18,10 @@ import { isEntityType, requiresAuditorRegardlessOfSize, requiresHousingKeyRatios
 import { dividendExceedsFreeEquity } from './dividend-equity'
 import { exceedsFiscalYearCap } from '@/lib/bookkeeping/validate-period-duration'
 import type { ShareCapitalReconciliation } from '@/lib/bolaget/reconcile'
-import { todayIsoStockholm, toIsoDate } from '@/lib/dates/iso'
-import { ANNUAL_MEETING_MONTHS, deadlineAfterYearEnd } from '@/lib/tax/annual-report-deadlines'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 import { signatureDate } from './signature-pages'
+import { agmDateIssues, parseIsoDate } from './agm-date-checks'
 import { isAuditorRole } from './workflow-schemas'
-
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
-
-function parseIsoDate(value: string | null | undefined): Date | null {
-  if (!value) return null
-  const datePart = value.slice(0, 10)
-  if (!ISO_DATE.test(datePart)) return null
-  const parsed = new Date(`${datePart}T00:00:00.000Z`)
-  return Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== datePart
-    ? null
-    : parsed
-}
 
 function push(
   issues: AnnualReportComplianceIssue[],
@@ -322,7 +310,8 @@ export function validateAnnualReportCompleteness(
 ): AnnualReportValidationResult {
   const { report, profile, disclosures, eligibility, stage } = input
   const issues: AnnualReportComplianceIssue[] = [...eligibility.issues]
-  const today = parseIsoDate(input.todayIso ?? todayIsoStockholm())
+  const todayIso = input.todayIso ?? todayIsoStockholm()
+  const today = parseIsoDate(todayIso)
   const periodStart = parseIsoDate(report.fiscal_period.period_start)
   const periodEnd = parseIsoDate(report.fiscal_period.period_end)
 
@@ -597,36 +586,15 @@ export function validateAnnualReportCompleteness(
     if (today && signedDates.some((date) => date > today)) {
       push(issues, 'AR-SIGNATURE-IN-FUTURE', 'error', 'signatures', 'Ett underskriftsdatum ligger i framtiden.')
     }
-    const agmDate = parseIsoDate(report.forvaltningsberattelse.agm_date)
-    if (report.forvaltningsberattelse.agm_date && !agmDate) {
-      push(issues, 'AR-AGM-DATE-INVALID', 'error', 'agm', 'Datumet för årsstämman är ogiltigt.')
-    }
-    if (agmDate && periodEnd && agmDate <= periodEnd) {
-      push(issues, 'AR-AGM-BEFORE-PERIOD-END', 'error', 'agm', 'Årsstämman ligger före räkenskapsårets slut.')
-    }
-    if (agmDate && today && agmDate > today) {
-      push(issues, 'AR-AGM-IN-FUTURE', 'error', 'agm', 'Datumet för årsstämman ligger i framtiden.')
-    }
-    if (agmDate && signedDates.some((date) => date > agmDate)) {
-      push(
-        issues,
-        'AR-AGM-BEFORE-SIGNATURES',
-        'error',
-        'agm',
-        'Årsstämman har registrerats före den senaste underskriften av årsredovisningen.',
-      )
-    }
-    // Six months from the year end, counted to the last day of the sixth month:
-    // the limit the årsredovisning page and the deadline calendar draw.
-    if (agmDate && periodEnd && toIsoDate(agmDate) > deadlineAfterYearEnd(toIsoDate(periodEnd), ANNUAL_MEETING_MONTHS)) {
-      push(
-        issues,
-        'AR-AGM-DEADLINE-PASSED',
-        'warning',
-        'agm',
-        'Årsstämman hölls senare än sex månader efter räkenskapsårets slut.',
-        'Dokumentera förseningen. En sen årsredovisning ska ändå lämnas in så snart som möjligt.',
-      )
+    // The stämma date's own checks (agm-date-checks.ts), which the date's
+    // two entry points show as well.
+    for (const agmIssue of agmDateIssues({
+      agmDate: report.forvaltningsberattelse.agm_date,
+      periodEnd: report.fiscal_period.period_end,
+      signedAt: report.signatures.map((signature) => signature.signed_at),
+      today: todayIso,
+    })) {
+      push(issues, agmIssue.code, agmIssue.severity, 'agm', agmIssue.message, agmIssue.remediation)
     }
     if (!disclosures.agm_disposition_outcome) {
       push(

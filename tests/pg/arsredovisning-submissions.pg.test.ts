@@ -5,19 +5,28 @@ import { seedCompany, insertAuthUser } from './fixtures'
 
 // pg-real coverage for 20260622120000_bolagsverket_arsredovisning_submissions:
 // RLS isolation on all three tables, the post-upload immutability trigger, and
-// the status-transition state machine (GUIDE §5.2.2).
+// the status-transition state machine (GUIDE §5.2.2). The trigger function is
+// restated by 20260721160000 and 20261209124513 (a refused upload: sending →
+// error).
 
 async function insertSubmission(
   companyId: string,
   userId: string,
   fiscalPeriodId: string,
-  overrides: { status?: string; uploadedAt?: string | null; idnummer?: string | null } = {},
+  overrides: {
+    status?: string
+    uploadedAt?: string | null
+    idnummer?: string | null
+    uploadStartedAt?: string | null
+    kontrollsumma?: string | null
+  } = {},
 ): Promise<string> {
   const id = randomUUID()
   await getPool().query(
     `INSERT INTO public.arsredovisning_submissions
-       (id, company_id, user_id, fiscal_period_id, taxonomy_version, entry_point, status, uploaded_at, idnummer)
-     VALUES ($1, $2, $3, $4, '2024-09-12', 'k2-ab-risbs-2024-09-12', $5, $6, $7)`,
+       (id, company_id, user_id, fiscal_period_id, taxonomy_version, entry_point, status, uploaded_at, idnummer,
+        upload_started_at, kontrollsumma)
+     VALUES ($1, $2, $3, $4, '2024-09-12', 'k2-ab-risbs-2024-09-12', $5, $6, $7, $8, $9)`,
     [
       id,
       companyId,
@@ -26,6 +35,8 @@ async function insertSubmission(
       overrides.status ?? 'draft',
       overrides.uploadedAt ?? null,
       overrides.idnummer ?? null,
+      overrides.uploadStartedAt ?? null,
+      overrides.kontrollsumma ?? null,
     ],
   )
   return id
@@ -259,6 +270,135 @@ describe('arsredovisning_submissions status machine', () => {
         [draftId],
       ),
     ).rejects.toThrow(/Ogiltig statusövergång/)
+  })
+})
+
+describe('arsredovisning_submissions after an upload (20261209124513)', () => {
+  it('lets an upload Bolagsverket refused become error, keeping its start, and be tried again', async () => {
+    const { userId, companyId, fiscalPeriodId } = await seedCompany()
+    const startedAt = '2026-12-09T10:00:00.000Z'
+    const id = await insertSubmission(companyId, userId, fiscalPeriodId, {
+      status: 'sending',
+      uploadStartedAt: startedAt,
+    })
+
+    const refused = await getPool().query(
+      `UPDATE public.arsredovisning_submissions
+         SET status = 'error', error_message = 'Felaktig token.'
+       WHERE id = $1 RETURNING status, error_message, upload_started_at`,
+      [id],
+    )
+    expect(refused.rows[0].status).toBe('error')
+    expect(refused.rows[0].error_message).toBe('Felaktig token.')
+    expect(new Date(refused.rows[0].upload_started_at).toISOString()).toBe(startedAt)
+
+    // The next attempt resumes the same row (its request key), as after a
+    // failure before the upload.
+    const retried = await getPool().query(
+      `UPDATE public.arsredovisning_submissions SET status = 'draft' WHERE id = $1 RETURNING status`,
+      [id],
+    )
+    expect(retried.rows[0].status).toBe('draft')
+  })
+
+  it('still freezes a sending row: its upload start and its document cannot change on the way to error', async () => {
+    const { userId, companyId, fiscalPeriodId } = await seedCompany()
+    const id = await insertSubmission(companyId, userId, fiscalPeriodId, {
+      status: 'sending',
+      uploadStartedAt: '2026-12-09T10:00:00.000Z',
+      kontrollsumma: 'digest-a',
+    })
+    await expect(
+      getPool().query(
+        `UPDATE public.arsredovisning_submissions SET status = 'error', upload_started_at = now() WHERE id = $1`,
+        [id],
+      ),
+    ).rejects.toThrow(/kan inte ändras/)
+    await expect(
+      getPool().query(
+        `UPDATE public.arsredovisning_submissions SET status = 'error', kontrollsumma = 'digest-b' WHERE id = $1`,
+        [id],
+      ),
+    ).rejects.toThrow(/kan inte ändras/)
+  })
+
+  it('keeps every other way out of sending, and an unknown row never becomes error or draft', async () => {
+    const { userId, companyId, fiscalPeriodId } = await seedCompany()
+    const startedAt = '2026-12-09T10:00:00.000Z'
+    for (const next of ['uploaded', 'unknown']) {
+      const id = await insertSubmission(companyId, userId, fiscalPeriodId, { status: 'sending', uploadStartedAt: startedAt })
+      const res = await getPool().query(
+        `UPDATE public.arsredovisning_submissions SET status = $2 WHERE id = $1 RETURNING status`,
+        [id, next],
+      )
+      expect(res.rows[0].status).toBe(next)
+    }
+    for (const next of ['draft', 'kontrollerad', 'inkommen']) {
+      const id = await insertSubmission(companyId, userId, fiscalPeriodId, { status: 'sending', uploadStartedAt: startedAt })
+      await expect(
+        getPool().query(`UPDATE public.arsredovisning_submissions SET status = $2 WHERE id = $1`, [id, next]),
+      ).rejects.toThrow(/Ogiltig statusövergång/)
+    }
+    // Unknown: the document may have arrived, so it is never sent again blindly.
+    for (const next of ['error', 'draft']) {
+      const id = await insertSubmission(companyId, userId, fiscalPeriodId, { status: 'unknown', uploadStartedAt: startedAt })
+      await expect(
+        getPool().query(`UPDATE public.arsredovisning_submissions SET status = $2 WHERE id = $1`, [id, next]),
+      ).rejects.toThrow(/Ogiltig statusövergång/)
+    }
+  })
+
+  it("moves a member's stale sending row to unknown with their own client and leaves a fresh one", async () => {
+    const { userId, companyId, fiscalPeriodId } = await seedCompany()
+    const stale = await insertSubmission(companyId, userId, fiscalPeriodId, {
+      status: 'sending',
+      uploadStartedAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+    })
+    const fresh = await insertSubmission(companyId, userId, fiscalPeriodId, {
+      status: 'sending',
+      uploadStartedAt: new Date().toISOString(),
+    })
+    // The update settleStaleSending makes (STALE_SENDING_MS = 20 minutes).
+    const moved = await withUserContext(userId, async (client) => {
+      const res = await client.query(
+        `UPDATE public.arsredovisning_submissions
+           SET status = 'unknown', error_message = 'avbruten'
+         WHERE company_id = $1 AND status = 'sending' AND upload_started_at < now() - interval '20 minutes'
+         RETURNING id`,
+        [companyId],
+      )
+      return res.rows.map((row: { id: string }) => row.id)
+    })
+    expect(moved).toEqual([stale])
+    const freshRow = await getPool().query(`SELECT status FROM public.arsredovisning_submissions WHERE id = $1`, [fresh])
+    expect(freshRow.rows[0].status).toBe('sending')
+  })
+
+  it("lets an unknown upload take the idnummer, upload time and status of Bolagsverket's händelse, once", async () => {
+    const { userId, companyId, fiscalPeriodId } = await seedCompany()
+    const startedAt = '2026-12-09T10:00:00.000Z'
+    const id = await insertSubmission(companyId, userId, fiscalPeriodId, {
+      status: 'unknown',
+      uploadStartedAt: startedAt,
+      kontrollsumma: 'digest-a',
+    })
+    // idnummer is unique per environment and rows outlive a test: one of its own.
+    const idnummer = randomUUID()
+    // The write applyHandelse makes for a match by kontrollsumma.
+    const reconciled = await getPool().query(
+      `UPDATE public.arsredovisning_submissions SET status = 'inkommen', idnummer = $2, uploaded_at = $3
+       WHERE id = $1 RETURNING status, idnummer, uploaded_at`,
+      [id, idnummer, startedAt],
+    )
+    expect(reconciled.rows[0].status).toBe('inkommen')
+    expect(reconciled.rows[0].idnummer).toBe(idnummer)
+    expect(new Date(reconciled.rows[0].uploaded_at).toISOString()).toBe(startedAt)
+    await expect(
+      getPool().query(`UPDATE public.arsredovisning_submissions SET idnummer = $2 WHERE id = $1`, [id, randomUUID()]),
+    ).rejects.toThrow(/kan inte ändras/)
+    await expect(
+      getPool().query(`UPDATE public.arsredovisning_submissions SET uploaded_at = now() WHERE id = $1`, [id]),
+    ).rejects.toThrow(/kan inte ändras/)
   })
 })
 

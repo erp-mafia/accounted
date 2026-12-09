@@ -23,6 +23,7 @@ import {
   type BolagsverketSubmissionLike,
   type DeadlineRowLike,
 } from '@/lib/bokslut/arsredovisning/flow/filing'
+import { agmDateIssues, agmDateIssueText, isAgmHeld } from '@/lib/bokslut/arsredovisning/agm-date-checks'
 import { isAgmRecorded } from '@/lib/bokslut/arsredovisning/workflow-steps'
 import { isPastDue, todayIsoStockholm } from '@/lib/dates/iso'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
@@ -173,6 +174,14 @@ export function FilingStep() {
   const [agmDecision, setAgmDecision] = React.useState(saved.decision)
   const [savingAgm, setSavingAgm] = React.useState(false)
   const agmRecorded = isAgmRecorded(fb)
+  // The date's own checks, the ones the filing runs (agm-date-checks.ts):
+  // shown next to the date as it is typed, and a saved date one of them
+  // stops is not a held stämma yet. A stämma held late is held, flagged.
+  const agmFacts = { periodEnd, signedAt: report.signatures.map((signature) => signature.signed_at), today }
+  const agmInputIssues = agmDateIssues({ ...agmFacts, agmDate })
+  const savedAgmIssues = agmDateIssues({ ...agmFacts, agmDate: saved.date })
+  const agmDone = isAgmHeld(fb, agmFacts)
+  const agmLate = savedAgmIssues.some((issue) => issue.severity === 'warning')
   const agmDirty =
     agmDate !== saved.date ||
     agmOutcome !== saved.outcome ||
@@ -249,12 +258,12 @@ export function FilingStep() {
   // ── Where the year stands ──────────────────────────────────────────
 
   const hub = filingHubProgress({
-    agmRecorded,
+    agmRecorded: agmDone,
     registered,
     // Not done while the deadline loads or could not be read, so the year never reads as done before it is.
     ink2Filed: ink2 === null || ink2 === 'failed' ? false : ink2Row ? ink2Row.is_completed : null,
   })
-  const firstOpen: HubKey | null = !agmRecorded
+  const firstOpen: HubKey | null = !agmDone
     ? 'agm'
     : !registered
       ? 'bolagsverket'
@@ -277,8 +286,10 @@ export function FilingStep() {
 
   // ── The årsstämma row ──────────────────────────────────────────────
 
-  const agmBadge = agmRecorded ? (
-    <HubBadge tone="done">{t('filing.agm_held', { date: formatDateLong(saved.date) })}</HubBadge>
+  const agmBadge = agmDone ? (
+    <HubBadge tone={agmLate ? 'attention' : 'done'}>{t('filing.agm_held', { date: formatDateLong(saved.date) })}</HubBadge>
+  ) : agmRecorded ? (
+    <HubBadge tone="attention">{t('filing.agm_date_wrong')}</HubBadge>
   ) : (
     <HubBadge tone={late(agmDeadline) ? 'attention' : 'open'}>{t('filing.agm_not_held')}</HubBadge>
   )
@@ -316,7 +327,15 @@ export function FilingStep() {
             className="w-40"
           />
         }
-      />
+      >
+        {agmInputIssues.length > 0 ? (
+          <div className="space-y-2">
+            {agmInputIssues.map((issue) => (
+              <AttnLine key={issue.code}>{agmDateIssueText(issue)}</AttnLine>
+            ))}
+          </div>
+        ) : null}
+      </FlowQuestion>
       <FlowQuestion
         question={t('filing.agm_decision')}
         help={t('filing.agm_decision_help')}
@@ -462,7 +481,9 @@ export function FilingStep() {
         <li>{tSteps('filing_paper_step_sign')}</li>
         <li>{tSteps('filing_paper_step_agm', { date: formatDateLong(agmDeadline) })}</li>
         <li>{tSteps('filing_paper_step_certify')}</li>
-        <li>{tSteps('filing_paper_step_send', { date: formatDateLong(bolagsverketDeadline) })}</li>
+        <li>
+          {tSteps('filing_paper_step_send')} {tSteps('filing_due_after_meeting', { date: formatDateLong(bolagsverketDeadline) })}
+        </li>
       </ol>
       {lockingVersion ? (
         <div className="flex flex-wrap items-center gap-3">
@@ -521,6 +542,12 @@ export function FilingStep() {
       <div className="space-y-4">
         {progress.reached > 0 ? <Timeline points={timeline} reached={progress.reached} /> : null}
         {attentionLine}
+        {progress.reached === 0 ? (
+          // The paper steps' sentence, reused: the row's date is the last day, and the month after the stämma may end sooner.
+          <p className="max-w-[560px] text-[13px] leading-5 text-pretty text-foreground/80">
+            {tSteps('filing_due_after_meeting', { date: formatDateLong(bolagsverketDeadline) })}
+          </p>
+        ) : null}
         <DigitalInlamning periodId={periodId} />
         <button type="button" className={QUIET_LINK_CLASS} onClick={() => setPaperOpen((value) => !value)} aria-expanded={paperOpen}>
           {t('filing.paper_instead')}
@@ -668,7 +695,7 @@ export function FilingStep() {
             id="ar-filing-agm"
             open={open === 'agm'}
             onToggle={() => toggle('agm')}
-            glyph={agmRecorded ? 'done' : lockingVersion ? 'now' : 'empty'}
+            glyph={agmDone ? 'done' : lockingVersion || agmRecorded ? 'now' : 'empty'}
             title={t('filing.agm_title')}
             sub={t('filing.due', { date: formatDateLong(agmDeadline) })}
             badge={agmBadge}

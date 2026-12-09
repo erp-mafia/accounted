@@ -21,7 +21,7 @@ import { uploadDocument } from '@/lib/core/documents/document-service'
 import { generateIxbrlDocument, embedKontrollsumma } from '@/lib/bokslut/ixbrl/document/generate'
 import { k3IxbrlEnabled } from '@/lib/bokslut/ixbrl/k3-release'
 import { K3_AB_RISBS_2021_10_31 } from '@/lib/bokslut/ixbrl/taxonomy/entry-points'
-import { runPreflightChecks } from '@/lib/bokslut/ixbrl/validate/rules'
+import { preflightRefusalCode, runPreflightChecks } from '@/lib/bokslut/ixbrl/validate/rules'
 import { validateIxbrlWithArelle } from '@/lib/bokslut/ixbrl/validate/arelle-client'
 import type { IxbrlArsredovisningInput } from '@/lib/bokslut/ixbrl/types'
 import { certificateRole } from '@/lib/bokslut/ixbrl/certificate-role'
@@ -30,8 +30,14 @@ import {
   overlayRevisorspateckning,
   overlayVersionSignatures,
 } from '@/lib/bokslut/arsredovisning/version-ixbrl'
-import { ACTIVE_SUBMISSION_STATUSES, ARSREDOVISNING_HANDLING_TYPES } from '@/lib/bokslut/arsredovisning/bolagsverket-submissions'
-import { BolagsverketClient } from './client'
+import {
+  ACTIVE_SUBMISSION_STATUSES,
+  ARSREDOVISNING_HANDLING_TYPES,
+  kontrolleraStopsFiling,
+} from '@/lib/bokslut/arsredovisning/bolagsverket-submissions'
+import type { AnnualReportVersionSummary } from '@/lib/bokslut/arsredovisning/compliance-types'
+import { lockingVersion } from '@/lib/bokslut/arsredovisning/flow/state'
+import { BolagsverketApiError, BolagsverketClient, extractFelkod } from './client'
 import type { ExtensionLogger } from '@/lib/extensions/types'
 import { noticeFirstProdFiling } from './first-filing-notice'
 import type {
@@ -188,6 +194,62 @@ async function markSubmissionError(
 }
 
 /**
+ * How long a submission may stay in sending before the request behind it is
+ * certainly gone: 20 minutes. Sending is set just before the upload call,
+ * which the client gives up on after 90 seconds (client.ts), and no request
+ * that files runs longer than 800 seconds (the extension route's
+ * maxDuration; an MCP approval has 300). Past that the function was cut off
+ * between the upload and its answer, and the margin covers clocks that
+ * differ between servers.
+ */
+export const STALE_SENDING_MS = 20 * 60 * 1000
+
+export const STALE_SENDING_MESSAGE =
+  'Inlämningen avbröts innan Bolagsverkets svar hann sparas, så det är oklart om Bolagsverket tog emot årsredovisningen. Uppdatera status och skicka inte igen förrän det är utrett.'
+
+/**
+ * A submission left in sending whose request can no longer be running
+ * (STALE_SENDING_MS) becomes unknown: the document may have reached
+ * Bolagsverket, so it is never sent again blindly, and the page says to
+ * check the status first. Run where the status is read (GET /submissions)
+ * and refreshed (POST /poll-events), with the caller's client: a viewer's
+ * read moves nothing (RLS). Never throws: the read goes on whatever happens.
+ */
+export async function settleStaleSending(
+  supabase: SupabaseClient,
+  companyId: string,
+  log: Pick<ExtensionLogger, 'warn'>,
+  now: Date = new Date(),
+): Promise<number> {
+  const cutoff = new Date(now.getTime() - STALE_SENDING_MS).toISOString()
+  let moved: Array<{ id: string }>
+  try {
+    const { data, error } = await supabase
+      .from('arsredovisning_submissions')
+      .update({ status: 'unknown', error_message: STALE_SENDING_MESSAGE })
+      .eq('company_id', companyId)
+      .eq('status', 'sending')
+      .lt('upload_started_at', cutoff)
+      .select('id')
+    if (error) throw new Error(error.message)
+    moved = (data as Array<{ id: string }> | null) ?? []
+  } catch (err) {
+    log.warn('could not move a stale sending submission to unknown', {
+      companyId,
+      dbError: err instanceof Error ? err.message : String(err),
+    })
+    return 0
+  }
+  if (moved.length > 0) {
+    log.warn('stale sending submission moved to unknown: its request was cut off before Bolagsverket answered', {
+      companyId,
+      submissionIds: moved.map((row) => row.id),
+    })
+  }
+  return moved.length
+}
+
+/**
  * The 10-digit orgnr the API expects (no dash, no century). A company without
  * one is refused with SKV_ORG_NUMBER_MISSING before Bolagsverket is called:
  * its sentences name only the number and where it is filled in, and no
@@ -299,6 +361,7 @@ export async function loadVersionSignatureEvidence(
 export interface FilableVersionRow {
   id: string
   status: string
+  version_number: number
   content_hash: string
   ixbrl_data: unknown
   entry_point: string | null
@@ -313,11 +376,11 @@ export interface FilableVersionRow {
 /**
  * The checks a filing makes before Bolagsverket is called: the org number, a
  * signed version with iXBRL that is eligible for connected filing, the K3
- * switch, and no årsredovisning already open with Bolagsverket for the
- * period. submitArsredovisning runs them first; a door that previews a
- * filing (the MCP door's staging, services.previewArsredovisningFiling) runs
- * the same ones, so it refuses what the filing would refuse without calling
- * Bolagsverket.
+ * switch, no årsredovisning already open with Bolagsverket for the period,
+ * and that the version is the year's newest locked one. submitArsredovisning
+ * runs them first; a door that previews a filing (the MCP door's staging,
+ * services.previewArsredovisningFiling) runs the same ones, so it refuses
+ * what the filing would refuse without calling Bolagsverket.
  */
 export async function checkArsredovisningFilable(
   supabase: SupabaseClient,
@@ -328,7 +391,7 @@ export async function checkArsredovisningFilable(
   const { data: versionRow, error: versionError } = await supabase
     .from('annual_report_versions')
     .select(
-      'id, status, content_hash, ixbrl_data, entry_point, taxonomy_version, validation_summary',
+      'id, status, version_number, content_hash, ixbrl_data, entry_point, taxonomy_version, validation_summary',
     )
     .eq('id', params.annualReportVersionId)
     .eq('company_id', params.companyId)
@@ -393,7 +456,91 @@ export async function checkArsredovisningFilable(
       { submission_id: active.id, status: active.status },
     )
   }
+
+  // Only the year's newest locked version is filed (lockingVersion, the one
+  // the flow shows): a signed version a later lock replaced is not, even
+  // where older data still holds both as live versions.
+  const { data: periodVersions, error: periodVersionsError } = await supabase
+    .from('annual_report_versions')
+    .select('id, version_number, status')
+    .eq('company_id', params.companyId)
+    .eq('fiscal_period_id', params.fiscalPeriodId)
+  if (periodVersionsError) {
+    throw new Error(`Kunde inte läsa årsredovisningens versioner: ${periodVersionsError.message}`)
+  }
+  const newest = lockingVersion(
+    (periodVersions ?? []) as Array<Pick<AnnualReportVersionSummary, 'id' | 'version_number' | 'status'>>,
+  )
+  if (newest?.id !== versionRow.id) {
+    throw new BolagsverketSubmissionError(
+      'BOLAGSVERKET_VERSION_NOT_NEWEST',
+      'Only the newest locked annual report version can be filed.',
+      {
+        annual_report_version_id: versionRow.id,
+        version_number: versionRow.version_number,
+        newest_version_id: newest?.id ?? null,
+        newest_version_number: newest?.version_number ?? null,
+        newest_status: newest?.status ?? null,
+      },
+    )
+  }
   return { orgnr, versionRow: versionRow as FilableVersionRow }
+}
+
+/**
+ * The document a filing sends, before it is rendered: the signed version's
+ * iXBRL input with its signature evidence, the årsstämma recorded since (the
+ * fastställelseintyg) and the revisor's påteckning laid over it.
+ * submitArsredovisning renders it; checkFilingPreflight checks it without
+ * calling Bolagsverket.
+ */
+async function filingDocumentInput(
+  supabase: SupabaseClient,
+  params: Pick<SubmitParams, 'companyId' | 'fiscalPeriodId'>,
+  versionRow: FilableVersionRow,
+  signatures: VersionSignatureEvidence[],
+): Promise<IxbrlArsredovisningInput> {
+  // Render from the immutable, signed version. Signature evidence is stored
+  // separately from the content snapshot and overlaid here.
+  const input = structuredClone(versionRow.ixbrl_data) as IxbrlArsredovisningInput
+  // Every signature was checked (loadVersionSignatureEvidence): the version is fully signed.
+  overlayVersionSignatures(input, signatures, { complete: true })
+  await overlayFaststallelseintyg(
+    supabase,
+    params.companyId,
+    params.fiscalPeriodId,
+    input,
+    todayIsoStockholm(),
+  )
+  // The revisorspåteckning (ABL 9 kap. 28 §) is given after the board
+  // signed: put the revisor slots and the profile's opinion on top.
+  await overlayRevisorspateckning(supabase, params.companyId, params.fiscalPeriodId, input, signatures)
+  return input
+}
+
+/**
+ * Accounted's checks before filing (runPreflightChecks) on the document as
+ * the filing would send it, without calling Bolagsverket. The MCP door's
+ * staging runs them, so a stämma recorded wrong is refused there rather than
+ * at the approval, after Bolagsverket's token call. Refuses with
+ * BOLAGSVERKET_AGM_NOT_RECORDED when only the årsstämma's record fails, else
+ * BOLAGSVERKET_PREFLIGHT_FAILED (preflightRefusalCode); details.issues lists
+ * what failed.
+ */
+export async function checkFilingPreflight(
+  supabase: SupabaseClient,
+  params: Pick<SubmitParams, 'companyId' | 'fiscalPeriodId'>,
+  versionRow: FilableVersionRow,
+  signatures: VersionSignatureEvidence[],
+): Promise<void> {
+  const preflight = runPreflightChecks(await filingDocumentInput(supabase, params, versionRow, signatures))
+  if (!preflight.ok) {
+    throw new BolagsverketSubmissionError(
+      preflightRefusalCode(preflight.issues),
+      'The annual report fails the checks run before filing.',
+      { issues: preflight.issues },
+    )
+  }
 }
 
 export async function submitArsredovisning(
@@ -410,12 +557,10 @@ export async function submitArsredovisning(
   const avtal = await avtalGate(supabase, params, token)
   if (avtal) return avtal
 
-  // 3. Render from the immutable, signed version. Signature evidence is
-  //    stored separately from the content snapshot and overlaid here.
-  const input = structuredClone(versionRow.ixbrl_data) as IxbrlArsredovisningInput
+  // 3. The document as it is sent: the signed version with its signature
+  //    evidence, the årsstämma and the revisor's påteckning.
   const signatures = await loadVersionSignatureEvidence(supabase, params)
-  // Every signature was checked above: the version is fully signed.
-  overlayVersionSignatures(input, signatures, { complete: true })
+  const input = await filingDocumentInput(supabase, params, versionRow, signatures)
   const normalizeSignerText = (value: string) => value.trim().replace(/\s+/g, ' ').toLocaleLowerCase('sv')
   // Roles compare in the taxonomy's vocabulary: the filing form offers the
   // roles Bolagsverket accepts, while the locked roster may say
@@ -434,16 +579,6 @@ export async function submitArsredovisning(
       { annual_report_version_id: params.annualReportVersionId },
     )
   }
-  await overlayFaststallelseintyg(
-    supabase,
-    params.companyId,
-    params.fiscalPeriodId,
-    input,
-    todayIsoStockholm(),
-  )
-  // The revisorspåteckning (ABL 9 kap. 28 §) is given after the board
-  // signed: put the revisor slots and the profile's opinion on top.
-  await overlayRevisorspateckning(supabase, params.companyId, params.fiscalPeriodId, input, signatures)
   const preflight = runPreflightChecks(input)
   if (!preflight.ok) {
     return { outcome: 'preflight_failed', issues: preflight.issues }
@@ -550,6 +685,10 @@ export async function submitArsredovisning(
   })
   if (result.outcome === 'uploaded') {
     await afterUpload(deps, params, orgnr, result)
+  } else if (result.outcome === 'state_unknown') {
+    // The document may have reached Bolagsverket: subscribe, so the
+    // händelser about it are kept and the status refresh can follow it.
+    await followFiling(deps, params, orgnr, result.submissionId)
   }
   return result
 }
@@ -739,6 +878,10 @@ export async function submitRevisionsberattelse(
   })
   if (result.outcome === 'uploaded') {
     await afterUpload(deps, params, orgnr, result)
+  } else if (result.outcome === 'state_unknown') {
+    // The document may have reached Bolagsverket: subscribe, so the
+    // händelser about it are kept and the status refresh can follow it.
+    await followFiling(deps, params, orgnr, result.submissionId)
   }
   return result
 }
@@ -764,10 +907,47 @@ interface UploadHandlingArgs {
 }
 
 /**
+ * The felkoder Teknisk guide v3.6 places before the document is stored:
+ * Lämna in checks the company and the file, then stores it in eget utrymme
+ * (p.19), and its format validation runs "innan dokumentet lagras i eget
+ * utrymme" (5.3.4.3, p.20). They are the format and validation codes (4001-
+ * 4011, 5001-5015), a wrong token (7003), malicious code (7004), a company
+ * the service cannot take (7006, 7007), an unapproved user (9003) and a
+ * malformed request (9004), as Appendix A lists them (6.2, p.25-26). Not
+ * here: 7002 (the token could not be removed), which only the call that uses
+ * the token up can return, possibly after the document was stored, and 9000-
+ * 9002 (no answer from an underlying system), which leave that open.
+ */
+const REFUSED_BEFORE_STORING = new Set<number>([
+  4001, 4002, 4003, 4004, 4005, 4006, 4007, 4008, 4010, 4011,
+  5001, 5002, 5003, 5004, 5005, 5006, 5007, 5008, 5009, 5010,
+  5011, 5012, 5013, 5014, 5015,
+  7003, 7004, 7006, 7007,
+  9003, 9004,
+])
+
+/**
+ * Bolagsverket refused the upload before storing the document: a 400 or 404
+ * (the client errors Appendix A 6.1 lists) carrying one of the felkoder
+ * above. The attempt then failed like one before the upload, and a new one
+ * may follow. Anything else leaves it open whether the document arrived and
+ * stays unknown: a 5xx, a timeout, a broken connection or an answer that
+ * cannot be read (client.ts gives those status 0 or the 2xx it read), any
+ * other 4xx, a 400 or 404 without a felkod, and 7002 or 9000-9002.
+ */
+function uploadRefused(err: unknown): err is BolagsverketApiError {
+  if (!(err instanceof BolagsverketApiError)) return false
+  if (err.status !== 400 && err.status !== 404) return false
+  const felkod = extractFelkod(err.body)
+  return felkod !== null && REFUSED_BEFORE_STORING.has(Number(felkod))
+}
+
+/**
  * Steps 5-8, shared by the årsredovisning and the revisionsberättelse:
  * persist the attempt, kontrollera, archive the exact bytes, upload to eget
- * utrymme, record the receipt. Failures before the upload become error; once
- * the upload started, an uncertain outcome becomes unknown and a retry is
+ * utrymme, record the receipt. Failures before the upload become error, and
+ * so does an upload Bolagsverket refused (uploadRefused); otherwise, once the
+ * upload started, an uncertain outcome becomes unknown and a retry is
  * blocked until it is reconciled.
  */
 async function uploadHandling(deps: ServiceDeps, args: UploadHandlingArgs): Promise<UploadOutcome> {
@@ -843,6 +1023,7 @@ async function uploadHandling(deps: ServiceDeps, args: UploadHandlingArgs): Prom
   let svar: Awaited<ReturnType<BolagsverketClient['lamnaIn']>>
   let utfall: KontrolleraUtfall[]
   let remoteUploadStarted = false
+  let refusalRecorded = false
   try {
     // 6. Kontrollera (layer 3): always run; surface utfall to the user.
     const kontrollSvar = await client.kontrollera(args.token, fileBase64, args.handlingTyp)
@@ -854,8 +1035,7 @@ async function uploadHandling(deps: ServiceDeps, args: UploadHandlingArgs): Prom
     if (kontrollUpdateError) {
       throw new Error(`Kunde inte spara Bolagsverkets kontrollresultat: ${kontrollUpdateError.message}`)
     }
-    const hasBlocking = utfall.some((item) => item.typ?.toLowerCase() === 'error')
-    if (utfall.length > 0 && (hasBlocking || !args.ignoreWarnings)) {
+    if (utfall.length > 0 && (kontrolleraStopsFiling(utfall) || !args.ignoreWarnings)) {
       return { outcome: 'kontrollera_stopped', submissionId, utfall }
     }
 
@@ -913,6 +1093,28 @@ async function uploadHandling(deps: ServiceDeps, args: UploadHandlingArgs): Prom
       })
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
+      if (uploadRefused(err)) {
+        const { error: refusedUpdateError } = await supabase
+          .from('arsredovisning_submissions')
+          .update({ status: 'error', error_message: message.slice(0, 2_000) })
+          .eq('id', submissionId)
+        if (!refusedUpdateError) {
+          log.warn('Bolagsverket refused the upload: a new attempt may follow', {
+            submissionId,
+            companyId: args.companyId,
+            upstreamStatus: err.status,
+            error: message,
+          })
+          refusalRecorded = true
+          throw err // the route's error mapping names Bolagsverket's answer
+        }
+        // Before the migration that lets sending become error (20261209124513),
+        // the row is kept from staying in sending: unknown, as before.
+        log.error('could not record the refused upload as error: marking it unknown', {
+          submissionId,
+          dbError: refusedUpdateError.message,
+        })
+      }
       await supabase
         .from('arsredovisning_submissions')
         .update({ status: 'unknown', error_message: message.slice(0, 2_000) })
@@ -1006,7 +1208,7 @@ async function uploadHandling(deps: ServiceDeps, args: UploadHandlingArgs): Prom
       }
     }
   } catch (err) {
-    await markSubmissionError(supabase, log, submissionId, err, remoteUploadStarted)
+    if (!refusalRecorded) await markSubmissionError(supabase, log, submissionId, err, remoteUploadStarted)
     throw err // preserved for the route's error mapping (5xx / upstream status)
   }
 
@@ -1065,24 +1267,42 @@ async function afterUpload(
   })
 
   // 9. Subscribe to händelser (idempotent; extends TTL 6 months: GUIDE §4.3).
+  await followFiling(deps, params, orgnr, result.submissionId)
+}
+
+/** Subscribe to the company's händelser after an upload; never fails the upload. */
+async function followFiling(
+  deps: ServiceDeps,
+  params: { companyId: string; userId: string },
+  orgnr: string,
+  submissionId: string,
+): Promise<void> {
   try {
     await ensureSubscription(deps, params.companyId, params.userId, orgnr)
   } catch (err) {
-    // Non-fatal: polling fallback (hamta-handelser) covers missed webhooks.
-    deps.log.warn('handelseprenumeration could not be created/renewed: relying on polling fallback', {
-      submissionId: result.submissionId,
+    // Non-fatal: the status refresh (POST /poll-events) creates the
+    // subscription when the company has none, then polls hamta-handelser.
+    deps.log.warn('handelseprenumeration could not be created/renewed: the status refresh creates it', {
+      submissionId,
       companyId: params.companyId,
       error: err instanceof Error ? err.message : String(err),
     })
   }
 }
 
+/**
+ * Create the company's händelseprenumeration, or extend it by six months
+ * (GUIDE §4.3), and answer the URL it registers. After a confirmed upload
+ * (afterUpload), and from the status refresh when the company has none yet
+ * (POST /poll-events), so a filing whose subscription failed is still
+ * followed.
+ */
 export async function ensureSubscription(
   deps: ServiceDeps,
   companyId: string,
   userId: string,
   orgnr: string,
-): Promise<void> {
+): Promise<{ url: string }> {
   const { client, appUrl } = deps
   if (!/^https?:\/\//.test(appUrl)) {
     // A relative/empty base URL would register a broken webhook endpoint at
@@ -1148,6 +1368,7 @@ export async function ensureSubscription(
       expires_at: expires.toISOString(),
     })
   }
+  return { url }
 }
 
 /** Bolagsverket ärendestatus → our submission status. */
@@ -1164,6 +1385,157 @@ export interface WebhookHandlingResult {
   body: { ok: boolean; reason?: string }
 }
 
+type HandelseSubmissionRow = Pick<
+  ArsredovisningSubmission,
+  'id' | 'status' | 'fiscal_period_id' | 'user_id' | 'company_id' | 'annual_report_version_id'
+> & { handling_typ?: HandlingTyp }
+
+/**
+ * The company's årsredovisning whose upload ended unknown without an
+ * idnummer, matched to a message about a document no row holds by the
+ * document's kontrollsumma. Bolagsverket computed it over the file before
+ * the upload (skapa-kontrollsumma), the file carries it, and the message
+ * about the received document repeats it (handlingsinfo.kontrollsumma
+ * .digest), with no upplysning when the file's own checksum held. The
+ * checksum covers the document's content (the org number and the year
+ * included), so an equal one is the same document. Taken only when exactly
+ * one id-less unknown årsredovisning of the company, in the environment the
+ * message came from, carries that kontrollsumma and its upload began before
+ * the message; anything less certain is left unknown, never guessed and
+ * never sent again. A row without a kontrollsumma (its creation failed, or a
+ * revisionsberättelse) cannot be matched this way. Answers the row and the
+ * time its upload began.
+ */
+async function unknownUploadByKontrollsumma(
+  serviceClient: SupabaseClient,
+  companyId: string,
+  message: HandelseMeddelande,
+  digest: string,
+  environments: readonly string[] | undefined,
+  log?: Pick<ExtensionLogger, 'warn' | 'error'>,
+): Promise<{ row: HandelseSubmissionRow; uploadStartedAt: string } | null> {
+  let query = serviceClient
+    .from('arsredovisning_submissions')
+    .select('id, status, fiscal_period_id, user_id, company_id, annual_report_version_id, handling_typ, upload_started_at')
+    .eq('company_id', companyId)
+    .eq('status', 'unknown')
+    .is('idnummer', null)
+    .eq('kontrollsumma', digest)
+    .in('handling_typ', [...ARSREDOVISNING_HANDLING_TYPES])
+  if (environments && environments.length > 0) query = query.in('environment', [...environments])
+  const { data, error } = await query.limit(2)
+  if (error) {
+    log?.warn('could not look for an unknown upload by its kontrollsumma', { companyId, dbError: error.message })
+    return null
+  }
+  const candidates = (data as Array<HandelseSubmissionRow & { upload_started_at: string | null }> | null) ?? []
+  // Two uploads of the same document cannot be told apart, whenever they began.
+  if (candidates.length > 1) {
+    log?.warn('several unknown uploads carry the kontrollsumma of a händelse: none is matched', {
+      companyId,
+      submissionIds: candidates.map((row) => row.id),
+    })
+    return null
+  }
+  const [candidate] = candidates
+  const messageTime = Date.parse(message.tid)
+  if (
+    !candidate ||
+    candidate.upload_started_at === null ||
+    Number.isNaN(messageTime) ||
+    Date.parse(candidate.upload_started_at) > messageTime
+  ) {
+    return null
+  }
+  // Taken only while its version is still the one this upload sent: signed,
+  // or filed or registered by a message about the same document read at the
+  // same moment. Otherwise a later lock replaced it (an upload that ended
+  // unknown leaves its version signed, and a lock supersedes a signed
+  // version): taking the row would make it inkommen or registrerad, which
+  // blocks no new filing, while its version stays superseded, so the newer
+  // version would be offered for filing as a second årsredovisning for the
+  // year. Left unknown, the row keeps blocking that filing, as before, and a
+  // person reconciles it.
+  if (!candidate.annual_report_version_id) {
+    log?.error('an unknown upload matched by its kontrollsumma names no annual report version: reconcile it by hand', {
+      companyId,
+      submissionId: candidate.id,
+    })
+    return null
+  }
+  const { data: version, error: versionError } = await serviceClient
+    .from('annual_report_versions')
+    .select('status')
+    .eq('id', candidate.annual_report_version_id)
+    .eq('company_id', companyId)
+    .maybeSingle()
+  if (versionError) {
+    log?.warn('could not read the version of an unknown upload matched by its kontrollsumma', {
+      companyId,
+      submissionId: candidate.id,
+      dbError: versionError.message,
+    })
+    return null
+  }
+  const versionStatus = (version as { status?: string } | null)?.status ?? null
+  if (versionStatus !== 'signed' && versionStatus !== 'filed' && versionStatus !== 'registered') {
+    log?.error('an upload that ended unknown reached Bolagsverket after its version was replaced: reconcile it by hand', {
+      companyId,
+      submissionId: candidate.id,
+      versionId: candidate.annual_report_version_id,
+      versionStatus,
+    })
+    return null
+  }
+  const { upload_started_at: _uploadStartedAt, ...row } = candidate
+  return { row, uploadStartedAt: candidate.upload_started_at }
+}
+
+/**
+ * Move a reconciled submission's version forward: signed to filed once
+ * Bolagsverket has the document, filed to registered once it registered it.
+ * An update that moved no row found the version already there (two messages
+ * about the same document at once) or somewhere a filing cannot be, such as
+ * superseded by a later lock: the second is a divergence from what
+ * Bolagsverket holds, said at error level so a person reconciles it.
+ */
+async function moveVersionForward(
+  serviceClient: SupabaseClient,
+  move: { companyId: string; versionId: string; submissionId: string; from: 'signed' | 'filed'; to: 'filed' | 'registered' },
+  failedMessage: string,
+  log?: Pick<ExtensionLogger, 'warn' | 'error'>,
+): Promise<void> {
+  const { data: moved, error } = await serviceClient
+    .from('annual_report_versions')
+    .update({ status: move.to })
+    .eq('id', move.versionId)
+    .eq('company_id', move.companyId)
+    .eq('status', move.from)
+    .select('id')
+  if (error) {
+    log?.warn(failedMessage, { submissionId: move.submissionId, versionId: move.versionId, dbError: error.message })
+    return
+  }
+  if (((moved as Array<{ id: string }> | null) ?? []).length > 0) return
+  const { data: current } = await serviceClient
+    .from('annual_report_versions')
+    .select('status')
+    .eq('id', move.versionId)
+    .eq('company_id', move.companyId)
+    .maybeSingle()
+  const status = (current as { status?: string } | null)?.status ?? null
+  const alreadyThere = move.to === 'filed' ? status === 'filed' || status === 'registered' : status === 'registered'
+  if (alreadyThere) return
+  log?.error('a submission Bolagsverket reports on could not move its annual report version forward: reconcile it by hand', {
+    submissionId: move.submissionId,
+    versionId: move.versionId,
+    companyId: move.companyId,
+    from: move.from,
+    to: move.to,
+    versionStatus: status,
+  })
+}
+
 /**
  * Apply one händelsemeddelande to the submission rows. Used by both the
  * webhook receiver and the polling fallback. `serviceClient` is the
@@ -1173,20 +1545,28 @@ export interface WebhookHandlingResult {
  * kompletteras, its separate revisionsberättelse: a message names the
  * handlings it concerns by idnummer, and every matching row moves. The
  * version and the registered/förelagd events follow the årsredovisning only,
- * so a case with two handlings notifies once.
+ * so a case with two handlings notifies once. An årsredovisning whose upload
+ * ended unknown has no idnummer: it is matched by its kontrollsumma
+ * (unknownUploadByKontrollsumma) and takes the message's idnummer, with the
+ * time its upload began as uploaded_at (the document arrived through that
+ * one request), and its version becomes filed, since Bolagsverket has it.
+ * `environments` are the Bolagsverket environments the message came from
+ * (the subscription's, or the polling client's), for that match.
  */
 export async function applyHandelse(
   serviceClient: SupabaseClient,
   message: HandelseMeddelande,
   matchedCompanyIds: string[],
   log?: Pick<ExtensionLogger, 'warn' | 'error'>,
+  environments?: readonly string[],
 ): Promise<void> {
   const mapped = STATUS_MAP[message.data.status]
   if (!mapped) return // 'test' or future statuses: nothing to apply
 
-  const idnummerList = (message.data.handlingsinfo ?? [])
-    .filter((info) => info.handling === 'arsredovisning' || info.handling === 'revisionsberattelse')
-    .map((info) => info.idnummer)
+  const handlings = (message.data.handlingsinfo ?? []).filter(
+    (info) => info.handling === 'arsredovisning' || info.handling === 'revisionsberattelse',
+  )
+  const idnummerList = handlings.map((info) => info.idnummer)
 
   for (const companyId of matchedCompanyIds) {
     // Correlate by document idnummer when the message carries one (it does
@@ -1194,7 +1574,7 @@ export async function applyHandelse(
     // årsredovisning for the company.
     const base = serviceClient
       .from('arsredovisning_submissions')
-      .select('id, status, fiscal_period_id, user_id, company_id, annual_report_version_id, handling_typ')
+      .select('id, status, fiscal_period_id, user_id, company_id, annual_report_version_id, handling_typ, idnummer')
       .eq('company_id', companyId)
     const filtered =
       idnummerList.length > 0
@@ -1205,18 +1585,35 @@ export async function applyHandelse(
     const { data: rows } = await filtered
       .order('created_at', { ascending: false })
       .limit(idnummerList.length > 0 ? idnummerList.length : 1)
-    const submissions = (rows as Array<
-      Pick<
-        ArsredovisningSubmission,
-        'id' | 'status' | 'fiscal_period_id' | 'user_id' | 'company_id' | 'annual_report_version_id'
-      > & { handling_typ?: HandlingTyp }
-    > | null) ?? []
+    const found = (rows as Array<HandelseSubmissionRow & { idnummer?: string | null }> | null) ?? []
+    const submissions: Array<HandelseSubmissionRow & { adopt?: { idnummer: string; uploadedAt: string } }> = found
+      // A message that names no document is never tied to an upload whose
+      // arrival is unknown: only the kontrollsumma below can do that.
+      .filter((row) => idnummerList.length > 0 || row.status !== 'unknown' || Boolean(row.idnummer))
+      .map(({ idnummer: _idnummer, ...row }) => row)
+    const heldIdnummer = new Set(found.map((row) => row.idnummer ?? null))
+    const arsredovisning = handlings.find((info) => info.handling === 'arsredovisning')
+    const digest = arsredovisning?.kontrollsumma?.upplysning ? null : arsredovisning?.kontrollsumma?.digest
+    if (arsredovisning && digest && !heldIdnummer.has(arsredovisning.idnummer)) {
+      const unknownUpload = await unknownUploadByKontrollsumma(serviceClient, companyId, message, digest, environments, log)
+      if (unknownUpload) {
+        submissions.push({
+          ...unknownUpload.row,
+          adopt: { idnummer: arsredovisning.idnummer, uploadedAt: unknownUpload.uploadStartedAt },
+        })
+      }
+    }
 
     for (const submission of submissions) {
       if (submission.status === mapped) continue
       const isArsredovisning = submission.handling_typ !== 'revisionsberattelse'
 
       const update: Record<string, unknown> = { status: mapped }
+      if (submission.adopt) {
+        // The receipt the version's filed status asks for (idnummer, uploaded_at).
+        update.idnummer = submission.adopt.idnummer
+        update.uploaded_at = submission.adopt.uploadedAt
+      }
       if (mapped === 'registrerad') update.registered_at = new Date().toISOString()
       const { error } = await serviceClient
         .from('arsredovisning_submissions')
@@ -1250,21 +1647,24 @@ export async function applyHandelse(
         },
       })
       if (!isArsredovisning) continue
+      // An upload that ended unknown never marked its version filed: now
+      // that Bolagsverket has the document, it is.
+      if (submission.status === 'unknown' && submission.annual_report_version_id) {
+        await moveVersionForward(
+          serviceClient,
+          { companyId, versionId: submission.annual_report_version_id, submissionId: submission.id, from: 'signed', to: 'filed' },
+          'reconciled submission did not mark its annual report version filed',
+          log,
+        )
+      }
       if (mapped === 'registrerad') {
         if (submission.annual_report_version_id) {
-          const { error: versionError } = await serviceClient
-            .from('annual_report_versions')
-            .update({ status: 'registered' })
-            .eq('id', submission.annual_report_version_id)
-            .eq('company_id', companyId)
-            .eq('status', 'filed')
-          if (versionError) {
-            log?.warn('registered submission did not update annual report version', {
-              submissionId: submission.id,
-              versionId: submission.annual_report_version_id,
-              dbError: versionError.message,
-            })
-          }
+          await moveVersionForward(
+            serviceClient,
+            { companyId, versionId: submission.annual_report_version_id, submissionId: submission.id, from: 'filed', to: 'registered' },
+            'registered submission did not update annual report version',
+            log,
+          )
         }
         await eventBus.emit({
           type: 'arsredovisning.registered',
@@ -1329,11 +1729,11 @@ export async function handleWebhook(
   }
   const { data: subs } = await serviceClient
     .from('bolagsverket_subscriptions')
-    .select('company_id, auth_secret')
+    .select('company_id, auth_secret, environment')
     .eq('orgnr', orgnr)
-  const matching = ((subs as Array<{ company_id: string; auth_secret: string }> | null) ?? []).filter(
-    (sub) => authHeader !== null && secretMatches(sub.auth_secret, authHeader),
-  )
+  const matching = (
+    (subs as Array<{ company_id: string; auth_secret: string; environment?: string | null }> | null) ?? []
+  ).filter((sub) => authHeader !== null && secretMatches(sub.auth_secret, authHeader))
   if (matching.length === 0) {
     return { status: 401, body: { ok: false, reason: 'unknown subscription or bad auth' } }
   }
@@ -1345,6 +1745,7 @@ export async function handleWebhook(
     message,
     [...new Set(matching.map((sub) => sub.company_id))],
     log,
+    [...new Set(matching.flatMap((sub) => (sub.environment ? [sub.environment] : [])))],
   )
   return { status: 200, body: { ok: true } }
 }

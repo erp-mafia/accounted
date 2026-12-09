@@ -15,7 +15,8 @@ vi.mock('@/lib/bokslut/ixbrl/document/generate', () => ({
     (xhtml: string, checksum: string) => `${xhtml}<!-- checksum:${checksum} -->`,
   ),
 }))
-vi.mock('@/lib/bokslut/ixbrl/validate/rules', () => ({
+vi.mock('@/lib/bokslut/ixbrl/validate/rules', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bokslut/ixbrl/validate/rules')>()),
   runPreflightChecks: vi.fn(() => ({ ok: true, issues: [] })),
 }))
 vi.mock('@/lib/bokslut/ixbrl/validate/arelle-client', () => ({
@@ -48,12 +49,18 @@ import {
   inspectRevisionsberattelse,
   submitRevisionsberattelse,
   BolagsverketSubmissionError,
+  checkArsredovisningFilable,
+  checkFilingPreflight,
   ensureSubscription,
   handleWebhook,
   hashPnr,
   getOrgnr,
+  settleStaleSending,
+  STALE_SENDING_MESSAGE,
+  STALE_SENDING_MS,
   submitArsredovisning,
 } from '../lib/submission-service'
+import { BolagsverketApiError } from '../lib/client'
 import type { HandelseMeddelande } from '../types'
 import { makeInput, makeK3Input } from '@/lib/bokslut/ixbrl/__tests__/fixtures'
 
@@ -191,13 +198,15 @@ describe('ensureSubscription', () => {
     const createSubscription = vi.fn(async (_url: string, _orgnr: string, _secret: string) => undefined)
     const client = makeClientMock({ createSubscription })
 
-    await ensureSubscription(
+    const registered = await ensureSubscription(
       { supabase: session as never, client: client as never, appUrl: 'https://app.test', log: makeLog() },
       'company-1',
       'user-1',
       '5560001111',
     )
 
+    // The status refresh polls with the URL it answers.
+    expect(registered).toEqual({ url: HOOK })
     expect(session.from).not.toHaveBeenCalled()
     expect(service.findCall('bolagsverket_subscriptions', 'select')).toEqual(['id, auth_secret'])
     expect(service.findCalls('bolagsverket_subscriptions', 'eq')[0]).toEqual(['company_id', 'company-1'])
@@ -542,6 +551,7 @@ describe('submitArsredovisning', () => {
         },
       },
       { data: [] },
+      { data: [{ id: 'version-1', version_number: 1, status: 'signed' }] }, // the year's versions: version-1 is the newest locked
       { data: { id: 'acc-1' } },
       {
         data: [
@@ -588,6 +598,7 @@ describe('submitArsredovisning', () => {
         },
       },
       { data: [] },                            // no active submission
+      { data: [{ id: 'version-1', version_number: 1, status: 'signed' }] }, // the year's versions: version-1 is the newest locked
       { data: { id: 'acc-1' } },               // avtal acceptance exists
       { data: [{ signer_name: 'Anna Svensson', role: 'VD', signed_at: '2026-03-01T10:00:00Z', status: 'signed', signing_method: 'paper_original', evidence_reference: 'Arkiv A-1' }] },
       { data: null },                          // no AGM recorded after the lock
@@ -634,6 +645,7 @@ describe('submitArsredovisning', () => {
         },
       },
       { data: [] },                            // no active submission
+      { data: [{ id: 'version-1', version_number: 1, status: 'signed' }] }, // the year's versions: version-1 is the newest locked
       { data: { id: 'acc-1' } },               // avtal acceptance exists
       { data: [{ signer_name: 'Anna Svensson', role: 'VD', signed_at: '2026-03-01T10:00:00Z', status: 'signed', signing_method: 'paper_original', evidence_reference: 'Arkiv A-1' }] },
       { data: null },                          // no AGM recorded after the lock
@@ -678,6 +690,7 @@ describe('submitArsredovisning', () => {
         },
       },
       { data: [] },                            // no active submission
+      { data: [{ id: 'version-1', version_number: 1, status: 'signed' }] }, // the year's versions: version-1 is the newest locked
       { data: { id: 'acc-1' } },               // avtal acceptance exists
       { data: [{ signer_name: 'Anna Svensson', role: 'VD', signed_at: '2026-03-01T10:00:00Z', status: 'signed', signing_method: 'paper_original', evidence_reference: 'Arkiv A-1' }] },
       { data: null },                          // no AGM recorded after the lock
@@ -722,6 +735,7 @@ describe('submitArsredovisning', () => {
         },
       },
       { data: [] },
+      { data: [{ id: 'version-1', version_number: 1, status: 'signed' }] }, // the year's versions: version-1 is the newest locked
       { data: { id: 'acc-1' } },
       {
         data: [
@@ -826,6 +840,7 @@ describe('the revisor package: kompletteras and the separate revisionsberättels
         },
       },
       { data: [] }, // no active årsredovisning
+      { data: [{ id: 'version-1', version_number: 1, status: 'signed' }] }, // the year's versions: version-1 is the newest locked
       { data: { id: 'acc-1' } },
       {
         data: [
@@ -1044,5 +1059,499 @@ describe('the revisor package: kompletteras and the separate revisionsberättels
 
     expect(emitted).toEqual(['changed:sub-ar', 'registered:sub-ar', 'changed:sub-rb'])
     expect(findCalls('arsredovisning_submissions', 'in')[0]).toEqual(['idnummer', ['49679', '49680']])
+  })
+})
+
+/** The queue of a filing that reaches the upload (update → sending), as the tests above build it. */
+function queueToUpload(): Array<{ data?: unknown; error?: unknown }> {
+  return [
+    { data: { org_number: '5560001111' } }, // getOrgnr
+    {
+      data: {
+        id: 'version-1',
+        status: 'signed',
+        version_number: 1,
+        ixbrl_data: makeInput(),
+        taxonomy_version: '2024-09-12',
+        validation_summary: eligibleValidation,
+      },
+    },
+    { data: [] }, // no active submission
+    { data: [{ id: 'version-1', version_number: 1, status: 'signed' }] }, // the year's versions
+    { data: { id: 'acc-1' } }, // avtal acceptance exists
+    { data: [{ signer_name: 'Anna Svensson', role: 'VD', signed_at: '2026-03-01T10:00:00Z', status: 'signed', signing_method: 'paper_original', evidence_reference: 'Arkiv A-1' }] },
+    { data: null }, // no AGM recorded after the lock
+    { data: null }, // no profile: no revisorspåteckning
+    {}, // local validation run
+    {}, // Arelle validation run
+    { data: null }, // no exact request
+    { data: { id: 'sub-1' } }, // insert submission row
+    {}, // update → kontrollerad
+    {}, // archive link update
+    {}, // update → sending
+  ]
+}
+
+describe("the upload's answer: refused, or unknown whether it arrived", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    eventBus.clear()
+    vi.mocked(uploadDocument).mockResolvedValue({ id: 'doc-1' } as never)
+  })
+
+  it('stores an HTTP 4xx answer (felkod 7003 Felaktig token) as error with the message, so a new attempt may follow', async () => {
+    const refusal = new BolagsverketApiError('Felaktig token.', 400, '{"felkod":"7003"}')
+    const { supabase, updates } = makeRecordingSupabase([...queueToUpload(), {} /* update → error */])
+    const log = makeLog()
+
+    await expect(
+      submitArsredovisning(
+        { supabase, client: makeClientMock({ lamnaIn: vi.fn(async () => { throw refusal }) }), appUrl: 'https://app.test', log },
+        submitParams,
+      ),
+    ).rejects.toBe(refusal)
+
+    const after = updates.slice(updates.findIndex((update) => update.payload.status === 'sending') + 1)
+    expect(after).toEqual([
+      { table: 'arsredovisning_submissions', payload: { status: 'error', error_message: 'Felaktig token.' } },
+    ])
+    expect(log.warn).toHaveBeenCalledWith(expect.stringMatching(/refused the upload/), expect.objectContaining({ upstreamStatus: 400 }))
+    // Nothing reached Bolagsverket: no subscription, no first-filing notice.
+    expect(createServiceClientNoCookies).not.toHaveBeenCalled()
+    expect(noticeFirstProdFiling).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['a 400 with felkod 4001 (not a valid iXBRL file)', new BolagsverketApiError('Dokumentet är inte en giltig iXBRL-fil.', 400, '{"felkod":"4001"}')],
+    ['a 404 with felkod 4005 (no such orgnr)', new BolagsverketApiError('Ingen träff på organisationsnumret hos Bolagsverket.', 404, '{"kod":4005}')],
+    ['a 400 with felkod 9004 as a "NNNN=text" line', new BolagsverketApiError('Bolagsverket svarade med fel (HTTP 400).', 400, '9004=Tekniskt felaktig request.')],
+  ])('stores %s as error: Bolagsverket refused it before storing it', async (_case, refusal) => {
+    const { supabase, updates } = makeRecordingSupabase([...queueToUpload(), {} /* update → error */])
+
+    await expect(
+      submitArsredovisning(
+        { supabase, client: makeClientMock({ lamnaIn: vi.fn(async () => { throw refusal }) }), appUrl: 'https://app.test', log: makeLog() },
+        submitParams,
+      ),
+    ).rejects.toBe(refusal)
+
+    expect(updates.at(-1)).toEqual({
+      table: 'arsredovisning_submissions',
+      payload: { status: 'error', error_message: refusal.message },
+    })
+  })
+
+  it.each([
+    ['a 400 with felkod 7002 (the token could not be removed, possibly after storing)', new BolagsverketApiError('Bolagsverket svarade med fel (HTTP 400).', 400, '{"felkod":"7002"}')],
+    ['a 400 with felkod 9001 (no answer from an underlying system)', new BolagsverketApiError('Bolagsverket svarade med fel (HTTP 400).', 400, '9001=Inget svar på grund av timeout från datakälla.')],
+    ['a 400 without a felkod', new BolagsverketApiError('Bolagsverket svarade med fel (HTTP 400).', 400, 'Bad Request')],
+    ['a 408 from a gateway, even with a refusal felkod', new BolagsverketApiError('Bolagsverket svarade med fel (HTTP 408).', 408, '{"felkod":"7003"}')],
+    ['a 429', new BolagsverketApiError('Bolagsverket svarade med fel (HTTP 429).', 429, '')],
+    ['a 5xx', new BolagsverketApiError('Bolagsverkets tjänst är tillfälligt otillgänglig.', 503, '')],
+    ['a timeout', new BolagsverketApiError('Kunde inte nå Bolagsverket (timeout).', 0, '')],
+    ['an answer that cannot be read', new BolagsverketApiError('Oväntat svar från Bolagsverket (inte JSON).', 200, '<html>')],
+    ['a network failure', new Error('socket hang up')],
+  ])('keeps %s as unknown: the document may have arrived', async (_case, failure) => {
+    const { supabase, updates } = makeRecordingSupabase([...queueToUpload(), {} /* update → unknown */])
+
+    const result = await submitArsredovisning(
+      { supabase, client: makeClientMock({ lamnaIn: vi.fn(async () => { throw failure }) }), appUrl: 'https://app.test', log: makeLog() },
+      submitParams,
+    )
+
+    expect(result.outcome).toBe('state_unknown')
+    expect(updates.some((update) => update.payload.status === 'error')).toBe(false)
+    expect(updates.at(-1)).toEqual({
+      table: 'arsredovisning_submissions',
+      payload: { status: 'unknown', error_message: failure.message },
+    })
+  })
+
+  it('keeps a refused upload unknown when the database does not let sending become error yet', async () => {
+    const refusal = new BolagsverketApiError('Felaktig token.', 400, '{"felkod":"7003"}')
+    const { supabase, updates } = makeRecordingSupabase([
+      ...queueToUpload(),
+      { error: { message: 'Ogiltig statusövergång för årsredovisningsinlämning: sending till error' } },
+      {}, // update → unknown
+    ])
+    const log = makeLog()
+
+    const result = await submitArsredovisning(
+      { supabase, client: makeClientMock({ lamnaIn: vi.fn(async () => { throw refusal }) }), appUrl: 'https://app.test', log },
+      submitParams,
+    )
+
+    expect(result.outcome).toBe('state_unknown')
+    expect(updates.at(-1)?.payload).toMatchObject({ status: 'unknown' })
+    expect(log.error).toHaveBeenCalledWith(expect.stringMatching(/could not record the refused upload/), expect.anything())
+  })
+
+  it('subscribes to händelser after an unknown upload, so the status refresh can follow it', async () => {
+    const service = createQueuedMockSupabase()
+    service.enqueue({ data: null }) // no subscription for this company
+    service.enqueue({ data: null }) // no other company shares the orgnr
+    service.enqueue({ data: null }) // insert
+    vi.mocked(createServiceClientNoCookies).mockReturnValueOnce(service.supabase as never)
+    const createSubscription = vi.fn(async () => undefined)
+    const { supabase } = makeRecordingSupabase([...queueToUpload(), {} /* update → unknown */])
+
+    const result = await submitArsredovisning(
+      {
+        supabase,
+        client: makeClientMock({
+          createSubscription,
+          lamnaIn: vi.fn(async () => { throw new BolagsverketApiError('timeout', 0, '') }),
+        }),
+        appUrl: 'https://app.test',
+        log: makeLog(),
+      },
+      submitParams,
+    )
+
+    expect(result.outcome).toBe('state_unknown')
+    expect(createSubscription).toHaveBeenCalledWith(
+      'https://app.test/api/extensions/ext/bolagsverket/webhook',
+      '5560001111',
+      expect.any(String),
+    )
+  })
+})
+
+describe('checkArsredovisningFilable: only the newest locked version is filed', () => {
+  function filable(versions: Array<{ id: string; version_number: number; status: string }>) {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { org_number: '556000-1111' } })
+    enqueue({
+      data: { id: 'version-1', status: 'signed', version_number: 1, ixbrl_data: makeInput(), validation_summary: eligibleValidation },
+    })
+    enqueue({ data: [] }) // no active submission
+    enqueue({ data: versions })
+    return checkArsredovisningFilable(supabase as never, {
+      companyId: 'company-1',
+      fiscalPeriodId: 'period-1',
+      annualReportVersionId: 'version-1',
+    })
+  }
+
+  it('refuses a signed version a later lock replaced, naming the newest', async () => {
+    await expect(
+      filable([
+        { id: 'version-1', version_number: 1, status: 'signed' },
+        { id: 'version-2', version_number: 2, status: 'ready_for_signature' },
+      ]),
+    ).rejects.toMatchObject({
+      name: 'BolagsverketSubmissionError',
+      code: 'BOLAGSVERKET_VERSION_NOT_NEWEST',
+      details: {
+        annual_report_version_id: 'version-1',
+        version_number: 1,
+        newest_version_id: 'version-2',
+        newest_version_number: 2,
+        newest_status: 'ready_for_signature',
+      },
+    })
+    // Older data may hold two signed versions: only the later one is filed.
+    await expect(
+      filable([
+        { id: 'version-1', version_number: 1, status: 'signed' },
+        { id: 'version-2', version_number: 2, status: 'signed' },
+      ]),
+    ).rejects.toMatchObject({ code: 'BOLAGSVERKET_VERSION_NOT_NEWEST' })
+  })
+
+  it('files the newest locked version: a later draft or an earlier superseded one does not count', async () => {
+    await expect(
+      filable([
+        { id: 'version-0', version_number: 0, status: 'superseded' },
+        { id: 'version-1', version_number: 1, status: 'signed' },
+        { id: 'version-2', version_number: 2, status: 'draft' },
+      ]),
+    ).resolves.toMatchObject({ orgnr: '5560001111', versionRow: { id: 'version-1' } })
+  })
+})
+
+describe('checkFilingPreflight: the checks before filing, at staging', () => {
+  const params = { companyId: 'company-1', fiscalPeriodId: 'period-1' }
+  const versionRow = { id: 'version-1', status: 'signed', version_number: 1, ixbrl_data: makeInput() } as never
+  const signatures = [
+    { signer_name: 'Anna Svensson', role: 'VD', signed_at: '2026-03-01T10:00:00Z', status: 'signed', signing_method: 'paper_original', evidence_reference: 'Arkiv A-1' },
+  ]
+
+  function withStamma(agm: Record<string, unknown> | null) {
+    const { supabase, enqueue, findCall } = createQueuedMockSupabase()
+    enqueue({ data: agm }) // the årsstämma recorded since the lock
+    enqueue({ data: null }) // no profile: no revisorspåteckning
+    return { supabase: supabase as never, findCall }
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('checks the document as it would be sent, with the årsstämma recorded since the lock', async () => {
+    const { supabase } = withStamma({ agm_date: '2026-04-02', agm_disposition_outcome: 'proposal_approved', agm_disposition_decision: null })
+    await expect(checkFilingPreflight(supabase, params, versionRow, signatures)).resolves.toBeUndefined()
+    const checked = vi.mocked(runPreflightChecks).mock.calls[0][0]
+    expect(checked.faststallelseintyg.arsstammaDatum).toBe('2026-04-02')
+    expect(checked.faststallelseintyg.resultatdispositionOutcome).toBe('proposal_approved')
+  })
+
+  it('refuses a stämma recorded wrong by its cause, with what failed', async () => {
+    const issues = [{ code: '1178', severity: 'error', message: 'Datum för årsstämman får inte vara senare än dagens datum.' }]
+    vi.mocked(runPreflightChecks).mockReturnValueOnce({ ok: false, issues, errors: issues, warnings: [] } as never)
+    await expect(checkFilingPreflight(withStamma(null).supabase, params, versionRow, signatures)).rejects.toMatchObject({
+      code: 'BOLAGSVERKET_AGM_NOT_RECORDED',
+      details: { issues },
+    })
+  })
+
+  it("refuses the document's own errors as the failed checks", async () => {
+    const issues = [
+      { code: '1178', severity: 'error', message: 'Datum för årsstämman får inte vara senare än dagens datum.' },
+      { code: '3005', severity: 'error', message: 'Balansräkningen balanserar inte.' },
+    ]
+    vi.mocked(runPreflightChecks).mockReturnValueOnce({ ok: false, issues, errors: issues, warnings: [] } as never)
+    await expect(checkFilingPreflight(withStamma(null).supabase, params, versionRow, signatures)).rejects.toMatchObject({
+      code: 'BOLAGSVERKET_PREFLIGHT_FAILED',
+    })
+  })
+})
+
+describe('settleStaleSending: a sending whose request was cut off', () => {
+  const now = new Date('2026-12-09T12:00:00.000Z')
+
+  it('moves sending rows whose upload began more than 20 minutes ago to unknown, saying to check the status', async () => {
+    const { supabase, enqueue, findCall, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: [{ id: 'sub-1' }] })
+    const log = makeLog()
+
+    expect(await settleStaleSending(supabase as never, 'company-1', log, now)).toBe(1)
+
+    expect(STALE_SENDING_MS).toBe(20 * 60 * 1000)
+    expect(findCall('arsredovisning_submissions', 'update')).toEqual([{ status: 'unknown', error_message: STALE_SENDING_MESSAGE }])
+    expect(findCalls('arsredovisning_submissions', 'eq')).toEqual([
+      ['company_id', 'company-1'],
+      ['status', 'sending'],
+    ])
+    expect(findCall('arsredovisning_submissions', 'lt')).toEqual(['upload_started_at', '2026-12-09T11:40:00.000Z'])
+    expect(log.warn).toHaveBeenCalledWith(expect.stringMatching(/moved to unknown/), expect.objectContaining({ submissionIds: ['sub-1'] }))
+  })
+
+  it('moves nothing and says nothing when no sending is stale (or the caller may not write)', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: [] })
+    const log = makeLog()
+    expect(await settleStaleSending(supabase as never, 'company-1', log, now)).toBe(0)
+    expect(log.warn).not.toHaveBeenCalled()
+  })
+
+  it('never fails the read it runs before', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ error: { message: 'permission denied' } })
+    const log = makeLog()
+    expect(await settleStaleSending(supabase as never, 'company-1', log, now)).toBe(0)
+    expect(log.warn).toHaveBeenCalledWith(expect.stringMatching(/could not move/), expect.objectContaining({ dbError: 'permission denied' }))
+  })
+})
+
+describe("applyHandelse: an upload that ended unknown, matched by the document's kontrollsumma", () => {
+  const unknownRow = {
+    id: 'sub-u',
+    status: 'unknown',
+    fiscal_period_id: 'period-1',
+    user_id: 'user-1',
+    company_id: 'company-1',
+    annual_report_version_id: 'version-1',
+    handling_typ: 'arsredovisning_komplett',
+    upload_started_at: '2026-06-01T07:00:00.000Z',
+  }
+
+  function received(
+    status: HandelseMeddelande['data']['status'] = 'arsred_inkommen',
+    kontrollsumma: { digest: string; algoritm: string; upplysning: string | null } | null = { digest: 'ksum', algoritm: 'SHA-256', upplysning: null },
+  ): HandelseMeddelande {
+    // tid 10:00 +02:00 is 08:00Z, after the upload began.
+    return message({ data: { version: '2.0', handlingsinfo: [{ handling: 'arsredovisning', idnummer: '77001', kontrollsumma }], status } })
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    eventBus.clear()
+  })
+
+  it('takes the idnummer and status of the händelse, dates the upload when it began, and files the version', async () => {
+    const changed: Array<{ previousStatus: string; status: string }> = []
+    eventBus.on('arsredovisning.status_changed', (payload) => {
+      changed.push({ previousStatus: payload.previousStatus, status: payload.status })
+    })
+    const { supabase, enqueue, findCall, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: [] }) // no row holds the idnummer
+    enqueue({ data: [unknownRow] }) // the id-less unknown upload with that kontrollsumma
+    enqueue({ data: { status: 'signed' } }) // its version, still the one this upload sent
+    enqueue({}) // submission update
+    enqueue({ data: [{ id: 'version-1' }] }) // version signed → filed
+
+    await applyHandelse(supabase as never, received(), ['company-1'], makeLog(), ['prod'])
+
+    const lookups = findCalls('arsredovisning_submissions', 'eq')
+    expect(lookups).toEqual(expect.arrayContaining([['status', 'unknown'], ['kontrollsumma', 'ksum']]))
+    expect(findCall('arsredovisning_submissions', 'is')).toEqual(['idnummer', null])
+    expect(findCalls('arsredovisning_submissions', 'in')).toEqual(
+      expect.arrayContaining([['environment', ['prod']], ['handling_typ', ['arsredovisning_komplett', 'arsredovisning_kompletteras']]]),
+    )
+    expect(findCall('arsredovisning_submissions', 'update')).toEqual([
+      { status: 'inkommen', idnummer: '77001', uploaded_at: '2026-06-01T07:00:00.000Z' },
+    ])
+    expect(findCalls('arsredovisning_submissions', 'eq')).toContainEqual(['id', 'sub-u'])
+    expect(findCall('annual_report_versions', 'update')).toEqual([{ status: 'filed' }])
+    expect(findCalls('annual_report_versions', 'eq')).toEqual([
+      ['id', 'version-1'],
+      ['company_id', 'company-1'], // the version read
+      ['id', 'version-1'],
+      ['company_id', 'company-1'],
+      ['status', 'signed'],
+    ])
+    expect(changed).toEqual([{ previousStatus: 'unknown', status: 'inkommen' }])
+  })
+
+  it('carries a reconciled upload through to registered: filed first, then registered', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: [] })
+    enqueue({ data: [unknownRow] })
+    enqueue({ data: { status: 'signed' } }) // its version
+    enqueue({}) // submission update
+    enqueue({ data: [{ id: 'version-1' }] }) // version signed → filed
+    enqueue({ data: [{ id: 'version-1' }] }) // version filed → registered
+
+    await applyHandelse(supabase as never, received('arsred_registrerad'), ['company-1'], makeLog(), ['prod'])
+
+    expect(findCalls('annual_report_versions', 'update')).toEqual([[{ status: 'filed' }], [{ status: 'registered' }]])
+    expect(findCalls('arsredovisning_submissions', 'update')[0][0]).toMatchObject({
+      status: 'registrerad',
+      idnummer: '77001',
+      uploaded_at: '2026-06-01T07:00:00.000Z',
+    })
+  })
+
+  it.each([
+    ['two unknown uploads carry the kontrollsumma', [unknownRow, { ...unknownRow, id: 'sub-v' }]],
+    [
+      'two carry it, one begun after the händelse',
+      [unknownRow, { ...unknownRow, id: 'sub-v', upload_started_at: '2026-06-01T09:00:00.000Z' }],
+    ],
+    ['the upload began after the händelse', [{ ...unknownRow, upload_started_at: '2026-06-01T09:00:00.000Z' }]],
+    ['no unknown upload carries it', []],
+  ])('matches nothing when %s', async (_case, candidates) => {
+    const { supabase, enqueue, findCall } = createQueuedMockSupabase()
+    enqueue({ data: [] })
+    enqueue({ data: candidates })
+
+    await applyHandelse(supabase as never, received(), ['company-1'], makeLog(), ['prod'])
+
+    expect(findCall('arsredovisning_submissions', 'update')).toBeUndefined()
+    expect(findCall('annual_report_versions', 'update')).toBeUndefined()
+  })
+
+  it.each([
+    ['superseded by a later lock', { data: { status: 'superseded' } }],
+    ['gone', { data: null }],
+  ])('leaves an unknown upload unknown, and says so at error level, when its version is %s', async (_case, versionRead) => {
+    // Taking it would make the row registrerad (no longer blocking) while its
+    // version stays superseded: the newer version would be offered for filing
+    // as a second årsredovisning for the year.
+    const { supabase, enqueue, findCall } = createQueuedMockSupabase()
+    enqueue({ data: [] })
+    enqueue({ data: [unknownRow] })
+    enqueue(versionRead)
+    const log = makeLog()
+
+    await applyHandelse(supabase as never, received('arsred_registrerad'), ['company-1'], log, ['prod'])
+
+    expect(findCall('arsredovisning_submissions', 'update')).toBeUndefined()
+    expect(findCall('annual_report_versions', 'update')).toBeUndefined()
+    expect(log.error).toHaveBeenCalledWith(
+      expect.stringMatching(/after its version was replaced/),
+      expect.objectContaining({ submissionId: 'sub-u', versionId: 'version-1' }),
+    )
+  })
+
+  it('takes an unknown upload whose version a message about the same document just filed', async () => {
+    const { supabase, enqueue, findCall } = createQueuedMockSupabase()
+    enqueue({ data: [] })
+    enqueue({ data: [unknownRow] })
+    enqueue({ data: { status: 'filed' } }) // the other message got there first
+    enqueue({}) // submission update
+    enqueue({ data: [] }) // version signed → filed: moved nothing
+    enqueue({ data: { status: 'filed' } }) // already there
+    const log = makeLog()
+
+    await applyHandelse(supabase as never, received(), ['company-1'], log, ['prod'])
+
+    expect(findCall('arsredovisning_submissions', 'update')).toEqual([
+      { status: 'inkommen', idnummer: '77001', uploaded_at: '2026-06-01T07:00:00.000Z' },
+    ])
+    expect(log.error).not.toHaveBeenCalled()
+  })
+
+  it('says at error level when a registered submission cannot move its version to registered', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: [{ ...unknownRow, id: 'sub-1', status: 'inkommen', idnummer: '77001' }] })
+    enqueue({}) // submission update
+    enqueue({ data: [] }) // version filed → registered: moved nothing
+    enqueue({ data: { status: 'superseded' } })
+    const log = makeLog()
+
+    await applyHandelse(supabase as never, received('arsred_registrerad'), ['company-1'], log, ['prod'])
+
+    expect(log.error).toHaveBeenCalledWith(
+      expect.stringMatching(/could not move its annual report version forward/),
+      expect.objectContaining({ submissionId: 'sub-1', versionId: 'version-1', to: 'registered', versionStatus: 'superseded' }),
+    )
+  })
+
+  it("never looks when Bolagsverket's checksum differs from the file's, or the message carries none", async () => {
+    for (const kontrollsumma of [{ digest: 'ksum', algoritm: 'SHA-256', upplysning: 'Kontrollsumman i filen stämmer inte' }, null]) {
+      const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+      enqueue({ data: [] })
+      await applyHandelse(supabase as never, received('arsred_inkommen', kontrollsumma), ['company-1'], makeLog(), ['prod'])
+      expect(findCalls('arsredovisning_submissions', 'is')).toEqual([])
+      expect(findCalls('arsredovisning_submissions', 'update')).toEqual([])
+    }
+  })
+
+  it('does not look past the row that already holds the idnummer', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: [{ ...unknownRow, id: 'sub-1', status: 'uploaded', idnummer: '77001' }] })
+    enqueue({}) // update
+
+    await applyHandelse(supabase as never, received(), ['company-1'], makeLog(), ['prod'])
+
+    expect(findCalls('arsredovisning_submissions', 'is')).toEqual([])
+    expect(findCalls('arsredovisning_submissions', 'update')).toEqual([[{ status: 'inkommen' }]])
+  })
+
+  it('never ties a message that names no document to an unknown upload without an idnummer', async () => {
+    const { supabase, enqueue, findCall } = createQueuedMockSupabase()
+    enqueue({ data: [{ ...unknownRow, idnummer: null }] }) // the latest open årsredovisning
+
+    await applyHandelse(supabase as never, message({ data: { version: '2.0', status: 'arsred_inkommen' } }), ['company-1'])
+
+    expect(findCall('arsredovisning_submissions', 'update')).toBeUndefined()
+  })
+
+  it('looks in the environment the webhook subscription belongs to', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: [{ company_id: 'company-1', auth_secret: 's3cret', environment: 'prod' }] }) // subscriptions
+    enqueue({ data: [] })
+    enqueue({ data: [unknownRow] })
+    enqueue({ data: { status: 'signed' } }) // its version
+    enqueue({})
+    enqueue({ data: [{ id: 'version-1' }] })
+
+    const result = await handleWebhook(supabase as never, received(), 's3cret')
+
+    expect(result.status).toBe(200)
+    expect(findCalls('arsredovisning_submissions', 'in')).toContainEqual(['environment', ['prod']])
+    expect(findCalls('arsredovisning_submissions', 'update')[0][0]).toMatchObject({ idnummer: '77001' })
   })
 })

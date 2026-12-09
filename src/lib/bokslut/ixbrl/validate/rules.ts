@@ -34,6 +34,38 @@ export interface PreflightResult {
   ok: boolean
 }
 
+/**
+ * The rules below whose cause is the årsstämma's record, saved after the
+ * board signed, not the signed document: its date missing (1103), on or
+ * before the year end (1101), after today (1178) or before the board's
+ * signature (1183), and its decision on the result (ACC-AGM-DISP,
+ * ACC-AGM-DISP-TEXT). They are put right by recording the stämma correctly;
+ * the signed version stays as it is.
+ */
+export const AGM_RECORD_RULE_CODES: ReadonlySet<string> = new Set([
+  '1103',
+  '1101',
+  '1178',
+  '1183',
+  'ACC-AGM-DISP',
+  'ACC-AGM-DISP-TEXT',
+])
+
+/**
+ * The refusal a filing answers when these checks fail: the årsstämma's record
+ * when every error is one of AGM_RECORD_RULE_CODES (record the stämma
+ * correctly), otherwise the document's (correct it in a new version). The
+ * MCP door's staging and approval word it alike.
+ */
+export function preflightRefusalCode(
+  issues: ReadonlyArray<Pick<PreflightIssue, 'code' | 'severity'>>,
+): 'BOLAGSVERKET_AGM_NOT_RECORDED' | 'BOLAGSVERKET_PREFLIGHT_FAILED' {
+  const errors = issues.filter((candidate) => candidate.severity === 'error')
+  return errors.length > 0 && errors.every((candidate) => AGM_RECORD_RULE_CODES.has(candidate.code))
+    ? 'BOLAGSVERKET_AGM_NOT_RECORDED'
+    : 'BOLAGSVERKET_PREFLIGHT_FAILED'
+}
+
 type Rule = (input: IxbrlArsredovisningInput, today: string) => PreflightIssue | null
 
 const issue = (code: string, severity: 'error' | 'warn', message: string): PreflightIssue => ({

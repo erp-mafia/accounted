@@ -171,6 +171,20 @@ describe('fileArsredovisningWithBolagsverket: staging', () => {
     expect(JSON.stringify(outcome)).not.toContain(PNR)
   })
 
+  it("refuses at staging what the filing's checks refuse, a stämma recorded wrong included, without filing", async () => {
+    preview.mockResolvedValue({
+      ok: false,
+      code: 'BOLAGSVERKET_AGM_NOT_RECORDED',
+      http_status: 409,
+      error: 'Årsstämman är inte rätt registrerad.',
+      details: { issues: [{ code: '1183', severity: 'error', message: 'Datum för årsstämman är tidigare än styrelsens underskrift.' }] },
+    })
+    const { ctx } = context()
+    const outcome = await fileArsredovisningWithBolagsverket(ctx, input, { dryRun: true })
+    expect(outcome).toMatchObject({ ok: false, code: 'BOLAGSVERKET_AGM_NOT_RECORDED', details: { issues: [{ code: '1183' }] } })
+    expect(file).not.toHaveBeenCalled()
+  })
+
   it('refuses a version whose certificate signer did not sign it with BankID in Accounted, pointing at the page', async () => {
     const { ctx } = context()
     const paper = createTableMockSupabase({
@@ -379,5 +393,23 @@ describe('fileArsredovisningWithBolagsverket: the approval', () => {
     const stopped = await fileArsredovisningWithBolagsverket(past, input, { dryRun: false })
     expect(stopped).toMatchObject({ ok: false, code: 'BOLAGSVERKET_KONTROLLERA_STOPPED' })
     expect(stopped).not.toHaveProperty('returnToPending')
+  })
+
+  it('words a failed check before filing by its cause: the årsstämma as recorded, or the document', async () => {
+    const agmInFuture = { code: '1178', severity: 'error', message: 'Datum för årsstämman får inte vara senare än dagens datum.' }
+    file.mockResolvedValueOnce({ ok: true, data: { outcome: 'preflight_failed', issues: [agmInFuture] } })
+    const { ctx } = context(approval())
+    expect(await fileArsredovisningWithBolagsverket(ctx, input, { dryRun: false })).toMatchObject({
+      ok: false,
+      code: 'BOLAGSVERKET_AGM_NOT_RECORDED',
+      details: { issues: [agmInFuture] },
+    })
+
+    const noBusiness = { code: '1051', severity: 'error', message: 'Förvaltningsberättelsen saknas.' }
+    file.mockResolvedValueOnce({ ok: true, data: { outcome: 'preflight_failed', issues: [agmInFuture, noBusiness] } })
+    expect(await fileArsredovisningWithBolagsverket(ctx, input, { dryRun: false })).toMatchObject({
+      ok: false,
+      code: 'BOLAGSVERKET_PREFLIGHT_FAILED',
+    })
   })
 })
