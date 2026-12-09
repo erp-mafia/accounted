@@ -27,7 +27,7 @@ import {
   type INK2Declaration,
 } from '@/lib/reports/ink2/types'
 import {
-  INK2R_RUTA_LABELS,
+  ink2rRutaLabel,
   INK2R_ASSET_CODES,
   INK2R_EQUITY_LIABILITY_CODES,
   INK2R_INCOME_CODES,
@@ -189,7 +189,7 @@ export function INK2DeclarationView({ periodId, ownerTaxHref = null }: { periodI
                 <DeclarationRutaRow
                   key={code}
                   code={code}
-                  label={INK2R_RUTA_LABELS[code]}
+                  label={ink2rRutaLabel(code, data.fieldTableEdition)}
                   amount={data.ink2r[code]}
                   accounts={data.breakdown[code]?.accounts || []}
                 />
@@ -226,7 +226,7 @@ export function INK2DeclarationView({ periodId, ownerTaxHref = null }: { periodI
                 <DeclarationRutaRow
                   key={code}
                   code={code}
-                  label={INK2R_RUTA_LABELS[code]}
+                  label={ink2rRutaLabel(code, data.fieldTableEdition)}
                   amount={data.ink2r[code]}
                   accounts={data.breakdown[code]?.accounts || []}
                 />
@@ -263,7 +263,7 @@ export function INK2DeclarationView({ periodId, ownerTaxHref = null }: { periodI
                 <DeclarationRutaRow
                   key={code}
                   code={code}
-                  label={INK2R_RUTA_LABELS[code]}
+                  label={ink2rRutaLabel(code, data.fieldTableEdition)}
                   amount={data.ink2r[code]}
                   accounts={data.breakdown[code]?.accounts || []}
                 />

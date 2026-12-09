@@ -5,7 +5,7 @@ import { equalOre, roundOre } from '@/lib/money'
  * one beskattningsår, in öre. Pure: the register service feeds it a row and
  * what the rows before it say, and stores what it answers.
  *
- * The year on INK2S (SKV 2002, fields from official-ink2s-fields.json):
+ * The year on INK2S (SKV 2002, fields from lib/reports/ink2/field-table.ts):
  *   4.14 a (7763) the whole deficit brought forward, spärrat or not;
  *   4.14 b (7671) the part cut off for good: beloppsspärr (40:15), an
  *          overriding tax reason (40:17 a), ackord or konkurs (40:20-21);
