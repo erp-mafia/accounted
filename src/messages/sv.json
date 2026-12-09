@@ -16428,7 +16428,8 @@
       "continue": "Fortsätt",
       "approve_failed": "Steget kunde inte godkännas.",
       "answer_first": "{count, plural, one {En fråga i steget saknar svar.} other {# frågor i steget saknar svar.}}",
-      "read_failed": "Årsredovisningen kunde inte läsas in igen, så steget kan inte godkännas än."
+      "read_failed": "Årsredovisningen kunde inte läsas in igen, så steget kan inte godkännas än.",
+      "not_saved": "Något är inte sparat. Klicka utanför fältet för att försöka igen."
     },
     "answer": {
       "yes": "Ja",
