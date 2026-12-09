@@ -128,7 +128,10 @@ export const PENDING_OPERATIONS_HTML = `<!DOCTYPE html>
   .review details summary { cursor: pointer; font-size: 11px; color: var(--text-muted); }
   .kontering { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
   .kontering th, .kontering td { padding: 3px 12px 3px 0; border-bottom: none; }
-  .kontering th { padding-top: 0; }
+  .kontering th {
+    padding-top: 0; padding-bottom: 4px; text-transform: none; letter-spacing: 0;
+    font-weight: 400; border-bottom: 1px solid var(--border);
+  }
   .kontering .num { text-align: right; white-space: nowrap; }
 </style>
 </head>
