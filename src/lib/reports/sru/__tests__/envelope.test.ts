@@ -14,7 +14,7 @@ describe('sruPeriodSuffix (swedish-sru-filing file-format.md §2)', () => {
 
   it('names the income year the räkenskapsår ends in', () => {
     expect(sruBlankettType('INK2R', '2025-06-30')).toBe('INK2R-2025P2')
-    expect(sruBlankettType('NE', '2024-12-31')).toBe('NE-2024P4')
+    expect(sruBlankettType('INK2S', '2024-12-31')).toBe('INK2S-2024P4')
   })
 })
 
