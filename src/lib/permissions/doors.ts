@@ -204,6 +204,10 @@ export const SCOPE_DOORS: Readonly<Record<ApiKeyScope, DoorSpec | null>> = Objec
   'agent:write': BOOK_HOUSE,
   'pending_operations:read': READ,
   'pending_operations:approve': null,
+  // The question list as the person answering it: an answer saves a fact
+  // beside the books, as the dashboard's own answer route (/api/questions).
+  'questions:read': READ,
+  'questions:write': BOOK_HOUSE,
   'reconciliation:read': READ,
   'reconciliation:write': BOOK_RECORD,
   'reconciliation:signoff': BOOK_RECORD,

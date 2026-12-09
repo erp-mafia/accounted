@@ -81,6 +81,58 @@ export async function listQuestions(
   return [...open, ...ended]
 }
 
+/** Where a page of questions starts: after the question with this created_at and id. */
+export interface QuestionPageBoundary {
+  createdAt: string
+  id: string
+}
+
+export interface PageQuestionsOptions {
+  /** Only questions with this status. */
+  status?: QuestionStatus
+  /** Questions on the page, 1 to MAX_LIMIT. */
+  limit: number
+  /** The last question of the previous page; null or absent for the first page. */
+  after?: QuestionPageBoundary | null
+}
+
+export interface QuestionPage {
+  questions: CompanyQuestion[]
+  /** Whether more questions follow the last one on this page. */
+  more: boolean
+}
+
+/**
+ * The company's questions newest first (created_at, then id), a page at a
+ * time: the open ones, and those answered or closed in the last 90 days, as
+ * the rest of the list keeps them. Refuses when the list is not switched on;
+ * throws when the read fails.
+ */
+export async function pageQuestions(supabase: SupabaseClient, companyId: string, options: PageQuestionsOptions): Promise<QuestionPage> {
+  assertCompanyQuestionsOn(companyId)
+  const limit = Math.min(MAX_LIMIT, Math.max(1, Math.floor(options.limit)))
+  const since = new Date(Date.now() - QUESTION_LIMITS.recentDays * DAY_MS).toISOString()
+  let query = supabase
+    .from('company_questions')
+    .select(
+      'id, status, close_reason, close_note, close_evidence, question, why, options, evidence, actor_label, client, answer_option, answer_text, answered_at, answered_via, fact_id, created_at',
+    )
+    .eq('company_id', companyId)
+  if (options.status) query = query.eq('status', options.status)
+  if (options.status && options.status !== 'open') query = query.gte('answered_at', since)
+  // One or-filter holds both conditions that need one: an ended question
+  // within the window, and the rows after the boundary.
+  const conditions: string[] = []
+  if (!options.status) conditions.push(`or(status.eq.open,answered_at.gte.${since})`)
+  const after = options.after
+  if (after) conditions.push(`or(created_at.lt.${after.createdAt},and(created_at.eq.${after.createdAt},id.lt.${after.id}))`)
+  if (conditions.length > 0) query = query.or(`and(${conditions.join(',')})`)
+  const { data, error } = await query.order('created_at', { ascending: false }).order('id', { ascending: false }).limit(limit + 1)
+  if (error) throw dbError(error)
+  const rows = (data ?? []) as QuestionRow[]
+  return { questions: rows.slice(0, limit).map(toQuestion), more: rows.length > limit }
+}
+
 /**
  * The questions closed as settled in the last 90 days, the latest first, at
  * most `limit`. Refuses when the list is not switched on; throws when the

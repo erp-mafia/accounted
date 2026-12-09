@@ -33,6 +33,9 @@ import '@/app/api/v1/companies/[companyId]/pending-operations/[id]/route'
 import '@/app/api/v1/companies/[companyId]/pending-operations/[id]/approve/route'
 import '@/app/api/v1/companies/[companyId]/pending-operations/[id]/reject/route'
 import '@/app/api/v1/companies/[companyId]/pending-operations/[id]/withdraw/route'
+// The question list as the person answering it reads and answers it (lib/questions/app-answer.ts).
+import '@/app/api/v1/companies/[companyId]/questions/route'
+import '@/app/api/v1/companies/[companyId]/questions/[id]/answer/route'
 
 // Phase 4 PR-2: journal-entries primitives + voucher-gap-explanations.
 import '@/app/api/v1/companies/[companyId]/journal-entries/route'

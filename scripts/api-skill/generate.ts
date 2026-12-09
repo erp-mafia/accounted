@@ -255,6 +255,16 @@ const GROUPS: Array<{ file: string; title: string; members: string[]; blurb: str
       'built outside Accounted follows it like any other task. Approving twice never commits twice.',
   },
   {
+    file: 'questions.md',
+    title: 'Questions',
+    members: ['questions'],
+    blurb:
+      'The questions an agent or the accounting firm put to the company, as the person answering them ' +
+      'reads them (a person\'s own app): each with who asked, its answer options and the records it rests ' +
+      'on, and the answer, which saves a fact that is the person\'s own. Filing and closing a question as ' +
+      'an agent is MCP only.',
+  },
+  {
     file: 'webhooks.md',
     title: 'Webhooks',
     members: ['webhooks', 'webhook-deliveries'],
