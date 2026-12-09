@@ -1,5 +1,5 @@
 /**
- * pg-real coverage for 20261208204700_bank_reconciliation_counts_twin_booked_rows.sql.
+ * pg-real coverage for 20261209224742_bank_reconciliation_counts_twin_booked_rows.sql.
  *
  * A bank account reached through a second connection gets a second
  * cash_accounts row (a reconnect twin: the same IBAN and currency). Booked
@@ -16,8 +16,9 @@
  *     ignored one do not;
  *   - one bank movement both connections brought in counts once: a copy that
  *     was set aside is ignored on either side, a twin row whose verifikat a
- *     row of the account itself holds stays out, and a twin row waits while
- *     the account holds an open row that may be its copy;
+ *     row of the account itself holds stays out, so do the rows of two twins
+ *     that one verifikat books, and a twin row waits while the account holds
+ *     an open row that may be its copy;
  *   - an account with another IBAN or currency, or with no IBAN, is no twin;
  *   - another company's rows are never read, and nobody outside the company
  *     reads the rule's answer;
@@ -433,6 +434,56 @@ describe("a reconnect twin's booked rows on the account their verifikat book the
     // Of the first connection's four rows, the one nothing of the account's own stands for.
     expect(await twinRows(b)).toEqual([{ transaction_id: taxOld, journal_entry_id: tax }])
     expect(await balanceFacts(b)).toMatchObject({ rows_count: 5, rows_total: 3160, ignored_count: 1 })
+  })
+
+  it('counts neither row of two twins that one verifikat books, so a third connection never counts a movement twice', async () => {
+    // The first connection brought in a card payment and booked it; the second
+    // brought in a copy of it and linked the copy to the same verifikat while
+    // it was the account on 1930. When a third connection takes 1930, both
+    // rows are twins of it: one movement two connections brought in (or a
+    // payment in parts), and neither row is the account's own.
+    const b = await books()
+    const card = await onBank(b, '2026-05-10', -800)
+    const cardOld = await bankRow(b, '2026-05-10', -800, { cash: b.old, entry: card })
+    const fee = await onBank(b, '2026-05-12', -90)
+    const feeOld = await bankRow(b, '2026-05-12', -90, { cash: b.old, entry: fee })
+    await reconnect(b)
+    const second = b.cash
+    const copy = await bankRow(b, '2026-05-10', -800)
+    await junction(b, copy, card, -800)
+    // While the second connection is the account, its own row holds the verifikat.
+    expect(await twinRows(b)).toEqual([{ transaction_id: feeOld, journal_entry_id: fee }])
+
+    await getPool().query(
+      `UPDATE public.cash_accounts SET ledger_account = '1932', is_primary = false WHERE id = $1`,
+      [second],
+    )
+    b.cash = await insertCashAccount({
+      companyId: b.companyId,
+      ledgerAccount: '1930',
+      iban: IBAN_NEW,
+      source: 'open_payments',
+      isPrimary: true,
+    })
+    const sale = await onBank(b, '2026-03-02', 5000)
+    await bankRow(b, '2026-03-02', 5000, { entry: sale })
+
+    // Both copies of the card payment are booked on 1930, one on each twin:
+    // neither is added, and the verifikat reads as it did before this rule.
+    const counted = await twinRows(b)
+    expect(counted.map((r) => r.transaction_id)).not.toContain(cardOld)
+    expect(counted.map((r) => r.transaction_id)).not.toContain(copy)
+    expect(counted).toEqual([{ transaction_id: feeOld, journal_entry_id: fee }])
+    expect(await status(b)).toMatchObject({
+      bank_transaction_total: 4910,
+      bank_transaction_count: 2,
+      gl_1930_period_movement: 4110,
+      matched_count: 2,
+      unmatched_transaction_count: 0,
+      unmatched_gl_line_count: 1,
+      is_reconciled: false,
+    })
+    expect(await balanceFacts(b)).toMatchObject({ rows_count: 2, rows_total: 4910 })
   })
 
   it('waits with a twin row while its possible copy is open work on the account, and counts once however that is settled', async () => {

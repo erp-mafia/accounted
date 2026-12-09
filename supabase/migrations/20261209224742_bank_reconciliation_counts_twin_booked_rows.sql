@@ -39,7 +39,10 @@
 --     once, on the account's own row. A verifikat that one row of each
 --     connection pays in parts reads the same way, since the room on its
 --     bank line is not measured here (fitsBankLeg): its twin row stays out,
---     as before this rule, never counted twice;
+--     as before this rule, never counted twice. A bank account on three cash
+--     accounts or more has two twins: a verifikat that books a row of each
+--     of them is one movement or a payment in parts in the same way, and as
+--     neither row is the account's own, both stay out;
 --   - the account itself holds no open row (open_bank_rows: not booked, not
 --     ignored, not private) of the same amount within three days of it. That
 --     is the row the booking guard would name as the twin row's possible
@@ -60,9 +63,11 @@
 -- got in anyway is an ignored row once it is set aside, a row of the
 -- account's own verifikat once it is linked, and open work until then: the
 -- rule adds no ignored row, no row whose verifikat the account's own rows
--- hold, and no row while its possible copy is open. Two rows that are both
--- booked, by two verifikat, are two movements, on one cash account and on
--- two: the books say so, and the ledger side holds both.
+-- hold, no row whose verifikat another twin's row books too (a copy linked
+-- while that twin was the account), and no row while its possible copy is
+-- open. Two rows that are both booked, by two verifikat, are two movements,
+-- on one cash account and on two: the books say so, and the ledger side
+-- holds both.
 --
 -- get_bank_reconciliation_facts adds those rows to its bank side on both of
 -- its read paths and to the rows the bank's saldo is taken back by, and
@@ -137,6 +142,7 @@ BEGIN
     -- books it, and whether that verifikat books it on this account: a line
     -- here, none on the twin's own ledger.
     SELECT t.id AS row_id,
+           w.id AS twin_id,
            t.date AS row_date,
            t.amount AS row_amount,
            a.journal_entry_id AS entry_id,
@@ -168,6 +174,16 @@ BEGIN
     WHERE o.currency = p_currency
       AND NOT o.is_ignored
       AND (o.cash_account_id = p_cash_account_id OR (p_include_unassigned AND o.cash_account_id IS NULL))
+    UNION
+    -- And the verifikat that books rows of two twins (a bank account on three
+    -- cash accounts or more): one movement two connections brought in, or a
+    -- payment in parts, which cannot be told apart here. Neither row is the
+    -- account's own, so both stay out, as before this rule, never counted
+    -- twice.
+    SELECT x.entry_id
+    FROM booked x
+    GROUP BY x.entry_id
+    HAVING count(DISTINCT x.twin_id) > 1
   ),
   open_own AS MATERIALIZED (
     -- The account's own open work: rows a person has yet to book, link or
@@ -200,7 +216,7 @@ END;
 $function$;
 
 COMMENT ON FUNCTION public.bank_account_twin_rows(uuid, text, text, uuid, boolean) IS
-  'The booked rows of a reconnect twin (another cash account of the company with the same normalize_iban and currency) that count on the bank account p_cash_account_id, whose ledger account is p_account_number: not ignored, booked by a live verifikat (bank_row_anchors), every such verifikat with a line on p_account_number and none on the twin''s ledger, none of them booking a row of the account itself (its own rows, and the unassigned ones when p_include_unassigned, ignored ones aside), and no open row of the account (open_bank_rows) of the same amount within three days, the booking guard''s possible copy. One row per twin row and verifikat. Read by get_bank_reconciliation_facts, get_bank_reconciliation_items and get_bank_balance_facts.';
+  'The booked rows of a reconnect twin (another cash account of the company with the same normalize_iban and currency) that count on the bank account p_cash_account_id, whose ledger account is p_account_number: not ignored, booked by a live verifikat (bank_row_anchors), every such verifikat with a line on p_account_number and none on the twin''s ledger, none of them booking a row of the account itself (its own rows, and the unassigned ones when p_include_unassigned, ignored ones aside) or rows of two twins, and no open row of the account (open_bank_rows) of the same amount within three days, the booking guard''s possible copy. One row per twin row and verifikat. Read by get_bank_reconciliation_facts, get_bank_reconciliation_items and get_bank_balance_facts.';
 
 -- 2. get_bank_reconciliation_facts ------------------------------------------
 
