@@ -7,6 +7,7 @@ import { DigitalInlamning, INLAMNING_COMING_SOON } from '@/components/bokslut/Di
 import { ArrowTopRightOnSquareIcon, DocumentArrowDownIcon } from '@/components/icons'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { Input } from '@/components/ui/input'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
@@ -221,6 +222,9 @@ export function FilingStep() {
 
   const ink2Row = ink2 !== null && ink2 !== 'failed' ? ink2.row : null
   const [markingInk2, setMarkingInk2] = React.useState(false)
+  // The uploaded files are an utkast until they are signed on Mina sidor, so
+  // ticking the deadline off asks first whether the return is signed.
+  const [confirmInk2Open, setConfirmInk2Open] = React.useState(false)
   const markInk2 = async (completed: boolean) => {
     if (!ink2Row || !canWrite || markingInk2) return
     setMarkingInk2(true)
@@ -583,11 +587,19 @@ export function FilingStep() {
             <Link href={declarationHref}>{t('filing.ink2_open')}</Link>
           </Button>
           {ink2Row ? (
-            <Button size="toolbar" onClick={() => void markInk2(true)} loading={markingInk2} disabled={!canWrite || markingInk2} title={lockedTitle}>
+            <Button size="toolbar" onClick={() => setConfirmInk2Open(true)} loading={markingInk2} disabled={!canWrite || markingInk2} title={lockedTitle}>
               {t('filing.ink2_mark')}
             </Button>
           ) : null}
         </div>
+        <ConfirmDialog
+          open={confirmInk2Open}
+          onOpenChange={setConfirmInk2Open}
+          title={t('filing.ink2_confirm_title')}
+          description={t('filing.ink2_confirm_body')}
+          confirmLabel={t('filing.ink2_confirm_yes')}
+          onConfirm={() => markInk2(true)}
+        />
       </div>
     )
   }

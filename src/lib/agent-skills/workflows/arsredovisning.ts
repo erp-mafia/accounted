@@ -109,10 +109,10 @@ The status's file step says who files.
 ## Step 10: INK2
 
 The inkomstdeklaration is separate from the årsredovisning, and goes to Skatteverket:
-- \`gnubok_get_ink2_declaration({ period_id })\` shows INK2, INK2R and INK2S with the skattemässiga justeringar and warnings. Not every INK2S row is computed: the description says which the user enters in Skatteverket's e-tjänst.
+- \`gnubok_get_ink2_declaration({ period_id })\` shows INK2, INK2R and INK2S with the skattemässiga justeringar and warnings. Not every INK2S row is computed, and the description says which rows the SRU file does not carry. Filöverföring takes the whole return from the file, so a return that needs any of them is filed in Skatteverket's e-tjänst Inkomstdeklaration 2, 3 och 4 instead of uploading the files.
 - The SRU files come from \`gnubok_get_arsredovisning_files\`.
-- The user files them at Skatteverket.
-- Afterwards, tick the deadline off with \`gnubok_complete_deadline({ deadline_id, is_completed: true })\` (\`gnubok_list_deadlines\` lists it).
+- The user uploads them in Skatteverket's filöverföring. The upload is an utkast: the return counts as filed only once it is signed on Mina sidor (by a firmatecknare who signs alone, the vd or the deklarationsombud).
+- Once the user says it is signed, tick the deadline off with \`gnubok_complete_deadline({ deadline_id, is_completed: true })\` (\`gnubok_list_deadlines\` lists it).
 
 ## Rules
 

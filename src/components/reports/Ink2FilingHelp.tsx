@@ -6,6 +6,12 @@ import { useTranslations } from 'next-intl'
  * language; the form's own field codes and labels stay Swedish.
  * A module of its own so the report shell can render
  * it without pulling in the lazily loaded INK2DeclarationView.
+ *
+ * The upload is an utkast: Skatteverket counts the declaration as filed only
+ * once it is signed on Mina sidor ("Utkast till INK2 som sedan måste
+ * signeras på Mina Sidor", Nyheter från beskattningsperiod 2026P4; "En
+ * inkomstdeklaration ska vara underskriven för att räknas som inlämnad",
+ * Teknisk information om filöverföring), so signing is a step of its own.
  */
 export function Ink2FilingHelp() {
   const t = useTranslations('reports')
@@ -28,7 +34,9 @@ export function Ink2FilingHelp() {
             ),
           })}
         </li>
+        <li>{t('ink2_help_sign')}</li>
       </ol>
+      <p>{t('ink2_help_complete')}</p>
     </div>
   )
 }

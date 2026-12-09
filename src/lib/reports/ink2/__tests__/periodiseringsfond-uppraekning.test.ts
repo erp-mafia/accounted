@@ -118,7 +118,8 @@ describe('computePeriodiseringsfondUppraekning (INK2S 4.6d)', () => {
     })
     expect(result.amount).toBe(0)
     expect(result.warnings[0]).toContain('konto 2110 saknar avsättningsår')
-    expect(result.warnings[0]).toContain('punkt 4.6d')
+    expect(result.warnings[0]).toContain('SRU-filen saknar punkt 4.6d')
+    expect(result.warnings[0]).toContain('e-tjänst Inkomstdeklaration 2, 3 och 4, med det uppräknade beloppet i punkt 4.6d')
   })
 
   it('leaves 4.6d to the user for a year that began before 2021', () => {
