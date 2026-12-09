@@ -8183,6 +8183,7 @@
     "deduction_gron_teknik": "Grön teknik",
     "deduction_gron_teknik_work_type_placeholder": "Välj installation",
     "deduction_gron_teknik_base_hint": "Skattereduktionen för grön teknik räknas på arbete och material för installationen, inklusive moms. Lägg arbete och material på egna rader, och resor, frakt, maskiner, projektering och hyrt material på rader utan skattereduktion. Vid fast pris (totalentreprenad) får arbete och material räknas som 97 % av priset: lägg 97 % på en rad med grön teknik och 3 % på en rad utan. Ange faktiskt arbetade timmar på minst en rad per installation, även vid fast pris.",
+    "deduction_rut_schablon_hint": "Undantag: tvätt vid tvättinrättning och transport till försäljning är schablontjänster: sätt rutavdrag på hela priset för tjänsten, för tvätt även transporten av tvättgodset. Arbetskostnaden räknas som 50 procent av priset inklusive moms, så rutavdraget blir 25 procent av priset.",
     "deduction_gron_teknik_work_type_required": "Välj typ av installation för raden med grön teknik.",
     "deduction_gron_teknik_hours_required": "Ange arbetstimmar på minst en rad per typ av installation. Materialrader kan lämnas utan timmar. Säljer du bara material ges ingen skattereduktion: ta bort grön teknik från raden.",
     "deduction_gron_teknik_mixed": "Grön teknik kan inte kombineras med ROT eller RUT på samma faktura. Dela upp i separata fakturor.",
