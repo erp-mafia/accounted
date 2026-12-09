@@ -3121,7 +3121,7 @@ Example response `200`:
 **NE-bilaga (enskild firma): balansräkning B1-B16 and rutor R1-R11 for a räkenskapsår.**
 `scope:reports:read · risk:low · idempotent`
 
-Computes the NE-bilaga rutor R1-R11 from the books before the resultatavslut (försäljning, momsfria intäkter, varuinköp, övriga kostnader, lönekostnader, räntor, avskrivningar, årets resultat) and the balansräkning B1-B16 at the year's end (balans, per BAS kopplingstabell NE_EJ_K1; B10 eget kapital is tillgångar minus skulder), with the per-ruta account breakdown and warnings. The owner's personnummer (the enskild firma's org number) is masked in this JSON; the SRU files, served by GET /reports/ne-bilaga/sru, carry it in full and hold B1-B16, R1-R11 and sida 2 R12-R14 (R13 and R14 are the tax adjustments, as in sida2). Read-only.
+Computes the NE-bilaga rutor R1-R11 from the books before the resultatavslut (försäljning, momsfria intäkter, varuinköp, övriga kostnader, lönekostnader, räntor, avskrivningar, årets resultat) and the balansräkning B1-B16 at the year's end (balans, per BAS kopplingstabell NE_EJ_K1; B10 eget kapital is tillgångar minus skulder), with the per-ruta account breakdown and warnings. The owner's personnummer (the enskild firma's org number) is masked in this JSON; the SRU files, served by GET /reports/ne-bilaga/sru, carry it in full and hold B1-B16, R1-R11 and sida 2 R12-R14 (R13 and R14 are the tax adjustments, as in sida2), not the whole NE: the owner imports BLANKETTER.SRU in Skatteverket's e-tjänst Inkomstdeklaration 1 and completes the rest there. Read-only.
 
 **Use when:** Preparing or checking the enskild firma's NE-bilaga after bokslut.
 **Do not use for:** Aktiebolag (GET /reports/ink2), the egenavgifter / räntefördelning / periodiseringsfond adjustments (MCP accounted_preview_ef_declaration), or submitting (the owner imports blanketter.sru in Skatteverket's Inkomstdeklaration 1 e-tjänst, Bilagor, Enskild näringsverksamhet (NE), and completes sida 2 there).
@@ -3221,17 +3221,18 @@ Example response `200`:
 
 ### `GET /api/v1/companies/{companyId}/reports/ne-bilaga/sru`
 
-**NE-bilaga SRU files (INFO.SRU + BLANKETTER.SRU) as a zip, for upload at skatteverket.se.**
+**NE-bilaga SRU files (INFO.SRU + BLANKETTER.SRU) as a zip, for import in Skatteverket's e-tjänst Inkomstdeklaration 1.**
 `scope:reports:read · risk:low · idempotent`
 
-The enskild firma's NE-bilaga as the two SRU files Skatteverket's filöverföring takes, ISO 8859-1 encoded and zipped, byte-identical to the dashboard download. The figures are those of GET /reports/ne-bilaga for the same period. The file carries the owner's full personnummer (the identifier Skatteverket files it under). Nothing is sent to Skatteverket: the user uploads the files, reviews and signs there.
+The enskild firma's NE-bilaga as SRU files, ISO 8859-1 encoded and zipped, byte-identical to the dashboard download. BLANKETTER.SRU holds one NE blankettblock: the räkenskapsår (7011/7012), the balansräkning B1-B16, the räkenskapsschema R1-R11 and, of sida 2, R12 (the booked result) with R13 and R14 (the tax adjustments the books give). It is not the whole NE: the rest of sida 2 (R15-R48: räntefördelning, periodiseringsfond, expansionsfond, egenavgifter and the result R47/R48 that goes to Inkomstdeklaration 1) and the uppgifter on sida 1 the file leaves out (passiv näringsverksamhet, förenklat årsbokslut, uppdragstagare) are the owner's to complete. The owner imports blanketter.sru in Skatteverket's e-tjänst Inkomstdeklaration 1 (Bilagor, Importera vid Enskild näringsverksamhet (NE)), completes the NE there (the sida 2 figures: MCP accounted_preview_ef_declaration) and signs Inkomstdeklaration 1, which counts as filed once signed. The figures are those of GET /reports/ne-bilaga for the same period. The file carries the owner's full personnummer (the identifier Skatteverket files it under). Nothing is sent to Skatteverket from here.
 
-**Use when:** The NE figures are reviewed and the files are to be uploaded at skatteverket.se.
-**Do not use for:** Reading the figures (GET /reports/ne-bilaga), or an aktiebolag (GET /reports/ink2/sru).
+**Use when:** The NE figures are reviewed and the owner is to import blanketter.sru in Skatteverket's e-tjänst Inkomstdeklaration 1.
+**Do not use for:** Reading the figures (GET /reports/ne-bilaga), an aktiebolag (GET /reports/ink2/sru), or Skatteverket's e-tjänst Filöverföring (see pitfalls).
 
 **Pitfalls:**
 - The zip and its file name contain the owner's personnummer: store and forward it as personal data.
-- Unzip and upload INFO.SRU and BLANKETTER.SRU under exactly those names; do not re-encode them to UTF-8.
+- Do not send these files through Skatteverket's e-tjänst Filöverföring: a filöverförd bilaga counts as filed even before Inkomstdeklaration 1 is signed, and this blankettblock stops at R14, so the NE on file would lack the result that goes to Inkomstdeklaration 1. A correction must then be a complete blankettblock; single field codes are not accepted.
+- Unzip and import BLANKETTER.SRU alone (Skatteverket's steps call it blanketter.sru); do not re-encode it to UTF-8. INFO.SRU is the envelope Filöverföring asks for.
 - Only for enskild firma: another legal form answers 400 TAX_DECL_NE_WRONG_LEGAL_FORM.
 - A declaration with sruBlockers (an account without a ruta, R11 not the booked result, a booked periodiseringsfond or skatt) answers 422 TAX_DECL_NE_SRU_BLOCKED with the reason in details.reason: correct the books, do not retry.
 

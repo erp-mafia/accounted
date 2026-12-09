@@ -93,6 +93,7 @@ import { GET as getKpi } from '../kpi/route'
 import { GET as getDimPnl } from '../dimension-pnl/route'
 import { GET as getAuditTrail } from '../../audit-trail/route'
 import { codedRefusal } from '@/lib/errors/refusal'
+import { getEndpointForOperation } from '@/lib/api/v1/registry'
 
 const mockValidate = validateApiKey as ReturnType<typeof vi.fn>
 const mockServiceClient = createServiceClientNoCookies as ReturnType<typeof vi.fn>
@@ -363,6 +364,21 @@ describe('GET /reports/ne-bilaga and /reports/ne-bilaga/sru', () => {
     const body = await res.json()
     expect(body.error.code).toBe('TAX_DECL_NE_SRU_BLOCKED')
     expect(JSON.stringify(body.error)).toContain('Konto 8470')
+  })
+
+  // The blankettblock stops at sida 2 R14, and a filöverförd bilaga counts as
+  // filed before the declaration is signed (Skatteverket, "Teknisk
+  // information om filöverföring"): the docs send the file to the e-tjänst
+  // import, where the owner completes the NE, never to Filöverföring.
+  it('documents the file as a partial NE for the e-tjänst import, not for Filöverföring', () => {
+    const endpoint = getEndpointForOperation('reports.ne-bilaga.sru', 'GET')
+    expect(endpoint).toBeDefined()
+    expect(endpoint!.summary).toContain('Inkomstdeklaration 1')
+    expect(endpoint!.summary).not.toContain('upload')
+    expect(endpoint!.description).toContain('It is not the whole NE')
+    expect(endpoint!.description).toContain('R15-R48')
+    expect(endpoint!.doNotUseFor).toContain('Filöverföring')
+    expect(endpoint!.pitfalls.some((p) => p.startsWith('Do not send these files through Skatteverket\'s e-tjänst Filöverföring'))).toBe(true)
   })
 })
 

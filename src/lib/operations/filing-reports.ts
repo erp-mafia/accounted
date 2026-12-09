@@ -112,13 +112,28 @@ const CompanyInfo = z.object({
   email: z.string().nullable(),
 })
 
-const SruFileRef = z
-  .object({
-    download: z.string().describe('The v1 path (GET, reports:read) that returns the zip. Not served over MCP.'),
-    content_type: z.literal('application/zip'),
-    files: z.array(z.string()),
-  })
-  .describe('Where to fetch INFO.SRU + BLANKETTER.SRU (ISO 8859-1, zipped) for upload at skatteverket.se.')
+function sruFileRefSchema(description: string) {
+  return z
+    .object({
+      download: z.string().describe('The v1 path (GET, reports:read) that returns the zip. Not served over MCP.'),
+      content_type: z.literal('application/zip'),
+      files: z.array(z.string()),
+    })
+    .describe(description)
+}
+
+const SruFileRef = sruFileRefSchema(
+  'Where to fetch INFO.SRU + BLANKETTER.SRU (ISO 8859-1, zipped) for upload at skatteverket.se.',
+)
+
+/**
+ * The NE file is the NE as far as the books go (sida 1, sida 2 to R14): it is
+ * imported in the e-tjänst Inkomstdeklaration 1 and completed there, never
+ * filöverförd, where a bilaga counts as filed on arrival.
+ */
+const NeSruFileRef = sruFileRefSchema(
+  'Where to fetch INFO.SRU + BLANKETTER.SRU (ISO 8859-1, zipped). The owner imports BLANKETTER.SRU in Skatteverket\'s e-tjänst Inkomstdeklaration 1 and completes the NE there: it holds sida 1 and sida 2 up to R14, so it is not for Filöverföring.',
+)
 
 function sruFileRef(ctx: OperationContext, report: 'ink2' | 'ne-bilaga', periodId: string) {
   return {
@@ -230,7 +245,7 @@ export const reportsNeBilaga = defineOperation({
   docs: {
     summary: 'NE-bilaga (enskild firma): balansräkning B1-B16 and rutor R1-R11 for a räkenskapsår.',
     description:
-      'Computes the NE-bilaga rutor R1-R11 from the books before the resultatavslut (försäljning, momsfria intäkter, varuinköp, övriga kostnader, lönekostnader, räntor, avskrivningar, årets resultat) and the balansräkning B1-B16 at the year\'s end (balans, per BAS kopplingstabell NE_EJ_K1; B10 eget kapital is tillgångar minus skulder), with the per-ruta account breakdown and warnings. The owner\'s personnummer (the enskild firma\'s org number) is masked in this JSON; the SRU files, served by GET /reports/ne-bilaga/sru, carry it in full and hold B1-B16, R1-R11 and sida 2 R12-R14 (R13 and R14 are the tax adjustments, as in sida2). Read-only.',
+      'Computes the NE-bilaga rutor R1-R11 from the books before the resultatavslut (försäljning, momsfria intäkter, varuinköp, övriga kostnader, lönekostnader, räntor, avskrivningar, årets resultat) and the balansräkning B1-B16 at the year\'s end (balans, per BAS kopplingstabell NE_EJ_K1; B10 eget kapital is tillgångar minus skulder), with the per-ruta account breakdown and warnings. The owner\'s personnummer (the enskild firma\'s org number) is masked in this JSON; the SRU files, served by GET /reports/ne-bilaga/sru, carry it in full and hold B1-B16, R1-R11 and sida 2 R12-R14 (R13 and R14 are the tax adjustments, as in sida2), not the whole NE: the owner imports BLANKETTER.SRU in Skatteverket\'s e-tjänst Inkomstdeklaration 1 and completes the rest there. Read-only.',
     useWhen: 'Preparing or checking the enskild firma\'s NE-bilaga after bokslut.',
     doNotUseFor:
       'Aktiebolag (GET /reports/ink2), the egenavgifter / räntefördelning / periodiseringsfond adjustments (MCP gnubok_preview_ef_declaration), or submitting (the owner imports blanketter.sru in Skatteverket\'s Inkomstdeklaration 1 e-tjänst, Bilagor, Enskild näringsverksamhet (NE), and completes sida 2 there).',
@@ -263,7 +278,7 @@ export const reportsNeBilaga = defineOperation({
       breakdown: Breakdown,
       companyInfo: CompanyInfo,
       warnings: z.array(z.string()),
-      sru_file: SruFileRef,
+      sru_file: NeSruFileRef,
     })
     .loose(),
   errorCodes: ['FISCAL_PERIOD_NOT_FOUND', 'TAX_DECL_NE_WRONG_LEGAL_FORM', 'TAX_DECL_GENERATION_FAILED'],
