@@ -1,10 +1,12 @@
 import { escapeXml } from '@/lib/xml/escape'
 import type { Invoice, InvoiceItem } from '@/types'
-import { truncateToWholeKronor } from '@/lib/money'
+import { roundOre, truncateToWholeKronor } from '@/lib/money'
 import { decryptPersonnummer } from '@/lib/salary/personnummer'
 import { invoiceCustomerOutstanding } from '@/lib/bookkeeping/customer-share'
 import {
   deductionSekConverter,
+  laborCostShare,
+  RUT_PERCENT,
   SCHABLON_WORK_TYPES,
   type DeductionType,
   type HusDeductionType,
@@ -490,13 +492,20 @@ export function evaluateInvoiceForFile(
     )
   }
 
-  // PrisForArbete = arbetskostnad inkl moms for the flagged lines;
+  // PrisForArbete = arbetskostnad inkl moms for the flagged lines: the line
+  // price, or for a schablontjänst (tvätt vid tvättinrättning, transport till
+  // försäljning) half of it, IL 67 kap. 11 a § (laborCostShare). Skatteverket's
+  // own exempel_rut_3st.xml has TvattVidTvattinrattning with PrisForArbete
+  // 1220, BetaltBelopp 610 and BegartBelopp 610.
   // BegartBelopp mirrors the deduction the invoice actually credited (1513);
   // BetaltBelopp = what the buyer paid for the work. Each amount converts on
   // its own (öre-rounded) exactly like the ledger's per-item 1513 debit, then
   // drops its öre for the file: "Uppgifter om belopp ska anges i hela krontal
   // så att öretal faller bort" (lag 2009:194, 5 §), so 1 003,50 is 1 003.
-  const price = typeLines.reduce((sum, l) => sum + toSek(l.line_total ?? 0) + toSek(l.vat_amount ?? 0), 0)
+  const price = typeLines.reduce(
+    (sum, l) => sum + roundOre((toSek(l.line_total ?? 0) + toSek(l.vat_amount ?? 0)) * laborCostShare(type, l.work_type)),
+    0,
+  )
   const credited = typeLines.reduce((sum, l) => sum + toSek(l.deduction_amount ?? 0), 0)
   const prisForArbete = truncateToWholeKronor(price)
   // BegartBelopp rounds DOWN (truncateToWholeKronor, the Skatteverket-bound
@@ -527,9 +536,17 @@ export function evaluateInvoiceForFile(
   // this guard now only catches corrupted deduction data, where BetaltBelopp
   // could even go negative, which Skatteverkets schema rejects outright.
   if (begartBelopp > betaltBelopp) {
+    // An invoice saved before the schablon share was applied deducted 50 % of
+    // a schablontjänst's whole price: name that cause and the repair, but
+    // only when the credit is clearly above the rate of the arbetskostnad (a
+    // foreign invoice at the cap can miss by a krona after conversion).
+    const schablonLine =
+      typeLines.some((l) => laborCostShare(type, l.work_type) < 1) && credited > RUT_PERCENT * price + 1
     return block(
       'DEDUCTION_EXCEEDS_PAYMENT',
-      `Begärt belopp (${begartBelopp} kr) överstiger vad kunden betalat för arbetet (${betaltBelopp} kr): Skatteverket avslår. Kontrollera avdragsraderna.`,
+      schablonLine
+        ? `Begärt belopp (${begartBelopp} kr) överstiger vad kunden betalat för arbetet (${betaltBelopp} kr): Skatteverket avslår. För tvätt vid tvättinrättning och transport till försäljning är arbetskostnaden 50 procent av priset inklusive moms, så rutavdraget är 25 procent av priset, men fakturans avdrag är räknat på hela priset. Rätta fakturan med en kreditfaktura och en ny faktura.`
+        : `Begärt belopp (${begartBelopp} kr) överstiger vad kunden betalat för arbetet (${betaltBelopp} kr): Skatteverket avslår. Kontrollera avdragsraderna.`,
     )
   }
 

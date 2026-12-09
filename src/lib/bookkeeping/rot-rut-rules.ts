@@ -288,15 +288,16 @@ export function gronTeknikWorkType(
 
 /**
  * The share of the line total (inkl. moms) a deduction line gets, or null
- * when the line cannot carry one. ROT and RUT take the kind's rate whatever
- * the work type (identical to the rates before grön teknik existed); grön
- * teknik takes its installation type's rate, so a grön teknik line without a
- * valid installation type has no rate at all. A Record, so a new kind cannot
- * silently inherit another kind's rate.
+ * when the line cannot carry one: the kind's rate times the line's
+ * arbetskostnad share (laborCostShare). ROT takes its rate whatever the work
+ * type; RUT too, except that a schablontjänst's arbetskostnad is half its
+ * price, so it gets 25 %; grön teknik takes its installation type's rate, so
+ * a grön teknik line without a valid installation type has no rate at all. A
+ * Record, so a new kind cannot silently inherit another kind's rate.
  */
 const PERCENT_BY_KIND: Record<DeductionType, (workType: string | null | undefined) => number | null> = {
   rot: () => ROT_PERCENT,
-  rut: () => RUT_PERCENT,
+  rut: (workType) => RUT_PERCENT * laborCostShare('rut', workType),
   gron_teknik: (workType) => gronTeknikWorkType(workType)?.percent ?? null,
 }
 
@@ -454,8 +455,10 @@ interface DeductionLineBase {
  * grön teknik. A call site that passes a widened DeductionType and forgets
  * work_type would deduct 0 on 1513 while the header says 15 or 50 %, and the
  * customer's 1510 would never clear; the union turns that omission into a
- * compile error at the call site. ROT/RUT-only literals (the kind's rate,
- * whatever the work type) keep work_type optional.
+ * compile error at the call site. ROT/RUT-only literals keep work_type
+ * optional: ROT takes its rate whatever the work type, and RUT only reads it
+ * for the two schablontjänster (laborCostShare), so every caller that knows
+ * the line's work type passes it.
  */
 export type ItemForDeduction = DeductionLineBase & (
   | {
@@ -477,7 +480,8 @@ export type ItemForDeduction = DeductionLineBase & (
  * valid installation type: validation refuses it at creation, and the header
  * total and the 1513 debit both come from this function, so they agree on
  * the 0). The base is the line total INCLUDING VAT (HUSFL 6-9 §§: 30% av
- * arbetskostnaden inklusive moms for ROT, 50% for RUT; 15 or 50 % of arbete
+ * arbetskostnaden inklusive moms for ROT, 50% for RUT, where a schablontjänst's
+ * arbetskostnad is half the line so it gets 25 %; 15 or 50 % of arbete
  * och material inklusive moms for grön teknik). The per-line VAT is the
  * one the write path stores on invoice_items.vat_amount (computeLineVat, the
  * shared rule in invoice-line-amounts.ts), so the deduction and the stored
@@ -519,7 +523,8 @@ function lineVatAmount(vatRate: number | null | undefined, lineTotal: number): n
  * and from the result ("Uppgifter om belopp ska anges i hela krontal så att
  * öretal faller bort", SFS 2020:1066 5 §). The invoice credits no more than
  * this and the claim (gron-teknik-claim.ts) asks no more, so the 1513
- * fordran and the begäran agree to the krona.
+ * fordran and the begäran agree to the krona. A ROT or RUT claim takes the
+ * same ceiling on its arbetskostnad (computeLineDeductions).
  */
 export function gronTeknikClaimCeiling(percent: number, priceInclVat: number): number {
   return truncateToWholeKronor(percent * truncateToWholeKronor(priceInclVat))
@@ -532,7 +537,7 @@ export function gronTeknikClaimCeiling(percent: number, priceInclVat: number): n
  *
  * SEK: every claim is rounded DOWN to whole kronor, the amount Skatteverket
  * is asked for and pays: BegartBelopp per ROT or RUT claim (rot-rut-file.ts),
- * and per grön teknik installation type the same amount capped at the type's
+ * capped at the kind's rate of its whole-krona arbetskostnad, and per grön teknik installation type the same amount capped at the type's
  * rate of its whole-krona cost (gron-teknik-claim.ts). The öre come off the
  * claim's largest lines, so the lines still add up to it. Before this the
  * invoice kept the öre (418,75) while Skatteverket paid 418: "Att betala"
@@ -573,6 +578,20 @@ export function computeLineDeductions(
         }, 0)
         claim = Math.min(claim, gronTeknikClaimCeiling(percent, cost))
       }
+    } else {
+      // ROT/RUT: never more than the kind's rate of the whole-krona
+      // arbetskostnad the begäran reports as PrisForArbete (rot-rut-file.ts).
+      // A half-öre tie rounds a line up (RUT 50 % of 49,99 is 25,00), and a
+      // 25 kr claim on a 49 kr PrisForArbete states BetaltBelopp 24, which
+      // Skatteverket refuses (begärt must not exceed betalt).
+      const kindRate = key === 'rot' ? ROT_PERCENT : RUT_PERCENT
+      const labor = indexes.reduce((total, i) => {
+        const item = items[i]
+        const lineTotal = computeLineNet(item.quantity, item.unit_price, item.discount_percent)
+        const inclVat = lineTotal + lineVatAmount(item.vat_rate, lineTotal)
+        return total + roundOre(inclVat * laborCostShare(item.deduction_type, item.work_type))
+      }, 0)
+      claim = Math.min(claim, gronTeknikClaimCeiling(kindRate, labor))
     }
     let excess = roundOre(sum - claim)
     // Largest lines first, ties in line order, so the split is deterministic.
@@ -637,8 +656,36 @@ export type ValidateInvoiceItem = ItemForDeduction & {
 /**
  * Schablontjänster are reported to Skatteverket as utförd/ej utförd, never
  * with hours, so they are the one case where labor_hours is not required.
+ * Their arbetskostnad is half the price, not the price: see laborCostShare.
  */
 export const SCHABLON_WORK_TYPES: readonly string[] = ['TRANSPORT', 'TVATT']
+
+/**
+ * The arbetskostnad of a schablontjänst as a share of its price incl. moms.
+ * IL 67 kap. 11 a § andra stycket: "Utgifter för sådant hushållsarbete som
+ * anges i 13 § 12 och 13 utgörs av 50 procent av det debiterade beloppet för
+ * tjänsten i dess helhet inklusive mervärdesskatt" (13 § 12 is tvätt vid
+ * tvättinrättning, 13 § 13 transport till försäljning för återanvändning).
+ */
+export const SCHABLON_LABOR_SHARE = 0.5
+
+/**
+ * The share of a deduction line's price incl. moms that is arbetskostnad: the
+ * base the kind's rate applies to (computeDeduction) and what a begäran om
+ * utbetalning reports as PrisForArbete (rot-rut-file.ts). The whole price,
+ * except a RUT schablontjänst, whose arbetskostnad is SCHABLON_LABOR_SHARE of
+ * it. Skatteverket, "Ger arbetet rätt till rutavdrag?" (2026-11-27), on both
+ * services: "Arbetskostnaden ska beräknas enligt schablon till 50 procent av
+ * den totala kostnaden för tjänsten ... Rutavdraget blir sedan 50 procent av
+ * den beräknade arbetskostnaden, det vill säga 25 procent av totalkostnaden."
+ */
+export function laborCostShare(
+  type: DeductionType | null | undefined,
+  workType: string | null | undefined,
+): number {
+  const code = workType?.trim()
+  return type === 'rut' && code != null && SCHABLON_WORK_TYPES.includes(code) ? SCHABLON_LABOR_SHARE : 1
+}
 
 export const DEDUCTION_LINE_ERRORS = {
   workTypeMissing: 'Arbetstyp krävs på alla ROT/RUT-rader.',
