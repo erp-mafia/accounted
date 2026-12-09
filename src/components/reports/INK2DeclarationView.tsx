@@ -10,7 +10,6 @@ import { Table, TableBody, TableHead, TableHeader, TableRow } from '@/components
 import {
   ArrowDownTrayIcon,
   ExclamationCircleIcon,
-  ExclamationTriangleIcon,
 } from '@/components/icons'
 import {
   DeclarationRutaRow,
@@ -34,6 +33,7 @@ import {
 } from '@/lib/reports/ink2/types'
 import { downloadFile, RENDERED_DOWNLOAD_TIMEOUT_MS } from '@/lib/browser/download-file'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
+import { DeclarationWarnings } from '@/components/reports/DeclarationWarnings'
 import { Ink2OutsideFileNotice } from '@/components/reports/Ink2OutsideFileNotice'
 
 export function INK2DeclarationView({ periodId, ownerTaxHref = null }: { periodId: string; ownerTaxHref?: string | null }) {
@@ -155,20 +155,7 @@ export function INK2DeclarationView({ periodId, ownerTaxHref = null }: { periodI
       )}
 
       {/* Warnings */}
-      {data.warnings.length > 0 && (
-        <div className="flex items-start gap-2 px-1">
-          <ExclamationTriangleIcon className="mt-0.5 h-4 w-4 shrink-0 text-attn" aria-hidden="true" />
-          <div className="space-y-1">
-            <p className="text-xs font-medium leading-5 text-attn">
-              {data.warnings.length}{' '}
-              {data.warnings.length === 1 ? 'varning' : 'varningar'}
-            </p>
-            {data.warnings.map((warning, i) => (
-              <p key={i} className="text-xs leading-5 text-muted-foreground">{warning}</p>
-            ))}
-          </div>
-        </div>
-      )}
+      <DeclarationWarnings warnings={data.warnings} companyInfo={data.companyInfo} />
 
       {/* Assets section */}
       <section>

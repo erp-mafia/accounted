@@ -2743,7 +2743,7 @@ The income tax return of an aktiebolag or ekonomisk förening as the two SRU fil
 - Filöverföring takes the whole return from the file. A return that needs figures the file does not carry (see the pitfalls of GET /reports/ink2 and its warnings) is filed in Skatteverket's e-tjänst Inkomstdeklaration 2, 3 och 4 instead of uploading the file; after a correction, upload new files and sign again (the signed return received last applies).
 - Only for aktiebolag and ekonomisk förening: another legal form answers 400 TAX_DECL_INK2_WRONG_LEGAL_FORM.
 - Refused while an SIE import is unfinished: complete or undo it first.
-- A declaration with sruBlockers (an account without an SRU field, a balance sheet that does not tie, a closed year whose declared result is not the booked 2099) answers 422 TAX_DECL_INK2_SRU_BLOCKED with the reason in details.reason: correct the books, do not retry.
+- A declaration with sruBlockers (an account without an SRU field, a balance sheet that does not tie, a closed year whose declared result is not the booked 2099, a postnummer or postort missing or malformed in the company details, which INFO.SRU must carry) answers 422 TAX_DECL_INK2_SRU_BLOCKED with the reason in details.reason: correct the books, do not retry.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -3234,7 +3234,7 @@ The enskild firma's NE-bilaga as SRU files, ISO 8859-1 encoded and zipped, byte-
 **Pitfalls:**
 - The zip and its file name contain the owner's personnummer: store and forward it as personal data.
 - Do not send these files through Skatteverket's e-tjänst Filöverföring: a filöverförd bilaga counts as filed even before Inkomstdeklaration 1 is signed, and this blankettblock stops at R14, so the NE on file would lack the result that goes to Inkomstdeklaration 1. A correction must then be a complete blankettblock; single field codes are not accepted.
-- Unzip and import BLANKETTER.SRU alone (Skatteverket's steps call it blanketter.sru); do not re-encode it to UTF-8. INFO.SRU is the envelope Filöverföring asks for.
+- Unzip and import BLANKETTER.SRU alone (Skatteverket's steps call it blanketter.sru); do not re-encode it to UTF-8. INFO.SRU is the envelope Filöverföring asks for; it is left out of the zip when the company details lack a postnummer or postort it can carry.
 - Only for enskild firma: another legal form answers 400 TAX_DECL_NE_WRONG_LEGAL_FORM.
 - A declaration with sruBlockers (an account without a ruta, R11 not the booked result, a booked periodiseringsfond or skatt) answers 422 TAX_DECL_NE_SRU_BLOCKED with the reason in details.reason: correct the books, do not retry.
 

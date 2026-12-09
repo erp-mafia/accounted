@@ -1,4 +1,5 @@
 import { buildInfoSru, sruFile, sruIncomeYear, sruText } from '@/lib/reports/sru/envelope'
+import { sruSubmitterAddressGap } from '@/lib/reports/sru/submitter-address'
 import { sruAmount as formatAmount, sruDate as formatDate, sruTime as formatTime } from '@/lib/reports/sru/format'
 import { FilingIdentityError, swedishNumberKind, toRedovisare12 } from '@/lib/invariants/org-number'
 import type { NEBalansRutor, NEDeclaration, NEDeclarationRutor, SRUSubmission } from '@/lib/reports/ne-bilaga/types'
@@ -178,8 +179,13 @@ export function generateNESRUSubmission(declaration: NEDeclaration): SRUSubmissi
   if (!orgNumber || swedishNumberKind(orgNumber) !== 'person') throw new FilingIdentityError()
   const identity12 = toRedovisare12(orgNumber, entityType)
 
+  const submitter = {
+    postalCode: declaration.companyInfo.postalCode,
+    city: declaration.companyInfo.city,
+  }
   return {
-    infoSru: buildInfoSru(
+    // Left out without an address: the e-tjänst import reads BLANKETTER.SRU alone.
+    infoSru: sruSubmitterAddressGap(submitter) ? null : buildInfoSru(
       {
         identity12,
         name: declaration.companyInfo.companyName,
