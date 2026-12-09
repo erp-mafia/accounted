@@ -8,8 +8,10 @@
  * there (lib/navigation/mobile-tiles.ts). Any valid key may call it (scope
  * 'authenticated'), so an invoicing-only person, whose key cannot hold
  * companies:read, gets their companies too. A company appears only when at
- * least one tile is open in it: the manifest names no company the key cannot
- * already work in.
+ * least one tile is open in it. Its profile (name, org number, legal form) is
+ * what GET /api/v1/companies answers under companies:read, so the manifest
+ * returns it only to a key holding that scope; an enskild firma's org number
+ * is its owner's personnummer.
  */
 
 import { z } from 'zod'
@@ -17,6 +19,7 @@ import { ok } from '@/lib/api/v1/response'
 import { decodeDefaultCursor, encodeDefaultCursor } from '@/lib/api/v1/pagination'
 import { dataEnvelope, registerEndpoint } from '@/lib/api/v1/registry'
 import { companyWriteRefusal, withApiV1 } from '@/lib/api/v1/with-api-v1'
+import { scopeSatisfied } from '@/lib/auth/scope-catalog'
 import { v1ErrorResponse } from '@/lib/api/v1/errors'
 import { embeddedCompanyName } from '@/lib/company/company-access'
 import { getMultiUserState, isMembershipDormant } from '@/lib/entitlements/multi-user'
@@ -54,7 +57,7 @@ const ManifestCompany = z.object({
   id: z.string().uuid(),
   name: z.string().nullable(),
   org_number: z.string().nullable(),
-  entity_type: z.string(),
+  entity_type: z.string().nullable(),
   role: z.enum(['owner', 'admin', 'member', 'viewer', 'invoicer']),
   tiles: z.array(Tile),
 })
@@ -76,12 +79,14 @@ registerEndpoint({
     'app tiles open there: `capture` (photograph or share a receipt or invoice into the inbox), `inbox` (the inbox and ' +
     'what became of each item) and `invoices` (`can_create`, `can_send`). A tile opens where the web menu shows the ' +
     'matching page for this user and the key and role may use the endpoint behind it. `min_app_version` is the oldest ' +
-    'app the server still serves; `tiles_version` changes when a tile\'s fields change shape.',
+    'app the server still serves; `tiles_version` changes when a tile\'s fields change shape. `name`, `org_number` and ' +
+    '`entity_type` are returned only to a key holding companies:read (the scope GET /api/v1/companies needs) and are null otherwise.',
   useWhen: 'The phone app starts, switches company or returns to the foreground and needs to know which screens to show.',
   doNotUseFor:
     'Listing companies for an integration: GET /api/v1/companies. Checking a key\'s scopes and write access: GET /api/v1/api-key.',
   pitfalls: [
     'A company with no open tile is left out, so the list can be shorter than GET /api/v1/companies.',
+    'name, org_number and entity_type are null for a key without companies:read, such as an invoicing-only person\'s: label the company another way then.',
     'Ignore tile ids you do not know: new tiles are added without changing tiles_version.',
     'At most 25 companies per page; pass data.next_cursor back as cursor for the next page.',
   ],
@@ -172,6 +177,8 @@ export const GET = withApiV1('app-manifest.get', async (request, ctx) => {
   const nextCursor = rows.length > limit && last ? encodeDefaultCursor({ id: last.id, created_at: last.joined_at }) : null
 
   const { loadNavGateContext, mobileTilesFor, MIN_APP_VERSION, MOBILE_TILES_VERSION } = await loadTileRules()
+  // The company profile is GET /api/v1/companies' answer, behind companies:read.
+  const readsProfile = scopeSatisfied(ctx.scopes, 'companies:read')
 
   const companies = await Promise.all(
     page.map(async (row) => {
@@ -195,9 +202,9 @@ export const GET = withApiV1('app-manifest.get', async (request, ctx) => {
       if (tiles.length === 0) return null
       return {
         id: row.company_id,
-        name: embeddedCompanyName(row.companies),
-        org_number: company.org_number,
-        entity_type: company.entity_type,
+        name: readsProfile ? embeddedCompanyName(row.companies) : null,
+        org_number: readsProfile ? company.org_number : null,
+        entity_type: readsProfile ? company.entity_type : null,
         role: row.role,
         tiles,
       }

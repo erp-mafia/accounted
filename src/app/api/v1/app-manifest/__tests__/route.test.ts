@@ -99,7 +99,7 @@ function validKey(over: Record<string, unknown> = {}) {
     companyId: COMPANY_A,
     apiKeyId: 'ak_1',
     apiKeyName: 'App',
-    scopes: ['documents:read', 'documents:write', 'invoices:read', 'invoices:write'],
+    scopes: ['companies:read', 'documents:read', 'documents:write', 'invoices:read', 'invoices:write'],
     mode: 'live',
     unattendedCommitLimit: null,
     allowedCompanyIds: null,
@@ -180,6 +180,17 @@ describe('GET /api/v1/app-manifest: the manifest', () => {
     const body = await res.json()
     expect(body.data.companies[0].role).toBe('invoicer')
     expect(body.data.companies[0].tiles).toEqual([{ id: 'invoices', can_create: true, can_send: true }])
+    // No companies:read, so no company profile.
+    expect(body.data.companies[0]).toMatchObject({ id: COMPANY_A, name: null, org_number: null, entity_type: null })
+  })
+
+  it('returns no company profile to a key without companies:read', async () => {
+    mockValidate.mockResolvedValue(validKey({ scopes: ['documents:read'] }))
+    serviceClient({ data: [membership(COMPANY_A, 'owner', 'Acme AB')], error: null })
+    const body = await (await GET(makeRequest(), staticRouteContext())).json()
+    expect(body.data.companies).toEqual([
+      expect.objectContaining({ id: COMPANY_A, name: null, org_number: null, entity_type: null, tiles: [{ id: 'inbox' }] }),
+    ])
   })
 
   it('gives a viewer the reading tiles only', async () => {

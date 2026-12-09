@@ -89,13 +89,14 @@ Example response `200`:
 **What the Accounted phone app shows the calling user, per company.**
 `risk:low · idempotent`
 
-Returns every company the key reaches where the phone app has something to show, with the user's role and the app tiles open there: `capture` (photograph or share a receipt or invoice into the inbox), `inbox` (the inbox and what became of each item) and `invoices` (`can_create`, `can_send`). A tile opens where the web menu shows the matching page for this user and the key and role may use the endpoint behind it. `min_app_version` is the oldest app the server still serves; `tiles_version` changes when a tile's fields change shape.
+Returns every company the key reaches where the phone app has something to show, with the user's role and the app tiles open there: `capture` (photograph or share a receipt or invoice into the inbox), `inbox` (the inbox and what became of each item) and `invoices` (`can_create`, `can_send`). A tile opens where the web menu shows the matching page for this user and the key and role may use the endpoint behind it. `min_app_version` is the oldest app the server still serves; `tiles_version` changes when a tile's fields change shape. `name`, `org_number` and `entity_type` are returned only to a key holding companies:read (the scope GET /api/v1/companies needs) and are null otherwise.
 
 **Use when:** The phone app starts, switches company or returns to the foreground and needs to know which screens to show.
 **Do not use for:** Listing companies for an integration: GET /api/v1/companies. Checking a key's scopes and write access: GET /api/v1/api-key.
 
 **Pitfalls:**
 - A company with no open tile is left out, so the list can be shorter than GET /api/v1/companies.
+- name, org_number and entity_type are null for a key without companies:read, such as an invoicing-only person's: label the company another way then.
 - Ignore tile ids you do not know: new tiles are added without changing tiles_version.
 - At most 25 companies per page; pass data.next_cursor back as cursor for the next page.
 
@@ -110,7 +111,7 @@ Response `200`:
   data: {
     min_app_version: string,
     tiles_version: number,
-    companies: { id: string, handle?: string, name: string | null, org_number: string | null, entity_type: string, role: "owner" | "admin" | "member" | "viewer" | "invoicer", tiles: { id: "capture" } | { id: "inbox" } | { id: "invoices", can_create: boolean, can_send: boolean }[] }[],
+    companies: { id: string, handle?: string, name: string | null, org_number: string | null, entity_type: string | null, role: "owner" | "admin" | "member" | "viewer" | "invoicer", tiles: { id: "capture" } | { id: "inbox" } | { id: "invoices", can_create: boolean, can_send: boolean }[] }[],
     next_cursor: string | null
   },
   meta: {

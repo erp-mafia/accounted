@@ -37,7 +37,7 @@ The first stable release of the public REST API. Six phases of development cover
 
 ### App manifest: what the phone app shows (2026-12)
 
-- **\`GET /api/v1/app-manifest\`** (2026-12-09): every company the key reaches where the Accounted phone app has something to show, with the user's \`role\` and the \`tiles\` open there: \`capture\` (photograph or share a receipt or invoice into the inbox), \`inbox\`, and \`invoices\` with \`can_create\` and \`can_send\`. A tile opens where the web menu shows the matching page for the user and the key and role may use the endpoint behind it. Any valid key may call it, whatever its scopes; a company with no open tile is left out. Also \`min_app_version\` and \`tiles_version\`, and \`next_cursor\` (at most 25 companies a page). Additive.
+- **\`GET /api/v1/app-manifest\`** (2026-12-09): every company the key reaches where the Accounted phone app has something to show, with the user's \`role\` and the \`tiles\` open there: \`capture\` (photograph or share a receipt or invoice into the inbox), \`inbox\`, and \`invoices\` with \`can_create\` and \`can_send\`. A tile opens where the web menu shows the matching page for the user and the key and role may use the endpoint behind it. Any valid key may call it, whatever its scopes; a company with no open tile is left out, and \`name\`, \`org_number\` and \`entity_type\` are returned only to a key holding \`companies:read\` (null otherwise). Also \`min_app_version\` and \`tiles_version\`, and \`next_cursor\` (at most 25 companies a page). Additive.
 
 ### Årsredovisning: one signer roster, shown and bound (2026-12)
 
