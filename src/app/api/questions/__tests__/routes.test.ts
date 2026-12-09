@@ -178,6 +178,8 @@ describe('POST /api/questions', () => {
   it('returns 403 COMPANY_QUESTION_ASKER_NOT_BYRA for the company\'s own people, writing nothing', async () => {
     admin.setTable('company_members', { data: { source: 'direct', role: 'owner' } })
     admin.setTable('companies', { data: BYRA_TEAM })
+    admin.setTable('teams', { data: { kind: 'byra' } })
+    admin.setTable('team_members', { data: null })
     admin.setTable('company_questions', filing)
     const { status, body } = await parseJsonResponse<Envelope>(await ASK(ask({ question: 'Har du kvittot?' }), noParams))
     expect(status).toBe(403)
@@ -196,6 +198,8 @@ describe('POST /api/questions', () => {
   it('files a question from a person at the accounting firm, about one bank row, and answers it as the page lists it', async () => {
     admin.setTable('company_members', { data: BYRA_MEMBER })
     admin.setTable('companies', { data: BYRA_TEAM })
+    admin.setTable('teams', { data: { kind: 'byra' } })
+    admin.setTable('team_members', { data: { role: 'member' } })
     admin.setTable('company_questions', filing)
     admin.setTable('transactions', {
       data: [{ id: TX, date: '2026-11-03', description: 'KORTKOP', merchant_name: 'Leverantören AB', amount: -4990, amount_sek: -4990, instructed_amount: null, currency: 'SEK' }],

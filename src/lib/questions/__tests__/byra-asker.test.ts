@@ -15,10 +15,16 @@ const TEAM = 'b0000000-0000-4000-8000-000000000001'
 const TX = '10000000-0000-4000-8000-000000000001'
 const QUESTION_ID = 'e0000000-0000-4000-8000-000000000001'
 
-function membership(member: Record<string, unknown> | null, team: Record<string, unknown> | null): Record<string, TableMockResult> {
+function membership(
+  member: Record<string, unknown> | null,
+  team: Record<string, unknown> | null,
+  inTeam = true,
+): Record<string, TableMockResult> {
   return {
     company_members: { data: member },
     companies: { data: team ? { team_id: TEAM, teams: team } : { team_id: null, teams: null } },
+    teams: { data: team ? { kind: team.kind } : null },
+    team_members: { data: inTeam ? { role: 'member' } : null },
   }
 }
 
@@ -73,12 +79,21 @@ describe('byraAskerOf', () => {
         ['company_id', COMPANY],
         ['user_id', USER],
       ])
+      expect(mock.findCalls('team_members', 'eq')).toEqual([
+        ['team_id', TEAM],
+        ['user_id', USER],
+      ])
     }
   })
 
-  it('is nobody for the company\'s own people, a personal team, a viewer, the invoicing role or a non-member', async () => {
+  it('reads the firm from team_members, never from the source flag a company admin can write', async () => {
+    const forged = createTableMockSupabase(membership({ source: 'team', role: 'owner' }, { name: 'Siffror & Co', kind: 'byra' }, false))
+    expect(await byraAskerOf(forged.supabase as never, COMPANY, USER)).toBeNull()
+  })
+
+  it('is nobody for the company\'s own people, a personal team, a viewer, the invoicing role, no team or a non-member', async () => {
     const cases = [
-      membership({ source: 'direct', role: 'owner' }, { name: 'Siffror & Co', kind: 'byra' }),
+      membership({ source: 'direct', role: 'owner' }, { name: 'Siffror & Co', kind: 'byra' }, false),
       membership({ source: 'team', role: 'owner' }, { name: 'Personal', kind: 'personal' }),
       membership({ source: 'team', role: 'viewer' }, { name: 'Siffror & Co', kind: 'byra' }),
       membership({ source: 'team', role: 'invoicer' }, { name: 'Siffror & Co', kind: 'byra' }),
@@ -115,7 +130,7 @@ describe('askAsByra', () => {
 
   it('refuses anyone who does not ask for the company\'s accounting firm, writing nothing', async () => {
     const mock = createTableMockSupabase({
-      ...membership({ source: 'direct', role: 'owner' }, { name: 'Siffror & Co', kind: 'byra' }),
+      ...membership({ source: 'direct', role: 'owner' }, { name: 'Siffror & Co', kind: 'byra' }, false),
       company_questions: filingTable,
       transactions,
     })
