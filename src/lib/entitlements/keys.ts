@@ -14,7 +14,13 @@ export const CAPABILITY = {
   bank_sync: 'bank_sync',
   /** Skatteverket filing/sync (VAT, AGI, skattekonto) via BankID. */
   skatteverket: 'skatteverket',
-  /** Outbound transactional email: invoices, reminders, payslips (Resend). Auth/account email is never gated. */
+  /**
+   * Outbound transactional email without a limit: invoices, credit notes,
+   * copies, reminders, payment confirmations, payslips (Resend). Every plan
+   * emails; without this key a company sends FREE_EMAILS_PER_MONTH a month
+   * (lib/usage/free-email.ts), which every send path asks where it asked for
+   * this key before. Auth/account email is never gated.
+   */
   email_send: 'email_send',
   /** Org-number lookup / enrichment (TIC). NOT gated: identity/lookup is always free. */
   org_lookup: 'org_lookup',
@@ -186,6 +192,8 @@ export function isConnectorCapability(key: CapabilityKey): boolean {
  * just like the HTTP routes, so the dispatcher gates these the same way it gates
  * API-key scope (see mcp-server `tools/call`). External-service WRITE tools
  * appear here: send_invoice (email) and the two Skatteverket submissions. The
+ * email tools are open on every plan: for email_send the dispatcher asks the
+ * month's free emails (lib/usage/free-email.ts) instead of the grant. The
  * read/local SKV tools (generate_agi, vat_declaration_validate/status, agi_status)
  * stay free: the §4 carve-out forbids blocking a statutory filing obligation.
  *
@@ -224,6 +232,9 @@ export const MCP_TOOL_CAPABILITY_MAP: Readonly<Partial<Record<string, Capability
  * commitPendingOperation, so an operation staged during the trial cannot be
  * committed once the grant has expired, regardless of caller (MCP approve tool
  * or the UI approval path). Keep the values in sync with MCP_TOOL_CAPABILITY_MAP.
+ * For email_send the commit asks the month's free emails instead of the grant
+ * (lib/usage/free-email.ts); the entry also marks the op as one the sandbox
+ * never commits.
  */
 export const PAID_OPERATION_CAPABILITY_MAP: Readonly<Partial<Record<string, CapabilityKey>>> = {
   send_invoice: CAPABILITY.email_send,

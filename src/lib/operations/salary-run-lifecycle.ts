@@ -25,6 +25,7 @@ import { approveReviewedSalaryRun } from '@/lib/salary/approve-run'
 import { effectiveNetPayout, type EffectiveNetInput } from '@/lib/salary/payment/effective-net'
 import { paymentDatePassedRefusal, type PaymentDatePassedRefusal } from '@/lib/salary/payout-date'
 import { sendPayslips } from '@/lib/salary/payslips/send'
+import { FREE_EMAILS_PER_MONTH } from '@/lib/usage/kinds'
 import { revertSalaryRunToDraft, unapproveSalaryRun } from '@/lib/salary/run-status-recall'
 import { attachOpenExpenseClaims } from '@/lib/salary/expense-claim-lines'
 import { defineOperation, type OperationOutcome } from './types'
@@ -80,7 +81,7 @@ export const salaryRunsSendPayslips = defineOperation({
       'Re-sending emails everyone on the run (or in employee_ids) again and invalidates their links sent before.',
       'An employee_ids entry not on the run refuses the whole send with 400 SALARY_PAYSLIPS_EMPLOYEE_NOT_ON_RUN (details.employee_ids); nothing is sent.',
       'Employees without an email address are skipped and counted in `skipped`, not an error: fix the address with PATCH /employees/{id} and send again.',
-      'Refused with 403 from the sandbox company (SALARY_PAYSLIPS_SEND_SANDBOX) and without the email capability (SALARY_PAYSLIPS_SEND_CAPABILITY_BLOCKED).',
+      `Refused with 403 from the sandbox company (SALARY_PAYSLIPS_SEND_SANDBOX). Without a subscription a company sends ${FREE_EMAILS_PER_MONTH} emails a month, invoices and payslips together: a run with more employees with an address than are left is refused whole, dry run too (409 EMAIL_FREE_LIMIT_REACHED, details.left).`,
       'channel kivra or billo is refused before anything is sent while sending through that mailbox is not active for the company (409 DIGITAL_MAILBOX_SENDING_NOT_ACTIVE with details.state: off, switched on by a person under Settings, Connections; pending, waiting for the provider to approve; rejected, declined by the provider), while Kivra lacks the employer address, email and phone in the company settings (400 DIGITAL_MAILBOX_EMPLOYER_CONTACT_MISSING), and, for Kivra, which is priced per payslip, past what the month includes until the company has asked for more and it is open (409 USAGE_LIMIT_REACHED, or USAGE_SUBSCRIPTION_REQUIRED without a subscription). The dry run applies the same refusals.',
       'Not idempotent towards the recipients: a replay with a new Idempotency-Key emails everyone again.',
       'The first send (or the first employee-copy PDF, whichever comes first) fixes which payslip sections the employee copy of this run prints, from salary_payslip_show_employer_cost / salary_payslip_show_breakdown at that moment. Changing those settings afterwards never changes a payslip of this run that employees already have; re-sending keeps the fixed sections.',
@@ -116,7 +117,7 @@ export const salaryRunsSendPayslips = defineOperation({
     'SALARY_PAYSLIPS_NO_EMPLOYEES',
     'SALARY_PAYSLIPS_EMPLOYEE_NOT_ON_RUN',
     'SALARY_PAYSLIPS_SEND_SANDBOX',
-    'SALARY_PAYSLIPS_SEND_CAPABILITY_BLOCKED',
+    'EMAIL_FREE_LIMIT_REACHED',
     'DIGITAL_MAILBOX_NOT_CONFIGURED',
     'DIGITAL_MAILBOX_SENDING_NOT_ACTIVE',
     'DIGITAL_MAILBOX_EMPLOYER_CONTACT_MISSING',

@@ -6,6 +6,10 @@
  * and delivers nothing; the happy path is unchanged.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+
+// Every plan emails; the month's free emails have their own tests (lib/usage).
+const freeEmailLimitRefusal = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null))
+vi.mock('@/lib/usage/free-email', () => ({ freeEmailLimitRefusal }))
 import { createQueuedMockSupabase, makeInvoice, makeCustomer } from '@/tests/helpers'
 import { eventBus } from '@/lib/events'
 import { MandatoryDimensionMissingError } from '@/lib/bookkeeping/dimension-errors'

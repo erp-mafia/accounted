@@ -62,8 +62,7 @@ import {
 } from '@/lib/salary/payout-date'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { formatDate } from '@/lib/utils'
-import { useCapability } from '@/contexts/CompanyContext'
-import { CAPABILITY } from '@/lib/entitlements/keys'
+import { useEmailSending } from '@/contexts/CompanyContext'
 import { getAgiPaymentDueDate } from '@/lib/tax/deadline-config'
 import {
   agiReportingPeriod,
@@ -148,7 +147,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
   const [payDialogOpen, setPayDialogOpen] = useState(false)
   // Skicka lönebesked's channel dialog, opened from the ⋯ menu or the step bar.
   const [payslipDialogOpen, setPayslipDialogOpen] = useState(false)
-  const hasEmailSend = useCapability(CAPABILITY.email_send)
+  const hasEmailSend = useEmailSending()
   // How the payslips can go out: the email link, plus each digital mailbox
   // (Billo, Kivra) the company sends through, read once. A failed read
   // leaves the email link alone, as before the mailboxes.

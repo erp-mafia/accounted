@@ -14,7 +14,11 @@ const mocks = vi.hoisted(() => ({
   },
   companyIds: [] as string[],
   hasCapability: vi.fn(),
+  freeEmailLimitRefusal: vi.fn(),
 }))
+
+// gnubok_send_invoice asks the month's free emails; the refusal proves which company it asked for.
+vi.mock('@/lib/usage/free-email', () => ({ freeEmailLimitRefusal: mocks.freeEmailLimitRefusal }))
 
 vi.mock('@/lib/supabase/server', () => ({
   createClient: vi.fn(),
@@ -102,6 +106,12 @@ describe('MCP multi-company dispatch', () => {
       error: null,
     }
     mocks.hasCapability.mockResolvedValue(false)
+    mocks.freeEmailLimitRefusal.mockResolvedValue({
+      ok: false,
+      code: 'EMAIL_FREE_LIMIT_REACHED',
+      details: { period: '2026-12', included: 25, used: 25, left: 0, requested: 1 },
+      messageSv: 'Månadens 25 mejl som ingår utan abonnemang är skickade.',
+    })
   })
 
   it('routes a tool call to an accessible requested company', async () => {
@@ -112,13 +122,9 @@ describe('MCP multi-company dispatch', () => {
     )
 
     expect(result.isError).toBe(true)
-    expect((result.payload.error as Record<string, unknown>).capability_blocked).toBe(true)
+    expect((result.payload.error as Record<string, unknown>).code).toBe('EMAIL_FREE_LIMIT_REACHED')
     expect(mocks.companyIds).toEqual([OTHER_COMPANY_ID])
-    expect(mocks.hasCapability).toHaveBeenCalledWith(
-      expect.anything(),
-      OTHER_COMPANY_ID,
-      'email_send'
-    )
+    expect(mocks.freeEmailLimitRefusal).toHaveBeenCalledWith(OTHER_COMPANY_ID)
   })
 
   it('revalidates and uses the API key default company when company_id is omitted', async () => {
@@ -127,11 +133,7 @@ describe('MCP multi-company dispatch', () => {
     await handleMcpRequest(toolCall({ invoice_id: 'invoice-1' }))
 
     expect(mocks.companyIds).toEqual([DEFAULT_COMPANY_ID])
-    expect(mocks.hasCapability).toHaveBeenCalledWith(
-      expect.anything(),
-      DEFAULT_COMPANY_ID,
-      'email_send'
-    )
+    expect(mocks.freeEmailLimitRefusal).toHaveBeenCalledWith(DEFAULT_COMPANY_ID)
   })
 
   it('rejects a company the user does not belong to before capability or execution', async () => {
@@ -146,6 +148,7 @@ describe('MCP multi-company dispatch', () => {
     expect(result.isError).toBe(true)
     expect((result.payload.error as Record<string, unknown>).code).toBe('NOT_FOUND')
     expect(mocks.hasCapability).not.toHaveBeenCalled()
+    expect(mocks.freeEmailLimitRefusal).not.toHaveBeenCalled()
   })
 
   it('rejects writes for a viewer in the selected company', async () => {
@@ -160,6 +163,7 @@ describe('MCP multi-company dispatch', () => {
     expect(result.isError).toBe(true)
     expect((result.payload.error as Record<string, unknown>).code).toBe('FORBIDDEN')
     expect(mocks.hasCapability).not.toHaveBeenCalled()
+    expect(mocks.freeEmailLimitRefusal).not.toHaveBeenCalled()
   })
 
   it('rejects malformed company_id before querying membership', async () => {
@@ -173,5 +177,6 @@ describe('MCP multi-company dispatch', () => {
     expect((result.payload.error as Record<string, unknown>).code).toBe('VALIDATION_ERROR')
     expect(mocks.companyIds).toEqual([])
     expect(mocks.hasCapability).not.toHaveBeenCalled()
+    expect(mocks.freeEmailLimitRefusal).not.toHaveBeenCalled()
   })
 })

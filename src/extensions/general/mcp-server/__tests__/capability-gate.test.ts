@@ -83,6 +83,16 @@ import { hasCapability } from '@/lib/entitlements/has-capability'
 
 const mockHasCapability = vi.mocked(hasCapability)
 
+// gnubok_send_invoice is open on every plan: the gate asks the month's free emails, not email_send.
+const freeEmailLimitRefusal = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null))
+vi.mock('@/lib/usage/free-email', () => ({ freeEmailLimitRefusal }))
+const FREE_EMAILS_SENT = {
+  ok: false,
+  code: 'EMAIL_FREE_LIMIT_REACHED',
+  details: { period: '2026-12', included: 25, used: 25, left: 0, requested: 1 },
+  messageSv: 'Månadens 25 mejl som ingår utan abonnemang är skickade. Fler går att skicka nästa månad, eller utan gräns med ett abonnemang under Inställningar, Abonnemang.',
+}
+
 function mcpToolCall(name: string, args: Record<string, unknown> = {}): Request {
   return new Request('http://localhost:3000/api/extensions/ext/mcp-server/mcp', {
     method: 'POST',
@@ -121,29 +131,25 @@ describe('MCP capability gate', () => {
     eventBus.clear()
   })
 
-  it('blocks gnubok_send_invoice when email_send is not entitled: before execute()', async () => {
-    mockHasCapability.mockResolvedValue(false)
+  it('refuses gnubok_send_invoice once the month\'s free emails are sent: before execute(), the grant not asked', async () => {
+    freeEmailLimitRefusal.mockResolvedValueOnce(FREE_EMAILS_SENT)
     const eventPromise = captureNextToolCalled()
 
     const response = await handleMcpRequest(mcpToolCall('gnubok_send_invoice', { invoice_id: 'inv-1' }))
     const { isError, payload } = await parsedToolResult(response)
 
     expect(isError).toBe(true)
-    expect((payload.error as Record<string, unknown>).capability_blocked).toBe(true)
-    expect((payload.error as Record<string, unknown>).capability).toBe('email_send')
-    expect(mockHasCapability).toHaveBeenCalledWith(expect.anything(), '11111111-1111-4111-8111-111111111111', 'email_send')
-    // Swedish for the person, and a next step that is not a retry.
+    expect(freeEmailLimitRefusal).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111')
+    expect(mockHasCapability).not.toHaveBeenCalledWith(expect.anything(), expect.anything(), 'email_send')
+    // Swedish for the person, the numbers, and a next step.
     expect(payload.error).toMatchObject({
-      code: 'capability_blocked',
-      retryable: false,
-      message_sv: expect.stringContaining('betald prenumeration'),
-      remediation: { description: expect.stringContaining('Inställningar → Abonnemang (/settings/billing)') },
+      code: 'EMAIL_FREE_LIMIT_REACHED',
+      message_sv: expect.stringContaining('Månadens 25 mejl'),
+      details: { included: 25, left: 0 },
     })
-    expect((payload.error as { remediation: { description: string } }).remediation.description).toContain('Do not retry')
 
     const event = await eventPromise
-    expect(event.errorKind).toBe('capability_denied')
-    expect(event.errorCode).toBe('capability_blocked')
+    expect(event.errorCode).toBe('EMAIL_FREE_LIMIT_REACHED')
     expect(event.success).toBe(false)
     // The gate exits before tool.execute(), exactly like scope denial.
     expect(event.latencyMs).toBe(0)
@@ -192,8 +198,8 @@ describe('MCP capability gate', () => {
     expect(mockHasCapability).not.toHaveBeenCalled()
   })
 
-  it('proceeds to execute() when the company IS entitled (no capability_blocked)', async () => {
-    mockHasCapability.mockResolvedValue(true)
+  it('proceeds to execute() while the month has free emails left, whatever the plan (no capability_blocked)', async () => {
+    mockHasCapability.mockResolvedValue(false)
     const eventPromise = captureNextToolCalled()
 
     const response = await handleMcpRequest(mcpToolCall('gnubok_send_invoice', { invoice_id: 'inv-1' }))
@@ -202,7 +208,7 @@ describe('MCP capability gate', () => {
     // Gate passed → execute() runs (and fails for an unrelated reason: email not
     // configured / invoice not found). The point is it is NOT capability_blocked.
     expect((payload.error as Record<string, unknown> | undefined)?.capability_blocked).toBeUndefined()
-    expect(mockHasCapability).toHaveBeenCalledWith(expect.anything(), '11111111-1111-4111-8111-111111111111', 'email_send')
+    expect(freeEmailLimitRefusal).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111')
 
     const event = await eventPromise
     expect(event.errorKind).not.toBe('capability_denied')

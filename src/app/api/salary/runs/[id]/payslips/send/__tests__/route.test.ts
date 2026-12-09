@@ -1,5 +1,9 @@
 import { sendingNotActiveRefusal } from '@/lib/digital-mailboxes/sending-not-active'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+
+// Every plan emails; the month's free emails have their own tests (lib/usage).
+const freeEmailLimitRefusal = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null))
+vi.mock('@/lib/usage/free-email', () => ({ freeEmailLimitRefusal }))
 import { NextResponse } from 'next/server'
 import {
   createQueuedMockSupabase,
@@ -151,17 +155,38 @@ describe('POST /api/salary/runs/[id]/payslips/send', () => {
     expect(sendEmail).not.toHaveBeenCalled()
   })
 
-  it('returns 403 when the company lacks the email_send capability', async () => {
-    const { hasCapability } = await import('@/lib/entitlements/has-capability')
-    vi.mocked(hasCapability).mockResolvedValueOnce(false)
-    const { supabase } = createQueuedMockSupabase()
+  it('returns 409 EMAIL_FREE_LIMIT_REACHED when the month\'s free emails cannot hold the run, and sends nothing', async () => {
+    freeEmailLimitRefusal.mockResolvedValueOnce({
+      ok: false,
+      code: 'EMAIL_FREE_LIMIT_REACHED',
+      details: { period: '2026-12', included: 25, used: 24, left: 1, requested: 2 },
+      messageSv: 'Det här skickar 2 mejl, och 1 av månadens 25 som ingår utan abonnemang är kvar.',
+    })
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
     authed(supabase)
-    mockEmail({ success: true })
+    const sendEmail = mockEmail({ success: true })
+    enqueueMany([
+      { data: RUN },
+      { data: { name: 'Bolaget AB', org_number: '5560000000' } },
+      {
+        data: [
+          { employee_id: 'emp-1', employee: { first_name: 'Anna', last_name: 'A', email: 'anna@example.test' } },
+          { employee_id: 'emp-2', employee: { first_name: 'Bo', last_name: 'B', email: 'bo@example.test' } },
+          { employee_id: 'emp-3', employee: { first_name: 'Cia', last_name: 'C', email: null } },
+        ],
+      },
+    ])
 
     const request = createMockRequest('/api/salary/runs/run-1/payslips/send', { method: 'POST' })
     const response = await POST(request, createMockRouteParams({ id: 'run-1' }))
-    expect(response.status).toBe(403)
-    expect((await response.json()).capability_blocked).toBe(true)
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('EMAIL_FREE_LIMIT_REACHED')
+    // Counted as one email per employee with an address.
+    expect(freeEmailLimitRefusal).toHaveBeenCalledWith('company-1', { requested: 2 })
+    expect(sendEmail).not.toHaveBeenCalled()
+    expect(rotateLinkForEmployee).not.toHaveBeenCalled()
   })
 
   it('returns 404 when the run does not exist', async () => {

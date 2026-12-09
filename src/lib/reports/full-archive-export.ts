@@ -1626,6 +1626,7 @@ export const ARCHIVE_EXCLUDED_TABLES: Record<string, string> = {
   bokio_supplier_completion_entries: 'retry receipts; completed invoices, source identities and processing history are exported separately',
   invoice_completion_work: 'provider scan cursors and scheduling leases; no accounting content',
   invoice_completion_entries: 're-fetchable matching evidence and retry receipts; completed invoices and processing history are exported separately',
+  invoice_payment_confirmation_sends: 'delivery log of payment confirmation emails (who, which invoice, when); a confirmation is no verifikat, and the invoice and its payments are exported',
   sie_period_read_leases: 'short-lived coordination leases; no accounting content',
   fortnox_terms_backfill_progress: 'one-off backfill cursor and the ids of customer and supplier cards it changed; the cards themselves are exported',
   register_repair_progress: 'one-off repair cursor and what it changed on customer and supplier cards; the cards themselves are exported',

@@ -3,8 +3,6 @@ import { z } from 'zod'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateBody } from '@/lib/api/validate'
 import { getEmailService } from '@/lib/email/service'
-import { CAPABILITY } from '@/lib/entitlements/keys'
-import { requireCapability } from '@/lib/entitlements/has-capability'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { REMINDERS_SENDING_ENABLED } from '@/lib/invoices/reminders-enabled'
 import { createEmailReminderChannel } from '@/lib/reminders/channels/email'
@@ -12,6 +10,7 @@ import { dispatchReminder } from '@/lib/reminders/dispatch'
 import { ReminderInvoiceNotFoundError } from '@/lib/reminders/facts'
 import { guardSandbox } from '@/lib/sandbox/guard'
 import { createServiceClient } from '@/lib/supabase/server'
+import { freeEmailLimitResponse } from '@/lib/usage/free-email-response'
 
 /** One reminder mail per picked invoice, one after another. */
 export const maxDuration = 120
@@ -43,14 +42,17 @@ export const POST = withRouteContext(
     // The sandbox must never deliver a real email to a real customer.
     const blocked = await guardSandbox(supabase, companyId)
     if (blocked) return blocked
-    const capBlocked = await requireCapability(supabase, companyId, CAPABILITY.email_send)
-    if (capBlocked) return capBlocked
+    // Every plan emails: without email_send, up to the month's free emails
+    // (lib/usage/free-email.ts), with room for every picked invoice.
+    const invoiceIds = [...new Set(body.data.invoice_ids)]
+    const emailLimit = await freeEmailLimitResponse(companyId, log, requestId, { requested: invoiceIds.length })
+    if (emailLimit) return emailLimit
     const emailService = await getEmailService()
     if (!emailService.isConfigured()) return errorResponseFromCode('INVOICE_SEND_EMAIL_NOT_CONFIGURED', log, { requestId })
 
     const deps = { db: createServiceClient(), channel: createEmailReminderChannel(emailService), log }
     const results = []
-    for (const invoiceId of [...new Set(body.data.invoice_ids)]) {
+    for (const invoiceId of invoiceIds) {
       try {
         const outcome = await dispatchReminder(deps, {
           companyId,

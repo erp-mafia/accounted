@@ -181,7 +181,7 @@ describe('resolveEditorMenu', () => {
       mailboxReady: NO_MAILBOX_READY,
     })
     const menu = resolveEditorMenu({ ...primary({ channel: 'manual' }), channelOptions: blocked })
-    expect(menu?.channels[0]).toMatchObject({ channel: 'email', available: false, reason: 'no_email_plan', selected: false })
+    expect(menu?.channels[0]).toMatchObject({ channel: 'email', available: false, reason: 'free_emails_sent', selected: false })
     expect(menu?.channels[1]).toMatchObject({ channel: 'manual', selected: true })
   })
 })

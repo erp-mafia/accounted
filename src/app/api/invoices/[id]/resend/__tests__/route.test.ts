@@ -43,9 +43,9 @@ vi.mock('@/lib/sandbox/guard', () => ({
   sandboxBlockedResponse: vi.fn(),
 }))
 
-vi.mock('@/lib/entitlements/has-capability', () => ({
-  requireCapability: vi.fn().mockResolvedValue(null),
-}))
+// Every plan emails; the month's free emails are their own tests (lib/usage).
+const freeEmailLimitRefusal = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null))
+vi.mock('@/lib/usage/free-email', () => ({ freeEmailLimitRefusal }))
 
 vi.mock('@/lib/core/documents/document-service', () => ({
   downloadDocumentObject: vi.fn().mockResolvedValue({
@@ -126,6 +126,22 @@ describe('POST /api/invoices/[id]/resend', () => {
     const { status } = await parseJsonResponse(await post())
 
     expect(status).toBe(401)
+    expect(mockSendTrackedInvoiceEmail).not.toHaveBeenCalled()
+  })
+
+  it('returns 409 EMAIL_FREE_LIMIT_REACHED once the month\'s free emails are sent, and sends nothing', async () => {
+    freeEmailLimitRefusal.mockResolvedValueOnce({
+      ok: false,
+      code: 'EMAIL_FREE_LIMIT_REACHED',
+      details: { period: '2026-12', included: 25, used: 25, left: 0, requested: 1 },
+      messageSv: 'Månadens 25 mejl som ingår utan abonnemang är skickade.',
+    })
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string; message: string } }>(await post())
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('EMAIL_FREE_LIMIT_REACHED')
+    expect(body.error.message).toBe('Månadens 25 mejl som ingår utan abonnemang är skickade.')
     expect(mockSendTrackedInvoiceEmail).not.toHaveBeenCalled()
   })
 

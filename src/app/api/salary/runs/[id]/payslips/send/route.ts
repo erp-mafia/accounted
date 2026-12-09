@@ -4,8 +4,6 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { sendPayslips } from '@/lib/salary/payslips/send'
 import { sessionFailureResponse } from '@/lib/operations/session'
-import { capabilityBlockedResponse } from '@/lib/entitlements/has-capability'
-import { CAPABILITY } from '@/lib/entitlements/keys'
 import { sandboxBlockedResponse } from '@/lib/sandbox/guard'
 
 /**
@@ -17,10 +15,10 @@ import { sandboxBlockedResponse } from '@/lib/sandbox/guard'
  * Per BFL 7 kap.: every attempt (sent/failed/skipped) is persisted to
  * salary_payslip_deliveries as the audit trail.
  *
- * The rules (sandbox, email_send capability, approved+ status, the delivery
- * log) live in lib/salary/payslips/send.ts, shared with the v1 operation
- * salary-runs.send-payslips and gnubok_send_payslips. The sandbox and
- * capability refusals keep the envelopes the UI has always read.
+ * The rules (sandbox, the month's free emails without email_send, approved+
+ * status, the delivery log) live in lib/salary/payslips/send.ts, shared with
+ * the v1 operation salary-runs.send-payslips and gnubok_send_payslips. The
+ * sandbox refusal keeps the envelope the UI has always read.
  *
  * Optional body { channel: 'email' | 'kivra' | 'billo' }: a digital mailbox
  * channel sends each payslip's PDF to the employee's Kivra or Billo mailbox
@@ -60,9 +58,6 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     })
     if (!outcome.ok) {
       if (outcome.code === 'SALARY_PAYSLIPS_SEND_SANDBOX') return sandboxBlockedResponse()
-      if (outcome.code === 'SALARY_PAYSLIPS_SEND_CAPABILITY_BLOCKED') {
-        return capabilityBlockedResponse(CAPABILITY.email_send)
-      }
       return sessionFailureResponse(outcome, log, requestId)
     }
     if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })

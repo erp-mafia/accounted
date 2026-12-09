@@ -14412,6 +14412,17 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
     },
     thrown_message_sv: true,
   },
+  // A company without email_send sends a number of emails a month (lib/usage/free-email.ts).
+  EMAIL_FREE_LIMIT_REACHED: {
+    httpStatus: 409,
+    message_sv: 'Månadens mejl som ingår utan abonnemang är skickade. Fler går att skicka nästa månad, eller utan gräns med ett abonnemang under Inställningar, Abonnemang.',
+    message_en: 'The emails a month includes without a subscription are sent. More can be sent next month, or without a limit with a subscription under Settings → Company → Subscription.',
+    remediation: {
+      description:
+        'Without a subscription a company sends details.included emails a month (invoices, credit notes, copies, reminders, payment confirmations and payslips together); details.used are sent this month (details.period) and details.left are left, fewer than details.requested. Nothing was sent or written. Tell the person: send fewer, wait for next month, or start a subscription under Settings → Company → Subscription (/settings/billing), which sends without a limit. The PDF can still be downloaded and sent by hand.',
+    },
+    thrown_message_sv: true,
+  },
   // Begär fler (lib/usage/requests.ts).
   USAGE_REQUEST_OPEN: {
     httpStatus: 409,

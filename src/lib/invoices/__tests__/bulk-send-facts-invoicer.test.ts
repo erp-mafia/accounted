@@ -21,7 +21,7 @@ const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: vi.fn() } as 
  * layout reads the plan for that role through a company-scoped client for
  * the same reason.
  */
-describe('loadBulkSendCompanyFacts: the email plan', () => {
+describe('loadBulkSendCompanyFacts: the email plan and the free emails', () => {
   it("reads the plan the invoicing role works under, so the role's drafts are planned by e-post", async () => {
     const session = createQueuedMockSupabase()
     session.enqueue({ data: { invoice_send_order: null } })
@@ -47,11 +47,31 @@ describe('loadBulkSendCompanyFacts: the email plan', () => {
     expect(company.canEmail).toBe(true)
   })
 
-  it('offers no email when the company holds no email plan', async () => {
+  it('offers email to a company without the plan while the month\'s free emails last', async () => {
+    const session = createQueuedMockSupabase()
+    session.enqueue({ data: { invoice_send_order: null } })
+    const service = createQueuedMockSupabase()
+    service.enqueue({ data: [] }) // no email_send grant
+    // The four logs the free emails are counted from: 24 sent this month.
+    for (const count of [20, 2, 2, 0]) service.enqueue({ data: null, count })
+
+    const company = await loadBulkSendCompanyFacts({
+      supabase: session.supabase as unknown as SupabaseClient,
+      service: service.supabase as unknown as SupabaseClient,
+      companyId: COMPANY,
+      role: 'owner',
+      log,
+    })
+
+    expect(company.canEmail).toBe(true)
+  })
+
+  it('offers no email once the month\'s free emails are sent', async () => {
     const session = createQueuedMockSupabase()
     session.enqueue({ data: { invoice_send_order: null } })
     const service = createQueuedMockSupabase()
     service.enqueue({ data: [] })
+    for (const count of [20, 2, 2, 1]) service.enqueue({ data: null, count })
 
     const company = await loadBulkSendCompanyFacts({
       supabase: session.supabase as unknown as SupabaseClient,

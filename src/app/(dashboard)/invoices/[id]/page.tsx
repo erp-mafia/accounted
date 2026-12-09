@@ -104,8 +104,7 @@ import {
 } from '@/components/icons'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { useIsInvoicer } from '@/lib/hooks/use-is-invoicer'
-import { useCompany, useCapability } from '@/contexts/CompanyContext'
-import { CAPABILITY } from '@/lib/entitlements/keys'
+import { useCompany, useEmailSending } from '@/contexts/CompanyContext'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Skeleton } from '@/components/ui/skeleton'
 import PaymentBookingDialog from '@/components/invoices/PaymentBookingDialog'
@@ -282,7 +281,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // for it (collections, kundförlust, the reminder ladder, Peppol and
   // mailbox status, underlag, bilagor) are left out instead of failing.
   const isInvoicer = useIsInvoicer()
-  const canEmail = useCapability(CAPABILITY.email_send)
+  const canEmail = useEmailSending()
   const { id } = use(params)
   const router = useRouter()
   const { toast } = useToast()
@@ -293,7 +292,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   const tInvoices = useTranslations('invoices')
   const tCommon = useTranslations('common')
   const tReminders = useTranslations('reminders_setup')
-  // The editor's sentence for a plan without email_send, so both say the same.
+  // The editor's sentence for the month's free emails sent, so both say the same.
   const tShell = useTranslations('invoice_editor_shell')
   const tPaymentDetails = useTranslations('invoice_payment_details')
   const locale = useLocale()
@@ -2654,7 +2653,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
                         </span>
                       </DropdownMenuItem>
                     )}
-                    {/* Without email_send in the plan the item says so and
+                    {/* With the month's free emails sent the item says so and
                         leads to the plan, instead of a dead entry with the
                         normal hint. */}
                     {canResend &&
@@ -2665,7 +2664,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
                             <span className="min-w-0">
                               <span className="block">{t(resendFresh ? 'resend_fresh_action' : 'resend_action')}</span>
                               <span className="block text-xs leading-snug text-muted-foreground">
-                                {tShell('email_block_no_email_plan')} {t('email_plan_link')}
+                                {tShell('email_block_free_emails_sent')} {t('email_plan_link')}
                               </span>
                             </span>
                           </Link>
@@ -3621,7 +3620,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
                           : !customerHasEmail
                             ? t('payment_confirmation_no_email')
                             : !canEmail
-                              ? tShell('email_block_no_email_plan')
+                              ? tShell('email_block_free_emails_sent')
                               : t('payment_confirmation_hint')
                       }
                       className={ROW_ACTION_CLASS}
@@ -3630,7 +3629,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
                     </button>
                     {canWrite && customerHasEmail && !canEmail && (
                       <span className="text-xs text-muted-foreground">
-                        {tShell('email_block_no_email_plan')}{' '}
+                        {tShell('email_block_free_emails_sent')}{' '}
                         <Link href="/settings/billing" className={ROW_ACTION_CLASS}>
                           {t('email_plan_link')}
                         </Link>

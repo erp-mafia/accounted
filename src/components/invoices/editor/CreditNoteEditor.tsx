@@ -7,10 +7,9 @@ import { createClient } from '@/lib/supabase/client'
 import { useToast } from '@/components/ui/use-toast'
 import { Badge } from '@/components/ui/badge'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
-import { useCompany, useCapability } from '@/contexts/CompanyContext'
+import { useCompany, useEmailSending } from '@/contexts/CompanyContext'
 import { isInvoicerRole } from '@/lib/auth/invoicer-role'
 import { useCompanySettings } from '@/lib/reference-data/hooks'
-import { CAPABILITY } from '@/lib/entitlements/keys'
 import { AutoGrowTextarea } from '@/components/invoices/AutoGrowTextarea'
 import { InvoiceEditorShell, type EditorPane } from './InvoiceEditorShell'
 import { InvoiceEditorShellSkeleton } from './InvoiceEditorShellSkeleton'
@@ -74,7 +73,7 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
   const { toast } = useToast()
   const { canWrite } = useCanWrite()
   const { company, role, isSandbox } = useCompany()
-  const canEmail = useCapability(CAPABILITY.email_send)
+  const canEmail = useEmailSending()
   const { settings: companySettings } = useCompanySettings()
   const locale = useLocale() as ErrorLocale
   const t = useTranslations('invoice_credit')

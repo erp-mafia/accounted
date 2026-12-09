@@ -13,8 +13,8 @@
  *
  *   - never from the sandbox company (it would reach the live mail provider
  *     for an anonymous demo visitor);
- *   - only with the email_send capability (the paid chokepoint the invoice
- *     send has on every door);
+ *   - on every plan, without the email_send capability within the month's
+ *     free emails (lib/usage/free-email.ts), as the invoice send on every door;
  *   - only once the run is approved (approved, paid or booked);
  *   - every attempt, sent, failed or skipped for a missing address, lands in
  *     salary_payslip_deliveries: the delivery log (BFL 7 kap.);
@@ -35,10 +35,9 @@ import { getSenderForCompany, getBaseUrlForBrand } from '@/lib/email/brand-sende
 import { rotateLinkForEmployee } from '@/lib/salary/payslips/links'
 import { buildPayslipLinkEmail } from '@/lib/salary/payslips/email-template'
 import { getCompanyDisplayName } from '@/lib/company/context'
-import { hasCapability, capabilityBlockedError } from '@/lib/entitlements/has-capability'
-import { CAPABILITY } from '@/lib/entitlements/keys'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
 import { createServiceClient } from '@/lib/supabase/server'
+import { freeEmailLimitRefusal } from '@/lib/usage/free-email'
 import { usageGateRefusal } from '@/lib/usage/gate'
 import { billedUsageKinds } from '@/lib/usage/kinds'
 import {
@@ -119,16 +118,6 @@ export async function sendPayslips(
   if (await isSandboxCompany(supabase, companyId)) {
     return { ok: false, code: 'SALARY_PAYSLIPS_SEND_SANDBOX' }
   }
-  if (!(await hasCapability(supabase, companyId, CAPABILITY.email_send))) {
-    // Via capabilityBlockedError so a self-host gets its own remedy, not the
-    // hosted upsell.
-    return {
-      ok: false,
-      code: 'SALARY_PAYSLIPS_SEND_CAPABILITY_BLOCKED',
-      messageSv: capabilityBlockedError(CAPABILITY.email_send).message_sv,
-      details: { capability: CAPABILITY.email_send },
-    }
-  }
 
   const { data: run } = await supabase
     .from('salary_runs')
@@ -203,6 +192,13 @@ export async function sendPayslips(
     const usageGate = await usageGateRefusal(createServiceClient(), companyId, `${mailbox}_send`, { requested: runEmployees.length })
     if (usageGate) return usageGate
   }
+
+  // Every plan emails the links: without email_send, within the month's
+  // free emails (lib/usage/free-email.ts), dry run too, counted as if each
+  // employee with an address gets one (a mailbox's fallback is email).
+  const emailed = runEmployees.filter((row) => Boolean(row.employee?.email)).length
+  const emailLimit = await freeEmailLimitRefusal(companyId, { requested: emailed })
+  if (emailLimit) return emailLimit
 
   if (options.dryRun) {
     // Names and whether an address is on file: enough for the approver to

@@ -23,9 +23,9 @@ import {
 } from '@/lib/cash-accounts/invoice-payment-accounts'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { guardSandbox } from '@/lib/sandbox/guard'
-import { requireCapability } from '@/lib/entitlements/has-capability'
-import { CAPABILITY } from '@/lib/entitlements/keys'
 import type { CompanySettings, Customer, Invoice, InvoiceItem } from '@/types'
+import { freeEmailLimitResponse } from '@/lib/usage/free-email-response'
+import { createServiceClient } from '@/lib/supabase/server'
 
 /**
  * POST /api/invoices/[id]/send-payment-confirmation (#1693)
@@ -49,8 +49,9 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     const blocked = await guardSandbox(supabase, companyId)
     if (blocked) return blocked
 
-    const capBlocked = await requireCapability(supabase, companyId, CAPABILITY.email_send)
-    if (capBlocked) return capBlocked
+    // Every plan emails: without email_send, up to the month's free emails (lib/usage/free-email.ts).
+    const emailLimit = await freeEmailLimitResponse(companyId, opLog, requestId)
+    if (emailLimit) return emailLimit
 
     const emailService = await getEmailService()
     if (!emailService.isConfigured()) {
@@ -193,7 +194,16 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
 
     // The delivery history has no kind column for confirmations, and writing
     // one there as an email delivery would make it the "sent invoice" to the
-    // archive logic. Logged instead; a typed history entry is a follow-up.
+    // archive logic. Recorded in its own log instead, which the free plan's
+    // monthly emails count (lib/usage/free-email.ts). The email is out: a
+    // failed write is logged, never answered as a failed send.
+    const { error: recordError } = await createServiceClient().from('invoice_payment_confirmation_sends').insert({
+      company_id: companyId,
+      invoice_id: invoice.id,
+      user_id: user.id,
+      provider_message_id: result.messageId ?? null,
+    })
+    if (recordError) opLog.error('payment confirmation send not recorded', new Error(recordError.message))
     opLog.info('payment confirmation sent', {
       userId: user.id,
       invoiceNumber: invoice.invoice_number,

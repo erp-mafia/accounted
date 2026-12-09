@@ -4,8 +4,7 @@ import { getEmailService } from '@/lib/email/service'
 import { resendInvoiceEmail } from '@/lib/invoices/resend-invoice'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { guardSandbox } from '@/lib/sandbox/guard'
-import { requireCapability } from '@/lib/entitlements/has-capability'
-import { CAPABILITY } from '@/lib/entitlements/keys'
+import { freeEmailLimitResponse } from '@/lib/usage/free-email-response'
 
 /**
  * POST /api/invoices/[id]/resend (crm#1339)
@@ -28,8 +27,9 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     const blocked = await guardSandbox(supabase, companyId)
     if (blocked) return blocked
 
-    const capBlocked = await requireCapability(supabase, companyId, CAPABILITY.email_send)
-    if (capBlocked) return capBlocked
+    // Every plan emails: without email_send, up to the month's free emails (lib/usage/free-email.ts).
+    const emailLimit = await freeEmailLimitResponse(companyId, opLog, requestId)
+    if (emailLimit) return emailLimit
 
     const emailService = await getEmailService()
     if (!emailService.isConfigured()) {

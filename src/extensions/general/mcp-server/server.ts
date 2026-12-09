@@ -822,6 +822,7 @@ import { bulkSendAmountSek } from '@/lib/invoices/bulk-send-price'
 import { booksInvoicesOnIssue } from '@/lib/bookkeeping/booking-mode'
 import { hasCapability, capabilityBlockedError, capabilityBlockedRefusal } from '@/lib/entitlements/has-capability'
 import { CAPABILITY, MCP_TOOL_CAPABILITY_MAP } from '@/lib/entitlements/keys'
+import { freeEmailLimitRefusal } from '@/lib/usage/free-email'
 import { triggerConnectionSync } from '@/extensions/general/enable-banking/lib/trigger-sync'
 import { getBankFeedConnect } from '@/lib/bank-feed/connect'
 import { runOpenPaymentsSync } from '@/lib/bank-feed/feed'
@@ -5952,7 +5953,11 @@ async function runInnerTool(params: {
   const requiredScope = TOOL_SCOPE_MAP[inner.name] ?? null
   try {
     const requiredCapability = MCP_TOOL_CAPABILITY_MAP[inner.name]
-    if (requiredCapability && !(await hasCapability(supabase, companyId, requiredCapability))) {
+    if (requiredCapability === CAPABILITY.email_send) {
+      // Email is on every plan: without email_send, within the month's free emails.
+      const emailLimit = await freeEmailLimitRefusal(companyId)
+      if (emailLimit) throw new OperationError(emailLimit.code, { details: emailLimit.details, messageSv: emailLimit.messageSv })
+    } else if (requiredCapability && !(await hasCapability(supabase, companyId, requiredCapability))) {
       throw capabilityBlockedRefusal(requiredCapability)
     }
     // The package start gate, per company, as for a direct call.
@@ -33532,7 +33537,35 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
       // hasCapability except connector capabilities without own credentials
       // (see lib/entitlements). Blocks before any pending op is staged.
       const requiredCapability = MCP_TOOL_CAPABILITY_MAP[toolName]
-      if (requiredCapability && !(await hasCapability(supabase, tenantId, requiredCapability))) {
+      // Email is on every plan: without email_send, within the month's free
+      // emails (lib/usage/free-email.ts); the approval asks again.
+      const emailLimit =
+        requiredCapability === CAPABILITY.email_send ? await freeEmailLimitRefusal(tenantId) : null
+      if (emailLimit) {
+        const limitError = toToolError(new OperationError(emailLimit.code, { details: emailLimit.details, messageSv: emailLimit.messageSv }), { toolName })
+        emitToolCall({
+          tool: toolName,
+          requiredScope,
+          actor,
+          latencyMs: 0,
+          success: false,
+          isError: true,
+          errorCode: limitError.error.code,
+          errorKind: 'capability_denied',
+          errorMessage: limitError.error.message_sv,
+          errorDetail: limitError.error.message_en,
+          requestId: id ?? null,
+          userId,
+          companyId: effectiveCompanyId,
+        })
+        return NextResponse.json(
+          jsonRpc(id ?? null, decorate({
+            content: [{ type: 'text', text: JSON.stringify(projectMcpPayload(limitError, toolNamespace), null, 2) }],
+            isError: true,
+          }))
+        )
+      }
+      if (requiredCapability && requiredCapability !== CAPABILITY.email_send && !(await hasCapability(supabase, tenantId, requiredCapability))) {
         const capError = { error: capabilityBlockedError(requiredCapability) }
         const publicCapError = projectMcpPayload(capError, toolNamespace)
         emitToolCall({

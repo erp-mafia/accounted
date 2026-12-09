@@ -20,7 +20,7 @@ import type { Invoice, InvoiceDocumentType } from '@/types'
  * the same facts the invoice editor picks its channel from.
  */
 export interface BulkSendCompanyFacts {
-  /** The plan's email sending (email_send), outside the sandbox, with an email service configured. */
+  /** Email sending: on every plan, without email_send while the month's free emails last; outside the sandbox, with an email service configured. */
   canEmail: boolean
   isSandbox: boolean
   /** The company's e-faktura sending; null when it cannot send (no transport, no access). */

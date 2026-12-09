@@ -10,8 +10,10 @@ import {
 } from '@/tests/helpers'
 
 const { supabase: mockSupabase, enqueue, reset } = createQueuedMockSupabase()
+const confirmationInserts = vi.hoisted(() => vi.fn(async (_table: string, _row: Record<string, unknown>) => ({ error: null as { message: string } | null })))
 vi.mock('@/lib/supabase/server', () => ({
   createClient: () => Promise.resolve(mockSupabase),
+  createServiceClient: () => ({ from: (table: string) => ({ insert: (row: Record<string, unknown>) => confirmationInserts(table, row) }) }),
 }))
 
 vi.mock('@/lib/init', () => ({
@@ -64,9 +66,9 @@ vi.mock('@/lib/sandbox/guard', () => ({
   sandboxBlockedResponse: vi.fn(),
 }))
 
-vi.mock('@/lib/entitlements/has-capability', () => ({
-  requireCapability: vi.fn().mockResolvedValue(null),
-}))
+// Every plan emails; the month's free emails are their own tests (lib/usage).
+const freeEmailLimitRefusal = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null))
+vi.mock('@/lib/usage/free-email', () => ({ freeEmailLimitRefusal }))
 
 import { POST } from '../route'
 
@@ -126,6 +128,22 @@ describe('POST /api/invoices/[id]/send-payment-confirmation', () => {
 
     expect(status).toBe(401)
     expect(mockSendEmail).not.toHaveBeenCalled()
+  })
+
+  it('returns 409 EMAIL_FREE_LIMIT_REACHED once the month\'s free emails are sent, and records nothing', async () => {
+    freeEmailLimitRefusal.mockResolvedValueOnce({
+      ok: false,
+      code: 'EMAIL_FREE_LIMIT_REACHED',
+      details: { period: '2026-12', included: 25, used: 25, left: 0, requested: 1 },
+      messageSv: 'Månadens 25 mejl som ingår utan abonnemang är skickade.',
+    })
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string; message: string } }>(await post())
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('EMAIL_FREE_LIMIT_REACHED')
+    expect(body.error.message).toBe('Månadens 25 mejl som ingår utan abonnemang är skickade.')
+    expect(confirmationInserts).not.toHaveBeenCalled()
   })
 
   it('returns 503 when the email service is not configured', async () => {
@@ -249,6 +267,27 @@ describe('POST /api/invoices/[id]/send-payment-confirmation', () => {
     expect(mockSupabase.from).not.toHaveBeenCalledWith('invoice_deliveries')
     expect(mockSupabase.from).not.toHaveBeenCalledWith('journal_entries')
     expect(mockSupabase.rpc).not.toHaveBeenCalled()
+
+    // Its own log, which the free plan's monthly emails count.
+    expect(confirmationInserts).toHaveBeenCalledTimes(1)
+    expect(confirmationInserts).toHaveBeenCalledWith('invoice_payment_confirmation_sends', {
+      company_id: 'company-1',
+      invoice_id: paidInvoice.id,
+      user_id: 'user-1',
+      provider_message_id: 'msg-1',
+    })
+  })
+
+  it('answers the sent email as sent when its log row cannot be written', async () => {
+    enqueue({ data: paidInvoice, error: null })
+    enqueue({ data: company, error: null })
+    confirmationInserts.mockResolvedValueOnce({ error: { message: 'boom' } })
+
+    const { status, body } = await parseJsonResponse<{ success: boolean }>(await post())
+
+    expect(status).toBe(200)
+    expect(body.success).toBe(true)
+    expect(mockSendEmail).toHaveBeenCalledTimes(1)
   })
 
   it('attaches no pay-again QR: neither Swish nor the payment link on the paid re-render', async () => {
@@ -280,6 +319,7 @@ describe('POST /api/invoices/[id]/send-payment-confirmation', () => {
 
     expect(status).toBe(502)
     expect(body.error.code).toBe('INVOICE_SEND_PROVIDER_FAILED')
+    expect(confirmationInserts).not.toHaveBeenCalled()
   })
 
   it('returns 500 when the PDF cannot be rendered and sends nothing', async () => {
