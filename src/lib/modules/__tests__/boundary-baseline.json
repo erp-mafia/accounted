@@ -42,6 +42,7 @@
       "lib/events/outbox-dispatcher.ts -> lib/composition/async-event-consumers",
       "lib/init.ts -> lib/composition/event-consumers",
       "lib/payments/batch-service.ts -> lib/composition/payment-attest-gate",
+      "lib/payments/orders/prepare-manual.ts -> lib/composition/payment-attest-gate",
       "lib/payments/orders/prepare.ts -> lib/composition/payment-attest-gate",
       "lib/reports/bokslutsbilagor.ts -> lib/composition/closing-reconciliation",
       "lib/reports/bokslutsbilagor.ts -> lib/composition/reconciliation-signoffs",

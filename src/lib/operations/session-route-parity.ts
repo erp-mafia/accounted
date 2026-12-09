@@ -700,6 +700,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/payments/orders/unapprove': covered([`POST ${V}/payment-orders/unapprove`]),
   'POST /api/payments/orders/:id/cancel': covered([`POST ${V}/payment-orders/:id/cancel`, 'gnubok_cancel_payment_order']),
   'POST /api/payments/orders/skattekonto': covered([`POST ${V}/payment-orders`, 'gnubok_prepare_payments'], 'payment-orders.prepare with skattekonto: the same service (prepare-skattekonto.ts); approving and signing are the supplier payments\' doors'),
+  'POST /api/payments/orders/manual': uiOnly('a payment to a payee a person types in, with no invoice, card or run behind it: only a person enters one, never an agent or an API key'),
   'POST /api/payments/orders/:id/resolve': uiOnly('a person attests what the bank cannot tell (a payment that never reached the bank, or one paid): never an agent'),
   'POST /api/payments/signing': uiOnly(PAYMENT_SIGNING),
   'POST /api/payments/signing/:id/poll': uiOnly(PAYMENT_SIGNING),

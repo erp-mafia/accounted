@@ -71,6 +71,8 @@ const VERIFICATION_POLL_MS = 15_000
 
 // Ny betalning till Skatteverket: the skattekonto payment, loaded when opened.
 const PaySkattekontoViaBankDialog = dynamic(() => import('./PaySkattekontoViaBankDialog'), { loading: DialogLoadingSkeleton })
+// Ny betalning: a payment entered by hand, with no invoice behind it, loaded when opened.
+const NewManualPaymentDialog = dynamic(() => import('./NewManualPaymentDialog'), { loading: DialogLoadingSkeleton })
 
 /**
  * Betalningar: every bank payment the company asked its bank to make, by where
@@ -103,6 +105,7 @@ export function PaymentOrdersPage() {
   const [verificationUrl, setVerificationUrl] = useState<string | null>(null)
   const [verificationBusy, setVerificationBusy] = useState(false)
   const [payingSkattekonto, setPayingSkattekonto] = useState(false)
+  const [enteringPayment, setEnteringPayment] = useState(false)
   const [orders, setOrders] = useState<PaymentOrder[] | null>(null)
   /** The last read of the orders failed: with none on screen the page says so in their place; orders on screen stay. */
   const [ordersFailed, setOrdersFailed] = useState(false)
@@ -400,10 +403,16 @@ export function PaymentOrdersPage() {
       help={<HelpPopover>{t('help_body')}</HelpPopover>}
       action={
         available && canWrite ? (
-          <Button size="toolbar" variant="outline" onClick={() => setPayingSkattekonto(true)}>
-            <PlusIcon className="h-4 w-4" />
-            {t('new_skattekonto_payment')}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="toolbar" variant="outline" onClick={() => setEnteringPayment(true)}>
+              <PlusIcon className="h-4 w-4" />
+              {t('new_manual_payment')}
+            </Button>
+            <Button size="toolbar" variant="outline" onClick={() => setPayingSkattekonto(true)}>
+              <PlusIcon className="h-4 w-4" />
+              {t('new_skattekonto_payment')}
+            </Button>
+          </div>
         ) : undefined
       }
     />
@@ -804,6 +813,15 @@ export function PaymentOrdersPage() {
             if (!open) setPayingSkattekonto(false)
           }}
           onDone={refresh}
+        />
+      )}
+      {enteringPayment && (
+        <NewManualPaymentDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setEnteringPayment(false)
+          }}
+          onCreated={refresh}
         />
       )}
     </div>

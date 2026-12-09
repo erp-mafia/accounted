@@ -70,11 +70,12 @@ const Payee = z.object({
     .string()
     .describe('The payee name as the order carries it (the supplier name, Skatteverket for a skattekonto payment, or the employee for a salary payment).'),
   source: z
-    .enum(['invoice', 'supplier', 'skatteverket', 'employee'])
+    .enum(['invoice', 'supplier', 'skatteverket', 'employee', 'manual'])
     .describe(
       'Where the account came from: the invoice (as the document states it), the supplier card, skatteverket ' +
-        '(a payment in to the skattekonto: bankgiro 5050-1055 with the company\'s OCR number, no supplier invoice), or employee ' +
-        '(one employee\'s net pay on a salary run, to the account on the employee card, no supplier invoice).',
+        '(a payment in to the skattekonto: bankgiro 5050-1055 with the company\'s OCR number, no supplier invoice), employee ' +
+        '(one employee\'s net pay on a salary run, to the account on the employee card, no supplier invoice), or manual ' +
+        '(a payment a person entered in Accounted with the payee typed in, no supplier invoice).',
     ),
   check: z
     .enum(['unchecked', 'known', 'new', 'changed'])

@@ -128,7 +128,7 @@ import {
   reverseChargeKindRuta,
   type ReverseChargeKind,
 } from '@/lib/bookkeeping/vat-entries'
-import { linkBasisColumns } from '@/lib/links/stamp'
+import { linkBasisColumns, linkBasisColumnsFor, type LinkBasisInput } from '@/lib/links/stamp'
 import {
   confirmedAbroadRegion,
   isReverseChargeGoods,
@@ -266,6 +266,15 @@ export interface CategorizeOptions {
    * underlag and the reverse-charge checks are the ones the approval meets.
    */
   pinDocumentId?: string
+  /**
+   * No person books this row: the service does, from a decision a person made
+   * elsewhere (a manual payment's counter account, lib/payments/orders/
+   * manual-booking.ts). The row and the verifikat carry this basis instead of
+   * user_created, and nothing is recorded as a suggestion decision or learnt
+   * as a mapping rule or counterparty template: nobody chose the kontering
+   * for this counterparty's next row.
+   */
+  unattended?: LinkBasisInput
   log?: Logger
 }
 
@@ -1511,7 +1520,7 @@ export async function categorizeTransaction(
         source: input.counterparty_template_id && isBusiness ? 'counterpartyTemplate' : context.template ? 'bookingTemplate' : 'category',
         vatTreatment: input.vat_treatment ?? context.template?.vat_treatment ?? null,
         // The basis the row is stamped with below, resolved in the same scope.
-        linkBasis: linkBasisColumns('user_created'),
+        linkBasis: options.unattended ? linkBasisColumnsFor(options.unattended) : linkBasisColumns('user_created'),
         inboxItemId: input.inbox_item_id ?? null,
         proposalId: input.proposal_id ?? null,
         templateId: context.template?.id ?? null,
@@ -1581,7 +1590,8 @@ export async function categorizeTransaction(
     return refuseFor('NO_OPEN_PERIOD_FOR_DATE', { transaction_date: transaction.date, reason: 'no_fiscal_period' })
   }
 
-  await recordDecisions(supabase, suggestionSnapshot, [{
+  // An unattended booking is nobody's decision on a suggestion.
+  if (!options.unattended) await recordDecisions(supabase, suggestionSnapshot, [{
     transactionId: txId,
     actedOn: input.proposal_id ?? null,
     // Only the dashboard says; every other door leaves review_shown null.
@@ -1610,8 +1620,9 @@ export async function categorizeTransaction(
         is_ignored: false,
         journal_entry_id: bookedEntry.id,
         // The verifikat was booked from this bank line. The request scope says
-        // who: a person, an approval of an agent's proposal, or a client.
-        ...linkBasisColumns('user_created'),
+        // who: a person, an approval of an agent's proposal, or a client; an
+        // unattended booking says it itself.
+        ...(options.unattended ? linkBasisColumnsFor(options.unattended) : linkBasisColumns('user_created')),
       })
       .eq('id', txId)
       .eq('company_id', companyId)
@@ -1695,7 +1706,9 @@ export async function categorizeTransaction(
   // refund/repayment booking; learning it would store backwards accounts.
   // A clearing booking teaches nothing: its lines are one payout's, never a
   // counterparty's habit.
-  if (isBusiness && transaction.merchant_name && !mappingResult.direction_mismatch && !clearingBooking) {
+  // An unattended booking teaches nothing either: nobody chose its kontering
+  // for the counterparty's next row.
+  if (isBusiness && transaction.merchant_name && !mappingResult.direction_mismatch && !clearingBooking && !options.unattended) {
     try {
       // A card row teaches the 1930 placeholder, never its card ledger, so the
       // rule replays on a bank row too (bank-leg.ts learnableBankPair).
@@ -1714,7 +1727,7 @@ export async function categorizeTransaction(
       txLog.warn('failed to save mapping rule (non-critical)', err as Error)
     }
   }
-  if (!clearingBooking) {
+  if (!clearingBooking && !options.unattended) {
     try {
       // Booked on a counterpart template: a text it does not carry yet becomes
       // its alias instead of a second template (accounted#36).

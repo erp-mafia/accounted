@@ -420,6 +420,7 @@ const SUPPLIER_INVOICES_AND_PAYMENTS: PackageDoors = {
     'POST /api/payments/orders/:id/cancel',
     'POST /api/payments/orders/:id/resolve',
     'POST /api/payments/orders/approve',
+    'POST /api/payments/orders/manual',
     'POST /api/payments/orders/skattekonto',
     'POST /api/payments/orders/unapprove',
     'POST /api/payments/signing',

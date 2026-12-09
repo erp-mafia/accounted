@@ -12,9 +12,10 @@ export interface PaymentOrderRow {
   /**
    * skattekonto: a payment in to Skatteverket's bankgiro with the company's OCR number (migration 20261016180000).
    * salary: one employee's net pay on a salary run, to the account on the employee card (migration 20261027100000).
-   * Neither has a supplier invoice.
+   * manual: a payment a person entered by hand, booked against counter_account when its debit arrives (migration 20261208210000).
+   * None of them has a supplier invoice.
    */
-  purpose: 'supplier_invoice' | 'skattekonto' | 'salary'
+  purpose: 'supplier_invoice' | 'skattekonto' | 'salary' | 'manual'
   supplier_invoice_id: string | null
   /** The salary run and employee a salary payment pays; null for every other purpose. */
   salary_run_id: string | null
@@ -34,10 +35,16 @@ export interface PaymentOrderRow {
   payee_iban: string | null
   payee_bic: string | null
   payee_name: string
-  payee_source: 'invoice' | 'supplier' | 'skatteverket' | 'employee'
+  payee_source: 'invoice' | 'supplier' | 'skatteverket' | 'employee' | 'manual'
   payee_check: 'unchecked' | 'known' | 'new' | 'changed'
   reference_type: 'ocr' | 'message'
   reference: string
+  /**
+   * A manual payment: the BAS account its debit is booked against, chosen by
+   * the person who made it; null for every other purpose. Absent on rows read
+   * before the migration.
+   */
+  counter_account?: string | null
   end_to_end_id: string
   idempotency_key: string
   provider: 'open_payments' | null

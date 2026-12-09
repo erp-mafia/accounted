@@ -84,8 +84,10 @@ export function paymentOrderFlows(
   for (const order of orders) {
     const executed = order.status === 'executed'
     if (!executed && !live.has(order.status)) continue
-    // A settled supplier payment is recorded on the invoice: nothing left to cover.
-    if (executed && order.purpose === 'supplier_invoice' && order.matched_at) continue
+    // A settled supplier payment is recorded on the invoice: nothing left to
+    // cover. A manual payment is booked when its debit is linked
+    // (lib/payments/orders/manual-booking.ts), so its debit is in the books too.
+    if (executed && (order.purpose === 'supplier_invoice' || order.purpose === 'manual') && order.matched_at) continue
     if (!isLedgerCurrency(order.currency)) {
       foreign += 1
       continue

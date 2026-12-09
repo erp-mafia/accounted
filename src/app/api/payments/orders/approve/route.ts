@@ -12,6 +12,8 @@ const ApproveSchema = z.object({
    * an account that is new for the supplier or differs from the supplier card.
    */
   confirmed_payee_invoice_ids: z.array(z.uuid()).max(100).optional(),
+  /** The orders without an invoice (a manual payment) whose new account a person checked, by the order's own id. */
+  confirmed_payee_order_ids: z.array(z.uuid()).max(100).optional(),
 })
 
 /** POST /api/payments/orders/approve: attest draft bank payments (draft -> approved). */
@@ -22,7 +24,11 @@ export const POST = withRouteContext(
     if (!validation.success) return validation.response
     const outcome = await approvePaymentOrders(
       { supabase, companyId, userId: user.id, log },
-      { orderIds: validation.data.order_ids, confirmedPayeeInvoiceIds: validation.data.confirmed_payee_invoice_ids },
+      {
+        orderIds: validation.data.order_ids,
+        confirmedPayeeInvoiceIds: validation.data.confirmed_payee_invoice_ids,
+        confirmedPayeeOrderIds: validation.data.confirmed_payee_order_ids,
+      },
     )
     if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
     if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })

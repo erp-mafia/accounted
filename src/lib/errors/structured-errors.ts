@@ -14202,6 +14202,49 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
     message_sv: 'Kontot har inte bekräftats för leverantören än, eller skiljer sig från kontot på leverantörskortet. Kontrollera kontot och bekräfta det för varje faktura innan du godkänner.',
     message_en: 'The account has not been confirmed for the supplier yet, or differs from the one on the supplier card. Check it and confirm it for each invoice before approving.',
   },
+  // A manual payment (Ny betalning under Betalningar): payee, counter account and paying account.
+  MANUAL_PAYMENT_PAYEE_INVALID: {
+    httpStatus: 400,
+    message_sv: 'Mottagarens konto är ogiltigt. Kontrollera bankgironumret, plusgironumret eller clearing- och kontonumret.',
+    message_en: 'The payee account is invalid. Check the bankgiro number, the plusgiro number or the clearing and account number.',
+    remediation: {
+      description:
+        'details.reason is payee_missing or payee_invalid: a bankgiro or plusgiro number must pass its check digit, a bank account needs a clearing number and an account number the Swedish bank rules accept.',
+    },
+  },
+  MANUAL_PAYMENT_COUNTER_ACCOUNT_INVALID: {
+    httpStatus: 400,
+    message_sv:
+      'Motkontot går inte att använda. Välj ett aktivt konto i klass 1 eller 2 som betalningen reglerar, till exempel ett lån eller en skuld. Bankkonton, kund- och leverantörsreskontran, moms och skattekontot går inte.',
+    message_en:
+      'The counter account cannot be used. Choose an active account in class 1 or 2 that the payment settles, such as a loan or a debt. Bank accounts, the customer and supplier ledgers, VAT and the tax account cannot be used.',
+    remediation: {
+      description:
+        'The counter account is what the payment settles in the books (a loan, a dividend owed, a debt to an employee): an active balance-sheet account (class 1 or 2) in the company\'s chart. details.reason is not_in_chart, not_balance_sheet, bank_account_ledger (a transfer between the company\'s own accounts) or owned_by_another_flow (the receivables or payables control account, a VAT account or the skattekonto and the taxes it clears, each paid through its own flow).',
+    },
+  },
+  MANUAL_PAYMENT_PAYEE_REJECTED: {
+    httpStatus: 400,
+    message_sv:
+      'Kontot har avvisats som en leverantörs konto, och betalningar till det är stoppade. Kontrollera kontot med mottagaren och godkänn det hos leverantören om det är rätt.',
+    message_en:
+      'The account was rejected as a supplier\'s account, and payments to it are held. Check the account with the payee and confirm it on the supplier if it is right.',
+    remediation: {
+      description:
+        'A person rejected this bankgiro, plusgiro or bank account for a supplier, which holds every payment to it; a manual payment cannot go around that. Confirm the account on the supplier invoice that states it first.',
+    },
+  },
+  MANUAL_PAYMENT_ATTEST_POLICY: {
+    httpStatus: 403,
+    message_sv:
+      'Företaget attesterar leverantörsfakturor innan de betalas, och en betalning utan faktura har inget som kan attesteras. Därför går den inte att göra här. Betala i internetbanken och bokför bankraden efteråt.',
+    message_en:
+      'The company attests supplier invoices before they are paid, and a payment without an invoice has nothing to attest. So it cannot be made here. Pay it in the online bank and book the bank row afterwards.',
+    remediation: {
+      description:
+        'The company keeps faktureringsmetoden with its attest policy on, so supplier payments wait for an attester. A manual payment has no invoice for an attester to see, so it is refused rather than let past the attest; the same answer comes when the policy cannot be read.',
+    },
+  },
   PAYMENT_ORDERS_PAYEE_MISMATCH: {
     httpStatus: 409,
     message_sv: 'Kontot stämmer inte med det som fakturan eller leverantörskortet anger. Förbered betalningen igen.',

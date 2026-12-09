@@ -231,6 +231,17 @@ describe('payment queue and supplier invoices', () => {
     expect(stale.flows).toEqual([expect.objectContaining({ date: TODAY, amount: 1000 })])
   })
 
+  it('leaves out an executed manual payment once its debit is linked, since the link books it', () => {
+    const manual = (overrides: Partial<PaymentOrderRow>) =>
+      order({ purpose: 'manual', supplier_invoice_id: null, status: 'executed', executed_at: '2026-10-27T10:00:00Z', ...overrides })
+    const queue = paymentOrderFlows(
+      [manual({ id: 'linked', matched_at: '2026-10-27T12:00:00Z' }), manual({ id: 'waiting', amount: 300 })],
+      WINDOW,
+      new Map(),
+    )
+    expect(queue.flows.map((f) => [f.ref?.id, f.date, f.amount])).toEqual([['waiting', TODAY, 300]])
+  })
+
   it('lets a skattekonto draft pay nothing, as Hem counts it', () => {
     const queue = paymentOrderFlows(
       [
