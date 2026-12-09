@@ -199,7 +199,7 @@ export async function holdAnnualMeeting(flow: ArsredovisningFlow, date: string, 
     await flow.doors.call('gnubok_file_arsredovisning', { fiscal_period_id, annual_report_version_id: after.version.annual_report_version_id })
   } catch (error) {
     const code = (error as { code?: string }).code
-    if (code !== 'EXTENSION_DISABLED') throw error
+    if (code !== 'EXTENSION_DISABLED' && code !== 'BOLAGSVERKET_NOT_RELEASED') throw error
     trace(`gnubok_file_arsredovisning → ${code}, nothing staged: ready to file, and Bolagsverket is never reached from here`)
     return
   }
