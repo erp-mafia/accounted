@@ -1,4 +1,5 @@
 import { useTranslations } from 'next-intl'
+import { Ink2OutsideFileNotice } from './Ink2OutsideFileNotice'
 
 /**
  * The INK2 page's "?" (UI-migration convention 7): what the declaration is
@@ -37,6 +38,7 @@ export function Ink2FilingHelp() {
         <li>{t('ink2_help_sign')}</li>
       </ol>
       <p>{t('ink2_help_complete')}</p>
+      <Ink2OutsideFileNotice />
     </div>
   )
 }

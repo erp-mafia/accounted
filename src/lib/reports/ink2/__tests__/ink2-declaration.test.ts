@@ -1496,3 +1496,19 @@ describe('generateINK2Declaration: the SRU file is refused when the form does no
     expect(generateSRUSubmission(result).blanketterSru).toContain('#UPPGIFT 7104')
   })
 })
+
+describe('generateINK2Declaration: what the books show the declaration needs outside the file', () => {
+  it('warns a company with a building about the pre-filled property underlag, without refusing the file', async () => {
+    // 100 000 kr of the bank moved to 1110 Byggnader.
+    const withBuilding = (rows: TrialBalanceRow[]) => [
+      ...rows.map((r) => (r.account_number === '1930' ? row('1930', r.account_name, 510_000) : r)),
+      row('1110', 'Byggnader', 100_000),
+    ]
+    stubTrialBalances(withBuilding(CLOSED_ROWS), withBuilding(PRE_CLOSING_ROWS))
+
+    const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
+
+    expect(result.warnings).toContainEqual(expect.stringContaining('Konto 1110 visar byggnader eller mark.'))
+    expect(result.sruBlockers).toEqual([])
+  })
+})
