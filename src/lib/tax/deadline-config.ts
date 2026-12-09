@@ -441,6 +441,23 @@ function reportingPeriodEnd(period: string): string | null {
   return isoDate(year, month, lastDayOfMonth(year, month))
 }
 
+/**
+ * The month (1-12) a juridisk person's beskattningsår ends in for the dates
+ * SFL 3 kap. 5 § groups, from the month its räkenskapsår ends in. Among them
+ * are helårsmoms (26 kap. 33 b §), the inkomstdeklaration (32 kap. 2 §) and
+ * the interest on slutlig skatt (65 kap. 5, 6, 9, 17 and 18 §§). A
+ * räkenskapsår that does not end 30 April, 30 June, 31 August or 31 December
+ * counts as the one of those four periods that ends next after it: January to
+ * April end in April, May and June in June, July and August in August,
+ * September to December in December, always in the same calendar year.
+ */
+export function groupedBeskattningsarEndMonth(endMonth: number): 4 | 6 | 8 | 12 {
+  if (endMonth <= 4) return 4
+  if (endMonth <= 6) return 6
+  if (endMonth <= 8) return 8
+  return 12
+}
+
 function getAnnualVatDeadline(
   fiscalYearEndMonth: number,
   fiscalYearEndYear: number,
@@ -466,18 +483,18 @@ function getAnnualVatDeadline(
   }
 
   const paper = settings.vat_filing_method === 'paper'
-  if (fiscalYearEndMonth <= 4) {
-    return { day: 12, month: paper ? 10 : 11, year: fiscalYearEndYear }
+  switch (groupedBeskattningsarEndMonth(fiscalYearEndMonth)) {
+    case 4:
+      return { day: 12, month: paper ? 10 : 11, year: fiscalYearEndYear }
+    case 6:
+      return paper
+        ? { day: 27, month: 11, year: fiscalYearEndYear }
+        : { day: 17, month: 0, year: fiscalYearEndYear + 1 }
+    case 8:
+      return { day: 12, month: paper ? 2 : 3, year: fiscalYearEndYear + 1 }
+    case 12:
+      return { day: paper ? 12 : 17, month: paper ? 6 : 7, year: fiscalYearEndYear + 1 }
   }
-  if (fiscalYearEndMonth <= 6) {
-    return paper
-      ? { day: 27, month: 11, year: fiscalYearEndYear }
-      : { day: 17, month: 0, year: fiscalYearEndYear + 1 }
-  }
-  if (fiscalYearEndMonth <= 8) {
-    return { day: 12, month: paper ? 2 : 3, year: fiscalYearEndYear + 1 }
-  }
-  return { day: paper ? 12 : 17, month: paper ? 6 : 7, year: fiscalYearEndYear + 1 }
 }
 
 /**
@@ -617,20 +634,22 @@ function generateAnnualVatDates(
  * rules: same return, same schedule, form-specific labels.
  */
 function ink2DigitalFilingDates(year: number, settings: CompanySettingsForDeadlines): DeadlineInstance[] {
-  // Skatteverket digital filing deadline lookup:
+  // Skatteverket digital filing deadline lookup, by the grouped beskattningsår
+  // (groupedBeskattningsarEndMonth):
   // FY end Jan-Apr  → Dec 1 same year as FY end
   // FY end May-Jun  → Jan 15 year after FY end
   // FY end Jul-Aug  → Apr 1 year after FY end
   // FY end Sep-Dec  → Aug 1 year after FY end
   const getDeadline = (fyEndMonth: number, fyEndYear: number) => {
-    if (fyEndMonth >= 1 && fyEndMonth <= 4) {
-      return { day: 1, month: 11, year: fyEndYear } // Dec 1
-    } else if (fyEndMonth >= 5 && fyEndMonth <= 6) {
-      return { day: 15, month: 0, year: fyEndYear + 1 } // Jan 15
-    } else if (fyEndMonth >= 7 && fyEndMonth <= 8) {
-      return { day: 1, month: 3, year: fyEndYear + 1 } // Apr 1
-    } else {
-      return { day: 1, month: 7, year: fyEndYear + 1 } // Aug 1
+    switch (groupedBeskattningsarEndMonth(fyEndMonth)) {
+      case 4:
+        return { day: 1, month: 11, year: fyEndYear } // Dec 1
+      case 6:
+        return { day: 15, month: 0, year: fyEndYear + 1 } // Jan 15
+      case 8:
+        return { day: 1, month: 3, year: fyEndYear + 1 } // Apr 1
+      case 12:
+        return { day: 1, month: 7, year: fyEndYear + 1 } // Aug 1
     }
   }
 
@@ -998,13 +1017,16 @@ export const TAX_DEADLINE_CONFIGS: TaxDeadlineConfig[] = [
     },
   },
 
-  // Fyllnadsinbetalning: extra preliminary tax payments that stop
-  // kostnadsränta on the coming kvarskatt (SFL 62 kap. 8 §, 65 kap.).
-  // Parts over 30 000 kr must be on skattekontot by the 12th of the second
-  // month after the beskattningsår ends (12 Feb for calendar years); the
-  // remainder by the 3rd of the fifth month (3 May). Both dates are
-  // generated since the app cannot know the kvarskatt amount; the labels
-  // say which part each date covers.
+  // Fyllnadsinbetalning: an extra payment to the skattekonto that stops
+  // kostnadsränta on the coming kvarskatt (SFL 65 kap. 4 § andra stycket,
+  // 6 and 18 §§). Parts over 30 000 kr must be on skattekontot by the 12th of
+  // the second month after the beskattningsår ends (12 Feb for calendar
+  // years); the remainder by the 3rd of the fifth month (3 May). For a
+  // juridisk person these months count from the grouped beskattningsår of
+  // SFL 3 kap. 5 § (groupedBeskattningsarEndMonth): a räkenskapsår ending in
+  // October has the calendar year's 12 February and 3 May, as Skatteverket's
+  // tables publish them. Both dates are generated since the app cannot know
+  // the kvarskatt amount; the labels say which part each date covers.
   {
     type: 'fyllnadsinbetalning',
     titleTemplate: 'Fyllnadsinbetalning {periodLabel}',
@@ -1016,14 +1038,20 @@ export const TAX_DEADLINE_CONFIGS: TaxDeadlineConfig[] = [
       const results: DeadlineInstance[] = []
       for (const { endMonth: fyEndMonth, endYear: fyEndYear } of fiscalYearsEndingIn([year - 1, year], settings)) {
         const fyLabel = getFiscalYearLabel(fyEndMonth, fyEndYear)
-        // fyEndMonth is 1-indexed; (fyEndMonth - 1 + n) is the 0-indexed
-        // month n months after FY end, counted from fyEndYear's January.
-        // 12th of the second month after FY end (amounts over 30 000 kr):
-        // February for a calendar fiscal year.
+        // The month the beskattningsår of these dates ends, in fyEndYear: the
+        // grouped one for a juridisk person; a form bound to the calendar year
+        // (enskild firma, a fysisk person) keeps its own.
+        const taxYearEndMonth = boundToCalendarYear(settings)
+          ? fyEndMonth
+          : groupedBeskattningsarEndMonth(fyEndMonth)
+        // taxYearEndMonth is 1-indexed; (taxYearEndMonth - 1 + n) is the
+        // 0-indexed month n months after it, counted from fyEndYear's January.
+        // 12th of the second month after the beskattningsår (amounts over
+        // 30 000 kr): February for a calendar fiscal year.
         const over = {
           day: 12,
-          month: (fyEndMonth + 1) % 12,
-          year: fyEndYear + Math.floor((fyEndMonth + 1) / 12),
+          month: (taxYearEndMonth + 1) % 12,
+          year: fyEndYear + Math.floor((taxYearEndMonth + 1) / 12),
         }
         if (over.year === year) {
           results.push({
@@ -1032,12 +1060,12 @@ export const TAX_DEADLINE_CONFIGS: TaxDeadlineConfig[] = [
             periodLabel: `belopp över 30 000 kr, beskattningsår ${fyLabel}`,
           })
         }
-        // 3rd of the fifth month after FY end (the remainder): May for a
-        // calendar fiscal year.
+        // 3rd of the fifth month after the beskattningsår (the remainder):
+        // May for a calendar fiscal year.
         const rest = {
           day: 3,
-          month: (fyEndMonth + 4) % 12,
-          year: fyEndYear + Math.floor((fyEndMonth + 4) / 12),
+          month: (taxYearEndMonth + 4) % 12,
+          year: fyEndYear + Math.floor((taxYearEndMonth + 4) / 12),
         }
         if (rest.year === year) {
           results.push({
