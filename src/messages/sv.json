@@ -13162,6 +13162,7 @@
     "rot_rut_other_type_hint": "{count, plural, one {1 faktura har} other {# fakturor har}} {type}-avdrag och visas när du byter till {type} ovan.",
     "rot_rut_blocked_below_hint": "{count, plural, one {1 faktura kan} other {# fakturor kan}} inte tas med ännu: se orsakerna under \"Kan inte tas med\" nedan.",
     "rot_rut_paid_at": "Betald {date}",
+    "rot_rut_arende_amounts": "Arbete {work} · material {material} · övrig kostnad {other}",
     "rot_rut_max_cases_help": "Skatteverket tillåter högst {count} ärenden i samma fil. Skapa flera filer om fler fakturor ska begäras.",
     "rot_rut_generate_file": "Skapa och hämta fil",
     "rot_rut_generating_file": "Skapar fil…",

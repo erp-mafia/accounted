@@ -44,9 +44,11 @@ import {
  *   - NamnPaBegaran is 1-16 characters.
  *   - Element order inside an ärende is fixed: base fields, then (rot only)
  *     property fields, then UtfortArbete.
- *   - Ovrigkostnad is mandatory as soon as UtfortArbete reports hours or
- *     material. Accounted doesn't itemize övrig kostnad (travel/machines):
- *     materials live on non-deduction rows: so 0 is emitted.
+ *   - Ovrigkostnad (per ärende) is mandatory as soon as UtfortArbete reports
+ *     hours or material, and Materialkostnad (per service with hours) is
+ *     always present. Both come from the invoice's priced rows without avdrag
+ *     (husChargesBesideWork): a row picked from a goods article is material,
+ *     every other one is övrig kostnad.
  *
  * Everything in this module is pure and deterministic: the caller passes the
  * invoices and `today`; blockers are named per invoice, never guessed.
@@ -139,6 +141,10 @@ export interface RotRutArende {
   pris_for_arbete: number
   betalt_belopp: number
   begart_belopp: number
+  /** Materialkostnad as the file states it, whole kronor incl. moms. */
+  material_kostnad: number
+  /** Ovrigkostnad, whole kronor incl. moms. */
+  ovrig_kostnad: number
 }
 
 export interface BuildRotRutFileResult {
@@ -163,13 +169,72 @@ interface EvaluatedArende {
   kopare: string
   fakturaNr: string | null
   property: ClaimProperty | null
-  /** element name → { hours, schablon } aggregated over lines. */
-  work: Array<{ element: string; schablon: boolean; hours: number }>
+  /** One entry per service in XSD order: hours summed over its lines, and the
+   *  material stated under it (whole kronor incl. moms; 0 for a schablontjänst). */
+  work: Array<{ code: string; element: string; schablon: boolean; hours: number; material: number }>
 }
 
 /** A priced line flagged with `type`: text rows never carry a claim. */
 export function isDeductionLine(item: InvoiceItem, type: DeductionType): boolean {
   return item.deduction_type === type && item.line_type !== 'text'
+}
+
+/**
+ * An invoice row as the HUS file reads it: the row, and the type of the
+ * article it was picked from when the caller embeds it
+ * (`items:invoice_items(*, article:articles(type))`). A free row, or an
+ * article deleted since, has none.
+ */
+export type HusFileItem = InvoiceItem & { article?: { type?: string | null } | null }
+
+/**
+ * What the buyer was charged beside the work, in SEK incl. moms with the öre
+ * kept. A begäran states the debiterad ersättning for the work, for material
+ * and for anything else (lag 2009:194, 9 § 3): every priced row without
+ * avdrag is one of the last two. A row picked from a goods article (vara) is
+ * material; every other one (travel, machines, a service article, a free
+ * row) is övrig kostnad.
+ *
+ * Material is stated per service with hours (Materialkostnad sits in each
+ * such service of UtfortArbete), so a material row belongs to the service
+ * of the nearest work row above it, or of the first one when none is above:
+ * the order Skatteverket's own manual example uses (window work, the
+ * windows, painting, the paint), keyed by work_type. A schablontjänst states
+ * no material, so its rows are passed over: material on an invoice with only
+ * schablontjänster is not stated. Both amounts are incl. moms, as the
+ * e-tjänst manual states them ("Materialkostnad: 36 000 + moms = 45 000 kr",
+ * "Övriga kostnader ... 100 kr + moms = 125 kr") and as PrisForArbete is.
+ */
+export function husChargesBesideWork(
+  items: HusFileItem[],
+  toSek: (amount: number) => number,
+): { materialByWorkType: Map<string, number>; ovrig: number } {
+  const priced = items
+    .map((item, index) => ({ item, index }))
+    .filter(({ item }) => item.line_type !== 'text')
+    .sort((a, b) => (a.item.sort_order ?? 0) - (b.item.sort_order ?? 0) || a.index - b.index)
+    .map(({ item }) => item)
+  const statesMaterial = (item: InvoiceItem): boolean =>
+    Boolean(item.deduction_type) && !SCHABLON_WORK_TYPES.includes(item.work_type ?? '')
+  const firstWorkType = priced.find(statesMaterial)?.work_type ?? ''
+
+  const materialByWorkType = new Map<string, number>()
+  let ovrig = 0
+  let workTypeAbove: string | null = null
+  for (const item of priced) {
+    if (item.deduction_type) {
+      if (statesMaterial(item)) workTypeAbove = item.work_type ?? ''
+      continue
+    }
+    const amount = toSek(item.line_total ?? 0) + toSek(item.vat_amount ?? 0)
+    if (item.article?.type === 'vara') {
+      const workType = workTypeAbove ?? firstWorkType
+      materialByWorkType.set(workType, roundOre((materialByWorkType.get(workType) ?? 0) + amount))
+    } else {
+      ovrig = roundOre(ovrig + amount)
+    }
+  }
+  return { materialByWorkType, ovrig }
 }
 
 /**
@@ -458,7 +523,7 @@ export function evaluateInvoiceForFile(
     if (!def.schablon && (hours < 1 || hours > 999)) {
       return block('HOURS_OUT_OF_RANGE', `Antal timmar för ${def.element} måste vara 1-999 (är ${hours}).`)
     }
-    work.push({ element: def.element, schablon: def.schablon === true, hours })
+    work.push({ code: def.code, element: def.element, schablon: def.schablon === true, hours, material: 0 })
   }
 
   // Property info (rot only): fastighetsbeteckning OR lägenhetsnummer + BRF
@@ -523,6 +588,18 @@ export function evaluateInvoiceForFile(
   // credit with öre (a foreign invoice) would state a krona never paid.
   // Begärt + betalt never exceeds PrisForArbete, as the e-tjänst requires.
   const betaltBelopp = truncateToWholeKronor(price - credited)
+  // Material and övrig kostnad, each a whole-krona amount with the öre
+  // dropped (5 §) and never below 0, the schema's floor (a discount row
+  // cannot take a sum under it). A schablontjänst states no material
+  // ("När det gäller rutarbeten där arbetskostnaden beräknas enligt schablon
+  // ska inte materialkostnad och antal timmar anges", Skatteverket) and its
+  // schema element has no field for it: husChargesBesideWork never gives it any.
+  const charges = husChargesBesideWork(items as HusFileItem[], toSek)
+  for (const w of work) {
+    if (!w.schablon) w.material = Math.max(0, truncateToWholeKronor(charges.materialByWorkType.get(w.code) ?? 0))
+  }
+  const materialKostnad = work.reduce((sum, w) => sum + w.material, 0)
+  const ovrigKostnad = Math.max(0, truncateToWholeKronor(charges.ovrig))
   if (prisForArbete < 2) {
     return block('PRICE_BELOW_MINIMUM', 'Arbetskostnaden måste vara minst 2 kr (Skatteverkets filformat).')
   }
@@ -563,6 +640,8 @@ export function evaluateInvoiceForFile(
         pris_for_arbete: prisForArbete,
         betalt_belopp: betaltBelopp,
         begart_belopp: begartBelopp,
+        material_kostnad: materialKostnad,
+        ovrig_kostnad: ovrigKostnad,
       },
       kopare,
       fakturaNr: fileFakturaNr(invoice.invoice_number),
@@ -664,9 +743,9 @@ export function buildRotRutFile(params: {
     if (ev.fakturaNr) {
       lines.push(`\t\t\t<ns2:FakturaNr>${escapeXml(ev.fakturaNr)}</ns2:FakturaNr>`)
     }
-    // Mandatory when UtfortArbete reports hours; Accounted books övriga
-    // kostnader (resor, maskiner) outside the deduction rows → always 0.
-    lines.push('\t\t\t<ns2:Ovrigkostnad>0</ns2:Ovrigkostnad>')
+    // Mandatory when UtfortArbete reports hours; stated for every ärende,
+    // as Skatteverket's own examples do (husChargesBesideWork).
+    lines.push(`\t\t\t<ns2:Ovrigkostnad>${ev.arende.ovrig_kostnad}</ns2:Ovrigkostnad>`)
     if (ev.property?.fastighet) {
       lines.push(`\t\t\t<ns2:Fastighetsbeteckning>${escapeXml(ev.property.fastighet)}</ns2:Fastighetsbeteckning>`)
     }
@@ -684,9 +763,8 @@ export function buildRotRutFile(params: {
         } else {
           lines.push(`\t\t\t\t<ns2:${w.element}>`)
           lines.push(`\t\t\t\t\t<ns2:AntalTimmar>${w.hours}</ns2:AntalTimmar>`)
-          // Materials are invoiced on non-deduction rows in Accounted's
-          // fakturamodell: the file reports 0 (XSD requires the element).
-          lines.push('\t\t\t\t\t<ns2:Materialkostnad>0</ns2:Materialkostnad>')
+          // Required in every service with hours (TimmarMaterialTYPE).
+          lines.push(`\t\t\t\t\t<ns2:Materialkostnad>${w.material}</ns2:Materialkostnad>`)
           lines.push(`\t\t\t\t</ns2:${w.element}>`)
         }
       }

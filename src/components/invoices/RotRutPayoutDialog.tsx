@@ -53,6 +53,8 @@ interface Candidate {
   betalnings_datum: string
   pris_for_arbete?: number
   begart_belopp: number
+  /** ROT/RUT only: what the file states beside the work, whole kronor incl. moms. */
+  material_kostnad?: number
   /** Grön teknik only: one entry per installation type (one ärende each). */
   installations?: Array<{
     work_type: string
@@ -542,6 +544,15 @@ export default function RotRutPayoutDialog({
                             {t('rot_rut_paid_at', { date: formatDate(candidate.betalnings_datum) })}
                             {' · ****'}{candidate.personnummer_last4}
                           </span>
+                          {!isGronTeknik && candidate.pris_for_arbete !== undefined && (
+                            <span className="block text-xs tabular-nums text-muted-foreground">
+                              {t('rot_rut_arende_amounts', {
+                                work: formatCurrency(candidate.pris_for_arbete, 'SEK'),
+                                material: formatCurrency(candidate.material_kostnad ?? 0, 'SEK'),
+                                other: formatCurrency(candidate.ovrig_kostnad ?? 0, 'SEK'),
+                              })}
+                            </span>
+                          )}
                         </span>
                         <span className="shrink-0 text-sm tabular-nums">
                           {formatCurrency(Number(candidate.begart_belopp))}

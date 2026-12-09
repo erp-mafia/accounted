@@ -35,6 +35,9 @@ export interface RotRutCandidateSummary {
   betalnings_datum: string
   pris_for_arbete: number
   begart_belopp: number
+  /** Materialkostnad and Ovrigkostnad as the file states them, whole kronor incl. moms. */
+  material_kostnad: number
+  ovrig_kostnad: number
 }
 
 /**
@@ -136,7 +139,7 @@ async function fetchDeductionCandidates(
       ({ from, to }) =>
         supabase
           .from('invoices')
-          .select('*, items:invoice_items(*), customer:customers(id, name)')
+          .select('*, items:invoice_items(*, article:articles(type)), customer:customers(id, name)')
           .eq('company_id', companyId)
           .eq('document_type', 'invoice')
           .in('status', CANDIDATE_STATUSES)
@@ -152,7 +155,7 @@ async function fetchDeductionCandidates(
         supabase
           .from('invoices')
           .select(
-            '*, items:invoice_items(*), customer:customers(id, name), deduction_lines:invoice_items!inner(deduction_type)',
+            '*, items:invoice_items(*, article:articles(type)), customer:customers(id, name), deduction_lines:invoice_items!inner(deduction_type)',
           )
           .eq('company_id', companyId)
           .eq('document_type', 'invoice')
@@ -320,6 +323,8 @@ export async function listRotRutCandidates(
         betalnings_datum: result.value.arende.betalnings_datum,
         pris_for_arbete: result.value.arende.pris_for_arbete,
         begart_belopp: result.value.arende.begart_belopp,
+        material_kostnad: result.value.arende.material_kostnad,
+        ovrig_kostnad: result.value.arende.ovrig_kostnad,
       })
     } else {
       blocked.push(blockedSummary(invoice, result.blocker))
@@ -461,7 +466,7 @@ export async function createRotRutPayoutRequest(
 
   const { data: invoices, error: invoicesError } = await supabase
     .from('invoices')
-    .select('*, items:invoice_items(*)')
+    .select('*, items:invoice_items(*, article:articles(type))')
     .eq('company_id', companyId)
     .eq('document_type', 'invoice')
     .in('id', params.invoiceIds)
