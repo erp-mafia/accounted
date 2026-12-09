@@ -670,6 +670,11 @@ async function completedPeriodRow(
  * has no row for the period. A manual 'submitted' mark is upgraded, since
  * the kvittens is the stronger fact; its stored reference is kept.
  *
+ * `reference` is Skatteverket's kvittensnummer and `filedAt` the instant it
+ * recorded the filing, when the caller read them: the reference is written
+ * where the row has none, and a row completed here is completed at the
+ * filing time rather than when it was observed.
+ *
  * Without the insert, a period filed through the connection but missing from
  * the deadline calendar left no record at all, and the momsdeklaration page
  * kept opening the filed period (PostHog ticket 47).
@@ -678,7 +683,7 @@ export async function recordVatFilingConfirmed(
   supabase: SupabaseClient,
   companyId: string,
   input: VatFilingPeriodInput,
-  opts: { now?: Date; userId?: string | null } = {},
+  opts: RecordVatFilingConfirmedOptions = {},
 ): Promise<{ record: VatFilingRecord; created: boolean; changed: boolean }> {
   try {
     return await recordVatFilingConfirmedOnce(supabase, companyId, input, opts)
@@ -688,22 +693,35 @@ export async function recordVatFilingConfirmed(
   }
 }
 
+export interface RecordVatFilingConfirmedOptions {
+  now?: Date
+  userId?: string | null
+  /** Skatteverket's kvittensnummer for the filing, when read. */
+  reference?: string | null
+  /** When Skatteverket recorded the filing, an ISO 8601 instant, when read. */
+  filedAt?: string | null
+}
+
 async function recordVatFilingConfirmedOnce(
   supabase: SupabaseClient,
   companyId: string,
   input: VatFilingPeriodInput,
-  opts: { now?: Date; userId?: string | null },
+  opts: RecordVatFilingConfirmedOptions,
 ): Promise<{ record: VatFilingRecord; created: boolean; changed: boolean }> {
   const nowIso = (opts.now ?? new Date()).toISOString()
+  const filedAt = opts.filedAt && !Number.isNaN(Date.parse(opts.filedAt)) ? new Date(opts.filedAt).toISOString() : null
+  const reference = opts.reference?.trim() || null
   const settings = await loadFilingSettings(supabase, companyId)
   const existing = await findPeriodRow(supabase, companyId, input, settings)
 
   if (existing) {
     const confirmed = confirmedRecord(existing, settings)
     if (confirmed) return { record: confirmed, created: false, changed: false }
-    // Upgrading a manual 'submitted' mark keeps the user's filed-on date: the
-    // kvittens confirms that filing, it does not move when it happened.
-    const completedAt = existing.is_completed && existing.completed_at ? existing.completed_at : nowIso
+    // Upgrading a manual 'submitted' mark keeps the user's filed-on date and
+    // reference: the kvittens confirms that filing, it does not move when it
+    // happened. An open row is completed when Skatteverket recorded it.
+    const completedAt = existing.is_completed && existing.completed_at ? existing.completed_at : (filedAt ?? nowIso)
+    const addReference = reference !== null && parseVatFilingReference(existing.notes) === null
     const { data, error } = await supabase
       .from('deadlines')
       .update({
@@ -711,6 +729,7 @@ async function recordVatFilingConfirmedOnce(
         completed_at: completedAt,
         status: 'confirmed',
         status_changed_at: nowIso,
+        ...(addReference ? { notes: withVatFilingReference(existing.notes, reference) } : {}),
       })
       .eq('id', existing.id)
       .eq('company_id', companyId)
@@ -724,8 +743,8 @@ async function recordVatFilingConfirmedOnce(
 
   const created = await insertCompletedPeriodRow(supabase, companyId, input, settings, {
     status: 'confirmed',
-    completedAt: nowIso,
-    notes: null,
+    completedAt: filedAt ?? nowIso,
+    notes: withVatFilingReference(null, reference),
     userId: opts.userId ?? null,
   })
   const record = toRecord(created, settings)

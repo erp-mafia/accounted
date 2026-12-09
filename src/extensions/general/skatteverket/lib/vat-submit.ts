@@ -25,8 +25,10 @@
  * what Skatteverket answered as a sentence, `skv` the same answer in fields.
  *
  * Audit: the transport writes one row per call under the labels
- * 'declaration/validate', 'declaration/draft' and 'declaration/lock'. The
- * reset guards read 'declaration/lock' with outcome 'ok'; never relabel it.
+ * 'declaration/validate', 'declaration/draft' and 'declaration/lock', and
+ * 'inlamnat' for the read of the filings on file after the lock
+ * (vat-lock-state.ts). The reset guards read 'declaration/lock' with outcome
+ * 'ok'; never relabel it.
  * Nothing here is labelled 'declaration/submit': filing is the user's BankID
  * signature at Skatteverket after the lock, not a call we make.
  */
@@ -44,6 +46,7 @@ import type { VatPeriodType } from '@/types'
 import { skvRequest } from './api-client'
 import { buildMomsuppgift, type VatDeclarationPrep } from './declaration-prep'
 import { readVatRefusal, type VatRefusalDetails } from './vat-refusal'
+import { lockedSubmissionState } from './vat-lock-state'
 import type { SkatteverketKontroll, SkatteverketKontrollResultat, SkatteverketUtkastResponse } from '../types'
 
 export interface VatSubmitChainParams {
@@ -216,6 +219,7 @@ export async function submitVatDeclarationChain(
       kontrollresultat: utkastData.kontrollResultat ?? null, draftSaved: true,
     }
   }
+  const lockedAt = new Date()
   const lasData = (await las.json()) as SkatteverketUtkastResponse
   if (!lasData.signeringsLank) {
     return {
@@ -225,14 +229,15 @@ export async function submitVatDeclarationChain(
     }
   }
 
-  // Persist locked state so the UI/poller can resume (mirrors /declaration/lock).
+  // Persist locked state so the UI/poller can resume, through the same writer
+  // as /declaration/lock: with the lock's time and the filings Skatteverket
+  // already had, so an earlier filing is never taken for this one's signature.
   await ctx.settings.set(
     `submission_${redovisningsperiod}`,
-    JSON.stringify({
-      status: 'draft_locked', redovisare, redovisningsperiod,
+    await lockedSubmissionState(ctx, {
+      redovisare, redovisningsperiod, signeringsLank: lasData.signeringsLank,
       periodType: params.periodType, year: params.year, period: params.period,
-      signeringsLank: lasData.signeringsLank, updatedAt: new Date().toISOString(),
-    }),
+    }, lockedAt),
   )
 
   return {

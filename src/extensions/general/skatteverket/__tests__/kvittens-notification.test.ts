@@ -208,3 +208,46 @@ describe('sendKvittensNotification', () => {
     expect(ops.some((o) => o.op === 'insert')).toBe(false)
   })
 })
+
+describe('the kvittens mail', () => {
+  const vatInput = {
+    ...baseInput,
+    kind: 'vat' as const,
+    period: 'juni 2026',
+    redovisningsperiod: '202606',
+    kvittensnummer: 'cedbf89f-a5ef-4cee-821f-a4cffcf6cc6c',
+    filedAt: '2026-07-02T12:30:00.000Z',
+    referenceId: 'vat_company-1_202606_cedbf89f-a5ef-4cee-821f-a4cffcf6cc6c',
+  }
+
+  it("names the period and Skatteverket's kvittensnummer and filing time", async () => {
+    const { supabase } = makeSupabase()
+
+    await sendKvittensNotification(supabase, vatInput)
+
+    const mail = mockSendEmail.mock.calls[0][0] as { subject: string; text: string; html: string }
+    expect(mail.subject).toBe('Momsdeklarationen för juni 2026 är inlämnad')
+    expect(mail.text).toBe(
+      [
+        'Din momsdeklaration för juni 2026 (redovisningsperiod 202606) har signerats och lämnats in hos Skatteverket.',
+        '',
+        'Kvittensnummer: cedbf89f-a5ef-4cee-821f-a4cffcf6cc6c',
+        'Inlämnad: 2 juli 2026 kl. 14:30',
+        '',
+        'Ingen åtgärd behövs. Kvittensen finns sparad i Accounted.',
+      ].join('\n'),
+    )
+    expect(mail.html).toContain('Kvittensnummer: <strong>cedbf89f-a5ef-4cee-821f-a4cffcf6cc6c</strong>')
+  })
+
+  it('leaves the kvittensnummer out when the answer carried none, never putting the period in its place', async () => {
+    const { supabase } = makeSupabase()
+
+    await sendKvittensNotification(supabase, { ...vatInput, kvittensnummer: null, filedAt: null })
+
+    const mail = mockSendEmail.mock.calls[0][0] as { text: string; html: string }
+    expect(mail.text).not.toContain('Kvittensnummer')
+    expect(mail.html).not.toContain('Kvittensnummer')
+    expect(mail.text).not.toContain('Inlämnad:')
+  })
+})

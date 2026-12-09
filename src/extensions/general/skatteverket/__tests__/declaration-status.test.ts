@@ -70,6 +70,7 @@ import { SkatteverketAuthError, asSkvUnavailable } from '../lib/api-client'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import { NO_ANSWER } from './skv-no-answer-fixture'
+import { RAML_INLAMNAT_GET, inlamnadUppgift } from '@/tests/fixtures/skatteverket-momsdeklaration'
 
 const supabase = {} as SupabaseClient
 const USER_AUTH = { mode: 'user', supabase, userId: 'user-2', companyId: 'company-1' }
@@ -251,7 +252,7 @@ describe('fetchVatDeclarationStatus', () => {
     it('keeps a beslut for its period, with the service role, and never the declaration as filed', async () => {
       const beslut = { beslutadTidpunkt: '2026-05-02T10:00:00Z', momsuppgift: { summaMoms: -400 } }
       mockSkvRequestWithAuth
-        .mockResolvedValueOnce(skvJson(200, { kvittensnummer: 'K-1' }))
+        .mockResolvedValueOnce(skvJson(200, RAML_INLAMNAT_GET))
         .mockResolvedValueOnce(skvJson(200, beslut))
 
       const result = await fetchVatDeclarationStatus(supabase, 'user-1', 'company-1', {
@@ -377,19 +378,23 @@ describe('fetchVatDeclarationStatus', () => {
       })
 
     it('a submitted declaration confirms the period at once, not on the next cron run', async () => {
-      mockSettingsGet.mockResolvedValue(locked())
-      mockSkvRequestWithAuth.mockResolvedValueOnce(
-        skvJson(200, { kvittensnummer: 'K-1', tidpunkt: '2026-11-02T11:55:43' }),
-      )
+      mockSettingsGet.mockResolvedValue(locked({ lockedAt: '2026-11-02T09:00:00.000Z', kvittenserAtLock: [] }))
+      const filed = [inlamnadUppgift('K-1', '2026-11-02T11:55:43', '202610')]
+      mockSkvRequestWithAuth.mockResolvedValueOnce(skvJson(200, filed))
       const result = await fetchVatDeclarationStatus(supabase, 'user-1', 'company-1', {
         periodType: 'monthly', year: 2026, period: 10, state: 'submitted',
       })
-      expect(result).toMatchObject({ ok: true, submitted: { kvittensnummer: 'K-1' } })
+      expect(result).toMatchObject({ ok: true, submitted: filed })
       expect(mockSettingsGet).toHaveBeenCalledWith('submission_202610')
       expect(mockRecordVatFilingConfirmed).toHaveBeenCalledTimes(1)
-      expect(mockRecordVatFilingConfirmed).toHaveBeenCalledWith(supabase, 'company-1', {
-        periodType: 'monthly', year: 2026, period: 10,
-      })
+      // With Skatteverket's kvittensnummer and filing time (Swedish time
+      // without a zone in the RAML example's format).
+      expect(mockRecordVatFilingConfirmed).toHaveBeenCalledWith(
+        supabase,
+        'company-1',
+        { periodType: 'monthly', year: 2026, period: 10 },
+        { reference: 'K-1', filedAt: '2026-11-02T10:55:43.000Z' },
+      )
     })
 
     // A locked ändringsdeklaration over a period already on file: the period
@@ -398,14 +403,19 @@ describe('fetchVatDeclarationStatus', () => {
     // link stays on the Moms page; flipping it to 'signed' and the kvittens
     // email stay with the cron.
     it('never writes the stored state: a locked correction keeps its signing link', async () => {
-      mockSettingsGet.mockResolvedValue(locked())
+      mockSettingsGet.mockResolvedValue(locked({ lockedAt: '2026-11-20T09:00:00.000Z', kvittenserAtLock: ['K-original'] }))
       mockSkvRequestWithAuth
-        .mockResolvedValueOnce(skvJson(200, { kvittensnummer: 'K-original' }))
+        .mockResolvedValueOnce(skvJson(200, [inlamnadUppgift('K-original', '2026-11-12T08:00:00Z', '202610')]))
         .mockResolvedValueOnce(skvJson(200, { beslut: 'FASTSTALLT' }))
       await fetchVatDeclarationStatus(supabase, 'user-1', 'company-1', {
         periodType: 'monthly', year: 2026, period: 10,
       })
+      // The period is filed by the filing the correction corrects.
       expect(mockRecordVatFilingConfirmed).toHaveBeenCalledTimes(1)
+      expect(mockRecordVatFilingConfirmed.mock.calls[0][3]).toEqual({
+        reference: 'K-original',
+        filedAt: '2026-11-12T08:00:00.000Z',
+      })
       expect(mockSettingsSet).not.toHaveBeenCalled()
     })
 
@@ -422,14 +432,17 @@ describe('fetchVatDeclarationStatus', () => {
       mockSettingsGet.mockResolvedValue(
         locked({ redovisningsperiod: '202603', periodType: 'monthly', period: 3 }),
       )
-      mockSkvRequestWithAuth.mockResolvedValueOnce(skvJson(200, { skatt: 1 }))
+      mockSkvRequestWithAuth.mockResolvedValueOnce(skvJson(200, [inlamnadUppgift('K-3', '2026-04-10T08:00:00Z', '202603')]))
       await fetchVatDeclarationStatus(supabase, 'user-1', 'company-1', {
         periodType: 'quarterly', year: 2026, period: 1, state: 'submitted',
       })
       expect(mockSettingsGet).toHaveBeenCalledWith('submission_202603')
-      expect(mockRecordVatFilingConfirmed).toHaveBeenCalledWith(supabase, 'company-1', {
-        periodType: 'monthly', year: 2026, period: 3,
-      })
+      expect(mockRecordVatFilingConfirmed).toHaveBeenCalledWith(
+        supabase,
+        'company-1',
+        { periodType: 'monthly', year: 2026, period: 3 },
+        { reference: 'K-3', filedAt: '2026-04-10T08:00:00.000Z' },
+      )
     })
 
     it('yearly is recorded as period 1, as the cron does', async () => {
@@ -437,13 +450,16 @@ describe('fetchVatDeclarationStatus', () => {
       mockSettingsGet.mockResolvedValue(
         locked({ redovisningsperiod: '202606', periodType: 'yearly', period: 6 }),
       )
-      mockSkvRequestWithAuth.mockResolvedValueOnce(skvJson(200, { skatt: 1 }))
+      mockSkvRequestWithAuth.mockResolvedValueOnce(skvJson(200, [inlamnadUppgift('K-6', '2026-08-20T08:00:00Z', '202606')]))
       await fetchVatDeclarationStatus(supabase, 'user-1', 'company-1', {
         periodType: 'yearly', year: 2026, period: 1, state: 'submitted',
       })
-      expect(mockRecordVatFilingConfirmed).toHaveBeenCalledWith(supabase, 'company-1', {
-        periodType: 'yearly', year: 2026, period: 1,
-      })
+      expect(mockRecordVatFilingConfirmed).toHaveBeenCalledWith(
+        supabase,
+        'company-1',
+        { periodType: 'yearly', year: 2026, period: 1 },
+        { reference: 'K-6', filedAt: '2026-08-20T08:00:00.000Z' },
+      )
     })
 
     it.each([
@@ -453,7 +469,7 @@ describe('fetchVatDeclarationStatus', () => {
       ['a locked state from the older routes, without picker params', JSON.stringify({ status: 'draft_locked' })],
     ])('%s records nothing', async (_label, stored) => {
       mockSettingsGet.mockResolvedValue(stored)
-      mockSkvRequestWithAuth.mockResolvedValueOnce(skvJson(200, { skatt: 1 }))
+      mockSkvRequestWithAuth.mockResolvedValueOnce(skvJson(200, RAML_INLAMNAT_GET))
       await fetchVatDeclarationStatus(supabase, 'user-1', 'company-1', {
         periodType: 'monthly', year: 2026, period: 10, state: 'submitted',
       })

@@ -11,7 +11,8 @@ import { recordGrantRefusal } from '@/extensions/general/skatteverket/lib/grant-
 import { recordVatFilingConfirmed } from '@/lib/vat/filing-record-store'
 import { hasCapability } from '@/lib/entitlements/has-capability'
 import { CAPABILITY } from '@/lib/entitlements/keys'
-import type { SkatteverketInlamnatResponse } from '@/extensions/general/skatteverket/types'
+import { readVatFilings, vatFilingAfterLock, vatLockOf } from '@/lib/skatteverket/inlamnat'
+import { formatPeriodLabel } from '@/lib/reports/period-dates'
 import type { VatPeriodType } from '@/types'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
@@ -36,9 +37,15 @@ const log = createLogger('vat-kvittenser-cron')
  * Skatteverket. If they sign and never come back to the panel, nothing on
  * our side records that the declaration was filed: the submission state
  * stays "awaiting signature", the moms deadline stays open, and the user
- * gets no confirmation. This cron polls /inlamnat for those periods and on
- * a hit flips the stored state to 'signed', completes the period's moms
- * deadline, and emails the filing confirmation.
+ * gets no confirmation. This cron polls /inlamnat for those periods and,
+ * when Skatteverket has a filing made after the lock, flips the stored state
+ * to 'signed' with its kvittensnummer and filing time, records the filing on
+ * the period's moms deadline, and emails the confirmation.
+ *
+ * Only a filing after the lock counts (vatFilingAfterLock,
+ * lib/skatteverket/inlamnat.ts): /inlamnat lists every filing of the period,
+ * so a correction locked over a filed period meets the earlier filing on
+ * every read until someone signs it, and was taken for signed by it.
  *
  * Per-row errors are logged and skipped: one expired token must not block
  * other companies' reconciliation.
@@ -225,11 +232,20 @@ export const GET = withCronContext('cron.skatteverket_vat_kvittenser', async () 
         continue
       }
 
-      const inlamnat = (await response.json()) as SkatteverketInlamnatResponse
+      // Every filing of the period; only one made after the lock is this
+      // declaration's signature. Anything earlier (the filing a correction
+      // corrects) leaves the declaration waiting for its signature.
+      const lock = vatLockOf(state)
+      const filed = lock ? vatFilingAfterLock(readVatFilings(await response.json()), lock) : null
+      if (!filed) {
+        results.push({ companyId, period, status: 'still_pending' })
+        continue
+      }
 
       // Flip the stored state so the panel shows "inlämnad" instead of a
-      // stale "awaiting signature" view. Keep the row (unlike AGI, the VAT
-      // panel reads it for kvittens display on revisit).
+      // stale "awaiting signature" view, with Skatteverket's kvittensnummer
+      // and filing time. Keep the row (unlike AGI, the VAT panel reads it for
+      // kvittens display on revisit).
       //
       // Compare-and-set on the row as this run read it (updated_at moves on
       // every write): the state written here is that snapshot with the status
@@ -243,8 +259,8 @@ export const GET = withCronContext('cron.skatteverket_vat_kvittenser', async () 
           value: JSON.stringify({
             ...state,
             status: 'signed',
-            kvittensnummer: inlamnat.kvittensnummer ?? null,
-            tidpunkt: inlamnat.tidpunkt ?? null,
+            kvittensnummer: filed.kvittensnummer,
+            filedAt: filed.filedAt,
             updatedAt: new Date().toISOString(),
           }),
         })
@@ -300,13 +316,18 @@ export const GET = withCronContext('cron.skatteverket_vat_kvittenser', async () 
         // period (it predates the generator's window): a bare update would
         // leave no filing record and the VAT page would reopen the period.
         try {
-          await recordVatFilingConfirmed(supabase, companyId, {
-            periodType: state.periodType,
-            year: Number(state.year),
-            // A yearly period is always 1 in the key; the stored state's
-            // period was never read for it, so it is not trusted now either.
-            period: state.periodType === 'yearly' ? 1 : Number(state.period),
-          })
+          await recordVatFilingConfirmed(
+            supabase,
+            companyId,
+            {
+              periodType: state.periodType,
+              year: Number(state.year),
+              // A yearly period is always 1 in the key; the stored state's
+              // period was never read for it, so it is not trusted now either.
+              period: state.periodType === 'yearly' ? 1 : Number(state.period),
+            },
+            { reference: filed.kvittensnummer, filedAt: filed.filedAt },
+          )
         } catch (recordError) {
           log.error('Failed to record filing on the moms deadline', {
             companyId,
@@ -321,9 +342,15 @@ export const GET = withCronContext('cron.skatteverket_vat_kvittenser', async () 
           companyId,
           userId: resolved.tokenUserId,
           kind: 'vat',
-          period,
-          kvittensnummer: inlamnat.kvittensnummer ?? period,
-          referenceId: `vat_${companyId}_${period}`,
+          period: readablePeriod(state) ?? period,
+          redovisningsperiod: period,
+          kvittensnummer: filed.kvittensnummer,
+          filedAt: filed.filedAt,
+          // One mail per filing: a signed correction is a filing of its own,
+          // and the period's earlier mail must not swallow it.
+          referenceId: filed.kvittensnummer
+            ? `vat_${companyId}_${period}_${filed.kvittensnummer}`
+            : `vat_${companyId}_${period}`,
         })
       }
 
@@ -443,3 +470,16 @@ export const GET = withCronContext('cron.skatteverket_vat_kvittenser', async () 
     results,
   })
 })
+
+/**
+ * The period as the mail names it ("juni 2026", "kvartal 2 2026", "helår
+ * 2026"), from the picker params the lock stored; null for a state stored
+ * without them, which is named by its redovisningsperiod.
+ */
+function readablePeriod(state: { periodType?: VatPeriodType; year?: number; period?: number }): string | null {
+  const { periodType, year, period } = state
+  if (periodType !== 'monthly' && periodType !== 'quarterly' && periodType !== 'yearly') return null
+  if (!Number.isInteger(year) || !Number.isInteger(period)) return null
+  const label = formatPeriodLabel(periodType, Number(year), Number(period))
+  return label.charAt(0).toLowerCase() + label.slice(1)
+}

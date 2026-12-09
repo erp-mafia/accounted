@@ -1151,6 +1151,93 @@ describe('recordVatFilingConfirmed', () => {
     expect(result.record).toMatchObject({ source: 'skatteverket', filed_on: '2026-09-03' })
   })
 
+  // MOMS-03: the cron read neither the kvittensnummer nor the filing time, so
+  // a confirmed filing said "Inlämnad" on the day it was observed, with no
+  // reference, while the mail said the kvittens was kept in Accounted.
+  it("keeps Skatteverket's kvittensnummer and filing time on a row it creates", async () => {
+    const FILED_AT = '2026-09-07T14:02:11.000Z'
+    const { supabase, captured } = createStoreSupabase([
+      CALENDAR_AB,
+      { data: null },
+      {
+        data: {
+          id: 'd-new',
+          tax_deadline_type: 'moms_quarterly',
+          tax_period: '2026-Q2',
+          is_completed: true,
+          completed_at: FILED_AT,
+          status: 'confirmed',
+          notes: 'Skatteverkets referens: cedbf89f-a5ef-4cee-821f-a4cffcf6cc6c',
+          due_date: '2026-08-17',
+        },
+      },
+    ])
+    const result = await recordVatFilingConfirmed(
+      supabase,
+      COMPANY,
+      { periodType: 'quarterly', year: 2026, period: 2 },
+      { now: NOW, reference: 'cedbf89f-a5ef-4cee-821f-a4cffcf6cc6c', filedAt: '2026-09-07T14:02:11Z' },
+    )
+    expect(captured[2].insert).toMatchObject({
+      completed_at: FILED_AT,
+      notes: 'Skatteverkets referens: cedbf89f-a5ef-4cee-821f-a4cffcf6cc6c',
+      status: 'confirmed',
+    })
+    expect(result.record).toMatchObject({
+      filed_on: '2026-09-07',
+      reference: 'cedbf89f-a5ef-4cee-821f-a4cffcf6cc6c',
+      source: 'skatteverket',
+    })
+  })
+
+  it('completes a pending row at the filing time and adds the kvittensnummer beside the notes', async () => {
+    const { supabase, captured } = createStoreSupabase([
+      CALENDAR_AB,
+      { data: pendingRow },
+      { data: { ...pendingRow, is_completed: true, completed_at: '2026-09-07T14:02:11.000Z', status: 'confirmed' } },
+    ])
+    await recordVatFilingConfirmed(
+      supabase,
+      COMPANY,
+      { periodType: 'quarterly', year: 2026, period: 2 },
+      { now: NOW, reference: 'K-1', filedAt: '2026-09-07T14:02:11Z' },
+    )
+    expect(captured[2].update).toEqual({
+      is_completed: true,
+      completed_at: '2026-09-07T14:02:11.000Z',
+      status: 'confirmed',
+      status_changed_at: NOW.toISOString(),
+      notes: 'Egen anteckning\nSkatteverkets referens: K-1',
+    })
+  })
+
+  it("an upgraded manual mark keeps the user's own reference and date", async () => {
+    const manual = {
+      ...pendingRow,
+      is_completed: true,
+      completed_at: '2026-09-03T12:00:00.000Z',
+      status: 'submitted',
+      notes: 'Skatteverkets referens: EGEN-1',
+    }
+    const { supabase, captured } = createStoreSupabase([
+      CALENDAR_AB,
+      { data: manual },
+      { data: { ...manual, status: 'confirmed' } },
+    ])
+    await recordVatFilingConfirmed(
+      supabase,
+      COMPANY,
+      { periodType: 'quarterly', year: 2026, period: 2 },
+      { now: NOW, reference: 'K-1', filedAt: '2026-09-07T14:02:11Z' },
+    )
+    expect(captured[2].update).toEqual({
+      is_completed: true,
+      completed_at: '2026-09-03T12:00:00.000Z',
+      status: 'confirmed',
+      status_changed_at: NOW.toISOString(),
+    })
+  })
+
   it('leaves an already confirmed period untouched', async () => {
     const confirmed = {
       ...pendingRow,

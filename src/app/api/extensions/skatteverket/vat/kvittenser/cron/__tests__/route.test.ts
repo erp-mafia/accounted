@@ -97,6 +97,7 @@ import { recordVatFilingConfirmed } from '@/lib/vat/filing-record-store'
 import { markNeedsReconsent } from '@/extensions/general/skatteverket/lib/token-store'
 import { recordGrantRefusal } from '@/extensions/general/skatteverket/lib/grant-probe'
 import { companyMembersChain } from '@/tests/helpers'
+import { RAML_INLAMNAT_GET, inlamnadUppgift } from '@/tests/fixtures/skatteverket-momsdeklaration'
 
 const mockCreateClient = vi.mocked(createClient)
 const mockVerifyCronSecret = vi.mocked(verifyCronSecret)
@@ -113,6 +114,8 @@ function makeRequest() {
   })
 }
 
+// As the lock step stores it (lib/vat-lock-state.ts): nothing was on file
+// for the period when it was locked, an hour and a half before the run.
 const LOCKED_STATE = {
   status: 'draft_locked',
   redovisare: '165560000000',
@@ -121,7 +124,21 @@ const LOCKED_STATE = {
   year: 2026,
   period: 6,
   signeringsLank: 'https://skv.test/sign/abc',
+  lockedAt: '2026-07-01T07:00:00.000Z',
+  kvittenserAtLock: [],
+  updatedAt: '2026-07-01T07:00:01.000Z',
 }
+
+/** One filing of the period in Skatteverket's /inlamnat shape (RAML 200_inlamnatGET). */
+const filing = (kvittensnummer: string, inlamnadTidpunkt = '2026-07-01T08:00:00Z') =>
+  inlamnadUppgift(kvittensnummer, inlamnadTidpunkt, '202606')
+
+/** A 200 from /inlamnat: the list of every filing of the period. */
+const onFile = (...filings: unknown[]) => ({ ok: true, status: 200, json: async () => filings }) as any
+
+/** The chain the route flipped the state through, if any. */
+const updateChain = (client: any) =>
+  client.from.mock.results.map((r: any) => r.value).find((chain: any) => chain.update?.mock.calls.length > 0)
 
 function makeSupabaseStub(
   tables: Record<string, { data: unknown; error?: unknown; updateError?: unknown; updated?: unknown[] }>,
@@ -230,11 +247,7 @@ describe('VAT kvittenser cron', () => {
       },
       skatteverket_tokens: { data: [{ user_id: 'user-1', status: 'active' }] },
     }))
-    mockSkvRequest.mockResolvedValueOnce({
-      ok: true,
-      status: 200,
-      json: async () => ({ kvittensnummer: 'KV-9', tidpunkt: '2026-10-12T10:00:00Z' }),
-    } as any)
+    mockSkvRequest.mockResolvedValueOnce(onFile(inlamnadUppgift('KV-9', '2026-10-12T10:00:00Z', '202609')))
 
     const body = await (await GET(makeRequest())).json()
 
@@ -243,12 +256,9 @@ describe('VAT kvittenser cron', () => {
   })
 
   it('marks the filing signed, records it on the moms deadline, and notifies', async () => {
-    mockCreateClient.mockReturnValueOnce(stubHappyTables())
-    mockSkvRequest.mockResolvedValueOnce({
-      ok: true,
-      status: 200,
-      json: async () => ({ kvittensnummer: 'KV-123', tidpunkt: '2026-07-01T10:00:00Z' }),
-    } as any)
+    const client = stubHappyTables()
+    mockCreateClient.mockReturnValueOnce(client)
+    mockSkvRequest.mockResolvedValueOnce(onFile(filing('KV-123')))
 
     const res = await GET(makeRequest())
     const body = await res.json()
@@ -268,50 +278,147 @@ describe('VAT kvittenser cron', () => {
       okStatuses: [404],
     })
 
-    expect(mockRecordVatFilingConfirmed).toHaveBeenCalledWith(expect.anything(), 'comp-1', {
-      periodType: 'monthly',
-      year: 2026,
-      period: 6,
+    // The state keeps Skatteverket's kvittensnummer and filing time.
+    expect(JSON.parse(updateChain(client).update.mock.calls[0][0].value)).toMatchObject({
+      status: 'signed',
+      kvittensnummer: 'KV-123',
+      filedAt: '2026-07-01T08:00:00.000Z',
     })
+    expect(mockRecordVatFilingConfirmed).toHaveBeenCalledWith(
+      expect.anything(),
+      'comp-1',
+      { periodType: 'monthly', year: 2026, period: 6 },
+      { reference: 'KV-123', filedAt: '2026-07-01T08:00:00.000Z' },
+    )
     expect(mockCompleteTaxDeadline).not.toHaveBeenCalled()
+    // The mail names the period and the real kvittensnummer (it gave the
+    // period in its place), once per filing.
+    expect(mockSendKvittensNotification).toHaveBeenCalledWith(expect.anything(), {
+      companyId: 'comp-1',
+      userId: 'user-1',
+      kind: 'vat',
+      period: 'juni 2026',
+      redovisningsperiod: '202606',
+      kvittensnummer: 'KV-123',
+      filedAt: '2026-07-01T08:00:00.000Z',
+      referenceId: 'vat_comp-1_202606_KV-123',
+    })
+    expect(errorRecorder).not.toHaveBeenCalled()
+  })
+
+  it("reads Skatteverket's own example answer: its kvittensnummer, and its time without a zone as Swedish time", async () => {
+    // RAML 200_inlamnatGET: "2025-05-08T11:06:25.721357", filed after a lock
+    // taken the day before.
+    const client = stubHappyTables({ ...LOCKED_STATE, lockedAt: '2025-05-07T10:00:00.000Z', kvittenserAtLock: undefined })
+    mockCreateClient.mockReturnValueOnce(client)
+    mockSkvRequest.mockResolvedValueOnce(onFile(...RAML_INLAMNAT_GET))
+
+    const body = await (await GET(makeRequest())).json()
+
+    expect(body.signed).toBe(1)
+    expect(JSON.parse(updateChain(client).update.mock.calls[0][0].value)).toMatchObject({
+      kvittensnummer: 'cedbf89f-a5ef-4cee-821f-a4cffcf6cc6c',
+      filedAt: '2025-05-08T09:06:25.721Z',
+    })
+  })
+
+  // MOMS-01: /inlamnat lists every filing of the period, so a correction
+  // locked over a filed period met the earlier filing on the first run and
+  // was recorded, mailed and shown as filed before anyone signed it.
+  describe('a correction locked over a period already filed', () => {
+    const ORIGINAL = filing('KV-original', '2026-05-12T09:15:00Z')
+    const CORRECTION = { ...LOCKED_STATE, kvittenserAtLock: ['KV-original'] }
+
+    it('stays waiting for its signature while Skatteverket has only the earlier filing', async () => {
+      const client = stubHappyTables(CORRECTION)
+      mockCreateClient.mockReturnValueOnce(client)
+      mockSkvRequest.mockResolvedValueOnce(onFile(ORIGINAL))
+
+      const body = await (await GET(makeRequest())).json()
+
+      expect(body.results).toEqual([{ companyId: 'comp-1', period: '202606', status: 'still_pending' }])
+      expect(body.signed).toBe(0)
+      expect(updateChain(client)).toBeUndefined()
+      expect(mockRecordVatFilingConfirmed).not.toHaveBeenCalled()
+      expect(mockSendKvittensNotification).not.toHaveBeenCalled()
+    })
+
+    it('is signed by the filing made after the lock, and that is the kvittens stored and mailed', async () => {
+      const client = stubHappyTables(CORRECTION)
+      mockCreateClient.mockReturnValueOnce(client)
+      mockSkvRequest.mockResolvedValueOnce(onFile(ORIGINAL, filing('KV-rattelse', '2026-07-01T08:10:00Z')))
+
+      const body = await (await GET(makeRequest())).json()
+
+      expect(body.results).toEqual([{ companyId: 'comp-1', period: '202606', status: 'signed' }])
+      expect(JSON.parse(updateChain(client).update.mock.calls[0][0].value)).toMatchObject({
+        status: 'signed',
+        kvittensnummer: 'KV-rattelse',
+        filedAt: '2026-07-01T08:10:00.000Z',
+      })
+      expect(mockSendKvittensNotification).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ kvittensnummer: 'KV-rattelse', referenceId: 'vat_comp-1_202606_KV-rattelse' }),
+      )
+    })
+
+    it('a lock stored before the filings on file were kept is settled by the lock time', async () => {
+      const { kvittenserAtLock: _k, lockedAt: _l, ...olderLock } = CORRECTION
+      mockCreateClient.mockReturnValueOnce(stubHappyTables({ ...olderLock, updatedAt: '2026-06-20T10:00:00.000Z' }))
+      mockSkvRequest.mockResolvedValueOnce(onFile(ORIGINAL))
+      expect((await (await GET(makeRequest())).json()).results[0].status).toBe('still_pending')
+
+      mockCreateClient.mockReturnValueOnce(stubHappyTables({ ...olderLock, updatedAt: '2026-06-20T10:00:00.000Z' }))
+      mockSkvRequest.mockResolvedValueOnce(onFile(ORIGINAL, filing('KV-rattelse', '2026-06-21T07:00:00Z')))
+      expect((await (await GET(makeRequest())).json()).results[0].status).toBe('signed')
+      expect(mockSendKvittensNotification).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ kvittensnummer: 'KV-rattelse' }),
+      )
+    })
+  })
+
+  it('still reads the single object this app once took the answer to be', async () => {
+    const { lockedAt: _l, kvittenserAtLock: _k, updatedAt: _u, ...stateWithoutLock } = LOCKED_STATE
+    mockCreateClient.mockReturnValueOnce(stubHappyTables(stateWithoutLock))
+    mockSkvRequest.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({ kvittensnummer: 'KV-old', tidpunkt: '2026-07-01T08:00:00Z' }),
+    } as any)
+
+    const body = await (await GET(makeRequest())).json()
+
+    expect(body.signed).toBe(1)
     expect(mockSendKvittensNotification).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({
-        companyId: 'comp-1',
-        userId: 'user-1',
-        kind: 'vat',
-        kvittensnummer: 'KV-123',
-      }),
+      expect.objectContaining({ kvittensnummer: 'KV-old', filedAt: '2026-07-01T08:00:00.000Z' }),
     )
-    expect(errorRecorder).not.toHaveBeenCalled()
   })
 
   it('quarterly picker params record the quarter', async () => {
     mockCreateClient.mockReturnValueOnce(
       stubHappyTables({ ...LOCKED_STATE, periodType: 'quarterly', period: 2 }),
     )
-    mockSkvRequest.mockResolvedValueOnce({
-      ok: true,
-      status: 200,
-      json: async () => ({ kvittensnummer: 'KV-456' }),
-    } as any)
+    mockSkvRequest.mockResolvedValueOnce(onFile(filing('KV-456')))
 
     await GET(makeRequest())
 
-    expect(mockRecordVatFilingConfirmed).toHaveBeenCalledWith(expect.anything(), 'comp-1', {
-      periodType: 'quarterly',
-      year: 2026,
-      period: 2,
-    })
+    expect(mockRecordVatFilingConfirmed).toHaveBeenCalledWith(
+      expect.anything(),
+      'comp-1',
+      { periodType: 'quarterly', year: 2026, period: 2 },
+      expect.anything(),
+    )
+    expect(mockSendKvittensNotification).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ period: 'kvartal 2 2026', redovisningsperiod: '202606' }),
+    )
   })
 
   it('a failing filing record is logged and does not stop the notification', async () => {
     mockCreateClient.mockReturnValueOnce(stubHappyTables())
-    mockSkvRequest.mockResolvedValueOnce({
-      ok: true,
-      status: 200,
-      json: async () => ({ kvittensnummer: 'KV-777' }),
-    } as any)
+    mockSkvRequest.mockResolvedValueOnce(onFile(filing('KV-777')))
     mockRecordVatFilingConfirmed.mockRejectedValueOnce(new Error('insert failed'))
 
     const res = await GET(makeRequest())
@@ -330,32 +437,25 @@ describe('VAT kvittenser cron', () => {
     mockCreateClient.mockReturnValueOnce(
       stubHappyTables({ ...LOCKED_STATE, periodType: 'yearly', period: 12 }),
     )
-    mockSkvRequest.mockResolvedValueOnce({
-      ok: true,
-      status: 200,
-      json: async () => ({ kvittensnummer: 'KV-999' }),
-    } as any)
+    mockSkvRequest.mockResolvedValueOnce(onFile(filing('KV-999')))
 
     await GET(makeRequest())
 
     // The store places the räkenskapsår from the company's settings; the
     // cron only names the period (year = the year it ends, period 1).
-    expect(mockRecordVatFilingConfirmed).toHaveBeenCalledWith(expect.anything(), 'comp-1', {
-      periodType: 'yearly',
-      year: 2026,
-      period: 1,
-    })
+    expect(mockRecordVatFilingConfirmed).toHaveBeenCalledWith(
+      expect.anything(),
+      'comp-1',
+      { periodType: 'yearly', year: 2026, period: 1 },
+      expect.anything(),
+    )
     expect(mockCompleteTaxDeadline).not.toHaveBeenCalled()
   })
 
   it('legacy state without picker params still flips status but skips the deadline', async () => {
     const { periodType: _pt, year: _y, period: _p, ...legacyState } = LOCKED_STATE
     mockCreateClient.mockReturnValueOnce(stubHappyTables(legacyState))
-    mockSkvRequest.mockResolvedValueOnce({
-      ok: true,
-      status: 200,
-      json: async () => ({ kvittensnummer: 'KV-789' }),
-    } as any)
+    mockSkvRequest.mockResolvedValueOnce(onFile(filing('KV-789')))
 
     const res = await GET(makeRequest())
     const body = await res.json()
@@ -363,7 +463,11 @@ describe('VAT kvittenser cron', () => {
     expect(body.signed).toBe(1)
     expect(mockCompleteTaxDeadline).not.toHaveBeenCalled()
     expect(mockRecordVatFilingConfirmed).not.toHaveBeenCalled()
-    expect(mockSendKvittensNotification).toHaveBeenCalled()
+    // Named by its redovisningsperiod alone.
+    expect(mockSendKvittensNotification).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ period: '202606', redovisningsperiod: '202606', kvittensnummer: 'KV-789' }),
+    )
   })
 
   it('records still_pending on 404 without touching state', async () => {
@@ -501,11 +605,7 @@ describe('VAT kvittenser cron', () => {
         skatteverket_tokens: { data: [{ user_id: 'user-1', status: 'active' }] },
       }),
     )
-    mockSkvRequest.mockResolvedValueOnce({
-      ok: true,
-      status: 200,
-      json: async () => ({ kvittensnummer: 'KV-123' }),
-    } as any)
+    mockSkvRequest.mockResolvedValueOnce(onFile(filing('KV-123')))
 
     const res = await GET(makeRequest())
     const body = await res.json()
@@ -542,7 +642,7 @@ describe('VAT kvittenser cron', () => {
 
   it('flips the state only if the row is still the one it read, and leaves a state changed meanwhile alone', async () => {
     const READ_AT = '2026-07-01T09:00:00.123456+00:00'
-    const SIGNED = { ok: true, status: 200, json: async () => ({ kvittensnummer: 'KV-123' }) } as any
+    const SIGNED = onFile(filing('KV-123'))
     const stub = (updated?: unknown[]) =>
       makeSupabaseStub({
         extension_data: {
@@ -551,9 +651,6 @@ describe('VAT kvittenser cron', () => {
         },
         skatteverket_tokens: { data: [{ user_id: 'user-1', status: 'active' }] },
       })
-    const updateChain = (client: any) =>
-      client.from.mock.results.map((r: any) => r.value).find((chain: any) => chain.update?.mock.calls.length > 0)
-
     // Unchanged since the read: the write goes through, guarded on updated_at.
     const untouched = stub()
     mockCreateClient.mockReturnValueOnce(untouched)
@@ -649,7 +746,7 @@ describe('VAT kvittenser cron', () => {
     mockCreateClient.mockReturnValueOnce(stubTwoCompanyTables())
     mockSkvRequest
       .mockRejectedValueOnce(new SkatteverketAuthError('Ombud saknas.', 'OMBUD_GRANT_MISSING'))
-      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ kvittensnummer: 'KV-123' }) } as any)
+      .mockResolvedValueOnce(onFile(filing('KV-123')))
 
     const body = await (await GET(makeRequest())).json()
 
@@ -662,11 +759,7 @@ describe('VAT kvittenser cron', () => {
     mockCreateClient.mockReturnValueOnce(stubTwoCompanyTables())
     mockSkvRequest
       .mockRejectedValueOnce(new SkatteverketAuthError('Ombud saknas.', 'OMBUD_GRANT_MISSING'))
-      .mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => ({ kvittensnummer: 'KV-123' }),
-      } as any)
+      .mockResolvedValueOnce(onFile(filing('KV-123')))
     mockRecordGrantRefusal.mockRejectedValueOnce(new Error('db outage'))
 
     const res = await GET(makeRequest())
@@ -706,11 +799,7 @@ describe('VAT kvittenser cron', () => {
     expired.tokenRow = { userId: 'user-1' }
     mockSkvRequest
       .mockRejectedValueOnce(expired)
-      .mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => ({ kvittensnummer: 'KV-456' }),
-      } as any)
+      .mockResolvedValueOnce(onFile(filing('KV-456')))
     mockMarkNeedsReconsent.mockRejectedValueOnce(new Error('network blip'))
 
     const res = await GET(makeRequest())

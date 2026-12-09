@@ -19954,7 +19954,12 @@
     "awaiting_description": "Deklarationen är låst hos Skatteverket men inte inlämnad. Den lämnas in först när du signerar den med BankID på Skatteverkets sida.",
     "sign_action": "Signera med BankID hos Skatteverket",
     "sent_badge": "Skickad för signering",
-    "already_signed_note": "Har du redan signerat behöver du inte göra något mer."
+    "already_signed_note": "Har du redan signerat behöver du inte göra något mer.",
+    "filed_notice": "Deklarationen har lämnats in",
+    "not_found": "Ingen inlämnad deklaration hittades för denna period",
+    "filed": "Inlämnad",
+    "kvittens_label": "kvittens",
+    "earlier_filing_only": "Skatteverket har en tidigare inlämnad deklaration för perioden, men inte den som är låst för signering. Den lämnas in först när den signeras med BankID."
   },
   "skatteverket_ombud": {
     "appoint": "Utse {appName} som ombud för företaget hos Skatteverket",

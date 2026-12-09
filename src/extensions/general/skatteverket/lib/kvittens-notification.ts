@@ -36,11 +36,35 @@ export interface KvittensNotificationInput {
   /** The token-owning user: recipient candidate for the email. */
   userId: string
   kind: 'vat' | 'agi'
-  /** Human-readable period, e.g. "2026-06" or "202606". */
+  /** Human-readable period, e.g. "juni 2026" or "2026-06". */
   period: string
-  kvittensnummer: string
+  /**
+   * Skatteverket's own name for the period (YYYYMM), given after the
+   * readable one when it differs from it.
+   */
+  redovisningsperiod?: string
+  /** Skatteverket's kvittensnummer; the line is left out when the answer carried none. */
+  kvittensnummer: string | null
+  /** When Skatteverket recorded the filing (an ISO 8601 instant), when known. */
+  filedAt?: string | null
   /** Dedup key for the notification log (e.g. declaration id or period key). */
   referenceId: string
+}
+
+const FILED_AT_FORMAT = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Europe/Stockholm',
+  year: 'numeric',
+  month: 'long',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+})
+
+/** `2 juni 2026 kl. 14:30` in Swedish time, or null for no readable instant. */
+function filedAtText(filedAt: string | null | undefined): string | null {
+  if (!filedAt) return null
+  const at = new Date(filedAt)
+  return Number.isNaN(at.getTime()) ? null : FILED_AT_FORMAT.format(at)
 }
 
 export async function sendKvittensNotification(
@@ -95,18 +119,27 @@ export async function sendKvittensNotification(
     }
 
     const label = input.kind === 'vat' ? 'Momsdeklarationen' : 'Arbetsgivardeklarationen'
-    const labelLower = input.kind === 'vat' ? 'momsdeklarationen' : 'arbetsgivardeklarationen'
+    const labelLower = input.kind === 'vat' ? 'momsdeklaration' : 'arbetsgivardeklaration'
     const subject = `${label} för ${input.period} är inlämnad`
+    const period =
+      input.redovisningsperiod && input.redovisningsperiod !== input.period
+        ? `${input.period} (redovisningsperiod ${input.redovisningsperiod})`
+        : input.period
+    const filedAt = filedAtText(input.filedAt)
+    const facts = [
+      ...(input.kvittensnummer ? [{ label: 'Kvittensnummer', value: input.kvittensnummer }] : []),
+      ...(filedAt ? [{ label: 'Inlämnad', value: filedAt }] : []),
+    ]
     const text = [
-      `Din ${labelLower} för ${input.period} har signerats och lämnats in hos Skatteverket.`,
+      `Din ${labelLower} för ${period} har signerats och lämnats in hos Skatteverket.`,
       '',
-      `Kvittensnummer: ${input.kvittensnummer}`,
-      '',
+      ...facts.map((fact) => `${fact.label}: ${fact.value}`),
+      ...(facts.length > 0 ? [''] : []),
       'Ingen åtgärd behövs. Kvittensen finns sparad i Accounted.',
     ].join('\n')
     const html = [
-      `<p>Din ${labelLower} för ${escapeHtml(input.period)} har signerats och lämnats in hos Skatteverket.</p>`,
-      `<p>Kvittensnummer: <strong>${escapeHtml(input.kvittensnummer)}</strong></p>`,
+      `<p>Din ${labelLower} för ${escapeHtml(period)} har signerats och lämnats in hos Skatteverket.</p>`,
+      ...facts.map((fact) => `<p>${fact.label}: <strong>${escapeHtml(fact.value)}</strong></p>`),
       '<p>Ingen åtgärd behövs. Kvittensen finns sparad i Accounted.</p>',
     ].join('')
 

@@ -11,6 +11,7 @@ import { resolveRedovisare, resolveRedovisningsperiod } from './declaration-prep
 import { skvAuthCodeToStructured } from './error-map'
 import { isSkatteverketEnabled } from '@/lib/skatteverket/enabled'
 import { recordVatFilingConfirmed } from '@/lib/vat/filing-record-store'
+import { readVatFilings, vatFilingAfterLock, vatLockOf } from '@/lib/skatteverket/inlamnat'
 import { recordVatDecision } from '@/lib/reports/vat-skatteverket-decisions'
 import { createServiceClient } from '@/lib/supabase/server'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
@@ -117,7 +118,7 @@ export async function fetchVatDeclarationStatus(
       // Best effort: the answer is Skatteverket's, and a failed local write
       // must not hide it. The cron still reconciles a period left behind.
       try {
-        await confirmLockedSubmission(supabase, companyId, redovisningsperiod, ctx.settings)
+        await confirmLockedSubmission(supabase, companyId, redovisningsperiod, ctx.settings, submitted)
       } catch (err) {
         ctx.log.warn('skv declaration-status: recording the confirmed filing failed', {
           message: err instanceof Error ? err.message : String(err),
@@ -171,12 +172,17 @@ export function vatDeclarationOnFile(submitted: unknown, decided: unknown): bool
  * to 'signed' and the kvittens email stay with the cron, which finds this row
  * still locked and records nothing twice (recordVatFilingConfirmed is a no-op
  * on a confirmed period).
+ *
+ * The record keeps the kvittensnummer and filing time of the filing that
+ * files the period: the one made after the lock once it is signed, otherwise
+ * the newest one on file (the filing a locked correction corrects).
  */
 async function confirmLockedSubmission(
   supabase: SupabaseClient,
   companyId: string,
   redovisningsperiod: string,
   settings: Pick<ExtensionSettings, 'get'>,
+  submitted: unknown,
 ): Promise<void> {
   const raw = await settings.get<unknown>(`submission_${redovisningsperiod}`)
   const state = (typeof raw === 'string' ? JSON.parse(raw) : raw) as {
@@ -191,7 +197,15 @@ async function confirmLockedSubmission(
   const year = Number(state.year)
   const period = periodType === 'yearly' ? 1 : Number(state.period)
   if (!year || !period) return
-  await recordVatFilingConfirmed(supabase, companyId, { periodType, year, period })
+  const filings = readVatFilings(submitted)
+  const lock = vatLockOf(state)
+  const filing = (lock ? vatFilingAfterLock(filings, lock) : null) ?? filings[0] ?? null
+  await recordVatFilingConfirmed(
+    supabase,
+    companyId,
+    { periodType, year, period },
+    filing ? { reference: filing.kvittensnummer, filedAt: filing.filedAt } : {},
+  )
 }
 
 export type DeclarationViewFetch =
