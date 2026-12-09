@@ -16428,7 +16428,8 @@
       "continue": "Continue",
       "approve_failed": "The step could not be approved.",
       "answer_first": "{count, plural, one {A question in this step has no answer yet.} other {# questions in this step have no answer yet.}}",
-      "read_failed": "The annual report could not be read again, so the step cannot be approved yet."
+      "read_failed": "The annual report could not be read again, so the step cannot be approved yet.",
+      "not_saved": "Something is not saved. Click outside the field to try again."
     },
     "answer": {
       "yes": "Yes",
