@@ -380,7 +380,7 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
       'Swedish payroll: the employee register, salary runs from calculation to booking, payslips, payment files and the arbetsgivardeklaration (AGI).',
     dependsOn: [],
     layer: 'process',
-    uses: ['deadlines', 'payments'],
+    uses: ['deadlines', 'payments', 'transactions'],
     libFolders: ['salary'],
     operationPrefixes: ['salary-runs', 'employees', 'agi-filings', 'salary'],
     v1Segments: ['employees', 'salary-runs', 'salary'],
