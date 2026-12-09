@@ -76,6 +76,8 @@ describe('executeMonthlyCurrencyRevaluation', () => {
     expect(result?.entry).toEqual({ id: 'reval-1' })
     expect(result?.reversal).toEqual({ id: 'storno-1' })
     expect(vi.mocked(previewCurrencyRevaluation).mock.calls[0][2]).toBe('2026-06-30')
+    // The invoices only: the valutakonton are valued on balansdagen.
+    expect(vi.mocked(previewCurrencyRevaluation).mock.calls[0][3]).toMatchObject({ cashAccounts: false })
     expect(vi.mocked(postingPort.postJournalEntry).mock.calls[0][0].input).toMatchObject({
       entry_date: '2026-06-30',
       source_type: 'currency_revaluation',

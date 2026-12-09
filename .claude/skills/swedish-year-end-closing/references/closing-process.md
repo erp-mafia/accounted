@@ -28,6 +28,21 @@ Every balance sheet account must be reconciled against external documentation.
 | Kundfordringar | **1510** | Kundreskontra (open invoices) |
 | Leverantörsskulder | **2440** | Leverantörsreskontra |
 | Doubtful receivables | **1519** Nedskrivning / **6352** Befarade förluster | Assessment of collectability |
+| Valutakonton | **1980** Valutakonton, or a 19xx bank account kept in EUR/USD | Bank statement, in the account's own currency |
+
+### Foreign-currency items at balansdagen (valutaomräkning)
+
+Monetary items in foreign currency (fordringar, skulder, bank balances in the currency) are translated at **balansdagens kurs** (**ÅRL 4 kap 13 §**; K3: **BFNAR 2012:1 kap 30**; K2: **BFNAR 2016:10**, check the exact punkt against the current text before quoting it). Non-monetary items (anläggningstillgångar, lager) are not translated again. The difference goes by the item's nature:
+
+| Item | Nature | Difference to |
+|------|--------|---------------|
+| Kundfordringar **1510**, leverantörsskulder **2440** | Rörelsekaraktär | **3960** Valutakursvinster / **7960** Valutakursförluster |
+| Valutakonton: **1980**, or a bank account kept in a foreign currency | Financial (kortfristig placering) | **8330**, split **8331** vinst / **8336** förlust |
+| Loans and other financial liabilities in foreign currency | Financial | **8430**, split **8431** vinst / **8436** förlust |
+
+Reconcile a valutakonto in its own currency before valuing it: what is translated is the balance in the currency, and a difference against the bank is missing bookkeeping, not an exchange difference. Valuing an unreconciled account books the missing bookkeeping as a kursdifferens.
+
+ÅRL 4 kap 13 § is a balansdag rule. Valuing at month ends as well is a choice (monthly reports at current rates), not a requirement.
 
 ## Phase 2: Accruals and deferrals (periodiseringar)
 

@@ -39,11 +39,22 @@ vi.mock('@/lib/supabase/server', () => ({
   createClient: vi.fn(),
 }))
 
+// The valutakonton's assessment reads the ledger and the bank reconciliation
+// (its own tests: cash-account-revaluation.test.ts). Here it answers what a
+// test sets, nothing by default; the valuation itself runs for real.
+vi.mock('../cash-account-revaluation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../cash-account-revaluation')>()),
+  assessForeignCashAccounts: vi.fn(),
+}))
+
 const { fetchExchangeRate } = await import('@/lib/currency/riksbanken')
 const mockedFetchRate = vi.mocked(fetchExchangeRate)
 
 const { createJournalEntry } = await import('../engine')
 const mockedCreateEntry = vi.mocked(createJournalEntry)
+
+const { assessForeignCashAccounts } = await import('../cash-account-revaluation')
+const mockedAssessCashAccounts = vi.mocked(assessForeignCashAccounts)
 
 const {
   getOpenForeignCurrencyReceivables,
@@ -227,6 +238,7 @@ function createFullMockSupabase(config: MockTablesConfig) {
 describe('currency-revaluation', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockedAssessCashAccounts.mockResolvedValue({ revaluable: [], excluded: [] })
   })
 
   describe('getOpenForeignCurrencyReceivables', () => {
@@ -1538,6 +1550,139 @@ describe('currency-revaluation', () => {
 
       expect(result).toBeNull()
       expect(mockedCreateEntry).not.toHaveBeenCalled()
+    })
+  })
+  describe('valutakonton (ÅRL 4 kap. 13 §, 8331/8336)', () => {
+    const eurAccount = {
+      cash_account_id: 'ca-eur',
+      name: 'Bankkonto EUR',
+      ledger_account: '1932',
+      currency: 'EUR' as const,
+    }
+
+    it('values an avstämt EUR account in the same verifikat as the invoices, against 8331', async () => {
+      mockRates({ EUR: 11.5 })
+      mockedAssessCashAccounts.mockResolvedValue({
+        revaluable: [{ ...eurAccount, balance_in_currency: 2000, balance_sek: 22400 }],
+        excluded: [],
+      })
+      const invoice = makeInvoice({ id: 'inv-c1', status: 'sent', currency: 'EUR', exchange_rate: 11.0, total: 1000 })
+      const supabase = createMockSupabase({ invoices: [invoice] })
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const preview = await previewCurrencyRevaluation(supabase as any, 'company-1', '2024-12-31')
+
+      expect(preview.items.map((i) => [i.type, i.difference_sek])).toEqual([
+        ['receivable', 500],
+        ['cash_account', 600],
+      ])
+      expect(preview.lines).toContainEqual({
+        account_number: '1932',
+        debit_amount: 600,
+        credit_amount: 0,
+        line_description: 'Omvärdering valutakonto EUR: orealiserad kursvinst',
+        currency: 'EUR',
+        amount_in_currency: 0,
+      })
+      expect(preview.lines.find((l) => l.account_number === '8331')?.credit_amount).toBe(600)
+      expect(preview.lines.find((l) => l.account_number === '3960')?.credit_amount).toBe(500)
+      // The result effect counts both: what the close sweeps and the IB projection read.
+      expect(preview.totalGain).toBe(1100)
+      expect(preview.netEffect).toBe(1100)
+      const debit = preview.lines.reduce((sum, l) => sum + l.debit_amount, 0)
+      const credit = preview.lines.reduce((sum, l) => sum + l.credit_amount, 0)
+      expect(Math.round(debit * 100)).toBe(Math.round(credit * 100))
+      expect(mockedAssessCashAccounts).toHaveBeenCalledWith(supabase, 'company-1', '2024-12-31')
+    })
+
+    it('values a valutakonto when there is no open invoice at all', async () => {
+      mockRates({ USD: 10.5 })
+      mockedAssessCashAccounts.mockResolvedValue({
+        revaluable: [{ ...eurAccount, ledger_account: '1933', currency: 'USD', balance_in_currency: 1000, balance_sek: 10800 }],
+        excluded: [],
+      })
+      const supabase = createMockSupabase({})
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const preview = await previewCurrencyRevaluation(supabase as any, 'company-1', '2024-12-31')
+
+      expect(preview.lines.map((l) => [l.account_number, l.debit_amount, l.credit_amount])).toEqual([
+        ['1933', 0, 300],
+        ['8336', 300, 0],
+      ])
+      expect(preview.totalLoss).toBe(300)
+      expect(preview.netEffect).toBe(-300)
+      expect(preview.closingRates).toEqual({ USD: 10.5 })
+    })
+
+    it('returns the accounts it leaves out, and values none of them', async () => {
+      mockRates({ EUR: 11.5 })
+      const excluded = { ...eurAccount, reason: 'not_reconciled' as const, balance_sek: 48250 }
+      mockedAssessCashAccounts.mockResolvedValue({ revaluable: [], excluded: [excluded] })
+      const supabase = createMockSupabase({})
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const preview = await previewCurrencyRevaluation(supabase as any, 'company-1', '2024-12-31')
+
+      expect(preview.items).toEqual([])
+      expect(preview.lines).toEqual([])
+      expect(preview.excludedCashAccounts).toEqual([excluded])
+      expect(mockedFetchRate).not.toHaveBeenCalled()
+    })
+
+    it('leaves the valutakonton out when asked (the monthly revaluation)', async () => {
+      mockRates({ EUR: 11.5 })
+      mockedAssessCashAccounts.mockResolvedValue({
+        revaluable: [{ ...eurAccount, balance_in_currency: 2000, balance_sek: 22400 }],
+        excluded: [],
+      })
+      const supabase = createMockSupabase({})
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const preview = await previewCurrencyRevaluation(supabase as any, 'company-1', '2024-12-31', { cashAccounts: false })
+
+      expect(preview.items).toEqual([])
+      expect(mockedAssessCashAccounts).not.toHaveBeenCalled()
+    })
+
+    it('refuses to post when a valutakonto has no closing rate, and posts nothing', async () => {
+      mockRates({})
+      mockedAssessCashAccounts.mockResolvedValue({
+        revaluable: [{ ...eurAccount, balance_in_currency: 2000, balance_sek: 22400 }],
+        excluded: [],
+      })
+      const supabase = createFullMockSupabase({ existingRevaluation: false })
+
+      await expect(
+        executeCurrencyRevaluation(supabase, 'company-1', '2024-12-31', 'period-1'),
+      ).rejects.toMatchObject({ code: 'FX_CLOSING_RATE_UNAVAILABLE' })
+      expect(mockedCreateEntry).not.toHaveBeenCalled()
+    })
+
+    it('posts the valutakonto lines through the engine on balansdagen', async () => {
+      mockRates({ EUR: 11.5 })
+      mockedAssessCashAccounts.mockResolvedValue({
+        revaluable: [{ ...eurAccount, balance_in_currency: 2000, balance_sek: 23400 }],
+        excluded: [],
+      })
+      const supabase = createFullMockSupabase({ existingRevaluation: false })
+
+      const result = await executeCurrencyRevaluation(supabase, 'company-1', '2024-12-31', 'period-1')
+
+      expect(result?.preview.netEffect).toBe(-400)
+      const input = mockedCreateEntry.mock.calls[0][3]
+      expect(input.source_type).toBe('currency_revaluation')
+      expect(input.lines).toEqual([
+        {
+          account_number: '1932',
+          debit_amount: 0,
+          credit_amount: 400,
+          line_description: 'Omvärdering valutakonto EUR: orealiserad kursförlust',
+          currency: 'EUR',
+          amount_in_currency: 0,
+        },
+        { account_number: '8336', debit_amount: 400, credit_amount: 0, line_description: 'Orealiserade valutakursförluster, valutakonton' },
+      ])
     })
   })
 })

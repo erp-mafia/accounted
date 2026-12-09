@@ -3,7 +3,8 @@
  *
  * Runs FX revaluation for the period: re-rates open foreign-currency AR
  * (1510) + AP (2440) at the closing date's rate and posts the delta to
- * 3960 / 7960. Wraps lib/bookkeeping/currency-revaluation.executeCurrencyRevaluation.
+ * 3960 / 7960, and the kronor of each foreign-currency bank account avstämt
+ * through that date (19xx) against 8331 / 8336. Wraps lib/bookkeeping/currency-revaluation.executeCurrencyRevaluation.
  * Records an operation row and returns 202 + operation_id.
  *
  * Idempotent per-period (engine throws on second invocation against the same
@@ -38,7 +39,7 @@ registerEndpoint({
   path: '/api/v1/companies/:companyId/fiscal-periods/:id/currency-revaluation',
   summary: 'Run FX revaluation for the fiscal period.',
   description:
-    'Re-rates open foreign-currency AR (1510) and AP (2440) at the closing date\'s Riksbanken rate and posts the SEK delta to 3960 (valutakursvinst) / 7960 (valutakursförlust). Returns 202 with operation_id. Idempotent per-period: the engine throws if a revaluation has already been posted for the same fiscal_period_id.',
+    'Re-rates open foreign-currency AR (1510) and AP (2440) at the closing date\'s Riksbanken rate and posts the SEK delta to 3960 (valutakursvinst) / 7960 (valutakursförlust), and the kronor of each foreign-currency bank account that is reconciled through that date (its 19xx account) against 8331 / 8336. An account that is not reconciled is left out. Returns 202 with operation_id. Idempotent per-period: the engine throws if a revaluation has already been posted for the same fiscal_period_id.',
   useWhen:
     'Before /year-end if your books have open foreign-currency receivables or payables. /year-end also runs this internally, so you only need to call it separately when you want the FX-only entry without the full closing.',
   doNotUseFor:
