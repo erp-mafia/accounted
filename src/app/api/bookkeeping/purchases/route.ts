@@ -6,10 +6,11 @@ import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structure
 import { listPurchases } from '@/lib/bookkeeping/purchase-list'
 
 /**
- * GET /api/bookkeeping/purchases?fiscal_period_id=
+ * GET /api/bookkeeping/purchases?fiscal_period_id=&kind=&q=&offset=&limit=
  *
- * Alla inköp: every purchase the books hold for one räkenskapsår, whichever
- * way it was booked (lib/bookkeeping/purchase-list.ts). Read-only. A year
+ * Alla inköp: a page of every purchase the books hold for one räkenskapsår,
+ * whichever way it was booked (lib/bookkeeping/purchase-list.ts), with the
+ * filtered set's count and sum and the per-kind counts. Read-only. A year
  * that is not the company's answers 404; a failed read answers 500, never an
  * empty list.
  */
@@ -18,7 +19,7 @@ export const GET = withRouteContext('purchase_list.get', async (request, ctx) =>
 
   const validation = validateQuery(request, PurchaseListQuerySchema, { log, operation: 'purchase_list.get' })
   if (!validation.success) return validation.response
-  const { fiscal_period_id } = validation.data
+  const { fiscal_period_id, kind, q, offset, limit } = validation.data
 
   const { data: period, error: periodError } = await supabase
     .from('fiscal_periods')
@@ -34,7 +35,7 @@ export const GET = withRouteContext('purchase_list.get', async (request, ctx) =>
       id: period.id as string,
       start: period.period_start as string,
       end: period.period_end as string,
-    })
+    }, { kind: kind ?? null, q: q ?? null, offset, limit })
     return NextResponse.json({ data: list })
   } catch (err) {
     return errorResponse(err, log, { requestId })
