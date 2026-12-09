@@ -18,15 +18,24 @@ import { decodeDefaultCursor, encodeDefaultCursor } from '@/lib/api/v1/paginatio
 import { dataEnvelope, registerEndpoint } from '@/lib/api/v1/registry'
 import { companyWriteRefusal, withApiV1 } from '@/lib/api/v1/with-api-v1'
 import { v1ErrorResponse } from '@/lib/api/v1/errors'
-import { loadNavGateContext } from '@/lib/agent/ask/ui-map'
 import { embeddedCompanyName } from '@/lib/company/company-access'
 import { getMultiUserState, isMembershipDormant } from '@/lib/entitlements/multi-user'
-import {
-  MIN_APP_VERSION,
-  MOBILE_TILES_VERSION,
-  mobileTilesFor,
-  type MobileTile,
-} from '@/lib/navigation/mobile-tiles'
+import type { MobileTile } from '@/lib/navigation/mobile-tiles'
+
+/**
+ * The tile rules and the menu gates they read, loaded when the route answers.
+ * Both reach the menu definitions (components/dashboard/nav-v3.ts), which
+ * import the icon components; the scripts that load every v1 route for the
+ * endpoint registry (the OpenAPI document, the api skill generator) run
+ * under plain Node and cannot resolve those.
+ */
+async function loadTileRules() {
+  const [{ loadNavGateContext }, tiles] = await Promise.all([
+    import('@/lib/agent/ask/ui-map'),
+    import('@/lib/navigation/mobile-tiles'),
+  ])
+  return { loadNavGateContext, ...tiles }
+}
 
 /**
  * Companies per page. Each company's tiles need its menu gates (a handful of
@@ -157,10 +166,12 @@ export const GET = withApiV1('app-manifest.get', async (request, ctx) => {
   const { data, error } = await query
   if (error) return v1ErrorResponse(error, ctx.log, { requestId: ctx.requestId })
 
-  const rows = (data ?? []) as MembershipRow[]
+  const rows = (data ?? []) as unknown as MembershipRow[]
   const page = rows.slice(0, limit)
   const last = page[page.length - 1]
   const nextCursor = rows.length > limit && last ? encodeDefaultCursor({ id: last.id, created_at: last.joined_at }) : null
+
+  const { loadNavGateContext, mobileTilesFor, MIN_APP_VERSION, MOBILE_TILES_VERSION } = await loadTileRules()
 
   const companies = await Promise.all(
     page.map(async (row) => {

@@ -2,7 +2,7 @@
 
 # Core endpoints
 
-Connectivity, the calling key's own grant, company discovery, a company in the public register by organisationsnummer (company-lookup), which modules a company can use (capabilities), its packages with their status and the staged switch (packages), async-operation polling, company settings, and service accounts (an integration's own principal, with a human sponsor). Every session starts with GET /companies to resolve the companyId that all other URLs need.
+Connectivity, the calling key's own grant, what the phone app shows per company (app-manifest), company discovery, a company in the public register by organisationsnummer (company-lookup), which modules a company can use (capabilities), its packages with their status and the staged switch (packages), async-operation polling, company settings, and service accounts (an integration's own principal, with a human sponsor). Every session starts with GET /companies to resolve the companyId that all other URLs need.
 
 Conventions (auth, envelope, pagination, dry-run, idempotency, standard errors)
 are in SKILL.md and are not repeated per endpoint.
@@ -74,6 +74,86 @@ Example response `200`:
       }
     ],
     "service_account": null
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `GET /api/v1/app-manifest`
+
+**What the Accounted phone app shows the calling user, per company.**
+`risk:low · idempotent`
+
+Returns every company the key reaches where the phone app has something to show, with the user's role and the app tiles open there: `capture` (photograph or share a receipt or invoice into the inbox), `inbox` (the inbox and what became of each item) and `invoices` (`can_create`, `can_send`). A tile opens where the web menu shows the matching page for this user and the key and role may use the endpoint behind it. `min_app_version` is the oldest app the server still serves; `tiles_version` changes when a tile's fields change shape.
+
+**Use when:** The phone app starts, switches company or returns to the foreground and needs to know which screens to show.
+**Do not use for:** Listing companies for an integration: GET /api/v1/companies. Checking a key's scopes and write access: GET /api/v1/api-key.
+
+**Pitfalls:**
+- A company with no open tile is left out, so the list can be shorter than GET /api/v1/companies.
+- Ignore tile ids you do not know: new tiles are added without changing tiles_version.
+- At most 25 companies per page; pass data.next_cursor back as cursor for the next page.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `cursor` | query | `string` | no | data.next_cursor from the previous page. Omit for the first page. |
+| `limit` | query | `number` | no | Companies per page, 1-25 (default 25). |
+
+Response `200`:
+```ts
+{
+  data: {
+    min_app_version: string,
+    tiles_version: number,
+    companies: { id: string, handle?: string, name: string | null, org_number: string | null, entity_type: string, role: "owner" | "admin" | "member" | "viewer" | "invoicer", tiles: { id: "capture" } | { id: "inbox" } | { id: "invoices", can_create: boolean, can_send: boolean }[] }[],
+    next_cursor: string | null
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "min_app_version": "1.0.0",
+    "tiles_version": 1,
+    "companies": [
+      {
+        "id": "8fd5b1f4-0000-4000-8000-000000000001",
+        "name": "Acme AB",
+        "org_number": "556677-8899",
+        "entity_type": "aktiebolag",
+        "role": "owner",
+        "tiles": [
+          {
+            "id": "capture"
+          },
+          {
+            "id": "inbox"
+          },
+          {
+            "id": "invoices",
+            "can_create": true,
+            "can_send": true
+          }
+        ]
+      }
+    ],
+    "next_cursor": null
   },
   "meta": {
     "request_id": "req_…",
