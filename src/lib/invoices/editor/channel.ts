@@ -37,12 +37,12 @@ export function isMailboxChannel(channel: EditorChannel): channel is MailboxChan
 export type EmailBlockReason =
   | 'not_emailable' // följesedel: never emailed, only marked sent
   | 'sandbox' // email sending is off in the sandbox
-  | 'no_email_plan' // the plan lacks the email_send capability
+  | 'free_emails_sent' // no email_send, and the month's free emails are sent (lib/usage/free-email.ts)
   | 'no_customer_email' // the picked customer has no usable address
 
 export interface ChannelContext {
   documentType: InvoiceDocumentType
-  /** The email_send capability (plan). */
+  /** Email can go now: every plan, without email_send while the month's free emails last (useEmailSending). */
   canEmail: boolean
   isSandbox: boolean
   /** Null while no customer is picked: email stays the expected channel. */
@@ -126,7 +126,7 @@ export type ChannelBlockReason = EmailBlockReason | PeppolBlockReason
 export const CHANNEL_BLOCK_KEYS: Record<ChannelBlockReason, string> = {
   not_emailable: 'email_block_not_emailable',
   sandbox: 'email_block_sandbox',
-  no_email_plan: 'email_block_no_email_plan',
+  free_emails_sent: 'email_block_free_emails_sent',
   no_customer_email: 'email_block_no_customer_email',
   peppol_send_limit: 'peppol_block_send_limit',
   peppol_no_participant: 'peppol_block_no_participant',
@@ -205,7 +205,7 @@ export interface ChannelOption {
 export function emailBlockReason(ctx: ChannelContext): EmailBlockReason | null {
   if (ctx.documentType === 'delivery_note') return 'not_emailable'
   if (ctx.isSandbox) return 'sandbox'
-  if (!ctx.canEmail) return 'no_email_plan'
+  if (!ctx.canEmail) return 'free_emails_sent'
   if (!ctx.customerSelected) return null
   const email = ctx.customerEmail?.trim()
   if (!email || !EMAIL_PATTERN.test(email)) return 'no_customer_email'

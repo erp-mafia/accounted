@@ -5,6 +5,7 @@ import { deleteDocument, uploadDocument } from '@/lib/core/documents/document-se
 import { createServiceClient } from '@/lib/supabase/server'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import type { InvoiceDelivery } from '@/types'
+import { claimFreeEmails, releaseFreeEmails } from '@/lib/usage/free-email'
 
 const PDF_CONTENT_TYPE = 'application/pdf'
 
@@ -195,7 +196,16 @@ export async function sendTrackedInvoiceEmail(
       ...extraAttachments,
     ],
   }
-  const result = await emailService.sendEmail(emailOptions)
+  // The email's place in the month's free emails, claimed just before the
+  // provider (lib/usage/free-email.ts): sends at the same moment never pass
+  // the limit together. A company with email_send claims nothing. A claim
+  // the month cannot hold, or that cannot be made, is a send that did not go
+  // out, recorded as failed like a refusal from the provider.
+  const claimed = await claimFreeEmails(companyId)
+  const result: SendEmailResult = claimed.ok
+    ? await emailService.sendEmail(emailOptions)
+    : { success: false, error: claimed.messageSv ?? claimed.code, outcomeUnknown: false }
+  if (claimed.ok && !result.success && result.outcomeUnknown === false) await releaseFreeEmails(claimed.claim)
 
   if (!result.success) {
     const { data: failedDeliveryId, error: failureRecordError } = await deliveryWriter.rpc(
@@ -207,7 +217,7 @@ export async function sendTrackedInvoiceEmail(
         p_status: 'failed',
         p_provider: result.provider || null,
         p_provider_message_id: null,
-        p_error_code: 'provider_failed',
+        p_error_code: claimed.ok ? 'provider_failed' : 'free_emails_sent',
       },
     )
 

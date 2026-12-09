@@ -203,7 +203,8 @@ import { fixableRefusalFor } from './fixable-refusals'
 import { getEmailService, type EmailService } from '@/lib/email/service'
 import { resolveInvoiceSender } from '@/lib/email/invoice-sender'
 import { hasCapability, capabilityBlockedError } from '@/lib/entitlements/has-capability'
-import { PAID_OPERATION_CAPABILITY_MAP } from '@/lib/entitlements/keys'
+import { CAPABILITY, PAID_OPERATION_CAPABILITY_MAP } from '@/lib/entitlements/keys'
+import { freeEmailLimitRefusal } from '@/lib/usage/free-email'
 import { isSandboxCompany, SANDBOX_BLOCKED_MESSAGE_SV } from '@/lib/sandbox/guard'
 import { exceedsUnattendedLimit, unattendedCeiling } from './unattended-limit'
 import {
@@ -293,7 +294,7 @@ import { packageStartRefusal } from '@/lib/modules/package-gate'
 import { COLLECTIONS_BATCH_TYPE } from '@/lib/collections/batch'
 import { batchApprovalRefusal, commitCollectionsDailyBatch } from '@/lib/collections/batch-commit'
 import { REMINDER_BATCH_TYPE } from '@/lib/reminders/batch'
-import { commitReminderDailyBatch, reminderBatchApprovalRefusal } from '@/lib/reminders/batch-commit'
+import { commitReminderDailyBatch, reminderBatchApprovalRefusal, reminderBatchItemsToSend } from '@/lib/reminders/batch-commit'
 import type { AnyOperation, OperationOutcome } from '@/lib/operations/types'
 import type {
   TransactionCategory,
@@ -3102,6 +3103,11 @@ async function commitSendInvoice(
   if (!emailService.isConfigured()) {
     return { error: 'Email service not configured', status: 500 }
   }
+  // Each email asks for its own room in the month's free emails (none
+  // without email_send): an invoice batch sends the drafts that fit and
+  // answers the rest with the limit, nothing numbered or booked for them.
+  const emailLimit = await freeEmailLimitRefusal(companyId)
+  if (emailLimit) return { error: emailLimit.messageSv ?? emailLimit.code, errorCode: emailLimit.code, status: 409, returnToPending: true }
 
   const { data: invoice, error: invoiceError } = await supabase
     .from('invoices')
@@ -7064,8 +7070,27 @@ async function commitPendingOperationInner(
   //    claim so a blocked op stays 'pending' and is re-approvable once the
   //    company subscribes. Self-hosted is all-on in hasCapability except the
   //    connector capabilities without own credentials (see lib/entitlements).
+  //    Email is on every plan: without email_send the op waits while the
+  //    month's free emails cannot hold it (lib/usage/free-email.ts). A batch
+  //    of reminders needs room for all it sends; an invoice batch sends the
+  //    drafts that fit, each send asking again (commitSendInvoice).
   const requiredCapability = PAID_OPERATION_CAPABILITY_MAP[pendingOp.operation_type]
-  if (requiredCapability && !(await hasCapability(supabase, companyId, requiredCapability))) {
+  if (requiredCapability === CAPABILITY.email_send) {
+    const reminders =
+      pendingOp.operation_type === REMINDER_BATCH_TYPE
+        ? await reminderBatchItemsToSend(createServiceClient(), companyId, pendingOp.id, pendingOp.params as Record<string, unknown>)
+        : null
+    const emailLimit = await freeEmailLimitRefusal(companyId, { requested: reminders?.length ?? 1 })
+    if (emailLimit) {
+      return {
+        status: 'failed',
+        error: emailLimit.messageSv ?? emailLimit.code,
+        http_status: 409,
+        code: emailLimit.code,
+        operation_status: 'pending',
+      }
+    }
+  } else if (requiredCapability && !(await hasCapability(supabase, companyId, requiredCapability))) {
     return {
       status: 'failed',
       // Via capabilityBlockedError so the self-host variant applies (the

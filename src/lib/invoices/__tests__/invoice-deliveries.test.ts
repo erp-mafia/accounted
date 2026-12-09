@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+// Every email claims its place in the month's free emails; the rule has its own tests (lib/usage).
+vi.mock('@/lib/usage/free-email', () => import('@/tests/free-email-fake'))
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { EmailService } from '@/lib/email/service'
 
@@ -25,6 +28,7 @@ import {
   reserveInvoiceDelivery,
   sendTrackedInvoiceEmail,
 } from '../invoice-deliveries'
+import { claimFreeEmails, releaseFreeEmails } from '@/lib/usage/free-email'
 
 function makeSupabase(options?: {
   reserveData?: string | null
@@ -283,6 +287,55 @@ describe('invoice delivery tracking', () => {
     )
     expect(mockDeleteDocument).toHaveBeenCalledWith(supabase, 'company-1', 'document-1')
     expect(result.success).toBe(false)
+  })
+
+  it('claims the email\'s place in the month\'s free emails just before the provider, and keeps it when the outcome is unknown', async () => {
+    const { supabase } = makeSupabase()
+    const sendEmail = vi.fn().mockResolvedValue({ success: false, provider: 'resend', error: 'timeout' })
+
+    await sendTrackedInvoiceEmail(makeInput(supabase, makeEmailService(sendEmail)))
+
+    expect(claimFreeEmails).toHaveBeenCalledWith('company-1')
+    expect(releaseFreeEmails).not.toHaveBeenCalled()
+  })
+
+  it('gives the place back when the provider refused the email', async () => {
+    const { supabase } = makeSupabase()
+    const sendEmail = vi.fn().mockResolvedValue({ success: false, provider: 'resend', error: 'rejected', outcomeUnknown: false })
+
+    await sendTrackedInvoiceEmail(makeInput(supabase, makeEmailService(sendEmail)))
+
+    expect(releaseFreeEmails).toHaveBeenCalledWith({ companyId: 'company-1', period: '2026-12', count: 1 })
+  })
+
+  it('sends nothing and records the delivery as failed when the month is full at the moment of sending', async () => {
+    const { supabase, rpcSpy } = makeSupabase()
+    const sendEmail = vi.fn()
+    vi.mocked(claimFreeEmails).mockResolvedValueOnce({
+      ok: false,
+      code: 'EMAIL_FREE_LIMIT_REACHED',
+      messageSv: 'Månadens 25 mejl som ingår utan abonnemang är skickade.',
+    })
+
+    const result = await sendTrackedInvoiceEmail(makeInput(supabase, makeEmailService(sendEmail)))
+
+    expect(sendEmail).not.toHaveBeenCalled()
+    expect(rpcSpy).toHaveBeenCalledWith(
+      'finalize_invoice_delivery',
+      expect.objectContaining({ p_status: 'failed', p_error_code: 'free_emails_sent' }),
+    )
+    expect(result).toMatchObject({ success: false, error: 'Månadens 25 mejl som ingår utan abonnemang är skickade.', outcomeUnknown: false })
+  })
+
+  it('sends nothing when the claim cannot be made', async () => {
+    const { supabase } = makeSupabase()
+    const sendEmail = vi.fn()
+    vi.mocked(claimFreeEmails).mockResolvedValueOnce({ ok: false, code: 'EMAIL_FREE_CLAIM_FAILED', messageSv: 'Mejlet kunde inte skickas just nu. Försök igen om en stund.' })
+
+    const result = await sendTrackedInvoiceEmail(makeInput(supabase, makeEmailService(sendEmail)))
+
+    expect(sendEmail).not.toHaveBeenCalled()
+    expect(result).toMatchObject({ success: false, outcomeUnknown: false })
   })
 
   it('surfaces a warning if a successful provider result cannot be finalized', async () => {

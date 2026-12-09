@@ -27,8 +27,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useToast } from '@/components/ui/use-toast'
-import { useCapability } from '@/contexts/CompanyContext'
-import { CAPABILITY } from '@/lib/entitlements/keys'
+import { useFreeEmails } from '@/contexts/CompanyContext'
 import { UpgradeNote } from '@/components/billing/UpgradeNote'
 import { Bars3BottomLeftIcon, HashtagIcon, PlusIcon, TrashIcon } from '@/components/icons'
 import { CURRENCIES, type Currency, type RecurringInvoiceSchedule } from '@/types'
@@ -471,8 +470,10 @@ function NewRecurringScheduleForm({
   const watchCustomerId = watch('customer_id')
   const selectedCustomer = customers.find((c) => c.id === watchCustomerId)
   const customerMissingEmail = !!selectedCustomer && !selectedCustomer.email
-  const hasEmailSend = useCapability(CAPABILITY.email_send)
-  const autoSendBlocked = customerMissingEmail || !hasEmailSend
+  // Every plan sends automatically: without email_send within the month's
+  // free emails, past them the invoice is created as a draft (the cron asks).
+  const freeEmails = useFreeEmails()
+  const autoSendBlocked = customerMissingEmail
 
   // The onValueChange guard on the customer select only fires on a manual
   // change. In edit mode a schedule can load with auto_send=true against a
@@ -797,9 +798,9 @@ function NewRecurringScheduleForm({
                     {t('auto_send_missing_email')}
                   </p>
                 )}
-                {!hasEmailSend && (
+                {freeEmails && (
                   <UpgradeNote className="mt-2">
-                    {t('auto_send_requires_subscription')}
+                    {t('auto_send_free_emails', { included: freeEmails.included })}
                   </UpgradeNote>
                 )}
               </div>

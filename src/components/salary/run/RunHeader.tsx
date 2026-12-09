@@ -41,8 +41,7 @@ import {
 } from '@/components/icons'
 import { formatDate } from '@/lib/utils'
 import { hasCustomDeviationWindow, runDeviationWindow } from '@/lib/salary/deviation-period'
-import { useCapability } from '@/contexts/CompanyContext'
-import { CAPABILITY } from '@/lib/entitlements/keys'
+import { useEmailSending } from '@/contexts/CompanyContext'
 import { periodLabelOf, type RunDetail } from './types'
 import { salaryRunStatusDisplay } from '@/lib/salary/run-status-display'
 import { resolvePayslipChannel, type PayslipSendChannel } from '@/lib/salary/payslips/channel-options'
@@ -136,7 +135,7 @@ export function RunHeader({
   }
   const pickedChannel = resolvePayslipChannel(channelChoice, payslipChannels)
   const periodLabel = periodLabelOf(run)
-  const hasEmailSend = useCapability(CAPABILITY.email_send)
+  const hasEmailSend = useEmailSending()
 
   // The same status as the Löner list and the payslip page (lib/salary/run-status-display.ts).
   const statusDisplay = salaryRunStatusDisplay(run.status)
@@ -357,7 +356,7 @@ export function RunHeader({
                     </span>
                     {!hasEmailSend && (
                       <span className="text-xs text-muted-foreground">
-                        {t('payslips_send_requires_subscription')}
+                        {t('payslips_send_free_emails_sent')}
                       </span>
                     )}
                   </DropdownMenuItem>

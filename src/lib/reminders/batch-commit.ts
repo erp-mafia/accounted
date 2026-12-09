@@ -13,6 +13,8 @@ import {
   reminderBatchParamsSchema,
   remainingReminderItems,
   type ReminderBatchCommitResult,
+  type ReminderBatchItem,
+  type ReminderBatchParams,
   type ReminderBatchSkipReason,
 } from './batch'
 import { dispatchReminder, type DispatchReminderOutcome } from './dispatch'
@@ -65,6 +67,23 @@ export async function reminderBatchApprovalRefusal(
   return on ? null : refusal('REMINDERS_OFF', 409)
 }
 
+/**
+ * The staged items of a batch less the ones taken out: what its commit
+ * sends, one email each. Null when the batch's params cannot be read.
+ */
+export async function reminderBatchItemsToSend(
+  db: SupabaseClient,
+  companyId: string,
+  operationId: string,
+  params: ReminderBatchParams | Record<string, unknown>,
+): Promise<ReminderBatchItem[] | null> {
+  const parsed = reminderBatchParamsSchema.safeParse(params)
+  if (!parsed.success) return null
+  const removals = await loadBatchRemovals(db, companyId, operationId)
+  const removed = removals.filter((r) => (r.kind as string) === REMINDER_BATCH_ITEM_KIND).map((r) => r.invoice_id)
+  return remainingReminderItems(parsed.data, removed)
+}
+
 export interface CommitReminderBatchInput {
   userId: string
   companyId: string
@@ -113,9 +132,7 @@ export async function commitReminderDailyBatch(
   const channel = deps.channel ?? createEmailReminderChannel(await getEmailService())
 
   // Read after the claim: nothing can be taken out once the batch is committing.
-  const removals = await loadBatchRemovals(db, input.companyId, input.operation.id)
-  const removed = removals.filter((r) => (r.kind as string) === REMINDER_BATCH_ITEM_KIND).map((r) => r.invoice_id)
-  const items = remainingReminderItems(parsed.data, removed)
+  const items = (await reminderBatchItemsToSend(db, input.companyId, input.operation.id, parsed.data)) ?? []
 
   const result: ReminderBatchCommitResult = {
     batch_date: parsed.data.batch_date,

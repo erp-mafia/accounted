@@ -1,9 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+
+// Every email claims its place in the month's free emails; the rule has its own tests (lib/usage).
+vi.mock('@/lib/usage/free-email', () => import('@/tests/free-email-fake'))
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { makeCompanySettings, makeCustomer, makeInvoice } from '@/tests/helpers'
 import type { BankCheckResult } from '@/lib/collections/bank-check'
 import { ReminderChannelError } from '../channel'
 import { createFakeReminderChannel } from '../channels/fake'
+import { claimFreeEmails, releaseFreeEmails } from '@/lib/usage/free-email'
 import type { ReminderContext } from '../facts'
 import type { ReminderInvoiceFacts } from '../policy'
 
@@ -335,6 +339,34 @@ describe('dispatchReminder: the send', () => {
     channel.fail(new ReminderChannelError('EMAIL_SEND_FAILED', { outcomeUnknown: false }))
     expect(await dispatchReminder(deps(db, channel), INPUT)).toMatchObject({ status: 'failed', outcomeUnknown: false })
     expect(updates).toEqual([expect.objectContaining({ status: 'failed', error_code: 'EMAIL_SEND_FAILED', outcome_unknown: false })])
+  })
+
+  it('gives the email\'s place in the month\'s free emails back after a refusal, and keeps it when the outcome is unknown', async () => {
+    const refused = createFakeReminderChannel()
+    refused.fail(new ReminderChannelError('EMAIL_SEND_FAILED', { outcomeUnknown: false }))
+    await dispatchReminder(deps(fakeDb().db, refused), INPUT)
+    expect(releaseFreeEmails).toHaveBeenCalledWith({ companyId: INPUT.companyId, period: '2026-12', count: 1 }, expect.anything())
+
+    vi.mocked(releaseFreeEmails).mockClear()
+    const unknown = createFakeReminderChannel()
+    unknown.fail(new ReminderChannelError('EMAIL_SEND_THREW', { outcomeUnknown: true }))
+    await dispatchReminder(deps(fakeDb().db, unknown), INPUT)
+    expect(releaseFreeEmails).not.toHaveBeenCalled()
+  })
+
+  it('sends nothing past the month\'s free emails and records it as a known refusal', async () => {
+    const { db, updates } = fakeDb()
+    const channel = createFakeReminderChannel()
+    vi.mocked(claimFreeEmails).mockResolvedValueOnce({ ok: false, code: 'EMAIL_FREE_LIMIT_REACHED', messageSv: 'Månadens 25 mejl är skickade.' })
+
+    expect(await dispatchReminder(deps(db, channel), INPUT)).toEqual({
+      status: 'failed',
+      reminderId: 'rem-1',
+      code: 'EMAIL_FREE_LIMIT_REACHED',
+      outcomeUnknown: false,
+    })
+    expect(channel.sent).toEqual([])
+    expect(updates).toEqual([expect.objectContaining({ status: 'failed', error_code: 'EMAIL_FREE_LIMIT_REACHED', outcome_unknown: false })])
   })
 
   it('says so when a sent reminder could not be recorded as sent, and keeps trying for the provider id', async () => {

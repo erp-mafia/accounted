@@ -16,6 +16,14 @@
  * This file imports nothing, so any module may read it.
  */
 
+/**
+ * The emails a month includes for a company without the email_send
+ * capability: invoices, credit notes, copies, reminders, payment
+ * confirmations and payslips together. A company with it emails without a
+ * limit. Enforced by lib/usage/free-email.ts; here so the screens can say it.
+ */
+export const FREE_EMAILS_PER_MONTH = 25
+
 export const USAGE_KINDS = ['bank_payment', 'peppol_send', 'kivra_send', 'billo_send', 'signing', 'bank_account', 'ai_document', 'peppol_addon'] as const
 
 export type UsageKind = (typeof USAGE_KINDS)[number]

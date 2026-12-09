@@ -16,6 +16,19 @@ vi.mock('@/lib/entitlements/has-capability', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/entitlements/has-capability')>()
   return { ...actual, hasCapability: vi.fn() }
 })
+// Email is on every plan: the gate asks the month's free emails instead of email_send.
+const freeEmailLimitRefusal = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null))
+vi.mock('@/lib/usage/free-email', async () => ({ ...(await import('@/tests/free-email-fake')), freeEmailLimitRefusal }))
+vi.mock('@/lib/supabase/server', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/supabase/server')>()),
+  createServiceClient: () => ({}),
+}))
+const reminderBatchItemsToSend = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/reminders/batch-commit', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/reminders/batch-commit')>()),
+  reminderBatchApprovalRefusal: vi.fn(async () => null),
+  reminderBatchItemsToSend,
+}))
 
 import { commitPendingOperation } from '../commit'
 import { hasCapability } from '@/lib/entitlements/has-capability'
@@ -47,20 +60,51 @@ function makePendingOp(overrides: Partial<PendingOperation>): PendingOperation {
 beforeEach(() => {
   vi.clearAllMocks()
   eventBus.clear()
+  freeEmailLimitRefusal.mockReset()
+  freeEmailLimitRefusal.mockResolvedValue(null)
 })
 
 describe('commitPendingOperation: capability gate', () => {
-  it('blocks send_invoice when email_send is not entitled: 403, op left pending', async () => {
-    mockHasCapability.mockResolvedValue(false)
+  const LIMIT = {
+    ok: false,
+    code: 'EMAIL_FREE_LIMIT_REACHED',
+    details: { period: '2026-12', included: 25, used: 25, left: 0, requested: 1 },
+    messageSv: 'Månadens 25 mejl som ingår utan abonnemang är skickade.',
+  }
+
+  it('waits with send_invoice once the month\'s free emails are sent: 409, op left pending, the grant not asked', async () => {
+    freeEmailLimitRefusal.mockResolvedValueOnce(LIMIT)
     const { supabase } = createQueuedMockSupabase() // no responses enqueued: the claim must never run
 
     const op = makePendingOp({ operation_type: 'send_invoice', params: { invoice_id: 'inv-1' } })
     const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
 
-    expect(result.status).toBe('failed')
-    expect(result.http_status).toBe(403)
-    expect(result.code).toBe('capability_blocked')
-    expect(mockHasCapability).toHaveBeenCalledWith(supabase, 'company-1', 'email_send')
+    expect(result).toMatchObject({
+      status: 'failed',
+      http_status: 409,
+      code: 'EMAIL_FREE_LIMIT_REACHED',
+      error: 'Månadens 25 mejl som ingår utan abonnemang är skickade.',
+      operation_status: 'pending',
+    })
+    expect(freeEmailLimitRefusal).toHaveBeenCalledWith('company-1', { requested: 1 })
+    expect(mockHasCapability).not.toHaveBeenCalledWith(supabase, 'company-1', 'email_send')
+  })
+
+  it('asks room for every reminder a batch still sends', async () => {
+    reminderBatchItemsToSend.mockResolvedValueOnce([{ invoice_id: 'a' }, { invoice_id: 'b' }, { invoice_id: 'c' }])
+    freeEmailLimitRefusal.mockResolvedValueOnce({ ...LIMIT, details: { ...LIMIT.details, left: 2, requested: 3 } })
+    const { supabase } = createQueuedMockSupabase()
+
+    const op = makePendingOp({ operation_type: 'reminder_daily_batch', params: { batch_date: '2026-12-09', items: [] } })
+    // Approved by a person in the web UI, as the batch must be.
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op, {
+      commitMethod: 'user_accept',
+      actor: { type: 'user', id: 'user-1' },
+    } as never)
+
+    expect(result).toMatchObject({ status: 'failed', code: 'EMAIL_FREE_LIMIT_REACHED', operation_status: 'pending' })
+    expect(reminderBatchItemsToSend).toHaveBeenCalledWith(expect.anything(), 'company-1', 'op-1', op.params)
+    expect(freeEmailLimitRefusal).toHaveBeenCalledWith('company-1', { requested: 3 })
   })
 
   // A sandbox holds the trial like any company, so the capability says yes. The

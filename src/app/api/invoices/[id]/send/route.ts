@@ -51,8 +51,6 @@ import { invoiceRequiresPaymentAccount } from '@/lib/cash-accounts/invoice-payme
 import { invoiceLacksCustomer } from '@/lib/invoices/invoice-customer'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { guardSandbox } from '@/lib/sandbox/guard'
-import { requireCapability } from '@/lib/entitlements/has-capability'
-import { CAPABILITY } from '@/lib/entitlements/keys'
 import type {
   AccountingMethod,
   CompanySettings,
@@ -63,6 +61,7 @@ import type {
 } from '@/types'
 import { scheduleCollectionForwardDrain } from '@/lib/collections/forward-hook'
 import { linkBasisColumns } from '@/lib/links/stamp'
+import { freeEmailLimitResponse } from '@/lib/usage/free-email-response'
 
 export const POST = withRouteContext(
   'invoice.send',
@@ -91,8 +90,9 @@ export const POST = withRouteContext(
     const blocked = await guardSandbox(supabase, companyId)
     if (blocked) return blocked
 
-    const capBlocked = await requireCapability(supabase, companyId, CAPABILITY.email_send)
-    if (capBlocked) return capBlocked
+    // Every plan emails: without email_send, up to the month's free emails (lib/usage/free-email.ts).
+    const emailLimit = await freeEmailLimitResponse(companyId, opLog, requestId)
+    if (emailLimit) return emailLimit
 
     const emailService = await getEmailService()
     if (!emailService.isConfigured()) {
