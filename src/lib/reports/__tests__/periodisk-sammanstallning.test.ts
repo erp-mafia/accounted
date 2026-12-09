@@ -1666,10 +1666,56 @@ describe('a buyer named on a verifikat no invoice explains', () => {
     const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
 
     expect(report.warnings).toEqual([
-      expect.objectContaining({ level: 'error', code: 'NON_EU_COUNTRY_ON_EU_ACCOUNT', journalEntryId: 'je-manual', customerId: 'cust-dk' }),
+      expect.objectContaining({
+        level: 'error',
+        code: 'NON_EU_COUNTRY_ON_EU_ACCOUNT',
+        journalEntryId: 'je-manual',
+        customerId: 'cust-dk',
+        // The report asks for the buyer again, so the picker is offered on it.
+        resolveWith: 'set_eu_sale_buyer',
+      }),
     ])
     expect(report.rows).toEqual([expect.objectContaining({ country, hasBlockingIssue: true })])
     expect(() => buildPeriodiskSammanstallningCsv(report, FILER)).toThrow(PsCsvBuildError)
+  })
+
+  it.each([
+    ['moved to Sweden', { country: 'SE', vat_number: 'SE556677889901' }],
+    ['left with its country prefix alone as VAT number', { country: 'DK', vat_number: 'DK' }],
+  ])('the close check reports a named goods sale whose buyer card was %s, as the report blocks its file', async (_label, card) => {
+    const queue = () => {
+      resultIdx = 0
+      results = [
+        { data: [entryOther('je-goods', 'manual', [lineEU('3108', 20000)])], error: null },
+        { data: [], error: null }, // invoices by journal_entry_id
+        { data: [], error: null }, // invoice_payments
+        { data: [{ ...BUYER, ...card }], error: null }, // customers by id: the named card
+      ]
+      buyerResults = [{ data: [{ journal_entry_id: 'je-goods', customer_id: 'cust-dk' }], error: null }]
+      rpcResults = [{ data: [sourceLine('je-goods')], error: null }]
+    }
+
+    queue()
+    const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
+    expect(report.warnings.filter((w) => w.level === 'error')).not.toEqual([])
+
+    queue()
+    expect(await findUnattributedEuSales(supabase, 'c1', '2025-05-01', '2025-05-31')).toEqual([
+      expect.objectContaining({ level: 'error', code: 'UNATTRIBUTED_EU_SALE', journalEntryId: 'je-goods', resolveWith: 'set_eu_sale_buyer' }),
+    ])
+  })
+
+  it('the close check finds nothing for a named sale whose buyer card can be filed', async () => {
+    results = [
+      { data: [entryOther('je-goods', 'manual', [lineEU('3108', 20000)])], error: null },
+      { data: [], error: null },
+      { data: [], error: null },
+      { data: [BUYER], error: null },
+    ]
+    buyerResults = [{ data: [{ journal_entry_id: 'je-goods', customer_id: 'cust-dk' }], error: null }]
+    rpcResults = [{ data: [sourceLine('je-goods')], error: null }]
+
+    expect(await findUnattributedEuSales(supabase, 'c1', '2025-05-01', '2025-05-31')).toEqual([])
   })
 
   it('follows five merges to the card at the end of the chain', async () => {
@@ -1710,8 +1756,11 @@ describe('a buyer named on a verifikat no invoice explains', () => {
     const report = await generatePeriodiskSammanstallning(supabase, 'c1', 'monthly', 2025, 5)
 
     expect(report.warnings).toEqual([
-      expect.objectContaining({ level: 'error', code: 'CUSTOMER_NOT_FOUND', journalEntryId: 'je-manual' }),
+      expect.objectContaining({ level: 'error', code: 'CUSTOMER_NOT_FOUND', journalEntryId: 'je-manual', resolveWith: 'set_eu_sale_buyer' }),
     ])
+    // The cards are all there: the message says the chain did not resolve, not that the buyer is gone.
+    expect(report.warnings[0].message).toContain('fler led än rapporten följer')
+    expect(report.warnings[0].message).not.toContain('finns inte längre')
     expect(report.rows.filter((row) => row.customerId)).toEqual([])
     const customerReads = (supabase.from as ReturnType<typeof vi.fn>).mock.calls.filter((c: unknown[]) => c[0] === 'customers')
     expect(customerReads).toEqual([])

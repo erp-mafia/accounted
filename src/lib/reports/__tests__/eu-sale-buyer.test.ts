@@ -209,6 +209,23 @@ describe('setEuSaleBuyer', () => {
     expect(findCalls('journal_entry_eu_buyers', 'upsert')).toEqual([])
   })
 
+  it('refuses a card whose VAT number is its country prefix alone, which the list files as none', async () => {
+    enqueueMany([{ data: entry() }, ROOT, { data: null }, { data: { ...DK, vat_number: ' dk ' } }])
+
+    const outcome = await setEuSaleBuyer(ctx, 'je-12', 'cust-dk')
+
+    expect(outcome).toMatchObject({ ok: false, code: 'EU_SALE_BUYER_CUSTOMER_NOT_EU', details: { customer_id: 'cust-dk', has_vat_number: false } })
+    expect(findCalls('journal_entry_eu_buyers', 'upsert')).toEqual([])
+  })
+
+  it('the removal preview promises an unattributed sale only where no invoice explains it', async () => {
+    enqueueMany([{ data: entry() }, ROOT, { data: { customer_id: 'cust-dk' } }])
+
+    const outcome = await setEuSaleBuyer(ctx, 'je-12', null, { dryRun: true })
+
+    expect((outcome as unknown as { preview: { will: string } }).preview.will).toContain('no customer invoice explains it')
+  })
+
   it('refuses a customer whose merge chain does not resolve to one card', async () => {
     survivors.mockResolvedValue(new Map([['cust-dk', null]]))
     enqueueMany([{ data: entry() }, ROOT, { data: null }, { data: DK }])

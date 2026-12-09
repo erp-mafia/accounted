@@ -472,9 +472,10 @@ function WarningItem({ warning, onBuyerSaved }: { warning: PsWarning; onBuyerSav
             )}
           </div>
         )}
-        {/* An EU sale no invoice names a buyer for: name it here, under
-            either accounting method (the verifikat is not changed). */}
-        {warning.code === 'UNATTRIBUTED_EU_SALE' && warning.journalEntryId && (
+        {/* An EU sale no invoice names a buyer for, or whose named buyer
+            can no longer be filed: name it here, under either accounting
+            method (the verifikat is not changed). The report says which. */}
+        {warning.resolveWith === 'set_eu_sale_buyer' && warning.journalEntryId && (
           <EuSaleBuyerPicker journalEntryId={warning.journalEntryId} onSaved={onBuyerSaved} />
         )}
       </div>

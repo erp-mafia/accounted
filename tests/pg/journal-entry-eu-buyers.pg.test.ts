@@ -5,20 +5,22 @@ import { seedCompany, insertAuthUser, insertCompanyMember, insertPostedJournalEn
 
 // pg-real coverage for 20261208150000_journal_entry_eu_buyers: writers name
 // the buyer of an EU sale as themselves, members read it and strangers do
-// not, viewers cannot write, the verifikat and the customer must be the
-// row's company's (also for the service role, which RLS does not see), one
-// buyer per verifikat, the verifikat itself is never touched, a deleted
-// customer takes its rows with it, and every change reaches audit_log.
+// not, viewers and invoicers cannot write, the verifikat and the customer
+// must be the row's company's (also for the service role, which RLS does not
+// see, and for a writer of both companies), a row never moves to another
+// company or verifikat while its buyer can change, one buyer per verifikat,
+// the verifikat itself is never touched, a customer named as buyer cannot
+// be deleted, and every change reaches audit_log.
 //
 // withUserContext always rolls back, so rows a test reads are seeded on the
 // superuser connection first; a write as a user is judged by its own result.
 
-async function insertCustomer(userId: string, companyId: string): Promise<string> {
+async function insertCustomer(userId: string, companyId: string, vatNumber = 'DK12345678'): Promise<string> {
   const id = randomUUID()
   await getPool().query(
     `INSERT INTO public.customers (id, user_id, company_id, name, customer_type, country, vat_number)
-     VALUES ($1, $2, $3, 'DK Buyer ApS', 'eu_business', 'DK', 'DK12345678')`,
-    [id, userId, companyId],
+     VALUES ($1, $2, $3, 'DK Buyer ApS', 'eu_business', 'DK', $4)`,
+    [id, userId, companyId, vatNumber],
   )
   return id
 }
@@ -113,6 +115,72 @@ describe('journal_entry_eu_buyers', () => {
     await expect(
       getPool().query(`UPDATE public.journal_entry_eu_buyers SET customer_id = $1 WHERE journal_entry_id = $2`, [theirs.customerId, mine.entryId]),
     ).rejects.toThrow(/not a customer of company/)
+  })
+
+  it('refuses an invoicer, who neither reads the buyer nor names one', async () => {
+    const sale = await seedSale()
+    const named = await seedSale()
+    await seedBuyer(named)
+    const invoicer = await insertAuthUser()
+    await insertCompanyMember({ companyId: sale.companyId, userId: invoicer, role: 'invoicer' })
+    await insertCompanyMember({ companyId: named.companyId, userId: invoicer, role: 'invoicer' })
+
+    const read = await withUserContext(invoicer, async (client) =>
+      (await client.query(`SELECT 1 FROM public.journal_entry_eu_buyers WHERE company_id = $1`, [named.companyId])).rows.length,
+    )
+    expect(read).toBe(0)
+    await expect(nameBuyerAs(invoicer, sale)).rejects.toThrow(/row-level security|not a verifikat of company/)
+  })
+
+  it('keeps a writer of two companies from linking or moving a buyer across them', async () => {
+    const mine = await seedSale()
+    const theirs = await seedSale()
+    await insertCompanyMember({ companyId: theirs.companyId, userId: mine.userId, role: 'member' })
+
+    // This writer sees both companies' verifikat and customers; the company check holds all the same.
+    await expect(nameBuyerAs(mine.userId, { ...mine, customerId: theirs.customerId })).rejects.toThrow(/not a customer of company/)
+    await expect(nameBuyerAs(mine.userId, { ...theirs, entryId: mine.entryId })).rejects.toThrow(/not a verifikat of company/)
+
+    // A row is never moved to the other company, even onto its own verifikat and customer there.
+    await seedBuyer(mine)
+    await expect(
+      withUserContext(mine.userId, (client) =>
+        client.query(
+          `UPDATE public.journal_entry_eu_buyers SET company_id = $1, journal_entry_id = $2, customer_id = $3 WHERE journal_entry_id = $4`,
+          [theirs.companyId, theirs.entryId, theirs.customerId, mine.entryId],
+        ),
+      ),
+    ).rejects.toThrow(/stays on its verifikat and company/)
+  })
+
+  it('changes the buyer in place, and never moves a row to another verifikat, for the service role too', async () => {
+    const sale = await seedSale()
+    await seedBuyer(sale)
+    const other = await insertCustomer(sale.userId, sale.companyId, 'DK87654321')
+
+    // The upsert the write path sends: every column set again, only the buyer differs.
+    const changed = await withUserContext(sale.userId, (client) =>
+      client.query(
+        `INSERT INTO public.journal_entry_eu_buyers (journal_entry_id, company_id, customer_id, user_id) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (journal_entry_id) DO UPDATE SET journal_entry_id = EXCLUDED.journal_entry_id,
+           company_id = EXCLUDED.company_id, customer_id = EXCLUDED.customer_id, user_id = EXCLUDED.user_id`,
+        [sale.entryId, sale.companyId, other, sale.userId],
+      ),
+    )
+    expect(changed.rowCount).toBe(1)
+
+    const second = await insertPostedJournalEntry({
+      userId: sale.userId,
+      companyId: sale.companyId,
+      fiscalPeriodId: sale.fiscalPeriodId,
+      lines: [
+        { accountNumber: '1930', debitAmount: 1000, creditAmount: 0 },
+        { accountNumber: '3308', debitAmount: 0, creditAmount: 1000 },
+      ],
+    })
+    await expect(
+      getPool().query(`UPDATE public.journal_entry_eu_buyers SET journal_entry_id = $1 WHERE journal_entry_id = $2`, [second, sale.entryId]),
+    ).rejects.toThrow(/stays on its verifikat and company/)
   })
 
   it('keeps one buyer per verifikat', async () => {

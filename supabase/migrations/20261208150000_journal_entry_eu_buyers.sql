@@ -50,13 +50,21 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.journal_entry_eu_buyers TO 
 -- and not only in the policies, because the v1 and MCP doors write with the
 -- service role, which RLS does not see. Runs as the caller: a member reads
 -- only their own companies' verifikat and customers, so another company's
--- row fails the same way a missing one does.
+-- row fails the same way a missing one does. An update changes the buyer
+-- only: a row is never moved to another company or another verifikat, so
+-- each company's audit_log holds the whole history of its own rows.
 CREATE OR REPLACE FUNCTION public.journal_entry_eu_buyers_same_company()
 RETURNS trigger
 LANGUAGE plpgsql
 SET search_path = ''
 AS $$
 BEGIN
+  IF TG_OP = 'UPDATE'
+     AND (NEW.company_id IS DISTINCT FROM OLD.company_id
+          OR NEW.journal_entry_id IS DISTINCT FROM OLD.journal_entry_id) THEN
+    RAISE EXCEPTION 'journal_entry_eu_buyers: a buyer row stays on its verifikat and company; name the buyer on the other verifikat instead'
+      USING ERRCODE = 'check_violation';
+  END IF;
   IF NOT EXISTS (
     SELECT 1 FROM public.journal_entries je
     WHERE je.id = NEW.journal_entry_id AND je.company_id = NEW.company_id

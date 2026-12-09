@@ -29,7 +29,13 @@ import {
   getInvoicesExplainingJournalEntries,
 } from '@/lib/core/bookkeeping/journal-entry-references'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
-import { declarationCountsEntry, psBuyerCountry, resolvePsAccountBuckets, survivingCustomers } from './periodisk-sammanstallning'
+import {
+  declarationCountsEntry,
+  isPsBuyerCard,
+  normalizeVatNumber,
+  resolvePsAccountBuckets,
+  survivingCustomers,
+} from './periodisk-sammanstallning'
 
 export interface EuSaleBuyerResult {
   journal_entry_id: string
@@ -191,9 +197,9 @@ export async function setEuSaleBuyer(
     }
 
     // The PS row is the buyer's VAT number in another EU country: a customer
-    // without one cannot be filed, so it is refused here rather than turned
-    // into a blocking warning on the report.
-    if (!filed.vat_number?.trim() || !psBuyerCountry(filed.country)) {
+    // without one (a country prefix alone is none) cannot be filed, so it is
+    // refused here rather than turned into a blocking warning on the report.
+    if (!isPsBuyerCard(filed)) {
       return {
         ok: false,
         code: 'EU_SALE_BUYER_CUSTOMER_NOT_EU',
@@ -201,7 +207,7 @@ export async function setEuSaleBuyer(
           customer_id: filed.id,
           customer_name: filed.name,
           country: filed.country,
-          has_vat_number: Boolean(filed.vat_number?.trim()),
+          has_vat_number: normalizeVatNumber(filed.vat_number) !== '',
         },
       }
     }
@@ -227,8 +233,8 @@ export async function setEuSaleBuyer(
         new_customer_name: filed?.name ?? null,
         new_customer_vat_number: filed?.vat_number ?? null,
         will: (customer
-          ? 'file this EU sale under the customer in the periodisk sammanställning; the verifikat itself is not changed'
-          : 'remove the buyer named on this EU sale; the periodisk sammanställning reports it as unattributed again')
+          ? 'file this EU sale under the customer (or the customer it is later merged into) in the periodisk sammanställning; the verifikat itself is not changed'
+          : 'remove the buyer named on this EU sale; while the declaration counts the sale and no customer invoice explains it, the periodisk sammanställning reports it as unattributed again')
           + (sale.id !== entry.id
             ? `. The buyer is stored on the original verifikat ${voucherOf(sale)} (${sale.entry_date}) and applies to its whole rättelse chain: a sammanställning already filed for that period needs a correction too`
             : ''),
