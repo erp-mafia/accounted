@@ -520,6 +520,42 @@ describe('gnubok_create_voucher: staging gates', () => {
     expect(insertCalls.some((args) => args[0] === 'pending_operations')).toBe(true)
   })
 
+  it('shows the note in the preview the approver and the agent read', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({
+      data: { id: 'fp-1', is_closed: false, period_start: '2026-01-01', period_end: '2026-12-31', name: '2026' },
+      error: null,
+    })
+    enqueue({
+      data: [
+        { account_number: '1010', account_name: 'Balanserade utgifter', is_active: true },
+        { account_number: '1930', account_name: 'Företagskonto', is_active: true },
+      ],
+      error: null,
+    })
+    enqueue({ data: null, error: null })
+    enqueue({ data: null, error: null })
+    enqueue({ data: { id: 'op-staged' }, error: null })
+
+    const result = (await createVoucher.execute(
+      {
+        entry_date: '2026-05-12',
+        description: 'Capitalize Cursor',
+        fiscal_period_id: 'fp-1',
+        notes: 'Avser licens för hela 2026',
+        lines: balancedLines,
+      },
+      'company-1',
+      'user-1',
+      supabase as never,
+    )) as { staged: boolean; preview: Record<string, unknown> }
+
+    expect(result.staged).toBe(true)
+    // preview is all the REST list and gnubok_list_pending_operations return:
+    // params, where the note is staged for the commit, never leaves the server.
+    expect(result.preview.notes).toBe('Avser licens för hela 2026')
+  })
+
   it('previews each line with the currency, amount in currency and rate it will store (crm#2161)', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({

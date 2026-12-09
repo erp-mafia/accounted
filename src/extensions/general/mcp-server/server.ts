@@ -29378,6 +29378,7 @@ export const tools: McpTool[] = [
         )
       }
       const acknowledgedWarnings = voucherGuard?.acknowledged ?? []
+      const notes = (args.notes as string) || undefined
       return stage({
         supabase,
         companyId,
@@ -29391,7 +29392,7 @@ export const tools: McpTool[] = [
           description,
           fiscal_period_id: fiscalPeriodId,
           voucher_series: (args.voucher_series as string) || undefined,
-          notes: (args.notes as string) || undefined,
+          notes,
           is_opening_balance: isOpeningBalance,
           inbox_item_id: inboxItemId,
           document_id: inboxDocumentId,
@@ -29402,6 +29403,9 @@ export const tools: McpTool[] = [
           entry_date: entryDate,
           description,
           fiscal_period_id: fiscalPeriodId,
+          // The note the verifikat posts with: preview is all the staged
+          // response, the MCP list and the REST pending-operations read.
+          ...(notes ? { notes } : {}),
           // The warnings the person confirmed before this was staged, for the approver.
           ...(acknowledgedWarnings.length > 0 ? { voucher_warnings: acknowledgedWarnings } : {}),
           voucher_series: (args.voucher_series as string) || 'A',
