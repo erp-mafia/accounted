@@ -1,4 +1,5 @@
 import { decryptPersonnummer } from '../personnummer'
+import { AGI_RECEIPT_STATUSES } from '@/lib/deadlines/agi-filed'
 import { FilingIdentityError, isOrgNumberShaped, toRedovisare12 } from '@/lib/invariants/org-number'
 import { truncateToWholeKronor } from '@/lib/money'
 import { escapeXml } from '@/lib/xml/escape'
@@ -494,6 +495,15 @@ export function franvarouppgiftCount(
  * in with the first declaration, and changed or added ones cannot be sent
  * with a rättelse (TB 1.1.18.2, 3 and 9.3).
  *
+ * `withdrawn`: individuppgifter on file at Skatteverket for the period that
+ * no IU of this declaration replaces (planIndividuppgifter): a person taken
+ * off a correction run, or left with nothing to report. Each goes out as a
+ * borttagsuppgift after the employees' IUs: "Om du vill ta bort en tidigare
+ * inskickad individuppgift, utan att ersätta den med en ny för samma period,
+ * måste du lämna en borttagsuppgift" (TB 1.1.18.2, 9.2), with FK205, FK201,
+ * FK006 and the FK570 and FK215 it was filed with, and nothing else
+ * (kontroll S_003).
+ *
  * Throws AGIIncompleteDataError if required fields (orgNumber, contact info)
  * are missing: we never emit partial XML that Skatteverket would reject.
  */
@@ -501,7 +511,8 @@ export function generateAGIXml(
   company: AGICompanyData,
   employees: AGIEmployeeData[],
   totals: AGITotals,
-  firstDeclarationFiled: boolean = false
+  firstDeclarationFiled: boolean = false,
+  withdrawn: readonly AGIFiledIndividuppgift[] = [],
 ): string {
   assertRequiredCompanyData(company)
   assertRequiredPeriod(company.periodYear, company.periodMonth)
@@ -579,6 +590,41 @@ export function generateAGIXml(
   lines.push('    </gem:Blankettinnehall>')
   lines.push('  </gem:Blankett>')
 
+  // An IU's Blankett up to its identity: FK201, FK215, FK006 and FK570. A
+  // borttagsuppgift is this, FK205 and the close (kontroll S_003).
+  const openIU = (pnr: string, specificationNumber: number) => {
+    lines.push('  <gem:Blankett>')
+    lines.push('    <gem:Arendeinformation>')
+    lines.push(`      <gem:Arendeagare>${orgIdentitet}</gem:Arendeagare>`)
+    lines.push(`      <gem:Period>${period}</gem:Period>`)
+    lines.push('    </gem:Arendeinformation>')
+    lines.push('    <gem:Blankettinnehall>')
+    lines.push('      <gem:IU>')
+    // Identity groups wrap AgRegistreradId and BetalningsmottagarId in IU.
+    lines.push('        <gem:ArbetsgivareIUGROUP>')
+    lines.push(`          <gem:AgRegistreradId faltkod="201">${orgIdentitet}</gem:AgRegistreradId>`)
+    lines.push('        </gem:ArbetsgivareIUGROUP>')
+    // BetalningsmottagarId must be inside BetalningsmottagareIDChoice (an
+    // xs:choice allowing BetalningsmottagarId | Fodelsetid | AnnatId).
+    lines.push('        <gem:BetalningsmottagareIUGROUP>')
+    lines.push('          <gem:BetalningsmottagareIDChoice>')
+    lines.push(`            <gem:BetalningsmottagarId faltkod="215">${pnr}</gem:BetalningsmottagarId>`)
+    lines.push('          </gem:BetalningsmottagareIDChoice>')
+    lines.push('        </gem:BetalningsmottagareIUGROUP>')
+    lines.push(`        <gem:RedovisningsPeriod faltkod="006">${period}</gem:RedovisningsPeriod>`)
+    lines.push(`        <gem:Specifikationsnummer faltkod="570">${specificationNumber}</gem:Specifikationsnummer>`)
+  }
+  const closeIU = () => {
+    lines.push('      </gem:IU>')
+    lines.push('    </gem:Blankettinnehall>')
+    lines.push('  </gem:Blankett>')
+  }
+  const borttagIU = (pnr: string, specificationNumber: number) => {
+    openIU(pnr, specificationNumber)
+    lines.push('        <gem:Borttag faltkod="205">1</gem:Borttag>')
+    closeIU()
+  }
+
   // ── Blankett: Individuppgift (one per employee) ──────────────
   for (const emp of employees) {
     // FK570 must be ≥ 1 (HELTAL, min 1 per spec). A 0 here would produce a
@@ -604,37 +650,15 @@ export function generateAGIXml(
       )
     }
 
-    lines.push('  <gem:Blankett>')
-    lines.push('    <gem:Arendeinformation>')
-    lines.push(`      <gem:Arendeagare>${orgIdentitet}</gem:Arendeagare>`)
-    lines.push(`      <gem:Period>${period}</gem:Period>`)
-    lines.push('    </gem:Arendeinformation>')
-    lines.push('    <gem:Blankettinnehall>')
-    lines.push('      <gem:IU>')
-    // Identity groups wrap AgRegistreradId and BetalningsmottagarId in IU.
-    lines.push('        <gem:ArbetsgivareIUGROUP>')
-    lines.push(`          <gem:AgRegistreradId faltkod="201">${orgIdentitet}</gem:AgRegistreradId>`)
-    lines.push('        </gem:ArbetsgivareIUGROUP>')
-    // BetalningsmottagarId must be inside BetalningsmottagareIDChoice (an
-    // xs:choice allowing BetalningsmottagarId | Fodelsetid | AnnatId).
-    lines.push('        <gem:BetalningsmottagareIUGROUP>')
-    lines.push('          <gem:BetalningsmottagareIDChoice>')
-    lines.push(`            <gem:BetalningsmottagarId faltkod="215">${pnr}</gem:BetalningsmottagarId>`)
-    lines.push('          </gem:BetalningsmottagareIDChoice>')
-    lines.push('        </gem:BetalningsmottagareIUGROUP>')
-    lines.push(`        <gem:RedovisningsPeriod faltkod="006">${period}</gem:RedovisningsPeriod>`)
-    lines.push(`        <gem:Specifikationsnummer faltkod="570">${emp.specificationNumber}</gem:Specifikationsnummer>`)
-
     // FK205 Borttag: tombstone this IU. When set, skip all amount/benefit
-    // fields; only the identity quintuple above (FK201, FK215, FK006, FK570)
-    // plus this flag are needed for Skatteverket to remove the prior IU.
+    // fields; only the identity quintuple (FK201, FK215, FK006, FK570) plus
+    // this flag are needed for Skatteverket to remove the prior IU.
     if (emp.removed) {
-      lines.push('        <gem:Borttag faltkod="205">1</gem:Borttag>')
-      lines.push('      </gem:IU>')
-      lines.push('    </gem:Blankettinnehall>')
-      lines.push('  </gem:Blankett>')
+      borttagIU(pnr, emp.specificationNumber)
       continue
     }
+
+    openIU(pnr, emp.specificationNumber)
 
     const fields = UNDERLAG_FIELDS[emp.underlag ?? 'arbetsgivaravgifter']
     const emit = ([code, elem]: AGIField, value: string) =>
@@ -717,9 +741,23 @@ export function generateAGIXml(
     //   - VAB and parental leave are reported via the top-level
     //     <Franvarouppgift> section (FK820-827) as per-event date records,
     //     not as per-IU day counts. Not implemented in this generator yet.
-    lines.push('      </gem:IU>')
-    lines.push('    </gem:Blankettinnehall>')
-    lines.push('  </gem:Blankett>')
+    closeIU()
+  }
+
+  // ── Borttagsuppgifter: IUs on file that no IU above replaces ──
+  // Their identity is the one they were filed with, read back from the
+  // filed XML (filedIndividuppgifter): "dessa uppgifter, förutom Borttag
+  // (FK205), måste stämma överens med de uppgifter som lämnats på den
+  // individuppgift som ska tas bort" (TB 1.1.18.2, 9.2).
+  for (const iu of withdrawn) {
+    if (!/^\d{12}$/.test(iu.betalningsmottagarId) || !Number.isInteger(iu.specificationNumber) || iu.specificationNumber < 1) {
+      throw new AGIIncompleteDataError(
+        'En individuppgift som redan är inlämnad för perioden går inte att läsa ut ur den inlämnade deklarationen, ' +
+          'så den kan inte tas bort med en borttagsuppgift. Kontakta supporten innan rättelsen lämnas in.',
+        ['individuppgifter'],
+      )
+    }
+    borttagIU(iu.betalningsmottagarId, iu.specificationNumber)
   }
 
   // ── Frånvarouppgift (per-event VAB/parental records, FK820-827) ───────
@@ -788,12 +826,21 @@ export interface AGIIndividuppgiftSnapshot {
   taxWithheld: number
   avgifterBasis: number
   removed: boolean
+  /**
+   * The IU repeats one on file at Skatteverket for the period (same FK215 and
+   * FK570), so it replaces that one, or, with `removed`, withdraws it. Absent:
+   * nothing of this payee was on file. The next generation of an unfiled
+   * declaration reads it to know what is on file (filedIndividuppgifter).
+   */
+  onFile?: boolean
 }
 
 /**
  * Build individuppgifter snapshot for storage in agi_declarations.individuppgifter
- * (jsonb): per IU, its FK570 specifikationsnummer, the headline amounts and
- * the FK205 borttag flag. FK570 stays stable across corrections through
+ * (jsonb): per IU, its FK570 specifikationsnummer, the headline amounts, the
+ * FK205 borttag flag and whether it replaces or withdraws one on file. Every
+ * borttag the plan adds for a filed IU no payee of the declaration repeats
+ * comes last, as in the XML. FK570 stays stable across corrections through
  * employees.specification_number.
  *
  * GDPR Art.25 (data minimisation): xml_content is the authoritative record
@@ -802,16 +849,202 @@ export interface AGIIndividuppgiftSnapshot {
  * family). Reconstruct them from xml_content when needed.
  */
 export function buildIndividuppgifterSnapshot(
-  employees: AGIEmployeeData[]
+  employees: AGIEmployeeData[],
+  plan: AGIIndividuppgiftPlan = { replacesFiled: [], withdrawn: [] },
 ): AGIIndividuppgiftSnapshot[] {
   // Typed on the callback, so a key added back (a personnummer) fails to compile.
-  return employees.map((emp): AGIIndividuppgiftSnapshot => ({
+  const declared = employees.map((emp, index): AGIIndividuppgiftSnapshot => ({
     specificationNumber: emp.specificationNumber,
     grossSalary: emp.grossSalary,
     taxWithheld: emp.taxWithheld,
     avgifterBasis: emp.avgifterBasis,
     removed: emp.removed ?? false,
+    ...(plan.replacesFiled[index] ? { onFile: true } : {}),
   }))
+  const withdrawn = plan.withdrawn.map((iu): AGIIndividuppgiftSnapshot => ({
+    specificationNumber: iu.specificationNumber,
+    grossSalary: 0,
+    taxWithheld: 0,
+    avgifterBasis: 0,
+    removed: true,
+    onFile: true,
+  }))
+  return [...declared, ...withdrawn]
+}
+
+// ============================================================
+// Individuppgifter on file: withdrawn with a borttagsuppgift
+// ============================================================
+
+/**
+ * An individuppgift on file at Skatteverket for the period, as it was filed.
+ * A borttagsuppgift withdraws it by repeating its identity: "I
+ * borttagsuppgiften ska du enbart fylla i följande fält: Borttag (FK205),
+ * AgRegistreradId (FK201), RedovisningsPeriod (FK006), Specifikationsnummer
+ * (FK570), BetalningsmottagarId (FK215)" and "dessa uppgifter, förutom
+ * Borttag (FK205), måste stämma överens med de uppgifter som lämnats på den
+ * individuppgift som ska tas bort" (Teknisk beskrivning 1.1.18.2, 9.2).
+ * FK201 and FK006 are the declaration's own; this is the rest.
+ */
+export interface AGIFiledIndividuppgift {
+  /** FK215 BetalningsmottagarId as filed: 12 digits, in clear. */
+  betalningsmottagarId: string
+  /** FK570 Specifikationsnummer as filed. */
+  specificationNumber: number
+}
+
+/** One IU of a stored declaration's XML: its identity, and whether it is a borttag. */
+export interface AGIIndividuppgiftIdentity extends AGIFiledIndividuppgift {
+  borttag: boolean
+}
+
+// The IU blocks of a declaration this generator wrote, whatever the namespace
+// prefix. Frånvarouppgift carries a BetalningsmottagarId of its own, outside
+// any IU, so only what sits inside an IU block is read.
+const IU_BLOCK_RE = /<(?:[\w.-]+:)?IU>([\s\S]*?)<\/(?:[\w.-]+:)?IU>/g
+const IU_PAYEE_RE = /<(?:[\w.-]+:)?BetalningsmottagarId\b[^>]*>\s*(\d{12})\s*</
+const IU_SPEC_RE = /<(?:[\w.-]+:)?Specifikationsnummer\b[^>]*>\s*(\d+)\s*</
+const IU_BORTTAG_RE = /<(?:[\w.-]+:)?Borttag\b[^>]*>\s*(?:1|true)\s*</
+
+/**
+ * Every IU in a declaration's XML, in order: FK215, FK570 and FK205. An IU
+ * whose identity cannot be read (no 12-digit BetalningsmottagarId, or no
+ * Specifikationsnummer of 1 or more) is kept as read, with '' or 0: left out
+ * it would stay on file with no borttag and no word, and kept it reaches the
+ * generator's refusal of a borttag it cannot name.
+ */
+export function individuppgiftIdentities(xml: string): AGIIndividuppgiftIdentity[] {
+  const identities: AGIIndividuppgiftIdentity[] = []
+  for (const [, block] of xml.matchAll(IU_BLOCK_RE)) {
+    const payee = IU_PAYEE_RE.exec(block)?.[1] ?? ''
+    const spec = Number(IU_SPEC_RE.exec(block)?.[1] ?? 0)
+    identities.push({
+      betalningsmottagarId: payee,
+      specificationNumber: Number.isSafeInteger(spec) ? spec : 0,
+      borttag: IU_BORTTAG_RE.test(block),
+    })
+  }
+  return identities
+}
+
+/** The stored declaration as filedIndividuppgifter reads it (agi_declarations). */
+export interface AGIStoredDeclaration {
+  status: string
+  xml_content?: string | null
+  individuppgifter?: unknown
+}
+
+/**
+ * The snapshot entries of a stored declaration that say their IU repeats one
+ * on file. Keyed by FK570 alone: within one company a specifikationsnummer
+ * names one employee (UNIQUE (company_id, specification_number)), and the
+ * IU's FK215 is matched against the XML it sits next to.
+ */
+function onFileSpecificationNumbers(snapshot: unknown): Set<number> {
+  const numbers = new Set<number>()
+  if (!Array.isArray(snapshot)) return numbers
+  for (const entry of snapshot as Array<Partial<AGIIndividuppgiftSnapshot> | null>) {
+    if (entry?.onFile === true && entry.removed !== true && typeof entry.specificationNumber === 'number') {
+      numbers.add(entry.specificationNumber)
+    }
+  }
+  return numbers
+}
+
+/**
+ * The individuppgifter on file at Skatteverket for the period, as the
+ * period's stored declaration (its one agi_declarations row) knows them:
+ *
+ *  - a filed declaration (a receipt status, AGI_RECEIPT_STATUSES): every IU
+ *    in its XML that is not a borttag. That XML is what was signed; its
+ *    borttag IUs withdrew theirs.
+ *  - a declaration not filed yet: what it repeats or withdraws of the filed
+ *    IUs. A correction that took over the filed row wrote those as IUs its
+ *    snapshot marks `onFile`, and as borttag IUs, which are only ever written
+ *    for an IU on file. An IU the correction added is not on file, so taking
+ *    it out again withdraws nothing.
+ *
+ * Nothing is on file for a period whose declaration was never filed, so its
+ * first declaration withdraws nothing: an unsigned draft in Skatteverket's
+ * Eget utrymme is cleared by deleting its inlämning, not by a borttag. A
+ * period filed outside Accounted is not known here either.
+ */
+export function filedIndividuppgifter(
+  stored: AGIStoredDeclaration | null,
+  /** Overrides the row's status when the caller knows better (agiFiledForRun). */
+  filedOverride?: boolean,
+): AGIFiledIndividuppgift[] {
+  if (!stored?.xml_content) return []
+  const identities = individuppgiftIdentities(stored.xml_content)
+  const filed = filedOverride ?? AGI_RECEIPT_STATUSES.includes(stored.status)
+  const onFile = filed ? null : onFileSpecificationNumbers(stored.individuppgifter)
+  const seen = new Set<string>()
+  const result: AGIFiledIndividuppgift[] = []
+  for (const iu of identities) {
+    const isOnFile = filed ? !iu.borttag : iu.borttag || (onFile as Set<number>).has(iu.specificationNumber)
+    const key = payeeKey(iu.betalningsmottagarId, iu.specificationNumber)
+    if (!isOnFile || seen.has(key)) continue
+    seen.add(key)
+    result.push({ betalningsmottagarId: iu.betalningsmottagarId, specificationNumber: iu.specificationNumber })
+  }
+  return result
+}
+
+/**
+ * What a declaration does with the IUs on file for its period, per Teknisk
+ * beskrivning 1.1.18.2, 9.1 and 9.2: an IU with the same FK570, FK006 and
+ * FK215 "kommer då att ersätta den ursprungliga uppgiften"; one that no IU
+ * replaces is withdrawn, since "Om du vill ta bort en tidigare inskickad
+ * individuppgift, utan att ersätta den med en ny för samma period, måste du
+ * lämna en borttagsuppgift". That covers a person taken off a correction run
+ * and a person whose IU the correction drops for having nothing left to
+ * report (all amounts 0).
+ */
+export interface AGIIndividuppgiftPlan {
+  /** Per employee, in order: its IU repeats an IU on file (FK215 and FK570). */
+  replacesFiled: boolean[]
+  /** IUs on file that no IU of the declaration repeats: each goes out as a borttag. */
+  withdrawn: AGIFiledIndividuppgift[]
+}
+
+function payeeKey(betalningsmottagarId: string, specificationNumber: number): string {
+  return `${betalningsmottagarId}:${specificationNumber}`
+}
+
+/**
+ * The plan for a declaration's IUs against those on file (AGIIndividuppgiftPlan).
+ * Matched on FK215 and FK570 together, as Skatteverket matches them: an
+ * employee whose personnummer changed since the filing files a new IU under
+ * the new number, and the IU under the old one is withdrawn (TB 1.1.18.2,
+ * 9.1: "Om du har lämnat en individuppgift för fel person måste du ta bort
+ * den felaktiga individuppgiften"). A removed employee (FK205) already
+ * withdraws its own, and is not withdrawn twice. An employee whose
+ * personnummer cannot be decrypted matches nothing here; generateAGIXml
+ * refuses it.
+ */
+export function planIndividuppgifter(
+  employees: readonly AGIEmployeeData[],
+  filed: readonly AGIFiledIndividuppgift[],
+): AGIIndividuppgiftPlan {
+  if (filed.length === 0) return { replacesFiled: employees.map(() => false), withdrawn: [] }
+  const onFile = new Set(filed.map((iu) => payeeKey(iu.betalningsmottagarId, iu.specificationNumber)))
+  const declared = new Set<string>()
+  const replacesFiled = employees.map((emp) => {
+    let pnr: string
+    try {
+      pnr = decryptPersonnummer(emp.personnummer)
+    } catch {
+      // Safe to leave unmatched: generateAGIXml decrypts the same value for
+      // this employee and refuses the whole declaration, so no plan built
+      // on it is ever written or filed.
+      return false
+    }
+    const key = payeeKey(pnr, emp.specificationNumber)
+    declared.add(key)
+    return onFile.has(key)
+  })
+  const withdrawn = filed.filter((iu) => !declared.has(payeeKey(iu.betalningsmottagarId, iu.specificationNumber)))
+  return { replacesFiled, withdrawn }
 }
 
 // ============================================================
