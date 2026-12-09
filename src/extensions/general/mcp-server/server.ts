@@ -144,7 +144,7 @@ import {
 } from '@/lib/bookkeeping/voucher-line-vat-code'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
 import { hasSIEFileExtension, SIE_FILE_EXTENSIONS_EN } from '@/lib/import/sie-file-extensions'
-import { isSlpPensionAccount } from '@/lib/bookkeeping/slp-lines'
+import { generateSlpLines, isSlpPensionAccount, SLP_CREDIT_ACCOUNT, SLP_DEBIT_ACCOUNT, SLP_RATE } from '@/lib/bookkeeping/slp-lines'
 import { invoiceMonthOnlyAccrualRows } from '@/lib/bookkeeping/accruals/compute'
 import { accrualSuggestionForReading, accrualSummary, statedPeriodDefaults } from '@/lib/operations/stated-period-defaults'
 import { invoiceAmountOfRows } from '@/lib/bookkeeping/accruals/stated-period'
@@ -569,7 +569,7 @@ import {
   supplierInvoicePayableTotal,
 } from '@/lib/supplier-invoices/create'
 import { deductStagedLines, shareStagedReverseChargeLines } from '@/lib/supplier-invoices/limited-deduction'
-import { reverseChargeDeductionRowConflict } from '@/lib/bookkeeping/supplier-invoice-registration-lines'
+import { reverseChargeDeductionRowConflict, slpBaseSek } from '@/lib/bookkeeping/supplier-invoice-registration-lines'
 import { inferVatTreatment } from '@/lib/supplier-invoices/form-payload'
 import { OperationError, throwOutcomeFailure } from '@/lib/operations/errors'
 import { customerMatchExpectedLines } from '@/lib/invoices/customer-match-expected-lines'
@@ -21132,6 +21132,21 @@ export const tools: McpTool[] = [
         log,
       )
 
+      // Särskild löneskatt the registration books on top of the rows
+      // (supplierInvoiceRowLines): the same base and pair, so the preview
+      // names the 7533/2514 amount the approval posts. Only when the approval
+      // posts the registration: under kontantmetoden or a deferred booking the
+      // pair is booked with the payment or the later booking. The base is
+      // taken over the lines as the approval stores them, each rounded to öre
+      // (convertLineTotal). Without a rate there is no SEK base yet: the
+      // approval fetches the rate again and books the pair at that rate.
+      const slpFlagged = bookingMoment === 'issue'
+        && lineItems.some((li) => li.apply_slp === true && isSlpPensionAccount(li.account_number))
+      const slpBase = slpFlagged && exchangeRateSource !== 'lookup_failed'
+        ? slpBaseSek(lineItems.map((li) => ({ ...li, line_total: roundOre(li.line_total) })), currency, exchangeRate)
+        : 0
+      const [slpDebit, slpCredit] = generateSlpLines(slpBase)
+
       const previewData = {
         inbox_item_id: inboxItemId,
         supplier_id: supplierId,
@@ -21157,13 +21172,14 @@ export const tools: McpTool[] = [
         currency,
         exchange_rate: exchangeRate,
         exchange_rate_source: exchangeRateSource,
-        // Without a rate the staged op cannot be approved (SI_FX_RATE_MISSING),
-        // so say what unblocks it here rather than at commit time.
+        // Without a rate the approval fetches it again and refuses when there
+        // is still none (SI_FX_RATE_MISSING), so say what unblocks it here
+        // rather than at commit time.
         ...(exchangeRateSource === 'lookup_failed'
           ? {
               exchange_rate_hint:
                 `No ${currency}/SEK rate for ${invoiceDate ?? 'the invoice date'} (Riksbanken unreachable or no observation). ` +
-                'Approval will refuse; re-stage with exchange_rate_override (SEK per 1 ' + currency + ') taken from the invoice.',
+                'Approval fetches the rate again and refuses if there is still none; to fix the rate now, re-stage with exchange_rate_override (SEK per 1 ' + currency + ') taken from the invoice.',
             }
           : {}),
         vat_treatment: vatTreatment,
@@ -21213,6 +21229,35 @@ export const tools: McpTool[] = [
               },
             }
           : {}),
+        ...(slpDebit && slpCredit
+          ? {
+              slp: {
+                base: roundOre(slpBase),
+                rate: SLP_RATE,
+                amount: slpDebit.debit_amount,
+                // In kronor whatever the invoice currency (the agent chat card
+                // formats amount by amount_currency before currency).
+                amount_currency: 'SEK',
+                debit_account: slpDebit.account_number,
+                credit_account: slpCredit.account_number,
+                booked_on_accounts: [slpDebit.account_number, slpCredit.account_number],
+                note: `Särskild löneskatt på pensionskostnader: the lines flagged apply_slp (base ${roundOre(slpBase)} SEK) also book ${slpDebit.debit_amount} SEK on approval, debit ${slpDebit.account_number} and credit ${slpCredit.account_number}. The pair nets to zero, so 2440 stays the invoice total.`,
+              },
+            }
+          : slpFlagged && exchangeRateSource === 'lookup_failed'
+            ? {
+                slp: {
+                  base: null,
+                  rate: SLP_RATE,
+                  amount: null,
+                  amount_currency: 'SEK',
+                  debit_account: SLP_DEBIT_ACCOUNT,
+                  credit_account: SLP_CREDIT_ACCOUNT,
+                  booked_on_accounts: [SLP_DEBIT_ACCOUNT, SLP_CREDIT_ACCOUNT],
+                  note: `Särskild löneskatt på pensionskostnader: the lines flagged apply_slp also book ${SLP_RATE * 100} % of their SEK value on approval, debit ${SLP_DEBIT_ACCOUNT} and credit ${SLP_CREDIT_ACCOUNT}, at the ${currency}/SEK rate the approval fetches (none was found now). The pair nets to zero, so 2440 stays the invoice total.`,
+                },
+              }
+            : {}),
         ...(oreRounding
           ? {
               ore_rounding: {

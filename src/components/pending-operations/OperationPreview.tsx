@@ -379,7 +379,7 @@ function SupplierInvoicePreview({ data }: { data: Record<string, unknown> }) {
   const tLines = useTranslations('voucher_lines')
   const accountNames = useContext(AccountNamesContext)
   const currency = (data.currency as string) || 'SEK'
-  const [head = [], totals = []] = proposalFacts('create_supplier_invoice_from_inbox', data) ?? []
+  const [head = [], totals = [], slp = []] = proposalFacts('create_supplier_invoice_from_inbox', data) ?? []
   const items = Array.isArray(data.items_preview) ? (data.items_preview as PreviewSupplierInvoiceLine[]) : []
   return (
     <div className="space-y-3 text-sm">
@@ -417,6 +417,7 @@ function SupplierInvoicePreview({ data }: { data: Record<string, unknown> }) {
       )}
       <AccrualFacts data={data} />
       <FactRows groups={[totals]} totalsFrom={0} />
+      {slp.length > 0 && <FactRows groups={[slp]} />}
     </div>
   )
 }

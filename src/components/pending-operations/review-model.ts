@@ -205,7 +205,7 @@ function supplierInvoiceFacts(data: Data): FactRow[][] {
     head.push(row('payment_reference', field('payment_reference'), { kind: 'code', text: str(data.payment_reference) }))
   }
   if (text(data.invoice_account)) head.push(row('invoice_account', field('invoice_account'), { kind: 'code', text: str(data.invoice_account) }))
-  return [
+  const groups = [
     head,
     [
       row('subtotal', field('subtotal'), { kind: 'money', amount: finite(data.subtotal), currency }),
@@ -213,6 +213,26 @@ function supplierInvoiceFacts(data: Data): FactRow[][] {
       row('total', field('total'), { kind: 'money', amount: finite(data.total), currency }, true),
     ],
   ]
+  // The särskild löneskatt pair the approval books on top of the invoice
+  // (preview.slp): without it the rows read as if the tax were missing. With
+  // no exchange rate yet its amount is null: the approval sets it in kronor.
+  const slp = record(data.slp)
+  const slpAmount = finite(slp.amount)
+  if (text(slp.debit_account) && text(slp.credit_account)) {
+    const accounts = { debit: str(slp.debit_account), credit: str(slp.credit_account) }
+    if (slpAmount !== null) {
+      groups.push([
+        row('slp', field('slp'), {
+          kind: 'message',
+          key: 'preview_slp_value',
+          values: { amount: formatCurrency(slpAmount, 'SEK'), ...accounts },
+        }),
+      ])
+    } else if (slp.amount === null) {
+      groups.push([row('slp', field('slp'), { kind: 'message', key: 'preview_slp_value_at_approval', values: accounts })])
+    }
+  }
+  return groups
 }
 
 /** The invoice a bank row is matched to; the bank row itself is the proposal's underlag. */

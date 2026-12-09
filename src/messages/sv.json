@@ -2514,6 +2514,8 @@
     "preview_purchase_category_scope_every_time_named": "Det här underlaget och nya underlag från {supplier}",
     "preview_purchase_category_books_nothing": "Inget bokförs. Kategorin säger vad som köptes, kontot väljs när underlaget bokförs.",
     "preview_field": {
+      "slp": "Särskild löneskatt",
+      "booked_on_accounts": "Bokas på konto",
       "memory": "Minne",
       "replaces_memory": "Ersätter",
       "invoice": "Faktura",
@@ -2882,6 +2884,8 @@
     "review_back": "Tillbaka till listan",
     "preview_bulk_action": "Åtgärd",
     "preview_bulk_link_existing": "Länka till befintligt verifikat",
+    "preview_slp_value": "{amount}, bokas {debit} D / {credit} K utöver fakturabeloppet",
+    "preview_slp_value_at_approval": "Räknas i kronor när förslaget godkänns, bokas {debit} D / {credit} K utöver fakturabeloppet",
     "preview_bulk_new_voucher": "Ny samlingsverifikation",
     "review_no_underlag": "Förslaget har inget underlag.",
     "review_rows_underlag_failed": "{count, plural, one {Underlaget på # bankrad kunde inte hämtas.} other {Underlaget på # bankrader kunde inte hämtas.}}",
