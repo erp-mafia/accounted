@@ -8,7 +8,7 @@ description: >-
   transactions and reconciliation, payroll (lön), VAT/moms and financial
   reports, SIE import/export, documents, webhooks. Covers auth with
   gnubok_sk_ API keys, conventions (dry-run, idempotency, cursor
-  pagination, scopes), and all 516 endpoints.
+  pagination, scopes), and all 518 endpoints.
 ---
 
 <!-- GENERATED FILE, do not edit. Source: lib/api/v1 registry + scripts/api-skill/overlays. Regenerate with `npm run apiskill:generate`. -->
@@ -225,7 +225,7 @@ call can undo it, e.g. invoice credit).
 
 ## Endpoint index
 
-API version `2026-05-12`, 516 operations. Paths are shown without
+API version `2026-05-12`, 518 operations. Paths are shown without
 their `/api/v1` prefix (full base URL: `https://app.accounted.se/api/v1`).
 
 ### Core (25)
@@ -838,6 +838,15 @@ GET /companies/{companyId}/pending-operations/{id} : Read one pending operation 
 POST /companies/{companyId}/pending-operations/{id}/approve : Approve a pending operation: commit it and answer the outcome [scope:pending_operations:approve risk:high idempotent]
 POST /companies/{companyId}/pending-operations/{id}/reject : Reject a pending operation without committing it [scope:pending_operations:approve risk:low idempotent]
 POST /companies/{companyId}/pending-operations/{id}/withdraw : Withdraw a pending operation this key staged itself [risk:low idempotent]
+```
+
+### Questions (2)
+
+Full detail: [references/questions.md](references/questions.md)
+
+```text
+GET /companies/{companyId}/questions : List the questions put to the company, newest first [scope:questions:read risk:low idempotent]
+POST /companies/{companyId}/questions/{id}/answer : Answer an open question with one of its options or in your own words [scope:questions:write risk:low idempotent]
 ```
 
 ### Webhooks (10)

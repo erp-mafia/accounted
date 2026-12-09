@@ -1,7 +1,8 @@
 /**
  * The question list as a person's own doors: the open questions with the
  * records they rest on, an answer the person gives themselves, and its undo.
- * The doors are the app and the WhatsApp chat (PERSON_DOORS); the one an
+ * The doors are the app, the WhatsApp chat and the REST API a person's own
+ * key answers through, e.g. from the phone app (PERSON_DOORS); the one an
  * answer or a close came through is recorded on the question.
  *
  * The app's page also lists the questions that were answered, each with the
@@ -37,7 +38,7 @@ import { answerQuestion, closeQuestion } from './answer'
 import { answerAsGiven, answerFactContent, type AnswerLocale } from './answer-fact'
 import { emitQuestionEvent } from './events'
 import { evidenceLines, type EvidenceLine } from './evidence-lines'
-import { listQuestions, listSettledQuestions } from './list'
+import { listQuestions, listSettledQuestions, pageQuestions, type PageQuestionsOptions } from './list'
 import { questionOperations, type QuestionOperation } from './operations'
 import { assertCompanyQuestionsOn, questionNotFound, readQuestionRow, toQuestion, type QuestionRow } from './rows'
 import { QUESTION_LIMITS, type CompanyQuestion, type QuestionOption } from './types'
@@ -50,8 +51,11 @@ export const APP_DOOR = 'app'
 /** The door name the WhatsApp chat's answers and closes are recorded with. */
 export const WHATSAPP_DOOR = 'whatsapp'
 
+/** The door name the REST API's answers are recorded with (a person's own key, e.g. the phone app). */
+export const API_DOOR = 'api'
+
 /** The doors a person answers through themselves. */
-export const PERSON_DOORS = [APP_DOOR, WHATSAPP_DOOR] as const
+export const PERSON_DOORS = [APP_DOOR, WHATSAPP_DOOR, API_DOOR] as const
 export type PersonDoor = (typeof PERSON_DOORS)[number]
 
 /** How long the person who answered may undo it. */
@@ -230,6 +234,31 @@ export async function listQuestionPage(supabase: SupabaseClient, companyId: stri
   const ended = [...answered, ...settled]
   const operations = await linkedOperations(supabase, companyId, ended)
   return [...open, ...ended.map((question) => ({ ...question, operations: operations.get(question.question_id) ?? [] }))]
+}
+
+/** A question with the records it rests on, as readable lines. */
+export interface QuestionWithEvidence {
+  question: CompanyQuestion
+  evidence: EvidenceLine[]
+}
+
+/**
+ * The company's questions newest first, a page at a time (pageQuestions),
+ * each with the records it rests on as readable lines, read in one query per
+ * kind for the whole page.
+ */
+export async function pageQuestionsWithEvidence(
+  supabase: SupabaseClient,
+  companyId: string,
+  options: PageQuestionsOptions,
+): Promise<{ items: QuestionWithEvidence[]; more: boolean }> {
+  const page = await pageQuestions(supabase, companyId, options)
+  const lines = await evidenceLines(
+    supabase,
+    companyId,
+    page.questions.map((question) => question.evidence),
+  )
+  return { items: page.questions.map((question, index) => ({ question, evidence: lines[index] ?? [] })), more: page.more }
 }
 
 /**

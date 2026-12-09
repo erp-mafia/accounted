@@ -35,6 +35,12 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Questions: read and answer from a person's own app (2026-12)
+
+- **\`GET /companies/{companyId}/questions\`** (2026-12-09): the questions put to the company, newest first with cursor paging and an optional \`status\` filter: the open ones and those answered or closed in the last 90 days, each with \`asked_by\`, its \`options\`, the records it rests on (\`evidence\`: kind, record_id, found, date, label, detail, amount, currency) and how it ended (\`answer\`, \`close_reason\`, \`ended_at\`). Scope \`questions:read\`.
+- **\`POST /companies/{companyId}/questions/{id}/answer\`** (2026-12-09): answer an open question with \`option_id\` or \`text\`, saved as one fact that is the person's own; \`Idempotency-Key\` required, a service account's key refused. Scope \`questions:write\`, which a viewer and the invoicing role never hold.
+- **New scopes \`questions:read\` and \`questions:write\`**, in their own group on the consent page and where API keys are created. Additive.
+
 ### Årsredovisning: one signer roster, shown and bound (2026-12)
 
 - **Behaviour change: the signer roster after a lock is the whole roster** (2026-12-08). \`GET /fiscal-periods/{id}/arsredovisning/signatures\` answers the list the next finalize binds. Before, a signer added after a version was locked (\`POST .../signatures\`) became the whole roster of the next version, and the signers the locked version had were left off it. Now the first change to the roster after a lock starts from the locked roster: its signers are copied into unbound pending slots, with new \`signature_id\`s, and the change is made to that copy. Adding one person keeps everyone.

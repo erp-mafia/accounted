@@ -50,6 +50,12 @@ export const API_KEY_SCOPES = {
   'skatteverket:write': { label: 'Skatteverket: skriv', description: 'Lämna momsdeklaration och arbetsgivardeklaration (AGI) till Skatteverket (stagas; signeras med BankID)' },
   'agent:read':         { label: 'Agent: läs',          description: 'Specialiserad bokföringsassistent: profil, laddade specialister/atomer, minnen (briefing + skill-katalog)' },
   'agent:write':        { label: 'Agent: skriv',        description: 'Spara och ta bort agentens minnen om företaget (remember_fact, forget_fact), ställa och stänga frågor till företaget och koppla egna förslag till en fråga (ask_question, close_question, link_question_operation) och spara, ändra och ta bort egna skills (create_skill)' },
+  // The company's question list as the person answering it reads and
+  // answers it (lib/questions/app-answer.ts), e.g. from the phone app: never
+  // filing or closing a question for an agent (agent:write) and never
+  // bookkeeping. An answer saves a fact as the person's own.
+  'questions:read':     { label: 'Frågor: läs',         description: 'Lista frågorna till företaget med underlagen de bygger på och hur de besvarades' },
+  'questions:write':    { label: 'Frågor: svara',       description: 'Svara på en öppen fråga till företaget med ett av dess svarsalternativ eller egna ord; svaret sparas som ditt' },
   // Shown to users as "Agentförslag", the name of the review list under
   // Att göra (issue #3408): "stagade operationer" read as developer jargon.
   'pending_operations:read':    { label: 'Agentförslag: läs',     description: 'Lista agentförslag som väntar på ditt godkännande' },
@@ -239,6 +245,7 @@ export const SCOPE_GROUPS: readonly ScopeGroup[] = [
   { domain: 'documents',          label: 'Dokument',            scopes: ['documents:read', 'documents:write'] },
   { domain: 'pending_operations', label: 'Agentförslag',        scopes: ['pending_operations:read', 'pending_operations:approve'] },
   { domain: 'agent',              label: 'Agent',               scopes: ['agent:read', 'agent:write'] },
+  { domain: 'questions',          label: 'Frågor',              scopes: ['questions:read', 'questions:write'] },
   { domain: 'skatteverket',       label: 'Skatteverket',        scopes: ['skatteverket:write'] },
   { domain: 'compliance',         label: 'Compliance',          scopes: ['compliance:read'] },
   { domain: 'events',             label: 'Händelser',           scopes: ['events:read'] },

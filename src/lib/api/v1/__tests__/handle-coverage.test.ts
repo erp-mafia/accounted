@@ -36,6 +36,7 @@ const MAX_FOLLOW_UPS = 2
  */
 const NOT_A_RESOURCE_ID: Readonly<Record<string, string>> = {
   'capabilities.get': 'data.modules[].id is a module name (ledger, bank-feed, ...), not a UUID',
+  'questions.list': "data[].options[].id is an answer option's own short id (the asker names it), not a UUID",
 }
 
 function unwrap(schema: JsonSchema | undefined): JsonSchema | undefined {
@@ -188,6 +189,7 @@ describe('path parameter typing', () => {
       'payslips/:employeeId': 'employee',
       'pending-operations/:id': 'pending_operation',
       'premium-rules/:id': null,
+      'questions/:id': null,
       'recurring-invoice-schedules/:id': null,
       'recurring-lines/:lineId': null,
       'rules/:id': null,
