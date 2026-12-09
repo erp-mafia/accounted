@@ -2,6 +2,9 @@ import { describe, it, expect, vi } from 'vitest'
 import {
   generateAGIXml,
   buildIndividuppgifterSnapshot,
+  filedIndividuppgifter,
+  individuppgiftIdentities,
+  planIndividuppgifter,
   AGIIncompleteDataError,
   findMissingCompanyData,
 } from '../agi/xml-generator'
@@ -13,6 +16,7 @@ vi.mock('../personnummer', () => ({
   decryptPersonnummer: (encrypted: string) => {
     if (encrypted === 'emp1_encrypted') return '199001011234'
     if (encrypted === 'emp2_encrypted') return '198506159876'
+    if (encrypted === 'emp3_encrypted') return '197703031234'
     return '000000000000'
   },
 }))
@@ -986,5 +990,168 @@ describe('generateAGIXml: nolldeklaration (HU-only, no IU)', () => {
     expect(() =>
       generateAGIXml({ ...company, orgNumber: '' }, [], zeroTotals),
     ).toThrow(AGIIncompleteDataError)
+  })
+})
+
+// ============================================================
+// Individuppgifter on file: a correction withdraws what it no longer repeats
+// (Teknisk beskrivning 1.1.18.2, 9.1 and 9.2)
+// ============================================================
+
+describe('individuppgifter on file and their borttagsuppgift (TB 1.1.18.2, 9.2)', () => {
+  const EMP1 = '199001011234'
+  const EMP2 = '198506159876'
+  const emp3: AGIEmployeeData = {
+    personnummer: 'emp3_encrypted',
+    specificationNumber: 3,
+    grossSalary: 20000,
+    taxWithheld: 4000,
+    avgifterBasis: 20000,
+  }
+
+  function iuBlocks(xml: string): string[] {
+    return xml.split('<gem:IU>').slice(1).map((b) => b.split('</gem:IU>')[0])
+  }
+
+  /** The XML elements of an IU block, in order, without the wrapping groups. */
+  function fieldsOf(iu: string): string[] {
+    return [...iu.matchAll(/<gem:(\w+) faltkod="(\d+)">/g)].map(([, , fk]) => fk)
+  }
+
+  // The period's filed declaration: two IUs, the first ones Accounted sent.
+  const filedXml = generateAGIXml(company, employees, totals)
+  const filedRow = { status: 'submitted', xml_content: filedXml }
+
+  it('reads every IU of a declaration: FK215, FK570 and whether it is a borttag', () => {
+    const xml = generateAGIXml(company, [employees[0], { ...employees[1], removed: true }], totals)
+    expect(individuppgiftIdentities(xml)).toEqual([
+      { betalningsmottagarId: EMP1, specificationNumber: 1, borttag: false },
+      { betalningsmottagarId: EMP2, specificationNumber: 2, borttag: true },
+    ])
+  })
+
+  it('reads only what sits inside an IU: a frånvarouppgift names the payee outside one', () => {
+    const xml = generateAGIXml(
+      company,
+      [{ ...employees[0], absenceEvents: [{ date: '2026-04-03', type: 'vab', hours: 8, specifikationsnummer: 7 }] }],
+      totals,
+    )
+    expect(xml).toContain('<gem:FranvaroSpecifikationsnummer faltkod="822">7</gem:FranvaroSpecifikationsnummer>')
+    expect(individuppgiftIdentities(xml)).toEqual([{ betalningsmottagarId: EMP1, specificationNumber: 1, borttag: false }])
+  })
+
+  it('leaves out an IU no borttag could name: no 12-digit FK215, or an FK570 below 1', () => {
+    const xml = filedXml
+      .replace(`<gem:BetalningsmottagarId faltkod="215">${EMP1}<`, '<gem:BetalningsmottagarId faltkod="215">12345<')
+      .replace('<gem:Specifikationsnummer faltkod="570">2<', '<gem:Specifikationsnummer faltkod="570">0<')
+    expect(individuppgiftIdentities(xml)).toEqual([])
+  })
+
+  it('a filed declaration has every IU of its XML on file, its borttag IUs excepted', () => {
+    const withBorttag = generateAGIXml(company, [employees[0], { ...employees[1], removed: true }], totals)
+    expect(filedIndividuppgifter({ status: 'accepted', xml_content: withBorttag })).toEqual([
+      { betalningsmottagarId: EMP1, specificationNumber: 1 },
+    ])
+    expect(filedIndividuppgifter(filedRow)).toEqual([
+      { betalningsmottagarId: EMP1, specificationNumber: 1 },
+      { betalningsmottagarId: EMP2, specificationNumber: 2 },
+    ])
+  })
+
+  it('a period never filed has nothing on file: its first declaration withdraws nothing', () => {
+    expect(filedIndividuppgifter(null)).toEqual([])
+    expect(filedIndividuppgifter({ status: 'generated', xml_content: filedXml, individuppgifter: [] })).toEqual([])
+    expect(filedIndividuppgifter({ status: 'pending_signature', xml_content: filedXml })).toEqual([])
+    expect(filedIndividuppgifter({ status: 'submitted', xml_content: null })).toEqual([])
+  })
+
+  it('plans a correction: a repeated IU replaces its filed one, a filed IU no one repeats is withdrawn', () => {
+    const plan = planIndividuppgifter([employees[0], emp3], filedIndividuppgifter(filedRow))
+    expect(plan.replacesFiled).toEqual([true, false])
+    expect(plan.withdrawn).toEqual([{ betalningsmottagarId: EMP2, specificationNumber: 2 }])
+  })
+
+  it('withdraws the IU filed under a personnummer that has since changed, and files the new one as new', () => {
+    const renumbered = { ...employees[1], personnummer: 'emp3_encrypted' } // same FK570, another FK215
+    const plan = planIndividuppgifter([employees[0], renumbered], filedIndividuppgifter(filedRow))
+    expect(plan.replacesFiled).toEqual([true, false])
+    expect(plan.withdrawn).toEqual([{ betalningsmottagarId: EMP2, specificationNumber: 2 }])
+  })
+
+  it('does not withdraw twice what a removed employee already withdraws (FK205 on its own IU)', () => {
+    const plan = planIndividuppgifter([employees[0], { ...employees[1], removed: true }], filedIndividuppgifter(filedRow))
+    expect(plan.withdrawn).toEqual([])
+    expect(plan.replacesFiled).toEqual([true, true])
+  })
+
+  it('writes a borttagsuppgift for each withdrawn IU, after the IUs, with the identity it was filed with and nothing else (S_003)', () => {
+    const plan = planIndividuppgifter([employees[0]], filedIndividuppgifter(filedRow))
+    const xml = generateAGIXml(company, [employees[0]], totals, true, plan.withdrawn)
+    const blocks = iuBlocks(xml)
+    expect(blocks).toHaveLength(2)
+    expect(blocks[0]).toContain(EMP1)
+    expect(blocks[0]).not.toContain('Borttag')
+    const borttag = blocks[1]
+    expect(fieldsOf(borttag)).toEqual(['201', '215', '006', '570', '205'])
+    expect(borttag).toContain(`<gem:BetalningsmottagarId faltkod="215">${EMP2}</gem:BetalningsmottagarId>`)
+    expect(borttag).toContain('<gem:Specifikationsnummer faltkod="570">2</gem:Specifikationsnummer>')
+    expect(borttag).toContain('<gem:RedovisningsPeriod faltkod="006">202604</gem:RedovisningsPeriod>')
+    expect(borttag).toContain('<gem:Borttag faltkod="205">1</gem:Borttag>')
+    // The borttag is read back as one: the next correction knows it withdrew it.
+    expect(individuppgiftIdentities(xml).map((iu) => iu.borttag)).toEqual([false, true])
+  })
+
+  it('withdraws every filed IU of a correction that declares no one, next to an HU at 0', () => {
+    const zero = { totalTax: 0, totalAvgifterBasis: 0, totalAvgifterAmount: 0, avgifterByCategory: {} }
+    const plan = planIndividuppgifter([], filedIndividuppgifter(filedRow))
+    const xml = generateAGIXml(company, [], zero, true, plan.withdrawn)
+    expect(xml).toContain('<gem:HU>')
+    expect(iuBlocks(xml).map(fieldsOf)).toEqual([
+      ['201', '215', '006', '570', '205'],
+      ['201', '215', '006', '570', '205'],
+    ])
+  })
+
+  it('refuses a withdrawn IU it cannot name exactly rather than send a borttag for the wrong one', () => {
+    expect(() =>
+      generateAGIXml(company, [], totals, true, [{ betalningsmottagarId: '1990', specificationNumber: 2 }]),
+    ).toThrow(AGIIncompleteDataError)
+    expect(() =>
+      generateAGIXml(company, [], totals, true, [{ betalningsmottagarId: EMP2, specificationNumber: 0 }]),
+    ).toThrow(AGIIncompleteDataError)
+  })
+
+  it('marks in the snapshot which IUs are on file, and appends the withdrawn ones, still without a personnummer', () => {
+    const plan = planIndividuppgifter([employees[0], emp3], filedIndividuppgifter(filedRow))
+    const snapshot = buildIndividuppgifterSnapshot([employees[0], emp3], plan)
+    expect(snapshot).toEqual([
+      { specificationNumber: 1, grossSalary: 40000, taxWithheld: 12000, avgifterBasis: 40000, removed: false, onFile: true },
+      { specificationNumber: 3, grossSalary: 20000, taxWithheld: 4000, avgifterBasis: 20000, removed: false },
+      { specificationNumber: 2, grossSalary: 0, taxWithheld: 0, avgifterBasis: 0, removed: true, onFile: true },
+    ])
+    const stored = JSON.stringify(snapshot)
+    expect(maskPersonnummerInText(stored)).toBe(stored)
+  })
+
+  it('an unfiled correction still knows what is on file: what it repeats and what it withdraws', () => {
+    // The correction took over the filed row: its XML and snapshot replace the filed ones.
+    const roster = [employees[0], emp3]
+    const plan = planIndividuppgifter(roster, filedIndividuppgifter(filedRow))
+    const correction = {
+      status: 'generated',
+      xml_content: generateAGIXml(company, roster, totals, true, plan.withdrawn),
+      individuppgifter: buildIndividuppgifterSnapshot(roster, plan),
+    }
+    // emp3 is new in the correction, so taking it out again withdraws nothing.
+    expect(filedIndividuppgifter(correction)).toEqual([
+      { betalningsmottagarId: EMP1, specificationNumber: 1 },
+      { betalningsmottagarId: EMP2, specificationNumber: 2 },
+    ])
+    // Regenerated as it stands, it says the same again.
+    const again = planIndividuppgifter(roster, filedIndividuppgifter(correction))
+    expect(again).toEqual(plan)
+    // emp2 put back on the run: it replaces its filed IU, and no borttag is left.
+    const back = planIndividuppgifter([...employees, emp3], filedIndividuppgifter(correction))
+    expect(back).toEqual({ replacesFiled: [true, true, false], withdrawn: [] })
   })
 })

@@ -15,7 +15,7 @@ import { roundOre } from '@/lib/money'
 import { declaredAvgifterForRun } from '../declared-avgifter'
 import { effectiveRunTotals } from '../effective-figures'
 import type { Logger } from '@/lib/logger'
-import type { AGIIndividuppgiftSnapshot } from '../agi/xml-generator'
+import { generateAGIXml, type AGIIndividuppgiftSnapshot } from '../agi/xml-generator'
 import { maskPersonnummerInText } from '../personnummer-format'
 
 vi.mock('../personnummer', () => ({
@@ -472,6 +472,195 @@ describe('generateAgiDeclaration: a correction run starts its declaration unfile
     for (const column of ['status', 'kvittensnummer', 'submitted_at', 'submitted_by', 'response_data']) {
       expect(update).not.toHaveProperty(column)
     }
+  })
+})
+
+describe('generateAgiDeclaration: a filed IU the correction no longer repeats is withdrawn (TB 1.1.18.2, 9.2)', () => {
+  const EMP2 = '198506159876'
+  const EMP2_ROW = {
+    ...REGULAR_ROW,
+    employee_id: '33333333-3333-4333-8333-333333333333',
+    employee: { personnummer: 'emp2_encrypted', specification_number: 2, f_skatt_status: 'a_skatt' },
+  }
+  const ZEROED_EMP2_ROW = {
+    ...EMP2_ROW,
+    monthly_salary: 0,
+    gross_salary: 0,
+    tax_withheld: 0,
+    avgifter_basis: 0,
+    avgifter_amount: 0,
+  }
+  const CORRECTION = { ...RUN, status: 'booked', is_correction: true, corrects_run_id: 'run-0' }
+  // What the original run filed for 202606: emp1 (FK570 1) and emp2 (FK570 2).
+  const FILED_XML = generateAGIXml(
+    {
+      orgNumber: '556123-4567',
+      entityType: 'aktiebolag',
+      companyName: 'Test AB',
+      periodYear: 2026,
+      periodMonth: 6,
+      contactName: 'Anna Admin',
+      contactPhone: '0701234567',
+      contactEmail: 'agi@test.se',
+    },
+    [
+      { personnummer: 'emp1_encrypted', specificationNumber: 1, grossSalary: 40000, taxWithheld: 12000, avgifterBasis: 40000 },
+      { personnummer: 'emp2_encrypted', specificationNumber: 2, grossSalary: 40000, taxWithheld: 12000, avgifterBasis: 40000 },
+    ],
+    { totalTax: 24000, totalAvgifterBasis: 80000, totalAvgifterAmount: 25136, avgifterByCategory: {} },
+  )
+  const FILED_ROW = {
+    id: 'agi-0',
+    salary_run_id: 'run-0',
+    status: 'submitted',
+    submitted_at: '2026-07-09T08:30:00Z',
+    xml_content: FILED_XML,
+    individuppgifter: [],
+  }
+
+  function iuBlocks(xml: string): string[] {
+    return xml.split('<gem:IU>').slice(1).map((b) => b.split('</gem:IU>')[0])
+  }
+
+  function enqueueCorrection(
+    enqueueMany: (results: { data?: unknown; error?: unknown }[]) => void,
+    roster: unknown[],
+    stored: Record<string, unknown>,
+    run: Record<string, unknown> = CORRECTION,
+  ) {
+    enqueueMany([
+      { data: run },
+      { data: COMPANY },
+      { data: SETTINGS },
+      { data: PROFILE },
+      { data: roster },
+      ...correctedRunRead(run),
+      { data: [] }, // salary_absence_days
+      { data: [] }, // salary_absence_days: late days carried to the run
+      { data: stored }, // agi_declarations for the period
+      { data: [] }, // salary_runs: no other live run paid out in the month
+      { data: [{ id: stored.id }] }, // agi_declarations update
+      { data: null }, // salary_runs agi_generated_at stamp
+    ])
+  }
+
+  function expectWithdrawsEmp2(xml: string) {
+    const blocks = iuBlocks(xml)
+    expect(blocks).toHaveLength(2)
+    expect(blocks[0]).toContain('199001011234')
+    expect(blocks[0]).not.toContain('Borttag')
+    expect(blocks[1]).toContain(`<gem:BetalningsmottagarId faltkod="215">${EMP2}</gem:BetalningsmottagarId>`)
+    expect(blocks[1]).toContain('<gem:Specifikationsnummer faltkod="570">2</gem:Specifikationsnummer>')
+    expect(blocks[1]).toContain('<gem:Borttag faltkod="205">1</gem:Borttag>')
+    expect(blocks[1]).not.toContain('AvdrPrelSkatt')
+  }
+
+  it('withdraws the IU of a person taken off the correction run', async () => {
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    enqueueCorrection(enqueueMany, [REGULAR_ROW], FILED_ROW)
+
+    const result = await generateAgiDeclaration({ supabase: supabase as never, ...ARGS })
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expectWithdrawsEmp2(result.xml)
+    // The HU sums what stays on file: emp1 alone.
+    expect(result.xml).toContain('<gem:SummaSkatteavdr faltkod="497">12000</gem:SummaSkatteavdr>')
+    expect(result.employeeCount).toBe(1)
+    const update = findCall('agi_declarations', 'update')?.[0] as Record<string, unknown>
+    expect(update.xml_content).toBe(result.xml)
+    expect(update.individuppgifter as AGIIndividuppgiftSnapshot[]).toEqual([
+      expect.objectContaining({ specificationNumber: 1, removed: false, onFile: true }),
+      { specificationNumber: 2, grossSalary: 0, taxWithheld: 0, avgifterBasis: 0, removed: true, onFile: true },
+    ])
+  })
+
+  it('withdraws the IU of a person the correction leaves with nothing to report', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueCorrection(enqueueMany, [REGULAR_ROW, ZEROED_EMP2_ROW], FILED_ROW)
+
+    const result = await generateAgiDeclaration({ supabase: supabase as never, ...ARGS })
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expectWithdrawsEmp2(result.xml)
+  })
+
+  it('replaces a filed IU the correction repeats, with no borttag', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueCorrection(enqueueMany, [REGULAR_ROW, { ...EMP2_ROW, gross_salary: 41000 }], FILED_ROW)
+
+    const result = await generateAgiDeclaration({ supabase: supabase as never, ...ARGS })
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.xml).not.toContain('Borttag')
+    expect(iuBlocks(result.xml)[1]).toContain('<gem:KontantErsattningUlagAG faltkod="011">41000</gem:KontantErsattningUlagAG>')
+  })
+
+  it("keeps withdrawing it when the correction regenerates its own unfiled declaration", async () => {
+    const first = createQueuedMockSupabase()
+    enqueueCorrection(first.enqueueMany, [REGULAR_ROW], FILED_ROW)
+    const taken = await generateAgiDeclaration({ supabase: first.supabase as never, ...ARGS })
+    expect(taken.ok).toBe(true)
+    if (!taken.ok) return
+    const stored = first.findCall('agi_declarations', 'update')?.[0] as Record<string, unknown>
+
+    // The period's row is now the correction's own, unfiled: the filed XML is gone from it.
+    const again = createQueuedMockSupabase()
+    enqueueCorrection(again.enqueueMany, [REGULAR_ROW], {
+      id: 'agi-0',
+      salary_run_id: 'run-1',
+      status: 'generated',
+      submitted_at: null,
+      xml_content: stored.xml_content,
+      individuppgifter: stored.individuppgifter,
+    })
+    const result = await generateAgiDeclaration({ supabase: again.supabase as never, ...ARGS })
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expectWithdrawsEmp2(result.xml)
+  })
+
+  it("withdraws nothing on a period's first declaration", async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueHappyPath(enqueueMany, [REGULAR_ROW])
+
+    const result = await generateAgiDeclaration({ supabase: supabase as never, ...ARGS })
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.xml).not.toContain('Borttag')
+  })
+
+  it('builds the XML again when a lost insert re-reads onto the filed row it takes over', async () => {
+    const db = createQueuedMockSupabase()
+    db.enqueueMany([
+      { data: CORRECTION },
+      { data: COMPANY },
+      { data: SETTINGS },
+      { data: PROFILE },
+      { data: [REGULAR_ROW] },
+      ...correctedRunRead(CORRECTION),
+      { data: [] }, // salary_absence_days
+      { data: [] }, // salary_absence_days: late days carried to the run
+      { data: null }, // no declaration seen yet
+      { data: [] }, // salary_runs: no other live run paid out in the month
+      { error: { code: '23505', message: 'duplicate key value' } }, // the insert lost the race
+      { data: FILED_ROW }, // re-read: the original's filed declaration
+      { data: [] }, // salary_runs: no other live run paid out in the month
+      { data: [{ id: 'agi-0' }] }, // agi_declarations update (take over)
+      { data: null }, // salary_runs stamp
+    ])
+
+    const result = await generateAgiDeclaration({ supabase: db.supabase as never, ...ARGS })
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expectWithdrawsEmp2(result.xml)
+    expect((db.findCall('agi_declarations', 'insert')?.[0] as Record<string, unknown>).xml_content).not.toContain('Borttag')
+    expect((db.findCall('agi_declarations', 'update')?.[0] as Record<string, unknown>).xml_content).toBe(result.xml)
   })
 })
 

@@ -18,6 +18,9 @@
  * Per agi-filing.md:
  *   - FK570 (specifikationsnummer) MUST stay consistent per employee
  *   - Corrections resubmit with same FK570: a different number = a new record
+ *   - A filed IU the correction no longer repeats (the person is gone from
+ *     the run, or has nothing left to report) goes out as a borttagsuppgift,
+ *     FK205 (Teknisk beskrivning 1.1.18.2, 9.2)
  *   - XML is räkenskapsinformation; stored for 7-year retention per BFL 7 kap
  *   - Filing deadline: the 12th of the following month (17th in Jan/Aug for
  *     companies ≤ 40 MSEK turnover)
@@ -28,7 +31,9 @@ import { z } from 'zod'
 import {
   generateAGIXml,
   buildIndividuppgifterSnapshot,
+  filedIndividuppgifter,
   franvarouppgiftCount,
+  planIndividuppgifter,
   AGIIncompleteDataError,
   AGIPayloadTooLargeError,
   findMissingCompanyData,
@@ -250,6 +255,8 @@ interface StoredAgiDeclaration {
   status: string
   submitted_at: string | null
   xml_content?: string | null
+  /** The IU snapshot (buildIndividuppgifterSnapshot): which of its IUs repeat one on file. */
+  individuppgifter?: unknown
   total_gross?: number | string | null
   total_tax?: number | string | null
   total_avgifter_basis?: number | string | null
@@ -497,16 +504,17 @@ async function readAgiPeriod(
 ): Promise<AgiPeriodRead> {
   // maybeSingle: no row is the first generation, not an error. The stored
   // XML and totals are read too, for the filed answer and writeOnlyIfChanged
-  // (literal selects, so the column guard can check them). salary_run_ids
-  // only for a month summed over several runs: everywhere else the read is
-  // the one it always was.
+  // (literal selects, so the column guard can check them), and with the IU
+  // snapshot they say which individuppgifter are on file at Skatteverket
+  // (filedIndividuppgifter). salary_run_ids only for a month summed over
+  // several runs: everywhere else the read is the one it always was.
   const { data, error } = await (options.monthRuns
     ? supabase
         .from('agi_declarations')
-        .select('id, salary_run_id, salary_run_ids, status, submitted_at, xml_content, total_gross, total_tax, total_avgifter_basis, total_avgifter, employee_count')
+        .select('id, salary_run_id, salary_run_ids, status, submitted_at, xml_content, individuppgifter, total_gross, total_tax, total_avgifter_basis, total_avgifter, employee_count')
     : supabase
         .from('agi_declarations')
-        .select('id, salary_run_id, status, submitted_at, xml_content, total_gross, total_tax, total_avgifter_basis, total_avgifter, employee_count')
+        .select('id, salary_run_id, status, submitted_at, xml_content, individuppgifter, total_gross, total_tax, total_avgifter_basis, total_avgifter, employee_count')
   )
     .eq('company_id', companyId)
     .eq('period_year', period.periodYear)
@@ -1413,48 +1421,65 @@ export async function generateAgiDeclaration(
     }
   }
 
-  // 7. Generate XML.
-  let xml: string
-  try {
-    xml = generateAGIXml(companyData, employeeData, totals, periodFiled)
-  } catch (err) {
-    if (err instanceof AGIIncompleteDataError) {
-      return {
-        ok: false,
-        code: 'AGI_INCOMPLETE_DATA',
-        details: err.toRefusalDetails(),
+  // 7. Generate XML, against the individuppgifter on file at Skatteverket for
+  // the period as the row it writes knows them (filedIndividuppgifter): an
+  // IU with the same FK215 and FK570 replaces the filed one, and a filed IU
+  // that none replaces (the person was taken off the correction run, or has
+  // nothing left to report) is withdrawn with a borttagsuppgift (Teknisk
+  // beskrivning 1.1.18.2, 9.1 and 9.2). Built again after a re-read, since
+  // what is on file follows the row.
+  const buildDeclaration = (
+    row: StoredAgiDeclaration | null,
+  ): { ok: true; xml: string; content: AgiDeclarationContent } | Extract<GenerateAgiDeclarationResult, { ok: false }> => {
+    const plan = planIndividuppgifter(employeeData, filedIndividuppgifter(row))
+    let xml: string
+    try {
+      xml = generateAGIXml(companyData, employeeData, totals, periodFiled, plan.withdrawn)
+    } catch (err) {
+      if (err instanceof AGIIncompleteDataError) {
+        return {
+          ok: false,
+          code: 'AGI_INCOMPLETE_DATA',
+          details: err.toRefusalDetails(),
+        }
       }
-    }
-    if (err instanceof AGIPayloadTooLargeError) {
-      return {
-        ok: false,
-        code: 'AGI_PAYLOAD_TOO_LARGE',
-        details: {
-          message: err.message,
-          size_bytes: err.sizeBytes,
-          limit_bytes: err.limitBytes,
-        },
-        status: 413,
+      if (err instanceof AGIPayloadTooLargeError) {
+        return {
+          ok: false,
+          code: 'AGI_PAYLOAD_TOO_LARGE',
+          details: {
+            message: err.message,
+            size_bytes: err.sizeBytes,
+            limit_bytes: err.limitBytes,
+          },
+          status: 413,
+        }
       }
+      throw err
     }
-    throw err
+    return {
+      ok: true,
+      xml,
+      content: {
+        xml_content: xml,
+        individuppgifter: buildIndividuppgifterSnapshot(employeeData, plan),
+        total_gross: totalGross,
+        // Declared whole-krona totals, exactly as serialised into the XML
+        // (FK497/FK487): the amounts Skatteverket computes from the declared
+        // underlag and draws from the skattekonto (modulo the two documented
+        // krona-scale approximations in declared-avgifter.ts). This is what
+        // agi-tax-settlement matches the draw against. run.total_tax would
+        // drift: it keeps öre and includes removed rows.
+        total_tax: totals.totalTax,
+        total_avgifter_basis: totals.totalAvgifterBasis,
+        total_avgifter: totals.totalAvgifterAmount,
+        employee_count: employeeData.length,
+        ...(monthRunIds ? { salary_run_ids: monthRunIds } : {}),
+      },
+    }
   }
-  const content: AgiDeclarationContent = {
-    xml_content: xml,
-    individuppgifter: buildIndividuppgifterSnapshot(employeeData),
-    total_gross: totalGross,
-    // Declared whole-krona totals, exactly as serialised into the XML
-    // (FK497/FK487): the amounts Skatteverket computes from the declared
-    // underlag and draws from the skattekonto (modulo the two documented
-    // krona-scale approximations in declared-avgifter.ts). This is what
-    // agi-tax-settlement matches the draw against. run.total_tax would
-    // drift: it keeps öre and includes removed rows.
-    total_tax: totals.totalTax,
-    total_avgifter_basis: totals.totalAvgifterBasis,
-    total_avgifter: totals.totalAvgifterAmount,
-    employee_count: employeeData.length,
-    ...(monthRunIds ? { salary_run_ids: monthRunIds } : {}),
-  }
+  let declaration = buildDeclaration(target.row)
+  if (!declaration.ok) return declaration
   const keys: AgiDeclarationKeys = {
     company_id: companyId,
     user_id: userId,
@@ -1473,10 +1498,13 @@ export async function generateAgiDeclaration(
       target = await readAndDecide()
       if ('answer' in target) return target.answer
       // The re-read can turn a lost insert into an update of the row the
-      // winner wrote: the caller is told what this write is. The XML does
-      // not depend on the write decision, only on the month's filing.
+      // winner wrote: the caller is told what this write is. The XML follows
+      // the row: what is on file for the period is read from it.
       isCorrection = target.row !== null
+      declaration = buildDeclaration(target.row)
+      if (!declaration.ok) return declaration
     }
+    const { xml, content } = declaration
 
     // Submit-time regeneration: the run's own stored declaration already
     // says this, so leave it (and agi_generated_at) exactly as it is.
@@ -1571,7 +1599,7 @@ export async function generateAgiDeclaration(
 
   return {
     ok: true,
-    xml,
+    xml: declaration.xml,
     agiDeclarationId,
     periodYear: agiPeriod.periodYear,
     periodMonth: agiPeriod.periodMonth,
