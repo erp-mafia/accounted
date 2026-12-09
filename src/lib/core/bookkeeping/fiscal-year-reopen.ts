@@ -1,4 +1,5 @@
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
+import { revaluationsTurnedBackInYear, type RevaluationSourceRow } from '@/lib/bookkeeping/currency-revaluation'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { CannotReverseNonPostedError, EntryAlreadyReversedError } from '@/lib/bookkeeping/errors'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -236,8 +237,11 @@ export async function getFiscalYearReopenEligibility(
  * here: the återföring of this year's revaluation, in the next year, is
  * reversed with it (before the closing entry), and an återföring this year
  * holds is left standing, since it turns back the previous year's
- * revaluation, which that year still holds. Reads only when the snapshot
- * lists a revaluation; null when a read fails, so the caller fails closed.
+ * revaluation, which that year still holds. A month end's revaluation and its
+ * återföring of the next day (currency-revaluation-monthly.ts) are both this
+ * year's and stand too: the close posted neither, and the pair nets to
+ * nothing once the month is over. Reads only when the snapshot lists a
+ * revaluation; null when a read fails, so the caller fails closed.
  */
 async function withRevaluationReversals(
   supabase: SupabaseClient,
@@ -257,12 +261,15 @@ async function withRevaluationReversals(
     log.error('reopen could not read the revaluations it reverses', sourceError, { companyId, periodId })
     return null
   }
-  const previousYears = new Set(
-    ((sources ?? []) as Array<{ id: string; source_id: string | null }>)
-      .filter((row) => row.source_id != null)
-      .map((row) => row.id),
-  )
-  const own = listed.filter((e) => !previousYears.has(e.id))
+  const rows = (sources ?? []) as RevaluationSourceRow[]
+  // Left standing: every återföring this year holds, and the month ends'
+  // revaluations, which their återföring turned back in this same year
+  // (currency-revaluation-monthly.ts). The close posted neither.
+  const standing = new Set([
+    ...rows.filter((row) => row.source_id != null).map((row) => row.id),
+    ...revaluationsTurnedBackInYear(rows),
+  ])
+  const own = listed.filter((e) => !standing.has(e.id))
 
   let reversals: FiscalYearReopenEntry[] = []
   if (own.length > 0) {
@@ -283,7 +290,7 @@ async function withRevaluationReversals(
     }))
   }
 
-  const kept = entries.filter((e) => !previousYears.has(e.id))
+  const kept = entries.filter((e) => !standing.has(e.id))
   const nextYear = kept.filter((e) => e.kind === 'result_appropriation' || e.kind === 'opening_balance')
   const rest = kept.filter((e) => e.kind !== 'result_appropriation' && e.kind !== 'opening_balance')
   return [...nextYear, ...reversals, ...rest]

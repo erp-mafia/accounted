@@ -443,6 +443,20 @@ export class CurrencyRevaluationAlreadyExistsError extends Error {
 }
 
 /**
+ * The month end's currency revaluation is booked already
+ * (commit_monthly_currency_revaluation): read under the company lock in the
+ * transaction that would have posted the pair, so a second request for the
+ * same month end posts nothing (409).
+ */
+export class MonthlyCurrencyRevaluationExistsError extends Error {
+  readonly code = 'FX_MONTHLY_REVALUATION_EXISTS'
+  constructor() {
+    super('FX_MONTHLY_REVALUATION_EXISTS')
+    this.name = 'MonthlyCurrencyRevaluationExistsError'
+  }
+}
+
+/**
  * The two outcomes commit_asset_depreciation refuses without anything being
  * wrong with the caller: the (asset, period) pair was posted by someone else
  * first, or the asset was deleted while the posting waited on its row lock.
@@ -1272,6 +1286,10 @@ export type BookkeepingOperation =
   // (lib/bookkeeping/cash-account-revaluation.ts).
   | 'fetch_currency_cash_accounts'
   | 'check_existing_revaluation'
+  // A month end's revaluation and its återföring, posted together
+  // (commit_monthly_currency_revaluation).
+  | 'commit_monthly_currency_revaluation'
+  | 'fetch_monthly_currency_revaluation_entry'
   | 'resolve_settlement_account'
   // The account a payment file pays from (lib/payments/paying-account.ts).
   | 'resolve_paying_account'

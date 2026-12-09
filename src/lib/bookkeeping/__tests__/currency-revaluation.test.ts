@@ -87,6 +87,11 @@ interface MockTablesConfig {
   invoicePayments?: Record<string, unknown>[]
   supplierInvoicePayments?: Record<string, unknown>[]
   existingRevaluation?: boolean
+  /**
+   * The posted currency_revaluation verifikat of the year the idempotency
+   * check reads; existingRevaluation stands for one revaluation of its own.
+   */
+  yearRevaluations?: Array<{ id: string; source_id: string | null }>
 }
 
 function buildFromMap(config: MockTablesConfig): Record<string, unknown[]> {
@@ -213,8 +218,10 @@ function createFullMockSupabase(config: MockTablesConfig) {
   const supabase: any = {
     from: vi.fn().mockImplementation((table: string) => {
       if (table === 'journal_entries') {
+        const rows = config.yearRevaluations ?? (config.existingRevaluation ? [{ id: 'reval-1', source_id: null }] : [])
         const countResult = {
-          count: config.existingRevaluation ? 1 : 0,
+          data: rows,
+          count: rows.length,
           error: null,
         }
         const journalChain: Record<string, unknown> = {}
@@ -942,6 +949,41 @@ describe('currency-revaluation', () => {
         executeCurrencyRevaluation(supabase, 'company-1', '2024-12-31', 'period-1')
       ).rejects.toThrow('Currency revaluation already exists for this period')
 
+      expect(mockedCreateEntry).not.toHaveBeenCalled()
+    })
+
+    it('values the balansdag over month ends turned back in the year and the previous year\'s återföring', async () => {
+      const eurInvoice = makeInvoice({
+        status: 'sent',
+        currency: 'EUR',
+        exchange_rate: 11.0,
+        total: 1000,
+        invoice_number: 'F-001',
+      })
+      mockRates({ EUR: 11.5 })
+      const supabase = createFullMockSupabase({
+        invoices: [eurInvoice],
+        yearRevaluations: [
+          // The återföring of the previous year's balansdag revaluation.
+          { id: 'reversal-of-last-year', source_id: 'revaluation-last-year' },
+          // June's pair (currency-revaluation-monthly.ts).
+          { id: 'june', source_id: null },
+          { id: 'june-reversal', source_id: 'june' },
+        ],
+      })
+
+      const result = await executeCurrencyRevaluation(supabase, 'company-1', '2024-12-31', 'period-1')
+
+      expect(result).not.toBeNull()
+      expect(mockedCreateEntry).toHaveBeenCalledOnce()
+    })
+
+    it('a month end whose återföring no longer stands is a revaluation of the year, and blocks', async () => {
+      const supabase = createFullMockSupabase({ yearRevaluations: [{ id: 'june', source_id: null }] })
+
+      await expect(
+        executeCurrencyRevaluation(supabase, 'company-1', '2024-12-31', 'period-1')
+      ).rejects.toThrow('Currency revaluation already exists for this period')
       expect(mockedCreateEntry).not.toHaveBeenCalled()
     })
 

@@ -22,6 +22,7 @@ import {
   DeferredTaxAlreadyPostedError,
   FinanceLeaseRefusedError,
   financeLeaseRefusalFromRpc,
+  MonthlyCurrencyRevaluationExistsError,
   K3TransitionBlockedError,
   k3TransitionBlockFromRpc,
   CannotCancelNonDraftError,
@@ -1754,6 +1755,77 @@ export async function commitDeferredTax(
     what: 'deferred tax',
   })
   return { entry }
+}
+
+/**
+ * Commit a month end's currency revaluation and its återföring of the next
+ * day (lib/bookkeeping/currency-revaluation-monthly.ts) in one database
+ * transaction (commit_monthly_currency_revaluation, which delegates the
+ * numbering to commit_journal_entry): both are posted or neither is. The
+ * function reads whether the month end is booked already under the company
+ * lock, in the transaction that posts, so a second request for the same month
+ * end posts nothing (MonthlyCurrencyRevaluationExistsError). An API key's
+ * unattended ceiling is checked for each draft before the call, as
+ * commitEntry checks it. Whatever is refused, both drafts are left cancelled:
+ * neither has a voucher number.
+ */
+export async function commitMonthlyCurrencyRevaluation(
+  supabase: SupabaseClient,
+  companyId: string,
+  userId: string,
+  drafts: { revaluation: Pick<JournalEntry, 'id'>; reversal: Pick<JournalEntry, 'id'> },
+): Promise<{ entry: JournalEntry; reversal: JournalEntry }> {
+  const operation = 'commit_monthly_currency_revaluation'
+  const draftIds = [drafts.revaluation.id, drafts.reversal.id]
+  const cancelDrafts = async () => {
+    for (const draftId of draftIds) await cancelRefusedSqlDraft(supabase, companyId, draftId, operation)
+  }
+
+  const actor = getActor()
+  for (const draftId of draftIds) {
+    const overCeiling = await entryUnattendedCeilingRefusal(supabase, draftId, actor)
+    if (overCeiling) {
+      await cancelDrafts()
+      throw overCeiling
+    }
+  }
+
+  const { error } = await supabase.rpc(operation, {
+    p_company_id: companyId,
+    p_revaluation_entry_id: drafts.revaluation.id,
+    p_reversal_entry_id: drafts.reversal.id,
+    p_commit_method: defaultCommitMethod(actor),
+    p_actor_type: actor?.type ?? null,
+    p_actor_label: actor?.label ?? null,
+  })
+  if (error) {
+    const pgCode = (error as { code?: string }).code
+    // One transaction: on any error both drafts are still drafts.
+    await cancelDrafts()
+    if (pgCode === 'PT409' && error.message === 'FX_MONTHLY_REVALUATION_EXISTS') {
+      throw new MonthlyCurrencyRevaluationExistsError()
+    }
+    log.error(`${operation} RPC failed`, error, {
+      operation,
+      companyId,
+      userId,
+      journalEntryId: drafts.revaluation.id,
+      pgCode,
+    })
+    throw new BookkeepingDatabaseError(operation, error.message, error.code)
+  }
+
+  const entry = await reloadCommittedSqlEntry(supabase, companyId, userId, drafts.revaluation.id, {
+    operation,
+    fetchOperation: 'fetch_monthly_currency_revaluation_entry',
+    what: 'monthly currency revaluation',
+  })
+  const reversal = await reloadCommittedSqlEntry(supabase, companyId, userId, drafts.reversal.id, {
+    operation,
+    fetchOperation: 'fetch_monthly_currency_revaluation_entry',
+    what: 'monthly currency revaluation återföring',
+  })
+  return { entry, reversal }
 }
 
 /**

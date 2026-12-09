@@ -81,6 +81,7 @@ const { reverseEntry } = await import('@/lib/bookkeeping/engine')
 const {
   executeCurrencyRevaluation,
   revaluationReversalLines,
+  revaluationsTurnedBackInYear,
   syncCurrencyRevaluationReversals,
 } = await import('../currency-revaluation')
 
@@ -283,6 +284,81 @@ describe('two balansdagar on one open receivable (accounted#58)', () => {
   })
 })
 
+/**
+ * A month end's revaluation of `gain` on 1510/3960 and its återföring of the
+ * next day, both posted in FY_2025, as commit_monthly_currency_revaluation
+ * posts them (currency-revaluation-monthly.ts).
+ */
+function monthEndPair(id: string, monthEnd: string, gain: number): { revaluation: Entry; reversal: Entry } {
+  const nextDay = new Date(`${monthEnd}T00:00:00Z`)
+  nextDay.setUTCDate(nextDay.getUTCDate() + 1)
+  const revaluation: Entry = {
+    id,
+    company_id: COMPANY,
+    fiscal_period_id: FY_2025.id,
+    entry_date: monthEnd,
+    source_type: 'currency_revaluation',
+    source_id: null,
+    status: 'posted',
+    lines: [
+      { account_number: '1510', debit_amount: gain, credit_amount: 0 },
+      { account_number: '3960', debit_amount: 0, credit_amount: gain },
+    ],
+  }
+  const reversal: Entry = {
+    id: `${id}-reversal`,
+    company_id: COMPANY,
+    fiscal_period_id: FY_2025.id,
+    entry_date: nextDay.toISOString().slice(0, 10),
+    source_type: 'currency_revaluation',
+    source_id: id,
+    status: 'posted',
+    lines: [
+      { account_number: '1510', debit_amount: 0, credit_amount: gain },
+      { account_number: '3960', debit_amount: gain, credit_amount: 0 },
+    ],
+  }
+  entries().push(revaluation, reversal)
+  return { revaluation, reversal }
+}
+
+describe('a month end\'s revaluation and its återföring in the same year', () => {
+  it('leave the balansdag to the year-end close, which values it from the original rate', async () => {
+    const sb = fakeSupabase() as never
+    monthEndPair('june', '2025-06-30', 200)
+
+    const balansdag = await executeCurrencyRevaluation(sb, COMPANY, '2025-12-31', FY_2025.id, USER)
+
+    expect(balansdag).not.toBeNull()
+    expect(balansdag!.preview.items[0]).toMatchObject({ original_rate: ORIGINAL_RATE, closing_rate: 11.5, difference_sek: 500 })
+    // The month's pair nets to nothing: the year books the balansdag's difference once.
+    expect(fxResult(FY_2025.id)).toBe(500)
+    expect(balance('1510', FY_2025.id)).toBe(sek(AMOUNT_EUR * RATES['2025-12-31']))
+  })
+
+  it('a month end whose återföring is gone counts as the year\'s revaluation', async () => {
+    const sb = fakeSupabase() as never
+    const june = monthEndPair('june', '2025-06-30', 200)
+    june.reversal.status = 'reversed'
+
+    await expect(executeCurrencyRevaluation(sb, COMPANY, '2025-12-31', FY_2025.id, USER)).rejects.toThrow(
+      'Currency revaluation already exists for this period',
+    )
+  })
+
+  it('revaluationsTurnedBackInYear names the revaluations an återföring of the same rows turns back', () => {
+    expect(
+      revaluationsTurnedBackInYear([
+        { id: 'reversal-of-last-year', source_id: 'last-year' },
+        { id: 'june', source_id: null },
+        { id: 'june-reversal', source_id: 'june' },
+        { id: 'balansdag', source_id: null },
+      ]),
+    ).toEqual(new Set(['june']))
+    expect(revaluationsTurnedBackInYear([])).toEqual(new Set())
+  })
+})
+
 describe('syncCurrencyRevaluationReversals', () => {
   it('posts nothing a second time', async () => {
     const sb = fakeSupabase() as never
@@ -316,6 +392,26 @@ describe('syncCurrencyRevaluationReversals', () => {
     expect(result).toEqual({ posted: [], stornoed: [posted[0]!.id] })
     expect(vi.mocked(reverseEntry)).toHaveBeenCalledWith(sb, COMPANY, USER, posted[0]!.id)
     expect(balance('1510', FY_2026.id)).toBe(0)
+  })
+
+  it('leaves a month end\'s pair as it stands: no återföring in the next year, no storno', async () => {
+    const sb = fakeSupabase() as never
+    const june = monthEndPair('june', '2025-06-30', 200)
+    const july = monthEndPair('july', '2025-07-31', 300)
+    // July's revaluation stornoed by hand since: its återföring is the company's to storno.
+    july.revaluation.status = 'reversed'
+    await executeCurrencyRevaluation(sb, COMPANY, '2025-12-31', FY_2025.id, USER)
+
+    const result = await syncCurrencyRevaluationReversals(sb, COMPANY, USER, FY_2025.id, nextOf(FY_2026))
+
+    // The balansdag revaluation's återföring, and nothing for the months.
+    expect(result.stornoed).toEqual([])
+    expect(result.posted).toHaveLength(1)
+    expect(result.posted[0]).toMatchObject({ fiscal_period_id: FY_2026.id, entry_date: '2026-01-01' })
+    expect(result.posted[0]!.source_id).not.toBe(june.revaluation.id)
+    expect(vi.mocked(reverseEntry)).not.toHaveBeenCalled()
+    expect(july.reversal.status).toBe('posted')
+    expect(entries().filter((e) => e.fiscal_period_id === FY_2026.id)).toHaveLength(1)
   })
 
   it('every line of the återföring stands on the opposite side and the verifikat balances', () => {

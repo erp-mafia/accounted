@@ -78,6 +78,7 @@ export const POSTING_SURFACE = {
     'commitFinanceLeaseYear', // commit_finance_lease_year
     'commitAccrualInstallment', // commit_accrual_installment
     'commitAccrualDissolution', // commit_accrual_dissolution
+    'commitMonthlyCurrencyRevaluation', // commit_monthly_currency_revaluation
     'replaceOpeningBalanceEntry', // commit_opening_balance_replacement
     'commitBulkBooking', // bulk_book_transactions
     'commitMatchBatchAllocation', // match_batch_allocate

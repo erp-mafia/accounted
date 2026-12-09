@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/lib/posting/port', () => ({
-  postingPort: { postJournalEntry: vi.fn(), reverseJournalEntry: vi.fn() },
+  postingPort: { draftJournalEntry: vi.fn(), commitSqlPosting: vi.fn() },
 }))
+vi.mock('@/lib/bookkeeping/engine', () => ({ cancelDraftEntry: vi.fn() }))
 vi.mock('../currency-revaluation', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../currency-revaluation')>()),
   previewCurrencyRevaluation: vi.fn(),
@@ -10,6 +11,8 @@ vi.mock('../currency-revaluation', async (importOriginal) => ({
 }))
 
 import { postingPort } from '@/lib/posting/port'
+import { cancelDraftEntry } from '@/lib/bookkeeping/engine'
+import { MonthlyCurrencyRevaluationExistsError } from '@/lib/bookkeeping/errors'
 import { previewCurrencyRevaluation, requireFxExposureScope, ClosingRateUnavailableError } from '../currency-revaluation'
 import {
   MonthlyRevaluationError,
@@ -49,14 +52,25 @@ const preview = {
   missingClosingRates: [],
 }
 
+const draft = vi.mocked(postingPort.draftJournalEntry)
+const commit = vi.mocked(postingPort.commitSqlPosting)
+
+/** The business event the nth draft would record (built only while the port is on). */
+function eventOf(call: number) {
+  const { event } = draft.mock.calls[call][0]
+  return typeof event === 'function' ? event() : event
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   enabled = true
   existing = 0
   vi.mocked(requireFxExposureScope).mockResolvedValue('all')
   vi.mocked(previewCurrencyRevaluation).mockResolvedValue(preview as never)
-  vi.mocked(postingPort.postJournalEntry).mockResolvedValue({ id: 'reval-1' } as never)
-  vi.mocked(postingPort.reverseJournalEntry).mockResolvedValue({ id: 'storno-1' } as never)
+  draft.mockReset()
+  draft.mockResolvedValueOnce({ id: 'reval-draft' } as never).mockResolvedValueOnce({ id: 'reversal-draft' } as never)
+  commit.mockResolvedValue({ entry: { id: 'reval-1' }, reversal: { id: 'reversal-1' } } as never)
+  vi.mocked(cancelDraftEntry).mockResolvedValue({} as never)
 })
 
 describe('month ends', () => {
@@ -71,23 +85,85 @@ describe('month ends', () => {
 })
 
 describe('executeMonthlyCurrencyRevaluation', () => {
-  it('posts the month-end revaluation and reverses it on the first day of the next month', async () => {
+  it('drafts the revaluation and its återföring of the next day, and posts both in one call', async () => {
     const result = await executeMonthlyCurrencyRevaluation(supabase(), 'company-1', 'period-1', '2026-06-30', 'user-1')
+
     expect(result?.entry).toEqual({ id: 'reval-1' })
-    expect(result?.reversal).toEqual({ id: 'storno-1' })
+    expect(result?.reversal).toEqual({ id: 'reversal-1' })
     expect(vi.mocked(previewCurrencyRevaluation).mock.calls[0][2]).toBe('2026-06-30')
     // The invoices only: the valutakonton are valued on balansdagen.
     expect(vi.mocked(previewCurrencyRevaluation).mock.calls[0][3]).toMatchObject({ cashAccounts: false })
-    expect(vi.mocked(postingPort.postJournalEntry).mock.calls[0][0].input).toMatchObject({
+    expect(draft.mock.calls[0][0].input).toEqual({
+      fiscal_period_id: 'period-1',
       entry_date: '2026-06-30',
+      description: 'Omvärdering utländsk valuta 2026-06-30 (månadsskifte)',
       source_type: 'currency_revaluation',
+      voucher_series: 'A',
       lines: preview.lines,
     })
-    expect(vi.mocked(postingPort.reverseJournalEntry).mock.calls[0][0]).toMatchObject({
-      entryId: 'reval-1',
-      reversalDate: '2026-07-01',
-      role: 'reversal',
+    // An ordinary verifikat naming the revaluation, every line on the other
+    // side: not a storno, which would say the revaluation was an error.
+    expect(draft.mock.calls[1][0].input).toEqual({
+      fiscal_period_id: 'period-1',
+      entry_date: '2026-07-01',
+      description: 'Återföring omvärdering utländsk valuta 2026-06-30 (månadsskifte)',
+      source_type: 'currency_revaluation',
+      source_id: 'reval-draft',
+      voucher_series: 'A',
+      lines: [
+        { account_number: '1510', debit_amount: 0, credit_amount: 500, line_description: 'Återföring:' },
+        { account_number: '3960', debit_amount: 500, credit_amount: 0, line_description: 'Återföring:' },
+      ],
     })
+    expect(commit).toHaveBeenCalledOnce()
+    expect(commit.mock.calls[0][0]).toMatchObject({
+      companyId: 'company-1',
+      userId: 'user-1',
+      fn: 'commit_monthly_currency_revaluation',
+      args: [{ revaluation: { id: 'reval-draft' }, reversal: { id: 'reversal-draft' } }],
+    })
+  })
+
+  it("records each verifikat's business event on its own date", async () => {
+    await executeMonthlyCurrencyRevaluation(supabase(), 'company-1', 'period-1', '2026-06-30', 'user-1')
+
+    expect(eventOf(0)).toMatchObject({
+      kind: 'ledger.currency_revaluation',
+      occurredOn: '2026-06-30',
+      amount: 500,
+    })
+    expect(eventOf(1)).toMatchObject({
+      kind: 'ledger.currency_revaluation',
+      occurredOn: '2026-07-01',
+      amount: 500,
+    })
+  })
+
+  it('answers FX_MONTHLY_REVALUATION_EXISTS when another request posted the month end first', async () => {
+    commit.mockRejectedValueOnce(new MonthlyCurrencyRevaluationExistsError())
+
+    await expect(executeMonthlyCurrencyRevaluation(supabase(), 'company-1', 'period-1', '2026-06-30', 'user-1'))
+      .rejects.toMatchObject({ name: 'MonthlyRevaluationError', code: 'FX_MONTHLY_REVALUATION_EXISTS' })
+  })
+
+  it('passes any other refusal of the pair on as it came', async () => {
+    const refused = new Error('refused')
+    commit.mockRejectedValueOnce(refused)
+
+    await expect(executeMonthlyCurrencyRevaluation(supabase(), 'company-1', 'period-1', '2026-06-30', 'user-1'))
+      .rejects.toBe(refused)
+  })
+
+  it('cancels the revaluation draft when its återföring cannot be drafted, and posts nothing', async () => {
+    const failure = new Error('insert failed')
+    draft.mockReset()
+    draft.mockResolvedValueOnce({ id: 'reval-draft' } as never).mockRejectedValueOnce(failure)
+
+    await expect(executeMonthlyCurrencyRevaluation(supabase(), 'company-1', 'period-1', '2026-06-30', 'user-1'))
+      .rejects.toBe(failure)
+
+    expect(cancelDraftEntry).toHaveBeenCalledWith(expect.anything(), 'company-1', 'user-1', 'reval-draft')
+    expect(commit).not.toHaveBeenCalled()
   })
 
   it('refuses while the option is off, and a second run for the same month end', async () => {
@@ -98,7 +174,8 @@ describe('executeMonthlyCurrencyRevaluation', () => {
     existing = 1
     await expect(executeMonthlyCurrencyRevaluation(supabase(), 'company-1', 'period-1', '2026-06-30', 'user-1'))
       .rejects.toMatchObject({ code: 'FX_MONTHLY_REVALUATION_EXISTS' })
-    expect(postingPort.postJournalEntry).not.toHaveBeenCalled()
+    expect(draft).not.toHaveBeenCalled()
+    expect(commit).not.toHaveBeenCalled()
   })
 
   it('refuses rather than estimate a missing rate, and books nothing without open items', async () => {
@@ -109,6 +186,6 @@ describe('executeMonthlyCurrencyRevaluation', () => {
       .rejects.toBeInstanceOf(ClosingRateUnavailableError)
     vi.mocked(previewCurrencyRevaluation).mockResolvedValueOnce({ ...preview, items: [], lines: [] } as never)
     expect(await executeMonthlyCurrencyRevaluation(supabase(), 'company-1', 'period-1', '2026-06-30', 'user-1')).toBeNull()
-    expect(postingPort.postJournalEntry).not.toHaveBeenCalled()
+    expect(draft).not.toHaveBeenCalled()
   })
 })

@@ -2,16 +2,20 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { addDaysIso } from '@/lib/dates/iso'
 import { postingPort } from '@/lib/posting/port'
 import { linkBasisColumns } from '@/lib/links/stamp'
-import { yearEndStornoBusinessEvent } from '@/lib/core/bookkeeping/year-end-business-events'
-import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
+import { cancelDraftEntry } from '@/lib/bookkeeping/engine'
+import { BookkeepingDatabaseError, MonthlyCurrencyRevaluationExistsError } from '@/lib/bookkeeping/errors'
+import { createLogger } from '@/lib/logger'
 import type { JournalEntry } from '@/types'
 import {
   ClosingRateUnavailableError,
   currencyRevaluationBusinessEvent,
   previewCurrencyRevaluation,
   requireFxExposureScope,
+  revaluationReversalLines,
   type CurrencyRevaluationPreviewWithExclusions,
 } from './currency-revaluation'
+
+const log = createLogger('bookkeeping.currency-revaluation-monthly')
 
 /**
  * Monthly currency revaluation, an option for a company that wants its
@@ -21,12 +25,28 @@ import {
  * At a month end inside the financial year the open foreign-currency
  * receivables and payables are valued at that day's Riksbanken rate, the
  * difference against their original rate is booked to 3960/7960 exactly as
- * the balansdagen revaluation does, and the verifikat is reversed on the
- * first day of the next month (storno through the posting port). The
- * revaluation is always measured from the original rate, so each month
- * stands alone, the ledger never carries two months at once, and the
- * balansdagen revaluation of the year-end close is unaffected: it counts only
- * posted revaluations, and a reversed one is not.
+ * the balansdagen revaluation does, and the valuation is turned back on the
+ * first day of the next month. The revaluation is always measured from the
+ * original rate, so each month stands alone and the ledger never carries two
+ * months at once.
+ *
+ * The återföring is an ordinary verifikat, the shape of the balansdag
+ * revaluation's (syncCurrencyRevaluationReversals): source_type
+ * currency_revaluation, the revaluation it turns back in source_id, every
+ * line on the opposite side. Not a storno: the valuation was right on the
+ * month end, and a rättelse (BFL 5 kap. 5 §; BFNAR 2013:2 punkt 2.17-2.18) is
+ * the correction of a bokföringspost that was wrong. ÅRL 4 kap. 13 § and K3
+ * 30.3 value monetary items at the balansdag; valuing a month end as well is
+ * the company's own periodbokslut, whose posts BFNAR 2013:2 (kommentaren
+ * till punkt 2.19) lets it book under the rules for löpande bokföring.
+ *
+ * Both verifikat are drafted here and posted in one database transaction
+ * (commit_monthly_currency_revaluation), which also reads, under the company
+ * lock, whether the month end is booked already: both or neither, and one
+ * pair per month end however many requests arrive at once. The revaluation
+ * stays posted; the year-end close's own revaluation and its återföring tell
+ * a month's pair apart by the återföring in the same year
+ * (revaluationsTurnedBackInYear).
  *
  * The balansdag itself is refused here: the year-end close values it and
  * keeps it (ÅRL 4 kap. 13 §).
@@ -92,7 +112,9 @@ export async function executeMonthlyCurrencyRevaluation(
   if (periodError || !period) throw new BookkeepingDatabaseError('check_existing_revaluation', periodError?.message ?? 'not found')
   assertMonthEndInsidePeriod(monthEnd, period.period_start, period.period_end)
 
-  // One revaluation per month end, reversed or not.
+  // One revaluation per month end, stornoed or not. Read here to answer at
+  // once; commit_monthly_currency_revaluation reads it again under the
+  // company lock, in the transaction that posts, which is the claim.
   const { count, error: existingError } = await supabase
     .from('journal_entries')
     .select('id', { count: 'exact', head: true })
@@ -102,9 +124,7 @@ export async function executeMonthlyCurrencyRevaluation(
     .eq('entry_date', monthEnd)
     .in('status', ['posted', 'reversed'])
   if (existingError) throw new BookkeepingDatabaseError('check_existing_revaluation', existingError.message)
-  if ((count ?? 0) > 0) {
-    throw new MonthlyRevaluationError('FX_MONTHLY_REVALUATION_EXISTS', `Valutaomvärdering per ${monthEnd} finns redan`)
-  }
+  if ((count ?? 0) > 0) throw monthEndBooked(monthEnd)
 
   const scope = await requireFxExposureScope(supabase, companyId)
   // The invoices only: valuing the valutakonton is the balansdag's (see
@@ -113,7 +133,8 @@ export async function executeMonthlyCurrencyRevaluation(
   if (preview.missingClosingRates.length > 0) throw new ClosingRateUnavailableError(preview.missingClosingRates)
   if (preview.items.length === 0 || preview.lines.length === 0) return null
 
-  const entry = await postingPort.postJournalEntry({
+  const linkBasis = linkBasisColumns('user_created')
+  const revaluationDraft = await postingPort.draftJournalEntry({
     supabase,
     companyId,
     userId,
@@ -121,7 +142,7 @@ export async function executeMonthlyCurrencyRevaluation(
       fiscalPeriodId,
       closingDate: monthEnd,
       netEffect: preview.netEffect,
-      linkBasis: linkBasisColumns('user_created'),
+      linkBasis,
     }),
     input: {
       fiscal_period_id: fiscalPeriodId,
@@ -134,19 +155,56 @@ export async function executeMonthlyCurrencyRevaluation(
   })
 
   const reversalDate = addDaysIso(monthEnd, 1)
-  const reversal = await postingPort.reverseJournalEntry({
-    supabase,
-    companyId,
-    userId,
-    entryId: entry.id,
-    reversalDate,
-    event: () => yearEndStornoBusinessEvent({
-      fiscalPeriodId,
-      occurredOn: reversalDate,
-      linkBasis: linkBasisColumns('user_created'),
-    }),
-    role: 'reversal',
-  })
+  let reversalDraft: JournalEntry
+  try {
+    reversalDraft = await postingPort.draftJournalEntry({
+      supabase,
+      companyId,
+      userId,
+      event: () => currencyRevaluationBusinessEvent({
+        fiscalPeriodId,
+        closingDate: reversalDate,
+        netEffect: -preview.netEffect,
+        linkBasis,
+      }),
+      input: {
+        fiscal_period_id: fiscalPeriodId,
+        entry_date: reversalDate,
+        description: `Återföring omvärdering utländsk valuta ${monthEnd} (månadsskifte)`,
+        source_type: 'currency_revaluation',
+        source_id: revaluationDraft.id,
+        voucher_series: 'A',
+        lines: revaluationReversalLines(preview.lines),
+      },
+    })
+  } catch (err) {
+    // No återföring, so no revaluation either: the draft holds no number.
+    await cancelDraftEntry(supabase, companyId, userId, revaluationDraft.id).catch((cancelError: unknown) => {
+      log.error('monthly revaluation draft left behind after its återföring failed', cancelError as Error, {
+        operation: 'commit_monthly_currency_revaluation.cleanup',
+        companyId,
+        entityType: 'journal_entry',
+        entityId: revaluationDraft.id,
+      })
+    })
+    throw err
+  }
 
-  return { entry, reversal, preview }
+  try {
+    const { entry, reversal } = await postingPort.commitSqlPosting({
+      supabase,
+      companyId,
+      userId,
+      fn: 'commit_monthly_currency_revaluation',
+      args: [{ revaluation: revaluationDraft, reversal: reversalDraft }],
+    })
+    return { entry, reversal, preview }
+  } catch (err) {
+    if (err instanceof MonthlyCurrencyRevaluationExistsError) throw monthEndBooked(monthEnd)
+    throw err
+  }
+}
+
+function monthEndBooked(monthEnd: string): MonthlyRevaluationError {
+  return new MonthlyRevaluationError('FX_MONTHLY_REVALUATION_EXISTS', `Valutaomvärdering per ${monthEnd} finns redan`)
 }

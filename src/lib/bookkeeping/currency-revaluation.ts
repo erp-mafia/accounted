@@ -636,6 +636,32 @@ export function currencyRevaluationBusinessEvent(args: {
   }
 }
 
+/** A currency_revaluation verifikat by what it turns back: source_id names the revaluation of an återföring. */
+export interface RevaluationSourceRow {
+  id: string
+  source_id: string | null
+}
+
+/**
+ * The revaluations that an återföring in their own fiscal year turned back.
+ * Given the posted currency_revaluation verifikat of one fiscal year, the ids
+ * of the revaluations among them that an återföring among them names in
+ * source_id: a month end's revaluation, turned back the next day
+ * (currency-revaluation-monthly.ts). The balansdag revaluation is turned back
+ * in the next year (syncCurrencyRevaluationReversals) and is never among
+ * them, and neither is the previous year's revaluation that this year's
+ * first återföring names. The year-end close and the reopen of a year read a
+ * month's pair as turned back, not as the year's valuation. Pure.
+ */
+export function revaluationsTurnedBackInYear(rows: RevaluationSourceRow[]): Set<string> {
+  const ids = new Set(rows.map((row) => row.id))
+  const turnedBack = new Set<string>()
+  for (const row of rows) {
+    if (row.source_id != null && ids.has(row.source_id)) turnedBack.add(row.source_id)
+  }
+  return turnedBack
+}
+
 /**
  * Whether the fiscal year has its own balansdag revaluation posted: a posted
  * currency_revaluation verifikat in the year that is not the återföring of
@@ -703,8 +729,24 @@ export async function executeCurrencyRevaluation(
 ): Promise<CurrencyRevaluationResultWithExclusions | null> {
   // Idempotency check: prevent double revaluation. The återföring of the
   // previous year's revaluation (source_id set, see
-  // syncCurrencyRevaluationReversals) sits in this year too and is not one.
-  if (await hasPostedBalansdagRevaluation(supabase, companyId, fiscalPeriodId)) {
+  // syncCurrencyRevaluationReversals) sits in this year too and is not one,
+  // and neither is a month end's revaluation, which its återföring turned
+  // back the next day in this same year (currency-revaluation-monthly.ts).
+  const { data: yearRows, error: checkError } = await supabase
+    .from('journal_entries')
+    .select('id, source_id')
+    .eq('company_id', companyId)
+    .eq('fiscal_period_id', fiscalPeriodId)
+    .eq('source_type', 'currency_revaluation')
+    .eq('status', 'posted')
+
+  if (checkError) {
+    throw new BookkeepingDatabaseError('check_existing_revaluation', checkError.message)
+  }
+
+  const rows = (yearRows ?? []) as RevaluationSourceRow[]
+  const turnedBack = revaluationsTurnedBackInYear(rows)
+  if (rows.some((row) => row.source_id == null && !turnedBack.has(row.id))) {
     throw new CurrencyRevaluationAlreadyExistsError()
   }
 
@@ -829,7 +871,8 @@ interface RevaluationRow {
  * is stornoed, so the next year never turns back a valuation the closed year
  * no longer holds. `nextPeriod` is resolved only when there is something to
  * post or storno, so a year without a revaluation reads one query and creates
- * nothing.
+ * nothing. A month end's revaluation (currency-revaluation-monthly.ts) has its
+ * återföring in its own year, the day after it, and is left as it stands.
  */
 export async function syncCurrencyRevaluationReversals(
   supabase: SupabaseClient,
@@ -855,19 +898,30 @@ export async function syncCurrencyRevaluationReversals(
 
   const next = await nextPeriod()
 
+  // The återföring of the balansdag revaluation sits in the next year, on
+  // its first day. A month end's revaluation has its own in this year, the
+  // day after it, posted with it in one transaction
+  // (currency-revaluation-monthly.ts): that pair is the company's own
+  // periodbokslut and is left as it stands, with no other återföring.
   const { data: reversalData, error: reversalError } = await supabase
     .from('journal_entries')
-    .select('id, source_id')
+    .select('id, source_id, fiscal_period_id')
     .eq('company_id', companyId)
-    .eq('fiscal_period_id', next.id)
+    .in('fiscal_period_id', [closedPeriodId, next.id])
     .eq('source_type', 'currency_revaluation')
     .eq('status', 'posted')
     .in('source_id', revaluations.map((r) => r.id))
   if (reversalError) {
     throw new BookkeepingDatabaseError('check_existing_revaluation', reversalError.message, reversalError.code)
   }
+  const reversalRows = (reversalData ?? []) as Array<{ id: string; source_id: string; fiscal_period_id: string }>
+  const monthEnds = revaluationsTurnedBackInYear([
+    ...revaluations.map((r) => ({ id: r.id, source_id: null })),
+    ...reversalRows.filter((row) => row.fiscal_period_id === closedPeriodId),
+  ])
   const reversalsOf = new Map<string, string[]>()
-  for (const row of (reversalData ?? []) as Array<{ id: string; source_id: string }>) {
+  for (const row of reversalRows) {
+    if (row.fiscal_period_id !== next.id) continue
     reversalsOf.set(row.source_id, [...(reversalsOf.get(row.source_id) ?? []), row.id])
   }
 
@@ -875,6 +929,7 @@ export async function syncCurrencyRevaluationReversals(
   const result: CurrencyRevaluationReversals = { posted: [], stornoed: [] }
 
   for (const revaluation of revaluations) {
+    if (monthEnds.has(revaluation.id)) continue
     const reversals = reversalsOf.get(revaluation.id) ?? []
 
     if (revaluation.status !== 'posted') {

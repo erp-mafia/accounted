@@ -16,6 +16,7 @@ import type {
   commitExpensePayoutBatch,
   commitInvoiceVoucherLink,
   commitMatchBatchAllocation,
+  commitMonthlyCurrencyRevaluation,
   commitSupplierInvoiceVoucherLink,
   CreateEntryOptions,
   replaceOpeningBalanceEntry,
@@ -280,6 +281,7 @@ export interface SqlPostingDoors {
   commit_finance_lease_year: typeof commitFinanceLeaseYear
   commit_accrual_installment: typeof commitAccrualInstallment
   commit_accrual_dissolution: typeof commitAccrualDissolution
+  commit_monthly_currency_revaluation: typeof commitMonthlyCurrencyRevaluation
   book_counterparty_setoff: typeof commitCounterpartySetoff
 }
 

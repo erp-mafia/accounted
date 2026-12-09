@@ -216,6 +216,45 @@ describe('reopenClosedFiscalYear', () => {
     ])
   })
 
+  it("leaves a month end's revaluation and its återföring standing: the close posted neither", async () => {
+    const revaluation: FiscalYearReopenEntry = { id: 'je-reval', kind: 'currency_revaluation', voucher_series: 'A', voucher_number: 42, entry_date: '2026-04-30', fiscal_period_id: 'fp-2025' }
+    // A month end's pair (currency-revaluation-monthly.ts), posted together inside the year.
+    const month: FiscalYearReopenEntry = { id: 'je-month', kind: 'currency_revaluation', voucher_series: 'A', voucher_number: 20, entry_date: '2025-10-31', fiscal_period_id: 'fp-2025' }
+    const monthReturn: FiscalYearReopenEntry = { id: 'je-month-return', kind: 'currency_revaluation', voucher_series: 'A', voucher_number: 21, entry_date: '2025-11-01', fiscal_period_id: 'fp-2025' }
+    const mock = createQueuedMockSupabase()
+    mock.enqueue({ data: eligible() }) // gate
+    mock.enqueue({
+      data: {
+        ok: true,
+        period_name: '2025/2026',
+        resumed: false,
+        closing_entry_id: 'je-closing',
+        entries: [...ENTRIES, month, monthReturn, revaluation],
+        next_period_id: 'fp-2026',
+        superseded_version_ids: [],
+      },
+    })
+    mock.enqueue({
+      data: [
+        { id: 'je-month', source_id: null },
+        { id: 'je-month-return', source_id: 'je-month' },
+        { id: 'je-reval', source_id: null },
+      ],
+    })
+    mock.enqueue({ data: [{ id: 'je-return', voucher_series: 'A', voucher_number: 10, entry_date: '2026-05-01', fiscal_period_id: 'fp-2026' }] })
+    mock.enqueue({ data: null }) // detach closing_entry_id
+    mock.enqueue({ data: { id: 'fp-2025', name: '2025/2026', is_closed: false, closing_entry_id: null } })
+
+    const result = await reopenClosedFiscalYear(mock.supabase as never, 'company-1', 'fp-2025', 'owner-1', CONFIRM, DEPS)
+
+    expect(result).toMatchObject({ ok: true })
+    expect(reverseEntryMock.mock.calls.map((c) => c[3])).toEqual(['je-omforing', 'je-ib', 'je-return', 'je-closing', 'je-reval'])
+    expect(mock.findCalls('journal_entries', 'in')).toEqual([
+      ['id', ['je-month', 'je-month-return', 'je-reval']],
+      ['source_id', ['je-reval']],
+    ])
+  })
+
   it('refuses a form without an årsredovisning before touching the database', async () => {
     const { supabase } = createQueuedMockSupabase()
     resolveEntityTypeMock.mockResolvedValue('enskild_firma')
