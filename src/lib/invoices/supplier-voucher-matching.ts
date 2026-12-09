@@ -90,7 +90,7 @@ import { chunk } from '@/lib/utils'
  * invoice below zero) total, paid_amount and remaining_amount turned above
  * zero, so every guard and sum is the one the other sides run; elsewhere the
  * invoice itself. The twin of v_sign in link_supplier_invoice_to_voucher
- * (20261208210000).
+ * (20261210002000).
  */
 function amountsOnSide<T extends { total: number; paid_amount?: number | null; remaining_amount?: number | null }>(
   invoice: T,
@@ -107,7 +107,7 @@ function amountsOnSide<T extends { total: number; paid_amount?: number | null; r
 
 /** What a payment row uses of `side`, as the RPC's capacity counts it: a row
  *  of the other sign belongs to the other side of the voucher and uses none
- *  of this one (20261208210000). */
+ *  of this one (20261210002000). */
 function rowUseOnSide(amount: number | string | null | undefined, side: SupplierSettlementSide): number {
   const value = Number(amount) || 0
   const sign = settlementSign(side)
@@ -122,7 +122,7 @@ const SUPPLIER_REGISTRATION_SOURCE_TYPE = 'supplier_invoice_registered'
  * their source type says so, or an invoice names them as its
  * registration_journal_entry_id. On ap_credit such a verifikat settles no
  * credit: it credits 244x for that invoice's own skuld (the RPC's same
- * refusal, 20261208210000). Null when the read failed.
+ * refusal, 20261210002000). Null when the read failed.
  */
 async function registrationVerifikatIds(
   supabase: SupabaseClient,
@@ -462,7 +462,7 @@ export async function validateVoucherForSupplierInvoiceLink(
     return { ok: false, code: 'LINK_SI_VOUCHER_AMOUNT_INVALID', details: { amount } }
   }
 
-  // The side first, as the RPC reads it (20261208210000): on ap_credit the
+  // The side first, as the RPC reads it (20261210002000): on ap_credit the
   // remainder is what the supplier still owes back, read above zero.
   const settlement = await resolveSupplierSettlementSide(supabase, companyId, invoice.id)
   const sign = settlementSign(settlement)

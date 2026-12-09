@@ -39,12 +39,15 @@
 --     is left paid, either sign.
 --   delete_last_voucher: reverts a negative row the same way (paid stays at
 --     or below zero for a credit, at or above zero for everything else).
+--     Built on the body of 20261208200000 (a deleted correction of a
+--     registration releases the invoice; a storno whose invoice was booked
+--     again is refused), which is kept as it is.
 --   attach_supplier_invoice_settlement_voucher: its capacity on the 244x
 --     debit or 19xx credit counts only rows above zero; a negative row uses
 --     the 244x credit, the other side of the verifikat.
 --
 -- The four functions are the installed definitions (20261114070000,
--- 20261112100000, 20261127180000 and 20261101045830) with only these edits;
+-- 20261112100000, 20261208200000 and 20261101045830) with only these edits;
 -- signatures, grants, locks, codes and every other guard are unchanged. On
 -- the ap_debit and bank_credit sides v_sign is 1 and nothing changes: no
 -- payment row below zero existed before this migration. The TypeScript twin and matcher read the same side
@@ -78,7 +81,7 @@ AS $$
 $$;
 
 COMMENT ON FUNCTION public.supplier_invoice_settlement_side(uuid, uuid) IS
-  'The single definition of which line of a posted verifikat settles a supplier invoice: bank_credit (19xx credit) for a kontantmetod company''s invoice with no registration verifikat; ap_credit (244x credit) for an invoice whose total is below zero and that is not a flagged credit note, a leverantörskreditfaktura keyed in as an invoice, settled by the money paid back or a set-off (20261208210000); ap_debit (244x debit) otherwise. Read by link_supplier_invoice_to_voucher and by the TypeScript candidate matcher, so the two cannot disagree. SECURITY INVOKER: RLS decides which invoices a caller can ask about; no row means the invoice is not visible.';
+  'The single definition of which line of a posted verifikat settles a supplier invoice: bank_credit (19xx credit) for a kontantmetod company''s invoice with no registration verifikat; ap_credit (244x credit) for an invoice whose total is below zero and that is not a flagged credit note, a leverantörskreditfaktura keyed in as an invoice, settled by the money paid back or a set-off (20261210002000); ap_debit (244x debit) otherwise. Read by link_supplier_invoice_to_voucher and by the TypeScript candidate matcher, so the two cannot disagree. SECURITY INVOKER: RLS decides which invoices a caller can ask about; no row means the invoice is not visible.';
 
 CREATE OR REPLACE FUNCTION public.link_supplier_invoice_to_voucher(p_supplier_invoice_id uuid, p_journal_entry_id uuid, p_user_id uuid, p_company_id uuid, p_notes text DEFAULT NULL::text, p_amount numeric DEFAULT NULL::numeric, p_actor_type text DEFAULT NULL::text, p_actor_label text DEFAULT NULL::text, p_event_ids uuid[] DEFAULT NULL::uuid[], p_event_mode text DEFAULT NULL::text, p_link_basis text DEFAULT 'user_confirmed'::text)
  RETURNS jsonb
@@ -143,7 +146,7 @@ DECLARE
   v_doc_dims jsonb;  -- the invoice's bag (coerce_dimensions_bag), on both residual legs
   -- 1, or -1 on the ap_credit side (an invoice below zero): every guard and
   -- sum works on magnitudes, and v_sign gives what is written the invoice's
-  -- own sign (20261208210000).
+  -- own sign (20261210002000).
   v_sign numeric := 1;
 BEGIN
   -- Tenant guard (mirrors 20260611140000): anon/authenticated may only act on
@@ -204,7 +207,7 @@ BEGIN
   END IF;
 
   -- Which side of a voucher settles this invoice, read before the remainder
-  -- (20261208210000). The invoice row was found above, so the function always
+  -- (20261210002000). The invoice row was found above, so the function always
   -- answers; the COALESCE keeps the historical side if it ever did not. On
   -- ap_credit (an invoice below zero) the remainder is what the supplier
   -- still owes back, read above zero like any other remainder.
@@ -247,7 +250,7 @@ BEGIN
   -- On ap_credit: a supplier invoice's registration verifikat credits 244x
   -- for that invoice's own skuld, so it settles no credit. Linking it would
   -- mark the credit settled while the other invoice stays open
-  -- (20261208210000).
+  -- (20261210002000).
   IF v_settlement_side = 'ap_credit' AND (
        v_voucher.source_type = 'supplier_invoice_registered'
        OR EXISTS (
@@ -344,7 +347,7 @@ BEGIN
       -- An invoice below zero: a kronor-only 244x credit is not read as the
       -- return of its whole remainder. The kursdifferens verifikat below is
       -- written for a skuld (ap_debit) only, so the residual would stay on
-      -- 244x. Refused, nothing booked (20261208210000).
+      -- 244x. Refused, nothing booked (20261210002000).
       IF v_settlement_side = 'ap_credit' THEN
         RETURN jsonb_build_object('ok', false, 'code', 'LINK_SI_VOUCHER_CURRENCY_MISMATCH',
           'details', jsonb_build_object(
@@ -441,7 +444,7 @@ BEGIN
   -- is left to the already-linked guard below, so a repeated link keeps its
   -- own answer. A row of an invoice below zero is negative and uses the 244x
   -- credit; every other row is positive and uses the debit (or 19xx credit)
-  -- side: each side counts only its own rows, as magnitudes (20261208210000).
+  -- side: each side counts only its own rows, as magnitudes (20261210002000).
   SELECT
     COALESCE(SUM(v_sign * p.amount) FILTER (WHERE COALESCE(p.currency, 'SEK') = v_invoice_currency
                                               AND SIGN(p.amount) = v_sign), 0),
@@ -654,7 +657,7 @@ END;
 $function$;
 
 COMMENT ON FUNCTION public.link_supplier_invoice_to_voucher(uuid, uuid, uuid, uuid, text, numeric, text, text, uuid[], text, text) IS
-  'Link a posted verifikat to an OPEN supplier invoice as its payment. The settlement side comes from supplier_invoice_settlement_side(): the 244x debit, or the 19xx credit for a kontantmetod company''s invoice with no registration verifikat. On that side a credit on the owner''s private funds (2018, 2893) settles too, on a verifikat that books a purchase (supplier_invoice_settlement_line(), supplier_invoice_voucher_books_purchase(), 20261114070000). The amount is resolved in the INVOICE''S currency (raw ledger column on SEK, ABS(amount_in_currency) on a foreign one). A foreign invoice paid by a plain-SEK voucher (within 10% of remaining * exchange_rate) is treated as fully settled; on the 244x side the FX residual is booked as its own verifikat to 3960 / 7960, both lines carrying the invoice''s default_dimensions (coerce_dimensions_bag), on the 19xx side nothing is booked. On both sides the voucher''s settlement side is reduced by payment rows that already point at it for other invoices: one verifikat may pay several invoices, never for more than it holds. p_amount states this invoice''s share (invoice currency, bounded by the invoice''s remainder and by what the voucher has left; not on the SEK-booked fallback); without it what the voucher has left must fit inside the remainder. On the 19xx side a posted kontantmetod cut-off the row would contradict refuses. For an ALREADY settled invoice use attach_supplier_invoice_settlement_voucher. p_event_ids (the posting port''s purchase.paid event) are linked to the kursdifferens verifikat before its number is drawn, when one is posted; p_event_mode strict makes a refused link fail the call, anything else logs it (20261018210400). p_link_basis is the basis the door names for the payment row, resolved against the actor: user_confirmed unless a rule or an import made the pair (20261101045830). An invoice below zero (supplier_invoice_settlement_side() = ap_credit) settles on a 244x CREDIT, the money the supplier pays back or a set-off: its remainder is read above zero, the payment row, paid_amount and remaining_amount carry its sign, capacity counts each side''s own rows, and a kronor-only credit on a foreign one is refused (20261208210000).';
+  'Link a posted verifikat to an OPEN supplier invoice as its payment. The settlement side comes from supplier_invoice_settlement_side(): the 244x debit, or the 19xx credit for a kontantmetod company''s invoice with no registration verifikat. On that side a credit on the owner''s private funds (2018, 2893) settles too, on a verifikat that books a purchase (supplier_invoice_settlement_line(), supplier_invoice_voucher_books_purchase(), 20261114070000). The amount is resolved in the INVOICE''S currency (raw ledger column on SEK, ABS(amount_in_currency) on a foreign one). A foreign invoice paid by a plain-SEK voucher (within 10% of remaining * exchange_rate) is treated as fully settled; on the 244x side the FX residual is booked as its own verifikat to 3960 / 7960, both lines carrying the invoice''s default_dimensions (coerce_dimensions_bag), on the 19xx side nothing is booked. On both sides the voucher''s settlement side is reduced by payment rows that already point at it for other invoices: one verifikat may pay several invoices, never for more than it holds. p_amount states this invoice''s share (invoice currency, bounded by the invoice''s remainder and by what the voucher has left; not on the SEK-booked fallback); without it what the voucher has left must fit inside the remainder. On the 19xx side a posted kontantmetod cut-off the row would contradict refuses. For an ALREADY settled invoice use attach_supplier_invoice_settlement_voucher. p_event_ids (the posting port''s purchase.paid event) are linked to the kursdifferens verifikat before its number is drawn, when one is posted; p_event_mode strict makes a refused link fail the call, anything else logs it (20261018210400). p_link_basis is the basis the door names for the payment row, resolved against the actor: user_confirmed unless a rule or an import made the pair (20261101045830). An invoice below zero (supplier_invoice_settlement_side() = ap_credit) settles on a 244x CREDIT, the money the supplier pays back or a set-off: its remainder is read above zero, the payment row, paid_amount and remaining_amount carry its sign, capacity counts each side''s own rows, and a kronor-only credit on a foreign one is refused (20261210002000).';
 
 CREATE OR REPLACE FUNCTION public.unlink_supplier_invoice_from_voucher(
   p_company_id uuid,
@@ -680,7 +683,7 @@ DECLARE
   v_new_paid numeric;
   v_new_remaining numeric;
   v_new_status text;
-  -- The row's sign: -1 for a row of an invoice below zero (20261208210000).
+  -- The row's sign: -1 for a row of an invoice below zero (20261210002000).
   v_sign numeric := 1;
   v_cleared_tags integer := 0;
   v_document_on_voucher boolean := false;
@@ -849,7 +852,7 @@ BEGIN
   -- The link added the row's amount to paid_amount and took it off
   -- remaining_amount; this takes it back the same way. Never below zero paid,
   -- never more left than the invoice's total. On a row of an invoice below
-  -- zero (a negative row, 20261208210000) the same holds for the magnitudes,
+  -- zero (a negative row, 20261210002000) the same holds for the magnitudes,
   -- and the result keeps the invoice's sign.
   v_sign := CASE WHEN v_amount < 0 THEN -1 ELSE 1 END;
   v_new_paid := v_sign * GREATEST(0, ROUND((v_sign * COALESCE(v_invoice.paid_amount, 0) - v_sign * v_amount) * 100) / 100);
@@ -1155,7 +1158,7 @@ BEGIN
   -- Every row already pointing at this verifikat, whichever invoice and
   -- whichever path wrote it, has used part of its settlement side. A row
   -- below zero belongs to a credit settled on the 244x credit, the other side
-  -- of the verifikat, and uses none of this one (20261208210000).
+  -- of the verifikat, and uses none of this one (20261210002000).
   SELECT COALESCE(SUM(amount) FILTER (WHERE amount > 0), 0) INTO v_used
   FROM public.supplier_invoice_payments
   WHERE company_id = p_company_id
@@ -1232,6 +1235,10 @@ DECLARE
   v_returned_tax_row_ids uuid[];
   v_tax_row_id           uuid;
   v_relinked_invoice_id  uuid;
+  v_root_source_type     text;
+  v_root_source_id       uuid;
+  v_corrected_status     text;
+  v_released_invoice_ids uuid[];
 BEGIN
   SELECT cm.role INTO v_caller_role
   FROM company_members cm
@@ -1408,7 +1415,7 @@ BEGIN
   ),
   target AS (
     SELECT si.id,
-           -- A row of an invoice below zero is negative (20261208210000):
+           -- A row of an invoice below zero is negative (20261210002000):
            -- its revert stays on that side of zero, as every other does.
            CASE WHEN COALESCE(s.amount, si.paid_amount) < 0
                 THEN LEAST(ROUND(si.paid_amount - COALESCE(s.amount, si.paid_amount), 2), 0)
@@ -1482,6 +1489,35 @@ BEGIN
   );
   v_snapshot := v_snapshot || jsonb_build_object('register_effects', v_register_effects);
 
+  -- The original the rättelse chain starts from: the verifikat this storno
+  -- reverses or this correction corrects, followed over correction_of_id to
+  -- the one that corrects nothing, at most 10 hops counted from the
+  -- verifikat the storno reverses or from this correction, as
+  -- correctedOriginalOf (lib/core/bookkeeping/correction-chain.ts) walks it
+  -- for the reversal hooks. A verifikat that is not a correction is its own
+  -- root. A chain that does not end within the hops gives no root.
+  IF COALESCE(v_entry.correction_of_id, v_entry.reverses_id) IS NOT NULL THEN
+    WITH RECURSIVE chain AS (
+      SELECT e.id, e.correction_of_id, e.source_type, e.source_id,
+             CASE WHEN v_entry.correction_of_id IS NOT NULL THEN 1 ELSE 0 END AS hops
+      FROM journal_entries e
+      WHERE e.id = COALESCE(v_entry.correction_of_id, v_entry.reverses_id)
+        AND e.company_id = p_company_id
+      UNION ALL
+      SELECT p.id, p.correction_of_id, p.source_type, p.source_id, c.hops + 1
+      FROM chain c
+      JOIN journal_entries p
+        ON p.id = c.correction_of_id
+       AND p.company_id = p_company_id
+      WHERE c.hops < 10
+    )
+    SELECT c.source_type, c.source_id
+    INTO v_root_source_type, v_root_source_id
+    FROM chain c
+    WHERE c.correction_of_id IS NULL
+    LIMIT 1;
+  END IF;
+
   IF v_entry.reverses_id IS NOT NULL THEN
     -- Deleting a storno brings its original back as posted. When the original
     -- booked a bank row, that row was released when it was un-booked (pointer,
@@ -1518,6 +1554,28 @@ BEGIN
           RAISE EXCEPTION 'Verifikatet kan inte raderas: bankraden som det makulerade verifikatet bokade är bokförd igen. Radera eller makulera den nya bokningen först.';
         END IF;
       END IF;
+    END IF;
+
+    -- The same for a supplier invoice: the original is its registration, or
+    -- a correction of it, and the invoice was booked on another verifikat
+    -- that stands since the storno (Bokför after the storno cleared the
+    -- pointer). Bringing the original back would book the purchase twice.
+    -- Refused before anything moves.
+    IF v_original_source_type IN ('supplier_invoice_registered', 'correction')
+       AND v_root_source_type = 'supplier_invoice_registered'
+       AND v_root_source_id IS NOT NULL
+       AND EXISTS (
+         SELECT 1
+         FROM supplier_invoices si
+         JOIN journal_entries b
+           ON b.id = si.registration_journal_entry_id
+          AND b.company_id = p_company_id
+          AND b.status = 'posted'
+         WHERE si.id = v_root_source_id
+           AND si.company_id = p_company_id
+           AND si.registration_journal_entry_id <> v_entry.reverses_id
+       ) THEN
+      RAISE EXCEPTION 'Verifikatet kan inte raderas: leverantörsfakturan som det makulerade verifikatet bokade är bokförd igen. Radera eller makulera den nya bokningen först.';
     END IF;
 
     PERFORM set_config('gnubok.allow_delete', 'true', true);
@@ -1571,12 +1629,18 @@ BEGIN
     -- A supplier invoice's registration names the invoice in source_id, and
     -- the storno cleared the invoice's pointer to it. The invoice names the
     -- original again, the pointer alone as Bokför's hand-back writes it. An
-    -- invoice booked on another verifikat since, or retired ('reversed': the
-    -- undo of a failed registration), stays as it is.
-    IF v_original_source_type = 'supplier_invoice_registered' AND v_original_source_id IS NOT NULL THEN
+    -- invoice that names another verifikat (one that stands refused the
+    -- delete above), or retired ('reversed': the undo of a failed
+    -- registration), stays as it is. The original is the
+    -- registration itself or a correction of it: the reversal hook follows a
+    -- correction to its registration and clears the pointer the same way, so
+    -- the invoice is the one the chain's root names.
+    IF v_original_source_type IN ('supplier_invoice_registered', 'correction')
+       AND v_root_source_type = 'supplier_invoice_registered'
+       AND v_root_source_id IS NOT NULL THEN
       UPDATE supplier_invoices
       SET registration_journal_entry_id = v_entry.reverses_id
-      WHERE id = v_original_source_id
+      WHERE id = v_root_source_id
         AND company_id = p_company_id
         AND registration_journal_entry_id IS NULL
         AND status <> 'reversed'
@@ -1626,6 +1690,40 @@ BEGIN
     SET journal_entry_id = v_entry.correction_of_id
     WHERE company_id = p_company_id
       AND journal_entry_id = p_entry_id;
+
+    -- A correction of a registration whose storno still stands: the
+    -- registration stays reversed after this delete, and a supplier invoice
+    -- never names a reversed registration (the reversal hook clears the
+    -- pointer after a storno of it or of its correction). The invoice the
+    -- registration was booked from (the chain root's source_id) names
+    -- nothing instead, so it reads not booked and Bokför books it, and
+    -- deleting the storno later hands it back (the storno branch above, by
+    -- that same source_id). Any other invoice that names the correction is
+    -- handed back to the verifikat it corrects, as before.
+    SELECT o.status INTO v_corrected_status
+    FROM journal_entries o
+    WHERE o.id = v_entry.correction_of_id
+      AND o.company_id = p_company_id;
+
+    IF v_corrected_status IS DISTINCT FROM 'posted'
+       AND v_root_source_type = 'supplier_invoice_registered'
+       AND v_root_source_id IS NOT NULL THEN
+      WITH released AS (
+        UPDATE supplier_invoices
+        SET registration_journal_entry_id = NULL
+        WHERE id = v_root_source_id
+          AND company_id = p_company_id
+          AND registration_journal_entry_id = p_entry_id
+        RETURNING id
+      )
+      SELECT array_agg(id) INTO v_released_invoice_ids FROM released;
+
+      IF v_released_invoice_ids IS NOT NULL THEN
+        v_snapshot := jsonb_set(
+          v_snapshot, '{register_effects,released_supplier_invoice_ids}', to_jsonb(v_released_invoice_ids), true
+        );
+      END IF;
+    END IF;
 
     UPDATE supplier_invoices
     SET registration_journal_entry_id = v_entry.correction_of_id

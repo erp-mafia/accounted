@@ -10780,7 +10780,7 @@ const LINK_SI_VOUCHER: Record<string, StructuredErrorEntry> = {
     },
   },
   // An invoice below zero settles on the 244x credit (ap_credit,
-  // 20261208210000): the money the supplier pays back or a set-off.
+  // 20261210002000): the money the supplier pays back or a set-off.
   LINK_SI_VOUCHER_NO_AP_CREDIT: {
     httpStatus: 400,
     message_sv:

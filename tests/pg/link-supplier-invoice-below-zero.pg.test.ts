@@ -1,6 +1,6 @@
 /**
  * pg-real tests for
- * 20261208210000_supplier_invoice_below_zero_settles_on_244x_credit.sql.
+ * 20261210002000_supplier_invoice_below_zero_settles_on_244x_credit.sql.
  *
  * A supplier invoice whose rows net below zero (a leverantörskreditfaktura
  * keyed in as an invoice) is registered Dr 2440 / Cr cost / Cr 2641. What
@@ -405,7 +405,7 @@ describe('attach_supplier_invoice_settlement_voucher: a credit row on the verifi
 describe('link_supplier_invoice_to_voucher on a credit: whose rows it reads and who may link', () => {
   it("is not refused by another company's invoice that names the refund as its registration", async () => {
     // The registration refusal reads the caller's company only: another
-    // company's row cannot block the link (20261208210000).
+    // company's row cannot block the link (20261210002000).
     const company = await seedAccrualCompany()
     const invoiceId = await seedRegisteredInvoice(company, -1250)
     const voucherId = await seedVoucher(company, refund(1250))

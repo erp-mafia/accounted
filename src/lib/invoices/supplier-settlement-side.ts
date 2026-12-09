@@ -15,7 +15,7 @@
  *                leverantörskreditfaktura keyed in as an invoice, registered
  *                Dr 2440 / Cr cost): the money the supplier pays back
  *                (Dr 1930 / Cr 2440) or a set-off inside a payment verifikat
- *                settles it (20261208210000). Its remainder is read above
+ *                settles it (20261210002000). Its remainder is read above
  *                zero and what the link writes carries its sign
  *                (settlementSign).
  *   bank_credit  the 19xx credit. A kontantmetod company's invoice with no
@@ -140,7 +140,7 @@ export const SUPPLIER_SETTLEMENT_ACCOUNTS_BEYOND_PREFIX: Readonly<
  * invoice is below zero and its payment rows, paid_amount and
  * remaining_amount are too; 1 on the other sides. The guards and sums read
  * magnitudes (sign * stored value). The twin of v_sign in
- * link_supplier_invoice_to_voucher (20261208210000).
+ * link_supplier_invoice_to_voucher (20261210002000).
  */
 export function settlementSign(side: SupplierSettlementSide): 1 | -1 {
   return side.side === 'ap_credit' ? -1 : 1
