@@ -247,7 +247,7 @@ describe('Pending operations widget', () => {
         throw new Error(`no ${name} in the widget`)
       }
       const esc = (s: unknown) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-      const body = ['reviewHtml', 'isPostingLines', 'postingLines', 'money'].map(source).join('\n')
+      const body = ['reviewHtml', 'warnings', 'isPostingLines', 'postingLines', 'money'].map(source).join('\n')
       return new Function('esc', `${body}\nreturn { reviewHtml, postingLines }`)(esc) as {
         reviewHtml: (op: Record<string, unknown>) => string
         postingLines: (data: unknown) => unknown[]
@@ -273,7 +273,18 @@ describe('Pending operations widget', () => {
       expect(out).toContain('Kontering')
       expect(out).toContain('5410 Förbrukningsinventarier')
       expect(out).toContain('1930 Företagskonto')
-      expect(out).not.toContain('<pre>')
+    })
+
+    it('keeps the whole preview one click away and shows the warnings staging added', () => {
+      const out = helpers().reviewHtml({
+        ...bulkBook,
+        preview_data: { ...bulkBook.preview_data, compliance_warning: 'Underlag saknas för 2 transaktioner.' },
+      })
+      expect(out).toContain('<div class="warn-note">Underlag saknas för 2 transaktioner.</div>')
+      expect(out).toContain('<details><summary>Alla uppgifter</summary><pre>')
+      expect(out).toContain('"compliance_warning"')
+      const vat = helpers().reviewHtml({ ...bulkBook, preview_data: { ...bulkBook.preview_data, vat_warnings: [{ message_sv: 'Momsen avviker.' }] } })
+      expect(vat).toContain('Momsen avviker.')
     })
 
     it('shows the kontering alone when the stager gave no reason', () => {
