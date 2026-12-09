@@ -1,9 +1,10 @@
 /**
- * The K2 note on anläggningstillgångar in the iXBRL document: one table per
+ * The note on anläggningstillgångar in the iXBRL document: one table per
  * balance sheet post with every figure tagged, as Bolagsverket's example
  * documents and test criteria show it (se-gen-base, taxonomy version
- * 2024-09-12). Information of weight for the document is tagged
- * (Tillämpningsanvisning 2.3.1).
+ * 2024-09-12; the K3 document the same concepts of its own registry, as
+ * Bolagsverket's K3 examples tag them). Information of weight for the
+ * document is tagged (Tillämpningsanvisning 2.3.1).
  *
  * The rows come from arsredovisning/k2-fixed-asset-note.ts, the same rows
  * the PDF prints as text. Each row key maps to a concept of the post's
@@ -51,14 +52,21 @@ const BALANCE_SUFFIX: Record<FixedAssetNoteBlock['key'], string> = {
  * registry holds wins.
  */
 const MOVEMENT_SUFFIXES: Record<string, readonly string[]> = {
-  'cost.inkop': ['ForandringAnskaffningsvardenInkop'],
+  // Balanserade utgifter för utvecklingsarbeten (K3) has "Aktiverade
+  // utgifter" where the other posts have Inköp, and its försäljningar rows
+  // are spelled without "Återförda" (K3 element list 2021-10-31 rev
+  // 2026-08-31, Noter); no other family holds these names.
+  'cost.inkop': ['ForandringAnskaffningsvardenInkop', 'ForandringAnskaffningsvardenAktiveradeUtgifter'],
   'cost.rorelseforvarv': ['ForandringAnskaffningsvardenRorelseforvarv'],
   'cost.fusion': ['ForandringAnskaffningsvardenFusion'],
   'cost.forsaljningar': ['ForandringAnskaffningsvardenForsaljningarUtrangeringar'],
   'cost.omklassificeringar': ['ForandringAnskaffningsvardenOmklassificeringar'],
   'cost.omrakningsdifferenser': ['ForandringAnskaffningsvardenOmrakningsdifferenser'],
   'depreciation.fusion': ['ForandringAvskrivningarFusion', 'ForandringAvskrivningarAterfordaAvskrivningarFusion'],
-  'depreciation.forsaljningar': ['ForandringAvskrivningarAterfordaAvskrivningarForsaljningarRespUtrangeringar'],
+  'depreciation.forsaljningar': [
+    'ForandringAvskrivningarAterfordaAvskrivningarForsaljningarRespUtrangeringar',
+    'ForandringAvskrivningarForsaljningarUtrangeringar',
+  ],
   'depreciation.omklassificeringar': ['ForandringAvskrivningarOmklassificeringar'],
   'depreciation.arets': ['ForandringAvskrivningarAretsAvskrivningar'],
   'depreciation.omrakningsdifferenser': ['ForandringAvskrivningarOmrakningsdifferenser'],
@@ -66,11 +74,23 @@ const MOVEMENT_SUFFIXES: Record<string, readonly string[]> = {
   'impairment.forsaljningar': [
     'ForandringNedskrivningarAterfordaNedskrivningarForsaljningarRespUtrangeringar',
     'ForandringNedskrivningarAterfordaNedskrivningarPaForsaljningarRespUtrangeringar',
+    'ForandringNedskrivningarForsaljningarUtrangeringar',
   ],
   'impairment.aterforda': ['ForandringNedskrivningarAterfordaNedskrivningar'],
   'impairment.omklassificeringar': ['ForandringNedskrivningarOmklassificeringar'],
   'impairment.arets': ['ForandringNedskrivningarAretsNedskrivningar'],
   'impairment.omrakningsdifferenser': ['ForandringNedskrivningarOmrakningsdifferenser'],
+}
+
+/**
+ * The name a post's note concepts start with where it is not the post's
+ * own: the K3 taxonomy spells the note family of balanserade utgifter för
+ * utvecklingsarbeten "LiknadeArbeten", the post itself "LiknandeArbeten"
+ * (K3 element list 2021-10-31 rev 2026-08-31, Noter). The redovisat värde
+ * is the post's own concept.
+ */
+const NOTE_FAMILY_OF_POST: Readonly<Record<string, string>> = {
+  BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten: 'BalanseradeUtgifterUtvecklingsarbetenLiknadeArbeten',
 }
 
 /**
@@ -84,10 +104,11 @@ export function fixedAssetNoteConcept(
   row: Pick<FixedAssetNoteRow, 'key' | 'kind'>,
 ): string | null {
   if (!post) return null
+  const family = NOTE_FAMILY_OF_POST[post] ?? post
   const names =
     row.kind === 'movement'
-      ? (MOVEMENT_SUFFIXES[row.key] ?? []).map((suffix) => `${post}${suffix}`)
-      : [`${post}${BALANCE_SUFFIX[block]}`]
+      ? (MOVEMENT_SUFFIXES[row.key] ?? []).map((suffix) => `${family}${suffix}`)
+      : [`${family}${BALANCE_SUFFIX[block]}`]
   return names.find((name) => getConcept(registry, name)?.dataType === 'xbrli:monetaryItemType') ?? null
 }
 
@@ -99,7 +120,8 @@ function plainAmount(value: number, displayMinus: boolean): string {
 
 /**
  * The tables of the note, one column for the year (K2 punkt 3.10 asks for no
- * jämförelsetal in notes): one piece of markup per balance sheet post, its
+ * jämförelsetal in notes, nor does K3 3.5 of a mindre företag outside a note
+ * on merged posts): one piece of markup per balance sheet post, its
  * heading and its table, which print on the same sheet. The opening balances
  * sit at the previous balance sheet date (context balans1, declared here
  * when the document has no jämförelseår); a first year without opening

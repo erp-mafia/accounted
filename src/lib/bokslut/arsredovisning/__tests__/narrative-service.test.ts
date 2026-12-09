@@ -11,6 +11,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import { errorResponse, type ErrorEnvelope } from '@/lib/errors/get-structured-error'
+import { K3_FIXED_ASSET_NOTE_POSTS } from '../k2-fixed-asset-note'
 import { getNarrative, listFixedAssetNoteRows, saveMergedNarrative, upsertNarrative, type NarrativeRow } from '../narrative-service'
 
 const noopLogger = { error: () => {}, warn: () => {} }
@@ -373,6 +374,17 @@ describe('listFixedAssetNoteRows', () => {
       ['period-2', {}],
       ['period-3', {}],
     ])
+  })
+
+  it('keeps the rows of the posts of the note that reads them: the K2 posts, or K3\'s when passed', async () => {
+    const stored = { BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten: { 'cost.omrakningsdifferenser': 7_000 } }
+    const read = async (posts?: readonly string[]) => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: [{ fiscal_period_id: 'period-1', fixed_asset_note_rows: stored }] })
+      return (await listFixedAssetNoteRows(supabase as unknown as SupabaseClient, 'company-1', posts)).get('period-1')
+    }
+    expect(await read()).toEqual({})
+    expect(await read(K3_FIXED_ASSET_NOTE_POSTS)).toEqual(stored)
   })
 
   it('throws on a read failure: the note would open with the wrong balance', async () => {

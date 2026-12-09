@@ -389,7 +389,7 @@ describe('POST .../arsredovisning/narrative', () => {
     expect(wrote(client)).toBe(false)
   })
 
-  describe('the stated rows of the K2 anläggningstillgångar note', () => {
+  describe('the stated rows of the anläggningstillgångar note', () => {
     const stored = {
       id: 'narr-1',
       company_id: COMPANY_ID,
@@ -472,14 +472,34 @@ describe('POST .../arsredovisning/narrative', () => {
       expect(saved(client)).toEqual({ Goodwill: { 'cost.omrakningsdifferenser': 10_000 } })
     })
 
-    it('400 for a K3 year: its note is the register\'s, so a stated row would be ignored', async () => {
+    it('saves stated rows for a K3 year, whose note has the same rows per post', async () => {
       const k3Year = { data: { fiscal_period_id: PERIOD_ID, framework: 'k3', source: 'user' }, error: null }
-      const client = use({ fiscal_periods: PERIOD, arsredovisning_submissions: NONE, fiscal_period_frameworks: k3Year })
-      const res = await post({ fixed_asset_note_rows: { ByggnaderMark: { 'cost.omrakningsdifferenser': 10_000 } } })
+      const client = use({ ...WITH_STORED, fiscal_period_frameworks: k3Year })
+      const res = await post({
+        fixed_asset_note_rows: {
+          ByggnaderMark: { 'cost.omrakningsdifferenser': 250_000 },
+          BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten: { 'impairment.omklassificeringar': 4_000 },
+        },
+      })
+      expect(res.status).toBe(200)
+      expect(saved(client)).toEqual({
+        ByggnaderMark: { 'cost.omrakningsdifferenser': 250_000, 'impairment.fusion': 50_000 },
+        InventarierVerktygInstallationer: { 'depreciation.omrakningsdifferenser': 20_000 },
+        BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten: { 'impairment.omklassificeringar': 4_000 },
+      })
+    })
+
+    it('400 for balanserade utgifter för utvecklingsarbeten in a K2 year, which has no such post', async () => {
+      const k2Year = { data: { fiscal_period_id: PERIOD_ID, framework: 'k2', source: 'user' }, error: null }
+      const client = use({ ...WITH_STORED, fiscal_period_frameworks: k2Year })
+      const res = await post({
+        fixed_asset_note_rows: { BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten: { 'cost.omrakningsdifferenser': 10_000 } },
+      })
       expect(res.status).toBe(400)
       const body = await res.json()
       expect(body.error.code).toBe('VALIDATION_ERROR')
-      expect(JSON.stringify(body)).toContain('K3')
+      expect(body.error.details.field).toBe('fixed_asset_note_rows')
+      expect(body.error.message).toContain('finns bara i en årsredovisning enligt K3')
       expect(wrote(client)).toBe(false)
     })
 

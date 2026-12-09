@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { K2_BR_MAPPINGS, k2BrPostForAccount } from '@/lib/bokslut/ixbrl/k2-mapper'
-import { k2AssetPostLabel } from '@/lib/bokslut/ixbrl/document/statements'
+import {
+  K3_BALANSRAKNING_TILLGANGAR,
+  k2AssetPostLabel,
+  k3AssetPostLabel,
+  statementConcepts,
+} from '@/lib/bokslut/ixbrl/document/statements'
+import { k3BrPostForAccount } from '../k3-presentation'
 import type { AnlaggningAsset } from '../anlaggningstillgangar-note'
 import {
   buildK2FixedAssetTables,
@@ -10,6 +16,7 @@ import {
   fixedAssetOpeningCarrying,
   alignCarryingWithBalanceSheet,
   fixedAssetPostTieOut,
+  K3_FIXED_ASSET_NOTE_POSTS,
   mergeFixedAssetNoteRows,
   normalizeFixedAssetNoteRows,
   statedRowIssue,
@@ -905,5 +912,51 @@ describe('mergeFixedAssetNoteRows', () => {
       ByggnaderMark: { 'cost.omrakningsdifferenser': 1 },
     })
     expect(mergeFixedAssetNoteRows('nonsense', {})).toEqual({})
+  })
+})
+
+describe('the note over K3\'s posts', () => {
+  const DEVELOPMENT = 'BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten'
+  const project = (overrides: Partial<AnlaggningAsset> = {}) =>
+    makeAsset({ category: 'immaterial', bas_asset_account: '1012', acquisition_cost: 300_000, ...overrides })
+  const licence = makeAsset({ category: 'immaterial', bas_asset_account: '1020', acquisition_cost: 100_000 })
+  const buildK3 = (assets: AnlaggningAsset[], stated: FixedAssetNoteRows = {}) =>
+    buildK2FixedAssetTables({
+      assets,
+      periodStart: PERIOD_START,
+      periodEnd: PERIOD_END,
+      stated,
+      postOfAccount: (account) => k3BrPostForAccount(account, 'aktiebolag'),
+      labelOfPost: (post) => k3AssetPostLabel(post) ?? post,
+      postOrder: statementConcepts(K3_BALANSRAKNING_TILLGANGAR),
+      notePosts: K3_FIXED_ASSET_NOTE_POSTS,
+    })
+
+  it('gives balanserade utgifter för utvecklingsarbeten (1010-1019) a table of its own, first in K3\'s order', () => {
+    const tables = buildK3([licence, project({ acquisition_date: '2025-03-01' })])
+    expect(tables.map((table) => [table.post, table.label])).toEqual([
+      [DEVELOPMENT, 'Balanserade utgifter för utvecklingsarbeten och liknande arbeten'],
+      ['KoncessionerPatentLicenserVarumarkenLiknandeRattigheter', 'Koncessioner, patent, licenser, varumärken samt liknande rättigheter'],
+    ])
+    // What the year capitalised: the taxonomy names the row "Aktiverade utgifter", not Inköp.
+    const capitalised = tables[0].blocks[0].rows.find((row) => row.key === 'cost.inkop')
+    expect(capitalised).toMatchObject({ label: 'Aktiverade utgifter', amount: 300_000 })
+    expect(tables[1].blocks[0].rows.find((row) => row.key === 'cost.inkop')).toBeUndefined()
+  })
+
+  it('keeps the K2 note on its posts: 1010-1019 there are koncessioner, with an Inköp row', () => {
+    const tables = build([project({ acquisition_date: '2025-03-01' })])
+    expect(tables.map((table) => table.post)).toEqual(['KoncessionerPatentLicenserVarumarkenLiknandeRattigheter'])
+    expect(tables[0].blocks[0].rows.find((row) => row.key === 'cost.inkop')?.label).toBe('Inköp')
+  })
+
+  it('reads stated rows on the K3 post where the note has it, and only there', () => {
+    const stated = { [DEVELOPMENT]: { 'cost.omrakningsdifferenser': 5_000 } } as FixedAssetNoteRows
+    expect(amounts(buildK3([project()], stated)[0])).toMatchObject({ 'cost.omrakningsdifferenser': 5_000, 'cost.closing': 305_000 })
+    expect(normalizeFixedAssetNoteRows(stated)).toEqual({})
+    expect(normalizeFixedAssetNoteRows(stated, K3_FIXED_ASSET_NOTE_POSTS)).toEqual(stated)
+    expect(mergeFixedAssetNoteRows({}, stated)).toEqual(stated)
+    expect([...carriedFromEarlierYears([stated]).keys()]).toEqual([])
+    expect([...carriedFromEarlierYears([stated], K3_FIXED_ASSET_NOTE_POSTS).entries()]).toEqual([[DEVELOPMENT, { cost: 5_000, depreciation: 0 }]])
   })
 })

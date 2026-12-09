@@ -45,7 +45,7 @@ import { cancelSigningForSupersededVersions, slotCoveredByBankIdSigning } from '
 import { getAnnualReportCapabilities } from './capabilities'
 import { getAnnualReportProfile, upsertAnnualReportProfile } from './profile-service'
 import { saveMergedNarrative, upsertNarrative, type NarrativeOverrides, type NarrativeRow } from './narrative-service'
-import { mergeFixedAssetNoteRows, type FixedAssetNoteRowsPatch } from './k2-fixed-asset-note'
+import { K2_FIXED_ASSET_NOTE_POSTS, mergeFixedAssetNoteRows, type FixedAssetNoteRowsPatch } from './k2-fixed-asset-note'
 import {
   annualReportContentHash,
   createAnnualReportVersion,
@@ -161,11 +161,11 @@ function saveNarrative(
   return saveMergedNarrative(supabase, companyId, userId, fiscalPeriodId, (stored) => withMergedKeyedFields(stored, input))
 }
 
-/** Whether a save states at least one row of the K2 anläggningstillgångar note (clearing states nothing). */
-function statesFixedAssetNoteRows(rows: NarrativeUpdateInput['fixed_asset_note_rows']): boolean {
-  return Object.values(rows ?? {}).some((post) =>
-    Object.values(post ?? {}).some((amount) => typeof amount === 'number' && amount !== 0),
-  )
+/** The posts a save states at least one row of (clearing states nothing). */
+function statedFixedAssetNotePosts(rows: NarrativeUpdateInput['fixed_asset_note_rows']): string[] {
+  return Object.entries(rows ?? {})
+    .filter(([, post]) => Object.values(post ?? {}).some((amount) => typeof amount === 'number' && amount !== 0))
+    .map(([post]) => post)
 }
 
 export async function updateArsredovisningNarrative(
@@ -190,20 +190,22 @@ export async function updateArsredovisningNarrative(
     if (registeredError) throw new Error(`Failed to check submission status: ${registeredError.message}`)
     if (registered) return { ok: false, code: 'ARSREDOVISNING_REGISTERED' }
 
-    // The stated rows belong to the K2 note. Under K3 the note is the
-    // register's per category and nothing reads them, so stating one is
-    // refused instead of being accepted and ignored.
-    if (statesFixedAssetNoteRows(input.fixed_asset_note_rows)) {
+    // The K2 and the K3 note read the stated rows of their own posts. A K2
+    // year has no post of balanserade utgifter för utvecklingsarbeten
+    // (1010-1019 are in koncessioner), so a row stated on it is refused
+    // instead of being accepted and ignored.
+    const statedPosts = statedFixedAssetNotePosts(input.fixed_asset_note_rows)
+    if (statedPosts.some((post) => !(K2_FIXED_ASSET_NOTE_POSTS as readonly string[]).includes(post))) {
       const { framework } = await getFiscalPeriodFramework(ctx.supabase, ctx.companyId, fiscalPeriodId)
-      if (framework === 'k3') {
+      if (framework !== 'k3') {
         return {
           ok: false,
           code: 'VALIDATION_ERROR',
-          details: { field: 'fixed_asset_note_rows', reason: 'k2_only' },
+          details: { field: 'fixed_asset_note_rows', reason: 'k3_only' },
           messageSv:
-            'Raderna i fixed_asset_note_rows hör till K2-noten om anläggningstillgångar. Räkenskapsåret redovisas enligt K3, där noten hämtas ur anläggningsregistret.',
+            'Posten Balanserade utgifter för utvecklingsarbeten och liknande arbeten (BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten) finns bara i en årsredovisning enligt K3. Räkenskapsåret redovisas enligt K2, där kontona 1010-1019 ingår i posten Koncessioner, patent, licenser, varumärken samt liknande rättigheter.',
           messageEn:
-            'The rows in fixed_asset_note_rows belong to the K2 note on fixed assets. This fiscal year is reported under K3, where the note comes from the asset register.',
+            'The post Balanserade utgifter för utvecklingsarbeten och liknande arbeten (BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten) exists only in a K3 annual report. This fiscal year is reported under K2, where accounts 1010-1019 belong to the post Koncessioner, patent, licenser, varumärken samt liknande rättigheter.',
         }
       }
     }

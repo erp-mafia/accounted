@@ -208,17 +208,19 @@ async function withNewerColumns<T extends { error: { code?: string } | null }>(
 }
 
 /**
- * The stated rows of the K2 anläggningstillgångar note of every räkenskapsår
- * the company has a narrative for, by fiscal period. The note of a year reads
- * the years before it: an omräkningsdifferens an earlier year stated is still
- * in the post's opening balances (k2-fixed-asset-note.ts
- * carriedFromEarlierYears). Empty on a database without the column; another
- * read error throws, because a note built without the earlier years would
- * open with the wrong balance.
+ * The stated rows of the anläggningstillgångar note of every räkenskapsår
+ * the company has a narrative for, by fiscal period, on the posts of the
+ * note that reads them (`posts`: the K2 posts unless a K3 note passes its
+ * own). The note of a year reads the years before it: an omräkningsdifferens
+ * an earlier year stated is still in the post's opening balances
+ * (k2-fixed-asset-note.ts carriedFromEarlierYears). Empty on a database
+ * without the column; another read error throws, because a note built
+ * without the earlier years would open with the wrong balance.
  */
 export async function listFixedAssetNoteRows(
   supabase: SupabaseClient,
   companyId: string,
+  posts?: readonly string[],
 ): Promise<Map<string, FixedAssetNoteRows>> {
   const { data, error } = await supabase
     .from(TABLE)
@@ -227,7 +229,7 @@ export async function listFixedAssetNoteRows(
   if (isMissingColumnError(error)) return new Map()
   if (error) throw new Error(`Failed to load the stated rows of the anläggningstillgångar note: ${error.message}`)
   const rows = (data ?? []) as Array<{ fiscal_period_id: string; fixed_asset_note_rows: unknown }>
-  return new Map(rows.map((row) => [row.fiscal_period_id, normalizeFixedAssetNoteRows(row.fixed_asset_note_rows)]))
+  return new Map(rows.map((row) => [row.fiscal_period_id, normalizeFixedAssetNoteRows(row.fixed_asset_note_rows, posts)]))
 }
 
 /**

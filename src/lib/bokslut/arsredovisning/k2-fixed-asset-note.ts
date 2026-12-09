@@ -40,6 +40,13 @@
  * its start (fixedAssetPostTieOut): build-data checks it, and a stated row
  * that breaks a tie blocks the document.
  *
+ * A K3 report builds the same tables over K3's posts
+ * (K3_FIXED_ASSET_NOTE_POSTS): ÅRL 5 kap. 8 § asks the same roll-forward of
+ * every post, and the K3 element list (2021-10-31 rev 2026-08-31, Noter)
+ * defines each post's note with these rows, the same se-gen-base concepts,
+ * beside uppskrivningar and offentliga bidrag, which the register does not
+ * hold.
+ *
  * Not here: uppskrivningar (K2 allows them on byggnader och mark only, and
  * they need the uppskrivningsfond disclosures of ÅRL 5 kap. 8 § första
  * stycket 6 and 11 § beside them), and the posts whose note has other rows
@@ -76,6 +83,21 @@ export const K2_FIXED_ASSET_NOTE_POSTS = [
 ] as const
 
 export type K2FixedAssetNotePost = (typeof K2_FIXED_ASSET_NOTE_POSTS)[number]
+
+/**
+ * The posts whose note the K3 taxonomy defines with these rows, in K3's
+ * balance sheet order: the K2 posts and balanserade utgifter för
+ * utvecklingsarbeten och liknande arbeten (BAS 1010-1019), a post of ÅRL
+ * bilaga 1 that K2 does not use (K3 element list 2021-10-31 rev 2026-08-31,
+ * Noter: NotBalanseradeUtgifterUtvecklingsarbetenLiknadeArbeten). A stated
+ * row of a K3 year names one of them.
+ */
+export const K3_FIXED_ASSET_NOTE_POSTS = [
+  'BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten',
+  ...K2_FIXED_ASSET_NOTE_POSTS,
+] as const
+
+export type FixedAssetNotePost = (typeof K3_FIXED_ASSET_NOTE_POSTS)[number]
 
 /**
  * Goodwill arises in a rörelseförvärv, never by a purchase of its own: the
@@ -127,7 +149,7 @@ export function statedRowIssue(row: FixedAssetStatedRow, amount: number): string
 }
 
 /** The year's stated rows per post (arsredovisning_narratives.fixed_asset_note_rows). */
-export type FixedAssetNoteRows = Partial<Record<K2FixedAssetNotePost, Partial<Record<FixedAssetStatedRow, number>>>>
+export type FixedAssetNoteRows = Partial<Record<FixedAssetNotePost, Partial<Record<FixedAssetStatedRow, number>>>>
 
 export interface FixedAssetNoteRow {
   /** `block.row`, stable: the iXBRL concept is resolved from it. */
@@ -220,10 +242,21 @@ const BLOCKS: ReadonlyArray<{
   },
 ]
 
+/**
+ * A row a post's note names otherwise. Balanserade utgifter för
+ * utvecklingsarbeten has no Inköp row: what comes onto the post is
+ * "Aktiverade utgifter" (K3 element list 2021-10-31 rev 2026-08-31, Noter:
+ * BalanseradeUtgifterUtvecklingsarbetenLiknadeArbetenForandringAnskaffningsvardenAktiveradeUtgifter).
+ */
+const ROW_LABELS_OF_POST: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten: { 'cost.inkop': 'Aktiverade utgifter' },
+}
+
 export const FIXED_ASSET_CARRYING_LABEL = 'Redovisat värde'
 
-function isNotePost(value: string): value is K2FixedAssetNotePost {
-  return (K2_FIXED_ASSET_NOTE_POSTS as readonly string[]).includes(value)
+/** Whether the post's note has these rows: the K2 posts unless a K3 note passes its own. */
+function isNotePost(value: string, posts: readonly string[] = K2_FIXED_ASSET_NOTE_POSTS): value is FixedAssetNotePost {
+  return posts.includes(value)
 }
 
 function isStatedRow(value: string): value is FixedAssetStatedRow {
@@ -241,13 +274,17 @@ function effectOf(row: FixedAssetStatedRow): 1 | -1 {
 /**
  * Keep only known posts and rows with an amount other than zero, in whole
  * kronor. An amount its row cannot carry (statedRowIssue) is dropped; the
- * API refuses it before it is stored.
+ * API refuses it before it is stored. `posts` are the posts of the note the
+ * rows are read for (K2_FIXED_ASSET_NOTE_POSTS, K3_FIXED_ASSET_NOTE_POSTS).
  */
-export function normalizeFixedAssetNoteRows(value: unknown): FixedAssetNoteRows {
+export function normalizeFixedAssetNoteRows(
+  value: unknown,
+  posts: readonly string[] = K2_FIXED_ASSET_NOTE_POSTS,
+): FixedAssetNoteRows {
   const result: FixedAssetNoteRows = {}
   if (!value || typeof value !== 'object' || Array.isArray(value)) return result
   for (const [post, rows] of Object.entries(value as Record<string, unknown>)) {
-    if (!isNotePost(post) || !rows || typeof rows !== 'object' || Array.isArray(rows)) continue
+    if (!isNotePost(post, posts) || !rows || typeof rows !== 'object' || Array.isArray(rows)) continue
     const kept: Partial<Record<FixedAssetStatedRow, number>> = {}
     for (const [row, amount] of Object.entries(rows as Record<string, unknown>)) {
       if (!isStatedRow(row)) continue
@@ -271,8 +308,11 @@ export type FixedAssetNoteRowsPatch = Record<string, Record<string, number | nul
  */
 export function mergeFixedAssetNoteRows(stored: unknown, sent: FixedAssetNoteRowsPatch): FixedAssetNoteRows {
   if (sent === null) return {}
+  // The rows of either note are kept: a K3 year states its own post too
+  // (the API refuses that post for a K2 year before anything is stored).
+  const posts = K3_FIXED_ASSET_NOTE_POSTS
   const merged: Record<string, Record<string, number>> = {}
-  for (const [post, rows] of Object.entries(normalizeFixedAssetNoteRows(stored))) merged[post] = { ...rows }
+  for (const [post, rows] of Object.entries(normalizeFixedAssetNoteRows(stored, posts))) merged[post] = { ...rows }
   for (const [post, rows] of Object.entries(sent)) {
     if (rows === null || rows === undefined) {
       delete merged[post]
@@ -285,7 +325,7 @@ export function mergeFixedAssetNoteRows(stored: unknown, sent: FixedAssetNoteRow
     }
     merged[post] = next
   }
-  return normalizeFixedAssetNoteRows(merged)
+  return normalizeFixedAssetNoteRows(merged, posts)
 }
 
 /** What the earlier years' stated rows left in a post's opening balances. */
@@ -309,10 +349,11 @@ const NOTHING_CARRIED: CarriedOpening = { cost: 0, depreciation: 0 }
  */
 export function carriedFromEarlierYears(
   earlierYears: readonly FixedAssetNoteRows[],
-): Map<K2FixedAssetNotePost, CarriedOpening> {
-  const carried = new Map<K2FixedAssetNotePost, CarriedOpening>()
+  posts: readonly FixedAssetNotePost[] = K2_FIXED_ASSET_NOTE_POSTS,
+): Map<FixedAssetNotePost, CarriedOpening> {
+  const carried = new Map<FixedAssetNotePost, CarriedOpening>()
   for (const year of earlierYears) {
-    for (const post of K2_FIXED_ASSET_NOTE_POSTS) {
+    for (const post of posts) {
       const stated = year[post]
       if (!stated) continue
       const before = carried.get(post) ?? NOTHING_CARRIED
@@ -370,9 +411,10 @@ export function statedWriteDownIssues(
   stated: FixedAssetNoteRows,
   outsideWriteDowns: ReadonlyMap<string, WriteDownsOutsideRegister> | undefined,
   labelOfPost: (post: string) => string,
+  posts: readonly FixedAssetNotePost[] = K2_FIXED_ASSET_NOTE_POSTS,
 ): string[] {
   const issues: string[] = []
-  for (const post of K2_FIXED_ASSET_NOTE_POSTS) {
+  for (const post of posts) {
     const rows = stated[post]
     if (!rows) continue
     const { increase, decrease } = statedImpairment(rows)
@@ -414,10 +456,11 @@ export function statedTranslationIssues(
   tables: readonly FixedAssetNoteTable[],
   stated: FixedAssetNoteRows,
   grossMovements: ReadonlyMap<string, GrossMovement>,
+  posts: readonly string[] = K2_FIXED_ASSET_NOTE_POSTS,
 ): string[] {
   const issues: string[] = []
   for (const table of tables) {
-    if (table.post === null || !isNotePost(table.post)) continue
+    if (table.post === null || !isNotePost(table.post, posts)) continue
     const rows = stated[table.post] ?? {}
     const gross = grossMovements.get(table.post) ?? { cost: 0, depreciation: 0 }
     // What the register's rows of a block did to its balance in the year.
@@ -464,10 +507,11 @@ export function unstatedWriteDownReleases(
   tables: readonly FixedAssetNoteTable[],
   stated: FixedAssetNoteRows,
   outsideWriteDowns: ReadonlyMap<string, WriteDownsOutsideRegister> | undefined,
+  posts: readonly string[] = K2_FIXED_ASSET_NOTE_POSTS,
 ): string[] {
   const notices: string[] = []
   for (const table of tables) {
-    if (table.post === null || !isNotePost(table.post)) continue
+    if (table.post === null || !isNotePost(table.post, posts)) continue
     const outside = outsideWriteDowns?.get(table.post)
     if (!outside) continue
     const released = roundOre(outside.released - statedImpairment(stated[table.post] ?? {}).decrease)
@@ -538,7 +582,7 @@ function buildTable(
     const opening = value(`${def.key}.opening`)
     const movements = def.rows.map((row) => ({
       key: `${def.key}.${row.row}`,
-      label: row.label,
+      label: (post && ROW_LABELS_OF_POST[post]?.[`${def.key}.${row.row}`]) || row.label,
       amount: value(`${def.key}.${row.row}`),
       effect: row.effect,
       kind: 'movement' as const,
@@ -592,8 +636,12 @@ export function buildK2FixedAssetTables(params: {
   outsideWriteDowns?: ReadonlyMap<string, WriteDownsOutsideRegister>
   /** What the earlier years' stated rows left in the opening balances (carriedFromEarlierYears). */
   carried?: ReadonlyMap<string, CarriedOpening>
+  /** The posts whose note has these rows: K2_FIXED_ASSET_NOTE_POSTS unless a K3 note passes K3_FIXED_ASSET_NOTE_POSTS. */
+  notePosts?: readonly string[]
 }): FixedAssetNoteTable[] {
   const { assets, periodStart, periodEnd, stated, postOfAccount, labelOfPost, postOrder, outsideWriteDowns, carried } = params
+  const notePosts = params.notePosts ?? K2_FIXED_ASSET_NOTE_POSTS
+  const isNotePostHere = (value: string) => isNotePost(value, notePosts)
   const UNMAPPED = 'category:'
   const groupOf = (asset: AnlaggningAsset): string => {
     const post = asset.bas_asset_account ? postOfAccount(asset.bas_asset_account) : null
@@ -603,8 +651,8 @@ export function buildK2FixedAssetTables(params: {
 
   const groups = new Set<string>([
     ...byGroup.keys(),
-    ...Object.keys(stated).filter(isNotePost),
-    ...[...(carried?.keys() ?? [])].filter(isNotePost),
+    ...Object.keys(stated).filter(isNotePostHere),
+    ...[...(carried?.keys() ?? [])].filter(isNotePostHere),
   ])
   const rank = (group: string): number => {
     if (group.startsWith(UNMAPPED)) return postOrder.length + 1 + Object.keys(CATEGORY_LABELS).indexOf(group.slice(UNMAPPED.length))
@@ -621,12 +669,12 @@ export function buildK2FixedAssetTables(params: {
       // Only a post whose note has these rows is tagged, tied and takes
       // stated rows: an asset booked on pågående nyanläggningar keeps its
       // table, under that post's name, as plain figures.
-      const post = !unmapped && isNotePost(group) ? group : null
+      const post = !unmapped && isNotePostHere(group) ? group : null
       return buildTable(
         post,
         label,
         byGroup.get(group) ?? emptyRollforward(group),
-        post ? (stated[post] ?? {}) : {},
+        post ? (stated[post as FixedAssetNotePost] ?? {}) : {},
         (post && outsideWriteDowns?.get(post)) || NOTHING_OUTSIDE,
         (post && carried?.get(post)) || NOTHING_CARRIED,
       )

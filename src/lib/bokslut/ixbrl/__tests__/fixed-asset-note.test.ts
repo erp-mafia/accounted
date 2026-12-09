@@ -1,8 +1,8 @@
 /**
- * The K2 note on anläggningstillgångar in the iXBRL document. The last
- * suite is Bolagsverket's own criterion for a complete note (Testunderlag
- * för K2-årsredovisning 5.0, 2024-09-12): every concept of the post's
- * family is tagged and holds a value other than zero.
+ * The note on anläggningstillgångar in the iXBRL document, K2 and K3. The
+ * K2 suite "a complete note" is Bolagsverket's own criterion for a complete
+ * note (Testunderlag för K2-årsredovisning 5.0, 2024-09-12): every concept
+ * of the post's family is tagged and holds a value other than zero.
  */
 import { XMLValidator } from 'fast-xml-parser'
 import { describe, expect, it } from 'vitest'
@@ -12,10 +12,12 @@ import {
   fixedAssetOpeningCarrying,
   FIXED_ASSET_STATED_ROWS,
   K2_FIXED_ASSET_NOTE_POSTS,
+  K3_FIXED_ASSET_NOTE_POSTS,
   type FixedAssetNoteTable,
 } from '@/lib/bokslut/arsredovisning/k2-fixed-asset-note'
 import { fixedAssetNoteConcept } from '../document/fixed-asset-note'
 import { generateK2IxbrlDocument } from '../document/k2-document'
+import { generateK3IxbrlDocument } from '../document/k3-document'
 import { getRegistry } from '../taxonomy/registry'
 import {
   COMPLETE_NOTE_BOOKS,
@@ -23,11 +25,16 @@ import {
   COMPLETE_NOTE_STATED_ROWS,
   completeFixedAssetTables,
   fixedAssetTables,
+  K3_NOTE_DEVELOPMENT_BOOKS,
+  k3FixedAssetTables,
   makeCompleteFixedAssetNoteInput,
   makeInput,
+  makeK3FixedAssetNoteInput,
+  makeK3Input,
 } from './fixtures'
 
 const registry = getRegistry('k2-ab-2024-09-12')
+const k3Registry = getRegistry('k3-ab-2021-10-31')
 
 const tablesFor = fixedAssetTables
 
@@ -188,6 +195,71 @@ describe('fixedAssetNoteConcept', () => {
   })
 })
 
+describe('fixedAssetNoteConcept in the K3 registry', () => {
+  const blockOf = (key: string) => key.split('.')[0] as 'cost' | 'depreciation' | 'impairment'
+  const DEVELOPMENT = 'BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten'
+  const movements = () =>
+    completeFixedAssetTables()[0].blocks.flatMap((block) => block.rows.filter((row) => row.kind === 'movement'))
+
+  it('resolves every row of every K3 post, balanserade utgifter för utvecklingsarbeten included', () => {
+    const unresolved: string[] = []
+    for (const post of K3_FIXED_ASSET_NOTE_POSTS) {
+      for (const row of movements()) {
+        // Goodwill has no Inköp concept in K3 either.
+        const expected = row.key === 'cost.inkop' && post === 'Goodwill' ? null : 'a concept'
+        const concept = fixedAssetNoteConcept(k3Registry, post, blockOf(row.key), row)
+        if ((concept === null) !== (expected === null)) unresolved.push(`${post} ${row.key} -> ${concept}`)
+      }
+      for (const block of ['cost', 'depreciation', 'impairment'] as const) {
+        if (!fixedAssetNoteConcept(k3Registry, post, block, { key: `${block}.opening`, kind: 'opening' })) {
+          unresolved.push(`${post} ${block} balance`)
+        }
+      }
+    }
+    expect(unresolved).toEqual([])
+  })
+
+  it('tags a post K2 also has with the concept K2 tags it with', () => {
+    for (const post of K2_FIXED_ASSET_NOTE_POSTS) {
+      for (const row of movements()) {
+        expect(fixedAssetNoteConcept(k3Registry, post, blockOf(row.key), row), `${post} ${row.key}`).toBe(
+          fixedAssetNoteConcept(registry, post, blockOf(row.key), row),
+        )
+      }
+    }
+  })
+
+  it('tags balanserade utgifter för utvecklingsarbeten with its note family, as the K3 element list spells it', () => {
+    const concept = (key: string, kind: 'movement' | 'opening' = 'movement') =>
+      fixedAssetNoteConcept(k3Registry, DEVELOPMENT, blockOf(key), { key, kind })
+    const family = 'BalanseradeUtgifterUtvecklingsarbetenLiknadeArbeten'
+    expect(concept('cost.opening', 'opening')).toBe(`${family}Anskaffningsvarden`)
+    // What a project capitalised in the year adds: no Inköp row for the post.
+    expect(concept('cost.inkop')).toBe(`${family}ForandringAnskaffningsvardenAktiveradeUtgifter`)
+    expect(concept('depreciation.forsaljningar')).toBe(`${family}ForandringAvskrivningarForsaljningarUtrangeringar`)
+    expect(concept('impairment.forsaljningar')).toBe(`${family}ForandringNedskrivningarForsaljningarUtrangeringar`)
+    expect(concept('impairment.arets')).toBe(`${family}ForandringNedskrivningarAretsNedskrivningar`)
+    // K2 has no such post: nothing of it is tagged in a K2 document.
+    for (const row of movements()) expect(fixedAssetNoteConcept(registry, DEVELOPMENT, blockOf(row.key), row)).toBeNull()
+  })
+
+  it("gives each row the direction of its K3 concept's standard label", () => {
+    const direction = (label: string): 1 | -1 | null => {
+      if (/^Ökning/.test(label) || /^Periodens (avskrivningar|nedskrivningar)/.test(label)) return 1
+      if (/^Minskning/.test(label) || /^(Periodens återförda|Återförda)/.test(label)) return -1
+      return null
+    }
+    const mismatches: string[] = []
+    for (const post of K3_FIXED_ASSET_NOTE_POSTS) {
+      for (const row of movements()) {
+        const concept = fixedAssetNoteConcept(k3Registry, post, blockOf(row.key), row)
+        if (concept && direction(k3Registry.concepts[concept].label) !== row.effect) mismatches.push(`${post} ${row.key}`)
+      }
+    }
+    expect(mismatches).toEqual([])
+  })
+})
+
 describe('the note in the K2 document', () => {
   it('tags the register rows as Bolagsverket\'s example does', () => {
     const tables = tablesFor([
@@ -266,6 +338,68 @@ describe('the note in the K2 document', () => {
     const { xhtml } = generateK2IxbrlDocument(input)
     expect(xhtml).toContain('Utgående redovisat värde: 36 000 kr')
     expect(xhtml).not.toContain('InventarierVerktygInstallationerAnskaffningsvarden')
+  })
+})
+
+describe('the note in the K3 document', () => {
+  // Balanserade utgifter för utvecklingsarbeten (1010-1019) and inventarier,
+  // on the books as the fixture writes them out (K3_NOTE_DEVELOPMENT_BOOKS).
+  const { xhtml, warnings } = generateK3IxbrlDocument(makeK3FixedAssetNoteInput())
+  const family = 'BalanseradeUtgifterUtvecklingsarbetenLiknadeArbeten'
+
+  it('tags every row of balanserade utgifter för utvecklingsarbeten with its post\'s concepts', () => {
+    expect(XMLValidator.validate(xhtml)).toBe(true)
+    expect(warnings).toEqual(makeK3Input().warnings)
+    const { opening, closing } = K3_NOTE_DEVELOPMENT_BOOKS
+    expect(facts(xhtml, `${family}Anskaffningsvarden`)).toEqual([
+      { minus: false, context: 'balans1', negative: false, value: opening.cost },
+      { minus: false, context: 'balans0', negative: false, value: closing.cost },
+    ])
+    expect(facts(xhtml, `${family}ForandringAnskaffningsvardenAktiveradeUtgifter`)).toEqual([
+      { minus: false, context: 'period0', negative: false, value: 120_000 },
+    ])
+    expect(facts(xhtml, `${family}ForandringAnskaffningsvardenForsaljningarUtrangeringar`)).toEqual([
+      { minus: true, context: 'period0', negative: false, value: 60_000 },
+    ])
+    expect(facts(xhtml, `${family}Avskrivningar`)).toEqual([
+      { minus: true, context: 'balans1', negative: false, value: opening.depreciation },
+      { minus: true, context: 'balans0', negative: false, value: closing.depreciation },
+    ])
+    expect(facts(xhtml, `${family}ForandringAvskrivningarForsaljningarUtrangeringar`)).toEqual([
+      { minus: false, context: 'period0', negative: false, value: 30_000 },
+    ])
+    expect(facts(xhtml, `${family}ForandringAvskrivningarAretsAvskrivningar`)).toEqual([
+      { minus: true, context: 'period0', negative: false, value: 104_000 },
+    ])
+    expect(facts(xhtml, `${family}Nedskrivningar`)).toEqual([
+      { minus: true, context: 'balans1', negative: false, value: opening.impairment },
+      { minus: true, context: 'balans0', negative: false, value: closing.impairment },
+    ])
+    expect(facts(xhtml, `${family}ForandringNedskrivningarForsaljningarUtrangeringar`)).toEqual([
+      { minus: false, context: 'period0', negative: false, value: 10_000 },
+    ])
+    expect(facts(xhtml, `${family}ForandringNedskrivningarAretsNedskrivningar`)).toEqual([
+      { minus: true, context: 'period0', negative: false, value: 50_000 },
+    ])
+  })
+
+  it('tags the redovisat värde with the K3 balance sheet post, value for value', () => {
+    const { closing } = K3_NOTE_DEVELOPMENT_BOOKS
+    const carrying = closing.cost - closing.depreciation - closing.impairment
+    const balans0 = (concept: string) => facts(xhtml, concept).filter((fact) => fact.context === 'balans0').map((fact) => fact.value)
+    expect(balans0('BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten')).toEqual([carrying, carrying])
+    expect(balans0('InventarierVerktygInstallationer')).toEqual([60_000, 60_000])
+  })
+
+  it('prints a table per post in the K3 balance sheet\'s order, with the PDF\'s rows', () => {
+    const start = xhtml.search(/<h3 id="not-\d+">Not \d+ Anläggningstillgångar<\/h3>/)
+    const note = xhtml.slice(start, xhtml.indexOf('<h3', start + 1))
+    const headings = [...note.matchAll(/<h4>([^<]+)<\/h4>/g)].map((match) => match[1])
+    expect(headings).toEqual(['Balanserade utgifter för utvecklingsarbeten och liknande arbeten', 'Inventarier, verktyg och installationer'])
+    const printed = k3FixedAssetTables()[0].blocks.flatMap((block) => block.rows.map((row) => row.label))
+    expect(printed).toContain('Aktiverade utgifter')
+    expect(printed).not.toContain('Inköp')
+    for (const label of printed) expect(note).toContain(label)
   })
 })
 

@@ -13,15 +13,26 @@
  *     the prior-year churn from the resultatdisposition entry.
  */
 
-import type { AnlaggningAsset } from '@/lib/bokslut/arsredovisning/anlaggningstillgangar-note'
+import {
+  depreciationPrincipleLines,
+  depreciationPrinciples,
+  type AnlaggningAsset,
+} from '@/lib/bokslut/arsredovisning/anlaggningstillgangar-note'
 import {
   buildK2FixedAssetTables,
   fixedAssetNoteBody,
+  K3_FIXED_ASSET_NOTE_POSTS,
   type FixedAssetNoteRows,
   type FixedAssetNoteTable,
   type WriteDownsOutsideRegister,
 } from '@/lib/bokslut/arsredovisning/k2-fixed-asset-note'
-import { k2AssetPostLabel } from '../document/statements'
+import { k3BrPostForAccount } from '@/lib/bokslut/arsredovisning/k3-presentation'
+import {
+  K3_BALANSRAKNING_TILLGANGAR,
+  k2AssetPostLabel,
+  k3AssetPostLabel,
+  statementConcepts,
+} from '../document/statements'
 import {
   K2_BR_MAPPINGS,
   k2BrPostForAccount,
@@ -279,8 +290,11 @@ export function makeInput(
  * ledger (last year's result carried forward, this year's result) and a
  * chapter 7 kassaflödesanalys that ties to likvida medel (185 000 → 270 000).
  */
-export function makeK3Input(): IxbrlArsredovisningInput {
-  const input = makeInput()
+export function makeK3Input(
+  /** Balance accounts on top of the fixture's, as makeInput takes them. */
+  extra: Parameters<typeof makeInput>[0] = {},
+): IxbrlArsredovisningInput {
+  const input = makeInput(extra)
   input.entryPointId = 'k3-ab-risbs-2021-10-31'
   input.br = {
     ...input.br,
@@ -500,6 +514,125 @@ export function makeCompleteFixedAssetNoteInput(): IxbrlArsredovisningInput {
     ...input.noter,
     {
       number: input.noter.length + 1,
+      title: 'Anläggningstillgångar',
+      body: fixedAssetNoteBody(tables),
+      fixedAssets: tables,
+    },
+  ]
+  return input
+}
+
+// K3's note on anläggningstillgångar: the same tables per balance sheet post
+// (k2-fixed-asset-note.ts) over K3's posts, balanserade utgifter för
+// utvecklingsarbeten (1010-1019) a post of its own. The register holds a
+// project capitalised in 2023 and written down this year, one capitalised
+// during the year, one written off with the write-down it carried, and the
+// inventarier the fixture's books already hold (1220, 1229).
+
+const DEVELOPMENT_HELD: AnlaggningAsset = {
+  category: 'immaterial',
+  acquisition_date: '2023-01-01',
+  acquisition_cost: 400_000,
+  salvage_value: 0,
+  useful_life_months: 60,
+  disposed_at: null,
+  bas_asset_account: '1012',
+  figures: { ibAck: 160_000, aretsAvskrivning: 80_000, avgaendeAck: 0 },
+  writeDowns: { opening: 0, writtenDown: 50_000, reversed: 0, disposed: 0, closing: 50_000 },
+}
+
+export const K3_NOTE_ASSETS: AnlaggningAsset[] = [
+  DEVELOPMENT_HELD,
+  {
+    ...DEVELOPMENT_HELD,
+    acquisition_date: '2025-04-01',
+    acquisition_cost: 120_000,
+    figures: { ibAck: 0, aretsAvskrivning: 18_000, avgaendeAck: 0 },
+    writeDowns: undefined,
+  },
+  {
+    ...DEVELOPMENT_HELD,
+    acquisition_cost: 60_000,
+    disposed_at: '2025-06-30',
+    figures: { ibAck: 24_000, aretsAvskrivning: 6_000, avgaendeAck: 30_000 },
+    writeDowns: { opening: 10_000, writtenDown: 0, reversed: 0, disposed: 10_000, closing: 0 },
+  },
+  {
+    category: 'equipment',
+    acquisition_date: '2023-07-01',
+    acquisition_cost: 80_000,
+    salvage_value: 0,
+    useful_life_months: 120,
+    disposed_at: null,
+    bas_asset_account: '1220',
+    figures: { ibAck: 12_000, aretsAvskrivning: 8_000, avgaendeAck: 0 },
+  },
+]
+
+/**
+ * The development projects on the books, written out by hand and not read
+ * off the note:
+ *   anskaffningsvärden 400 000 + 60 000 = 460 000; + 120 000 - 60 000 = 520 000
+ *   avskrivningar 160 000 + 24 000 = 184 000; + 104 000 - 30 000 = 258 000
+ *   nedskrivningar 10 000; + 50 000 - 10 000 = 50 000
+ */
+export const K3_NOTE_DEVELOPMENT_BOOKS = {
+  opening: { cost: 460_000, depreciation: 184_000, impairment: 10_000 },
+  closing: { cost: 520_000, depreciation: 258_000, impairment: 50_000 },
+} as const
+
+/** The K3 posts and labels, as build-data places a K3 year's assets. */
+const K3_NOTE_POSTS = {
+  postOfAccount: (account: string) => k3BrPostForAccount(account, 'aktiebolag'),
+  labelOfPost: (post: string) => k3AssetPostLabel(post) ?? post,
+}
+
+/** The K3 note tables of the register assets, as build-data builds them. */
+export function k3FixedAssetTables(assets: AnlaggningAsset[] = K3_NOTE_ASSETS): FixedAssetNoteTable[] {
+  return buildK2FixedAssetTables({
+    assets,
+    periodStart: '2025-01-01',
+    periodEnd: '2025-12-31',
+    stated: {},
+    ...K3_NOTE_POSTS,
+    postOrder: statementConcepts(K3_BALANSRAKNING_TILLGANGAR),
+    notePosts: K3_FIXED_ASSET_NOTE_POSTS,
+  })
+}
+
+/**
+ * makeK3Input with K3's "Avskrivningar" note and its note on
+ * anläggningstillgångar (K3_NOTE_ASSETS), the development projects on the
+ * books and financed by a long-term loan. The mapper puts 1010-1019 on the
+ * K2 post Koncessioner; the K3 balance sheet presents them as balanserade
+ * utgifter för utvecklingsarbeten, so each table's redovisat värde is its
+ * balance sheet post.
+ */
+export function makeK3FixedAssetNoteInput(): IxbrlArsredovisningInput {
+  const books = (at: 'opening' | 'closing'): TrialBalanceRowLike[] => {
+    const { cost, depreciation, impairment } = K3_NOTE_DEVELOPMENT_BOOKS[at]
+    return [
+      row('1012', 'Balanserade utgifter för programvaror', cost, 0),
+      row('1018', 'Ackumulerade nedskrivningar på balanserade utgifter', 0, impairment),
+      row('1019', 'Ackumulerade avskrivningar på balanserade utgifter', 0, depreciation),
+      row('2350', 'Andra långfristiga skulder till kreditinstitut', 0, cost - depreciation - impairment),
+    ]
+  }
+  const input = makeK3Input({ current: books('closing'), previous: books('opening') })
+  const { KoncessionerPatentLicenserVarumarkenLiknandeRattigheter: development, ...br } = input.br
+  input.br = { BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten: development, ...br }
+  const tables = k3FixedAssetTables()
+  const principles = depreciationPrinciples(K3_NOTE_ASSETS, K3_NOTE_POSTS)
+  input.noter = [
+    ...input.noter,
+    {
+      number: input.noter.length + 1,
+      title: 'Avskrivningar',
+      body: depreciationPrincipleLines(principles).join('\n'),
+      depreciationPrinciples: principles.rows,
+    },
+    {
+      number: input.noter.length + 2,
       title: 'Anläggningstillgångar',
       body: fixedAssetNoteBody(tables),
       fixedAssets: tables,

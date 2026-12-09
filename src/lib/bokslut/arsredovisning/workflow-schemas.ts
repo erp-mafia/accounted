@@ -26,7 +26,7 @@ import { DISCLOSURE_REQUIREMENTS } from './disclosures'
 import { USER_CLASSIFIABLE_KINDS } from './equity-kinds'
 import {
   FIXED_ASSET_STATED_ROWS,
-  K2_FIXED_ASSET_NOTE_POSTS,
+  K3_FIXED_ASSET_NOTE_POSTS,
   statedRowIssue,
   type FixedAssetStatedRow,
 } from './k2-fixed-asset-note'
@@ -201,13 +201,15 @@ export const narrativeShape = {
     .boolean()
     .optional()
     .describe('K3: print the specification of changes in equity as its own statement instead of in the förvaltningsberättelse.'),
-  // K2: the rows of the anläggningstillgångar note that neither the register
-  // nor the ledger can tell apart (k2-fixed-asset-note.ts), per balance sheet
-  // post. Merged per row: only the rows sent change, a null row removes it, a
-  // null post removes the post's rows, null removes everything.
+  // The rows of the anläggningstillgångar note, K2 and K3, that neither the
+  // register nor the ledger can tell apart (k2-fixed-asset-note.ts), per
+  // balance sheet post: any post of either note, the K3-only post refused
+  // for a K2 year (workflow-service.ts). Merged per row: only the rows sent
+  // change, a null row removes it, a null post removes the post's rows, null
+  // removes everything.
   fixed_asset_note_rows: z
     .partialRecord(
-      z.enum(K2_FIXED_ASSET_NOTE_POSTS),
+      z.enum(K3_FIXED_ASSET_NOTE_POSTS),
       z
         .partialRecord(
           z.enum(FIXED_ASSET_STATED_ROWS),
@@ -218,7 +220,7 @@ export const narrativeShape = {
     .nullable()
     .optional()
     .describe(
-      'K2 anläggningstillgångar note: the rows neither the anläggningsregister nor the ledger can tell apart, per balance sheet post (for example MaskinerAndraTekniskaAnlaggningar) and row, whole SEK, positive as the taxonomy names the row: cost.omrakningsdifferenser (raises anskaffningsvärden), depreciation.omrakningsdifferenser (lowers accumulated avskrivningar), and for nedskrivningar booked on the post\'s write-down accounts outside the register: impairment.fusion (taken over, never negative), impairment.forsaljningar (left with an asset sold or scrapped, never negative), impairment.omklassificeringar and impairment.omrakningsdifferenser (lower accumulated nedskrivningar). Everything else in the note comes from the register, where each asset says how it was acquired (acquisition_type). Merged per row: a row sent replaces that row, null removes a row, a post or everything.',
+      'Anläggningstillgångar note (K2 and K3): the rows neither the anläggningsregister nor the ledger can tell apart, per balance sheet post (for example MaskinerAndraTekniskaAnlaggningar; BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten only for a K3 year) and row, whole SEK, positive as the taxonomy names the row: cost.omrakningsdifferenser (raises anskaffningsvärden), depreciation.omrakningsdifferenser (lowers accumulated avskrivningar), and for nedskrivningar booked on the post\'s write-down accounts outside the register: impairment.fusion (taken over, never negative), impairment.forsaljningar (left with an asset sold or scrapped, never negative), impairment.omklassificeringar and impairment.omrakningsdifferenser (lower accumulated nedskrivningar). Everything else in the note comes from the register, where each asset says how it was acquired (acquisition_type). Merged per row: a row sent replaces that row, null removes a row, a post or everything.',
     ),
   // The flerårsöversikt in thousands of kronor, K2 and K3 alike: the PDF
   // prints and the iXBRL document tags (scale 3) nettoomsättning and resultat
