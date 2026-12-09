@@ -132,10 +132,13 @@ function usesNewK2Restrictions(periodStart: string, periodEnd: string): boolean 
 
 /**
  * Why a previous year that Accounted holds gives no figures of its own
- * (build-data.ts finds both): 'empty' when it holds no bookkeeping, so its
- * figures read 0 kr; 'unreadable' when its figures could not be read.
+ * (build-data.ts finds each): 'empty' when it holds no bookkeeping, so its
+ * figures read 0 kr; 'opening_balances' when it holds only its ingående
+ * balans from an SIE balance file that cannot be used, so it reads as the
+ * year began with a result of 0 kr; 'unreadable' when its figures, or its
+ * SIE balance file, could not be read.
  */
-export type PreviousYearGap = 'empty' | 'unreadable'
+export type PreviousYearGap = 'empty' | 'opening_balances' | 'unreadable'
 
 /** What the K3 scope checks read from the books and the framework records (model.ts). */
 export interface K3ScopeInput {
@@ -163,8 +166,8 @@ export interface EvaluateAnnualReportEligibilityInput {
  * AR-K3-SIZE-UNKNOWN for a year whose previous year gives no figures, worded
  * for the reason. Only a year with no previous year in Accounted can be the
  * company's first (model.ts k3FirstYearStatus), so only 'missing' offers that
- * answer: an empty previous year does not clear the question, and figures
- * that could not be read are read again.
+ * answer: a previous year without figures of its own does not clear the
+ * question, and figures that could not be read are read again.
  */
 const PREVIOUS_YEAR_WITHOUT_FIGURES: Record<'missing' | PreviousYearGap, { reason: string; remediation: string }> = {
   missing: {
@@ -176,6 +179,11 @@ const PREVIOUS_YEAR_WITHOUT_FIGURES: Record<'missing' | PreviousYearGap, { reaso
     reason: 'Föregående räkenskapsår saknar bokföring i Accounted',
     remediation:
       'Bokför eller SIE-importera föregående räkenskapsår i Accounted, så att jämförelsetalen och storleken kan tas fram; ett klarmarkerat år öppnas igen under Inställningar > Bokföring > Räkenskapsår.',
+  },
+  opening_balances: {
+    reason: 'Föregående räkenskapsår har bara ingående balanser i Accounted',
+    remediation:
+      'Bokför föregående räkenskapsår eller importera det med verifikationer i Accounted, så att jämförelsetalen och storleken kan tas fram.',
   },
   unreadable: {
     reason: 'Föregående räkenskapsårs siffror kunde inte läsas',

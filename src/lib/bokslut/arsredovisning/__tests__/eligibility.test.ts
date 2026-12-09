@@ -469,6 +469,19 @@ describe('the K3 scope checks (fail closed)', () => {
       ).toEqual(['AR-K3-SIZE-UNKNOWN', 'AR-K3-FIRST-YEAR-UNKNOWN'])
     })
 
+    it('is asked about when the previous year holds only its ingående balans from an SIE balance file', () => {
+      // Read as it stands, the year began with 10 MSEK and moved nothing: a mindre företag.
+      const openingOnly = { employees: 0, balance_sheet_total: 10_000_000, net_revenue: 0 }
+      const result = evaluate({
+        metrics: { current: large, previous: openingOnly },
+        k3: { ...k3, firstYear: 'not_first', previousYearGap: 'opening_balances' },
+      })
+      expect(result.size_classification).toBe('unknown')
+      expect(codes(result)).toEqual(['AR-K3-SIZE-UNKNOWN'])
+      expect(result.issues[0].message).toMatch(/^Föregående räkenskapsår har bara ingående balanser i Accounted/)
+      expect(result.issues[0].remediation).not.toContain('första räkenskapsår')
+    })
+
     it('says that figures which could not be read are read again, not answered', () => {
       const unreadable = evaluate({ metrics: noPrevious, k3: { ...k3, firstYear: 'unknown', previousYearGap: 'unreadable' } })
       expect(unreadable.size_classification).toBe('unknown')
