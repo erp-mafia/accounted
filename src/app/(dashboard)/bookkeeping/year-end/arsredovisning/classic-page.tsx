@@ -25,7 +25,6 @@ import { HelpPopover } from '@/components/ui/help-popover'
 import {
   ArrowDownOnSquareIcon,
   ArrowTopRightOnSquareIcon,
-  ArrowUpTrayIcon,
   CheckCircleIcon,
   DocumentArrowDownIcon,
   PlusIcon,
@@ -46,6 +45,12 @@ import {
 } from '@/lib/bokslut/arsredovisning/flow/notes-questions'
 import { DigitalInlamning, INLAMNING_COMING_SOON } from '@/components/bokslut/DigitalInlamning'
 import { ArsredovisningBankIdSigning, useVersionSigningRequests } from '@/components/bokslut/ArsredovisningBankIdSigning'
+import {
+  SignatureEvidencePicker,
+  useMarkSignedByHand,
+  useSignatureEvidence,
+  type HandSigningMethod,
+} from '@/components/bokslut/SignatureEvidence'
 import { useSigningAvailability } from '@/components/signing/use-signing-availability'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { deriveArsredovisningSigningTrack } from '@/lib/bokslut/arsredovisning/signing-track'
@@ -68,14 +73,6 @@ import { useFiscalPeriods } from '@/lib/reference-data/hooks'
 import type { ArsredovisningData } from '@/lib/bokslut/arsredovisning/types'
 import type { SignatureRequest } from '@/lib/bokslut/arsredovisning/signature-service'
 import type { AnnualReportVersionSummary } from '@/lib/bokslut/arsredovisning/compliance-types'
-import {
-  documentEvidenceReference,
-  evidenceDocumentId,
-  orderEvidenceCandidates,
-} from '@/lib/bokslut/arsredovisning/signature-evidence'
-import type { ArkivDocumentRow } from '@/app/api/arkiv/documents/route'
-import { postDocumentForm } from '@/lib/documents/direct-upload'
-import { DOCUMENT_UPLOAD_ACCEPT } from '@/lib/documents/upload-types'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import {
@@ -91,12 +88,6 @@ import {
   askRegisterForRegisteredOffice,
   loadReportWithRegisteredOffice,
 } from '@/lib/bokslut/arsredovisning/registered-office-fill'
-
-const SIGNATURE_EVIDENCE_REFERENCE_PATTERN =
-  /^(archive|document|receipt):[A-Za-z0-9][A-Za-z0-9._/-]{0,119}$/
-
-/** An archive document as the signed-copy picker shows it. */
-type EvidenceDocument = Pick<ArkivDocumentRow, 'document_id' | 'title' | 'document_date' | 'created_at' | 'doc_type'>
 
 const TEXT_LINK_CLASS =
   'text-foreground underline underline-offset-4 decoration-foreground/25 hover:decoration-foreground'
@@ -268,21 +259,13 @@ export default function ArsredovisningPage() {
   const [signerRole, setSignerRole] = useState('Styrelseledamot')
   const [versions, setVersions] = useState<AnnualReportVersionSummary[]>([])
   const [selectedSignatureVersionId, setSelectedSignatureVersionId] = useState('')
-  // Evidence recorded by hand: a paper original, or an e-signature made in
-  // another service (Scrive with BankID and the like). 'bankid' is written
-  // only by the board's BankID signing in the app (SIGNING_METHOD_RESERVED).
-  const [signingMethod, setSigningMethod] = useState<'paper_original' | 'advanced_e_signature'>('paper_original')
-  const [signatureEvidence, setSignatureEvidence] = useState('')
+  // Evidence recorded by hand (SignatureEvidence.tsx): the method, the day,
+  // and the signed copy from the archive, one copy for every slot.
+  const [signingMethod, setSigningMethod] = useState<HandSigningMethod>('paper_original')
   const [signatureDate, setSignatureDate] = useState(() => todayIsoStockholm())
-  // The signed copy is picked from (or uploaded into) the archive: the
-  // evidence reference used to be typed by hand, and nobody could know an
-  // archive id to type (PH 186). null until the list is loaded.
-  const [evidenceDocuments, setEvidenceDocuments] = useState<EvidenceDocument[] | null>(null)
-  // The archive could not be read: the picker says so instead of "empty".
-  const [evidenceFailed, setEvidenceFailed] = useState(false)
-  const [uploadingEvidence, setUploadingEvidence] = useState(false)
-  const evidenceFileInput = useRef<HTMLInputElement>(null)
   const hasLockedVersion = versions.some((version) => version.status === 'ready_for_signature')
+  const signatureEvidence = useSignatureEvidence(hasLockedVersion)
+  const markSignedByHand = useMarkSignedByHand()
   // The board's BankID signing (lib/bokslut/arsredovisning/bankid-signing.ts):
   // offered only where it is open for this company (its own rollout on top of
   // signing, SIGNING_ARSREDOVISNING_ENABLED, and the plan), one track per version.
@@ -317,31 +300,6 @@ export default function ArsredovisningPage() {
       return nextVersions.find((version) => version.status === 'ready_for_signature')?.id ?? ''
     })
   }, [])
-
-  // The archive is the company's, not the year's: load it once, when there is
-  // a locked version to sign.
-  useEffect(() => {
-    if (!hasLockedVersion || evidenceDocuments !== null) return
-    let cancelled = false
-    fetch('/api/arkiv/documents?limit=100')
-      .then((response) => {
-        if (!response.ok) throw new Error(String(response.status))
-        return response.json()
-      })
-      .then((body: { data?: EvidenceDocument[] }) => {
-        if (cancelled) return
-        setEvidenceFailed(false)
-        setEvidenceDocuments(orderEvidenceCandidates(body.data ?? []))
-      })
-      .catch(() => {
-        if (cancelled) return
-        setEvidenceFailed(true)
-        setEvidenceDocuments([])
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [hasLockedVersion, evidenceDocuments])
 
   // Counts the reads of the document data, the load below and the quiet
   // refreshes after a save: a refresh applies only if no read started after
@@ -771,110 +729,31 @@ export default function ArsredovisningPage() {
     toast,
   ])
 
-  // Upload the signed copy into the archive (kept seven years, BFL 7 kap.)
-  // and point the evidence at it.
-  const handleUploadEvidence = useCallback(
-    async (file: File) => {
-      setUploadingEvidence(true)
-      try {
-        const form = new FormData()
-        form.append('upload_source', 'file_upload')
-        form.append('dedupe_by_content', 'true')
-        const response = await postDocumentForm('/api/documents', form, file)
-        const body = await response.json().catch(() => null)
-        const documentId: string | undefined = body?.data?.id
-        if (!response.ok || !documentId) {
-          throw new Error(getUserErrorMessage(body?.error) ?? '')
-        }
-        const uploaded: EvidenceDocument = {
-          document_id: documentId,
-          title: file.name,
-          document_date: null,
-          created_at: new Date().toISOString(),
-          doc_type: null,
-        }
-        setEvidenceDocuments((current) => [
-          uploaded,
-          ...(current ?? []).filter((document) => document.document_id !== documentId),
-        ])
-        setSignatureEvidence(documentEvidenceReference(documentId))
-      } catch (err) {
-        toast({
-          title: tSteps('signature_document_upload_error'),
-          description: err instanceof Error ? getUserErrorMessage(err) : undefined,
-          variant: 'destructive',
-        })
-      } finally {
-        setUploadingEvidence(false)
-        if (evidenceFileInput.current) evidenceFileInput.current.value = ''
-      }
-    },
-    [tSteps, toast],
-  )
-
   const handleMarkSigned = useCallback(
     async (signatureId: string) => {
       if (!periodId) return
-      if (
-        !selectedSignatureVersionId ||
-        !SIGNATURE_EVIDENCE_REFERENCE_PATTERN.test(signatureEvidence.trim()) ||
-        !signatureDate
-      ) {
-        toast({
-          title: 'Underskriftsbevis saknas',
-          description: tSteps('signature_evidence_hint'),
-          variant: 'destructive',
-        })
-        return
-      }
-      try {
-        const res = await fetch(
-          `/api/bookkeeping/fiscal-periods/${periodId}/arsredovisning/signatures/${signatureId}`,
-          {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              status: 'signed',
-              annual_report_version_id: selectedSignatureVersionId,
-              signing_method: signingMethod,
-              evidence_reference: signatureEvidence.trim(),
-              signed_at: new Date(`${signatureDate}T12:00:00`).toISOString(),
-            }),
-          },
-        )
-        const body = await res.json()
-        if (!res.ok) {
-          toast({
-            title: 'Kunde inte markera som signerad',
-            description: getUserErrorMessage(body?.error) ?? '',
-            variant: 'destructive',
-          })
-          return
-        }
-        setSignatures((prev) =>
-          prev.map((s) => (s.id === signatureId ? (body.data as SignatureRequest) : s)),
-        )
-        // The last signature moves the version to signed: the studio
-        // reloads the versions and hands them back via onVersionsChanged.
-        refreshCompliance()
-        toast({ title: 'Underskrift registrerad' })
-      } catch (err) {
-        toast({
-          title: 'Kunde inte markera som signerad',
-          description: err instanceof Error ? getUserErrorMessage(err) : 'Okänt fel',
-          variant: 'destructive',
-        })
-      }
+      const signed = await markSignedByHand({
+        periodId,
+        signatureId,
+        versionId: selectedSignatureVersionId,
+        method: signingMethod,
+        reference: signatureEvidence.reference,
+        date: signatureDate,
+      })
+      if (!signed) return
+      setSignatures((prev) => prev.map((s) => (s.id === signatureId ? signed : s)))
+      // The last signature moves the version to signed: the studio
+      // reloads the versions and hands them back via onVersionsChanged.
+      refreshCompliance()
     },
     [
+      markSignedByHand,
       periodId,
       refreshCompliance,
       selectedSignatureVersionId,
       signatureDate,
-      signatureEvidence,
+      signatureEvidence.reference,
       signingMethod,
-      tSteps,
-      toast,
     ],
   )
 
@@ -1104,13 +983,6 @@ export default function ArsredovisningPage() {
   const pendingSignatureCount = signatures.filter(
     (sig) => sig.status !== 'signed' && sig.status !== 'declined',
   ).length
-  // The archive document the evidence points at, when it is one the picker lists.
-  const pickedEvidenceDocumentId = (() => {
-    const documentId = evidenceDocumentId(signatureEvidence)
-    return documentId && evidenceDocuments?.some((document) => document.document_id === documentId)
-      ? documentId
-      : null
-  })()
   const signingSlots = signingVersionId ? signatures.filter((sig) => sig.annual_report_version_id === signingVersionId) : []
   // The roster changed after a lock (someone added or removed): the slots on
   // screen are the unbound roster the next lock binds, not the locked
@@ -1139,7 +1011,7 @@ export default function ArsredovisningPage() {
   const manualFolded = signingAvailable && signingTrack.kind === 'none' && !manualOpen
   const signReadinessHint = !selectedSignatureVersionId
     ? 'Välj en låst version ovan, sedan går det att markera underskrifter.'
-    : !SIGNATURE_EVIDENCE_REFERENCE_PATTERN.test(signatureEvidence.trim())
+    : !signatureEvidence.ready
       ? tSteps('signature_evidence_hint')
       : !signatureDate
         ? 'Ange underskriftsdatum så aktiveras Markera som signerad.'
@@ -1968,85 +1840,11 @@ export default function ArsredovisningPage() {
                 onChange={(event) => setSignatureDate(event.target.value)}
               />
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="signature-document">{tSteps('signature_document_label')}</Label>
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <Select
-                  value={pickedEvidenceDocumentId ?? ''}
-                  onValueChange={(documentId) => setSignatureEvidence(documentEvidenceReference(documentId))}
-                  disabled={!evidenceDocuments || evidenceDocuments.length === 0}
-                >
-                  <SelectTrigger id="signature-document" className="min-w-0 flex-1">
-                    <SelectValue
-                      placeholder={
-                        evidenceDocuments && evidenceDocuments.length === 0 && !evidenceFailed
-                          ? tSteps('signature_document_empty')
-                          : tSteps('signature_document_placeholder')
-                      }
-                    />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {(evidenceDocuments ?? []).map((document) => (
-                      <SelectItem key={document.document_id} value={document.document_id}>
-                        {document.title} ({document.document_date ?? document.created_at.slice(0, 10)})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <input
-                  ref={evidenceFileInput}
-                  type="file"
-                  accept={DOCUMENT_UPLOAD_ACCEPT}
-                  className="hidden"
-                  onChange={(event) => {
-                    const file = event.target.files?.[0]
-                    if (file) void handleUploadEvidence(file)
-                  }}
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="shrink-0"
-                  onClick={() => evidenceFileInput.current?.click()}
-                  disabled={!canWrite || !hasLockedVersion}
-                  title={lockedTitle}
-                  loading={uploadingEvidence}
-                >
-                  {!uploadingEvidence && <ArrowUpTrayIcon className="h-4 w-4" />}
-                  {uploadingEvidence
-                    ? tSteps('signature_document_uploading')
-                    : tSteps('signature_document_upload')}
-                </Button>
-              </div>
-              {evidenceFailed && (
-                <p className="text-xs leading-5 text-muted-foreground">
-                  {tSteps('signature_document_load_failed')}{' '}
-                  <button
-                    type="button"
-                    className={TEXT_LINK_CLASS}
-                    onClick={() => {
-                      setEvidenceFailed(false)
-                      setEvidenceDocuments(null)
-                    }}
-                  >
-                    {tCommon('retry')}
-                  </button>
-                </p>
-              )}
-              <p className="text-xs leading-5 text-muted-foreground">{tSteps('signature_document_help')}</p>
-              <Label htmlFor="signature-evidence" className="text-xs text-muted-foreground">
-                {tSteps('signature_reference_label')}
-              </Label>
-              {/* A picked document shows in the picker; this field is for a reference of one's own. */}
-              <Input
-                id="signature-evidence"
-                value={pickedEvidenceDocumentId ? '' : signatureEvidence}
-                onChange={(event) => setSignatureEvidence(event.target.value)}
-                placeholder="archive:AR-2026-001"
-                maxLength={128}
-                autoComplete="off"
-              />
-            </div>
+            <SignatureEvidencePicker
+              evidence={signatureEvidence}
+              uploadDisabled={!canWrite || !hasLockedVersion}
+              title={lockedTitle}
+            />
           </div>
           {pendingSignatureCount > 0 && signReadinessHint && (
             <p className="text-xs leading-5 text-muted-foreground">{signReadinessHint}</p>
@@ -2083,7 +1881,7 @@ export default function ArsredovisningPage() {
                         // On the roster of the next lock, not on a locked version.
                         sig.annual_report_version_id === null ||
                         !selectedSignatureVersionId ||
-                        !SIGNATURE_EVIDENCE_REFERENCE_PATTERN.test(signatureEvidence.trim()) ||
+                        !signatureEvidence.ready ||
                         !signatureDate
                       }
                     >
