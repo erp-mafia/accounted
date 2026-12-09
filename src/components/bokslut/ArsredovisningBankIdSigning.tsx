@@ -137,7 +137,6 @@ export function ArsredovisningBankIdSigning({ fiscalPeriodId, versionId, slots, 
   const assignmentOf = (slotId: string): SlotAssignment => assign[slotId] ?? EMPTY
   const isMine = (slotId: string) => me !== null && assignmentOf(slotId).userId === me.user_id
 
-  // One member per slot: the server refuses the same member twice in a request.
   function setMember(slotId: string, member: CompanyMemberOption | null) {
     setAssign((prev) => {
       // One person may hold two slots (styrelseledamot and VD): each slot is
@@ -157,16 +156,16 @@ export function ArsredovisningBankIdSigning({ fiscalPeriodId, versionId, slots, 
 
   const daysNumber = Number(days)
   const daysValid = Number.isInteger(daysNumber) && daysNumber >= 1 && daysNumber <= SIGNING_MAX_TTL_DAYS
+  // The same address may stand on two slots: one person may hold two
+  // (styrelseledamot and VD), and an årsredovisning request takes each slot as
+  // its own signature (checkSigners, samePersonMaySignTwice).
   const rowErrors = useMemo(() => {
-    const seen = new Set<string>()
     const errors: Record<string, { email: boolean; personalNumber: boolean }> = {}
     for (const slot of pending) {
       const a = assign[slot.id] ?? EMPTY
       const email = a.email.trim().toLowerCase()
-      const duplicate = email !== '' && seen.has(email)
-      if (email) seen.add(email)
       errors[slot.id] = {
-        email: (email !== '' && !SIGNER_EMAIL_RE.test(email)) || duplicate,
+        email: email !== '' && !SIGNER_EMAIL_RE.test(email),
         personalNumber: a.locking && a.personalNumber.trim() !== '' && !personalNumberValid(a.personalNumber),
       }
     }

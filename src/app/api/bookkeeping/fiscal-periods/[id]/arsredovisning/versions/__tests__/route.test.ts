@@ -2,6 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextResponse } from 'next/server'
 import { createMockRequest, createQueuedMockSupabase, parseJsonResponse } from '@/tests/helpers'
 
+// Route path ids are uuids: the route answers its 404 to anything else before it reads.
+const PERIOD_1 = '967b285e-2dcb-5661-91f6-68a799845858'
+
 const requireAuthMock = vi.fn()
 const requireWriteMock = vi.fn()
 vi.mock('@/lib/auth/require-auth', () => ({
@@ -35,7 +38,7 @@ import {
 } from '@/lib/bokslut/arsredovisning/version-service'
 import { GET, POST } from '../route'
 
-const params = { params: Promise.resolve({ id: 'period-1' }) }
+const params = { params: Promise.resolve({ id: PERIOD_1 }) }
 const version = {
   id: 'version-1',
   version_number: 1,
@@ -114,9 +117,38 @@ describe('annual report versions route', () => {
     expect((await GET(createMockRequest('/x'), params)).status).toBe(404)
   })
 
+  it('answers 404 PERIOD_NOT_FOUND for an id that is not a uuid, before it reads or locks', async () => {
+    // POST answered 500: Postgres refused the id in the period filter.
+    const { supabase, calls } = setup()
+    const malformed = { params: Promise.resolve({ id: 'new' }) }
+    for (const response of [
+      await GET(createMockRequest('/x'), malformed),
+      await POST(createMockRequest('/x', { method: 'POST', body: { action: 'finalize' } }), malformed),
+    ]) {
+      const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
+      expect(status).toBe(404)
+      expect(body.error.code).toBe('PERIOD_NOT_FOUND')
+    }
+    expect(calls.some((call) => call.table === 'fiscal_periods')).toBe(false)
+    expect(supabase.rpc).not.toHaveBeenCalledWith('acquire_sie_period_read', expect.anything())
+    expect(buildCanonicalAnnualReport).not.toHaveBeenCalled()
+    expect(createAnnualReportVersion).not.toHaveBeenCalled()
+  })
+
+  it('returns 404 when finalizing another company period', async () => {
+    const { enqueue } = setup()
+    enqueue({ data: null })
+    const response = await POST(
+      createMockRequest('/x', { method: 'POST', body: { action: 'finalize' } }),
+      params,
+    )
+    expect(response.status).toBe(404)
+    expect(createAnnualReportVersion).not.toHaveBeenCalled()
+  })
+
   it('lists immutable versions', async () => {
     const { enqueue } = setup()
-    enqueue({ data: { id: 'period-1' } })
+    enqueue({ data: { id: PERIOD_1 } })
     const { body } = await parseJsonResponse<{ data: Array<typeof version> }>(
       await GET(createMockRequest('/x'), params),
     )
@@ -125,7 +157,7 @@ describe('annual report versions route', () => {
 
   it('creates a finalized version through the canonical model', async () => {
     const { enqueue } = setup()
-    enqueue({ data: { id: 'period-1' } })
+    enqueue({ data: { id: PERIOD_1 } })
     const response = await POST(
       createMockRequest('/x', { method: 'POST', body: { action: 'finalize' } }),
       params,
@@ -134,7 +166,7 @@ describe('annual report versions route', () => {
     expect(buildCanonicalAnnualReport).toHaveBeenCalledWith(
       expect.anything(),
       'company-1',
-      'period-1',
+      PERIOD_1,
       expect.objectContaining({ stage: 'signing' }),
     )
     expect(createAnnualReportVersion).toHaveBeenCalledWith(
@@ -149,7 +181,7 @@ describe('annual report versions route', () => {
     'rejects an inconsistent report before creating a %s version',
     async (action) => {
       const { enqueue } = setup()
-      enqueue({ data: { id: 'period-1' } })
+      enqueue({ data: { id: PERIOD_1 } })
       vi.mocked(hasStatementIntegrityErrors).mockReturnValue(true)
       vi.mocked(buildCanonicalAnnualReport).mockResolvedValue({
         validation: {
@@ -179,9 +211,26 @@ describe('annual report versions route', () => {
     },
   )
 
+  it('answers the reason the database refused the lock (409), not a plain 500', async () => {
+    // version-service gives the lock RPC's refusal its code; it reached the
+    // person as "Något gick fel".
+    const { enqueue } = setup()
+    enqueue({ data: { id: PERIOD_1 } })
+    vi.mocked(createAnnualReportVersion).mockRejectedValue(
+      Object.assign(new Error('Failed to create annual report version: Annual report version requires at least one signer slot'), {
+        code: 'ARSREDOVISNING_INCOMPLETE',
+      }),
+    )
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(
+      await POST(createMockRequest('/x', { method: 'POST', body: { action: 'finalize' } }), params),
+    )
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('ARSREDOVISNING_INCOMPLETE')
+  })
+
   it('accepts a VD as the fastställelseintyg signer', async () => {
     const { enqueue } = setup()
-    enqueue({ data: { id: 'period-1' } })
+    enqueue({ data: { id: PERIOD_1 } })
     const response = await POST(
       createMockRequest('/x', {
         method: 'POST',
@@ -200,7 +249,7 @@ describe('annual report versions route', () => {
     expect(buildCanonicalAnnualReport).toHaveBeenCalledWith(
       expect.anything(),
       'company-1',
-      'period-1',
+      PERIOD_1,
       expect.objectContaining({
         undertecknare: expect.objectContaining({ role: 'VD' }),
       }),

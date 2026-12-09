@@ -21,6 +21,7 @@ import type { ShareCapitalReconciliation } from '@/lib/bolaget/reconcile'
 import { todayIsoStockholm, toIsoDate } from '@/lib/dates/iso'
 import { ANNUAL_MEETING_MONTHS, deadlineAfterYearEnd } from '@/lib/tax/annual-report-deadlines'
 import { signatureDate } from './signature-pages'
+import { isAuditorRole } from './workflow-schemas'
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 
@@ -543,6 +544,25 @@ export function validateAnnualReportCompleteness(
         'Kontrollera namn och roller mot Bolagsverket och bekräfta undertecknarlistan.',
       )
     }
+  }
+  // The revisorspåteckning needs the revisor's slot in the locked version, and
+  // the filing check finds it missing only after the board signed
+  // (ACC-REVISOR-MISSING): then it takes a new lock and the board's
+  // signatures again. Said while it can still be added, before the lock and at
+  // it. A warning, not a refusal: the profile's answer can be wrong.
+  if (
+    stage !== 'filing' &&
+    profile.auditor_report_required === true &&
+    !report.signatures.some((signature) => isAuditorRole(signature.role))
+  ) {
+    push(
+      issues,
+      'AR-AUDITOR-SIGNER-MISSING',
+      'warning',
+      'signatures',
+      'Revisionsberättelse krävs men ingen revisor finns bland undertecknarna.',
+      'Lägg till revisorn bland undertecknarna innan versionen låses. Annars måste en ny version låsas och hela styrelsen skriva under igen.',
+    )
   }
   if (stage === 'filing') {
     if (report.signatures.some((signature) => !signature.signed_at)) {

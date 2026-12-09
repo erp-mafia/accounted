@@ -1,23 +1,23 @@
 import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
-import { errorResponse } from '@/lib/errors/get-structured-error'
 import { validateBody } from '@/lib/api/validate'
-import { listSignatureRequests } from '@/lib/bokslut/arsredovisning/signature-service'
 import { SignatoryCreateSchema } from '@/lib/bokslut/arsredovisning/workflow-schemas'
-import { addArsredovisningSignatory } from '@/lib/bokslut/arsredovisning/workflow-service'
+import {
+  addArsredovisningSignatory,
+  listArsredovisningSignatories,
+} from '@/lib/bokslut/arsredovisning/workflow-service'
 import { sessionFailureResponse } from '@/lib/operations/session'
 
+/** The roster, read as operation arsredovisning.list-signatories reads it: 404 for a period that is not the company's. */
 export const GET = withRouteContext(
   'period.arsredovisning_signatures_list',
   async (_request, ctx, { params }: { params: Promise<{ id: string }> }) => {
     const { id } = await params
     const { supabase, companyId, log, requestId } = ctx
-    try {
-      const data = await listSignatureRequests(supabase, companyId, id)
-      return NextResponse.json({ data })
-    } catch (err) {
-      return errorResponse(err, log, { requestId })
-    }
+    const outcome = await listArsredovisningSignatories({ supabase, companyId, userId: ctx.user.id, log }, id)
+    if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
+    if (outcome.dryRun) return sessionFailureResponse({ ok: false, code: 'INTERNAL_ERROR' }, log, requestId)
+    return NextResponse.json({ data: outcome.data })
   },
   { uuidParams: { id: 'PERIOD_NOT_FOUND' } },
 )
