@@ -119,31 +119,65 @@ function typedFailure(err: unknown): Failure {
  * debits first, each side in account order. Sales and refunds on the same
  * account stay two lines, so the verifikat shows both and never nets to an
  * empty line. Balanced whenever every order's lines are.
+ *
+ * A summed line keeps the amount in the order currency when every order line
+ * behind it states one in the same currency (a store selling in USD): that
+ * currency and the sum of their amount_in_currency. The single-order
+ * verifikat carries the same per line, and it is what lets bank rows in that
+ * currency be measured against the day (ledgerLineAmountIn). No rate is
+ * stated: a sum of orders booked at different rates has no one rate. A line
+ * with any contributor in kronor, in another currency or without a foreign
+ * amount (the öresavrundning) states none, as before. The kronor columns are
+ * untouched.
  */
 export function sumDayLines(
   perOrder: CreateJournalEntryLineInput[][],
   description: string,
 ): CreateJournalEntryLineInput[] {
-  const sums = new Map<string, { debit: number; credit: number }>()
+  const sums = new Map<string, { debit: number; credit: number; debitFx?: DayLineFx; creditFx?: DayLineFx }>()
   for (const lines of perOrder) {
     for (const line of lines) {
       const sum = sums.get(line.account_number) ?? { debit: 0, credit: 0 }
       sum.debit = roundOre(sum.debit + (line.debit_amount || 0))
       sum.credit = roundOre(sum.credit + (line.credit_amount || 0))
+      if ((line.debit_amount || 0) > 0) sum.debitFx = addDayLineFx(sum.debitFx, line)
+      if ((line.credit_amount || 0) > 0) sum.creditFx = addDayLineFx(sum.creditFx, line)
       sums.set(line.account_number, sum)
     }
   }
   const accounts = [...sums.keys()].sort()
   const out: CreateJournalEntryLineInput[] = []
   for (const account of accounts) {
-    const { debit } = sums.get(account)!
-    if (debit > 0) out.push({ account_number: account, debit_amount: debit, credit_amount: 0, line_description: description })
+    const { debit, debitFx } = sums.get(account)!
+    if (debit > 0) {
+      out.push({ account_number: account, debit_amount: debit, credit_amount: 0, line_description: description, ...dayLineFxMeta(debitFx) })
+    }
   }
   for (const account of accounts) {
-    const { credit } = sums.get(account)!
-    if (credit > 0) out.push({ account_number: account, debit_amount: 0, credit_amount: credit, line_description: description })
+    const { credit, creditFx } = sums.get(account)!
+    if (credit > 0) {
+      out.push({ account_number: account, debit_amount: 0, credit_amount: credit, line_description: description, ...dayLineFxMeta(creditFx) })
+    }
   }
   return out
+}
+
+/** The foreign amount behind one summed day line; 'none' once a contributor states none or another currency. */
+type DayLineFx = { currency: string; amount: number } | 'none'
+
+function addDayLineFx(acc: DayLineFx | undefined, line: CreateJournalEntryLineInput): DayLineFx {
+  if (acc === 'none') return 'none'
+  const amount = Number(line.amount_in_currency)
+  if (isLedgerCurrency(line.currency) || line.amount_in_currency == null || !Number.isFinite(amount)) return 'none'
+  const currency = line.currency!
+  if (acc === undefined) return { currency, amount: roundOre(Math.abs(amount)) }
+  if (acc.currency !== currency) return 'none'
+  return { currency, amount: roundOre(acc.amount + Math.abs(amount)) }
+}
+
+function dayLineFxMeta(fx: DayLineFx | undefined): Partial<CreateJournalEntryLineInput> {
+  if (fx === undefined || fx === 'none') return {}
+  return { currency: fx.currency, amount_in_currency: fx.amount }
 }
 
 /**

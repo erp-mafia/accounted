@@ -14,7 +14,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import { createLogger } from '@/lib/logger'
 import { detectBookingDuplicate } from '@/lib/transactions/booking-duplicate-detection'
-import { bankNetMismatch, bulkBookTransactions, type BulkBookInput } from '../bulk-book'
+import { bankNetMismatch, bulkBookTransactions, foreignBankNetRefusal, type BulkBookInput } from '../bulk-book'
 
 const covered = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/bookkeeping/ledger-coverage', () => ({ ledgerCoverage: covered }))
@@ -123,6 +123,50 @@ describe('bankNetMismatch: the RPC bank net', () => {
       { account_number: '6570', debit_amount: '12.34', credit_amount: '0' },
     ]
     expect(bankNetMismatch([{ ledger: '1930', amount: -12.34 }], lines)).toBeNull()
+  })
+})
+
+describe('foreignBankNetRefusal: a link of rows in another currency', () => {
+  const usdLine = (account: string, debit: number, credit: number, usd: number) => ({
+    account_number: account,
+    debit_amount: debit,
+    credit_amount: credit,
+    currency: 'USD',
+    amount_in_currency: usd,
+  })
+  const day = [usdLine('1932', 73.5, 0, 7), usdLine('3105', 0, 73.5, 7)]
+
+  it('passes rows that sum to the line in USD', () => {
+    expect(
+      foreignBankNetRefusal(
+        [
+          { id: 'a', ledger: '1932', amount: 4.25 },
+          { id: 'b', ledger: '1932', amount: 2.75 },
+        ],
+        day,
+        'USD',
+      ),
+    ).toBeNull()
+  })
+
+  it('refuses a row with more decimals than its link slice holds, as the RPC does, though the sum matches', () => {
+    // allocated_amount is numeric(15,2): 1.234, 2.344 and 3.422 would be
+    // stored as 1.23, 2.34 and 3.42, 6.99 against the line's 7.
+    const refusal = foreignBankNetRefusal(
+      [
+        { id: 'a', ledger: '1932', amount: 1.234 },
+        { id: 'b', ledger: '1932', amount: 2.344 },
+        { id: 'c', ledger: '1932', amount: 3.422 },
+      ],
+      day,
+      'USD',
+    )
+    expect(refusal).toMatchObject({
+      ok: false,
+      code: 'BULK_BOOK_TX_AMOUNT_DECIMALS',
+      details: { tx_id: 'a', amount: 1.234, currency: 'USD', link_existing: true },
+    })
+    expect(messageOf(refusal)).toContain('fler än två decimaler')
   })
 })
 

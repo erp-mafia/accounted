@@ -785,18 +785,19 @@ export const transactionsBulkBook = defineOperation({
   risk: 'high',
   reversible: false,
   docs: {
-    summary: 'Book several SEK bank transactions as one samlingsverifikat, or link them to one posted verifikat.',
+    summary: 'Book several SEK bank transactions as one samlingsverifikat, or link them (in SEK or one other currency) to one posted verifikat.',
     description:
-      'Puts up to 200 transactions on ONE verifikat (samlingsverifikation, BFL 5 kap 6 §), in exactly one of three ways: existing_journal_entry_id links them to an already-posted voucher whose bank net equals their sum (nothing new is posted; the rows may be of several dates, e.g. a month of Stripe fee rows settled by the verifikat of Stripe\'s monthly fee invoice); template_id + mode + entry_description expands a booking template per row (one_line_per_tx) or on the sum (sum_per_account); manual_lines + entry_description posts caller-built balanced lines. A new verifikat needs rows of one date. SEK only. The dry run answers the lines and the signed sum (tx_sum). Idempotent. Dry-runnable.',
+      'Puts up to 200 transactions on ONE verifikat (samlingsverifikation, BFL 5 kap 6 §), in exactly one of three ways: existing_journal_entry_id links them to an already-posted voucher whose bank net equals their sum (nothing new is posted; the rows may be of several dates, e.g. a month of Stripe fee rows settled by the verifikat of Stripe\'s monthly fee invoice); template_id + mode + entry_description expands a booking template per row (one_line_per_tx) or on the sum (sum_per_account); manual_lines + entry_description posts caller-built balanced lines. A new verifikat needs rows of one date and SEK. A link may carry rows of one other currency (a Stripe balance in USD): they are measured against the verifikat\'s lines on their account in that currency (amount_in_currency), so every such line must state it. The dry run answers the lines and the signed sum (tx_sum, in the rows\' currency). Idempotent. Dry-runnable.',
     useWhen:
       'Many small same-day rows of one kind (Swish sales, card fees, a daily settlement) should be one verifikat, or one posted verifikat settles rows of several days (a samlingsfaktura of at most a month, such as Stripe\'s monthly fee invoice).',
     doNotUseFor:
-      'A new verifikat over rows of several dates (a monthly samlingsverifikat is not legal: one per date), foreign-currency rows (book them one by one), or one row against invoices (POST /transactions/{id}/match-batch).',
+      'A new verifikat over rows of several dates (a monthly samlingsverifikat is not legal: one per date), a new verifikat over foreign-currency rows (book them one by one), or one row against invoices (POST /transactions/{id}/match-batch).',
     pitfalls: [
-      'All rows must share one direction and currency SEK, and one date unless they are linked to an existing verifikat: BULK_BOOK_DATE_MISMATCH / BULK_BOOK_DIRECTION_MISMATCH / BULK_BOOK_MIXED_CURRENCY / BULK_BOOK_FOREIGN_CURRENCY otherwise.',
+      'All rows must share one direction and one currency, and one date unless they are linked to an existing verifikat: BULK_BOOK_DATE_MISMATCH / BULK_BOOK_DIRECTION_MISMATCH / BULK_BOOK_MIXED_CURRENCY otherwise. A new verifikat takes SEK rows only (BULK_BOOK_FOREIGN_CURRENCY).',
+      'Rows in another currency link only to a verifikat whose lines on their account state the amount in that currency, and the amounts must equal the rows\' sum in it: BULK_BOOK_VOUCHER_NO_FOREIGN_AMOUNT / BULK_BOOK_AMOUNT_MISMATCH otherwise.',
       'A row that looks already booked returns 409 TRANSACTION_BOOK_POSSIBLE_DUPLICATE naming it; resend with force=true only after reviewing the candidate (each dismissal is logged in behandlingshistorik).',
       'manual_lines accounts must be active in the company\'s chart (BULK_BOOK_INVALID_ACCOUNT) and balance; amounts are kronor, account numbers strings.',
-      'The lines on 1900-1999 must net to the rows\' sum (BULK_BOOK_AMOUNT_MISMATCH), so a transfer between two own cash accounts is refused: categorize the row with account_override set to the other cash account, then link the other row with POST /transactions/{id}/link-journal-entry.',
+      'For SEK rows the lines on 1900-1999 must net to the rows\' sum (BULK_BOOK_AMOUNT_MISMATCH), so a transfer between two own cash accounts is refused: categorize the row with account_override set to the other cash account, then link the other row with POST /transactions/{id}/link-journal-entry. Rows in another currency are measured on their own settlement account only, in that currency.',
       'default_dimensions tag the business lines only: the bank side and the moms lines stay untagged. A line\'s own dimensions are kept as given.',
       'A posted samlingsverifikat is permanent: undo with storno (POST /journal-entries/{id}/reverse).',
     ],
@@ -828,13 +829,15 @@ export const transactionsBulkBook = defineOperation({
     voucher_series: z.string().nullable(),
     voucher_number: z.number().nullable(),
     linked_tx_count: z.number(),
-    tx_sum: z.number().describe('Signed SEK sum of the booked rows.'),
+    tx_sum: z.number().describe("Signed sum of the booked rows, in their currency (SEK unless a link of rows in another currency)."),
     docs_linked: z.number(),
   }),
   errorCodes: [
     'BULK_BOOK_TXS_NOT_FOUND',
     'BULK_BOOK_MIXED_CURRENCY',
     'BULK_BOOK_FOREIGN_CURRENCY',
+    'BULK_BOOK_VOUCHER_NO_FOREIGN_AMOUNT',
+    'BULK_BOOK_TX_AMOUNT_DECIMALS',
     'TRANSACTION_BOOK_POSSIBLE_DUPLICATE',
     'BULK_BOOK_INVALID_ACCOUNT',
     'BULK_BOOK_TEMPLATE_NOT_FOUND',
@@ -862,7 +865,7 @@ export const transactionsBulkBook = defineOperation({
     visibility: 'default',
     keywords: ['bokför', 'kontera', 'massbokföring', 'banktransaktioner'],
     description:
-      'Stage N SEK bank txs of one direction: 1 samlingsverifikat of one date (BFL 5 kap 6§) via template or manual_lines, or a link (any dates) to a posted verifikat. Dimensions: code or name.',
+      'Stage N bank txs of one direction: 1 SEK samlingsverifikat of one date (BFL 5 kap 6§) via template or manual_lines, or a link (any dates, one currency) to a posted verifikat. Dimensions: code or name.',
     stage: {
       pendingType: 'bulk_book_transactions',
       // The queue title is what a reviewer approves from (often on a phone):
@@ -1048,6 +1051,8 @@ export const transactionsBulkBook = defineOperation({
               bank_accounts?: string[]
               transfer_accounts?: string[]
               link_existing?: boolean
+              /** A link of rows in another currency: both amounts are in it. */
+              currency?: string
             }
             if (!d.bank_accounts) return undefined
             if (d.transfer_accounts) {
@@ -1061,9 +1066,10 @@ export const transactionsBulkBook = defineOperation({
                     : `Book the row with gnubok_categorize_transaction (account_override "${d.transfer_accounts[0]}"), then link the row on ${other} to that verifikat with gnubok_link_transaction_to_journal_entry.`),
               )
             }
+            const unit = d.currency ? ` ${d.currency}` : ''
             return codedRefusal(
               failure.code,
-              `The lines must move the rows' own bank account ${d.account ?? d.bank_accounts.join(', ')} by ${d.account_tx_sum ?? d.tx_sum} (debit in, credit out); they move it by ${d.account_net ?? d.lines_bank_net}.`,
+              `The lines must move the rows' own bank account ${d.account ?? d.bank_accounts.join(', ')} by ${d.account_tx_sum ?? d.tx_sum}${unit} (debit in, credit out); they move it by ${d.account_net ?? d.lines_bank_net}${unit}.`,
             )
           }
           case 'BULK_BOOK_INVALID_ACCOUNT': {

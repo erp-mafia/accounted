@@ -150,6 +150,80 @@ describe('sumDayLines', () => {
     const credit = lines.reduce((s, l) => s + l.credit_amount, 0)
     expect(Math.round(debit * 100)).toBe(Math.round(credit * 100))
     expect(lines.every((l) => l.line_description === 'Dag')).toBe(true)
+    // A store in kronor: no line states a foreign amount, as before.
+    expect(lines.some((l) => 'currency' in l || 'amount_in_currency' in l || 'exchange_rate' in l)).toBe(false)
+  })
+
+  it('keeps the order currency on a summed line when every order line behind it states one, and no rate', () => {
+    // Two USD orders and a refund, as buildOrderBooking writes them, on the
+    // day's rate; the bank rows in USD are measured against the 1932 line.
+    const usd = (amount: number) => ({ currency: 'USD', amount_in_currency: amount, exchange_rate: 10.5 })
+    const lines = sumDayLines(
+      [
+        [
+          { account_number: '1932', debit_amount: 1050, credit_amount: 0, ...usd(100) },
+          { account_number: '3105', debit_amount: 0, credit_amount: 1050, ...usd(100) },
+        ],
+        [
+          { account_number: '1932', debit_amount: 262.5, credit_amount: 0, ...usd(25) },
+          { account_number: '3105', debit_amount: 0, credit_amount: 262.5, ...usd(25) },
+        ],
+        [
+          { account_number: '3105', debit_amount: 105, credit_amount: 0, ...usd(10) },
+          { account_number: '1932', debit_amount: 0, credit_amount: 105, ...usd(10) },
+        ],
+      ],
+      'Dag',
+    )
+    expect(lines).toEqual([
+      { account_number: '1932', debit_amount: 1312.5, credit_amount: 0, line_description: 'Dag', currency: 'USD', amount_in_currency: 125 },
+      { account_number: '3105', debit_amount: 105, credit_amount: 0, line_description: 'Dag', currency: 'USD', amount_in_currency: 10 },
+      { account_number: '1932', debit_amount: 0, credit_amount: 105, line_description: 'Dag', currency: 'USD', amount_in_currency: 10 },
+      { account_number: '3105', debit_amount: 0, credit_amount: 1312.5, line_description: 'Dag', currency: 'USD', amount_in_currency: 125 },
+    ])
+  })
+
+  it('states no foreign amount on a line with a contributor in kronor, in another currency or without one', () => {
+    const lines = sumDayLines(
+      [
+        [
+          { account_number: '1932', debit_amount: 1050, credit_amount: 0, currency: 'USD', amount_in_currency: 100, exchange_rate: 10.5 },
+          { account_number: '3105', debit_amount: 0, credit_amount: 1049.99, currency: 'USD', amount_in_currency: 100, exchange_rate: 10.5 },
+          // The öresavrundning carries no foreign amount.
+          { account_number: '3740', debit_amount: 0, credit_amount: 0.01 },
+        ],
+        [
+          { account_number: '1932', debit_amount: 110, credit_amount: 0, currency: 'EUR', amount_in_currency: 10, exchange_rate: 11 },
+          { account_number: '3105', debit_amount: 0, credit_amount: 110, currency: 'EUR', amount_in_currency: 10, exchange_rate: 11 },
+        ],
+        [
+          { account_number: '3740', debit_amount: 0, credit_amount: 0.02, currency: 'USD', amount_in_currency: 0 },
+        ],
+      ],
+      'Dag',
+    )
+    expect(lines.map((l) => [l.account_number, l.debit_amount, l.credit_amount, l.currency, l.amount_in_currency])).toEqual([
+      ['1932', 1160, 0, undefined, undefined],
+      ['3105', 0, 1159.99, undefined, undefined],
+      ['3740', 0, 0.03, undefined, undefined],
+    ])
+  })
+
+  it('sums the foreign amount of orders on different rates', () => {
+    const lines = sumDayLines(
+      [
+        [
+          { account_number: '1932', debit_amount: 1050, credit_amount: 0, currency: 'USD', amount_in_currency: 100, exchange_rate: 10.5 },
+          { account_number: '3105', debit_amount: 0, credit_amount: 1050, currency: 'USD', amount_in_currency: 100, exchange_rate: 10.5 },
+        ],
+        [
+          { account_number: '1932', debit_amount: 530, credit_amount: 0, currency: 'USD', amount_in_currency: 50.01, exchange_rate: 10.6 },
+          { account_number: '3105', debit_amount: 0, credit_amount: 530, currency: 'USD', amount_in_currency: 50.01, exchange_rate: 10.6 },
+        ],
+      ],
+      'Dag',
+    )
+    expect(lines[0]).toEqual({ account_number: '1932', debit_amount: 1580, credit_amount: 0, line_description: 'Dag', currency: 'USD', amount_in_currency: 150.01 })
   })
 })
 

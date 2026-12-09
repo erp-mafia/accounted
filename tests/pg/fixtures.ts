@@ -251,6 +251,8 @@ export interface PostedJournalEntryLine {
   debitAmount: number
   creditAmount: number
   currency?: string
+  /** The line's amount in `currency`; NULL when unset, as on a kronor line. */
+  amountInCurrency?: number | null
   lineDescription?: string | null
   sortOrder?: number
   dimensions?: Record<string, string>
@@ -316,8 +318,8 @@ export async function insertPostedJournalEntry(params: {
       await client.query(
         `INSERT INTO public.journal_entry_lines
            (journal_entry_id, account_number, debit_amount, credit_amount,
-            currency, line_description, sort_order, dimensions)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)`,
+            currency, line_description, sort_order, dimensions, amount_in_currency)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9)`,
         [
           id,
           line.accountNumber,
@@ -327,6 +329,7 @@ export async function insertPostedJournalEntry(params: {
           line.lineDescription ?? null,
           line.sortOrder ?? index,
           JSON.stringify(line.dimensions ?? {}),
+          line.amountInCurrency ?? null,
         ],
       )
     }

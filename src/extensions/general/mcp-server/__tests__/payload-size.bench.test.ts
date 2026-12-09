@@ -1077,6 +1077,9 @@ describe('tools/list payload size guard', () => {
     // 2026-12-07: the money-destination mark on five listed tools, paid for
     // on three of them (see the full catalog case). Measured 63 124 (main
     // 63 140). Ceiling unchanged.
+    // 2026-12-08: a link of bank rows in one other currency on
+    // gnubok_bulk_book_transactions, paid for in its own description.
+    // Measured 63 134. Ceiling unchanged.
     expect(simple).toBeLessThan(SIMPLE_CATALOG_CEILING)
   })
 
