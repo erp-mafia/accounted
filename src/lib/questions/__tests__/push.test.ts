@@ -125,6 +125,25 @@ describe('pushFiledQuestion', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
+  it('sends one question to at most 100 phones, one request to Expo', async () => {
+    const people = Array.from({ length: 15 }, (_, i) => `a1000000-0000-4000-8000-${String(i).padStart(12, '0')}`)
+    const tokens = people.flatMap((userId, i) => Array.from({ length: 10 }, (_, j) => ({ user_id: userId, token: `ExponentPushToken[p${i}d${j}]`, api_key_id: null })))
+    const mock = createTableMockSupabase({
+      company_questions: { data: { id: QUESTION, actor_type: 'mcp_oauth', created_by_user_id: OWNER } },
+      company_members: { data: people.map((userId) => ({ user_id: userId, role: 'member', source: 'direct' })) },
+      device_push_tokens: { data: tokens },
+      api_keys: { data: [] },
+      user_preferences: { data: [] },
+    })
+    const fetchMock = expoAnswering(Array.from({ length: 100 }, () => ({ status: 'ok' })))
+
+    const result = await pushFiledQuestion(payload(), { service: mock.supabase as never, env: ON, fetch: fetchMock })
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toHaveLength(100)
+    expect(result.sent).toBe(100)
+  })
+
   it('never throws when a read fails', async () => {
     const mock = createTableMockSupabase({ company_questions: { error: { message: 'boom', code: 'XX000' } } })
     await expect(pushFiledQuestion(payload(), { service: mock.supabase as never, env: ON, fetch: vi.fn() })).resolves.toEqual({ sent: 0, failed: 0, dropped: 0 })

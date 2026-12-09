@@ -53,8 +53,12 @@ function key(extra: Record<string, unknown> = {}) {
   })
 }
 
+/** The upsert and the delete answer `devices`; the read of the person's older tokens finds none. */
 function client(devices: TableMockResult) {
-  const mock = createTableMockSupabase({ device_push_tokens: devices })
+  const mock = createTableMockSupabase({
+    device_push_tokens: (calls) =>
+      calls.some((c) => c.method === 'upsert' || c.method === 'delete') ? devices : { data: [] },
+  })
   mockServiceClient.mockReturnValue(mock.supabase)
   return mock
 }

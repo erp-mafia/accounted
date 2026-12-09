@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { createTableMockSupabase } from '@/tests/helpers'
-import { dropDeviceTokens, isExpoPushToken, liveDeviceTokens, registerPushDevice, removePushDevice } from '../push-devices'
+import { createTableMockSupabase, type TableMockResolver } from '@/tests/helpers'
+import {
+  dropDeviceTokens,
+  isExpoPushToken,
+  liveDeviceTokens,
+  MAX_DEVICES_PER_PERSON,
+  registerPushDevice,
+  removePushDevice,
+} from '../push-devices'
 
 const USER = 'a0000000-0000-4000-8000-000000000001'
 const OTHER = 'a0000000-0000-4000-8000-000000000002'
@@ -18,10 +25,20 @@ describe('isExpoPushToken', () => {
   })
 })
 
+/** The upsert answers the device; the read of the person's older tokens answers `stale`; the delete nothing. */
+function devicesTable(device: unknown, stale: Array<{ id: string }> = []): TableMockResolver {
+  return (calls) => {
+    const methods = calls.map((c) => c.method)
+    if (methods.includes('upsert')) return { data: device }
+    if (methods.includes('delete')) return { data: null }
+    return { data: stale }
+  }
+}
+
 describe('registerPushDevice', () => {
   it('upserts on the token, so a repeat refreshes it and another person\'s token moves', async () => {
     const device = { token: TOKEN, platform: 'ios', app_version: '1.0.0', created_at: '2026-12-09T08:00:00Z', updated_at: '2026-12-09T08:00:00Z' }
-    const mock = createTableMockSupabase({ device_push_tokens: { data: device } })
+    const mock = createTableMockSupabase({ device_push_tokens: devicesTable(device) })
 
     const registered = await registerPushDevice(mock.supabase as never, { userId: USER, token: TOKEN, platform: 'ios', appVersion: '1.0.0', apiKeyId: KEY })
 
@@ -30,6 +47,18 @@ describe('registerPushDevice', () => {
       { user_id: USER, token: TOKEN, platform: 'ios', app_version: '1.0.0', api_key_id: KEY },
       { onConflict: 'token' },
     ])
+    expect(mock.findCall('device_push_tokens', 'delete')).toBeUndefined()
+  })
+
+  it('keeps the person\'s newest phones only, removing those refreshed longest ago', async () => {
+    const mock = createTableMockSupabase({ device_push_tokens: devicesTable({ token: TOKEN }, [{ id: 'old-1' }, { id: 'old-2' }]) })
+
+    await registerPushDevice(mock.supabase as never, { userId: USER, token: TOKEN, platform: 'android' })
+
+    expect(mock.findCall('device_push_tokens', 'range')).toEqual([MAX_DEVICES_PER_PERSON, MAX_DEVICES_PER_PERSON + 99])
+    expect(mock.findCalls('device_push_tokens', 'order').map((args) => args[0])).toEqual(['updated_at', 'id'])
+    expect(mock.findCalls('device_push_tokens', 'in')).toContainEqual(['id', ['old-1', 'old-2']])
+    expect(mock.findCalls('device_push_tokens', 'eq')).toContainEqual(['user_id', USER])
   })
 
   it('throws when the write fails', async () => {
@@ -72,6 +101,15 @@ describe('liveDeviceTokens', () => {
     expect(mock.findCall('device_push_tokens', 'in')).toEqual(['user_id', [USER, OTHER]])
     expect(mock.findCall('api_keys', 'in')).toEqual(['id', [KEY, REVOKED_KEY]])
     expect(mock.findCall('api_keys', 'is')).toEqual(['revoked_at', null])
+    expect(mock.findCall('device_push_tokens', 'order')).toEqual(['updated_at', { ascending: false }])
+  })
+
+  it('hands on at most MAX_DEVICES_PER_PERSON tokens of one person, the ones refreshed last', async () => {
+    const many = Array.from({ length: MAX_DEVICES_PER_PERSON + 5 }, (_, i) => ({ user_id: USER, token: `ExponentPushToken[t${i}]`, api_key_id: null }))
+    const mock = createTableMockSupabase({ device_push_tokens: { data: many }, api_keys: { data: [] } })
+    const tokens = await liveDeviceTokens(mock.supabase as never, [USER])
+    expect(tokens).toHaveLength(MAX_DEVICES_PER_PERSON)
+    expect(tokens[0]).toEqual({ userId: USER, token: 'ExponentPushToken[t0]' })
   })
 })
 

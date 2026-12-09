@@ -63,6 +63,13 @@ export interface PushFiledQuestionResult {
 
 const NOTHING: PushFiledQuestionResult = { sent: 0, failed: 0, dropped: 0 }
 
+/**
+ * Notifications one question sends at most: one request to the push service,
+ * so the request that filed the question waits for at most one call. The
+ * phones refreshed last of the people who answer come first.
+ */
+const MAX_MESSAGES_PER_QUESTION = 100
+
 /** The people a question goes to: the company's own members who keep the books, without the person who asked. */
 async function recipientsOf(service: SupabaseClient, companyId: string, askerId: string | null): Promise<string[]> {
   const { data, error } = await service.from('company_members').select('user_id, role, source').eq('company_id', companyId)
@@ -105,8 +112,10 @@ export async function pushFiledQuestion(
 
     const recipients = await recipientsOf(service, payload.companyId, askerId)
     if (recipients.length === 0) return NOTHING
-    const devices = await liveDeviceTokens(service, recipients)
-    if (devices.length === 0) return NOTHING
+    const live = await liveDeviceTokens(service, recipients)
+    if (live.length === 0) return NOTHING
+    const devices = live.slice(0, MAX_MESSAGES_PER_QUESTION)
+    if (live.length > devices.length) log.warn('question notifications capped', { ...context, devices: live.length, sent_to: devices.length })
     const locales = await localesOf(service, [...new Set(devices.map((device) => device.userId))])
 
     const text = TEXTS[byByra ? 'byra' : 'books']

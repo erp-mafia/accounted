@@ -27,6 +27,13 @@ export const PUSH_TOKEN_MAX = 200
 /** Characters in an app version, as the table holds it. */
 export const APP_VERSION_MAX = 40
 
+/**
+ * Phones a person keeps registered: registering one more drops the one
+ * refreshed longest ago, and a notification reaches at most this many, so
+ * what one question sends is bounded whatever a key registers.
+ */
+export const MAX_DEVICES_PER_PERSON = 10
+
 /** An Expo push token: ExponentPushToken[...] (or the newer ExpoPushToken[...]). */
 const EXPO_PUSH_TOKEN = /^Expo(?:nent)?PushToken\[[A-Za-z0-9_-]{1,180}\]$/
 
@@ -53,7 +60,11 @@ export interface RegisterPushDeviceInput {
 
 const DEVICE_COLUMNS = 'token, platform, app_version, created_at, updated_at'
 
-/** Registers the token for the person, or refreshes it; a token registered by someone else moves to them. */
+/**
+ * Registers the token for the person, or refreshes it; a token registered by
+ * someone else moves to them. Past MAX_DEVICES_PER_PERSON the person's tokens
+ * refreshed longest ago are removed.
+ */
 export async function registerPushDevice(service: SupabaseClient, input: RegisterPushDeviceInput): Promise<PushDevice> {
   const { data, error } = await service
     .from('device_push_tokens')
@@ -70,7 +81,24 @@ export async function registerPushDevice(service: SupabaseClient, input: Registe
     .select(DEVICE_COLUMNS)
     .single()
   if (error) throw dbError(error)
+  await pruneDevices(service, input.userId)
   return data as PushDevice
+}
+
+/** Removes the person's tokens beyond the newest MAX_DEVICES_PER_PERSON. */
+async function pruneDevices(service: SupabaseClient, userId: string): Promise<void> {
+  const { data, error } = await service
+    .from('device_push_tokens')
+    .select('id')
+    .eq('user_id', userId)
+    .order('updated_at', { ascending: false })
+    .order('id', { ascending: false })
+    .range(MAX_DEVICES_PER_PERSON, MAX_DEVICES_PER_PERSON + ID_READ_CHUNK - 1)
+  if (error) throw dbError(error)
+  const stale = ((data ?? []) as Array<{ id: string }>).map((row) => row.id)
+  if (stale.length === 0) return
+  const { error: deleteError } = await service.from('device_push_tokens').delete().eq('user_id', userId).in('id', stale)
+  if (deleteError) throw dbError(deleteError)
 }
 
 /** Removes the person's token. Answers whether there was one: another person's token is never touched. */
@@ -92,15 +120,26 @@ export interface DeviceToken {
 
 /**
  * The tokens of these people that a notification may go to: every token
- * registered without a key, and those whose key is not revoked. Throws when
- * a read fails.
+ * registered without a key, and those whose key is not revoked, at most
+ * MAX_DEVICES_PER_PERSON per person (the ones refreshed last). Throws when a
+ * read fails.
  */
 export async function liveDeviceTokens(service: SupabaseClient, userIds: readonly string[]): Promise<DeviceToken[]> {
   const rows: Array<{ user_id: string; token: string; api_key_id: string | null }> = []
   for (const slice of chunk([...new Set(userIds)], ID_READ_CHUNK)) {
-    const { data, error } = await service.from('device_push_tokens').select('user_id, token, api_key_id').in('user_id', slice)
+    const { data, error } = await service
+      .from('device_push_tokens')
+      .select('user_id, token, api_key_id')
+      .in('user_id', slice)
+      .order('updated_at', { ascending: false })
     if (error) throw dbError(error)
-    rows.push(...((data ?? []) as typeof rows))
+    const perPerson = new Map<string, number>()
+    for (const row of (data ?? []) as typeof rows) {
+      const seen = perPerson.get(row.user_id) ?? 0
+      if (seen >= MAX_DEVICES_PER_PERSON) continue
+      perPerson.set(row.user_id, seen + 1)
+      rows.push(row)
+    }
   }
   const keyIds = [...new Set(rows.flatMap((row) => (row.api_key_id ? [row.api_key_id] : [])))]
   const liveKeys = new Set<string>()
