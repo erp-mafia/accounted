@@ -159,12 +159,12 @@ export async function resolveVoucherLinkedEntryIds(
  *                         is no underlag to link; the stamp is all that is
  *                         missing), or the document is the underlag of the
  *                         supplier invoice payment the verifikat books: it
- *                         sits on the paid invoice's registration verifikat
- *                         and backs the payment by hänvisning
- *                         (paymentUnderlagByEntry, the rule every
+ *                         stays on the paid invoice's own verifikat (usually
+ *                         its registration) and backs the payment by
+ *                         hänvisning (paymentUnderlagByEntry, the rule every
  *                         missing-underlag surface counts by). Then
- *                         document_journal_entry_id names that registration
- *                         verifikat, and nothing is to be moved
+ *                         document_journal_entry_id names that verifikat, and
+ *                         nothing is to be moved
  *  'unlinked'           : the document references no verifikat yet
  *                         (transient: a re-run of the propagation links it)
  *  'unlinked_locked'    : unlinked, and the verifikat sits in a closed or
@@ -256,11 +256,11 @@ export async function resolveUnderlagAnchoring(
  * Re-read as anchored the items whose document, though on another verifikat,
  * is the underlag of the supplier invoice payment their transaction's
  * verifikat books. A payment has no receipt of its own: its underlag is the
- * invoice (BFL 5 kap 7 §), whose file sits on the registration verifikat, so
- * the payment verifikat rightly holds no copy. Whether the document backs the
- * payment is the one rule the missing-underlag surfaces count by
- * (paymentUnderlagByEntry); a document on any other verifikat stays a
- * conflict for a person.
+ * invoice (BFL 5 kap 7 §), whose file usually sits on the registration
+ * verifikat, so the payment verifikat rightly holds no copy. Whether the
+ * document backs the payment is the one rule the missing-underlag surfaces
+ * count by (paymentUnderlagByEntry); any other document on another verifikat
+ * stays a conflict for a person.
  */
 async function anchorPaymentUnderlag(
   supabase: SupabaseClient,

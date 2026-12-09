@@ -18,8 +18,8 @@
  *    outside ad-hoc log greps, and the inbox keeps the item in "Att göra"
  *    (underlag_status enrichment) until someone decides. Not when the
  *    document is the underlag of the supplier invoice payment the verifikat
- *    books (on the paid invoice's registration verifikat): that reads
- *    anchored, as the missing-underlag surfaces count it.
+ *    books (on the paid invoice's own verifikat, usually its registration):
+ *    that reads anchored, as the missing-underlag surfaces count it.
  *
  * The scan reads every matched, unconsumed item (cheap: four columns per
  * row) and bounds the WORK instead: at most `maxItems` unlinked items are
@@ -89,7 +89,7 @@ export interface ReconcileStrandedInboxUnderlagSummary {
   /**
    * Items whose underlag already referenced the verifikat (only the stamp was
    * missing), or backs the supplier invoice payment it books (its document on
-   * the paid invoice's registration verifikat).
+   * the paid invoice's own verifikat, usually its registration).
    */
   alreadyAnchored: number
   /**
@@ -289,7 +289,8 @@ function needsLink(before: UnderlagAnchoringResult | undefined): boolean {
  * Anchored on the transaction's own verifikat, or with no document to carry:
  * the propagation may still have a pin to anchor and a stamp to write. An
  * item anchored as a payment's underlag has its document on another
- * verifikat (the paid invoice's registration) and nothing to propagate.
+ * verifikat (the paid invoice's own, usually its registration) and nothing to
+ * propagate.
  */
 function anchoredOnEntry(before: UnderlagAnchoringResult | undefined, journalEntryId: string | undefined): boolean {
   if (before?.status !== 'anchored') return false
@@ -353,9 +354,9 @@ async function reconcileCompany(
   // this leg is self-limiting. Transactions whose items are all locked or
   // anchored elsewhere are still skipped: the link would fail identically,
   // and the conflict is a human decision. So is an item anchored as a
-  // payment's underlag: its document stays on the paid invoice's
-  // registration verifikat, which the propagation never moves it off, so it
-  // would only log that refusal every run.
+  // payment's underlag: its document stays on the paid invoice's own
+  // verifikat (usually its registration), which the propagation never moves
+  // it off, so it would only log that refusal every run.
   const txIdsToComplete = new Set<string>()
   for (const item of stranded) {
     const journalEntryId = bookedByTx.get(item.matched_transaction_id)

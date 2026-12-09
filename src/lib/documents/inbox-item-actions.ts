@@ -136,7 +136,10 @@ export type InboxBookedStateRow = Pick<
 export interface InboxBookedState {
   /** The verifikat that books the item's matched transaction, when it is booked. */
   journalEntryId: string | null
-  /** Whether THIS item's document reached that verifikat; null when nothing to judge. */
+  /**
+   * Whether THIS item's document reached that verifikat, directly or as the
+   * underlag of the supplier invoice it pays; null when nothing to judge.
+   */
   underlag: UnderlagStatus | null
 }
 
