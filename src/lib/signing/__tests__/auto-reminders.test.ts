@@ -106,7 +106,7 @@ describe('sendDueSigningReminders', () => {
   it('mails each due signer once and skips the rest: no address, reminded within two days', async () => {
     expect(await run()).toEqual({ requests: 1, reminded: 1, notMailed: 0, failed: 0 })
     expect(reminder.sendSignerReminder).toHaveBeenCalledTimes(1)
-    expect(reminder.sendSignerReminder.mock.calls[0]![1]).toMatchObject({ request, signer: { id: SIGNER }, now: NOW })
+    expect(reminder.sendSignerReminder.mock.calls[0]![1]).toMatchObject({ request, signer: { id: SIGNER }, now: NOW, mode: 'automatic' })
   })
 
   it('reads only open requests whose links run out within three days, not the board\'s årsredovisning', async () => {
@@ -116,6 +116,10 @@ describe('sendDueSigningReminders', () => {
     expect(db.findCall('signing_requests', 'gt')).toEqual(['expires_at', iso(NOW)])
     expect(db.findCall('signing_requests', 'lte')).toEqual(['expires_at', iso(NOW + 3 * DAY)])
     expect(db.findCalls('signing_request_signers', 'eq')).toContainEqual(['status', 'pending'])
+    // Only signers who can be mailed, and every page of both reads (PostgREST caps a read at 1 000 rows).
+    expect(db.findCall('signing_request_signers', 'not')).toEqual(['email', 'is', null])
+    expect(db.findCall('signing_requests', 'range')).toEqual([0, 999])
+    expect(db.findCall('signing_request_signers', 'range')).toEqual([0, 999])
   })
 
   it('leaves companies where signing is switched off, and archived ones', async () => {

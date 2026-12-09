@@ -191,13 +191,33 @@ describe('resolveSignerByToken', () => {
     expect(await resolveSignerByToken(db.supabase as never, token)).toEqual({ ok: true, request, signer })
   })
 
-  it('opens the signer from a link a reminder replaced: its hash is among their earlier links', async () => {
-    db.setTable('signing_request_signers', (calls) => (calls.some((c) => c.method === 'eq' && c.args[0] === 'token_hash') ? { data: null } : { data: signer }))
-    db.setTable('signing_signer_private', { data: { signer_id: SIGNER } })
-    expect(await resolveSignerByToken(db.supabase as never, token)).toEqual({ ok: true, request, signer })
-    expect(db.findCall('signing_signer_private', 'contains')).toEqual(['earlier_token_hashes', [hashSigningToken(token)]])
-    expect(db.findCalls('signing_request_signers', 'eq')).toContainEqual(['id', SIGNER])
-    expect(JSON.stringify(db.calls)).not.toContain(token)
+  describe('a link a reminder replaced', () => {
+    const byEarlierHash = (s: SigningSignerRow) => {
+      db.setTable('signing_request_signers', (calls) => (calls.some((c) => c.method === 'eq' && c.args[0] === 'token_hash') ? { data: null } : { data: s }))
+      db.setTable('signing_signer_private', { data: { signer_id: SIGNER } })
+    }
+    // resolveSignerByToken reads the request's state at the real clock.
+    const openNow = () => requestRow({ ...request, expires_at: iso(Date.now() + DAY) })
+
+    it('opens the signer while the request is open and they still have to sign: its hash is among their earlier links', async () => {
+      lookupRequest = openNow()
+      byEarlierHash(signer)
+      expect(await resolveSignerByToken(db.supabase as never, token)).toEqual({ ok: true, request: lookupRequest, signer })
+      expect(db.findCall('signing_signer_private', 'contains')).toEqual(['earlier_token_hashes', [hashSigningToken(token)]])
+      expect(db.findCalls('signing_request_signers', 'eq')).toContainEqual(['id', SIGNER])
+      expect(JSON.stringify(db.calls)).not.toContain(token)
+    })
+
+    it('stops at the end of the signing: a closed request, or a signer who signed or declined, opens on the newest link alone', async () => {
+      lookupRequest = requestRow({ ...request, status: 'completed', completed_at: iso(Date.now()), expires_at: iso(Date.now() + DAY) })
+      byEarlierHash(signer)
+      expect(await resolveSignerByToken(db.supabase as never, token)).toEqual({ ok: false, reason: 'not_found' })
+      lookupRequest = requestRow({ ...request, expires_at: iso(Date.now() - 1) })
+      expect(await resolveSignerByToken(db.supabase as never, token)).toEqual({ ok: false, reason: 'not_found' })
+      lookupRequest = openNow()
+      byEarlierHash(signerRow({ status: 'signed', signed_at: iso(Date.now()) }))
+      expect(await resolveSignerByToken(db.supabase as never, token)).toEqual({ ok: false, reason: 'not_found' })
+    })
   })
 
   it('answers not_found for a link that is neither a signer\'s current one nor an earlier one', async () => {
@@ -266,7 +286,7 @@ describe('describeForSigner', () => {
         expires_at: request.expires_at,
         signed_copy: false,
       },
-      signer: { position: 1, name: 'Anna Andersson', role_label: 'VD', status: 'pending', signed_at: null, bankid_name: null, locked: true, last_error_code: null, mailed: true },
+      signer: { position: 1, name: 'Anna Andersson', role_label: 'VD', status: 'pending', signed_at: null, bankid_name: null, locked: true, last_error_code: null, mailed: false },
       signers: [
         { position: 1, name: 'Anna Andersson', role_label: 'VD', status: 'pending', signed_at: null },
         { position: 2, name: 'Erik Eriksson', role_label: null, status: 'signed', signed_at: iso(NOW - HOUR) },
@@ -275,6 +295,14 @@ describe('describeForSigner', () => {
     expect(JSON.stringify(page)).not.toContain('anna@example.se')
     expect(db.findCall('signing_request_signers', 'select')).toEqual(['position, name, role_label, status, signed_at'])
     expect(db.findCalls('company_settings', 'eq')).toEqual([['company_id', request.company_id]])
+  })
+
+  it('says a mail with the link went out only when one did, not because the signer has an address', async () => {
+    const mailed = async (s: SigningSignerRow) => (await describeForSigner(scope({ signer: s }), NOW)).signer.mailed
+    expect(await mailed(signerRow({ link_sent_at: null, last_reminded_at: null }))).toBe(false)
+    expect(await mailed(signerRow({ link_sent_at: iso(NOW - DAY) }))).toBe(true)
+    expect(await mailed(signerRow({ last_reminded_at: iso(NOW - DAY) }))).toBe(true)
+    expect(await mailed(signerRow({ email: null, last_reminded_at: iso(NOW - DAY) }))).toBe(false)
   })
 
   it('names the brand as the platform and draws initials for a company without a logo', async () => {

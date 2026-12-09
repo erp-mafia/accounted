@@ -5,9 +5,10 @@
  * signature sends the signed copy instead (./seal.ts), so this never says
  * "klart".
  *
- * Not mailed: a signer who is the sender themselves (they know), and the
- * board's årsredovisning, which is followed in the app's own step. Best
- * effort throughout: a failure is logged and never reaches the signer.
+ * Not mailed: a signer who is the sender themselves (they know; picked as
+ * a member or with their own address typed), and the board's
+ * årsredovisning, which is followed in the app's own step. Best effort
+ * throughout: a failure is logged and never reaches the signer.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getBaseUrlForCompany } from '@/lib/email/brand-sender'
@@ -21,7 +22,7 @@ export async function notifySenderOfProgress(input: {
   service: SupabaseClient
   kind: 'signed' | 'declined'
   request: SigningRequestRow
-  signer: Pick<SigningSignerRow, 'id' | 'name' | 'user_id'>
+  signer: Pick<SigningSignerRow, 'id' | 'name' | 'user_id' | 'email'>
   reason?: string | null
   log: Logger
 }): Promise<void> {
@@ -37,6 +38,8 @@ export async function notifySenderOfProgress(input: {
     ])
     if (error) throw error
     if (!to) return
+    // The sender typed their own address instead of picking themselves: still themselves.
+    if (signer.email && signer.email.trim().toLowerCase() === to.toLowerCase()) return
     const rows = (data ?? []) as Array<{ id: string; name: string; role_label: string | null; status: SigningProgressSigner['status']; signed_at: string | null }>
     await sendSigningProgressMail({
       kind,

@@ -32,6 +32,8 @@ export const SIGNING_EARLIER_LINKS_MAX = 20
  */
 export const SIGNING_AUTO_REMIND_BEFORE_MS = 3 * 24 * 60 * 60 * 1000
 export const SIGNING_AUTO_REMIND_QUIET_MS = 2 * 24 * 60 * 60 * 1000
+/** The shortest request the automatic reminder reaches: two quiet days after sending, with time left before the end. */
+export const SIGNING_AUTO_REMIND_MIN_DAYS = 3
 
 export type SigningRequestStatus = 'open' | 'completed' | 'declined' | 'cancelled'
 /** What a reader sees: an open request past its expiry reads as expired. */

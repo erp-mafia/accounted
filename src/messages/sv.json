@@ -22796,7 +22796,7 @@
     "field_message_placeholder": "Står i mejlet och på signeringssidan",
     "field_days": "Öppen i antal dagar",
     "field_days_hint": "Till {date}. Högst {max} dagar.",
-    "outcome_all_mailed": "{count, plural, one {Undertecknaren får} other {Alla # undertecknare får}} ett mejl med en personlig länk och kan signera till {date}. Den som inte har signerat påminns automatiskt tre dagar innan.",
+    "outcome_all_mailed": "{count, plural, one {Undertecknaren får} other {Alla # undertecknare får}} ett mejl med en personlig länk och kan signera till {date}.",
     "outcome_some_links": "{mailed, plural, =0 {Ingen får ett mejl} one {En får ett mejl} other {# får ett mejl}}, och för de övriga får du en länk att skicka själv. Signeringen är öppen till {date}.",
     "create_failed": "Signeringen kunde inte skickas",
     "send": "Skicka för signering",
@@ -22847,7 +22847,8 @@
     "signer_opened_on": "Öppnade {date}",
     "signer_not_opened": "Har inte öppnat",
     "signer_reminded_on": "påmind {date}",
-    "fresh_link_hint_mailed": "Ny länk till {name}. Länken i det första mejlet fungerar också."
+    "fresh_link_hint_mailed": "Ny länk till {name}. Den förra länken fungerar också.",
+    "outcome_auto_reminder": "Den som inte har signerat påminns automatiskt tre dagar innan."
   },
   "annualReportSigning": {
     "panel_title": "Skriv under med BankID",

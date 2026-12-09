@@ -39,6 +39,7 @@ import {
   SIGNING_MAX_ANNUAL_REPORT_SIGNERS,
   SIGNING_MAX_SIGNERS,
   SIGNING_MAX_TTL_DAYS,
+  SIGNING_AUTO_REMIND_QUIET_MS,
   SIGNING_REMIND_INTERVAL_MS,
   SIGNING_SESSION_ACTIVE_MS,
   requestState,
@@ -699,29 +700,54 @@ async function keepEarlierLink(service: SupabaseClient, signer: Pick<SigningSign
   if (writeError) throw writeError
 }
 
+type LinkReplacement =
+  | { ok: true; token: string; previousRemindedAt: string | null }
+  | { ok: false; code: 'SIGNING_SIGNER_NOT_PENDING' | 'SIGNING_SESSION_ACTIVE' | 'SIGNING_REMIND_TOO_SOON' }
+
 /**
- * A new link for a pending signer. With keepPrevious the replaced link is
- * kept as an earlier link first (so a failure in between leaves both
- * working, never neither); without it the replaced link stops working. Null
- * when the signer is no longer pending.
+ * A new link for a pending signer, decided on the signer as it stands now
+ * rather than as the caller loaded it (a batch can be minutes old): still
+ * pending, no BankID signing started in the last minutes (a new link ends
+ * it), and with quietSince, nothing mailed to them after that instant. With
+ * keepPrevious the replaced link is kept as an earlier link first (so a
+ * failure in between leaves both working, never neither); without it the
+ * replaced link stops working. The rotation is guarded on the hash it read,
+ * so two reminders at once never drop a link the other just mailed: the
+ * second is refused as too soon.
  */
-async function replaceSignerLink(service: SupabaseClient, signer: SigningSignerRow, now: number, keepPrevious: boolean): Promise<{ token: string } | null> {
-  if (keepPrevious) {
-    const { data: current, error: currentError } = await service.from('signing_request_signers').select('token_hash').eq('id', signer.id).maybeSingle()
-    if (currentError) throw currentError
-    const previous = (current as { token_hash?: string } | null)?.token_hash
-    if (previous) await keepEarlierLink(service, signer, previous)
+async function replaceSignerLink(
+  service: SupabaseClient,
+  signer: SigningSignerRow,
+  now: number,
+  opts: { keepPrevious: boolean; quietSince?: number },
+): Promise<LinkReplacement> {
+  const { data, error } = await service
+    .from('signing_request_signers')
+    .select('token_hash, status, bankid_session_id, bankid_session_started_at, link_sent_at, last_reminded_at')
+    .eq('id', signer.id)
+    .maybeSingle()
+  if (error) throw error
+  const current = data as Pick<SigningSignerRow, 'status' | 'bankid_session_id' | 'bankid_session_started_at' | 'link_sent_at' | 'last_reminded_at'> & { token_hash?: string } | null
+  if (!current || current.status !== 'pending') return { ok: false, code: 'SIGNING_SIGNER_NOT_PENDING' }
+  if (current.bankid_session_id && current.bankid_session_started_at && now - new Date(current.bankid_session_started_at).getTime() < SIGNING_SESSION_ACTIVE_MS) {
+    return { ok: false, code: 'SIGNING_SESSION_ACTIVE' }
   }
+  if (opts.quietSince !== undefined) {
+    const lastMail = Math.max(current.link_sent_at ? new Date(current.link_sent_at).getTime() : 0, current.last_reminded_at ? new Date(current.last_reminded_at).getTime() : 0)
+    if (lastMail > opts.quietSince) return { ok: false, code: 'SIGNING_REMIND_TOO_SOON' }
+  }
+  if (opts.keepPrevious && current.token_hash) await keepEarlierLink(service, signer, current.token_hash)
   const { token, hash } = generateSigningToken()
-  const { data: rotated, error: rotateError } = await service
+  let rotation = service
     .from('signing_request_signers')
     .update({ token_hash: hash, last_reminded_at: new Date(now).toISOString(), bankid_session_id: null, poll_lease_until: null })
     .eq('id', signer.id)
     .eq('status', 'pending')
-    .select('id')
+  if (current.token_hash) rotation = rotation.eq('token_hash', current.token_hash)
+  const { data: rotated, error: rotateError } = await rotation.select('id')
   if (rotateError) throw rotateError
-  if ((rotated ?? []).length !== 1) return null
-  return { token }
+  if ((rotated ?? []).length !== 1) return { ok: false, code: current.token_hash ? 'SIGNING_REMIND_TOO_SOON' : 'SIGNING_SIGNER_NOT_PENDING' }
+  return { ok: true, token, previousRemindedAt: current.last_reminded_at }
 }
 
 /**
@@ -730,15 +756,23 @@ async function replaceSignerLink(service: SupabaseClient, signer: SigningSignerR
  * working (both went to the same address). A signer without one gets a new
  * link for the sender to hand over, and the old link stops working: the
  * sender asked for it, perhaps because the first went to the wrong person.
- * Shared by Påminn (remindSigner) and the automatic reminder (./auto-reminders.ts).
+ * Shared by Påminn (remindSigner, mode 'sender') and the automatic reminder
+ * (./auto-reminders.ts, mode 'automatic'). The automatic one also holds off
+ * when anything was mailed within SIGNING_AUTO_REMIND_QUIET_MS, and when its
+ * mail does not go out it gives the reminder time back, so the next daily
+ * run tries again (nobody holds that link to hand over).
  */
 export async function sendSignerReminder(
   service: SupabaseClient,
-  input: { request: SigningRequestRow; signer: SigningSignerRow; now: number; log: OperationContext['log'] },
+  input: { request: SigningRequestRow; signer: SigningSignerRow; now: number; log: OperationContext['log']; mode?: 'sender' | 'automatic' },
 ): Promise<OperationOutcome<RemindedSigner>> {
   const { request, signer, now, log } = input
-  const replaced = await replaceSignerLink(service, signer, now, Boolean(signer.email))
-  if (!replaced) return { ok: false, code: 'SIGNING_SIGNER_NOT_PENDING' }
+  const automatic = input.mode === 'automatic'
+  const replaced = await replaceSignerLink(service, signer, now, {
+    keepPrevious: Boolean(signer.email),
+    quietSince: automatic ? now - SIGNING_AUTO_REMIND_QUIET_MS : undefined,
+  })
+  if (!replaced.ok) return { ok: false, code: replaced.code }
   const url = signingUrl(await getBaseUrlForCompany(request.company_id), replaced.token)
   if (!signer.email) return { ok: true, data: { signing_request_id: request.id, signer_id: signer.id, email_sent: false, url } }
   const [sender, replyTo, { count: signerCount }] = await Promise.all([
@@ -760,6 +794,10 @@ export async function sendSignerReminder(
     replyTo,
     log,
   })
+  if (automatic && !sent.emailSent) {
+    const { error } = await service.from('signing_request_signers').update({ last_reminded_at: replaced.previousRemindedAt }).eq('id', signer.id).eq('status', 'pending')
+    if (error) log.warn('automatic reminder not mailed and its time not given back', { signerId: signer.id, code: error.code })
+  }
   return { ok: true, data: { signing_request_id: request.id, signer_id: signer.id, email_sent: sent.emailSent, url: sent.emailSent ? null : url } }
 }
 

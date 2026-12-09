@@ -66,10 +66,17 @@ function pendingNames(data: SigningProgressEmailData): string[] {
   return data.signers.filter((s) => s.status === 'pending').map((s) => s.name)
 }
 
-function statusRows(signers: SigningProgressSigner[]): string {
+/** Where one signer stands; on a closed request nobody is waiting any more, so a signer who had not signed reads "Inte signerat". */
+function statusWord(s: SigningProgressSigner, closed: boolean): string {
+  if (s.status === 'signed' && s.signedAt) return formatSigningShortMoment(s.signedAt)
+  if (closed && s.status === 'pending') return 'Inte signerat'
+  return STATUS_WORD[s.status]
+}
+
+function statusRows(signers: SigningProgressSigner[], closed: boolean): string {
   return signers
     .map((s) => {
-      const when = s.status === 'signed' && s.signedAt ? formatSigningShortMoment(s.signedAt) : STATUS_WORD[s.status]
+      const when = statusWord(s, closed)
       return `
           <tr>
             <td colspan="2" style="padding: 0 16px; font-family: ${SIGNING_MAIL_SANS};">
@@ -116,7 +123,7 @@ export function generateSignerSignedEmailHtml(data: SigningProgressEmailData): s
     blocks: [
       logoBlock(data.companyName, data.logo),
       headingBlock(`${escapeHtml(data.signerName)} har signerat`),
-      documentCard(data.title, [signedCount(data)], statusRows(data.signers)),
+      documentCard(data.title, [signedCount(data)], statusRows(data.signers, false)),
       paragraph(escapeHtml(waitingLine(data))),
       buttonBlock('Visa signeringen', data.requestsUrl),
     ],
@@ -131,7 +138,7 @@ export function generateSignerSignedEmailText(data: SigningProgressEmailData): s
     data.title,
     signedCount(data),
     '',
-    ...data.signers.map((s) => `- ${s.name}${s.role ? `, ${s.role}` : ''}: ${s.status === 'signed' && s.signedAt ? formatSigningShortMoment(s.signedAt) : STATUS_WORD[s.status]}`),
+    ...data.signers.map((s) => `- ${s.name}${s.role ? `, ${s.role}` : ''}: ${statusWord(s, false)}`),
     '',
     waitingLine(data),
     '',
@@ -160,7 +167,7 @@ export function generateSignerDeclinedEmailHtml(data: SigningProgressEmailData):
     blocks: [
       logoBlock(data.companyName, data.logo),
       headingBlock(`${escapeHtml(data.signerName)} avböjde att signera`),
-      documentCard(data.title, [signedCount(data)], statusRows(data.signers)),
+      documentCard(data.title, [signedCount(data)], statusRows(data.signers, true)),
       ...(reason ? [paragraph(`${escapeHtml(data.signerName)} skrev: &rdquo;${escapeMultiline(reason)}&rdquo;`)] : []),
       paragraph(escapeHtml(DECLINED_NEXT)),
       buttonBlock('Visa signeringen', data.requestsUrl),
@@ -176,6 +183,8 @@ export function generateSignerDeclinedEmailText(data: SigningProgressEmailData):
     '',
     data.title,
     signedCount(data),
+    '',
+    ...data.signers.map((s) => `- ${s.name}${s.role ? `, ${s.role}` : ''}: ${statusWord(s, true)}`),
     ...(reason ? ['', `${data.signerName} skrev: ”${reason}”`] : []),
     '',
     DECLINED_NEXT,

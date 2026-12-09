@@ -12,7 +12,7 @@ import { AttnLine } from '@/components/ui/attn-line'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import type { CreatedSigningRequest } from '@/lib/signing/requests'
-import { SIGNING_DEFAULT_TTL_DAYS, SIGNING_MAX_SIGNERS, SIGNING_MAX_TTL_DAYS, SIGNING_MESSAGE_MAX, SIGNING_NAME_MAX, SIGNING_TITLE_MAX } from '@/lib/signing/types'
+import { SIGNING_AUTO_REMIND_MIN_DAYS, SIGNING_DEFAULT_TTL_DAYS, SIGNING_MAX_SIGNERS, SIGNING_MAX_TTL_DAYS, SIGNING_MESSAGE_MAX, SIGNING_NAME_MAX, SIGNING_TITLE_MAX } from '@/lib/signing/types'
 import { CopyLink } from './CopyLink'
 import { UsageLimitDialog } from '@/components/settings/UsageLimitDialog'
 import { createSigningRequest, fetchCompanyMemberOptions, signingErrorBody, signingErrorCode, type CompanyMemberOption } from './signing-client'
@@ -321,6 +321,7 @@ export function RequestSignatureDialog({ documentId, fileName, onOpenChange, onC
               {mailed === rows.length
                 ? t('outcome_all_mailed', { count: rows.length, date: until })
                 : t('outcome_some_links', { count: rows.length, mailed, date: until })}
+              {mailed > 0 && shownDays >= SIGNING_AUTO_REMIND_MIN_DAYS ? ` ${t('outcome_auto_reminder')}` : null}
             </p>
             {showErrors && !formValid ? (
               <AttnLine>{t('form_invalid', { max: SIGNING_MAX_TTL_DAYS })}</AttnLine>

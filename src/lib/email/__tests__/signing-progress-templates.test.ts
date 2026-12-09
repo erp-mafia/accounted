@@ -86,6 +86,18 @@ describe('the mail when a signer declined', () => {
     expect(generateSignerDeclinedEmailHtml(declined('Fel belopp'))).toContain('Bo Berg avböjde att signera</h1>')
   })
 
+  it('says "Inte signerat" for whoever had not signed yet: the signing is closed, nobody is waiting', () => {
+    const closed = data({ signerName: 'Bo Berg', signers: [
+      { name: 'Anna Andersson', role: 'VD', status: 'pending', signedAt: null },
+      { name: 'Bo Berg', role: null, status: 'declined', signedAt: null },
+    ] })
+    const text = generateSignerDeclinedEmailText(closed)
+    expect(text).toContain('- Anna Andersson, VD: Inte signerat')
+    expect(text).toContain('- Bo Berg: Avböjde')
+    expect(text).not.toContain('Väntar')
+    expect(generateSignerDeclinedEmailHtml(closed)).toContain('Inte signerat')
+  })
+
   it('leaves the reason out when none was given, and escapes one that was', () => {
     expect(generateSignerDeclinedEmailText(declined(null))).not.toContain('skrev')
     expect(generateSignerDeclinedEmailText(declined('   '))).not.toContain('skrev')

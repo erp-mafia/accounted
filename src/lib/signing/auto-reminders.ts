@@ -21,12 +21,13 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Logger } from '@/lib/logger'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { sendSignerReminder } from './requests'
 import { signingSwitchedOn } from './switched-on'
 import { SIGNING_AUTO_REMIND_BEFORE_MS, SIGNING_AUTO_REMIND_QUIET_MS, SIGNING_SESSION_ACTIVE_MS, type SigningRequestRow, type SigningSignerRow } from './types'
 
-/** At most this many requests per run: a day's due reminders, with room. */
-const AUTO_REMIND_REQUEST_LIMIT = 500
+/** Requests whose signers are read in one go. */
+const AUTO_REMIND_REQUEST_BATCH = 200
 
 export interface AutoReminderInput {
   /** The request's own status (open) and when its links run out. */
@@ -59,7 +60,7 @@ export interface AutoReminderRun {
   /** Open requests whose links run out within the window. */
   requests: number
   reminded: number
-  /** Due, but the mail did not go out (the link was still replaced; the next run does not retry it within two days). */
+  /** Due, but the mail did not go out: its time is given back, so the next daily run tries again. */
   notMailed: number
   failed: number
 }
@@ -67,17 +68,20 @@ export interface AutoReminderRun {
 /** Mail every signer due an automatic reminder at `now`. One signer failing never stops the others. */
 export async function sendDueSigningReminders(service: SupabaseClient, log: Logger, now: number = Date.now()): Promise<AutoReminderRun> {
   const run: AutoReminderRun = { requests: 0, reminded: 0, notMailed: 0, failed: 0 }
-  const { data, error } = await service
-    .from('signing_requests')
-    .select('id, company_id, created_by, created_via, document_id, document_sha256, title, message, annual_report_version_id, status, expires_at, completed_at, declined_at, cancelled_at, signed_document_id, evidence_document_id, created_at')
-    .eq('status', 'open')
-    .is('annual_report_version_id', null)
-    .gt('expires_at', new Date(now).toISOString())
-    .lte('expires_at', new Date(now + SIGNING_AUTO_REMIND_BEFORE_MS).toISOString())
-    .order('expires_at', { ascending: true })
-    .limit(AUTO_REMIND_REQUEST_LIMIT)
-  if (error) throw error
-  const requests = ((data ?? []) as SigningRequestRow[]).filter((r) => signingSwitchedOn(r.company_id))
+  // Every open request in the window (PostgREST hands out at most 1 000 rows a read): the window bounds the count.
+  const windowRows = await fetchAllRows<SigningRequestRow>((range) =>
+    service
+      .from('signing_requests')
+      .select('id, company_id, created_by, created_via, document_id, document_sha256, title, message, annual_report_version_id, status, expires_at, completed_at, declined_at, cancelled_at, signed_document_id, evidence_document_id, created_at')
+      .eq('status', 'open')
+      .is('annual_report_version_id', null)
+      .gt('expires_at', new Date(now).toISOString())
+      .lte('expires_at', new Date(now + SIGNING_AUTO_REMIND_BEFORE_MS).toISOString())
+      .order('expires_at', { ascending: true })
+      .order('id', { ascending: true })
+      .range(range.from, range.to),
+  )
+  const requests = windowRows.filter((r) => signingSwitchedOn(r.company_id))
   run.requests = requests.length
   if (requests.length === 0) return run
 
@@ -86,13 +90,23 @@ export async function sendDueSigningReminders(service: SupabaseClient, log: Logg
   if (companyError) throw companyError
   const archived = new Set(((companies ?? []) as Array<{ id: string; archived_at: string | null }>).filter((c) => c.archived_at).map((c) => c.id))
 
-  const { data: signerData, error: signerError } = await service
-    .from('signing_request_signers')
-    .select('id, company_id, signing_request_id, position, name, email, role_label, user_id, lock_kind, annual_report_signature_id, link_sent_at, last_reminded_at, first_opened_at, status, bankid_session_id, bankid_session_started_at, signed_at, bankid_given_name, bankid_surname, declined_at, decline_reason, last_error_code, created_at')
-    .in('signing_request_id', requests.map((r) => r.id))
-    .eq('status', 'pending')
-  if (signerError) throw signerError
-  const signers = (signerData ?? []) as SigningSignerRow[]
+  // Only signers who can be mailed, in batches of requests so no read is cut at the row cap.
+  const signers: SigningSignerRow[] = []
+  for (let i = 0; i < requests.length; i += AUTO_REMIND_REQUEST_BATCH) {
+    const ids = requests.slice(i, i + AUTO_REMIND_REQUEST_BATCH).map((r) => r.id)
+    signers.push(
+      ...(await fetchAllRows<SigningSignerRow>((range) =>
+        service
+          .from('signing_request_signers')
+          .select('id, company_id, signing_request_id, position, name, email, role_label, user_id, lock_kind, annual_report_signature_id, link_sent_at, last_reminded_at, first_opened_at, status, bankid_session_id, bankid_session_started_at, signed_at, bankid_given_name, bankid_surname, declined_at, decline_reason, last_error_code, created_at')
+          .in('signing_request_id', ids)
+          .eq('status', 'pending')
+          .not('email', 'is', null)
+          .order('id', { ascending: true })
+          .range(range.from, range.to),
+      )),
+    )
+  }
 
   for (const request of requests) {
     if (archived.has(request.company_id)) continue
@@ -113,7 +127,7 @@ export async function sendDueSigningReminders(service: SupabaseClient, log: Logg
       if (!due) continue
       const signerLog = log.child({ companyId: request.company_id, signingRequestId: request.id, signerId: signer.id })
       try {
-        const outcome = await sendSignerReminder(service, { request, signer, now, log: signerLog })
+        const outcome = await sendSignerReminder(service, { request, signer, now, log: signerLog, mode: 'automatic' })
         if (outcome.ok && !outcome.dryRun && outcome.data.email_sent) run.reminded++
         else if (outcome.ok) run.notMailed++
         else signerLog.info('automatic reminder skipped', { code: outcome.code })
