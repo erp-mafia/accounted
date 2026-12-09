@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### App manifest: what the phone app shows (2026-12)
+
+- **\`GET /api/v1/app-manifest\`** (2026-12-09): every company the key reaches where the Accounted phone app has something to show, with the user's \`role\` and the \`tiles\` open there: \`capture\` (photograph or share a receipt or invoice into the inbox), \`inbox\`, and \`invoices\` with \`can_create\` and \`can_send\`. A tile opens where the web menu shows the matching page for the user and the key and role may use the endpoint behind it. Any valid key may call it, whatever its scopes; a company with no open tile is left out. Also \`min_app_version\` and \`tiles_version\`, and \`next_cursor\` (at most 25 companies a page). Additive.
+
 ### Årsredovisning: one signer roster, shown and bound (2026-12)
 
 - **Behaviour change: the signer roster after a lock is the whole roster** (2026-12-08). \`GET /fiscal-periods/{id}/arsredovisning/signatures\` answers the list the next finalize binds. Before, a signer added after a version was locked (\`POST .../signatures\`) became the whole roster of the next version, and the signers the locked version had were left off it. Now the first change to the roster after a lock starts from the locked roster: its signers are copied into unbound pending slots, with new \`signature_id\`s, and the change is made to that copy. Adding one person keeps everyone.

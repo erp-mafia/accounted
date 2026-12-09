@@ -401,6 +401,7 @@ const V1 = '/api/v1/companies/:companyId'
 /** Hand-written v1 endpoints whose scope's default is too coarse, or that no company permission governs. */
 export const V1_DOORS: Readonly<Record<string, DoorSpec | OutsideDoor>> = Object.freeze({
   'GET /api/v1/api-key': OUTSIDE.personal,
+  'GET /api/v1/app-manifest': OUTSIDE.personal,
   'GET /api/v1/health': OUTSIDE.public,
   'POST /api/v1/companies': OUTSIDE.newCompany,
   [`POST ${V1}/pending-operations/:id/approve`]: OUTSIDE.approval,

@@ -16,6 +16,8 @@ import '@/app/api/v1/health/route'
 import '@/app/api/v1/companies/route'
 // The calling key's own grant (any valid key, no scope).
 import '@/app/api/v1/api-key/route'
+// What the phone app shows the calling user, per company (lib/navigation/mobile-tiles.ts).
+import '@/app/api/v1/app-manifest/route'
 // Which modules a company can use, and why not (lib/modules/capabilities.ts).
 import '@/app/api/v1/companies/[companyId]/capabilities/route'
 // The packages behind those modules, their status and the staged switch (lib/operations/packages.ts).

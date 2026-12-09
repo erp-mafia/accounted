@@ -88,6 +88,7 @@ export const V1_HANDLE_COVERAGE: Readonly<Record<string, HandleDeclaration>> = O
   'companies.list': CMP,
   'companies.create': CMP,
   'api-key.get': { type: 'company', at: 'companies' },
+  'app-manifest.get': { type: 'company', at: 'companies' },
 
   // Journal entries
   'journal-entries.list': JE,
