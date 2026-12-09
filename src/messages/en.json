@@ -14159,6 +14159,7 @@
     "entity_mark_bostadsrattsforening": "Housing cooperative",
     "name_ink2_declaration": "INK2",
     "ink2_k10_link": "K10 basis",
+    "sru_address_link": "Fill in the postal code and city under Company details",
     "ink2_outside_title": "Not in the SRU file",
     "ink2_outside_intro": "The file holds page 1 of the INK2 with points 1.1, 1.2, 1.4 and 1.5, the financial statements (INK2R) and the tax adjustments that are computed. Skatteverket says when the following are needed:",
     "ink2_outside_property": "Property fee and property tax (points 1.8-1.15): Skatteverket pre-fills the basis for every property the company owns on 1 January. Check the pre-filled basis.",
