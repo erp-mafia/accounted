@@ -3,7 +3,7 @@ import { insertCashAccount, insertPostedJournalEntry, insertTransaction, seedCom
 import { getPool, withUserContext } from '@/tests/pg/setup'
 
 /**
- * Covers 20261208210000_bulk_book_link_foreign_currency.
+ * Covers 20261210003000_bulk_book_link_foreign_currency.
  *
  * Bank rows in one other currency than kronor (a Stripe balance in USD) may
  * be linked to a posted verifikat in one call, measured in that currency:
