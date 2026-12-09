@@ -3,6 +3,7 @@ import type { Invoice, InvoiceItem } from '@/types'
 import { makeInvoice } from '@/tests/helpers'
 import { encryptPersonnummer } from '@/lib/salary/personnummer'
 import { proposeSendLines } from '@/lib/bookkeeping/propose-send-lines'
+import { computeLineDeductions } from '@/lib/bookkeeping/rot-rut-rules'
 import {
   buildRotRutFile,
   evaluateInvoiceForFile,
@@ -242,6 +243,89 @@ describe('buildRotRutFile: rut', () => {
 
     expect(xml).toMatch(/<ns2:TvattVidTvattinrattning>\s*<ns2:Utfort>true<\/ns2:Utfort>/)
     expect(xml).not.toContain('AntalTimmar')
+  })
+
+  it('reports half a schablontjänst\'s price as PrisForArbete, as Skatteverket\'s own example does', () => {
+    // exempel_rut_3st.xml: TvattVidTvattinrattning, PrisForArbete 1220,
+    // BetaltBelopp 610, BegartBelopp 610 (IL 67 kap. 11 a §: 50 % of the
+    // price incl. moms is arbetskostnad, the deduction 25 % of the price).
+    const deduction = computeLineDeductions(
+      [{ unit_price: 1952, quantity: 1, deduction_type: 'rut', work_type: 'TVATT', vat_rate: 25 }],
+      { currency: 'SEK' },
+    )[0]
+    expect(deduction).toBe(610)
+    const items = [
+      makeItem({
+        deduction_type: 'rut',
+        work_type: 'TVATT',
+        labor_hours: null,
+        housing_designation: null,
+        unit_price: 1952,
+        line_total: 1952,
+        vat_amount: 488,
+        deduction_amount: deduction,
+      }),
+    ]
+    const result = buildRotRutFile({ type: 'rut', name: 'Schablon', invoices: [makeRutInvoice(items)], today: TODAY })
+    expect(result.blockers).toEqual([])
+    expect(result.arenden[0]).toMatchObject({ pris_for_arbete: 1220, betalt_belopp: 610, begart_belopp: 610 })
+    expect(result.xml).toContain('<ns2:PrisForArbete>1220</ns2:PrisForArbete>')
+    expect(result.xml).toContain('<ns2:BetaltBelopp>610</ns2:BetaltBelopp>')
+    expect(result.xml).toContain('<ns2:BegartBelopp>610</ns2:BegartBelopp>')
+  })
+
+  it('adds a schablontjänst\'s half to other RUT work on the same invoice', () => {
+    const items = [
+      makeItem({ id: 't', deduction_type: 'rut', work_type: 'TVATT', labor_hours: null, housing_designation: null, line_total: 1952, vat_amount: 488, deduction_amount: 610 }),
+      makeItem({ id: 'k', deduction_type: 'rut', work_type: 'KLAD', labor_hours: 2, housing_designation: null, line_total: 1000, vat_amount: 250, deduction_amount: 625 }),
+    ]
+    const result = buildRotRutFile({ type: 'rut', name: 'Blandat', invoices: [makeRutInvoice(items)], today: TODAY })
+    expect(result.blockers).toEqual([])
+    // 1 220 + 1 250 = 2 470; begärt 610 + 625 = 1 235; betalt 2 470 - 1 235.
+    expect(result.arenden[0]).toMatchObject({ pris_for_arbete: 2470, betalt_belopp: 1235, begart_belopp: 1235 })
+  })
+
+  it('keeps the generic message when a schablon invoice misses the cap by a krona, not by half the price', () => {
+    // PrisForArbete 1 220, begärt 611, betalt 609: refused, but not a 50 % legacy invoice.
+    const items = [
+      makeItem({ deduction_type: 'rut', work_type: 'TVATT', labor_hours: null, housing_designation: null, line_total: 1952, vat_amount: 488, deduction_amount: 611 }),
+    ]
+    const result = evaluateInvoiceForFile('rut', makeRutInvoice(items), { today: TODAY })
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.blocker.code).toBe('DEDUCTION_EXCEEDS_PAYMENT')
+      expect(result.blocker.message).toContain('Kontrollera avdragsraderna')
+      expect(result.blocker.message).not.toContain('kreditfaktura')
+    }
+  })
+
+  it('files a half-öre tie the invoice stored, with begärt within betalt', () => {
+    // 79,98 + 25 % moms = 99,98; the invoice stores the capped 24 kr claim.
+    const deduction = computeLineDeductions(
+      [{ unit_price: 79.98, quantity: 1, deduction_type: 'rut', work_type: 'TVATT', vat_rate: 25 }],
+      { currency: 'SEK' },
+    )[0]
+    expect(deduction).toBe(24)
+    const items = [
+      makeItem({ deduction_type: 'rut', work_type: 'TVATT', labor_hours: null, housing_designation: null, unit_price: 79.98, line_total: 79.98, vat_amount: 20, deduction_amount: deduction }),
+    ]
+    const result = buildRotRutFile({ type: 'rut', name: 'Kant', invoices: [makeRutInvoice(items)], today: TODAY })
+    expect(result.blockers).toEqual([])
+    expect(result.arenden[0]).toMatchObject({ pris_for_arbete: 49, betalt_belopp: 25, begart_belopp: 24 })
+  })
+
+  it('refuses an invoice that deducted 50 % of a schablontjänst\'s whole price, naming the repair', () => {
+    // Saved before the schablon share: 1 220 kr deducted on a 2 440 kr service.
+    const items = [
+      makeItem({ deduction_type: 'rut', work_type: 'TVATT', labor_hours: null, housing_designation: null, line_total: 1952, vat_amount: 488, deduction_amount: 1220 }),
+    ]
+    const result = evaluateInvoiceForFile('rut', makeRutInvoice(items), { today: TODAY })
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.blocker.code).toBe('DEDUCTION_EXCEEDS_PAYMENT')
+      expect(result.blocker.message).toContain('25 procent av priset')
+      expect(result.blocker.message).toContain('kreditfaktura')
+    }
   })
 })
 

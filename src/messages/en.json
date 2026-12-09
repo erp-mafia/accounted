@@ -8183,6 +8183,7 @@
     "deduction_gron_teknik": "Green technology",
     "deduction_gron_teknik_work_type_placeholder": "Choose installation",
     "deduction_gron_teknik_base_hint": "The green technology tax reduction is calculated on labor and material for the installation, including VAT. Put labor and material on rows of their own, and travel, freight, machinery, design work and rented material on rows without a tax reduction. At a fixed price (turnkey contract), labor and material may be counted as 97% of the price: put 97% on a green technology row and 3% on a row without. Enter the hours actually worked on at least one row per installation, also at a fixed price.",
+    "deduction_rut_schablon_hint": "Exception: laundry at a laundry facility and transport for resale are flat-rate (schablon) services: put the RUT deduction on the whole price of the service, for laundry including the transport of the laundry. The labor cost counts as 50% of the price including VAT, so the RUT deduction is 25% of the price.",
     "deduction_gron_teknik_work_type_required": "Choose the installation type for the green technology row.",
     "deduction_gron_teknik_hours_required": "Enter labor hours on at least one row per installation type. Material rows can be left without hours. If you only sell material, no tax reduction applies: remove green technology from the row.",
     "deduction_gron_teknik_mixed": "Green technology cannot be combined with ROT or RUT on the same invoice. Split it into separate invoices.",

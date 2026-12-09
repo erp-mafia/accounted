@@ -118,6 +118,7 @@ import {
   deductionLineIssues,
   deductionTypeForWorkType,
   gronTeknikWorkType,
+  laborCostShare,
   SCHABLON_WORK_TYPES,
   type DeductionType,
   type PriorYearDeductions,
@@ -2538,6 +2539,9 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // Grön teknik names the property like ROT does, and never shares the
   // invoice with ROT/RUT (the form refuses the mix).
   const hasAnyGronTeknikLine = isInvoiceDoc && watchItems.some((i) => i.deduction_type === 'gron_teknik')
+  // A RUT schablontjänst deducts on half its price (IL 67 kap. 11 a §): say why.
+  const hasAnyRutSchablonLine =
+    isInvoiceDoc && watchItems.some((i) => i.deduction_type === 'rut' && laborCostShare('rut', i.work_type) < 1)
   // The kundkort's personnummer reaches this component as ciphertext (direct
   // table read) or as the masked display form (rows from the API), so the
   // editor can only know THAT the customer has one, never render it. Presence
@@ -5911,6 +5915,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                       <p>{t('deduction_card_description')}</p>
                       {hasAnyRotRutLine && <p>{t('deduction_labor_only_warning')}</p>}
                       {hasAnyGronTeknikLine && <p>{t('deduction_gron_teknik_base_hint')}</p>}
+                      {hasAnyRutSchablonLine && <p>{t('deduction_rut_schablon_hint')}</p>}
                     </div>
                   </HelpPopover>
                 </span>

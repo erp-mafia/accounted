@@ -24,6 +24,8 @@ import {
   deductionCapWarnings,
   COMBINED_MAX,
   DEDUCTION_LINE_ERRORS,
+  SCHABLON_LABOR_SHARE,
+  laborCostShare,
   type ItemForDeduction,
   type ValidateInvoiceItem,
 } from '../rot-rut-rules'
@@ -176,6 +178,62 @@ describe('computeDeduction: base is labor cost INCLUDING VAT (HUSFL 6-9 §§)', 
   })
 })
 
+describe('RUT schablontjänster: arbetskostnaden is 50 % of the price (IL 67 kap. 11 a §)', () => {
+  // Skatteverket's exempel_rut_3st.xml: TvattVidTvattinrattning with
+  // PrisForArbete 1220 and BegartBelopp 610, i.e. a 2 440 kr service.
+  const tvatt: ItemForDeduction = { unit_price: 1952, quantity: 1, deduction_type: 'rut', work_type: 'TVATT', vat_rate: 25 }
+
+  it('the share is one half for TVATT and TRANSPORT, the whole price for every other line', () => {
+    expect(SCHABLON_LABOR_SHARE).toBe(0.5)
+    expect(laborCostShare('rut', 'TVATT')).toBe(0.5)
+    expect(laborCostShare('rut', ' TRANSPORT ')).toBe(0.5)
+    expect(laborCostShare('rut', 'STAD')).toBe(1)
+    expect(laborCostShare('rut', null)).toBe(1)
+    expect(laborCostShare('rot', 'BYGG')).toBe(1)
+    expect(laborCostShare('gron_teknik', 'INSTALLATION_SOLCELLER')).toBe(1)
+    expect(laborCostShare(null, 'TVATT')).toBe(1)
+  })
+
+  it('tvätt vid tvättinrättning for 2 440 kr incl. moms deducts 610 kr, 25 % of the price', () => {
+    expect(computeDeduction(tvatt)).toBe(610)
+    expect(computeLineDeductions([tvatt], { currency: 'SEK' })).toEqual([610])
+    expect(computeInvoiceDeductionTotal([tvatt], { currency: 'SEK' })).toBe(610)
+  })
+
+  it('transport till försäljning deducts 25 % of the price too', () => {
+    expect(computeDeduction({ unit_price: 4000, quantity: 1, deduction_type: 'rut', work_type: 'TRANSPORT', vat_rate: 25 })).toBe(1250)
+  })
+
+  it('other RUT work on the same invoice keeps 50 % of its own price', () => {
+    const items: ItemForDeduction[] = [
+      tvatt,
+      { unit_price: 1000, quantity: 1, deduction_type: 'rut', work_type: 'KLAD', vat_rate: 25, labor_hours: 2 },
+    ]
+    expect(computeLineDeductions(items, { currency: 'SEK' })).toEqual([610, 625])
+    expect(computeDeductionTotalsByKind(items).rut).toBe(1235)
+  })
+
+  it('a half-öre tie never claims more than the rate of the whole-krona arbetskostnad', () => {
+    // 99,98 kr: arbetskostnad 49,99, 25 % is 24,995 and rounds to 25,00.
+    // PrisForArbete is 49, so a 25 kr claim would leave BetaltBelopp 24.
+    const edge: ItemForDeduction = { unit_price: 79.98, quantity: 1, deduction_type: 'rut', work_type: 'TVATT', vat_rate: 25 }
+    expect(computeDeduction(edge)).toBe(25)
+    expect(computeLineDeductions([edge], { currency: 'SEK' })).toEqual([24])
+    // The same tie on ordinary RUT work: 50 % of 49,99.
+    const plain: ItemForDeduction = { unit_price: 49.99, quantity: 1, deduction_type: 'rut', work_type: 'STAD', vat_rate: 0, labor_hours: 1 }
+    expect(computeDeduction(plain)).toBe(25)
+    expect(computeLineDeductions([plain], { currency: 'SEK' })).toEqual([24])
+    // A claim below the ceiling is untouched.
+    expect(computeLineDeductions([tvatt], { currency: 'SEK' })).toEqual([610])
+  })
+
+  it('an odd price still splits exactly: 2 440,10 kr deducts 610,03 before the whole-krona claim', () => {
+    const odd: ItemForDeduction = { unit_price: 1952.08, quantity: 1, deduction_type: 'rut', work_type: 'TVATT', vat_rate: 25 }
+    expect(computeDeduction(odd)).toBe(610.03)
+    expect(computeLineDeductions([odd], { currency: 'SEK' })).toEqual([610])
+  })
+})
+
 describe('computeDeduction: an exact half öre rounds up, whatever the float product says (#90)', () => {
   // In integer öre: a share is exact, and a remainder of 50 hundredths of an
   // öre is a tie that rounds up (roundOre's rule, as computeLineVat's moms).
@@ -195,12 +253,13 @@ describe('computeDeduction: an exact half öre rounds up, whatever the float pro
     expect(computeLineDeductions([rot], { currency: 'EUR' })).toEqual([375.11])
   })
 
-  it('a SEK claim follows the öre-rounded line: 640,995 kr becomes 641,00 and claims 641 kr', () => {
+  it('a SEK claim stays within the rate of the whole-krona price: 640,995 kr rounds to 641,00 but claims 640 kr', () => {
     // 1 025,59 + 256,40 moms = 1 281,99 kr; RUT 50 % is exactly 640,995.
-    // The file check still holds: PrisForArbete 1 282, begärt 641, betalt 641.
+    // The file drops the öre: PrisForArbete 1 281, so a 641 kr claim would
+    // leave BetaltBelopp 640 and Skatteverket refuses begärt > betalt.
     const rut: ItemForDeduction = { unit_price: 1025.59, quantity: 1, deduction_type: 'rut', vat_rate: 25 }
     expect(computeDeduction(rut)).toBe(641)
-    expect(computeLineDeductions([rut], { currency: 'SEK' })).toEqual([641])
+    expect(computeLineDeductions([rut], { currency: 'SEK' })).toEqual([640])
   })
 
   it('equals the exact share on every öre amount up to 200 kr, with and without moms', () => {
