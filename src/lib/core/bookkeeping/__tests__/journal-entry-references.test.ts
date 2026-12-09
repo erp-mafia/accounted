@@ -20,6 +20,8 @@ import { MAX_CHAIN_WALK } from '../correction-chain'
  *   5. supplier_invoices         (payment_journal_entry_id)
  *   6. supplier_invoice_payments (payment rows → supplier_invoice_id)
  *   7. supplier_invoices         (by id: only when step 6 found new ids)
+ *   7b. document_attachments     (only when a paid invoice has no anchored
+ *                                 file and a registration verifikat)
  *   8. journal_entries           (the entry's own source_type / source_id)
  *   9. salary_runs               (by id: only when step 8 says salary_payment)
  *
@@ -85,6 +87,52 @@ describe('getJournalEntryUnderlagReferences', () => {
       number: 'LF-001',
       document_id: 'doc-1',
     }])
+  })
+
+  it("hands a payment the first document on its invoice's registration verifikat when the invoice has no file", async () => {
+    // The invoice was registered without its file and its contract linked
+    // to the registration verifikat from the invoice page.
+    const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: [] }, // 1. invoices direct
+      { data: [] }, // 2. invoice_payments
+      { data: [] }, // 4. supplier registration
+      { data: [{
+        id: 'si-1',
+        supplier_invoice_number: '2611',
+        document_id: null,
+        document: null,
+        registration_journal_entry_id: 'je-reg',
+      }] }, // 5. supplier payment
+      { data: [] }, // 6. supplier_invoice_payments
+      { data: [{ id: 'contract', journal_entry_id: 'je-reg' }] }, // 7b. the registration's documents
+    ])
+
+    const refs = await getJournalEntryUnderlagReferences(supabase as unknown as SupabaseClient, 'company-1', 'je-1')
+
+    expect(refs).toEqual([{ type: 'supplier_invoice', id: 'si-1', number: '2611', document_id: 'contract' }])
+    // Current, unstruck documents of the company on the registration verifikat.
+    expect(findCalls('document_attachments', 'in')).toEqual([['journal_entry_id', ['je-reg']]])
+    expect(findCalls('document_attachments', 'is')).toEqual([['link_struck_at', null]])
+  })
+
+  it('never hands the registration verifikat a document from the payment side', async () => {
+    // Asked about the registration: no fallback read, the reference carries no file.
+    const refs = await run([
+      { data: [] }, // 1. invoices direct
+      { data: [] }, // 2. invoice_payments
+      { data: [{
+        id: 'si-1',
+        supplier_invoice_number: '2611',
+        document_id: null,
+        document: null,
+        registration_journal_entry_id: 'je-1',
+      }] }, // 4. supplier registration
+      { data: [] }, // 5. supplier payment
+      { data: [] }, // 6. supplier_invoice_payments
+    ])
+
+    expect(refs).toEqual([{ type: 'supplier_invoice', id: 'si-1', number: '2611' }])
   })
 
   it('withholds a FLOATING supplier-invoice document but keeps the reference', async () => {

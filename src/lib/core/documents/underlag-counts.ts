@@ -1,6 +1,7 @@
 import { chunk } from '@/lib/utils'
-import type { SupabaseClient } from '@supabase/supabase-js'
+import type { SupabaseDataClient } from '@/lib/supabase/data-client'
 import { getInvoiceReferencesForJournalEntries } from '@/lib/core/bookkeeping/journal-entry-references'
+import { paymentUnderlagDocuments, type PaidSupplierInvoice } from '@/lib/core/documents/payment-underlag'
 
 /**
  * Ids per read: the supplier-invoice read puts the ids twice into one
@@ -39,7 +40,11 @@ export interface UnderlagCounts {
  * A referenced doc counts only when ANCHORED to a journal entry
  * (journal_entry_id set): unanchored docs sit outside the WORM deletion
  * guards, so they must not silence the missing-underlag warning (mirrors the
- * verifikat_without_documents RPC). Documents are deduplicated per entry so a
+ * verifikat_without_documents RPC). A payment of an invoice whose own file
+ * is missing or floating is backed by the first current document on the
+ * invoice's registration verifikat instead (paymentUnderlagDocuments,
+ * lib/core/documents/payment-underlag.ts), where the invoice page's underlag
+ * list puts the files it adds. Documents are deduplicated per entry so a
  * doc that is both directly linked and referenced counts once.
  *
  * `invoice_references` counts, per entry, the customer invoices that point at
@@ -58,7 +63,7 @@ export interface UnderlagCounts {
  * Throws the first read error.
  */
 export async function countUnderlagForJournalEntries(
-  supabase: SupabaseClient,
+  supabase: SupabaseDataClient,
   companyId: string,
   journalEntryIds: readonly string[],
 ): Promise<UnderlagCounts> {
@@ -74,7 +79,7 @@ export async function countUnderlagForJournalEntries(
   return out
 }
 
-async function countChunk(supabase: SupabaseClient, companyId: string, ids: string[]): Promise<UnderlagCounts> {
+async function countChunk(supabase: SupabaseDataClient, companyId: string, ids: string[]): Promise<UnderlagCounts> {
   const inList = `(${ids.join(',')})`
   // Every read is independent of the others: one round trip, not two.
   const [directRes, siRes, sipRes, exemptRes, invoiceRefs] = await Promise.all([
@@ -89,20 +94,21 @@ async function countChunk(supabase: SupabaseClient, companyId: string, ids: stri
       .in('journal_entry_id', ids)
       // Newest first, as the verifikat page lists them: the first is the one a hover previews.
       .order('created_at', { ascending: false }),
+    // Every invoice that references an asked entry, with or without a file of
+    // its own: a payment of one without falls back to its registration's document.
     supabase
       .from('supplier_invoices')
       .select(
-        'document_id, registration_journal_entry_id, payment_journal_entry_id, document:document_attachments(journal_entry_id)',
+        'id, document_id, registration_journal_entry_id, payment_journal_entry_id, document:document_attachments(journal_entry_id)',
       )
       .eq('company_id', companyId)
-      .not('document_id', 'is', null)
       .or(
         `registration_journal_entry_id.in.${inList},payment_journal_entry_id.in.${inList}`,
       ),
     supabase
       .from('supplier_invoice_payments')
       .select(
-        'journal_entry_id, supplier_invoice:supplier_invoices(document_id, document:document_attachments(journal_entry_id))',
+        'journal_entry_id, supplier_invoice:supplier_invoices(id, document_id, registration_journal_entry_id, document:document_attachments(journal_entry_id))',
       )
       .eq('company_id', companyId)
       .in('journal_entry_id', ids),
@@ -135,25 +141,42 @@ async function countChunk(supabase: SupabaseClient, companyId: string, ids: stri
   for (const row of (directRes.data ?? []) as { id: string; journal_entry_id: string | null }[]) {
     add(row.journal_entry_id, row.id)
   }
-  for (const row of (siRes.data ?? []) as unknown as {
+  type InvoiceRow = {
+    id: string
     document_id: string | null
     registration_journal_entry_id: string | null
-    payment_journal_entry_id: string | null
     document: { journal_entry_id: string | null } | null
-  }[]) {
-    if (!row.document?.journal_entry_id) continue // unanchored: not underlag
-    add(row.registration_journal_entry_id, row.document_id)
-    add(row.payment_journal_entry_id, row.document_id)
+  }
+  // A referenced doc counts only when ANCHORED: unanchored docs sit outside
+  // the WORM deletion guards.
+  const anchoredDocument = (invoice: InvoiceRow): string | undefined =>
+    invoice.document_id && invoice.document?.journal_entry_id ? invoice.document_id : undefined
+
+  // The payment verifikat asked about, with the invoice each one pays.
+  const payments: { journalEntryId: string; invoice: InvoiceRow }[] = []
+  for (const row of (siRes.data ?? []) as unknown as (InvoiceRow & { payment_journal_entry_id: string | null })[]) {
+    add(row.registration_journal_entry_id, anchoredDocument(row))
+    if (row.payment_journal_entry_id) payments.push({ journalEntryId: row.payment_journal_entry_id, invoice: row })
   }
   for (const row of (sipRes.data ?? []) as unknown as {
     journal_entry_id: string | null
-    supplier_invoice: {
-      document_id: string | null
-      document: { journal_entry_id: string | null } | null
-    } | null
+    supplier_invoice: InvoiceRow | null
   }[]) {
-    if (!row.supplier_invoice?.document?.journal_entry_id) continue // unanchored
-    add(row.journal_entry_id, row.supplier_invoice.document_id)
+    if (row.journal_entry_id && row.supplier_invoice) {
+      payments.push({ journalEntryId: row.journal_entry_id, invoice: row.supplier_invoice })
+    }
+  }
+  if (payments.length > 0) {
+    const invoices = new Map<string, PaidSupplierInvoice>()
+    for (const { invoice } of payments) {
+      invoices.set(invoice.id, {
+        id: invoice.id,
+        anchoredDocumentId: anchoredDocument(invoice),
+        registrationJournalEntryId: invoice.registration_journal_entry_id,
+      })
+    }
+    const backing = await paymentUnderlagDocuments(supabase, companyId, [...invoices.values()])
+    for (const { journalEntryId, invoice } of payments) add(journalEntryId, backing.get(invoice.id))
   }
 
   // Referenced entries outside the requested set (an SI FK can point at an

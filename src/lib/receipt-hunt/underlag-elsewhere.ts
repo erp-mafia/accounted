@@ -35,7 +35,7 @@ import {
   isLiveCopy,
   type SourceVoucherRef,
 } from '@/lib/documents/voucher-ref-resolver'
-import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { firstDocumentOnEntries } from '@/lib/core/documents/payment-underlag'
 import { chunk } from '@/lib/utils'
 
 export interface UnderlagElsewhere {
@@ -177,36 +177,6 @@ async function resolveSourceRefs(
   return resolved
 }
 
-/** The first current document on each verifikat, by upload time. */
-async function fetchFirstDocuments(
-  supabase: SupabaseClient,
-  companyId: string,
-  entryIds: string[],
-): Promise<Map<string, string>> {
-  const first = new Map<string, string>()
-  const pages = await Promise.all(
-    chunk(entryIds, LOOKUP_CHUNK).map((ids) =>
-      fetchAllRows<{ id: string; journal_entry_id: string }>(({ from, to }) =>
-        supabase
-          .from('document_attachments')
-          .select('id, journal_entry_id, created_at')
-          .eq('company_id', companyId)
-          .eq('is_current_version', true)
-          // A struck link is not that verifikat's underlag (lib/documents/strike-link.ts).
-          .is('link_struck_at', null)
-          .in('journal_entry_id', ids)
-          .order('created_at', { ascending: true })
-          .order('id', { ascending: true })
-          .range(from, to),
-      ),
-    ),
-  )
-  for (const doc of pages.flat()) {
-    if (!first.has(doc.journal_entry_id)) first.set(doc.journal_entry_id, doc.id)
-  }
-  return first
-}
-
 /**
  * For each settlement among `candidates` whose invoice verifikat already
  * carries a current document: that verifikat and the document.
@@ -256,7 +226,7 @@ export async function resolveUnderlagElsewhere(
       [...new Set([...referenced.values()].map((e) => e.id))],
       'account_number, debit_amount, credit_amount',
     ),
-    fetchFirstDocuments(supabase, companyId, targetIds),
+    firstDocumentOnEntries(supabase, companyId, targetIds),
   ])
   const linesByReferenced = new Map<string, PlausibilityLine[]>()
   for (const line of referencedLines) {
