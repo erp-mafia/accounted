@@ -288,3 +288,41 @@ describe('INK3 checks', () => {
     expect(r.warnings.join(' ')).not.toMatch(/inte i balans/)
   })
 })
+
+// A räkenskapsår ending 2026-01-01 to 2026-08-31 files with the 2025P4
+// codes. The same books give the same rutor; the edition lacks 2026P4's
+// INK3S 8037 (7.15 pensionskostnader).
+describe('INK3 on the 2025P4 edition', () => {
+  const table2025P4 = INK3_FIELD_TABLES['2025P4']
+  const inputs: Ink3Inputs = {
+    ...CLASSIFIED,
+    fieldOverrides: { '8771': 0, '8822': true, '8614': 25, '8037': 4_000 },
+  }
+
+  it('fills the same rutor from the same books as 2026P4, without 8037', () => {
+    const r2025 = run({ table: table2025P4, inputs })
+    const r2026 = run({ inputs })
+    const { '8037': pension, ...filing2026WithoutPension } = r2026.filing
+    expect(pension).toBe(4_000)
+    expect(r2025.filing).toEqual(filing2026WithoutPension)
+    expect(r2025.totals).toEqual(r2026.totals)
+    expect(r2025.fields.map((f) => f.code)).not.toContain('8037')
+    expect(field(r2025, '8614')).toMatchObject({ value: 25, datatyp: 'Numeriskt_G' })
+  })
+
+  it('says a saved 8037 is not used for a 2025P4 period', () => {
+    const r = run({ table: table2025P4, inputs })
+    expect(r.warnings.join(' ')).toMatch(/fältkod 8037 används inte: koden finns inte för 2025P4/)
+    expect(r.filing['8037']).toBeUndefined()
+  })
+
+  it('computes 7.5a with the rate of the year the räkenskapsår ends in', () => {
+    const fonder: ExistingFond[] = [
+      { account_number: '2124', cohort_year: 2024, balance: 100_000, opening_balance: 100_000, must_return_this_year: false },
+    ]
+    // A räkenskapsår ending in 2025 (2025P4): SLR 2024-11-30 = 1,96 %.
+    expect(field(run({ table: table2025P4, inputs, fonder, closingYear: 2025 }), '8688').value).toBe(1_960)
+    // One ending in 2026 before September (2026P1-2026P3): 2,55 %.
+    expect(field(run({ table: table2025P4, inputs, fonder, closingYear: 2026 }), '8688').value).toBe(2_550)
+  })
+})
