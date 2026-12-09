@@ -13,12 +13,12 @@
  * however close in time.
  *
  * Each framework has its own first filing (firstFilingNotice): the entry
- * point of the årsredovisning document the upload files decides, so the
- * first K3 filing is told whatever K2 filed before it. K2 keeps the key it
- * always had, 'first_prod_filing'; K3's is 'first_prod_filing_k3'. A
- * revisionsberättelse names no framework and claims K2's key, as every upload
- * did before: the årsredovisning it completes is known only from a
- * submission row, which must not pick the key (below).
+ * point of the årsredovisning version the upload files, or that a
+ * revisionsberättelse completes, decides, so the first K3 filing is told
+ * whatever K2 filed before it. K2 keeps the key it always had,
+ * 'first_prod_filing'; K3's is 'first_prod_filing_k3'. The entry point is
+ * read from the version itself, and only from one the server locked
+ * (noticeForVersion), never from a submission row.
  *
  * The claim is not decided from arsredovisning_submissions: a company member
  * may write their company's submission rows, so a forged row there could
@@ -51,12 +51,14 @@ export interface FirstFilingUpload {
   companyId: string
   handlingTyp: string
   idnummer: string
+  fiscalPeriodId: string
   /**
-   * The taxonomy entry point of the årsredovisning document the upload files:
-   * its framework picks the notice. Null for a revisionsberättelse, which
+   * The årsredovisning version the upload files, or the revisionsberättelse
+   * completes (its submission's annual_report_version_id): the framework of
+   * that version, once locked, picks the notice (noticeForVersion). Null
    * claims K2's notice.
    */
-  entryPoint: string | null
+  annualReportVersionId: string | null
 }
 
 export type FirstFilingNoticeResult =
@@ -83,6 +85,30 @@ export function firstFilingNotice(entryPoint: string | null): FirstFilingNotice 
     // Not an årsredovisning entry point the registry knows: K2's notice, as before.
   }
   return regelverk === 'K3' ? 'first_prod_filing_k3' : 'first_prod_filing'
+}
+
+/**
+ * The notice an upload claims, from the årsredovisning version it files or
+ * completes. Only a version the server locked counts: finalized_at is set by
+ * the lock alone (a member may insert a draft version, never a locked one, and
+ * a locked version's entry point is immutable), so a submission row a member
+ * wrote that points at a draft of theirs picks K2's notice, as every upload
+ * did before. The service client reads across companies, so the company and
+ * the year are matched here. A failed read throws: nothing is claimed under a
+ * guessed framework, and the caller logs it with the submission.
+ */
+async function noticeForVersion(client: SupabaseClient, upload: FirstFilingUpload): Promise<FirstFilingNotice> {
+  if (!upload.annualReportVersionId) return 'first_prod_filing'
+  const { data, error } = await client
+    .from('annual_report_versions')
+    .select('entry_point, finalized_at')
+    .eq('id', upload.annualReportVersionId)
+    .eq('company_id', upload.companyId)
+    .eq('fiscal_period_id', upload.fiscalPeriodId)
+    .maybeSingle()
+  if (error) throw error
+  const version = data as { entry_point: string | null; finalized_at: string | null } | null
+  return version?.finalized_at ? firstFilingNotice(version.entry_point) : 'first_prod_filing'
 }
 
 /**
@@ -120,9 +146,9 @@ export async function noticeFirstProdFiling(
       return 'no_email_service'
     }
 
-    // The claim and the company are read across companies: only the service role may.
+    // The version, the claim and the company are read across companies: only the service role may.
     const client = serviceClient ?? createServiceClientNoCookies()
-    const notice = firstFilingNotice(upload.entryPoint)
+    const notice = await noticeForVersion(client, upload)
     const { error: claimError } = await client
       .from('bolagsverket_team_notices')
       .insert({ notice, submission_id: upload.submissionId })

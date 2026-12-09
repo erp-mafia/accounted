@@ -671,7 +671,6 @@ export async function submitArsredovisning(
     handlingTyp,
     taxonomyVersion: versionRow.taxonomy_version,
     entryPoint: input.entryPointId,
-    arsredovisningEntryPoint: input.entryPointId,
     xhtml,
     documentName: `arsredovisning-${input.period.end}-inlamnad.xhtml`,
     token: token.token,
@@ -865,11 +864,6 @@ export async function submitRevisionsberattelse(
     handlingTyp: 'revisionsberattelse',
     taxonomyVersion,
     entryPoint,
-    // No framework: the årsredovisning this completes is known here only from
-    // its submission row, which a company member may write, so it never picks
-    // the K3 notice (first-filing-notice.ts). That årsredovisning's own upload
-    // came first and claimed by the document it filed.
-    arsredovisningEntryPoint: null,
     xhtml: params.xhtml,
     documentName: `revisionsberattelse-${(period as { period_end: string }).period_end}-inlamnad.xhtml`,
     token: token.token,
@@ -903,12 +897,6 @@ interface UploadHandlingArgs {
   handlingTyp: HandlingTyp
   taxonomyVersion: string
   entryPoint: string
-  /**
-   * The entry point of the årsredovisning document the handling files (its
-   * locked version's): its framework picks the first-filing notice
-   * (first-filing-notice.ts). Null for a revisionsberättelse.
-   */
-  arsredovisningEntryPoint: string | null
   xhtml: string
   documentName: string
   token: string
@@ -1256,7 +1244,9 @@ async function offerFirstFilingNotice(
       companyId: args.companyId,
       handlingTyp: args.handlingTyp,
       idnummer,
-      entryPoint: args.arsredovisningEntryPoint,
+      fiscalPeriodId: args.fiscalPeriodId,
+      // The version, not the submission row, picks the framework's notice.
+      annualReportVersionId: args.annualReportVersionId,
     },
     deps.log,
   )

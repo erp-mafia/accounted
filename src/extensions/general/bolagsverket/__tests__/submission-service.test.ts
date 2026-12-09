@@ -813,8 +813,9 @@ describe('submitArsredovisning', () => {
         companyId: submitParams.companyId,
         handlingTyp: 'arsredovisning_komplett',
         idnummer: '49679',
-        // The årsredovisning's framework picks the notice (one per framework).
-        entryPoint: 'k2-ab-risbs-2024-09-12',
+        // The version it files picks the framework's notice (first-filing-notice.ts).
+        fiscalPeriodId: 'period-1',
+        annualReportVersionId: 'version-1',
       }),
       expect.anything(),
     )
@@ -1029,17 +1030,20 @@ describe('the revisor package: kompletteras and the separate revisionsberättels
       status: 'passed',
       artifact_hash: createHash('sha256').update(RB_XHTML).digest('hex'),
     })
-    // The revisionsberättelse names no framework for the first-filing notice:
-    // the årsredovisning row it completes is one a company member may write,
-    // so even one that says K3 never picks the K3 notice.
+    // The notice gets the version the årsredovisning row names, never the
+    // row's own entry point: a company member may write that row, so the
+    // notice reads the version and takes its framework only once the server
+    // locked it (first-filing-notice.ts).
     expect(noticeFirstProdFiling).toHaveBeenCalledWith(
       expect.objectContaining({
         submissionId: 'sub-rb',
         handlingTyp: 'revisionsberattelse',
-        entryPoint: null,
+        fiscalPeriodId: 'period-1',
+        annualReportVersionId: 'version-1',
       }),
       expect.anything(),
     )
+    expect(vi.mocked(noticeFirstProdFiling).mock.calls[0][0]).not.toHaveProperty('entryPoint')
   })
 
   it.each([
