@@ -9,7 +9,13 @@ import type { NEBalansRutor, NEDeclaration, NEDeclarationRutor, SRUSubmission } 
  * Generates a Skatteverket-compliant SRU submission consisting of two files:
  *   - INFO.SRU:       submitter metadata (who is filing)
  *   - BLANKETTER.SRU: a single NE blankett block with the balansräkning
- *                     (B1-B16), the räkenskapsschema (R1-R11) and R12
+ *                     (B1-B16), the räkenskapsschema (R1-R11) and sida 2
+ *                     R12-R14
+ *
+ * It is the NE as far as the books go, not the whole NE: the owner imports
+ * it in Skatteverket's e-tjänst Inkomstdeklaration 1 and completes sida 2
+ * there. It is not for Filöverföring, where a bilaga counts as filed on
+ * arrival (Skatteverket, "Teknisk information om filöverföring").
  *
  * The NE-bilaga is an appendix to Inkomstdeklaration 1 (INK1) filed by a physical
  * person, so the identifier is the owner's PERSONNUMMER (12-digit YYYYMMDDNNNN,
@@ -94,10 +100,10 @@ function generateBlanketterSru(declaration: NEDeclaration, now: Date, identity12
   lines.push(`#UPPGIFT ${FISCAL_START_CODE} ${dateStringToSRU(declaration.fiscalYear.start)}`)
   lines.push(`#UPPGIFT ${FISCAL_END_CODE} ${dateStringToSRU(declaration.fiscalYear.end)}`)
 
-  // Balansräkning B1-B16, then rutor R1-R11 and R12 (the result carried to
-  // sida 2), in the field table's order: non-zero values only (zero/empty
-  // fields must be omitted). Sida 2 from R13 on is completed in Skatteverket's
-  // e-tjänst after the import.
+  // Balansräkning B1-B16, then rutor R1-R11, R12 (the result carried to
+  // sida 2) and R13/R14, in the field table's order: non-zero values only
+  // (zero/empty fields must be omitted). Sida 2 from R15 on is completed in
+  // Skatteverket's e-tjänst after the import.
   for (const [ruta, code] of Object.entries(NE_BALANS_FIELD_CODES) as Array<[keyof NEBalansRutor, string]>) {
     const value = declaration.balans[ruta]
     if (value !== 0) {
