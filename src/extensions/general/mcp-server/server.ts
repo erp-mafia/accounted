@@ -14831,7 +14831,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_suggest_categories',
     keywords: ['konteringsförslag', 'kontering', 'kategorisera'],
     title: 'Suggest Transaction Categories',
-    description: 'Booking proposals for uncategorized transactions, best first per tx_id: why, confidence, books_without_review, categorize_args.',
+    description: 'Booking proposals for uncategorized transactions, best first per tx_id: why, confidence, books_without_review, categorize_args or bulk_book_args.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -14851,7 +14851,7 @@ export const tools: McpTool[] = [
         counterparty_matches: { type: 'object' },
         proposals: {
           type: 'object',
-          description: 'tx_id -> proposals; book with categorize_args or bulk_book_args.',
+          description: 'tx_id -> proposals.',
         },
         no_signal_transaction_ids: {
           type: 'array',
