@@ -1217,6 +1217,42 @@ describe("the upload's answer: refused, or unknown whether it arrived", () => {
   })
 })
 
+describe('a subscription Bolagsverket refuses after an upload', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    eventBus.clear()
+    vi.mocked(uploadDocument).mockResolvedValue({ id: 'doc-1' } as never)
+  })
+
+  it("logs Bolagsverket's status, felkod and answer, not only the fallback message, and keeps the upload", async () => {
+    const service = createQueuedMockSupabase()
+    service.enqueue({ data: null }) // no subscription for this company
+    service.enqueue({ data: null }) // no other company shares the orgnr
+    vi.mocked(createServiceClientNoCookies).mockReturnValueOnce(service.supabase as never)
+    const refusal = new BolagsverketApiError('Bolagsverket svarade med fel (HTTP 400).', 400, '{"felkod":"4006","text":"Felaktig url"}')
+    const { supabase } = makeRecordingSupabase([...queueToUpload(), {} /* update → unknown */])
+    const log = makeLog()
+
+    await submitArsredovisning(
+      {
+        supabase,
+        client: makeClientMock({
+          createSubscription: vi.fn(async () => { throw refusal }),
+          lamnaIn: vi.fn(async () => { throw new BolagsverketApiError('timeout', 0, '') }),
+        }),
+        appUrl: 'https://app.test',
+        log,
+      },
+      submitParams,
+    )
+
+    expect(log.warn).toHaveBeenCalledWith(
+      expect.stringMatching(/handelseprenumeration could not be created/),
+      expect.objectContaining({ upstreamStatus: 400, felkod: '4006', upstreamBody: '{"felkod":"4006","text":"Felaktig url"}' }),
+    )
+  })
+})
+
 describe('checkArsredovisningFilable: only the newest locked version is filed', () => {
   function filable(versions: Array<{ id: string; version_number: number; status: string }>) {
     const { supabase, enqueue } = createQueuedMockSupabase()

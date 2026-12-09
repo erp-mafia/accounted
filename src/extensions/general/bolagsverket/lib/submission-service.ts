@@ -37,7 +37,7 @@ import {
 } from '@/lib/bokslut/arsredovisning/bolagsverket-submissions'
 import type { AnnualReportVersionSummary } from '@/lib/bokslut/arsredovisning/compliance-types'
 import { lockingVersion } from '@/lib/bokslut/arsredovisning/flow/state'
-import { BolagsverketApiError, BolagsverketClient, extractFelkod } from './client'
+import { BolagsverketApiError, BolagsverketClient, bolagsverketErrorDetail, extractFelkod } from './client'
 import type { ExtensionLogger } from '@/lib/extensions/types'
 import { noticeFirstProdFiling } from './first-filing-notice'
 import type {
@@ -1285,7 +1285,7 @@ async function followFiling(
     deps.log.warn('handelseprenumeration could not be created/renewed: the status refresh creates it', {
       submissionId,
       companyId: params.companyId,
-      error: err instanceof Error ? err.message : String(err),
+      ...bolagsverketErrorDetail(err),
     })
   }
 }
