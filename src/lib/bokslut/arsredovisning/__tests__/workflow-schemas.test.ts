@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { NarrativeUpdateSchema, SignatoryCreateSchema } from '../workflow-schemas'
+import { certificateRole } from '../../ixbrl/certificate-role'
+import { NarrativeUpdateSchema, SIGNER_ROLE_CHOICES, SIGNER_ROLES, SignatoryCreateSchema } from '../workflow-schemas'
 
 const NAME_MESSAGE = 'Ange undertecknarens för- och efternamn, så som de är registrerade hos Bolagsverket.'
 
@@ -34,6 +35,21 @@ describe('the signer name on the roster', () => {
 
   it('still refuses a personnummer', () => {
     expect(nameIssues('19850101-1234')).toContain('Ange namnet, inte personnummer.')
+  })
+})
+
+describe('the roles the roster offers', () => {
+  it('offers the verkställande direktör once, not also as VD', () => {
+    const offeredAsVd = SIGNER_ROLE_CHOICES.filter((role) => certificateRole(role) === 'Verkställande direktör')
+    expect(offeredAsVd).toEqual(['Verkställande direktör'])
+  })
+
+  it('offers only roles the roster accepts', () => {
+    for (const role of SIGNER_ROLE_CHOICES) expect(SIGNER_ROLES).toContain(role)
+  })
+
+  it('still accepts VD, so rosters and API callers that use it keep working', () => {
+    expect(SignatoryCreateSchema.safeParse({ role: 'VD', signer_name: 'Anna Andersson' }).success).toBe(true)
   })
 })
 

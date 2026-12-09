@@ -351,8 +351,17 @@ export const BOARD_SIGNER_ROLES = ['Styrelseledamot', 'Styrelseordförande', 'VD
  */
 export const AUDITOR_SIGNER_ROLES = ['Auktoriserad revisor', 'Godkänd revisor', 'Huvudansvarig revisor'] as const
 
-/** Every roster role: the UI dropdown's set. */
+/** Every roster role the API, MCP and stored rosters accept. */
 export const SIGNER_ROLES = [...BOARD_SIGNER_ROLES, ...AUDITOR_SIGNER_ROLES] as const
+
+/**
+ * The roles the UI dropdowns offer: every roster role except "VD", which
+ * abbreviates "Verkställande direktör" (ixbrl/certificate-role.ts files both
+ * as one role); offering both read as two different roles. "VD" stays in
+ * SIGNER_ROLES so rosters, locked versions and API callers that use it keep
+ * working.
+ */
+export const SIGNER_ROLE_CHOICES = SIGNER_ROLES.filter((role) => role !== 'VD')
 
 /** Whether a roster role is one of the revisor's (case and spacing insensitive). */
 export function isAuditorRole(role: string | null | undefined): boolean {
