@@ -252,6 +252,43 @@ describe('payment orders before the bank has them', () => {
     expect(findCall('payment_order_batches', 'in')).toEqual(['id', [BATCH, STOPPED_BATCH, OTHER_BATCH]])
   })
 
+  it('marks a payment the bank kept unsigned after its signing stopped as a stopped signing, never as on its way', async () => {
+    // A signing of a basket stopped before its BankID: the bank never answered
+    // one create, and it refused to cancel the three payments it had created,
+    // which still read RCVD. The fifth order was never sent and is approved
+    // again, outside the signing.
+    const STOPPED_BATCH = '66666666-6666-4666-8666-666666666666'
+    const kept = (id: string, payment: string) =>
+      draftOrder({ id, status: 'submitted', batch_id: STOPPED_BATCH, provider_payment_id: payment, provider_status: 'RCVD', provider_status_at: '2026-12-09T22:46:02Z', submitted_at: '2026-12-08T12:35:05Z' })
+    enqueue({
+      data: [
+        kept('kept-1', 'pay-1'),
+        draftOrder({ id: 'unknown', status: 'submitted', batch_id: STOPPED_BATCH, provider_payment_id: null, outcome_unknown_at: '2026-12-08T12:35:08Z' }),
+        kept('kept-2', 'pay-2'),
+        kept('kept-3', 'pay-3'),
+        draftOrder({ id: 'never-sent', status: 'approved', batch_id: null }),
+      ],
+    })
+    enqueue({ data: [{ id: STOPPED_BATCH, status: 'failed' }] })
+
+    const { status, body } = await parseJsonResponse<{ data: Array<{ id: string; status: string; signing_stopped: boolean; sign_again: boolean }> }>(
+      await listOrders(createMockRequest('/api/payments/orders'), { params: Promise.resolve({}) }),
+    )
+
+    expect(status).toBe(200)
+    expect(body.data.map((o) => [o.id, o.signing_stopped])).toEqual([
+      ['kept-1', true],
+      // Its outcome is unknown: settled with Hantera (needsResolution), not cancelled.
+      ['unknown', false],
+      ['kept-2', true],
+      ['kept-3', true],
+      ['never-sent', false],
+    ])
+    // Nobody can sign a stopped signing again: the person cancels these instead.
+    expect(body.data.every((o) => o.sign_again === false)).toBe(true)
+    expect(findCall('payment_order_batches', 'in')).toEqual(['id', [STOPPED_BATCH]])
+  })
+
   it('names, on a payment to the skattekonto the sign dialog opens on, the payments of its amount that may already pay what it pays', async () => {
     enqueue({
       data: [

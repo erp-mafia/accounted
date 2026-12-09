@@ -189,7 +189,7 @@ export const SCHEDULED_PAYMENT_AHEAD_DAYS = 1
  * status sync, UNANSWERED_SIGNING_MINUTES). Signing it again is
  * restartPaymentSigning on that signing, which reads each payment at the
  * bank first; a stopped signing
- * ('failed') is not offered again.
+ * ('failed') is not offered again (isKeptInStoppedSigning).
  */
 export function isSignableAgain(
   order: { status: PaymentOrderStatus | string; provider_payment_id?: string | null; outcome_unknown_at?: string | null; batch_id?: string | null },
@@ -201,6 +201,31 @@ export function isSignableAgain(
     !order.outcome_unknown_at &&
     Boolean(order.batch_id) &&
     batchStatus === 'created'
+  )
+}
+
+/**
+ * The order's payment waits unsigned at the bank in a signing that stopped
+ * ('failed'): the signing could not go on (a create the bank never answered,
+ * a payee refused) or its BankID ended unsigned, and the bank did not confirm
+ * the cancel the stop asked for, so the order kept its payment id
+ * (stopSigningOrders and endFailedSigning, release.ts). Nothing moves it on
+ * by itself: a stopped signing is not offered again (isSignableAgain), the
+ * bank pays nothing unsigned, and the status sync cancels it only once its
+ * invoice closes. So it is not on its way and never reads as such: a person
+ * cancels it (Avbryt), and a payment the bank will not cancel is let go here
+ * (isReleasableUnsigned, lifecycle.ts).
+ */
+export function isKeptInStoppedSigning(
+  order: { status: PaymentOrderStatus | string; provider_payment_id?: string | null; outcome_unknown_at?: string | null; batch_id?: string | null },
+  batchStatus: string | null | undefined,
+): boolean {
+  return (
+    order.status === 'submitted' &&
+    Boolean(order.provider_payment_id) &&
+    !order.outcome_unknown_at &&
+    Boolean(order.batch_id) &&
+    batchStatus === 'failed'
   )
 }
 

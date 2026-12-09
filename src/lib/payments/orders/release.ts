@@ -141,7 +141,8 @@ async function askBankToCancel(
 /**
  * The bank holds a payment for this order in this signing: cancel it there,
  * and only a confirmed cancel lets the order go. 'kept' leaves the order
- * submitted with its payment id, for the status sync or a person; 'moved'
+ * submitted with its payment id, for a person: Betalningar shows it as a
+ * stopped signing (isKeptInStoppedSigning), never as on its way; 'moved'
  * means the order was no longer this payment in this signing, so nothing was
  * asked of the bank.
  */
