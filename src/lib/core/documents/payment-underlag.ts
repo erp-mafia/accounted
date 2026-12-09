@@ -1,0 +1,99 @@
+import type { SupabaseDataClient } from '@/lib/supabase/data-client'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
+import { chunk } from '@/lib/utils'
+
+/**
+ * The underlag a supplier invoice's PAYMENT verifikat refers to (BFL 5 kap
+ * 7 §, hänvisning till underlag): the payment of an invoice has no receipt of
+ * its own, its underlag is the invoice.
+ *
+ * Two places hold an invoice's underlag. The invoice's own file
+ * (supplier_invoices.document_id), and the registration verifikat, where the
+ * invoice page's underlag list links every file it adds (and where a user
+ * links one from the verifikat page). An invoice registered without its file
+ * keeps document_id NULL, so a payment that only looked at document_id
+ * warned "Underlag saknas" while the contract or invoice sat on the
+ * registration verifikat it pays.
+ *
+ * One direction only: a document on a payment verifikat (often the bank's
+ * receipt) is not the invoice, so it never backs the registration.
+ *
+ * The SQL mirror is the registration arm of verifikat_without_documents,
+ * list_verifikat_missing_underlag and transactions_without_documents
+ * (migration 20261209151347): every surface reaches the same verdict.
+ */
+
+/** A supplier invoice as a payment verifikat reaches it. */
+export interface PaidSupplierInvoice {
+  id: string
+  /** The invoice's own document, only when anchored to a journal entry (else undefined). */
+  anchoredDocumentId?: string
+  registrationJournalEntryId: string | null
+}
+
+/**
+ * The first current document on each verifikat, by upload time (then id):
+ * what a hänvisning to that verifikat hands over. A superseded version is no
+ * underlag, and neither is a struck link (lib/documents/strike-link.ts).
+ * Only the company's own documents. Throws the first read error.
+ */
+export async function firstDocumentOnEntries(
+  supabase: SupabaseDataClient,
+  companyId: string,
+  entryIds: readonly string[],
+): Promise<Map<string, string>> {
+  const first = new Map<string, string>()
+  const ids = [...new Set(entryIds)]
+  if (ids.length === 0) return first
+  const pages = await Promise.all(
+    chunk(ids, ID_READ_CHUNK).map((slice) =>
+      fetchAllRows<{ id: string; journal_entry_id: string }>(({ from, to }) =>
+        supabase
+          .from('document_attachments')
+          .select('id, journal_entry_id, created_at')
+          .eq('company_id', companyId)
+          .eq('is_current_version', true)
+          .is('link_struck_at', null)
+          .in('journal_entry_id', slice)
+          .order('created_at', { ascending: true })
+          .order('id', { ascending: true })
+          .range(from, to),
+      ),
+    ),
+  )
+  for (const doc of pages.flat()) {
+    if (!first.has(doc.journal_entry_id)) first.set(doc.journal_entry_id, doc.id)
+  }
+  return first
+}
+
+/**
+ * Per invoice id, the document that backs its payment verifikat: the
+ * invoice's own anchored document, else the first current document on its
+ * registration verifikat. Invoices with neither are absent. Reads only for
+ * the invoices that have no anchored document of their own.
+ */
+export async function paymentUnderlagDocuments(
+  supabase: SupabaseDataClient,
+  companyId: string,
+  invoices: readonly PaidSupplierInvoice[],
+): Promise<Map<string, string>> {
+  const result = new Map<string, string>()
+  const viaRegistration: PaidSupplierInvoice[] = []
+  for (const invoice of invoices) {
+    if (invoice.anchoredDocumentId) result.set(invoice.id, invoice.anchoredDocumentId)
+    else if (invoice.registrationJournalEntryId) viaRegistration.push(invoice)
+  }
+  if (viaRegistration.length === 0) return result
+  const first = await firstDocumentOnEntries(
+    supabase,
+    companyId,
+    viaRegistration.map((invoice) => invoice.registrationJournalEntryId as string),
+  )
+  for (const invoice of viaRegistration) {
+    const documentId = first.get(invoice.registrationJournalEntryId as string)
+    if (documentId) result.set(invoice.id, documentId)
+  }
+  return result
+}

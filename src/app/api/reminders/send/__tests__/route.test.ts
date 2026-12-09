@@ -19,7 +19,8 @@ vi.mock('@/lib/invoices/reminders-enabled', () => ({
   },
 }))
 vi.mock('@/lib/sandbox/guard', () => ({ guardSandbox: vi.fn(async () => null) }))
-vi.mock('@/lib/entitlements/has-capability', () => ({ requireCapability: vi.fn(async () => null) }))
+const freeEmailLimitRefusal = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null))
+vi.mock('@/lib/usage/free-email', async () => ({ ...(await import('@/tests/free-email-fake')), freeEmailLimitRefusal }))
 const emailConfigured = vi.hoisted(() => ({ value: true }))
 vi.mock('@/lib/email/service', () => ({ getEmailService: async () => ({ isConfigured: () => emailConfigured.value, sendEmail: vi.fn() }) }))
 vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => ({}) }))
@@ -58,6 +59,19 @@ describe('POST /api/reminders/send', () => {
     flags.sending = true
     emailConfigured.value = false
     expect((await post({ invoice_ids: [A] })).status).toBeGreaterThanOrEqual(400)
+    expect(dispatchMock).not.toHaveBeenCalled()
+  })
+
+  it('asks the month\'s free emails for room for every picked invoice, and sends none when they lack it', async () => {
+    freeEmailLimitRefusal.mockResolvedValueOnce({
+      ok: false,
+      code: 'EMAIL_FREE_LIMIT_REACHED',
+      details: { period: '2026-12', included: 25, used: 25, left: 0, requested: 2 },
+      messageSv: 'Månadens 25 mejl som ingår utan abonnemang är skickade.',
+    })
+    const res = await post({ invoice_ids: [A, B, A] })
+    expect(res.status).toBe(409)
+    expect(freeEmailLimitRefusal).toHaveBeenCalledWith('company-1', { requested: 2 })
     expect(dispatchMock).not.toHaveBeenCalled()
   })
 

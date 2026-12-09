@@ -246,6 +246,15 @@ export function filesIncomeReturn(entityType: EntityType): LegalFormProfile['fil
   return legalFormProfile(entityType).filings.incomeReturn
 }
 
+/**
+ * The company-law act the form is registered under: 'ABL', 'EFL' (an
+ * ekonomisk förening or a bostadsrättsförening) or null. Its year-end duties
+ * are on the deadline list whether or not the product prepares the documents.
+ */
+export function companyLaw(entityType: EntityType): LegalFormProfile['identity']['companyLaw'] {
+  return legalFormProfile(entityType).identity.companyLaw
+}
+
 /** Whether the form files Inkomstdeklaration 2 (aktiebolag, ekonomisk förening). */
 export function usesInk2(entityType: EntityType): boolean {
   return filesIncomeReturn(entityType) === 'INK2'

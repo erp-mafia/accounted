@@ -101,8 +101,20 @@ describe('generateInk3Underlag', () => {
     expect(underlag.fieldTable.files).toContain('INK3R_SKV2003-33-02-26-07.xls')
   })
 
-  it('refuses a räkenskapsår without a pinned field table', async () => {
+  // Due 15 January 2027: a brutet räkenskapsår ending in June 2026 is
+  // 2026P2, which the 2025P4 edition covers (2026P4's 8037 is not on it).
+  it('takes the 2025P4 codes for a räkenskapsår ending 2026-06-30', async () => {
     const { supabase } = setup({ periodEnd: '2026-06-30' })
+    const underlag = await generateInk3Underlag(supabase, COMPANY, PERIOD)
+    expect(underlag.beskattningsperiod).toBe('2026P2')
+    expect(underlag.fieldTable.beskattningsperiod).toBe('2025P4')
+    expect(underlag.fieldTable.files).toContain('INK3R_SKV2003-32-02-24-07.xls')
+    expect(underlag.fields.map((f) => f.code)).not.toContain('8037')
+    expect(underlag.filing).toMatchObject({ '8650': 15_000, '8653': 5_000, '8751': 10_000, '8663': 10_000 })
+  })
+
+  it('refuses a räkenskapsår without a pinned field table', async () => {
+    const { supabase } = setup({ periodEnd: '2025-06-30' })
     await expect(generateInk3Underlag(supabase, COMPANY, PERIOD)).rejects.toBeInstanceOf(Ink3PeriodNotSupportedError)
   })
 
@@ -127,6 +139,19 @@ describe('Ink3UnderlagPDF', () => {
     expect(text).toContain('15 000')
     expect(text).toContain('INK3SUF')
     expect(text).toContain('rutor markerade med *')
+  })
+
+  it('prints the 2025P4 share of the fastighet let out as a percentage', async () => {
+    const { supabase } = setup({
+      periodEnd: '2026-06-30',
+      inputs: { allmannyttig: true, account_treatments: {}, field_overrides: { '8614': 25, '8615': 120 } },
+    })
+    const underlag = await generateInk3Underlag(supabase, COMPANY, PERIOD)
+    const pdf = await renderToBuffer(Ink3UnderlagPDF({ underlag, generatedAt: '2026-12-09T10:00:00Z' }))
+    const text = pdfTextStrings(Buffer.from(pdf)).join(' ')
+    expect(text).toContain('INK3R_SKV2003-32-02-24-07.xls')
+    expect(text).toContain('25 %')
+    expect(text).toContain('Hur stor del av fastighetens yta som hyrs ut, ange procenttal')
   })
 })
 
@@ -159,11 +184,14 @@ describe('INK3 inputs service', () => {
       code: 'TAX_DECL_INK3_WRONG_LEGAL_FORM',
     })
 
-    const p2 = setup({ periodEnd: '2026-06-30' })
+    const p2 = setup({ periodEnd: '2025-06-30' })
     expect(await putInk3UnderlagInputs(ctx(p2.supabase), PERIOD, body)).toMatchObject({
       ok: false,
       code: 'TAX_DECL_INK3_PERIOD_NOT_SUPPORTED',
-      details: { beskattningsperiod: '2026P2', supported: ['2026P4', '2027P1', '2027P2', '2027P3'] },
+      details: {
+        beskattningsperiod: '2025P2',
+        supported: ['2025P4', '2026P1', '2026P2', '2026P3', '2026P4', '2027P1', '2027P2', '2027P3'],
+      },
     })
 
     const ok = setup()
@@ -174,6 +202,27 @@ describe('INK3 inputs service', () => {
     expect(bad).toMatchObject({ ok: false, code: 'VALIDATION_ERROR' })
     const codes = (bad as unknown as { details: { issues: Array<{ code: string }> } }).details.issues.map((i) => i.code)
     expect(codes.sort()).toEqual(['8041', '8688', '8695', '8822', '9999'])
+  })
+
+  // The 2025P4 edition has no 8037 and takes the 8614 percentage as
+  // Numeriskt_G (1-100); from 2026P4 it is Numeriskt_N (0-100).
+  it('checks an override against the edition of the period', async () => {
+    const p2 = setup({ periodEnd: '2026-06-30' })
+    const refused = await putInk3UnderlagInputs(ctx(p2.supabase), PERIOD, {
+      ...body,
+      field_overrides: { '8037': 4_000, '8614': 0 },
+    })
+    expect(refused).toMatchObject({ ok: false, code: 'VALIDATION_ERROR' })
+    const issues = (refused as unknown as { details: { issues: Array<{ code: string; message: string }> } }).details.issues
+    expect(issues).toEqual([
+      { code: '8037', message: 'Fältkod 8037 finns inte på INK3 för 2025P4.' },
+      { code: '8614', message: 'Fältkod 8614 tar ett heltal 1-100.' },
+    ])
+
+    expect(await putInk3UnderlagInputs(ctx(setup({ periodEnd: '2026-06-30' }).supabase), PERIOD, { ...body, field_overrides: { '8614': 25 } }))
+      .toMatchObject({ ok: true })
+    expect(await putInk3UnderlagInputs(ctx(setup().supabase), PERIOD, { ...body, field_overrides: { '8037': 4_000, '8614': 0 } }))
+      .toMatchObject({ ok: true })
   })
 
   it('saves in the caller\'s name, upserting the one row for the period', async () => {

@@ -2,9 +2,12 @@ import { describe, it, expect } from 'vitest'
 import {
   generateSRUSubmission,
   getZipFilename,
+  Ink2SruBlockedError,
+  negativeNumerisktBFields,
 } from '../sru-generator'
 import { validateInk2BlanketterSru } from '@/tests/sru-validators'
 import type { INK2Declaration } from '../types'
+import { INK2_FIELD_TABLES, ink2NonNegativeCodes } from '../field-table'
 
 function makeDeclaration(overrides?: Partial<INK2Declaration>): INK2Declaration {
   const defaultInk2r = {
@@ -81,6 +84,7 @@ function makeDeclaration(overrides?: Partial<INK2Declaration>): INK2Declaration 
       city: 'Stockholm',
       email: 'test@example.com',
     },
+    fieldTableEdition: '2025P4',
     warnings: [],
     sruBlockers: [],
     ...overrides,
@@ -357,6 +361,42 @@ describe('INK2 SRU Generator', () => {
       })
       const submission = generateSRUSubmission(declaration)
       expect(submission.infoSru).toContain('#NAMN Test 1 AB')
+    })
+  })
+
+  describe('negative Numeriskt_B fields', () => {
+    // Numeriskt_B is "Heltal: 0 - 999999999999" (Vardeforrad); a negative
+    // value is a nivå 2-fel and Skatteverket does not take the blankett.
+    it('refuses the file when a Numeriskt_B field is negative, even with no blocker from the engine', () => {
+      const declaration = makeDeclaration({ ink2r: { ...makeDeclaration().ink2r, '7525': -40000 } })
+      expect(negativeNumerisktBFields(declaration)).toEqual([
+        'Fält 7525 på INK2R är -40000 kr, men fältet kan inte vara negativt i SRU-filen. Skatteverket tar då inte emot blanketten, så filen skapas inte.',
+      ])
+      expect(() => generateSRUSubmission(declaration)).toThrow(Ink2SruBlockedError)
+    })
+
+    it('names a negative field on every form', () => {
+      const base = makeDeclaration()
+      const declaration = makeDeclaration({
+        ink2: { ...base.ink2, '7132': -1 },
+        ink2s: { ...base.ink2s, '7763': -500 },
+      })
+      const found = negativeNumerisktBFields(declaration)
+      expect(found).toHaveLength(2)
+      expect(found[0]).toContain('Fält 7132 på INK2')
+      expect(found[1]).toContain('Fält 7763 på INK2S')
+    })
+
+    it('lets Numeriskt_A fields be negative', () => {
+      // 7522 is Numeriskt_A, "Heltal: (-999999999999) - 999999999999".
+      const declaration = makeDeclaration({ ink2r: { ...makeDeclaration().ink2r, '7522': -3000 } })
+      expect(ink2NonNegativeCodes(INK2_FIELD_TABLES['2025P4'], 'INK2R').has('7522')).toBe(false)
+      expect(negativeNumerisktBFields(declaration)).toEqual([])
+    })
+
+    it('ignores öre below zero that truncate to 0 kr', () => {
+      const declaration = makeDeclaration({ ink2r: { ...makeDeclaration().ink2r, '7525': -0.4 } })
+      expect(negativeNumerisktBFields(declaration)).toEqual([])
     })
   })
 

@@ -15,6 +15,7 @@ import type {
   NERuta,
 } from './types'
 import { NE_ASSET_RUTOR, NE_LIABILITY_RUTOR } from './types'
+import { sruSubmitterAddressGap } from '@/lib/reports/sru/submitter-address'
 
 /**
  * NE-bilaga (enskild näringsidkare): BAS account balances to rutor R1-R11
@@ -459,6 +460,15 @@ export async function generateNEDeclaration(
     sruBlockers.push(`${accounts.length === 1 ? 'Konto' : 'Kontona'} ${nameAccounts(accounts)} ${r.explain}`)
   })
   warnings.unshift(...sruBlockers)
+  // INFO.SRU names the submitter's postnummer and postort, but the NE is
+  // imported in the e-tjänst Inkomstdeklaration 1 from BLANKETTER.SRU alone,
+  // so a missing address leaves INFO.SRU out of the zip instead of refusing.
+  const addressGap = sruSubmitterAddressGap({ postalCode: settings?.postal_code, city: settings?.city })
+  if (addressGap) {
+    warnings.push(
+      `${addressGap} INFO.SRU lämnas därför utanför ZIP-filen. Importen i e-tjänsten Inkomstdeklaration 1 läser bara BLANKETTER.SRU, så filen fungerar ändå; fyll i adressen under Inställningar → Företaget → Företagsuppgifter.`,
+    )
+  }
 
   // Balansräkning B1-B16 from the same rows.
   const balansResult = neBalansFromBalances(accountBalances, accountNameMap)

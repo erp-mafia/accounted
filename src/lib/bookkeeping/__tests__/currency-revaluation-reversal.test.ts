@@ -337,4 +337,18 @@ describe('syncCurrencyRevaluationReversals', () => {
     expect(debit).toBe(credit)
     expect(debit).toBeGreaterThan(0)
   })
+
+  it("keeps a valutakonto line's currency and its 0 in it, so the account keeps its balance in the currency", () => {
+    const lines = revaluationReversalLines([
+      { account_number: '1932', debit_amount: '600', credit_amount: '0', line_description: 'Omvärdering valutakonto EUR', currency: 'EUR', amount_in_currency: '0' },
+      { account_number: '8331', debit_amount: 0, credit_amount: 600, currency: 'SEK', amount_in_currency: null },
+      { account_number: '1510', debit_amount: 0, credit_amount: 120, currency: null },
+    ])
+
+    expect(lines).toEqual([
+      { account_number: '1932', debit_amount: 0, credit_amount: 600, line_description: 'Återföring: Omvärdering valutakonto EUR', currency: 'EUR', amount_in_currency: 0 },
+      { account_number: '8331', debit_amount: 600, credit_amount: 0, line_description: 'Återföring:' },
+      { account_number: '1510', debit_amount: 120, credit_amount: 0, line_description: 'Återföring:' },
+    ])
+  })
 })

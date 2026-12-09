@@ -11641,12 +11641,6 @@ const BOLAGSVERKET: Record<string, StructuredErrorEntry> = {
     message_en:
       'Server configuration required by the Bolagsverket integration is missing (see details).',
   },
-  BOLAGSVERKET_NO_SUBSCRIPTION: {
-    httpStatus: 404,
-    message_sv: 'Ingen händelseprenumeration finns för företaget ännu.',
-    message_en:
-      'No Bolagsverket event subscription exists for this company yet. One is created on the first submission.',
-  },
   BOLAGSVERKET_NOT_RELEASED: {
     httpStatus: 503,
     message_sv:
@@ -11665,6 +11659,16 @@ const BOLAGSVERKET: Record<string, StructuredErrorEntry> = {
     httpStatus: 409,
     message_sv: 'Årsredovisningsversionen måste vara låst och undertecknad före inlämning.',
     message_en: 'The annual report version must be finalized and signed before submission.',
+    retryable: false,
+  },
+  // A version replaced by a later lock: only the year's newest locked version
+  // (lockingVersion) is filed. Older data can still hold two live versions.
+  BOLAGSVERKET_VERSION_NOT_NEWEST: {
+    httpStatus: 409,
+    message_sv:
+      'En senare version av årsredovisningen är låst. Bara den senaste låsta versionen kan lämnas in, och först när den är undertecknad.',
+    message_en:
+      'A later version of the årsredovisning is locked (details.newest_version_number). Only the newest locked version can be filed, once it is signed.',
     retryable: false,
   },
   BOLAGSVERKET_DIGITAL_INELIGIBLE: {
@@ -11778,6 +11782,21 @@ const BOLAGSVERKET: Record<string, StructuredErrorEntry> = {
       'The årsredovisning fails the checks run before filing (details.issues). Correct them, lock a new version and have it signed again.',
     retryable: false,
   },
+  // The checks before filing fail only on the årsstämma's record (its date
+  // or its decision on the result, saved after the board signed): recording
+  // the stämma puts it right, the signed version stays as it is.
+  BOLAGSVERKET_AGM_NOT_RECORDED: {
+    httpStatus: 409,
+    message_sv:
+      'Årsstämman är inte rätt registrerad: datumet eller beslutet om resultatdisposition saknas eller stämmer inte. Registrera årsstämman rätt under Lämna in på årsredovisningssidan och lämna sedan in igen.',
+    message_en:
+      "The årsstämma is not recorded correctly (details.issues): its date or its decision on the result is missing or wrong. Record the årsstämma correctly under Lämna in on the årsredovisning page, then file again. The signed version stays as it is.",
+    remediation: {
+      description:
+        'Show details.issues. A person records the årsstämma (its date and its decision on the result) in Accounted; the same signed version is then filed.',
+    },
+    retryable: false,
+  },
   ARSREDOVISNING_FILING_NO_CERTIFICATE_SIGNER: {
     httpStatus: 409,
     message_sv:
@@ -11830,6 +11849,20 @@ const BOLAGSVERKET: Record<string, StructuredErrorEntry> = {
     message_en: 'The selected annual report version is not open for signing.',
     retryable: false,
   },
+  // A period locked before every lock superseded the one before it can hold
+  // two versions out for signature (migration 20261209124713).
+  ARSREDOVISNING_VERSION_REPLACED: {
+    httpStatus: 409,
+    message_sv:
+      'En nyare låst version av årsredovisningen ersätter den här versionen. Skriv under den nyare versionen i stället.',
+    message_en:
+      'A newer locked version of the annual report replaces this version. Sign the newer version instead.',
+    remediation: {
+      description:
+        'details.replaced_by_version_id and details.replaced_by_version_number name the version locked last. Record the signature on that version, or send it for signing, instead.',
+    },
+    retryable: false,
+  },
   ARSREDOVISNING_SIGNATURE_DATE_INVALID: {
     httpStatus: 400,
     message_sv:
@@ -11841,9 +11874,17 @@ const BOLAGSVERKET: Record<string, StructuredErrorEntry> = {
   ARSREDOVISNING_SIGNER_ROSTER_LOCKED: {
     httpStatus: 409,
     message_sv:
-      'Undertecknarlistan är låst eftersom en årsredovisningsversion redan väntar på underskrift.',
+      'Undertecknaren kan inte tas bort. Raden finns inte i den aktuella undertecknarlistan, personen finns i en version som är inlämnad eller registrerad hos Bolagsverket, eller så är personen den enda på listan och finns i den låsta versionen: då skulle hen stå kvar, så lägg först till den som ska skriva under i stället.',
     message_en:
-      'The signer roster is locked because an annual report version is already awaiting signatures.',
+      'The signer cannot be removed. The slot is not on the current signer roster, the person is on a version filed or registered with Bolagsverket, or the person is the only one on the roster and is on the locked version: they would still be on the roster, so first add the person who signs instead.',
+    retryable: false,
+  },
+  ARSREDOVISNING_SIGNER_ROSTER_CHANGED: {
+    httpStatus: 409,
+    message_sv:
+      'Raden står på undertecknarlistan som nästa låsning binder, inte på den låsta versionen (listan har ändrats sedan versionen låstes, eller så är ingen version låst än), så en underskrift eller ett avböjande kan inte registreras på den. Kontrollera att alla som ska skriva under finns på listan, bekräfta den och lås en ny version. Registrera underskrifterna där.',
+    message_en:
+      'The slot is on the signer roster the next lock binds, not on the locked version (the roster has changed since the version was locked, or no version is locked yet), so a signature or a decline cannot be recorded on it. Check that everyone who signs is on the roster, confirm it and lock a new version. Record the signatures there.',
     retryable: false,
   },
   ARSREDOVISNING_SIGNER_ALREADY_EXISTS: {
@@ -11875,6 +11916,38 @@ const BOLAGSVERKET: Record<string, StructuredErrorEntry> = {
     message_en:
       'The annual report content has changed since it was previewed (content hash mismatch). Review a new dry run and retry.',
     retryable: false,
+  },
+  // A lock of content an earlier version already holds gives that version
+  // back; one superseded or replaced by a later lock is not locked again.
+  ARSREDOVISNING_CONTENT_MATCHES_EARLIER_VERSION: {
+    httpStatus: 409,
+    message_sv:
+      'Ingen ny version låstes, eftersom innehållet är detsamma som i en tidigare version som redan har ersatts. Spara bedömningen under Omfattning och regelverk igen, i vyn med allt på en sida, och lås sedan på nytt.',
+    message_en:
+      'No new version was locked, because the content is the same as in an earlier version that has already been replaced. Save the assessment under Scope and framework again, in the one-page view, and then lock again.',
+    remediation: {
+      description:
+        'details names the earlier version (annual_report_version_id, version_number, status). The confirmation times are part of the content: confirm the signer roster again (signer_roster_confirmed: true with PATCH .../arsredovisning/compliance, or gnubok_update_arsredovisning_compliance), then finalize again.',
+      tool: 'gnubok_update_arsredovisning_compliance',
+      args: { signer_roster_confirmed: true },
+    },
+    retryable: false,
+  },
+  // A lock of content a version filed or registered at Bolagsverket already
+  // holds: nothing is locked, since a new version would read as the year's
+  // unsigned one. The service names the version in its sentence.
+  ARSREDOVISNING_CONTENT_ALREADY_FILED: {
+    httpStatus: 409,
+    message_sv:
+      'Ingen ny version behövs: innehållet är redan inskickat till Bolagsverket i en tidigare version.',
+    message_en:
+      'No new version is needed: the content is already filed with Bolagsverket in an earlier version.',
+    remediation: {
+      description:
+        'Nothing was locked. details names the version that holds this content (annual_report_version_id, version_number, status filed or registered): it is the version at Bolagsverket, so there is nothing to sign or file again.',
+    },
+    retryable: false,
+    thrown_message_sv: true,
   },
   // The nine-step årsredovisning's approved steps (annual_report_step_approvals,
   // lib/bokslut/arsredovisning/step-approvals.ts): the table is not there yet in
@@ -14377,14 +14450,16 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
   },
   // A paid action at its month's included amount while the charge is not open
   // for the company (lib/usage/gate.ts). The thrower composes the Swedish
-  // text; details carry { kind, period, used, included, requested, unit_price_ore }.
+  // text; details carry { kind, period, used, included, requested, unit_price_ore },
+  // and waiting when documents out for signature hold places (the two
+  // subscription refusals below carry the same).
   USAGE_LIMIT_REACHED: {
     httpStatus: 409,
     message_sv: 'Det som ingår är använt. Fler kostar en avgift per styck. Begär fler under Inställningar, Abonnemang, Användning, så öppnar vi.',
     message_en: 'The included amount is used up. More cost a fee each. Ask for more under Settings → Company → Subscription → Usage, and we open it.',
     remediation: {
       description:
-        'More than details.included of details.kind costs details.unit_price_ore öre each, and the charge is not open for this company. A person asks for more under Settings → Company → Subscription → Usage (POST /api/billing/usage/requests); Accounted opens the charge by hand. An agent cannot open it: tell the person, then retry once it is open.',
+        'More than details.included of details.kind costs details.unit_price_ore öre each, and the charge is not open for this company. details.waiting, when present, is the documents out for signature: each holds a place in what is included until it is signed, and gives it back when declined, cancelled or expired. A person asks for more under Settings → Company → Subscription → Usage (POST /api/billing/usage/requests); Accounted opens the charge by hand. An agent cannot open it: tell the person, then retry once it is open.',
     },
     thrown_message_sv: true,
   },
@@ -14409,6 +14484,26 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
         'The company has a subscription, started during the trial, that has no payer until its first charge at the end of the trial, so nothing above details.included of details.kind can be opened or billed before then. Nothing is to be started: after the first charge a person asks for more under Settings → Company → Subscription → Usage.',
     },
     thrown_message_sv: true,
+  },
+  // A company without email_send sends a number of emails a month (lib/usage/free-email.ts).
+  EMAIL_FREE_LIMIT_REACHED: {
+    httpStatus: 409,
+    message_sv: 'Månadens mejl som ingår utan abonnemang är skickade. Fler går att skicka nästa månad, eller utan gräns med ett abonnemang under Inställningar, Abonnemang.',
+    message_en: 'The emails a month includes without a subscription are sent. More can be sent next month, or without a limit with a subscription under Settings → Company → Subscription.',
+    remediation: {
+      description:
+        'Without a subscription a company sends details.included emails a month (invoices, credit notes, copies, reminders, payment confirmations and payslips together); details.used are sent this month (details.period) and details.left are left, fewer than details.requested. Nothing was sent or written. Tell the person: send fewer, wait for next month, or start a subscription under Settings → Company → Subscription (/settings/billing), which sends without a limit. The PDF can still be downloaded and sent by hand.',
+    },
+    thrown_message_sv: true,
+  },
+  // The free plan's emails could not be counted at the moment of sending (lib/usage/free-email.ts claimFreeEmails).
+  EMAIL_FREE_CLAIM_FAILED: {
+    httpStatus: 503,
+    message_sv: 'Mejlet kunde inte skickas just nu. Försök igen om en stund.',
+    message_en: 'The email could not be sent right now. Try again in a moment.',
+    remediation: {
+      description: 'The month\'s free emails could not be counted, so nothing was sent. Retry the same call in a minute; if it keeps failing, tell the person.',
+    },
   },
   // Begär fler (lib/usage/requests.ts).
   USAGE_REQUEST_OPEN: {

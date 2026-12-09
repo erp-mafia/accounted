@@ -22,8 +22,9 @@ import {
  * The pickers used to load the newest PICKER_LIMIT open invoices and filter
  * them in the browser, so a search could never find an older open invoice: it
  * was simply not in the list. A search term now goes to the database, which
- * matches the invoice number or the counterparty name across every open
- * invoice; without a term the newest PICKER_LIMIT still make the default view.
+ * matches the invoice number (a self-billing invoice's external number too)
+ * or the counterparty name across every open invoice; without a term the
+ * newest PICKER_LIMIT still make the default view.
  *
  * The statuses are the ones the match routes and the batch RPC accept
  * (lib/bookkeeping/matchable-statuses): offering anything else gives a confirm
@@ -94,6 +95,18 @@ export async function searchOpenInvoices<T extends PickerRow>(
   )
   if (!pattern) return byNumber
 
+  // A received self-billing invoice has no number of ours (invoice_number is
+  // null): the number on it is the customer's, in external_invoice_number
+  // (invoiceNumberOf, lib/invoices/display).
+  const byExternalNumber = rowsOf<T>(
+    filterOwedInvoices(
+      supabase.from('invoices').select('*, customer:customers(*)').eq('company_id', companyId),
+    )
+      .ilike('external_invoice_number', pattern)
+      .order('invoice_date', { ascending: false })
+      .order('id', { ascending: true })
+      .limit(PICKER_LIMIT),
+  )
   const byCustomer = rowsOf<T>(
     filterOwedInvoices(
       supabase.from('invoices').select('*, customer:customers!inner(*)').eq('company_id', companyId),
@@ -103,7 +116,7 @@ export async function searchOpenInvoices<T extends PickerRow>(
       .order('id', { ascending: true })
       .limit(PICKER_LIMIT),
   )
-  return mergeNewestFirst(await Promise.all([byNumber, byCustomer]))
+  return mergeNewestFirst(await Promise.all([byNumber, byExternalNumber, byCustomer]))
 }
 
 /**

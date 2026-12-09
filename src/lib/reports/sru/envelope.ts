@@ -1,5 +1,6 @@
 import { getBranding } from '@/lib/branding/service'
 import { sruDate, sruTime } from './format'
+import { SruSubmitterAddressError, sruPostalCode, sruSubmitterAddressProblem } from './submitter-address'
 
 /**
  * The SRU file envelope shared by the INK2 and NE-bilaga generators: line
@@ -33,6 +34,9 @@ export function sruIncomeYear(fiscalYearEnd: string): string {
  * The blankett type's period suffix, from the month the räkenskapsår ENDS in
  * (file-format.md §2, "Period suffix rules"):
  *   P1 January-April, P2 May-June, P3 July-August, P4 September-December.
+ * Only INK2-INK4 and their bilagor have P1-P3 (Skatteverket's period table,
+ * "(INK234 bilagor)"); an INK1 bilaga such as the NE is always P4
+ * (neBlankettType in lib/reports/ne-bilaga/sru-generator.ts).
  */
 export function sruPeriodSuffix(fiscalYearEnd: string): 'P1' | 'P2' | 'P3' | 'P4' {
   const endMonth = parseInt(fiscalYearEnd.substring(5, 7), 10)
@@ -61,9 +65,15 @@ export interface SruSubmitter {
 /**
  * INFO.SRU, posts in the prescribed order (file-format.md §1). Mandatory
  * posts: #PRODUKT, #FILNAMN, #ORGNR, #NAMN, #POSTNR, #POSTORT. #POSTNR is the
- * 5-digit postal code, so a "111 22" written with a space loses it.
+ * 5-digit postal code, so a "111 22" written with a space loses it. A missing
+ * or malformed postnummer or a missing postort throws
+ * SruSubmitterAddressError instead of writing a placeholder; the engines
+ * refuse the file earlier with the same sentence (submitter-address.ts).
  */
 export function buildInfoSru(submitter: SruSubmitter, now: Date): string {
+  const addressProblem = sruSubmitterAddressProblem(submitter)
+  if (addressProblem) throw new SruSubmitterAddressError(addressProblem)
+
   const lines: string[] = []
 
   lines.push('#DATABESKRIVNING_START')
@@ -79,8 +89,8 @@ export function buildInfoSru(submitter: SruSubmitter, now: Date): string {
   if (submitter.addressLine1) {
     lines.push(`#ADRESS ${sruText(submitter.addressLine1)}`)
   }
-  lines.push(`#POSTNR ${(submitter.postalCode || '00000').replace(/\s/g, '')}`)
-  lines.push(`#POSTORT ${sruText(submitter.city || 'Okänd')}`)
+  lines.push(`#POSTNR ${sruPostalCode(submitter.postalCode)}`)
+  lines.push(`#POSTORT ${sruText((submitter.city ?? '').trim())}`)
   if (submitter.email) {
     lines.push(`#EMAIL ${sruText(submitter.email)}`)
   }

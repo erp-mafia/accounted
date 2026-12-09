@@ -34,6 +34,13 @@ export function isBasResultAccount(account: string): boolean {
   return RESULT_ACCOUNT.test(account)
 }
 
+const REVENUE_ACCOUNT = /^3\d{3}$/
+
+/** A resultatkonto for rörelsens intäkter, class 3, read on the first four digits. */
+export function isBasRevenueAccount(account: string): boolean {
+  return REVENUE_ACCOUNT.test(account.slice(0, 4))
+}
+
 const COST_ACCOUNT = /^[4-8]\d{3}$/
 
 /** A resultatkonto for costs, classes 4-8: the account an utlägg is stored under (CreateExpenseClaimSchema). */

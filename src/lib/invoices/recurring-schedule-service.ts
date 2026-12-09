@@ -50,8 +50,7 @@ import { recurringSendWay, sendRecurringInvoiceByWay, wayFailedWarning } from '@
 import { applyPaymentLinkToInvoice } from '@/lib/extensions/payment-links'
 import { getEmailService } from '@/lib/email/service'
 import { resolveInvoiceSender } from '@/lib/email/invoice-sender'
-import { hasCapability } from '@/lib/entitlements/has-capability'
-import { CAPABILITY } from '@/lib/entitlements/keys'
+import { freeEmailLimitRefusal } from '@/lib/usage/free-email'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
 import {
   generateInvoiceEmailHtml,
@@ -989,11 +988,12 @@ async function sendInvoiceFromSchedule(
     })
     return { sent: false }
   }
-  // Paywall: email sending is a paid capability. The invoice itself is still
-  // created (bookkeeping stays free); it just isn't emailed, and the schedule
+  // Every plan emails: without email_send, while the month's free emails
+  // last (lib/usage/free-email.ts). Past them the invoice is still created
+  // (bookkeeping stays free); it just isn't emailed, and the schedule
   // surfaces the standard manual-send warning (freeze-and-retain).
-  if (!(await hasCapability(supabase, companyId, CAPABILITY.email_send))) {
-    log.warn('company lacks email_send capability; recurring schedule cannot auto-send', {
+  if (await freeEmailLimitRefusal(companyId)) {
+    log.warn('the month\'s free emails are sent; recurring schedule cannot auto-send', {
       invoiceId: invoice.id,
       companyId,
     })

@@ -9,7 +9,7 @@ import { downloadDocumentObject } from '@/lib/core/documents/storage-key'
 import { validateBody } from '@/lib/api/validate'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { sessionFailureResponse } from '@/lib/operations/session'
-import { cancelSignatureSession, declineSignature, describeForSigner, pollSignature, startSignature } from './ceremony'
+import { cancelSignatureSession, declineSignature, describeForSigner, noteSignerOpened, pollSignature, startSignature } from './ceremony'
 import type { SignerRouteContext } from './route'
 import { SIGNING_DECLINE_REASON_MAX } from './types'
 
@@ -47,6 +47,10 @@ export async function respondDocument(request: Request, { scope, log, requestId 
   // Only a key inside the request's company is read (storage-key.ts).
   const { blob, error } = await downloadDocumentObject(service, row.storage_path, signing.company_id)
   if (error || !blob) return errorResponseFromCode('NOT_FOUND', log, { requestId, reason: 'signing document not downloadable' })
+  // The signer opened the document: the page fetches the PDF only to draw it
+  // (or to download it), so a mail scanner that only follows the link to the
+  // page never counts as the signer having opened it.
+  if (!wantsSignedCopy) await noteSignerOpened({ service, signer: scope.signer, log })
   return new NextResponse(blob, {
     status: 200,
     headers: {

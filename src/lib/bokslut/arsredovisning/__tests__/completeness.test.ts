@@ -821,3 +821,50 @@ describe('kontrollbalansräkning warning (ABL 25 kap. 13 §)', () => {
     expect(warning?.message).toMatch(/\(150\s000 kr\)/)
   })
 })
+
+describe('a revisor missing from the roster (AR-AUDITOR-SIGNER-MISSING)', () => {
+  const CODE = 'AR-AUDITOR-SIGNER-MISSING'
+
+  function withAuditorRequired(stage: 'draft' | 'signing' | 'filing', required: boolean | null = true) {
+    const value = input(stage)
+    value.profile = { ...value.profile, auditor_report_required: required, auditor_report_included: true }
+    return value
+  }
+
+  it.each(['draft', 'signing'] as const)(
+    'warns at the %s stage, before and at the lock, without refusing it',
+    (stage) => {
+      // Found only at filing (ACC-REVISOR-MISSING), the revisor took a new
+      // lock and the whole board signing again.
+      const result = validateAnnualReportCompleteness(withAuditorRequired(stage))
+      const warning = result.issues.find((issue) => issue.code === CODE)
+      expect(warning).toMatchObject({ severity: 'warning', section: 'signatures' })
+      expect(warning?.remediation).toContain('innan versionen låses')
+      expect(warning?.remediation).toContain('hela styrelsen skriva under igen')
+      expect(result.ok).toBe(true)
+      expect(result.error_count).toBe(0)
+    },
+  )
+
+  it('says nothing when a revisor holds a slot, whatever the case of the role', () => {
+    for (const role of ['Auktoriserad revisor', 'godkänd  revisor', 'Huvudansvarig revisor']) {
+      const value = withAuditorRequired('signing')
+      value.report.signatures = [
+        { role: 'Styrelseledamot', name: 'Anna Andersson', signed_at: null },
+        { role, name: 'Rita Revisor', signed_at: null },
+      ]
+      const issues = validateAnnualReportCompleteness(value).issues
+      expect(issues.some((issue) => issue.code === CODE)).toBe(false)
+    }
+  })
+
+  it.each([false, null])('says nothing when no revisionsberättelse is required (%s)', (required) => {
+    const issues = validateAnnualReportCompleteness(withAuditorRequired('signing', required)).issues
+    expect(issues.some((issue) => issue.code === CODE)).toBe(false)
+  })
+
+  it('leaves the filing stage to the filing check, after the lock', () => {
+    const issues = validateAnnualReportCompleteness(withAuditorRequired('filing')).issues
+    expect(issues.some((issue) => issue.code === CODE)).toBe(false)
+  })
+})

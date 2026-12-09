@@ -66,6 +66,9 @@ describe('computeSarskildLoneskattUnderlag (INK2 1.4 / 1.5)', () => {
     expect(result.underlag).toBe(0)
     expect(result.warnings).toHaveLength(1)
     expect(result.warnings[0]).toContain('Konto 7460')
+    // The file cannot carry a 1.4 beyond 7410-7419: the documented way is the
+    // whole declaration in the e-tjänst, never adding to an uploaded one.
+    expect(result.warnings[0]).toContain('e-tjänst Inkomstdeklaration 2, 3 och 4, med hela underlaget i punkt 1.4')
   })
 
   it('files a negative base on 1.5', () => {

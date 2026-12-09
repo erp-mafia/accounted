@@ -1,10 +1,10 @@
 /**
- * gnubok_remove_arsredovisning_signature: the refusal an agent gets when the
- * slot cannot be removed. The service answers ARSREDOVISNING_SIGNER_ROSTER_LOCKED
- * for every signature_id that is not a pending slot of this period with no
- * version bound (v1 keeps that answer), so a wrong or stale id read as "the
- * roster is locked". The binding's refusal hook says what is known instead,
- * and points at the tool that lists the slots when the key may call it.
+ * gnubok_remove_arsredovisning_signature: the refusal an agent gets when
+ * nothing can be removed. The service answers ARSREDOVISNING_SIGNER_ROSTER_LOCKED
+ * for every signature_id that is not on the roster and for the last signer
+ * on it whom the locked version has (v1 keeps that answer). The binding's refusal hook says
+ * what is known instead, points at the tool that lists the roster when the
+ * key may call it, and says that the person who signs instead is added first.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
@@ -17,9 +17,10 @@ const removeSigner = tools.find((t) => t.name === 'gnubok_remove_arsredovisning_
 const PERIOD_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const SIGNATURE_ID = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
 
-async function stage(slot: Record<string, unknown> | null, keyScopes?: string[]) {
+async function stage(removable: { role: string; signer_name: string } | null, keyScopes?: string[]) {
   const mock = createQueuedMockSupabase()
-  mock.enqueue({ data: slot, error: null }) // the slot: pending, this period, no version bound
+  // remove_annual_report_signer_preview: who the removal takes off the roster, no row when nobody.
+  mock.enqueue({ data: removable ? [removable] : [], error: null })
   const result = await removeSigner
     .execute(
       { fiscal_period_id: PERIOD_ID, signature_id: SIGNATURE_ID, ...(keyScopes ? { __keyScopes: keyScopes } : {}) },
@@ -36,23 +37,32 @@ beforeEach(() => {
 })
 
 describe('gnubok_remove_arsredovisning_signature: no removable slot with that id', () => {
-  it('says no unbound pending slot with that id exists in the period, and points at the list tool', async () => {
+  it('says no signer with that id can be removed from the roster, and points at the list tool', async () => {
     const { result, mock } = await stage(null, ['bookkeeping:write', 'reports:read'])
 
     expect(result).toBeInstanceOf(Error)
     const err = result as Error & { code?: string; remediation?: { tool?: string; args?: Record<string, unknown> } }
     // The same code v1 answers, so an agent branching on it is unaffected.
     expect(err.code).toBe('ARSREDOVISNING_SIGNER_ROSTER_LOCKED')
-    expect(err.message).toContain(`No unbound pending signer slot with signature_id ${SIGNATURE_ID} exists in fiscal period ${PERIOD_ID}`)
-    expect(err.message).toMatch(/may be wrong, or the slot may be bound to a locked version, signed, declined, already removed or in another fiscal period/)
+    expect(err.message).toContain(`No signer with signature_id ${SIGNATURE_ID} can be removed from the roster of fiscal period ${PERIOD_ID}`)
+    expect(err.message).toMatch(/may be wrong, already removed, in another fiscal period, signed or declined while unbound, or bound to a version older than the last locked one; the person may be on a version filed or registered at Bolagsverket, which keeps its signers; or the person is the last signer on the roster and the locked version has them/)
     expect(err.remediation).toMatchObject({
       tool: 'gnubok_list_arsredovisning_signatories',
       args: { fiscal_period_id: PERIOD_ID },
     })
-    // The way to drop a person a locked version has bound: re-add the rest, confirm, lock.
+    // The last signer on the roster, whom the locked version has: the person who signs instead is added first.
     expect((err.remediation as { description: string }).description).toMatch(
-      /add every remaining signer again with gnubok_add_arsredovisning_signature, confirm the roster .*then lock a new version/,
+      /add the person who signs instead with gnubok_add_arsredovisning_signature first, then remove this one/,
     )
+    // Re-adding the remaining signers is no longer the way: the roster starts from the locked one.
+    expect(JSON.stringify(err.remediation)).not.toMatch(/every remaining signer/)
+    // The dry run asked the read-only preview, never the removal itself.
+    expect(mock.supabase.rpc).toHaveBeenCalledWith('remove_annual_report_signer_preview', {
+      p_company_id: 'company-1',
+      p_fiscal_period_id: PERIOD_ID,
+      p_signature_id: SIGNATURE_ID,
+    })
+    expect(mock.supabase.rpc).not.toHaveBeenCalledWith('remove_annual_report_signer', expect.anything())
     // Nothing was staged.
     expect(mock.findCall('pending_operations', 'insert')).toBeUndefined()
   })

@@ -1,4 +1,5 @@
 import { sruIncomeYear, sruPeriodSuffix } from '@/lib/reports/sru/envelope'
+import table2025P4 from './field-table-2025P4.json'
 import table2026P4 from './field-table-2026P4.json'
 
 /**
@@ -8,8 +9,11 @@ import table2026P4 from './field-table-2026P4.json'
  * in an edition's SKV269 package (INK3R, INK3S, INK3SUF) and records the
  * file names, their sha256 and the package it came from. An edition holds
  * until the next one is published, and its package lists the
- * beskattningsperioder it covers (for 2026P4: 2026P4 and 2027P1 to 2027P3);
- * the table records that list as `covers`. The engine never guesses a code:
+ * beskattningsperioder it covers (for 2025P4: 2025P4 and 2026P1 to 2026P3;
+ * for 2026P4: 2026P4 and 2027P1 to 2027P3); the table records that list as
+ * `covers`. A räkenskapsår files with the edition that covers its own
+ * period, not the newest one: one ending 2026-06-30 (2026P2) takes the
+ * 2025P4 codes, without 2026P4's new INK3S 8037. The engine never guesses a code:
  * a räkenskapsår whose beskattningsperiod no table covers is refused with
  * TAX_DECL_INK3_PERIOD_NOT_SUPPORTED, and the next edition is one more JSON
  * file derived the same way, plus one line below.
@@ -24,10 +28,12 @@ export type Ink3Column = 'bokforing' | 'skattepliktig'
 
 /**
  * Value sets from the package's Vardeforrad file: Numeriskt_A is any whole
- * krona amount, Numeriskt_B a non-negative one, Numeriskt_N 0 to 100, Str_X a
- * ticked box ("X") and Str_36 at most 36 characters of text.
+ * krona amount, Numeriskt_B a non-negative one, Numeriskt_N 0 to 100 and
+ * Numeriskt_G 1 to 100 (INK3SUF 8614, the share of a fastighet let out:
+ * Numeriskt_G in 2025P4, Numeriskt_N from 2026P4), Str_X a ticked box ("X")
+ * and Str_36 at most 36 characters of text.
  */
-export type Ink3Datatyp = 'Numeriskt_A' | 'Numeriskt_B' | 'Numeriskt_N' | 'Str_X' | 'Str_36'
+export type Ink3Datatyp = 'Numeriskt_A' | 'Numeriskt_B' | 'Numeriskt_N' | 'Numeriskt_G' | 'Str_X' | 'Str_36'
 
 export interface Ink3FieldDefinition {
   code: string
@@ -91,6 +97,7 @@ function buildTable(raw: RawTable): Ink3FieldTable {
 
 /** Every pinned table, keyed by edition. Add an edition here, never a guess in code. */
 export const INK3_FIELD_TABLES: Readonly<Record<string, Ink3FieldTable>> = {
+  '2025P4': buildTable(table2025P4 as RawTable),
   '2026P4': buildTable(table2026P4 as RawTable),
 }
 

@@ -107,7 +107,9 @@ export async function executeMonthlyCurrencyRevaluation(
   }
 
   const scope = await requireFxExposureScope(supabase, companyId)
-  const preview = await previewCurrencyRevaluation(supabase, companyId, monthEnd, { scope })
+  // The invoices only: valuing the valutakonton is the balansdag's (see
+  // previewCurrencyRevaluation's cashAccounts).
+  const preview = await previewCurrencyRevaluation(supabase, companyId, monthEnd, { scope, cashAccounts: false })
   if (preview.missingClosingRates.length > 0) throw new ClosingRateUnavailableError(preview.missingClosingRates)
   if (preview.items.length === 0 || preview.lines.length === 0) return null
 

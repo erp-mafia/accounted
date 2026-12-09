@@ -32,6 +32,9 @@ import { FiscalScopeProvider } from '@/components/providers/FiscalScopeProvider'
 import { AllMessagesProvider } from '@/components/providers/AllMessagesProvider'
 import OnboardingBackdrop from '@/components/onboarding/OnboardingBackdrop'
 import { getCompanyEntitlements } from '@/lib/entitlements/has-capability'
+import { CAPABILITY } from '@/lib/entitlements/keys'
+import { countFreeEmails, FREE_EMAILS_PER_MONTH } from '@/lib/usage/free-email'
+import { createServiceClient } from '@/lib/supabase/server'
 import {
   capabilityInputsFromEntitlements,
   capabilitySurface,
@@ -676,6 +679,18 @@ export default async function DashboardLayout({
     domain: f.domain,
   }))
 
+  // Email on every plan: a company without email_send sends the month's free
+  // emails (lib/usage/free-email.ts), and the send doors say when they are
+  // sent. Counted with the service role, as the send paths count; a failed
+  // read leaves the doors open, since every send path asks again.
+  const freeEmails =
+    isSandbox || entitlements.capabilities.includes(CAPABILITY.email_send)
+      ? null
+      : await countFreeEmails(createServiceClient(), companyId).then(
+          (used) => ({ included: FREE_EMAILS_PER_MONTH, left: Math.max(0, FREE_EMAILS_PER_MONTH - used) }),
+          () => null,
+        )
+
   const companyContextValue = {
     company: companyWithName,
     role: memberRow.role as CompanyRole,
@@ -686,6 +701,7 @@ export default async function DashboardLayout({
     foreignCompanies,
     isSandbox,
     capabilities: entitlements.capabilities,
+    freeEmails,
     // The assistant reads the whole company: never offered to the invoicer.
     assistantAvailable: assistantAvailable && !isInvoicer,
     assistantChatEnabled: companyChatOn,

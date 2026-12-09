@@ -42,9 +42,12 @@ interface SigningRequestCardProps {
 }
 
 /**
- * One signing request: who is asked and where each stands, Påminn for a
- * pending signer with an address (a new link; the old one stops working),
- * Avbryt signeringen while it is open, and once completed the signed PDF and
+ * One signing request: who is asked and where each stands (signed, or still
+ * to sign and whether they have opened it), Påminn for a pending signer with
+ * an address (a new link; the one they already have keeps working),
+ * Ny länk beside it (every link the signer had stops working and a new one
+ * is mailed, for a link that reached the wrong person), Avbryt signeringen
+ * while it is open, and once completed the signed PDF and
  * the evidence package, each an archive document of its own.
  */
 export function SigningRequestCard({ request, available, onChanged, showHeading = true }: SigningRequestCardProps) {
@@ -58,12 +61,12 @@ export function SigningRequestCard({ request, available, onChanged, showHeading 
   const [freshLinks, setFreshLinks] = useState<Record<string, string>>({})
   const open = request.state === 'open'
 
-  async function remind(signer: SignerView) {
+  async function remind(signer: SignerView, options: { revokeEarlier?: boolean } = {}) {
     setReminding(signer.signer_id)
     try {
-      const reminded = await remindSigner(request.signing_request_id, signer.signer_id)
+      const reminded = await remindSigner(request.signing_request_id, signer.signer_id, options)
       if (reminded.email_sent) {
-        toast({ title: t('reminded', { email: signer.email ?? '' }) })
+        toast({ title: options.revokeEarlier ? t('replaced_link', { email: signer.email ?? '' }) : t('reminded', { email: signer.email ?? '' }) })
       } else if (reminded.url) {
         setFreshLinks((prev) => ({ ...prev, [signer.signer_id]: reminded.url! }))
         if (signer.email) toast({ title: t('remind_mail_failed'), variant: 'destructive' })
@@ -74,6 +77,20 @@ export function SigningRequestCard({ request, available, onChanged, showHeading 
     } finally {
       setReminding(null)
     }
+  }
+
+  /** Ny länk: the links the signer already has stop working and a new one is mailed (a link that reached the wrong person). */
+  async function replaceLink(signer: SignerView) {
+    const ok = await confirm(
+      {
+        title: t('replace_link_confirm_title', { name: signer.name }),
+        description: t('replace_link_confirm_body', { name: signer.name, email: signer.email ?? '' }),
+        confirmLabel: t('replace_link_confirm'),
+        cancelLabel: t('cancel_keep'),
+      },
+      async () => undefined,
+    )
+    if (ok) await remind(signer, { revokeEarlier: true })
   }
 
   async function cancel() {
@@ -103,7 +120,15 @@ export function SigningRequestCard({ request, available, onChanged, showHeading 
     if (s.status === 'declined') return <Badge variant="warning">{t('signer_declined')}</Badge>
     if (s.last_error_code === 'SIGNING_SIGNER_MISMATCH') return <span className="text-xs text-muted-foreground">{t('signer_wrong_bankid')}</span>
     if (s.last_error_code === 'SIGNING_NAME_MISMATCH') return <span className="text-xs text-muted-foreground">{t('signer_name_mismatch')}</span>
-    return <span className="text-xs text-muted-foreground">{t('signer_pending')}</span>
+    if (!open) return <span className="text-xs text-muted-foreground">{t('signer_pending')}</span>
+    // Still to sign: whether they have even looked, and when they were last reminded, decides whether to chase.
+    const seen = s.opened_at ? t('signer_opened_on', { date: formatDateLong(s.opened_at) }) : t('signer_not_opened')
+    return (
+      <span className="text-xs text-muted-foreground">
+        {seen}
+        {s.last_reminded_at ? `, ${t('signer_reminded_on', { date: formatDateLong(s.last_reminded_at) })}` : null}
+      </span>
+    )
   }
 
   return (
@@ -145,6 +170,11 @@ export function SigningRequestCard({ request, available, onChanged, showHeading 
                       {reminding === s.signer_id ? t('reminding') : t('remind')}
                     </button>
                   )}
+                  {canRemind && (
+                    <button type="button" className={QUIET_LINK_CLASS} onClick={() => void replaceLink(s)} disabled={reminding !== null}>
+                      {t('replace_link')}
+                    </button>
+                  )}
                   {canReissue && (
                     <button type="button" className={QUIET_LINK_CLASS} onClick={() => void remind(s)} disabled={reminding !== null}>
                       {reminding === s.signer_id ? t('reissuing') : t('reissue')}
@@ -162,7 +192,7 @@ export function SigningRequestCard({ request, available, onChanged, showHeading 
               ) : null}
               {fresh ? (
                 <div className="space-y-1 pt-1">
-                  <p className="m-0 text-xs text-muted-foreground">{t('fresh_link_hint', { name: s.name })}</p>
+                  <p className="m-0 text-xs text-muted-foreground">{s.email ? t('fresh_link_hint_mailed', { name: s.name }) : t('fresh_link_hint', { name: s.name })}</p>
                   <CopyLink url={fresh} label={t('link_label', { name: s.name })} />
                 </div>
               ) : null}

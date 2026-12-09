@@ -236,6 +236,13 @@ vi.mock('@/lib/bookkeeping/currency-revaluation', () => ({
   syncCurrencyRevaluationReversals: vi.fn().mockResolvedValue({ posted: [], stornoed: [] }),
 }))
 
+// The valutakonton read the ledger and the bank reconciliation (their own
+// tests: cash-account-revaluation.test.ts); here a test sets what they answer.
+vi.mock('@/lib/bookkeeping/cash-account-revaluation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bookkeeping/cash-account-revaluation')>()),
+  assessForeignCashAccounts: vi.fn().mockResolvedValue({ revaluable: [], excluded: [] }),
+}))
+
 vi.mock('../period-service', () => ({
   lockPeriod: vi.fn(),
   closePeriod: vi.fn(),
@@ -292,6 +299,7 @@ import {
 } from '@/lib/import/opening-balance/existing'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { previewCurrencyRevaluation } from '@/lib/bookkeeping/currency-revaluation'
+import { assessForeignCashAccounts } from '@/lib/bookkeeping/cash-account-revaluation'
 import { priorResultCarry } from '../prior-result-carry'
 import { generateIncomeStatement } from '@/lib/reports/income-statement'
 import { countUnbookedInPeriod, findNextPeriod, resolvePreviousFiscalPeriod } from '../period-service'
@@ -1483,6 +1491,36 @@ describe('validateYearEndReadiness: open FX items at balansdagen (ÅRL 4 kap. 13
 
     expect(result.warnings.find(missingRateWarning)).toContain('1 post(er)')
     expect(result.warnings.find(revaluationWarning)).toContain('2 post(er)')
+  })
+
+  it('names a valutakonto the valuation leaves out, with its remedy, and stays ready', async () => {
+    vi.mocked(assessForeignCashAccounts).mockResolvedValueOnce({
+      revaluable: [{ cash_account_id: 'ca-eur', name: 'Bankkonto EUR', ledger_account: '1932', currency: 'EUR', balance_in_currency: 100, balance_sek: 1100 }],
+      excluded: [
+        { cash_account_id: 'ca-usd', name: 'Bankkonto USD', ledger_account: '1933', currency: 'USD', reason: 'not_reconciled', balance_sek: 48250 },
+      ],
+    })
+
+    const result = await validateYearEndReadiness(makeFilteringClient(fxBaseTables()) as never, 'company-1', 'user-1', 'fp-1')
+
+    const named = result.warnings.filter((w: string) => w.startsWith('Valutakontot'))
+    expect(named).toHaveLength(1)
+    expect(named[0]).toContain('1933 Bankkonto USD (USD)')
+    expect(named[0]).toContain('inte avstämt')
+    expect(named[0]).toContain(FX_PERIOD_END)
+    expect(vi.mocked(assessForeignCashAccounts)).toHaveBeenCalledWith(expect.anything(), 'company-1', FX_PERIOD_END)
+    expect(result.ready).toBe(true)
+  })
+
+  it('says the valutakonto check did not run rather than read a failure as clean', async () => {
+    vi.mocked(assessForeignCashAccounts).mockRejectedValueOnce(new Error('rpc down'))
+
+    const result = await validateYearEndReadiness(makeFilteringClient(fxBaseTables()) as never, 'company-1', 'user-1', 'fp-1')
+
+    expect(result.warnings).toContain(
+      'Kontrollen av valutakonton (ÅRL 4 kap. 13 §) kunde inte genomföras: stäm av dem manuellt innan bokslut',
+    )
+    expect(result.ready).toBe(true)
   })
 
   it('still reports a clean company as ready with no FX warning', async () => {

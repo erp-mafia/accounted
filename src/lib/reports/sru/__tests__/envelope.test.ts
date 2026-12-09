@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { buildInfoSru, sruBlankettType, sruFile, sruPeriodSuffix, sruText } from '../envelope'
+import { SruSubmitterAddressError, sruSubmitterAddressProblem } from '../submitter-address'
 
 describe('sruPeriodSuffix (swedish-sru-filing file-format.md §2)', () => {
   it.each([
@@ -14,7 +15,7 @@ describe('sruPeriodSuffix (swedish-sru-filing file-format.md §2)', () => {
 
   it('names the income year the räkenskapsår ends in', () => {
     expect(sruBlankettType('INK2R', '2025-06-30')).toBe('INK2R-2025P2')
-    expect(sruBlankettType('NE', '2024-12-31')).toBe('NE-2024P4')
+    expect(sruBlankettType('INK2S', '2024-12-31')).toBe('INK2S-2024P4')
   })
 })
 
@@ -54,15 +55,34 @@ describe('buildInfoSru', () => {
     ])
   })
 
-  it('falls back to the placeholders and leaves the optional posts out', () => {
-    const info = buildInfoSru({ identity12: '000000000000', name: 'X', postalCode: null, city: null }, now)
-    expect(info).toContain('#POSTNR 00000\r\n#POSTORT Okänd\r\n')
+  it('leaves the optional posts out', () => {
+    const info = buildInfoSru({ identity12: '000000000000', name: 'X', postalCode: '11122', city: 'Stockholm' }, now)
+    expect(info).toContain('#POSTNR 11122\r\n#POSTORT Stockholm\r\n')
     expect(info).not.toContain('#ADRESS')
     expect(info).not.toContain('#EMAIL')
   })
 
+  // #POSTNR and #POSTORT are obligatoriska and "Namn och adressuppgifterna
+  // ... används i kvittenser" (Teknisk information om filöverföring): no
+  // placeholder such as 00000 or Okänd is ever written.
+  it.each([
+    [{ postalCode: null, city: null }, 'Företagsuppgifterna saknar postnummer och postort.'],
+    [{ postalCode: '11122', city: '  ' }, 'Företagsuppgifterna saknar postort.'],
+    [{ postalCode: '', city: 'Stockholm' }, 'Företagsuppgifterna saknar postnummer.'],
+    [{ postalCode: '1112', city: 'Stockholm' }, 'Postnumret 1112 i företagsuppgifterna är inte fem siffror.'],
+    [{ postalCode: 'SE-111 22', city: 'Stockholm' }, 'Postnumret SE-111 22 i företagsuppgifterna är inte fem siffror.'],
+  ])('refuses the address %j instead of writing a placeholder', (address, problem) => {
+    expect(() => buildInfoSru({ identity12: '000000000000', name: 'X', ...address }, now)).toThrow(SruSubmitterAddressError)
+    expect(() => buildInfoSru({ identity12: '000000000000', name: 'X', ...address }, now)).toThrow(problem)
+    expect(sruSubmitterAddressProblem(address)).toContain('Inställningar → Företaget → Företagsuppgifter')
+  })
+
+  it('takes a postnummer written with a space', () => {
+    expect(sruSubmitterAddressProblem({ postalCode: '111 22', city: 'Stockholm' })).toBeNull()
+  })
+
   it('sanitises the e-mail like every other text post', () => {
-    expect(buildInfoSru({ identity12: '1', name: 'X', email: 'a#b@c.se\n' }, now)).toContain('#EMAIL ab@c.se \r\n')
+    expect(buildInfoSru({ identity12: '1', name: 'X', postalCode: '11122', city: 'Stockholm', email: 'a#b@c.se\n' }, now)).toContain('#EMAIL ab@c.se \r\n')
   })
 })
 

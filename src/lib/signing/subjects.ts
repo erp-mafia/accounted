@@ -20,17 +20,61 @@ export interface SigningSubject {
 
 export type SubjectResult = { ok: true; subject: SigningSubject } | { ok: false; code: 'SIGNING_SUBJECT_CHANGED' }
 
+/** The årsredovisning version a later lock made the one to sign. */
+export interface LaterLockedVersion {
+  id: string
+  version_number: number
+}
+
+/**
+ * The version that replaced a locked årsredovisning version, if one did:
+ * another version of the same company and fiscal period, locked after it,
+ * that is out for signature, signed, filed or registered. Nobody signs the
+ * replaced one any more. A lock supersedes every earlier version still out
+ * for signature or signed (migration 20261209124713), so only a period
+ * locked before that can hold one: a draft saved between two locks left the
+ * earlier version open. Null for a version that was never locked.
+ */
+export async function laterLockedAnnualReportVersion(
+  supabase: SupabaseClient,
+  version: { id: string; company_id: string; fiscal_period_id: string; finalized_at?: string | null },
+): Promise<LaterLockedVersion | null> {
+  if (!version.finalized_at) return null
+  const { data, error } = await supabase
+    .from('annual_report_versions')
+    .select('id, version_number')
+    .eq('company_id', version.company_id)
+    .eq('fiscal_period_id', version.fiscal_period_id)
+    .neq('id', version.id)
+    .in('status', ['ready_for_signature', 'signed', 'filed', 'registered'])
+    .gt('finalized_at', version.finalized_at)
+    .order('finalized_at', { ascending: false })
+    .limit(1)
+  if (error) throw new Error(`Failed to read later annual report versions: ${error.message}`)
+  const later = Array.isArray(data) ? (data[0] as LaterLockedVersion | undefined) : undefined
+  return later ?? null
+}
+
 export async function subjectForSigning(service: SupabaseClient, request: SigningRequestRow): Promise<SubjectResult> {
   if (!request.annual_report_version_id) return { ok: true, subject: {} }
   const { data, error } = await service
     .from('annual_report_versions')
-    .select('status, content_hash, fiscal_period_id')
+    .select('status, content_hash, fiscal_period_id, finalized_at')
     .eq('company_id', request.company_id)
     .eq('id', request.annual_report_version_id)
     .maybeSingle()
   if (error) throw error
-  const version = data as { status: string; content_hash: string; fiscal_period_id: string } | null
+  const version = data as { status: string; content_hash: string; fiscal_period_id: string; finalized_at?: string | null } | null
   if (!version || version.status !== 'ready_for_signature') return { ok: false, code: 'SIGNING_SUBJECT_CHANGED' }
+  // A request sent before a later lock replaced its version was never
+  // cancelled in a period locked before every lock superseded the one before.
+  const later = await laterLockedAnnualReportVersion(service, {
+    id: request.annual_report_version_id,
+    company_id: request.company_id,
+    fiscal_period_id: version.fiscal_period_id,
+    finalized_at: version.finalized_at,
+  })
+  if (later) return { ok: false, code: 'SIGNING_SUBJECT_CHANGED' }
   const { data: period } = await service
     .from('fiscal_periods')
     .select('period_start, period_end')

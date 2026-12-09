@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
-import { validateArsredovisningIxbrl } from '@/lib/bokslut/arsredovisning/file-service'
+import { validateQuery } from '@/lib/api/validate'
+import { ArsredovisningFileUrlQuerySchema, validateArsredovisningIxbrl } from '@/lib/bokslut/arsredovisning/file-service'
 import { sessionFailureResponse } from '@/lib/operations/session'
 
 /**
@@ -19,12 +20,12 @@ export const GET = withRouteContext(
   async (request, ctx, { params }: { params: Promise<{ id: string }> }) => {
     const { id } = await params
     const { supabase, companyId, log, requestId } = ctx
-    const url = new URL(request.url)
-    const versionId = url.searchParams.get('version') || undefined
-    const utdelningRaw = url.searchParams.get('utdelning')
+    // ?version and ?utdelning as the iXBRL route reads them.
+    const query = validateQuery(request, ArsredovisningFileUrlQuerySchema, { log, operation: 'period.arsredovisning_ixbrl_validate' })
+    if (!query.success) return query.response
     const outcome = await validateArsredovisningIxbrl(
       { supabase, companyId, userId: ctx.user.id, log },
-      { fiscal_period_id: id, version_id: versionId, proposed_dividend: utdelningRaw ? Number(utdelningRaw) : undefined },
+      { fiscal_period_id: id, version_id: query.data.version, proposed_dividend: query.data.utdelning },
     )
     if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
     if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })

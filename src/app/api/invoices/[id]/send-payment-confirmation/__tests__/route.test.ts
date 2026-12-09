@@ -64,11 +64,12 @@ vi.mock('@/lib/sandbox/guard', () => ({
   sandboxBlockedResponse: vi.fn(),
 }))
 
-vi.mock('@/lib/entitlements/has-capability', () => ({
-  requireCapability: vi.fn().mockResolvedValue(null),
-}))
+// Every plan emails; the month's free emails are their own tests (lib/usage).
+const freeEmailLimitRefusal = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null))
+vi.mock('@/lib/usage/free-email', async () => ({ ...(await import('@/tests/free-email-fake')), freeEmailLimitRefusal }))
 
 import { POST } from '../route'
+import { claimFreeEmails, releaseFreeEmails } from '@/lib/usage/free-email'
 
 describe('POST /api/invoices/[id]/send-payment-confirmation', () => {
   const mockUser = { id: 'user-1', email: 'owner@test.se' }
@@ -125,6 +126,22 @@ describe('POST /api/invoices/[id]/send-payment-confirmation', () => {
     const { status } = await parseJsonResponse(await post())
 
     expect(status).toBe(401)
+    expect(mockSendEmail).not.toHaveBeenCalled()
+  })
+
+  it('returns 409 EMAIL_FREE_LIMIT_REACHED once the month\'s free emails are sent, and records nothing', async () => {
+    freeEmailLimitRefusal.mockResolvedValueOnce({
+      ok: false,
+      code: 'EMAIL_FREE_LIMIT_REACHED',
+      details: { period: '2026-12', included: 25, used: 25, left: 0, requested: 1 },
+      messageSv: 'Månadens 25 mejl som ingår utan abonnemang är skickade.',
+    })
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string; message: string } }>(await post())
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('EMAIL_FREE_LIMIT_REACHED')
+    expect(body.error.message).toBe('Månadens 25 mejl som ingår utan abonnemang är skickade.')
     expect(mockSendEmail).not.toHaveBeenCalled()
   })
 
@@ -249,6 +266,27 @@ describe('POST /api/invoices/[id]/send-payment-confirmation', () => {
     expect(mockSupabase.from).not.toHaveBeenCalledWith('invoice_deliveries')
     expect(mockSupabase.from).not.toHaveBeenCalledWith('journal_entries')
     expect(mockSupabase.rpc).not.toHaveBeenCalled()
+
+    // Its place in the month's free emails, claimed just before the send.
+    expect(claimFreeEmails).toHaveBeenCalledWith('company-1')
+    expect(releaseFreeEmails).not.toHaveBeenCalled()
+  })
+
+  it('answers 409 when the month is full at the moment of sending, before the provider is called', async () => {
+    enqueue({ data: paidInvoice, error: null })
+    enqueue({ data: company, error: null })
+    vi.mocked(claimFreeEmails).mockResolvedValueOnce({
+      ok: false,
+      code: 'EMAIL_FREE_LIMIT_REACHED',
+      details: { period: '2026-12', included: 25, used: 25, left: 0, requested: 1 },
+      messageSv: 'Månadens 25 mejl som ingår utan abonnemang är skickade.',
+    })
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await post())
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('EMAIL_FREE_LIMIT_REACHED')
+    expect(mockSendEmail).not.toHaveBeenCalled()
   })
 
   it('attaches no pay-again QR: neither Swish nor the payment link on the paid re-render', async () => {
@@ -280,6 +318,19 @@ describe('POST /api/invoices/[id]/send-payment-confirmation', () => {
 
     expect(status).toBe(502)
     expect(body.error.code).toBe('INVOICE_SEND_PROVIDER_FAILED')
+    // Unknown whether it went out: the place stays used.
+    expect(releaseFreeEmails).not.toHaveBeenCalled()
+  })
+
+  it('gives the place back when the provider refused the email', async () => {
+    enqueue({ data: paidInvoice, error: null })
+    enqueue({ data: company, error: null })
+    mockSendEmail.mockResolvedValue({ success: false, error: 'rejected', outcomeUnknown: false })
+
+    const { status } = await parseJsonResponse(await post())
+
+    expect(status).toBe(502)
+    expect(releaseFreeEmails).toHaveBeenCalledWith({ companyId: 'company-1', period: '2026-12', count: 1 })
   })
 
   it('returns 500 when the PDF cannot be rendered and sends nothing', async () => {

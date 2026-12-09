@@ -5,8 +5,6 @@ import { isActiveSender } from '@/lib/digital-mailboxes/sending-not-active'
 import { DIGITAL_MAILBOX_PROVIDERS, type DigitalMailboxProviderId } from '@/lib/digital-mailboxes/types'
 import { roleReachesRoute } from '@/lib/auth/invoicer-role'
 import { getEmailService } from '@/lib/email/service'
-import { hasCapability } from '@/lib/entitlements/has-capability'
-import { CAPABILITY } from '@/lib/entitlements/keys'
 import type { PeppolSending } from '@/lib/invoices/editor/channel'
 import { checkPeppolSendPermission } from '@/lib/invoices/peppol-access'
 import { getPeppolTransportAvailability } from '@/lib/invoices/peppol-transport'
@@ -14,6 +12,7 @@ import type { BulkSendCompanyFacts, BulkSendDeliveryRow, BulkSendInvoiceFacts } 
 import type { Logger } from '@/lib/logger'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
+import { freeEmailLimitRefusal } from '@/lib/usage/free-email'
 
 /**
  * The facts GET /api/invoices/send-plan plans from (lib/invoices/bulk-send-plan.ts),
@@ -81,12 +80,13 @@ export async function loadBulkSendCompanyFacts(args: {
   // The sandbox sends nothing out: no email, no e-faktura, no mailbox.
   if (isSandbox) return { canEmail: false, isSandbox, peppol: null, mailboxProviders: [], sendOrder, sendsIssued }
 
-  // The plan is read with the service client, filtered by the company: the
-  // invoicing role's own session reads no plan rows (company_capability_grant_rows
-  // refuses it), so its drafts would be planned no way at all. The dashboard
-  // layout reads the plan for that role the same way, not through its session.
-  const canEmail =
-    (await hasCapability(service, companyId, CAPABILITY.email_send)) && (await getEmailService()).isConfigured()
+  // Every plan emails: without email_send, while the month's free emails
+  // last (lib/usage/free-email.ts); each send asks again, so a batch past
+  // them sends the ones that fit and answers the rest with the limit. Read
+  // with the service client, filtered by the company: the invoicing role's
+  // own session reads no plan rows (company_capability_grant_rows refuses
+  // it), as the dashboard layout reads the plan for that role.
+  const canEmail = (await freeEmailLimitRefusal(companyId, { service })) === null && (await getEmailService()).isConfigured()
 
   let peppol: PeppolSending | null = null
   try {

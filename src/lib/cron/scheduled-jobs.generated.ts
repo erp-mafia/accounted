@@ -17,6 +17,7 @@ export const SCHEDULED_JOBS: readonly ScheduledJob[] = [
   { path: '/api/import/sie/invariants/cron', schedule: '15 4 * * 1', maxDurationSeconds: 300 },
   { path: '/api/import/sie/worker/cron', schedule: '* * * * *', maxDurationSeconds: 300 },
   { path: '/api/deadlines/status/cron', schedule: '0 6 * * *', maxDurationSeconds: 300 },
+  { path: '/api/signing-requests/reminders/cron', schedule: '0 7 * * *', maxDurationSeconds: 300 },
   { path: '/api/invoices/recurring/cron', schedule: '0 * * * *', maxDurationSeconds: 300 },
   { path: '/api/settings/booking-templates/sync/cron', schedule: '30 4 * * *', maxDurationSeconds: 60 },
   { path: '/api/tax-deadlines/cron', schedule: '0 0 * * *', maxDurationSeconds: 300 },

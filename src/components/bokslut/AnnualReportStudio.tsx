@@ -91,6 +91,8 @@ interface AnnualReportStudioProps {
   /** The next action on the page: only its button gets the primary style. */
   primaryAction: AnnualReportNextAction | null
   onVersionsChanged?: (versions: AnnualReportVersionSummary[]) => void
+  /** After a lock: a new version may hold new signer slots (a copy of the locked roster). */
+  onLocked?: () => void
   /** The compliance check once it has loaded, null while loading. */
   onComplianceChanged?: (summary: AnnualReportComplianceSummary | null) => void
 }
@@ -159,6 +161,7 @@ export function AnnualReportStudio({
   boardHelp,
   primaryAction,
   onVersionsChanged,
+  onLocked,
   onComplianceChanged,
 }: AnnualReportStudioProps) {
   const t = useTranslations('annualReportStudio')
@@ -376,6 +379,7 @@ export function AnnualReportStudio({
       }
       toast({ title: action === 'finalize' ? t('version_locked') : t('snapshot_created') })
       await load()
+      if (action === 'finalize') onLocked?.()
     } catch (err) {
       toast({
         title: action === 'finalize' ? t('lock_error') : t('snapshot_error'),

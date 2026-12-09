@@ -11,6 +11,7 @@ import { ReminderChannelError, type ReminderChannel, type ReminderMessage } from
 import { loadReminderContext } from './facts'
 import { decideReminder, reminderSchedule, sendsAutomatically, type ReminderLevel, type ReminderSkipReason } from './policy'
 import { FINAL_REMINDER_PAY_WITHIN_DAYS, renderReminderEmail } from './templates'
+import { claimFreeEmails, releaseFreeEmails } from '@/lib/usage/free-email'
 
 /**
  * Send one reminder, the only path that does (accounted#104). Every caller,
@@ -206,6 +207,17 @@ export async function dispatchReminder(deps: DispatchReminderDeps, input: Dispat
     log.warn('reminder goes without the invoice PDF', { reminderId: reminder.id, reason: error instanceof Error ? error.message : String(error) })
   }
 
+  // The email's place in the month's free emails, claimed just before the
+  // provider (lib/usage/free-email.ts), so sends at the same moment never
+  // pass the limit together; a company with email_send claims nothing. Past
+  // them, or when the claim cannot be made, nothing goes out: a known outcome.
+  const claimed = await claimFreeEmails(input.companyId, 1, { service: db })
+  if (!claimed.ok) {
+    const failure = new ReminderChannelError(claimed.code, { outcomeUnknown: false })
+    await recordFailure(db, input.companyId, reminder.id, now, failure, mail.subject, log)
+    return { status: 'failed', reminderId: reminder.id, code: failure.code, outcomeUnknown: false }
+  }
+
   let receipt
   try {
     receipt = await deps.channel.send({
@@ -228,6 +240,7 @@ export async function dispatchReminder(deps: DispatchReminderDeps, input: Dispat
   } catch (error) {
     const failure =
       error instanceof ReminderChannelError ? error : new ReminderChannelError('SEND_ERROR', { outcomeUnknown: true, cause: error })
+    if (!failure.outcomeUnknown) await releaseFreeEmails(claimed.claim, { service: db })
     await recordFailure(db, input.companyId, reminder.id, now, failure, mail.subject, log)
     return { status: 'failed', reminderId: reminder.id, code: failure.code, outcomeUnknown: failure.outcomeUnknown }
   }

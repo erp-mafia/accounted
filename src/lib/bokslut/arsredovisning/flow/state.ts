@@ -15,6 +15,7 @@ import { issuesByFlowStep, requiredQuestions } from './issues'
 import {
   ANNUAL_REPORT_APPROVABLE_STEP_KEYS,
   ANNUAL_REPORT_FLOW_STEP_KEYS,
+  isApprovableStepKey,
   type AnnualReportFlowStepKey,
   type ApprovableStepKey,
 } from './steps'
@@ -138,11 +139,13 @@ export function flowStepFingerprints(input: FlowContentInput): Record<Approvable
 /**
  * The version that froze the content: out for signature, signed, filed or
  * registered. While one stands, the content steps show it and are not
- * approved again; a change then means a new version.
+ * approved again; a change then means a new version. It is also the only
+ * version a filing may send: the bolagsverket extension refuses any other
+ * (checkArsredovisningFilable), and the one-page view offers only it.
  */
-export function lockingVersion(
-  versions: readonly AnnualReportVersionSummary[],
-): AnnualReportVersionSummary | null {
+export function lockingVersion<V extends Pick<AnnualReportVersionSummary, 'status' | 'version_number'>>(
+  versions: readonly V[],
+): V | null {
   const locked = versions.filter((version) =>
     version.status === 'ready_for_signature' ||
     version.status === 'signed' ||
@@ -170,11 +173,14 @@ export interface FlowFacts {
   locked: boolean
   signatures: FlowSignaturesState
   filing: FlowFilingState
+  /** The årsstämma's date and decision are recorded (isAgmRecorded): the report is adopted. */
+  agmRecorded: boolean
 }
 
 /**
  * - approved: the step was approved as it reads now.
- * - changed: it was approved, then its content changed.
+ * - changed: it was approved, then its content changed or it asks for
+ *   something again (a confirmation opened again, a required question).
  * - open: not approved yet.
  * - waiting: Underskrifter or Lämna in wait on others (the board, Bolagsverket).
  * - done: signed, filed, or frozen in a locked version.
@@ -197,31 +203,46 @@ export function deriveFlowSteps(facts: FlowFacts): FlowStepState[] {
   return ANNUAL_REPORT_FLOW_STEP_KEYS.map((key) => {
     const stepIssues = byStep[key]
     const { questions, deviations } = stepIssues
+    const required = requiredQuestions(stepIssues).length
     return {
       key,
-      status: stepStatus(key, facts, stepIssues.confirmations.length > 0),
+      status: stepStatus(key, facts, stepIssues.confirmations.length > 0 || required > 0),
       questions: questions.length,
-      required: requiredQuestions(stepIssues).length,
+      required,
       deviations: deviations.length,
     }
   })
 }
 
 /**
- * A content step approved as it reads now is approved, unless the
- * confirmation its approval recorded is open again (a later text save
- * clears the förvaltningsberättelse's): then it reads as changed, so the
- * open confirmation never hides behind a green step.
+ * A content step approved as it reads now is approved, unless it asks for
+ * something again: the confirmation its approval recorded is open again (a
+ * later text save clears the förvaltningsberättelse's), or a required
+ * question came up without its content changing (a K2 relief that lapses
+ * with later bookings asks two on Företaget). Then it reads as changed, so
+ * nothing it asks for hides behind a green step.
+ *
+ * While a version froze the content the steps read as done, except one that
+ * asks for something while a new version can still be locked over the
+ * frozen one (out for signature or signed, no årsstämma recorded, not
+ * filed): that lock needs it, and only the step's own approval records a
+ * confirmation. Once the årsstämma is recorded the steps stay done: saving
+ * it cleared the förvaltningsberättelse's confirmation (#4695), which is not
+ * the person's to give again, filing does not need it, and a new version
+ * would need new signatures and a new stämma. Once a version is filed
+ * nothing reaches it any more either.
  */
-function stepStatus(key: AnnualReportFlowStepKey, facts: FlowFacts, confirmationOpen: boolean): FlowStepStatus {
+function stepStatus(key: AnnualReportFlowStepKey, facts: FlowFacts, asks: boolean): FlowStepStatus {
   if (key === 'signatures') return facts.signatures === 'done' ? 'done' : facts.signatures === 'waiting' ? 'waiting' : 'open'
   if (key === 'filing') return facts.filing === 'done' ? 'done' : facts.filing === 'waiting' ? 'waiting' : 'open'
-  if (facts.locked) return 'done'
+  // Neither adopted nor filed yet: the frozen version can still give way to a new one.
+  const relockable = facts.locked && facts.filing === 'open' && !facts.agmRecorded
+  if (facts.locked && !(asks && relockable)) return 'done'
   const approved = facts.approvals[key]
   if (!approved) return 'open'
   // Content that could not be read this time keeps its approval: nothing shows it changed.
   const current = facts.fingerprints[key]
-  return (current === null || approved === current) && !confirmationOpen ? 'approved' : 'changed'
+  return (current === null || approved === current) && !asks ? 'approved' : 'changed'
 }
 
 /** A step that needs nothing more from the person (approved, frozen or done). */
@@ -229,9 +250,17 @@ export function flowStepSettled(state: FlowStepState): boolean {
   return state.status === 'approved' || state.status === 'done'
 }
 
-/** The step to open when the page opens: the first one not settled, else Lämna in. */
+/**
+ * The step to open when the page opens: the first one not settled, else
+ * Lämna in. Once a version is locked (Underskrifter waits or is done) that
+ * is Underskrifter or Lämna in, as it always was: a content step asking for
+ * something again then holds only a new version, which Underskrifter offers
+ * with a link to the step, and signing and filing do not wait on it.
+ */
 export function firstOpenFlowStep(states: readonly FlowStepState[]): AnnualReportFlowStepKey {
-  return states.find((state) => !flowStepSettled(state))?.key ?? 'filing'
+  const locked = states.some((state) => state.key === 'signatures' && state.status !== 'open')
+  const candidates = locked ? states.filter((state) => !isApprovableStepKey(state.key)) : states
+  return candidates.find((state) => !flowStepSettled(state))?.key ?? 'filing'
 }
 
 /** Every content step is approved as it reads now, so the document can go for signature. */

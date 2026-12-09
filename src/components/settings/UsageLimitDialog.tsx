@@ -17,17 +17,21 @@ const MESSAGE_MAX = 2000
  * more (POST /api/billing/usage/requests), support gets the request with the
  * company's numbers, and an operator opens the charge for the company. Bank
  * payments ask through their own dialog (RequestMorePaymentsDialog).
+ * `waiting` is the refusal's details.waiting: documents out for signature
+ * that hold places in what is included.
  */
 export function UsageLimitDialog({
   kind,
   included,
   unitPriceOre,
+  waiting = 0,
   open,
   onOpenChange,
 }: {
   kind: UsageKind
   included: number
   unitPriceOre: number
+  waiting?: number
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
@@ -64,7 +68,10 @@ export function UsageLimitDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t('title', numbers)}</DialogTitle>
-          <DialogDescription>{t('body', numbers)}</DialogDescription>
+          <DialogDescription>
+            {waiting > 0 && `${t('waiting', { waiting })} `}
+            {t('body', numbers)}
+          </DialogDescription>
         </DialogHeader>
         <label className="grid gap-1.5 text-[13px]">
           <span className="text-muted-foreground">{t('message_label')}</span>

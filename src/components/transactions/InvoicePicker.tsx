@@ -29,6 +29,7 @@ import { expectedRotRutPayoutAmount } from '@/lib/invoices/rot-rut-payout-matchi
 import { loadOpenRotRutPayoutRequests } from '@/lib/invoices/open-rot-rut-payout-requests'
 import { PICKER_LIMIT, loadOpenInvoicesForMatch } from '@/lib/invoices/open-invoice-search'
 import { invoiceStatusDisplay } from '@/lib/invoices/status-display'
+import { invoiceNumberOf } from '@/lib/invoices/display'
 import { effectiveInvoiceStatus } from '@/lib/invoices/overdue'
 import { supplierInvoiceStatusDisplay } from '@/lib/supplier-invoices/status-display'
 import { statusChipTextClass } from '@/lib/status-display'
@@ -78,7 +79,7 @@ type InvoicePickerProps =
 type PickerRow = OpenInvoice | OpenSupplierInvoice
 
 function rowNumber(row: PickerRow): string | null {
-  return 'supplier_invoice_number' in row ? row.supplier_invoice_number : row.invoice_number
+  return 'supplier_invoice_number' in row ? row.supplier_invoice_number : invoiceNumberOf(row)
 }
 
 function rowCounterparty(row: PickerRow): string | null {

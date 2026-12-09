@@ -14,6 +14,8 @@ export {
   accountClass,
 } from './account-number'
 
+export { POSTAL_CODE_RE, isSwedishPostalCode } from './postal-code'
+
 export {
   ISO_DATE_RE,
   ISO_DATE_MESSAGE,

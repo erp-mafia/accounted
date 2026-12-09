@@ -10,11 +10,13 @@ describe('bank-reconciliation skill: what the currency revaluation covers', () =
   const body = bankReconciliationSkill.body
   const mentions = body.split('\n').filter((line) => line.includes('gnubok_run_currency_revaluation'))
 
-  it('says at every mention that it is about invoices, not bank accounts', () => {
+  // Since the balansdag valuation reaches the valutakonton too it values
+  // their kronor (8331/8336), still nothing in the currency the account is
+  // reconciled in, so a difference against the bank survives it.
+  it('says at every mention that it moves nothing in the currency the account is reconciled in', () => {
     expect(mentions.length).toBeGreaterThan(0)
     for (const line of mentions) {
-      expect(line).toMatch(/customer and supplier invoices/)
-      expect(line).toMatch(/not bank accounts|not revalue a bank account/)
+      expect(line).toMatch(/moves nothing in (its|the account's) currency/)
     }
   })
 

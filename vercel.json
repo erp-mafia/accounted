@@ -20,6 +20,10 @@
       "schedule": "0 6 * * *"
     },
     {
+      "path": "/api/signing-requests/reminders/cron",
+      "schedule": "0 7 * * *"
+    },
+    {
       "path": "/api/invoices/recurring/cron",
       "schedule": "0 * * * *"
     },

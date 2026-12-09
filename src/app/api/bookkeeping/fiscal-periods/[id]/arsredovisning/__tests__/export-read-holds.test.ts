@@ -3,6 +3,8 @@ import { createQueuedMockSupabase } from '@/tests/helpers'
 
 // Route path ids are uuids: the route answers its 404 to anything else before it reads.
 const PERIOD_1 = '967b285e-2dcb-5661-91f6-68a799845858'
+// ?version is a uuid too: anything else answers 400, as v1 does.
+const VERSION_1 = '4e7d0c43-9f5e-4a8f-8a43-2f0c1f6f3e11'
 
 const state = vi.hoisted(() => ({ supabase: null as unknown }))
 vi.mock('@/lib/auth/require-auth', () => ({
@@ -26,6 +28,7 @@ vi.mock('@/lib/bokslut/arsredovisning/version-service', () => ({
 }))
 
 import { renderToBuffer } from '@react-pdf/renderer'
+import { requireAuth } from '@/lib/auth/require-auth'
 import { buildCanonicalAnnualReport } from '@/lib/bokslut/arsredovisning/model'
 import { buildIxbrlInput } from '@/lib/bokslut/ixbrl/build-input'
 import { generateIxbrlDocument } from '@/lib/bokslut/ixbrl/document/generate'
@@ -43,7 +46,7 @@ const model = {
   profile: { auditor_report_required: false, auditor_firm_name: null, auditor_opinion: null },
 }
 const input = { period: { end: '2025-12-31' } }
-const version = { id: 'version-1', summary: { status: 'signed' }, report_data: report }
+const version = { id: VERSION_1, summary: { status: 'signed' }, report_data: report }
 
 function request(path: string, action?: string) {
   return new Request(`http://localhost/api/bookkeeping/fiscal-periods/${PERIOD_1}/arsredovisning/${path}`, action ? {
@@ -128,16 +131,29 @@ describe('annual report import holds', () => {
     },
   )
 
-  it.each([['pdf?version=version-1', pdf], ['ixbrl?version=version-1&download=1', ixbrl]] as const)(
+  it.each([[`pdf?version=${VERSION_1}`, pdf], [`ixbrl?version=${VERSION_1}&download=1`, ixbrl]] as const)(
     'keeps frozen %s available without reading live balances', async (path, handler) => {
       const mock = setup(true)
       mock.enqueue({ data: [] }) // The PDF overlays only version-bound signatures.
       const response = await handler(request(path), params)
       expect(response.status).toBe(200)
-      expect(response.headers.get('X-Annual-Report-Version')).toBe('version-1')
+      expect(response.headers.get('X-Annual-Report-Version')).toBe(VERSION_1)
       expect(mock.supabase.rpc).not.toHaveBeenCalled()
       expect(buildCanonicalAnnualReport).not.toHaveBeenCalled()
       expect(buildIxbrlInput).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each([['pdf?version=version-1', pdf], ['ixbrl?version=version-1', ixbrl]] as const)(
+    'answers 400 for %s, a version that is no uuid, before it reads or leases anything', async (path, handler) => {
+      // Postgres refused the id in the version filter, and the route answered 500.
+      const mock = setup()
+      const response = await handler(request(path), params)
+      expect(response.status).toBe(400)
+      expect((await response.json()).type).toBe('validation_error')
+      expect(mock.supabase.rpc).not.toHaveBeenCalled()
+      expect(getAnnualReportVersion).not.toHaveBeenCalled()
+      expect(getVersionIxbrlInput).not.toHaveBeenCalled()
     },
   )
 
@@ -163,7 +179,10 @@ describe('annual report import holds', () => {
       expect(capturedModel).toBe(model)
       expect(finalize).toBe(action === 'finalize')
       mock.events.push('persist')
-      return { id: 'version-1' } as never
+      // A finalize answers the version it locked, out for signature.
+      return (finalize
+        ? { id: 'version-1', status: 'ready_for_signature', finalized_at: '2026-03-01T08:00:00.000Z' }
+        : { id: 'version-1', status: 'draft', finalized_at: null }) as never
     })
     const response = await createVersion(request('versions', action), params)
     expect(response.status).toBe(201)
@@ -197,5 +216,32 @@ describe('annual report import holds', () => {
     expect(mock.supabase.rpc).toHaveBeenLastCalledWith('finish_sie_period_read', {
       p_company_id: 'company-1', p_token: 'lease-1', p_require_valid: false,
     })
+  })
+})
+
+describe('the PDF door', () => {
+  it('answers 401 without a session', async () => {
+    setup()
+    vi.mocked(requireAuth).mockResolvedValueOnce({
+      error: new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401 }),
+    } as never)
+    expect((await pdf(request(`pdf?version=${VERSION_1}`), params)).status).toBe(401)
+    expect(getAnnualReportVersion).not.toHaveBeenCalled()
+  })
+
+  it('answers 404 PERIOD_NOT_FOUND for a period id that is no uuid, before it reads or leases', async () => {
+    const mock = setup()
+    const response = await pdf(request('pdf'), { params: Promise.resolve({ id: 'new' }) })
+    expect(response.status).toBe(404)
+    expect((await response.json()).error.code).toBe('PERIOD_NOT_FOUND')
+    expect(mock.supabase.rpc).not.toHaveBeenCalled()
+  })
+
+  it('answers 404 for a version the period does not have', async () => {
+    setup()
+    vi.mocked(getAnnualReportVersion).mockResolvedValueOnce(null as never)
+    const response = await pdf(request(`pdf?version=${VERSION_1}`), params)
+    expect(response.status).toBe(404)
+    expect(renderToBuffer).not.toHaveBeenCalled()
   })
 })

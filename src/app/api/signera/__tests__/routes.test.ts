@@ -194,7 +194,7 @@ describe('GET /api/signera/:token', () => {
         expires_at: EXPIRES,
         signed_copy: false,
       },
-      signer: { position: 1, name: 'Anna Andersson', role_label: 'VD', status: 'pending', signed_at: null, bankid_name: null, locked: true, last_error_code: null },
+      signer: { position: 1, name: 'Anna Andersson', role_label: 'VD', status: 'pending', signed_at: null, bankid_name: null, locked: true, last_error_code: null, mailed: false },
       signers: [
         { position: 1, name: 'Anna Andersson', role_label: 'VD', status: 'pending', signed_at: null },
         { position: 2, name: 'Erik Eriksson', role_label: null, status: 'signed', signed_at: SIGNED_AT },
@@ -222,6 +222,24 @@ describe('GET /api/signera/:token/document', () => {
     expect(res.headers.get('Cache-Control')).toBe('private, no-store')
     expect(new Uint8Array(await res.arrayBuffer())).toEqual(new Uint8Array([0x25, 0x50, 0x44, 0x46]))
     expect(db.findCalls('document_attachments', 'eq')).toEqual(expect.arrayContaining([['company_id', COMPANY], ['id', DOC]]))
+  })
+
+  it('notes that the signer opened the document, once, while they are still to sign', async () => {
+    const token = freshToken()
+    expect((await documentRoute(get(`/api/signera/${token}/document`), params(token))).status).toBe(200)
+    const opened = db.payloads('signing_request_signers', 'update') as Array<Record<string, unknown>>
+    expect(opened).toEqual([{ first_opened_at: expect.any(String) }])
+    expect(db.findCall('signing_request_signers', 'is')).toEqual(['first_opened_at', null])
+  })
+
+  it('notes nothing for a signer who opened it before, nor when the signed copy is fetched', async () => {
+    signer = signerRow({ first_opened_at: new Date(Date.now() - 60_000).toISOString() })
+    const token = freshToken()
+    await documentRoute(get(`/api/signera/${token}/document`), params(token))
+    signer = signerRow({ status: 'signed', signed_at: SIGNED_AT })
+    db.setTable('signing_requests', { data: requestRow({ status: 'completed', completed_at: new Date().toISOString(), signed_document_id: 'signed-doc', evidence_document_id: 'evidence-doc' }) })
+    await documentRoute(get(`/api/signera/${token}/document?copy=signed`), params(token))
+    expect(db.payloads('signing_request_signers', 'update')).toEqual([])
   })
 
   it('answers the signed copy as a download with ?copy=signed once everyone has signed and it is sealed', async () => {

@@ -22,6 +22,7 @@
  *
  * Nothing here sends anything to Bolagsverket.
  */
+import { z } from 'zod'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import type { ReportFile } from '@/lib/reports/filing-report-service'
 import { withSIEPeriodRead } from '@/lib/import/sie-period-read'
@@ -49,6 +50,21 @@ export interface ArsredovisningFileQuery {
   /** iXBRL only: proposed dividend in whole SEK for the resultatdisposition (live draft only). */
   proposed_dividend?: number
 }
+
+/** An empty value is no value, as the dashboard routes have always read `?version=` and `?utdelning=`. */
+const absentWhenEmpty = (value: unknown) => (value === '' ? undefined : value)
+
+/**
+ * The query of the dashboard file routes (…/pdf, /ixbrl, /ixbrl/validate):
+ * `version` and `utdelning`, held to the rules the v1 doors hold version_id
+ * and proposed_dividend to. A version that is no uuid, or a dividend that is
+ * no number or below zero, answers 400 there; here it answered 500, built a
+ * document with a negative dividend, or was dropped without a word.
+ */
+export const ArsredovisningFileUrlQuerySchema = z.object({
+  version: z.preprocess(absentWhenEmpty, z.string().uuid().optional()),
+  utdelning: z.preprocess(absentWhenEmpty, z.coerce.number().min(0).optional()),
+})
 
 export interface ArsredovisningFile extends ReportFile {
   /** The version the file was rendered from, when one was asked for. */

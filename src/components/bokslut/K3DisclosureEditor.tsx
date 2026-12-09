@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -20,10 +20,13 @@ import { useToast } from '@/components/ui/use-toast'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import {
+  answersAfterRead,
+  baseAfterSave,
   contentApplies,
   disclosureAnswersPatch,
   editableDisclosures,
   equityOverridesPatch,
+  overridesAfterRead,
   takesText,
 } from '@/lib/bokslut/arsredovisning/disclosures/editor-model'
 import type {
@@ -76,13 +79,20 @@ export function K3DisclosureEditor({
   const [draftOverrides, setDraftOverrides] = useState<Record<string, EquityMovementKind | undefined>>(equityOverrides)
   const [separate, setSeparate] = useState(equityStatementSeparate)
   const [saving, setSaving] = useState(false)
+  // What the answers were last read as, or what the last save sent: an answer
+  // changed since is the person's, and the next read keeps it.
+  const base = useRef({ answers: draft, overrides: draftOverrides, separate })
 
-  // A saved answer comes back with the refreshed document: start over from it.
+  // A saved answer comes back with the refreshed document: start over from
+  // it, keeping what was changed since it was sent (typed after Spara, before
+  // the refresh landed) or since the answers were last read.
   const savedKey = JSON.stringify([answers, equityOverrides, equityStatementSeparate])
   useEffect(() => {
-    setDraft(answers)
-    setDraftOverrides(equityOverrides)
-    setSeparate(equityStatementSeparate)
+    const since = base.current
+    base.current = { answers, overrides: equityOverrides, separate: equityStatementSeparate }
+    setDraft((current) => answersAfterRead(answers, current, since.answers))
+    setDraftOverrides((current) => overridesAfterRead(equityOverrides, current, since.overrides))
+    setSeparate((current) => (current !== since.separate ? current : equityStatementSeparate))
     // eslint-disable-next-line react-hooks/exhaustive-deps -- savedKey carries the three props
   }, [savedKey])
 
@@ -121,6 +131,14 @@ export function K3DisclosureEditor({
       })
       const body = await response.json()
       if (!response.ok) throw new Error(getUserErrorMessage(body?.error))
+      // What the save carried counts as read, as this render sent it: what is changed after
+      // it outlives the refresh below. The rest keeps the newest read as its base.
+      const since = base.current
+      base.current = {
+        answers: baseAfterSave(since.answers, draft, answersPatch),
+        overrides: baseAfterSave(since.overrides, draftOverrides, overridesPatch),
+        separate: separate !== equityStatementSeparate ? separate : since.separate,
+      }
       toast({ title: t('saved') })
       onSaved(typeof body.data?.updated_at === 'string' ? body.data.updated_at : null)
     } catch (err) {

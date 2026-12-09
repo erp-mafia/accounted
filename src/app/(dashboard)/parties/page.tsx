@@ -260,7 +260,7 @@ function CounterpartsPage() {
     setBusy(true)
     try {
       await post('/api/parties/aliases', { aliasKeys: row.aliasKeys, action: 'not_same' })
-      toast({ title: t('cp_not_same_done') })
+      toast({ title: t('cp_not_same_done', { name: row.name }) })
       reload()
     } catch (err) {
       fail(err)

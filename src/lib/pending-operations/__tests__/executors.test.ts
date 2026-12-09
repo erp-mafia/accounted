@@ -23,6 +23,10 @@ vi.mock('@/lib/import/sie-jobs',async (importOriginal)=>({
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
+// Every plan emails; the month's free emails have their own tests (lib/usage).
+const freeEmailLimitRefusal = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null))
+vi.mock('@/lib/usage/free-email', async () => ({ ...(await import('@/tests/free-email-fake')), freeEmailLimitRefusal }))
+
 // The signed bank payment read: mocked so it takes no slot in the Supabase
 // mock; pinned by lib/payments/orders/__tests__/signed-payment.test.ts.
 vi.mock('@/lib/payments/orders/signed-payment', async (importOriginal) => ({
@@ -675,6 +679,30 @@ describe('commitPendingOperation: credit-note issuance guard', () => {
     expect(mockRecordManualInvoiceDelivery).not.toHaveBeenCalled()
     },
   )
+})
+
+describe('commitPendingOperation: the free emails at each send', () => {
+  it('answers a send past the month\'s free emails 409 before anything is read or numbered, and hands the op back', async () => {
+    freeEmailLimitRefusal
+      .mockResolvedValueOnce(null) // the gate before the claim: room when it was asked
+      .mockResolvedValueOnce({
+        ok: false,
+        code: 'EMAIL_FREE_LIMIT_REACHED',
+        details: { period: '2026-12', included: 25, used: 25, left: 0, requested: 1 },
+        messageSv: 'Månadens 25 mejl som ingår utan abonnemang är skickade.',
+      })
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: null, error: null }) // the op handed back to pending
+
+    const op = makePendingOp({ operation_type: 'send_invoice', params: { invoice_id: 'invoice-1' } })
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
+
+    expect(result).toMatchObject({ status: 'failed', http_status: 409, code: 'EMAIL_FREE_LIMIT_REACHED' })
+    expect(result.error).toBe('Månadens 25 mejl som ingår utan abonnemang är skickade.')
+    expect(freeEmailLimitRefusal).toHaveBeenNthCalledWith(2, 'company-1')
+    expect(ensureInvoiceNumber).not.toHaveBeenCalled()
+  })
 })
 
 describe('commitPendingOperation: invoice send payment account guard', () => {
