@@ -5,6 +5,7 @@ import {
 import { sumOre, truncateToWholeKronor } from '@/lib/money'
 import type { TrialBalanceRow } from '@/types'
 import { INK2R_ACCOUNT_MAPPINGS, isAccountInMapping } from './account-mappings'
+import { fileInEtjanstInstead } from './filing-path'
 
 /**
  * INK2S 4.6a (SRU 7654): schablonintäkt on the periodiseringsfonder the
@@ -54,8 +55,7 @@ export interface PeriodiseringsfondSchablonintakt {
 
 const PERIODISERINGSFOND_MAPPING = INK2R_ACCOUNT_MAPPINGS.find((m) => m.sruCode === '7321')
 
-const LEFT_OUT =
-  'Räkna ut schablonintäkten och ange den i punkt 4.6a i Skatteverkets e-tjänst: punkt 4.15/4.16 och 1.1/1.2 här är utan den.'
+const LEFT_OUT = `Räkna ut schablonintäkten själv: SRU-filen saknar punkt 4.6a, och punkt 4.15/4.16 och 1.1/1.2 här är utan den. ${fileInEtjanstInstead('schablonintäkten i punkt 4.6a')}`
 
 /** The current wording of IL 30 kap. 6 a § applies to years starting from here (SFS 2018:1206). */
 const FIRST_START_OF_CURRENT_RULE = '2019-01-01'

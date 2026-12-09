@@ -117,7 +117,8 @@ describe('computePeriodiseringsfondSchablonintakt (INK2S 4.6a)', () => {
     expect(result.warnings).toHaveLength(1)
     expect(result.warnings[0]).toMatch(/17000 kr vid beskattningsårets ingång/)
     expect(result.warnings[0]).toMatch(/börjar den första dagen i en månad, slutar den sista dagen i en månad/)
-    expect(result.warnings[0]).toMatch(/punkt 4\.6a i Skatteverkets e-tjänst/)
+    expect(result.warnings[0]).toMatch(/SRU-filen saknar punkt 4\.6a/)
+    expect(result.warnings[0]).toMatch(/e-tjänst Inkomstdeklaration 2, 3 och 4, med schablonintäkten i punkt 4\.6a/)
   })
 
   it('computes nothing when statslåneräntan for the closing year is not in the table, and names it', () => {
@@ -128,7 +129,8 @@ describe('computePeriodiseringsfondSchablonintakt (INK2S 4.6a)', () => {
     expect(result.warnings).toHaveLength(1)
     expect(result.warnings[0]).toMatch(/100000 kr vid beskattningsårets ingång, men statslåneräntan den 30 november 2027/)
     expect(result.warnings[0]).toMatch(/slutar 2028, är inte inlagd/)
-    expect(result.warnings[0]).toMatch(/punkt 4\.6a i Skatteverkets e-tjänst/)
+    expect(result.warnings[0]).toMatch(/SRU-filen saknar punkt 4\.6a/)
+    expect(result.warnings[0]).toMatch(/e-tjänst Inkomstdeklaration 2, 3 och 4, med schablonintäkten i punkt 4\.6a/)
   })
 
   it('computes nothing for a year that started before 2019, when the rule was another', () => {

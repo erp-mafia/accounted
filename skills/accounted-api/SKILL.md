@@ -783,7 +783,7 @@ GET /companies/{companyId}/reports/forenklat-arsbokslut/pdf : Förenklat årsbok
 GET /companies/{companyId}/reports/general-ledger : General ledger (huvudbok) for a fiscal period [scope:reports:read risk:low idempotent]
 GET /companies/{companyId}/reports/income-statement : Income statement (resultatrapport) for a fiscal period or a custom date range [scope:reports:read risk:low idempotent]
 GET /companies/{companyId}/reports/income-statement/pdf : Income statement (resultaträkning) as a PDF [scope:reports:read risk:low idempotent]
-GET /companies/{companyId}/reports/ink2 : INK2 inkomstdeklaration (aktiebolag): INK2, INK2R and INK2S fields for a räkenskapsår [scope:reports:read risk:low idempotent]
+GET /companies/{companyId}/reports/ink2 : INK2 inkomstdeklaration (aktiebolag, ekonomisk förening): INK2, INK2R and INK2S fields for a räkenskapsår [scope:reports:read risk:low idempotent]
 GET /companies/{companyId}/reports/ink2/sru : INK2 SRU files (INFO.SRU + BLANKETTER.SRU) as a zip, for upload at skatteverket.se [scope:reports:read risk:low idempotent]
 GET /companies/{companyId}/reports/ink3 : INK3 underlag (ideell förening): INK3R, INK3S and INK3SUF values per ruta for a räkenskapsår [scope:reports:read risk:low idempotent]
 GET /companies/{companyId}/reports/journal-register : Journal register (verifikationsregister) for a fiscal period [scope:reports:read risk:low idempotent]

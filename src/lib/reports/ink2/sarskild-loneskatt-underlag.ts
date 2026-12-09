@@ -2,6 +2,7 @@ import { isSlpPensionAccount, SLP_RATE } from '@/lib/bookkeeping/slp-lines'
 import { roundOre, sumOre, truncateToWholeKronor } from '@/lib/money'
 import type { TrialBalanceRow } from '@/types'
 import { BOOKED_SLP_ACCOUNTS, BOOKED_SLP_TOLERANCE_KR, isBookedSlpAccount } from './slp-booked-accounts'
+import { fileInEtjanstInstead } from './filing-path'
 
 /**
  * INK2 1.4 (SRU 7132) and 1.5 (7133): the underlag för särskild löneskatt på
@@ -69,7 +70,7 @@ export function computeSarskildLoneskattUnderlag(
   }
   if (otherPensionAccounts.length > 0) {
     warnings.push(
-      `Konto ${otherPensionAccounts.map((row) => row.account_number).join(', ')} har pensionskostnader som inte ingår i underlaget i punkt 1.4. Utbetalda pensioner och ökningar av pensionsavsättningar ska ofta ingå i underlaget för särskild löneskatt: kontrollera och justera punkt 1.4 i Skatteverkets e-tjänst.`,
+      `Konto ${otherPensionAccounts.map((row) => row.account_number).join(', ')} har pensionskostnader som inte ingår i underlaget i punkt 1.4. Utbetalda pensioner och ökningar av pensionsavsättningar ska ofta ingå i underlaget för särskild löneskatt: kontrollera underlaget. Punkt 1.4 i SRU-filen tar bara med konto 7410-7419, så ska fler kostnader ingå behöver underlaget fyllas i för hand. ${fileInEtjanstInstead('hela underlaget i punkt 1.4')}`,
     )
   }
 

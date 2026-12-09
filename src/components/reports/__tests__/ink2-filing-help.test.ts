@@ -1,0 +1,62 @@
+/**
+ * An INK2 uploaded through Skatteverket's filöverföring is an utkast: it
+ * counts as filed only once it is signed on Mina sidor ("Utkast till INK2
+ * som sedan måste signeras på Mina Sidor", Nyheter från beskattningsperiod
+ * 2026P4; "En inkomstdeklaration ska vara underskriven för att räknas som
+ * inlämnad", Teknisk information om filöverföring). The help says so as a
+ * step of its own, with who may sign, and the year-end filing step asks
+ * whether the return is signed before it ticks the deadline off.
+ */
+import { describe, expect, it } from 'vitest'
+import { createElement } from 'react'
+import { renderInLocale, visibleText } from '@/tests/i18n-render'
+import sv from '@/messages/sv.json'
+import en from '@/messages/en.json'
+import { Ink2FilingHelp } from '../Ink2FilingHelp'
+
+const helpText = (locale: 'sv' | 'en') => visibleText(renderInLocale(createElement(Ink2FilingHelp), locale)).join(' ')
+
+describe('INK2 filing help', () => {
+  it('signs on Mina sidor as a step of its own, naming who may sign', () => {
+    const text = helpText('sv')
+    expect(text).toContain('Det du laddar upp är ett utkast till deklarationen.')
+    expect(text).toContain('Logga in på Mina sidor hos Skatteverket och skriv under deklarationen.')
+    expect(text).toContain('Först när den är underskriven är den inlämnad')
+    // Så här lämnar du in ... inkomstdeklarationen: firmatecknare hos
+    // Bolagsverket who signs alone, vd hos Bolagsverket, deklarationsombud.
+    expect(text).toContain('firmatecknare och tecknar firman själv eller som vd, eller den som är deklarationsombud hos Skatteverket')
+  })
+
+  it('sends a return the file cannot hold to the e-tjänst instead of the upload, never to add to it afterwards', () => {
+    const text = helpText('sv')
+    expect(text).toContain('Vid filöverföring ska hela deklarationen finnas i filen.')
+    expect(text).toContain('lämnar du den i stället i Skatteverkets e-tjänst Inkomstdeklaration 2, 3 och 4')
+    expect(text).toContain('laddar du upp nya filer och skriver under igen')
+  })
+
+  it('says the same in English', () => {
+    const text = helpText('en')
+    expect(text).toContain('What you upload is a draft of the return.')
+    expect(text).toContain('Log in to Mina sidor at Skatteverket and sign the return.')
+    expect(text).toContain('declaration agent (deklarationsombud)')
+    expect(text).toContain("Skatteverket's e-service for Inkomstdeklaration 2, 3 and 4 instead")
+  })
+})
+
+describe('INK2 in the year-end filing step', () => {
+  it('says the upload is an utkast until it is signed on Mina sidor', () => {
+    expect(sv.annualReportFlow.filing.ink2_body).toContain('Det som laddas upp är ett utkast')
+    expect(sv.annualReportFlow.filing.ink2_body).toContain('underskriven på Mina sidor hos Skatteverket')
+    expect(en.annualReportFlow.filing.ink2_body).toContain('signed on Mina sidor at Skatteverket')
+  })
+
+  it('has the question whether the return is signed, in both languages', () => {
+    for (const catalogue of [sv, en]) {
+      const filing = catalogue.annualReportFlow.filing
+      expect(filing.ink2_confirm_title.length).toBeGreaterThan(0)
+      expect(filing.ink2_confirm_body).toContain('Mina sidor')
+      expect(filing.ink2_confirm_yes.length).toBeGreaterThan(0)
+    }
+    expect(sv.annualReportFlow.filing.ink2_confirm_title).toBe('Är deklarationen underskriven?')
+  })
+})
