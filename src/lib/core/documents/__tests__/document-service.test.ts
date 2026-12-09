@@ -99,6 +99,9 @@ import {
   isArchivedForOwnJournalEntry,
 } from '../document-service'
 
+// The id a new upload's storage key starts with (crypto.randomUUID()).
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
+
 // A minimal valid PDF byte sequence (header + EOF): passes magic-byte check.
 function pdfBuffer(payload = 'test'): ArrayBuffer {
   return new TextEncoder().encode(`%PDF-1.4\n${payload}\n%%EOF\n`).buffer as ArrayBuffer
@@ -756,7 +759,7 @@ describe('uploadDocument', () => {
     })
 
     const key = upload.mock.calls[0]![0] as string
-    expect(key).toMatch(/^documents\/company-1\/user-1\/\d+_kvitto\.pdf$/)
+    expect(key).toMatch(new RegExp(`^documents/company-1/user-1/${UUID}_kvitto\\.pdf$`))
     // The legacy layout put userId directly under `documents/`, which left
     // company_id out of the RLS-visible path entirely.
     expect(key).not.toMatch(/^documents\/user-1\//)
@@ -1490,7 +1493,7 @@ describe('createNewVersion', () => {
     })
 
     expect(upload.mock.calls[0]![0]).toMatch(
-      /^documents\/company-1\/user-1\/\d+_test-v2\.pdf$/,
+      new RegExp(`^documents/company-1/user-1/${UUID}_test-v2\\.pdf$`),
     )
   })
 
@@ -1539,6 +1542,70 @@ describe('createNewVersion', () => {
   })
 })
 
+describe('a storage key of its own for every upload', () => {
+  // The documents bucket refuses a key that already holds an object
+  // (upsert: false), with this message.
+  function storageThatRefusesATakenKey() {
+    const stored = new Set<string>()
+    const upload = vi.fn().mockImplementation(async (key: string) => {
+      if (stored.has(key)) return { data: null, error: { message: 'The resource already exists' } }
+      stored.add(key)
+      return { data: {}, error: null }
+    })
+    return { stored, upload }
+  }
+
+  it('uploadDocument stores two files of one name taken in at the same millisecond', async () => {
+    // Two deliveries of one mail took the same attachment in at the same
+    // instant: the second was refused, and the mail lost the attachment.
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1767000000000)
+    try {
+      const { stored, upload } = storageThatRefusesATakenKey()
+      results = [
+        { data: makeDocumentAttachment({ id: 'doc-1' }), error: null },
+        { data: makeDocumentAttachment({ id: 'doc-2' }), error: null },
+      ]
+      const supabase = makeClient({ upload })
+      const file = (payload: string) => ({ name: 'faktura.pdf', buffer: pdfBuffer(payload), type: 'application/pdf' })
+
+      const first = await uploadDocument(supabase as never, 'user-1', 'company-1', file('one'))
+      const second = await uploadDocument(supabase as never, 'user-1', 'company-1', file('two'))
+
+      expect([first.id, second.id]).toEqual(['doc-1', 'doc-2'])
+      expect(stored.size).toBe(2)
+      const rows = supabase.from.mock.results.map((r) => r.value.insert.mock.calls[0]![0] as { storage_path: string })
+      expect(new Set(rows.map((row) => row.storage_path))).toEqual(stored)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('createNewVersion stores two versions of one name taken in at the same millisecond', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1767000000000)
+    try {
+      const { stored, upload } = storageThatRefusesATakenKey()
+      results = [
+        { data: { company_id: 'company-1' }, error: null },
+        { data: 'doc-2', error: null },
+        { data: makeDocumentAttachment({ id: 'doc-2', version: 2 }), error: null },
+        { data: { company_id: 'company-1' }, error: null },
+        { data: 'doc-4', error: null },
+        { data: makeDocumentAttachment({ id: 'doc-4', version: 2 }), error: null },
+      ]
+      const supabase = makeClient({ upload })
+      const file = (payload: string) => ({ name: 'avtal.pdf', buffer: pdfBuffer(payload), type: 'application/pdf' })
+
+      const first = await createNewVersion(supabase as never, 'user-1', 'doc-1', file('one'))
+      const second = await createNewVersion(supabase as never, 'user-1', 'doc-3', file('two'))
+
+      expect([first.id, second.id]).toEqual(['doc-2', 'doc-4'])
+      expect(stored.size).toBe(2)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+})
+
 describe('storage key layout helpers', () => {
   const company = '11111111-1111-4111-8111-111111111111'
   const user = '22222222-2222-4222-8222-222222222222'
@@ -1546,12 +1613,22 @@ describe('storage key layout helpers', () => {
   it('builds a company-scoped key and sanitizes the filename', () => {
     // sanitizeFileName replaces non-ASCII with '_', collapses runs, and trims
     // leading/trailing underscores: "Kvitto å ä ö" ends up as "Kvitto".
-    expect(buildDocumentStoragePath(company, user, 'Kvitto å ä ö.pdf', 1700000000000)).toBe(
-      `documents/${company}/${user}/1700000000000_Kvitto.pdf`,
+    expect(buildDocumentStoragePath(company, user, 'Kvitto å ä ö.pdf')).toMatch(
+      new RegExp(`^documents/${company}/${user}/${UUID}_Kvitto\\.pdf$`),
     )
-    expect(buildDocumentStoragePath(company, user, 'faktura 2026-05.pdf', 1700000000000)).toBe(
-      `documents/${company}/${user}/1700000000000_faktura_2026-05.pdf`,
+    expect(buildDocumentStoragePath(company, user, 'faktura 2026-05.pdf')).toMatch(
+      new RegExp(`^documents/${company}/${user}/${UUID}_faktura_2026-05\\.pdf$`),
     )
+  })
+
+  it('builds a different key every time, whatever the name and the moment', () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1767000000000)
+    try {
+      const keys = Array.from({ length: 50 }, () => buildDocumentStoragePath(company, user, 'faktura.pdf'))
+      expect(new Set(keys).size).toBe(keys.length)
+    } finally {
+      clock.mockRestore()
+    }
   })
 
   it('builds deterministic pending and permanent keys for a reserved upload', () => {

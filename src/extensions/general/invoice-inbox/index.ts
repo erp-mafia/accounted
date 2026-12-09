@@ -1618,7 +1618,7 @@ export const invoiceInboxExtension: Extension = {
           inbox_item_id?: string
           reason?: string
           mime?: string
-          /** The transient error row a redelivery replaced (BFL 5 kap 5 §: the replacement leaves a trace). */
+          /** The error row this filing replaced: a redelivery's, or an overlapping delivery's (BFL 5 kap 5 §: the replacement leaves a trace). */
           replaced_item_id?: string
         }
         type TargetOutcome = {
@@ -1820,10 +1820,14 @@ export const invoiceInboxExtension: Extension = {
           // 'duplicate_content' is a file the company already had: it joined
           // that earlier item (often booked long ago) and nothing new was
           // filed, so the mail's history must not say it was (PH 225).
+          // The error row a filing replaced is named either way: the one a
+          // redelivery took away before it started (the loop below), or the
+          // one an overlapping delivery left at the key while this one was
+          // reading the file (insertDeliveryItem names it on the result).
           const recordUpload = (
             attachmentId: string,
-            result: { inbox_item_id: string; skip_reason?: string | null },
-            replacedItemId?: string,
+            result: { inbox_item_id: string; skip_reason?: string | null; replaced_item_id?: string },
+            replacedItemId: string | undefined = result.replaced_item_id,
           ) => {
             const duplicate = result.skip_reason === 'duplicate_delivery' || result.skip_reason === 'duplicate_content'
             results.push({
@@ -2173,7 +2177,9 @@ export const invoiceInboxExtension: Extension = {
               // 200, Resend never retried, and the attachment was gone (#2181,
               // the reporter's second PDF). An error row keeps it in the inbox
               // where the user can see it and send it again. Skipped when the
-              // upload got as far as its own row before throwing.
+              // upload got as far as its own row before throwing. A delivery
+              // that has the file takes the row's place: a redelivery above,
+              // an overlapping one when it files its item (insertDeliveryItem).
               let failedItemId: string | undefined
               try {
                 const { data: partial } = await serviceSupabase
