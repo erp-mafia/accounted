@@ -6662,7 +6662,8 @@
     "underlag_missing": "Missing",
     "no_hits": "No purchases match.",
     "total": "Total, {count, plural, one {# purchase} other {# purchases}}",
-    "show_more": "Show more ({count} left)"
+    "show_more": "Show more ({count} left)",
+    "show_more_failed": "Could not load more. Try again"
   },
   "to_book_list": {
     "title": "To book",

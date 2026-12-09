@@ -5247,9 +5247,13 @@ export const VoucherSeriesSummaryQuerySchema = z.object({
   fiscal_period_id: uuid,
 })
 
-/** GET /api/bookkeeping/purchases: Alla inköp, the purchases of one räkenskapsår. */
+/** GET /api/bookkeeping/purchases: Alla inköp, a page of the purchases of one räkenskapsår. */
 export const PurchaseListQuerySchema = z.object({
   fiscal_period_id: uuid,
+  kind: z.enum(['supplier_invoice', 'bank', 'expense', 'other']).optional(),
+  q: z.string().max(120).optional(),
+  offset: z.coerce.number().int().min(0).default(0),
+  limit: z.coerce.number().int().min(1).max(1000).default(300),
 })
 
 export const SaveGapExplanationSchema = z.object({

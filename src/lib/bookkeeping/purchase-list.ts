@@ -6,6 +6,7 @@ import { isBasRevenueAccount } from '@/lib/bookkeeping/result-account-ranges'
 import { listAllMissingUnderlagIds } from '@/lib/bookkeeping/missing-underlag'
 import { voucherDisplayAmount } from '@/lib/bookkeeping/voucher-display-amount'
 import { roundOre } from '@/lib/money'
+import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 
 /**
  * Alla inköp (/purchases): every purchase the books hold for a fiscal year, in
@@ -166,9 +167,80 @@ export function comparePurchases(a: PurchaseRow, b: PurchaseRow): number {
   )
 }
 
-export interface PurchaseList {
-  rows: PurchaseRow[]
+/** What the list asks for: one way in, a search, and the page. */
+export interface PurchaseQuery {
+  kind?: PurchaseKind | null
+  q?: string | null
+  offset?: number
+  limit?: number
 }
+
+export type PurchaseCounts = Record<'all' | PurchaseKind, number>
+
+/** One page of the year's purchases, with what the whole filtered set adds up to. */
+export interface PurchasePage {
+  rows: PurchaseRow[]
+  /** The rows the kind and the search leave, all of them, not only this page. */
+  total: { count: number; amount: number }
+  /** Per kind under the search: the segments' counts. */
+  counts: PurchaseCounts
+}
+
+export const PURCHASE_PAGE_DEFAULT = 300
+export const PURCHASE_PAGE_MAX = 1000
+
+/** A search hit: the description or the account's name holds it, the account starts with it, or it is the verifikat. */
+export function matchesPurchaseSearch(row: PurchaseRow, needle: string): boolean {
+  const q = needle.trim().toLowerCase()
+  if (!q) return true
+  return (
+    row.description.toLowerCase().includes(q) ||
+    (row.accountName ?? '').toLowerCase().includes(q) ||
+    row.account.startsWith(q) ||
+    formatVoucher({ voucher_series: row.voucherSeries, voucher_number: row.voucherNumber }).toLowerCase() === q
+  )
+}
+
+/** The page the query asks for out of the year's purchases (sorted), with the filtered set's count and sum. */
+export function pagePurchases(all: readonly PurchaseRow[], query: PurchaseQuery = {}): PurchasePage {
+  const searched = all.filter((r) => matchesPurchaseSearch(r, query.q ?? ''))
+  const counts: PurchaseCounts = { all: searched.length, supplier_invoice: 0, bank: 0, expense: 0, other: 0 }
+  for (const r of searched) counts[r.kind]++
+  const shown = query.kind ? searched.filter((r) => r.kind === query.kind) : searched
+  const offset = Math.max(0, query.offset ?? 0)
+  const limit = Math.min(PURCHASE_PAGE_MAX, Math.max(1, query.limit ?? PURCHASE_PAGE_DEFAULT))
+  return {
+    rows: shown.slice(offset, offset + limit),
+    total: { count: shown.length, amount: roundOre(shown.reduce((sum, r) => sum + r.amount, 0)) },
+    counts,
+  }
+}
+
+/**
+ * The months [start, end] covers, each as its own [start, end]: the year is
+ * read a month at a time, so no single read of a ledger with tens of
+ * thousands of verifikat a year meets the statement timeout.
+ */
+export function monthSpans(start: string, end: string): Array<{ start: string; end: string }> {
+  const spans: Array<{ start: string; end: string }> = []
+  let [y, m] = start.slice(0, 7).split('-').map(Number) as [number, number]
+  let from = start
+  while (from <= end) {
+    const ny = m === 12 ? y + 1 : y
+    const nm = m === 12 ? 1 : m + 1
+    const next = `${ny}-${String(nm).padStart(2, '0')}-01`
+    // The month's last day: the day before the next month's first.
+    const last = new Date(Date.UTC(ny, nm - 1, 1) - 86_400_000).toISOString().slice(0, 10)
+    spans.push({ start: from, end: last < end ? last : end })
+    from = next
+    y = ny
+    m = nm
+  }
+  return spans
+}
+
+/** Months read at the same time. */
+const MONTHS_AT_ONCE = 3
 
 /** The posted verifikat in [start, end] with a line on `accounts`, each with all its lines. */
 async function loadEntries(
@@ -177,14 +249,21 @@ async function loadEntries(
   period: { id: string; start: string; end: string },
   accounts: string[],
 ): Promise<PurchaseEntry[]> {
-  const rows = await fetchEntriesWithAccountLines(supabase, companyId, {
-    start: period.start,
-    end: period.end,
-    accounts,
-    statuses: ['posted'],
-    allLines: true,
-  })
-  if (rows) return rows.map((r: AccountLinesEntry) => ({ ...r, lines: r.lines }))
+  const spans = monthSpans(period.start, period.end)
+  const read: PurchaseEntry[] = []
+  let missingFunction = false
+  for (let i = 0; i < spans.length && !missingFunction; i += MONTHS_AT_ONCE) {
+    const batch = await Promise.all(
+      spans.slice(i, i + MONTHS_AT_ONCE).map((span) =>
+        fetchEntriesWithAccountLines(supabase, companyId, { ...span, accounts, statuses: ['posted'], allLines: true }),
+      ),
+    )
+    for (const rows of batch) {
+      if (rows === null) missingFunction = true
+      else read.push(...rows.map((r: AccountLinesEntry) => ({ ...r, lines: r.lines })))
+    }
+  }
+  if (!missingFunction) return read
 
   // A database without get_entries_with_account_lines yet (a self-hosted
   // instance not migrated): the period's posted verifikat the paged way.
@@ -209,7 +288,9 @@ async function loadEntries(
 }
 
 /**
- * Every purchase in a fiscal period, newest first.
+ * One page of the purchases in a fiscal period, newest first, with the
+ * filtered set's count and sum and the per-kind counts. The whole year is
+ * read and judged (the sum needs every row); only the page travels.
  *
  * @throws on a failed read (the route answers it as a failed load).
  */
@@ -217,7 +298,8 @@ export async function listPurchases(
   supabase: SupabaseClient,
   companyId: string,
   period: { id: string; start: string; end: string },
-): Promise<PurchaseList> {
+  query: PurchaseQuery = {},
+): Promise<PurchasePage> {
   const chart = await fetchAllRows<{ account_number: string; account_name: string }>(({ from, to }) =>
     supabase
       .from('chart_of_accounts')
@@ -228,7 +310,7 @@ export async function listPurchases(
   )
   const accountNames = new Map(chart.map((a) => [a.account_number, a.account_name]))
   const purchaseAccounts = chart.map((a) => a.account_number).filter(isPurchaseAccount)
-  if (purchaseAccounts.length === 0) return { rows: [] }
+  if (purchaseAccounts.length === 0) return pagePurchases([], query)
 
   const [entries, cashAccounts, missing] = await Promise.all([
     loadEntries(supabase, companyId, period, purchaseAccounts),
@@ -246,5 +328,5 @@ export async function listPurchases(
     if (row) rows.push(row)
   }
   rows.sort(comparePurchases)
-  return { rows }
+  return pagePurchases(rows, query)
 }

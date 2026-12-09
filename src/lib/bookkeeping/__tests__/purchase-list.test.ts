@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { comparePurchases, isPurchaseAccount, purchaseOf, type PurchaseEntry, type PurchaseRow } from '../purchase-list'
+import { comparePurchases, isPurchaseAccount, matchesPurchaseSearch, monthSpans, pagePurchases, purchaseOf, type PurchaseEntry, type PurchaseRow } from '../purchase-list'
 
 type Line = [account: string, debit: number, credit: number]
 
@@ -121,6 +121,62 @@ describe('comparePurchases', () => {
   })
 })
 
+describe('monthSpans', () => {
+  it('splits a calendar year into its twelve months', () => {
+    const spans = monthSpans('2026-01-01', '2026-12-31')
+    expect(spans).toHaveLength(12)
+    expect(spans[0]).toEqual({ start: '2026-01-01', end: '2026-01-31' })
+    expect(spans[1]).toEqual({ start: '2026-02-01', end: '2026-02-28' })
+    expect(spans[11]).toEqual({ start: '2026-12-01', end: '2026-12-31' })
+  })
+
+  it('crosses the turn of the year, keeps a leap day, and starts and ends where the period does', () => {
+    const spans = monthSpans('2027-07-15', '2028-03-10')
+    expect(spans[0]).toEqual({ start: '2027-07-15', end: '2027-07-31' })
+    expect(spans.find((s) => s.start === '2028-01-01')).toEqual({ start: '2028-01-01', end: '2028-01-31' })
+    expect(spans.find((s) => s.start === '2028-02-01')).toEqual({ start: '2028-02-01', end: '2028-02-29' })
+    expect(spans.at(-1)).toEqual({ start: '2028-03-01', end: '2028-03-10' })
+    expect(spans).toHaveLength(9)
+  })
+})
+
+describe('pagePurchases', () => {
+  const row = (id: string, kind: PurchaseRow['kind'], amount: number, description = 'Köp', n = 1) =>
+    ({ id, kind, amount, description, account: '5410', accountName: 'Förbrukningsinventarier', voucherSeries: 'A', voucherNumber: n, date: '2026-03-01', otherAccounts: 0, missingUnderlag: false }) as PurchaseRow
+  const all = [row('a', 'bank', 100, 'Clas Ohlson', 7), row('b', 'supplier_invoice', 1000, 'Telia', 8), row('c', 'bank', -50, 'Återbetalning Clas Ohlson', 9), row('d', 'expense', 300, 'Tåg', 10)]
+
+  it('narrows to one kind and sums the whole filtered set, not only the page', () => {
+    const page = pagePurchases(all, { kind: 'bank', limit: 1 })
+    expect(page.rows.map((r) => r.id)).toEqual(['a'])
+    expect(page.total).toEqual({ count: 2, amount: 50 })
+    expect(page.counts).toEqual({ all: 4, supplier_invoice: 1, bank: 2, expense: 1, other: 0 })
+  })
+
+  it('counts the kinds under the search, and pages from the offset', () => {
+    const page = pagePurchases(all, { q: 'clas', offset: 1 })
+    expect(page.rows.map((r) => r.id)).toEqual(['c'])
+    expect(page.total).toEqual({ count: 2, amount: 50 })
+    expect(page.counts.all).toBe(2)
+    expect(page.counts.supplier_invoice).toBe(0)
+  })
+
+  it('keeps a page within the ceiling', () => {
+    const many = Array.from({ length: 1200 }, (_, i) => row(`r${i}`, 'bank', 1))
+    expect(pagePurchases(many, { limit: 5000 }).rows).toHaveLength(1000)
+    expect(pagePurchases(many).rows).toHaveLength(300)
+  })
+
+  it('finds a row by description, account name, account number or its verifikat', () => {
+    const r = row('x', 'bank', 1, 'Kortköp Adobe', 412)
+    expect(matchesPurchaseSearch(r, 'adobe')).toBe(true)
+    expect(matchesPurchaseSearch(r, 'förbruknings')).toBe(true)
+    expect(matchesPurchaseSearch(r, '541')).toBe(true)
+    expect(matchesPurchaseSearch(r, 'a412')).toBe(true)
+    expect(matchesPurchaseSearch(r, 'a41')).toBe(false)
+    expect(matchesPurchaseSearch(r, '  ')).toBe(true)
+  })
+})
+
 // ── listPurchases: the reads ──────────────────────────────────────────────
 
 const fetchEntriesWithAccountLines = vi.fn()
@@ -171,22 +227,27 @@ describe('listPurchases', () => {
     listAllMissingUnderlagIds.mockResolvedValue(['je-card'])
   })
 
-  it("reads the period's verifikat on the purchase accounts with all their lines, and lists the purchases newest first", async () => {
-    fetchEntriesWithAccountLines.mockResolvedValue([
+  it("reads the period's verifikat on the purchase accounts a month at a time, with all their lines, and lists the purchases newest first", async () => {
+    fetchEntriesWithAccountLines.mockResolvedValue([])
+    fetchEntriesWithAccountLines.mockResolvedValueOnce([
       entry('supplier_invoice_registered', [['5410', 800, 0], ['2641', 200, 0], ['2440', 0, 1000]], { id: 'je-si', entry_date: '2026-02-01' }),
       entry('bank_transaction', [['6540', 400, 0], ['2641', 100, 0], ['1930', 0, 500]], { id: 'je-card', entry_date: '2026-03-01' }),
       entry('manual', [['6540', 100, 0], ['5410', 0, 100]], { id: 'je-move', entry_date: '2026-04-01' }),
     ])
 
-    const { rows } = await listPurchases(supabaseFor(), 'company-1', PERIOD)
+    const { rows, total, counts } = await listPurchases(supabaseFor(), 'company-1', PERIOD)
 
+    expect(fetchEntriesWithAccountLines).toHaveBeenCalledTimes(12)
     expect(fetchEntriesWithAccountLines).toHaveBeenCalledWith(expect.anything(), 'company-1', {
       start: '2026-01-01',
-      end: '2026-12-31',
+      end: '2026-01-31',
       accounts: ['5410', '6540'],
       statuses: ['posted'],
       allLines: true,
     })
+    expect(fetchEntriesWithAccountLines).toHaveBeenCalledWith(expect.anything(), 'company-1', expect.objectContaining({ start: '2026-12-01', end: '2026-12-31' }))
+    expect(total).toEqual({ count: 2, amount: 1500 })
+    expect(counts).toMatchObject({ all: 2, bank: 1, supplier_invoice: 1 })
     expect(listAllMissingUnderlagIds).toHaveBeenCalledWith(expect.anything(), 'company-1', { periodId: 'fp-1' })
     expect(rows.map((r) => [r.id, r.amount, r.accountName, r.missingUnderlag])).toEqual([
       ['je-card', 500, 'IT-tjänster', true],
@@ -215,7 +276,11 @@ describe('listPurchases', () => {
 
   it('answers an empty list without reading the ledger when the chart has no purchase account', async () => {
     fetchAllRows.mockResolvedValue([{ account_number: '1930', account_name: 'Företagskonto' }])
-    expect((await listPurchases(supabaseFor(), 'company-1', PERIOD)).rows).toEqual([])
+    expect(await listPurchases(supabaseFor(), 'company-1', PERIOD)).toEqual({
+      rows: [],
+      total: { count: 0, amount: 0 },
+      counts: { all: 0, supplier_invoice: 0, bank: 0, expense: 0, other: 0 },
+    })
     expect(fetchEntriesWithAccountLines).not.toHaveBeenCalled()
   })
 

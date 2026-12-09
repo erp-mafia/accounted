@@ -6662,7 +6662,8 @@
     "underlag_missing": "Saknas",
     "no_hits": "Inga inköp matchar.",
     "total": "Summa, {count} inköp",
-    "show_more": "Visa fler ({count} kvar)"
+    "show_more": "Visa fler ({count} kvar)",
+    "show_more_failed": "Kunde inte hämta fler. Försök igen"
   },
   "to_book_list": {
     "title": "Att bokföra",

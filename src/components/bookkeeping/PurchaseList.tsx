@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { PageHeader } from '@/components/ui/page-header'
 import { HelpPopover } from '@/components/ui/help-popover'
@@ -14,7 +14,7 @@ import { LIST_BLEED_CLASS, TD_CLASS, TH_CLASS } from '@/components/ui/dry-table-
 import { useFiscalScope } from '@/components/providers/FiscalScopeProvider'
 import { VoucherPeekLink } from '@/components/bookkeeping/VoucherPeekLink'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
-import type { PurchaseKind, PurchaseRow } from '@/lib/bookkeeping/purchase-list'
+import type { PurchaseKind, PurchasePage, PurchaseRow } from '@/lib/bookkeeping/purchase-list'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 
 type Filter = 'all' | PurchaseKind
@@ -22,45 +22,93 @@ type Filter = 'all' | PurchaseKind
 // The kinds in the order the segments show them (lib/bookkeeping/purchase-list.ts PURCHASE_KINDS).
 const KINDS: readonly PurchaseKind[] = ['supplier_invoice', 'bank', 'expense', 'other']
 
-/** Rows drawn at once; the rest follow on Visa fler, so a year of imported history stays quick. */
+/** Rows a page brings; the rest follow on Visa fler (the server keeps the year, only the page travels). */
 const PAGE = 300
+
+/** The search waits for the typing to pause before it asks the server. */
+const SEARCH_PAUSE_MS = 250
+
+/** The list's request for one page: the year, the way in, the search and where the page starts. */
+function purchasesUrl(periodId: string, filter: Filter, needle: string, offset: number): string {
+  const params = new URLSearchParams({ fiscal_period_id: periodId, offset: String(offset), limit: String(PAGE) })
+  if (filter !== 'all') params.set('kind', filter)
+  if (needle) params.set('q', needle)
+  return `/api/bookkeeping/purchases?${params}`
+}
 
 /**
  * Alla inköp (/purchases): every purchase the books hold for the year in one
- * list, whichever way it was booked (lib/bookkeeping/purchase-list.ts). A row
- * opens its verifikat in the side panel. The segments narrow it to one way
- * in; Leverantörsfakturor keeps the invoices' own work (attest, payment).
+ * list, whichever way it was booked (lib/bookkeeping/purchase-list.ts). The
+ * server filters, searches, sums and pages; the list shows one page at a
+ * time with the whole filtered set's count and sum. A row opens its
+ * verifikat in the side panel. Leverantörsfakturor keeps the invoices' own
+ * work (attest, payment).
  */
 export function PurchaseList() {
   const t = useTranslations('purchase_list')
   const tCommon = useTranslations('common')
   const scope = useFiscalScope({ allowAll: false })
-  const [rows, setRows] = useState<PurchaseRow[] | null>(null)
+  const periodId = scope.periodId
+  const [page, setPage] = useState<PurchasePage | null>(null)
+  const [rows, setRows] = useState<PurchaseRow[]>([])
   const [failed, setFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [filter, setFilter] = useState<Filter>('all')
   const [query, setQuery] = useState('')
-  const [limit, setLimit] = useState(PAGE)
+  const [needle, setNeedle] = useState('')
+  const [moreBusy, setMoreBusy] = useState(false)
+  const [moreFailed, setMoreFailed] = useState(false)
+  // The answer that belongs to what is on screen now: an older one is dropped.
+  const generation = useRef(0)
 
-  const periodId = scope.periodId
+  useEffect(() => {
+    const timer = setTimeout(() => setNeedle(query.trim()), SEARCH_PAUSE_MS)
+    return () => clearTimeout(timer)
+  }, [query])
+
+  // Another year starts from the skeleton; another filter or search keeps the list until its answer.
+  useEffect(() => {
+    setPage(null)
+    setRows([])
+  }, [periodId])
+
   useEffect(() => {
     if (!scope.ready || !periodId) return
     const ctrl = new AbortController()
-    setRows(null)
+    const mine = ++generation.current
     setFailed(false)
-    setLimit(PAGE)
+    setMoreFailed(false)
     void (async () => {
       try {
-        const res = await fetch(`/api/bookkeeping/purchases?fiscal_period_id=${encodeURIComponent(periodId)}`, { signal: ctrl.signal })
+        const res = await fetch(purchasesUrl(periodId, filter, needle, 0), { signal: ctrl.signal })
         if (!res.ok) throw new Error(String(res.status))
-        const json = (await res.json()) as { data: { rows: PurchaseRow[] } }
+        const json = (await res.json()) as { data: PurchasePage }
+        if (generation.current !== mine) return
+        setPage(json.data)
         setRows(json.data.rows)
       } catch {
-        if (!ctrl.signal.aborted) setFailed(true)
+        if (!ctrl.signal.aborted && generation.current === mine) setFailed(true)
       }
     })()
     return () => ctrl.abort()
-  }, [scope.ready, periodId, attempt])
+  }, [scope.ready, periodId, filter, needle, attempt])
+
+  async function loadMore() {
+    if (!periodId) return
+    const mine = generation.current
+    setMoreBusy(true)
+    setMoreFailed(false)
+    try {
+      const res = await fetch(purchasesUrl(periodId, filter, needle, rows.length))
+      if (!res.ok) throw new Error(String(res.status))
+      const json = (await res.json()) as { data: PurchasePage }
+      if (generation.current === mine) setRows((prev) => [...prev, ...json.data.rows])
+    } catch {
+      if (generation.current === mine) setMoreFailed(true)
+    } finally {
+      setMoreBusy(false)
+    }
+  }
 
   const kindLabel: Record<PurchaseKind, string> = {
     supplier_invoice: t('kind_supplier_invoice'),
@@ -76,60 +124,33 @@ export function PurchaseList() {
     other: t('filter_other'),
   }
 
-  const counts = useMemo(() => {
-    const c: Record<Filter, number> = { all: 0, supplier_invoice: 0, bank: 0, expense: 0, other: 0 }
-    for (const r of rows ?? []) {
-      c.all++
-      c[r.kind]++
-    }
-    return c
-  }, [rows])
-
-  const needle = query.trim().toLowerCase()
-  const shown = useMemo(
-    () =>
-      (rows ?? []).filter(
-        (r) =>
-          (filter === 'all' || r.kind === filter) &&
-          (!needle ||
-            r.description.toLowerCase().includes(needle) ||
-            (r.accountName ?? '').toLowerCase().includes(needle) ||
-            r.account.startsWith(needle) ||
-            formatVoucher({ voucher_series: r.voucherSeries, voucher_number: r.voucherNumber }).toLowerCase() === needle),
-      ),
-    [rows, filter, needle],
-  )
-  const total = useMemo(() => shown.reduce((sum, r) => sum + r.amount, 0), [shown])
-
+  const counts = page?.counts
+  const total = page?.total ?? { count: 0, amount: 0 }
   // A segment shows only when it has rows, or is the one chosen.
-  const segments = (['all', ...KINDS] as Filter[]).filter((f) => f === 'all' || f === filter || counts[f] > 0)
-  const loading = !failed && rows === null
+  const segments = (['all', ...KINDS] as Filter[]).filter((f) => f === 'all' || f === filter || (counts?.[f] ?? 0) > 0)
+  const loading = !failed && page === null
+  // Nothing bought this year at all: no toolbar, the empty state (convention 17).
+  const yearEmpty = page !== null && page.counts.all === 0 && !needle && filter === 'all'
 
   return (
     <div className="space-y-4">
       <PageHeader title={t('title')} help={<HelpPopover>{t('help')}</HelpPopover>} />
 
       {/* The toolbar hides while there is nothing to filter (convention 17). */}
-      {!failed && (rows === null || rows.length > 0) && (
+      {!failed && !yearEmpty && (
         <div className="flex flex-wrap items-center gap-2">
           <div className="overflow-x-auto">
             <SegmentedControl
               aria-label={t('filter_label')}
               value={filter}
-              onChange={(next) => {
-                setFilter(next)
-                setLimit(PAGE)
-              }}
+              onChange={setFilter}
               className="whitespace-nowrap"
-              options={segments.map((f) => ({ value: f, label: filterLabel[f], count: rows ? counts[f] : undefined }))}
+              options={segments.map((f) => ({ value: f, label: filterLabel[f], count: counts?.[f] }))}
             />
           </div>
           <ToolbarSearch
             value={query}
-            onChange={(e) => {
-              setQuery(e.target.value)
-              setLimit(PAGE)
-            }}
+            onChange={(e) => setQuery(e.target.value)}
             placeholder={t('search_placeholder')}
             aria-label={t('search_placeholder')}
             containerClassName={TOOLBAR_SEARCH_END_CLASS}
@@ -141,7 +162,7 @@ export function PurchaseList() {
         <LoadError title={t('load_error')} onRetry={() => setAttempt((n) => n + 1)} />
       ) : loading ? (
         <TableSkeleton rows={8} />
-      ) : rows!.length === 0 ? (
+      ) : yearEmpty ? (
         <EmptyState title={t('empty_title')} description={t('empty_description')} />
       ) : (
         <div className={cn(LIST_BLEED_CLASS, 'overflow-x-auto')}>
@@ -160,7 +181,7 @@ export function PurchaseList() {
               </tr>
             </thead>
             <tbody className="stagger-enter">
-              {shown.length === 0 ? (
+              {rows.length === 0 ? (
                 <tr>
                   <td colSpan={7} className={cn(TD_CLASS, 'text-muted-foreground')}>
                     {t('no_hits')}{' '}
@@ -169,6 +190,7 @@ export function PurchaseList() {
                       className="text-foreground underline underline-offset-4"
                       onClick={() => {
                         setQuery('')
+                        setNeedle('')
                         setFilter('all')
                       }}
                     >
@@ -177,7 +199,7 @@ export function PurchaseList() {
                   </td>
                 </tr>
               ) : (
-                shown.slice(0, limit).map((row) => (
+                rows.map((row) => (
                   <tr key={row.id} className="group relative hover:bg-secondary/35">
                     <td className={cn(TD_CLASS, 'date-figures whitespace-nowrap text-muted-foreground')}>{formatDate(row.date)}</td>
                     <td className={cn(TD_CLASS, 'hidden whitespace-nowrap font-mono text-sm tabular-nums text-muted-foreground sm:table-cell')}>
@@ -209,28 +231,28 @@ export function PurchaseList() {
                 ))
               )}
             </tbody>
-            {shown.length > 0 && (
+            {rows.length > 0 && (
               <tfoot>
                 {/* One cell per body column, hidden where the body's are, so a
                     phone's three columns stay three; the label sits under Vad. */}
                 <tr className="border-t-total">
                   <td className={TD_CLASS} />
                   <td className={cn(TD_CLASS, 'hidden sm:table-cell')} />
-                  <td className={cn(TD_CLASS, 'max-w-0 truncate font-medium text-strong')}>{t('total', { count: shown.length })}</td>
+                  <td className={cn(TD_CLASS, 'max-w-0 truncate font-medium text-strong')}>{t('total', { count: total.count })}</td>
                   <td className={cn(TD_CLASS, 'hidden sm:table-cell')} />
                   <td className={cn(TD_CLASS, 'hidden sm:table-cell')} />
                   <td className={cn(TD_CLASS, 'hidden sm:table-cell')} />
                   <td className={cn(TD_CLASS, 'whitespace-nowrap text-right font-medium tabular-nums text-strong')} data-ph-mask="">
-                    {formatCurrency(total)}
+                    {formatCurrency(total.amount)}
                   </td>
                 </tr>
               </tfoot>
             )}
           </table>
-          {shown.length > limit && (
+          {rows.length < total.count && (
             <div className="px-2 py-3">
-              <Button variant="ghost" onClick={() => setLimit((n) => n + PAGE)}>
-                {t('show_more', { count: shown.length - limit })}
+              <Button variant="ghost" loading={moreBusy} onClick={() => void loadMore()}>
+                {moreFailed ? t('show_more_failed') : t('show_more', { count: total.count - rows.length })}
               </Button>
             </div>
           )}

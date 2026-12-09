@@ -53,9 +53,12 @@ describe('GET /api/bookkeeping/purchases', () => {
     expect(listPurchases).not.toHaveBeenCalled()
   })
 
-  it('returns 400 without a fiscal year, or with one that is not an id', async () => {
+  it('returns 400 without a fiscal year, with one that is not an id, or with a kind or page it does not know', async () => {
     expect((await GET(new Request(URL_OF('')), undefined as never)).status).toBe(400)
     expect((await GET(new Request(URL_OF('?fiscal_period_id=2026')), undefined as never)).status).toBe(400)
+    expect((await GET(new Request(URL_OF(`?fiscal_period_id=${PERIOD}&kind=salary`)), undefined as never)).status).toBe(400)
+    expect((await GET(new Request(URL_OF(`?fiscal_period_id=${PERIOD}&limit=5000`)), undefined as never)).status).toBe(400)
+    expect((await GET(new Request(URL_OF(`?fiscal_period_id=${PERIOD}&offset=-1`)), undefined as never)).status).toBe(400)
     expect(listPurchases).not.toHaveBeenCalled()
   })
 
@@ -71,14 +74,29 @@ describe('GET /api/bookkeeping/purchases', () => {
   it("lists the year's purchases", async () => {
     const { chain } = periodTable({ id: PERIOD, period_start: '2026-01-01', period_end: '2026-12-31' })
     mockFrom.mockReturnValue(chain)
-    const rows = [{ id: 'je-1', amount: 500 }]
-    listPurchases.mockResolvedValue({ rows })
+    const page = { rows: [{ id: 'je-1', amount: 500 }], total: { count: 1, amount: 500 }, counts: { all: 1, supplier_invoice: 0, bank: 1, expense: 0, other: 0 } }
+    listPurchases.mockResolvedValue(page)
 
     const response = await GET(new Request(URL_OF(`?fiscal_period_id=${PERIOD}`)), undefined as never)
 
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ data: { rows } })
-    expect(listPurchases).toHaveBeenCalledWith(expect.anything(), 'company-1', { id: PERIOD, start: '2026-01-01', end: '2026-12-31' })
+    expect(await response.json()).toEqual({ data: page })
+    expect(listPurchases).toHaveBeenCalledWith(
+      expect.anything(),
+      'company-1',
+      { id: PERIOD, start: '2026-01-01', end: '2026-12-31' },
+      { kind: null, q: null, offset: 0, limit: 300 },
+    )
+  })
+
+  it('passes the kind, the search and the page on', async () => {
+    const { chain } = periodTable({ id: PERIOD, period_start: '2026-01-01', period_end: '2026-12-31' })
+    mockFrom.mockReturnValue(chain)
+    listPurchases.mockResolvedValue({ rows: [], total: { count: 0, amount: 0 }, counts: { all: 0, supplier_invoice: 0, bank: 0, expense: 0, other: 0 } })
+
+    await GET(new Request(URL_OF(`?fiscal_period_id=${PERIOD}&kind=bank&q=adobe&offset=300&limit=300`)), undefined as never)
+
+    expect(listPurchases).toHaveBeenCalledWith(expect.anything(), 'company-1', expect.anything(), { kind: 'bank', q: 'adobe', offset: 300, limit: 300 })
   })
 
   it('answers a failed read as an error, never an empty list', async () => {
