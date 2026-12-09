@@ -1,6 +1,6 @@
 import { FISCAL_YEAR_RULE } from '@/lib/agent/fiscal-years'
 import { replyLanguageRule } from '@/lib/agent/reply-language'
-import { FOOD_SIX_PERCENT_FROM, FOOD_SIX_PERCENT_UNTIL } from '@/lib/vat/food-rate'
+import { FOOD_SIX_PERCENT_FROM, FOOD_SIX_PERCENT_UNTIL } from '@/lib/bookkeeping/food-vat-rate'
 import type { Locale } from '@/i18n/config'
 
 /**
@@ -44,9 +44,9 @@ Regler:
 
 // The rate the model gets wrong from memory: it learned 12 % for livsmedel,
 // and a user who said 6 % was told they were wrong. Stated in both variants,
-// from the one definition of the window (lib/vat/food-rate.ts).
+// from the one definition of the window (lib/bookkeeping/food-vat-rate.ts).
 const FOOD_RATE_RULE = `
-- Livsmedel (utom spritdrycker, vin och starköl) har 6 % moms för försäljning från ${FOOD_SIX_PERCENT_FROM} till och med ${FOOD_SIX_PERCENT_UNTIL}, och 12 % före och efter det. Restaurang- och cateringtjänster har 12 %. Svara aldrig 12 % för livsmedel ur minnet.`
+- Livsmedel (utom ledningsvatten, spritdrycker, vin och starköl) har 6 % moms från ${FOOD_SIX_PERCENT_FROM} till och med ${FOOD_SIX_PERCENT_UNTIL}, och 12 % före och efter det. Restaurang- och cateringtjänster har 12 %. Svara aldrig 12 % för livsmedel ur minnet.`
 
 // A rule is answered from the skill that covers it. What the model remembers
 // of Swedish accounting law is not a source: it is plausible and sometimes

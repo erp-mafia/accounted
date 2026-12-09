@@ -17,7 +17,7 @@ import {
   type SkattekontoLedgerAccount,
 } from '@/lib/skatteverket/skattekonto-account'
 import { vatTreatmentForRegistration, type VatRegistration } from './vat-registration'
-import { FOOD_SIX_PERCENT_FROM, FOOD_SIX_PERCENT_UNTIL, foodVatRate } from '@/lib/vat/food-rate'
+import { FOOD_SIX_PERCENT_FROM, FOOD_SIX_PERCENT_UNTIL, foodVatRate } from './food-vat-rate'
 
 // ============================================================
 // Types
@@ -145,7 +145,7 @@ const GIFT_WORDS: readonly string[] = [
 /**
  * Bank-text words for a sale of livsmedel. Both reduced-rate sale templates
  * carry them as dated keywords, so a food sale is proposed at the rate of its
- * own date (lib/vat/food-rate.ts).
+ * own date (lib/bookkeeping/food-vat-rate.ts).
  */
 const FOOD_SALE_KEYWORDS: readonly string[] = ['livsmedel', 'mat', 'food']
 
@@ -1424,7 +1424,7 @@ export const BOOKING_TEMPLATES: readonly BookingTemplate[] = [
     vat_rate: 0.12,
     deductibility: 'full',
     mcc_codes: [],
-    keywords: ['restaurang', 'logi'],
+    keywords: ['restaurang', 'catering', '=logi'],
     dated_keywords: { keywords: FOOD_SALE_KEYWORDS, on: (date) => foodVatRate(date) === 0.12 },
     risk_level: 'NONE',
     requires_review: false,
@@ -1456,6 +1456,9 @@ export const BOOKING_TEMPLATES: readonly BookingTemplate[] = [
     // generic entrance charges, which are not all reduced-rate. (#1483)
     keywords: ['bok', 'böcker', 'tidning', 'tidskrift', 'e-bok', 'persontransport', 'taxi', 'buss', 'tåg', 'kultur', 'konsert', 'teater', 'museum', 'bio', 'idrott', 'danstillställning', 'dansband', 'danskväll', 'books', 'culture', 'transport'],
     dated_keywords: { keywords: FOOD_SALE_KEYWORDS, on: (date) => foodVatRate(date) === 0.06 },
+    // Restaurang- och cateringtjänster are 12 % on every date (ML 9 kap 5 §),
+    // also when the text names the food.
+    excluded_keywords: ['restaurang', 'catering'],
     risk_level: 'NONE',
     requires_review: false,
     impact_score: 5,
@@ -2663,10 +2666,15 @@ export function findMatchingTemplates(
     // Keyword matches in description + merchant: +0.3 (proportional).
     // Short keywords match whole words only: "el" inside "vercel" or
     // "hotel" made El & Uppvärmning the top proposal for a hosting bill.
-    // The livsmedel words count only on the dates their rate applies.
-    const keywords = t.dated_keywords?.on(transaction.date)
+    // The livsmedel words count only on the dates their rate applies. The
+    // bank row's date stands in for the sale's beskattningsgrundande
+    // händelse; a row without a date (a receipt being typed) counts none.
+    const keywords = transaction.date && t.dated_keywords?.on(transaction.date)
       ? [...t.keywords, ...t.dated_keywords.keywords]
       : t.keywords
+    // The divisor counts every keyword the template has, dated ones
+    // included, so a template scores the same on every date.
+    const keywordCount = t.keywords.length + (t.dated_keywords?.keywords.length ?? 0)
     if (keywords.length > 0) {
       let matchedKeywords = 0
       for (const kw of keywords) {
@@ -2676,7 +2684,7 @@ export function findMatchingTemplates(
       }
       if (matchedKeywords > 0) {
         matchedKeywords += (t.supporting_keywords ?? []).filter(inText).length
-        score += 0.3 * Math.min(matchedKeywords / Math.min(keywords.length, 3), 1)
+        score += 0.3 * Math.min(matchedKeywords / Math.min(keywordCount, 3), 1)
       }
     }
 

@@ -1887,7 +1887,7 @@ export const CLASS_2_ACCOUNTS: BASReferenceAccount[] = [
     account_group: '26',
     account_type: 'liability',
     normal_balance: 'credit',
-    description: 'Moms på försäljning med 12% momssats, t.ex. livsmedel och hotell.',
+    description: 'Moms på försäljning med 12% momssats, t.ex. hotell och restaurang.',
     sru_code: '7369',
     k2_excluded: false,
   },

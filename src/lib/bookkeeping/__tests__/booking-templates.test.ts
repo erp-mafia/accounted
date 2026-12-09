@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { makeTransaction } from '@/tests/helpers'
-import type { EntityType } from '@/types'
+import type { EntityType, Transaction } from '@/types'
 import {
   BOOKING_TEMPLATES,
   getTemplateById,
@@ -257,6 +257,19 @@ describe('findMatchingTemplates', () => {
     const ids = findMatchingTemplates(tx).map((m) => m.template.id)
     expect(ids).toContain(expected)
     expect(ids).not.toContain(other)
+  })
+
+  it('proposes food sale templates without throwing when the row has no date', () => {
+    const tx = { ...makeTransaction({ amount: 500, description: 'Försäljning livsmedel' }), date: undefined } as unknown as Transaction
+    expect(() => findMatchingTemplates(tx)).not.toThrow()
+  })
+
+  it('keeps catering at 12 % and a word that only contains logi off the 12 % sale', () => {
+    const catering = findMatchingTemplates(makeTransaction({ date: '2026-06-15', amount: 1120, description: 'Catering mat' }))
+    expect(catering[0]?.template.id).toBe('revenue_reduced_12')
+    expect(catering.map((m) => m.template.id)).not.toContain('revenue_reduced_6')
+    const organic = findMatchingTemplates(makeTransaction({ date: '2026-06-15', amount: 1060, description: 'Ekologiska livsmedel' }))
+    expect(organic.map((m) => m.template.id)).not.toContain('revenue_reduced_12')
   })
 
   it('matches by MCC code with high confidence', () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { foodVatRate } from '../food-rate'
+import { foodVatRate } from '../food-vat-rate'
 
 describe('foodVatRate', () => {
   it.each([
