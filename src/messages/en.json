@@ -14556,6 +14556,7 @@
     "payment_date_edit_aria": "Change payment date",
     "agi_period_note": "AGI is declared for {period} (the payout month)",
     "deviation_period_note": "Deviations {start} to {end}",
+    "deviation_period_none_note": "No deviations in this run (the next run reads this month's)",
     "toast_payment_date_updated": "Payment date updated",
     "toast_payment_date_updated_hint": "Click Recalculate so tax and contributions follow the new payment date.",
     "header_employees": "{count, plural, one {# employee} other {# employees}}",

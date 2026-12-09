@@ -27,7 +27,7 @@ import {
 } from '@/lib/salary/manual-payslip-lines'
 import { comparePayslipLines, isTextRow } from '@/lib/salary/text-rows'
 import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
-import { hasCustomDeviationWindow } from '@/lib/salary/deviation-period'
+import { hasCustomDeviationWindow, isEmptyDeviationWindow } from '@/lib/salary/deviation-period'
 import { payslipCalendarWindow } from '@/lib/salary/payslip-calendar'
 import type { SalaryRun, SalaryRunEmployee, SalaryLineItem, SalaryLineItemType, EmployeeMasked } from '@/types'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
@@ -345,10 +345,12 @@ export default function SalaryRunEmployeeDetailPage({
         <>
           {' · '}
           <span className="tabular-nums">
-            {tRun('deviation_period_note', {
-              start: formatDate(calendarWindow.start),
-              end: formatDate(calendarWindow.end),
-            })}
+            {isEmptyDeviationWindow(calendarWindow)
+              ? tRun('deviation_period_none_note')
+              : tRun('deviation_period_note', {
+                  start: formatDate(calendarWindow.start),
+                  end: formatDate(calendarWindow.end),
+                })}
           </span>
         </>
       )}
