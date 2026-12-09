@@ -80,6 +80,19 @@ describe('companyQuestions', () => {
     expect(open.filter((code) => !codes.has(code))).toEqual([])
   })
 
+  it('answers in place the moderföretag questions a K3 year raises', () => {
+    const parent = { ...emptyAnnualReportProfile('c', 'p'), is_parent_company: true }
+    const result = eligibility('k3', YEAR_2026, SMALL, parent)
+    const open = result.issues.filter((issue) => issue.code.endsWith('-UNKNOWN')).map((issue) => issue.code)
+    expect(open).toEqual(expect.arrayContaining(['AR-K3-GROUP-SIZE-UNKNOWN', 'AR-K3-CONSOLIDATION-UNKNOWN']))
+    const codes = companyQuestionCodes(companyQuestions({ framework: 'k3', ...YEAR_2026, k2ReliefRule: result.k2_relief_rule }))
+    expect(open.filter((code) => !codes.has(code))).toEqual([])
+    expect(companyQuestionOpen(result.issues, 'parent_group_size')).toBe(true)
+    expect(companyQuestionOpen(result.issues, 'prepares_consolidated_accounts')).toBe(true)
+    expect(companyQuestionOpen(result.issues, 'is_parent_company')).toBe(false)
+    expect(companyQuestionOpen(eligibility('k3', YEAR_2026, SMALL, emptyAnnualReportProfile('c', 'p')).issues, 'is_parent_company')).toBe(true)
+  })
+
   it('leaves the size classification to be listed: it is not an answer', () => {
     const codes = companyQuestionCodes(questionsFor('k2', YEAR_2026, SMALL).questions)
     expect(codes.has('AR-K2-SIZE-UNKNOWN')).toBe(false)

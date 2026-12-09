@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { emptyAnnualReportProfile } from '../compliance-types'
+import { emptyAnnualReportProfile, type AnnualReportProfile } from '../compliance-types'
 import { evaluateAnnualReportEligibility } from '../eligibility'
+import { issuesByFlowStep, requiredQuestions } from '../flow/issues'
 import en from '@/messages/en.json'
 import sv from '@/messages/sv.json'
 
@@ -357,6 +358,103 @@ describe('the K3 scope checks (fail closed)', () => {
     expect(issue?.message).toMatch(/byggnader eller markanläggningar/)
   })
 
+  // ÅRL 7 kap. 1 och 3 §§: a moderföretag prepares koncernredovisning unless
+  // its group is a mindre koncern (or 7 kap. 2 or 3 a § exempts it). The K3
+  // package is the årsredovisning alone.
+  describe('the moderföretag answers', () => {
+    const parent = (group: Pick<AnnualReportProfile, 'parent_group_size' | 'prepares_consolidated_accounts'>) =>
+      evaluate({ profile: { ...k3Profile(), is_parent_company: true, ...group } })
+
+    it('blocks a moderföretag in a större koncern, which must prepare koncernredovisning', () => {
+      const result = parent({ parent_group_size: 'large', prepares_consolidated_accounts: false })
+      expect(codes(result)).toEqual(['AR-K3-CONSOLIDATION-UNSUPPORTED'])
+      expect(result.issues[0]).toMatchObject({ severity: 'error', section: 'scope' })
+      expect(result.issues[0].message).toContain('ÅRL 7 kap. 1 och 3 §§')
+      expect(result.issues[0].message).toContain('7 kap. 2 eller 3 a §')
+      expect(codes(parent({ parent_group_size: 'large', prepares_consolidated_accounts: true }))).toEqual([
+        'AR-K3-CONSOLIDATION-UNSUPPORTED',
+      ])
+    })
+
+    it('blocks a moderföretag that prepares koncernredovisning by choice', () => {
+      const result = parent({ parent_group_size: 'small', prepares_consolidated_accounts: true })
+      expect(codes(result)).toEqual(['AR-K3-CONSOLIDATION-UNSUPPORTED'])
+      expect(result.issues[0].message).toMatch(/^Bolaget upprättar koncernredovisning/)
+    })
+
+    it('accepts a moderföretag in a mindre koncern that prepares none (ÅRL 7 kap. 3 §)', () => {
+      expect(parent({ parent_group_size: 'small', prepares_consolidated_accounts: false }).issues).toEqual([])
+    })
+
+    it('asks each answer it reads, in step 1', () => {
+      expect(codes(evaluate({ profile: { ...k3Profile(), is_parent_company: null } }))).toEqual(['AR-K3-PARENT-UNKNOWN'])
+      const open = parent({ parent_group_size: null, prepares_consolidated_accounts: null })
+      expect(codes(open)).toEqual(['AR-K3-GROUP-SIZE-UNKNOWN', 'AR-K3-CONSOLIDATION-UNKNOWN'])
+      const step = issuesByFlowStep(open.issues).company
+      expect(requiredQuestions(step).map((issue) => issue.code)).toEqual(codes(open))
+      // An open koncernredovisning answer does not hold back the block: a större koncern blocks at once.
+      expect(codes(parent({ parent_group_size: 'large', prepares_consolidated_accounts: null }))).toEqual([
+        'AR-K3-CONSOLIDATION-UNKNOWN',
+        'AR-K3-CONSOLIDATION-UNSUPPORTED',
+      ])
+    })
+  })
+
+  // ÅRL 1 kap. 3 § första stycket 4: the limits must be exceeded in each of
+  // the two latest räkenskapsår.
+  describe('a year with no previous year in Accounted', () => {
+    const noPrevious = { current: metrics.current, previous: null }
+
+    it('is a mindre företag in the company\'s first räkenskapsår, whatever its figures', () => {
+      const first = evaluate({ metrics: noPrevious, k3: { ...k3, firstYear: 'new_company' } })
+      expect(first.size_classification).toBe('smaller')
+      expect(first.issues).toEqual([])
+      const large = { employees: 60, balance_sheet_total: 50_000_000, net_revenue: 90_000_000 }
+      const largeFirst = evaluate({ metrics: { current: large, previous: null }, k3: { ...k3, firstYear: 'new_company' } })
+      expect(largeFirst.size_classification).toBe('smaller')
+      expect(codes(largeFirst)).toEqual([])
+      // Listed securities make a större företag from the first year.
+      const listed = evaluate({
+        metrics: noPrevious,
+        k3: { ...k3, firstYear: 'new_company' },
+        profile: { ...k3Profile(), securities_traded_on_regulated_market: true },
+      })
+      expect(codes(listed)).toEqual(['AR-K3-STORRE-UNSUPPORTED'])
+    })
+
+    it('is asked about in step 1 when an earlier year exists but is not in Accounted', () => {
+      const result = evaluate({ metrics: noPrevious })
+      expect(result.size_classification).toBe('unknown')
+      expect(codes(result)).toEqual(['AR-K3-SIZE-UNKNOWN'])
+      expect(result.issues[0].message).toMatch(/^Accounted har inga siffror för föregående räkenskapsår/)
+      expect(result.issues[0].remediation).toContain('första räkenskapsår')
+      const step = issuesByFlowStep(result.issues).company
+      expect(requiredQuestions(step).map((issue) => issue.code)).toEqual(['AR-K3-SIZE-UNKNOWN'])
+    })
+
+    it('is unknown until the history is known', () => {
+      expect(codes(evaluate({ metrics: noPrevious, k3: { ...k3, firstYear: 'unknown' } }))).toEqual([
+        'AR-K3-SIZE-UNKNOWN',
+        'AR-K3-FIRST-YEAR-UNKNOWN',
+      ])
+      expect(codes(evaluate({ metrics: noPrevious, k3: undefined }))).toEqual(
+        expect.arrayContaining(['AR-K3-SIZE-UNKNOWN', 'AR-K3-FIRST-YEAR-UNKNOWN']),
+      )
+      expect(codes(evaluate({ metrics: noPrevious, k3: { ...k3, firstYear: 'after_k2' } }))).toEqual([
+        'AR-K3-SIZE-UNKNOWN',
+        'AR-K3-FIRST-YEAR-UNSUPPORTED',
+      ])
+    })
+
+    it('leaves a year with its previous year in Accounted classified from both years', () => {
+      expect(evaluate().size_classification).toBe('smaller')
+      const missingFigure = evaluate({ metrics: { current: metrics.current, previous: { ...metrics.previous, net_revenue: null } } })
+      expect(missingFigure.issues.find((issue) => issue.code === 'AR-K3-SIZE-UNKNOWN')?.message).toMatch(
+        /^Storleksklassificeringen kan inte avgöras eftersom ett eller flera jämförelsetal saknas/,
+      )
+    })
+  })
+
   it('runs no K3 check on a K2 report', () => {
     const result = evaluateAnnualReportEligibility({
       entityType: 'aktiebolag',
@@ -367,5 +465,80 @@ describe('the K3 scope checks (fail closed)', () => {
       metrics,
     })
     expect(codes(result).filter((code) => code.startsWith('AR-K3-'))).toEqual([])
+  })
+})
+
+// K2's answers pinned whole (code, text, order): K2 reads the moderföretag
+// answers through the same reader as K3, and a year with no previous year
+// as a first year.
+describe("K2's moderföretag and size checks", () => {
+  const k2 = (profile: AnnualReportProfile, metricsOverride: Parameters<typeof evaluateAnnualReportEligibility>[0]['metrics'] = metrics) =>
+    evaluateAnnualReportEligibility({
+      entityType: 'aktiebolag',
+      framework: 'k2',
+      periodStart: '2026-01-01',
+      periodEnd: '2026-12-31',
+      profile,
+      metrics: metricsOverride,
+    })
+  const scope = (code: string, message: string, remediation?: string) => ({
+    code,
+    severity: 'error',
+    section: 'scope',
+    message,
+    remediation,
+  })
+
+  it('raises the same issues for every moderföretag answer', () => {
+    const parent = { ...completeProfile(), is_parent_company: true }
+    expect(k2({ ...completeProfile(), is_parent_company: null }).issues).toEqual([
+      scope('AR-K2-PARENT-UNKNOWN', 'Om bolaget är moderföretag är inte besvarad.', 'Besvara frågan i avsnittet Omfattning och regelverk.'),
+    ])
+    expect(k2({ ...parent, parent_group_size: null, prepares_consolidated_accounts: null }).issues).toEqual([
+      scope('AR-K2-GROUP-SIZE-UNKNOWN', 'Koncernens storlek är inte angiven.'),
+      scope('AR-K2-CONSOLIDATION-UNKNOWN', 'Det är inte angivet om koncernredovisning upprättas.'),
+    ])
+    expect(k2({ ...parent, parent_group_size: 'large', prepares_consolidated_accounts: true }).issues).toEqual([
+      scope('AR-K2-LARGE-GROUP', 'Moderföretag i en större koncern får inte tillämpa K2.', 'Välj K3.'),
+      scope(
+        'AR-K2-CONSOLIDATED',
+        'Ett moderföretag som upprättar koncernredovisning får inte upprätta årsredovisningen enligt K2.',
+        'Välj K3.',
+      ),
+    ])
+    expect(k2({ ...parent, parent_group_size: 'small', prepares_consolidated_accounts: false }).issues).toEqual([])
+    expect(k2({ ...parent, parent_group_size: 'small', prepares_consolidated_accounts: false }).k2_eligible).toBe(true)
+  })
+
+  it('keeps the order of the K2 issues', () => {
+    const large = { employees: 60, balance_sheet_total: 50_000_000, net_revenue: 90_000_000 }
+    const result = k2(
+      {
+        ...completeProfile(),
+        is_public_limited_company: true,
+        securities_traded_on_regulated_market: true,
+        is_parent_company: true,
+        parent_group_size: 'large',
+        prepares_consolidated_accounts: null,
+        has_crypto_assets: true,
+      },
+      { current: large, previous: large },
+    )
+    expect(result.issues.map((issue) => issue.code)).toEqual([
+      'AR-K2-PUBLIC',
+      'AR-K2-LISTED',
+      'AR-K2-LARGE',
+      'AR-K2-CONSOLIDATION-UNKNOWN',
+      'AR-K2-LARGE-GROUP',
+      'AR-K2-CRYPTO',
+    ])
+  })
+
+  it('reads a year with no previous year as a mindre företag within the relief rule', () => {
+    const result = k2(completeProfile(), { current: metrics.current, previous: null })
+    expect(result.size_classification).toBe('smaller')
+    expect(result.k2_relief_rule).toBe('eligible')
+    expect(result.issues).toEqual([])
+    expect(result.k2_eligible).toBe(true)
   })
 })
