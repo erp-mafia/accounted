@@ -34,7 +34,7 @@ async function openQuestions(supabase: SupabaseClient, companyId: string, limit:
   const { data, error } = await supabase
     .from('company_questions')
     .select(
-      'id, status, close_reason, close_note, close_evidence, question, why, options, evidence, actor_label, client, answer_option, answer_text, answered_at, answered_via, fact_id, created_at',
+      'id, status, close_reason, close_note, close_evidence, question, why, options, evidence, actor_type, actor_label, client, answer_option, answer_text, answered_at, answered_via, fact_id, created_at',
     )
     .eq('company_id', companyId)
     .eq('status', 'open')
@@ -54,7 +54,7 @@ async function endedQuestions(
   const { data, error } = await supabase
     .from('company_questions')
     .select(
-      'id, status, close_reason, close_note, close_evidence, question, why, options, evidence, actor_label, client, answer_option, answer_text, answered_at, answered_via, fact_id, created_at',
+      'id, status, close_reason, close_note, close_evidence, question, why, options, evidence, actor_type, actor_label, client, answer_option, answer_text, answered_at, answered_via, fact_id, created_at',
     )
     .eq('company_id', companyId)
     .in('status', statuses)

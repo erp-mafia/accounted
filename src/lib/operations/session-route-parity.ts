@@ -970,6 +970,10 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/agent/categorize/outcome': machine('machine endpoint: calibration telemetry'),
   'POST /api/agent/memory': covered(['gnubok_remember_fact']),
   'PATCH /api/agent/memory/:id': covered(['gnubok_forget_fact'], 'dismiss only; edit and pin have no API'),
+  'POST /api/questions': covered(
+    ['gnubok_ask_question'],
+    'an agent files a question over MCP; a person at the accounting firm asks on the question page in plain words',
+  ),
   'POST /api/questions/:id/answer': covered(['gnubok_remember_fact'], 'the answer is a saved fact that names the question (answers_question_id)'),
   'POST /api/questions/:id/close': covered(['gnubok_close_question']),
   'POST /api/questions/:id/reopen': uiOnly("the page's own undo: the person who answered in the app takes the answer back within ten minutes"),

@@ -30,6 +30,8 @@ export interface QuestionRow {
   why: string | null
   options: unknown
   evidence: unknown
+  /** Absent on a row read without it. */
+  actor_type?: string | null
   actor_label: string | null
   client: string | null
   answer_option: string | null
@@ -72,6 +74,7 @@ export function toQuestion(row: QuestionRow): CompanyQuestion {
     options: optionsOf(row.options),
     evidence: evidenceOf(row.evidence),
     asked_by: row.actor_label,
+    ...(row.actor_type !== undefined ? { asker_type: row.actor_type } : {}),
     client: row.client,
     answer_option: row.answer_option,
     answer_text: row.answer_text,

@@ -24775,7 +24775,16 @@
     "operation_open_voucher": "View voucher",
     "undo": "Undo",
     "undo_failed": "Could not undo.",
-    "action_failed": "Could not save."
+    "action_failed": "Could not save.",
+    "asked_by": "From {name}",
+    "ask": "Ask a question",
+    "ask_title": "Ask the company a question",
+    "ask_label": "The question, in your own words",
+    "ask_about_label": "About",
+    "ask_about_remove": "Remove the link",
+    "ask_consequence": "The company sees the question as asked by {name}.",
+    "ask_send": "Send the question",
+    "ask_failed": "The question could not be sent."
   },
   "formation": {
     "meta_title": "Start a limited company",
