@@ -6646,7 +6646,7 @@
     "kind_bank": "Bank och kort",
     "kind_expense": "Utlägg",
     "kind_other": "Verifikat",
-    "search_placeholder": "Sök beskrivning, konto eller verifikat",
+    "search_placeholder": "Sök inköp",
     "load_error": "Kunde inte hämta inköpen",
     "empty_title": "Inga inköp bokförda i år",
     "empty_description": "Köp som bokförs från banken, från Inkommande eller som leverantörsfakturor hamnar här.",

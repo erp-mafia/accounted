@@ -180,7 +180,7 @@ export function PurchaseList() {
                 shown.slice(0, limit).map((row) => (
                   <tr key={row.id} className="group relative hover:bg-secondary/35">
                     <td className={cn(TD_CLASS, 'date-figures whitespace-nowrap text-muted-foreground')}>{formatDate(row.date)}</td>
-                    <td className={cn(TD_CLASS, 'hidden whitespace-nowrap font-mono text-xs text-muted-foreground sm:table-cell')}>
+                    <td className={cn(TD_CLASS, 'hidden whitespace-nowrap font-mono text-sm tabular-nums text-muted-foreground sm:table-cell')}>
                       {formatVoucher({ voucher_series: row.voucherSeries, voucher_number: row.voucherNumber })}
                     </td>
                     <td className={cn(TD_CLASS, 'max-w-0')}>
@@ -211,12 +211,15 @@ export function PurchaseList() {
             </tbody>
             {shown.length > 0 && (
               <tfoot>
+                {/* One cell per body column, hidden where the body's are, so a
+                    phone's three columns stay three; the label sits under Vad. */}
                 <tr className="border-t-total">
-                  <td className={cn(TD_CLASS, 'font-medium text-strong')} colSpan={2}>
-                    {t('total', { count: shown.length })}
-                  </td>
                   <td className={TD_CLASS} />
-                  <td className={cn(TD_CLASS, 'hidden sm:table-cell')} colSpan={3} />
+                  <td className={cn(TD_CLASS, 'hidden sm:table-cell')} />
+                  <td className={cn(TD_CLASS, 'max-w-0 truncate font-medium text-strong')}>{t('total', { count: shown.length })}</td>
+                  <td className={cn(TD_CLASS, 'hidden sm:table-cell')} />
+                  <td className={cn(TD_CLASS, 'hidden sm:table-cell')} />
+                  <td className={cn(TD_CLASS, 'hidden sm:table-cell')} />
                   <td className={cn(TD_CLASS, 'whitespace-nowrap text-right font-medium tabular-nums text-strong')} data-ph-mask="">
                     {formatCurrency(total)}
                   </td>

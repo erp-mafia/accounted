@@ -6646,7 +6646,7 @@
     "kind_bank": "Bank and card",
     "kind_expense": "Expense",
     "kind_other": "Voucher",
-    "search_placeholder": "Search description, account or voucher",
+    "search_placeholder": "Search purchases",
     "load_error": "Could not load the purchases",
     "empty_title": "No purchases booked this year",
     "empty_description": "Purchases booked from the bank, from Incoming or as supplier invoices show up here.",
