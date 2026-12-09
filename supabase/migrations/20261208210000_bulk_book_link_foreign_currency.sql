@@ -22,6 +22,9 @@
 --     BULK_BOOK_AMOUNT_MISMATCH otherwise (no residual in the currency).
 --     Lines on other accounts are not read: the kronor rule's net over all
 --     of 1900-1999 has no single unit to add them in.
+--   * Each linked row is stored as its slice, allocated_amount
+--     numeric(15,2). A row with more decimals (a currency such as KWD) would
+--     be stored rounded: BULK_BOOK_TX_AMOUNT_DECIMALS, before any link.
 --   * The bank-leg room (#3507) and the settlement re-check after the link
 --     rows measure the lines in the rows' currency. For kronor the
 --     expression is debit_amount - credit_amount, as before. The holders
@@ -70,6 +73,9 @@ DECLARE
   -- foreign link: the first settlement ledger a link in another currency cannot
   -- be measured on, or whose lines do not move by the rows' sum in it.
   v_fx RECORD;
+  -- foreign link: the first row whose amount its link slice, allocated_amount
+  -- numeric(15,2), cannot hold exactly.
+  v_fx_uneven_tx uuid;
 
   v_fiscal_period_id uuid;
   v_period_is_closed boolean;
@@ -247,6 +253,23 @@ BEGIN
             'tx_sum', v_total_amount, 'voucher_bank_net', v_voucher_bank_net));
       END IF;
     ELSE
+      -- foreign link: each row is stored as its slice of the verifikat,
+      -- allocated_amount numeric(15,2). A row the column cannot hold exactly
+      -- (a currency with three decimals) would be stored rounded, and the
+      -- slices would no longer sum to the rows: it is refused, not rounded.
+      SELECT t.id INTO v_fx_uneven_tx
+      FROM public.transactions t
+      WHERE t.company_id = p_company_id
+        AND t.id = ANY(p_tx_ids)
+        AND t.amount <> round(t.amount, 2)
+      ORDER BY t.id
+      LIMIT 1;
+
+      IF v_fx_uneven_tx IS NOT NULL THEN
+        RETURN jsonb_build_object('ok', false, 'code', 'BULK_BOOK_TX_AMOUNT_DECIMALS',
+          'details', jsonb_build_object('tx_id', v_fx_uneven_tx, 'currency', v_currency));
+      END IF;
+
       -- foreign link: rows in another currency. On each ledger the rows settle
       -- on, every line of the verifikat must state its amount in the rows'
       -- currency (currency + amount_in_currency; the debit/credit side gives
@@ -651,6 +674,6 @@ REVOKE ALL ON FUNCTION public.bulk_book_transactions(uuid[], uuid, jsonb, uuid, 
 GRANT EXECUTE ON FUNCTION public.bulk_book_transactions(uuid[], uuid, jsonb, uuid, uuid, text, text, text, uuid[], text) TO authenticated, service_role;
 
 COMMENT ON FUNCTION public.bulk_book_transactions(uuid[], uuid, jsonb, uuid, uuid, text, text, text, uuid[], text) IS
-  'Bulk-book N SEK bank transactions sharing the same date into a single combined verifikat (samlingsverifikation per BFL 5 kap 6§). Mixed-currency selections are refused with BULK_BOOK_MIXED_CURRENCY (one redovisningsvaluta per BFL 4 kap 6§) and a new samlingsverifikat over homogeneous non-SEK selections with BULK_BOOK_FOREIGN_CURRENCY (the ledger columns are always kronor and this RPC has no exchange rate). Dimensions PR9: lines write the dimensions bag only: cost_center/project are GENERATED columns derived from keys 1/6. p_user_id is honored only for service_role callers (pending-operations commit path). p_commit_method, p_actor_type and p_actor_label are handed to commit_journal_entry, which stamps them on the verifikat and its audit_log COMMIT row (20261011140000). p_event_ids (the posting port''s bank.categorized events, one per bank line) are linked to a new samlingsverifikat before its number is drawn; p_event_mode strict makes a refused link fail the booking, anything else logs it (20261018210100). A link to a posted verifikat refuses rows that do not fit in what other bank rows leave of its bank leg (VOUCHER_BANK_LEG_CONSUMED) and records reconciliation_method manual on every linked row, except a row put back on the verifikat booked from it (20261021001900). A link of rows in one other currency is measured in that currency: every line of the verifikat on their settlement ledgers must state currency and amount_in_currency (BULK_BOOK_VOUCHER_NO_FOREIGN_AMOUNT otherwise), those amounts must net to the rows'' sum per ledger (BULK_BOOK_AMOUNT_MISMATCH), and the bank-leg room is counted in it (20261208210000).';
+  'Bulk-book N SEK bank transactions sharing the same date into a single combined verifikat (samlingsverifikation per BFL 5 kap 6§). Mixed-currency selections are refused with BULK_BOOK_MIXED_CURRENCY (one redovisningsvaluta per BFL 4 kap 6§) and a new samlingsverifikat over homogeneous non-SEK selections with BULK_BOOK_FOREIGN_CURRENCY (the ledger columns are always kronor and this RPC has no exchange rate). Dimensions PR9: lines write the dimensions bag only: cost_center/project are GENERATED columns derived from keys 1/6. p_user_id is honored only for service_role callers (pending-operations commit path). p_commit_method, p_actor_type and p_actor_label are handed to commit_journal_entry, which stamps them on the verifikat and its audit_log COMMIT row (20261011140000). p_event_ids (the posting port''s bank.categorized events, one per bank line) are linked to a new samlingsverifikat before its number is drawn; p_event_mode strict makes a refused link fail the booking, anything else logs it (20261018210100). A link to a posted verifikat refuses rows that do not fit in what other bank rows leave of its bank leg (VOUCHER_BANK_LEG_CONSUMED) and records reconciliation_method manual on every linked row, except a row put back on the verifikat booked from it (20261021001900). A link of rows in one other currency is measured in that currency: every line of the verifikat on their settlement ledgers must state currency and amount_in_currency (BULK_BOOK_VOUCHER_NO_FOREIGN_AMOUNT otherwise), those amounts must net to the rows'' sum per ledger (BULK_BOOK_AMOUNT_MISMATCH), a row with more than two decimals is refused (BULK_BOOK_TX_AMOUNT_DECIMALS: its link slice, allocated_amount, holds two), and the bank-leg room is counted in it (20261208210000).';
 
 NOTIFY pgrst, 'reload schema';

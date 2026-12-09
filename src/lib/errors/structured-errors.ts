@@ -11202,6 +11202,13 @@ const BULK_BOOK: Record<string, StructuredErrorEntry> = {
     message_sv: 'Transaktioner med beloppet 0 kan inte ingå i en samlingsbokföring.',
     message_en: 'Zero-amount transactions cannot be part of a bulk booking.',
   },
+  BULK_BOOK_TX_AMOUNT_DECIMALS: {
+    httpStatus: 400,
+    message_sv:
+      'En transaktion har ett belopp med fler än två decimaler, och en samlad koppling sparar varje belopp med två. Koppla transaktionerna en och en till verifikationen i stället.',
+    message_en:
+      'A transaction has an amount with more than two decimals, and a combined link stores each amount with two. Link the transactions to the journal entry one at a time instead.',
+  },
   BULK_BOOK_DATE_MISMATCH: {
     httpStatus: 400,
     message_sv:

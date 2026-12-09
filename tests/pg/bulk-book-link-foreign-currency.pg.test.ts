@@ -13,6 +13,8 @@ import { getPool, withUserContext } from '@/tests/pg/setup'
  *     never compared with the kronor columns);
  *   - the room other rows leave of the bank leg is counted in the currency
  *     (VOUCHER_BANK_LEG_CONSUMED);
+ *   - a row its link slice cannot hold exactly (more than two decimals) is
+ *     refused, never stored rounded (BULK_BOOK_TX_AMOUNT_DECIMALS);
  *   - a new samlingsverifikat over them stays refused (BULK_BOOK_FOREIGN_CURRENCY).
  */
 
@@ -217,6 +219,22 @@ describe('bulk_book_transactions link: rows in another currency, measured in it'
       code: 'BULK_BOOK_AMOUNT_MISMATCH',
       details: { tx_sum: 100, voucher_bank_net: 105, account: '1932', account_tx_sum: 100, currency: 'USD' },
     })
+  })
+
+  it('refuses a row with more decimals than its link slice holds, before any link', async () => {
+    const tenant = await seedTenant()
+    // 1.234 + 2.344 + 3.422 = 7.000 USD matches the line exactly, but each
+    // slice (allocated_amount numeric(15,2)) would be stored as 1.23, 2.34
+    // and 3.42: 6.99 in all.
+    const day = await usdDay(tenant, 7)
+    const charges = [await usdRow(tenant, 1.234), await usdRow(tenant, 2.344), await usdRow(tenant, 3.422)]
+
+    const result = await tryLink(tenant, charges, day)
+
+    expect(result).toMatchObject({ ok: false, code: 'BULK_BOOK_TX_AMOUNT_DECIMALS', details: { currency: 'USD' } })
+    expect(charges).toContain(result.details?.tx_id)
+    await link(tenant, charges, day)
+    expect(await bankLineLinks(day)).toEqual([])
   })
 
   it('counts the room other USD rows hold in USD', async () => {

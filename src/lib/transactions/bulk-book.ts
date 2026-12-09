@@ -558,7 +558,7 @@ export async function bulkBookTransactions(
     } catch (err) {
       return { ok: false, code: 'UNKNOWN_ERROR', error: err }
     }
-    const bankRows = txTyped.map((t) => ({ ledger: ledgerByRow.get(t.id)!, amount: t.amount }))
+    const bankRows = txTyped.map((t) => ({ id: t.id, ledger: ledgerByRow.get(t.id)!, amount: t.amount }))
     if (foreign) {
       // Only a link gets here: a new verifikat in another currency is refused above.
       const refusal = foreignBankNetRefusal(bankRows, bankNetLines, currency)
@@ -1007,13 +1007,31 @@ function bankNetRefusal(mismatch: BankNetMismatch, ledgers: string[], linkExisti
  * currency cannot be measured, so the link is refused
  * (BULK_BOOK_VOUCHER_NO_FOREIGN_AMOUNT) instead of guessed at some rate.
  * Lines on other accounts are not read: the kronor rule's net over all of
- * 1900-1999 has no one unit to add them in. Pure; null when the lines pass.
+ * 1900-1999 has no one unit to add them in. Each row is stored as its slice
+ * of the verifikat, allocated_amount numeric(15,2), so a row with more than
+ * two decimals (a currency such as KWD) is refused as the RPC refuses it
+ * (BULK_BOOK_TX_AMOUNT_DECIMALS), never stored rounded. Pure; null when the
+ * lines pass.
  */
 export function foreignBankNetRefusal(
-  rows: ReadonlyArray<{ ledger: string; amount: number }>,
+  rows: ReadonlyArray<{ id?: string; ledger: string; amount: number }>,
   lines: ReadonlyArray<BankNetLine>,
   currency: string,
 ): Failure | null {
+  const uneven = rows.find((r) => {
+    const amount = Number(r.amount)
+    return Number.isFinite(amount) && roundOre(amount) !== amount
+  })
+  if (uneven) {
+    return {
+      ok: false,
+      code: 'BULK_BOOK_TX_AMOUNT_DECIMALS',
+      messageSv:
+        `Transaktionen på ${uneven.amount} ${currency} har fler än två decimaler, och en samlad koppling sparar varje belopp med två. ` +
+        'Koppla transaktionerna en och en till verifikationen i stället.',
+      details: { ...(uneven.id ? { tx_id: uneven.id } : {}), amount: uneven.amount, currency, link_existing: true },
+    }
+  }
   const ledgers = Array.from(new Set(rows.map((r) => r.ledger))).sort()
   const txSum = roundOre(rows.reduce((s, r) => s + r.amount, 0))
   for (const ledger of ledgers) {
