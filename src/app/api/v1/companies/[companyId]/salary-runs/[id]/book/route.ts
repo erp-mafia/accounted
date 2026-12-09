@@ -99,6 +99,7 @@ registerEndpoint({
   pitfalls: [
     'Run must be in `paid`: non-`paid` runs return 400 SALARY_RUN_BOOK_NOT_PAID.',
     'An employee whose net pay is negative (net deductions larger than the pay) returns 400 SALARY_RUN_NEGATIVE_NET_PAY, naming each employee in details.reason; nothing is posted. The dry run answers the same.',
+    'A bank row that already booked the run\'s net pay as a personnel cost (the same bank account, the exact net amount, within 7 days of payment_date) returns 409 SALARY_RUN_NET_PAY_BOOKED_FROM_BANK with details.voucher and details.journal_entry_id; nothing is posted, since the salary verifikation would take the net pay out of the bank a second time. Reverse that verifikation, book the run, then link the bank row to the salary verifikation. The dry run answers the same.',
     'payment_date must fall in an open fiscal period: locked period returns 400 PERIOD_LOCKED with `fiscal_period_id` and a hint of what unlock action is needed.',
     'A run that pays out with a payment_date after today (Swedish calendar day) returns 422 SALARY_RUN_PAYMENT_DATE_AHEAD_UNCONFIRMED (details.payment_date) unless the body has confirm_payment_date_ahead: true: the salary verifikation credits the net pay to the bank account on payment_date. Confirm only when the salaries have gone out or the payment is scheduled in the bank; otherwise book on or after payment_date.',
     'BFL 5 kap immutability: once `:book` succeeds the verifikationer cannot be edited or deleted. Corrections require `:correct` (Phase 5 PR-3) which does a storno-then-rebook.',

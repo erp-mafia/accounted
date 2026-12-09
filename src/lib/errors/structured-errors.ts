@@ -9368,6 +9368,21 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     },
     retryable: false,
   },
+  // lib/salary/net-pay-booked-from-bank.ts: a bank row already booked the
+  // run's net pay as a personnel cost, so the salary verifikat would take the
+  // same payout out of the bank twice. Refused at every booking door.
+  SALARY_RUN_NET_PAY_BOOKED_FROM_BANK: {
+    httpStatus: 409,
+    message_sv:
+      'Nettolönen är redan bokförd från en bankrad som personalkostnad, så lönekörningen skulle dra lönen från banken en gång till. Gör storno på det verifikatet, bokför lönekörningen och matcha sedan bankraden mot lönekörningens verifikat.',
+    message_en:
+      'The net pay is already booked from a bank row as a personnel cost (details.voucher, details.entry_date), so booking the run would take the salary out of the bank a second time. Reverse that verifikat (storno), book the run, then link the bank row to the run\'s verifikat.',
+    remediation: {
+      description:
+        'Ask the user to reverse the verifikat in details.journal_entry_id (gnubok_reverse_journal_entry), then book the run again and link the bank row to the salary verifikat (gnubok_reconcile_match).',
+    },
+    retryable: false,
+  },
   // lib/salary/payout-date.ts paymentDatePassedRefusal: Godkänn on the run
   // page asks before approving a run whose payment date is today or has
   // passed; the MCP approve tool, which has no dialog, refuses instead until
