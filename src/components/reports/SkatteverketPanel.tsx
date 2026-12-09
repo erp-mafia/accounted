@@ -33,6 +33,7 @@ import {
 } from '@/components/icons'
 import type { VatPeriodType } from '@/types'
 import { formatRedovisare, formatRedovisningsperiod } from '@/lib/skatteverket/format'
+import { readVatFilings, vatFilingAfterLock, type VatFiling, type VatLock } from '@/lib/skatteverket/inlamnat'
 import { FilingIdentityError } from '@/lib/invariants/org-number'
 import { useCapability, useCompanyOptional } from '@/contexts/CompanyContext'
 import { CAPABILITY } from '@/lib/entitlements/keys'
@@ -63,6 +64,13 @@ const AUTH_RECONNECT_CODES = new Set([
   'TOKEN_CORRUPTED',
   'MISSING_SCOPE',
 ])
+
+/** When Skatteverket recorded the filing, in Swedish time: `2026-07-01 10:00`. */
+const FILED_AT_FORMAT = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Europe/Stockholm',
+  dateStyle: 'short',
+  timeStyle: 'short',
+})
 
 // Shape per Skatteverket Momsdeklaration v1.0.24 RAML
 // (kontrollResultat.resultat[].{kod, status, beskrivning})
@@ -204,10 +212,7 @@ function SkatteverketPanelInner({
   const [notice, setNotice] = useState<Notice | null>(null)
   const [kontroller, setKontroller] = useState<KontrollResult[]>([])
   const [signeringslank, setSigneringslank] = useState<string | null>(null)
-  const [submitted, setSubmitted] = useState<{
-    kvittensnummer?: string
-    tidpunkt?: string
-  } | null>(null)
+  const [submitted, setSubmitted] = useState<VatFiling | null>(null)
 
   // Per-period SKV state resets when the picker changes (render-phase
   // adjustment): a signing link, kvittens, or kontrollresultat fetched for
@@ -575,15 +580,27 @@ function SkatteverketPanelInner({
           await getRedovisare()
         )}&redovisningsperiod=${getRedovisningsperiod()}&periodType=${periodType}&year=${effectiveYear}&period=${period}`
       )
-      const result = await res.json()
-      if (applyApiError(result)) {
+      const result = (await res.json()) as { error?: unknown; code?: string; data?: unknown; lock?: VatLock }
+      // Skatteverket lists every filing of the period. With a declaration
+      // locked for signing, only one filed after the lock is its signature:
+      // the others are what a correction corrects (lib/skatteverket/inlamnat.ts).
+      const failed = applyApiError(result)
+      const filings = failed ? [] : readVatFilings(result.data ?? null)
+      const filed = result.lock ? vatFilingAfterLock(filings, result.lock) : (filings[0] ?? null)
+      if (failed) {
         // surfaced + status updated; nothing more to do
-      } else if (result.data) {
-        setSubmitted(result.data)
-        setNotice({ kind: 'success', text: 'Deklarationen har lämnats in' })
+      } else if (filed) {
+        setSubmitted(filed)
+        setSigneringslank(null)
+        setNotice({ kind: 'success', text: tSigning('filed_notice') })
+        onFilingConfirmed?.()
+      } else if (filings.length > 0) {
+        // The period is filed, but not the declaration waiting for its
+        // signature: its link stays, and so does the check on return.
+        if (!silent) setNotice({ kind: 'info', text: tSigning('earlier_filing_only') })
         onFilingConfirmed?.()
       } else if (!silent) {
-        setNotice({ kind: 'info', text: 'Ingen inlämnad deklaration hittades för denna period' })
+        setNotice({ kind: 'info', text: tSigning('not_found') })
       }
     } catch (err) {
       const notice = redovisareNotice(err)
@@ -595,7 +612,7 @@ function SkatteverketPanelInner({
     } finally {
       setActionLoading(null)
     }
-  }, [applyApiError, getRedovisare, getRedovisningsperiod, periodType, effectiveYear, period, onFilingConfirmed])
+  }, [applyApiError, getRedovisare, getRedovisningsperiod, periodType, effectiveYear, period, onFilingConfirmed, tSigning])
 
   // While a signing link is outstanding, re-check submission status when the
   // user returns to this tab: signing happens on Skatteverket's site, so the
@@ -1068,11 +1085,11 @@ function SkatteverketPanelInner({
             12), never a green box. */}
         {submitted && (
           <p role="status" className="text-[13px] leading-5 text-muted-foreground tabular-nums">
-            Inlämnad
-            {submitted.tidpunkt && ` ${new Date(submitted.tidpunkt).toLocaleString('sv-SE')}`}
+            {tSigning('filed')}
+            {submitted.filedAt && ` ${FILED_AT_FORMAT.format(new Date(submitted.filedAt))}`}
             {submitted.kvittensnummer && (
               <>
-                {' · kvittens '}
+                {` · ${tSigning('kvittens_label')} `}
                 <span className="font-mono">{submitted.kvittensnummer}</span>
               </>
             )}

@@ -294,16 +294,19 @@ describe('commitSubmitVatDeclaration', () => {
     mockSkvRequest
       .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ kontrollResultat: { status: 'OK' } }) }) // utkast
       .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ signeringsLank: 'https://skv.test/sign/abc' }) }) // las
+      .mockResolvedValueOnce({ ok: false, status: 404 }) // inlamnat: nothing on file at the lock
 
     const result = await commitSubmitVatDeclaration({}, 'user-1', 'company-1', VAT_PARAMS)
 
     expect(result).toMatchObject({ ok: true, signing_url: 'https://skv.test/sign/abc' })
-    expect(mockSkvRequest).toHaveBeenCalledTimes(2)
-    // call order: utkast (POST) before las (PUT)
+    expect(mockSkvRequest).toHaveBeenCalledTimes(3)
+    // call order: utkast (POST) before las (PUT), then the filings on file at the lock
     expect(mockSkvRequest.mock.calls[0][3]).toBe('POST')
     expect(mockSkvRequest.mock.calls[0][4]).toMatch(/^\/utkast\/165560000000\/202503$/)
     expect(mockSkvRequest.mock.calls[1][3]).toBe('PUT')
     expect(mockSkvRequest.mock.calls[1][4]).toMatch(/^\/las\/165560000000\/202503$/)
+    expect(mockSkvRequest.mock.calls[2][3]).toBe('GET')
+    expect(mockSkvRequest.mock.calls[2][4]).toMatch(/^\/inlamnat\/165560000000\/202503$/)
   })
 
   it('utkast rejected by SKV → non-recoverable, no /las call', async () => {

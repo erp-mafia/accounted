@@ -6317,7 +6317,7 @@ Example response `200`:
 **Read a filed momsdeklaration (submitted and/or decided) from Skatteverket.**
 `scope:compliance:read · risk:low · idempotent`
 
-Fetches the momsdeklaration for one period as Skatteverket has it on file: `submitted` is the declaration as filed (SKV /inlamnat), `decided` is Skatteverket's beslut (SKV /beslutat). Either section is null when nothing is on file for the period (or when excluded via ?state=). Query params: period_type (monthly|quarterly|yearly), year, period (1-12 monthly, 1-4 quarterly, 1 yearly), optional state (submitted|decided|both, default both). Requires the company to have an active Skatteverket connection (any member's BankID connection, or a verified ombud grant). Live read against Skatteverket, not a cached copy.
+Fetches the momsdeklaration for one period as Skatteverket has it on file: `submitted` is the list of filings of the period (SKV /inlamnat, one entry per signed declaration: the original and each correction, each with its kvittensnummer, inlamnadTidpunkt and momsuppgift), `decided` is Skatteverket's beslut (SKV /beslutat). Either section is null when nothing is on file for the period (or when excluded via ?state=). Query params: period_type (monthly|quarterly|yearly), year, period (1-12 monthly, 1-4 quarterly, 1 yearly), optional state (submitted|decided|both, default both). Requires the company to have an active Skatteverket connection (any member's BankID connection, or a verified ombud grant). Live read against Skatteverket, not a cached copy.
 
 **Use when:** You want to verify what was actually filed for a VAT period, compare a period against last year's filed declaration, or check whether Skatteverket has decided a period.
 **Do not use for:** Computing the declaration from the books (use the VAT report), or filing: submission is a separate BankID-signed flow.
@@ -6326,6 +6326,7 @@ Fetches the momsdeklaration for one period as Skatteverket has it on file: `subm
 - This is a live Skatteverket read: it fails with SKATTEVERKET_NOT_CONNECTED (401) when the company has neither a member's BankID connection (made under Installningar) nor a verified ombud grant, and the response reflects SKV's state, not the books. Personal BankID sessions expire after ~1 hour by design, so an expired connection is normal: ask the user to reconnect; only a person can, so do not retry until they confirm.
 - submitted=null and decided=null with HTTP 200 means "nothing on file for the period": it is not an error.
 - A submitted declaration can lack a beslut for days: poll decided separately rather than assuming both appear together.
+- submitted lists every filing of the period, so a corrected period has more than one: the latest is the one with the newest inlamnadTidpunkt, and a correction counts as filed only once its own kvittensnummer appears.
 - redovisningsperiod is SKV's YYYYMM format (the period's LAST month): quarterly period 1 is 03, not 01.
 
 | Parameter | In | Type | Required | Notes |
@@ -6358,9 +6359,21 @@ Example response `200`:
   "data": {
     "redovisare": "165560000167",
     "redovisningsperiod": "202603",
-    "submitted": {
-      "mervardesskattTillfalle": "2026-04-10"
-    },
+    "submitted": [
+      {
+        "kvittensnummer": "cedbf89f-a5ef-4cee-821f-a4cffcf6cc6c",
+        "redovisningsperiod": "202603",
+        "redovisare": "165560000167",
+        "inlamnadTidpunkt": "2026-04-10T09:14:39Z",
+        "inlamnadAv": "165560000167",
+        "momsuppgift": {
+          "momspliktigForsaljning": 120000,
+          "momsForsaljningUtgaendeHog": 30000,
+          "ingaendeMomsAvdrag": 8000,
+          "summaMoms": 22000
+        }
+      }
+    ],
     "decided": null
   },
   "meta": {

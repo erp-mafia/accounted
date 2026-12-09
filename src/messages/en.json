@@ -19923,7 +19923,12 @@
     "awaiting_description": "The declaration is locked at Skatteverket but not filed. It is filed only when you sign it with BankID on Skatteverket's site.",
     "sign_action": "Sign with BankID at Skatteverket",
     "sent_badge": "Sent for signing",
-    "already_signed_note": "If you have already signed, there is nothing more to do."
+    "already_signed_note": "If you have already signed, there is nothing more to do.",
+    "filed_notice": "The declaration has been filed",
+    "not_found": "No filed declaration was found for this period",
+    "filed": "Filed",
+    "kvittens_label": "receipt",
+    "earlier_filing_only": "Skatteverket has an earlier declaration on file for the period, but not the one locked for signing. It is filed only when it is signed with BankID."
   },
   "skatteverket_ombud": {
     "appoint": "Appoint {appName} as the company's ombud at Skatteverket",

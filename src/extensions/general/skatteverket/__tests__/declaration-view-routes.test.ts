@@ -8,6 +8,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { testRoutes } from '@/tests/helpers'
+import { RAML_INLAMNAT_GET } from '@/tests/fixtures/skatteverket-momsdeklaration'
 import type { ExtensionContext } from '@/lib/extensions/types'
 
 const { mockRequest, mockResolveReadAuth, mockResolveRedovisare, mockRecordVatDecision, SERVICE_CLIENT } = vi.hoisted(() => ({
@@ -42,10 +43,12 @@ vi.mock('../lib/resolve-auth', async (importOriginal) => ({
 
 import { skatteverketExtension } from '../index'
 
+const mockSettingsGet = vi.fn()
 const ctx = {
   userId: 'user-1',
   companyId: 'company-1',
   supabase: {},
+  settings: { get: (...args: unknown[]) => mockSettingsGet(...args) },
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 } as unknown as ExtensionContext
 
@@ -62,6 +65,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   mockResolveReadAuth.mockResolvedValue({ ok: true, auth: { kind: 'user' } })
   mockResolveRedovisare.mockResolvedValue('165566778899')
+  mockSettingsGet.mockResolvedValue(null)
 })
 
 describe.each([
@@ -128,5 +132,45 @@ describe.each([
     expect(res.status).toBe(502)
     expect(body).toEqual({ error: 'Skatteverket svarade med 500.', code: 'SKATTEVERKET_API_ERROR' })
     expect(JSON.stringify(body)).not.toContain('stack trace')
+  })
+})
+
+// MOMS-01: /inlamnat lists every filing of the period. The panel tells a
+// declaration locked for signing from the earlier filings with the lock the
+// period's state holds (lib/skatteverket/inlamnat.ts), so it rides along.
+describe('GET /declaration/submitted with a declaration locked for signing', () => {
+  const path = '/declaration/submitted'
+
+  it("answers Skatteverket's list as data and the period's lock beside it", async () => {
+    mockRequest.mockResolvedValue(new Response(JSON.stringify(RAML_INLAMNAT_GET), { status: 200 }))
+    mockSettingsGet.mockResolvedValue(
+      JSON.stringify({
+        status: 'draft_locked',
+        redovisare: '165566778899',
+        redovisningsperiod: '202609',
+        signeringsLank: 'https://skv.test/sign/abc',
+        lockedAt: '2026-10-05T09:00:00.000Z',
+        kvittenserAtLock: ['cedbf89f-a5ef-4cee-821f-a4cffcf6cc6c'],
+        updatedAt: '2026-10-05T09:00:01.000Z',
+      }),
+    )
+
+    const res = await route(path).handler(request(path), ctx)
+
+    expect(res.status).toBe(200)
+    await expect(res.json()).resolves.toEqual({
+      data: RAML_INLAMNAT_GET,
+      lock: { lockedAt: '2026-10-05T09:00:00.000Z', kvittenserAtLock: ['cedbf89f-a5ef-4cee-821f-a4cffcf6cc6c'] },
+    })
+    expect(mockSettingsGet).toHaveBeenCalledWith('submission_202609')
+  })
+
+  it('names no lock for a period whose declaration is not locked', async () => {
+    mockRequest.mockResolvedValue(new Response(JSON.stringify(RAML_INLAMNAT_GET), { status: 200 }))
+    mockSettingsGet.mockResolvedValue(JSON.stringify({ status: 'signed', kvittensnummer: 'K-1' }))
+
+    const res = await route(path).handler(request(path), ctx)
+
+    await expect(res.json()).resolves.toEqual({ data: RAML_INLAMNAT_GET })
   })
 })

@@ -2,7 +2,8 @@
  * Skatteverket API types for Momsdeklaration 1.0
  *
  * Field names match Skatteverket's JSON schema exactly.
- * Reference: Tjänstebeskrivning Momsdeklaration v1.5
+ * Reference: Tjänstebeskrivning API för Momsdeklaration 1.6 and the RAML
+ * definition momsdeklaration 1.0.25 (library 1.0.38).
  */
 
 /** Momsuppgift payload: maps 1:1 to SKV 4700 boxes */
@@ -61,12 +62,28 @@ export interface SkatteverketUtkastResponse {
   locked?: boolean
 }
 
-/** Response from fetching submitted declarations */
-export interface SkatteverketInlamnatResponse {
-  kvittensnummer?: string
-  tidpunkt?: string    // ISO 8601 timestamp
-  signerare?: string   // Personnummer of signer
+/**
+ * One filing in the answer to GET /inlamnat/{redovisare}/{redovisningsperiod}
+ * (RAML 1.0.25, types/responses/200_inlamnatGET.raml). The answer is a list
+ * of these, every filing of the period ("Returnerar alla inlämnade
+ * uppgifter", Tjänstebeskrivning 1.6, 4.1.1). Read it with readVatFilings
+ * (lib/skatteverket/inlamnat.ts), which also takes the single object this
+ * app once assumed.
+ */
+export interface SkatteverketInlamnadUppgift {
+  /** "Unik identifierare för en underskriven momsdeklaration". */
+  kvittensnummer: string
+  redovisningsperiod: string
+  redovisare: string
+  /** Documented as ÅÅÅÅ-MM-DDTHH:MM:SSZ (4.1.1.2); the RAML example has no zone. */
+  inlamnadTidpunkt: string
+  /** Who signed it: "Personnummer inkl. sekelsiffrorna 19-20" (4.1.1.2). Never stored. */
+  inlamnadAv: string
+  momsuppgift: SkatteverketMomsuppgift
 }
+
+/** Response from fetching submitted declarations: every filing of the period. */
+export type SkatteverketInlamnatResponse = SkatteverketInlamnadUppgift[]
 
 /** Stored token pair (decrypted form) */
 export interface SkatteverketTokens {

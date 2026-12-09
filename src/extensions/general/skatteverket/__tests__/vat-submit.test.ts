@@ -31,6 +31,7 @@ vi.mock('@/lib/reports/rc-basis-gaps', () => ({
 import { submitVatDeclarationChain } from '../lib/vat-submit'
 import type { ExtensionContext } from '@/lib/extensions/types'
 import { COMPLETE_VAT_DECLARATION, INCOMPLETE_VAT_DECLARATION } from './vat-declaration-fixture'
+import { RAML_INLAMNAT_GET, RAML_LAS_PUT } from '@/tests/fixtures/skatteverket-momsdeklaration'
 
 const PARAMS = { periodType: 'monthly' as const, year: 2026, period: 6 }
 
@@ -148,12 +149,13 @@ describe('submitVatDeclarationChain', () => {
         ok: true, status: 200,
         json: async () => ({ signeringsLank: 'https://skv.test/sign/abc' }),
       }) // lås
+      .mockResolvedValueOnce({ ok: false, status: 404 }) // inlämnat: nothing on file
 
     const ctx = makeCtx()
     const result = await submitVatDeclarationChain(ctx, PARAMS, { validate: true })
 
     expect(result).toMatchObject({ ok: true, signingUrl: 'https://skv.test/sign/abc' })
-    expect(mockSkvRequest).toHaveBeenCalledTimes(3)
+    expect(mockSkvRequest).toHaveBeenCalledTimes(4)
     // Locked state persisted with the picker params for the kvittens cron.
     const setMock = ctx.settings.set as ReturnType<typeof vi.fn>
     const lastState = JSON.parse(setMock.mock.calls.at(-1)![1] as string)
@@ -163,7 +165,62 @@ describe('submitVatDeclarationChain', () => {
       year: 2026,
       period: 6,
       signeringsLank: 'https://skv.test/sign/abc',
+      kvittenserAtLock: [],
     })
+  })
+
+  // MOMS-01: /inlamnat lists every filing of the period, so the lock records
+  // when it was taken and which filings were already on file. Only a filing
+  // after it is the locked declaration's signature.
+  it('the lock keeps the time it was taken and the kvittensnummer Skatteverket already had', async () => {
+    vi.useFakeTimers({ now: new Date('2026-07-01T08:30:00Z'), toFake: ['Date'] })
+    try {
+      mockSkvRequest
+        .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({}) }) // utkast
+        .mockResolvedValueOnce({ ok: true, status: 200, json: async () => RAML_LAS_PUT }) // lås
+        .mockResolvedValueOnce({ ok: true, status: 200, json: async () => RAML_INLAMNAT_GET }) // inlämnat
+
+      const ctx = makeCtx()
+      const result = await submitVatDeclarationChain(ctx, PARAMS)
+
+      expect(result).toMatchObject({ ok: true, signingUrl: 'signingBaseURL' })
+      expect(mockSkvRequest).toHaveBeenCalledTimes(3)
+      expect(mockSkvRequest.mock.calls[2].slice(3)).toEqual([
+        'GET',
+        '/inlamnat/165560000000/202606',
+        {
+          endpoint: 'inlamnat',
+          agRegistreradId: '165560000000',
+          redovisningsperiod: '202606',
+          okStatuses: [404],
+          expectJson: true,
+        },
+      ])
+      const state = JSON.parse((ctx.settings.set as ReturnType<typeof vi.fn>).mock.calls.at(-1)![1] as string)
+      expect(state).toMatchObject({
+        status: 'draft_locked',
+        lockedAt: '2026-07-01T08:30:00.000Z',
+        kvittenserAtLock: ['cedbf89f-a5ef-4cee-821f-a4cffcf6cc6c'],
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a failed read of the filings on file never fails the lock: the state keeps the lock time alone', async () => {
+    mockSkvRequest
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({}) }) // utkast
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => RAML_LAS_PUT }) // lås
+      .mockRejectedValueOnce(new Error('fetch failed')) // inlämnat
+
+    const ctx = makeCtx()
+    const result = await submitVatDeclarationChain(ctx, PARAMS)
+
+    expect(result).toMatchObject({ ok: true })
+    const state = JSON.parse((ctx.settings.set as ReturnType<typeof vi.fn>).mock.calls.at(-1)![1] as string)
+    expect(state.status).toBe('draft_locked')
+    expect(typeof state.lockedAt).toBe('string')
+    expect(state).not.toHaveProperty('kvittenserAtLock')
   })
 
   it('skips kontrollera when validate is not requested', async () => {
@@ -173,11 +230,12 @@ describe('submitVatDeclarationChain', () => {
         ok: true, status: 200,
         json: async () => ({ signeringsLank: 'https://skv.test/sign/xyz' }),
       }) // lås
+      .mockResolvedValueOnce({ ok: false, status: 404 }) // inlämnat
 
     const result = await submitVatDeclarationChain(makeCtx(), PARAMS)
 
     expect(result).toMatchObject({ ok: true, signingUrl: 'https://skv.test/sign/xyz' })
-    expect(mockSkvRequest).toHaveBeenCalledTimes(2)
+    expect(mockSkvRequest).toHaveBeenCalledTimes(3)
     expect(mockSkvRequest.mock.calls[0][4]).toBe('/utkast/165560000000/202606')
   })
 

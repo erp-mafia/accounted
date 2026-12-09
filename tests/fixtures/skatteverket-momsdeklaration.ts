@@ -1,0 +1,67 @@
+/**
+ * Skatteverket's own example answers for API Momsdeklaration, copied from the
+ * RAML definition (asset momsdeklaration 1.0.25, momsdeklaration-library
+ * 1.0.38, examples/responses/*.raml) on Utvecklarportalen. Tests of code that
+ * reads these answers start from them, not from a mock shaped like the reader.
+ */
+
+/** RAML momsuppgift with every field 0, as in the /inlamnat example. */
+const ZERO_MOMSUPPGIFT = {
+  momspliktigForsaljning: 0,
+  momspliktigaUttag: 0,
+  vinstmarginal: 0,
+  hyresInkomst: 0,
+  momsForsaljningUtgaendeHog: 0,
+  momsForsaljningUtgaendeMedel: 0,
+  momsForsaljningUtgaendeLag: 0,
+  inkopVarorEU: 0,
+  inkopTjansterEU: 0,
+  inkopTjansterUtanforEU: 0,
+  inkopVarorSE: 0,
+  inkopTjansterSE: 0,
+  momsInkopUtgaendeHog: 0,
+  momsInkopUtgaendeMedel: 0,
+  momsInkopUtgaendeLag: 0,
+  forsaljningVarorEU: 0,
+  forsaljningVarorUtanforEU: 0,
+  inkopVaror3pHandel: 0,
+  forsaljningVaror3pHandel: 0,
+  ovrigForsaljningTjansterUtanforSE: 0,
+  forsaljningTjansterEU: 0,
+  momsfriForsaljning: 0,
+  ingaendeMomsAvdrag: 0,
+  summaMoms: 0,
+  momsImportUtgaendeHog: 0,
+  momsImportUtgaendeMedel: 0,
+  momsImportUtgaendeLag: 0,
+  forsaljningBskKopareSE: 0,
+  import: 0,
+}
+
+/** examples/responses/200_inlamnatGET.raml: GET /inlamnat/{redovisare}/{redovisningsperiod}. */
+export const RAML_INLAMNAT_GET = [
+  {
+    kvittensnummer: 'cedbf89f-a5ef-4cee-821f-a4cffcf6cc6c',
+    redovisningsperiod: '202403',
+    redovisare: '165560000092',
+    inlamnadTidpunkt: '2025-05-08T11:06:25.721357',
+    inlamnadAv: '165560000092',
+    momsuppgift: ZERO_MOMSUPPGIFT,
+  },
+]
+
+/** examples/responses/200_lasPUT.raml: PUT /las/{redovisare}/{redovisningsperiod}. */
+export const RAML_LAS_PUT = {
+  locked: true,
+  kontrollResultat: { status: 'OK', resultat: [] },
+  signeringsLank: 'signingBaseURL',
+}
+
+/**
+ * One more filing in the /inlamnat shape: the same period signed again (an
+ * ändringsdeklaration), with the documented time format (4.1.1.2,
+ * "ÅÅÅÅ-MM-DDTHH:MM:SSZ").
+ */
+export function inlamnadUppgift(kvittensnummer: string, inlamnadTidpunkt: string, redovisningsperiod = '202403') {
+  return { ...RAML_INLAMNAT_GET[0], kvittensnummer, inlamnadTidpunkt, redovisningsperiod }
+}

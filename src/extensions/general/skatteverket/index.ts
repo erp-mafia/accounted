@@ -48,6 +48,8 @@ import {
 import { readVatDeclarationForFiling, submitVatDeclarationChain, vatDeclarationIncompleteFailure } from './lib/vat-submit'
 import { readVatRefusal, SKV_SERVICE_FAILING_SV, type VatRefusal, type VatRefusalStep } from './lib/vat-refusal'
 import { awaitingSignatureOf } from './lib/submission-state'
+import { lockedSubmissionState } from './lib/vat-lock-state'
+import { vatLockOf } from '@/lib/skatteverket/inlamnat'
 import {
   agiRunTarget,
   createAgiSigningLink,
@@ -1729,17 +1731,18 @@ export const skatteverketExtension: Extension = {
 
           if (!response.ok) return vatRefusalResponse(response, 'lock')
 
+          const lockedAt = new Date()
           const data = await response.json()
 
+          // The one-click chain's writer: the lock's time and the filings
+          // already on file ride along (lib/vat-lock-state.ts).
           await ctx.settings.set(
             `submission_${redovisningsperiod}`,
-            JSON.stringify({
-              status: 'draft_locked',
-              redovisare,
-              redovisningsperiod,
-              signeringsLank: data.signeringsLank,
-              updatedAt: new Date().toISOString(),
-            })
+            await lockedSubmissionState(
+              ctx,
+              { redovisare, redovisningsperiod, signeringsLank: data.signeringsLank },
+              lockedAt,
+            )
           )
 
           return NextResponse.json({ data })
@@ -1901,14 +1904,20 @@ export const skatteverketExtension: Extension = {
             )
           }
 
-          // A non-null inlamnat means the declaration is filed: complete the
+          // A non-null inlamnat means the period is filed: complete the
           // period's moms deadline. Best-effort, gated on the caller passing
           // the picker params (older clients omit them).
           if (fetched.body) {
             await completeVatDeadlineFromRequest(request, ctx, 'submitted')
           }
 
-          return NextResponse.json({ data: fetched.body })
+          // A declaration locked for signing rides along with its lock: the
+          // answer lists every filing of the period, earlier ones included,
+          // and only the lock tells the panel whether the locked declaration
+          // is among them (vatFilingAfterLock, lib/skatteverket/inlamnat.ts).
+          const lock = vatLockOf(await ctx.settings.get<unknown>(`submission_${redovisningsperiod}`))
+
+          return NextResponse.json({ data: fetched.body, ...(lock ? { lock } : {}) })
         } catch (err) {
           return handleSkvError(err)
         }
