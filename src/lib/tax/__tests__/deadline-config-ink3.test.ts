@@ -7,8 +7,9 @@ import { deadlineMatchesKind } from '@/lib/portfolio/overview'
 
 /**
  * Inkomstdeklaration 3 for an ideell förening (#47). Skatteverket's table
- * ("Du ska ha skickat in inkomstdeklaration 3"), valid for digital and paper
- * filing alike, with no byråanstånd:
+ * ("Du ska ha skickat in inkomstdeklaration 3") for a return filed
+ * electronically (SFL 32 kap. 2 § andra stycket; paper is due one month
+ * earlier and is not modelled), with no byråanstånd:
  *
  *   räkenskapsår ends January-April   -> 1 December the same year
  *   räkenskapsår ends May-June        -> 15 January the year after

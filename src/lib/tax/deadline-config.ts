@@ -676,13 +676,23 @@ function ink2DigitalFilingDates(year: number, settings: CompanySettingsForDeadli
 
 /**
  * Inkomstdeklaration 3 (ideell förening). Skatteverket's INK3 table ("Du ska
- * ha skickat in inkomstdeklaration 3", #47) is the INK2 table above and holds
- * for digital and paper filing alike: räkenskapsår ending January-April 1
- * December the same year, May-June 15 January, July-August 1 April and
+ * ha skickat in inkomstdeklaration 3", #47) is the INK2 table above, the
+ * dates for a return filed electronically: räkenskapsår ending January-April
+ * 1 December the same year, May-June 15 January, July-August 1 April and
  * September-December 1 August the year after, moved to the next banking day
- * by the generator (2 August 2027 for a 2026 calendar year). There is no
- * byråanstånd for INK3 (Skatteverket skrivelse 2022-11-02), so no later
- * date exists for a byrå's clients.
+ * by the generator (2 August 2027 for a 2026 calendar year). They are the
+ * product's dates because its INK3 path is the e-tjänst
+ * (app/api/reports/ink3).
+ *
+ * A return on paper is due one month earlier: SFL 32 kap. 2 § första
+ * stycket gives "31 december 1 juli / 30 april 1 november / 30 juni 15
+ * december / 31 augusti 1 mars", and only "Den som lämnar inkomstdeklaration
+ * elektroniskt får lämna deklaration en månad senare". Skatteverket's page
+ * lists the later dates alone although it also offers "På papper". Paper
+ * dates are not modelled: there is no income-return filing method setting.
+ *
+ * There is no byråanstånd for INK3 (Skatteverket skrivelse 2022-11-02), so
+ * no later date exists for a byrå's clients.
  */
 const ink3FilingDates = ink2DigitalFilingDates
 
