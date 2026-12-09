@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { classifyError, errorResponse } from '@/lib/errors/get-structured-error'
 import type { CanonicalAnnualReport } from '../compliance-types'
 import {
   annualReportContentHash,
@@ -179,5 +180,49 @@ describe('annualReportContentHash', () => {
       createAnnualReportVersion({ rpc } as never, 'user-1', inconsistent, false),
     ).rejects.toThrow('inconsistent financial statements')
     expect(rpc).not.toHaveBeenCalled()
+  })
+})
+
+describe('createAnnualReportVersion: the lock refused by the database', () => {
+  const log = { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }
+
+  async function refusal(error: { code: string; message: string } | null, data: unknown = null): Promise<unknown> {
+    const rpc = vi.fn().mockResolvedValue({ data, error })
+    try {
+      await createAnnualReportVersion({ rpc } as never, 'user-1', model(null), true)
+    } catch (thrown) {
+      return thrown
+    }
+    throw new Error('the lock was not refused')
+  }
+
+  it.each([
+    ['23514', 'Annual report signer roster must be confirmed against the current company representatives', 'ARSREDOVISNING_INCOMPLETE', 409],
+    ['23514', 'Annual report version requires at least one signer slot', 'ARSREDOVISNING_INCOMPLETE', 409],
+    ['23514', 'Annual report finalization requires a complete server validation snapshot', 'INTERNAL_ERROR', 500],
+    ['23514', 'Annual report version is not ready for signatures', 'ARSREDOVISNING_VERSION_NOT_SIGNABLE', 409],
+    ['42501', 'Final annual report versions may only be created by the trusted application service', 'DB_PERMISSION_DENIED', 500],
+    ['23514', 'Annual report payload does not match its company framework or fiscal period', 'INTERNAL_ERROR', 500],
+  ])('answers %s "%s" as %s', async (sqlstate, message, code, status) => {
+    // It reached the person as a plain Error: "Något gick fel".
+    const thrown = await refusal({ code: sqlstate, message })
+    expect(thrown).toMatchObject({ code, message: `Failed to create annual report version: ${message}` })
+    expect(classifyError(thrown).code).toBe(code)
+    const response = errorResponse(thrown, log)
+    expect(response.status).toBe(status)
+    expect((await response.json()).error.code).toBe(code)
+  })
+
+  it('keeps any other SQLSTATE, so a timeout still reads as transient', async () => {
+    const thrown = await refusal({ code: '57014', message: 'canceling statement due to statement timeout' })
+    expect(thrown).toMatchObject({ code: '57014' })
+    expect(classifyError(thrown).code).toBe('TRANSIENT_ERROR')
+  })
+
+  it('still fails without a code when the database answers neither a row nor an error', async () => {
+    const thrown = await refusal(null)
+    expect(thrown).toBeInstanceOf(Error)
+    expect((thrown as { code?: string }).code).toBeUndefined()
+    expect((thrown as Error).message).toBe('Failed to create annual report version: unknown')
   })
 })

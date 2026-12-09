@@ -460,9 +460,11 @@ export function evaluateAnnualReportEligibility(
     // Supported since the revisor package: the årsredovisning goes up as
     // arsredovisning_kompletteras with the revisorspåteckning, and the
     // revisionsberättelse follows as its own handling (Bolagsverket API 2.1).
-    // What the påteckning needs (a revisor in the roster, its date, the
-    // opinion) is known only after the board signed, so the iXBRL preflight
-    // checks it at filing, not this lock-time gate.
+    // A roster without the revisor is a warning before and at the lock
+    // (completeness.ts, AR-AUDITOR-SIGNER-MISSING), since adding the revisor
+    // later takes a new lock. The påteckning's date and the opinion are known
+    // only after the board signed, so the iXBRL preflight checks them, and the
+    // revisor once more, at filing, not this lock-time gate.
     digitalIssues.push({
       code: 'AR-DIGITAL-AUDIT',
       severity: 'info',

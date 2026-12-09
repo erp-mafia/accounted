@@ -74,20 +74,19 @@ export function SignerRow({
 }
 
 /**
- * Which assignments cannot be sent: an address that is not one, or the same
- * address twice (the server refuses a person twice in a request).
+ * Which assignments cannot be sent: an address that is not one. The same
+ * address may stand on two slots: one person may hold two (styrelseledamot
+ * and VD), and an årsredovisning request takes each slot as its own
+ * signature (checkSigners, samePersonMaySignTwice).
  */
 export function assignmentErrors(
   slotIds: readonly string[],
   assignments: Readonly<Record<string, SignerAssignment>>,
 ): Record<string, boolean> {
-  const seen = new Set<string>()
   const errors: Record<string, boolean> = {}
   for (const id of slotIds) {
     const email = (assignments[id] ?? NO_ASSIGNMENT).email.trim().toLowerCase()
-    const duplicate = email !== '' && seen.has(email)
-    if (email) seen.add(email)
-    errors[id] = (email !== '' && !SIGNER_EMAIL_RE.test(email)) || duplicate
+    errors[id] = email !== '' && !SIGNER_EMAIL_RE.test(email)
   }
   return errors
 }

@@ -105,6 +105,31 @@ describe('GET /api/bookkeeping/fiscal-periods/[id]/arsredovisning/ixbrl', () => 
     )
   })
 
+  it.each([
+    ['a version that is no uuid', '?version=abc'],
+    ['a negative dividend', '?utdelning=-50000'],
+    ['a dividend that is no number', '?utdelning=abc'],
+  ])('answers 400 for %s, as v1 does, before it builds anything', async (_, query) => {
+    // The version answered 500, the negative dividend went into the
+    // document and a dividend that was no number was dropped silently.
+    authedSupabase()
+    vi.mocked(buildIxbrlInput).mockResolvedValue(makeInput())
+
+    const res = await GET(mkReq(query), mkParams())
+    expect(res.status).toBe(400)
+    expect((await res.json()).type).toBe('validation_error')
+    expect(buildIxbrlInput).not.toHaveBeenCalled()
+  })
+
+  it('reads an empty utdelning or version as none, as before', async () => {
+    authedSupabase()
+    vi.mocked(buildIxbrlInput).mockResolvedValue(makeInput())
+
+    const res = await GET(mkReq('?version=&utdelning='), mkParams())
+    expect(res.status).toBe(200)
+    expect(vi.mocked(buildIxbrlInput).mock.calls[0][3]?.proposedDividend).toBeUndefined()
+  })
+
   it('returns 500 envelope when generation explodes', async () => {
     authedSupabase()
     const broken = makeInput()
@@ -176,5 +201,27 @@ describe('GET /api/bookkeeping/fiscal-periods/[id]/arsredovisning/ixbrl/validate
 
     const res = await GET_VALIDATE(mkReq('/validate'), mkParams())
     expect(res.status).toBe(404)
+  })
+
+  it.each([
+    ['a version that is no uuid', '/validate?version=abc'],
+    ['a negative dividend', '/validate?utdelning=-1'],
+    ['a dividend that is no number', '/validate?utdelning=abc'],
+  ])('answers 400 for %s, as v1 does', async (_, query) => {
+    authedSupabase()
+    vi.mocked(buildIxbrlInput).mockResolvedValue(makeInput())
+
+    const res = await GET_VALIDATE(mkReq(query), mkParams())
+    expect(res.status).toBe(400)
+    expect(buildIxbrlInput).not.toHaveBeenCalled()
+  })
+
+  it('validates the document with the dividend asked for', async () => {
+    authedSupabase()
+    vi.mocked(buildIxbrlInput).mockResolvedValue(makeInput())
+
+    const res = await GET_VALIDATE(mkReq('/validate?utdelning=1200'), mkParams())
+    expect(res.status).toBe(200)
+    expect(vi.mocked(buildIxbrlInput)).toHaveBeenCalledWith(expect.anything(), 'company-1', PERIOD_1, { proposedDividend: 1200 })
   })
 })

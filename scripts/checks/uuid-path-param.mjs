@@ -189,8 +189,6 @@ export const UUID_PATH_PARAM_ALLOWED = new Set([
   'app/api/bookkeeping/contract-revenue/contracts/[id]/route.ts',
   'app/api/bookkeeping/finance-leases/[id]/route.ts',
   'app/api/bookkeeping/fiscal-periods/[id]/accruals/route.ts',
-  'app/api/bookkeeping/fiscal-periods/[id]/arsredovisning/signatures/from-roles/route.ts',
-  'app/api/bookkeeping/fiscal-periods/[id]/arsredovisning/versions/route.ts',
   'app/api/bookkeeping/fiscal-periods/[id]/bokslut-readiness/route.ts',
   'app/api/bookkeeping/fiscal-periods/[id]/bokslutsdispositioner/route.ts',
   'app/api/bookkeeping/fiscal-periods/[id]/close-external/route.ts',

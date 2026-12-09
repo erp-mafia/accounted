@@ -48,6 +48,50 @@ describe('annual report signer roster route', () => {
     expect((await GET(createMockRequest('/x'), params)).status).toBe(401)
   })
 
+  it('lists the roster of the period', async () => {
+    const { enqueue } = setup()
+    enqueue({ data: { id: PERIOD_1 }, error: null })
+    enqueue({
+      data: [{ id: 'signature-1', role: 'Styrelseledamot', signer_name: 'Anna Andersson', status: 'pending', annual_report_version_id: null, created_at: '2026-03-01T10:00:00Z' }],
+      error: null,
+    })
+    const { status, body } = await parseJsonResponse<{ data: Array<{ id: string }> }>(
+      await GET(createMockRequest('/x'), params),
+    )
+    expect(status).toBe(200)
+    expect(body.data.map((row) => row.id)).toEqual(['signature-1'])
+  })
+
+  it('answers 404 PERIOD_NOT_FOUND for another company\'s or a missing period, as v1 does', async () => {
+    // It answered 200 with an empty roster.
+    const { enqueue, calls } = setup()
+    enqueue({ data: null, error: null })
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(
+      await GET(createMockRequest('/x'), params),
+    )
+    expect(status).toBe(404)
+    expect(body.error.code).toBe('PERIOD_NOT_FOUND')
+    expect(calls.some((call) => call.table === 'arsredovisning_signature_requests')).toBe(false)
+  })
+
+  it('answers 404 for an id that is not a uuid, before it reads', async () => {
+    const { calls } = setup()
+    const response = await GET(createMockRequest('/x'), { params: Promise.resolve({ id: 'new' }) })
+    expect(response.status).toBe(404)
+    expect(calls.some((call) => call.table === 'fiscal_periods')).toBe(false)
+  })
+
+  it('returns 400 with the reason for a name of one word', async () => {
+    // "Anna" went into the iXBRL as Anna Anna and never matched a BankID signature.
+    const { calls } = setup()
+    const { status, body } = await parseJsonResponse<{ error: string }>(
+      await POST(createMockRequest('/x', { method: 'POST', body: { role: 'Styrelseledamot', signer_name: 'Anna' } }), params),
+    )
+    expect(status).toBe(400)
+    expect(body.error).toContain('Ange undertecknarens för- och efternamn')
+    expect(calls.some((call) => call.table === 'arsredovisning_signature_requests')).toBe(false)
+  })
+
   it('returns 400 for an invalid signer', async () => {
     setup()
     const response = await POST(

@@ -417,6 +417,7 @@ export const arsredovisningCreateVersion = defineOperation({
     'ARSREDOVISNING_CONTENT_CHANGED',
     'ARSREDOVISNING_CONTENT_MATCHES_EARLIER_VERSION',
     'ARSREDOVISNING_CONTENT_ALREADY_FILED',
+    'ARSREDOVISNING_VERSION_NOT_SIGNABLE',
     'CONFLICT',
   ],
   http: { method: 'POST', path: `${BASE}/versions`, pathParams: { id: 'fiscal_period_id' } },
@@ -500,7 +501,7 @@ export const arsredovisningAddSignatory = defineOperation({
       'A role and name already on the roster (GET .../signatures: the unbound slots, or the slots of the last locked version while nothing has changed since) answers 409 ARSREDOVISNING_SIGNER_ALREADY_EXISTS.',
       'A signer added after a version was locked is bound by the next finalize, never by the version already locked: confirm the roster and finalize again.',
       'An add that leaves the whole roster equal to the locked one, role and name to the letter (the one signer removed after the lock is added back, and nothing else changed), puts the period back on the locked version: the unbound slots are dropped, and the answer is 200 with that person\'s slot on the locked version. Any other add answers 201.',
-      'signer_name is the name as registered at Bolagsverket; a personnummer is refused (400).',
+      'signer_name is the first and last name as registered at Bolagsverket; a single word or a personnummer is refused (400).',
       'Confirm the roster afterwards: PATCH .../compliance {"signer_roster_confirmed": true}.',
     ],
     example: {

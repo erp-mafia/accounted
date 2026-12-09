@@ -1,5 +1,6 @@
 import { withRouteContext } from '@/lib/api/with-route-context'
-import { getArsredovisningIxbrlFile } from '@/lib/bokslut/arsredovisning/file-service'
+import { validateQuery } from '@/lib/api/validate'
+import { ArsredovisningFileUrlQuerySchema, getArsredovisningIxbrlFile } from '@/lib/bokslut/arsredovisning/file-service'
 import { sessionFailureResponse } from '@/lib/operations/session'
 import { fileResponse } from '@/lib/api/file-response'
 
@@ -16,20 +17,23 @@ import { fileResponse } from '@/lib/api/file-response'
  *
  * Query params:
  *   - download=1   → Content-Disposition: attachment
- *   - utdelning=N  → proposed dividend in whole SEK for the resultatdisposition
+ *   - version=<uuid> → a frozen version instead of the live draft
+ *   - utdelning=N  → proposed dividend in whole SEK for the resultatdisposition (0 or more)
+ *
+ * A version that is no uuid or a dividend that is no number or below zero
+ * answers 400, as v1 does.
  */
 export const GET = withRouteContext(
   'period.arsredovisning_ixbrl',
   async (request, ctx, { params }: { params: Promise<{ id: string }> }) => {
     const { id } = await params
     const { supabase, companyId, log, requestId } = ctx
-    const url = new URL(request.url)
-    const download = url.searchParams.get('download') === '1'
-    const versionId = url.searchParams.get('version') || undefined
-    const utdelningRaw = url.searchParams.get('utdelning')
+    const query = validateQuery(request, ArsredovisningFileUrlQuerySchema, { log, operation: 'period.arsredovisning_ixbrl' })
+    if (!query.success) return query.response
+    const download = new URL(request.url).searchParams.get('download') === '1'
     const outcome = await getArsredovisningIxbrlFile(
       { supabase, companyId, userId: ctx.user.id, log },
-      { fiscal_period_id: id, version_id: versionId, proposed_dividend: utdelningRaw ? Number(utdelningRaw) : undefined },
+      { fiscal_period_id: id, version_id: query.data.version, proposed_dividend: query.data.utdelning },
       // requireCompleteLedger below already holds the SIE read lease for a live read.
       { leaseLiveRead: false },
     )
