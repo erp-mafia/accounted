@@ -3591,6 +3591,7 @@ status signed records the evidence of a signature made outside the product (a pa
 - signing_method bankid answers 422 SIGNING_METHOD_RESERVED: it is set only when the board signs with BankID in Accounted. A BankID signature made in another service is advanced_e_signature.
 - A slot covered by an open or partly signed BankID signing request answers 409 ARSREDOVISNING_SIGNING_TRACK_MIXED: a version is signed one way.
 - A revisor's slot (the revisorspåteckning) is recorded only after every board slot of the version is signed (409 ARSREDOVISNING_PATECKNING_BEFORE_BOARD), in the board's medium: advanced_e_signature when the board signed electronically, paper_original when it signed on paper (409 ARSREDOVISNING_PATECKNING_MEDIUM_MIXED), and once the profile's auditor_opinion is answered (409 ARSREDOVISNING_PATECKNING_OPINION_MISSING). The opinion and auditor_firm_name are frozen on the slot as it is signed.
+- A version that a version locked later replaces answers 409 ARSREDOVISNING_VERSION_REPLACED: record the signature on the version in details.replaced_by_version_id.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -3898,7 +3899,7 @@ Example response `200`:
 **Freeze an immutable årsredovisning version: a draft snapshot, or the version that gets signed.**
 `scope:bookkeeping:write · risk:high · idempotent · dry-run`
 
-Builds the årsredovisning from a complete read of the books (refused while an SIE import is unfinished) and stores it as an immutable version with its content hash. action snapshot stores a draft; action finalize requires every signing-stage check to pass, marks the version ready_for_signature, supersedes an earlier ready or signed version and binds the signer roster to it. certificate_signer names who signs the fastställelseintyg. expected_content_hash (from a dry run) makes the call refuse when the content has changed since. Answers 201 with the version. Idempotent. Dry-runnable: the dry run answers the content hash and the validation counts.
+Builds the årsredovisning from a complete read of the books (refused while an SIE import is unfinished) and stores it as an immutable version with its content hash. action snapshot stores a draft; action finalize requires every signing-stage check to pass, marks the version ready_for_signature, supersedes every earlier ready or signed version and binds the signer roster to it. certificate_signer names who signs the fastställelseintyg. expected_content_hash (from a dry run) makes the call refuse when the content has changed since. Answers 201 with the version. Idempotent. Dry-runnable: the dry run answers the content hash and the validation counts.
 
 **Use when:** The texts, compliance answers and signer roster are done and the document is to be signed (finalize), or a checkpoint of the draft is wanted (snapshot).
 **Do not use for:** Filing with Bolagsverket (accounted_file_arsredovisning, approved by the styrelseledamot or VD who signs the fastställelseintyg), recording signatures (PATCH .../signatures/{signatureId}) or reading the document (GET .../arsredovisning/pdf).
@@ -3907,8 +3908,10 @@ Builds the årsredovisning from a complete read of the books (refused while an S
 - Statements that do not tie, or (finalize) any signing-stage error, answer 409 ARSREDOVISNING_INCOMPLETE with the validation in details: run accounted_validate_arsredovisning with stage signing first.
 - finalize needs a confirmed signer roster (PATCH .../compliance {"signer_roster_confirmed": true}) and at least one signer.
 - Content changed since the hash you pass: 409 ARSREDOVISNING_CONTENT_CHANGED; dry-run again and review.
-- A new finalize supersedes the previous ready_for_signature version; signatures recorded on it do not carry over.
+- A new finalize supersedes every earlier ready_for_signature or signed version; signatures recorded on them do not carry over.
 - Refused while an SIE import is unfinished: complete or undo it first.
+- finalize of unchanged content answers the version out for signature (or signed) again. Content the same as an earlier version that was superseded or replaced answers 409 ARSREDOVISNING_CONTENT_MATCHES_EARLIER_VERSION and locks nothing: the confirmation times are part of the content, so confirm the signer roster again (PATCH .../compliance {"signer_roster_confirmed": true}), then finalize.
+- Content the same as a version filed or registered at Bolagsverket answers 409 ARSREDOVISNING_CONTENT_ALREADY_FILED and locks nothing: that version (details.version_number) is the one at Bolagsverket, and no new version is needed.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -4008,6 +4011,7 @@ For a ready_for_signature version. Renders the copy the board signs (no dates or
 - A name in the roster that differs from the signer's BankID name is refused at signing (SIGNING_NAME_MISMATCH): fix the name and lock a new version.
 - Locking a new version cancels this request; signatures already made stay on the old version.
 - SIGNING_CAPABILITY_BLOCKED: signing is part of the paid plan and the trial; the company has neither.
+- A version that a version locked later replaces answers 409 ARSREDOVISNING_VERSION_REPLACED: send the version in details.replaced_by_version_id.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|

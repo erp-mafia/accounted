@@ -71,6 +71,7 @@ import type {
 import { isAuditorRole } from './workflow-schemas'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { getFiscalPeriodFramework } from '@/lib/company/accounting-framework'
+import { laterLockedAnnualReportVersion } from '@/lib/signing/subjects'
 
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
 
@@ -381,6 +382,42 @@ export async function createArsredovisningVersion(
     // the trusted service role may call (create_annual_report_version_with_signatures).
     const writer = finalize ? createServiceClient() : ctx.supabase
     const data = await createAnnualReportVersion(writer, ctx.userId, model, finalize)
+    // The content hash finds a version locked before. Unchanged content gives
+    // back the version out for signature or signed, as it is. Any other
+    // version is not locked again, and an answer of it would read as a lock:
+    // content already at Bolagsverket needs no new version, and content of a
+    // version superseded or replaced by a later lock needs a change first.
+    if (finalize) {
+      const earlier = { annual_report_version_id: data.id, version_number: data.version_number, status: data.status }
+      if (data.status === 'filed' || data.status === 'registered') {
+        const filed = data.status === 'filed'
+        return {
+          ok: false,
+          code: 'ARSREDOVISNING_CONTENT_ALREADY_FILED',
+          details: earlier,
+          messageSv: `Ingen ny version behövs: innehållet är redan ${filed ? 'inskickat till' : 'registrerat hos'} Bolagsverket som version ${data.version_number}.`,
+          messageEn: `No new version is needed: the content is already ${filed ? 'filed' : 'registered'} with Bolagsverket as version ${data.version_number}.`,
+        }
+      }
+      const open = data.status === 'ready_for_signature' || data.status === 'signed'
+      // Read after the lock has committed: a failed read leaves the lock as it went.
+      const later =
+        open &&
+        (await laterLockedAnnualReportVersion(ctx.supabase, {
+          id: data.id,
+          company_id: ctx.companyId,
+          fiscal_period_id: fiscalPeriodId,
+          finalized_at: data.finalized_at,
+        }).catch((error) => {
+          ctx.log.warn('later locked annual report version not read after a lock', {
+            message: error instanceof Error ? error.message : String(error),
+          })
+          return null
+        }))
+      if (!open || later) {
+        return { ok: false, code: 'ARSREDOVISNING_CONTENT_MATCHES_EARLIER_VERSION', details: earlier }
+      }
+    }
     // A re-lock supersedes the previous version: its open BankID signing can
     // no longer be recorded, so it is cancelled (signatures made stay).
     if (finalize) {
@@ -605,6 +642,21 @@ export async function recordArsredovisningSignature(
       const signedAt = input.signed_at ?? new Date().toISOString()
       if (!isSignatureDateAllowed(signedAt, version.finalized_at)) {
         return { ok: false, code: 'ARSREDOVISNING_SIGNATURE_DATE_INVALID' }
+      }
+      // A period locked before every lock superseded the one before it can
+      // still hold an earlier version out for signature: the later one is signed.
+      const later = await laterLockedAnnualReportVersion(ctx.supabase, {
+        id: version.id,
+        company_id: ctx.companyId,
+        fiscal_period_id: fiscalPeriodId,
+        finalized_at: version.finalized_at,
+      })
+      if (later) {
+        return {
+          ok: false,
+          code: 'ARSREDOVISNING_VERSION_REPLACED',
+          details: { replaced_by_version_id: later.id, replaced_by_version_number: later.version_number },
+        }
       }
       let pateckning: { opinion: string; firmName: string | null } | undefined
       if (auditor) {

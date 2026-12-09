@@ -1267,6 +1267,9 @@ export default function ArsredovisningPage() {
         refreshKey={complianceRefresh}
         primaryAction={primaryAction}
         onVersionsChanged={handleVersionsChanged}
+        // A relock copies the roster onto the new version: the slots on screen
+        // are the old version's until they are read again.
+        onLocked={reloadSigning}
         onComplianceChanged={setComplianceSummary}
         contentHelp={
           <HelpPopover>

@@ -30,6 +30,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { uploadDocument } from '@/lib/core/documents/document-service'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { checkSigners, createSigningRequest, signingStartRefusal, type CreatedSigningRequest } from '@/lib/signing/requests'
+import { laterLockedAnnualReportVersion } from '@/lib/signing/subjects'
 import { createServiceClient } from '@/lib/supabase/server'
 import { getArsredovisningESigningPdf } from './file-service'
 import { isAuditorRole } from './workflow-schemas'
@@ -112,7 +113,7 @@ async function checkVersion(
 ): Promise<{ ok: true; slots: SlotRow[]; periodStart: string; periodEnd: string; expiredOpen: string[] } | Failure> {
   const { data: version, error } = await ctx.supabase
     .from('annual_report_versions')
-    .select('id, status, fiscal_period_id')
+    .select('id, status, fiscal_period_id, finalized_at')
     .eq('company_id', ctx.companyId)
     .eq('fiscal_period_id', input.fiscalPeriodId)
     .eq('id', input.versionId)
@@ -120,6 +121,19 @@ async function checkVersion(
   if (error) throw new Error(`Failed to load annual report version: ${error.message}`)
   if (!version) return { ok: false, code: 'NOT_FOUND' }
   if ((version as { status: string }).status !== 'ready_for_signature') return { ok: false, code: 'ARSREDOVISNING_VERSION_NOT_SIGNABLE' }
+  const later = await laterLockedAnnualReportVersion(ctx.supabase, {
+    id: input.versionId,
+    company_id: ctx.companyId,
+    fiscal_period_id: input.fiscalPeriodId,
+    finalized_at: (version as { finalized_at?: string | null }).finalized_at,
+  })
+  if (later) {
+    return {
+      ok: false,
+      code: 'ARSREDOVISNING_VERSION_REPLACED',
+      details: { replaced_by_version_id: later.id, replaced_by_version_number: later.version_number },
+    }
+  }
 
   const { data: period, error: periodError } = await ctx.supabase
     .from('fiscal_periods')

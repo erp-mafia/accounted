@@ -66,6 +66,31 @@ describe('requestArsredovisningSignatures', () => {
     expect(await requestArsredovisningSignatures(c, input, { dryRun: false })).toMatchObject({ ok: false, code: 'ARSREDOVISNING_VERSION_NOT_SIGNABLE' })
   })
 
+  it('refuses a version a later lock replaced, naming the version to send instead', async () => {
+    const { ctx: c, mock } = ctx()
+    mock.enqueueMany([{ data: { ...VERSION, finalized_at: '2027-03-01T08:00:00.000Z' } }, { data: [{ id: 'version-3', version_number: 3 }] }])
+    expect(await requestArsredovisningSignatures(c, input, { dryRun: true })).toEqual({
+      ok: false,
+      code: 'ARSREDOVISNING_VERSION_REPLACED',
+      details: { replaced_by_version_id: 'version-3', replaced_by_version_number: 3 },
+    })
+    expect(mock.findCall('annual_report_versions', 'gt')).toEqual(['finalized_at', '2027-03-01T08:00:00.000Z'])
+    expect(signing.createSigningRequest).not.toHaveBeenCalled()
+  })
+
+  it('sends a locked version no later lock replaced', async () => {
+    const { ctx: c, mock } = ctx()
+    mock.enqueueMany([
+      { data: { ...VERSION, finalized_at: '2027-03-01T08:00:00.000Z' } },
+      { data: [] },
+      { data: PERIOD },
+      { data: [SLOT_A, SLOT_B] },
+      { data: [] },
+    ])
+    expect(await requestArsredovisningSignatures(c, input, { dryRun: false })).toMatchObject({ ok: true })
+    expect(signing.createSigningRequest).toHaveBeenCalled()
+  })
+
   it('keeps a version with a signature recorded by hand on that track', async () => {
     const { ctx: c, mock } = ctx()
     mock.enqueueMany([{ data: VERSION }, { data: PERIOD }, { data: [{ ...SLOT_A, status: 'signed', signing_method: 'paper_original' }, SLOT_B] }])

@@ -628,6 +628,7 @@ describe('POST .../arsredovisning/versions', () => {
 
   it('finalize passes the signer and runs through the trusted service client', async () => {
     const client = use({ fiscal_periods: PERIOD, ...leaseRpcs })
+    vi.mocked(createAnnualReportVersion).mockResolvedValue({ ...VERSION_ROW, status: 'ready_for_signature', finalized_at: '2027-03-01T08:05:00Z' } as never)
     const res = await post({ action: 'finalize', certificate_signer: { first_name: 'Anna', last_name: 'Andersson', role: 'VD' } })
     expect(res.status).toBe(201)
     expect(buildCanonicalAnnualReport).toHaveBeenCalledWith(
@@ -638,6 +639,16 @@ describe('POST .../arsredovisning/versions', () => {
     )
     expect(serviceClientMock).toHaveBeenCalledOnce()
     expect(createAnnualReportVersion).toHaveBeenCalledWith(client, 'user-1', MODEL, true)
+  })
+
+  it('409 ARSREDOVISNING_CONTENT_MATCHES_EARLIER_VERSION when finalize gives back a superseded version: nothing was locked', async () => {
+    use({ fiscal_periods: PERIOD, ...leaseRpcs })
+    vi.mocked(createAnnualReportVersion).mockResolvedValue({ ...VERSION_ROW, status: 'superseded', finalized_at: '2027-03-01T08:05:00Z' } as never)
+    const res = await post({ action: 'finalize' })
+    expect(res.status).toBe(409)
+    const error = (await res.json()).error
+    expect(error.code).toBe('ARSREDOVISNING_CONTENT_MATCHES_EARLIER_VERSION')
+    expect(error.details).toMatchObject({ annual_report_version_id: VERSION_ID, version_number: 1, status: 'superseded' })
   })
 })
 
@@ -840,6 +851,20 @@ describe('PATCH/DELETE .../arsredovisning/signatures/:signatureId', () => {
     expect(res.status).toBe(400)
     expect((await res.json()).error.code).toBe('ARSREDOVISNING_SIGNATURE_DATE_INVALID')
     expect((await patch({ ...signed, signed_at: '2999-03-01T10:00:00.000Z' })).status).toBe(400)
+    expect(wrote(client)).toBe(false)
+  })
+
+  it('409 ARSREDOVISNING_VERSION_REPLACED on a version a later lock replaced, naming the later one', async () => {
+    const LATER_ID = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
+    const client = use({
+      annual_report_versions: [READY, { data: [{ id: LATER_ID, version_number: 3 }], error: null }],
+      arsredovisning_signature_requests: { data: { id: SIGNATURE_ID, status: 'pending', annual_report_version_id: VERSION_ID, role: 'Styrelseledamot' }, error: null },
+    })
+    const res = await patch(signed)
+    expect(res.status).toBe(409)
+    const error = (await res.json()).error
+    expect(error.code).toBe('ARSREDOVISNING_VERSION_REPLACED')
+    expect(error.details).toMatchObject({ replaced_by_version_id: LATER_ID, replaced_by_version_number: 3 })
     expect(wrote(client)).toBe(false)
   })
 
