@@ -67,33 +67,61 @@ describe('annual report signer roster route', () => {
     expect(response.status).toBe(404)
   })
 
-  it('returns 409 for a duplicate unbound signer', async () => {
-    const { enqueue } = setup()
+  it('returns 409 for a signer already on the unbound roster', async () => {
+    const { enqueue, findCall } = setup()
     enqueue({ data: { id: PERIOD_1 }, error: null })
-    enqueue({ data: { id: 'signature-existing' }, error: null })
+    enqueue({
+      data: [{ id: 'signature-existing', role: 'Styrelseledamot', signer_name: 'anna andersson', status: 'pending', annual_report_version_id: null }],
+      error: null,
+    })
     const response = await POST(
       createMockRequest('/x', { method: 'POST', body: validBody }),
       params,
     )
     expect(response.status).toBe(409)
+    expect(findCall('arsredovisning_signature_requests', 'insert')).toBeUndefined()
+  })
+
+  it('returns 409 for a signer the last locked version has bound: the roster already holds them', async () => {
+    const { enqueue, findCall } = setup()
+    enqueue({ data: { id: PERIOD_1 }, error: null })
+    enqueue({
+      data: [
+        {
+          id: 'signature-bound',
+          role: 'Styrelseledamot',
+          signer_name: 'Anna Andersson',
+          status: 'pending',
+          annual_report_version_id: '123e4567-e89b-12d3-a456-426614174000',
+          created_at: '2026-03-01T08:00:00.000Z',
+        },
+      ],
+      error: null,
+    })
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(
+      await POST(createMockRequest('/x', { method: 'POST', body: validBody }), params),
+    )
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('ARSREDOVISNING_SIGNER_ALREADY_EXISTS')
+    expect(findCall('arsredovisning_signature_requests', 'insert')).toBeUndefined()
   })
 
   it('creates a new unbound signer roster slot', async () => {
     const { enqueue } = setup()
+    const slot = {
+      id: 'signature-1',
+      company_id: 'company-1',
+      fiscal_period_id: PERIOD_1,
+      role: 'Styrelseledamot',
+      signer_name: 'Anna Andersson',
+      status: 'pending',
+      annual_report_version_id: null,
+    }
     enqueue({ data: { id: PERIOD_1 }, error: null })
+    // The roster before the add, the inserted slot, and the roster after it.
     enqueue({ data: null, error: null })
-    enqueue({
-      data: {
-        id: 'signature-1',
-        company_id: 'company-1',
-        fiscal_period_id: PERIOD_1,
-        role: 'Styrelseledamot',
-        signer_name: 'Anna Andersson',
-        status: 'pending',
-        annual_report_version_id: null,
-      },
-      error: null,
-    })
+    enqueue({ data: slot, error: null })
+    enqueue({ data: [slot], error: null })
     const { status, body } = await parseJsonResponse<{
       data: { id: string; annual_report_version_id: null }
     }>(
