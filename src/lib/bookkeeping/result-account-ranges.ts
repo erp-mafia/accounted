@@ -48,6 +48,13 @@ export function isBasCostAccount(account: string): boolean {
   return COST_ACCOUNT.test(account)
 }
 
+const PERSONNEL_COST_ACCOUNT = /^7[0-6]\d{2}$/
+
+/** A personalkostnad, 70xx löner to 76xx övriga personalkostnader: what a net salary payout is booked against. */
+export function isBasPersonnelCostAccount(account: string): boolean {
+  return PERSONNEL_COST_ACCOUNT.test(account)
+}
+
 /**
  * The direction a line on a förutbetald (deferral) interim account is
  * periodiserad in, or null when the account holds no deferral by its BAS

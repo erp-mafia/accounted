@@ -31,6 +31,9 @@
  * caller confirmed it (confirmPaymentDateAhead, paymentDateAheadRefusal in
  * lib/salary/payout-date.ts, crm#1216): the salary verifikat credits the
  * net pay to the bank account on that date.
+ * Both refuse, before anything moves, a run whose net pay a bank row has
+ * already booked as a personnel cost (netPayBookedFromBankRefusal): its
+ * salary verifikat would take the payout out of the bank a second time.
  *
  * Bookkeeping-engine errors (period locks, unbalanced entries) and
  * SalaryRunPartiallyBookedError THROW out of both functions: callers map them
@@ -73,6 +76,9 @@ import {
 } from '@/lib/salary/approve-run'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { paymentDateAheadRefusal } from '@/lib/salary/payout-date'
+import { findNetPayBookedFromBank, NET_PAY_BOOKED_FROM_BANK } from '@/lib/salary/net-pay-booked-from-bank'
+import { resolvePrimaryBankAccount } from '@/lib/bookkeeping/settlement-account'
+import { sumOre } from '@/lib/money'
 import { eventBus } from '@/lib/events'
 
 export type BookRunResult<T> =
@@ -353,6 +359,59 @@ async function bookingPeriodRefusal(
   }
 }
 
+/**
+ * SALARY_RUN_NET_PAY_BOOKED_FROM_BANK before anything moves when a bank row
+ * has already booked the run's net pay as a personnel cost
+ * (lib/salary/net-pay-booked-from-bank.ts): the salary verifikat would take
+ * the same payout out of the bank a second time. The person reverses that
+ * booking, books the run, and links the row to the run's verifikat. A check
+ * that cannot read lets the booking go on, as the categorize door's
+ * duplicate guard does.
+ */
+async function netPayBookedFromBankRefusal(
+  supabase: SupabaseClient,
+  companyId: string,
+  run: Record<string, unknown>,
+  roster: RosterRow[],
+  log: Logger,
+): Promise<BookRunResult<never> | null> {
+  if (isNollkorning(run)) return null
+  try {
+    const bankAccount = await resolvePrimaryBankAccount(supabase, companyId, log)
+    const { salaryLines } = buildSalaryRunEntryLines(
+      salaryRunDataFromRows(run as unknown as SalaryRunRow, roster),
+      '',
+      bankAccount,
+    )
+    const netPayout = sumOre(
+      salaryLines.filter((line) => line.account_number === bankAccount).map((line) => line.credit_amount),
+    )
+    const booked = await findNetPayBookedFromBank(
+      supabase,
+      companyId,
+      { payment_date: run.payment_date as string },
+      bankAccount,
+      netPayout,
+    )
+    if (!booked) return null
+    const which = booked.voucher ? `Verifikat ${booked.voucher}` : 'Ett verifikat'
+    return {
+      ok: false,
+      code: NET_PAY_BOOKED_FROM_BANK,
+      details: {
+        ...booked,
+        bank_account: bankAccount,
+        reason: `${which} den ${booked.entry_date} bokför redan nettolönen från konto ${bankAccount}.`,
+      },
+    }
+  } catch (err) {
+    log.warn('net pay booked-from-bank check failed; the booking goes on', {
+      message: err instanceof Error ? err.message : String(err),
+    })
+    return null
+  }
+}
+
 function bookingClaimRefusal(
   refusal: Exclude<SalaryRunBookingClaim, { ok: true }>,
 ): BookRunResult<never> {
@@ -613,6 +672,8 @@ async function loadPaidRunForBooking(
   // A run approved before negative net pay was stopped at the approval.
   const negativeNet = negativeNetRefusal(roster.data)
   if (negativeNet) return negativeNet
+  const bookedFromBank = await netPayBookedFromBankRefusal(supabase, args.companyId, run, roster.data, args.log)
+  if (bookedFromBank) return bookedFromBank
   return { ok: true, data: { run, roster: roster.data } }
 }
 
@@ -796,6 +857,8 @@ export async function advanceAndBookSalaryRun(
   if (ahead) return ahead
   const periodRefusal = await bookingPeriodRefusal(supabase, companyId, run)
   if (periodRefusal) return periodRefusal
+  const bookedFromBank = await netPayBookedFromBankRefusal(supabase, companyId, run, roster, args.log)
+  if (bookedFromBank) return bookedFromBank
 
   if (status === 'draft') {
     const { data: reviewed, error } = await supabase

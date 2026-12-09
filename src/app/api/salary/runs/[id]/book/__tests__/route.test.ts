@@ -40,6 +40,16 @@ vi.mock('@/lib/salary/ytd', () => ({
 vi.mock('@/lib/api/v1/check-period-lock', () => ({
   checkPeriodLock: vi.fn().mockResolvedValue({ locked: false }),
 }))
+// The check for a net pay a bank row already booked has its own tests
+// (book-run.test.ts, net-pay-booked-from-bank.test.ts); none is booked here.
+vi.mock('@/lib/salary/net-pay-booked-from-bank', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/salary/net-pay-booked-from-bank')>()),
+  findNetPayBookedFromBank: vi.fn().mockResolvedValue(null),
+}))
+vi.mock('@/lib/bookkeeping/settlement-account', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bookkeeping/settlement-account')>()),
+  resolvePrimaryBankAccount: vi.fn().mockResolvedValue('1930'),
+}))
 
 import { POST } from '../route'
 import { requireAuth } from '@/lib/auth/require-auth'
