@@ -45,7 +45,9 @@ interface SigningRequestCardProps {
  * One signing request: who is asked and where each stands (signed, or still
  * to sign and whether they have opened it), Påminn for a pending signer with
  * an address (a new link; the one they already have keeps working),
- * Avbryt signeringen while it is open, and once completed the signed PDF and
+ * Ny länk beside it (every link the signer had stops working and a new one
+ * is mailed, for a link that reached the wrong person), Avbryt signeringen
+ * while it is open, and once completed the signed PDF and
  * the evidence package, each an archive document of its own.
  */
 export function SigningRequestCard({ request, available, onChanged, showHeading = true }: SigningRequestCardProps) {
@@ -59,12 +61,12 @@ export function SigningRequestCard({ request, available, onChanged, showHeading 
   const [freshLinks, setFreshLinks] = useState<Record<string, string>>({})
   const open = request.state === 'open'
 
-  async function remind(signer: SignerView) {
+  async function remind(signer: SignerView, options: { revokeEarlier?: boolean } = {}) {
     setReminding(signer.signer_id)
     try {
-      const reminded = await remindSigner(request.signing_request_id, signer.signer_id)
+      const reminded = await remindSigner(request.signing_request_id, signer.signer_id, options)
       if (reminded.email_sent) {
-        toast({ title: t('reminded', { email: signer.email ?? '' }) })
+        toast({ title: options.revokeEarlier ? t('replaced_link', { email: signer.email ?? '' }) : t('reminded', { email: signer.email ?? '' }) })
       } else if (reminded.url) {
         setFreshLinks((prev) => ({ ...prev, [signer.signer_id]: reminded.url! }))
         if (signer.email) toast({ title: t('remind_mail_failed'), variant: 'destructive' })
@@ -75,6 +77,20 @@ export function SigningRequestCard({ request, available, onChanged, showHeading 
     } finally {
       setReminding(null)
     }
+  }
+
+  /** Ny länk: the links the signer already has stop working and a new one is mailed (a link that reached the wrong person). */
+  async function replaceLink(signer: SignerView) {
+    const ok = await confirm(
+      {
+        title: t('replace_link_confirm_title', { name: signer.name }),
+        description: t('replace_link_confirm_body', { name: signer.name, email: signer.email ?? '' }),
+        confirmLabel: t('replace_link_confirm'),
+        cancelLabel: t('cancel_keep'),
+      },
+      async () => undefined,
+    )
+    if (ok) await remind(signer, { revokeEarlier: true })
   }
 
   async function cancel() {
@@ -152,6 +168,11 @@ export function SigningRequestCard({ request, available, onChanged, showHeading 
                   {canRemind && (
                     <button type="button" className={QUIET_LINK_CLASS} onClick={() => void remind(s)} disabled={reminding !== null}>
                       {reminding === s.signer_id ? t('reminding') : t('remind')}
+                    </button>
+                  )}
+                  {canRemind && (
+                    <button type="button" className={QUIET_LINK_CLASS} onClick={() => void replaceLink(s)} disabled={reminding !== null}>
+                      {t('replace_link')}
                     </button>
                   )}
                   {canReissue && (

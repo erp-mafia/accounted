@@ -700,6 +700,12 @@ async function keepEarlierLink(service: SupabaseClient, signer: Pick<SigningSign
   if (writeError) throw writeError
 }
 
+/** Forget the signer's earlier links: from now on only the current one (and the next) opens them. */
+async function dropEarlierLinks(service: SupabaseClient, signer: Pick<SigningSignerRow, 'id'>): Promise<void> {
+  const { error } = await service.from('signing_signer_private').update({ earlier_token_hashes: [] }).eq('signer_id', signer.id)
+  if (error) throw error
+}
+
 type LinkReplacement =
   | { ok: true; token: string; previousRemindedAt: string | null }
   | { ok: false; code: 'SIGNING_SIGNER_NOT_PENDING' | 'SIGNING_SESSION_ACTIVE' | 'SIGNING_REMIND_TOO_SOON' }
@@ -764,12 +770,23 @@ async function replaceSignerLink(
  */
 export async function sendSignerReminder(
   service: SupabaseClient,
-  input: { request: SigningRequestRow; signer: SigningSignerRow; now: number; log: OperationContext['log']; mode?: 'sender' | 'automatic' },
+  input: {
+    request: SigningRequestRow
+    signer: SigningSignerRow
+    now: number
+    log: OperationContext['log']
+    mode?: 'sender' | 'automatic'
+    /** The sender takes the signer's links back: every earlier one stops working, and only the new one opens the signer. */
+    revokeEarlier?: boolean
+  },
 ): Promise<OperationOutcome<RemindedSigner>> {
   const { request, signer, now, log } = input
   const automatic = input.mode === 'automatic'
+  const revoke = Boolean(input.revokeEarlier) && !automatic
+  // Cleared before the new link: if the rotation then fails, the current link still opens the signer and the earlier ones are gone, as asked.
+  if (revoke) await dropEarlierLinks(service, signer)
   const replaced = await replaceSignerLink(service, signer, now, {
-    keepPrevious: Boolean(signer.email),
+    keepPrevious: Boolean(signer.email) && !revoke,
     quietSince: automatic ? now - SIGNING_AUTO_REMIND_QUIET_MS : undefined,
   })
   if (!replaced.ok) return { ok: false, code: replaced.code }
@@ -808,11 +825,14 @@ export async function sendSignerReminder(
  * signer may be in a BankID signing right now, since a new link ends the
  * session. A signer without an address gets a new link instead, answered for
  * the sender to hand over (the first one was shown only once); that one
- * replaces the old link.
+ * replaces the old link. With revokeEarlier (Ny länk in the app) every link
+ * the signer had stops working and a new one is mailed, at once: the way to
+ * take back a link that reached the wrong person without cancelling the
+ * request.
  */
 export async function remindSigner(
   ctx: OperationContext,
-  input: { signingRequestId: string; signerId: string; now?: number; dryRun?: boolean },
+  input: { signingRequestId: string; signerId: string; now?: number; dryRun?: boolean; revokeEarlier?: boolean },
 ): Promise<OperationOutcome<RemindedSigner>> {
   const now = input.now ?? Date.now()
   // A dry run reads on the caller's client; the reminder itself writes as the service role.
@@ -836,7 +856,8 @@ export async function remindSigner(
     signer.link_sent_at ? new Date(signer.link_sent_at).getTime() : 0,
     signer.last_reminded_at ? new Date(signer.last_reminded_at).getTime() : 0,
   )
-  if (signer.email && lastMail > 0 && now - lastMail < SIGNING_REMIND_INTERVAL_MS) return { ok: false, code: 'SIGNING_REMIND_TOO_SOON' }
+  // Taking a link back cannot wait a day: the interval holds for plain reminders only.
+  if (!input.revokeEarlier && signer.email && lastMail > 0 && now - lastMail < SIGNING_REMIND_INTERVAL_MS) return { ok: false, code: 'SIGNING_REMIND_TOO_SOON' }
   if (signer.bankid_session_id && signer.bankid_session_started_at && now - new Date(signer.bankid_session_started_at).getTime() < SIGNING_SESSION_ACTIVE_MS) {
     return { ok: false, code: 'SIGNING_SESSION_ACTIVE' }
   }
@@ -845,5 +866,5 @@ export async function remindSigner(
     return { ok: true, dryRun: true, preview: { signing_request_id: request.id, signer_id: signer.id, signer_name: signer.name, email: signer.email, url: null } }
   }
 
-  return sendSignerReminder(service, { request, signer, now, log: ctx.log })
+  return sendSignerReminder(service, { request, signer, now, log: ctx.log, revokeEarlier: input.revokeEarlier })
 }

@@ -699,6 +699,20 @@ describe('remindSigner', () => {
       expect(db.payloads('signing_signer_private', 'update')).toEqual([{ earlier_token_hashes: [...kept.slice(1), OLD] }])
     })
 
+    it('stops working, with every earlier one, when the sender takes them back (Ny länk), at once and without the daily interval', async () => {
+      signer = signerRow({ link_sent_at: new Date(NOW - HOUR).toISOString() })
+      db.setTable('signing_request_signers', withCurrentHash)
+      db.setTable('signing_signer_private', { data: { earlier_token_hashes: ['ab'.repeat(32)] } })
+      const outcome = await remindSigner(ctx, { signingRequestId: REQ, signerId: SIGNER, now: NOW, revokeEarlier: true })
+      expect(outcome).toMatchObject({ ok: true, data: { email_sent: true } })
+      expect(db.payloads('signing_signer_private', 'update')).toEqual([{ earlier_token_hashes: [] }])
+      expect(db.payloads('signing_signer_private', 'insert')).toEqual([])
+      // Cleared before the new link replaces the current one.
+      const order = db.calls.filter((c) => c.method === 'update' && (c.table === 'signing_signer_private' || c.table === 'signing_request_signers')).map((c) => c.table)
+      expect(order).toEqual(['signing_signer_private', 'signing_request_signers'])
+      expect(mail.sendSigningRequestMail).toHaveBeenCalledTimes(1)
+    })
+
     it('stops working for a signer without an address: the sender asked for a new link, perhaps to take the old one back', async () => {
       signer = signerRow({ email: null })
       db.setTable('signing_request_signers', withCurrentHash)

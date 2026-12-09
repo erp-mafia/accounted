@@ -22848,7 +22848,12 @@
     "signer_not_opened": "Har inte öppnat",
     "signer_reminded_on": "påmind {date}",
     "fresh_link_hint_mailed": "Ny länk till {name}. Den förra länken fungerar också.",
-    "outcome_auto_reminder": "Den som inte har signerat påminns automatiskt tre dagar innan."
+    "outcome_auto_reminder": "Den som inte har signerat påminns automatiskt tre dagar innan.",
+    "replace_link": "Ny länk",
+    "replace_link_confirm_title": "Skicka en ny länk till {name}?",
+    "replace_link_confirm_body": "Länkarna som {name} redan har slutar fungera, och en ny länk mejlas till {email}. Använd det om en länk har hamnat hos fel person.",
+    "replace_link_confirm": "Skicka ny länk",
+    "replaced_link": "Ny länk skickad till {email}. De tidigare länkarna fungerar inte längre."
   },
   "annualReportSigning": {
     "panel_title": "Skriv under med BankID",

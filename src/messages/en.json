@@ -22848,7 +22848,12 @@
     "signer_not_opened": "Not opened",
     "signer_reminded_on": "reminded {date}",
     "fresh_link_hint_mailed": "New link for {name}. The previous link works too.",
-    "outcome_auto_reminder": "Anyone who has not signed is reminded automatically three days before."
+    "outcome_auto_reminder": "Anyone who has not signed is reminded automatically three days before.",
+    "replace_link": "New link",
+    "replace_link_confirm_title": "Send a new link to {name}?",
+    "replace_link_confirm_body": "The links {name} already has stop working, and a new link is mailed to {email}. Use it if a link reached the wrong person.",
+    "replace_link_confirm": "Send new link",
+    "replaced_link": "New link sent to {email}. The earlier links no longer work."
   },
   "annualReportSigning": {
     "panel_title": "Sign with BankID",
