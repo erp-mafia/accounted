@@ -7,6 +7,7 @@ export default {
   sanctioned: ['lib/company/company-access.ts'],
   allowed: {
     'app/api/v1/api-key/route.ts': 'lists every company the key reaches, archived filtered in the query',
+    'app/api/v1/app-manifest/route.ts': 'lists every company the key reaches, archived filtered in the query',
     'app/api/v1/companies/route.ts': 'lists every company the key reaches, archived filtered in the query',
     'app/api/v1/companies/[companyId]/invoices/[id]/send/route.ts': 'a role check behind the company gate, not access to the company',
     'extensions/general/mcp-server/server.ts': 'asks whether any other live company exists, not access to one',

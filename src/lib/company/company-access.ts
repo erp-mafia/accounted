@@ -7,7 +7,7 @@ export interface LiveMembership {
 }
 
 /** The display name out of the row's embedded companies(...), either PostgREST shape. */
-function embeddedCompanyName(embedded: unknown): string | null {
+export function embeddedCompanyName(embedded: unknown): string | null {
   const company = Array.isArray(embedded) ? embedded[0] : embedded
   if (!company || typeof company !== 'object') return null
   const record = company as { name?: unknown; company_settings?: unknown }

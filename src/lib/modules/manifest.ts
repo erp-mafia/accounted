@@ -154,6 +154,7 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     v1Segments: [
       'health',
       'api-key',
+      'app-manifest',
       'companies',
       'capabilities',
       'packages',
