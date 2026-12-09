@@ -5,7 +5,7 @@ export const SE_AKTIEBOLAG: LegalFormProfile = {
   jurisdiction: 'SE',
   code: 'aktiebolag',
   label: 'Aktiebolag',
-  identity: { orgId: 'organisationsnummer' },
+  identity: { orgId: 'organisationsnummer', companyLaw: 'ABL' },
   fiscalYear: { calendarOnly: false },
   bookkeeping: {
     defaultMethod: 'accrual',

@@ -4,7 +4,7 @@
  */
 
 import type { TaxDeadlineType, EntityType, MomsPeriod, TaxFilingMethod } from '@/types'
-import { filesIncomeReturn, fiscalYearLockedToCalendar, isEntityType, preparesForenklatArsbokslut } from '@/lib/company/entity-type'
+import { companyLaw, filesIncomeReturn, fiscalYearLockedToCalendar, isEntityType, preparesForenklatArsbokslut } from '@/lib/company/entity-type'
 import { nextFiscalYearRange } from '@/lib/bookkeeping/suggest-fiscal-period'
 import { isDeclaredFirstFiscalYearName } from '@/lib/company/compute-fiscal-period'
 import { getNextBankingDay, isBankingDay } from './swedish-holidays'
@@ -253,6 +253,15 @@ export function getFiscalYearLabel(fiscalYearEndMonth: number, fiscalYearEndYear
 
 function boundToCalendarYear(settings: { entity_type?: EntityType | string | null }): boolean {
   return isEntityType(settings.entity_type) && fiscalYearLockedToCalendar(settings.entity_type)
+}
+
+/**
+ * A form registered under lagen (2018:672) om ekonomiska föreningar: an
+ * ekonomisk förening or a bostadsrättsförening (BRL 1 kap. 1 §). Its
+ * föreningsstämma, Bolagsverket filing and INK2 are on the deadline list.
+ */
+function underEkonomiskForeningLaw(settings: CompanySettingsForDeadlines): boolean {
+  return isEntityType(settings.entity_type) && companyLaw(settings.entity_type) === 'EFL'
 }
 
 /**
@@ -1234,14 +1243,37 @@ export const TAX_DEADLINE_CONFIGS: TaxDeadlineConfig[] = [
     generateDates: annualMeetingDates,
   },
 
-  // Inkomstdeklaration 2 (ekonomisk förening): same INK2 return and digital
-  // filing schedule as an aktiebolag (SFL 30 kap. 1 §, IL 65 kap. 10 §).
-  // Separate rule so the deadline carries the association's own wording.
+  // Inkomstdeklaration 2 (ekonomisk förening): every ekonomisk förening
+  // files whatever its income (SFL 30 kap. 4 § 1, IL 65 kap. 10 §), on the
+  // aktiebolag's digital filing schedule (32 kap. 2 §). Separate rule so the
+  // deadline carries the association's own wording.
   {
     type: 'inkomstdeklaration_ekonomisk_forening',
     titleTemplate: 'Inkomstdeklaration 2 {periodLabel}',
     description: 'Inkomstdeklaration 2 (INK2) för ekonomisk förening',
-    condition: (s) => s.entity_type === 'ekonomisk_forening',
+    condition: (s) => underEkonomiskForeningLaw(s) && filesIncomeReturn(s.entity_type) === 'INK2',
+    priority: 'critical',
+    linkedReportType: null,
+    generateDates: ink2DigitalFilingDates,
+  },
+
+  // Inkomstdeklaration 2 for an ekonomisk förening whose return the product
+  // does not prepare: a bostadsrättsförening (the profile's incomeReturn is
+  // null until the äkta/oäkta split is modelled). The duty does not wait for
+  // the product: "Alla bostadsrättsföreningar ska lämna in Inkomstdeklaration
+  // 2" (Skatteverket, Deklarera åt en bostadsrättsförening), on the same
+  // dates. The title says the return is prepared outside Accounted, and the
+  // row links no report. It keeps the ekonomisk förening type on purpose:
+  // redate_fiscal_period, delete_empty_fiscal_period, the årsredovisning
+  // flow's INK2 lookup and the calendar export name that type. The two
+  // conditions exclude each other, so no company gets both (pinned in
+  // deadline-config.test.ts).
+  {
+    type: 'inkomstdeklaration_ekonomisk_forening',
+    titleTemplate: 'Inkomstdeklaration 2 {periodLabel} (upprättas utanför Accounted)',
+    description:
+      'Inkomstdeklaration 2 (INK2): alla bostadsrättsföreningar ska lämna den. Accounted tar inte fram deklarationen för en bostadsrättsförening; den upprättas utanför Accounted och lämnas till Skatteverket.',
+    condition: (s) => underEkonomiskForeningLaw(s) && filesIncomeReturn(s.entity_type) === null,
     priority: 'critical',
     linkedReportType: null,
     generateDates: ink2DigitalFilingDates,
@@ -1264,13 +1296,14 @@ export const TAX_DEADLINE_CONFIGS: TaxDeadlineConfig[] = [
   // months of the fiscal year end (ÅRL 8 kap. 3 §; mandatory for every
   // ekonomisk förening for financial years beginning 1 January 2025 or
   // later). The revisionsberättelse is always part of the filing because the
-  // association must have a revisor (EFL 8 kap. 1 §).
+  // association must have a revisor (EFL 8 kap. 1 §). A bostadsrättsförening
+  // is an ekonomisk förening (BRL 1 kap. 1 §) and files alike.
   {
     type: 'arsredovisning_ekonomisk_forening',
     titleTemplate: 'Årsredovisning och revisionsberättelse till Bolagsverket {periodLabel}',
     description:
       'Ekonomisk förening: årsredovisning och revisionsberättelse ska ha kommit in till Bolagsverket senast sju månader efter räkenskapsårets utgång (ÅRL 8 kap. 3 §)',
-    condition: (s) => s.entity_type === 'ekonomisk_forening',
+    condition: underEkonomiskForeningLaw,
     priority: 'critical',
     linkedReportType: null,
     generateDates: bolagsverketFilingDatesEkonomiskForening,
@@ -1281,13 +1314,14 @@ export const TAX_DEADLINE_CONFIGS: TaxDeadlineConfig[] = [
   // decides the result disposition (EFL 6 kap. 10 §); årsredovisning and
   // revisionsberättelse must be available to members at least two weeks
   // before it (EFL 6 kap. 23 §) and the revisor must deliver the report to
-  // the board at least three weeks before it (EFL 8 kap. 32 §).
+  // the board at least three weeks before it (EFL 8 kap. 32 §). A
+  // bostadsrättsförening holds it under the same rules (BRL 9 kap. 14 §).
   {
     type: 'foreningsstamma',
     titleTemplate: 'Ordinarie föreningsstämma räkenskapsår {periodLabel}',
     description:
       'Ekonomisk förening: ordinarie föreningsstämma hålls senast sex månader efter räkenskapsårets utgång (EFL 6 kap. 9 §); årsredovisning och revisionsberättelse ska finnas tillgängliga för medlemmarna minst två veckor före stämman (EFL 6 kap. 23 §)',
-    condition: (s) => s.entity_type === 'ekonomisk_forening',
+    condition: underEkonomiskForeningLaw,
     priority: 'important',
     linkedReportType: null,
     generateDates: annualMeetingDates,
