@@ -17,11 +17,13 @@ import {
   type CompanyFactKey,
   type CompanyQuestionKey,
 } from '@/lib/bokslut/arsredovisning/flow/company-questions'
+import { isOutsideSupportCode } from '@/lib/bokslut/arsredovisning/flow/issues'
 import { AUDITOR_OPINIONS } from '@/lib/bokslut/arsredovisning/workflow-schemas'
 import { parseDecimalInput } from '@/lib/money'
 import { cn } from '@/lib/utils'
 import { useAnnualReportFlow } from '../flow-context'
 import { FlowSaveNote, FlowUnitInput, useFieldDraft } from '../fields'
+import { SIE_EXPORT_HREF } from '../links'
 import { FlowFooter, FlowSection, FlowStepHead, FlowStepQuestions } from '../parts'
 import { AnswerChoice, FlowQuestion, YesNo } from '../questions'
 import { useFlowSave } from '../use-flow-save'
@@ -153,9 +155,20 @@ export function CompanyStep() {
   const lockTitle = canWrite ? undefined : lockedTitle
   const company = report.company
   const office = company.registered_office?.trim() ?? ''
+  // K3: the previous year's framework as Accounted records it (model.ts, k3PreviousYear). A
+  // record it relies on decides the first K3 year, so it is shown, not asked; "no earlier
+  // report" is offered only while Accounted holds no earlier year, and an earlier answer of it
+  // reads as unanswered then, since the check reads it as unknown (k3FirstYearStatus).
+  const previousYear = report.k3_previous_year
+  const recordedPrevious = previousYear?.recorded_framework ?? null
+  const noneContradicted = previousYear?.held === true && profile.previous_year_framework === 'none'
+  const previousAnswer = noneContradicted ? null : profile.previous_year_framework
 
   const deviationAction = (code: string): SettingsAction | undefined => {
     if (code === 'AR-COMPANY-NAME' || code === 'AR-COMPANY-ORGNR') return { label: t('action_company'), href: COMPANY_SETTINGS }
+    // A year outside what Accounted's K3 document covers is prepared by a redovisningskonsult
+    // or revisor, as the finding says: from the SIE file.
+    if (isOutsideSupportCode(code)) return { label: t('action_sie'), href: SIE_EXPORT_HREF }
     if (code.startsWith('AR-FISCAL-PERIOD-')) return { label: t('action_fiscal_year'), href: FISCAL_YEAR_SETTINGS }
     // Every other K2 finding on this step is a reason the company may not use K2.
     if (code.startsWith('AR-K2-')) return { label: t('action_framework'), href: BOOKKEEPING_SETTINGS }
@@ -413,24 +426,40 @@ export function CompanyStep() {
       {questions.k3 ? (
         <FlowSection title={t('k3_title')}>
           <div>
-            <FlowQuestion
-              question={t('previous_framework')}
-              unanswered={missing('previous_year_framework', profile.previous_year_framework)}
-              answer={
-                <AnswerChoice
-                  value={profile.previous_year_framework}
-                  options={[
-                    { value: 'k3', label: t('previous_k3') },
-                    { value: 'k2', label: t('previous_k2') },
-                    { value: 'none', label: t('previous_none') },
-                  ]}
-                  onChange={(framework) => void saveCompliance({ previous_year_framework: framework })}
-                  label={t('previous_framework')}
-                  disabled={!canWrite}
-                  title={lockTitle}
-                />
-              }
-            />
+            {recordedPrevious ? (
+              <FlowQuestion
+                question={t('previous_framework')}
+                help={t('previous_framework_recorded')}
+                answer={
+                  <>
+                    <span className="text-[13px] font-medium text-strong">
+                      {recordedPrevious === 'k3' ? t('previous_k3') : t('previous_k2')}
+                    </span>
+                    <SourceLink href={BOOKKEEPING_SETTINGS}>{t('source_bookkeeping')}</SourceLink>
+                  </>
+                }
+              />
+            ) : (
+              <FlowQuestion
+                question={t('previous_framework')}
+                help={noneContradicted ? t('previous_none_held') : undefined}
+                unanswered={missing('previous_year_framework', previousAnswer)}
+                answer={
+                  <AnswerChoice
+                    value={previousAnswer}
+                    options={[
+                      { value: 'k3', label: t('previous_k3') },
+                      { value: 'k2', label: t('previous_k2') },
+                      ...(previousYear?.held ? [] : [{ value: 'none' as const, label: t('previous_none') }]),
+                    ]}
+                    onChange={(framework) => void saveCompliance({ previous_year_framework: framework })}
+                    label={t('previous_framework')}
+                    disabled={!canWrite}
+                    title={lockTitle}
+                  />
+                }
+              />
+            )}
             <FlowQuestion
               question={t('temporary_differences')}
               help={t('temporary_differences_help')}

@@ -1,6 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { CONNECTED_FILING_PUBLIC_RELEASED, getAnnualReportCapabilities } from '../../capabilities'
+import type { AnnualReportComplianceIssue } from '../../compliance-types'
 import {
   bolagsverketProgress,
+  digitalFilingOffered,
+  digitalFrameworkIssue,
   filingHubProgress,
   fiscalYearLabelOf,
   ink2DeadlineForYear,
@@ -145,5 +149,51 @@ describe('filingHubProgress', () => {
 
   it('leaves out an INK2 the calendar has no deadline for', () => {
     expect(filingHubProgress({ agmRecorded: true, registered: true, ink2Filed: null })).toEqual({ done: 2, total: 2, complete: true })
+  })
+})
+
+describe('digitalFilingOffered', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('offers a K2 aktiebolag the digital filing exactly while the release gate is open, as before', () => {
+    for (const gate of ['', 'true']) {
+      vi.stubEnv('NEXT_PUBLIC_BOLAGSVERKET_FILING_ENABLED', gate)
+      const capabilities = getAnnualReportCapabilities('aktiebolag', 'k2')
+      // The gate it replaces: the release switch on, a K2 report, an iXBRL document made.
+      const before = gate === 'true' && capabilities.ixbrl_preview.enabled
+      expect(digitalFilingOffered(capabilities)).toBe(before)
+      expect(digitalFilingOffered(capabilities)).toBe(gate === 'true')
+    }
+  })
+
+  it('reads the release gate the client reads', () => {
+    expect(getAnnualReportCapabilities('aktiebolag', 'k2').connected_filing.release_gate_open).toBe(CONNECTED_FILING_PUBLIC_RELEASED)
+  })
+
+  it('offers a K3 report nothing until its own flags are on, then what K2 gets', () => {
+    vi.stubEnv('NEXT_PUBLIC_BOLAGSVERKET_FILING_ENABLED', 'true')
+    vi.stubEnv('NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', '')
+    vi.stubEnv('NEXT_PUBLIC_K3_IXBRL_ENABLED', '')
+    expect(digitalFilingOffered(getAnnualReportCapabilities('aktiebolag', 'k3'))).toBe(false)
+    vi.stubEnv('NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', 'true')
+    vi.stubEnv('NEXT_PUBLIC_K3_IXBRL_ENABLED', 'true')
+    expect(digitalFilingOffered(getAnnualReportCapabilities('aktiebolag', 'k3'))).toBe(true)
+    vi.stubEnv('NEXT_PUBLIC_BOLAGSVERKET_FILING_ENABLED', '')
+    expect(digitalFilingOffered(getAnnualReportCapabilities('aktiebolag', 'k3'))).toBe(false)
+  })
+
+  it('offers no form without a Bolagsverket taxonomy, K2 or not', () => {
+    vi.stubEnv('NEXT_PUBLIC_BOLAGSVERKET_FILING_ENABLED', 'true')
+    expect(digitalFilingOffered(getAnnualReportCapabilities('ekonomisk_forening', 'k2'))).toBe(false)
+  })
+})
+
+describe('digitalFrameworkIssue', () => {
+  const issue = (code: string): AnnualReportComplianceIssue => ({ code, severity: 'error', section: 'scope', message: code })
+
+  it('finds why a K3 report is not filed digitally, and nothing in a K2 list', () => {
+    expect(digitalFrameworkIssue([issue('AR-DIGITAL-AUDIT'), issue('AR-DIGITAL-FRAMEWORK')])?.code).toBe('AR-DIGITAL-FRAMEWORK')
+    expect(digitalFrameworkIssue([issue('AR-DIGITAL-AUDIT'), issue('AR-DIGITAL-ENTITY')])).toBeNull()
+    expect(digitalFrameworkIssue([])).toBeNull()
   })
 })

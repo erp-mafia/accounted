@@ -36,6 +36,7 @@ import {
   expiredBlockingRequests,
 } from '@/lib/bokslut/arsredovisning/signing-track'
 import { isAuditorRole } from '@/lib/bokslut/arsredovisning/workflow-schemas'
+import { K3_DRAFT_ONLY_CODE } from '@/lib/bokslut/arsredovisning/workflow-steps'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { useFormat } from '@/lib/hooks/use-format'
 import type { CreatedSigningRequest } from '@/lib/signing/requests'
@@ -371,7 +372,10 @@ export function SignaturesStep() {
   )
   const formValid = !sendsBankId || Object.values(rosterErrors).every((invalid) => !invalid)
   const unsettledSteps = states.filter((state) => isApprovableStepKey(state.key) && !flowStepSettled(state))
-  const readyToSend = contentApproved(states) && rosterBoard.length > 0
+  // A granskningsutkast is never locked (AR-K3-DRAFT-ONLY, completeness.ts): Skicka waits and
+  // says so, instead of recording the roster confirmation for a lock that is refused.
+  const k3DraftOnly = compliance.validation.issues.some((issue) => issue.code === K3_DRAFT_ONLY_CODE)
+  const readyToSend = contentApproved(states) && rosterBoard.length > 0 && !k3DraftOnly
 
   /**
    * Lock a version of what is stored now: the finalize the one-page view's
@@ -447,13 +451,19 @@ export function SignaturesStep() {
     if (!navigated) refreshSigning()
   }
 
-  /** Issues that stop a lock, each with the step that answers it. */
+  /**
+   * Issues that stop a lock, each with what to do and the step that answers
+   * it; one this step holds itself links nowhere, the step is already here.
+   */
   const issueLines = (list: readonly AnnualReportComplianceIssue[]) =>
     list.map((issue, i) => {
       const step = flowStepForIssue(issue)
       return (
-        <AttnLine key={`${issue.code}-${i}`} action={{ label: t(`steps.${step}`), onClick: () => goTo(step) }}>
-          {issue.message}
+        <AttnLine
+          key={`${issue.code}-${i}`}
+          action={step === 'signatures' ? undefined : { label: t(`steps.${step}`), onClick: () => goTo(step) }}
+        >
+          {issue.remediation ? `${issue.message} ${issue.remediation}` : issue.message}
         </AttnLine>
       )
     })
@@ -467,6 +477,8 @@ export function SignaturesStep() {
 
   const onePageSignatures = `${onePageHref(periodId)}#${annualReportStepAnchor('signatures')}`
   const questions = issues.signatures.questions.filter((issue) => !ANSWERED_HERE.has(issue.code))
+  // The granskningsutkast is said at the top of every step (AnnualReportFlow), not here again.
+  const deviations = issues.signatures.deviations.filter((issue) => issue.code !== K3_DRAFT_ONLY_CODE)
   const failureLine =
     sendError != null && refusal.length === 0 ? (
       <AttnLine>{getErrorMessage(sendError, { locale, fallback: t('signatures.send_failed') })}</AttnLine>
@@ -512,7 +524,7 @@ export function SignaturesStep() {
     return (
       <div className="space-y-6">
         <FlowStepHead step="signatures" lead={lead} />
-        <FlowStepIssues issues={issues.signatures.deviations} />
+        <FlowStepIssues issues={deviations} />
         <FlowStepQuestions step="signatures" issues={questions} />
         {readLine}
 
@@ -618,7 +630,9 @@ export function SignaturesStep() {
               {locksOnly ? t('signatures.lock_only') : together ? tSign('sign_now') : t('signatures.send')}
             </Button>
           </div>
-          {canWrite && unsettledSteps.length > 0 ? (
+          {canWrite && k3DraftOnly ? (
+            <div className="text-xs leading-[18px] text-muted-foreground">{t('signatures.k3_draft_only')}</div>
+          ) : canWrite && unsettledSteps.length > 0 ? (
             <div className="text-xs leading-[18px] text-muted-foreground">
               {t('signatures.wait_steps')}{' '}
               {unsettledSteps.map((state, i) => (
@@ -748,7 +762,7 @@ export function SignaturesStep() {
   return (
     <div className="space-y-6">
       <FlowStepHead step="signatures" lead={lead} />
-      <FlowStepIssues issues={issues.signatures.deviations} />
+      <FlowStepIssues issues={deviations} />
       <FlowStepQuestions step="signatures" issues={questions} />
       {readLine}
 

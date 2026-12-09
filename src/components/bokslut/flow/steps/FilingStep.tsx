@@ -3,7 +3,7 @@
 import * as React from 'react'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
-import { DigitalInlamning, INLAMNING_COMING_SOON } from '@/components/bokslut/DigitalInlamning'
+import { DigitalInlamning } from '@/components/bokslut/DigitalInlamning'
 import { ArrowTopRightOnSquareIcon, DocumentArrowDownIcon } from '@/components/icons'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
@@ -17,6 +17,8 @@ import { KAPITAL_PATH } from '@/lib/bolaget/meetings/types'
 import type { MeetingSummary } from '@/lib/bolaget/meetings/view'
 import {
   bolagsverketProgress,
+  digitalFilingOffered,
+  digitalFrameworkIssue,
   filingHubProgress,
   fiscalYearLabelOf,
   ink2DeadlineForYear,
@@ -79,8 +81,9 @@ export function FilingStep() {
   const agmDeadline = deadlineAfterYearEnd(periodEnd, ANNUAL_MEETING_MONTHS)
   const bolagsverketDeadline = deadlineAfterYearEnd(periodEnd, BOLAGSVERKET_FILING_MONTHS)
   const declarationHref = `/reports/ink2-declaration?from_date=${periodEnd}&to_date=${periodEnd}`
-  // Digital filing as the one-page view offers it (a K2 document, the release switch on), for a form Bolagsverket's taxonomy covers.
-  const digitalOffered = !INLAMNING_COMING_SOON && report.accounting_framework === 'k2' && compliance.capabilities.ixbrl_preview.enabled
+  const digitalOffered = digitalFilingOffered(compliance.capabilities)
+  // Why a K3 report is not filed digitally yet: said in the Bolagsverket row.
+  const frameworkNotDigital = digitalFrameworkIssue(compliance.eligibility.digital_issues)
   const signedVersion = lockingVersion && lockingVersion.status !== 'ready_for_signature' ? lockingVersion : null
 
   // ── What the step loads besides the flow's own data ──────────────
@@ -712,6 +715,13 @@ export function FilingStep() {
             sub={t('filing.due', { date: formatDateLong(bolagsverketDeadline) })}
             badge={bvBadge}
           >
+            {frameworkNotDigital ? (
+              <AttnLine tone="info">
+                {frameworkNotDigital.remediation
+                  ? `${frameworkNotDigital.message} ${frameworkNotDigital.remediation}`
+                  : frameworkNotDigital.message}
+              </AttnLine>
+            ) : null}
             {bvBody}
           </HubRow>
           <HubRow

@@ -17,6 +17,7 @@
  * where they are, in completeness.ts and the finalize path.
  */
 import type { AnnualReportComplianceIssue } from '../compliance-types'
+import { K3_EDITOR_CODES } from '../disclosures'
 import type { AnnualReportFlowStepKey } from './steps'
 
 export type FlowIssueKind = 'question' | 'approval' | 'deviation'
@@ -60,8 +61,48 @@ const QUESTION_CODES: ReadonlySet<string> = new Set([
 
 export function flowIssueKind(issue: Pick<AnnualReportComplianceIssue, 'code'>): FlowIssueKind {
   if (Object.hasOwn(APPROVAL_CONFIRMATIONS, issue.code)) return 'approval'
-  if (QUESTION_CODES.has(issue.code) || issue.code.endsWith('-UNKNOWN')) return 'question'
+  // The K3 disclosure matrix's open questions, texts and equity
+  // classifications are answers too, given in the K3 editor (K3_EDITOR_CODES).
+  if (QUESTION_CODES.has(issue.code) || K3_EDITOR_CODES.has(issue.code) || issue.code.endsWith('-UNKNOWN')) {
+    return 'question'
+  }
   return 'deviation'
+}
+
+/**
+ * A year outside what Accounted's K3 document covers (eligibility.ts): a
+ * larger company, the first K3 year after K2, deferred tax on other
+ * temporary differences, a moderföretag with koncernredovisning. No answer
+ * in the nine steps settles it, so it holds Företaget, where it is shown:
+ * the step is not approved, and the person is not led through the rest of
+ * a year Accounted cannot finish. Code names only: a code eligibility.ts
+ * does not raise holds nothing.
+ */
+const OUTSIDE_SUPPORT_CODES: ReadonlySet<string> = new Set([
+  'AR-K3-STORRE-UNSUPPORTED',
+  'AR-K3-FIRST-YEAR-UNSUPPORTED',
+  'AR-K3-TEMPORARY-DIFFERENCES-UNSUPPORTED',
+  'AR-K3-CONSOLIDATION-UNSUPPORTED',
+])
+
+/** Whether an issue says the year is outside what Accounted's K3 document covers. */
+export function isOutsideSupportCode(code: string): boolean {
+  return OUTSIDE_SUPPORT_CODES.has(code)
+}
+
+/** A step's deviations that hold its approval: the year is outside what Accounted supports. */
+export function outsideSupport(issues: Pick<FlowStepIssues, 'deviations'>): AnnualReportComplianceIssue[] {
+  return issues.deviations.filter((issue) => isOutsideSupportCode(issue.code))
+}
+
+/**
+ * The step of the nine that answers a question: Noter (steg 6) for every
+ * K3 question, those the förvaltningsberättelse shows too, since the K3
+ * editor sits there. Null for any other question, answered where it is
+ * shown or on the one-page årsredovisning.
+ */
+export function flowStepAnswering(issue: Pick<AnnualReportComplianceIssue, 'code'>): AnnualReportFlowStepKey | null {
+  return K3_EDITOR_CODES.has(issue.code) ? 'notes' : null
 }
 
 /** Codes whose step is not the one their section names. */

@@ -36,3 +36,11 @@ export function onePageHref(periodId: string, step?: AnnualReportFlowStepKey): s
   const href = `${ANNUAL_REPORT_PAGE_PATH}?period=${encodeURIComponent(periodId)}&${ONE_PAGE_QUERY}`
   return step ? `${href}#${ONE_PAGE_SECTION[step]}` : href
 }
+
+/**
+ * The SIE export, opened on the export view with its dialog (the report
+ * catalog's sie-export route, src/lib/reports/catalog.ts): the file a
+ * redovisningskonsult or revisor prepares the årsredovisning from where
+ * Accounted cannot.
+ */
+export const SIE_EXPORT_HREF = '/import?view=export#sie-export'

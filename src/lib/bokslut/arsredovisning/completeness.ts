@@ -482,7 +482,10 @@ export function validateAnnualReportCompleteness(
         'error',
         'notes',
         'K3-upplysningarna har inte kontrollerats för den här årsredovisningen.',
-        'Skapa om årsredovisningen.',
+        // Every read of the årsredovisning builds the report again and
+        // evaluates the matrix (model.ts, buildCanonicalAnnualReport): a page
+        // load is the way to have it checked, there is no button to rebuild.
+        'Ladda om sidan så kontrolleras upplysningarna igen. Kontakta supporten om felet kvarstår.',
       )
     }
     // The K3 document is released only for the form it is built for (the

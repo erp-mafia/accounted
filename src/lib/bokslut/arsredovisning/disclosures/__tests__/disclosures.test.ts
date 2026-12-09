@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   DISCLOSURE_REQUIREMENTS,
+  K3_EDITOR_CODES,
   collectDisclosureFacts,
   disclosureIssues,
   evaluateDisclosures,
@@ -12,6 +13,7 @@ import {
   type DisclosureContext,
   type DisclosureFacts,
 } from '..'
+import { editableDisclosures } from '../editor-model'
 
 function facts(overrides: Partial<DisclosureFacts> = {}): DisclosureFacts {
   return {
@@ -190,8 +192,12 @@ describe('the K3 disclosure matrix', () => {
     )
     expect(goingConcern.status).toBe('unsupported')
     expect(goingConcern.code).toBe('AR-K3-GOING-CONCERN-UNSUPPORTED')
+  })
+
+  it('asks for the kind of an equity verifikat the ledger cannot classify, not as unsupported (K3 6.3)', () => {
+    const r = requirement('fb.eget_kapital')
     const unclassified = evaluateRequirement(
-      requirement('fb.eget_kapital'),
+      r,
       ctx({
         facts: facts({
           equityUnclassified: [
@@ -200,8 +206,69 @@ describe('the K3 disclosure matrix', () => {
         }),
       }),
     )
-    expect(unclassified.status).toBe('unsupported')
+    expect(unclassified.status).toBe('missing')
     expect(unclassified.code).toBe('AR-K3-EQUITY-UNCLASSIFIED')
+    expect(unclassified.message).toMatch(/Ange för varje verifikat/)
+    const [issue] = disclosureIssues([unclassified])
+    expect(issue.remediation).toBe('Svara under K3-upplysningar och klicka på Spara K3-upplysningar.')
+    // Classified: the specification is met from the books, with nothing printed of its own.
+    const classified = evaluateRequirement(r, ctx())
+    expect(classified.status).toBe('met')
+    expect(classified.content).toBeNull()
+  })
+
+  it('names the K3 editor and its own button only for what the editor answers', () => {
+    const issues = disclosureIssues(
+      evaluateDisclosures(
+        ctx({
+          facts: facts({ fixedAssetsInLedger: true, fairValueReserve: true }),
+          answers: { 'fb.fortlevnad': { choice: 'tillampas_inte' } },
+        }),
+      ),
+    )
+    const remediation = (code: string) => issues.find((issue) => issue.code === code)?.remediation
+    expect(remediation('AR-K3-FB-MAJOR-OWNERS')).toBe('Svara under K3-upplysningar och klicka på Spara K3-upplysningar.')
+    expect(remediation('AR-K3-PRINCIPLES-GRANTS')).toBe('Svara under K3-upplysningar och klicka på Spara K3-upplysningar.')
+    // Fixed in the asset register, as its message says, or not supported: nothing to answer in the editor.
+    expect(issues.find((issue) => issue.code === 'AR-K3-NOTE-FIXED-ASSETS')).toBeDefined()
+    expect(remediation('AR-K3-NOTE-FIXED-ASSETS')).toBeUndefined()
+    expect(remediation('AR-K3-GOING-CONCERN-UNSUPPORTED')).toBeUndefined()
+    expect(remediation('AR-K3-FAIR-VALUE-UNSUPPORTED')).toBeUndefined()
+    expect(issues.some((issue) => issue.remediation?.includes('Spara texten'))).toBe(false)
+  })
+
+  it('takes as editor codes exactly the open requirements the editor asks, and the equity classification', () => {
+    expect([...K3_EDITOR_CODES].every((code) => code.startsWith('AR-K3-'))).toBe(true)
+    expect(K3_EDITOR_CODES.has('AR-K3-EQUITY-UNCLASSIFIED')).toBe(true)
+    for (const code of ['AR-K3-NOTE-FIXED-ASSETS', 'AR-K3-GOING-CONCERN-UNSUPPORTED', 'AR-K3-FAIR-VALUE-UNSUPPORTED', 'AR-K3-FB-MULTI-YEAR']) {
+      expect(K3_EDITOR_CODES.has(code)).toBe(false)
+    }
+    // Every fact that opens a requirement, nothing answered: each requirement
+    // left missing is an editor code exactly when the editor lists it.
+    const evaluations = evaluateDisclosures(
+      ctx({
+        facts: facts({
+          goodwill: 1,
+          capitalizedDevelopment: 1,
+          inventory: 1,
+          contractsInProgress: 1,
+          ownShares: true,
+          fixedAssetsInLedger: true,
+          revaluationReserveChanged: true,
+          equityBelowHalfShareCapital: true,
+          publicCompany: true,
+          equityUnclassified: [
+            { journal_entry_id: 'e1', voucher: 'A12', entry_date: '2026-03-01', description: null, amount: -5000, concepts: ['BalanseratResultat'] },
+          ],
+        }),
+      }),
+    )
+    const listed = new Set(editableDisclosures(evaluations).map((e) => e.code))
+    const missing = evaluations.filter((e) => e.status === 'missing').map((e) => e.code)
+    expect(missing.length).toBeGreaterThan(20)
+    for (const code of missing) {
+      expect(K3_EDITOR_CODES.has(code)).toBe(listed.has(code) || code === 'AR-K3-EQUITY-UNCLASSIFIED')
+    }
   })
 
   it('stops the document on a deviation from allmänna råd (K3 1.4, 1.6), until the answer is changed', () => {

@@ -2075,7 +2075,10 @@ export default function ArsredovisningPage() {
         </div>
       </section>
 
-      {data.accounting_framework === 'k2' && periodId && (
+      {/* Digital filing for a report Accounted makes an iXBRL document of (capabilities.ts): a K3
+          report only once its own iXBRL flag is on. Every K2 report keeps it as before, of a form
+          without a taxonomy too. */}
+      {periodId && (data.accounting_framework === 'k2' || complianceSummary?.capabilities.ixbrl_preview.enabled === true) && (
         <DigitalInlamning periodId={periodId} />
       )}
 

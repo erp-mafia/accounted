@@ -368,9 +368,13 @@ describe('validateAnnualReportCompleteness', () => {
         expect.objectContaining({ code: 'AR-K3-NOTE-EVENTS-AFTER', severity: 'error', section: 'notes' }),
       )
       delete value.report.k3_disclosures
-      expect(validateAnnualReportCompleteness(value).issues.map((issue) => issue.code)).toContain(
-        'AR-K3-DISCLOSURES-NOT-EVALUATED',
+      const notEvaluated = validateAnnualReportCompleteness(value).issues.find(
+        (issue) => issue.code === 'AR-K3-DISCLOSURES-NOT-EVALUATED',
       )
+      expect(notEvaluated).toBeDefined()
+      // A page load evaluates the matrix again; there is no "skapa om" action to point at.
+      expect(notEvaluated?.remediation).toMatch(/^Ladda om sidan/)
+      expect(notEvaluated?.remediation).not.toMatch(/Skapa om/i)
     })
   })
 
