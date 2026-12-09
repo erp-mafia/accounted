@@ -320,6 +320,29 @@ describe('evaluateAnnualReportEligibility', () => {
       expect(framework?.remediation).toBe('Lämna in årsredovisningen till Bolagsverket på papper.')
     })
 
+    it.each(['ekonomisk_forening', 'bostadsrattsforening'] as const)(
+      'tells a switched-on %s, whose K3 document is not built, what it tells every other company',
+      (entityType) => {
+        vi.stubEnv('NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', '')
+        vi.stubEnv('NEXT_PUBLIC_K3_IXBRL_ENABLED', '')
+        vi.stubEnv('K3_ARSREDOVISNING_COMPANY_IDS', 'company-1')
+        const result = evaluateAnnualReportEligibility({
+          entityType,
+          framework: 'k3',
+          periodStart: '2026-01-01',
+          periodEnd: '2026-12-31',
+          profile: { ...completeProfile(), has_other_temporary_differences: false },
+          metrics,
+          k3: { firstYear: 'not_first', deferredTaxBooked: [], temporaryDifferenceHints: [] },
+        })
+        const framework = result.digital_issues.find((item) => item.code === 'AR-DIGITAL-FRAMEWORK')
+        // As capabilities.ts says for the form: neither paper nor iXBRL.
+        expect(framework?.message).toContain('inget iXBRL-dokument skapas för det än')
+        expect(`${framework?.message} ${framework?.remediation}`).not.toMatch(/förhandsgranska|på papper/)
+        expect(result.digital_filing_eligible).toBe(false)
+      },
+    )
+
     it('says to every other company what it says today', () => {
       vi.stubEnv('NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', '')
       vi.stubEnv('NEXT_PUBLIC_K3_IXBRL_ENABLED', '')

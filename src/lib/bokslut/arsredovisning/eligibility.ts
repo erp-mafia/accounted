@@ -6,6 +6,7 @@ import {
   supportsIxbrl,
 } from '@/lib/company/entity-type'
 import { k3IxbrlEnabled, k3IxbrlReleased } from '@/lib/bokslut/ixbrl/k3-release'
+import { k3DocumentCoversForm } from './k3-release'
 import type {
   AnnualReportComplianceIssue,
   AnnualReportEligibilityResult,
@@ -439,11 +440,14 @@ export function evaluateAnnualReportEligibility(
   // company (NEXT_PUBLIC_K3_IXBRL_ENABLED). Until then the copy says what is
   // and is not possible. Without the company's own K3 switch it points at no
   // paper flow: paper for K3 opens with the reviewed K3 document, not before.
-  // With it (k3-release.ts) the K3 report is released and its iXBRL document
-  // built, so the copy points at paper: direct filing still waits for the flags.
+  // With it (k3-release.ts), for a form the K3 document covers, the K3 report
+  // is released and its iXBRL document built, so the copy points at paper:
+  // direct filing still waits for the flags. A form it does not cover (a
+  // förening) gets neither, as capabilities.ts says, so it keeps the copy
+  // every other company gets.
   if (input.framework === 'k3' && !k3IxbrlReleased()) {
     digitalIssues.push(
-      k3IxbrlEnabled(profile.company_id)
+      k3IxbrlEnabled(profile.company_id) && k3DocumentCoversForm(input.entityType)
         ? issue(
             'AR-DIGITAL-FRAMEWORK',
             'Accounted lämnar ännu inte in K3-årsredovisningar digitalt. iXBRL-dokumentet går att förhandsgranska och ladda ned, men direktinlämningen av K3 är inte öppnad.',
