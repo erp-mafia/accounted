@@ -37,8 +37,20 @@ import { annualReportStepAnchor } from './StepSectionHeader'
  * while they load. A completed request whose signed copy never landed is
  * read once by id, which seals it again.
  */
-export function useVersionSigningRequests(versionId: string | null, reloadKey: number): SigningRequestView[] | null {
-  const [state, setState] = useState<{ versionId: string; requests: SigningRequestView[] } | null>(null)
+/**
+ * A version's BankID signing requests as last read. `requests` is null while
+ * they load and after a read that failed; `failed` tells the two apart. A
+ * failed read is unknown, not an empty list: an open request may stand, so
+ * neither signing method is offered until a read succeeds (the reloadKey
+ * reads again).
+ */
+export interface VersionSigningRequestsRead {
+  requests: SigningRequestView[] | null
+  failed: boolean
+}
+
+export function useVersionSigningRequests(versionId: string | null, reloadKey: number): VersionSigningRequestsRead {
+  const [state, setState] = useState<{ versionId: string; requests: SigningRequestView[] | null; failed: boolean } | null>(null)
   useEffect(() => {
     if (!versionId) return
     let cancelled = false
@@ -52,19 +64,18 @@ export function useVersionSigningRequests(versionId: string | null, reloadKey: n
       )
       .then(
         (requests) => {
-          if (!cancelled) setState({ versionId, requests })
+          if (!cancelled) setState({ versionId, requests, failed: false })
         },
         () => {
-          // Unreadable requests read as none: the server still refuses a second track.
-          if (!cancelled) setState({ versionId, requests: [] })
+          if (!cancelled) setState({ versionId, requests: null, failed: true })
         },
       )
     return () => {
       cancelled = true
     }
   }, [versionId, reloadKey])
-  if (!versionId) return []
-  return state?.versionId === versionId ? state.requests : null
+  if (!versionId) return { requests: [], failed: false }
+  return state?.versionId === versionId ? { requests: state.requests, failed: state.failed } : { requests: null, failed: false }
 }
 
 interface SlotAssignment {

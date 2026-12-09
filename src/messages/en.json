@@ -22939,7 +22939,8 @@
     "manual_when": "For an original on paper or another e-signing service, for example when someone on the board has no Swedish BankID. The whole version is then signed that way.",
     "method_paper": "Signed original on paper",
     "method_e_signature": "E-signature in another service (for example Scrive with BankID)",
-    "board_name_rule": "If the board signs with BankID, write each name as in the person's BankID, first and last name: otherwise the signature is not saved."
+    "board_name_rule": "If the board signs with BankID, write each name as in the person's BankID, first and last name: otherwise the signature is not saved.",
+    "requests_load_failed": "The version's BankID requests could not be read. Try again before the board's signing is chosen or recorded."
   },
   "salary_correction_payment": {
     "difference_only": "Correction: only the difference against the earlier run is paid out.",

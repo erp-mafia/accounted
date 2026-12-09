@@ -155,7 +155,7 @@ export function SignaturesStep() {
   const [sendError, setSendError] = React.useState<unknown>(null)
   const [created, setCreated] = React.useState<{ result: CreatedSigningRequest; mineSignerId: string | null } | null>(null)
   const [signingReload, setSigningReload] = React.useState(0)
-  const requests = useVersionSigningRequests(lockingVersion?.id ?? null, signingReload)
+  const { requests, failed: requestsFailed } = useVersionSigningRequests(lockingVersion?.id ?? null, signingReload)
   // How the board signs where BankID is open: the pick (kept across the steps), BankID until one is made.
   const chosen: BoardSigningMethod = signingMethod ?? 'bankid'
   const lead = availability.known && !bankId ? t('signatures.lead_paper') : t('signatures.lead')
@@ -826,6 +826,11 @@ export function SignaturesStep() {
             {tSteps('board_load_failed')}
           </AttnLine>
         ) : null}
+        {requestsFailed ? (
+          <AttnLine action={{ label: tCommon('retry'), onClick: () => setSigningReload((n) => n + 1) }}>
+            {tSign('requests_load_failed')}
+          </AttnLine>
+        ) : null}
         {way === 'paper' && !allSigned ? (
           <PaperSigning
             versionId={lockingVersion.id}
@@ -838,6 +843,7 @@ export function SignaturesStep() {
             }}
             onSavingChange={setPaperSaving}
             rosterStale={slotsFailed}
+            stepBusy={busy !== null}
           />
         ) : visible.length > 0 && !byHand ? (
           <div className="space-y-6">

@@ -89,6 +89,7 @@ export function PaperSigning({
   onRecorded,
   onSavingChange,
   rosterStale = false,
+  stepBusy = false,
 }: {
   versionId: string
   /** The version's board slots (no revisor), signed and pending. */
@@ -104,6 +105,12 @@ export function PaperSigning({
   onSavingChange?: (saving: boolean) => void
   /** The roster's last read failed: what is pending may be stale, so nothing is saved until a read succeeds. */
   rosterStale?: boolean
+  /**
+   * The step runs a change of its own ("Lås ny version", sending, adding a
+   * signer): a save started now would target a version that may be replaced
+   * before it lands, so it waits.
+   */
+  stepBusy?: boolean
 }) {
   const t = useTranslations('annualReportFlow')
   const tSteps = useTranslations('annualReportSteps')
@@ -129,7 +136,7 @@ export function PaperSigning({
 
   const ready = pending.length > 0 && evidence.ready && confirmed && pending.every((slot) => dateOf(slot.id) !== '')
   // An upload in progress replaces the picked copy when it lands: nothing is saved with the old one meanwhile.
-  const held = !canWrite || saving || readFailed || rosterStale || evidence.uploading
+  const held = !canWrite || saving || readFailed || rosterStale || stepBusy || evidence.uploading
 
   const save = async () => {
     if (!ready || held) return
