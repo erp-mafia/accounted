@@ -40,6 +40,12 @@ export interface DrawerAction {
   icon: Icon
   onSelect: () => void
   destructive?: boolean
+  /**
+   * Drawn as a button under the primary one, not as a quiet link: the match
+   * to an open invoice. On a phone the row's ⋯ menu is hidden and this panel
+   * is the only way to it, which a pale link hid.
+   */
+  prominent?: boolean
 }
 
 interface TransactionDrawerProps {
@@ -234,8 +240,20 @@ export function TransactionDrawer({
             <Button onClick={(e) => onPrimary(e.currentTarget)} disabled={processing}>
               {primaryLabel}
             </Button>
+            {actions.some((a) => a.prominent) && (
+              <div className="flex flex-col items-start gap-1.5">
+                {actions
+                  .filter((a) => a.prominent)
+                  .map((a) => (
+                    <Button key={a.key} variant="outline" onClick={a.onSelect} disabled={processing}>
+                      <a.icon className="h-3.5 w-3.5" aria-hidden />
+                      {a.label}
+                    </Button>
+                  ))}
+              </div>
+            )}
             <div className="flex flex-col items-start gap-1 pt-1">
-              {actions.map((a) => (
+              {actions.filter((a) => !a.prominent).map((a) => (
                 <button
                   key={a.key}
                   type="button"

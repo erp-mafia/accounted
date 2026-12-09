@@ -64,6 +64,7 @@ import {
 import { beslutFileIsForCompany, readBeslutFile } from '@/lib/invoices/rot-rut-beslut-file'
 import { loadOpenRotRutPayoutRequests, type OpenRotRutPayoutRequest } from '@/lib/invoices/open-rot-rut-payout-requests'
 import { expectedRotRutPayoutAmount } from '@/lib/invoices/rot-rut-payout-matching'
+import { invoiceNumberOf } from '@/lib/invoices/display'
 import { effectiveOrgNumber } from '@/lib/company/org-number'
 import { useAccounts, useCompanySettings } from '@/lib/reference-data/hooks'
 import { ID_READ_CHUNK, MAX_BANK_ROW_SPLIT, MAX_BATCH_ROT_RUT_PAYOUTS } from '@/lib/reconciliation/limits'
@@ -381,7 +382,7 @@ export default function MatchAllocationDialog({
     (r: CustomerInvoiceRow): AllocationCandidate => ({
       kind: 'customer_invoice',
       id: r.id,
-      label: r.invoice_number ?? r.id.slice(0, 8),
+      label: invoiceNumberOf(r) ?? r.id.slice(0, 8),
       counterpartyName: r.customer?.name ?? t('unknown_customer'),
       remaining: Number(r.remaining_amount ?? r.total ?? 0),
       total: Number(r.total ?? 0),

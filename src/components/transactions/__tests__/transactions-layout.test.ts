@@ -98,4 +98,12 @@ describe('Att bokföra rows on a phone', () => {
     expect(button).toContain("'hidden sm:inline-flex'")
     expect(bankRow).toContain('actions={canWrite ? [...overflowItems, ...dangerItems] : []}')
   })
+
+  it('draws the match to an open invoice as a button in the drawer, where a phone finds it', () => {
+    // A phone has no ⋯ menu, so the drawer is the only way to the match; as
+    // a pale text link among the others it went unseen.
+    const drawer = readFileSync(join(root, 'src/components/transactions/TransactionDrawer.tsx'), 'utf8')
+    expect(bankRow).toMatch(/key: 'invoice',[^\n]*prominent: true/)
+    expect(drawer).toMatch(/\.filter\(\(a\) => a\.prominent\)\s*\.map\(\(a\) => \(\s*<Button key=\{a\.key\} variant="outline"/)
+  })
 })

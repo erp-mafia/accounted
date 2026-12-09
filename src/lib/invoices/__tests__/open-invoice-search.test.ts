@@ -61,15 +61,18 @@ describe('searchOpenInvoices', () => {
     // The old picker filtered the newest 200 rows in the browser: an open
     // invoice from 2024 behind 200 newer ones could never be found.
     enqueue({ data: [row('old-by-number', '2024-03-01')] })
+    enqueue({ data: [] })
     enqueue({ data: [row('new-by-name', '2026-09-30'), row('old-by-number', '2024-03-01')] })
 
     const rows = await searchOpenInvoices<Row>(client, 'company-1', '1011')
 
     expect(findCalls('invoices', 'ilike')).toEqual([
       ['invoice_number', '%1011%'],
+      ['external_invoice_number', '%1011%'],
       ['customer.name', '%1011%'],
     ])
     expect(findCalls('invoices', 'select')).toEqual([
+      ['*, customer:customers(*)'],
       ['*, customer:customers(*)'],
       ['*, customer:customers!inner(*)'],
     ])
@@ -77,11 +80,25 @@ describe('searchOpenInvoices', () => {
     expect(rows.map((r) => r.id)).toEqual(['new-by-name', 'old-by-number'])
   })
 
+  it("finds a received self-billing invoice by the customer's number on it", async () => {
+    // Its invoice_number is null by design (BFL 5 kap 6 §: no number from our
+    // series); the number the customer gave it is external_invoice_number.
+    enqueue({ data: [] })
+    enqueue({ data: [row('self-billed', '2026-12-07')] })
+    enqueue({ data: [] })
+
+    const rows = await searchOpenInvoices<Row>(client, 'company-1', 'SB-2026-118')
+
+    expect(findCalls('invoices', 'ilike')).toContainEqual(['external_invoice_number', '%SB-2026-118%'])
+    expect(rows.map((r) => r.id)).toEqual(['self-billed'])
+  })
+
   it('keeps the merged result at the picker limit', async () => {
     const many = Array.from({ length: PICKER_LIMIT }, (_, i) =>
       row(`n${String(i).padStart(3, '0')}`, '2026-01-01'),
     )
     enqueue({ data: many })
+    enqueue({ data: [] })
     enqueue({ data: [row('extra', '2025-01-01')] })
 
     const rows = await searchOpenInvoices<Row>(client, 'company-1', 'ab')
