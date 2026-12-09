@@ -214,17 +214,23 @@ function supplierInvoiceFacts(data: Data): FactRow[][] {
     ],
   ]
   // The särskild löneskatt pair the approval books on top of the invoice
-  // (preview.slp): without it the rows read as if the tax were missing.
+  // (preview.slp): without it the rows read as if the tax were missing. With
+  // no exchange rate yet its amount is null: the approval sets it in kronor.
   const slp = record(data.slp)
   const slpAmount = finite(slp.amount)
-  if (slpAmount !== null && text(slp.debit_account) && text(slp.credit_account)) {
-    groups.push([
-      row('slp', field('slp'), {
-        kind: 'message',
-        key: 'preview_slp_value',
-        values: { amount: formatCurrency(slpAmount, 'SEK'), debit: str(slp.debit_account), credit: str(slp.credit_account) },
-      }),
-    ])
+  if (text(slp.debit_account) && text(slp.credit_account)) {
+    const accounts = { debit: str(slp.debit_account), credit: str(slp.credit_account) }
+    if (slpAmount !== null) {
+      groups.push([
+        row('slp', field('slp'), {
+          kind: 'message',
+          key: 'preview_slp_value',
+          values: { amount: formatCurrency(slpAmount, 'SEK'), ...accounts },
+        }),
+      ])
+    } else if (slp.amount === null) {
+      groups.push([row('slp', field('slp'), { kind: 'message', key: 'preview_slp_value_at_approval', values: accounts })])
+    }
   }
   return groups
 }

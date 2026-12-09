@@ -11,6 +11,10 @@ import type { CreateJournalEntryLineInput } from '@/types'
 /** Särskild löneskatt på pensionskostnader. 24.26 % per SLF 1991:687. */
 export const SLP_RATE = 0.2426
 
+/** The pair's accounts: 7533 Särskild löneskatt för pensionskostnader, 2514 Beräknad särskild löneskatt. */
+export const SLP_DEBIT_ACCOUNT = '7533'
+export const SLP_CREDIT_ACCOUNT = '2514'
+
 /**
  * Accounts whose costs carry SLP when flagged on a supplier invoice line:
  * BAS 7410-7419 (pensionsförsäkringspremier m.m.). The same range the
@@ -39,13 +43,13 @@ export function generateSlpLines(baseSek: number): CreateJournalEntryLineInput[]
   const desc = 'Särskild löneskatt på pensionskostnader (24,26 %)'
   return [
     {
-      account_number: '7533',
+      account_number: SLP_DEBIT_ACCOUNT,
       debit_amount: amount,
       credit_amount: 0,
       line_description: desc,
     },
     {
-      account_number: '2514',
+      account_number: SLP_CREDIT_ACCOUNT,
       debit_amount: 0,
       credit_amount: amount,
       line_description: desc,

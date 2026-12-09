@@ -994,6 +994,87 @@ describe('gnubok_create_supplier_invoice_from_inbox: execute', () => {
     expect(result.preview).not.toHaveProperty('slp')
   })
 
+  // One pension line on 7410 flagged apply_slp, staged as a dry run.
+  async function slpPreview(opts: {
+    line: Record<string, unknown>
+    currency?: string
+    companySettings?: Record<string, unknown>
+  }) {
+    const currency = opts.currency ?? 'SEK'
+    const supabase = makeMock({
+      inbox: {
+        id: 'inbox-slp-5',
+        status: 'received',
+        extracted_data: {
+          ...baseExtracted,
+          invoice: { ...baseExtracted.invoice, currency },
+          totals: { subtotal: opts.line.line_total, vat: 0, total: opts.line.line_total },
+          lineItems: [{ description: 'Avtalspension', quantity: 1, vat_rate: 0, vat_amount: 0, ...opts.line }],
+        },
+        matched_supplier_id: 'supplier-1',
+        created_supplier_invoice_id: null,
+        document_id: 'doc-slp-5',
+      },
+      ...(opts.companySettings ? { companySettings: opts.companySettings } : {}),
+    })
+    const tool = tools.find((t) => t.name === 'gnubok_create_supplier_invoice_from_inbox')!
+    return ((await tool.execute(
+      {
+        inbox_item_id: 'inbox-slp-5',
+        dry_run: true,
+        vat_treatment_override: 'exempt',
+        line_overrides: [{ line_number: 1, account_number: '7410', apply_slp: true }],
+      },
+      'company-1', 'user-1', supabase,
+    )) as { preview: Record<string, unknown> }).preview
+  }
+
+  it('takes the särskild löneskatt base over the lines rounded to öre, as the approval stores them', async () => {
+    // The approval stores the line as 100.02 (convertLineTotal) and books
+    // 100.02 x 24.26 % = 24.264852, so 24.26. The unrounded 100.024 gives 24.27.
+    const preview = await slpPreview({ line: { unit_price: 100.024, line_total: 100.024 } })
+    expect(preview.slp).toMatchObject({ base: 100.02, amount: 24.26 })
+  })
+
+  it('states the särskild löneskatt of a foreign-currency invoice in kronor, at the invoice rate', async () => {
+    mockResolveRate.mockResolvedValueOnce({
+      ok: true,
+      rate: { currency: 'USD', rate: 11.5, exchangeRate: 11.5, exchangeRateDate: '2026-03-15', source: 'fetched' },
+    })
+    // 1000 USD at 11.5 is a 11 500 kr base: 11 500 x 24.26 % = 2 789.90 kr.
+    const preview = await slpPreview({ line: { unit_price: 1000, line_total: 1000 }, currency: 'USD' })
+    expect(preview.slp).toMatchObject({
+      base: 11500,
+      amount: 2789.9,
+      amount_currency: 'SEK',
+      booked_on_accounts: ['7533', '2514'],
+    })
+  })
+
+  it('names no särskild löneskatt on approval under kontantmetoden: the pair is booked with the payment', async () => {
+    const preview = await slpPreview({
+      line: { unit_price: 1000, line_total: 1000 },
+      companySettings: { accounting_method: 'cash' },
+    })
+    expect(preview.will_post_journal_entry).toBe(false)
+    expect(preview).not.toHaveProperty('slp')
+  })
+
+  it('names the särskild löneskatt pair without an amount when no exchange rate was found, since the approval fetches it again', async () => {
+    mockResolveRate.mockResolvedValueOnce({ ok: false, currency: 'USD', invoiceDate: '2026-03-15' })
+    const preview = await slpPreview({ line: { unit_price: 1000, line_total: 1000 }, currency: 'USD' })
+    expect(preview.exchange_rate_source).toBe('lookup_failed')
+    expect(preview.exchange_rate_hint).toMatch(/Approval fetches the rate again and refuses if there is still none/)
+    expect(preview.slp).toMatchObject({
+      base: null,
+      rate: 0.2426,
+      amount: null,
+      debit_account: '7533',
+      credit_account: '2514',
+    })
+    expect((preview.slp as { note: string }).note).toMatch(/at the USD\/SEK rate the approval fetches/)
+  })
+
   it('invoice_date_override rescues an inbox item with no extracted invoiceDate', async () => {
     const extractedNoDate = {
       ...baseExtracted,

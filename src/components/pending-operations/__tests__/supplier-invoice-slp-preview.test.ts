@@ -36,7 +36,15 @@ const STAGED = {
   total: 21143.22,
   items_preview: [{ account_number: '7410', description: 'Avtalspension', line_total: 21143.22, apply_slp: true }],
 }
-const SLP = { base: 21143.22, rate: 0.2426, amount: 5129.35, debit_account: '7533', credit_account: '2514' }
+const SLP = {
+  base: 21143.22,
+  rate: 0.2426,
+  amount: 5129.35,
+  amount_currency: 'SEK',
+  debit_account: '7533',
+  credit_account: '2514',
+  booked_on_accounts: ['7533', '2514'],
+}
 
 const text = (previewData: Record<string, unknown>, template: boolean) =>
   renderToStaticMarkup(
@@ -56,9 +64,25 @@ describe('the särskild löneskatt a supplier invoice from the inbox books', () 
     expect(en).toContain('booked 7533 Dr / 2514 Cr on top of the invoice total')
   })
 
-  it('is stated in the agent chat card', () => {
+  it('is stated in the agent chat card, in kronor whatever the invoice currency', () => {
     state.locale = 'sv'
-    expect(text({ ...STAGED, slp: SLP }, false)).toContain('Särskild löneskatt')
+    const card = text({ ...STAGED, currency: 'USD', slp: SLP }, false)
+    expect(card).toContain('Särskild löneskatt')
+    expect(card).toMatch(/5\s129,35\s*kr/)
+    expect(card).toMatch(/Bokas på konto\s*7533, 2514/)
+  })
+
+  it('is stated in the agent chat card by its accounts when no exchange rate was found yet', () => {
+    state.locale = 'sv'
+    const card = text({ ...STAGED, currency: 'USD', slp: { ...SLP, base: null, amount: null } }, false)
+    expect(card).toContain('Särskild löneskatt')
+    expect(card).toMatch(/Bokas på konto\s*7533, 2514/)
+  })
+
+  it('says the amount is set in kronor at approval when no exchange rate was found yet', () => {
+    state.locale = 'sv'
+    const sv = text({ ...STAGED, currency: 'USD', slp: { ...SLP, base: null, amount: null } }, true)
+    expect(sv).toContain('Räknas i kronor när förslaget godkänns, bokas 7533 D / 2514 K utöver fakturabeloppet')
   })
 
   it('is not mentioned when no line carries it', () => {
