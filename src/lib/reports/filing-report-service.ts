@@ -139,10 +139,11 @@ function declarationFailure(ctx: OperationContext, err: unknown, report: string)
  * format=sru download: INFO.SRU and BLANKETTER.SRU, ISO 8859-1 (UTF-8
  * mojibakes å/ä/ö and is rejected at upload).
  */
-export async function buildSruZip(submission: { infoSru: string; blanketterSru: string }): Promise<Uint8Array> {
+export async function buildSruZip(submission: { infoSru: string | null; blanketterSru: string }): Promise<Uint8Array> {
   const { default: JSZip } = await import('jszip')
   const zip = new JSZip()
-  zip.file('INFO.SRU', encodeISO88591(submission.infoSru))
+  // Null only for the NE without an address (its import reads BLANKETTER.SRU alone).
+  if (submission.infoSru !== null) zip.file('INFO.SRU', encodeISO88591(submission.infoSru))
   zip.file('BLANKETTER.SRU', encodeISO88591(submission.blanketterSru))
   return new Uint8Array(await zip.generateAsync({ type: 'arraybuffer' }))
 }

@@ -42,6 +42,7 @@ import { bolagsskattOn } from './corporate-tax'
 
 import { isEntityType, usesInk2 } from '@/lib/company/entity-type'
 import { companyIdentityFrom } from '@/lib/company/org-number'
+import { sruSubmitterAddressProblem } from '@/lib/reports/sru/submitter-address'
 import { ink2FieldTableWarning, resolveInk2FieldTable } from './field-table'
 import { outsideFileWarnings } from './outside-file'
 // Re-exported so existing importers (ne-engine, tests) keep their paths.
@@ -693,6 +694,13 @@ export async function generateINK2Declaration(
       warnings.push(resultWarning)
       sruBlockers.push(resultWarning)
     }
+  }
+
+  // INFO.SRU names the submitter's postnummer and postort (both mandatory).
+  const addressProblem = sruSubmitterAddressProblem({ postalCode: settings?.postal_code, city: settings?.city })
+  if (addressProblem) {
+    warnings.unshift(addressProblem)
+    sruBlockers.push(addressProblem)
   }
 
   // The edition of Skatteverket's field table the file follows.

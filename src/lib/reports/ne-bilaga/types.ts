@@ -161,7 +161,8 @@ export interface NEDeclaration {
 
 // A complete SRU submission: two files (INFO.SRU + BLANKETTER.SRU), ISO 8859-1 encoded by the route.
 export interface SRUSubmission {
-  infoSru: string
+  /** Null without a fileable postnummer and postort: the e-tjänst import reads BLANKETTER.SRU alone. */
+  infoSru: string | null
   blanketterSru: string
   generatedAt: string
 }

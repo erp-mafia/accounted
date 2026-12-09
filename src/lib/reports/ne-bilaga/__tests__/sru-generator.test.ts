@@ -244,6 +244,7 @@ describe('NE-bilaga SRU generator', () => {
   describe('ISO 8859-1 encoding', () => {
     it('encodes å/ä/ö as Latin-1 bytes, not UTF-8 and not "?"', () => {
       const { infoSru } = generateNESRUSubmission(makeDeclaration())
+      if (infoSru === null) throw new Error('the fixture has an address, so INFO.SRU is built')
       const bytes = encodeISO88591(infoSru)
       // Östgöta → Ö=0xD6, ä not here; check å(0xE5) ä(0xE4) ö(0xF6) present for "Östgöta"
       expect(Array.from(bytes)).toContain(0xd6) // Ö

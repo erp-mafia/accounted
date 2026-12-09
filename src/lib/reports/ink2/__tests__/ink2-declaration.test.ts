@@ -109,6 +109,7 @@ function makeSupabase(options?: {
   periodStart?: string
   periodEnd?: string
   accountSruCodes?: Record<string, string | null>
+  address?: { postal_code: string | null; city: string | null }
 }): SupabaseStub {
   const closingEntryId =
     options?.closingEntryId === undefined ? CLOSING_ENTRY_ID : options.closingEntryId
@@ -149,6 +150,7 @@ function makeSupabase(options?: {
                   postal_code: '11122',
                   city: 'Stockholm',
                   email: 'test@example.com',
+                  ...options?.address,
                 },
                 error: null,
               }),
@@ -1463,6 +1465,18 @@ describe('generateINK2Declaration: the SRU file is refused when the form does no
     expect(() => generateSRUSubmission(result)).toThrow(Ink2SruBlockedError)
   })
 
+  it('refuses a company without postnummer and postort instead of writing placeholders in INFO.SRU', async () => {
+    const result = await generateINK2Declaration(
+      anySupabase(makeSupabase({ address: { postal_code: null, city: null } })),
+      COMPANY_ID,
+      PERIOD_ID,
+    )
+
+    expect(result.sruBlockers).toEqual([expect.stringContaining('Företagsuppgifterna saknar postnummer och postort.')])
+    expect(result.warnings[0]).toBe(result.sruBlockers[0])
+    expect(() => generateSRUSubmission(result)).toThrow(Ink2SruBlockedError)
+  })
+
   it('refuses a net credit on 8811 instead of filing a negative 3.22 (7525, Numeriskt_B)', async () => {
     // An återföring booked on 8811 (avsättning) instead of 8819: 8811 nets
     // to a 40 000 credit. The books still tie; only the field cannot be filed.
@@ -1487,6 +1501,16 @@ describe('generateINK2Declaration: the SRU file is refused when the form does no
     expect(result.sruBlockers[0]).toContain('konto 8819')
     expect(result.warnings[0]).toBe(result.sruBlockers[0])
     expect(() => generateSRUSubmission(result)).toThrow(Ink2SruBlockedError)
+  })
+
+  it('refuses a postnummer that is not five digits', async () => {
+    const result = await generateINK2Declaration(
+      anySupabase(makeSupabase({ address: { postal_code: '1112', city: 'Stockholm' } })),
+      COMPANY_ID,
+      PERIOD_ID,
+    )
+
+    expect(result.sruBlockers).toEqual([expect.stringContaining('Postnumret 1112 i företagsuppgifterna är inte fem siffror.')])
   })
 
   it('files the books that tie', async () => {

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { isAccountNumber } from '@/lib/invariants/account-number'
 import { isSaneDateString } from '@/lib/invariants/iso-date'
+import { isSwedishPostalCode } from '@/lib/invariants/postal-code'
 import { formatBankgiroNumber, formatPlusgiroNumber } from '@/lib/bankgiro/luhn'
 
 /**
@@ -43,8 +44,6 @@ export type ActivationErrorKey =
 // ---------------------------------------------------------------------------
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-/** Swedish postal code: five digits, optionally "123 45". */
-const POSTAL_CODE_RE = /^\d{3} ?\d{2}$/
 /** SE + ten-digit org number + "01". */
 const VAT_NUMBER_RE = /^SE\d{12}$/
 const TWO_DECIMALS_RE = /^\d+(\.\d{1,2})?$/
@@ -53,9 +52,8 @@ export function isEmail(value: string): boolean {
   return value.length <= 254 && EMAIL_RE.test(value)
 }
 
-export function isSwedishPostalCode(value: string): boolean {
-  return POSTAL_CODE_RE.test(value.trim())
-}
+// The postnummer rule lives with the other shared formats.
+export { isSwedishPostalCode }
 
 export function normalizeVatNumber(value: string): string {
   return value.replace(/[\s-]/g, '').toUpperCase()

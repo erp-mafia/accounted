@@ -9,7 +9,6 @@ import { Table, TableBody, TableHead, TableHeader, TableRow } from '@/components
 import {
   ArrowDownTrayIcon,
   ExclamationCircleIcon,
-  ExclamationTriangleIcon,
 } from '@/components/icons'
 import {
   DeclarationRutaRow,
@@ -25,6 +24,7 @@ import {
 } from '@/lib/reports/ne-bilaga/types'
 import { downloadFile, RENDERED_DOWNLOAD_TIMEOUT_MS } from '@/lib/browser/download-file'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
+import { DeclarationWarnings } from '@/components/reports/DeclarationWarnings'
 
 export function NEDeclarationView({ periodId }: { periodId: string }) {
   const errorLocale = useLocale() as ErrorLocale
@@ -155,20 +155,7 @@ export function NEDeclarationView({ periodId }: { periodId: string }) {
       )}
 
       {/* Warnings */}
-      {data.warnings.length > 0 && (
-        <div className="flex items-start gap-2 px-1">
-          <ExclamationTriangleIcon className="mt-0.5 h-4 w-4 shrink-0 text-attn" aria-hidden="true" />
-          <div className="space-y-1">
-            <p className="text-xs font-medium leading-5 text-attn">
-              {data.warnings.length}{' '}
-              {data.warnings.length === 1 ? 'varning' : 'varningar'}
-            </p>
-            {data.warnings.map((warning, i) => (
-              <p key={i} className="text-xs leading-5 text-muted-foreground">{warning}</p>
-            ))}
-          </div>
-        </div>
-      )}
+      <DeclarationWarnings warnings={data.warnings} companyInfo={data.companyInfo} />
 
       {/* Revenue section */}
       <section>
