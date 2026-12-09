@@ -38,6 +38,9 @@ export type FlowTax =
  * its shell (AnnualReportFlow): the loaded document, where each step stands,
  * and the shared actions (approve, move, preview, read again).
  */
+/** Which way the board signs a version: BankID in the app, or a paper original. */
+export type BoardSigningMethod = 'bankid' | 'paper'
+
 export interface AnnualReportFlowContextValue {
   periodId: string
   report: ArsredovisningData
@@ -84,6 +87,9 @@ export interface AnnualReportFlowContextValue {
    */
   readFailed: boolean
   openPreview: () => void
+  /** How the board signs, as picked in Underskrifter; null until picked. Kept while moving between steps. */
+  signingMethod: BoardSigningMethod | null
+  setSigningMethod: (method: BoardSigningMethod) => void
 }
 
 export const AnnualReportFlowContext = createContext<AnnualReportFlowContextValue | null>(null)
