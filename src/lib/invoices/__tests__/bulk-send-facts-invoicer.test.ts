@@ -52,8 +52,7 @@ describe('loadBulkSendCompanyFacts: the email plan and the free emails', () => {
     session.enqueue({ data: { invoice_send_order: null } })
     const service = createQueuedMockSupabase()
     service.enqueue({ data: [] }) // no email_send grant
-    // The four logs the free emails are counted from: 24 sent this month.
-    for (const count of [20, 2, 2, 0]) service.enqueue({ data: null, count })
+    service.enqueue({ data: { sent: 24 } }) // company_free_email_months: 24 of 25 sent this month
 
     const company = await loadBulkSendCompanyFacts({
       supabase: session.supabase as unknown as SupabaseClient,
@@ -71,7 +70,7 @@ describe('loadBulkSendCompanyFacts: the email plan and the free emails', () => {
     session.enqueue({ data: { invoice_send_order: null } })
     const service = createQueuedMockSupabase()
     service.enqueue({ data: [] })
-    for (const count of [20, 2, 2, 1]) service.enqueue({ data: null, count })
+    service.enqueue({ data: { sent: 25 } })
 
     const company = await loadBulkSendCompanyFacts({
       supabase: session.supabase as unknown as SupabaseClient,

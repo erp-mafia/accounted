@@ -103,18 +103,6 @@ function applySource<Row>(query: UsageQuery<Row>, source: UsageSource, period: s
 }
 
 /**
- * One company's rows of a source without `keep` in a month, as a kind's
- * source is counted: for a count outside the priced kinds (the free plan's
- * emails, free-email.ts). Throws on a failed read.
- */
-export async function countSourceRows(supabase: SupabaseClient, companyId: string, source: Omit<UsageSource, 'keep'>, period: string): Promise<number> {
-  const query = supabase.from(source.table).select('id', { count: 'exact', head: true }) as unknown as UsageQuery<never>
-  const { count, error } = await applySource(query.eq('company_id', companyId), source, period)
-  if (error) throw new Error(`usage count (${source.table}) failed: ${error.message}`)
-  return count ?? 0
-}
-
-/**
  * One company's units of a kind in a month (live bank accounts and the
  * Peppol add-on: now), or
  * with `before` every unit before the month began: what earlier months used

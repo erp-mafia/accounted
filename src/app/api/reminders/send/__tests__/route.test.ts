@@ -20,7 +20,7 @@ vi.mock('@/lib/invoices/reminders-enabled', () => ({
 }))
 vi.mock('@/lib/sandbox/guard', () => ({ guardSandbox: vi.fn(async () => null) }))
 const freeEmailLimitRefusal = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null))
-vi.mock('@/lib/usage/free-email', () => ({ freeEmailLimitRefusal }))
+vi.mock('@/lib/usage/free-email', async () => ({ ...(await import('@/tests/free-email-fake')), freeEmailLimitRefusal }))
 const emailConfigured = vi.hoisted(() => ({ value: true }))
 vi.mock('@/lib/email/service', () => ({ getEmailService: async () => ({ isConfigured: () => emailConfigured.value, sendEmail: vi.fn() }) }))
 vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => ({}) }))

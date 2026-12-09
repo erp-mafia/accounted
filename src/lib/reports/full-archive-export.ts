@@ -1609,6 +1609,7 @@ export const ARCHIVE_COVERED_ELSEWHERE_TABLES: Record<string, string> = {
  */
 export const ARCHIVE_EXCLUDED_TABLES: Record<string, string> = {
   company_features: 'which product features operators switched on for the company; configuration of the installation, no accounting content',
+  company_free_email_months: 'how many emails a company without email_send sent each month (a counter for the free plan); the emails themselves are in the delivery logs',
   company_formations: 'the founder\'s draft before the company existed (answers, payment state); the company it set up exports its aktiebok, roles, verifikat and the founding documents themselves',
   ledger_account_days: 'sums of the journal per account and day, derived by triggers and rebuilt from it; the journal itself is exported',
   vat_eu_trade_fiscal_years: 'which räkenskapsår the nightly pass saw EU trade in, derived from the journal exported here; it only dates the helårsmoms deadline',
@@ -1626,7 +1627,6 @@ export const ARCHIVE_EXCLUDED_TABLES: Record<string, string> = {
   bokio_supplier_completion_entries: 'retry receipts; completed invoices, source identities and processing history are exported separately',
   invoice_completion_work: 'provider scan cursors and scheduling leases; no accounting content',
   invoice_completion_entries: 're-fetchable matching evidence and retry receipts; completed invoices and processing history are exported separately',
-  invoice_payment_confirmation_sends: 'delivery log of payment confirmation emails (who, which invoice, when); a confirmation is no verifikat, and the invoice and its payments are exported',
   sie_period_read_leases: 'short-lived coordination leases; no accounting content',
   fortnox_terms_backfill_progress: 'one-off backfill cursor and the ids of customer and supplier cards it changed; the cards themselves are exported',
   register_repair_progress: 'one-off repair cursor and what it changed on customer and supplier cards; the cards themselves are exported',

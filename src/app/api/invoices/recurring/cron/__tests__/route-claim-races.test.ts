@@ -25,7 +25,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // Every plan emails; the month's free emails have their own tests (lib/usage).
 const freeEmailLimitRefusal = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null))
-vi.mock('@/lib/usage/free-email', () => ({ freeEmailLimitRefusal }))
+vi.mock('@/lib/usage/free-email', async () => ({ ...(await import('@/tests/free-email-fake')), freeEmailLimitRefusal }))
 import { createMockRequest, createTableMockSupabase, makeCompanySettings, makeCustomer } from '@/tests/helpers'
 import { eventBus } from '@/lib/events'
 

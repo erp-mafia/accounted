@@ -201,7 +201,6 @@ const RETAINED = new Set([
   'articles.user_id',
   'customers.user_id',
   'invoice_deliveries.user_id',
-  'invoice_payment_confirmation_sends.user_id', // Who sent a payment confirmation (ON DELETE SET NULL).
   'invoice_inbox_items.user_id',
   'invoice_payments.user_id',
   'invoice_reminders.user_id',

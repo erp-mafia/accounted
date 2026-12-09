@@ -139,7 +139,7 @@ vi.mock('@/lib/sandbox/guard', () => ({
 
 // Every plan emails; the month's free emails are their own tests (lib/usage).
 const freeEmailLimitRefusal = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null))
-vi.mock('@/lib/usage/free-email', () => ({ freeEmailLimitRefusal }))
+vi.mock('@/lib/usage/free-email', async () => ({ ...(await import('@/tests/free-email-fake')), freeEmailLimitRefusal }))
 import { InvoicePDF } from '@/lib/invoices/pdf-template'
 
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'

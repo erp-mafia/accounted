@@ -37,7 +37,7 @@ import { buildPayslipLinkEmail } from '@/lib/salary/payslips/email-template'
 import { getCompanyDisplayName } from '@/lib/company/context'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
 import { createServiceClient } from '@/lib/supabase/server'
-import { freeEmailLimitRefusal } from '@/lib/usage/free-email'
+import { claimFreeEmails, freeEmailLimitRefusal, releaseFreeEmails } from '@/lib/usage/free-email'
 import { usageGateRefusal } from '@/lib/usage/gate'
 import { billedUsageKinds } from '@/lib/usage/kinds'
 import {
@@ -307,6 +307,30 @@ export async function sendPayslips(
       continue
     }
 
+    // The email's place in the month's free emails, claimed before the link
+    // rotates (lib/usage/free-email.ts), so sends at the same moment never
+    // pass the limit together; a company with email_send claims nothing.
+    // Without a place the employee keeps the link they have, and the send is
+    // recorded as failed.
+    const claimed = await claimFreeEmails(companyId)
+    if (!claimed.ok) {
+      const msg = claimed.messageSv ?? claimed.code
+      result.failed++
+      result.errors.push(`${emp.first_name} ${emp.last_name}: ${msg}`)
+      await supabase.from('salary_payslip_deliveries').insert({
+        company_id: companyId,
+        salary_run_id: salaryRunId,
+        employee_id: sre.employee_id,
+        user_id: userId,
+        email_address: emp.email,
+        status: 'failed',
+        provider: 'resend',
+        error_message: msg.slice(0, 500),
+      })
+      record(sre, 'failed', msg)
+      continue
+    }
+
     try {
       const { token } = await rotateLinkForEmployee(supabase, {
         companyId,
@@ -335,6 +359,7 @@ export async function sendPayslips(
       })
 
       if (!sendResult.success) {
+        if (sendResult.outcomeUnknown === false) await releaseFreeEmails(claimed.claim)
         const msg = sendResult.error || 'E-postleverantör returnerade ett fel'
         result.failed++
         result.errors.push(`${emp.first_name} ${emp.last_name}: ${msg}`)

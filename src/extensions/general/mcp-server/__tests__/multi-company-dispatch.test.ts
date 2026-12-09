@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 // gnubok_send_invoice asks the month's free emails; the refusal proves which company it asked for.
-vi.mock('@/lib/usage/free-email', () => ({ freeEmailLimitRefusal: mocks.freeEmailLimitRefusal }))
+vi.mock('@/lib/usage/free-email', async () => ({ ...(await import('@/tests/free-email-fake')), freeEmailLimitRefusal: mocks.freeEmailLimitRefusal }))
 
 vi.mock('@/lib/supabase/server', () => ({
   createClient: vi.fn(),

@@ -25,7 +25,7 @@ import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { guardSandbox } from '@/lib/sandbox/guard'
 import type { CompanySettings, Customer, Invoice, InvoiceItem } from '@/types'
 import { freeEmailLimitResponse } from '@/lib/usage/free-email-response'
-import { createServiceClient } from '@/lib/supabase/server'
+import { claimFreeEmails, releaseFreeEmails } from '@/lib/usage/free-email'
 
 /**
  * POST /api/invoices/[id]/send-payment-confirmation (#1693)
@@ -162,6 +162,13 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     }
     const filename = paymentConfirmationPdfFilename(invoice.invoice_number)
 
+    // The email's place in the month's free emails, claimed just before the
+    // provider so sends at the same moment never pass the limit together
+    // (lib/usage/free-email.ts); a company with email_send claims nothing.
+    const claimed = await claimFreeEmails(companyId)
+    if (!claimed.ok) {
+      return errorResponseFromCode(claimed.code, opLog, { requestId, details: claimed.details, messageSv: claimed.messageSv })
+    }
     const result = await emailService.sendEmail({
       to: recipients.to,
       cc: recipients.cc,
@@ -182,6 +189,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     })
 
     if (!result.success) {
+      if (result.outcomeUnknown === false) await releaseFreeEmails(claimed.claim)
       opLog.error(
         'email provider failed to send payment confirmation',
         new Error(result.error || 'Unknown'),
@@ -194,16 +202,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
 
     // The delivery history has no kind column for confirmations, and writing
     // one there as an email delivery would make it the "sent invoice" to the
-    // archive logic. Recorded in its own log instead, which the free plan's
-    // monthly emails count (lib/usage/free-email.ts). The email is out: a
-    // failed write is logged, never answered as a failed send.
-    const { error: recordError } = await createServiceClient().from('invoice_payment_confirmation_sends').insert({
-      company_id: companyId,
-      invoice_id: invoice.id,
-      user_id: user.id,
-      provider_message_id: result.messageId ?? null,
-    })
-    if (recordError) opLog.error('payment confirmation send not recorded', new Error(recordError.message))
+    // archive logic. Logged instead; a typed history entry is a follow-up.
     opLog.info('payment confirmation sent', {
       userId: user.id,
       invoiceNumber: invoice.invoice_number,

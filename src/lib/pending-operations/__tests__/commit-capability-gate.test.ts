@@ -18,7 +18,7 @@ vi.mock('@/lib/entitlements/has-capability', async (importOriginal) => {
 })
 // Email is on every plan: the gate asks the month's free emails instead of email_send.
 const freeEmailLimitRefusal = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null))
-vi.mock('@/lib/usage/free-email', () => ({ freeEmailLimitRefusal }))
+vi.mock('@/lib/usage/free-email', async () => ({ ...(await import('@/tests/free-email-fake')), freeEmailLimitRefusal }))
 vi.mock('@/lib/supabase/server', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/supabase/server')>()),
   createServiceClient: () => ({}),

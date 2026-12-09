@@ -25,7 +25,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 // Every plan emails; the month's free emails have their own tests (lib/usage).
 const freeEmailLimitRefusal = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null))
-vi.mock('@/lib/usage/free-email', () => ({ freeEmailLimitRefusal }))
+vi.mock('@/lib/usage/free-email', async () => ({ ...(await import('@/tests/free-email-fake')), freeEmailLimitRefusal }))
 
 // The signed bank payment read: mocked so it takes no slot in the Supabase
 // mock; pinned by lib/payments/orders/__tests__/signed-payment.test.ts.

@@ -14423,6 +14423,15 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
     },
     thrown_message_sv: true,
   },
+  // The free plan's emails could not be counted at the moment of sending (lib/usage/free-email.ts claimFreeEmails).
+  EMAIL_FREE_CLAIM_FAILED: {
+    httpStatus: 503,
+    message_sv: 'Mejlet kunde inte skickas just nu. Försök igen om en stund.',
+    message_en: 'The email could not be sent right now. Try again in a moment.',
+    remediation: {
+      description: 'The month\'s free emails could not be counted, so nothing was sent. Retry the same call in a minute; if it keeps failing, tell the person.',
+    },
+  },
   // Begär fler (lib/usage/requests.ts).
   USAGE_REQUEST_OPEN: {
     httpStatus: 409,

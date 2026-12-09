@@ -85,7 +85,7 @@ const mockHasCapability = vi.mocked(hasCapability)
 
 // gnubok_send_invoice is open on every plan: the gate asks the month's free emails, not email_send.
 const freeEmailLimitRefusal = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null))
-vi.mock('@/lib/usage/free-email', () => ({ freeEmailLimitRefusal }))
+vi.mock('@/lib/usage/free-email', async () => ({ ...(await import('@/tests/free-email-fake')), freeEmailLimitRefusal }))
 const FREE_EMAILS_SENT = {
   ok: false,
   code: 'EMAIL_FREE_LIMIT_REACHED',

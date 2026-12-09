@@ -5,40 +5,38 @@
  * self-host) sends without a limit; one without it sends
  * FREE_EMAILS_PER_MONTH a month, Stockholm time, all kinds together.
  *
- * Counted from the log each send already keeps, never from a second ledger;
- * one delivery counts once, whatever copies it carries:
+ * Two steps, at two places:
  *
- *   invoice_deliveries                   channel email, sent, by sent_at
- *   invoice_reminders                    sent, by sent_at
- *   salary_payslip_deliveries            provider resend, sent, by created_at
- *   invoice_payment_confirmation_sends   by sent_at
+ *   - freeEmailLimitRefusal: a read, where each send path asked for
+ *     email_send before, ahead of anything the send writes, so a send past
+ *     the limit numbers, books and records nothing.
+ *   - claimFreeEmails: the claim, just before the provider is called (the
+ *     invoice delivery, the payment confirmation, the reminder dispatch, each
+ *     payslip). One conditional UPDATE in company_free_email_months
+ *     (claim_free_emails), so sends at the same moment can never pass the
+ *     limit together. A send the provider refused gives its place back
+ *     (releaseFreeEmails).
  *
- * Read before the send and outside it, like the usage gate (gate.ts): two
- * sends at the same moment can each see room and pass the limit by one.
- * Read with the service role and an explicit company filter, so the count
- * does not depend on what the sender's role may read (payslips are salary
- * data), and the plan is read the way the dashboard layout reads it.
+ * The count is the claims, in a table only the service role writes: one
+ * delivery counts once, whatever copies it carries. Read and written with
+ * the service role and an explicit company filter, and the plan is read the
+ * way the dashboard layout reads it.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import { hasCapability } from '@/lib/entitlements/has-capability'
+import { createLogger } from '@/lib/logger'
 import type { OperationOutcome } from '@/lib/operations/types'
 import { currentUsagePeriod } from '@/lib/payments/usage'
 import { createServiceClient } from '@/lib/supabase/server'
-import { countSourceRows, type UsageSource } from './counters'
 import { FREE_EMAILS_PER_MONTH } from './kinds'
 
 export { FREE_EMAILS_PER_MONTH }
 
-type Refusal = Extract<OperationOutcome<never>, { ok: false }>
+const log = createLogger('usage/free-email')
 
-export const FREE_EMAIL_SOURCES: readonly Omit<UsageSource, 'keep'>[] = [
-  { table: 'invoice_deliveries', at: 'sent_at', eq: { channel: 'email', status: 'sent' } },
-  { table: 'invoice_reminders', at: 'sent_at', eq: { status: 'sent' } },
-  { table: 'salary_payslip_deliveries', at: 'created_at', eq: { provider: 'resend', status: 'sent' } },
-  { table: 'invoice_payment_confirmation_sends', at: 'sent_at' },
-]
+type Refusal = Extract<OperationOutcome<never>, { ok: false }>
 
 /** A month's emails for one company: null `included` means without a limit. */
 export interface FreeEmailAllowance {
@@ -51,10 +49,26 @@ export interface FreeEmailAllowance {
   left: number | null
 }
 
-/** One company's emails sent in `period`, every source together. Throws on a failed read. */
+/** Said for a send whose claim could not be made (the database did not answer): nothing went out. */
+const FREE_EMAIL_CLAIM_FAILED_SV = 'Mejlet kunde inte skickas just nu. Försök igen om en stund.'
+
+/** What one claim holds, to give back when the send fails: count 0 claimed nothing (no limit). */
+export interface FreeEmailClaim {
+  companyId: string
+  period: string
+  count: number
+}
+
+/** One company's emails claimed in `period`. Throws on a failed read. */
 export async function countFreeEmails(service: SupabaseClient, companyId: string, period: string = currentUsagePeriod()): Promise<number> {
-  const counts = await Promise.all(FREE_EMAIL_SOURCES.map((source) => countSourceRows(service, companyId, source, period)))
-  return counts.reduce((sum, n) => sum + n, 0)
+  const { data, error } = await service
+    .from('company_free_email_months')
+    .select('sent')
+    .eq('company_id', companyId)
+    .eq('period', period)
+    .maybeSingle()
+  if (error) throw new Error(`free email count failed: ${error.message}`)
+  return (data as { sent: number } | null)?.sent ?? 0
 }
 
 /** The company's emails this month: without a limit (email_send), or what the free month includes, used and left. */
@@ -82,13 +96,18 @@ export function freeEmailLimitMessage(details: { included: number; left: number;
   return `Månadens ${details.included} mejl som ingår utan abonnemang är skickade. Fler går att skicka nästa månad, ${plan}`
 }
 
+function limitRefusal(allowance: { period: string; included: number; used: number }, requested: number): Refusal {
+  const left = Math.max(0, allowance.included - allowance.used)
+  const details = { period: allowance.period, included: allowance.included, used: allowance.used, left, requested }
+  return { ok: false, code: 'EMAIL_FREE_LIMIT_REACHED', details, messageSv: freeEmailLimitMessage(details) }
+}
+
 /**
  * The refusal for `requested` more emails, or null when they may go: always
- * null for a company with email_send. Asked where each send path asked for
- * email_send before, ahead of anything the send writes, so a refused send
- * numbers, books and records nothing. Reads with `service`, else a fresh
- * service-role client (stateless, no cookies: right for a route, a cron and
- * an API key alike).
+ * null for a company with email_send. A read, asked where each send path
+ * asked for email_send before, ahead of anything the send writes. Reads with
+ * `service`, else a fresh service-role client (stateless, no cookies: right
+ * for a route, a cron and an API key alike). Throws on a failed read.
  */
 export async function freeEmailLimitRefusal(
   companyId: string,
@@ -98,6 +117,53 @@ export async function freeEmailLimitRefusal(
   if (requested <= 0) return null
   const allowance = await readFreeEmailAllowance(options.service ?? createServiceClient(), companyId, { period: options.period })
   if (allowance.included === null || allowance.left === null || requested <= allowance.left) return null
-  const details = { period: allowance.period, included: allowance.included, used: allowance.used, left: allowance.left, requested }
-  return { ok: false, code: 'EMAIL_FREE_LIMIT_REACHED', details, messageSv: freeEmailLimitMessage(details) }
+  return limitRefusal({ period: allowance.period, included: allowance.included, used: allowance.used }, requested)
+}
+
+/**
+ * Claim `count` emails just before the provider is called: the claim to give
+ * back if the send fails, or the refusal when the month cannot hold them
+ * (EMAIL_FREE_LIMIT_REACHED) or the claim cannot be made
+ * (EMAIL_FREE_CLAIM_FAILED, logged). A company with email_send claims
+ * nothing. Never throws: a refusal is a send that does not go out.
+ */
+export async function claimFreeEmails(
+  companyId: string,
+  count = 1,
+  options: { period?: string; service?: SupabaseClient } = {},
+): Promise<{ ok: true; claim: FreeEmailClaim } | Refusal> {
+  const period = options.period ?? currentUsagePeriod()
+  const nothing = { ok: true as const, claim: { companyId, period, count: 0 } }
+  if (count <= 0) return nothing
+  try {
+    const service = options.service ?? createServiceClient()
+    if (await hasCapability(service, companyId, CAPABILITY.email_send)) return nothing
+    const { data, error } = await service.rpc('claim_free_emails', {
+      p_company_id: companyId,
+      p_period: period,
+      p_count: count,
+      p_included: FREE_EMAILS_PER_MONTH,
+    })
+    if (error) throw new Error(error.message)
+    if (typeof data === 'number') return { ok: true, claim: { companyId, period, count } }
+    return limitRefusal({ period, included: FREE_EMAILS_PER_MONTH, used: await countFreeEmails(service, companyId, period) }, count)
+  } catch (err) {
+    log.error('free email claim failed; the email is not sent', err instanceof Error ? err : new Error(String(err)), { companyId, period, count })
+    return { ok: false, code: 'EMAIL_FREE_CLAIM_FAILED', messageSv: FREE_EMAIL_CLAIM_FAILED_SV }
+  }
+}
+
+/** Give back a claim whose send the provider refused. Never throws: a failed give-back is logged and the place stays used. */
+export async function releaseFreeEmails(claim: FreeEmailClaim, options: { service?: SupabaseClient } = {}): Promise<void> {
+  if (claim.count <= 0) return
+  try {
+    const { error } = await (options.service ?? createServiceClient()).rpc('release_free_emails', {
+      p_company_id: claim.companyId,
+      p_period: claim.period,
+      p_count: claim.count,
+    })
+    if (error) log.warn('free email release failed', { companyId: claim.companyId, period: claim.period, reason: error.message })
+  } catch (err) {
+    log.warn('free email release failed', { companyId: claim.companyId, period: claim.period, reason: err instanceof Error ? err.message : String(err) })
+  }
 }

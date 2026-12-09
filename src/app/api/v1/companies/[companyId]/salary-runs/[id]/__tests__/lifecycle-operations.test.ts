@@ -74,7 +74,7 @@ vi.mock('@/lib/sandbox/guard', async (importOriginal) => ({
   isSandboxCompany: mocks.isSandboxCompany,
 }))
 // Payslip links are emails on every plan: the run asks the month's free emails.
-vi.mock('@/lib/usage/free-email', () => ({ freeEmailLimitRefusal: mocks.freeEmailLimitRefusal }))
+vi.mock('@/lib/usage/free-email', async () => ({ ...(await import('@/tests/free-email-fake')), freeEmailLimitRefusal: mocks.freeEmailLimitRefusal }))
 vi.mock('@/lib/entitlements/has-capability', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/entitlements/has-capability')>()),
   hasCapability: mocks.hasCapability,

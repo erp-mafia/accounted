@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 // Every plan emails; the month's free emails have their own tests (lib/usage).
 const freeEmailLimitRefusal = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null))
-vi.mock('@/lib/usage/free-email', () => ({ freeEmailLimitRefusal }))
+vi.mock('@/lib/usage/free-email', async () => ({ ...(await import('@/tests/free-email-fake')), freeEmailLimitRefusal }))
 import { NextResponse } from 'next/server'
 import {
   createQueuedMockSupabase,
@@ -71,6 +71,7 @@ vi.mock('@/lib/supabase/server', async (importOriginal) => ({
 }))
 
 import { POST } from '../route'
+import { claimFreeEmails } from '@/lib/usage/free-email'
 import { requireAuth } from '@/lib/auth/require-auth'
 import { getEmailService } from '@/lib/email/service'
 import { rotateLinkForEmployee } from '@/lib/salary/payslips/links'
@@ -244,6 +245,32 @@ describe('POST /api/salary/runs/[id]/payslips/send', () => {
 
     expect(status).toBe(200)
     expect(body.data).toMatchObject({ sent: 0, skipped: 1, total: 1 })
+    expect(sendEmail).not.toHaveBeenCalled()
+    expect(rotateLinkForEmployee).not.toHaveBeenCalled()
+  })
+
+  it('keeps an employee\'s link and records a failed send when the month is full at the moment of sending', async () => {
+    vi.mocked(claimFreeEmails).mockResolvedValueOnce({
+      ok: false,
+      code: 'EMAIL_FREE_LIMIT_REACHED',
+      messageSv: 'Månadens 25 mejl som ingår utan abonnemang är skickade.',
+    })
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    authed(supabase)
+    const sendEmail = mockEmail({ success: true })
+    enqueueMany([
+      { data: RUN },
+      { data: { name: 'Bolaget AB', org_number: '5560000000' } },
+      { data: [{ employee_id: 'emp-1', employee: { first_name: 'Anna', last_name: 'A', email: 'anna@example.test' } }] },
+      ...ISSUE_SECTIONS,
+    ])
+
+    const request = createMockRequest('/api/salary/runs/run-1/payslips/send', { method: 'POST' })
+    const response = await POST(request, createMockRouteParams({ id: 'run-1' }))
+    const { status, body } = await parseJsonResponse<{ data: { sent: number; errors?: string[] } }>(response)
+
+    expect(status).toBe(200)
+    expect(body.data).toMatchObject({ sent: 0, errors: ['Anna A: Månadens 25 mejl som ingår utan abonnemang är skickade.'] })
     expect(sendEmail).not.toHaveBeenCalled()
     expect(rotateLinkForEmployee).not.toHaveBeenCalled()
   })
