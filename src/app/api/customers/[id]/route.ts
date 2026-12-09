@@ -120,7 +120,10 @@ export const DELETE = withRouteContext(
 
     if (error) {
       if (error.code === '23503') {
-        return errorResponseFromCode('CUSTOMER_HAS_INVOICES', opLog, { requestId })
+        // A buyer named on an EU sale after the check above holds the
+        // customer through its own foreign key: that is no invoice.
+        const euSaleBuyer = `${error.message ?? ''} ${error.details ?? ''}`.includes('journal_entry_eu_buyers')
+        return errorResponseFromCode(euSaleBuyer ? 'CUSTOMER_IS_EU_SALE_BUYER' : 'CUSTOMER_HAS_INVOICES', opLog, { requestId })
       }
       opLog.error('customer delete failed', error)
       return errorResponseFromCode('CUSTOMER_DELETE_FAILED', opLog, {

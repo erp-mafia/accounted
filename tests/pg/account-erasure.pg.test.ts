@@ -175,6 +175,7 @@ const RETAINED = new Set([
   'journal_entries.user_id',
   'rattelse_actor_names.user_id', // The name of who corrected an entry, kept until that year's bevarandetid ends (BFL 5 kap. 5 §), then deleted daily.
   'journal_entry_no_doc_required.user_id',
+  'journal_entry_eu_buyers.user_id', // Who named the buyer of an EU sale on a verifikat; part of the periodisk sammanställning's basis.
   'operations.user_id',
   'payment_match_log.user_id',
   'pending_operations.user_id',

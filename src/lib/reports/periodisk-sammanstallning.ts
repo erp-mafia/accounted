@@ -8,6 +8,7 @@ import {
   LINK_LOOKUP_CHUNK,
   getInvoicesExplainingJournalEntries,
 } from '@/lib/core/bookkeeping/journal-entry-references'
+import { MAX_CHAIN_WALK } from '@/lib/core/bookkeeping/correction-chain'
 import { calculatePeriodDates, formatPeriodLabel } from './period-dates'
 import {
   ACCOUNT_RUTA,
@@ -41,7 +42,11 @@ import { normalizeCountryCode } from '@/lib/vat/country-codes'
  *     same invoice by following reverses_id / correction_of_id (#2351), so a
  *     makulerad sale nets to zero here exactly as it does in ruta 39.
  *   - A posting no invoice points at (a manual, imported or bank-booked EU
- *     sale) has no buyer VAT number to file it under. It cannot be filed,
+ *     sale) is filed under the buyer named on its verifikat
+ *     (journal_entry_eu_buyers, set with setEuSaleBuyer in
+ *     ./eu-sale-buyer.ts), inherited along its storno/rättelse chain the
+ *     way an invoice link is. Without one it has no buyer VAT number to file
+ *     it under. It cannot be filed,
  *     but the declaration counts it, so it is reported as an
  *     UNATTRIBUTED_EU_SALE naming the verifikat (crm#1336): blocking on
  *     ruta 35/38 (goods are always reported per buyer), a warning on ruta
@@ -92,18 +97,21 @@ export interface PsWarning {
   customerId?: string
   customerName?: string
   invoiceId?: string
-  /** The verifikat a MIXED_CUSTOMER_SETTLEMENT or UNATTRIBUTED_EU_SALE warning is about. */
+  /** The verifikat a MIXED_CUSTOMER_SETTLEMENT, UNATTRIBUTED_EU_SALE or named-buyer warning is about. */
   journalEntryId?: string
   /** Its voucher label ("A66"). */
   voucher?: string
   /** The momsdeklaration ruta an UNATTRIBUTED_EU_SALE or RUTA_DIFFERENCE is about. */
   ruta?: '35' | '38' | '39'
   /**
-   * How the buyer is added for an UNATTRIBUTED_EU_SALE: register the customer
-   * invoice against the verifikat (any currency its 151x lines carry), which
-   * links it and files the sale under that customer's VAT number.
+   * How the buyer is added for an UNATTRIBUTED_EU_SALE, or chosen again for a
+   * buyer named on the verifikat that the list can no longer file under:
+   * name the buyer on the verifikat (gnubok_set_eu_sale_buyer, or Välj köpare
+   * on the report), which files the sale under that customer's VAT number
+   * under either accounting method. Before, this named
+   * register_booked_invoice, which refuses every kontantmetod company.
    */
-  resolveWith?: 'register_booked_invoice'
+  resolveWith?: 'set_eu_sale_buyer'
   amount?: number
 }
 
@@ -146,6 +154,28 @@ function toVatCountryCode(iso: string): string {
   return iso === 'GR' ? 'EL' : iso.toUpperCase()
 }
 
+/**
+ * The ISO code of a buyer country this list files without a country
+ * warning: a member state other than Sweden, else null. The write path that
+ * names a buyer on a verifikat (eu-sale-buyer.ts) refuses any other, so what
+ * it accepts is what this report files.
+ */
+export function psBuyerCountry(country: string | null | undefined): string | null {
+  const iso = normalizeCountryCode(country)
+  return iso && iso !== 'SE' && EU_COUNTRIES.has(iso) ? iso : null
+}
+
+/**
+ * Whether this list files a sale under the card as its named buyer without
+ * a blocking error: a VAT number beyond its country prefix
+ * (normalizeVatNumber) and a member state other than Sweden. setEuSaleBuyer
+ * names only such a card, and the close check counts a named buyer whose
+ * card no longer is one as no buyer.
+ */
+export function isPsBuyerCard(card: { country: string | null; vat_number: string | null }): boolean {
+  return normalizeVatNumber(card.vat_number) !== '' && psBuyerCountry(card.country) !== null
+}
+
 type PsBucket = 'services' | 'goods' | 'triangulation'
 
 /** The momsdeklaration ruta each PS bucket breaks down per buyer. */
@@ -164,7 +194,7 @@ const BUCKET_RUTA: Readonly<Record<PsBucket, '35' | '38' | '39'>> = { services: 
  * company's own classification. A hardcoded 3308/3108/3107 list missed every
  * EU sale on an account the company gave an EU momskod, while ruta 35/39 kept it.
  */
-async function resolvePsAccountBuckets(
+export async function resolvePsAccountBuckets(
   supabase: SupabaseClient,
   companyId: string,
 ): Promise<Map<string, PsBucket>> {
@@ -229,6 +259,22 @@ async function fetchDeclaredEntryIds(
   }
 }
 
+/**
+ * Whether the momsdeklaration counts this verifikat on one of these EU-sale
+ * accounts on its own date: the read the unattributed findings filter on, so
+ * a buyer is only ever named on a sale the declaration has (not on the posted
+ * bokslut or a momsredovisning that moves the same accounts).
+ */
+export async function declarationCountsEntry(
+  supabase: SupabaseClient,
+  companyId: string,
+  entry: { id: string; entry_date: string },
+  accounts: string[],
+): Promise<boolean> {
+  const declared = await fetchDeclaredEntryIds(supabase, companyId, entry.entry_date, entry.entry_date, accounts)
+  return declared.has(entry.id)
+}
+
 interface RawEntryLine {
   account_number: string
   debit_amount: number | string | null
@@ -253,17 +299,19 @@ interface RawEntry {
 
 type FlatLine = RawEntryLine & { entry: RawEntry }
 
+interface RawCustomer {
+  id: string
+  name: string
+  country: string | null
+  vat_number: string | null
+  vat_number_validated: boolean | null
+  vat_number_validated_at: string | null
+}
+
 interface RawInvoice {
   id: string
   customer_id: string | null
-  customer: {
-    id: string
-    name: string
-    country: string | null
-    vat_number: string | null
-    vat_number_validated: boolean | null
-    vat_number_validated_at: string | null
-  } | null
+  customer: RawCustomer | null
 }
 
 /**
@@ -367,7 +415,7 @@ function unattributedWarnings(
     const live = members.filter((e) => e.status === 'posted').pop() ?? members[members.length - 1]
     const what =
       `Verifikat ${members.map(voucherLabel).join(', ')} (${live.entry_date}) bokför ${formatCurrency(amount)} ` +
-      `på konto ${group.account} (ruta ${BUCKET_RUTA[group.bucket]}) utan någon kundfaktura som anger köparens VAT-nummer`
+      `på konto ${group.account} (ruta ${BUCKET_RUTA[group.bucket]}) utan någon köpare med VAT-nummer`
     // Services: a PS row is owed only when the buyer has a VAT number and the
     // service is taxed in the buyer's country, so ruta 39 may legitimately
     // differ from the list; the file stays allowed. Goods and trepartshandel
@@ -379,12 +427,12 @@ function unattributedWarnings(
           code: 'UNATTRIBUTED_EU_SALE',
           message:
             `${what}, så sammanställningen kan vara ofullständig. Om köparen har ett VAT-nummer och tjänsten ` +
-            'beskattas i köparens land ska köparen redovisas: koppla verifikatet till kundfakturan, eller lägg till ' +
+            'beskattas i köparens land ska köparen redovisas: välj köparen på verifikatet, eller lägg till ' +
             'raden i Skatteverkets e-tjänst.',
           journalEntryId: live.id,
           voucher: voucherLabel(live),
           ruta: BUCKET_RUTA[group.bucket],
-          resolveWith: 'register_booked_invoice',
+          resolveWith: 'set_eu_sale_buyer',
           amount,
         }
       : {
@@ -392,12 +440,12 @@ function unattributedWarnings(
           code: 'UNATTRIBUTED_EU_SALE',
           message:
             `${what}. Försäljningen ingår i momsdeklarationen men saknas i sammanställningen, och en EU-varuförsäljning ` +
-            'ska alltid redovisas per köpare. Koppla verifikatet till kundfakturan, eller lämna sammanställningen i ' +
+            'ska alltid redovisas per köpare. Välj köparen på verifikatet, eller lämna sammanställningen i ' +
             'Skatteverkets e-tjänst och ta med köparen där.',
           journalEntryId: live.id,
           voucher: voucherLabel(live),
           ruta: BUCKET_RUTA[group.bucket],
-          resolveWith: 'register_booked_invoice',
+          resolveWith: 'set_eu_sale_buyer',
           amount,
         })
   }
@@ -413,6 +461,94 @@ interface PsLedger {
   psAccounts: string[]
   entries: RawEntry[]
   invoiceIdsByEntry: Map<string, string[]>
+  /** Customer id per entry no invoice explains but whose chain names a buyer. */
+  buyerByEntry: Map<string, string>
+  /** The verifikat the declaration counts on the PS accounts, when already read. */
+  declared: Set<string> | null
+}
+
+interface ChainLinks {
+  reverses_id: string | null
+  correction_of_id: string | null
+}
+
+/** The entry a storno or correction points back at: the link invoice attribution and correctionChainRoot follow. */
+function parentOf(entry: ChainLinks): string | null {
+  return entry.correction_of_id ?? entry.reverses_id ?? null
+}
+
+/**
+ * The buyer named on each of these verifikat (journal_entry_eu_buyers), for
+ * the EU sales no register invoice explains. A buyer is stored on the
+ * original of a rättelse chain (setEuSaleBuyer writes the root), so each
+ * entry walks back over correction_of_id / reverses_id, fetching parents
+ * outside the period by id, and takes the nearest buyer on the way: its own
+ * first. Capped at MAX_CHAIN_WALK hops like the invoice attribution, so a
+ * storno, its correction and the original are filed under one buyer and net
+ * the way ruta 39 nets them.
+ */
+export async function getEuSaleBuyersForEntries(
+  supabase: SupabaseClient,
+  companyId: string,
+  entries: ReadonlyArray<{ id: string } & ChainLinks>,
+  /** Entries already read (the period's), so their parents are not fetched again. */
+  alsoKnown: ReadonlyArray<{ id: string } & ChainLinks> = [],
+): Promise<Map<string, string>> {
+  const result = new Map<string, string>()
+  if (entries.length === 0) return result
+
+  const known = new Map<string, ChainLinks>()
+  for (const entry of [...alsoKnown, ...entries]) known.set(entry.id, entry)
+  const notFound = new Set<string>()
+  // Each entry's chain, itself first, one hop longer per round.
+  const chains = entries.map((e) => [e.id])
+  const nextHop = (chain: string[]): string | null => {
+    const parentId = parentOf(known.get(chain[chain.length - 1]) ?? { reverses_id: null, correction_of_id: null })
+    return parentId && !chain.includes(parentId) && !notFound.has(parentId) ? parentId : null
+  }
+  for (let hop = 0; hop < MAX_CHAIN_WALK; hop++) {
+    const missing = new Set<string>()
+    for (const chain of chains) {
+      const parentId = nextHop(chain)
+      if (parentId && !known.has(parentId)) missing.add(parentId)
+    }
+    for (const ids of chunk(Array.from(missing), LINK_LOOKUP_CHUNK)) {
+      const parents = await fetchAllRows<{ id: string } & ChainLinks>(({ from, to }) =>
+        supabase.from('journal_entries').select('id, reverses_id, correction_of_id')
+          .eq('company_id', companyId).in('id', ids)
+          .order('id', { ascending: true }).range(from, to),
+      )
+      for (const parent of parents) known.set(parent.id, parent)
+    }
+    // A parent that is not there (another company's id, a broken link) ends its chain.
+    for (const id of missing) if (!known.has(id)) notFound.add(id)
+
+    let extended = false
+    for (const chain of chains) {
+      const parentId = nextHop(chain)
+      if (!parentId) continue
+      chain.push(parentId)
+      extended = true
+    }
+    if (!extended) break
+  }
+
+  const chainIds = Array.from(new Set(chains.flat()))
+  const buyerOf = new Map<string, string>()
+  for (const ids of chunk(chainIds, LINK_LOOKUP_CHUNK)) {
+    const links = await fetchAllRows<{ journal_entry_id: string; customer_id: string }>(({ from, to }) =>
+      supabase.from('journal_entry_eu_buyers').select('journal_entry_id, customer_id')
+        .eq('company_id', companyId).in('journal_entry_id', ids)
+        .order('journal_entry_id', { ascending: true }).range(from, to),
+    )
+    for (const link of links) buyerOf.set(link.journal_entry_id, link.customer_id)
+  }
+  if (buyerOf.size === 0) return result
+  entries.forEach((entry, i) => {
+    const named = chains[i].find((id) => buyerOf.has(id))
+    if (named) result.set(entry.id, buyerOf.get(named)!)
+  })
+  return result
 }
 
 /**
@@ -509,17 +645,36 @@ async function loadPsLedger(
   // invoices, one customer" from "two customers on one posting".
   const invoiceIdsByEntry = await getInvoicesExplainingJournalEntries(supabase, companyId, entries)
 
-  return { accountBuckets, psAccounts, entries, invoiceIdsByEntry }
+  // What no invoice explains may still have its buyer named on the verifikat.
+  const buyerByEntry = await getEuSaleBuyersForEntries(
+    supabase,
+    companyId,
+    entries.filter((entry) => !invoiceIdsByEntry.get(entry.id) && !INVOICE_SOURCED_ENTRY_TYPES.has(entry.source_type ?? '')),
+    entries,
+  )
+  // setEuSaleBuyer names a buyer only on a sale the declaration counts, but
+  // an inline rättelse can change the verifikat after that. Asked again here:
+  // what the declaration no longer counts is filed nowhere, as an unnamed
+  // one is. The buyer row stays.
+  let declared: Set<string> | null = null
+  if (buyerByEntry.size > 0) {
+    declared = await fetchDeclaredEntryIds(supabase, companyId, start, end, psAccounts)
+    for (const id of Array.from(buyerByEntry.keys())) if (!declared.has(id)) buyerByEntry.delete(id)
+  }
+
+  return { accountBuckets, psAccounts, entries, invoiceIdsByEntry, buyerByEntry, declared }
 }
 
 /**
- * A manual, imported or bank-booked verifikat no register invoice points at:
- * there is no buyer to file it under (see the header). The engine's own
- * entries never qualify: an engine entry whose invoice is gone is a data
- * defect, reported as CUSTOMER_NOT_FOUND.
+ * A manual, imported or bank-booked verifikat no register invoice points at
+ * and no buyer is named on: there is no buyer to file it under (see the
+ * header). The engine's own entries never qualify: an engine entry whose
+ * invoice is gone is a data defect, reported as CUSTOMER_NOT_FOUND.
  */
 function hasNoBuyer(entry: RawEntry, ledger: PsLedger): boolean {
-  return !ledger.invoiceIdsByEntry.get(entry.id) && !INVOICE_SOURCED_ENTRY_TYPES.has(entry.source_type ?? '')
+  return !ledger.invoiceIdsByEntry.get(entry.id)
+    && !INVOICE_SOURCED_ENTRY_TYPES.has(entry.source_type ?? '')
+    && !ledger.buyerByEntry.has(entry.id)
 }
 
 /**
@@ -539,15 +694,16 @@ async function declaredUnattributedWarnings(
   if (unattributed.length === 0) return []
   const byId = new Map(ledger.entries.map((entry) => [entry.id, entry]))
   if (unattributedWarnings(unattributed, byId).length === 0) return []
-  const declared = await fetchDeclaredEntryIds(supabase, companyId, start, end, ledger.psAccounts)
+  const declared = ledger.declared ?? await fetchDeclaredEntryIds(supabase, companyId, start, end, ledger.psAccounts)
   return unattributedWarnings(unattributed.filter((line) => declared.has(line.entry.id)), byId)
 }
 
 /**
  * The UNATTRIBUTED_EU_SALE findings of the PS for any date range: the EU
  * sales the momsdeklaration counts in rutor 35, 38 and 39 that no invoice
- * names a buyer for, with the PS's own severity (error on 35/38, warning on
- * 39). The VAT close check reads them for its momsperiod, a helårsmoms year
+ * names a buyer for, and no buyer named on the verifikat that the list can
+ * file under, with the PS's own severity (error on 35/38, warning on 39).
+ * The VAT close check reads them for its momsperiod, a helårsmoms year
  * included, so "can I close" and the PS never disagree (crm#1362).
  */
 export async function findUnattributedEuSales(
@@ -557,6 +713,18 @@ export async function findUnattributedEuSales(
   end: string,
 ): Promise<PsWarning[]> {
   const ledger = await loadPsLedger(supabase, companyId, start, end)
+  // A named buyer counts only while its card can be filed: a card that is
+  // gone, merged past the hops followed, moved to Sweden or outside the EU,
+  // or without a VAT number blocks the file in the report, so here the sale
+  // has no buyer and the close check says so.
+  if (ledger.buyerByEntry.size > 0) {
+    const { survivorOf, cards } = await namedBuyerCards(supabase, companyId, ledger.buyerByEntry)
+    for (const [entryId, customerId] of Array.from(ledger.buyerByEntry)) {
+      const cardId = survivorOf.get(customerId) ?? null
+      const card = cardId ? cards.get(cardId) : undefined
+      if (!card || !isPsBuyerCard(card)) ledger.buyerByEntry.delete(entryId)
+    }
+  }
   const unattributed: Array<FlatLine & { bucket: PsBucket }> = []
   for (const entry of ledger.entries) {
     if (!hasNoBuyer(entry, ledger)) continue
@@ -566,6 +734,76 @@ export async function findUnattributedEuSales(
     }
   }
   return declaredUnattributedWarnings(supabase, companyId, start, end, ledger, unattributed)
+}
+
+/** A merge chain longer than this is followed no further (merges of merges are rare). */
+const MAX_MERGE_HOPS = 5
+
+/**
+ * The card each customer lives on now: a customer merge archives the
+ * duplicate and moves its invoices to the surviving card (merge_customers),
+ * but leaves a buyer named on a verifikat on the duplicate. Filing it under
+ * the survivor keeps one row per buyer, as the duplicate's invoices are
+ * filed there too. An undone merge no longer counts. Every id maps to
+ * itself when it was never merged, and to null when its chain is longer
+ * than MAX_MERGE_HOPS or loops: never to a card in the middle of the chain,
+ * which would file the sale apart from the survivor's invoices.
+ */
+export async function survivingCustomers(
+  supabase: SupabaseClient,
+  companyId: string,
+  customerIds: ReadonlySet<string>,
+): Promise<Map<string, string | null>> {
+  const result = new Map<string, string | null>(Array.from(customerIds, (id) => [id, id]))
+  let frontier = Array.from(customerIds)
+  for (let hop = 0; frontier.length > 0; hop++) {
+    const survivors = new Map<string, string>()
+    for (const ids of chunk(frontier, LINK_LOOKUP_CHUNK)) {
+      const merges = await fetchAllRows<{ id: string; merged_id: string; survivor_id: string }>(({ from, to }) =>
+        supabase.from('customer_merges').select('id, merged_id, survivor_id')
+          .eq('company_id', companyId).in('merged_id', ids).is('undone_at', null)
+          .order('id', { ascending: true }).range(from, to),
+      )
+      for (const merge of merges) survivors.set(merge.merged_id, merge.survivor_id)
+    }
+    if (survivors.size === 0) break
+    // Past the last hop followed, a card that was merged on is unresolved.
+    for (const [original, current] of result) {
+      const next = current === null ? undefined : survivors.get(current)
+      if (next) result.set(original, hop < MAX_MERGE_HOPS ? next : null)
+    }
+    if (hop >= MAX_MERGE_HOPS) break
+    frontier = Array.from(new Set(survivors.values()))
+  }
+  return result
+}
+
+/**
+ * The card each buyer named on a verifikat is filed under: its survivor
+ * (survivingCustomers; null when the merge chain does not resolve) and that
+ * card's row, read the same way for the report and the close check.
+ */
+async function namedBuyerCards(
+  supabase: SupabaseClient,
+  companyId: string,
+  buyerByEntry: ReadonlyMap<string, string>,
+): Promise<{ survivorOf: Map<string, string | null>; cards: Map<string, RawCustomer> }> {
+  const survivorOf = await survivingCustomers(supabase, companyId, new Set(buyerByEntry.values()))
+  const survivorIds = new Set(Array.from(survivorOf.values()).filter((id): id is string => id !== null))
+  const cards = new Map<string, RawCustomer>()
+  for (const ids of chunk(Array.from(survivorIds), LINK_LOOKUP_CHUNK)) {
+    const customers = await fetchAllRows<RawCustomer>(({ from, to }) =>
+      supabase
+        .from('customers')
+        .select('id, name, country, vat_number, vat_number_validated, vat_number_validated_at')
+        .eq('company_id', companyId)
+        .in('id', ids)
+        .order('id', { ascending: true })
+        .range(from, to) as unknown as PromiseLike<{ data: RawCustomer[] | null; error: { message: string } | null }>,
+    )
+    for (const customer of customers) cards.set(customer.id, customer)
+  }
+  return { survivorOf, cards }
 }
 
 interface Accumulator {
@@ -600,7 +838,7 @@ export async function generatePeriodiskSammanstallning(
 
   const { start, end } = calculatePeriodDates(periodType, year, period)
   const ledger = await loadPsLedger(supabase, companyId, start, end)
-  const { accountBuckets, entries, invoiceIdsByEntry } = ledger
+  const { accountBuckets, entries, invoiceIdsByEntry, buyerByEntry } = ledger
 
   const allInvoiceIds = new Set<string>()
   for (const ids of invoiceIdsByEntry.values()) for (const id of ids) allInvoiceIds.add(id)
@@ -630,6 +868,10 @@ export async function generatePeriodiskSammanstallning(
     )
     for (const inv of invoices) invoiceMap.set(inv.id, inv)
   }
+
+  // The buyers named on verifikat no invoice explains, each on the card it
+  // was merged into, if any.
+  const { survivorOf, cards: buyerMap } = await namedBuyerCards(supabase, companyId, buyerByEntry)
 
   // One flat line list with its parent entry, in entry-id then line order.
   const lines: FlatLine[] = []
@@ -681,19 +923,33 @@ export async function generatePeriodiskSammanstallning(
       }
     }
     const invoice = invoiceIds ? invoiceMap.get(invoiceIds[0]) ?? null : null
+    // No invoice explains it, so the buyer named on the verifikat does.
+    const namedBuyerId = invoiceIds ? undefined : buyerByEntry.get(line.entry.id)
 
     const debit = Number(line.debit_amount) || 0
     const credit = Number(line.credit_amount) || 0
     const net = credit - debit
 
-    const customer = invoice?.customer ?? null
+    // A named buyer whose merge chain is not resolved has no card to file under.
+    const namedCard = namedBuyerId ? survivorOf.get(namedBuyerId) ?? null : null
+    const customer = namedBuyerId
+      ? (namedCard ? buyerMap.get(namedCard) ?? null : null)
+      : invoice?.customer ?? null
 
-    if (!invoice || !customer) {
+    if (!customer) {
       warnings.push({
         level: 'error',
         code: 'CUSTOMER_NOT_FOUND',
-        message: 'Kund saknas på faktura. Kontakta support innan inlämning.',
+        message: !namedBuyerId
+          ? 'Kund saknas på faktura. Kontakta support innan inlämning.'
+          : namedCard
+            ? `Köparen som valts på verifikat ${voucherLabel(line.entry)} finns inte längre. Välj köparen igen innan inlämning.`
+            : `Köparen som valts på verifikat ${voucherLabel(line.entry)} är sammanslagen med andra kunder i fler led än ` +
+              'rapporten följer, så kunden den redovisas under går inte att avgöra. Välj köparen igen innan inlämning.',
         invoiceId: invoice?.id,
+        ...(namedBuyerId
+          ? { journalEntryId: line.entry.id, voucher: voucherLabel(line.entry), resolveWith: 'set_eu_sale_buyer' as const }
+          : {}),
         amount: net,
       })
       bucketRow(accumulators, '??', '??', null, null, bucket, net, true)
@@ -717,7 +973,25 @@ export async function generatePeriodiskSammanstallning(
         message: `Kund "${customer.name}" saknar land. Uppdatera kunden innan CSV laddas ner.`,
         customerId: customer.id,
         customerName: customer.name,
-        invoiceId: invoice.id,
+        invoiceId: invoice?.id,
+        amount: net,
+      })
+      blocking = true
+    } else if (namedBuyerId && !psBuyerCountry(isoCountry)) {
+      // setEuSaleBuyer refuses a card outside the EU or in Sweden, but the
+      // card can be changed after it was named: an error, so the file waits
+      // (the non-EU warning below never blocks the CSV).
+      warnings.push({
+        level: 'error',
+        code: 'NON_EU_COUNTRY_ON_EU_ACCOUNT',
+        message:
+          `Köparen "${customer.name}" som valts på verifikat ${voucherLabel(line.entry)} är registrerad i ` +
+          `${isoCountry}. Välj en köpare i ett annat EU-land innan inlämning.`,
+        customerId: customer.id,
+        customerName: customer.name,
+        journalEntryId: line.entry.id,
+        voucher: voucherLabel(line.entry),
+        resolveWith: 'set_eu_sale_buyer',
         amount: net,
       })
       blocking = true
@@ -730,7 +1004,7 @@ export async function generatePeriodiskSammanstallning(
           'är inte EU-land. Kontrollera bokföringen.',
         customerId: customer.id,
         customerName: customer.name,
-        invoiceId: invoice.id,
+        invoiceId: invoice?.id,
         amount: net,
       })
       blocking = true
@@ -743,7 +1017,7 @@ export async function generatePeriodiskSammanstallning(
         message: `Kund "${customer.name}" saknar VAT-nummer.`,
         customerId: customer.id,
         customerName: customer.name,
-        invoiceId: invoice.id,
+        invoiceId: invoice?.id,
         amount: net,
       })
       blocking = true
@@ -763,7 +1037,7 @@ export async function generatePeriodiskSammanstallning(
               `kunden är registrerad i ${isoCountry}.`,
             customerId: customer.id,
             customerName: customer.name,
-            invoiceId: invoice.id,
+            invoiceId: invoice?.id,
           })
         }
       }
@@ -938,7 +1212,7 @@ export function reconciliationWarnings(
     const missing = report.warnings.filter((w) => w.code === 'UNATTRIBUTED_EU_SALE' && w.ruta === ruta)
     const which = missing.length > 0
       ? ` Verifikat utan köparens VAT-nummer: ${missing.map((w) => `${w.voucher ?? w.journalEntryId} (${formatCurrency(w.amount ?? 0)})`).join(', ')}. ` +
-        'Registrera kundfakturan mot verifikatet, så redovisas försäljningen under köparen.'
+        'Välj köparen på verifikatet, så redovisas försäljningen under köparen.'
       : ' Kontrollera bokföringen på EU-försäljningskontona.'
     warnings.push({
       level: 'warning',

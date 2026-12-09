@@ -833,13 +833,15 @@ export const VAT_ACCOUNT_WITHOUT_RUTA_HINT =
 /**
  * Hint for the unattributed_eu_sale blocker (crm#1362): the sale is already
  * booked, so the fix names a buyer for it without booking it again, or files
- * the buyer in Skatteverket's e-tjänst. Exported so the test can pin the
- * contract.
+ * the buyer in Skatteverket's e-tjänst. Naming the buyer on the verifikat
+ * works under either accounting method; linking an invoice only when the
+ * invoice is in the register. Exported so the test can pin the contract.
  */
 export const UNATTRIBUTED_EU_SALE_HINT =
-  'Bokför inget på nytt. Finns en kundfaktura till köparen (kund med land och VAT-nummer), koppla den till ' +
-  'verifikatet: under kontantmetoden med gnubok_link_invoice_to_voucher, under faktureringsmetoden en redan bokförd ' +
-  'faktura med gnubok_register_booked_invoice. Annars lägg till köparen i periodisk sammanställning i Skatteverkets ' +
+  'Bokför inget på nytt. Fråga användaren vem köparen är och ange den på verifikatet med ' +
+  'gnubok_set_eu_sale_buyer (en kund i ett annat EU-land med VAT-nummer); det gäller både kontantmetoden och ' +
+  'faktureringsmetoden och ändrar inget verifikat. Finns kundfakturan redan i Accounted, koppla den i stället ' +
+  '(gnubok_link_invoice_to_voucher). Annars lägg till köparen i periodisk sammanställning i Skatteverkets ' +
   'e-tjänst. Verifikaten står i eu_sales; per köpare: gnubok_get_periodisk_sammanstallning.'
 
 /**
@@ -879,7 +881,7 @@ function unattributedEuSaleBlockers(sales: PsWarning[] | null): VatCloseBlocker[
     if (group.length === 0) continue
     const total = roundOre(group.reduce((sum, sale) => sum + (sale.amount ?? 0), 0))
     const what = `${group.length} verifikat bokför EU-försäljning ${level === 'error' ? 'av varor eller trepartshandel (ruta 35/38)' : 'av tjänster (ruta 39)'} ` +
-      `på sammanlagt ${formatCurrency(total)} utan någon kundfaktura som anger köparens VAT-nummer`
+      `på sammanlagt ${formatCurrency(total)} utan någon köpare med VAT-nummer`
     blockers.push({
       kind: 'unattributed_eu_sale',
       severity: level === 'error' ? 'high' : 'medium',

@@ -1043,6 +1043,52 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
     message_en: 'The "no document required" flag could not be saved.',
     thrown_message_sv: true,
   },
+  // The buyer of an EU sale booked without a register invoice
+  // (lib/reports/eu-sale-buyer.ts), read by the periodisk sammanställning.
+  EU_SALE_BUYER_FAILED: {
+    httpStatus: 400,
+    message_sv: 'Köparen kunde inte sparas på verifikatet.',
+    message_en: 'The buyer could not be saved on the verifikat.',
+    thrown_message_sv: true,
+  },
+  EU_SALE_BUYER_NOT_POSTED: {
+    httpStatus: 409,
+    message_sv: 'Köpare kan bara anges på ett bokfört verifikat.',
+    message_en: 'A buyer can only be named on a posted verifikat. Nothing was changed.',
+    remediation: {
+      description: 'Post the verifikat first; a draft is not in the periodisk sammanställning.',
+    },
+  },
+  EU_SALE_BUYER_INVOICE_LINKED: {
+    httpStatus: 409,
+    message_sv: 'Verifikatet hör till en kundfaktura, och fakturans kund är köparen. Ändra kunden på fakturan i stället.',
+    message_en:
+      'The verifikat belongs to a customer invoice, whose customer is the buyer in the periodisk sammanställning. Nothing was changed.',
+    remediation: {
+      description:
+        'details.invoice_ids names the invoice. If its buyer is wrong, correct the customer (country and VAT number) on the customer card; the sale is filed under the invoice\'s customer.',
+    },
+  },
+  EU_SALE_BUYER_NOT_EU_SALE: {
+    httpStatus: 409,
+    message_sv: 'Verifikatet bokför ingen EU-försäljning (ruta 35, 38 eller 39), så det har ingen köpare i periodisk sammanställning.',
+    message_en:
+      'The verifikat has no line on an account the momsdeklaration counts in rutor 35, 38 or 39, so it is not in the periodisk sammanställning. Nothing was changed.',
+    remediation: {
+      description:
+        'details.eu_sale_accounts lists the company\'s EU-sale accounts. Name the buyer on the verifikat that books the sale, as listed in the UNATTRIBUTED_EU_SALE warnings of gnubok_get_periodisk_sammanstallning.',
+    },
+  },
+  EU_SALE_BUYER_CUSTOMER_NOT_EU: {
+    httpStatus: 422,
+    message_sv: 'Köparen behöver ett land i EU utanför Sverige och ett VAT-nummer på kundkortet.',
+    message_en:
+      'The buyer in a periodisk sammanställning is a customer in another EU country with a VAT number; this customer lacks one or both. Nothing was changed.',
+    remediation: {
+      description:
+        'Ask the user for the buyer\'s country and VAT number, set them on the customer (gnubok_update_customer), then try again. A buyer without a VAT number is not reported per buyer.',
+    },
+  },
   NO_OPEN_PERIOD_FOR_DATE: {
     httpStatus: 400,
     message_sv:
@@ -7848,6 +7894,16 @@ const CUSTOMER: Record<string, StructuredErrorEntry> = {
     message_en: 'The customer has a recurring invoice. Delete it first, then delete the customer.',
     remediation: {
       description: 'A recurring invoice schedule points at this customer. Delete the schedule first, then retry.',
+    },
+  },
+  CUSTOMER_IS_EU_SALE_BUYER: {
+    httpStatus: 409,
+    message_sv: 'Kunden är köpare av en EU-försäljning i periodisk sammanställning och sparas. Arkivera kunden i stället.',
+    message_en:
+      'The customer is named as the buyer of an EU sale in the periodisk sammanställning, so it is kept. Archive it instead.',
+    remediation: {
+      description:
+        'The sammanställning files the sale under this customer\'s VAT number. Archive the customer, or name another buyer on the verifikat first (gnubok_set_eu_sale_buyer).',
     },
   },
   // Customer merge (lib/customers/merge-customers.ts, merge_customers RPC).
