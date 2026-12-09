@@ -443,6 +443,18 @@ export async function generateINK2Declaration(
     breakdown[positive] = { accounts: [], total: 0 }
   }
 
+  // 3.22 (7525) is Numeriskt_B, 0 and up (INK2R field table, Vardeforrad):
+  // a net credit on 8811 has no box of its own, and a negative value makes
+  // Skatteverket refuse the whole INK2R block. Our year-end books an
+  // återföring on 8819 (3.21), so this is a manual or imported booking.
+  if (ink2r['7525'] < 0) {
+    const credited = breakdown['7525'].accounts.filter((a) => a.amount < 0).map((a) => a.accountNumber)
+    const accounts = credited.length > 0 ? credited.join(', ') : '8811'
+    const negativeProvision = `Punkt 3.22 Avsättning till periodiseringsfond blir ${ink2r['7525']} kr: konto ${accounts} har ett kreditsaldo netto, och punkten kan inte vara negativ i SRU-filen. En återföring av periodiseringsfond hör hemma på konto 8819 (punkt 3.21 Återföring av periodiseringsfond). Rätta bokföringen så att konto ${accounts} bara har årets avsättning, så kan filen skapas.`
+    warnings.push(negativeProvision)
+    sruBlockers.push(negativeProvision)
+  }
+
   // Calculate totals
   const totalAssets = ASSET_CODES.reduce((sum, code) => sum + ink2r[code], 0)
   const totalEquityLiabilities = EQUITY_LIABILITY_CODES.reduce((sum, code) => sum + ink2r[code], 0)
