@@ -23,9 +23,9 @@ import {
 } from '@/lib/cash-accounts/invoice-payment-accounts'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { guardSandbox } from '@/lib/sandbox/guard'
-import { requireCapability } from '@/lib/entitlements/has-capability'
-import { CAPABILITY } from '@/lib/entitlements/keys'
 import type { CompanySettings, Customer, Invoice, InvoiceItem } from '@/types'
+import { freeEmailLimitResponse } from '@/lib/usage/free-email-response'
+import { claimFreeEmails, releaseFreeEmails } from '@/lib/usage/free-email'
 
 /**
  * POST /api/invoices/[id]/send-payment-confirmation (#1693)
@@ -49,8 +49,9 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     const blocked = await guardSandbox(supabase, companyId)
     if (blocked) return blocked
 
-    const capBlocked = await requireCapability(supabase, companyId, CAPABILITY.email_send)
-    if (capBlocked) return capBlocked
+    // Every plan emails: without email_send, up to the month's free emails (lib/usage/free-email.ts).
+    const emailLimit = await freeEmailLimitResponse(companyId, opLog, requestId)
+    if (emailLimit) return emailLimit
 
     const emailService = await getEmailService()
     if (!emailService.isConfigured()) {
@@ -161,6 +162,13 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     }
     const filename = paymentConfirmationPdfFilename(invoice.invoice_number)
 
+    // The email's place in the month's free emails, claimed just before the
+    // provider so sends at the same moment never pass the limit together
+    // (lib/usage/free-email.ts); a company with email_send claims nothing.
+    const claimed = await claimFreeEmails(companyId)
+    if (!claimed.ok) {
+      return errorResponseFromCode(claimed.code, opLog, { requestId, details: claimed.details, messageSv: claimed.messageSv })
+    }
     const result = await emailService.sendEmail({
       to: recipients.to,
       cc: recipients.cc,
@@ -181,6 +189,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     })
 
     if (!result.success) {
+      if (result.outcomeUnknown === false) await releaseFreeEmails(claimed.claim)
       opLog.error(
         'email provider failed to send payment confirmation',
         new Error(result.error || 'Unknown'),

@@ -6,6 +6,7 @@ import type {
   CanonicalAnnualReport,
 } from './compliance-types'
 import { getEntryPoint } from '@/lib/bokslut/ixbrl/taxonomy/entry-points'
+import { dbError, type DatabaseError } from '@/lib/errors/db-error'
 import { validateStatementIntegrity } from './completeness'
 
 export function hasStatementIntegrityErrors(model: CanonicalAnnualReport): boolean {
@@ -142,6 +143,48 @@ export async function getAnnualReportVersion(
   }
 }
 
+/**
+ * What the lock's refusals mean, as the codes every door already answers.
+ * The refusals are the RAISEs of create_annual_report_version_with_signatures
+ * and the functions it runs (create_annual_report_version,
+ * prepare_annual_report_signature_slots: migrations 20260721160000 and
+ * 20261019182200), matched on their own words. The checks before the call
+ * (completeness at the signing stage, a confirmed roster with a signer) see
+ * each of these first; the database still refuses when the roster changes
+ * between that read and the lock, and the person then reads why instead of a
+ * plain "Något gick fel". A server validation snapshot the database finds
+ * incomplete is the server's own payload, not the person's report: its 23514
+ * reads as INTERNAL_ERROR below, not as blocking checks with none listed.
+ */
+const LOCK_REFUSALS: ReadonlyArray<{ pattern: RegExp; code: string }> = [
+  { pattern: /^Annual report signer roster must be confirmed against the current company representatives$/, code: 'ARSREDOVISNING_INCOMPLETE' },
+  { pattern: /^Annual report version requires at least one signer slot$/, code: 'ARSREDOVISNING_INCOMPLETE' },
+  { pattern: /^Annual report version is not ready for signatures$/, code: 'ARSREDOVISNING_VERSION_NOT_SIGNABLE' },
+]
+
+/**
+ * The lock's other refusals by SQLSTATE. The server builds every argument, so
+ * a 42501 (the trusted service role, or the acting user) is its own
+ * misconfiguration and a 23514 a payload of its own that does not hold: never
+ * the caller's input (VALIDATION_ERROR) or permission (FORBIDDEN). Any other
+ * SQLSTATE stays on the error, so a timeout still reads as transient.
+ */
+const LOCK_REFUSAL_BY_SQLSTATE: ReadonlyMap<string, string> = new Map([
+  ['42501', 'DB_PERMISSION_DENIED'],
+  ['23514', 'INTERNAL_ERROR'],
+])
+
+function versionWriteError(error: { message?: string | null; code?: string | null } | null): DatabaseError {
+  if (!error) return new Error('Failed to create annual report version: unknown')
+  const wrapped = dbError(error, 'Failed to create annual report version')
+  const message = error.message?.trim() ?? ''
+  const code =
+    LOCK_REFUSALS.find(({ pattern }) => pattern.test(message))?.code ??
+    (error.code ? LOCK_REFUSAL_BY_SQLSTATE.get(error.code) : undefined)
+  if (code) wrapped.code = code
+  return wrapped
+}
+
 export async function createAnnualReportVersion(
   supabase: SupabaseClient,
   userId: string,
@@ -181,9 +224,7 @@ export async function createAnnualReportVersion(
     } satisfies AnnualReportVersionValidationSnapshot,
     p_user_id: userId,
   })
-  if (error || !data) {
-    throw new Error(`Failed to create annual report version: ${error?.message ?? 'unknown'}`)
-  }
+  if (error || !data) throw versionWriteError(error)
   const row = Array.isArray(data) ? data[0] : data
   const version = row as AnnualReportVersionSummary
   return version

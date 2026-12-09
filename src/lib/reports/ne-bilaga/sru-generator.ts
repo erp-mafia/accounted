@@ -1,4 +1,5 @@
-import { buildInfoSru, sruBlankettType, sruFile, sruIncomeYear, sruText } from '@/lib/reports/sru/envelope'
+import { buildInfoSru, sruFile, sruIncomeYear, sruText } from '@/lib/reports/sru/envelope'
+import { sruSubmitterAddressGap } from '@/lib/reports/sru/submitter-address'
 import { sruAmount as formatAmount, sruDate as formatDate, sruTime as formatTime } from '@/lib/reports/sru/format'
 import { FilingIdentityError, swedishNumberKind, toRedovisare12 } from '@/lib/invariants/org-number'
 import type { NEBalansRutor, NEDeclaration, NEDeclarationRutor, SRUSubmission } from '@/lib/reports/ne-bilaga/types'
@@ -9,15 +10,22 @@ import type { NEBalansRutor, NEDeclaration, NEDeclarationRutor, SRUSubmission } 
  * Generates a Skatteverket-compliant SRU submission consisting of two files:
  *   - INFO.SRU:       submitter metadata (who is filing)
  *   - BLANKETTER.SRU: a single NE blankett block with the balansräkning
- *                     (B1-B16), the räkenskapsschema (R1-R11) and R12
+ *                     (B1-B16), the räkenskapsschema (R1-R11) and sida 2
+ *                     R12-R14
+ *
+ * It is the NE as far as the books go, not the whole NE: the owner imports
+ * it in Skatteverket's e-tjänst Inkomstdeklaration 1 and completes sida 2
+ * there. It is not for Filöverföring, where a bilaga counts as filed on
+ * arrival (Skatteverket, "Teknisk information om filöverföring").
  *
  * The NE-bilaga is an appendix to Inkomstdeklaration 1 (INK1) filed by a physical
  * person, so the identifier is the owner's PERSONNUMMER (12-digit YYYYMMDDNNNN,
  * toRedovisare12): NOT a juridisk-person org number with the "16" century prefix
  * used by INK2. A number that is not a person's has no such identity: refused.
  *
- * The envelope (line endings, sanitising, blankett type, INFO.SRU) is shared
- * with INK2: lib/reports/sru/envelope.ts.
+ * The envelope (line endings, sanitising, income year, INFO.SRU) is shared
+ * with INK2: lib/reports/sru/envelope.ts. The blankett type is not: see
+ * neBlankettType.
  * Encoding: ISO 8859-1 (applied by the API route via encodeISO88591).
  * Amounts: integers in hela kronor (öre truncated per SFL 22:1).
  *
@@ -27,6 +35,18 @@ import type { NEBalansRutor, NEDeclaration, NEDeclarationRutor, SRUSubmission } 
  *   R1 7400 · R2 7401 · R3 7402 · R4 7403 · R5 7500 · R6 7501 · R7 7502 ·
  *   R8 7503 · R9 7504 · R10 7505 · R11 7440. Period dates: 7011 (start) / 7012 (end).
  */
+
+/**
+ * The NE blankett type: always P4 of the year the räkenskapsår ends. The
+ * NE-bilaga goes with the Inkomstdeklaration 1 for the year the räkenskapsår
+ * ends in (IL 1 kap. 13 §), and Skatteverket's period table lists INK1
+ * bilagor only as "YYYYP4 (INK1234 bilagor)"; P1-P3 exist only for "(INK234
+ * bilagor)" ("Nyheter SKV269 from beskattningsperiod 2026P4", avsnitt 2).
+ * The INK2-INK4 suffix from the end month (sruBlankettType) does not apply.
+ */
+export function neBlankettType(fiscalYearEnd: string): string {
+  return `NE-${sruIncomeYear(fiscalYearEnd)}P4`
+}
 
 /** Räkenskapsårets start-/slutdatum (standard period date fält, shared across blanketter). */
 const FISCAL_START_CODE = '7011'
@@ -86,7 +106,7 @@ function generateBlanketterSru(declaration: NEDeclaration, now: Date, identity12
   const lines: string[] = []
   const taxpayerName = sruText(declaration.companyInfo.companyName)
 
-  lines.push(`#BLANKETT ${sruBlankettType('NE', declaration.fiscalYear.end)}`)
+  lines.push(`#BLANKETT ${neBlankettType(declaration.fiscalYear.end)}`)
   lines.push(`#IDENTITET ${identity12} ${formatDate(now)} ${formatTime(now)}`)
   lines.push(`#NAMN ${taxpayerName}`)
 
@@ -94,10 +114,10 @@ function generateBlanketterSru(declaration: NEDeclaration, now: Date, identity12
   lines.push(`#UPPGIFT ${FISCAL_START_CODE} ${dateStringToSRU(declaration.fiscalYear.start)}`)
   lines.push(`#UPPGIFT ${FISCAL_END_CODE} ${dateStringToSRU(declaration.fiscalYear.end)}`)
 
-  // Balansräkning B1-B16, then rutor R1-R11 and R12 (the result carried to
-  // sida 2), in the field table's order: non-zero values only (zero/empty
-  // fields must be omitted). Sida 2 from R13 on is completed in Skatteverket's
-  // e-tjänst after the import.
+  // Balansräkning B1-B16, then rutor R1-R11, R12 (the result carried to
+  // sida 2) and R13/R14, in the field table's order: non-zero values only
+  // (zero/empty fields must be omitted). Sida 2 from R15 on is completed in
+  // Skatteverket's e-tjänst after the import.
   for (const [ruta, code] of Object.entries(NE_BALANS_FIELD_CODES) as Array<[keyof NEBalansRutor, string]>) {
     const value = declaration.balans[ruta]
     if (value !== 0) {
@@ -159,8 +179,13 @@ export function generateNESRUSubmission(declaration: NEDeclaration): SRUSubmissi
   if (!orgNumber || swedishNumberKind(orgNumber) !== 'person') throw new FilingIdentityError()
   const identity12 = toRedovisare12(orgNumber, entityType)
 
+  const submitter = {
+    postalCode: declaration.companyInfo.postalCode,
+    city: declaration.companyInfo.city,
+  }
   return {
-    infoSru: buildInfoSru(
+    // Left out without an address: the e-tjänst import reads BLANKETTER.SRU alone.
+    infoSru: sruSubmitterAddressGap(submitter) ? null : buildInfoSru(
       {
         identity12,
         name: declaration.companyInfo.companyName,

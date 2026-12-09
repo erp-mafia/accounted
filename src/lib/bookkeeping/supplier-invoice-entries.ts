@@ -617,7 +617,7 @@ export function buildSupplierInvoiceCashLines(
     // (Skatteverket), so a limited one is booked here, at payment, too.
     const rcSupplierType = supplierType as 'eu_business' | 'non_eu_business' | 'swedish_business'
     for (const [rate, { base, basisBase }] of rcByRate) {
-      if (rate > 0 && base > 0) {
+      if (rate > 0 && roundOre(base) !== 0) {
         const rcLines = generateReverseChargePurchaseLines({
           base,
           rate,
@@ -860,7 +860,7 @@ export function buildSupplierInvoicePrivatelyPaidLines(
       invoice.reverse_charge_kind,
     )
     for (const [rate, { base, basisBase }] of rcByRate) {
-      if (rate > 0 && base > 0) {
+      if (rate > 0 && roundOre(base) !== 0) {
         const nonDeductibleVat = rcNonDeductible?.byRate.get(rate) ?? 0
         for (const l of generateReverseChargePurchaseLines({ base, rate, kind, basisBase, nonDeductibleVat })) {
           lines.push({

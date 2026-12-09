@@ -1237,6 +1237,9 @@ export type BookkeepingOperation =
   | 'post_corrected_entry'
   | 'fetch_currency_receivables'
   | 'fetch_currency_payables'
+  // The foreign-currency cash accounts the balansdag revaluation values
+  // (lib/bookkeeping/cash-account-revaluation.ts).
+  | 'fetch_currency_cash_accounts'
   | 'check_existing_revaluation'
   | 'resolve_settlement_account'
   // The account a payment file pays from (lib/payments/paying-account.ts).

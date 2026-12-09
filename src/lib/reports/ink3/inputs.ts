@@ -78,6 +78,11 @@ export function validateInk3Overrides(
           issues.push({ code, message: `Fältkod ${code} tar ett heltal 0-100.` })
         }
         break
+      case 'Numeriskt_G':
+        if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 100) {
+          issues.push({ code, message: `Fältkod ${code} tar ett heltal 1-100.` })
+        }
+        break
       case 'Numeriskt_B':
         if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
           issues.push({ code, message: `Fältkod ${code} tar ett belopp i hela kronor som inte är negativt.` })

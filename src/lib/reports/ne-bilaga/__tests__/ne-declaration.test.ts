@@ -44,7 +44,7 @@ const PRE_CLOSING_ROWS: TrialBalanceRow[] = [
   row('6110', 'Kontorsmateriel', 30_000),
 ]
 
-function makeSupabase() {
+function makeSupabase(address?: { postal_code: string | null; city: string | null }) {
   return {
     from: (table: string) => {
       if (table === 'fiscal_periods') {
@@ -81,6 +81,7 @@ function makeSupabase() {
                   postal_code: '11122',
                   city: 'Stockholm',
                   email: 'test@example.com',
+                  ...address,
                 },
                 error: null,
               }),
@@ -269,6 +270,19 @@ describe('generateNEDeclaration: R11 equals the booked result', () => {
     expect(result.sruBlockers[0]).toContain('SRU-filen kan inte laddas ner')
     expect(result.warnings).toContain(result.sruBlockers[0])
     expect(() => generateNESRUSubmission(result)).toThrow(/8470/)
+  })
+
+  it('leaves INFO.SRU out for a firm without postort instead of writing a placeholder, and still gives the file', async () => {
+    // The NE is imported in the e-tjänst Inkomstdeklaration 1 from
+    // BLANKETTER.SRU alone (#4774), so the address does not refuse it.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const result = await generateNEDeclaration(makeSupabase({ postal_code: '11122', city: null }) as any, COMPANY_ID, PERIOD_ID)
+
+    expect(result.sruBlockers).toEqual([])
+    expect(result.warnings).toContainEqual(expect.stringContaining('Företagsuppgifterna saknar postort. INFO.SRU lämnas därför utanför ZIP-filen.'))
+    const submission = generateNESRUSubmission(result)
+    expect(submission.infoSru).toBeNull()
+    expect(submission.blanketterSru).toContain('#BLANKETT NE-')
   })
 
   it('refuses even when unmapped accounts cancel out, since the rutor still miss them', async () => {

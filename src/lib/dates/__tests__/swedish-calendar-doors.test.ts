@@ -197,7 +197,7 @@ describe('today', () => {
   })
 
   it('an SRU file is stamped on the Swedish date and clock', () => {
-    const info = buildInfoSru({ identity12: '165566778899', name: 'Test AB' } as never, NEW_YEAR_NIGHT)
+    const info = buildInfoSru({ identity12: '165566778899', name: 'Test AB', postalCode: '11122', city: 'Stockholm' }, NEW_YEAR_NIGHT)
     expect(info).toContain('#SKAPAD 20270101 003000')
   })
 

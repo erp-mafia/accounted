@@ -19,19 +19,24 @@
  *     content hash it reviewed (expected_content_hash): the MCP stage pins
  *     the hash its preview showed, so an approval never freezes content the
  *     approver did not see;
+ *   - one signer roster, shown and bound: the roster is the unbound pending
+ *     slots when there are any, otherwise the slots of the version locked
+ *     last, and that list is what the next lock binds. The first change after
+ *     a lock starts from the locked roster (the database copies it into
+ *     unbound slots, migration 20261208205500), a person is on it once per
+ *     role and name, and removing a signer a version has bound takes them
+ *     off the copy, never off the version;
  *   - signatures are data records (who signed the paper original or the
- *     e-signature, where the evidence is kept), never BankID: one pending
- *     unbound slot per role and name, a signature only on a
- *     ready_for_signature version and dated between its finalization and
- *     today, transitions only from pending, and only unbound slots are
- *     removable.
+ *     e-signature, where the evidence is kept), never BankID: a signature
+ *     only on a slot a ready_for_signature version has bound, dated between
+ *     its finalization and today, and transitions only from pending.
  *
  * Filing with Bolagsverket (BankID-signed fastställelseintyg) is not here.
  *
  * A dry run reads, checks and answers a preview; it writes nothing (no
- * upsert, no RPC, no SIE read lease). It is also the MCP staging preview.
+ * upsert, no RPC that writes, no SIE read lease). It is also the MCP staging
+ * preview.
  */
-import type { SupabaseClient } from '@supabase/supabase-js'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { createServiceClient } from '@/lib/supabase/server'
 import { withSIEPeriodRead } from '@/lib/import/sie-period-read'
@@ -50,6 +55,9 @@ import {
   createSignatureRequest,
   listSignatureRequests,
   markSignatureSigned,
+  removeSignerFromRoster,
+  sameSigner,
+  slotsOnRoster,
   type SignatureRequest,
 } from './signature-service'
 import type { AnnualReportVersionSummary, CanonicalAnnualReport } from './compliance-types'
@@ -63,6 +71,7 @@ import type {
 import { isAuditorRole } from './workflow-schemas'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { getFiscalPeriodFramework } from '@/lib/company/accounting-framework'
+import { laterLockedAnnualReportVersion } from '@/lib/signing/subjects'
 
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
 
@@ -373,6 +382,42 @@ export async function createArsredovisningVersion(
     // the trusted service role may call (create_annual_report_version_with_signatures).
     const writer = finalize ? createServiceClient() : ctx.supabase
     const data = await createAnnualReportVersion(writer, ctx.userId, model, finalize)
+    // The content hash finds a version locked before. Unchanged content gives
+    // back the version out for signature or signed, as it is. Any other
+    // version is not locked again, and an answer of it would read as a lock:
+    // content already at Bolagsverket needs no new version, and content of a
+    // version superseded or replaced by a later lock needs a change first.
+    if (finalize) {
+      const earlier = { annual_report_version_id: data.id, version_number: data.version_number, status: data.status }
+      if (data.status === 'filed' || data.status === 'registered') {
+        const filed = data.status === 'filed'
+        return {
+          ok: false,
+          code: 'ARSREDOVISNING_CONTENT_ALREADY_FILED',
+          details: earlier,
+          messageSv: `Ingen ny version behövs: innehållet är redan ${filed ? 'inskickat till' : 'registrerat hos'} Bolagsverket som version ${data.version_number}.`,
+          messageEn: `No new version is needed: the content is already ${filed ? 'filed' : 'registered'} with Bolagsverket as version ${data.version_number}.`,
+        }
+      }
+      const open = data.status === 'ready_for_signature' || data.status === 'signed'
+      // Read after the lock has committed: a failed read leaves the lock as it went.
+      const later =
+        open &&
+        (await laterLockedAnnualReportVersion(ctx.supabase, {
+          id: data.id,
+          company_id: ctx.companyId,
+          fiscal_period_id: fiscalPeriodId,
+          finalized_at: data.finalized_at,
+        }).catch((error) => {
+          ctx.log.warn('later locked annual report version not read after a lock', {
+            message: error instanceof Error ? error.message : String(error),
+          })
+          return null
+        }))
+      if (!open || later) {
+        return { ok: false, code: 'ARSREDOVISNING_CONTENT_MATCHES_EARLIER_VERSION', details: earlier }
+      }
+    }
     // A re-lock supersedes the previous version: its open BankID signing can
     // no longer be recorded, so it is cancelled (signatures made stay).
     if (finalize) {
@@ -410,20 +455,12 @@ export async function addArsredovisningSignatory(
 ): Promise<OperationOutcome<SignatureRequest>> {
   try {
     if (!(await periodBelongsToCompany(ctx, fiscalPeriodId))) return PERIOD_NOT_FOUND
-    const { data: duplicate, error: duplicateError } = await ctx.supabase
-      .from('arsredovisning_signature_requests')
-      .select('id')
-      .eq('company_id', ctx.companyId)
-      .eq('fiscal_period_id', fiscalPeriodId)
-      .eq('status', 'pending')
-      .is('annual_report_version_id', null)
-      .ilike('role', input.role.trim())
-      .ilike('signer_name', input.signer_name.trim())
-      .maybeSingle()
-    if (duplicateError) {
-      throw new Error(`Failed to check annual report signer roster: ${duplicateError.message}`)
+    // Already on the roster the doors show, bound by the last lock or not:
+    // the next lock binds that person once.
+    const roster = await listSignatureRequests(ctx.supabase, ctx.companyId, fiscalPeriodId)
+    if (slotsOnRoster(roster).some((slot) => sameSigner(slot, input))) {
+      return { ok: false, code: 'ARSREDOVISNING_SIGNER_ALREADY_EXISTS' }
     }
-    if (duplicate) return { ok: false, code: 'ARSREDOVISNING_SIGNER_ALREADY_EXISTS' }
 
     if (dryRun) {
       return {
@@ -439,6 +476,19 @@ export async function addArsredovisningSignatory(
       }
     }
     const data = await createSignatureRequest(ctx.supabase, ctx.companyId, ctx.userId, fiscalPeriodId, input)
+    // Another add of the same person landed between the check and the insert.
+    if (!data) return { ok: false, code: 'ARSREDOVISNING_SIGNER_ALREADY_EXISTS' }
+    // An add that makes the whole roster equal to the locked one again (role
+    // and name to the letter, both ways: the one signer removed after the
+    // lock is added back, and nothing else changed). The database then drops
+    // the unbound slots, the new one with them, and the roster is the locked
+    // version's slots: the answer is that person's slot there, not a slot
+    // that no longer exists.
+    const after = await listSignatureRequests(ctx.supabase, ctx.companyId, fiscalPeriodId)
+    if (!after.some((slot) => slot.id === data.id)) {
+      const locked = after.find((slot) => sameSigner(slot, data))
+      if (locked) return { ok: true, data: locked }
+    }
     return { ok: true, data, created: true }
   } catch (error) {
     return failed(error)
@@ -522,9 +572,10 @@ function isSignatureDateAllowed(signedAt: string, finalizedAt: string): boolean 
 
 /**
  * pending -> signed (evidence of a paper original or an e-signature made
- * outside the product) or pending -> declined. Every write is scoped by id,
- * company, the path's period and status 'pending', so a signed or declined
- * row cannot be flipped back and a slot of another period cannot be reached.
+ * outside the product) or pending -> declined, both only on a slot a version
+ * has bound. Every write is scoped by id, company, the path's period and
+ * status 'pending', so a signed or declined row cannot be flipped back and a
+ * slot of another period cannot be reached.
  */
 export async function recordArsredovisningSignature(
   ctx: OperationContext,
@@ -561,12 +612,21 @@ export async function recordArsredovisningSignature(
         .eq('status', 'pending')
         .maybeSingle()
       if (requestError) throw new Error(`Failed to load annual report signature: ${requestError.message}`)
+      // Only a slot this version has bound, decided before anything about the
+      // version's track. An unbound slot is on the roster of the next lock
+      // (someone was added or removed after this version was locked): a
+      // signature does not move it to a version already locked.
+      if (!requestRow) return { ok: false, code: 'SIGNATURE_INVALID_TRANSITION' }
+      if (requestRow.annual_report_version_id === null) return { ok: false, code: 'ARSREDOVISNING_SIGNER_ROSTER_CHANGED' }
+      if (requestRow.annual_report_version_id !== input.annual_report_version_id) {
+        return { ok: false, code: 'SIGNATURE_INVALID_TRANSITION' }
+      }
 
       // A version that carries a BankID signature stays on that track, also
       // after its signing request was cancelled. The revisor's påteckning is
       // not on the board's BankID request (bankid-signing.ts): it is recorded
       // by hand, in the board's medium (pateckningGate).
-      const auditor = isAuditorRole((requestRow as { role?: string } | null)?.role)
+      const auditor = isAuditorRole((requestRow as { role?: string }).role)
       if (!auditor) {
         const { data: bankidSigned, error: bankidError } = await ctx.supabase
           .from('arsredovisning_signature_requests')
@@ -579,16 +639,24 @@ export async function recordArsredovisningSignature(
         if (bankidError) throw new Error(`Failed to read the version's signatures: ${bankidError.message}`)
         if (Array.isArray(bankidSigned) && bankidSigned.length > 0) return { ok: false, code: 'ARSREDOVISNING_SIGNING_TRACK_MIXED' }
       }
-      if (
-        !requestRow ||
-        (requestRow.annual_report_version_id !== null &&
-          requestRow.annual_report_version_id !== input.annual_report_version_id)
-      ) {
-        return { ok: false, code: 'SIGNATURE_INVALID_TRANSITION' }
-      }
       const signedAt = input.signed_at ?? new Date().toISOString()
       if (!isSignatureDateAllowed(signedAt, version.finalized_at)) {
         return { ok: false, code: 'ARSREDOVISNING_SIGNATURE_DATE_INVALID' }
+      }
+      // A period locked before every lock superseded the one before it can
+      // still hold an earlier version out for signature: the later one is signed.
+      const later = await laterLockedAnnualReportVersion(ctx.supabase, {
+        id: version.id,
+        company_id: ctx.companyId,
+        fiscal_period_id: fiscalPeriodId,
+        finalized_at: version.finalized_at,
+      })
+      if (later) {
+        return {
+          ok: false,
+          code: 'ARSREDOVISNING_VERSION_REPLACED',
+          details: { replaced_by_version_id: later.id, replaced_by_version_number: later.version_number },
+        }
       }
       let pateckning: { opinion: string; firmName: string | null } | undefined
       if (auditor) {
@@ -626,17 +694,27 @@ export async function recordArsredovisningSignature(
       return { ok: true, data }
     }
 
+    // A decline, on a slot a version has bound. An unbound slot is on the
+    // roster of the next lock, and after a lock that roster holds copies of
+    // the locked version's signers: declined there, the person would leave
+    // the roster and the next lock would go without them. Taking someone off
+    // the roster is a removal (removeArsredovisningSignatory).
+    const { data: pending, error: pendingError } = await ctx.supabase
+      .from('arsredovisning_signature_requests')
+      .select('id, annual_report_version_id')
+      .eq('id', signatureId)
+      .eq('company_id', ctx.companyId)
+      .eq('fiscal_period_id', fiscalPeriodId)
+      .eq('status', 'pending')
+      .maybeSingle()
+    if (pendingError) throw new Error(`Failed to load annual report signature: ${pendingError.message}`)
+    // No row matched: it does not exist, belongs to another company or
+    // period, or is already signed/declined. An invalid transition, not "missing".
+    if (!pending) return { ok: false, code: 'SIGNATURE_INVALID_TRANSITION' }
+    if ((pending as { annual_report_version_id: string | null }).annual_report_version_id === null) {
+      return { ok: false, code: 'ARSREDOVISNING_SIGNER_ROSTER_CHANGED' }
+    }
     if (dryRun) {
-      const { data: pending, error: pendingError } = await ctx.supabase
-        .from('arsredovisning_signature_requests')
-        .select('id')
-        .eq('id', signatureId)
-        .eq('company_id', ctx.companyId)
-        .eq('fiscal_period_id', fiscalPeriodId)
-        .eq('status', 'pending')
-        .maybeSingle()
-      if (pendingError) throw new Error(`Failed to load annual report signature: ${pendingError.message}`)
-      if (!pending) return { ok: false, code: 'SIGNATURE_INVALID_TRANSITION' }
       return {
         ok: true,
         dryRun: true,
@@ -651,11 +729,10 @@ export async function recordArsredovisningSignature(
       .eq('company_id', ctx.companyId)
       .eq('fiscal_period_id', fiscalPeriodId)
       .eq('status', 'pending')
+      .not('annual_report_version_id', 'is', null)
       .select('*')
       .maybeSingle()
     if (error) throw new Error(`Failed to update signature: ${error.message}`)
-    // No row matched: it does not exist, belongs to another company or
-    // period, or is already signed/declined. An invalid transition, not "missing".
     if (!data) return { ok: false, code: 'SIGNATURE_INVALID_TRANSITION' }
     return { ok: true, data: data as SignatureRequest }
   } catch (error) {
@@ -663,7 +740,12 @@ export async function recordArsredovisningSignature(
   }
 }
 
-/** Remove a pending signer slot that no version has bound yet. */
+/**
+ * Take a signer off the roster the next lock binds. signatureId is a slot
+ * the roster shows: unbound, or bound by the version locked last (the
+ * database then starts the unbound roster from the locked one and removes
+ * the person from that copy; see removeSignerFromRoster).
+ */
 export async function removeArsredovisningSignatory(
   ctx: OperationContext,
   fiscalPeriodId: string,
@@ -671,48 +753,24 @@ export async function removeArsredovisningSignatory(
   { dryRun }: { dryRun: boolean },
 ): Promise<OperationOutcome<{ signature_id: string; deleted: true }>> {
   try {
-    const scoped = (client: SupabaseClient) =>
-      client
-        .from('arsredovisning_signature_requests')
-        .select('id, role, signer_name')
-        .eq('id', signatureId)
-        .eq('company_id', ctx.companyId)
-        .eq('fiscal_period_id', fiscalPeriodId)
-        .eq('status', 'pending')
-        .is('annual_report_version_id', null)
-        .maybeSingle()
-
+    const removed = await removeSignerFromRoster(ctx.supabase, ctx.companyId, ctx.userId, fiscalPeriodId, signatureId, {
+      dryRun,
+    })
+    if (!removed) return { ok: false, code: 'ARSREDOVISNING_SIGNER_ROSTER_LOCKED' }
     if (dryRun) {
-      const { data, error } = await scoped(ctx.supabase)
-      if (error) throw new Error(`Failed to load annual report signer: ${error.message}`)
-      if (!data) return { ok: false, code: 'ARSREDOVISNING_SIGNER_ROSTER_LOCKED' }
       // Who is removed, for the approver: a proposal names the person, not the slot id.
-      const slot = data as { role: string; signer_name: string }
       return {
         ok: true,
         dryRun: true,
         preview: {
           signature_id: signatureId,
           fiscal_period_id: fiscalPeriodId,
-          role: slot.role,
-          signer_name: slot.signer_name,
+          role: removed.role,
+          signer_name: removed.signer_name,
           clears_signer_roster_confirmation: true,
         },
       }
     }
-
-    const { data, error } = await ctx.supabase
-      .from('arsredovisning_signature_requests')
-      .delete()
-      .eq('id', signatureId)
-      .eq('company_id', ctx.companyId)
-      .eq('fiscal_period_id', fiscalPeriodId)
-      .eq('status', 'pending')
-      .is('annual_report_version_id', null)
-      .select('id')
-      .maybeSingle()
-    if (error) throw new Error(`Failed to remove annual report signer: ${error.message}`)
-    if (!data) return { ok: false, code: 'ARSREDOVISNING_SIGNER_ROSTER_LOCKED' }
     return { ok: true, data: { signature_id: signatureId, deleted: true } }
   } catch (error) {
     return failed(error)

@@ -104,13 +104,12 @@ import {
 import { invoiceRequiresPaymentAccount } from '@/lib/cash-accounts/invoice-payment-accounts'
 import { emitInvoiceSent } from '@/lib/invoices/invoice-sent-event'
 import { guardSandbox } from '@/lib/sandbox/guard'
-import { requireCapability } from '@/lib/entitlements/has-capability'
-import { CAPABILITY } from '@/lib/entitlements/keys'
 import { INVOICE_FULL_COLUMNS, INVOICE_ITEM_FULL_COLUMNS } from '@/lib/api/v1/invoice-columns'
 import { InvoiceEmailOverrideShape } from '@/lib/api/schemas'
 import { invoiceLacksCustomer } from '@/lib/invoices/invoice-customer'
 import type { CompanySettings, Customer, Invoice, InvoiceItem } from '@/types'
 import { linkBasisColumns } from '@/lib/links/stamp'
+import { freeEmailLimitRefusal } from '@/lib/usage/free-email'
 
 const InvoiceSendBody = z.object({
   additional_cc: z.array(z.string().trim().pipe(z.email().max(254)))
@@ -259,8 +258,11 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     const blocked = await guardSandbox(ctx.supabase, ctx.companyId!)
     if (blocked) return blocked
 
-    const capBlocked = await requireCapability(ctx.supabase, ctx.companyId!, CAPABILITY.email_send)
-    if (capBlocked) return capBlocked
+    // Every plan emails: without email_send, up to the month's free emails (lib/usage/free-email.ts).
+    const emailLimit = await freeEmailLimitRefusal(ctx.companyId!)
+    if (emailLimit) {
+      return await v1ErrorResponseFromCode(emailLimit.code, ctx.log, { requestId: ctx.requestId, details: emailLimit.details, messageSv: emailLimit.messageSv })
+    }
 
     // Step 1: email service configured?
     const emailService = await getEmailService()

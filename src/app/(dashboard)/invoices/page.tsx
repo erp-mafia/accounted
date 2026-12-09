@@ -126,8 +126,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { StartCard } from '@/components/dashboard/StartCard'
 import { FiscalYearEmpty, useEmptyYearOffer } from '@/components/common/FiscalYearEmpty'
-import { useCapability, useCompany } from '@/contexts/CompanyContext'
-import { CAPABILITY } from '@/lib/entitlements/keys'
+import { useCompany, useEmailSending } from '@/contexts/CompanyContext'
 import { useIsInvoicer } from '@/lib/hooks/use-is-invoicer'
 import type { BulkSendInvoice } from '@/components/invoices/BulkSendInvoicesDialog'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
@@ -296,7 +295,7 @@ export default function InvoicesPage() {
         })
   const { company, isSandbox } = useCompany()
   // Bokför och skicka emails the customers: never from a sandbox, and only with the plan's email sending.
-  const canEmail = useCapability(CAPABILITY.email_send) && !isSandbox
+  const canEmail = useEmailSending() && !isSandbox
   // The invoicing-only role reaches the invoice list, not the reminder
   // overview or the Peppol failures (lib/auth/invoicer-role.ts): those reads
   // are left out for it instead of being refused on every visit (for #206).

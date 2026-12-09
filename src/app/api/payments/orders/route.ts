@@ -10,6 +10,7 @@ import { isBankConfirming, isSignableAgain, PAYMENT_ORDER_STATUSES } from '@/lib
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { INVOICE_DOCUMENT_COLUMNS } from '@/lib/payments/orders/invoice-document'
 import { secondSignatureHere, secondSignatureViaApi } from '@/lib/payments/orders/second-signature'
+import { latestApprovalNotes } from '@/lib/payments/orders/approval-note'
 
 const PrepareSchema = z.object({
   supplier_invoice_ids: z.array(z.uuid()).min(1).max(100),
@@ -33,6 +34,8 @@ const PrepareSchema = z.object({
  * on (approved, sign_again or sign_second), the payments of the same amount
  * that may already pay what it pays (skattekontoOrdersDuplicates), for the
  * dialog to name before the BankID starts.
+ * approval_note: on an order approved through the API on behalf of a person in
+ * the caller's own system, who that was, from its latest approval (approval-note.ts).
  */
 export const GET = withRouteContext('payment_orders.list', async (request, { supabase, companyId, log }) => {
   const url = new URL(request.url)
@@ -111,11 +114,20 @@ export const GET = withRouteContext('payment_orders.list', async (request, { sup
   } catch (err) {
     log.warn('payment orders list: skattekonto duplicates not read', { reason: (err as { message?: string })?.message })
   }
+  // Whose approval an API key relayed (approval-note.ts), for the orders
+  // approved now or before. Advisory: a failed read leaves the note out, never the list.
+  let approvalNotes = new Map<string, string>()
+  try {
+    approvalNotes = await latestApprovalNotes(supabase, companyId, rows.filter((r) => r.approved_at).map((r) => r.id))
+  } catch (err) {
+    log.warn('payment orders list: approval notes not read', { reason: (err as { message?: string })?.message })
+  }
   return NextResponse.json({
     data: listed.map(({ row, ...flags }) => {
       const { provider_payment_id: _bankPaymentId, ...r } = row
       const possible = duplicates.get(row.id)
-      return { ...r, ...flags, ...(possible ? { possible_duplicates: possible } : {}) }
+      const note = approvalNotes.get(row.id)
+      return { ...r, ...flags, ...(possible ? { possible_duplicates: possible } : {}), ...(note ? { approval_note: note } : {}) }
     }),
   })
 })

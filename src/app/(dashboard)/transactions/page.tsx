@@ -158,7 +158,7 @@ const ASSISTANT_WARM_WINDOW = 30
 import { isImportedTransaction } from '@/lib/transactions/origin'
 import { HISTORY_FILTER_PARAM, historyFilterFromParam } from '@/lib/transactions/history-filter'
 import { computeJeUnderlagStatus, type JeUnderlagStatus } from '@/lib/transactions/underlag-status'
-import { getInvoiceReferencesForJournalEntries } from '@/lib/core/bookkeeping/journal-entry-references'
+import { countUnderlagForJournalEntries } from '@/lib/core/documents/underlag-counts'
 import { withLivePointer } from '@/lib/transactions/is-booked'
 import { isWithinBounds, resolvePeriodBounds } from '@/lib/transactions/period-filter'
 import { bankRowInSource, countInboxScope, skattekontoInSource } from '@/lib/transactions/inbox-scope'
@@ -708,11 +708,16 @@ export default function TransactionsPage() {
   // every proposal: the row wears it and Bokför opens the review on it.
   const rowProposalFor = (tx: TransactionWithInvoice): SuggestedTemplate | undefined =>
     reviewChoiceFor(reviewChoices, tx) ?? rowProposal(templateSuggestions[tx.id])
+  // A decision the company already made (a rule, a settled counterpart, a
+  // sure read of a receipt) books from the row; the company's switch and the
+  // rule's own say come first (lib/transactions/direct-booking.ts). The row's
+  // label and bookProposal both ask this.
+  const booksFromRow = (s: SuggestedTemplate): boolean => !!directBooking && !reviewRequired(s, directBooking)
   const proposalFor = (tx: TransactionWithInvoice): RowProposal | null => {
     if (tx.journal_entry_id || tx.is_business !== null) return null
     const s = rowProposalFor(tx)
     if (!s) return null
-    return { label: s.name_sv, hue: proposalHue(s), confidence: s.confidence, why: whyFor(s), own: isPersonChoice(s) }
+    return { label: s.name_sv, hue: proposalHue(s), confidence: s.confidence, why: whyFor(s), own: isPersonChoice(s), direct: booksFromRow(s) }
   }
   const categoryLabelFor = (tx: TransactionWithInvoice): string | null => {
     if (tx.potential_invoice && !tx.invoice_id)
@@ -1502,14 +1507,12 @@ export default function TransactionsPage() {
     }
   }
 
-  // Underlag-status enrichment for booked rows. Five RLS-scoped reads per
-  // 150-id chunk (PostgREST .in() URL-length convention, see
-  // lib/worklist/categories.ts): the JEs' source types, which JEs have a
-  // current-version document, which are covered by a supplier invoice's
-  // retained document (BFL 5 kap 7 § hänvisning: registration/payment FK or a
-  // supplier_invoice_payments row: mirrors the verifikat_without_documents
-  // RPC), and which are exempted via journal_entry_no_doc_required; then the
-  // customer-invoice hänvisning (getInvoiceReferencesForJournalEntries, #2298).
+  // Underlag-status enrichment for booked rows. Per 150-id chunk
+  // (PostgREST .in() URL-length convention, see lib/worklist/categories.ts):
+  // the JEs' source types, then the verifikat list's own underlag verdict
+  // (countUnderlagForJournalEntries: a current document, a supplier or
+  // customer invoice's hänvisning under BFL 5 kap 7 §, or an "Inget underlag
+  // krävs" waiver), the TS mirror of the verifikat_without_documents RPC.
   // Incremental: only fetches JE ids not yet requested, so
   // loadMoreTransactions pages are covered without refetching.
   // Soft-fails to "no badges" on error.
@@ -1535,10 +1538,11 @@ export default function TransactionsPage() {
       const merged: Record<string, JeUnderlagStatus> = {}
       for (let i = 0; i < newIds.length; i += IN_CLAUSE_CHUNK) {
         const chunk = newIds.slice(i, i + IN_CLAUSE_CHUNK)
-        // Only UUIDs reach the interpolated .or() string (the .in() array
-        // filters are already injection-safe).
-        const chunkInList = `(${chunk.filter((id) => UUID_RE.test(id)).join(',')})`
-        const [entriesRes, docsRes, siRefRes, sipRefRes, exemptRes] = await Promise.all([
+        // A failed counts read leaves this chunk's verdict UNKNOWN: 'missing'
+        // would be a false warning and 'has' a false pass, so the chunk gets
+        // no badges while the remaining chunks still get theirs. Only UUIDs
+        // reach the counts, which interpolate them into an .or() string.
+        const [entriesRes, counted] = await Promise.all([
           supabase
             .from('journal_entries')
             .select('id, source_type')
@@ -1549,78 +1553,16 @@ export default function TransactionsPage() {
             .eq('status', 'posted')
             .in('id', chunk)
             .eq('company_id', companyId),
-          supabase
-            .from('document_attachments')
-            .select('journal_entry_id')
-            .in('journal_entry_id', chunk)
-            .eq('company_id', companyId)
-            .eq('is_current_version', true)
-            // A struck link is not the verifikat's underlag (lib/documents/strike-link.ts).
-            .is('link_struck_at', null),
-          supabase
-            .from('supplier_invoices')
-            .select(
-              'registration_journal_entry_id, payment_journal_entry_id, document:document_attachments(journal_entry_id)',
-            )
-            .eq('company_id', companyId)
-            .not('document_id', 'is', null)
-            .or(
-              `registration_journal_entry_id.in.${chunkInList},payment_journal_entry_id.in.${chunkInList}`,
-            ),
-          supabase
-            .from('supplier_invoice_payments')
-            .select(
-              'journal_entry_id, supplier_invoice:supplier_invoices(document_id, document:document_attachments(journal_entry_id))',
-            )
-            .eq('company_id', companyId)
-            .in('journal_entry_id', chunk),
-          supabase
-            .from('journal_entry_no_doc_required')
-            .select('journal_entry_id')
-            .in('journal_entry_id', chunk)
-            .eq('company_id', companyId),
+          countUnderlagForJournalEntries(supabase, companyId, chunk.filter((id) => UUID_RE.test(id))).catch(() => null),
         ])
         // Soft-fail: keep the chunks that already succeeded.
-        if (entriesRes.error || docsRes.error || siRefRes.error || sipRefRes.error || exemptRes.error) break
-        const jeIdsWithDocs = new Set(
-          (docsRes.data ?? []).map((d) => d.journal_entry_id as string),
-        )
-        for (const si of (siRefRes.data ?? []) as unknown as {
-          registration_journal_entry_id: string | null
-          payment_journal_entry_id: string | null
-          document: { journal_entry_id: string | null } | null
-        }[]) {
-          if (!si.document?.journal_entry_id) continue // unanchored: not underlag
-          if (si.registration_journal_entry_id) jeIdsWithDocs.add(si.registration_journal_entry_id)
-          if (si.payment_journal_entry_id) jeIdsWithDocs.add(si.payment_journal_entry_id)
-        }
-        for (const sip of (sipRefRes.data ?? []) as unknown as {
-          journal_entry_id: string | null
-          supplier_invoice: {
-            document_id: string | null
-            document: { journal_entry_id: string | null } | null
-          } | null
-        }[]) {
-          if (sip.journal_entry_id && sip.supplier_invoice?.document?.journal_entry_id) {
-            jeIdsWithDocs.add(sip.journal_entry_id)
-          }
-        }
-        // Customer invoices pointing at the JE (registration link or payment
-        // row) back it under BFL 5 kap 7 §. On a failed lookup this chunk's
-        // verdict is UNKNOWN: without the references, 'missing' would be a
-        // false warning and 'has' a false pass, so the chunk gets no badges
-        // (the same degrade the reads above use) while the remaining chunks
-        // still get theirs.
-        let invoiceRefs: Map<string, string[]>
-        try {
-          invoiceRefs = await getInvoiceReferencesForJournalEntries(supabase, companyId, chunk)
-        } catch {
-          continue
-        }
-        for (const journalEntryId of invoiceRefs.keys()) jeIdsWithDocs.add(journalEntryId)
-        const exemptIds = new Set(
-          (exemptRes.data ?? []).map((e) => e.journal_entry_id as string),
-        )
+        if (entriesRes.error) break
+        if (!counted) continue
+        const jeIdsWithDocs = new Set([
+          ...Object.keys(counted.counts),
+          ...Object.keys(counted.invoice_references),
+        ])
+        const exemptIds = new Set(Object.keys(counted.no_doc_required))
         Object.assign(
           merged,
           computeJeUnderlagStatus(entriesRes.data ?? [], jeIdsWithDocs, exemptIds),
@@ -4405,11 +4347,9 @@ export default function TransactionsPage() {
   function bookProposal(transaction: TransactionWithInvoice) {
     const s = rowProposalFor(transaction)
     if (!s) return bookingScreen ? openRowOnBookingScreen(transaction) : openCategoryDialog(transaction)
-    // A decision the company already made (a rule, a settled counterpart, a
-    // sure read of a receipt) books from the row; Ångra sits on the toast.
-    // The company's switch and the rule's own say come first
-    // (lib/transactions/direct-booking.ts), and the server judges it again.
-    if (directBooking && !reviewRequired(s, directBooking)) return void bookDirect(transaction, s)
+    // Booked from the row (booksFromRow); Ångra sits on the toast, and the
+    // server judges it again.
+    if (booksFromRow(s)) return void bookDirect(transaction, s)
     if (bookingScreen) return openRowOnBookingScreen(transaction)
     openReview(transaction, s, false)
   }
@@ -4834,6 +4774,7 @@ export default function TransactionsPage() {
                     </span>
                     {selectedIds.size > 0 && (
                       <>
+                        {/* Opens the picker for the selection; nothing is booked on this click. */}
                         <Button onClick={() => setShowBatchSelector(true)} disabled={!canWrite} title={lockedTitle}>
                           {t('batch_book')}
                         </Button>
@@ -4901,7 +4842,8 @@ export default function TransactionsPage() {
                 On a phone (below sm) a row is its description, the amount and
                 Bokför: Datum, Kategori and Konto hide (the drawer shows them),
                 and so does the chooser that toggles them. */}
-            <div className="overflow-x-auto -mx-4 px-2 md:-mx-6 md:px-4">
+            {/* @container: a row's Bokför label fits itself to the table's width (TransactionInboxCard). */}
+            <div className="@container overflow-x-auto -mx-4 px-2 md:-mx-6 md:px-4">
               <table className="w-full border-collapse text-[13px]">
                 <thead>
                   <tr>

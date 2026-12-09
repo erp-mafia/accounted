@@ -17,7 +17,7 @@ export const SE_EKONOMISK_FORENING: LegalFormProfile = {
   code: 'ekonomisk_forening',
   label: 'Ekonomisk förening',
   creationFlag: 'NEXT_PUBLIC_EKONOMISK_FORENING_ENABLED',
-  identity: { orgId: 'organisationsnummer' },
+  identity: { orgId: 'organisationsnummer', companyLaw: 'EFL' },
   fiscalYear: { calendarOnly: false },
   bookkeeping: {
     defaultMethod: 'accrual',

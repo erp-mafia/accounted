@@ -10,7 +10,6 @@ import { Table, TableBody, TableHead, TableHeader, TableRow } from '@/components
 import {
   ArrowDownTrayIcon,
   ExclamationCircleIcon,
-  ExclamationTriangleIcon,
 } from '@/components/icons'
 import {
   DeclarationRutaRow,
@@ -27,13 +26,15 @@ import {
   type INK2Declaration,
 } from '@/lib/reports/ink2/types'
 import {
-  INK2R_RUTA_LABELS,
+  ink2rRutaLabel,
   INK2R_ASSET_CODES,
   INK2R_EQUITY_LIABILITY_CODES,
   INK2R_INCOME_CODES,
 } from '@/lib/reports/ink2/types'
 import { downloadFile, RENDERED_DOWNLOAD_TIMEOUT_MS } from '@/lib/browser/download-file'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
+import { DeclarationWarnings } from '@/components/reports/DeclarationWarnings'
+import { Ink2OutsideFileNotice } from '@/components/reports/Ink2OutsideFileNotice'
 
 export function INK2DeclarationView({ periodId, ownerTaxHref = null }: { periodId: string; ownerTaxHref?: string | null }) {
   const t = useTranslations('reports')
@@ -154,20 +155,7 @@ export function INK2DeclarationView({ periodId, ownerTaxHref = null }: { periodI
       )}
 
       {/* Warnings */}
-      {data.warnings.length > 0 && (
-        <div className="flex items-start gap-2 px-1">
-          <ExclamationTriangleIcon className="mt-0.5 h-4 w-4 shrink-0 text-attn" aria-hidden="true" />
-          <div className="space-y-1">
-            <p className="text-xs font-medium leading-5 text-attn">
-              {data.warnings.length}{' '}
-              {data.warnings.length === 1 ? 'varning' : 'varningar'}
-            </p>
-            {data.warnings.map((warning, i) => (
-              <p key={i} className="text-xs leading-5 text-muted-foreground">{warning}</p>
-            ))}
-          </div>
-        </div>
-      )}
+      <DeclarationWarnings warnings={data.warnings} companyInfo={data.companyInfo} />
 
       {/* Assets section */}
       <section>
@@ -188,7 +176,7 @@ export function INK2DeclarationView({ periodId, ownerTaxHref = null }: { periodI
                 <DeclarationRutaRow
                   key={code}
                   code={code}
-                  label={INK2R_RUTA_LABELS[code]}
+                  label={ink2rRutaLabel(code, data.fieldTableEdition)}
                   amount={data.ink2r[code]}
                   accounts={data.breakdown[code]?.accounts || []}
                 />
@@ -225,7 +213,7 @@ export function INK2DeclarationView({ periodId, ownerTaxHref = null }: { periodI
                 <DeclarationRutaRow
                   key={code}
                   code={code}
-                  label={INK2R_RUTA_LABELS[code]}
+                  label={ink2rRutaLabel(code, data.fieldTableEdition)}
                   amount={data.ink2r[code]}
                   accounts={data.breakdown[code]?.accounts || []}
                 />
@@ -262,7 +250,7 @@ export function INK2DeclarationView({ periodId, ownerTaxHref = null }: { periodI
                 <DeclarationRutaRow
                   key={code}
                   code={code}
-                  label={INK2R_RUTA_LABELS[code]}
+                  label={ink2rRutaLabel(code, data.fieldTableEdition)}
                   amount={data.ink2r[code]}
                   accounts={data.breakdown[code]?.accounts || []}
                 />
@@ -315,8 +303,10 @@ export function INK2DeclarationView({ periodId, ownerTaxHref = null }: { periodI
             på 4.14a och de spärrade delarna på 4.14b och 4.14c; 4.14c tas
             också upp i punkt 1.2. Övriga
             punkter på INK2S och upplysningarna om årsredovisningen (biträde av
-            uppdragstagare, revision) ingår inte i SRU-filen: fyll i dem i
-            Skatteverkets e-tjänst.
+            uppdragstagare, revision) ingår inte i SRU-filen. Vid filöverföring
+            ska hela deklarationen finnas i filen: behöver deklarationen någon
+            av dem lämnar du den i stället i Skatteverkets e-tjänst
+            Inkomstdeklaration 2, 3 och 4.
           </p>
           <Table>
             <TableHeader>
@@ -398,6 +388,11 @@ export function INK2DeclarationView({ periodId, ownerTaxHref = null }: { periodI
             </Table>
           )}
         </div>
+      </section>
+
+      {/* What the declaration can need that the file does not hold. */}
+      <section className="px-1 text-sm text-muted-foreground">
+        <Ink2OutsideFileNotice />
       </section>
     </div>
   )

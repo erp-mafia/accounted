@@ -3,9 +3,13 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createTableMockSupabase } from '@/tests/helpers'
 
 const countMock = vi.hoisted(() => vi.fn())
-vi.mock('../counters', () => ({ countCompanyUsage: (...args: unknown[]) => countMock(...args) }))
+const waitingMock = vi.hoisted(() => vi.fn())
+vi.mock('../counters', () => ({
+  countCompanyUsage: (...args: unknown[]) => countMock(...args),
+  countCompanyWaitingUsage: (...args: unknown[]) => waitingMock(...args),
+}))
 
-import { bankAccountsSelectionRefusal, usageGateRefusal, usageLimitReachedMessage } from '../gate'
+import { bankAccountsSelectionRefusal, usageGateRefusal, usageLimitReachedMessage, usageSubscriptionStartingMessage } from '../gate'
 
 const COMPANY = 'c0000000-0000-4000-8000-000000000001'
 const BILLED = { USAGE_BILLING_KINDS: 'peppol_send' }
@@ -21,15 +25,20 @@ function db(consents: unknown[] = [], subscription: unknown = ACTIVE, extra: Rec
   }).supabase as unknown as SupabaseClient
 }
 
-/** Signed documents are included once: `before` earlier months' signings, `month` this month's. */
-function signings(before: number, month: number) {
+/**
+ * Signed documents are included once: `before` earlier months' signings,
+ * `month` this month's, `out` requests still out for signature.
+ */
+function signings(before: number, month: number, out = 0) {
   countMock.mockImplementation(async (_db: unknown, _company: string, _kind: string, _period: string, options?: { before?: boolean }) =>
     options?.before ? before : month,
   )
+  waitingMock.mockResolvedValue(out)
 }
 
 beforeEach(() => {
   vi.clearAllMocks()
+  waitingMock.mockResolvedValue(0)
 })
 
 describe('usageGateRefusal', () => {
@@ -48,9 +57,23 @@ describe('usageGateRefusal', () => {
     expect(await usageGateRefusal(db(), COMPANY, 'peppol_send', { env: BILLED, period: '2026-11' })).toEqual({
       ok: false,
       code: 'USAGE_LIMIT_REACHED',
-      details: { kind: 'peppol_send', period: '2026-11', used: 10, included: 10, requested: 1, unit_price_ore: 100 },
+      details: { kind: 'peppol_send', period: '2026-11', used: 10, included: 10, requested: 1, unit_price_ore: 200 },
       messageSv:
-        'Månadens 10 e-fakturor via Peppol som ingår är använda. Fler kostar 1,00 kr st. Begär fler under Inställningar, Abonnemang, Användning, så öppnar vi.',
+        'Månadens 10 e-fakturor via Peppol som ingår är använda. Fler kostar 2,00 kr st. Begär fler under Inställningar, Abonnemang, Användning, så öppnar vi.',
+    })
+  })
+
+  it('quotes a send at 1 kr to a company whose Peppol is part of its plan, and at 2 kr where it is the add-on', async () => {
+    countMock.mockResolvedValue(10)
+    const inPlan = { peppol_access: { data: { company_id: COMPANY, status: 'enabled', included_in_plan: true } } }
+    expect(await usageGateRefusal(db([], ACTIVE, inPlan), COMPANY, 'peppol_send', { env: BILLED, period: '2026-11' })).toMatchObject({
+      code: 'USAGE_LIMIT_REACHED',
+      details: { unit_price_ore: 100 },
+      messageSv: expect.stringContaining('Fler kostar 1,00 kr st'),
+    })
+    const addon = { peppol_access: { data: { company_id: COMPANY, status: 'enabled', included_in_plan: false } } }
+    expect(await usageGateRefusal(db([], ACTIVE, addon), COMPANY, 'peppol_send', { env: BILLED, period: '2026-11' })).toMatchObject({
+      details: { unit_price_ore: 200 },
     })
   })
 
@@ -61,10 +84,17 @@ describe('usageGateRefusal', () => {
 
   it('lets it through once the charge is open at today\'s price, and not at a lower one', async () => {
     countMock.mockResolvedValue(25)
-    const accepted = [{ company_id: COMPANY, kind: 'peppol_send', unit_price_ore: 100, included: 10, accepted_by: 'u1', accepted_at: '2026-11-02T08:00:00Z' }]
+    const accepted = [{ company_id: COMPANY, kind: 'peppol_send', unit_price_ore: 200, included: 10, accepted_by: 'u1', accepted_at: '2026-11-02T08:00:00Z' }]
     expect(await usageGateRefusal(db(accepted), COMPANY, 'peppol_send', { env: BILLED })).toBeNull()
-    const cheaper = [{ ...accepted[0], unit_price_ore: 50 }]
+    const cheaper = [{ ...accepted[0], unit_price_ore: 100 }]
     expect(await usageGateRefusal(db(cheaper), COMPANY, 'peppol_send', { env: BILLED })).toMatchObject({ code: 'USAGE_LIMIT_REACHED' })
+  })
+
+  it('keeps a charge opened at 1 kr open for a company whose Peppol is part of its plan', async () => {
+    countMock.mockResolvedValue(25)
+    const accepted = [{ company_id: COMPANY, kind: 'peppol_send', unit_price_ore: 100, included: 10, accepted_by: 'u1', accepted_at: '2026-11-02T08:00:00Z' }]
+    const inPlan = { peppol_access: { data: { company_id: COMPANY, status: 'enabled', included_in_plan: true } } }
+    expect(await usageGateRefusal(db(accepted, ACTIVE, inPlan), COMPANY, 'peppol_send', { env: BILLED })).toBeNull()
   })
 
   it('treats a byrå client covered by its byrå\'s agreement as paid for: it can be opened', async () => {
@@ -132,6 +162,55 @@ describe('usageGateRefusal for signed documents, included once', () => {
   it('lets the third in all through, whichever months the first two fell in', async () => {
     signings(1, 1)
     expect(await usageGateRefusal(db(), COMPANY, 'signing', { env, period: '2026-12' })).toBeNull()
+  })
+
+  // Four plain requests sent within twenty minutes, none signed yet when the
+  // fourth went: all four passed, then all four completed, one above what is
+  // included and with no charge ever opened.
+  it('holds a place for each request out for signature: three out and none signed stops the fourth', async () => {
+    signings(0, 0, 3)
+    expect(await usageGateRefusal(db(), COMPANY, 'signing', { env, period: '2026-11' })).toEqual({
+      ok: false,
+      code: 'USAGE_LIMIT_REACHED',
+      details: { kind: 'signing', period: '2026-11', used: 0, waiting: 3, included: 3, requested: 1, unit_price_ore: 1000 },
+      messageSv:
+        'De 3 signeringar som ingår är använda eller upptagna av 3 dokument som väntar på underskrift. Fler kostar 10,00 kr st. Begär fler under Inställningar, Abonnemang, Användning, så öppnar vi. Ett dokument som avböjs, avbryts eller går ut lämnar tillbaka sin plats.',
+    })
+    expect(waitingMock).toHaveBeenCalledWith(expect.anything(), COMPANY, 'signing')
+  })
+
+  it('counts signed and waiting together, and lets the third through while two are out', async () => {
+    signings(1, 0, 2)
+    expect(await usageGateRefusal(db(), COMPANY, 'signing', { env })).toMatchObject({ code: 'USAGE_LIMIT_REACHED', details: { used: 1, waiting: 2 } })
+    signings(0, 0, 2)
+    expect(await usageGateRefusal(db(), COMPANY, 'signing', { env })).toBeNull()
+  })
+
+  it('says why a company nobody pays for is stopped while its documents are out, and how a place comes back', async () => {
+    signings(0, 1, 2)
+    expect(await usageGateRefusal(db([], null), COMPANY, 'signing', { env, period: '2026-11' })).toMatchObject({
+      code: 'USAGE_SUBSCRIPTION_REQUIRED',
+      details: { used: 1, waiting: 2 },
+      messageSv:
+        'De 3 signeringar som ingår är använda eller upptagna av 2 dokument som väntar på underskrift. Fler kostar 10,00 kr st och kräver ett abonnemang. Starta det under Inställningar, Abonnemang. Ett dokument som avböjs, avbryts eller går ut lämnar tillbaka sin plats.',
+    })
+  })
+
+  it('tells a company waiting for its first charge how a place comes back too', () => {
+    expect(
+      usageSubscriptionStartingMessage({ kind: 'signing', period: '2026-11', used: 2, waiting: 1, included: 3, requested: 1, unit_price_ore: 1000 }),
+    ).toBe(
+      'De 3 signeringar som ingår är använda eller upptagna av 1 dokument som väntar på underskrift. Fler kostar 10,00 kr st och går att begära efter abonnemangets första dragning. Ett dokument som avböjs, avbryts eller går ut lämnar tillbaka sin plats.',
+    )
+    expect(usageSubscriptionStartingMessage({ kind: 'signing', period: '2026-11', used: 3, included: 3, requested: 1, unit_price_ore: 1000 })).toBe(
+      'De 3 signeringar som ingår är använda. Fler kostar 10,00 kr st och går att begära efter abonnemangets första dragning.',
+    )
+  })
+
+  it('lets requests out for signature stop nothing once the charge is open', async () => {
+    signings(0, 0, 3)
+    const open = [{ company_id: COMPANY, kind: 'signing', unit_price_ore: 1000, included: 3, accepted_by: 'u1', accepted_at: '2026-11-18T08:00:00Z' }]
+    expect(await usageGateRefusal(db(open), COMPANY, 'signing', { env })).toBeNull()
   })
 })
 

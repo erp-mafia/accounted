@@ -16,7 +16,14 @@ import {
 import { formatCurrency, formatRowAmount } from '@/lib/utils'
 import { VoucherLinesTable } from '@/components/bookkeeping/VoucherLinesTable'
 import { voucherLineViews } from '@/lib/bookkeeping/voucher-line-view'
-import type { YearEndPreview } from '@/types'
+import type { RevaluationItem, YearEndPreview } from '@/types'
+
+/** Swedish in both locales, like the rest of the wizard: a statutory surface. */
+const REVALUATION_ITEM_LABEL: Record<RevaluationItem['type'], string> = {
+  receivable: 'Kundfordran',
+  payable: 'Leverantörsskuld',
+  cash_account: 'Valutakonto',
+}
 
 interface PreviewStepProps {
   preview: YearEndPreview | null
@@ -87,9 +94,9 @@ export function PreviewStep({ preview, isLoading, error, onRetry, onBack, onCont
             <div className="h-px flex-1 bg-border/60" />
           </div>
           <p className="px-1 text-xs leading-5 text-muted-foreground">
-            Fordringar/skulder i utländsk valuta som var öppna på balansdagen värderas om till
-            balansdagens kurs. Raderna nedan bokförs som en del av verkställandet: kontrollera
-            dem innan du går vidare.
+            Fordringar och skulder i utländsk valuta som var öppna på balansdagen, och avstämda
+            valutakonton, värderas om till balansdagens kurs. Raderna nedan bokförs som en del av
+            verkställandet: kontrollera dem innan du går vidare.
           </p>
           <div className="px-1 pt-4">
             <div className="grid grid-cols-3 gap-4 text-sm">
@@ -119,7 +126,7 @@ export function PreviewStep({ preview, isLoading, error, onRetry, onBack, onCont
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Faktura</TableHead>
+                  <TableHead>Faktura / konto</TableHead>
                   <TableHead>Typ</TableHead>
                   <TableHead className="text-right">Belopp</TableHead>
                   <TableHead className="text-right">Kurs → balansdag</TableHead>
@@ -131,7 +138,7 @@ export function PreviewStep({ preview, isLoading, error, onRetry, onBack, onCont
                   <TableRow key={`${item.type}-${item.source_id}`}>
                     <TableCell className="text-sm">{item.reference || '-'}</TableCell>
                     <TableCell className="text-sm text-muted-foreground">
-                      {item.type === 'receivable' ? 'Kundfordran' : 'Leverantörsskuld'}
+                      {REVALUATION_ITEM_LABEL[item.type]}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
                       {formatRowAmount(item.amount_in_currency, item.currency)}

@@ -250,12 +250,12 @@ import type { EventPayload } from '@/lib/events/types'
 import { agentFeedbackRecipient, isRelayWorthy } from '@/lib/events/handlers/agent-feedback-relay-handler'
 import {
   explainVatTreatment,
-  getVatRules,
-  getPermittedVatRates,
   lineLeavesServicesAbroad,
   lineVatDefaults,
+  resolveInvoiceVatRules,
   type InvoiceVatWarning,
 } from '@/lib/invoices/vat-rules'
+import { INVOICE_VAT_TREATMENT_OVERRIDES } from '@/lib/invoices/invoice-vat-override'
 import { DEDUCTION_INVOICE_ONLY_ERROR, DEDUCTION_TYPES, isDeductionType, validateDeductionLines, GRON_TEKNIK_SERVICE_URL, type DeductionType } from '@/lib/bookkeeping/rot-rut-rules'
 import { computeLineNet, computeLineVat } from '@/lib/bookkeeping/invoice-line-amounts'
 import { invoiceLacksCustomer } from '@/lib/invoices/invoice-customer'
@@ -698,6 +698,7 @@ import {
   VoucherLineVatCodeSchema,
   UpdateArticleSchema,
   UpdateCustomerSchema,
+  InvoiceVatOverrideShape,
 } from '@/lib/api/schemas'
 import { decorate as decorateSalesOrder, fetchInvoicedQuantities, loadSalesOrder } from '@/lib/sales-orders/load'
 import { normalizeSalesOrderLines } from '@/lib/sales-orders/lines'
@@ -821,6 +822,7 @@ import { bulkSendAmountSek } from '@/lib/invoices/bulk-send-price'
 import { booksInvoicesOnIssue } from '@/lib/bookkeeping/booking-mode'
 import { hasCapability, capabilityBlockedError, capabilityBlockedRefusal } from '@/lib/entitlements/has-capability'
 import { CAPABILITY, MCP_TOOL_CAPABILITY_MAP } from '@/lib/entitlements/keys'
+import { freeEmailLimitRefusal } from '@/lib/usage/free-email'
 import { triggerConnectionSync } from '@/extensions/general/enable-banking/lib/trigger-sync'
 import { getBankFeedConnect } from '@/lib/bank-feed/connect'
 import { runOpenPaymentsSync } from '@/lib/bank-feed/feed'
@@ -1009,11 +1011,11 @@ const CREATE_INVOICE_ITEM_SCHEMA = {
     quantity: { type: 'number' },
     unit: { type: 'string', description: 'st, tim, dag, mån' },
     unit_price: { type: 'number', description: 'Price per unit excl. VAT' },
-    discount_percent: { type: 'number', description: 'Line discount 0-100 (rabatt); line total and VAT computed net of it' },
-    vat_rate: { type: 'number', description: 'VAT rate 0-100 (optional override)' },
+    discount_percent: { type: 'number', description: 'Line discount 0-100 (rabatt)' },
+    vat_rate: { type: 'number', description: 'VAT rate 0-100' },
     article_id: {
       type: 'string',
-      description: 'Optional article UUID from gnubok_list_articles. Prefills description, unit, unit_price, revenue account and, only when compatible with the customer VAT rules, vat_rate. Values set on the line win.',
+      description: 'Article UUID (gnubok_list_articles); fills what the line omits, vat_rate if VAT rules allow.',
     },
     line_type: { type: 'string', enum: ['product', 'text'], description: 'text = free-text row: no amounts, never books.' },
     revenue_account: { type: ['string', 'null'], description: 'BAS class 1-3 posting account; class 1-2 only at 0 % VAT.' },
@@ -1078,6 +1080,11 @@ type InvoiceLineArticle = {
  * customer whose services are supplied abroad (ML 6 kap. 58-59 §§), a goods
  * article's line or a ROT/RUT line is not a service supplied abroad: it
  * takes the article's rate or the domestic default, stated on the line.
+ *
+ * An invoice that states its own treatment (resolveInvoiceVatRules, not
+ * explained from the customer) passes its permitted rates as statedRates:
+ * the article's rate is adopted only when that treatment permits it, and an
+ * omitted rate is left to the treatment (a goods export's lines are 0 %).
  */
 function resolveInvoiceLineFromArticle(
   item: StagedInvoiceLineInput,
@@ -1086,6 +1093,7 @@ function resolveInvoiceLineFromArticle(
   rateCustomer: LineRateCustomer,
   index: number,
   language: DocumentLanguage,
+  statedRates?: ReadonlySet<number>,
 ): ResolvedInvoiceLine {
   const lineNo = index + 1
   // Free-text / spacer rows (web parity, CreateInvoiceItemSchema): no
@@ -1180,11 +1188,13 @@ function resolveInvoiceLineFromArticle(
   const vatRate =
     item.vat_rate != null
       ? undefined
-      : article?.vat_rate != null && lineDefaults.adoptableRates.has(article.vat_rate)
-        ? article.vat_rate
-        : lineLeavesServicesAbroad(rateCustomer, supply)
-          ? lineDefaults.defaultRate
-          : undefined
+      : statedRates
+        ? article?.vat_rate != null && statedRates.has(article.vat_rate) ? article.vat_rate : undefined
+        : article?.vat_rate != null && lineDefaults.adoptableRates.has(article.vat_rate)
+          ? article.vat_rate
+          : lineLeavesServicesAbroad(rateCustomer, supply)
+            ? lineDefaults.defaultRate
+            : undefined
   return {
     ...item,
     description,
@@ -5943,7 +5953,11 @@ async function runInnerTool(params: {
   const requiredScope = TOOL_SCOPE_MAP[inner.name] ?? null
   try {
     const requiredCapability = MCP_TOOL_CAPABILITY_MAP[inner.name]
-    if (requiredCapability && !(await hasCapability(supabase, companyId, requiredCapability))) {
+    if (requiredCapability === CAPABILITY.email_send) {
+      // Email is on every plan: without email_send, within the month's free emails.
+      const emailLimit = await freeEmailLimitRefusal(companyId)
+      if (emailLimit) throw new OperationError(emailLimit.code, { details: emailLimit.details, messageSv: emailLimit.messageSv })
+    } else if (requiredCapability && !(await hasCapability(supabase, companyId, requiredCapability))) {
       throw capabilityBlockedRefusal(requiredCapability)
     }
     // The package start gate, per company, as for a direct call.
@@ -11481,6 +11495,8 @@ export const tools: McpTool[] = [
         currency: { type: 'string' },
         subtotal: { type: 'number' },
         vat_amount: { type: 'number' },
+        vat_treatment_override: { type: ['string', 'null'], description: 'The VAT treatment the invoice states itself; null = the customer decides' },
+        delivery_country: { type: ['string', 'null'], description: 'Country the goods ship to, when stated' },
         total: { type: 'number', description: 'The exact total the books carry' },
         amount_to_pay: { type: 'number', description: 'Att betala: what the invoice asks the customer for, total after öresavrundning, minus any ROT/RUT deduction. Report and reconcile payments against it' },
         ore_rounding_amount: { type: 'number', description: 'The öresavrundning row the invoice prints, 0 when none' },
@@ -11551,7 +11567,7 @@ export const tools: McpTool[] = [
       const { data: invoice, error } = await supabase
         .from('invoices')
         .select(
-          'id, invoice_number, external_invoice_number, status, document_type, valid_until, quote_status, converted_from_id, customer_id, invoice_date, due_date, delivery_date, currency, subtotal, vat_amount, total, ore_rounding, deduction_total, paid_amount, remaining_amount, your_reference, our_reference, invoice_marking, notes, default_dimensions, journal_entry_id, is_self_billed, credited_invoice_id, customer:customers(name), items:invoice_items(id, sort_order, line_type, description, quantity, unit, unit_price, discount_percent, amount_only, line_total, vat_rate, vat_amount, article_id, revenue_account, sales_order_item_id, deduction_type, labor_hours, work_type, housing_designation, apartment_number, brf_org_number, accrual_period_start, accrual_period_end, accrual_balance_account, dimensions)',
+          'id, invoice_number, external_invoice_number, status, document_type, valid_until, quote_status, converted_from_id, customer_id, invoice_date, due_date, delivery_date, currency, subtotal, vat_amount, vat_treatment_override, delivery_country, total, ore_rounding, deduction_total, paid_amount, remaining_amount, your_reference, our_reference, invoice_marking, notes, default_dimensions, journal_entry_id, is_self_billed, credited_invoice_id, customer:customers(name), items:invoice_items(id, sort_order, line_type, description, quantity, unit, unit_price, discount_percent, amount_only, line_total, vat_rate, vat_amount, article_id, revenue_account, sales_order_item_id, deduction_type, labor_hours, work_type, housing_designation, apartment_number, brf_org_number, accrual_period_start, accrual_period_end, accrual_balance_account, dimensions)',
         )
         .eq('id', invoiceId)
         .eq('company_id', companyId)
@@ -11721,6 +11737,8 @@ export const tools: McpTool[] = [
         currency: invoice.currency,
         subtotal: invoice.subtotal,
         vat_amount: invoice.vat_amount,
+        vat_treatment_override: invoice.vat_treatment_override ?? null,
+        delivery_country: invoice.delivery_country ?? null,
         total: invoice.total,
         amount_to_pay,
         ore_rounding_amount,
@@ -11807,7 +11825,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_create_invoice',
     keywords: ['faktura', 'kundfaktura', 'fakturera', 'ny faktura'],
     title: 'Create Customer Invoice',
-    description: 'Stage a new invoice or quote (offert) with a VAT preview. Approval creates a draft (F-number on send) or an open quote OF-nnn at once; quotes never book.',
+    description: 'Stage a new invoice or quote (offert). Approval creates a draft (F-number on send) or an open quote OF-nnn at once; quotes never book.',
     outputSchema: STAGED_OPERATION_SCHEMA,
     inputSchema: {
       type: 'object',
@@ -11843,6 +11861,11 @@ export const tools: McpTool[] = [
           description: 'https pay link for THIS invoice (e.g. Stripe), in the email and PDF.',
         },
         qr_mode: { type: 'string', enum: [...INVOICE_QR_MODES], description: 'PDF payment QR' },
+        // The invoice's own VAT treatment, as on POST /v1 invoices: the
+        // shared builder judges it (resolveInvoiceVatRules) and refuses what
+        // the customer and the destination do not support.
+        vat_treatment: { type: 'string', enum: [...INVOICE_VAT_TREATMENT_OVERRIDES] },
+        delivery_country: { type: 'string', description: 'Country (ISO, XI = N. Ireland) the GOODS ship to; omit for services' },
       },
       required: ['customer_id', 'items'],
     },
@@ -11924,6 +11947,23 @@ export const tools: McpTool[] = [
       // The builder below gates on the PERMITTED set: adoption and validation
       // are deliberately different sets.
       // Per line: lineVatDefaults inside resolveInvoiceLineFromArticle.
+      // A treatment the invoice states (vat_treatment / delivery_country)
+      // replaces the customer's set with its own, read by the same rule the
+      // builder applies. A pair that does not parse or does not hold adopts
+      // as before: the builder refuses it below.
+      const statement = z.object(InvoiceVatOverrideShape).safeParse({
+        vat_treatment: args.vat_treatment,
+        delivery_country: args.delivery_country,
+      })
+      const statedVat = statement.success
+        ? resolveInvoiceVatRules(customer, {
+            vat_treatment: statement.data.vat_treatment ?? null,
+            delivery_country: statement.data.delivery_country ?? null,
+          })
+        : null
+      const statedRates = statedVat?.ok && !statedVat.explainFromCustomer
+        ? new Set(statedVat.permittedRates.map((r) => r.rate))
+        : undefined
 
       // Article prefill (web line picker parity): the line's own values win,
       // the referenced article fills whatever the agent left out.
@@ -11947,6 +11987,7 @@ export const tools: McpTool[] = [
           customer,
           i,
           documentLanguageOf(customer),
+          statedRates,
         ),
       )
 
@@ -12014,6 +12055,9 @@ export const tools: McpTool[] = [
         notes: (args.notes as string) || null,
         payment_link_url: paymentLinkUrl,
         ...(qrMode ? { qr_mode: qrMode } : {}),
+        // Only when sent: absent lets the customer decide, as on POST /v1.
+        ...(args.vat_treatment !== undefined ? { vat_treatment: args.vat_treatment } : {}),
+        ...(args.delivery_country !== undefined ? { delivery_country: args.delivery_country } : {}),
       }
 
       // A dry run of the approval: commitCreateInvoice runs this same build
@@ -12062,6 +12106,16 @@ export const tools: McpTool[] = [
           ...(invoiceFields.deduction_total > 0 ? { deduction_total: roundOre(invoiceFields.deduction_total) } : {}),
           currency,
           vat_treatment: invoiceFields.vat_treatment,
+          // A stated treatment: export reads the same for goods and services,
+          // so the staged preview carries the destination, ruta and notice.
+          ...(invoiceFields.vat_treatment_override !== null || invoiceFields.delivery_country !== null
+            ? {
+                vat_treatment_override: invoiceFields.vat_treatment_override,
+                delivery_country: invoiceFields.delivery_country,
+                moms_ruta: invoiceFields.moms_ruta,
+                reverse_charge_text: invoiceFields.reverse_charge_text,
+              }
+            : {}),
           invoice_date: invoiceDate,
           due_date: dueDate,
           document_type: documentType,
@@ -27014,7 +27068,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_run_currency_revaluation',
     keywords: ['valutaomvärdering', 'valutakurs', 'kursvinst'],
     title: 'Run Currency Revaluation',
-    description: 'Stage currency revaluation: revalue open FX receivables/payables to closing-date rate (posts 3960/7960). One per period max.',
+    description: 'Stage currency revaluation: revalue open FX receivables/payables to closing-date rate (posts 3960/7960) and the kronor of foreign-currency bank accounts avstämda through that date (19xx against 8331/8336). One per period max.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -27048,6 +27102,8 @@ export const tools: McpTool[] = [
           posts_to: [
             resolveAccountRole(PINNED_JURISDICTION, 'operating_fx_gain'),
             resolveAccountRole(PINNED_JURISDICTION, 'operating_fx_loss'),
+            resolveAccountRole(PINNED_JURISDICTION, 'financial_fx_gain'),
+            resolveAccountRole(PINNED_JURISDICTION, 'financial_fx_loss'),
           ],
         },
         actor,
@@ -27855,7 +27911,7 @@ export const tools: McpTool[] = [
       // previewed, or returned.
       const { data: invoice, error } = await supabase
         .from('invoices')
-        .select('id, invoice_number, status, document_type, quote_status, journal_entry_id, is_self_billed, credited_invoice_id, total, currency, customer_id, invoice_date, deduction_personnummer_encrypted, customer:customers(name)')
+        .select('id, invoice_number, status, document_type, quote_status, journal_entry_id, is_self_billed, credited_invoice_id, total, currency, customer_id, invoice_date, deduction_personnummer_encrypted, vat_treatment_override, delivery_country, customer:customers(name)')
         .eq('id', invoiceId)
         .eq('company_id', companyId)
         .maybeSingle()
@@ -27910,9 +27966,25 @@ export const tools: McpTool[] = [
             'Customer not found: they may have been deleted. The draft cannot be edited without its customer.',
           )
         }
-        updateCustomer = customer
+        // The rates the approval allows: the customer's, or the draft's own
+        // statement (gnubok_create_invoice vat_treatment / delivery_country),
+        // which the commit keeps and judges with the same rule. A goods
+        // export allows 0 % only, and an omitted rate is the treatment's.
+        const resolvedVat = resolveInvoiceVatRules(customer, {
+          vat_treatment: invoice.vat_treatment_override ?? null,
+          delivery_country: invoice.delivery_country ?? null,
+        })
+        if (!resolvedVat.ok) {
+          throw codedRefusal(resolvedVat.code, describeInvoiceBuildRefusal(resolvedVat.code, resolvedVat.details))
+        }
+        // The customer-based explanation does not describe a stated treatment,
+        // and an article adopts only a rate the stated treatment permits.
+        if (resolvedVat.explainFromCustomer) updateCustomer = customer
+        const statedRates = resolvedVat.explainFromCustomer
+          ? undefined
+          : new Set(resolvedVat.permittedRates.map((r) => r.rate))
 
-        const vatRules = getVatRules(customer.customer_type, customer.vat_number_validated, customer.country, customer.services_supplied_abroad)
+        const vatRules = resolvedVat.rules
         defaultVatRate = vatRules.rate
         const articleIds = Array.from(new Set(rawItems.map((i) => i.article_id).filter((a): a is string => !!a)))
         const articlesById = new Map<string, InvoiceLineArticle>()
@@ -27934,6 +28006,7 @@ export const tools: McpTool[] = [
             customer,
             i,
             documentLanguageOf(customer),
+            statedRates,
           ),
         )
 
@@ -27941,7 +28014,7 @@ export const tools: McpTool[] = [
         // carry Swedish VAT even to a foreign business); the default stays
         // vatRules.rate, so a Swedish rate only lands here when set on the
         // line or adopted from an article within the default set.
-        const permittedRates = getPermittedVatRates(customer.customer_type, customer.vat_number_validated, customer.country, customer.services_supplied_abroad)
+        const permittedRates = resolvedVat.permittedRates
         const allowedRates = new Set(permittedRates.map((r) => r.rate))
         for (const item of items) {
           // Text rows carry no amounts and never book: exclude them from the
@@ -33464,7 +33537,35 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
       // hasCapability except connector capabilities without own credentials
       // (see lib/entitlements). Blocks before any pending op is staged.
       const requiredCapability = MCP_TOOL_CAPABILITY_MAP[toolName]
-      if (requiredCapability && !(await hasCapability(supabase, tenantId, requiredCapability))) {
+      // Email is on every plan: without email_send, within the month's free
+      // emails (lib/usage/free-email.ts); the approval asks again.
+      const emailLimit =
+        requiredCapability === CAPABILITY.email_send ? await freeEmailLimitRefusal(tenantId) : null
+      if (emailLimit) {
+        const limitError = toToolError(new OperationError(emailLimit.code, { details: emailLimit.details, messageSv: emailLimit.messageSv }), { toolName })
+        emitToolCall({
+          tool: toolName,
+          requiredScope,
+          actor,
+          latencyMs: 0,
+          success: false,
+          isError: true,
+          errorCode: limitError.error.code,
+          errorKind: 'capability_denied',
+          errorMessage: limitError.error.message_sv,
+          errorDetail: limitError.error.message_en,
+          requestId: id ?? null,
+          userId,
+          companyId: effectiveCompanyId,
+        })
+        return NextResponse.json(
+          jsonRpc(id ?? null, decorate({
+            content: [{ type: 'text', text: JSON.stringify(projectMcpPayload(limitError, toolNamespace), null, 2) }],
+            isError: true,
+          }))
+        )
+      }
+      if (requiredCapability && requiredCapability !== CAPABILITY.email_send && !(await hasCapability(supabase, tenantId, requiredCapability))) {
         const capError = { error: capabilityBlockedError(requiredCapability) }
         const publicCapError = projectMcpPayload(capError, toolNamespace)
         emitToolCall({

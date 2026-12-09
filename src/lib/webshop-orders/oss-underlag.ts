@@ -15,6 +15,7 @@ import type { WebshopCountryAccountRule, WebshopOrder } from '@/types'
 import { bookingBreakdown } from './booking-lines'
 import {
   COUNTRY_RULE_PLATFORMS,
+  COUNTRY_SWEDEN,
   OSS_VAT_ACCOUNT,
   SWEDISH_RULE_RATES,
   carriesTaxedCountry,
@@ -416,6 +417,19 @@ function destinationOf(order: OssOrder): string | null {
   return country
 }
 
+/**
+ * The order's country is read and its sale is never on the OSS accounts
+ * (routeOrderBuckets): a sale in Sweden, which only the Sverige row books,
+ * on the Swedish accounts, or a VAT-free sale outside the EU (export). A sale
+ * outside the EU with VAT (Norway's VOEC) books its VAT on an account the
+ * company picks, which can be an OSS VAT account, so it is not one of them.
+ */
+function soldOutsideOss(order: OssOrder): boolean {
+  const country = order.customer_country?.trim().toUpperCase()
+  if (!country || destinationOf(order) !== null) return false
+  return country === COUNTRY_SWEDEN || amount(order.total_tax) === 0
+}
+
 /** Rates are percentages with at most two decimals (25.5). */
 function rateKey(rate: number): number {
   return roundOre(rate)
@@ -662,8 +676,18 @@ export function classifyOssBookings(input: OssClassifyInput): OssClassification 
   // Orders with no VAT split at all: neither the store's split nor the
   // order's lines give one (bookingBreakdown is empty).
   const withoutSplit: Array<{ order: OssOrder; entryId: string }> = []
+  // A day's verifikat (book-day.ts) books the store's Swedish and export
+  // orders beside its OSS ones. Where an order to another EU country, or one
+  // whose country cannot be read, is booked, the OSS lines are its: an order
+  // sold outside the OSS beside it is not on them, and is neither placed nor
+  // named.
+  const booksOssOrder = new Set<string>()
+  for (const { order, entry } of booked.values()) {
+    if (!soldOutsideOss(order)) booksOssOrder.add(entry.id)
+  }
 
   for (const { order, entry } of booked.values()) {
+    if (soldOutsideOss(order) && booksOssOrder.has(entry.id)) continue
     const country = destinationOf(order)
     const sekRate = order.exchange_rate
     if (!country || !sekRate) {

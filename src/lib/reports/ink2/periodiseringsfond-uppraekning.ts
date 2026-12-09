@@ -3,6 +3,7 @@ import { cohortYearFromAccount } from './periodiseringsfond-cohort'
 import { roundOre, truncateToWholeKronor } from '@/lib/money'
 import type { TrialBalanceRow } from '@/types'
 import { INK2R_ACCOUNT_MAPPINGS, isAccountInMapping } from './account-mappings'
+import { fileInEtjanstInstead } from './filing-path'
 
 /**
  * INK2S 4.6d (SRU 7673): the uppräkning on periodiseringsfonder återförda in
@@ -73,8 +74,7 @@ export interface PeriodiseringsfondUppraekning {
 /** The uppräkning rule as Skatteverket states it applies to återföring in years from here. */
 const FIRST_START_OF_CURRENT_RULE = '2021-01-01'
 
-const LEFT_OUT =
-  'Räkna ut det uppräknade beloppet och ange det i punkt 4.6d i Skatteverkets e-tjänst: punkt 4.15/4.16 och 1.1/1.2 här är utan det.'
+const LEFT_OUT = `Räkna ut det uppräknade beloppet själv: SRU-filen saknar punkt 4.6d, och punkt 4.15/4.16 och 1.1/1.2 här är utan det. ${fileInEtjanstInstead('det uppräknade beloppet i punkt 4.6d')}`
 
 /** The uppräkning in percent for a fond set aside for a beskattningsår that began on `taxYearStart`. */
 export function upliftPercentForTaxYearStart(taxYearStart: string): number {

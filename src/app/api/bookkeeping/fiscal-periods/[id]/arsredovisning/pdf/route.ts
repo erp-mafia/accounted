@@ -1,7 +1,11 @@
 import { withRouteContext } from '@/lib/api/with-route-context'
-import { getArsredovisningPdfFile } from '@/lib/bokslut/arsredovisning/file-service'
+import { validateQuery } from '@/lib/api/validate'
+import { ArsredovisningFileUrlQuerySchema, getArsredovisningPdfFile } from '@/lib/bokslut/arsredovisning/file-service'
 import { sessionFailureResponse } from '@/lib/operations/session'
 import { fileResponse } from '@/lib/api/file-response'
+
+/** The PDF takes no dividend of its own: only ?version. */
+const PdfQuerySchema = ArsredovisningFileUrlQuerySchema.pick({ version: true })
 
 export const GET = withRouteContext(
   'period.arsredovisning_pdf',
@@ -11,10 +15,12 @@ export const GET = withRouteContext(
     // Narrative edits come from arsredovisning_narratives, loaded inside the
     // report builder. The URL stays clean: no narrative text in query params,
     // access logs, or browser history. The same service serves the v1 download.
-    const versionId = new URL(request.url).searchParams.get('version') || undefined
+    // A version that is no uuid answers 400, as v1 does.
+    const query = validateQuery(request, PdfQuerySchema, { log, operation: 'period.arsredovisning_pdf' })
+    if (!query.success) return query.response
     const outcome = await getArsredovisningPdfFile(
       { supabase, companyId, userId: ctx.user.id, log },
-      { fiscal_period_id: id, version_id: versionId },
+      { fiscal_period_id: id, version_id: query.data.version },
       // requireCompleteLedger below already holds the SIE read lease for a live read.
       { leaseLiveRead: false },
     )

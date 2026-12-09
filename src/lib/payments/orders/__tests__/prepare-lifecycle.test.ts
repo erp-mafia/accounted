@@ -526,6 +526,16 @@ describe('approvePaymentOrders', () => {
     expect(events[0]).toMatchObject({ event_type: 'approved', detail: { confirmed_payee: 'changed' } })
   })
 
+  it('keeps whose approval in the caller\'s own system it relays in each order\'s history, and nothing when none is named', async () => {
+    db.setTable('payment_orders', [{ data: [{ id: 'o1', status: 'draft', payee_check: 'known', supplier_invoice_id: 'a' }] }, { data: [{ id: 'o1' }] }])
+    await approvePaymentOrders(ctx, { orderIds: ['o1'], approvalNote: 'Anna Berg, kundportalen' })
+    const [events] = db.findCall('payment_order_events', 'insert') as [Array<Record<string, unknown>>]
+    expect(events[0]).toMatchObject({ event_type: 'approved', actor_user_id: 'user-1', detail: { approval_note: 'Anna Berg, kundportalen' } })
+    // The key's user stays the approver on record.
+    const [patch] = db.findCall('payment_orders', 'update') as [Record<string, unknown>]
+    expect(patch).toMatchObject({ status: 'approved', approved_by: 'user-1' })
+  })
+
   it('moves a draft dated on a weekend to the next banking day as it approves, and says so', async () => {
     db.setTable('payment_orders', [
       { data: [{ id: 'o1', status: 'draft', payee_check: 'known', supplier_invoice_id: 'a', requested_execution_date: '2026-10-10' }] },

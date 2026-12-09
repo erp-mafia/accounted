@@ -508,7 +508,7 @@ export const peppolGetRegistration = defineOperation({
           access: { status: 'enabled', send_enabled: true, receive_enabled: true, max_sends: 10, sent_count: 3, remaining_sends: 7 },
           plan_required: false,
           addon_required: false,
-          addon: { monthly_ore: 4900, sends_included_per_month: 10, send_price_ore: 100 },
+          addon: { monthly_ore: 4900, sends_included_per_month: 10, send_price_ore: 200 },
           participant: { ok: true, code: null },
           receiving_participant: { ok: true, code: null },
           registration: EXAMPLE_REGISTRATION,

@@ -25,7 +25,6 @@ import { HelpPopover } from '@/components/ui/help-popover'
 import {
   ArrowDownOnSquareIcon,
   ArrowTopRightOnSquareIcon,
-  ArrowUpTrayIcon,
   CheckCircleIcon,
   DocumentArrowDownIcon,
   PlusIcon,
@@ -33,6 +32,7 @@ import {
 } from '@/components/icons'
 import { useToast } from '@/components/ui/use-toast'
 import { AttnLine } from '@/components/ui/attn-line'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { formatRowAmount } from '@/lib/utils'
 import { useFiscalScope, useUrlFiscalPeriod } from '@/components/providers/FiscalScopeProvider'
 import { onePageYearPath } from '@/components/bokslut/flow/links'
@@ -45,6 +45,12 @@ import {
 } from '@/lib/bokslut/arsredovisning/flow/notes-questions'
 import { DigitalInlamning, INLAMNING_COMING_SOON } from '@/components/bokslut/DigitalInlamning'
 import { ArsredovisningBankIdSigning, useVersionSigningRequests } from '@/components/bokslut/ArsredovisningBankIdSigning'
+import {
+  SignatureEvidencePicker,
+  useMarkSignedByHand,
+  useSignatureEvidence,
+  type HandSigningMethod,
+} from '@/components/bokslut/SignatureEvidence'
 import { useSigningAvailability } from '@/components/signing/use-signing-availability'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { deriveArsredovisningSigningTrack } from '@/lib/bokslut/arsredovisning/signing-track'
@@ -59,22 +65,14 @@ import { useViewerLock } from '@/components/ui/viewer-lock'
 import { StepSectionHeader, annualReportStepAnchor } from '@/components/bokslut/StepSectionHeader'
 import {
   deriveAnnualReportWorkflow,
-  isAgmRecorded,
   type AnnualReportStep,
   type AnnualReportStepKey,
 } from '@/lib/bokslut/arsredovisning/workflow-steps'
+import { agmDateIssues, agmDateIssueText, isAgmHeld } from '@/lib/bokslut/arsredovisning/agm-date-checks'
 import { useFiscalPeriods } from '@/lib/reference-data/hooks'
 import type { ArsredovisningData } from '@/lib/bokslut/arsredovisning/types'
 import type { SignatureRequest } from '@/lib/bokslut/arsredovisning/signature-service'
 import type { AnnualReportVersionSummary } from '@/lib/bokslut/arsredovisning/compliance-types'
-import {
-  documentEvidenceReference,
-  evidenceDocumentId,
-  orderEvidenceCandidates,
-} from '@/lib/bokslut/arsredovisning/signature-evidence'
-import type { ArkivDocumentRow } from '@/app/api/arkiv/documents/route'
-import { postDocumentForm } from '@/lib/documents/direct-upload'
-import { DOCUMENT_UPLOAD_ACCEPT } from '@/lib/documents/upload-types'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import {
@@ -90,12 +88,6 @@ import {
   askRegisterForRegisteredOffice,
   loadReportWithRegisteredOffice,
 } from '@/lib/bokslut/arsredovisning/registered-office-fill'
-
-const SIGNATURE_EVIDENCE_REFERENCE_PATTERN =
-  /^(archive|document|receipt):[A-Za-z0-9][A-Za-z0-9._/-]{0,119}$/
-
-/** An archive document as the signed-copy picker shows it. */
-type EvidenceDocument = Pick<ArkivDocumentRow, 'document_id' | 'title' | 'document_date' | 'created_at' | 'doc_type'>
 
 const TEXT_LINK_CLASS =
   'text-foreground underline underline-offset-4 decoration-foreground/25 hover:decoration-foreground'
@@ -137,6 +129,7 @@ export default function ArsredovisningPage() {
   const tSteps = useTranslations('annualReportSteps')
   const tHelp = useTranslations('annualReportHelp')
   const tSign = useTranslations('annualReportSigning')
+  const tFlow = useTranslations('annualReportFlow')
   const tBoard = useTranslations('bolaget_roles')
   // Avtal och åtaganden (Bolaget): what the registers write when a field is left empty.
   const tCommitments = useTranslations('bolaget_commitments')
@@ -255,6 +248,8 @@ export default function ArsredovisningPage() {
   const [k3DisclosuresDirty, setK3DisclosuresDirty] = useState(false)
   const [narrativeRevision, setNarrativeRevision] = useState<string | null>(null)
 
+  // The signer a locked version has bound whose removal waits for a yes.
+  const [boundSignerToRemove, setBoundSignerToRemove] = useState<SignatureRequest | null>(null)
   // Add-signer form
   const [signerName, setSignerName] = useState('')
   // Board members and VD from Styrelse och firmateckning not yet on the
@@ -264,21 +259,13 @@ export default function ArsredovisningPage() {
   const [signerRole, setSignerRole] = useState('Styrelseledamot')
   const [versions, setVersions] = useState<AnnualReportVersionSummary[]>([])
   const [selectedSignatureVersionId, setSelectedSignatureVersionId] = useState('')
-  // Evidence recorded by hand: a paper original, or an e-signature made in
-  // another service (Scrive with BankID and the like). 'bankid' is written
-  // only by the board's BankID signing in the app (SIGNING_METHOD_RESERVED).
-  const [signingMethod, setSigningMethod] = useState<'paper_original' | 'advanced_e_signature'>('paper_original')
-  const [signatureEvidence, setSignatureEvidence] = useState('')
+  // Evidence recorded by hand (SignatureEvidence.tsx): the method, the day,
+  // and the signed copy from the archive, one copy for every slot.
+  const [signingMethod, setSigningMethod] = useState<HandSigningMethod>('paper_original')
   const [signatureDate, setSignatureDate] = useState(() => todayIsoStockholm())
-  // The signed copy is picked from (or uploaded into) the archive: the
-  // evidence reference used to be typed by hand, and nobody could know an
-  // archive id to type (PH 186). null until the list is loaded.
-  const [evidenceDocuments, setEvidenceDocuments] = useState<EvidenceDocument[] | null>(null)
-  // The archive could not be read: the picker says so instead of "empty".
-  const [evidenceFailed, setEvidenceFailed] = useState(false)
-  const [uploadingEvidence, setUploadingEvidence] = useState(false)
-  const evidenceFileInput = useRef<HTMLInputElement>(null)
   const hasLockedVersion = versions.some((version) => version.status === 'ready_for_signature')
+  const signatureEvidence = useSignatureEvidence(hasLockedVersion)
+  const markSignedByHand = useMarkSignedByHand()
   // The board's BankID signing (lib/bokslut/arsredovisning/bankid-signing.ts):
   // offered only where it is open for this company (its own rollout on top of
   // signing, SIGNING_ARSREDOVISNING_ENABLED, and the plan), one track per version.
@@ -295,7 +282,7 @@ export default function ArsredovisningPage() {
       ? signatures[0]!.annual_report_version_id
       : null
   const signingVersionId = selectedSignatureVersionId || bankIdSignedVersionId || null
-  const versionSigningRequests = useVersionSigningRequests(signingVersionId, signingReload)
+  const { requests: versionSigningRequests, failed: signingRequestsFailed } = useVersionSigningRequests(signingVersionId, signingReload)
 
   // The compliance check as the studio last loaded it (null while loading)
   // and a counter that makes the studio reload it after a signer change:
@@ -313,31 +300,6 @@ export default function ArsredovisningPage() {
       return nextVersions.find((version) => version.status === 'ready_for_signature')?.id ?? ''
     })
   }, [])
-
-  // The archive is the company's, not the year's: load it once, when there is
-  // a locked version to sign.
-  useEffect(() => {
-    if (!hasLockedVersion || evidenceDocuments !== null) return
-    let cancelled = false
-    fetch('/api/arkiv/documents?limit=100')
-      .then((response) => {
-        if (!response.ok) throw new Error(String(response.status))
-        return response.json()
-      })
-      .then((body: { data?: EvidenceDocument[] }) => {
-        if (cancelled) return
-        setEvidenceFailed(false)
-        setEvidenceDocuments(orderEvidenceCandidates(body.data ?? []))
-      })
-      .catch(() => {
-        if (cancelled) return
-        setEvidenceFailed(true)
-        setEvidenceDocuments([])
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [hasLockedVersion, evidenceDocuments])
 
   // Counts the reads of the document data, the load below and the quiet
   // refreshes after a save: a refresh applies only if no read started after
@@ -513,6 +475,10 @@ export default function ArsredovisningPage() {
   useEffect(() => {
     activePeriodRef.current = periodId
   }, [periodId])
+  // The roster read started last (reloadSigning): only its answer is
+  // applied. An older read that answers later can predate an add or a
+  // removal and would take it off the screen.
+  const rosterReadRef = useRef(0)
 
   // The document data read again quietly after a save: what is decided
   // server-side (the cash-flow verdict, generated note texts, the K3
@@ -763,112 +729,59 @@ export default function ArsredovisningPage() {
     toast,
   ])
 
-  // Upload the signed copy into the archive (kept seven years, BFL 7 kap.)
-  // and point the evidence at it.
-  const handleUploadEvidence = useCallback(
-    async (file: File) => {
-      setUploadingEvidence(true)
-      try {
-        const form = new FormData()
-        form.append('upload_source', 'file_upload')
-        form.append('dedupe_by_content', 'true')
-        const response = await postDocumentForm('/api/documents', form, file)
-        const body = await response.json().catch(() => null)
-        const documentId: string | undefined = body?.data?.id
-        if (!response.ok || !documentId) {
-          throw new Error(getUserErrorMessage(body?.error) ?? '')
-        }
-        const uploaded: EvidenceDocument = {
-          document_id: documentId,
-          title: file.name,
-          document_date: null,
-          created_at: new Date().toISOString(),
-          doc_type: null,
-        }
-        setEvidenceDocuments((current) => [
-          uploaded,
-          ...(current ?? []).filter((document) => document.document_id !== documentId),
-        ])
-        setSignatureEvidence(documentEvidenceReference(documentId))
-      } catch (err) {
-        toast({
-          title: tSteps('signature_document_upload_error'),
-          description: err instanceof Error ? getUserErrorMessage(err) : undefined,
-          variant: 'destructive',
-        })
-      } finally {
-        setUploadingEvidence(false)
-        if (evidenceFileInput.current) evidenceFileInput.current.value = ''
-      }
-    },
-    [tSteps, toast],
-  )
-
   const handleMarkSigned = useCallback(
     async (signatureId: string) => {
       if (!periodId) return
-      if (
-        !selectedSignatureVersionId ||
-        !SIGNATURE_EVIDENCE_REFERENCE_PATTERN.test(signatureEvidence.trim()) ||
-        !signatureDate
-      ) {
-        toast({
-          title: 'Underskriftsbevis saknas',
-          description: tSteps('signature_evidence_hint'),
-          variant: 'destructive',
-        })
-        return
-      }
-      try {
-        const res = await fetch(
-          `/api/bookkeeping/fiscal-periods/${periodId}/arsredovisning/signatures/${signatureId}`,
-          {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              status: 'signed',
-              annual_report_version_id: selectedSignatureVersionId,
-              signing_method: signingMethod,
-              evidence_reference: signatureEvidence.trim(),
-              signed_at: new Date(`${signatureDate}T12:00:00`).toISOString(),
-            }),
-          },
-        )
-        const body = await res.json()
-        if (!res.ok) {
-          toast({
-            title: 'Kunde inte markera som signerad',
-            description: getUserErrorMessage(body?.error) ?? '',
-            variant: 'destructive',
-          })
-          return
-        }
-        setSignatures((prev) =>
-          prev.map((s) => (s.id === signatureId ? (body.data as SignatureRequest) : s)),
-        )
-        // The last signature moves the version to signed: the studio
-        // reloads the versions and hands them back via onVersionsChanged.
-        refreshCompliance()
-        toast({ title: 'Underskrift registrerad' })
-      } catch (err) {
-        toast({
-          title: 'Kunde inte markera som signerad',
-          description: err instanceof Error ? getUserErrorMessage(err) : 'Okänt fel',
-          variant: 'destructive',
-        })
-      }
+      const signed = await markSignedByHand({
+        periodId,
+        signatureId,
+        versionId: selectedSignatureVersionId,
+        method: signingMethod,
+        reference: signatureEvidence.reference,
+        date: signatureDate,
+      })
+      if (!signed) return
+      setSignatures((prev) => prev.map((s) => (s.id === signatureId ? signed : s)))
+      // The last signature moves the version to signed: the studio
+      // reloads the versions and hands them back via onVersionsChanged.
+      refreshCompliance()
     },
     [
+      markSignedByHand,
       periodId,
       refreshCompliance,
       selectedSignatureVersionId,
       signatureDate,
-      signatureEvidence,
+      signatureEvidence.reference,
       signingMethod,
-      tSteps,
-      toast,
     ],
   )
+
+  // A BankID request was sent, reminded or cancelled, a signature landed, or
+  // the roster changed: the slots, the requests and the compliance check are
+  // read again. After a roster change the read is what shows the list the
+  // next lock binds: the first change after a lock copies the locked roster
+  // into new slots (migration 20261208205500), so the slots on screen are
+  // not the ones stored any more.
+  const reloadSigning = useCallback(() => {
+    if (!periodId) return
+    const read = ++rosterReadRef.current
+    fetch(`/api/bookkeeping/fiscal-periods/${periodId}/arsredovisning/signatures`)
+      .then((response) => {
+        if (!response.ok) throw new Error(String(response.status))
+        return response.json()
+      })
+      .then((body: { data?: SignatureRequest[] }) => {
+        if (!Array.isArray(body?.data)) throw new Error('no roster')
+        if (activePeriodRef.current !== periodId || rosterReadRef.current !== read) return
+        setSignatures(body.data)
+        setSignaturesFailed(false)
+      })
+      // A refresh: a roster on screen stays, a failed one stays failed.
+      .catch(() => undefined) // the roster section already shows the read that failed
+    setSigningReload((n) => n + 1)
+    refreshCompliance()
+  }, [periodId, refreshCompliance])
 
   const handleAddSigner = useCallback(async () => {
     if (!periodId || !signerName.trim()) return
@@ -896,7 +809,7 @@ export default function ArsredovisningPage() {
         setSignatures((prev) => withAddedSigners(prev, [body.data as SignatureRequest]))
       }
       setSignerName('')
-      refreshCompliance()
+      reloadSigning()
       toast({ title: 'Undertecknare tillagd', description: `${signerRole}: ${signerName}` })
     } catch (err) {
       toast({
@@ -905,7 +818,7 @@ export default function ArsredovisningPage() {
         variant: 'destructive',
       })
     }
-  }, [periodId, refreshCompliance, signerName, signerRole, toast])
+  }, [periodId, reloadSigning, signerName, signerRole, toast])
 
   // Ask the roles which board members and VD are missing from the roster.
   useEffect(() => {
@@ -934,12 +847,12 @@ export default function ArsredovisningPage() {
       }
       const added = (body?.data?.added ?? []) as SignatureRequest[]
       if (activePeriodRef.current === periodId) setSignatures((prev) => withAddedSigners(prev, added))
-      refreshCompliance()
+      reloadSigning()
       toast({ title: tBoard('roster_added', { count: added.length }) })
     } finally {
       setAddingBoard(false)
     }
-  }, [periodId, refreshCompliance, tBoard, toast])
+  }, [periodId, reloadSigning, tBoard, toast])
 
   const handleRemoveSigner = useCallback(
     async (signatureId: string) => {
@@ -954,7 +867,7 @@ export default function ArsredovisningPage() {
           throw new Error(getUserErrorMessage(body?.error))
         }
         setSignatures((current) => current.filter((signature) => signature.id !== signatureId))
-        refreshCompliance()
+        reloadSigning()
         toast({ title: tStudio('signer_removed') })
       } catch (err) {
         toast({
@@ -964,29 +877,8 @@ export default function ArsredovisningPage() {
         })
       }
     },
-    [periodId, refreshCompliance, tStudio, toast],
+    [periodId, reloadSigning, tStudio, toast],
   )
-
-  // A BankID request was sent, reminded or cancelled, or a signature landed:
-  // the slots, the requests and the compliance check are read again.
-  const reloadSigning = useCallback(() => {
-    if (!periodId) return
-    fetch(`/api/bookkeeping/fiscal-periods/${periodId}/arsredovisning/signatures`)
-      .then((response) => {
-        if (!response.ok) throw new Error(String(response.status))
-        return response.json()
-      })
-      .then((body: { data?: SignatureRequest[] }) => {
-        if (!Array.isArray(body?.data)) throw new Error('no roster')
-        if (activePeriodRef.current !== periodId) return
-        setSignatures(body.data)
-        setSignaturesFailed(false)
-      })
-      // A refresh: a roster on screen stays, a failed one stays failed.
-      .catch(() => undefined) // the roster section already shows the read that failed
-    setSigningReload((n) => n + 1)
-    refreshCompliance()
-  }, [periodId, refreshCompliance])
 
   // A deep link to a step (#ar-step-agm from the member signing page) lands
   // there once the page has rendered its sections.
@@ -1072,6 +964,15 @@ export default function ArsredovisningPage() {
   const filingPdfUrl = filingVersion ? `${pdfUrl}?version=${filingVersion.id}` : null
   const agmDeadline = deadlineAfterYearEnd(data.fiscal_period.period_end, ANNUAL_MEETING_MONTHS)
   const bolagsverketDeadline = deadlineAfterYearEnd(data.fiscal_period.period_end, BOLAGSVERKET_FILING_MONTHS)
+  // The stämma date's own checks, the ones the filing runs (agm-date-checks.ts):
+  // shown next to the date as it is typed, and a saved date one of them stops
+  // does not count as a recorded stämma.
+  const agmFacts = {
+    periodEnd: data.fiscal_period.period_end,
+    signedAt: data.signatures.map((signature) => signature.signed_at),
+    today: todayIsoStockholm(),
+  }
+  const agmDateInputIssues = agmDateIssues({ ...agmFacts, agmDate })
   const blockingCount = complianceSummary
     ? complianceSummary.issues.filter((issue) => issue.severity === 'error').length
     : null
@@ -1091,14 +992,24 @@ export default function ArsredovisningPage() {
   const pendingSignatureCount = signatures.filter(
     (sig) => sig.status !== 'signed' && sig.status !== 'declined',
   ).length
-  // The archive document the evidence points at, when it is one the picker lists.
-  const pickedEvidenceDocumentId = (() => {
-    const documentId = evidenceDocumentId(signatureEvidence)
-    return documentId && evidenceDocuments?.some((document) => document.document_id === documentId)
-      ? documentId
-      : null
-  })()
   const signingSlots = signingVersionId ? signatures.filter((sig) => sig.annual_report_version_id === signingVersionId) : []
+  // The roster changed after a lock (someone added or removed): the slots on
+  // screen are the unbound roster the next lock binds, not the locked
+  // version's, and a signature is recorded only on a slot a version has
+  // bound. As in step 8, the new version is locked first.
+  const rosterChangedAfterLock =
+    lockedVersions.length > 0 && signatures.some((sig) => sig.annual_report_version_id === null && sig.status === 'pending')
+  // A slot a version has bound leaves the roster while that version can be
+  // locked again (ready_for_signature, signed) or after the year was reopened
+  // (superseded), as in step 8. A version filed or registered at Bolagsverket
+  // keeps its signers (the database refuses the removal too).
+  const removableBoundVersionIds = new Set(
+    versions
+      .filter((version) => ['ready_for_signature', 'signed', 'superseded'].includes(version.status))
+      .map((version) => version.id),
+  )
+  // While the requests load, or after a read that failed, they are unknown, not none: a
+  // version the slots leave on no track offers neither way until a read succeeds.
   const signingTrack = deriveArsredovisningSigningTrack(signingSlots, versionSigningRequests ?? [])
   // One track per version: a BankID request open, or a BankID signature
   // made, closes recording by hand; while both ways are open and BankID is
@@ -1111,7 +1022,7 @@ export default function ArsredovisningPage() {
   const manualFolded = signingAvailable && signingTrack.kind === 'none' && !manualOpen
   const signReadinessHint = !selectedSignatureVersionId
     ? 'Välj en låst version ovan, sedan går det att markera underskrifter.'
-    : !SIGNATURE_EVIDENCE_REFERENCE_PATTERN.test(signatureEvidence.trim())
+    : !signatureEvidence.ready
       ? tSteps('signature_evidence_hint')
       : !signatureDate
         ? 'Ange underskriftsdatum så aktiveras Markera som signerad.'
@@ -1131,11 +1042,14 @@ export default function ArsredovisningPage() {
           unsavedAgm: hasUnsavedAgm,
           signers: signatures,
           versions,
-          agmRecorded: isAgmRecorded({
-            agm_date: savedAgmDate,
-            agm_disposition_outcome: savedAgmDispositionOutcome,
-            agm_disposition_decision: savedAgmDispositionDecision,
-          }),
+          agmRecorded: isAgmHeld(
+            {
+              agm_date: savedAgmDate,
+              agm_disposition_outcome: savedAgmDispositionOutcome,
+              agm_disposition_decision: savedAgmDispositionDecision,
+            },
+            agmFacts,
+          ),
         })
       : null
   const primaryAction = workflow?.next?.action ?? null
@@ -1239,6 +1153,9 @@ export default function ArsredovisningPage() {
         refreshKey={complianceRefresh}
         primaryAction={primaryAction}
         onVersionsChanged={handleVersionsChanged}
+        // A relock copies the roster onto the new version: the slots on screen
+        // are the old version's until they are read again.
+        onLocked={reloadSigning}
         onComplianceChanged={setComplianceSummary}
         contentHelp={
           <HelpPopover>
@@ -1767,7 +1684,11 @@ export default function ArsredovisningPage() {
                     <p className="text-sm font-medium">{sig.signer_name}</p>
                     <p className="text-xs text-muted-foreground">{sig.role}</p>
                   </div>
-                  {sig.status === 'pending' && sig.annual_report_version_id === null && (
+                  {/* An unbound slot is removed at once. A slot a version has bound stays
+                      with that version: the person leaves the roster of the next lock, after a yes. */}
+                  {(sig.annual_report_version_id === null
+                    ? sig.status === 'pending'
+                    : removableBoundVersionIds.has(sig.annual_report_version_id)) && (
                     <Button
                       size="icon"
                       variant="ghost"
@@ -1775,7 +1696,9 @@ export default function ArsredovisningPage() {
                       aria-label={tStudio('remove_signer')}
                       disabled={!canWrite}
                       title={lockedTitle}
-                      onClick={() => void handleRemoveSigner(sig.id)}
+                      onClick={() =>
+                        sig.annual_report_version_id === null ? void handleRemoveSigner(sig.id) : setBoundSignerToRemove(sig)
+                      }
                     >
                       <TrashIcon className="h-4 w-4" />
                     </Button>
@@ -1880,7 +1803,12 @@ export default function ArsredovisningPage() {
               )}
             </div>
           </div>
-          {signingVersionId && (signingAvailable || signingTrack.kind === 'bankid') && (
+          {signingVersionId && signingRequestsFailed ? (
+            <AttnLine action={{ label: tCommon('retry'), onClick: () => setSigningReload((n) => n + 1) }}>
+              {tSign('requests_load_failed')}
+            </AttnLine>
+          ) : null}
+          {signingVersionId && !signingRequestsFailed && (signingAvailable || signingTrack.kind === 'bankid') && (
             <ArsredovisningBankIdSigning
               fiscalPeriodId={periodId}
               versionId={signingVersionId}
@@ -1893,7 +1821,7 @@ export default function ArsredovisningPage() {
           )}
           {manualBlocked ? (
             <p className="text-[13px] text-muted-foreground">{tSign('manual_blocked_bankid')}</p>
-          ) : (
+          ) : versionSigningRequests === null && signingTrack.kind === 'none' ? null : (
             <>
               {signingAvailable && signingTrack.kind === 'none' && (
                 <div className="space-y-1">
@@ -1931,88 +1859,19 @@ export default function ArsredovisningPage() {
                 onChange={(event) => setSignatureDate(event.target.value)}
               />
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="signature-document">{tSteps('signature_document_label')}</Label>
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <Select
-                  value={pickedEvidenceDocumentId ?? ''}
-                  onValueChange={(documentId) => setSignatureEvidence(documentEvidenceReference(documentId))}
-                  disabled={!evidenceDocuments || evidenceDocuments.length === 0}
-                >
-                  <SelectTrigger id="signature-document" className="min-w-0 flex-1">
-                    <SelectValue
-                      placeholder={
-                        evidenceDocuments && evidenceDocuments.length === 0 && !evidenceFailed
-                          ? tSteps('signature_document_empty')
-                          : tSteps('signature_document_placeholder')
-                      }
-                    />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {(evidenceDocuments ?? []).map((document) => (
-                      <SelectItem key={document.document_id} value={document.document_id}>
-                        {document.title} ({document.document_date ?? document.created_at.slice(0, 10)})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <input
-                  ref={evidenceFileInput}
-                  type="file"
-                  accept={DOCUMENT_UPLOAD_ACCEPT}
-                  className="hidden"
-                  onChange={(event) => {
-                    const file = event.target.files?.[0]
-                    if (file) void handleUploadEvidence(file)
-                  }}
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="shrink-0"
-                  onClick={() => evidenceFileInput.current?.click()}
-                  disabled={!canWrite || !hasLockedVersion}
-                  title={lockedTitle}
-                  loading={uploadingEvidence}
-                >
-                  {!uploadingEvidence && <ArrowUpTrayIcon className="h-4 w-4" />}
-                  {uploadingEvidence
-                    ? tSteps('signature_document_uploading')
-                    : tSteps('signature_document_upload')}
-                </Button>
-              </div>
-              {evidenceFailed && (
-                <p className="text-xs leading-5 text-muted-foreground">
-                  {tSteps('signature_document_load_failed')}{' '}
-                  <button
-                    type="button"
-                    className={TEXT_LINK_CLASS}
-                    onClick={() => {
-                      setEvidenceFailed(false)
-                      setEvidenceDocuments(null)
-                    }}
-                  >
-                    {tCommon('retry')}
-                  </button>
-                </p>
-              )}
-              <p className="text-xs leading-5 text-muted-foreground">{tSteps('signature_document_help')}</p>
-              <Label htmlFor="signature-evidence" className="text-xs text-muted-foreground">
-                {tSteps('signature_reference_label')}
-              </Label>
-              {/* A picked document shows in the picker; this field is for a reference of one's own. */}
-              <Input
-                id="signature-evidence"
-                value={pickedEvidenceDocumentId ? '' : signatureEvidence}
-                onChange={(event) => setSignatureEvidence(event.target.value)}
-                placeholder="archive:AR-2026-001"
-                maxLength={128}
-                autoComplete="off"
-              />
-            </div>
+            <SignatureEvidencePicker
+              evidence={signatureEvidence}
+              uploadDisabled={!canWrite || !hasLockedVersion}
+              title={lockedTitle}
+            />
           </div>
           {pendingSignatureCount > 0 && signReadinessHint && (
             <p className="text-xs leading-5 text-muted-foreground">{signReadinessHint}</p>
+          )}
+          {canWrite && rosterChangedAfterLock && (
+            <AttnLine action={{ label: tSteps('section_lock'), onClick: () => goToStep('lock') }}>
+              {tFlow('signatures.relock_roster_changed')}
+            </AttnLine>
           )}
           {signatures.filter((sig) => signingTrack.kind !== 'bankid' || isAuditorRole(sig.role)).map((sig) => (
             <div
@@ -2038,8 +1897,10 @@ export default function ArsredovisningPage() {
                       title={lockedTitle}
                       disabled={
                         !canWrite ||
+                        // On the roster of the next lock, not on a locked version.
+                        sig.annual_report_version_id === null ||
                         !selectedSignatureVersionId ||
-                        !SIGNATURE_EVIDENCE_REFERENCE_PATTERN.test(signatureEvidence.trim()) ||
+                        !signatureEvidence.ready ||
                         !signatureDate
                       }
                     >
@@ -2077,6 +1938,9 @@ export default function ArsredovisningPage() {
               Datum då årsstämman fastställde årsredovisningen: fyller i datumraden på
               fastställelseintyget i PDF:en (krävs för inlämning till Bolagsverket).
             </p>
+            {agmDateInputIssues.map((issue) => (
+              <AttnLine key={issue.code}>{agmDateIssueText(issue)}</AttnLine>
+            ))}
           </div>
           <div className="space-y-2">
             <Label htmlFor="ar-agm-outcome">Årsstämmans beslut om resultatdisposition</Label>
@@ -2133,7 +1997,9 @@ export default function ArsredovisningPage() {
               <li>{tSteps('filing_paper_step_sign')}</li>
               <li>{tSteps('filing_paper_step_agm', { date: agmDeadline })}</li>
               <li>{tSteps('filing_paper_step_certify')}</li>
-              <li>{tSteps('filing_paper_step_send', { date: bolagsverketDeadline })}</li>
+              <li>
+                {tSteps('filing_paper_step_send')} {tSteps('filing_due_after_meeting', { date: bolagsverketDeadline })}
+              </li>
             </ol>
             <p className="text-xs text-muted-foreground">{tSteps('filing_pdf_not_digital')}</p>
           </div>
@@ -2212,6 +2078,19 @@ export default function ArsredovisningPage() {
       {data.accounting_framework === 'k2' && periodId && (
         <DigitalInlamning periodId={periodId} />
       )}
+
+      <ConfirmDialog
+        open={boundSignerToRemove !== null}
+        onOpenChange={(open) => {
+          if (!open) setBoundSignerToRemove(null)
+        }}
+        title={tStudio('remove_bound_signer_title')}
+        description={tStudio('remove_bound_signer_body', { name: boundSignerToRemove?.signer_name ?? '' })}
+        confirmLabel={tStudio('remove_signer')}
+        onConfirm={async () => {
+          if (boundSignerToRemove) await handleRemoveSigner(boundSignerToRemove.id)
+        }}
+      />
     </div>
   )
 }

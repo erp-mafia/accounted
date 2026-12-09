@@ -57,9 +57,17 @@ export function ink3Sections(fields: readonly Ink3Field[]): Ink3Sections {
     results: fields.filter((f) => f.blankett === 'INK3R' && RESULT_RUTOR.has(f.ruta ?? '')),
     ink3s: fields.filter((f) => f.blankett === 'INK3S'),
     sufPurposes: suf.filter((f) => f.datatyp === 'Str_X' || f.datatyp === 'Str_36'),
-    sufProperty: suf.filter((f) => f.ruta === null && (f.datatyp === 'Numeriskt_N' || f.datatyp === 'Numeriskt_A')),
+    sufProperty: suf.filter((f) => f.ruta === null && (ink3IsPercent(f) || f.datatyp === 'Numeriskt_A')),
     sufAmounts: suf.filter((f) => f.ruta !== null),
   }
+}
+
+/**
+ * A field that holds a percentage, not kronor: INK3SUF 8614, the share of a
+ * fastighet let out (Numeriskt_N 0-100 from 2026P4, Numeriskt_G 1-100 in 2025P4).
+ */
+export function ink3IsPercent(field: Pick<Ink3Field, 'datatyp'>): boolean {
+  return field.datatyp === 'Numeriskt_N' || field.datatyp === 'Numeriskt_G'
 }
 
 /** The sign a row prints with on the blankett: '+' or '-' before the box. */

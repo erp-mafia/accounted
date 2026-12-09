@@ -10,6 +10,7 @@ import { listEndpoints } from '@/lib/api/v1/registry'
 import '@/lib/api/v1/load-routes'
 import { ALL_OPERATIONS, operationForPendingType } from '@/lib/operations/registry'
 import { SESSION_ROUTE_PARITY } from '@/lib/operations/session-route-parity'
+import { operationStageBinding } from '@/lib/operations/stage'
 import { PENDING_OPERATION_TYPES, OPERATION_RISK_TIERS } from '@/lib/pending-operations/risk-tiers'
 import { isPermission } from '../catalog'
 import {
@@ -104,12 +105,13 @@ describe('operations', () => {
     for (const op of ALL_OPERATIONS) expect(wellFormed(operationDoor(op)!), op.id).toBe(true)
   })
 
-  it('reads in every read operation, and stages exactly the writes that stage over MCP', () => {
+  it('reads in every read operation, and stages exactly the writes that stage, over MCP or their v1 door alone', () => {
     for (const op of ALL_OPERATIONS) {
       const door = operationDoor(op)!
       if (op.kind === 'read') expect(door.effect, op.id).toBe('read')
-      expect(door.stageable, op.id).toBe(op.kind === 'write' && op.mcp?.stage !== undefined)
+      expect(door.stageable, op.id).toBe(operationStageBinding(op) !== undefined)
     }
+    expect(operationDoor(ALL_OPERATIONS.find((op) => op.id === 'inbox-items.convert-to-supplier-invoice')!)?.stageable).toBe(true)
   })
 
   it('has no stale or redundant OPERATION_DOORS entry', () => {

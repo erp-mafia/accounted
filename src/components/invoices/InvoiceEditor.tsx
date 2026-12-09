@@ -101,12 +101,11 @@ import { EditCustomerDialog } from '@/components/customers/EditCustomerDialog'
 import { BankDetailsSetupForm } from '@/components/invoices/BankDetailsSetupForm'
 import { InvoicePaymentDetailsPanel } from '@/components/invoices/InvoicePaymentDetailsPanel'
 import { FirstInvoiceLogoPrompt } from '@/components/invoices/FirstInvoiceLogoPrompt'
-import { useCompany, useCapability } from '@/contexts/CompanyContext'
+import { useCompany, useEmailSending } from '@/contexts/CompanyContext'
 import { isInvoicerRole } from '@/lib/auth/invoicer-role'
 import { useAccounts, useArticles, useCompanySettings, useCustomers, useFiscalPeriods, usePaymentBankLedger } from '@/lib/reference-data/hooks'
 import { isInvoiceTypeEnabled } from '@/lib/invoices/invoice-type-toggles'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
-import { CAPABILITY } from '@/lib/entitlements/keys'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import {
   DEDUCTION_TYPES,
@@ -119,6 +118,7 @@ import {
   deductionLineIssues,
   deductionTypeForWorkType,
   gronTeknikWorkType,
+  laborCostShare,
   SCHABLON_WORK_TYPES,
   type DeductionType,
   type PriorYearDeductions,
@@ -459,7 +459,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // link status, bilagor) are left out, and the editor behaves as it does
   // when such a read fails (for #206).
   const isInvoicer = isInvoicerRole(role)
-  const hasEmailSend = useCapability(CAPABILITY.email_send)
+  const hasEmailSend = useEmailSending()
   const supabase = createClient()
   const locale = useLocale() as ErrorLocale
   const t = useTranslations('invoice_editor')
@@ -2539,6 +2539,9 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // Grön teknik names the property like ROT does, and never shares the
   // invoice with ROT/RUT (the form refuses the mix).
   const hasAnyGronTeknikLine = isInvoiceDoc && watchItems.some((i) => i.deduction_type === 'gron_teknik')
+  // A RUT schablontjänst deducts on half its price (IL 67 kap. 11 a §): say why.
+  const hasAnyRutSchablonLine =
+    isInvoiceDoc && watchItems.some((i) => i.deduction_type === 'rut' && laborCostShare('rut', i.work_type) < 1)
   // The kundkort's personnummer reaches this component as ciphertext (direct
   // table read) or as the masked display form (rows from the API), so the
   // editor can only know THAT the customer has one, never render it. Presence
@@ -5912,6 +5915,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                       <p>{t('deduction_card_description')}</p>
                       {hasAnyRotRutLine && <p>{t('deduction_labor_only_warning')}</p>}
                       {hasAnyGronTeknikLine && <p>{t('deduction_gron_teknik_base_hint')}</p>}
+                      {hasAnyRutSchablonLine && <p>{t('deduction_rut_schablon_hint')}</p>}
                     </div>
                   </HelpPopover>
                 </span>

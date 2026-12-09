@@ -3,6 +3,7 @@ import {
   BolagsverketClient,
   BolagsverketApiError,
   BOLAGSVERKET_ERROR_MESSAGES,
+  bolagsverketErrorDetail,
   configFromEnv,
   extractFelkod,
   isBolagsverketEnvironment,
@@ -96,5 +97,34 @@ describe('felkodskarta (GUIDE Appendix A §6.2)', () => {
     expect(err.name).toBe('BolagsverketApiError')
     expect(err.status).toBe(400)
     expect(err.body).toBe('body')
+  })
+})
+
+describe('bolagsverketErrorDetail', () => {
+  it("names Bolagsverket's status, felkod and answer, which the fallback message leaves out", () => {
+    const refused = new BolagsverketApiError('Bolagsverket svarade med fel (HTTP 400).', 400, '{"felkod":"4006","text":"Felaktig url"}')
+    expect(bolagsverketErrorDetail(refused)).toEqual({
+      error: 'Bolagsverket svarade med fel (HTTP 400).',
+      upstreamStatus: 400,
+      felkod: '4006',
+      upstreamBody: '{"felkod":"4006","text":"Felaktig url"}',
+    })
+  })
+
+  it('keeps the answer short, and gives only the message for any other error', () => {
+    const long = new BolagsverketApiError('Bolagsverket svarade med fel (HTTP 400).', 400, 'x'.repeat(2_000))
+    expect(bolagsverketErrorDetail(long).upstreamBody).toHaveLength(500)
+    expect(bolagsverketErrorDetail(new Error('socket hang up'))).toEqual({ error: 'socket hang up' })
+  })
+
+  it("masks the webhook's auth secret should an answer echo the subscription request", () => {
+    const echoed = new BolagsverketApiError(
+      'Bolagsverket svarade med fel (HTTP 400).',
+      400,
+      '{"felkod":"4006","prenumerationer":[{"url":"https://app.test/hook","orgnr":"5560001111","auth":"s3cret-value"}]}',
+    )
+    const { upstreamBody } = bolagsverketErrorDetail(echoed)
+    expect(upstreamBody).not.toContain('s3cret-value')
+    expect(upstreamBody).toContain('"auth":"[redacted]"')
   })
 })

@@ -2,7 +2,8 @@
  * The stop at the included amount: before a paid action, whether it may go
  * ahead. While a kind is billed (USAGE_BILLING_KINDS) and what it includes
  * is used up (the month's amount, or for signed documents the company's
- * first in all), the action is refused: with USAGE_SUBSCRIPTION_REQUIRED for
+ * first in all, documents still out for signature holding their places), the
+ * action is refused: with USAGE_SUBSCRIPTION_REQUIRED for
  * a company nobody pays for (paying.ts), USAGE_SUBSCRIPTION_STARTING for one
  * whose subscription waits for its first charge, else with USAGE_LIMIT_REACHED until
  * the company asks for more (requests.ts) and an operator opens the charge for
@@ -20,9 +21,10 @@ import type { OperationOutcome } from '@/lib/operations/types'
 import { currentUsagePeriod } from '@/lib/payments/usage'
 import { liveAccountKeys, readLiveBankAccounts } from './bank-accounts'
 import { consentCovers, readOpenConsents } from './consent'
-import { countCompanyUsage } from './counters'
+import { countCompanyUsage, countCompanyWaitingUsage } from './counters'
 import { billedUsageKinds, formatOre, USAGE_GAUGE_KINDS, USAGE_INVOICE_LABELS, USAGE_PRICES, USAGE_UNITS_SV, type UsageKind } from './kinds'
 import { readCompanyPayerState } from './paying'
+import { companyUnitPriceOre } from './peppol-addon'
 
 type Refusal = Extract<OperationOutcome<never>, { ok: false }>
 
@@ -36,12 +38,16 @@ export interface UsageLimitDetails {
   included: number
   requested: number
   unit_price_ore: number
+  /** Documents out for signature holding places (counters.ts countCompanyWaitingUsage); present only when there are any. */
+  waiting?: number
 }
 
 /**
- * "Månadens 10 skickade e-fakturor som ingår är använda. Fler kostar 1,00 kr
+ * "Månadens 10 skickade e-fakturor som ingår är använda. Fler kostar 2,00 kr
  * st", for a kind included once "De 3 signeringar som ingår är använda. Fler
- * kostar 10,00 kr st", for live bank accounts "De 2 kopplade bankkonton som
+ * kostar 10,00 kr st" (with documents out for signature "De 3 signeringar
+ * som ingår är använda eller upptagna av 2 dokument som väntar på
+ * underskrift. ..."), for live bank accounts "De 2 kopplade bankkonton som
  * ingår är använda. Fler kostar 20,00 kr st i månaden", for a kind with
  * none included "Utskick till Kivra kostar 3,00 kr st", and for the Peppol
  * add-on "E-faktura via Peppol, tillägg kostar 49,00 kr i månaden".
@@ -53,31 +59,45 @@ function priceSentence(details: UsageLimitDetails): string {
   }
   const units = USAGE_UNITS_SV[details.kind]
   if (USAGE_GAUGE_KINDS.has(details.kind)) return `De ${details.included} ${units} som ingår är använda. Fler kostar ${price} st i månaden`
-  if (USAGE_PRICES[details.kind].includedOnce !== undefined) return `De ${details.included} ${units} som ingår är använda. Fler kostar ${price} st`
+  if (USAGE_PRICES[details.kind].includedOnce !== undefined) {
+    // Only signed documents have units on their way (countCompanyWaitingUsage).
+    const taken = details.waiting ? `är använda eller upptagna av ${details.waiting} dokument som väntar på underskrift` : 'är använda'
+    return `De ${details.included} ${units} som ingår ${taken}. Fler kostar ${price} st`
+  }
   return `Månadens ${details.included} ${units} som ingår är använda. Fler kostar ${price} st`
+}
+
+/**
+ * With documents out for signature, the way back without paying, said at the
+ * end of each refusal as the dialog says it (usage_limit.waiting): empty
+ * without any.
+ */
+function waitingSentence(details: UsageLimitDetails): string {
+  return details.waiting ? ' Ett dokument som avböjs, avbryts eller går ut lämnar tillbaka sin plats.' : ''
 }
 
 /** The Swedish refusal at the limit, with the numbers (thrown_message_sv on the code). */
 export function usageLimitReachedMessage(details: UsageLimitDetails): string {
   const ask = details.included > 0 ? 'Begär fler' : 'Begär det'
-  return `${priceSentence(details)}. ${ask} under Inställningar, Abonnemang, Användning, så öppnar vi.`
+  return `${priceSentence(details)}. ${ask} under Inställningar, Abonnemang, Användning, så öppnar vi.${waitingSentence(details)}`
 }
 
 /** The refusal for a company nobody pays for. */
 export function usageSubscriptionRequiredMessage(details: UsageLimitDetails): string {
-  return `${priceSentence(details)} och kräver ett abonnemang. Starta det under Inställningar, Abonnemang.`
+  return `${priceSentence(details)} och kräver ett abonnemang. Starta det under Inställningar, Abonnemang.${waitingSentence(details)}`
 }
 
 /** The refusal for a company whose subscription, started during the trial, waits for its first charge (paying.ts). */
 export function usageSubscriptionStartingMessage(details: UsageLimitDetails): string {
-  return `${priceSentence(details)} och går att begära efter abonnemangets första dragning.`
+  return `${priceSentence(details)} och går att begära efter abonnemangets första dragning.${waitingSentence(details)}`
 }
 
 /**
  * The refusal for `requested` more units of a kind, or null when they may go
  * ahead. `used` is counted here unless the caller passes it (live bank
  * accounts, which the caller reads around a selection): the month's units,
- * or for a kind included once every unit so far. Read before the
+ * or for a kind included once every unit so far. Units on their way hold
+ * their places beside them (countCompanyWaitingUsage). Read before the
  * action and outside it: two actions at the same moment can each see room
  * and pass the included amount by one or two, which the statement then shows
  * as billable only once the charge is open.
@@ -95,13 +115,17 @@ export async function usageGateRefusal(
   const once = price.includedOnce !== undefined
   const included = (once ? price.includedOnce : price.includedPerMonth) ?? 0
   const period = options.period ?? currentUsagePeriod()
-  const used =
+  const counted =
     options.used ??
     (once
-      ? (await countCompanyUsage(service, companyId, kind, period, { before: true })) + (await countCompanyUsage(service, companyId, kind, period))
-      : await countCompanyUsage(service, companyId, kind, period))
-  if (used + requested <= included) return null
-  const details: UsageLimitDetails = { kind, period, used, included, requested, unit_price_ore: price.unitPriceOre ?? 0 }
+      ? Promise.all([countCompanyUsage(service, companyId, kind, period, { before: true }), countCompanyUsage(service, companyId, kind, period)]).then(
+          ([before, month]) => before + month,
+        )
+      : countCompanyUsage(service, companyId, kind, period))
+  const [used, waiting] = await Promise.all([counted, countCompanyWaitingUsage(service, companyId, kind)])
+  if (used + waiting + requested <= included) return null
+  const unitPrice = await companyUnitPriceOre(service, companyId, kind)
+  const details: UsageLimitDetails = { kind, period, used, included, requested, unit_price_ore: unitPrice ?? 0, ...(waiting > 0 ? { waiting } : {}) }
   const payer = await readCompanyPayerState(service, companyId)
   if (!payer.payer && payer.subscriptionStarting) {
     return { ok: false, code: 'USAGE_SUBSCRIPTION_STARTING', details: { ...details }, messageSv: usageSubscriptionStartingMessage(details) }
@@ -109,7 +133,7 @@ export async function usageGateRefusal(
   if (!payer.payer) {
     return { ok: false, code: 'USAGE_SUBSCRIPTION_REQUIRED', details: { ...details }, messageSv: usageSubscriptionRequiredMessage(details) }
   }
-  if (consentCovers((await readOpenConsents(service, companyId)).get(kind), kind)) return null
+  if (consentCovers((await readOpenConsents(service, companyId)).get(kind), kind, unitPrice)) return null
   return { ok: false, code: 'USAGE_LIMIT_REACHED', details: { ...details }, messageSv: usageLimitReachedMessage(details) }
 }
 

@@ -29,6 +29,8 @@ export async function sendSigningRequestMail(params: {
   pageCount?: number | null
   /** How many are asked to sign. */
   signerCount?: number | null
+  /** The address of the person who sent it: a signer's reply goes there (a brand's own reply-to wins). */
+  replyTo?: string | null
   log: Logger
 }): Promise<{ emailSent: boolean }> {
   const { companyId, email, url, log } = params
@@ -58,7 +60,7 @@ export async function sendSigningRequestMail(params: {
     text: generateSigningRequestEmailText(data),
     fromName: sender.fromName ?? undefined,
     fromAddress: sender.fromAddress ?? undefined,
-    replyTo: sender.replyTo ?? undefined,
+    replyTo: sender.replyTo ?? params.replyTo ?? undefined,
   })
   if (result.success) {
     // The address is the recipient's, the URL carries the token: neither is logged.

@@ -265,6 +265,8 @@ export interface UserUiState {
   trial_expired_ack?: Record<string, string>
   // Transaktioner column visibility (lib/transactions/columns-v2).
   tx_columns?: { hidden?: string[] }
+  // Leverantörsfakturor's extra columns switched on (lib/supplier-invoices/list-columns).
+  si_columns?: { shown?: string[] }
   // Kom igång steps this user chose to skip, keyed per company
   // (companyId -> step ids, lib/onboarding/checklist SKIPPABLE_SETUP_STEPS).
   setup_skipped?: Record<string, string[]>
@@ -4709,7 +4711,13 @@ export interface ContinuityCheckResult {
 // ============================================================
 
 export interface RevaluationItem {
-  type: 'receivable' | 'payable'
+  /**
+   * receivable: an open invoice (1510), payable: an open supplier invoice
+   * (2440), both against 3960/7960. cash_account: a bank account kept in the
+   * currency (19xx) against 8331/8336; source_id is the cash account, and
+   * original_rate the average rate its kronor stand at.
+   */
+  type: 'receivable' | 'payable' | 'cash_account'
   source_id: string
   reference: string
   currency: Currency

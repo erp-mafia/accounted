@@ -25,7 +25,11 @@ import {
   UpdateInboxItemFieldsSchema,
 } from '@/lib/documents/inbox-item-actions'
 import { accrualSuggestionForReading } from './stated-period-defaults'
-import { convertInboxItemToSupplierInvoice } from '@/lib/operations/inbox-convert'
+import {
+  convertInboxItemToSupplierInvoice,
+  stagedConversionParams,
+  type StatedPeriodOutcome,
+} from '@/lib/operations/inbox-convert'
 import { listRemovedInboxItems, restoreInboxItem, REMOVED_INBOX_ITEMS_LIMIT } from '@/lib/operations/inbox-restore'
 import { INTAKE_SOURCE_IDS } from '@/lib/intake/sources'
 import { InboxPurchaseCategorySchema } from '@/lib/categories/inbox-purchase-category'
@@ -584,6 +588,32 @@ const ConvertInput = z.strictObject({
   items: z.array(ConvertItem).min(1, 'At least one item is required'),
 })
 
+/**
+ * What the approval card of a conversion staged over v1 shows: the dry run's
+ * preview in the keys an MCP-staged one carries (the first lines as
+ * items_preview, whether a verifikat is posted, the periodisering as
+ * accruals), so both read the same in Att godkänna. The notes stay in the
+ * params, as the MCP tool keeps them: a chat's notes name the people at a
+ * representation, and the list of pending operations returns the preview.
+ * Pure.
+ */
+function stagedConversionPreview(input: Record<string, unknown>, preview: Record<string, unknown>): Record<string, unknown> {
+  const { items, would_create_registration_journal_entry: postsVerifikat, stated_period: statedPeriod, notes: _notes, ...rest } = preview
+  const lines = Array.isArray(items) ? items : []
+  const period = statedPeriod as StatedPeriodOutcome | undefined
+  const paymentReference = typeof input.payment_reference === 'string' ? input.payment_reference.trim() : ''
+  return {
+    ...rest,
+    ...(paymentReference ? { payment_reference: paymentReference } : {}),
+    line_count: lines.length,
+    items_preview: lines.slice(0, 5),
+    will_post_journal_entry: postsVerifikat === true,
+    ...(period
+      ? { accruals: { lines: period.accruals, ...(period.skipped.length > 0 ? { skipped: period.skipped } : {}) } }
+      : {}),
+  }
+}
+
 export const inboxItemsConvertToSupplierInvoice = defineOperation({
   id: 'inbox-items.convert-to-supplier-invoice',
   kind: 'write',
@@ -593,7 +623,7 @@ export const inboxItemsConvertToSupplierInvoice = defineOperation({
   docs: {
     summary: 'Register a supplier invoice from an inbox item, with its document as underlag.',
     description:
-      'Registers a supplier invoice (status registered, next ankomstnummer) from the given lines, attaches the item\'s document as underlag and marks the item converted. A company that books on registration gets the registration verifikat at once (cost and 2641 against 2440, with periodisering and särskild löneskatt where the lines ask); a company that defers booking gets none until the invoice is booked. A non-SEK invoice without exchange_rate gets Riksbanken\'s rate for invoice_date. Idempotent. Dry-runnable: the preview computes the invoice without an ankomstnummer.',
+      'Registers a supplier invoice (status registered, next ankomstnummer) from the given lines, attaches the item\'s document as underlag and marks the item converted. A company that books on registration gets the registration verifikat at once (cost and 2641 against 2440, with periodisering and särskild löneskatt where the lines ask); a company that defers booking gets none until the invoice is booked. A non-SEK invoice without exchange_rate gets Riksbanken\'s rate for invoice_date. Idempotent. Dry-runnable: the preview computes the invoice without an ankomstnummer. Stageable: `?stage=true` answers 202 with a pending operation (create_supplier_invoice_from_inbox, as the MCP tool stages it) and registers nothing until it is approved; the approval registers the lines as the staging dry run priced them.',
     useWhen: 'An inbox item is a supplier invoice the company will pay later (leverantörsskuld).',
     doNotUseFor:
       'A receipt the company already paid (book it against the bank transaction), a purchase paid privately (POST /expense-claims), a supplier credit note (credit the invoice it references: POST /supplier-invoices/{id}/credit with inbox_item_id), or registering an invoice without an inbox item (POST /supplier-invoices).',
@@ -687,6 +717,20 @@ export const inboxItemsConvertToSupplierInvoice = defineOperation({
     method: 'POST',
     path: '/api/v1/companies/:companyId/inbox-items/:id/convert',
     pathParams: { id: 'inbox_item_id' },
+  },
+  // ?stage=true stages the registration as the pending operation
+  // gnubok_create_supplier_invoice_from_inbox stages, with the lines the dry
+  // run priced; its approval registers them through the same conversion.
+  v1Stage: {
+    pendingType: 'create_supplier_invoice_from_inbox',
+    title: (input, preview) =>
+      stagedTitle('create_supplier_invoice_from_inbox')`Leverantörsfaktura: ${String(input.supplier_invoice_number)} (${
+        typeof preview?.supplier_name === 'string' && preview.supplier_name ? preview.supplier_name : stagedTitle('unknown')`okänd`
+      })`,
+    pinParams: stagedConversionParams,
+    preview: stagedConversionPreview,
+    // The 202 says whether the invoice date's period is open, as the MCP tool's staging does.
+    extras: (_input, preview) => (typeof preview.invoice_date === 'string' ? { periodDate: preview.invoice_date } : {}),
   },
   run: async (ctx, { inbox_item_id, ...body }, { dryRun }) => {
     // The cross-field rules (treatment vs VAT rate, periodisering dates) are

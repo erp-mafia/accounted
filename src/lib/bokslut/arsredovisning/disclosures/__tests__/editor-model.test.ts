@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
+  answersAfterRead,
+  baseAfterSave,
   contentApplies,
   disclosureAnswersPatch,
   editableDisclosures,
   equityOverridesPatch,
+  overridesAfterRead,
   takesText,
 } from '../editor-model'
 import { DISCLOSURE_REQUIREMENTS, evaluateDisclosures, evaluateRequirement, type DisclosureFacts } from '..'
@@ -80,5 +83,80 @@ describe('the save patches', () => {
         { a: 'rattelse_av_fel', b: undefined, c: 'nyemission' },
       ),
     ).toEqual({ b: null, c: 'nyemission' })
+  })
+})
+
+describe('the answers once read again', () => {
+  it('keeps an answer typed after Spara when the refresh of that save lands', () => {
+    // Spara sent the reason; the person then started on the next question before the refresh was in.
+    const sent = { 'not.avvikelser': { applies: true, text: 'Skäl' } }
+    const typedSince = { ...sent, 'fb.agare': { applies: true, text: 'Ägarna' } }
+    const stored = { 'not.avvikelser': { applies: true, text: 'Skäl' } }
+    expect(answersAfterRead(stored, typedSince, sent)).toEqual({
+      'not.avvikelser': { applies: true, text: 'Skäl' },
+      'fb.agare': { applies: true, text: 'Ägarna' },
+    })
+  })
+
+  it('shows what the save sent as the server stored it, when nothing was changed since', () => {
+    const sent = { 'not.avvikelser': { applies: true, text: 'Skäl', choice: '' } }
+    const stored = { 'not.avvikelser': { applies: true, text: 'Skäl' } }
+    expect(answersAfterRead(stored, sent, sent)).toBe(stored)
+  })
+
+  it('keeps a change to an answer the save carried, made before its refresh landed', () => {
+    const sent = { 'not.avvikelser': { applies: true, text: 'Skäl' } }
+    const changed = { 'not.avvikelser': { applies: true, text: 'Skäl, och fler' } }
+    expect(answersAfterRead(sent, changed, sent)).toEqual(changed)
+  })
+
+  it('reads every untouched answer as stored, also one another tab changed', () => {
+    const read = { 'fb.agare': { applies: false } }
+    const stored = { 'fb.agare': { applies: true, text: 'Från en annan flik' } }
+    expect(answersAfterRead(stored, read, read)).toBe(stored)
+  })
+
+  it('keeps a classification picked after Spara and reads the rest as stored', () => {
+    const sent = { a: 'rattelse_av_fel' as const }
+    const picked = { a: 'rattelse_av_fel' as const, b: 'nyemission' as const }
+    const stored = { a: 'rattelse_av_fel' as const, c: 'utdelning' as const }
+    expect(overridesAfterRead(stored, picked, sent)).toEqual({ a: 'rattelse_av_fel', b: 'nyemission', c: 'utdelning' })
+    expect(overridesAfterRead(stored, sent, sent)).toBe(stored)
+  })
+})
+
+describe('the answers counted as read once a save is stored', () => {
+  it('takes the ids the save sent from the draft it sent, and keeps the rest as last read', () => {
+    const read = { x: { applies: false }, y: { applies: true, text: 'Läst nyss' } }
+    const sentDraft = { x: { applies: true, text: 'Nytt' }, y: { applies: true, text: 'Äldre' } }
+    const patch = disclosureAnswersPatch({ x: { applies: false }, y: { applies: true, text: 'Äldre' } }, sentDraft)
+    expect(Object.keys(patch)).toEqual(['x'])
+    expect(baseAfterSave(read, sentDraft, patch)).toEqual({
+      x: { applies: true, text: 'Nytt' },
+      y: { applies: true, text: 'Läst nyss' },
+    })
+  })
+
+  it('takes nothing for an answer stored elsewhere while the save was out, the next read neither', () => {
+    // Spara sends x. A refresh from another save on the page lands first, with y stored in another tab.
+    const before = { x: { applies: false }, y: { applies: false } }
+    const sentDraft = { x: { applies: true, text: 'Nytt' }, y: { applies: false } }
+    const patch = disclosureAnswersPatch(before, sentDraft)
+    const firstRead = { x: { applies: true, text: 'Nytt' }, y: { applies: true, text: 'Annan flik' } }
+    const shown = answersAfterRead(firstRead, sentDraft, before)
+    expect(shown).toEqual(firstRead)
+    // The save answers after that read; its own refresh reads the same and changes nothing.
+    const base = baseAfterSave(firstRead, sentDraft, patch)
+    // Later y is stored again elsewhere: the page takes it, since the person never touched y.
+    const laterRead = { x: { applies: true, text: 'Nytt' }, y: { applies: true, text: 'Annan flik, igen' } }
+    expect(answersAfterRead(laterRead, shown, base)).toBe(laterRead)
+    expect(disclosureAnswersPatch(laterRead, answersAfterRead(laterRead, shown, base))).toEqual({})
+  })
+
+  it('moves the classifications the same way', () => {
+    const read = { a: 'nyemission' as const, b: 'utdelning' as const }
+    const sentDraft = { a: 'rattelse_av_fel' as const, b: 'nyemission' as const }
+    expect(baseAfterSave(read, sentDraft, { a: 'rattelse_av_fel' })).toEqual({ a: 'rattelse_av_fel', b: 'utdelning' })
+    expect(baseAfterSave(read, sentDraft, {})).toBe(read)
   })
 })

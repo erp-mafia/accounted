@@ -18,6 +18,7 @@ import { makeCustomer } from '@/tests/helpers'
 import { encryptPersonnummer } from '@/lib/salary/personnummer'
 import { DEFAULT_DEFERRED_REVENUE_ACCOUNT } from '@/lib/bookkeeping/accruals/account-suggestions'
 import { roundOre } from '@/lib/money'
+import { EU_GOODS_SUPPLY_NOTICE, EXPORT_GOODS_NOTICE_SV } from '@/lib/invoices/vat-rules'
 import { commitPendingOperation } from '@/lib/pending-operations/commit'
 import type { Customer, PendingOperation } from '@/types'
 import { tools } from '../server'
@@ -29,6 +30,8 @@ interface Fixture {
   settings?: Record<string, unknown>
   /** Active class 1-3 accounts in the chart (for revenue_account overrides). */
   accounts?: string[]
+  /** Article register rows (for article_id lines). */
+  articles?: Array<Record<string, unknown>>
 }
 
 function createRoutingSupabase(fixture: Fixture) {
@@ -50,6 +53,8 @@ function createRoutingSupabase(fixture: Fixture) {
             error: null,
           }
         }
+        case 'articles':
+          return { data: fixture.articles ?? [], error: null }
         case 'pending_operations':
           return { data: { id: 'op-1' }, error: null }
         case 'invoices':
@@ -432,5 +437,200 @@ describe('gnubok_create_invoice: a row that prints its amount only', () => {
       issues: [expect.objectContaining({ field })],
     })
     expect(inserts.pending_operations).toBeUndefined()
+  })
+})
+
+describe('gnubok_create_invoice: an invoice states its own VAT treatment (goods shipped abroad)', () => {
+  // A goods sale is decided by where the goods go, not by the customer card:
+  // the same pair POST /v1 invoices takes, judged by the shared builder.
+  const nonEuBusiness = makeCustomer({
+    id: 'cust-gb',
+    name: 'Example Ltd',
+    customer_type: 'non_eu_business',
+    country: 'GB',
+    vat_number: null,
+    vat_number_validated: false,
+  })
+  const goodsLine = { description: 'Tapetrulle', quantity: 12, unit: 'st', unit_price: 450 }
+
+  it('stages and stores an export of goods: the destination, ruta 36 and the goods notice', async () => {
+    const fixture = { customer: nonEuBusiness }
+    const { result, params } = await stage(fixture, {
+      customer_id: 'cust-gb',
+      invoice_date: '2026-06-01',
+      vat_treatment: 'export',
+      delivery_country: 'gb',
+      items: [goodsLine],
+    })
+
+    expect(result.staged).toBe(true)
+    expect(result.preview).toMatchObject({
+      vat_treatment: 'export',
+      vat_treatment_override: 'export',
+      delivery_country: 'GB',
+      moms_ruta: '36',
+      reverse_charge_text: EXPORT_GOODS_NOTICE_SV,
+      vat_amount: 0,
+      total: 5400,
+    })
+
+    const { result: committed, invoice, items } = await commit(fixture, params)
+
+    expect(committed.status).toBe('committed')
+    expect(invoice).toMatchObject({
+      vat_treatment: 'export',
+      vat_treatment_override: 'export',
+      delivery_country: 'GB',
+      moms_ruta: '36',
+      reverse_charge_text: EXPORT_GOODS_NOTICE_SV,
+    })
+    expect(items?.[0]).toMatchObject({ vat_rate: 0, vat_amount: 0 })
+  })
+
+  it('takes the treatment from delivery_country alone: a Swedish buyer with goods shipped to Norway', async () => {
+    const fixture = { customer: domestic }
+    const { result, params } = await stage(fixture, {
+      customer_id: 'cust-1',
+      invoice_date: '2026-06-01',
+      delivery_country: 'NO',
+      items: [goodsLine],
+    })
+
+    expect(result.preview).toMatchObject({ vat_treatment: 'export', moms_ruta: '36', delivery_country: 'NO', vat_amount: 0 })
+    expect(result.preview.items[0]).toMatchObject({ vat_rate: 0 })
+
+    const { invoice } = await commit(fixture, params)
+    expect(invoice).toMatchObject({ vat_treatment: 'export', delivery_country: 'NO', vat_amount: 0 })
+  })
+
+  it('stages an intra-EU supply of goods to a VIES-validated buyer in another member state', async () => {
+    const fixture = { customer: euBusiness }
+    const { result, params } = await stage(fixture, {
+      customer_id: 'cust-eu',
+      invoice_date: '2026-06-01',
+      vat_treatment: 'reverse_charge',
+      delivery_country: 'DE',
+      items: [goodsLine],
+    })
+
+    expect(result.preview).toMatchObject({ vat_treatment: 'reverse_charge', moms_ruta: '35', reverse_charge_text: EU_GOODS_SUPPLY_NOTICE })
+
+    const { invoice } = await commit(fixture, params)
+    expect(invoice).toMatchObject({ vat_treatment: 'reverse_charge', delivery_country: 'DE', moms_ruta: '35' })
+  })
+
+  it('refuses export with a destination inside the EU before anything is staged', async () => {
+    const { supabase, inserts } = createRoutingSupabase({ customer: nonEuBusiness })
+
+    await expect(
+      createInvoice.execute(
+        { customer_id: 'cust-gb', vat_treatment: 'export', delivery_country: 'DE', items: [goodsLine] },
+        'company-1',
+        'user-1',
+        supabase as never,
+      ),
+    ).rejects.toMatchObject({ code: 'INVOICE_VAT_TREATMENT_DELIVERY_COUNTRY_MISMATCH' })
+    expect(inserts.pending_operations).toBeUndefined()
+  })
+
+  it('refuses Swedish VAT on a line of a goods export', async () => {
+    const { supabase, inserts } = createRoutingSupabase({ customer: domestic })
+
+    await expect(
+      createInvoice.execute(
+        { customer_id: 'cust-1', delivery_country: 'NO', items: [{ ...goodsLine, vat_rate: 25 }] },
+        'company-1',
+        'user-1',
+        supabase as never,
+      ),
+    ).rejects.toMatchObject({ code: 'INVOICE_CREATE_VAT_RULE_VIOLATION', message: expect.stringContaining('VAT rate 25%') })
+    expect(inserts.pending_operations).toBeUndefined()
+  })
+
+  it('refuses an intra-EU supply of goods when the buyer\'s VAT number is not validated', async () => {
+    const { supabase, inserts } = createRoutingSupabase({ customer: { ...euBusiness, vat_number_validated: false } })
+
+    await expect(
+      createInvoice.execute(
+        { customer_id: 'cust-eu', delivery_country: 'DE', items: [goodsLine] },
+        'company-1',
+        'user-1',
+        supabase as never,
+      ),
+    ).rejects.toMatchObject({ code: 'INVOICE_VAT_TREATMENT_BUYER_VAT_NUMBER_REQUIRED' })
+    expect(inserts.pending_operations).toBeUndefined()
+  })
+
+  const goodsArticle = (vatRate: number) => ({
+    id: '55555555-5555-4555-8555-555555555555',
+    name: 'Tapetrulle',
+    name_en: null,
+    unit: 'st',
+    price_excl_vat: 450,
+    vat_rate: vatRate,
+    revenue_account: null,
+    currency: 'SEK',
+    active: true,
+    type: 'vara',
+  })
+
+  it('does not adopt a 25 % article rate on a goods export: the line is 0 %, as approval stores it', async () => {
+    const fixture = { customer: domestic, articles: [goodsArticle(25)] }
+    const { result, params } = await stage(fixture, {
+      customer_id: 'cust-1',
+      invoice_date: '2026-06-01',
+      delivery_country: 'NO',
+      items: [{ article_id: '55555555-5555-4555-8555-555555555555', quantity: 2 }],
+    })
+
+    expect(result.preview.items[0]).toMatchObject({ vat_rate: 0, line_total: 900 })
+
+    const { items } = await commit(fixture, params)
+    expect(items?.[0]).toMatchObject({ vat_rate: 0, vat_amount: 0 })
+  })
+
+  it('adopts a 12 % article rate when the invoice states Swedish VAT to a buyer outside the EU', async () => {
+    const fixture = { customer: nonEuBusiness, articles: [goodsArticle(12)] }
+    const { result, params } = await stage(fixture, {
+      customer_id: 'cust-gb',
+      invoice_date: '2026-06-01',
+      vat_treatment: 'standard',
+      items: [{ article_id: '55555555-5555-4555-8555-555555555555', quantity: 1 }],
+    })
+
+    expect(result.preview.items[0]).toMatchObject({ vat_rate: 12, vat_amount: 54 })
+
+    const { items } = await commit(fixture, params)
+    expect(items?.[0]).toMatchObject({ vat_rate: 12, vat_amount: 54 })
+  })
+
+  it('refuses a code no country carries, naming the field', async () => {
+    const { supabase, inserts } = createRoutingSupabase({ customer: nonEuBusiness })
+
+    await expect(
+      createInvoice.execute(
+        { customer_id: 'cust-gb', delivery_country: 'ZZ', items: [goodsLine] },
+        'company-1',
+        'user-1',
+        supabase as never,
+      ),
+    ).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      issues: [expect.objectContaining({ field: 'delivery_country' })],
+    })
+    expect(inserts.pending_operations).toBeUndefined()
+  })
+
+  it('leaves the customer deciding, and the preview unchanged, when nothing is stated', async () => {
+    const fixture = { customer: nonEuBusiness }
+    const { result, params } = await stage(fixture, { customer_id: 'cust-gb', invoice_date: '2026-06-01', items: [goodsLine] })
+
+    expect(result.preview.vat_treatment).toBe('export')
+    expect(result.preview).not.toHaveProperty('delivery_country')
+    expect(params).not.toHaveProperty('vat_treatment')
+    expect(params).not.toHaveProperty('delivery_country')
+
+    const { invoice } = await commit(fixture, params)
+    expect(invoice).toMatchObject({ vat_treatment_override: null, delivery_country: null })
   })
 })

@@ -28,6 +28,7 @@ import { useBranding } from '@/lib/branding/brand-context'
 import { useSigningAvailability } from '@/components/signing/use-signing-availability'
 import { BuyPaymentPacksDialog, usePaymentPacks } from '@/components/payments/BankPaymentsAllowance'
 import { UsagePanel } from '@/components/settings/UsagePanel'
+import { FREE_EMAILS_PER_MONTH } from '@/lib/usage/kinds'
 import { useCapability } from '@/contexts/CompanyContext'
 import { isSelfHosted } from '@/lib/env/public-flags'
 import { UPGRADE_REASONS, type UpgradeReason } from '@/lib/entitlements/upgrade-reason'
@@ -694,7 +695,7 @@ function BillingCoreContent({ reason }: { reason: UpgradeReason | null }) {
           The trial is a capability grant, not a Stripe subscription, so
           nothing renews: only a checkout the owner starts creates one. */}
       {selling && daysLeft !== null && daysLeft > 0 && (
-        <p className="mt-3 text-[13px] text-muted-foreground">{t('trial_end_free_note')}</p>
+        <p className="mt-3 text-[13px] text-muted-foreground">{t('trial_end_free_note', { included: FREE_EMAILS_PER_MONTH })}</p>
       )}
 
       <SegmentedControl<BillingTab>

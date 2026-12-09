@@ -305,7 +305,7 @@ describe('the palette finds the inbox, the review page and absence by the words 
 describe('paletteStartPages', () => {
   it('shows one row per area, where its rail button lands, with the area as the hint', () => {
     const start = paletteStartPages(pagesFor())
-    expect(start.map((p) => p.href).slice(0, 4)).toEqual(['/', '/transactions', '/invoices', '/supplier-invoices'])
+    expect(start.map((p) => p.href).slice(0, 4)).toEqual(['/', '/transactions', '/invoices', '/purchases'])
     expect(start.find((p) => p.href === '/transactions')?.hint).toBe(nav.v3_money)
     expect(new Set(start.map((p) => p.group)).size).toBe(start.length)
   })

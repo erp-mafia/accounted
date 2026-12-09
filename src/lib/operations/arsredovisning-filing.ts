@@ -27,7 +27,7 @@ export const arsredovisningFile = defineOperation({
   docs: {
     summary: 'File a signed årsredovisning version with Bolagsverket; the styrelseledamot or VD who signs the fastställelseintyg approves it.',
     description:
-      'Stages the digital filing of a signed årsredovisning version with Bolagsverket. The staging runs every local check the filing makes and calls nothing outside Accounted: the filing is switched on, the caller may file, the version is signed with complete signature evidence and eligible for digital filing, and nothing is already open with Bolagsverket for the year. ' +
+      'Stages the digital filing of a signed årsredovisning version with Bolagsverket. The staging runs every local check the filing makes and calls nothing outside Accounted: the filing is switched on, the caller may file, the version is signed with complete signature evidence and eligible for digital filing, it is the year\'s newest locked version, nothing is already open with Bolagsverket for the year, and the document passes the checks before filing with the årsstämma as recorded (its date and its decision on the result). ' +
       'Only the styrelseledamot or VD the version names to sign the fastställelseintyg can approve, signed in to Accounted, and only if the personnummer of their BankID login in Accounted is the one that signed the version with BankID. The approval runs the same filing as the årsredovisning page, to the Bolagsverket environment the staging showed. Bolagsverket then puts the årsredovisning in their Eget utrymme and mails them; they sign the fastställelseintyg there with BankID, and only then has Bolagsverket received it.',
     useWhen:
       'gnubok_get_arsredovisning_status says next is file: the board has signed the version with BankID and the årsstämma is recorded.',
@@ -39,6 +39,8 @@ export const arsredovisningFile = defineOperation({
       'After the upload nothing is filed until the signer signs the fastställelseintyg at Bolagsverket with BankID: follow with gnubok_get_arsredovisning_status, and never stage a second filing while one is open.',
       'environment other than prod is a Bolagsverket test filing. The proposal files only to the environment it was staged for; if the installation has moved on by the approval, stage a new one.',
       'The approver needs BankID linked to their Accounted login: a personnummer typed elsewhere, such as at a bank payment, is not used.',
+      'An årsstämma that is not recorded, or recorded wrong, is refused at staging (BOLAGSVERKET_AGM_NOT_RECORDED, details.issues): the person records the stämma on the årsredovisning page and the same signed version is staged again. It never needs a new lock or new signatures.',
+      'Only the newest locked version files (BOLAGSVERKET_VERSION_NOT_NEWEST): a signed version a later lock replaced is refused.',
     ],
     example: {
       request: { fiscal_period_id: '7c2b…', annual_report_version_id: '4e7d…' },
@@ -96,8 +98,11 @@ export const arsredovisningFile = defineOperation({
     'BOLAGSVERKET_NOT_RELEASED',
     'BOLAGSVERKET_FORBIDDEN',
     'BOLAGSVERKET_VERSION_NOT_SIGNED',
+    'BOLAGSVERKET_VERSION_NOT_NEWEST',
     'BOLAGSVERKET_DIGITAL_INELIGIBLE',
     'BOLAGSVERKET_SUBMISSION_EXISTS',
+    'BOLAGSVERKET_AGM_NOT_RECORDED',
+    'BOLAGSVERKET_PREFLIGHT_FAILED',
     'ARSREDOVISNING_FILING_NO_CERTIFICATE_SIGNER',
     'ARSREDOVISNING_FILING_SIGNER_UNVERIFIED',
     'ARSREDOVISNING_FILING_PERSONNUMMER_MISSING',

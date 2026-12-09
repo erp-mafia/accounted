@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { CreateInvoiceItemSchema, CurrencySchema, InvoiceQrModeSchema } from '@/lib/api/schemas'
+import { CreateInvoiceItemSchema, CurrencySchema, InvoiceQrModeSchema, InvoiceVatOverrideShape } from '@/lib/api/schemas'
 import { InvoiceDeliveryAddressSchema } from '@/lib/invoices/delivery-address'
 import { coerceDimensionsBag } from '@/lib/bookkeeping/dimension-resolver'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
@@ -56,6 +56,9 @@ export const CreateInvoiceParamsSchema = z
     // Validated at staging; a hand-crafted unknown mode inherits the
     // company's invoice_qr_mode instead of failing the CHECK with a 500.
     qr_mode: InvoiceQrModeSchema.nullable().optional().catch(null),
+    // The invoice's own VAT treatment (goods shipped abroad and the rest of
+    // the v1 vocabulary): the web API's wire shape, judged by the builder.
+    ...InvoiceVatOverrideShape,
   })
   .superRefine((params, ctx) => {
     if (params.document_type === 'quote' && !params.valid_until) {
@@ -128,6 +131,9 @@ export async function buildStagedInvoice(args: {
     payment_link_url: httpsLinkOrUndefined(staged.payment_link_url),
     // A new invoice has no stored choice to leave alone: absent inherits.
     qr_mode: staged.qr_mode ?? null,
+    // Absent = the customer decides (a new invoice has no stored statement).
+    vat_treatment: staged.vat_treatment,
+    delivery_country: staged.delivery_country,
     deduction_housing_designation: firstDeduction?.housing_designation ?? undefined,
     deduction_apartment_number: firstDeduction?.apartment_number ?? undefined,
     deduction_brf_org_number: firstDeduction?.brf_org_number ?? undefined,

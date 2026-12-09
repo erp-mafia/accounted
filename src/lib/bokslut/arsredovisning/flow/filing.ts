@@ -11,6 +11,7 @@
  */
 import { getFiscalYearLabel } from '@/lib/tax/deadline-config'
 import type { TaxDeadlineType } from '@/types'
+import { kontrolleraStopsFiling } from '../bolagsverket-submissions'
 import type { AnnualReportVersionSummary } from '../compliance-types'
 
 // ── The INK2 deadline ──────────────────────────────────────────────
@@ -67,6 +68,8 @@ export interface BolagsverketSubmissionLike {
   annual_report_version_id: string | null
   undertecknare_namn: string | null
   bolagsverket_url: string | null
+  /** What Bolagsverket's kontroll answered, kept on the attempt it stopped. */
+  kontrollera_utfall?: ReadonlyArray<{ typ?: string | null }> | null
   uploaded_at: string | null
   registered_at: string | null
   created_at: string
@@ -86,10 +89,11 @@ export interface BolagsverketProgress {
   submission: BolagsverketSubmissionLike | null
   /**
    * Something for the person to act on: Bolagsverket sent a föreläggande,
-   * closed the case without registering it, or the last sending failed or
-   * ended in an unknown state (never to be sent again blindly).
+   * closed the case without registering it, its kontroll found errors that
+   * stop the filing, or the last sending failed or ended in an unknown state
+   * (never to be sent again blindly).
    */
-  attention: 'forelagd' | 'avslutad' | 'error' | 'unknown' | null
+  attention: 'forelagd' | 'avslutad' | 'error' | 'unknown' | 'kontrollera_stopped' | null
 }
 
 const RECEIVED = new Set(['inkommen', 'komplettering', 'forelagd'])
@@ -120,6 +124,12 @@ export function bolagsverketProgress(
   if (submission?.status === 'error') return { reached: 0, submission, attention: 'error' }
   if (version?.status === 'filed' || submission?.status === 'uploaded') {
     return { reached: 1, submission, attention: null }
+  }
+  // Bolagsverket's kontroll stopped the last attempt: nothing was sent, and
+  // sending this version again stops the same way; the errors are corrected
+  // in a new version.
+  if (submission?.status === 'kontrollerad' && kontrolleraStopsFiling(submission.kontrollera_utfall)) {
+    return { reached: 0, submission, attention: 'kontrollera_stopped' }
   }
   return { reached: 0, submission, attention: null }
 }

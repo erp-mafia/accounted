@@ -101,6 +101,18 @@ describe('NE-bilaga SRU generator', () => {
       expect(blanketterSru).toContain('#FIL_SLUT')
     })
 
+    // Skatteverket's period table has P1-P3 only for "(INK234 bilagor)"; an
+    // INK1 bilaga is always YYYYP4 of the year the räkenskapsår ends in.
+    it.each([
+      ['2025-01-01', '2025-12-31', 'NE-2025P4'],
+      ['2025-05-01', '2026-04-30', 'NE-2026P4'],
+      ['2026-01-01', '2026-06-30', 'NE-2026P4'],
+      ['2025-09-01', '2026-08-31', 'NE-2026P4'],
+    ])('files a räkenskapsår %s to %s as %s', (start, end, blankett) => {
+      const { blanketterSru } = generateNESRUSubmission(makeDeclaration({ fiscalYear: { start, end } }))
+      expect(blanketterSru).toContain(`#BLANKETT ${blankett}\r\n`)
+    })
+
     it('emits the fiscal-year date fields 7011/7012', () => {
       const { blanketterSru } = generateNESRUSubmission(makeDeclaration())
       expect(blanketterSru).toContain('#UPPGIFT 7011 20240101')
@@ -232,6 +244,7 @@ describe('NE-bilaga SRU generator', () => {
   describe('ISO 8859-1 encoding', () => {
     it('encodes å/ä/ö as Latin-1 bytes, not UTF-8 and not "?"', () => {
       const { infoSru } = generateNESRUSubmission(makeDeclaration())
+      if (infoSru === null) throw new Error('the fixture has an address, so INFO.SRU is built')
       const bytes = encodeISO88591(infoSru)
       // Östgöta → Ö=0xD6, ä not here; check å(0xE5) ä(0xE4) ö(0xF6) present for "Östgöta"
       expect(Array.from(bytes)).toContain(0xd6) // Ö

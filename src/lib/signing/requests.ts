@@ -35,10 +35,13 @@ import { loadSignableDocument, pdfPageCount } from './document'
 import { generateSigningToken, signingUrl } from './tokens'
 import {
   SIGNING_DEFAULT_TTL_DAYS,
+  SIGNING_EARLIER_LINKS_MAX,
   SIGNING_MAX_ANNUAL_REPORT_SIGNERS,
   SIGNING_MAX_SIGNERS,
   SIGNING_MAX_TTL_DAYS,
+  SIGNING_AUTO_REMIND_QUIET_MS,
   SIGNING_REMIND_INTERVAL_MS,
+  SIGNING_SESSION_ACTIVE_MS,
   requestState,
   type SignerLockKind,
   type SigningCreatedVia,
@@ -49,8 +52,6 @@ import {
 
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
 
-/** A BankID start in the last few minutes means the signer may be signing right now. */
-const SESSION_ACTIVE_MS = 5 * 60 * 1000
 
 export interface SigningAvailability {
   /** Signing is offered to this company: the rollout includes it and a BankID provider is wired. */
@@ -326,6 +327,8 @@ export async function createSigningRequest(ctx: OperationContext, input: CreateS
   const baseUrl = await getBaseUrlForCompany(ctx.companyId)
   const sendEmail = input.sendEmail ?? true
   const sender = sendEmail && signers.some((s) => s.email) ? await describeRequester(service, ctx.companyId, ctx.userId) : null
+  // A signer's reply to the mail reaches the person who sent it.
+  const replyTo = sender ? await requesterEmail(service, ctx.userId) : null
   // The bytes are in hand already: the mail's document card says how many pages.
   const pageCount = sender ? await pdfPageCount(document.document.bytes) : null
   const results: CreatedSigner[] = []
@@ -345,6 +348,7 @@ export async function createSigningRequest(ctx: OperationContext, input: CreateS
         message: clean(input.message),
         pageCount,
         signerCount: signers.length,
+        replyTo,
         log: ctx.log,
       })
       emailSent = sent.emailSent
@@ -458,6 +462,8 @@ export interface SignerView {
   last_error_code: string | null
   link_sent_at: string | null
   last_reminded_at: string | null
+  /** When the signer first opened the document (their page fetched it), while still to sign. */
+  opened_at: string | null
 }
 
 export interface SigningRequestView {
@@ -483,7 +489,7 @@ export interface SigningRequestView {
 type SignerViewRow = Pick<
   SigningSignerRow,
   'id' | 'signing_request_id' | 'position' | 'name' | 'email' | 'role_label' | 'user_id' | 'lock_kind' | 'annual_report_signature_id' | 'status' | 'signed_at' |
-  'bankid_given_name' | 'bankid_surname' | 'declined_at' | 'decline_reason' | 'last_error_code' | 'link_sent_at' | 'last_reminded_at'
+  'bankid_given_name' | 'bankid_surname' | 'declined_at' | 'decline_reason' | 'last_error_code' | 'link_sent_at' | 'last_reminded_at' | 'first_opened_at'
 >
 
 function signerView(row: SignerViewRow): SignerView {
@@ -505,6 +511,7 @@ function signerView(row: SignerViewRow): SignerView {
     last_error_code: row.last_error_code,
     link_sent_at: row.link_sent_at,
     last_reminded_at: row.last_reminded_at,
+    opened_at: row.first_opened_at ?? null,
   }
 }
 
@@ -560,7 +567,7 @@ export async function listSigningRequests(
   if (requests.length === 0) return []
   const { data: signerData, error: signerError } = await ctx.supabase
     .from('signing_request_signers')
-    .select('id, signing_request_id, position, name, email, role_label, user_id, lock_kind, annual_report_signature_id, status, signed_at, bankid_given_name, bankid_surname, declined_at, decline_reason, last_error_code, link_sent_at, last_reminded_at')
+    .select('id, signing_request_id, position, name, email, role_label, user_id, lock_kind, annual_report_signature_id, status, signed_at, bankid_given_name, bankid_surname, declined_at, decline_reason, last_error_code, link_sent_at, last_reminded_at, first_opened_at')
     .eq('company_id', ctx.companyId)
     .in('signing_request_id', requests.map((r) => r.id))
   if (signerError) throw signerError
@@ -584,7 +591,7 @@ export async function getSigningRequest(
   if (!row) return { ok: false, code: 'SIGNING_REQUEST_NOT_FOUND' }
   const { data: signerData, error: signerError } = await ctx.supabase
     .from('signing_request_signers')
-    .select('id, signing_request_id, position, name, email, role_label, user_id, lock_kind, annual_report_signature_id, status, signed_at, bankid_given_name, bankid_surname, declined_at, decline_reason, last_error_code, link_sent_at, last_reminded_at')
+    .select('id, signing_request_id, position, name, email, role_label, user_id, lock_kind, annual_report_signature_id, status, signed_at, bankid_given_name, bankid_surname, declined_at, decline_reason, last_error_code, link_sent_at, last_reminded_at, first_opened_at')
     .eq('company_id', ctx.companyId)
     .eq('signing_request_id', row.id)
   if (signerError) throw signerError
@@ -659,20 +666,173 @@ export interface RemindedSigner {
   signing_request_id: string
   signer_id: string
   email_sent: boolean
-  /** The signer's new link when the mail did not go out (the old link stopped working). */
+  /** The signer's new link when the mail did not go out (the link they already had keeps working too). */
   url: string | null
+}
+
+/** The address of the person who sent the request: where a signer's reply to the mail goes. Null when it cannot be read. */
+export async function requesterEmail(service: SupabaseClient, userId: string): Promise<string | null> {
+  try {
+    const { data } = await service.auth.admin.getUserById(userId)
+    return data?.user?.email?.trim() || null
+  } catch {
+    // Without the address the mail still goes; a reply then reaches the platform's own inbox, as before.
+    return null
+  }
+}
+
+/**
+ * Keep the hash of a link that is being replaced, so the link the signer
+ * already has keeps opening them (ceremony.ts resolveSignerByToken). The
+ * newest SIGNING_EARLIER_LINKS_MAX are kept, in signing_signer_private
+ * (service role only, never audited or exported as a table).
+ */
+async function keepEarlierLink(service: SupabaseClient, signer: Pick<SigningSignerRow, 'id' | 'company_id'>, hash: string): Promise<void> {
+  const { data, error } = await service.from('signing_signer_private').select('earlier_token_hashes').eq('signer_id', signer.id).maybeSingle()
+  if (error) throw error
+  const row = data as { earlier_token_hashes?: string[] | null } | null
+  const kept = row?.earlier_token_hashes ?? []
+  if (kept.includes(hash)) return
+  const next = [...kept, hash].slice(-SIGNING_EARLIER_LINKS_MAX)
+  const { error: writeError } = row
+    ? await service.from('signing_signer_private').update({ earlier_token_hashes: next }).eq('signer_id', signer.id)
+    : await service.from('signing_signer_private').insert({ signer_id: signer.id, company_id: signer.company_id, earlier_token_hashes: next })
+  if (writeError) throw writeError
+}
+
+/** Forget the signer's earlier links: from now on only the current one (and the next) opens them. */
+async function dropEarlierLinks(service: SupabaseClient, signer: Pick<SigningSignerRow, 'id'>): Promise<void> {
+  const { error } = await service.from('signing_signer_private').update({ earlier_token_hashes: [] }).eq('signer_id', signer.id)
+  if (error) throw error
+}
+
+type LinkReplacement =
+  | { ok: true; token: string; previousRemindedAt: string | null }
+  | { ok: false; code: 'SIGNING_SIGNER_NOT_PENDING' | 'SIGNING_SESSION_ACTIVE' | 'SIGNING_REMIND_TOO_SOON' }
+
+/**
+ * A new link for a pending signer, decided on the signer as it stands now
+ * rather than as the caller loaded it (a batch can be minutes old): still
+ * pending, no BankID signing started in the last minutes (a new link ends
+ * it), and with quietSince, nothing mailed to them after that instant. With
+ * keepPrevious the replaced link is kept as an earlier link first (so a
+ * failure in between leaves both working, never neither); without it the
+ * replaced link stops working. The rotation is guarded on the hash it read,
+ * so two reminders at once never drop a link the other just mailed: the
+ * second is refused as too soon.
+ */
+async function replaceSignerLink(
+  service: SupabaseClient,
+  signer: SigningSignerRow,
+  now: number,
+  opts: { keepPrevious: boolean; quietSince?: number },
+): Promise<LinkReplacement> {
+  const { data, error } = await service
+    .from('signing_request_signers')
+    .select('token_hash, status, bankid_session_id, bankid_session_started_at, link_sent_at, last_reminded_at')
+    .eq('id', signer.id)
+    .maybeSingle()
+  if (error) throw error
+  const current = data as Pick<SigningSignerRow, 'status' | 'bankid_session_id' | 'bankid_session_started_at' | 'link_sent_at' | 'last_reminded_at'> & { token_hash?: string } | null
+  if (!current || current.status !== 'pending') return { ok: false, code: 'SIGNING_SIGNER_NOT_PENDING' }
+  if (current.bankid_session_id && current.bankid_session_started_at && now - new Date(current.bankid_session_started_at).getTime() < SIGNING_SESSION_ACTIVE_MS) {
+    return { ok: false, code: 'SIGNING_SESSION_ACTIVE' }
+  }
+  if (opts.quietSince !== undefined) {
+    const lastMail = Math.max(current.link_sent_at ? new Date(current.link_sent_at).getTime() : 0, current.last_reminded_at ? new Date(current.last_reminded_at).getTime() : 0)
+    if (lastMail > opts.quietSince) return { ok: false, code: 'SIGNING_REMIND_TOO_SOON' }
+  }
+  if (opts.keepPrevious && current.token_hash) await keepEarlierLink(service, signer, current.token_hash)
+  const { token, hash } = generateSigningToken()
+  let rotation = service
+    .from('signing_request_signers')
+    .update({ token_hash: hash, last_reminded_at: new Date(now).toISOString(), bankid_session_id: null, poll_lease_until: null })
+    .eq('id', signer.id)
+    .eq('status', 'pending')
+  if (current.token_hash) rotation = rotation.eq('token_hash', current.token_hash)
+  const { data: rotated, error: rotateError } = await rotation.select('id')
+  if (rotateError) throw rotateError
+  if ((rotated ?? []).length !== 1) return { ok: false, code: current.token_hash ? 'SIGNING_REMIND_TOO_SOON' : 'SIGNING_SIGNER_NOT_PENDING' }
+  return { ok: true, token, previousRemindedAt: current.last_reminded_at }
+}
+
+/**
+ * The reminder itself, once the caller decided it is due. A signer with an
+ * address is mailed a new link and the one already in their inbox keeps
+ * working (both went to the same address). A signer without one gets a new
+ * link for the sender to hand over, and the old link stops working: the
+ * sender asked for it, perhaps because the first went to the wrong person.
+ * Shared by Påminn (remindSigner, mode 'sender') and the automatic reminder
+ * (./auto-reminders.ts, mode 'automatic'). The automatic one also holds off
+ * when anything was mailed within SIGNING_AUTO_REMIND_QUIET_MS, and when its
+ * mail does not go out it gives the reminder time back, so the next daily
+ * run tries again (nobody holds that link to hand over).
+ */
+export async function sendSignerReminder(
+  service: SupabaseClient,
+  input: {
+    request: SigningRequestRow
+    signer: SigningSignerRow
+    now: number
+    log: OperationContext['log']
+    mode?: 'sender' | 'automatic'
+    /** The sender takes the signer's links back: every earlier one stops working, and only the new one opens the signer. */
+    revokeEarlier?: boolean
+  },
+): Promise<OperationOutcome<RemindedSigner>> {
+  const { request, signer, now, log } = input
+  const automatic = input.mode === 'automatic'
+  const revoke = Boolean(input.revokeEarlier) && !automatic
+  // Cleared before the new link: if the rotation then fails, the current link still opens the signer and the earlier ones are gone, as asked.
+  if (revoke) await dropEarlierLinks(service, signer)
+  const replaced = await replaceSignerLink(service, signer, now, {
+    keepPrevious: Boolean(signer.email) && !revoke,
+    quietSince: automatic ? now - SIGNING_AUTO_REMIND_QUIET_MS : undefined,
+  })
+  if (!replaced.ok) return { ok: false, code: replaced.code }
+  const url = signingUrl(await getBaseUrlForCompany(request.company_id), replaced.token)
+  if (!signer.email) return { ok: true, data: { signing_request_id: request.id, signer_id: signer.id, email_sent: false, url } }
+  const [sender, replyTo, { count: signerCount }] = await Promise.all([
+    describeRequester(service, request.company_id, request.created_by),
+    requesterEmail(service, request.created_by),
+    service.from('signing_request_signers').select('id', { count: 'exact', head: true }).eq('signing_request_id', request.id),
+  ])
+  const sent = await sendSigningRequestMail({
+    companyId: request.company_id,
+    companyName: sender.companyName,
+    requester: sender.requester,
+    title: request.title,
+    email: signer.email,
+    url,
+    expiresAt: request.expires_at,
+    message: request.message,
+    reminder: true,
+    signerCount,
+    replyTo,
+    log,
+  })
+  if (automatic && !sent.emailSent) {
+    const { error } = await service.from('signing_request_signers').update({ last_reminded_at: replaced.previousRemindedAt }).eq('id', signer.id).eq('status', 'pending')
+    if (error) log.warn('automatic reminder not mailed and its time not given back', { signerId: signer.id, code: error.code })
+  }
+  return { ok: true, data: { signing_request_id: request.id, signer_id: signer.id, email_sent: sent.emailSent, url: sent.emailSent ? null : url } }
 }
 
 /**
  * Mail a pending signer again, at most once per SIGNING_REMIND_INTERVAL_MS.
- * The reminder carries a new link and the old one stops working (only its
- * hash is kept), so it is refused while the signer may be in a BankID
- * signing right now. A signer without an address gets a new link instead,
- * answered for the sender to hand over (the first one was shown only once).
+ * The reminder carries a new link and the one the signer already has keeps
+ * working (its hash is kept as an earlier link). It is refused while the
+ * signer may be in a BankID signing right now, since a new link ends the
+ * session. A signer without an address gets a new link instead, answered for
+ * the sender to hand over (the first one was shown only once); that one
+ * replaces the old link. With revokeEarlier (Ny länk in the app) every link
+ * the signer had stops working and a new one is mailed, at once: the way to
+ * take back a link that reached the wrong person without cancelling the
+ * request.
  */
 export async function remindSigner(
   ctx: OperationContext,
-  input: { signingRequestId: string; signerId: string; now?: number; dryRun?: boolean },
+  input: { signingRequestId: string; signerId: string; now?: number; dryRun?: boolean; revokeEarlier?: boolean },
 ): Promise<OperationOutcome<RemindedSigner>> {
   const now = input.now ?? Date.now()
   // A dry run reads on the caller's client; the reminder itself writes as the service role.
@@ -684,7 +844,7 @@ export async function remindSigner(
 
   const { data, error } = await service
     .from('signing_request_signers')
-    .select('id, company_id, signing_request_id, position, name, email, role_label, user_id, lock_kind, annual_report_signature_id, link_sent_at, last_reminded_at, status, bankid_session_id, bankid_session_started_at, signed_at, bankid_given_name, bankid_surname, declined_at, decline_reason, last_error_code, created_at')
+    .select('id, company_id, signing_request_id, position, name, email, role_label, user_id, lock_kind, annual_report_signature_id, link_sent_at, last_reminded_at, first_opened_at, status, bankid_session_id, bankid_session_started_at, signed_at, bankid_given_name, bankid_surname, declined_at, decline_reason, last_error_code, created_at')
     .eq('signing_request_id', request.id)
     .eq('id', input.signerId)
     .maybeSingle()
@@ -696,8 +856,9 @@ export async function remindSigner(
     signer.link_sent_at ? new Date(signer.link_sent_at).getTime() : 0,
     signer.last_reminded_at ? new Date(signer.last_reminded_at).getTime() : 0,
   )
-  if (signer.email && lastMail > 0 && now - lastMail < SIGNING_REMIND_INTERVAL_MS) return { ok: false, code: 'SIGNING_REMIND_TOO_SOON' }
-  if (signer.bankid_session_id && signer.bankid_session_started_at && now - new Date(signer.bankid_session_started_at).getTime() < SESSION_ACTIVE_MS) {
+  // Taking a link back cannot wait a day: the interval holds for plain reminders only.
+  if (!input.revokeEarlier && signer.email && lastMail > 0 && now - lastMail < SIGNING_REMIND_INTERVAL_MS) return { ok: false, code: 'SIGNING_REMIND_TOO_SOON' }
+  if (signer.bankid_session_id && signer.bankid_session_started_at && now - new Date(signer.bankid_session_started_at).getTime() < SIGNING_SESSION_ACTIVE_MS) {
     return { ok: false, code: 'SIGNING_SESSION_ACTIVE' }
   }
   // The new link is the credential: it exists only after the real call.
@@ -705,32 +866,5 @@ export async function remindSigner(
     return { ok: true, dryRun: true, preview: { signing_request_id: request.id, signer_id: signer.id, signer_name: signer.name, email: signer.email, url: null } }
   }
 
-  const { token, hash } = generateSigningToken()
-  const { data: rotated, error: rotateError } = await service
-    .from('signing_request_signers')
-    .update({ token_hash: hash, last_reminded_at: new Date(now).toISOString(), bankid_session_id: null, poll_lease_until: null })
-    .eq('id', signer.id)
-    .eq('status', 'pending')
-    .select('id')
-  if (rotateError) throw rotateError
-  if ((rotated ?? []).length !== 1) return { ok: false, code: 'SIGNING_SIGNER_NOT_PENDING' }
-
-  const url = signingUrl(await getBaseUrlForCompany(ctx.companyId), token)
-  if (!signer.email) return { ok: true, data: { signing_request_id: request.id, signer_id: signer.id, email_sent: false, url } }
-  const sender = await describeRequester(service, ctx.companyId, request.created_by)
-  const { count: signerCount } = await service.from('signing_request_signers').select('id', { count: 'exact', head: true }).eq('signing_request_id', request.id)
-  const sent = await sendSigningRequestMail({
-    companyId: ctx.companyId,
-    companyName: sender.companyName,
-    requester: sender.requester,
-    title: request.title,
-    email: signer.email,
-    url,
-    expiresAt: request.expires_at,
-    message: request.message,
-    reminder: true,
-    signerCount,
-    log: ctx.log,
-  })
-  return { ok: true, data: { signing_request_id: request.id, signer_id: signer.id, email_sent: sent.emailSent, url: sent.emailSent ? null : url } }
+  return sendSignerReminder(service, { request, signer, now, log: ctx.log, revokeEarlier: input.revokeEarlier })
 }

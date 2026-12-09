@@ -45,8 +45,10 @@ import {
   ShieldCheckIcon,
 } from '@/components/icons'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
+import { kontrolleraStopsFiling } from '@/lib/bokslut/arsredovisning/bolagsverket-submissions'
 import { CONNECTED_FILING_PUBLIC_RELEASED } from '@/lib/bokslut/arsredovisning/capabilities'
 import type { AnnualReportVersionSummary } from '@/lib/bokslut/arsredovisning/compliance-types'
+import { lockingVersion } from '@/lib/bokslut/arsredovisning/flow/state'
 import { certificateRole } from '@/lib/bokslut/ixbrl/certificate-role'
 
 /** Inlämningen till Bolagsverket väntar på avtal + organisationscertifikat
@@ -138,6 +140,7 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
   const { toast } = useToast()
   const { canWrite, lockedTitle } = useViewerLock()
   const tStudio = useTranslations('annualReportStudio')
+  const tFlow = useTranslations('annualReportFlow')
   const tCommon = useTranslations('common')
   const ixbrlUrl = `/api/bookkeeping/fiscal-periods/${periodId}/arsredovisning/ixbrl`
 
@@ -176,6 +179,9 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
   const [rbKvittens, setRbKvittens] = useState<{ url: string } | null>(null)
   const [avtal, setAvtal] = useState<{ text: string; andrad: string; accepted: boolean } | null>(null)
   const [utfall, setUtfall] = useState<KontrolleraUtfall[] | null>(null)
+  // The version whose kontroll Bolagsverket stopped with errors in this
+  // visit: sending it again would stop the same way.
+  const [stoppedVersionId, setStoppedVersionId] = useState<string | null>(null)
   const [kvittens, setKvittens] = useState<{ url: string } | null>(null)
 
   const [versions, setVersions] = useState<AnnualReportVersionSummary[]>([])
@@ -235,10 +241,10 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
       const body = await res.json()
       const rows = (body.data ?? []) as AnnualReportVersionSummary[]
       setVersions(rows)
-      const latestSigned = rows.find(
-        (version) => version.status === 'signed' && version.digital_filing_eligible,
-      )
-      if (latestSigned) setSelectedVersionId((current) => current || latestSigned.id)
+      // Only the year's newest locked version is filed (the extension
+      // refuses any other), so it is the one offered, once it is signed.
+      const newest = lockingVersion(rows)
+      if (newest?.status === 'signed' && newest.digital_filing_eligible) setSelectedVersionId(newest.id)
     } catch {
       // The version list is also visible in the studio. Submission stays
       // disabled here until a signed version can be selected.
@@ -374,6 +380,7 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
       }
       if (result.outcome === 'kontrollera_stopped') {
         setUtfall(result.utfall)
+        if (kontrolleraStopsFiling(result.utfall)) setStoppedVersionId(selectedVersionId)
         void loadSubmissions()
         return
       }
@@ -491,7 +498,11 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
   }
 
   const blockingErrors = validation !== null && validation.error_count > 0
-  const utfallHasErrors = (utfall ?? []).some((item) => item.typ?.toLowerCase() === 'error')
+  const utfallHasErrors = kontrolleraStopsFiling(utfall)
+  const kontrolleraStopped = stoppedVersionId !== null && stoppedVersionId === selectedVersionId
+  const newestLocked = lockingVersion(versions)
+  const filableVersion =
+    newestLocked?.status === 'signed' && newestLocked.digital_filing_eligible ? newestLocked : null
 
   return (
     <div className="relative">
@@ -645,24 +656,19 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
                     <SelectValue placeholder="Välj undertecknad version" />
                   </SelectTrigger>
                   <SelectContent>
-                    {versions
-                      .filter(
-                        (version) =>
-                          version.status === 'signed' && version.digital_filing_eligible,
-                      )
-                      .map((version) => (
-                        <SelectItem key={version.id} value={version.id}>
-                          Version {version.version_number}: skapad {formatDate(version.created_at)}
-                        </SelectItem>
-                      ))}
+                    {filableVersion && (
+                      <SelectItem key={filableVersion.id} value={filableVersion.id}>
+                        Version {filableVersion.version_number}: skapad {formatDate(filableVersion.created_at)}
+                      </SelectItem>
+                    )}
                   </SelectContent>
                 </Select>
-                {versions.every(
-                  (version) =>
-                    version.status !== 'signed' || !version.digital_filing_eligible,
-                ) && (
+                {!filableVersion && newestLocked?.status !== 'filed' && newestLocked?.status !== 'registered' && (
                   <p className="text-xs text-muted-foreground">
-                    {tStudio('no_digital_version')}
+                    {newestLocked?.status === 'ready_for_signature' &&
+                    versions.some((version) => version.status === 'signed')
+                      ? tStudio('no_digital_version_newer_locked')
+                      : tStudio('no_digital_version')}
                   </p>
                 )}
                 {selectedVersionId && (
@@ -832,6 +838,7 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
                       föreläggande om de åtgärdas.
                     </p>
                   )}
+                  {kontrolleraStopped && <AttnLine>{tFlow('filing.bv_kontrollera_stopped')}</AttnLine>}
                 </div>
               )}
 
@@ -843,6 +850,7 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
                   disabled={
                     !canWrite ||
                     blockingErrors ||
+                    kontrolleraStopped ||
                     !selectedVersionId ||
                     (avtal !== null && !avtal.accepted)
                   }
@@ -1039,11 +1047,14 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
                       {submission.undertecknare_namn ? ` · ${submission.undertecknare_namn}` : ''}
                     </p>
                     {submission.status === 'forelagd' && (
-                      <p className="text-xs text-destructive">
-                        Bolagsverket har skickat ett föreläggande: läs brevet, åtgärda
-                        bristerna och lämna in en komplettering (ny inlämning ovan).
-                      </p>
+                      <p className="text-xs text-destructive">{tFlow('filing.bv_forelagd')}</p>
                     )}
+                    {submission.status === 'kontrollerad' &&
+                      submission.handling_typ !== 'revisionsberattelse' &&
+                      submission.annual_report_version_id === selectedVersionId &&
+                      kontrolleraStopsFiling(submission.kontrollera_utfall) && (
+                        <p className="text-xs text-destructive">{tFlow('filing.bv_kontrollera_stopped')}</p>
+                      )}
                     {submission.error_message && (
                       <p className="text-xs text-destructive">{submission.error_message}</p>
                     )}

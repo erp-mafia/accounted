@@ -1,7 +1,7 @@
 import { Document, Page, Text, View, StyleSheet } from '@react-pdf/renderer'
 import { formatOrgNumberDisplay } from '@/lib/invariants/org-number'
 import { formatDateSv, pdfNumberText } from '@/lib/pdf/number-text'
-import { ink3Sections, ink3SignMark } from './presentation'
+import { ink3IsPercent, ink3Sections, ink3SignMark } from './presentation'
 import type { Ink3Field, Ink3Underlag } from './types'
 
 /**
@@ -71,7 +71,7 @@ function shown(field: Ink3Field | null): string {
   if (!field || field.value === null || field.value === false) return ''
   if (field.value === true) return 'X'
   if (typeof field.value === 'string') return field.value
-  if (field.datatyp === 'Numeriskt_N') return `${field.value} %`
+  if (ink3IsPercent(field)) return `${field.value} %`
   return field.value === 0 ? '' : kr(field.value)
 }
 

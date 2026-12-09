@@ -250,9 +250,10 @@ export function PairRow({
       </Button>
     )
   } else if (can('book') && openHref) {
+    // The link opens the booking screen; nothing is booked on this click.
     primary = (
       <Button variant="outline" asChild>
-        <Link href={openHref}>{t('row_book')}</Link>
+        <Link href={openHref}>{t('row_review_and_book')}</Link>
       </Button>
     )
   } else if (can('unignore')) {

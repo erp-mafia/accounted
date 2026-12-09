@@ -6,6 +6,7 @@ import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { PageHeader } from '@/components/ui/page-header'
+import { HelpPopover } from '@/components/ui/help-popover'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { Badge } from '@/components/ui/badge'
 import { AttnLine } from '@/components/ui/attn-line'
@@ -178,7 +179,7 @@ export function ToBookList({ inkorgV2Enabled }: { inkorgV2Enabled: boolean }) {
 
   return (
     <div className="space-y-4">
-      <PageHeader title={t('title')} />
+      <PageHeader title={t('title')} help={<HelpPopover>{t('help')}</HelpPopover>} />
 
       {/* The page's one attention line (design convention 6), once the list
           has read its rows. Rows with a ready-made match first: a row the

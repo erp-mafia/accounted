@@ -487,6 +487,23 @@ describe('POST /api/user/ui-state', () => {
     expect(res.status).toBe(400)
   })
 
+  it('stores the Leverantörsfakturor column list whole, beside the Transaktioner one', async () => {
+    enqueue({ data: { ui_state: { tx_columns: { hidden: ['date'] }, si_columns: { shown: ['ocr', 'vat'] } } } })
+    enqueue({ data: null })
+
+    const { status, body } = await parseJsonResponse<{ data: { ui_state: Record<string, unknown> } }>(
+      await POST(request({ si_columns: { shown: ['invoice_date'] } })),
+    )
+
+    expect(status).toBe(200)
+    expect(body.data.ui_state).toEqual({ tx_columns: { hidden: ['date'] }, si_columns: { shown: ['invoice_date'] } })
+  })
+
+  it('returns 400 on unknown si_columns keys', async () => {
+    const res = await POST(request({ si_columns: { hidden: ['ocr'] } }))
+    expect(res.status).toBe(400)
+  })
+
   it('stores the Discord invite dismissal beside the existing keys', async () => {
     enqueue({ data: { ui_state: { tx_columns: { hidden: ['date'] } } } })
     enqueue({ data: null })

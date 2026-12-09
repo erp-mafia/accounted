@@ -22,6 +22,7 @@ import {
 } from '@/lib/payments/initiation/provider'
 import { createServiceClient } from '@/lib/supabase/server'
 import { applyProviderState } from './apply-state'
+import { APPROVAL_NOTE_DETAIL_KEY } from './approval-note'
 import { buildPartyContext } from './party'
 import { BANK_HELD_PAYMENT_ORDER_STATUSES, SIGNING_FINISHED_BATCH_STATUSES, type PaymentOrderStatus } from './status'
 import { logPaymentOrderEvents, type PaymentOrderRow } from './types'
@@ -199,7 +200,13 @@ export function bankDayFor(requested: string | null | undefined, today: string):
 
 export async function approvePaymentOrders(
   ctx: OperationContext,
-  input: { orderIds: string[]; confirmedPayeeInvoiceIds?: string[]; today?: string },
+  input: {
+    orderIds: string[]
+    confirmedPayeeInvoiceIds?: string[]
+    today?: string
+    /** Whose approval in the caller's own system this relays (approval-note.ts); kept in each order's history. */
+    approvalNote?: string
+  },
 ): Promise<OperationOutcome<{ approved: string[] }>> {
   const ids = [...new Set(input.orderIds)]
   if (ids.length === 0) return { ok: false, code: 'PAYMENT_ORDERS_EMPTY_SELECTION' }
@@ -271,6 +278,7 @@ export async function approvePaymentOrders(
       detail: {
         ...(needsConfirmation.some((o) => o.id === id) ? { confirmed_payee: needsConfirmation.find((o) => o.id === id)?.payee_check } : {}),
         ...(movedDates.has(id) ? { date_moved_from: movedDates.get(id)!.from, date_moved_to: movedDates.get(id)!.to } : {}),
+        ...(input.approvalNote ? { [APPROVAL_NOTE_DETAIL_KEY]: input.approvalNote } : {}),
       },
     })),
     ctx.log,

@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useLocale, useTranslations } from 'next-intl'
+import { useFormatter, useLocale, useTranslations } from 'next-intl'
 import { PlusIcon, XMarkIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -12,7 +12,7 @@ import { AttnLine } from '@/components/ui/attn-line'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import type { CreatedSigningRequest } from '@/lib/signing/requests'
-import { SIGNING_DEFAULT_TTL_DAYS, SIGNING_MAX_SIGNERS, SIGNING_MAX_TTL_DAYS, SIGNING_MESSAGE_MAX, SIGNING_NAME_MAX, SIGNING_TITLE_MAX } from '@/lib/signing/types'
+import { SIGNING_AUTO_REMIND_MIN_DAYS, SIGNING_DEFAULT_TTL_DAYS, SIGNING_MAX_SIGNERS, SIGNING_MAX_TTL_DAYS, SIGNING_MESSAGE_MAX, SIGNING_NAME_MAX, SIGNING_TITLE_MAX } from '@/lib/signing/types'
 import { CopyLink } from './CopyLink'
 import { UsageLimitDialog } from '@/components/settings/UsageLimitDialog'
 import { createSigningRequest, fetchCompanyMemberOptions, signingErrorBody, signingErrorCode, type CompanyMemberOption } from './signing-client'
@@ -50,13 +50,19 @@ interface RequestSignatureDialogProps {
  * Begär signering: an archived PDF out for BankID signing. A title (from the
  * file name), the signers (name and address, a member of the company picked
  * from the list, optionally locked to a personnummer), a message and how many
- * days it stays open. The outcome is said before it is sent: who gets a mail
- * and for how long. After: who got the mail, and the link to copy for each
- * signer no mail reached (the server answers it only for them).
+ * days it stays open, said as the date it ends. The outcome is said before it
+ * is sent: who gets a mail, until when, and that whoever has not signed is
+ * reminded automatically (lib/signing/auto-reminders.ts). After: who got the
+ * mail, and the link to copy for each signer no mail reached (the server
+ * answers it only for them).
  */
 export function RequestSignatureDialog({ documentId, fileName, onOpenChange, onCreated }: RequestSignatureDialogProps) {
   const t = useTranslations('signing')
+  const tUsage = useTranslations('usage_limit')
   const locale = useLocale() as ErrorLocale
+  const format = useFormatter()
+  /** When the dialog opened: the date the links run out is counted from here (the server counts from the send, moments later). */
+  const [openedAt] = useState(() => Date.now())
   const nextKey = useRef(1)
   const [title, setTitle] = useState(() => titleFromFileName(fileName))
   const [rows, setRows] = useState<SignerRow[]>(() => [emptyRow(0)])
@@ -68,7 +74,7 @@ export function RequestSignatureDialog({ documentId, fileName, onOpenChange, onC
   const [showErrors, setShowErrors] = useState(false)
   const [created, setCreated] = useState<CreatedSigningRequest | null>(null)
   // Stopped at the signings the month includes: the service to ask for more of.
-  const [charge, setCharge] = useState<{ included: number; unitPriceOre: number } | null>(null)
+  const [charge, setCharge] = useState<{ included: number; unitPriceOre: number; waiting: number } | null>(null)
 
   // The company's members for the picker; without them the dialog takes typed people only.
   useEffect(() => {
@@ -115,6 +121,12 @@ export function RequestSignatureDialog({ documentId, fileName, onOpenChange, onC
   }, [rows])
   const formValid = title.trim() !== '' && daysValid && rowErrors.every((e) => !e.name && !e.email && !e.personalNumber)
   const mailed = rows.filter((r) => r.email.trim()).length
+  // The day the links run out, said as a date: "till 23 december" reads at a glance, "14 dagar" has to be counted.
+  const shownDays = daysValid ? daysNumber : SIGNING_DEFAULT_TTL_DAYS
+  const until = format.dateTime(new Date(openedAt + shownDays * 24 * 60 * 60 * 1000), { day: 'numeric', month: 'long' })
+  // A subscription refusal while documents are out for signature: the gate's
+  // Swedish text names them, the registry's English text cannot.
+  const refusedWaiting = locale === 'en' ? ((error as { error?: { details?: { waiting?: number } } } | null)?.error?.details?.waiting ?? 0) : 0
 
   async function submit() {
     setShowErrors(true)
@@ -139,8 +151,8 @@ export function RequestSignatureDialog({ documentId, fileName, onOpenChange, onC
       onCreated?.(result)
     } catch (err) {
       if (signingErrorCode(err) === 'USAGE_LIMIT_REACHED') {
-        const details = (signingErrorBody(err) as { error?: { details?: { included?: number; unit_price_ore?: number } } } | null)?.error?.details
-        setCharge({ included: details?.included ?? 0, unitPriceOre: details?.unit_price_ore ?? 0 })
+        const details = (signingErrorBody(err) as { error?: { details?: { included?: number; unit_price_ore?: number; waiting?: number } } } | null)?.error?.details
+        setCharge({ included: details?.included ?? 0, unitPriceOre: details?.unit_price_ore ?? 0, waiting: details?.waiting ?? 0 })
       } else {
         setError(signingErrorBody(err) ?? err)
       }
@@ -301,19 +313,23 @@ export function RequestSignatureDialog({ documentId, fileName, onOpenChange, onC
                 className="w-24 tabular-nums"
               />
               <span id="signing-days-hint" className="block text-xs text-muted-foreground">
-                {t('field_days_hint', { max: SIGNING_MAX_TTL_DAYS })}
+                {t('field_days_hint', { max: SIGNING_MAX_TTL_DAYS, date: until })}
               </span>
             </label>
 
             <p className="text-xs text-muted-foreground">
               {mailed === rows.length
-                ? t('outcome_all_mailed', { count: rows.length, days: daysValid ? daysNumber : SIGNING_DEFAULT_TTL_DAYS })
-                : t('outcome_some_links', { count: rows.length, mailed, days: daysValid ? daysNumber : SIGNING_DEFAULT_TTL_DAYS })}
+                ? t('outcome_all_mailed', { count: rows.length, date: until })
+                : t('outcome_some_links', { count: rows.length, mailed, date: until })}
+              {mailed > 0 && shownDays >= SIGNING_AUTO_REMIND_MIN_DAYS ? ` ${t('outcome_auto_reminder')}` : null}
             </p>
             {showErrors && !formValid ? (
               <AttnLine>{t('form_invalid', { max: SIGNING_MAX_TTL_DAYS })}</AttnLine>
             ) : error != null ? (
-              <AttnLine>{getErrorMessage(error, { locale, fallback: t('create_failed') })}</AttnLine>
+              <AttnLine>
+                {getErrorMessage(error, { locale, fallback: t('create_failed') })}
+                {refusedWaiting > 0 && ` ${tUsage('waiting', { waiting: refusedWaiting })}`}
+              </AttnLine>
             ) : null}
 
             <DialogFooter>
@@ -331,6 +347,7 @@ export function RequestSignatureDialog({ documentId, fileName, onOpenChange, onC
             kind="signing"
             included={charge.included}
             unitPriceOre={charge.unitPriceOre}
+            waiting={charge.waiting}
             open
             onOpenChange={(next) => {
               if (!next) setCharge(null)

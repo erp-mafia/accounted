@@ -356,16 +356,16 @@
     "version": 6
   },
   "horizontal/swedish-year-end-closing": {
-    "hash": "c673255c24fdb5d0d4cca0cce76513fd3a4ea74e28cbde9488c4c0df9d4b049e",
-    "version": 4
-  },
-  "horizontal/swedish-year-end-closing/closing-process": {
-    "hash": "5e424aba1d90b750ccd0e5993a391f5e4458f30af696d863902a2fb744c39f83",
+    "hash": "c506507bc0a4705586074f8648c18bff15b3cf1adffeb0acba2caabfb92fcccc",
     "version": 5
   },
+  "horizontal/swedish-year-end-closing/closing-process": {
+    "hash": "dcda370c4942911a3d07f76b060c2ebe1f6c3e941362716c3e50e0fa3849cb94",
+    "version": 6
+  },
   "horizontal/swedish-year-end-closing/journal-entries": {
-    "hash": "2a5955d5a81ae4e1e1cc985a2be2874a46a41782b31a7652cf25f93a4fab719a",
-    "version": 4
+    "hash": "facc8c7e7a7b99876ccf45e364e8cd9a6121ba306440600f13d661be30d02013",
+    "version": 5
   },
   "horizontal/swedish-year-end-closing/k1-forenklat-arsbokslut": {
     "hash": "3c3d70a112292c16864cdb8b69cbd92c0e7965e960010f79db18ef180a89f853",
@@ -476,8 +476,8 @@
     "version": 4
   },
   "vertical/e-handel": {
-    "hash": "af507f3a1a542491a0124a18370c4ee24aeeee078838c1a9ff10429e01d214d3",
-    "version": 5
+    "hash": "21d5847fa1231c9fa6f561d795ea1768aaf9b786261940ec79169a023bf36c8c",
+    "version": 6
   },
   "vertical/e-handel/dac7-rapportering": {
     "hash": "a9a46caa9c17e2677e5d3361ef337528c78df74505f439e05dbe702ec668f3dc",

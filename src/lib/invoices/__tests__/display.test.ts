@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { invoiceDisplayNumber, isTextLikeLine } from '@/lib/invoices/display'
+import { invoiceDisplayNumber, invoiceNumberOf, isTextLikeLine } from '@/lib/invoices/display'
 
 describe('isTextLikeLine', () => {
   it('is true for explicit text rows regardless of amounts', () => {
@@ -34,5 +34,16 @@ describe('invoiceDisplayNumber', () => {
   it('shows the draft label when there is no number at all', () => {
     expect(invoiceDisplayNumber({ invoice_number: null, external_invoice_number: null })).toBe('(Utkast)')
     expect(invoiceDisplayNumber({ invoice_number: null })).toBe('(Utkast)')
+  })
+})
+
+describe('invoiceNumberOf', () => {
+  it("is a received self-billing invoice's external number when ours is null", () => {
+    expect(invoiceNumberOf({ invoice_number: null, external_invoice_number: 'S2263' })).toBe('S2263')
+  })
+
+  it('prefers our own number, and is null with neither', () => {
+    expect(invoiceNumberOf({ invoice_number: '1043', external_invoice_number: 'S2263' })).toBe('1043')
+    expect(invoiceNumberOf({ invoice_number: null, external_invoice_number: null })).toBeNull()
   })
 })

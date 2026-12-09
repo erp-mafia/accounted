@@ -68,9 +68,11 @@ function AmountLine({
 export function DispositionStep() {
   const t = useTranslations('annualReportFlow.disposition')
   const tStudio = useTranslations('annualReportStudio')
-  const { report, compliance, issues, tried, canWrite, lockedTitle } = useAnnualReportFlow()
+  const { report, compliance, issues, tried, canWrite, lockedTitle, lockingVersion } = useAnnualReportFlow()
   const { saving, inFlight, saveCompliance, saveNarrative } = useFlowSave({ failedTitle: t('save_failed') })
   const [editingText, setEditingText] = React.useState(false)
+  // A registered årsredovisning is frozen (the narrative route refuses it), as on Noter and Förvaltningsberättelse.
+  const editable = canWrite && lockingVersion?.status !== 'registered'
 
   const amounts = report.forvaltningsberattelse.resultatdisposition_amounts
   const sent = inFlight.narrative
@@ -81,7 +83,7 @@ export function DispositionStep() {
     value: storedDividend > 0 ? storedDividend : null,
     parse: parseDividendField,
     format: formatAmountField,
-    onCommit: (value) => void saveNarrative({ proposed_dividend: value }),
+    onCommit: (value) => saveNarrative({ proposed_dividend: value }),
   })
   // The table and the text follow the dividend as it is typed, while it reads as one.
   const dividend = dividendField.current === undefined ? storedDividend : (dividendField.current ?? 0)
@@ -95,11 +97,15 @@ export function DispositionStep() {
     value: draft.text,
     parse: (text) => text,
     format: (text) => text,
-    onCommit: (text) => void saveNarrative({ resultatdisposition: storedDispositionText(text ?? '') }),
+    onCommit: (text) => saveNarrative({ resultatdisposition: storedDispositionText(text ?? '') }),
   })
+  // The text stays open while it is not stored: on its way, or refused and kept as typed.
+  const textOpen = editable && (editingText || textField.editing)
+  // A refused save stays in its field as typed: what the page shows is not stored.
+  const unsaved = dividendField.failed || textField.failed
 
   const cash = cashAtYearEnd(report.balansrakning.assets)
-  const lockTitle = canWrite ? undefined : lockedTitle
+  const lockTitle = editable ? undefined : lockedTitle
   const stepIssues = issues.disposition
   const prudenceHelp = tStudio('dividend_prudence_description', { dividend, equity: amounts.total })
 
@@ -128,7 +134,7 @@ export function DispositionStep() {
               id="ar-flow-dividend"
               {...dividendField.field}
               placeholder="0"
-              disabled={!canWrite}
+              disabled={!editable}
               title={lockTitle}
             />
           </AmountLine>
@@ -142,7 +148,7 @@ export function DispositionStep() {
 
         <div className="rounded-lg border-hairline bg-secondary/35 px-3.5 py-3">
           <p className="text-xs font-medium text-muted-foreground">{t('text_title')}</p>
-          {editingText ? (
+          {textOpen ? (
             <Textarea
               ref={focusOnMount}
               {...textField.field}
@@ -156,18 +162,23 @@ export function DispositionStep() {
               {draft.text}
             </p>
           )}
-          {canWrite ? (
+          {editable ? (
             <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
               <button
                 type="button"
                 className={ATTN_ACTION_CLASS}
                 onClick={() => {
+                  if (!textOpen) {
+                    setEditingText(true)
+                    return
+                  }
                   // Saved here as well as on leaving the field: a click does not move the focus everywhere.
-                  if (editingText) textField.commit()
-                  setEditingText(!editingText)
+                  // The text closes once it is stored (textOpen); a refused one stays open as typed.
+                  setEditingText(false)
+                  void textField.commit()
                 }}
               >
-                {editingText ? t('text_done') : t('text_edit')}
+                {textOpen ? t('text_done') : t('text_edit')}
               </button>
               {draft.ownText ? (
                 <>
@@ -202,7 +213,7 @@ export function DispositionStep() {
                   value={profile.dividend_prudence_confirmed}
                   onChange={(value) => void saveCompliance({ dividend_prudence_confirmed: value })}
                   label={tStudio('dividend_prudence')}
-                  disabled={!canWrite}
+                  disabled={!editable}
                   title={lockTitle}
                 />
               }
@@ -216,8 +227,8 @@ export function DispositionStep() {
 
       <FlowFooter
         step="disposition"
-        note={canWrite ? <FlowSaveNote saving={saving} label={t('saves_itself')} /> : undefined}
-        disabled={saving || dividendField.invalid}
+        note={editable ? <FlowSaveNote saving={saving} failed={unsaved} label={t('saves_itself')} /> : undefined}
+        disabled={saving || dividendField.invalid || unsaved}
       />
     </div>
   )

@@ -3,7 +3,8 @@
 -- src/lib/operations/journal-entries.ts): an agent proposes naming the buyer
 -- of an EU sale booked without a register invoice (or removing that buyer),
 -- so the periodisk sammanställning files it. Nothing is booked and the
--- verifikat is not changed; low risk like set_voucher_note.
+-- verifikat is not changed. High risk all the same: it decides which buyer
+-- the sammanställning files the sale under (src/lib/pending-operations/risk-tiers.ts).
 --
 -- Same expand pattern as 20261208100000, with the list read from the
 -- constraint's current definition, so a type added on another branch is

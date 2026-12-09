@@ -5,7 +5,11 @@ import { createTableMockSupabase } from '@/tests/helpers'
 const mail = vi.hoisted(() => ({ isConfigured: vi.fn(), sendEmail: vi.fn() }))
 vi.mock('@/lib/email/service', () => ({ getEmailService: vi.fn().mockResolvedValue(mail) }))
 const countMock = vi.hoisted(() => vi.fn())
-vi.mock('../counters', () => ({ countCompanyUsage: (...args: unknown[]) => countMock(...args) }))
+const waitingMock = vi.hoisted(() => vi.fn())
+vi.mock('../counters', () => ({
+  countCompanyUsage: (...args: unknown[]) => countMock(...args),
+  countCompanyWaitingUsage: (...args: unknown[]) => waitingMock(...args),
+}))
 
 import { requestMoreUsage } from '../requests'
 
@@ -30,6 +34,7 @@ beforeEach(() => {
   mail.isConfigured.mockReturnValue(true)
   mail.sendEmail.mockResolvedValue({ success: true, messageId: 'm-1' })
   countMock.mockResolvedValue(3)
+  waitingMock.mockResolvedValue(0)
 })
 
 describe('requestMoreUsage', () => {
@@ -58,6 +63,39 @@ describe('requestMoreUsage', () => {
     expect(sent.text).toContain(`('${COMPANY}', 'signing', 1000, 3,`)
     expect(sent.html).toContain('&lt;många&gt;')
     expect(sent.html).not.toContain('<många>')
+    expect(sent.text).not.toContain('Väntar på underskrift')
+  })
+
+  it('tells support when documents out for signature hold the places, so a company with none signed is not told it has three left', async () => {
+    countMock.mockResolvedValue(0)
+    waitingMock.mockResolvedValue(3)
+    const db = createTableMockSupabase({
+      usage_requests: [{ data: [] }, { data: { id: 'r-w', created_at: NOW.toISOString() } }],
+      companies: { data: { name: 'Bygg AB', org_number: '556677-8899' } },
+      ...PAYING,
+    })
+    await requestMoreUsage(db.supabase as unknown as SupabaseClient, actor(), { kind: 'signing', message: null }, NOW)
+    const sent = mail.sendEmail.mock.calls[0]![0] as { text: string }
+    expect(sent.text).toContain('Använt totalt: 0 av 3 som ingår')
+    expect(sent.text).toContain('Väntar på underskrift: 3 dokument, räknas mot det som ingår')
+    expect(waitingMock).toHaveBeenCalledWith(expect.anything(), COMPANY, 'signing')
+  })
+
+  it('opens a Peppol send charge at the company\'s own price: 1 kr where Peppol is part of its plan, 2 kr where it is the add-on', async () => {
+    countMock.mockResolvedValue(10)
+    for (const [includedInPlan, price, shown] of [[true, 100, '1,00 kr'], [false, 200, '2,00 kr']] as const) {
+      mail.sendEmail.mockClear()
+      const db = createTableMockSupabase({
+        usage_requests: [{ data: [] }, { data: { id: 'r-p', created_at: NOW.toISOString() } }],
+        companies: { data: { name: 'Faktura AB', org_number: '556611-2233' } },
+        peppol_access: { data: { company_id: COMPANY, status: 'enabled', included_in_plan: includedInPlan } },
+        ...PAYING,
+      })
+      await requestMoreUsage(db.supabase as unknown as SupabaseClient, actor(), { kind: 'peppol_send', message: null }, NOW)
+      const sent = mail.sendEmail.mock.calls[0]![0] as { text: string }
+      expect(sent.text).toContain(`Pris därutöver: ${shown}`)
+      expect(sent.text).toContain(`('${COMPANY}', 'peppol_send', ${price}, 10,`)
+    }
   })
 
   it('names the byrå that pays for a byrå client', async () => {

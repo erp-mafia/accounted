@@ -42,6 +42,7 @@ import {
   QueueListIcon,
   ReceiptRefundIcon,
   RectangleGroupIcon,
+  ShoppingBagIcon,
   ShoppingCartIcon,
   SparklesIcon,
   TableCellsIcon,
@@ -237,6 +238,9 @@ export const NAV_V3_AREAS: NavV3Area[] = [
     groups: [
       {
         items: [
+          // Alla inköp: every purchase in the books, whichever way it was
+          // booked; the area lands here, its first row.
+          { href: '/purchases', module: 'ledger', labelKey: 'all_purchases', icon: ShoppingBagIcon },
           { href: '/supplier-invoices', module: 'supplier-invoices', labelKey: 'supplier_invoices', icon: WalletIcon },
           { href: '/payments', module: 'payments', labelKey: 'v2_payments', icon: CreditCardIcon },
           { href: '/suppliers', module: 'supplier-invoices', labelKey: 'suppliers', icon: TruckIcon },

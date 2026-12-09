@@ -16,11 +16,11 @@ const at = (unit_price_ore: number): UsageConsent => ({
 describe('consentCovers', () => {
   it('covers today\'s price and anything lower, never a raised one or an included kind', () => {
     const price = USAGE_PRICES.bank_payment.unitPriceOre!
-    expect(consentCovers(at(price), 'bank_payment')).toBe(true)
-    expect(consentCovers(at(price + 50), 'bank_payment')).toBe(true)
-    expect(consentCovers(at(price - 1), 'bank_payment')).toBe(false)
-    expect(consentCovers(undefined, 'bank_payment')).toBe(false)
-    expect(consentCovers({ ...at(999), kind: 'billo_send' }, 'billo_send')).toBe(false)
+    expect(consentCovers(at(price), 'bank_payment', price)).toBe(true)
+    expect(consentCovers(at(price + 50), 'bank_payment', price)).toBe(true)
+    expect(consentCovers(at(price - 1), 'bank_payment', price)).toBe(false)
+    expect(consentCovers(undefined, 'bank_payment', price)).toBe(false)
+    expect(consentCovers({ ...at(999), kind: 'billo_send' }, 'billo_send', USAGE_PRICES.billo_send.unitPriceOre)).toBe(false)
   })
 })
 

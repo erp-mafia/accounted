@@ -5,6 +5,7 @@ import { createTranslator } from 'next-intl'
 import sv from '@/messages/sv.json'
 import en from '@/messages/en.json'
 import { PAID_PLAN_ONLY_CAPABILITIES, TRIAL_CAPABILITIES } from '@/lib/entitlements/keys'
+import { FREE_EMAILS_PER_MONTH } from '@/lib/usage/kinds'
 
 /**
  * crm#1502: a trial user could not find anywhere that the trial does NOT turn
@@ -26,11 +27,11 @@ describe('trial end copy', () => {
   })
 
   it('the billing page states that nothing is charged without an own subscription', () => {
-    const text = billSv('trial_end_free_note')
+    const text = billSv('trial_end_free_note', { included: FREE_EMAILS_PER_MONTH })
     expect(text).toContain('När provperioden slutar fortsätter du gratis.')
     expect(text).toContain('Inget dras om du inte själv startar ett abonnemang.')
     expect(text).toContain('bokföring, fakturor och rapporter fortsätter som vanligt')
-    const textEn = billEn('trial_end_free_note')
+    const textEn = billEn('trial_end_free_note', { included: FREE_EMAILS_PER_MONTH })
     expect(textEn).toContain('When the trial ends you continue for free.')
     expect(textEn).toContain('Nothing is charged unless you start a subscription yourself.')
   })
@@ -48,7 +49,7 @@ describe('trial end copy', () => {
       'utf8',
     )
     expect(src).toMatch(
-      /selling && daysLeft !== null && daysLeft > 0 && \(\s*<p[^>]*>\{t\('trial_end_free_note'\)\}<\/p>/,
+      /selling && daysLeft !== null && daysLeft > 0 && \(\s*<p[^>]*>\{t\('trial_end_free_note', \{ included: FREE_EMAILS_PER_MONTH \}\)\}<\/p>/,
     )
   })
 

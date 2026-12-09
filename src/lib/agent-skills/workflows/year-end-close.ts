@@ -106,7 +106,7 @@ ${CUTOFF_STEP}
 - Buildings, förbättringsutgifter på annans fastighet (1120-1129) and markanläggningar, under K2 and K3 alike: \`gnubok_set_asset_tax_plan\` with the tax depreciation rate the user or their tax adviser gives (a building: IL 19 kap. 5 §). It is search-only: if your client does not list it, stage it through \`gnubok_stage_tool\`. A förbättringsutgift på annans fastighet takes at most 5 % a year, 10 % for täckdiken (IL 19 kap. 26 §); when the lease ends and it leaves the register (\`gnubok_dispose_asset\`), INK2S 4.9 deducts what is left of it (19 kap. 28 § andra stycket). Byggnadsinventarier in rented premises are inventarier, with no tax plan (19 kap. 27 §). Without a plan INK2S 4.9 makes no adjustment for the asset.
 
 ### Currency revaluation (optional)
-The close revalues open foreign-currency items at the balansdag rate by itself. Run \`gnubok_run_currency_revaluation({ fiscal_period_id, closing_date })\` with \`closing_date\` = the period's \`period_end\` only if the user wants to see the FX effect before the close. One revaluation per period: never run it twice.
+The close revalues open foreign-currency items at the balansdag rate by itself: open invoices against 3960/7960, and every foreign-currency bank account that is avstämd through balansdagen against 8331/8336. \`gnubok_year_end_readiness\` names a currency account it leaves out (not avstämd, or kronor booked on it): reconcile that account before the close. Run \`gnubok_run_currency_revaluation({ fiscal_period_id, closing_date })\` with \`closing_date\` = the period's \`period_end\` only if the user wants to see the FX effect before the close. One revaluation per period: never run it twice.
 
 ## Step 5: Bokslutsdispositioner and tax: decisions the owner takes
 

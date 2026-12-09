@@ -47,8 +47,16 @@ import {
 } from '@/lib/bokslut/arsredovisning/registered-office-fill'
 import type { StepApprovalView } from '@/lib/bokslut/arsredovisning/step-approvals'
 import type { ArsredovisningData } from '@/lib/bokslut/arsredovisning/types'
+import { isAgmHeld } from '@/lib/bokslut/arsredovisning/agm-date-checks'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
-import { AnnualReportFlowContext, type AnnualReportFlowContextValue, type FlowCompliance, type FlowTax } from './flow-context'
+import {
+  AnnualReportFlowContext,
+  type AnnualReportFlowContextValue,
+  type BoardSigningMethod,
+  type FlowCompliance,
+  type FlowTax,
+} from './flow-context'
 import { ANNUAL_REPORT_PAGE_PATH, onePageHref } from './links'
 import { PreviewDialog } from './PreviewDialog'
 import { OwnWrites, ReportReadOrder } from './read-order'
@@ -215,6 +223,7 @@ function AnnualReportFlowYear({ periodId }: { periodId: string }) {
   // What the page shows: the load made for the try in hand; an older one is still loading.
   const load = loaded && loaded.attempt === attempt ? loaded : null
   const [tried, setTried] = useState<ReadonlySet<AnnualReportFlowStepKey>>(() => new Set())
+  const [signingMethod, setSigningMethod] = useState<BoardSigningMethod | null>(null)
   // Reads of the report run side by side: the page shows the newest one in,
   // and holds every approval while the newest one failed (read-order.ts).
   const [reads] = useState(() => new ReportReadOrder())
@@ -359,6 +368,12 @@ function AnnualReportFlowYear({ periodId }: { periodId: string }) {
       locked: Boolean(lockingVersion),
       signatures,
       filing,
+      // Held, as step 9 counts it: a saved date the filing would refuse is not.
+      agmRecorded: isAgmHeld(ready.report.forvaltningsberattelse, {
+        periodEnd: ready.report.fiscal_period.period_end,
+        signedAt: ready.report.signatures.map((signature) => signature.signed_at),
+        today: todayIsoStockholm(),
+      }),
     })
   }, [ready, fingerprints, lockingVersion])
 
@@ -475,8 +490,10 @@ function AnnualReportFlowYear({ periodId }: { periodId: string }) {
       reload,
       readFailed,
       openPreview: () => setPreviewOpen(true),
+      signingMethod,
+      setSigningMethod,
     }
-  }, [ready, periodId, states, issues, fingerprints, lockingVersion, step, tried, canWrite, lockedTitle, goTo, nextStep, previousStep, approveAndContinue, markTried, reload, readFailed])
+  }, [ready, periodId, states, issues, fingerprints, lockingVersion, step, tried, canWrite, lockedTitle, goTo, nextStep, previousStep, approveAndContinue, markTried, reload, readFailed, signingMethod])
 
   if (load?.status === 'failed') {
     // The one page reads the year without the steps' approvals, so it is a

@@ -39,7 +39,7 @@ describe('resolveDefaultChannel', () => {
 
   it('is manual without the email_send plan', () => {
     expect(resolveDefaultChannel(ctx({ canEmail: false }))).toBe('manual')
-    expect(emailBlockReason(ctx({ canEmail: false }))).toBe('no_email_plan')
+    expect(emailBlockReason(ctx({ canEmail: false }))).toBe('free_emails_sent')
   })
 
   it('is manual in the sandbox, where email sending is off', () => {
@@ -72,7 +72,7 @@ describe('resolveDefaultChannel', () => {
 describe('resolveChannelOptions', () => {
   it('lists email (with its reason) and manual; manual is always available', () => {
     expect(resolveChannelOptions(ctx({ canEmail: false }))).toEqual([
-      { channel: 'email', available: false, reason: 'no_email_plan' },
+      { channel: 'email', available: false, reason: 'free_emails_sent' },
       { channel: 'manual', available: true, reason: null },
     ])
   })
@@ -226,7 +226,7 @@ describe('emailPreviewBlock', () => {
 
   it('says why email cannot go out: a customer without an address, the plan, a följesedel', () => {
     expect(emailPreviewBlock('manual', resolveChannelOptions(ctx({ customerEmail: null })))).toBe('no_customer_email')
-    expect(emailPreviewBlock('manual', resolveChannelOptions(ctx({ canEmail: false })))).toBe('no_email_plan')
+    expect(emailPreviewBlock('manual', resolveChannelOptions(ctx({ canEmail: false })))).toBe('free_emails_sent')
     expect(emailPreviewBlock('manual', resolveChannelOptions(ctx({ documentType: 'delivery_note' })))).toBe(
       'not_emailable',
     )

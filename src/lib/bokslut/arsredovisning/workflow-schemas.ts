@@ -133,9 +133,7 @@ export const narrativeShape = {
     .max(1_000_000_000_000)
     .nullable()
     .optional()
-    .transform((value) =>
-      value === null || value === undefined ? value : Math.round(value * 100) / 100,
-    )
+    .transform((value) => (value === null || value === undefined ? value : roundOre(value)))
     .describe('ÅRL 6 kap. 3 § (ekonomisk förening): insatser to repay next fiscal year, SEK; 0 when none.'),
   forlagsinsatser_dividend_right: sanitizedText(2000)
     .nullable()
@@ -147,9 +145,7 @@ export const narrativeShape = {
     .max(1_000_000_000_000)
     .nullable()
     .optional()
-    .transform((value) =>
-      value === null || value === undefined ? value : Math.round(value * 100) / 100,
-    )
+    .transform((value) => (value === null || value === undefined ? value : roundOre(value)))
     .describe('ÅRL 6 kap. 3 § (ekonomisk förening): förlagsinsatser redeemable within two years, SEK; 0 when none.'),
   long_term_debt_over_five_years_confirmed: z.boolean().optional(),
   securities_pledged_confirmed: z.boolean().optional(),
@@ -400,6 +396,18 @@ export type VersionCreateInput = z.infer<typeof VersionCreateSchema>
 // roster (or in a staged operation's params).
 const PERSONNUMMER_SHAPED = /\d{6}[-+]?\d{4}/
 
+/**
+ * A first name and a last name: two words at least. The iXBRL document tags
+ * the signer's first and last name apart (ixbrl/build-input.ts takes the last
+ * word as the last name), and BankID signing matches the first and last word
+ * against the signer's own names (signing/subjects.ts). A single word passed
+ * every check here, went into the document as "Anna Anna" and could never
+ * match a BankID signature. An empty name is left to min(1).
+ */
+function hasFirstAndLastName(name: string): boolean {
+  return name === '' || name.split(/\s+/).length >= 2
+}
+
 export const signatoryShape = {
   role: z
     .enum(SIGNER_ROLES)
@@ -414,7 +422,10 @@ export const signatoryShape = {
     .refine((name) => !PERSONNUMMER_SHAPED.test(name.replace(/\s/g, '')), {
       message: 'Ange namnet, inte personnummer.',
     })
-    .describe('Full name as registered at Bolagsverket. Never a personnummer.'),
+    .refine(hasFirstAndLastName, {
+      message: 'Ange undertecknarens för- och efternamn, så som de är registrerade hos Bolagsverket.',
+    })
+    .describe('Full name (first and last name) as registered at Bolagsverket. Never a personnummer.'),
 }
 
 export const SignatoryCreateSchema = z.object(signatoryShape)

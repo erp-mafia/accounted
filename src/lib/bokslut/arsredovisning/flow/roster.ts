@@ -3,22 +3,18 @@
  * from what GET .../arsredovisning/signatures answers (listSignatureRequests)
  * and from what a lock does with it (prepare_annual_report_signature_slots).
  */
-import type { SignatureRequest } from '../signature-service'
+import { signerKey as personKey, type SignatureRequest } from '../signature-service'
 
 type Person = Pick<SignatureRequest, 'id' | 'role' | 'signer_name'>
 type Slot = Person & Pick<SignatureRequest, 'annual_report_version_id' | 'status' | 'created_at'>
 
-/** One person on the roster, as a lock tells them apart: role and name, trimmed, in any case. */
-function personKey(slot: Person): string {
-  return JSON.stringify([slot.role.trim().toLowerCase(), slot.signer_name.trim().toLowerCase()])
-}
-
 /**
  * The roster a lock binds. The unbound pending slots, when there are any: a
- * lock binds those. With none (a year reopened after a lock), the GET
- * answers with the slots of the version locked last, and a lock copies that
- * roster to the new version, one slot per role and name, so those are the
- * roster.
+ * lock binds those, and they are the whole roster (the first change after a
+ * lock starts from the locked one, migration 20261208205500). With none (a
+ * year reopened after a lock), the GET answers with the slots of the version
+ * locked last, and a lock copies that roster to the new version, one slot
+ * per role and name, so those are the roster.
  */
 export function rosterToLock<S extends Slot>(slots: readonly S[]): S[] {
   const unbound = slots.filter((slot) => slot.annual_report_version_id === null && slot.status === 'pending')

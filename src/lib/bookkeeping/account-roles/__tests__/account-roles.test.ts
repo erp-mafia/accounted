@@ -34,6 +34,8 @@ const SE_EXPECTED: Record<AccountRole, { account: string; name: string }> = {
   payment_fees: { account: '6570', name: 'Bankkostnader' },
   operating_fx_gain: { account: '3960', name: 'Valutakursvinster på fordringar och skulder av rörelsekaraktär' },
   operating_fx_loss: { account: '7960', name: 'Valutakursförluster på fordringar och skulder av rörelsekaraktär' },
+  financial_fx_gain: { account: '8331', name: 'Valutakursvinster på kortfristiga fordringar och placeringar' },
+  financial_fx_loss: { account: '8336', name: 'Valutakursförluster på kortfristiga fordringar och placeringar' },
   input_vat_reverse_charge_foreign: { account: '2645', name: 'Beräknad ingående moms på förvärv från utlandet' },
   input_vat_reverse_charge_domestic: {
     account: '2647',

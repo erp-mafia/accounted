@@ -24,6 +24,8 @@ export interface ApiKeyRow {
   company_ids?: string[] | null
   /** Allowlisted companies where the key may only read; null = none. */
   read_only_company_ids?: string[] | null
+  /** The largest amount (SEK) the key may post in one entry with no person approving it; null = no limit. */
+  unattended_commit_limit?: number | null
   /** The caller's own key: only the owner may change its companies. */
   is_own?: boolean
   /** Whose key a colleague's row is (full name, else e-mail); null for the caller's own. */

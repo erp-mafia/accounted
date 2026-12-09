@@ -34,6 +34,10 @@ import {
   executeCurrencyRevaluation,
   syncCurrencyRevaluationReversals,
 } from '@/lib/bookkeeping/currency-revaluation'
+import {
+  assessForeignCashAccounts,
+  cashAccountExclusionWarning,
+} from '@/lib/bookkeeping/cash-account-revaluation'
 import { validateBalanceContinuity } from '@/lib/reports/continuity-check'
 import {
   assessKontantmetodCutoff,
@@ -598,6 +602,26 @@ export async function validateYearEndReadiness(
     )
   }
 
+  // Check: valutakonton the balansdag valuation leaves out (ÅRL 4 kap. 13 §).
+  // The close values every avstämt one in step 2; one that is not avstämt, or
+  // whose balance in its currency cannot be read, stays at its kronor, so it
+  // is named here while the remedy is still open. Warnings, like the invoice
+  // states above.
+  try {
+    const { excluded } = await assessForeignCashAccounts(supabase, companyId, period.period_end)
+    for (const account of excluded) warnings.push(cashAccountExclusionWarning(account, period.period_end))
+  } catch (err) {
+    log.error('year-end: could not assess the foreign-currency cash accounts at balansdagen', err as Error, {
+      operation: 'year_end.fx_cash_account_readiness',
+      companyId,
+      entityType: 'fiscal_period',
+      entityId: fiscalPeriodId,
+    })
+    warnings.push(
+      'Kontrollen av valutakonton (ÅRL 4 kap. 13 §) kunde inte genomföras: stäm av dem manuellt innan bokslut'
+    )
+  }
+
   // Check: continuity_verified flag from prior year-end
   if (period.continuity_verified === false) {
     blockers.push({
@@ -949,7 +973,7 @@ export async function previewYearEndClosing(
  * Execute year-end closing for a fiscal period.
  *
  * 1. Validate readiness
- * 2. Run currency revaluation (FX gains/losses to 3960/7960)
+ * 2. Run currency revaluation (FX gains/losses to 3960/7960, valutakonton to 8331/8336)
  * 2a. Turn it back (återföring) on the next year's first day
  * 3. Generate closing preview and check öre balance
  * 4. Create closing entry (zeros class 3-8 accounts)
@@ -1003,8 +1027,9 @@ export async function executeYearEndClosing(
   }
 
   // 2. Execute currency revaluation BEFORE closing entry
-  //    Revaluation posts to 3960/7960 (class 3/7 result accounts) which
-  //    the closing entry then zeros out.
+  //    Revaluation posts to 3960/7960 and, for the valutakonton, 8331/8336
+  //    (class 3, 7 and 8 result accounts), which the closing entry then
+  //    zeros out.
   const revaluationResult = await executeCurrencyRevaluation(
     supabase,
     companyId,

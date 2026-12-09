@@ -264,6 +264,19 @@ describe('POST /api/signing-requests/:id/signers/:signerId/remind', () => {
     expect(service.remindSigner).toHaveBeenCalledWith(expect.objectContaining({ companyId: 'company-1', userId: 'user-1' }), { signingRequestId: REQ, signerId: SIGNER })
   })
 
+  it('takes the earlier links back with { revoke_earlier_links: true } (Ny länk)', async () => {
+    expect((await remind(post(`/api/signing-requests/${REQ}/signers/${SIGNER}/remind`, { revoke_earlier_links: true }), signerParams(REQ, SIGNER))).status).toBe(200)
+    expect(service.remindSigner).toHaveBeenCalledWith(expect.objectContaining({ companyId: 'company-1' }), { signingRequestId: REQ, signerId: SIGNER, revokeEarlier: true })
+  })
+
+  it('refuses a body it does not know with 400, without asking the service', async () => {
+    for (const body of [{ revoke_earlier_links: 'yes' }, { other: true }]) {
+      const res = await parseJsonResponse<ErrorBody>(await remind(post(`/api/signing-requests/${REQ}/signers/${SIGNER}/remind`, body), signerParams(REQ, SIGNER)))
+      expect([res.status, res.body.error.code]).toEqual([400, 'VALIDATION_ERROR'])
+    }
+    expect(service.remindSigner).not.toHaveBeenCalled()
+  })
+
   it('answers once a day with 429 and a signing in progress with 409', async () => {
     service.remindSigner.mockResolvedValue({ ok: false, code: 'SIGNING_REMIND_TOO_SOON' })
     expect((await remind(post(`/api/signing-requests/${REQ}/signers/${SIGNER}/remind`), signerParams(REQ, SIGNER))).status).toBe(429)

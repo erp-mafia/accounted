@@ -18,14 +18,14 @@ import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
 import { UpgradeNote } from '@/components/billing/UpgradeNote'
-import { TH_CLASS, TD_CLASS, QUIET_LINK_CLASS, HOVER_REVEAL_CLASS, CHECKBOX_REVEAL_CLASS } from '@/components/ui/dry-table'
+import { TH_CLASS, TD_CLASS, TOTAL_TD_CLASS, QUIET_LINK_CLASS, HOVER_REVEAL_CLASS, CHECKBOX_REVEAL_CLASS } from '@/components/ui/dry-table'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
 import { useToast } from '@/components/ui/use-toast'
 import { DialogLoadingSkeleton } from '@/components/ui/dialog-loading-skeleton'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { useBulkSelection } from '@/lib/hooks/use-bulk-selection'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import { cn, formatDate, formatRowAmount } from '@/lib/utils'
+import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
 import { parsePaymentSigningReturn, stripPaymentSigningReturn, type PaymentSigningReturn } from '@/lib/payments/orders/return-url'
 import { ApprovePaymentOrdersDialog } from './ApprovePaymentOrdersDialog'
 import { ResolvePaymentOrderDialog } from './ResolvePaymentOrderDialog'
@@ -34,7 +34,9 @@ import { RequestSigningLinkButton, RequestSigningLinkDialog, SigningLinkRowNote 
 import { listOpenSigningLinks, openLinksByOrder, type OpenSigningLink } from './signing-links-client'
 import {
   bankSilentSince,
+  byPaymentDay,
   canCancel,
+  debitTotals,
   needsResolution,
   PAYMENT_ORDER_SECTIONS,
   PAYMENT_ORDER_STATUS_BADGE,
@@ -231,6 +233,8 @@ export function PaymentOrdersPage() {
     const groups = new Map<PaymentOrderSection, PaymentOrder[]>()
     for (const section of PAYMENT_ORDER_SECTIONS) groups.set(section, [])
     for (const order of orders ?? []) groups.get(sectionOf(order))!.push(order)
+    // Planerade reads as when money leaves the account: by payment day.
+    groups.set('planned', byPaymentDay(groups.get('planned')!))
     return groups
   }, [orders])
 
@@ -505,6 +509,8 @@ export function PaymentOrdersPage() {
           // Every row under "Att godkänna" is a draft whose status is the
           // section heading itself: no status column there (convention 5).
           const showStatus = !isToApprove
+          // Planerade sums what the payments will take from the accounts, under the amount column.
+          const totals = section === 'planned' ? debitTotals(rows) : []
           return (
             <section key={section} className="space-y-3">
               <div className="flex items-center justify-between gap-4">
@@ -583,6 +589,11 @@ export function PaymentOrdersPage() {
                             </Badge>
                           ) : (
                             <span className="text-muted-foreground">{statusLabel(order.status)}</span>
+                          )}
+                          {order.approval_note && (
+                            <span className="ml-2 inline-block max-w-[16rem] truncate align-bottom text-xs text-muted-foreground" title={order.approval_note} data-ph-mask="">
+                              {t('approval_note', { note: order.approval_note })}
+                            </span>
                           )}
                           {order.status === 'approved' && linkByOrder.has(order.id) && (
                             <SigningLinkRowNote link={linkByOrder.get(order.id)!} canCancel={canWrite} onCancelled={refresh} />
@@ -711,6 +722,24 @@ export function PaymentOrdersPage() {
                       )
                     })}
                   </tbody>
+                  {totals.length > 0 && (
+                    <tfoot>
+                      <tr>
+                        {isToSign && <td className={cn(TOTAL_TD_CLASS, 'px-2')} aria-hidden="true"></td>}
+                        <td className={cn(TOTAL_TD_CLASS, 'px-2')}>{t('planned_total')}</td>
+                        <td className={cn(TOTAL_TD_CLASS, 'hidden px-2 sm:table-cell')} aria-hidden="true"></td>
+                        <td className={cn(TOTAL_TD_CLASS, 'hidden px-2 sm:table-cell')} aria-hidden="true"></td>
+                        {showStatus && <td className={cn(TOTAL_TD_CLASS, 'hidden px-2 sm:table-cell')} aria-hidden="true"></td>}
+                        {/* One line per currency: a payment abroad counts the kronor its quote debits. */}
+                        <td className={cn(TOTAL_TD_CLASS, 'whitespace-nowrap px-2 text-right rr-mask')}>
+                          {totals.map((total) => (
+                            <div key={total.currency}>{formatCurrency(total.amount, total.currency)}</div>
+                          ))}
+                        </td>
+                        <td className={cn(TOTAL_TD_CLASS, 'hidden px-2 sm:table-cell')} aria-hidden="true"></td>
+                      </tr>
+                    </tfoot>
+                  )}
                 </table>
               </div>
             </section>
