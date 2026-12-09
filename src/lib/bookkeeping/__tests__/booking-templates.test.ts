@@ -167,6 +167,10 @@ describe('getTemplateById', () => {
 // ============================================================
 
 describe('searchTemplates', () => {
+  it('finds the 6 % sale template by livsmedel', () => {
+    expect(searchTemplates('livsmedel').some((t) => t.id === 'revenue_reduced_6')).toBe(true)
+  })
+
   it('finds templates by Swedish name', () => {
     const results = searchTemplates('lokalhyra')
     expect(results.length).toBeGreaterThan(0)
@@ -239,6 +243,22 @@ describe('searchTemplates', () => {
 // ============================================================
 
 describe('findMatchingTemplates', () => {
+  // Livsmedel moms is 6 % from 2026-04-01 through 2027-12-31 and 12 % before
+  // and after (ML 2023:200 9 kap, SFS 2026:118 and 2026:119): a food sale is
+  // proposed at the rate of its own date.
+  it.each([
+    ['2026-12-09', 'revenue_reduced_6', 'revenue_reduced_12'],
+    ['2026-04-01', 'revenue_reduced_6', 'revenue_reduced_12'],
+    ['2027-12-31', 'revenue_reduced_6', 'revenue_reduced_12'],
+    ['2026-03-31', 'revenue_reduced_12', 'revenue_reduced_6'],
+    ['2028-01-01', 'revenue_reduced_12', 'revenue_reduced_6'],
+  ])('proposes the food rate of the sale date %s', (date, expected, other) => {
+    const tx = makeTransaction({ date, amount: 1060, description: 'Försäljning livsmedel', merchant_name: null, mcc_code: null })
+    const ids = findMatchingTemplates(tx).map((m) => m.template.id)
+    expect(ids).toContain(expected)
+    expect(ids).not.toContain(other)
+  })
+
   it('matches by MCC code with high confidence', () => {
     const tx = makeTransaction({
       amount: -500,
