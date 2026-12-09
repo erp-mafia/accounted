@@ -134,11 +134,12 @@ describe('annual report signature transition', () => {
     ]
     const electronicBody = { ...signedBody, signing_method: 'advanced_e_signature', evidence_reference: 'receipt:esign-1' }
 
-    /** Up to the påteckning gate: no BankID request covers the slot, the version, the revisor's slot. */
+    /** Up to the påteckning gate: no BankID request covers the slot, the version, the revisor's slot, no later lock. */
     function revisorSlot(enqueue: (result: { data?: unknown }) => void) {
       enqueue({ data: [] })
       enqueue({ data: { id: versionId, status: 'ready_for_signature', finalized_at: '2026-03-01T08:00:00.000Z' } })
       enqueue({ data: pendingRevisor })
+      enqueue({ data: [] })
     }
 
     it('records an electronic påteckning on a version the board signed with BankID, and freezes the opinion on the slot', async () => {
@@ -253,6 +254,27 @@ describe('annual report signature transition', () => {
     expect(body.error.code).toBe('ARSREDOVISNING_SIGNING_TRACK_MIXED')
   })
 
+  it('refuses a signature on a version a later lock replaced: the later version is signed', async () => {
+    const { enqueue, findCall } = setup()
+    // No BankID signing request covers the slot (slotCoveredByBankIdSigning).
+    enqueue({ data: [] })
+    enqueue({ data: { id: versionId, status: 'ready_for_signature', finalized_at: '2026-03-01T08:00:00.000Z' } })
+    enqueue({ data: { id: SIGNATURE_1, annual_report_version_id: versionId, status: 'pending', role: 'Styrelseledamot' } })
+    // No slot of the version carries a BankID signature.
+    enqueue({ data: [] })
+    // A draft saved between two locks left this version out for signature next to the later one.
+    enqueue({ data: [{ id: 'version-3', version_number: 3 }] })
+    const { status, body } = await parseJsonResponse<{ error: { code: string; message: string; details: Record<string, unknown> } }>(
+      await PATCH(createMockRequest('/x', { method: 'PATCH', body: signedBody }), params),
+    )
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('ARSREDOVISNING_VERSION_REPLACED')
+    expect(body.error.message).toMatch(/nyare låst version/)
+    expect(body.error.details).toMatchObject({ replaced_by_version_id: 'version-3', replaced_by_version_number: 3 })
+    expect(findCall('annual_report_versions', 'gt')).toEqual(['finalized_at', '2026-03-01T08:00:00.000Z'])
+    expect(createServiceClientMock).not.toHaveBeenCalled()
+  })
+
   it('refuses a signature on a slot no version has bound: the roster changed after the lock', async () => {
     const { enqueue, findCall } = setup()
     // No BankID signing request covers the slot (slotCoveredByBankIdSigning).
@@ -325,6 +347,8 @@ describe('annual report signature transition', () => {
     })
     enqueue({ data: { id: SIGNATURE_1, annual_report_version_id: versionId, status: 'pending', role: 'Styrelseledamot' } })
     // No slot of the version carries a BankID signature.
+    enqueue({ data: [] })
+    // No version of the period was locked after it.
     enqueue({ data: [] })
     enqueue({
       data: {

@@ -11830,6 +11830,20 @@ const BOLAGSVERKET: Record<string, StructuredErrorEntry> = {
     message_en: 'The selected annual report version is not open for signing.',
     retryable: false,
   },
+  // A period locked before every lock superseded the one before it can hold
+  // two versions out for signature (migration 20261209124713).
+  ARSREDOVISNING_VERSION_REPLACED: {
+    httpStatus: 409,
+    message_sv:
+      'En nyare låst version av årsredovisningen ersätter den här versionen. Skriv under den nyare versionen i stället.',
+    message_en:
+      'A newer locked version of the annual report replaces this version. Sign the newer version instead.',
+    remediation: {
+      description:
+        'details.replaced_by_version_id and details.replaced_by_version_number name the version locked last. Record the signature on that version, or send it for signing, instead.',
+    },
+    retryable: false,
+  },
   ARSREDOVISNING_SIGNATURE_DATE_INVALID: {
     httpStatus: 400,
     message_sv:
@@ -11883,6 +11897,38 @@ const BOLAGSVERKET: Record<string, StructuredErrorEntry> = {
     message_en:
       'The annual report content has changed since it was previewed (content hash mismatch). Review a new dry run and retry.',
     retryable: false,
+  },
+  // A lock of content an earlier version already holds gives that version
+  // back; one superseded or replaced by a later lock is not locked again.
+  ARSREDOVISNING_CONTENT_MATCHES_EARLIER_VERSION: {
+    httpStatus: 409,
+    message_sv:
+      'Ingen ny version låstes, eftersom innehållet är detsamma som i en tidigare version som redan har ersatts. Spara bedömningen under Omfattning och regelverk igen, i vyn med allt på en sida, och lås sedan på nytt.',
+    message_en:
+      'No new version was locked, because the content is the same as in an earlier version that has already been replaced. Save the assessment under Scope and framework again, in the one-page view, and then lock again.',
+    remediation: {
+      description:
+        'details names the earlier version (annual_report_version_id, version_number, status). The confirmation times are part of the content: confirm the signer roster again (signer_roster_confirmed: true with PATCH .../arsredovisning/compliance, or gnubok_update_arsredovisning_compliance), then finalize again.',
+      tool: 'gnubok_update_arsredovisning_compliance',
+      args: { signer_roster_confirmed: true },
+    },
+    retryable: false,
+  },
+  // A lock of content a version filed or registered at Bolagsverket already
+  // holds: nothing is locked, since a new version would read as the year's
+  // unsigned one. The service names the version in its sentence.
+  ARSREDOVISNING_CONTENT_ALREADY_FILED: {
+    httpStatus: 409,
+    message_sv:
+      'Ingen ny version behövs: innehållet är redan inskickat till Bolagsverket i en tidigare version.',
+    message_en:
+      'No new version is needed: the content is already filed with Bolagsverket in an earlier version.',
+    remediation: {
+      description:
+        'Nothing was locked. details names the version that holds this content (annual_report_version_id, version_number, status filed or registered): it is the version at Bolagsverket, so there is nothing to sign or file again.',
+    },
+    retryable: false,
+    thrown_message_sv: true,
   },
   // The nine-step årsredovisning's approved steps (annual_report_step_approvals,
   // lib/bokslut/arsredovisning/step-approvals.ts): the table is not there yet in

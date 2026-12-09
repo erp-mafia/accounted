@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import type { PoolClient } from 'pg'
 import { getClient, getPool, withUserContext } from './setup'
-import { insertAuthUser, seedCompany } from './fixtures'
+import { insertAuthUser, insertFiscalPeriod, seedCompany } from './fixtures'
 
 async function withCommittedRoleContext<T>(
   userId: string,
@@ -734,6 +734,121 @@ describe('annual report profile and version enforcement', () => {
       [first.rows[0].id],
     )
     expect(previous.rows[0].status).toBe('superseded')
+  })
+
+  // A draft saved between two locks is the newest row of the period, so the
+  // new version's supersedes_version_id names the draft, not the locked one.
+  it.each(['ready_for_signature', 'signed'] as const)(
+    'supersedes a %s version when a draft was saved between two locks',
+    async (firstStatus) => {
+      const owner = await seedCompany()
+      const signatureId = randomUUID()
+      await getPool().query(
+        `INSERT INTO public.arsredovisning_signature_requests
+           (id, user_id, company_id, fiscal_period_id, role, signer_name)
+         VALUES ($1, $2, $3, $4, 'Styrelseledamot', 'Anna Andersson')`,
+        [signatureId, owner.userId, owner.companyId, owner.fiscalPeriodId],
+      )
+      const first = await createVersion({ ...owner, status: 'ready_for_signature' })
+      if (firstStatus === 'signed') {
+        await getPool().query(
+          `UPDATE public.arsredovisning_signature_requests
+           SET status = 'signed', signed_at = now(),
+               signing_method = 'paper_original', evidence_reference = 'archive:A-1',
+               evidence_recorded_by = $2, evidence_recorded_at = now()
+           WHERE id = $1`,
+          [signatureId, owner.userId],
+        )
+      }
+      const versionsOfPeriod = async () =>
+        (
+          await getPool().query<{ id: string; version_number: number; status: string }>(
+            `SELECT id, version_number, status
+             FROM public.annual_report_versions
+             WHERE company_id = $1 AND fiscal_period_id = $2
+             ORDER BY version_number`,
+            [owner.companyId, owner.fiscalPeriodId],
+          )
+        ).rows
+      expect(await versionsOfPeriod()).toEqual([
+        { id: first.rows[0].id, version_number: 1, status: firstStatus },
+      ])
+
+      const draft = await createVersion({ ...owner, hash: 'b'.repeat(64) })
+      expect(draft.rows[0]).toMatchObject({ version_number: 2, status: 'draft' })
+
+      const relocked = await createVersion({
+        ...owner,
+        hash: 'c'.repeat(64),
+        status: 'ready_for_signature',
+      })
+      expect(relocked.rows[0]).toMatchObject({ version_number: 3, status: 'ready_for_signature' })
+
+      expect(await versionsOfPeriod()).toEqual([
+        { id: first.rows[0].id, version_number: 1, status: 'superseded' },
+        { id: draft.rows[0].id, version_number: 2, status: 'draft' },
+        { id: relocked.rows[0].id, version_number: 3, status: 'ready_for_signature' },
+      ])
+    },
+  )
+
+  it('leaves versions filed or registered at Bolagsverket, and other years and companies, as they are when it supersedes', async () => {
+    const owner = await seedCompany()
+    await seedRoster(owner, [['Styrelseledamot', 'Anna Andersson']])
+    const filed = await createVersion({ ...owner, status: 'ready_for_signature' })
+    // The states only: the filing itself is not what is tested here.
+    await writeWithoutTriggers(`UPDATE public.annual_report_versions SET status = 'filed' WHERE id = $1`, [
+      filed.rows[0].id,
+    ])
+    const registered = await createVersion({ ...owner, hash: 'b'.repeat(64), status: 'ready_for_signature' })
+    await writeWithoutTriggers(`UPDATE public.annual_report_versions SET status = 'registered' WHERE id = $1`, [
+      registered.rows[0].id,
+    ])
+
+    // Another fiscal year of the same company, its version signed.
+    const otherYear = {
+      ...owner,
+      fiscalPeriodId: await insertFiscalPeriod({
+        userId: owner.userId,
+        companyId: owner.companyId,
+        name: '2025',
+        periodStart: '2025-01-01',
+        periodEnd: '2025-12-31',
+      }),
+    }
+    await seedRoster(otherYear, [['Styrelseledamot', 'Anna Andersson']])
+    const otherYearVersion = await createVersion({ ...otherYear, status: 'ready_for_signature' })
+    await getPool().query(
+      `UPDATE public.arsredovisning_signature_requests
+       SET status = 'signed', signed_at = now(),
+           signing_method = 'paper_original', evidence_reference = 'archive:A-1',
+           evidence_recorded_by = $2, evidence_recorded_at = now()
+       WHERE annual_report_version_id = $1`,
+      [otherYearVersion.rows[0].id, owner.userId],
+    )
+    // Another company, its version out for signature.
+    const otherCompany = await seedCompany()
+    await seedRoster(otherCompany, [['Styrelseledamot', 'Bo Berg']])
+    const otherCompanyVersion = await createVersion({ ...otherCompany, status: 'ready_for_signature' })
+
+    const statuses = async () => {
+      const result = await getPool().query<{ id: string; status: string }>(
+        `SELECT id, status FROM public.annual_report_versions WHERE id = ANY($1::uuid[])`,
+        [[filed.rows[0].id, registered.rows[0].id, otherYearVersion.rows[0].id, otherCompanyVersion.rows[0].id]],
+      )
+      return Object.fromEntries(result.rows.map((row) => [row.id, row.status]))
+    }
+    const before = {
+      [filed.rows[0].id]: 'filed',
+      [registered.rows[0].id]: 'registered',
+      [otherYearVersion.rows[0].id]: 'signed',
+      [otherCompanyVersion.rows[0].id]: 'ready_for_signature',
+    }
+    expect(await statuses()).toEqual(before)
+
+    const relocked = await createVersion({ ...owner, hash: 'c'.repeat(64), status: 'ready_for_signature' })
+    expect(relocked.rows[0]).toMatchObject({ version_number: 3, status: 'ready_for_signature' })
+    expect(await statuses()).toEqual(before)
   })
 
   it('keeps the signer slots of a version when the same content is locked again (PH 186)', async () => {

@@ -27,6 +27,7 @@ vi.mock('@/lib/bokslut/arsredovisning/version-service', () => ({
 }))
 
 import { buildCanonicalAnnualReport } from '@/lib/bokslut/arsredovisning/model'
+import { createServiceClient } from '@/lib/supabase/server'
 import {
   createAnnualReportVersion,
   hasStatementIntegrityErrors,
@@ -46,6 +47,7 @@ const version = {
   finalized_at: null,
   created_at: '2026-07-21T10:00:00Z',
 }
+const locked = { ...version, status: 'ready_for_signature', finalized_at: '2026-07-21T10:05:00Z' }
 
 function setup() {
   const mock = createQueuedMockSupabase()
@@ -58,7 +60,10 @@ function setup() {
     error: null,
   })
   vi.mocked(listAnnualReportVersions).mockResolvedValue([version] as never)
-  vi.mocked(createAnnualReportVersion).mockResolvedValue(version as never)
+  // A snapshot answers a draft; a finalize the version it locked.
+  vi.mocked(createAnnualReportVersion).mockImplementation(async (_client, _userId, _model, finalize) =>
+    (finalize ? locked : version) as never,
+  )
   vi.mocked(buildCanonicalAnnualReport).mockResolvedValue({
     validation: { ok: true },
   } as never)
@@ -200,5 +205,88 @@ describe('annual report versions route', () => {
         undertecknare: expect.objectContaining({ role: 'VD' }),
       }),
     )
+  })
+
+  const lock = () => POST(createMockRequest('/x', { method: 'POST', body: { action: 'finalize' } }), params)
+  const lockAndRead = async () =>
+    parseJsonResponse<{ data?: { id: string }; error?: { code: string; message: string; details: Record<string, unknown> } }>(
+      await lock(),
+    )
+
+  it('locks nothing when the content is that of a superseded version, and says what to change', async () => {
+    const { enqueue } = setup()
+    enqueue({ data: { id: 'period-1' } })
+    vi.mocked(createAnnualReportVersion).mockResolvedValue({ ...locked, status: 'superseded' } as never)
+    const { status, body } = await lockAndRead()
+    expect(status).toBe(409)
+    expect(body.error).toMatchObject({
+      code: 'ARSREDOVISNING_CONTENT_MATCHES_EARLIER_VERSION',
+      message: expect.stringContaining('Spara bedömningen under Omfattning och regelverk igen'),
+      details: { annual_report_version_id: 'version-1', version_number: 1, status: 'superseded' },
+    })
+  })
+
+  it.each([
+    ['filed', 'Ingen ny version behövs: innehållet är redan inskickat till Bolagsverket som version 4.'],
+    ['registered', 'Ingen ny version behövs: innehållet är redan registrerat hos Bolagsverket som version 4.'],
+  ] as const)(
+    'locks nothing when the content is that of a %s version, and says no new version is needed',
+    async (status, message) => {
+      const { enqueue } = setup()
+      enqueue({ data: { id: 'period-1' } })
+      vi.mocked(createAnnualReportVersion).mockResolvedValue({ ...locked, version_number: 4, status } as never)
+      const { status: httpStatus, body } = await lockAndRead()
+      expect(httpStatus).toBe(409)
+      // Never the advice to lock again: a new version on a year at Bolagsverket reads as unsigned.
+      expect(body.error).toEqual(
+        expect.objectContaining({
+          code: 'ARSREDOVISNING_CONTENT_ALREADY_FILED',
+          message,
+          details: { annual_report_version_id: 'version-1', version_number: 4, status },
+        }),
+      )
+    },
+  )
+
+  it('locks nothing when the content is that of a version a later lock replaced', async () => {
+    const { enqueue, findCall } = setup()
+    enqueue({ data: { id: 'period-1' } })
+    // A draft saved between two locks left version 1 out for signature next to version 3.
+    enqueue({ data: [{ id: 'version-3', version_number: 3 }] })
+    const { status, body } = await lockAndRead()
+    expect(status).toBe(409)
+    expect(body.error?.code).toBe('ARSREDOVISNING_CONTENT_MATCHES_EARLIER_VERSION')
+    expect(findCall('annual_report_versions', 'gt')).toEqual(['finalized_at', locked.finalized_at])
+  })
+
+  it('answers the version out for signature again when its content is unchanged', async () => {
+    const { enqueue } = setup()
+    enqueue({ data: { id: 'period-1' } })
+    enqueue({ data: [] })
+    const { status, body } = await lockAndRead()
+    expect(status).toBe(201)
+    expect(body.data?.id).toBe('version-1')
+  })
+
+  it('answers a signed version locked again with unchanged content as it is', async () => {
+    const { enqueue } = setup()
+    enqueue({ data: { id: 'period-1' } })
+    enqueue({ data: [] })
+    vi.mocked(createAnnualReportVersion).mockResolvedValue({ ...locked, status: 'signed' } as never)
+    expect((await lock()).status).toBe(201)
+  })
+
+  it('answers a lock that went through when the read for a later lock fails, and still cancels the superseded BankID signing', async () => {
+    const { enqueue } = setup()
+    enqueue({ data: { id: 'period-1' } })
+    enqueue({ data: null, error: { message: 'connection reset' } })
+    // The trusted client the lock wrote with: the superseded versions' open BankID signing is cancelled through it.
+    const service = createQueuedMockSupabase()
+    service.enqueue({ data: [] })
+    vi.mocked(createServiceClient).mockReturnValueOnce(service.supabase as never)
+    const { status, body } = await lockAndRead()
+    expect(status).toBe(201)
+    expect(body.data?.id).toBe('version-1')
+    expect(service.findCalls('annual_report_versions', 'eq')).toContainEqual(['status', 'superseded'])
   })
 })

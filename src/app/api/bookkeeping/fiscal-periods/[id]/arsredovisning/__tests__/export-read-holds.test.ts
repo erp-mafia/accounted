@@ -163,7 +163,10 @@ describe('annual report import holds', () => {
       expect(capturedModel).toBe(model)
       expect(finalize).toBe(action === 'finalize')
       mock.events.push('persist')
-      return { id: 'version-1' } as never
+      // A finalize answers the version it locked, out for signature.
+      return (finalize
+        ? { id: 'version-1', status: 'ready_for_signature', finalized_at: '2026-03-01T08:00:00.000Z' }
+        : { id: 'version-1', status: 'draft', finalized_at: null }) as never
     })
     const response = await createVersion(request('versions', action), params)
     expect(response.status).toBe(201)
