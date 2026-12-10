@@ -13,6 +13,7 @@ import {
   type ExistingFond,
 } from '../reserves/periodiseringsfond-service'
 import { fetchEntryLines } from '@/lib/bookkeeping/entry-lines'
+import { fondSchablonintakt, type DispositionState } from '../dispositions-proposal-builder'
 
 vi.mock('@/lib/bookkeeping/entry-lines', () => ({
   fetchEntryLines: vi.fn(),
@@ -223,13 +224,11 @@ describe('proposeAteforing', () => {
         must_return_this_year: true,
       },
     ]
-    const result = proposeAteforing(fonder, { schablonintaktRate: 0.03 })
+    const result = proposeAteforing(fonder)
     expect(result.proposals).toHaveLength(1)
     expect(result.proposals[0].amount).toBe(50_000)
     expect(result.proposals[0].required).toBe(true)
     expect(result.proposals[0].warnings[0]).toContain('6-årsgränsen')
-    // 50_000 × 0.03 = 1500
-    expect(result.schablonintaktAmount).toBe(1_500)
   })
 
   it('skips non-mandatory fonder when no return amount requested', () => {
@@ -242,10 +241,8 @@ describe('proposeAteforing', () => {
         must_return_this_year: false,
       },
     ]
-    const result = proposeAteforing(fonder, { schablonintaktRate: 0.03 })
+    const result = proposeAteforing(fonder)
     expect(result.proposals).toHaveLength(0)
-    // Schablonintäkt is computed regardless of return decision
-    expect(result.schablonintaktAmount).toBe(3_000)
   })
 
   it('returns the requested optional amount when user opts in', () => {
@@ -260,7 +257,6 @@ describe('proposeAteforing', () => {
     ]
     const result = proposeAteforing(fonder, {
       returns: { '2123': 50_000 },
-      schablonintaktRate: 0.03,
     })
     expect(result.proposals).toHaveLength(1)
     expect(result.proposals[0].amount).toBe(50_000)
@@ -279,7 +275,6 @@ describe('proposeAteforing', () => {
     ]
     const result = proposeAteforing(fonder, {
       returns: { '2124': 100_000 },
-      schablonintaktRate: 0.03,
     })
     expect(result.proposals[0].amount).toBe(30_000) // capped to balance
   })
@@ -294,7 +289,7 @@ describe('proposeAteforing', () => {
         must_return_this_year: true,
       },
     ]
-    const result = proposeAteforing(fonder, { schablonintaktRate: 0.03 })
+    const result = proposeAteforing(fonder)
     const lines = result.proposals[0].lines
     expect(lines).toHaveLength(2)
     expect(lines[0].account_number).toBe('2120')
@@ -323,43 +318,7 @@ describe('proposeAteforing', () => {
         must_return_this_year: true,
       },
     ]
-    const result = proposeAteforing(fonder, { schablonintaktRate: 0.03 })
-    expect(result.proposals).toHaveLength(0)
-    expect(result.schablonintaktAmount).toBe(0)
-  })
-
-  it('computes schablonintäkt on opening balances per IL 30 kap 6a §', () => {
-    const fonder: ExistingFond[] = [
-      // Avsatt in THIS bokslut: opening 0, no schablonintäkt
-      {
-        account_number: '2125',
-        cohort_year: 2025,
-        balance: 200_000,
-        opening_balance: 0,
-        must_return_this_year: false,
-      },
-      // Held all year: full schablonintäkt
-      {
-        account_number: '2123',
-        cohort_year: 2023,
-        balance: 100_000,
-        opening_balance: 100_000,
-        must_return_this_year: false,
-      },
-      // Fully återförd during the year: schablonintäkt still due
-      {
-        account_number: '2120',
-        cohort_year: 2020,
-        balance: 0,
-        opening_balance: 50_000,
-        must_return_this_year: true,
-      },
-    ]
-    const result = proposeAteforing(fonder, { schablonintaktRate: 0.03 })
-    // 0 + 100_000 × 0.03 + 50_000 × 0.03 = 4_500
-    expect(result.schablonintaktAmount).toBe(4_500)
-    // The 2125/2120 fonder yield no return proposal (2125 not requested,
-    // 2120 balance already zero despite the mandatory flag)
+    const result = proposeAteforing(fonder)
     expect(result.proposals).toHaveLength(0)
   })
 
@@ -378,15 +337,13 @@ describe('proposeAteforing: a fond without a cohort year', () => {
     must_return_this_year: false,
   }
 
-  it('is never forced back, and counts in the schablonintäkt', () => {
-    const result = proposeAteforing([fond2110], { schablonintaktRate: 0.02 })
+  it('is never forced back', () => {
+    const result = proposeAteforing([fond2110])
     expect(result.proposals).toEqual([])
-    expect(result.schablonintaktAmount).toBe(1_000)
   })
 
   it('is returned from the account that holds it when the user asks, named by account', () => {
     const result = proposeAteforing([fond2110], {
-      schablonintaktRate: 0.02,
       returns: { '2110': 20_000 },
     })
     expect(result.proposals).toHaveLength(1)
@@ -614,14 +571,13 @@ describe('listExistingPeriodiseringsfonder', () => {
     const fonder = await listExistingPeriodiseringsfonder(
       supabase, 'company-1', '2025-12-31', '2025-01-01',
     )
-    const rate = resolveSchablonintaktRate(2025, fonder)
-    const result = proposeAteforing(fonder, { schablonintaktRate: rate })
+    const state = { fiscalYear: 2025, periodStart: '2025-01-01', periodEnd: '2025-12-31', existingFonder: fonder }
 
     // 400 000 kr at 1,96 % (SLR 2024-11-30) = 7 840 kr, Skatteverket's own
     // example amount; with only the 212x account in the base it was 1 960 kr.
-    expect(result.schablonintaktAmount).toBe(7_840)
+    expect(fondSchablonintakt(state as DispositionState).amount).toBe(7_840)
     // Nothing is past its sixth year and nothing was asked back: no återföring.
-    expect(result.proposals).toEqual([])
+    expect(proposeAteforing(fonder).proposals).toEqual([])
   })
 
   it('consults the SLR table when the only opening fond is on 2110', async () => {

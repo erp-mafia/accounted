@@ -43,6 +43,7 @@ function stateWith(overrides: Partial<DispositionState> = {}): DispositionState 
     ],
     buildingTaxAdjustment: 0,
     periodStart: '2025-01-01',
+    periodEnd: '2025-12-31',
     taxYears: [],
     ...overrides,
   }

@@ -368,25 +368,14 @@ export interface PfondAteforingProposal {
   /** One proposal per individual fond being returned. The wizard renders these
    *  as separate cards; mandatory ones (must_return_this_year) cannot be skipped. */
   proposals: ProposedDisposition[]
-  /** Total schablonintäkt computed on the OPENING balance of all 21xx accounts.
-   *  This is NOT booked: it goes into INK2 as a manual adjustment to taxable
-   *  result. Caller (bolagsskatt-calculator) reads this to add to taxable result. */
-  schablonintaktAmount: number
 }
 
 /**
  * Propose periodiseringsfond reversals. Forces reversal of any fond reaching
- * its 6-year limit; offers optional reversal of newer fonder. Also computes
- * the schablonintäkt on the OPENING balance of all 21xx accounts (per IL 30
- * kap 6a §: the base is the fond balance at beskattningsårets ingång, so a
- * fond avsatt in this year's bokslut yields none and a fond fully återförd
- * during the year still yields it in full): caller adds this to taxable
- * result when computing bolagsskatt.
- *
- * @param schablonintaktRate Statslåneräntan 30 nov året före det kalenderår
- *   beskattningsåret går ut, min 0.5 % (IL 30 kap 6a §). Use
- *   {@link getSchablonintaktRate}; caller passes it in because the rate
- *   changes annually and can be overridden per request.
+ * its 6-year limit; offers optional reversal of newer fonder. The
+ * schablonintäkt on the fonder is not an återföring: the bokslut takes it
+ * from the declaration's computation (fondSchablonintakt in
+ * dispositions-proposal-builder).
  */
 export function proposeAteforing(
   existingFonder: ExistingFond[],
@@ -394,21 +383,14 @@ export function proposeAteforing(
     /** Map from account_number to desired return amount. Omit entries the
      *  user does not want to return (mandatory ones are returned regardless). */
     returns?: Record<string, number>
-    /** Schablonintäkt rate as a decimal (0.03 for 3 %). Applied to the
-     *  opening balance of every 21xx account. */
-    schablonintaktRate: number
-  },
+  } = {},
 ): PfondAteforingProposal {
   const proposals: ProposedDisposition[] = []
-  let schablonintaktAmount = 0
 
   for (const fond of existingFonder) {
     const fondName = fond.cohort_year === null
       ? `konto ${fond.account_number}`
       : String(fond.cohort_year)
-    // Schablonintäkt runs on the opening balance regardless of what happens
-    // to the fond during the year.
-    schablonintaktAmount += Math.max(0, fond.opening_balance) * options.schablonintaktRate
 
     // A fond with no (or negative) closing balance has nothing to return.
     // Negative balances are a data anomaly (e.g. a debit-only view of a
@@ -461,8 +443,5 @@ export function proposeAteforing(
     })
   }
 
-  return {
-    proposals,
-    schablonintaktAmount: Math.round(schablonintaktAmount),
-  }
+  return { proposals }
 }

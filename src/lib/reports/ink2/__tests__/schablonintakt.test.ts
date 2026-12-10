@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { computePeriodiseringsfondSchablonintakt, wholeMonthsInTaxYear } from '../schablonintakt'
+import { describe, expect, it, vi } from 'vitest'
+import { computePeriodiseringsfondSchablonintakt, schablonintaktForTaxYear, wholeMonthsInTaxYear } from '../schablonintakt'
 import type { TrialBalanceRow } from '@/types'
 
 /** A trial balance row from credit-positive opening and closing balances. */
@@ -171,5 +171,15 @@ describe('wholeMonthsInTaxYear', () => {
     ['2025-1-1', '2025-12-31'],
   ])('%s to %s is not a year of whole months', (start, end) => {
     expect(wholeMonthsInTaxYear(start, end)).toBeNull()
+  })
+})
+
+describe('schablonintaktForTaxYear: the rule INK2S 4.6a, INK3S 7.5a and the bokslut share', () => {
+  it('settles a year of whole months from 2019 on, and asks for no rate for a year it does not settle', () => {
+    const rateOf = vi.fn(() => 0.0255)
+    expect(schablonintaktForTaxYear(100_000, '2026-01-15', '2026-12-31', rateOf)).toEqual({ settled: false, reason: 'not_whole_months' })
+    expect(schablonintaktForTaxYear(100_000, '2018-12-01', '2020-05-31', rateOf)).toEqual({ settled: false, reason: 'before_current_rule' })
+    expect(rateOf).not.toHaveBeenCalled()
+    expect(schablonintaktForTaxYear(100_000, '2025-07-01', '2026-12-31', rateOf)).toEqual({ settled: true, amount: 3_825, months: 18 })
   })
 })
