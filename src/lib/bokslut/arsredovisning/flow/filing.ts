@@ -12,7 +12,41 @@
 import { getFiscalYearLabel } from '@/lib/tax/deadline-config'
 import type { TaxDeadlineType } from '@/types'
 import { kontrolleraStopsFiling } from '../bolagsverket-submissions'
-import type { AnnualReportVersionSummary } from '../compliance-types'
+import type { AnnualReportCapabilities } from '../capabilities'
+import type {
+  AnnualReportComplianceIssue,
+  AnnualReportEligibilityResult,
+  AnnualReportVersionSummary,
+} from '../compliance-types'
+
+// ── Digital filing ─────────────────────────────────────────────────
+
+/**
+ * Whether Lämna in offers the digital filing: the release gate open, for a
+ * report Accounted makes an iXBRL document of (capabilities.ts), whose
+ * framework is filed digitally (no AR-DIGITAL-FRAMEWORK, eligibility.ts).
+ * The server's answers decide, never the framework here: a K2 report of a
+ * form Bolagsverket's taxonomy covers, a K3 report once its release flags
+ * are on. A company's own K3 switch builds the K3 document but never files
+ * it (ixbrl/k3-release.ts), so that K3 report goes on paper.
+ */
+export function digitalFilingOffered(compliance: {
+  capabilities: Pick<AnnualReportCapabilities, 'ixbrl_preview' | 'connected_filing'>
+  eligibility: Pick<AnnualReportEligibilityResult, 'digital_issues'>
+}): boolean {
+  return (
+    compliance.capabilities.connected_filing.release_gate_open &&
+    compliance.capabilities.ixbrl_preview.enabled &&
+    digitalFrameworkIssue(compliance.eligibility.digital_issues) === null
+  )
+}
+
+/** Why a K3 report is not filed digitally yet (eligibility.ts, AR-DIGITAL-FRAMEWORK); null when nothing says so. */
+export function digitalFrameworkIssue(
+  digitalIssues: readonly AnnualReportComplianceIssue[],
+): AnnualReportComplianceIssue | null {
+  return digitalIssues.find((issue) => issue.code === 'AR-DIGITAL-FRAMEWORK') ?? null
+}
 
 // ── The INK2 deadline ──────────────────────────────────────────────
 

@@ -78,6 +78,9 @@ describe('årsredovisning of a year not closed yet', () => {
     const notClosed = open.validation.issues.find((issue) => issue.code === 'AR-YEAR-NOT-CLOSED')
     expect(notClosed?.severity).toBe('error')
     expect(open.validation.ok).toBe(false)
+    // The report is built from the books on every read: the close, then a page load, is what clears it.
+    expect(notClosed?.remediation).toMatch(/^Boka bokslutstransaktionerna, genomför bokslutet för räkenskapsåret och ladda sedan om sidan/)
+    expect(notClosed?.remediation).not.toMatch(/skapa (sedan )?om/i)
   })
 
   it('cannot be filed: the iXBRL preflight still says the result is not booked', async () => {

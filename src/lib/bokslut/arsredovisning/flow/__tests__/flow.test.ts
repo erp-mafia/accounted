@@ -1,7 +1,25 @@
 import { describe, expect, it } from 'vitest'
-import type { AnnualReportComplianceIssue, AnnualReportVersionSummary } from '../../compliance-types'
+import {
+  emptyAnnualReportProfile,
+  type AnnualReportComplianceIssue,
+  type AnnualReportProfile,
+  type AnnualReportSizeMetrics,
+  type AnnualReportVersionSummary,
+} from '../../compliance-types'
+import { DISCLOSURE_REQUIREMENTS, disclosureIssues, type DisclosureEvaluation, type K3FirstYearStatus } from '../../disclosures'
+import { evaluateAnnualReportEligibility, type EvaluateAnnualReportEligibilityInput } from '../../eligibility'
 import { canonicalJson, fingerprintOf } from '../fingerprint'
-import { approvalConfirmations, flowIssueKind, flowStepForIssue, issuesByFlowStep, requiredQuestions } from '../issues'
+import {
+  approvalConfirmations,
+  flowIssueKind,
+  flowStepAnswering,
+  flowStepForIssue,
+  isK3DraftOnly,
+  isOutsideSupportCode,
+  issuesByFlowStep,
+  outsideSupport,
+  requiredQuestions,
+} from '../issues'
 import {
   contentApproved,
   deriveFlowSteps,
@@ -138,6 +156,180 @@ describe('issues on the nine steps', () => {
     expect(byStep.balance_sheet.questions).toHaveLength(1)
     expect(requiredQuestions(byStep.balance_sheet)).toHaveLength(0)
     expect(requiredQuestions(byStep.notes).map((open) => open.code)).toEqual(['AR-NOTE-LONG-DEBT-UNCONFIRMED'])
+  })
+
+  it('counts the open K3 disclosure questions as questions that hold Noter and Förvaltningsberättelse', () => {
+    for (const code of ['AR-K3-FB-EXTERNAL-FACTORS', 'AR-K3-GOING-CONCERN', 'AR-K3-NOTE-EVENTS-AFTER', 'AR-K3-PRINCIPLES-GRANTS', 'AR-K3-PRINCIPLES-FX', 'AR-K3-EQUITY-UNCLASSIFIED']) {
+      expect(flowIssueKind({ code })).toBe('question')
+    }
+    // Fixed in the asset register, or outside what Accounted supports: deviations still.
+    for (const code of ['AR-K3-NOTE-FIXED-ASSETS', 'AR-K3-GOING-CONCERN-UNSUPPORTED', 'AR-K3-FAIR-VALUE-UNSUPPORTED', 'AR-K3-DRAFT-ONLY']) {
+      expect(flowIssueKind({ code })).toBe('deviation')
+    }
+    const byStep = issuesByFlowStep([
+      issue('AR-K3-FB-MAJOR-OWNERS', 'management_report', 'error'),
+      issue('AR-K3-NOTE-EVENTS-AFTER', 'notes', 'error'),
+      issue('AR-K3-PRINCIPLES-FX', 'notes', 'error'),
+      issue('AR-K3-NOTE-FIXED-ASSETS', 'notes', 'error'),
+    ])
+    expect(requiredQuestions(byStep.directors_report).map((open) => open.code)).toEqual(['AR-K3-FB-MAJOR-OWNERS'])
+    expect(requiredQuestions(byStep.notes).map((open) => open.code)).toEqual(['AR-K3-NOTE-EVENTS-AFTER', 'AR-K3-PRINCIPLES-FX'])
+    expect(byStep.notes.deviations.map((open) => open.code)).toEqual(['AR-K3-NOTE-FIXED-ASSETS'])
+  })
+
+  it('answers the K3 questions in Noter, where the K3 editor is, and every other question where it is shown', () => {
+    expect(flowStepAnswering({ code: 'AR-K3-EQUITY-UNCLASSIFIED' })).toBe('notes')
+    expect(flowStepAnswering({ code: 'AR-K3-FB-MAJOR-OWNERS' })).toBe('notes')
+    expect(flowStepAnswering({ code: 'AR-K3-NOTE-FIXED-ASSETS' })).toBeNull()
+    expect(flowStepAnswering({ code: 'AR-MANAGEMENT-DESCRIPTION' })).toBeNull()
+    expect(flowStepAnswering({ code: 'AR-K2-PUBLIC-UNKNOWN' })).toBeNull()
+  })
+
+  it('holds the step that shows a year outside what the K3 document covers, and nothing else', () => {
+    const byStep = issuesByFlowStep([
+      issue('AR-K3-STORRE-UNSUPPORTED', 'scope', 'error'),
+      issue('AR-K3-FIRST-YEAR-UNSUPPORTED', 'scope', 'error'),
+      issue('AR-K3-TEMPORARY-DIFFERENCES-UNSUPPORTED', 'scope', 'error'),
+      issue('AR-K3-CONSOLIDATION-UNSUPPORTED', 'scope', 'error'),
+      issue('AR-K3-GOING-CONCERN-UNSUPPORTED', 'management_report', 'error'),
+      issue('AR-K3-FAIR-VALUE-UNSUPPORTED', 'notes', 'error'),
+      issue('AR-K2-LARGE-GROUP', 'scope', 'error'),
+      issue('AR-K3-FIRST-YEAR-UNKNOWN', 'scope', 'error'),
+      issue('AR-K3-NOTE-FIXED-ASSETS', 'notes', 'error'),
+      issue('AR-BALANCE-MISMATCH', 'statements', 'error'),
+    ])
+    expect(outsideSupport(byStep.company).map((open) => open.code)).toEqual([
+      'AR-K3-STORRE-UNSUPPORTED',
+      'AR-K3-FIRST-YEAR-UNSUPPORTED',
+      'AR-K3-TEMPORARY-DIFFERENCES-UNSUPPORTED',
+      'AR-K3-CONSOLIDATION-UNSUPPORTED',
+    ])
+    expect(outsideSupport(byStep.directors_report).map((open) => open.code)).toEqual(['AR-K3-GOING-CONCERN-UNSUPPORTED'])
+    // Fixed in the asset register, so it does not hold Noter; fair value is outside what the document covers.
+    expect(outsideSupport(byStep.notes).map((open) => open.code)).toEqual(['AR-K3-FAIR-VALUE-UNSUPPORTED'])
+    expect(outsideSupport(byStep.balance_sheet)).toEqual([])
+    // A question is answered on the step: it holds the approval as a question, not as this.
+    expect(byStep.company.questions.map((open) => open.code)).toEqual(['AR-K3-FIRST-YEAR-UNKNOWN'])
+  })
+
+  it('leaves the granskningsutkast off every step: it is said above them all', () => {
+    const issues = [issue('AR-K3-DRAFT-ONLY', 'scope', 'error'), issue('AR-AUDITOR-SIGNER-MISSING', 'signatures', 'warning')]
+    expect(isK3DraftOnly(issues)).toBe(true)
+    expect(isK3DraftOnly(issues.slice(1))).toBe(false)
+    const byStep = issuesByFlowStep(issues)
+    for (const step of ANNUAL_REPORT_FLOW_STEP_KEYS) {
+      const { questions, deviations, confirmations } = byStep[step]
+      expect([...questions, ...deviations, ...confirmations].map((open) => open.code)).not.toContain('AR-K3-DRAFT-ONLY')
+    }
+    expect(byStep.signatures.deviations.map((open) => open.code)).toEqual(['AR-AUDITOR-SIGNER-MISSING'])
+  })
+})
+
+/**
+ * Outside what Accounted's K3 document covers is what only a
+ * redovisningskonsult or revisor can take further: every K3 check says so in
+ * those words, and names the code -UNSUPPORTED (isOutsideSupportCode).
+ */
+const SENT_ELSEWHERE = /redovisningskonsult eller revisor/i
+
+describe('a K3 check that finds the year outside what the K3 document covers', () => {
+  it('names each disclosure the K3 document cannot give -UNSUPPORTED, and it holds the step that shows it', () => {
+    const unsupported = DISCLOSURE_REQUIREMENTS.flatMap((requirement) =>
+      requirement.unsupported ? [{ requirement, unsupported: requirement.unsupported }] : [],
+    )
+    expect(unsupported.length).toBeGreaterThan(0)
+    // Unanswered is a question, never outside support.
+    for (const requirement of DISCLOSURE_REQUIREMENTS) expect(isOutsideSupportCode(requirement.code)).toBe(false)
+    for (const { requirement, unsupported: { code, message } } of unsupported) {
+      expect(message).toMatch(SENT_ELSEWHERE)
+      expect(isOutsideSupportCode(code)).toBe(true)
+      // As the matrix raises it (disclosureIssues), on the step of its placement.
+      const raised = disclosureIssues([
+        { code, status: 'unsupported', placement: requirement.placement, title: requirement.title, message } as DisclosureEvaluation,
+      ])
+      expect(raised).toHaveLength(1)
+      const step = flowStepForIssue(raised[0])
+      expect(['notes', 'directors_report']).toContain(step)
+      expect(outsideSupport(issuesByFlowStep(raised)[step]).map((open) => open.code)).toEqual([code])
+    }
+  })
+
+  it('names each scope check that sends the year elsewhere -UNSUPPORTED, and it holds Företaget; an open answer is a question', () => {
+    const small = { employees: 2, balance_sheet_total: 1_000_000, net_revenue: 2_000_000 }
+    // Over every limit of ÅRL 1 kap. 3 § in both years.
+    const large = { employees: 80, balance_sheet_total: 60_000_000, net_revenue: 120_000_000 }
+    const sizes: AnnualReportSizeMetrics[] = [
+      { current: small, previous: small },
+      { current: large, previous: large },
+      { current: small, previous: null },
+    ]
+    const firstYears: K3FirstYearStatus[] = ['not_first', 'new_company', 'after_k2', 'unknown']
+    const inScope: AnnualReportProfile = {
+      ...emptyAnnualReportProfile('company-1', 'period-1'),
+      is_public_limited_company: false,
+      is_in_liquidation: false,
+      securities_traded_on_regulated_market: false,
+      is_parent_company: false,
+      prepares_consolidated_accounts: false,
+      has_foreign_branch: false,
+      has_crypto_assets: false,
+      has_share_based_payments: false,
+      has_convertible_debt: false,
+      building_revenue_share_pct: 0,
+      has_material_deferred_tax: false,
+      has_other_temporary_differences: false,
+      auditor_report_required: false,
+    }
+    // Every yes/no answer open, yes and no, and the two choices, alone and in pairs.
+    const choices: Array<[keyof AnnualReportProfile, readonly unknown[]]> = [
+      ...(Object.keys(inScope) as Array<keyof AnnualReportProfile>)
+        .filter((key) => typeof inScope[key] === 'boolean')
+        .map((key): [keyof AnnualReportProfile, readonly unknown[]] => [key, [true, false, null]]),
+      ['parent_group_size', ['none', 'small', 'large', null]],
+      ['previous_year_framework', ['k2', 'k3', 'none', null]],
+    ]
+    const profiles: AnnualReportProfile[] = [inScope]
+    for (let i = 0; i < choices.length; i++) {
+      for (let j = i; j < choices.length; j++) {
+        for (const a of choices[i][1]) {
+          for (const b of choices[j][1]) profiles.push({ ...inScope, [choices[i][0]]: a, [choices[j][0]]: b })
+        }
+      }
+    }
+    const year = (profile: AnnualReportProfile, metrics: AnnualReportSizeMetrics, firstYear: K3FirstYearStatus, booked: string[]): EvaluateAnnualReportEligibilityInput => ({
+      entityType: 'aktiebolag',
+      framework: 'k3',
+      periodStart: '2026-01-01',
+      periodEnd: '2026-12-31',
+      profile,
+      metrics,
+      k3: { firstYear, deferredTaxBooked: booked, temporaryDifferenceHints: [] },
+    })
+    const inputs = profiles.map((profile) => year(profile, sizes[0], 'not_first', []))
+    for (const metrics of sizes) {
+      for (const firstYear of firstYears) {
+        for (const booked of [[], ['2240 Avsättningar för uppskjutna skatter']]) inputs.push(year(inScope, metrics, firstYear, booked))
+      }
+    }
+
+    const raised = new Map<string, AnnualReportComplianceIssue>()
+    for (const input of inputs) {
+      for (const found of evaluateAnnualReportEligibility(input).issues) {
+        if (found.code.startsWith('AR-K3-')) raised.set(found.code, found)
+      }
+    }
+    const elsewhere = [...raised.values()].filter((found) => SENT_ELSEWHERE.test(`${found.message} ${found.remediation ?? ''}`))
+    expect(elsewhere.map((found) => found.code)).toEqual(expect.arrayContaining(['AR-K3-STORRE-UNSUPPORTED', 'AR-K3-FIRST-YEAR-UNSUPPORTED']))
+    for (const found of raised.values()) {
+      const sentElsewhere = elsewhere.includes(found)
+      expect(isOutsideSupportCode(found.code), found.code).toBe(sentElsewhere)
+      if (sentElsewhere) {
+        expect(outsideSupport(issuesByFlowStep([found]).company).map((open) => open.code)).toEqual([found.code])
+      } else if (found.code.endsWith('-UNKNOWN')) {
+        // The size is a question only while Accounted holds no earlier year (company-questions.test.ts).
+        expect(flowIssueKind(found, { k3_previous_year: { held: false, recorded_framework: null } }), found.code).toBe('question')
+      }
+    }
   })
 })
 
@@ -332,8 +524,31 @@ describe('deriveFlowSteps', () => {
         ],
       }),
     )
-    expect(states[0]).toMatchObject({ key: 'company', questions: 2, required: 1, deviations: 0 })
-    expect(states[2]).toMatchObject({ key: 'balance_sheet', questions: 0, required: 0, deviations: 1 })
+    expect(states[0]).toMatchObject({ key: 'company', questions: 2, required: 1, deviations: 0, blocked: 0 })
+    expect(states[2]).toMatchObject({ key: 'balance_sheet', questions: 0, required: 0, deviations: 1, blocked: 0 })
+  })
+
+  it('holds Företaget, approved or not, while the year is outside what the K3 document covers', () => {
+    const storre = [issue('AR-K3-STORRE-UNSUPPORTED', 'scope', 'error')]
+    const open = deriveFlowSteps(facts({ issues: storre }))
+    expect(open[0]).toMatchObject({ key: 'company', status: 'open', questions: 0, required: 0, deviations: 1, blocked: 1 })
+    expect(firstOpenFlowStep(open)).toBe('company')
+    // Approved before the answer that put the year outside: asked again, so nothing hides behind a green step.
+    const approved = deriveFlowSteps(facts({ approvals: { ...fingerprints }, issues: storre }))
+    expect(approved[0]).toMatchObject({ key: 'company', status: 'changed', blocked: 1 })
+    expect(approved.slice(1, 7).every((state) => state.status === 'approved' && state.blocked === 0)).toBe(true)
+    expect(contentApproved(approved)).toBe(false)
+  })
+
+  it('holds no step of a K2 report: what rules out K2 is a deviation as before', () => {
+    const states = deriveFlowSteps(
+      facts({
+        approvals: { ...fingerprints },
+        issues: [issue('AR-K2-LARGE', 'scope', 'error'), issue('AR-K2-PUBLIC', 'scope', 'error'), issue('AR-SCOPE-ENTITY', 'scope', 'error')],
+      }),
+    )
+    expect(states[0]).toMatchObject({ key: 'company', status: 'approved', deviations: 3, blocked: 0 })
+    expect(states.every((state) => state.blocked === 0)).toBe(true)
   })
 })
 

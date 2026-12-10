@@ -1,6 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { CONNECTED_FILING_PUBLIC_RELEASED, getAnnualReportCapabilities } from '../../capabilities'
+import { emptyAnnualReportProfile, type AnnualReportComplianceIssue } from '../../compliance-types'
+import { evaluateAnnualReportEligibility } from '../../eligibility'
 import {
   bolagsverketProgress,
+  digitalFilingOffered,
+  digitalFrameworkIssue,
   filingHubProgress,
   fiscalYearLabelOf,
   ink2DeadlineForYear,
@@ -145,5 +150,81 @@ describe('filingHubProgress', () => {
 
   it('leaves out an INK2 the calendar has no deadline for', () => {
     expect(filingHubProgress({ agmRecorded: true, registered: true, ink2Filed: null })).toEqual({ done: 2, total: 2, complete: true })
+  })
+})
+
+describe('digitalFilingOffered', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  /** What the route answers for the report's company: its capabilities and its eligibility. */
+  function compliance(entityType: string, framework: 'k2' | 'k3') {
+    const eligibility = evaluateAnnualReportEligibility({
+      entityType,
+      framework,
+      periodStart: '2026-01-01',
+      periodEnd: '2026-12-31',
+      profile: emptyAnnualReportProfile('company-1', 'period-1'),
+      metrics: {
+        current: { employees: 2, balance_sheet_total: 1_000_000, net_revenue: 2_000_000 },
+        previous: { employees: 2, balance_sheet_total: 900_000, net_revenue: 1_800_000 },
+      },
+      k3: { firstYear: 'not_first', deferredTaxBooked: [], temporaryDifferenceHints: [] },
+    })
+    return { capabilities: getAnnualReportCapabilities(entityType, framework, eligibility, 'company-1'), eligibility }
+  }
+
+  it('offers a K2 aktiebolag the digital filing exactly while the release gate is open, as before', () => {
+    for (const gate of ['', 'true']) {
+      vi.stubEnv('NEXT_PUBLIC_BOLAGSVERKET_FILING_ENABLED', gate)
+      const k2 = compliance('aktiebolag', 'k2')
+      // The gate it replaces: the release switch on, a K2 report, an iXBRL document made.
+      const before = gate === 'true' && k2.capabilities.ixbrl_preview.enabled
+      expect(digitalFilingOffered(k2)).toBe(before)
+      expect(digitalFilingOffered(k2)).toBe(gate === 'true')
+    }
+  })
+
+  it('reads the release gate the client reads', () => {
+    expect(getAnnualReportCapabilities('aktiebolag', 'k2').connected_filing.release_gate_open).toBe(CONNECTED_FILING_PUBLIC_RELEASED)
+  })
+
+  it('offers a K3 report nothing until its release flags are on, then what K2 gets', () => {
+    vi.stubEnv('NEXT_PUBLIC_BOLAGSVERKET_FILING_ENABLED', 'true')
+    vi.stubEnv('NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', '')
+    vi.stubEnv('NEXT_PUBLIC_K3_IXBRL_ENABLED', '')
+    expect(digitalFilingOffered(compliance('aktiebolag', 'k3'))).toBe(false)
+    vi.stubEnv('NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', 'true')
+    vi.stubEnv('NEXT_PUBLIC_K3_IXBRL_ENABLED', 'true')
+    expect(digitalFilingOffered(compliance('aktiebolag', 'k3'))).toBe(true)
+    vi.stubEnv('NEXT_PUBLIC_BOLAGSVERKET_FILING_ENABLED', '')
+    expect(digitalFilingOffered(compliance('aktiebolag', 'k3'))).toBe(false)
+  })
+
+  it('sends the K3 report of a company with its own K3 switch to paper: the switch builds the document, never files it', () => {
+    vi.stubEnv('NEXT_PUBLIC_BOLAGSVERKET_FILING_ENABLED', 'true')
+    vi.stubEnv('NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', '')
+    vi.stubEnv('NEXT_PUBLIC_K3_IXBRL_ENABLED', '')
+    vi.stubEnv('K3_ARSREDOVISNING_COMPANY_IDS', 'company-1')
+    const switchedOn = compliance('aktiebolag', 'k3')
+    expect(switchedOn.capabilities.ixbrl_preview.enabled).toBe(true)
+    expect(digitalFrameworkIssue(switchedOn.eligibility.digital_issues)?.remediation).toBe(
+      'Lämna in årsredovisningen till Bolagsverket på papper.',
+    )
+    expect(digitalFilingOffered(switchedOn)).toBe(false)
+  })
+
+  it('offers no form without a Bolagsverket taxonomy, K2 or not', () => {
+    vi.stubEnv('NEXT_PUBLIC_BOLAGSVERKET_FILING_ENABLED', 'true')
+    expect(digitalFilingOffered(compliance('ekonomisk_forening', 'k2'))).toBe(false)
+  })
+})
+
+describe('digitalFrameworkIssue', () => {
+  const issue = (code: string): AnnualReportComplianceIssue => ({ code, severity: 'error', section: 'scope', message: code })
+
+  it('finds why a K3 report is not filed digitally, and nothing in a K2 list', () => {
+    expect(digitalFrameworkIssue([issue('AR-DIGITAL-AUDIT'), issue('AR-DIGITAL-FRAMEWORK')])?.code).toBe('AR-DIGITAL-FRAMEWORK')
+    expect(digitalFrameworkIssue([issue('AR-DIGITAL-AUDIT'), issue('AR-DIGITAL-ENTITY')])).toBeNull()
+    expect(digitalFrameworkIssue([])).toBeNull()
   })
 })

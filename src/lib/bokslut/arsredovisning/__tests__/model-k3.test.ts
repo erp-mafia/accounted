@@ -4,7 +4,7 @@
  * the kassaflödesanalys a mindre företag's K3 document leaves out.
  */
 import { describe, expect, it } from 'vitest'
-import { applyCashFlowOmission, applyK3Disclosures, k3FirstYearStatus } from '../model'
+import { applyCashFlowOmission, applyK3Disclosures, k3FirstYearStatus, k3PreviousYear } from '../model'
 import type { buildArsredovisningData, K3BuildContext } from '../build-data'
 import { emptyAnnualReportProfile, type AnnualReportEligibilityResult } from '../compliance-types'
 import type { DisclosureFacts } from '../disclosures'
@@ -86,6 +86,45 @@ describe('k3FirstYearStatus', () => {
   })
 })
 
+describe('k3PreviousYear', () => {
+  it('names the recorded framework only when the record of the previous year can be relied on', () => {
+    expect(k3PreviousYear(previousYear, true)).toEqual({ held: true, recorded_framework: 'k3', figures_gap: null })
+    expect(k3PreviousYear({ ...previousYear, framework: 'k2' }, false)).toEqual({
+      held: true,
+      recorded_framework: 'k2',
+      figures_gap: null,
+    })
+    const unreliable = { ...previousYear, source: 'company_default' as const, reliable: false }
+    expect(k3PreviousYear(unreliable, true)).toEqual({ held: true, recorded_framework: null, figures_gap: null })
+  })
+
+  it('holds a previous year when either the record or the comparison year shows one', () => {
+    const none = { fiscal_period_id: null, framework: null, source: null, reliable: false }
+    expect(k3PreviousYear(none, false)).toEqual({ held: false, recorded_framework: null, figures_gap: null })
+    expect(k3PreviousYear(none, true)).toEqual({ held: true, recorded_framework: null, figures_gap: null })
+  })
+
+  it('says why a held previous year gives no figures of its own, as the build found it', () => {
+    for (const gap of ['empty', 'opening_balances', 'unreadable'] as const) {
+      expect(k3PreviousYear(previousYear, true, gap).figures_gap).toBe(gap)
+    }
+  })
+
+  it('decides the first-year status the same way: the record, else the answer, and "none" only without a held year', () => {
+    const unreliable = { ...previousYear, source: 'company_default' as const, reliable: false }
+    for (const record of [previousYear, { ...previousYear, framework: 'k2' as const }, unreliable]) {
+      for (const hasPreviousPeriod of [true, false]) {
+        const { recorded_framework: recorded, held } = k3PreviousYear(record, hasPreviousPeriod)
+        for (const profileAnswer of ['k3', 'k2', 'none', null] as const) {
+          const status = k3FirstYearStatus({ previousYear: record, hasPreviousPeriod, profileAnswer })
+          if (recorded) expect(status).toBe(recorded === 'k3' ? 'not_first' : 'after_k2')
+          else if (profileAnswer === 'none') expect(status).toBe(held ? 'unknown' : 'new_company')
+        }
+      }
+    }
+  })
+})
+
 describe('applyK3Disclosures', () => {
   const context = (answers: K3BuildContext['answers']): K3BuildContext => ({ facts, answers, previousYear })
 
@@ -105,6 +144,8 @@ describe('applyK3Disclosures', () => {
     )
     expect(value.k3_disclosures).toBe(evaluations)
     expect(value.k3_first_year).toBe('not_first')
+    // Steg 1 reads it to show the recorded framework instead of asking for it.
+    expect(value.k3_previous_year).toEqual({ held: true, recorded_framework: 'k3', figures_gap: null })
     expect(value.k3_forvaltningsberattelse).toEqual([
       {
         concept: 'ViktigaExternaFaktorerPaverkatForetagetStallningResultat',

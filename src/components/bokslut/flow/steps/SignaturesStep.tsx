@@ -25,7 +25,7 @@ import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { useToast } from '@/components/ui/use-toast'
 import type { AnnualReportComplianceIssue, AnnualReportVersionSummary } from '@/lib/bokslut/arsredovisning/compliance-types'
-import { flowStepForIssue } from '@/lib/bokslut/arsredovisning/flow/issues'
+import { flowIssueKind, flowStepForIssue, isK3DraftOnly } from '@/lib/bokslut/arsredovisning/flow/issues'
 import { contentApproved, flowStepSettled } from '@/lib/bokslut/arsredovisning/flow/state'
 import { carryAssignments, rosterToLock } from '@/lib/bokslut/arsredovisning/flow/roster'
 import { isApprovableStepKey } from '@/lib/bokslut/arsredovisning/flow/steps'
@@ -122,6 +122,7 @@ export function SignaturesStep() {
   const { formatDateLong } = useFormat()
   const {
     periodId,
+    report,
     compliance,
     issues,
     states,
@@ -371,7 +372,10 @@ export function SignaturesStep() {
   )
   const formValid = !sendsBankId || Object.values(rosterErrors).every((invalid) => !invalid)
   const unsettledSteps = states.filter((state) => isApprovableStepKey(state.key) && !flowStepSettled(state))
-  const readyToSend = contentApproved(states) && rosterBoard.length > 0
+  // A granskningsutkast is never locked (AR-K3-DRAFT-ONLY, completeness.ts): Skicka waits and
+  // says so, instead of recording the roster confirmation for a lock that is refused.
+  const k3DraftOnly = isK3DraftOnly(compliance.validation.issues)
+  const readyToSend = contentApproved(states) && rosterBoard.length > 0 && !k3DraftOnly
 
   /**
    * Lock a version of what is stored now: the finalize the one-page view's
@@ -447,13 +451,23 @@ export function SignaturesStep() {
     if (!navigated) refreshSigning()
   }
 
-  /** Issues that stop a lock, each with the step that answers it. */
+  /**
+   * Issues that stop a lock, each with the step that answers it; one this
+   * step holds itself links nowhere, the step is already here. A deviation
+   * says what to do about it, as the step showing it does (FlowStepIssues). A
+   * question or an approval is settled on its step, with that step's own
+   * controls: its text names the one-page view's, so it is not repeated here.
+   */
   const issueLines = (list: readonly AnnualReportComplianceIssue[]) =>
     list.map((issue, i) => {
       const step = flowStepForIssue(issue)
+      const remediation = flowIssueKind(issue, report) === 'deviation' ? issue.remediation : undefined
       return (
-        <AttnLine key={`${issue.code}-${i}`} action={{ label: t(`steps.${step}`), onClick: () => goTo(step) }}>
-          {issue.message}
+        <AttnLine
+          key={`${issue.code}-${i}`}
+          action={step === 'signatures' ? undefined : { label: t(`steps.${step}`), onClick: () => goTo(step) }}
+        >
+          {remediation ? `${issue.message} ${remediation}` : issue.message}
         </AttnLine>
       )
     })
@@ -618,7 +632,9 @@ export function SignaturesStep() {
               {locksOnly ? t('signatures.lock_only') : together ? tSign('sign_now') : t('signatures.send')}
             </Button>
           </div>
-          {canWrite && unsettledSteps.length > 0 ? (
+          {canWrite && k3DraftOnly ? (
+            <div className="text-xs leading-[18px] text-muted-foreground">{t('signatures.k3_draft_only')}</div>
+          ) : canWrite && unsettledSteps.length > 0 ? (
             <div className="text-xs leading-[18px] text-muted-foreground">
               {t('signatures.wait_steps')}{' '}
               {unsettledSteps.map((state, i) => (

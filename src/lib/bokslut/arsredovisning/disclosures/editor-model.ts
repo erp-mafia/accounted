@@ -4,7 +4,33 @@
  */
 import type { EquityMovementKind } from '../equity-kinds'
 import type { EquitySpecificationYear, LossCoverTransfer, UnclassifiedEquityEntry } from '../equity-specification'
-import type { DisclosureAnswer, DisclosureAnswers, DisclosureEvaluation } from './types'
+import type { DisclosureAnswer, DisclosureAnswers, DisclosureEvaluation, DisclosureProducer } from './types'
+
+/**
+ * The requirement whose verifikat the editor's equity section classifies:
+ * the specification of changes in equity shows each kind of change apart
+ * (K3 punkt 6.3 a-e), so a verifikat the ledger cannot classify waits for
+ * the person's choice there.
+ */
+export const EQUITY_CLASSIFICATION_REQUIREMENT_ID = 'fb.eget_kapital'
+
+/**
+ * Whether the person answers the requirement in the editor: one of its
+ * questions or texts (not met by a field of its own, and typed, confirmed
+ * or a generated one with a question whether it applies, as
+ * editableDisclosures lists them), or the equity verifikat its equity
+ * section classifies. Any other requirement is met from the books or a
+ * register, or is not supported.
+ */
+export function answeredInK3Editor(requirement: {
+  id: string
+  existing?: string | null
+  producer: DisclosureProducer
+  question?: string | null
+}): boolean {
+  if (requirement.id === EQUITY_CLASSIFICATION_REQUIREMENT_ID) return true
+  return !requirement.existing && (requirement.producer !== 'generated' || Boolean(requirement.question))
+}
 
 /**
  * The requirements the user answers: not met by a field of its own

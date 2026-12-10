@@ -7,7 +7,7 @@ import { useTranslations } from 'next-intl'
 import { EllipsisHorizontalIcon, ExclamationTriangleIcon } from '@/components/icons'
 import { useFiscalScope, useUrlFiscalPeriod } from '@/components/providers/FiscalScopeProvider'
 import { StepRail, type StepRailStep } from '@/components/bokslut/StepRail'
-import { AttnLine } from '@/components/ui/attn-line'
+import { ATTN_ACTION_CLASS, AttnLine } from '@/components/ui/attn-line'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -23,7 +23,7 @@ import { useToast } from '@/components/ui/use-toast'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { useCompany } from '@/contexts/CompanyContext'
 import type { AnnualReportVersionSummary } from '@/lib/bokslut/arsredovisning/compliance-types'
-import { approvalConfirmations, issuesByFlowStep } from '@/lib/bokslut/arsredovisning/flow/issues'
+import { approvalConfirmations, isK3DraftOnly, issuesByFlowStep } from '@/lib/bokslut/arsredovisning/flow/issues'
 import {
   deriveFlowSteps,
   firstOpenFlowStep,
@@ -57,7 +57,7 @@ import {
   type FlowCompliance,
   type FlowTax,
 } from './flow-context'
-import { ANNUAL_REPORT_PAGE_PATH, onePageHref } from './links'
+import { ANNUAL_REPORT_PAGE_PATH, onePageHref, SIE_EXPORT_HREF } from './links'
 import { PreviewDialog } from './PreviewDialog'
 import { OwnWrites, ReportReadOrder } from './read-order'
 import {
@@ -348,7 +348,10 @@ function AnnualReportFlowYear({ periodId }: { periodId: string }) {
         : null,
     [ready],
   )
-  const issues = useMemo(() => (ready ? issuesByFlowStep(ready.compliance.validation.issues) : null), [ready])
+  const issues = useMemo(
+    () => (ready ? issuesByFlowStep(ready.compliance.validation.issues, ready.report) : null),
+    [ready],
+  )
   const states = useMemo(() => {
     if (!ready || !fingerprints) return null
     // Out for signature until every signer has signed; signed, filed or registered after.
@@ -365,6 +368,7 @@ function AnnualReportFlowYear({ periodId }: { periodId: string }) {
       ),
       fingerprints,
       issues: ready.compliance.validation.issues,
+      report: ready.report,
       locked: Boolean(lockingVersion),
       signatures,
       filing,
@@ -406,7 +410,8 @@ function AnnualReportFlowYear({ periodId }: { periodId: string }) {
       // The page may show an older report than the one stored: an approval would record its fingerprint.
       if (reads.stale) return false
       const state = states.find((candidate) => candidate.key === target)
-      if (state && state.required > 0) {
+      // A required question left, or a year outside what Accounted supports: not approved.
+      if (state && (state.required > 0 || state.blocked > 0)) {
         markTried(target)
         return false
       }
@@ -519,6 +524,11 @@ function AnnualReportFlowYear({ periodId }: { periodId: string }) {
   const statusLabel = lockingVersion ? t(`status.${lockingVersion.status}`) : t('status.draft')
   const pdfBase = `/api/bookkeeping/fiscal-periods/${periodId}/arsredovisning/pdf`
   const pdfSrc = lockingVersion ? `${pdfBase}?version=${encodeURIComponent(lockingVersion.id)}` : pdfBase
+  // The K3 document is a granskningsutkast until K3 is released (completeness.ts,
+  // AR-K3-DRAFT-ONLY): said from steg 1 and on every step, as the one-page view
+  // says it at its top, with what can be done with it instead. Its PDF link is
+  // the live draft (pdfBase), never a version locked while K3 was released.
+  const k3DraftOnly = isK3DraftOnly(contextValue.compliance.validation.issues)
 
   const railSteps: StepRailStep[] = contextValue.states.map((state, i) => {
     const settled = state.status === 'approved' || state.status === 'done'
@@ -594,6 +604,22 @@ function AnnualReportFlowYear({ periodId }: { periodId: string }) {
         />
 
         <div className="mx-auto w-full max-w-3xl space-y-6">
+          {k3DraftOnly ? (
+            <AttnLine>
+              {t.rich('k3_draft', {
+                pdf: (chunks) => (
+                  <a href={pdfBase} download className={ATTN_ACTION_CLASS}>
+                    {chunks}
+                  </a>
+                ),
+                sie: (chunks) => (
+                  <Link href={SIE_EXPORT_HREF} className={ATTN_ACTION_CLASS}>
+                    {chunks}
+                  </Link>
+                ),
+              })}
+            </AttnLine>
+          ) : null}
           {report.result_pending_close ? (
             <AttnLine
               action={{

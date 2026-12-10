@@ -11,7 +11,7 @@
 import type { AnnualReportComplianceIssue, AnnualReportProfile, AnnualReportVersionSummary } from '../compliance-types'
 import type { ArsredovisningData } from '../types'
 import { fingerprintOf } from './fingerprint'
-import { issuesByFlowStep, requiredQuestions } from './issues'
+import { issuesByFlowStep, outsideSupport, requiredQuestions, type FlowIssueReport } from './issues'
 import {
   ANNUAL_REPORT_APPROVABLE_STEP_KEYS,
   ANNUAL_REPORT_FLOW_STEP_KEYS,
@@ -169,6 +169,8 @@ export interface FlowFacts {
   fingerprints: Readonly<Record<ApprovableStepKey, string | null>>
   /** The draft's completeness issues. */
   issues: readonly AnnualReportComplianceIssue[]
+  /** The report they are of, as an issue's kind reads it (flowIssueKind). */
+  report?: FlowIssueReport
   /** A version froze the content (lockingVersion). */
   locked: boolean
   signatures: FlowSignaturesState
@@ -196,20 +198,24 @@ export interface FlowStepState {
   required: number
   /** Real deviations in the figures or the document (amber). */
   deviations: number
+  /** Of those, the ones that keep the step from being approved: the year is outside what Accounted supports (outsideSupport). */
+  blocked: number
 }
 
 export function deriveFlowSteps(facts: FlowFacts): FlowStepState[] {
-  const byStep = issuesByFlowStep(facts.issues)
+  const byStep = issuesByFlowStep(facts.issues, facts.report)
   return ANNUAL_REPORT_FLOW_STEP_KEYS.map((key) => {
     const stepIssues = byStep[key]
     const { questions, deviations } = stepIssues
     const required = requiredQuestions(stepIssues).length
+    const blocked = outsideSupport(stepIssues).length
     return {
       key,
-      status: stepStatus(key, facts, stepIssues.confirmations.length > 0 || required > 0),
+      status: stepStatus(key, facts, stepIssues.confirmations.length > 0 || required > 0 || blocked > 0),
       questions: questions.length,
       required,
       deviations: deviations.length,
+      blocked,
     }
   })
 }
@@ -219,7 +225,8 @@ export function deriveFlowSteps(facts: FlowFacts): FlowStepState[] {
  * something again: the confirmation its approval recorded is open again (a
  * later text save clears the förvaltningsberättelse's), or a required
  * question came up without its content changing (a K2 relief that lapses
- * with later bookings asks two on Företaget). Then it reads as changed, so
+ * with later bookings asks two on Företaget), or the year is outside what
+ * Accounted supports (outsideSupport). Then it reads as changed, so
  * nothing it asks for hides behind a green step.
  *
  * While a version froze the content the steps read as done, except one that

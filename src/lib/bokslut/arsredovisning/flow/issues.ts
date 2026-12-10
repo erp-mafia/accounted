@@ -17,9 +17,19 @@
  * where they are, in completeness.ts and the finalize path.
  */
 import type { AnnualReportComplianceIssue } from '../compliance-types'
+import { K3_EDITOR_CODES } from '../disclosures'
+import type { ArsredovisningData } from '../types'
+import { K3_DRAFT_ONLY_CODE } from '../workflow-steps'
 import type { AnnualReportFlowStepKey } from './steps'
 
 export type FlowIssueKind = 'question' | 'approval' | 'deviation'
+
+/**
+ * What an issue's kind reads from the report besides the issue: for K3,
+ * whether Accounted holds a year before this one (model.ts, k3PreviousYear).
+ * Without it every issue is read by its code alone.
+ */
+export type FlowIssueReport = Pick<ArsredovisningData, 'k3_previous_year'>
 
 /** A confirmation of the compliance update (PATCH .../arsredovisning/compliance). */
 export type FlowConfirmationField = 'k2_assessment_confirmed' | 'narrative_confirmed' | 'signer_roster_confirmed'
@@ -58,10 +68,62 @@ const QUESTION_CODES: ReadonlySet<string> = new Set([
   'AR-AUDITOR-REPORT-MISSING',
 ])
 
-export function flowIssueKind(issue: Pick<AnnualReportComplianceIssue, 'code'>): FlowIssueKind {
+/**
+ * A K3 year whose previous year gives no figures, so its size is not known
+ * (eligibility.ts). While Accounted holds no year before this one it is an
+ * answer, Steg 1's first-year question (company-questions.ts): "Ingen,
+ * första året" settles it, and any other answer leaves the previous year to
+ * be brought into Accounted. Once Accounted holds that year, without figures
+ * of its own or with figures that could not be read, no answer settles it:
+ * the books do, so it is a deviation with what to do about it. Not knowing
+ * whether Accounted holds the year reads as holding it.
+ */
+const K3_SIZE_UNKNOWN_CODE = 'AR-K3-SIZE-UNKNOWN'
+
+export function flowIssueKind(issue: Pick<AnnualReportComplianceIssue, 'code'>, report?: FlowIssueReport): FlowIssueKind {
   if (Object.hasOwn(APPROVAL_CONFIRMATIONS, issue.code)) return 'approval'
-  if (QUESTION_CODES.has(issue.code) || issue.code.endsWith('-UNKNOWN')) return 'question'
+  if (issue.code === K3_SIZE_UNKNOWN_CODE) return report?.k3_previous_year?.held === false ? 'question' : 'deviation'
+  // The K3 disclosure matrix's open questions, texts and equity
+  // classifications are answers too, given in the K3 editor (K3_EDITOR_CODES).
+  if (QUESTION_CODES.has(issue.code) || K3_EDITOR_CODES.has(issue.code) || issue.code.endsWith('-UNKNOWN')) {
+    return 'question'
+  }
   return 'deviation'
+}
+
+/**
+ * A year outside what Accounted's K3 document covers. Every K3 check that
+ * finds one names its code AR-K3-...-UNSUPPORTED: the scope checks
+ * (eligibility.ts: a larger company, the first K3 year after K2, deferred
+ * tax on other temporary differences, a moderföretag with
+ * koncernredovisning) and the K3 disclosure matrix (disclosures/, a
+ * requirement's `unsupported`: no going concern, fair value). No answer in
+ * the nine steps settles one, so it holds the step that shows it (Företaget
+ * for the scope, Noter or Förvaltningsberättelse for a disclosure): the step
+ * is not approved, and the person is not led through the rest of a year
+ * Accounted cannot finish. The suffix is the one definition, so a new check
+ * named that way holds with no list to keep in step; no K2 code has it.
+ */
+const OUTSIDE_SUPPORT_CODE = /^AR-K3-.+-UNSUPPORTED$/
+
+/** Whether an issue says the year is outside what Accounted's K3 document covers. */
+export function isOutsideSupportCode(code: string): boolean {
+  return OUTSIDE_SUPPORT_CODE.test(code)
+}
+
+/** A step's deviations that hold its approval: the year is outside what Accounted supports. */
+export function outsideSupport(issues: Pick<FlowStepIssues, 'deviations'>): AnnualReportComplianceIssue[] {
+  return issues.deviations.filter((issue) => isOutsideSupportCode(issue.code))
+}
+
+/**
+ * The step of the nine that answers a question: Noter (steg 6) for every
+ * K3 question, those the förvaltningsberättelse shows too, since the K3
+ * editor sits there. Null for any other question, answered where it is
+ * shown or on the one-page årsredovisning.
+ */
+export function flowStepAnswering(issue: Pick<AnnualReportComplianceIssue, 'code'>): AnnualReportFlowStepKey | null {
+  return K3_EDITOR_CODES.has(issue.code) ? 'notes' : null
 }
 
 /** Codes whose step is not the one their section names. */
@@ -135,12 +197,24 @@ export interface FlowStepIssues {
 }
 
 /**
+ * Whether the K3 document is a granskningsutkast (completeness.ts,
+ * AR-K3-DRAFT-ONLY). The nine steps say so above every step
+ * (AnnualReportFlow), so no step lists or counts it as its own finding, and
+ * nothing leads to the signing a draft never gets.
+ */
+export function isK3DraftOnly(issues: readonly Pick<AnnualReportComplianceIssue, 'code'>[]): boolean {
+  return issues.some((issue) => issue.code === K3_DRAFT_ONLY_CODE)
+}
+
+/**
  * The issues each step shows, questions apart from deviations, and apart
- * from both what the step's approval confirms. Info-level issues are notes,
- * not findings, and are not listed.
+ * from both what the step's approval confirms, for the report they are of
+ * (flowIssueKind). Info-level issues are notes, not findings, and are not
+ * listed; nor is the granskningsutkast, said above every step (isK3DraftOnly).
  */
 export function issuesByFlowStep(
   issues: readonly AnnualReportComplianceIssue[],
+  report?: FlowIssueReport,
 ): Record<AnnualReportFlowStepKey, FlowStepIssues> {
   const empty = (): FlowStepIssues => ({ questions: [], deviations: [], confirmations: [] })
   const result: Record<AnnualReportFlowStepKey, FlowStepIssues> = {
@@ -155,8 +229,8 @@ export function issuesByFlowStep(
     filing: empty(),
   }
   for (const issue of issues) {
-    if (issue.severity === 'info') continue
-    const kind = flowIssueKind(issue)
+    if (issue.severity === 'info' || issue.code === K3_DRAFT_ONLY_CODE) continue
+    const kind = flowIssueKind(issue, report)
     const step = result[flowStepForIssue(issue)]
     if (kind === 'approval') step.confirmations.push(issue)
     else if (kind === 'question') step.questions.push(issue)

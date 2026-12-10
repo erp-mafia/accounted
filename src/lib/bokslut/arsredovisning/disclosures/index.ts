@@ -12,6 +12,7 @@
  */
 import type { AccountingFramework } from '@/types'
 import type { AnnualReportComplianceIssue } from '../compliance-types'
+import { answeredInK3Editor } from './editor-model'
 import { K3_MINDRE_REQUIREMENTS } from './k3-mindre'
 import type {
   DisclosureAnswer,
@@ -27,6 +28,15 @@ export { collectDisclosureFacts, temporaryDifferenceSignals, type DisclosureFact
 
 /** Every requirement the product knows, in document order within each placement. */
 export const DISCLOSURE_REQUIREMENTS: readonly DisclosureRequirement[] = [...K3_MINDRE_REQUIREMENTS]
+
+/**
+ * The completeness codes the person settles in the K3 editor
+ * (answeredInK3Editor): its questions, texts and equity classifications.
+ * A requirement's unsupported code is never among them.
+ */
+export const K3_EDITOR_CODES: ReadonlySet<string> = new Set(
+  DISCLOSURE_REQUIREMENTS.filter(answeredInK3Editor).map((requirement) => requirement.code),
+)
 
 /** The requirements for a framework and size class. */
 export function requirementsFor(framework: AccountingFramework, size: DisclosureSize): DisclosureRequirement[] {
@@ -112,10 +122,14 @@ export function disclosureIssues(evaluations: readonly DisclosureEvaluation[]): 
       severity: 'error' as const,
       section: e.placement === 'management_report' ? ('management_report' as const) : ('notes' as const),
       message: e.message ?? `${e.title}: uppgift saknas.`,
+      // The K3 editor is headed K3-upplysningar and saves with its own
+      // button, in the one-page view and in steg 6 of the nine steps. What
+      // it does not answer says in its message where it is fixed (the asset
+      // register), or is not supported.
       remediation:
-        e.status === 'unsupported'
-          ? undefined
-          : 'Besvara frågan under K3-upplysningar på årsredovisningssidan och klicka på Spara texten.',
+        e.status === 'missing' && answeredInK3Editor(e)
+          ? 'Svara under K3-upplysningar och klicka på Spara K3-upplysningar.'
+          : undefined,
     }))
 }
 

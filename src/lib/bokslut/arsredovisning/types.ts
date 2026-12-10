@@ -2,6 +2,7 @@ import type { KassaflodesanalysReport } from '@/lib/reports/kassaflodesanalys'
 import type { EquitySpecification } from './equity-specification'
 import type { EquityMovementKind } from './equity-kinds'
 import type { DisclosureAnswers, DisclosureEvaluation, K3FirstYearStatus } from './disclosures/types'
+import type { PreviousYearGap } from './eligibility'
 import type { FixedAssetNoteTable } from './k2-fixed-asset-note'
 
 /**
@@ -13,6 +14,25 @@ export interface K3ForvaltningsberattelseItem {
   concept: string | null
   heading: string
   text: string
+}
+
+/** What Accounted holds about the year before a K3 year (model.ts, k3PreviousYear). */
+export interface K3PreviousYear {
+  /** Accounted holds the fiscal year before this one, so this is not the company's first årsredovisning. */
+  held: boolean
+  /**
+   * The framework that year's årsredovisning was prepared under, from the
+   * per-year record when it can be relied on; null when the record does not
+   * decide and the profile answer does.
+   */
+  recorded_framework: 'k2' | 'k3' | null
+  /**
+   * Why that year gives no figures of its own (build-data.ts): no
+   * bookkeeping, only its ingående balans from an SIE balance file, or
+   * figures that could not be read. Null when it gives them or is not held;
+   * absent on reports built before it.
+   */
+  figures_gap?: PreviousYearGap | null
 }
 
 /**
@@ -289,6 +309,9 @@ export interface ArsredovisningData {
   k3_release?: 'review_draft' | 'final'
   /** K3 only: whether this is the company's first K3 year (K3 35.3). */
   k3_first_year?: K3FirstYearStatus
+  /** K3 only: what decides the first-year status besides the profile
+   *  answer (model.ts, k3PreviousYear). Absent on reports built before it. */
+  k3_previous_year?: K3PreviousYear
   /** Underskrifter: names of board members + VD, and the revisor's slots
    *  (revisor roles, the revisorspåteckning). Filled by signature flow. */
   signatures: {

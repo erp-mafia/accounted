@@ -51,11 +51,15 @@ export function DirectorsReportStep() {
 
   const required = new Set(requiredQuestions(issues.directors_report).map((issue) => issue.code))
   const missing = (code: string) => tried.has('directors_report') && required.has(code)
-  const listed = issues.directors_report.questions.filter((issue) => !isDirectorsReportTextCode(issue.code))
   const office = report.company.registered_office?.trim() ?? ''
   const k3Texts = report.k3_forvaltningsberattelse ?? []
-  // K3 questions for the förvaltningsberättelse are answered with the other K3 questions in steg 6.
+  // K3 questions for the förvaltningsberättelse are answered with the other K3 questions in steg 6:
+  // counted in the K3 section, which leads there, and not listed again among the questions.
   const k3Open = openK3ManagementReportQuestions(report.k3_disclosures)
+  const k3OpenCodes = new Set(k3Open.map((evaluation) => evaluation.code))
+  const listed = issues.directors_report.questions.filter(
+    (issue) => !isDirectorsReportTextCode(issue.code) && !k3OpenCodes.has(issue.code),
+  )
 
   const setThousandsAndSave = (next: boolean) => {
     const n = pick('tkr', next)
@@ -203,7 +207,12 @@ export function DirectorsReportStep() {
             </Button>
           }
         >
-          {k3Open.length > 0 ? <p className={FIELD_NOTE}>{t('k3.open', { count: k3Open.length })}</p> : null}
+          {k3Open.length > 0 ? (
+            // Amber once the person tried to approve past them, as a question left reads.
+            <p className={tried.has('directors_report') ? 'text-xs font-medium leading-[18px] text-attn' : FIELD_NOTE}>
+              {t('k3.open', { count: k3Open.length })}
+            </p>
+          ) : null}
           {k3Texts.length > 0 ? (
             <div className="space-y-3" data-ph-mask="">
               {k3Texts.map((item, i) => (

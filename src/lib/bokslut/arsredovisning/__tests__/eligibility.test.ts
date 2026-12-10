@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { getAnnualReportCapabilities } from '../capabilities'
 import { emptyAnnualReportProfile, type AnnualReportProfile } from '../compliance-types'
 import { evaluateAnnualReportEligibility } from '../eligibility'
 import { issuesByFlowStep, requiredQuestions } from '../flow/issues'
@@ -381,6 +382,49 @@ describe('evaluateAnnualReportEligibility', () => {
       expect(k2Year()).toEqual(before)
     })
   })
+
+  // What the K3 filing notice says follows what the company has: the paper
+  // flow once the K3 report is released for it, the iXBRL document once it
+  // is built for it (capabilities.ts), and no notice once K3 files digitally.
+  describe('the K3 filing notice, for each release state', () => {
+    const DRAFT = 'Accounted kan ännu inte lämna in en K3-årsredovisning digitalt: K3-dokumentet finns som PDF för granskning, men inget iXBRL-dokument skapas för det än.'
+    const PAPER = 'Accounted lämnar ännu inte in K3-årsredovisningar digitalt, och inget iXBRL-dokument skapas för K3-årsredovisningar än.'
+    const PAPER_WITH_IXBRL =
+      'Accounted lämnar ännu inte in K3-årsredovisningar digitalt. iXBRL-dokumentet går att förhandsgranska och ladda ned, men direktinlämningen av K3 är inte öppnad.'
+    const ON_PAPER = 'Lämna in årsredovisningen till Bolagsverket på papper.'
+
+    it.each([
+      ['every flag off', '', '', '', DRAFT],
+      ['the iXBRL flag alone', '', 'true', '', DRAFT],
+      ['the årsredovisning flag alone', 'true', '', '', PAPER],
+      ['the company switch', '', '', 'company-1', PAPER_WITH_IXBRL],
+      ['the årsredovisning flag and the company switch', 'true', '', 'company-1', PAPER_WITH_IXBRL],
+      ['both release flags', 'true', 'true', '', null],
+    ] as const)('with %s', (_state, arsredovisning, ixbrl, switchedOn, message) => {
+      vi.stubEnv('NEXT_PUBLIC_K3_ARSREDOVISNING_ENABLED', arsredovisning)
+      vi.stubEnv('NEXT_PUBLIC_K3_IXBRL_ENABLED', ixbrl)
+      vi.stubEnv('K3_ARSREDOVISNING_COMPANY_IDS', switchedOn)
+      const result = evaluateAnnualReportEligibility({
+        entityType: 'aktiebolag',
+        framework: 'k3',
+        periodStart: '2026-01-01',
+        periodEnd: '2026-12-31',
+        profile: { ...completeProfile(), has_other_temporary_differences: false },
+        metrics,
+        k3: { firstYear: 'not_first', deferredTaxBooked: [], temporaryDifferenceHints: [] },
+      })
+      const notice = result.digital_issues.find((item) => item.code === 'AR-DIGITAL-FRAMEWORK') ?? null
+      expect(notice?.message ?? null).toBe(message)
+      // The notice offers what the capabilities give the company, and no more.
+      const capabilities = getAnnualReportCapabilities('aktiebolag', 'k3', result, 'company-1')
+      if (notice) {
+        expect(notice.remediation === ON_PAPER).toBe(capabilities.paper.enabled)
+        expect(notice.message.includes('går att förhandsgranska')).toBe(capabilities.ixbrl_preview.enabled)
+      } else {
+        expect(result.digital_filing_eligible).toBe(true)
+      }
+    })
+  })
 })
 
 describe('the K3 scope checks (fail closed)', () => {
@@ -520,7 +564,8 @@ describe('the K3 scope checks (fail closed)', () => {
       expect(codes(result)).toEqual(['AR-K3-SIZE-UNKNOWN'])
       expect(result.issues[0].message).toMatch(/^Föregående räkenskapsår finns inte i Accounted/)
       expect(result.issues[0].remediation).toContain('första räkenskapsår')
-      const step = issuesByFlowStep(result.issues).company
+      // With no earlier year in Accounted, step 1's first-year question answers it (flow/issues.ts).
+      const step = issuesByFlowStep(result.issues, { k3_previous_year: { held: false, recorded_framework: null } }).company
       expect(requiredQuestions(step).map((issue) => issue.code)).toEqual(['AR-K3-SIZE-UNKNOWN'])
     })
 
@@ -552,9 +597,10 @@ describe('the K3 scope checks (fail closed)', () => {
       expect(codes(empty)).toEqual(['AR-K3-SIZE-UNKNOWN'])
       expect(empty.issues[0].message).toMatch(/^Föregående räkenskapsår saknar bokföring i Accounted/)
       expect(empty.issues[0].remediation).not.toContain('första räkenskapsår')
-      expect(requiredQuestions(issuesByFlowStep(empty.issues).company).map((issue) => issue.code)).toEqual([
-        'AR-K3-SIZE-UNKNOWN',
-      ])
+      // No answer reaches it: step 1 shows it as a deviation, with what to do (flow/issues.ts).
+      const step = issuesByFlowStep(empty.issues, { k3_previous_year: { held: true, recorded_framework: null } }).company
+      expect(requiredQuestions(step)).toEqual([])
+      expect(step.deviations.map((issue) => issue.code)).toEqual(['AR-K3-SIZE-UNKNOWN'])
       // "No earlier årsredovisning" against a year Accounted holds is not a first year (k3FirstYearStatus).
       expect(
         codes(evaluate({ metrics: { current: large, previous: zero }, k3: { ...k3, firstYear: 'unknown', previousYearGap: 'empty' } })),
@@ -579,7 +625,8 @@ describe('the K3 scope checks (fail closed)', () => {
       expect(unreadable.size_classification).toBe('unknown')
       const size = unreadable.issues.find((issue) => issue.code === 'AR-K3-SIZE-UNKNOWN')
       expect(size?.message).toMatch(/^Föregående räkenskapsårs siffror kunde inte läsas/)
-      expect(size?.remediation).toBe('Försök igen, och kontakta supporten om felet kvarstår.')
+      // No action brings them but a page load, which reads them again.
+      expect(size?.remediation).toBe('Ladda om sidan så läses siffrorna igen. Kontakta supporten om felet kvarstår.')
     })
 
     it('leaves a year with its previous year in Accounted classified from both years', () => {

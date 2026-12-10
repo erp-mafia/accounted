@@ -8,6 +8,7 @@ import { ATTN_ACTION_CLASS, AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
 import { StepBar } from '@/components/ui/step-bar'
 import { ANNUAL_REPORT_FLOW_STEP_KEYS, isApprovableStepKey, type AnnualReportFlowStepKey } from '@/lib/bokslut/arsredovisning/flow/steps'
+import { flowStepAnswering } from '@/lib/bokslut/arsredovisning/flow/issues'
 import type { AnnualReportComplianceIssue } from '@/lib/bokslut/arsredovisning/compliance-types'
 import { cn } from '@/lib/utils'
 import { useAnnualReportFlow } from './flow-context'
@@ -51,9 +52,11 @@ export function FlowStepHead({ step, lead }: { step: AnnualReportFlowStepKey; le
 
 /**
  * Questions on a step that the step has no answer for itself, each with a
- * link to where it is answered: the one-page årsredovisning. Nothing routed
- * to a step is left unseen. Quiet until the person tried to approve past a
- * required one; then that one reads "Svar saknas".
+ * way to where it is answered: the step of the nine that answers it (the K3
+ * editor in Noter, flowStepAnswering), else the one-page årsredovisning.
+ * Nothing routed to a step is left unseen, and no "Svara" leads to the step
+ * it stands in. Quiet until the person tried to approve past a required
+ * one; then that one reads "Svar saknas".
  */
 export function FlowStepQuestions({
   step,
@@ -65,31 +68,43 @@ export function FlowStepQuestions({
   className?: string
 }) {
   const t = useTranslations('annualReportFlow')
-  const { periodId, tried } = useAnnualReportFlow()
+  const { periodId, tried, goTo } = useAnnualReportFlow()
   if (issues.length === 0) return null
   const href = onePageHref(periodId, step)
   return (
     <FlowSection title={t('questions.title', { count: issues.length })} className={className}>
       <div>
-        {issues.map((issue, i) => (
-          <FlowQuestion
-            key={`${issue.code}-${i}`}
-            question={issue.message}
-            help={issue.remediation}
-            unanswered={tried.has(step) && issue.severity === 'error'}
-            answer={
-              <Button asChild variant="outline" size="toolbar">
-                <Link href={href}>{t('questions.answer')}</Link>
-              </Button>
-            }
-          />
-        ))}
+        {issues.map((issue, i) => {
+          const answering = flowStepAnswering(issue)
+          return (
+            <FlowQuestion
+              key={`${issue.code}-${i}`}
+              question={issue.message}
+              help={issue.remediation}
+              unanswered={tried.has(step) && issue.severity === 'error'}
+              answer={
+                answering === step ? null : answering ? (
+                  <Button variant="outline" size="toolbar" onClick={() => goTo(answering)}>
+                    {t('questions.answer')}
+                  </Button>
+                ) : (
+                  <Button asChild variant="outline" size="toolbar">
+                    <Link href={href}>{t('questions.answer')}</Link>
+                  </Button>
+                )
+              }
+            />
+          )
+        })}
       </div>
     </FlowSection>
   )
 }
 
-/** A step's findings: the deviations (amber) and, once tried, the questions left. */
+/**
+ * A step's findings (amber): each deviation with what to do about it, as
+ * the one-page årsredovisning shows them.
+ */
 export function FlowStepIssues({
   issues,
   className,
@@ -101,7 +116,9 @@ export function FlowStepIssues({
   return (
     <div className={cn('space-y-2', className)}>
       {issues.map((issue, i) => (
-        <AttnLine key={`${issue.code}-${i}`}>{issue.message}</AttnLine>
+        <AttnLine key={`${issue.code}-${i}`}>
+          {issue.remediation ? `${issue.message} ${issue.remediation}` : issue.message}
+        </AttnLine>
       ))}
     </div>
   )
@@ -190,7 +207,9 @@ export function FlowContinueButton() {
  * its own primary passes it as `primary`. After an approval refused for a
  * required question left, the note says so in amber. While the newest read
  * of the report failed, Godkänn waits and the note offers the read again:
- * the page may show an older report than the one stored.
+ * the page may show an older report than the one stored. While the year is
+ * outside what Accounted supports (FlowStepState.blocked), Godkänn waits
+ * and the note says why from the start: no answer here settles it.
  */
 export function FlowFooter({
   step,
@@ -216,6 +235,7 @@ export function FlowFooter({
   const settled = state?.status === 'approved' || state?.status === 'done'
   const approvable = isApprovableStepKey(step)
   const refused = !settled && canWrite && tried.has(step) && (state?.required ?? 0) > 0
+  const blocked = approvable && !settled && canWrite && (state?.blocked ?? 0) > 0
   // Godkänn would approve what the page shows, which may not be what is stored.
   const held = !primary && approvable && !settled && canWrite && readFailed
 
@@ -252,6 +272,8 @@ export function FlowFooter({
               {tCommon('retry')}
             </button>
           </span>
+        ) : blocked ? (
+          <span className="font-medium text-attn">{t('footer.outside_support')}</span>
         ) : refused ? (
           <span className="font-medium text-attn">{t('footer.answer_first', { count: state?.required ?? 0 })}</span>
         ) : (
@@ -268,7 +290,7 @@ export function FlowFooter({
           <Button
             size="toolbar"
             onClick={() => void onApprove()}
-            disabled={busy || disabled || held}
+            disabled={busy || disabled || held || blocked}
             title={!settled && !canWrite ? lockedTitle : undefined}
           >
             {settled || !canWrite ? t('footer.continue') : t('footer.approve')}

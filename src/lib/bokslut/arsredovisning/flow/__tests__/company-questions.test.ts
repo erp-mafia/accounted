@@ -1,14 +1,23 @@
 import { describe, expect, it } from 'vitest'
-import { emptyAnnualReportProfile, type AnnualReportProfile, type AnnualReportSizeMetrics } from '../../compliance-types'
-import { evaluateAnnualReportEligibility } from '../../eligibility'
+import {
+  emptyAnnualReportProfile,
+  type AnnualReportComplianceIssue,
+  type AnnualReportProfile,
+  type AnnualReportSizeMetrics,
+} from '../../compliance-types'
+import type { K3FirstYearStatus } from '../../disclosures'
+import { evaluateAnnualReportEligibility, type PreviousYearGap } from '../../eligibility'
 import {
   companyFactsAnswer,
   companyQuestionCodes,
   companyQuestionOpen,
   companyQuestions,
+  firstYearAnswersSize,
   noFactApplies,
+  sieImportSettlesSize,
   type CompanyQuestionsInput,
 } from '../company-questions'
+import { issuesByFlowStep, outsideSupport, requiredQuestions, type FlowIssueReport } from '../issues'
 
 const SMALL: AnnualReportSizeMetrics = {
   current: { employees: 1, balance_sheet_total: 400_000, net_revenue: 900_000 },
@@ -93,11 +102,104 @@ describe('companyQuestions', () => {
     expect(companyQuestionOpen(eligibility('k3', YEAR_2026, SMALL, emptyAnnualReportProfile('c', 'p')).issues, 'is_parent_company')).toBe(true)
   })
 
-  it('leaves the size classification to be listed: it is not an answer', () => {
+  it("leaves a K2 year's size classification to be listed: it is not an answer", () => {
     const codes = companyQuestionCodes(questionsFor('k2', YEAR_2026, SMALL).questions)
     expect(codes.has('AR-K2-SIZE-UNKNOWN')).toBe(false)
     expect(codes.has('AR-K3-SIZE-UNKNOWN')).toBe(false)
     expect(codes.has('AR-COMPANY-REGISTERED-OFFICE')).toBe(true)
+  })
+})
+
+describe("the size of a K3 year without the previous year's figures", () => {
+  // What the report says Accounted holds (model.ts, k3PreviousYear).
+  const noEarlierYear: FlowIssueReport = { k3_previous_year: { held: false, recorded_framework: null } }
+  const earlierYear: FlowIssueReport = { k3_previous_year: { held: true, recorded_framework: null } }
+  const answeredHere = companyQuestionCodes(companyQuestions({ framework: 'k3', ...YEAR_2026, k2ReliefRule: 'unknown' }))
+  /** What the step lists with Svara: its questions not answered in place (CompanyStep). */
+  const listed = (questions: readonly AnnualReportComplianceIssue[]) =>
+    questions.filter((issue) => !answeredHere.has(issue.code)).map((issue) => issue.code)
+  const codes = (issues: readonly AnnualReportComplianceIssue[]) => issues.map((issue) => issue.code)
+  const NO_PREVIOUS: AnnualReportSizeMetrics = { current: SMALL.current, previous: null }
+  const ZERO = { employees: 0, balance_sheet_total: 0, net_revenue: 0 }
+
+  function sizeIssues(firstYear: K3FirstYearStatus, metrics: AnnualReportSizeMetrics, previousYearGap?: PreviousYearGap) {
+    return evaluateAnnualReportEligibility({
+      entityType: 'aktiebolag',
+      framework: 'k3',
+      ...YEAR_2026,
+      profile: emptyAnnualReportProfile('c', 'p'),
+      metrics,
+      k3: { firstYear, deferredTaxBooked: [], temporaryDifferenceHints: [], previousYearGap },
+    }).issues.filter((issue) => issue.code === 'AR-K3-SIZE-UNKNOWN' || issue.code === 'AR-K3-FIRST-YEAR-UNKNOWN')
+  }
+
+  it('is answered in place by the first-year question while Accounted holds no earlier year', () => {
+    const open = sizeIssues('unknown', NO_PREVIOUS)
+    expect(codes(open)).toEqual(['AR-K3-SIZE-UNKNOWN', 'AR-K3-FIRST-YEAR-UNKNOWN'])
+    const step = issuesByFlowStep(open, noEarlierYear).company
+    expect(codes(step.questions)).toEqual(['AR-K3-SIZE-UNKNOWN', 'AR-K3-FIRST-YEAR-UNKNOWN'])
+    expect(step.deviations).toEqual([])
+    expect(listed(step.questions)).toEqual([])
+    expect(companyQuestionOpen(step.questions, 'previous_year_framework')).toBe(true)
+    expect(firstYearAnswersSize(step.questions)).toBe(true)
+    // "Ingen, första året" settles both (k3FirstYearStatus: new_company).
+    expect(sizeIssues('new_company', NO_PREVIOUS)).toEqual([])
+    // An earlier K3 report leaves the previous year to be brought in: the question still has it, and says so.
+    const afterK3 = issuesByFlowStep(sizeIssues('not_first', NO_PREVIOUS), noEarlierYear).company
+    expect(codes(afterK3.questions)).toEqual(['AR-K3-SIZE-UNKNOWN'])
+    expect(listed(afterK3.questions)).toEqual([])
+    expect(firstYearAnswersSize(afterK3.questions)).toBe(true)
+  })
+
+  it.each(['empty', 'opening_balances', 'unreadable'] as const)(
+    'is a deviation with what to do once Accounted holds the previous year (%s): no answer reaches it',
+    (gap) => {
+      const step = issuesByFlowStep(sizeIssues('not_first', { current: SMALL.current, previous: ZERO }, gap), earlierYear).company
+      expect(step.questions).toEqual([])
+      expect(codes(step.deviations)).toEqual(['AR-K3-SIZE-UNKNOWN'])
+      expect(step.deviations[0].remediation).toBeTruthy()
+      expect(step.deviations[0].remediation).not.toMatch(/Omfattning och regelverk|första räkenskapsår/)
+      expect(firstYearAnswersSize(step.questions)).toBe(false)
+      // Shown, and the lock refuses it, but it does not hold step 1: that is for a year outside support.
+      expect(requiredQuestions(step)).toEqual([])
+      expect(outsideSupport(step)).toEqual([])
+    },
+  )
+
+  it('offers the SIE import where the previous year lacks verifikat, and no action for figures that could not be read', () => {
+    expect(sieImportSettlesSize({ figures_gap: 'empty' })).toBe(true)
+    expect(sieImportSettlesSize({ figures_gap: 'opening_balances' })).toBe(true)
+    // A page load reads them again: the line says so, and nothing else brings them.
+    expect(sieImportSettlesSize({ figures_gap: 'unreadable' })).toBe(false)
+    const unreadable = sizeIssues('not_first', { current: SMALL.current, previous: ZERO }, 'unreadable')[0]
+    expect(unreadable.remediation).toMatch(/^Ladda om sidan .*Kontakta supporten om felet kvarstår\.$/)
+    // A year Accounted holds with figures of its own, or not at all, or a report built before the gap was recorded.
+    expect(sieImportSettlesSize({ figures_gap: null })).toBe(false)
+    expect(sieImportSettlesSize({})).toBe(false)
+    expect(sieImportSettlesSize(undefined)).toBe(false)
+  })
+
+  it('is a deviation for a comparative figure missing from a year Accounted holds, and when that is not known', () => {
+    const missingFigure = sizeIssues('not_first', { current: SMALL.current, previous: { ...SMALL.current, net_revenue: null } })
+    expect(codes(issuesByFlowStep(missingFigure, earlierYear).company.deviations)).toEqual(['AR-K3-SIZE-UNKNOWN'])
+    // Not knowing whether Accounted holds the year reads as holding it: shown, never behind an answer.
+    expect(codes(issuesByFlowStep(missingFigure).company.deviations)).toEqual(['AR-K3-SIZE-UNKNOWN'])
+    expect(codes(issuesByFlowStep(sizeIssues('unknown', NO_PREVIOUS)).company.deviations)).toEqual(['AR-K3-SIZE-UNKNOWN'])
+  })
+})
+
+describe('the moderföretag questions of a K3 year', () => {
+  it("answers the group's size in place, a stored size of 'none' too, and lists it nowhere else", () => {
+    const answeredHere = companyQuestionCodes(companyQuestions({ framework: 'k3', ...YEAR_2026, k2ReliefRule: 'unknown' }))
+    for (const parent_group_size of [null, 'none'] as const) {
+      const parent = { ...emptyAnnualReportProfile('c', 'p'), is_parent_company: true, parent_group_size, prepares_consolidated_accounts: false }
+      const step = issuesByFlowStep(eligibility('k3', YEAR_2026, SMALL, parent).issues).company
+      expect(step.questions.map((issue) => issue.code), String(parent_group_size)).toContain('AR-K3-GROUP-SIZE-UNKNOWN')
+      expect(step.questions.filter((issue) => !answeredHere.has(issue.code)).map((issue) => issue.code)).not.toContain(
+        'AR-K3-GROUP-SIZE-UNKNOWN',
+      )
+      expect(companyQuestionOpen(step.questions, 'parent_group_size')).toBe(true)
+    }
   })
 })
 

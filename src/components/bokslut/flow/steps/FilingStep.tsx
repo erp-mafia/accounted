@@ -3,7 +3,7 @@
 import * as React from 'react'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
-import { DigitalInlamning, INLAMNING_COMING_SOON } from '@/components/bokslut/DigitalInlamning'
+import { DigitalInlamning } from '@/components/bokslut/DigitalInlamning'
 import { ArrowTopRightOnSquareIcon, DocumentArrowDownIcon } from '@/components/icons'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
@@ -17,12 +17,15 @@ import { KAPITAL_PATH } from '@/lib/bolaget/meetings/types'
 import type { MeetingSummary } from '@/lib/bolaget/meetings/view'
 import {
   bolagsverketProgress,
+  digitalFilingOffered,
+  digitalFrameworkIssue,
   filingHubProgress,
   fiscalYearLabelOf,
   ink2DeadlineForYear,
   type BolagsverketSubmissionLike,
   type DeadlineRowLike,
 } from '@/lib/bokslut/arsredovisning/flow/filing'
+import { isK3DraftOnly } from '@/lib/bokslut/arsredovisning/flow/issues'
 import { agmDateIssues, agmDateIssueText, isAgmHeld } from '@/lib/bokslut/arsredovisning/agm-date-checks'
 import { isAgmRecorded } from '@/lib/bokslut/arsredovisning/workflow-steps'
 import { isPastDue, todayIsoStockholm } from '@/lib/dates/iso'
@@ -79,8 +82,15 @@ export function FilingStep() {
   const agmDeadline = deadlineAfterYearEnd(periodEnd, ANNUAL_MEETING_MONTHS)
   const bolagsverketDeadline = deadlineAfterYearEnd(periodEnd, BOLAGSVERKET_FILING_MONTHS)
   const declarationHref = `/reports/ink2-declaration?from_date=${periodEnd}&to_date=${periodEnd}`
-  // Digital filing as the one-page view offers it (a K2 document, the release switch on), for a form Bolagsverket's taxonomy covers.
-  const digitalOffered = !INLAMNING_COMING_SOON && report.accounting_framework === 'k2' && compliance.capabilities.ixbrl_preview.enabled
+  const digitalOffered = digitalFilingOffered(compliance)
+  // Why a K3 report is not filed digitally yet: said in the Bolagsverket row in the check's
+  // own words (eligibility.ts), never in a copy of them here.
+  const frameworkNotDigital = digitalFrameworkIssue(compliance.eligibility.digital_issues)
+  // A granskningsutkast is never signed (isK3DraftOnly): no row leads it to Underskrifter,
+  // where nothing can be done with it; the line above every step says what applies.
+  const toSignatures = isK3DraftOnly(compliance.validation.issues)
+    ? undefined
+    : { label: t('filing.to_signatures'), onClick: () => goTo('signatures') }
   const signedVersion = lockingVersion && lockingVersion.status !== 'ready_for_signature' ? lockingVersion : null
 
   // ── What the step loads besides the flow's own data ──────────────
@@ -295,7 +305,7 @@ export function FilingStep() {
   )
 
   const agmBody = !agmOpenForEntry ? (
-    <AttnLine tone="info" action={{ label: t('filing.to_signatures'), onClick: () => goTo('signatures') }}>
+    <AttnLine tone="info" action={toSignatures}>
       {t('filing.agm_after_signing')}
     </AttnLine>
   ) : registered && agmRecorded ? (
@@ -504,7 +514,7 @@ export function FilingStep() {
   let bvBody: React.ReactNode
   if (!signedVersion) {
     bvBody = (
-      <AttnLine tone="info" action={{ label: t('filing.to_signatures'), onClick: () => goTo('signatures') }}>
+      <AttnLine tone="info" action={toSignatures}>
         {t('filing.bv_after_signing')}
       </AttnLine>
     )
@@ -712,6 +722,9 @@ export function FilingStep() {
             sub={t('filing.due', { date: formatDateLong(bolagsverketDeadline) })}
             badge={bvBadge}
           >
+            {/* Its message only: what to do instead is the row's own body (the paper steps once
+                signed), and for a granskningsutkast the line above every step. */}
+            {frameworkNotDigital ? <AttnLine tone="info">{frameworkNotDigital.message}</AttnLine> : null}
             {bvBody}
           </HubRow>
           <HubRow

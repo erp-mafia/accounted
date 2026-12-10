@@ -28,6 +28,7 @@ import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { useBranding } from '@/lib/branding/brand-context'
 import { cn } from '@/lib/utils'
+import type { AnnualReportCapabilities } from '@/lib/bokslut/arsredovisning/capabilities'
 import type {
   AnnualReportComplianceIssue,
   AnnualReportProfile,
@@ -53,16 +54,18 @@ interface ComplianceResponse {
     digital_issues: AnnualReportComplianceIssue[]
   }
   validation: AnnualReportValidationResult
+  capabilities: AnnualReportCapabilities
   report_summary: {
     proposed_dividend: number
     distributable_equity: number
   }
 }
 
-/** What the page needs from the compliance check to derive the steps. */
+/** What the page needs from the compliance check to derive the steps, and what it can offer. */
 export interface AnnualReportComplianceSummary {
   issues: AnnualReportComplianceIssue[]
   signerRosterConfirmed: boolean
+  capabilities: AnnualReportCapabilities
 }
 
 interface AnnualReportStudioProps {
@@ -234,6 +237,7 @@ export function AnnualReportStudio({
         ? {
             issues: compliance.validation.issues,
             signerRosterConfirmed: Boolean(compliance.profile.signer_roster_confirmed_at),
+            capabilities: compliance.capabilities,
           }
         : null,
     )

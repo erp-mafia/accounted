@@ -368,9 +368,13 @@ describe('validateAnnualReportCompleteness', () => {
         expect.objectContaining({ code: 'AR-K3-NOTE-EVENTS-AFTER', severity: 'error', section: 'notes' }),
       )
       delete value.report.k3_disclosures
-      expect(validateAnnualReportCompleteness(value).issues.map((issue) => issue.code)).toContain(
-        'AR-K3-DISCLOSURES-NOT-EVALUATED',
+      const notEvaluated = validateAnnualReportCompleteness(value).issues.find(
+        (issue) => issue.code === 'AR-K3-DISCLOSURES-NOT-EVALUATED',
       )
+      expect(notEvaluated).toBeDefined()
+      // A page load evaluates the matrix again; there is no "skapa om" action to point at.
+      expect(notEvaluated?.remediation).toMatch(/^Ladda om sidan/)
+      expect(notEvaluated?.remediation).not.toMatch(/Skapa om/i)
     })
   })
 
@@ -557,6 +561,31 @@ describe('validateAnnualReportCompleteness', () => {
       expect.arrayContaining([
         expect.objectContaining({ code: 'AR-IXBRL-STATEMENT-MISMATCH' }),
       ]),
+    )
+    // Both documents come from one build of the books: support is what can be done, nothing rebuilds them.
+    const mismatch = validateStatementIntegrity(value.report, ixbrl as never).find(
+      (issue) => issue.code === 'AR-IXBRL-STATEMENT-MISMATCH',
+    )
+    expect(mismatch?.remediation).toMatch(/Kontakta supporten\.$/)
+    expect(mismatch?.remediation).not.toMatch(/skapa (sedan )?om/i)
+  })
+
+  it('points an equity specification that does not tie at the books and a page load, never at a rebuild', () => {
+    const value = input('draft')
+    value.report.equity_specification = {
+      placement: 'management_report',
+      current: { name: '2026', posts: [], totals: { closing: 0 } },
+      previous: null,
+      kinds: [],
+      warnings: [],
+      integrity_issues: ['Balanserat resultat 2026: bokföringen 100 kr, balansräkningen 90 kr.'],
+    } as never
+    const mismatch = validateStatementIntegrity(value.report).find(
+      (issue) => issue.code === 'AR-EQUITY-SPECIFICATION-MISMATCH',
+    )
+    expect(mismatch?.message).toContain('bokföringen 100 kr, balansräkningen 90 kr')
+    expect(mismatch?.remediation).toBe(
+      'Kontrollera bokföringen av eget kapital och ladda sedan om sidan: årsredovisningen byggs om ur bokföringen varje gång den läses in.',
     )
   })
 

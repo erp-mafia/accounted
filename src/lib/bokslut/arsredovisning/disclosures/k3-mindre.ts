@@ -203,15 +203,16 @@ export const K3_MINDRE_REQUIREMENTS: readonly DisclosureRequirement[] = [
     sizes: ALL_SIZES,
     placement: 'management_report',
     producer: 'generated',
-    existing: 'Specifikationen av förändringar i eget kapital ur bokföringen (equity-specification.ts)',
+    // The specification of changes in equity comes from the books
+    // (equity-specification.ts) and shows each kind of change apart (K3
+    // 6.3 a-e). A verifikat against an equity account that does not tell
+    // its kind leaves it missing until the person classifies the verifikat
+    // in the K3 editor's equity section (answeredInK3Editor): something to
+    // answer, not something Accounted does not support.
     applicability: () => 'applies',
-    unsupported: {
-      code: 'AR-K3-EQUITY-UNCLASSIFIED',
-      message:
-        'Ett eller flera verifikat ändrar eget kapital mot konton som inte visar vad förändringen är. Ange för varje verifikat om det är en rättelse av fel, en ändrad redovisningsprincip, en transaktion med ägarna eller något annat (K3 6.3).',
-      when: (ctx) => ctx.facts.equityUnclassified.length > 0,
-    },
-    missingMessage: 'Specifikationen av förändringar i eget kapital saknas.',
+    satisfiedByFacts: (ctx) => ctx.facts.equityUnclassified.length === 0,
+    missingMessage:
+      'Ett eller flera verifikat ändrar eget kapital mot konton som inte visar vad förändringen är. Ange för varje verifikat om det är en rättelse av fel, en ändrad redovisningsprincip, en transaktion med ägarna eller något annat (K3 6.3).',
   },
   {
     id: 'fb.resultatdisposition',
