@@ -822,6 +822,11 @@ describe('tools/list payload size guard', () => {
     //     carry the formats) and the approve sentence of the two employee
     //     tools (_meta.approve_tool carries it). Measured 67 532 (main
     //     67 548). Ceiling unchanged.
+    //   * 2026-12-10: ap_credit in the settlement_side enum of
+    //     gnubok_find_voucher_candidates_for_supplier_invoice (an invoice
+    //     below zero settles on the 244x credit), paid for in the
+    //     description of gnubok_link_supplier_invoice_to_voucher. Measured
+    //     67 555 (main 67 556). Ceiling unchanged.
     expect(approxTokens).toBeLessThan(FULL_CATALOG_CEILING)
   })
 
@@ -1080,6 +1085,9 @@ describe('tools/list payload size guard', () => {
     // 2026-12-08: a link of bank rows in one other currency on
     // gnubok_bulk_book_transactions, paid for in its own description.
     // Measured 63 134. Ceiling unchanged.
+    // 2026-12-10: ap_credit in a settlement_side enum, paid for in the
+    // description of gnubok_link_supplier_invoice_to_voucher (see the full
+    // catalog case). Measured 63 146 (main 63 147). Ceiling unchanged.
     expect(simple).toBeLessThan(SIMPLE_CATALOG_CEILING)
   })
 

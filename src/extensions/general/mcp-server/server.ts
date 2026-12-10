@@ -17820,7 +17820,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_link_supplier_invoice_to_voucher',
     keywords: ['koppla leverantörsfaktura', 'verifikat'],
     title: 'Link Supplier Invoice to Voucher',
-    description: 'Markera leverantörsfaktura betald via befintlig verifikation (244x debet, under noll kredit; obokförd kontantmetodfaktura: krediterar 19xx, eller 2018/2893 om ägaren betalat privat). Ingen ny verifikation. Kör gnubok_find_voucher_candidates_for_supplier_invoice först. Stages.',
+    description: 'Markera leverantörsfaktura betald via befintlig verifikation (244x debet, under noll kredit; obokförd kontantmetodfaktura: 19xx kredit, 2018/2893 om ägaren betalat). Ingen ny verifikation. Kör gnubok_find_voucher_candidates_for_supplier_invoice först. Stages.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
