@@ -335,17 +335,38 @@ interface RawInvoice {
   customer: RawCustomer | null
 }
 
+/** Whitespace, dots, and hyphens in any of their forms: every dash (Pd), the minus sign and the soft hyphen. */
+const VAT_NUMBER_SEPARATORS = /[\s.\p{Pd}\u2212\u00AD]/gu
+
 /**
- * Strip optional leading country prefix and whitespace; uppercase the rest.
+ * A buyer VAT number as the file takes it, its country prefix kept: the
+ * hyphens, dots and whitespace a person types between digit groups left
+ * out, upper-cased. "Köparens VAT-nummer består av landskoden med två
+ * bokstäver, följd av upp till tolv tecken. Giltiga tecken är siffrorna 0-9
+ * och bokstäverna A-Z. Du ska inte ta med eventuella bindestreck, punkter
+ * eller mellanslag." (Skatteverket, "Periodisk sammanställning för varor och
+ * tjänster"). A hyphen pasted as another dash character (a dash, a minus
+ * sign or a soft hyphen) is one too; the Latin-1 file would turn it into a
+ * control byte. The number the file writes and the prefix the card's
+ * country is checked against are both read from this.
+ */
+function vatNumberAsFiled(raw: string): string {
+  return raw.replace(VAT_NUMBER_SEPARATORS, '').toUpperCase()
+}
+
+/**
+ * The buyer VAT number the file writes after the country code: the number
+ * as filed (vatNumberAsFiled) without its optional leading country prefix.
  *
  * Examples:
  *   "SE556677889901" → "556677889901"
  *   "  de 123456789  " → "123456789"
+ *   "BE 0123.456.749" → "0123456749"
  *   "el123" → "123"
  */
 export function normalizeVatNumber(raw: string | null | undefined): string {
   if (!raw) return ''
-  const stripped = raw.replace(/\s+/g, '').toUpperCase()
+  const stripped = vatNumberAsFiled(raw)
   // Skatteverket prefixes are two letters; EL is intentionally treated the same.
   if (/^[A-Z]{2}/.test(stripped)) return stripped.slice(2)
   return stripped
@@ -419,39 +440,44 @@ function byVoucherOrder(a: RawEntry, b: RawEntry): number {
 }
 
 /**
- * One UNATTRIBUTED_EU_SALE per sale (chain) and account: the posted EU-sale
+ * One UNATTRIBUTED_EU_SALE per booking chain and column: the posted EU-sale
  * amount the declaration counts but no invoice names a buyer for. Blocking
  * for goods and trepartshandel, a warning for services (see below).
- * A chain that nets to zero (a makulerad manual sale) is in neither figure
- * and is not reported.
+ * Whether a chain is a sale is the rule a row's columns are booked by
+ * (chainKey, chainCounts), so a makulerad manual sale, or a storno and
+ * rättelse of an earlier month's sale that net to 0 kr, is no finding, as
+ * it would be no row; a rättelse that moves the sale to another account of
+ * the same ruta stays in its column.
  */
 function unattributedWarnings(
   lines: Array<FlatLine & { bucket: PsBucket }>,
   byId: Map<string, RawEntry>,
 ): PsWarning[] {
-  const groups = new Map<string, { account: string; bucket: PsBucket; net: number; members: Map<string, RawEntry> }>()
+  const groups = new Map<string, { accounts: Set<string>; bucket: PsBucket; net: number; members: Map<string, RawEntry> }>()
   for (const line of lines) {
-    const key = `${chainRoot(line.entry, byId).id}|${line.account_number}`
+    const key = `${chainKey(line.entry, byId)}|${line.bucket}`
     let group = groups.get(key)
     if (!group) {
-      group = { account: line.account_number, bucket: line.bucket, net: 0, members: new Map() }
+      group = { accounts: new Set(), bucket: line.bucket, net: 0, members: new Map() }
       groups.set(key, group)
     }
     group.net += (Number(line.credit_amount) || 0) - (Number(line.debit_amount) || 0)
+    group.accounts.add(line.account_number)
     group.members.set(line.entry.id, line.entry)
   }
 
   const warnings: PsWarning[] = []
   for (const group of groups.values()) {
-    const amount = Math.round(group.net * 100) / 100
-    if (amount === 0) continue
+    if (!chainCounts(group.net)) continue
+    const amount = roundOre(group.net)
     const members = Array.from(group.members.values()).sort(byVoucherOrder)
     // The verifikat to act on: the latest one still posted (a correction
     // rather than the original it replaced).
     const live = members.filter((e) => e.status === 'posted').pop() ?? members[members.length - 1]
     const what =
       `Verifikat ${members.map(voucherLabel).join(', ')} (${live.entry_date}) bokför ${formatCurrency(amount)} ` +
-      `på konto ${group.account} (ruta ${BUCKET_RUTA[group.bucket]}) utan någon köpare med VAT-nummer`
+      `på konto ${LIST_SV.format(Array.from(group.accounts).sort())} (ruta ${BUCKET_RUTA[group.bucket]}) ` +
+      'utan någon köpare med VAT-nummer'
     // Services: a PS row is owed only when the buyer has a VAT number and the
     // service is taxed in the buyer's country, so ruta 39 may legitimately
     // differ from the list; the file stays allowed. Goods and trepartshandel
@@ -714,10 +740,11 @@ function hasNoBuyer(entry: RawEntry, ledger: PsLedger): boolean {
 }
 
 /**
- * What the PS cannot file but the declaration counts (crm#1336). A chain
- * that nets to zero is in neither figure, so the declaration is asked only
- * when an amount is left; it decides which verifikat count (the posted
- * bokslut zeroing 3308 is no sale).
+ * What the PS cannot file but the declaration counts (crm#1336). The
+ * declaration decides which verifikat count (the posted bokslut zeroing 3308
+ * is no sale, nor is a verifikat shaped like a momsredovisning), and only
+ * those are summed into chains: a member it leaves out never cancels one it
+ * counts, so it is asked whenever there is an unattributed posting.
  */
 async function declaredUnattributedWarnings(
   supabase: SupabaseClient,
@@ -729,7 +756,6 @@ async function declaredUnattributedWarnings(
 ): Promise<PsWarning[]> {
   if (unattributed.length === 0) return []
   const byId = new Map(ledger.entries.map((entry) => [entry.id, entry]))
-  if (unattributedWarnings(unattributed, byId).length === 0) return []
   const declared = ledger.declared ?? await fetchDeclaredEntryIds(supabase, companyId, start, end, ledger.psAccounts)
   return unattributedWarnings(unattributed.filter((line) => declared.has(line.entry.id)), byId)
 }
@@ -1101,9 +1127,10 @@ export async function generatePeriodiskSammanstallning(
       })
       blocking = true
     } else {
-      // VAT prefix check: if the raw VAT-number starts with a country code,
-      // it must match the customer.country. Skatteverket uses EL for Greece.
-      const rawUpper = rawVat.replace(/\s+/g, '').toUpperCase()
+      // VAT prefix check: if the VAT-number as filed starts with a country
+      // code, it must match the customer.country. Skatteverket uses EL for
+      // Greece. Read as filed, so a prefix the separators hid is checked too.
+      const rawUpper = vatNumberAsFiled(rawVat)
       const prefixMatch = rawUpper.match(/^([A-Z]{2})/)
       if (prefixMatch && isoCountry) {
         const expected = toVatCountryCode(isoCountry)
@@ -1200,7 +1227,7 @@ export async function generatePeriodiskSammanstallning(
     })
   }
 
-  // Goods-sold-with-quarterly-period: blocking under SFL 35 kap. 2 §.
+  // Goods-sold-with-quarterly-period: blocking under SFL 35 kap. 3 §.
   // Companies selling goods intra-EU must file PS monthly; a quarterly filing
   // is structurally non-compliant and must not be exportable as CSV. Asked of
   // the columns the file writes (psColumnInFile), so a goods sale its own
@@ -1212,7 +1239,7 @@ export async function generatePeriodiskSammanstallning(
       code: 'GOODS_SOLD_WITH_QUARTERLY_PERIOD',
       message:
         'Du har varuförsäljning i perioden. Periodisk sammanställning för varor ska ' +
-        'rapporteras månadsvis (35 kap. 2 § SFL). Byt period eller kontakta Skatteverket.',
+        'rapporteras månadsvis (35 kap. 3 § SFL). Byt period eller kontakta Skatteverket.',
     })
   }
 
