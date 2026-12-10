@@ -43,6 +43,7 @@ const LineItemResponse = z.object({
   vacation_category: z.string().nullable().optional(),
   vacation_saved_year: z.string().nullable().optional(),
   settles_variable_vacation_pay: z.literal(true).optional(),
+  pay_type_id: z.string().uuid().optional(),
 })
 
 registerEndpoint({
@@ -58,6 +59,7 @@ registerEndpoint({
     'Editing the base monthly salary: PATCH /salary-runs/{id}/employees/{employeeId} with monthly_salary. Absence: register absence days instead (PUT /employees/{id}/absence); the engine derives sick/VAB lines itself. On a run created with external_pay_lines that PATCH returns 409 SALARY_RUN_PAY_LINES_GIVEN: send the base salary and the absence as lines instead (and register the days for the AGI).',
   pitfalls: [
     'Draft-only: returns 400 SALARY_RUN_LINE_NOT_DRAFT once the run has advanced.',
+    'pay_type_code (or pay_type_id) names an active company pay type (GET /salary/pay-types), whatever the case of the code: it gives item_type and fills description, account_number and unit_price where the body gives none, and the answer carries pay_type_id. An unknown one returns 400 PAY_TYPE_UNKNOWN, a switched-off one 400 PAY_TYPE_INACTIVE, and an item_type other than the pay type\'s 400 PAY_TYPE_ITEM_TYPE_MISMATCH. Without a pay type, item_type and description are required (400 VALIDATION_ERROR).',
     'Line edits do not recompute tax or totals: call POST /salary-runs/{id}/calculate afterwards. Until then the calculation is stale, and approve and book refuse the run.',
     'A bruttolöneavdrag carries a negative amount; a positive one returns 400 VALIDATION_ERROR (details.field amount): pay handed back is a correction line. A nettolöneavdrag withholds at a negative amount and repays the employee at a positive one. A skattefri ersättning or a förmån is positive; a negative one returns 400 VALIDATION_ERROR.',
     'A 0 kr line is refused with 400 VALIDATION_ERROR (details.field amount), also when the amount rounds to 0 at whole öre, and so is a line without amount: every line but a text row needs a non-zero amount, except a vacation line carrying its days in quantity. For words without money use item_type text.',

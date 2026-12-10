@@ -308,6 +308,9 @@ export const OPERATION_DOORS: Readonly<Record<string, DoorSpec>> = Object.freeze
   'employees.recurring-lines.create': PAYROLL_RECORD,
   'employees.recurring-lines.update': PAYROLL_RECORD,
   'employees.recurring-lines.delete': PAYROLL_RECORD,
+  // The company's pay types (löneartsregister): a payroll register, like the premium rules.
+  'salary.pay-types.create': PAYROLL_RECORD,
+  'salary.pay-types.update': PAYROLL_RECORD,
   'employees.worked-days.upsert': PAYROLL_RECORD,
   // The körjournal: logging a trip records underlag, like the session route
   // and log_mileage_trip.
@@ -844,6 +847,7 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     '/api/salary': PAYROLL,
     '/api/salary/employees': PAYROLL_RECORD,
     '/api/salary/premium-rules': PAYROLL_RECORD,
+    '/api/salary/pay-types': PAYROLL_RECORD,
     // An employee's reported absence: approving registers payroll days,
     // like POST /api/salary/employees/:id/absence.
     '/api/salary/absence-requests': PAYROLL_RECORD,

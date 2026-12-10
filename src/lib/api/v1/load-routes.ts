@@ -177,6 +177,8 @@ import '@/app/api/v1/companies/[companyId]/employees/opening-balances/route'
 // OB / overtime premium rules (shift_premium_rules): list/create + update/delete.
 import '@/app/api/v1/companies/[companyId]/salary/premium-rules/route'
 import '@/app/api/v1/companies/[companyId]/salary/premium-rules/[id]/route'
+import '@/app/api/v1/companies/[companyId]/salary/pay-types/route'
+import '@/app/api/v1/companies/[companyId]/salary/pay-types/[id]/route'
 
 // Payroll gap-closure 3.4: vacation ledger + year close.
 import '@/app/api/v1/companies/[companyId]/employees/[id]/vacation-balance/route'

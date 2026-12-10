@@ -233,6 +233,11 @@ const RISK_TIERS = {
   add_employee_recurring_line: 'medium',
   update_employee_recurring_line: 'medium',
   delete_employee_recurring_line: 'medium',
+  // The company's own pay types (löneartsregister, lib/salary/pay-types.ts):
+  // master data like an article. Nothing is booked; a payslip line copies the
+  // pay type when it is added, so a change reaches only lines added later.
+  create_salary_pay_type: 'low',
+  update_salary_pay_type: 'low',
   delete_employee: 'medium',
   create_supplier_payment_batch: 'high',
   cancel_supplier_payment_batch: 'medium',

@@ -899,6 +899,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/salary/premium-rules': covered([`POST ${V}/salary/premium-rules`]),
   'PATCH /api/salary/premium-rules/:id': covered([`PATCH ${V}/salary/premium-rules/:id`]),
   'DELETE /api/salary/premium-rules/:id': covered([`DELETE ${V}/salary/premium-rules/:id`]),
+  'POST /api/salary/pay-types': covered([`POST ${V}/salary/pay-types`, 'gnubok_create_salary_pay_type']),
+  'PATCH /api/salary/pay-types/:id': covered([`PATCH ${V}/salary/pay-types/:id`, 'gnubok_update_salary_pay_type']),
   'POST /api/salary/runs': covered([`POST ${V}/salary-runs`, 'gnubok_create_salary_run']),
   'PATCH /api/salary/runs/:id': covered([`PATCH ${V}/salary-runs/:id`, 'gnubok_update_salary_run']),
   'DELETE /api/salary/runs/:id': covered([`DELETE ${V}/salary-runs/:id`]),

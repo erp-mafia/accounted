@@ -391,6 +391,11 @@ const PayslipLineOut = z.object({
     .literal(true)
     .optional()
     .describe('Present on a line added as semesterlön for rörliga lönedelar paid with the salary under a kollektivavtal.'),
+  pay_type_id: z
+    .string()
+    .uuid()
+    .optional()
+    .describe('Present when the line was made from a company pay type (gnubok_list_salary_pay_types).'),
 })
 
 type PayslipLine = z.infer<typeof PayslipLineOut>
@@ -421,6 +426,7 @@ function toPayslipLine(
     vacation_category: row.vacation_category ?? null,
     vacation_saved_year: row.vacation_saved_year ?? null,
     ...(row.settles_variable_vacation_pay === true ? { settles_variable_vacation_pay: true as const } : {}),
+    ...(row.pay_type_id ? { pay_type_id: row.pay_type_id } : {}),
   }
 }
 
@@ -436,7 +442,7 @@ export const salaryRunsLinesCreate = defineOperation({
   docs: {
     summary: 'Add a payslip line for one employee on a draft salary run.',
     description:
-      'Creates a payslip line (bonus, provision, övertid, traktamente, milersättning, bruttolöneavdrag, nettolöneavdrag, förskott, förmån, semesterdagar or a text row) for one employee on a draft run. account_number is an override: omitted, the line books on the default resolved at booking. Amounts are rounded to whole öre, and every line but a text row needs a non-zero amount (a vacation line may carry only its days). The row\'s flags (is_taxable, is_avgift_basis, is_vacation_basis, is_gross_deduction, is_net_deduction) follow from item_type and come back in the answer. A text row (item_type text, Textrad) carries words only: no amount, quantity or unit_price and no account, so it explains the payslip without reaching tax, AGI or the booking. one_off_tax_percent (engångsskatt) taxes the line at that verified flat percentage instead of the monthly table; allowed on a positive taxable bonus, commission, other, correction or semesterersattning line. A vacation line (item_type vacation, quantity = days) may carry vacation_category to say which days are taken: paid (Betalda, the default), extra_paid (Extra betalda), saved (Sparade, optionally one origin year in vacation_saved_year), unpaid (Obetalda) or advance (Förskott). Tax and totals change only when the run is recalculated. Dry-runnable: the preview is the line as it would be stored.',
+      'Creates a payslip line (bonus, provision, övertid, traktamente, milersättning, bruttolöneavdrag, nettolöneavdrag, förskott, förmån, semesterdagar or a text row) for one employee on a draft run. account_number is an override: omitted, the line books on the default resolved at booking. Amounts are rounded to whole öre, and every line but a text row needs a non-zero amount (a vacation line may carry only its days). The row\'s flags (is_taxable, is_avgift_basis, is_vacation_basis, is_gross_deduction, is_net_deduction) follow from item_type and come back in the answer. A text row (item_type text, Textrad) carries words only: no amount, quantity or unit_price and no account, so it explains the payslip without reaching tax, AGI or the booking. one_off_tax_percent (engångsskatt) taxes the line at that verified flat percentage instead of the monthly table; allowed on a positive taxable bonus, commission, other, correction or semesterersattning line. A vacation line (item_type vacation, quantity = days) may carry vacation_category to say which days are taken: paid (Betalda, the default), extra_paid (Extra betalda), saved (Sparade, optionally one origin year in vacation_saved_year), unpaid (Obetalda) or advance (Förskott). A line may name a company pay type by pay_type_code (gnubok_list_salary_pay_types): it gives item_type and fills description, account_number and unit_price where the line gives none. Tax and totals change only when the run is recalculated. Dry-runnable: the preview is the line as it would be stored.',
     useWhen:
       'A one-off pay component before calculating: a bonus or provision, övertid, traktamente or milersättning, a deduction or förskott, or vacation days taken. Words on this payslip without money (how the salary is built up): item_type text. A bonus or final-settlement semesterersättning that Skatteverket taxes as an engångsbelopp: send one_off_tax_percent with the percentage you verified for the employee.',
     doNotUseFor:
@@ -454,6 +460,7 @@ export const salaryRunsLinesCreate = defineOperation({
       'A vacation line with days and no amount is priced by the calculation from the employee\'s vacation rule, on rows of its own (calculation_source vacation_pay, never edited by hand): sammalöneregeln a semestertillägg per paid day, procentregeln a semesterlöneavdrag plus the semesterlön from the previous year\'s payslips, unpaid days a deduction, advance days nothing. An amount on the line replaces that and is paid as entered: send one only when the agreement prices the days differently. A procentregeln base Accounted does not hold refuses the calculation with SALARY_RUN_VACATION_PAY_UNDETERMINED.',
       'Under sammalöneregeln the semesterlön of the variable pay (övertid, OB, bonus, provision) is accrued every run and paid after the semesterår by the calculation itself. A semesterersattning line does not change that unless it carries settles_variable_vacation_pay: true, which is the user\'s confirmation that a central kollektivavtal lets that semesterlön be paid with the salary (Semesterlagen 2 a § andra stycket); ask the user, never assume it. The line then counts as already paid: it lowers the accrual and the payout after the semesterår. Only on a positive semesterersattning line of an employee on sammalöneregeln (VALIDATION_ERROR otherwise), and on the same payslip as the variable pay it is for: gnubok_calculate_salary_run refuses with SALARY_RUN_VARIABLE_VACATION_PAY_WITH_SALARY_INVALID when it is more than that payslip\'s own variable pay earns. The confirmation is logged, and it cannot be changed by an update: delete the line and add it again.',
       'Adding a line does not recompute tax or totals: run gnubok_calculate_salary_run afterwards. Until then the calculation is stale, and approval and booking refuse the run.',
+      'pay_type_code names an active company pay type, whatever its case: an unknown one answers PAY_TYPE_UNKNOWN, a switched-off one PAY_TYPE_INACTIVE, and an item_type other than the pay type\'s PAY_TYPE_ITEM_TYPE_MISMATCH. Every rule above applies to the pay type\'s item_type. Without a pay type, item_type and description are required (VALIDATION_ERROR).',
     ],
     example: {
       request: {
@@ -491,10 +498,15 @@ export const salaryRunsLinesCreate = defineOperation({
         'vacation: semesterdagar taken (quantity = days). benefit_meals (kostförmån at the year\'s schablon per måltid or dag) or benefit_other: a förmån this month only (standing: gnubok_add_employee_benefit). ' +
         'sick_*, vab, parental_leave, unpaid_leave, overtime_50, overtime_100 and ob_* are derived from absence and worked hours: ' +
         'a one-off OB amount goes on other (on a run created with external_pay_lines they and the own Grundlön or Timlön type are sent as lines). Not for the base salary on an ordinary run (gnubok_set_run_salary; the payslip\'s own Grundlön or Timlön type is refused there), absence (gnubok_register_absence) ' +
-        'or utlägg (gnubok_attach_salary_expense_claims).',
+        'or utlägg (gnubok_attach_salary_expense_claims). ' +
+        'Omit it when pay_type_code names a pay type: the pay type gives it.',
     ),
     description: LINE.description.describe(
-      `Text on the payslip, e.g. "Kvartalsbonus Q2". On a text row it is the whole row, at most ${TEXT_ROW_MAX_LENGTH} characters.`,
+      `Text on the payslip, e.g. "Kvartalsbonus Q2". On a text row it is the whole row, at most ${TEXT_ROW_MAX_LENGTH} characters. With a pay type, omitted = the pay type's name.`,
+    ),
+    pay_type_id: LINE.pay_type_id.describe('A company pay type by id (gnubok_list_salary_pay_types). Send this or pay_type_code, not both.'),
+    pay_type_code: LINE.pay_type_code.describe(
+      'A company pay type by its code, whatever its case (gnubok_list_salary_pay_types): gives item_type and fills description, account_number and unit_price where the line gives none.',
     ),
     quantity: LINE.quantity.describe(
       'Hours (övertid), days (traktamente, vacation days taken), mil (milersättning) or måltider (kostförmån). Not on a text row.',
@@ -548,16 +560,18 @@ export const salaryRunsLinesCreate = defineOperation({
     stage: {
       pendingType: 'add_payslip_line',
       // A text row has no amount: name its words instead, never "NaN kr".
-      title: (input) => {
+      title: (input, preview) => {
         if (isTextRow(input)) {
           return stagedTitle('add_payslip_text_row')`Lägg till lönebeskedsrad: Textrad "${normalizeTextRow(String(input.description ?? ''))}"`
         }
         const amount = Number(input.amount)
         // The approver confirms the kollektivavtal with this approval: say so.
+        // A line named by its pay type may carry no description: the preview has the pay type's name.
+        const description = String(input.description ?? (preview as { description?: unknown } | undefined)?.description ?? '')
         const label =
           input.settles_variable_vacation_pay === true
-            ? stagedTitle('add_payslip_line_variable_vacation_pay')`Lägg till lönebeskedsrad: ${String(input.description)}, semesterlön rörliga lönedelar enligt centralt kollektivavtal`
-            : stagedTitle('add_payslip_line')`Lägg till lönebeskedsrad: ${String(input.description)}`
+            ? stagedTitle('add_payslip_line_variable_vacation_pay')`Lägg till lönebeskedsrad: ${description}, semesterlön rörliga lönedelar enligt centralt kollektivavtal`
+            : stagedTitle('add_payslip_line')`Lägg till lönebeskedsrad: ${description}`
         return Number.isFinite(amount) ? stagedTitle('add_payslip_line_amount')`${label} (${roundOre(amount)} kr)` : label
       },
     },

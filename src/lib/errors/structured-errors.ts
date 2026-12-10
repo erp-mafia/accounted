@@ -9026,6 +9026,47 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     },
     retryable: false,
   },
+  // The company's own pay types (löneartsregister, lib/salary/pay-types.ts).
+  PAY_TYPE_NOT_FOUND: {
+    httpStatus: 404,
+    message_sv: 'Lönearten finns inte i företaget.',
+    message_en: 'Pay type not found in this company.',
+    remediation: { description: 'List the company pay types with gnubok_list_salary_pay_types (include_inactive true for switched-off ones).' },
+    retryable: false,
+  },
+  PAY_TYPE_CODE_TAKEN: {
+    httpStatus: 409,
+    message_sv: 'Det finns redan en löneart med den koden i företaget. Koden jämförs utan skillnad på stora och små bokstäver.',
+    message_en: 'The company already has a pay type with that code; codes are compared without regard to case. details.pay_type_id names it.',
+    remediation: { description: 'Use the existing pay type, or choose another code. A switched-off pay type is switched on again with gnubok_update_salary_pay_type is_active true.' },
+    retryable: false,
+  },
+  PAY_TYPE_IN_USE: {
+    httpStatus: 409,
+    message_sv: 'Löneartens radtyp kan inte ändras när lönerader redan använder den. Skapa en ny löneart med en ny kod och stäng av den gamla.',
+    message_en: 'The pay type\'s item_type cannot change once payslip lines use it. Create a new pay type with a new code and switch the old one off.',
+    retryable: false,
+  },
+  PAY_TYPE_UNKNOWN: {
+    httpStatus: 400,
+    message_sv: 'Raden anger en löneart som inte finns i företaget.',
+    message_en: 'The line names a pay type (pay_type_id or pay_type_code) that does not exist in this company.',
+    remediation: { description: 'List the active pay types with gnubok_list_salary_pay_types, or send item_type and description instead of a pay type.' },
+    retryable: false,
+  },
+  PAY_TYPE_INACTIVE: {
+    httpStatus: 400,
+    message_sv: 'Lönearten är avstängd. Slå på den igen, eller välj en annan löneart.',
+    message_en: 'The pay type is switched off. Switch it on again (is_active true) or name another pay type.',
+    remediation: { description: 'gnubok_update_salary_pay_type with is_active true, or another pay type from gnubok_list_salary_pay_types.' },
+    retryable: false,
+  },
+  PAY_TYPE_ITEM_TYPE_MISMATCH: {
+    httpStatus: 400,
+    message_sv: 'Raden anger en annan radtyp än lönearten är byggd på. Utelämna radtypen, så används löneartens.',
+    message_en: 'The line names an item_type other than the one its pay type is built on. Omit item_type to use the pay type\'s (details.pay_type_item_type).',
+    retryable: false,
+  },
   // lib/salary/vacation-days-pay.ts (issue #85): a vacation line without an
   // amount whose days the law and the data cannot price (procentregeln
   // without a whole base year in Accounted, hourly pay on sammalöneregeln,

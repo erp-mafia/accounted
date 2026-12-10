@@ -86,6 +86,7 @@ import {
   employeesWorkedDaysList,
   employeesWorkedDaysUpsert,
 } from './salary-employee-setup'
+import { salaryPayTypesCreate, salaryPayTypesList, salaryPayTypesUpdate } from './salary-pay-types'
 import { salaryRunsPaymentFilesList } from './salary-payment-files'
 import { salaryRunsPrepareBankPayment } from './salary-run-bank-payment'
 import { salaryForaReportGet } from './salary-fora-report'
@@ -404,6 +405,10 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   employeesRecurringLinesUpdate,
   employeesRecurringLinesDelete,
   employeesDelete,
+  // salary-pay-types (löneartsregister)
+  salaryPayTypesList,
+  salaryPayTypesCreate,
+  salaryPayTypesUpdate,
   // invoice-booking
   invoicesBook,
   invoicesBulkBook,
