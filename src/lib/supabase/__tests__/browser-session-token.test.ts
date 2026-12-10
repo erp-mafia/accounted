@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  BrowserTokenUnavailableError,
   clearBrowserAccessToken,
   getBrowserAccessToken,
+  getBrowserAccessTokenForRequest,
   onBrowserAccessTokenChange,
   onBrowserSessionLost,
   resetBrowserSessionTokenForTests,
@@ -135,6 +137,90 @@ describe('browser session token store', () => {
     // Within the back-off window no new request goes out.
     await expect(getBrowserAccessToken()).resolves.toBe('t1')
     expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  describe('the answer for a request of the browser client', () => {
+    // supabase-js reads as anon for a null token, and anon may not run the
+    // company helper every read policy calls: null is for "no session" only.
+    it('hands out the token', async () => {
+      fetchMock.mockResolvedValue(tokenResponse('t1'))
+
+      await expect(getBrowserAccessTokenForRequest()).resolves.toBe('t1')
+    })
+
+    it.each([
+      ['a dropped connection', () => Promise.reject(new TypeError('Failed to fetch'))],
+      ['a 5xx', () => Promise.resolve(new Response('<html>Bad gateway</html>', { status: 502 }))],
+      ['an unreadable answer', () => Promise.resolve(new Response('not json', { status: 200 }))],
+    ])('throws instead of answering null after %s', async (_label, answer) => {
+      fetchMock.mockImplementation(answer)
+
+      await expect(getBrowserAccessTokenForRequest()).rejects.toBeInstanceOf(BrowserTokenUnavailableError)
+    })
+
+    it('keeps throwing within the back-off without asking, then asks again', async () => {
+      fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValueOnce(tokenResponse('t2'))
+
+      await expect(getBrowserAccessTokenForRequest()).rejects.toBeInstanceOf(BrowserTokenUnavailableError)
+      now += 1_000
+      await expect(getBrowserAccessTokenForRequest()).rejects.toBeInstanceOf(BrowserTokenUnavailableError)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+
+      now += 5_000
+      await expect(getBrowserAccessTokenForRequest()).resolves.toBe('t2')
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+    })
+
+    it('throws, not null, when a near-expiry token runs out inside its back-off', async () => {
+      fetchMock.mockResolvedValueOnce(tokenResponse('t1', 3))
+
+      await getBrowserAccessTokenForRequest()
+      now += 4_000
+
+      await expect(getBrowserAccessTokenForRequest()).rejects.toBeInstanceOf(BrowserTokenUnavailableError)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([401, 403])('answers null after a %i, also within the back-off', async (status) => {
+      fetchMock.mockResolvedValue(new Response('{}', { status }))
+
+      await expect(getBrowserAccessTokenForRequest()).resolves.toBeNull()
+      now += 1_000
+      await expect(getBrowserAccessTokenForRequest()).resolves.toBeNull()
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    })
+
+    it('answers null for the read that met the 401 while the session guard clears the store', async () => {
+      // BrowserSessionGuard clears the store from its loss listener, inside the 401.
+      onBrowserSessionLost(() => clearBrowserAccessToken())
+      fetchMock.mockResolvedValue(new Response('{}', { status: 401 }))
+
+      await expect(getBrowserAccessTokenForRequest()).resolves.toBeNull()
+    })
+
+    it('keeps a no-session answer through clear() until the server hands out a token', async () => {
+      fetchMock
+        .mockResolvedValueOnce(new Response('{}', { status: 401 }))
+        .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+        .mockResolvedValueOnce(tokenResponse('t1'))
+        .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+
+      await expect(getBrowserAccessTokenForRequest()).resolves.toBeNull()
+      clearBrowserAccessToken()
+      await expect(getBrowserAccessTokenForRequest()).resolves.toBeNull()
+
+      now += 6_000
+      await expect(getBrowserAccessTokenForRequest()).resolves.toBe('t1')
+      clearBrowserAccessToken()
+      await expect(getBrowserAccessTokenForRequest()).rejects.toBeInstanceOf(BrowserTokenUnavailableError)
+    })
+
+    it('answers null outside a browser (server rendering) without asking', async () => {
+      vi.stubGlobal('window', undefined)
+
+      await expect(getBrowserAccessTokenForRequest()).resolves.toBeNull()
+      expect(fetchMock).not.toHaveBeenCalled()
+    })
   })
 
   it('clear() forgets the token so the next use asks the server again', async () => {

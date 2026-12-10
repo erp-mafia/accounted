@@ -1,7 +1,7 @@
 import { createBrowserClient } from '@supabase/ssr'
 import type { SupabaseDataClient } from '@/lib/supabase/data-client'
 import {
-  getBrowserAccessToken,
+  getBrowserAccessTokenForRequest,
   onBrowserAccessTokenChange,
 } from '@/lib/supabase/browser-session-token'
 
@@ -22,7 +22,10 @@ const isBuildPlaceholder = !url || url.startsWith('__')
  * `accessToken` option: PostgREST, Storage and Realtime send the short-lived
  * access token the server hands out at /api/auth/session-token
  * (lib/supabase/browser-session-token.ts), and supabase-js replaces
- * `supabase.auth` with an object that throws on any use.
+ * `supabase.auth` with an object that throws on any use. The callback
+ * answers null (and supabase-js falls back to the anon key) only when the
+ * server said there is no session; a token request that failed on the way
+ * makes the request fail instead of going out as anon.
  *
  * `auth` is removed from the TYPE as well, so the compiler rejects any
  * browser code that still reaches for it. Sign-in, sign-out, OTP, MFA and
@@ -47,7 +50,7 @@ function buildClient(): BrowserSupabaseClient {
     {
       // One client per page, managed here rather than by @supabase/ssr.
       isSingleton: false,
-      accessToken: async () => (constructing ? null : getBrowserAccessToken()),
+      accessToken: async () => (constructing ? null : getBrowserAccessTokenForRequest()),
     },
   )
   constructing = false

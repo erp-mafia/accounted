@@ -15,7 +15,10 @@ const tokenState = vi.hoisted(() => ({
 }))
 
 vi.mock('@/lib/supabase/browser-session-token', () => ({
-  getBrowserAccessToken: vi.fn(async () => tokenState.token),
+  // The store's answer for a request: null here stands for "the server said
+  // there is no session" (a failed token request throws instead, see
+  // client-token-blip.test.ts).
+  getBrowserAccessTokenForRequest: vi.fn(async () => tokenState.token),
   onBrowserAccessTokenChange: (listener: (token: string | null) => void) => {
     tokenState.listeners.add(listener)
     return () => tokenState.listeners.delete(listener)
