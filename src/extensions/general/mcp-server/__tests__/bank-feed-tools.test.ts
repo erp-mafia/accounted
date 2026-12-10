@@ -68,7 +68,7 @@ afterEach(() => {
 })
 
 describe('bank-feed tools', () => {
-  it('registers the four reads and the link, search-only, under the transactions scopes; only the link stages', () => {
+  it('registers the four reads and the link, search-only, under the transactions scopes (the link on its narrow one); only the link stages', () => {
     for (const name of [...READS, LINK]) {
       expect(tool(name).catalogVisibility, name).toBe('search')
       expect(TOOL_SCOPE_MAP[name], name).toBeDefined()
@@ -78,7 +78,7 @@ describe('bank-feed tools', () => {
       expect(tool(name).annotations.readOnlyHint).toBe(true)
       expect(isStagingTool(tool(name))).toBe(false)
     }
-    expect(TOOL_SCOPE_MAP[LINK]).toBe('transactions:write')
+    expect(TOOL_SCOPE_MAP[LINK]).toBe('transactions:bank_invite')
     expect(isStagingTool(tool(LINK))).toBe(true)
     expect(STAGE_BRIDGE_TARGETS.map((t) => t.name)).toContain(LINK)
   })

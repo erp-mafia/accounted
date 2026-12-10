@@ -599,7 +599,7 @@ POST /companies/{companyId}/bank-connections/{connectionId}/sync : Sync one bank
 GET /companies/{companyId}/bank-feed : The company's Open Payments bank connections and whether it may make one [scope:transactions:read risk:low idempotent]
 GET /companies/{companyId}/bank-feed/banks : The banks a company can connect with BankID through Open Payments [scope:transactions:read risk:low idempotent]
 GET /companies/{companyId}/bank-feed/banks/{bic} : One bank's details: how a person signs there, and the sparbanker behind a shared BIC [scope:transactions:read risk:low idempotent]
-POST /companies/{companyId}/bank-feed/invites : Send the company's firmatecknare a link to connect the bank with BankID, without an Accounted login [scope:transactions:write risk:medium idempotent dry-run]
+POST /companies/{companyId}/bank-feed/invites : Send the company's firmatecknare a link to connect the bank with BankID, without an Accounted login [scope:transactions:bank_invite risk:medium idempotent dry-run]
 GET /companies/{companyId}/bank-feed/switch-progress : Where the company stands in the switch from Enable Banking to Open Payments [scope:transactions:read risk:low idempotent]
 GET /companies/{companyId}/cash-accounts : List bank/cash accounts with the bank-reported balance [scope:transactions:read risk:low idempotent]
 POST /companies/{companyId}/cash-accounts : Create a bank account by hand (no bank connection), with the payee details invoices print, or a company card [scope:companies:write risk:low idempotent dry-run]

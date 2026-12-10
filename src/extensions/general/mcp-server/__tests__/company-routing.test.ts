@@ -319,7 +319,7 @@ describe('MCP company routing', () => {
           expect(() => assertMcpCompanyWriteAccess(context, scope)).toThrow(
             expect.objectContaining({
               code: 'FORBIDDEN',
-              message: expect.stringMatching(/connection has read-only access to Other AB.*"[a-z_]+:[a-z]+"/),
+              message: expect.stringMatching(/connection has read-only access to Other AB.*"[a-z_]+:[a-z_]+"/),
             })
           )
         } else {

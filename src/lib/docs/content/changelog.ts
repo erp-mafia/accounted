@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Bank feed: a scope for the signatory link alone (2026-12)
+
+- **New: scope \`transactions:bank_invite\`** (2026-12-10). It opens \`POST /bank-feed/invites\` and the MCP tool \`gnubok_bank_feed_connect_link\`, the link where the firmatecknare connects, switches or renews the bank with BankID, and nothing else: a key holding only it cannot categorise, ignore, match, sync or disconnect anything. \`transactions:write\` includes it, so every key that created invites keeps doing so. The key's user must still be an owner or admin of the company. The scope stages over MCP like the write scope, so it and \`pending_operations:approve\` on one key is a segregation-of-duties conflict. Additive; the API version date is unchanged.
+
 ### Årsredovisning: the board signs one version in one medium (2026-12)
 
 - **Behaviour change: \`PATCH /fiscal-periods/{id}/arsredovisning/signatures/{signatureId}\` with \`status: "signed"\` on a board slot answers \`409 ARSREDOVISNING_BOARD_MEDIUM_MIXED\` when another board slot of the same version is already signed in the other medium** (2026-12-09). \`paper_original\` is paper; \`advanced_e_signature\` is electronic. An årsredovisning is drawn up either on paper or in electronic form, and in electronic form it is signed with an avancerad elektronisk underskrift (ÅRL 2 kap. 5 §, 7 §). Before, one board member could be recorded on paper and another with an e-signature on the same version. The revisor's påteckning keeps its own rule (\`409 ARSREDOVISNING_PATECKNING_MEDIUM_MIXED\`). The API version date is unchanged.
