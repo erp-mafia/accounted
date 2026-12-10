@@ -17,10 +17,11 @@ import { insertAuthUser, seedCompany } from './fixtures'
  * What is pinned here: commit_monthly_currency_revaluation posts both drafts
  * with consecutive numbers, refuses a second pair for the same month end
  * (PT409 FX_MONTHLY_REVALUATION_EXISTS) whether it comes after the first or
- * at the same time on another connection, takes the revaluation down with an
- * återföring that cannot be posted, refuses drafts that are not a month end's
- * pair, and holds the period lock and the company lock date. A refused or
- * failed call draws no voucher number.
+ * at the same time on another connection, and while either half of the first
+ * pair stands, takes the revaluation down with an återföring that cannot be
+ * posted, refuses drafts that are not a month end's pair, and holds the
+ * period lock and the company lock date. A pair stornoed whole leaves the
+ * month end free. A refused or failed call draws no voucher number.
  */
 
 type Seed = Awaited<ReturnType<typeof seedCompany>>
@@ -132,6 +133,38 @@ async function postedRevaluations(seed: Seed): Promise<string[]> {
   return rows.map((row) => row.id)
 }
 
+let stornoNumber = 900
+
+/** What reverseEntry() writes: a posted storno, every line on the other side, then the original reversed. */
+async function storno(seed: Seed, entryId: string): Promise<void> {
+  const stornoId = randomUUID()
+  const client = await getPool().connect()
+  try {
+    await client.query('BEGIN')
+    await client.query(
+      `INSERT INTO public.journal_entries
+         (id, user_id, company_id, fiscal_period_id, voucher_number, voucher_series,
+          entry_date, description, source_type, status, reverses_id)
+       SELECT $1, $2, $3, $4, $5, 'Z', entry_date, 'Makulering', 'storno', 'draft', id
+         FROM public.journal_entries WHERE id = $6`,
+      [stornoId, seed.userId, seed.companyId, seed.fiscalPeriodId, ++stornoNumber, entryId],
+    )
+    await client.query(
+      `INSERT INTO public.journal_entry_lines (journal_entry_id, account_number, debit_amount, credit_amount)
+       SELECT $1, account_number, credit_amount, debit_amount FROM public.journal_entry_lines WHERE journal_entry_id = $2`,
+      [stornoId, entryId],
+    )
+    await client.query(`UPDATE public.journal_entries SET status = 'posted' WHERE id = $1`, [stornoId])
+    await client.query('COMMIT')
+  } finally {
+    client.release()
+  }
+  await getPool().query(
+    `UPDATE public.journal_entries SET status = 'reversed', reversed_by_id = $2 WHERE id = $1`,
+    [entryId, stornoId],
+  )
+}
+
 /** Poll until the backend is parked on a heavyweight lock: a deterministic "it is blocked" signal. */
 async function waitUntilBlockedOnLock(pid: number, maxAttempts = 150, intervalMs = 20): Promise<void> {
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
@@ -221,7 +254,7 @@ describe('commit_monthly_currency_revaluation: one pair per month end', () => {
     expect(await postedRevaluations(seed)).toEqual([first.revaluation, first.reversal])
   })
 
-  it('so is one for a month end whose revaluation was stornoed', async () => {
+  it('so is one for a month end stornoed with no återföring of its own: the storno turned the month back', async () => {
     const seed = await seedCompany()
     await getPool().query(
       `INSERT INTO public.journal_entries (
@@ -234,6 +267,45 @@ describe('commit_monthly_currency_revaluation: one pair per month end', () => {
 
     await expect(commitPair(getPool(), seed, pair)).rejects.toMatchObject({ code: 'PT409' })
     expect(await pairState(pair)).toEqual(DRAFTS)
+  })
+
+  it.each([
+    ['its revaluation stornoed and its återföring standing', 'revaluation'],
+    ['its återföring stornoed and its revaluation standing', 'reversal'],
+  ] as const)('and one for a month end with %s', async (_shape, half) => {
+    const seed = await seedCompany()
+    const first = await insertPair(seed)
+    await commitPair(getPool(), seed, first)
+    await storno(seed, first[half])
+    const after = await lastVoucherNumber(seed)
+
+    const second = await insertPair(seed)
+    await expect(commitPair(getPool(), seed, second)).rejects.toMatchObject({
+      code: 'PT409',
+      message: 'FX_MONTHLY_REVALUATION_EXISTS',
+    })
+
+    expect(await pairState(second)).toEqual(DRAFTS)
+    expect(await lastVoucherNumber(seed)).toBe(after)
+  })
+
+  it('a pair stornoed whole leaves the month end free: a new pair posts', async () => {
+    const seed = await seedCompany()
+    const first = await insertPair(seed)
+    await commitPair(getPool(), seed, first)
+    await storno(seed, first.revaluation)
+    await storno(seed, first.reversal)
+    const after = await lastVoucherNumber(seed)
+
+    const second = await insertPair(seed)
+    const { rows } = await commitPair(getPool(), seed, second)
+
+    expect(rows).toEqual([{ revaluation_voucher_number: after + 1, reversal_voucher_number: after + 2 }])
+    expect(await pairState(second)).toEqual([
+      { status: 'posted', voucher_number: after + 1 },
+      { status: 'posted', voucher_number: after + 2 },
+    ])
+    expect(await postedRevaluations(seed)).toEqual([second.revaluation, second.reversal])
   })
 
   it('another month end of the year is its own', async () => {

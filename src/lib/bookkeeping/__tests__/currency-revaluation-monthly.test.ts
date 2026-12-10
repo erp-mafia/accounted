@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/lib/posting/port', () => ({
-  postingPort: { draftJournalEntry: vi.fn(), commitSqlPosting: vi.fn() },
+  postingPort: { draftJournalEntry: vi.fn(), commitSqlPosting: vi.fn(), reverseJournalEntry: vi.fn() },
 }))
 vi.mock('@/lib/bookkeeping/engine', () => ({ cancelDraftEntry: vi.fn() }))
 vi.mock('../currency-revaluation', async (importOriginal) => ({
@@ -21,8 +21,11 @@ import {
   isMonthEnd,
 } from '../currency-revaluation-monthly'
 
+type YearRow = { id: string; source_id: string | null; status: string; entry_date: string }
+
 let enabled = true
-let existing = 0
+/** What each read of the year's currency_revaluation verifikat answers, in turn; the last one stays. */
+let yearReads: YearRow[][] = [[]]
 
 function supabase() {
   return {
@@ -31,11 +34,16 @@ function supabase() {
       for (const method of ['select', 'eq', 'in']) builder[method] = () => builder
       builder.maybeSingle = async () => ({ data: table === 'company_settings' ? { fx_revaluation_monthly: enabled } : null, error: null })
       builder.single = async () => ({ data: { period_start: '2026-01-01', period_end: '2026-12-31' }, error: null })
-      builder.then = (resolve: (value: unknown) => void) => resolve({ count: existing, error: null })
+      builder.then = (resolve: (value: unknown) => void) =>
+        resolve({ data: yearReads.length > 1 ? yearReads.shift() : yearReads[0], error: null })
       return builder
     }),
   } as never
 }
+
+const june = (status: string): YearRow => ({ id: 'june', source_id: null, status, entry_date: '2026-06-30' })
+const juneReversal = (status: string): YearRow => ({ id: 'june-reversal', source_id: 'june', status, entry_date: '2026-07-01' })
+const reverse = vi.mocked(postingPort.reverseJournalEntry)
 
 const preview = {
   items: [{ type: 'receivable', source_id: 'i1' }],
@@ -64,7 +72,7 @@ function eventOf(call: number) {
 beforeEach(() => {
   vi.clearAllMocks()
   enabled = true
-  existing = 0
+  yearReads = [[]]
   vi.mocked(requireFxExposureScope).mockResolvedValue('all')
   vi.mocked(previewCurrencyRevaluation).mockResolvedValue(preview as never)
   draft.mockReset()
@@ -171,11 +179,79 @@ describe('executeMonthlyCurrencyRevaluation', () => {
     await expect(executeMonthlyCurrencyRevaluation(supabase(), 'company-1', 'period-1', '2026-06-30', 'user-1'))
       .rejects.toMatchObject({ code: 'FX_MONTHLY_REVALUATION_NOT_ENABLED' })
     enabled = true
-    existing = 1
+    yearReads = [[june('posted'), juneReversal('posted')]]
     await expect(executeMonthlyCurrencyRevaluation(supabase(), 'company-1', 'period-1', '2026-06-30', 'user-1'))
       .rejects.toMatchObject({ code: 'FX_MONTHLY_REVALUATION_EXISTS' })
+    // The storno that turned the month back before the återföring was its own verifikat.
+    yearReads = [[june('reversed')]]
+    await expect(executeMonthlyCurrencyRevaluation(supabase(), 'company-1', 'period-1', '2026-06-30', 'user-1'))
+      .rejects.toMatchObject({ code: 'FX_MONTHLY_REVALUATION_EXISTS' })
+    expect(reverse).not.toHaveBeenCalled()
     expect(draft).not.toHaveBeenCalled()
     expect(commit).not.toHaveBeenCalled()
+  })
+
+  it('books a month end again once its pair is stornoed whole', async () => {
+    yearReads = [[june('reversed'), juneReversal('reversed')]]
+
+    const result = await executeMonthlyCurrencyRevaluation(supabase(), 'company-1', 'period-1', '2026-06-30', 'user-1')
+
+    expect(result?.entry).toEqual({ id: 'reval-1' })
+    expect(reverse).not.toHaveBeenCalled()
+    expect(commit).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['its revaluation', [june('reversed'), juneReversal('posted')], 'june-reversal'],
+    ['its återföring', [june('posted'), juneReversal('reversed')], 'june'],
+  ])('a month undone by a storno of %s: the other half is stornoed on its own date, then the month end is booked again', async (_half, before, standing) => {
+    yearReads = [before]
+
+    const result = await executeMonthlyCurrencyRevaluation(supabase(), 'company-1', 'period-1', '2026-06-30', 'user-1')
+
+    expect(reverse).toHaveBeenCalledOnce()
+    expect(reverse.mock.calls[0][0]).toMatchObject({ companyId: 'company-1', userId: 'user-1', entryId: standing, role: 'reversal' })
+    expect(reverse.mock.calls[0][0]).not.toHaveProperty('reversalDate')
+    expect(reverse.mock.invocationCallOrder[0]).toBeLessThan(draft.mock.invocationCallOrder[0]!)
+    expect(result?.entry).toEqual({ id: 'reval-1' })
+  })
+
+  it('a refused run stornoes nothing: a missing rate, or a month end booked by another pair', async () => {
+    yearReads = [[june('reversed'), juneReversal('posted')]]
+    vi.mocked(previewCurrencyRevaluation).mockResolvedValueOnce({
+      ...preview, missingClosingRates: [{ currency: 'EUR', date: '2026-06-30' }],
+    } as never)
+    await expect(executeMonthlyCurrencyRevaluation(supabase(), 'company-1', 'period-1', '2026-06-30', 'user-1'))
+      .rejects.toBeInstanceOf(ClosingRateUnavailableError)
+
+    // The shape from before the återföring was its own verifikat books the month end on its own.
+    yearReads = [[june('reversed'), juneReversal('posted'), { id: 'june-old', source_id: null, status: 'reversed', entry_date: '2026-06-30' }]]
+    await expect(executeMonthlyCurrencyRevaluation(supabase(), 'company-1', 'period-1', '2026-06-30', 'user-1'))
+      .rejects.toMatchObject({ code: 'FX_MONTHLY_REVALUATION_EXISTS' })
+
+    expect(reverse).not.toHaveBeenCalled()
+    expect(draft).not.toHaveBeenCalled()
+  })
+
+  it('stornoes the half left alone also when nothing is open to value on the month end', async () => {
+    yearReads = [[june('reversed'), juneReversal('posted')]]
+    vi.mocked(previewCurrencyRevaluation).mockResolvedValueOnce({ ...preview, items: [], lines: [] } as never)
+
+    expect(await executeMonthlyCurrencyRevaluation(supabase(), 'company-1', 'period-1', '2026-06-30', 'user-1')).toBeNull()
+    expect(reverse.mock.calls[0]?.[0]).toMatchObject({ entryId: 'june-reversal' })
+    expect(draft).not.toHaveBeenCalled()
+  })
+
+  it("leaves another month end's pair to its own run and to the close", async () => {
+    yearReads = [[
+      { id: 'may', source_id: null, status: 'reversed', entry_date: '2026-05-31' },
+      { id: 'may-reversal', source_id: 'may', status: 'posted', entry_date: '2026-06-01' },
+    ]]
+
+    await executeMonthlyCurrencyRevaluation(supabase(), 'company-1', 'period-1', '2026-06-30', 'user-1')
+
+    expect(reverse).not.toHaveBeenCalled()
+    expect(commit).toHaveBeenCalledOnce()
   })
 
   it('refuses rather than estimate a missing rate, and books nothing without open items', async () => {

@@ -9,11 +9,18 @@ import type { JournalEntry } from '@/types'
 import {
   ClosingRateUnavailableError,
   currencyRevaluationBusinessEvent,
+  monthEndHalvesLeftStanding,
+  monthEndRevaluationStands,
   previewCurrencyRevaluation,
+  readYearRevaluations,
   requireFxExposureScope,
   revaluationReversalLines,
+  stornoMonthEndHalvesLeftStanding,
   type CurrencyRevaluationPreviewWithExclusions,
 } from './currency-revaluation'
+import { isMonthEnd } from './month-end-revaluation-shape'
+
+export { isMonthEnd }
 
 const log = createLogger('bookkeeping.currency-revaluation-monthly')
 
@@ -43,10 +50,20 @@ const log = createLogger('bookkeeping.currency-revaluation-monthly')
  * Both verifikat are drafted here and posted in one database transaction
  * (commit_monthly_currency_revaluation), which also reads, under the company
  * lock, whether the month end is booked already: both or neither, and one
- * pair per month end however many requests arrive at once. The revaluation
- * stays posted; the year-end close's own revaluation and its återföring tell
- * a month's pair apart by the återföring in the same year
- * (revaluationsTurnedBackInYear).
+ * pair per month end however many requests arrive at once. Only that door
+ * posts the pair's drafts: the generic commit refuses them
+ * (month-end-revaluation-shape.ts), so a draft a killed run left behind is
+ * never posted alone. The revaluation stays posted; the year-end close's own
+ * revaluation and its återföring tell a month's pair apart by the återföring
+ * in the same year (revaluationsTurnedBackInYear).
+ *
+ * The pair stands or goes whole. When one half has been stornoed by hand,
+ * the other is stornoed too (stornoMonthEndHalvesLeftStanding): here, on its
+ * own date, before the month end is booked again; and by the year's
+ * revaluation, on the balansdag, before the balansdag is valued. A pair
+ * stornoed whole leaves the month end free to be booked again. Either door
+ * stornoes only once nothing is left to refuse on: a refused run posts
+ * nothing.
  *
  * The balansdag itself is refused here: the year-end close values it and
  * keeps it (ÅRL 4 kap. 13 §).
@@ -69,11 +86,6 @@ export interface MonthlyRevaluationResult {
   entry: JournalEntry
   reversal: JournalEntry
   preview: CurrencyRevaluationPreviewWithExclusions
-}
-
-/** Whether `iso` is the last day of its month. */
-export function isMonthEnd(iso: string): boolean {
-  return addDaysIso(iso, 1).slice(8, 10) === '01'
 }
 
 /** A month end strictly inside [periodStart, periodEnd): the balansdag belongs to the year-end close. */
@@ -112,25 +124,28 @@ export async function executeMonthlyCurrencyRevaluation(
   if (periodError || !period) throw new BookkeepingDatabaseError('check_existing_revaluation', periodError?.message ?? 'not found')
   assertMonthEndInsidePeriod(monthEnd, period.period_start, period.period_end)
 
-  // One revaluation per month end, stornoed or not. Read here to answer at
-  // once; commit_monthly_currency_revaluation reads it again under the
-  // company lock, in the transaction that posts, which is the claim.
-  const { count, error: existingError } = await supabase
-    .from('journal_entries')
-    .select('id', { count: 'exact', head: true })
-    .eq('company_id', companyId)
-    .eq('fiscal_period_id', fiscalPeriodId)
-    .eq('source_type', 'currency_revaluation')
-    .eq('entry_date', monthEnd)
-    .in('status', ['posted', 'reversed'])
-  if (existingError) throw new BookkeepingDatabaseError('check_existing_revaluation', existingError.message)
-  if ((count ?? 0) > 0) throw monthEndBooked(monthEnd)
+  // One revaluation per month end while any half of its pair stands
+  // (monthEndRevaluationStands), judged as the year will stand once the half
+  // a storno by hand left alone is stornoed too: a month undone by stornoing
+  // either half can be booked again. Read here to answer at once;
+  // commit_monthly_currency_revaluation reads it again under the company
+  // lock, in the transaction that posts, which is the claim.
+  const year = await readYearRevaluations(supabase, companyId, fiscalPeriodId)
+  const leftAlone = new Set(
+    monthEndHalvesLeftStanding(year).filter((half) => half.monthEnd === monthEnd).map((half) => half.entry.id),
+  )
+  const inStep = year.map((row) => (leftAlone.has(row.id) ? { ...row, status: 'reversed' } : row))
+  if (monthEndRevaluationStands(inStep, monthEnd)) throw monthEndBooked(monthEnd)
 
   const scope = await requireFxExposureScope(supabase, companyId)
   // The invoices only: valuing the valutakonton is the balansdag's (see
   // previewCurrencyRevaluation's cashAccounts).
   const preview = await previewCurrencyRevaluation(supabase, companyId, monthEnd, { scope, cashAccounts: false })
   if (preview.missingClosingRates.length > 0) throw new ClosingRateUnavailableError(preview.missingClosingRates)
+
+  // Nothing left to refuse on: the half left alone goes, on its own date,
+  // also when nothing is open to value.
+  await stornoMonthEndHalvesLeftStanding(supabase, companyId, userId, year, { monthEnd })
   if (preview.items.length === 0 || preview.lines.length === 0) return null
 
   const linkBasis = linkBasisColumns('user_created')

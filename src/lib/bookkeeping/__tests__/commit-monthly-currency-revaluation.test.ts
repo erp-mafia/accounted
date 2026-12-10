@@ -16,8 +16,10 @@ vi.mock('@/lib/events', () => ({
   eventBus: { emit: (...args: unknown[]) => emit(...args) },
 }))
 
-const { commitMonthlyCurrencyRevaluation } = await import('../engine')
-const { BookkeepingDatabaseError, MonthlyCurrencyRevaluationExistsError } = await import('../errors')
+const { commitEntry, commitMonthlyCurrencyRevaluation } = await import('../engine')
+const { BookkeepingDatabaseError, MonthlyCurrencyRevaluationExistsError, MonthlyRevaluationPostedInPairError } = await import('../errors')
+const { errorResponse } = await import('@/lib/errors/get-structured-error')
+const { getErrorMessage } = await import('@/lib/errors/get-error-message')
 
 const NUMBERS: Record<string, number> = { 'reval-draft': 7, 'reversal-draft': 8 }
 
@@ -101,5 +103,62 @@ describe('commitMonthlyCurrencyRevaluation', () => {
     expect(error).toMatchObject({ code: 'PERIOD_LOCKED', operation: 'commit_monthly_currency_revaluation' })
     expect(updates()).toEqual([{ status: 'cancelled' }, { status: 'cancelled' }])
     expect(emit).not.toHaveBeenCalled()
+  })
+})
+
+describe('the generic commit refuses a draft of a month end\'s pair', () => {
+  const YEAR = { period_start: '2026-01-01', period_end: '2026-12-31' }
+  const POSTED = { id: 'draft-1', status: 'posted', voucher_series: 'A', voucher_number: 9, lines: [] }
+
+  function draftOf(draft: { source_id: string | null; entry_date: string }) {
+    return createTableMockSupabase({
+      journal_entries: [
+        { data: { source_type: 'currency_revaluation' } },
+        { data: { ...draft, fiscal_period_id: 'fy-2026' } },
+        { data: POSTED },
+      ],
+      fiscal_periods: { data: YEAR },
+      'rpc:commit_journal_entry': { data: [{ voucher_number: 9 }] },
+    })
+  }
+
+  it.each([
+    ['the revaluation', { source_id: null, entry_date: '2026-06-30' }],
+    ['its återföring', { source_id: 'reval-draft', entry_date: '2026-07-01' }],
+  ])('%s: refused before a number is drawn', async (_half, draft) => {
+    const mock = draftOf(draft)
+
+    const failure = await commitEntry(mock.supabase as never, 'co', 'user-1', 'draft-1').catch((err: unknown) => err)
+
+    expect(failure).toBeInstanceOf(MonthlyRevaluationPostedInPairError)
+    expect(failure).toMatchObject({ code: 'FX_MONTHLY_REVALUATION_POSTED_IN_PAIR', journalEntryId: 'draft-1' })
+    expect(mock.supabase.rpc).not.toHaveBeenCalled()
+    expect(mock.findCalls('journal_entries', 'update')).toEqual([])
+    // Only a draft is read for its shape: a posted verifikat is the RPC's to answer.
+    expect(mock.findCalls('journal_entries', 'eq')).toContainEqual(['status', 'draft'])
+    expect(emit).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    // The year-end close's own pair: the balansdag, and the next year's first day.
+    ['the balansdag revaluation', { source_id: null, entry_date: '2026-12-31' }],
+    ['the återföring of last year\'s', { source_id: 'reval-2025', entry_date: '2026-01-01' }],
+    ['a revaluation on a day that is no month end', { source_id: null, entry_date: '2026-06-15' }],
+  ])('%s: committed as before', async (_what, draft) => {
+    const mock = draftOf(draft)
+
+    expect(await commitEntry(mock.supabase as never, 'co', 'user-1', 'draft-1')).toEqual(POSTED)
+    expect(mock.findCall('rpc:commit_journal_entry', 'rpc')).toEqual([expect.objectContaining({ p_entry_id: 'draft-1' })])
+  })
+
+  it('answers 409 with the draft named, telling to delete it and run the month end again', async () => {
+    const response = errorResponse(new MonthlyRevaluationPostedInPairError('draft-1'), { error: vi.fn(), warn: vi.fn(), info: vi.fn() } as never)
+    const body = (await response.json()) as { error: { code: string; message: string; details?: unknown } }
+
+    expect(response.status).toBe(409)
+    expect(body.error.code).toBe('FX_MONTHLY_REVALUATION_POSTED_IN_PAIR')
+    expect(body.error.message).toMatch(/radera det och omvärdera per månadsskiftet igen/)
+    expect(body.error.details).toEqual({ journal_entry_id: 'draft-1' })
+    expect(getErrorMessage(new MonthlyRevaluationPostedInPairError('draft-1'))).toBe(body.error.message)
   })
 })

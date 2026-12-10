@@ -27,7 +27,14 @@
 -- the transaction that posts. Both voucher numbers are drawn by
 -- commit_journal_entry; a refusal or a failure at either commit rolls both
 -- back, so no number is drawn for a pair that is not posted. The enforcement
--- triggers and the voucher numbering are untouched.
+-- triggers and the voucher numbering are untouched. The generic commit
+-- refuses these drafts (commitEntry in src/lib/bookkeeping/engine.ts), so a
+-- draft left behind by a run that was killed is never posted alone.
+--
+-- The month end counts as booked while any half of its pair stands. A pair
+-- stornoed whole, the revaluation and its återföring, leaves it free to be
+-- booked again; the app stornoes a half left alone first
+-- (stornoMonthEndHalvesLeftStanding in src/lib/bookkeeping/currency-revaluation.ts).
 --
 -- pg-test: tests/pg/commit-monthly-currency-revaluation.pg.test.ts
 
@@ -163,9 +170,14 @@ BEGIN
       USING ERRCODE = '23514';
   END IF;
 
-  -- The claim, read under the company lock: one revaluation per month end,
-  -- turned back or stornoed or not. A request that waited for another one's
-  -- pair reads it here.
+  -- The claim, read under the company lock: one revaluation per month end
+  -- while it stands. It stands when it is posted, or stornoed while an
+  -- återföring of it is still posted, or stornoed with no återföring of its
+  -- own (the shape from before the återföring was its own verifikat, when the
+  -- storno itself turned the month back). Only a pair stornoed whole leaves
+  -- the month end free (monthEndRevaluationStands in
+  -- src/lib/bookkeeping/currency-revaluation.ts). A request that waited for
+  -- another one's pair reads it here.
   IF EXISTS (
     SELECT 1
       FROM public.journal_entries je
@@ -174,7 +186,32 @@ BEGIN
        AND je.source_type = 'currency_revaluation'
        AND je.source_id IS NULL
        AND je.entry_date = v_month_end
-       AND je.status IN ('posted', 'reversed')
+       AND (
+         je.status = 'posted'
+         OR (
+           je.status = 'reversed'
+           AND (
+             NOT EXISTS (
+               SELECT 1
+                 FROM public.journal_entries r
+                WHERE r.company_id = p_company_id
+                  AND r.fiscal_period_id = v_fiscal_period_id
+                  AND r.source_type = 'currency_revaluation'
+                  AND r.source_id = je.id
+                  AND r.status IN ('posted', 'reversed')
+             )
+             OR EXISTS (
+               SELECT 1
+                 FROM public.journal_entries r
+                WHERE r.company_id = p_company_id
+                  AND r.fiscal_period_id = v_fiscal_period_id
+                  AND r.source_type = 'currency_revaluation'
+                  AND r.source_id = je.id
+                  AND r.status = 'posted'
+             )
+           )
+         )
+       )
   ) THEN
     RAISE EXCEPTION 'FX_MONTHLY_REVALUATION_EXISTS' USING ERRCODE = 'PT409';
   END IF;
@@ -215,6 +252,6 @@ GRANT EXECUTE ON FUNCTION public.commit_monthly_currency_revaluation(
 
 COMMENT ON FUNCTION public.commit_monthly_currency_revaluation(
   uuid, uuid, uuid, text, text, text
-) IS 'Posts a month end''s currency revaluation and its återföring of the next day in one transaction, under the company lock: refuses a second revaluation for the same month end (PT409 FX_MONTHLY_REVALUATION_EXISTS) and an återföring that does not turn the revaluation back account for account. Voucher numbering is delegated to commit_journal_entry.';
+) IS 'Posts a month end''s currency revaluation and its återföring of the next day in one transaction, under the company lock: refuses a revaluation for a month end whose pair still stands, unless the pair was stornoed whole (PT409 FX_MONTHLY_REVALUATION_EXISTS), and an återföring that does not turn the revaluation back account for account. Voucher numbering is delegated to commit_journal_entry.';
 
 NOTIFY pgrst, 'reload schema';

@@ -32,6 +32,10 @@ vi.mock('../engine', () => ({
       updated_at: '2024-12-31T00:00:00Z',
     })
   ),
+  // The storno of a month end's half left standing (stornoMonthEndHalvesLeftStanding).
+  reverseEntry: vi.fn().mockImplementation(async (_supabase: unknown, _companyId: string, _userId: string, entryId: string) => ({
+    id: `storno-of-${entryId}`,
+  })),
 }))
 
 // Mock supabase server
@@ -50,8 +54,9 @@ vi.mock('../cash-account-revaluation', async (importOriginal) => ({
 const { fetchExchangeRate } = await import('@/lib/currency/riksbanken')
 const mockedFetchRate = vi.mocked(fetchExchangeRate)
 
-const { createJournalEntry } = await import('../engine')
+const { createJournalEntry, reverseEntry } = await import('../engine')
 const mockedCreateEntry = vi.mocked(createJournalEntry)
+const mockedReverseEntry = vi.mocked(reverseEntry)
 
 const { assessForeignCashAccounts } = await import('../cash-account-revaluation')
 const mockedAssessCashAccounts = vi.mocked(assessForeignCashAccounts)
@@ -88,10 +93,11 @@ interface MockTablesConfig {
   supplierInvoicePayments?: Record<string, unknown>[]
   existingRevaluation?: boolean
   /**
-   * The posted currency_revaluation verifikat of the year the idempotency
-   * check reads; existingRevaluation stands for one revaluation of its own.
+   * The posted and stornoed currency_revaluation verifikat of the year the
+   * idempotency check reads (status posted unless given);
+   * existingRevaluation stands for one revaluation of its own.
    */
-  yearRevaluations?: Array<{ id: string; source_id: string | null }>
+  yearRevaluations?: Array<{ id: string; source_id: string | null; status?: string; entry_date?: string }>
 }
 
 function buildFromMap(config: MockTablesConfig): Record<string, unknown[]> {
@@ -218,7 +224,8 @@ function createFullMockSupabase(config: MockTablesConfig) {
   const supabase: any = {
     from: vi.fn().mockImplementation((table: string) => {
       if (table === 'journal_entries') {
-        const rows = config.yearRevaluations ?? (config.existingRevaluation ? [{ id: 'reval-1', source_id: null }] : [])
+        const rows = (config.yearRevaluations ?? (config.existingRevaluation ? [{ id: 'reval-1', source_id: null }] : []))
+          .map((row) => ({ status: 'posted', entry_date: '2024-06-30', ...row }))
         const countResult = {
           data: rows,
           count: rows.length,
@@ -227,6 +234,7 @@ function createFullMockSupabase(config: MockTablesConfig) {
         const journalChain: Record<string, unknown> = {}
         journalChain.select = vi.fn().mockReturnValue(journalChain)
         journalChain.eq = vi.fn().mockReturnValue(journalChain)
+        journalChain.in = vi.fn().mockReturnValue(journalChain)
         journalChain.is = vi.fn().mockReturnValue(journalChain)
         journalChain.then = (resolve: (val: unknown) => void) => {
           resolve(countResult)
@@ -976,15 +984,104 @@ describe('currency-revaluation', () => {
 
       expect(result).not.toBeNull()
       expect(mockedCreateEntry).toHaveBeenCalledOnce()
+      // Both pairs stand whole: nothing to storno.
+      expect(mockedReverseEntry).not.toHaveBeenCalled()
     })
 
-    it('a month end whose återföring no longer stands is a revaluation of the year, and blocks', async () => {
+    it('a revaluation no återföring of the year names is the year\'s own, and blocks', async () => {
       const supabase = createFullMockSupabase({ yearRevaluations: [{ id: 'june', source_id: null }] })
 
       await expect(
         executeCurrencyRevaluation(supabase, 'company-1', '2024-12-31', 'period-1')
       ).rejects.toThrow('Currency revaluation already exists for this period')
       expect(mockedCreateEntry).not.toHaveBeenCalled()
+      expect(mockedReverseEntry).not.toHaveBeenCalled()
+    })
+
+    describe('a month end\'s pair with one half stornoed by hand', () => {
+      const eurInvoice = () =>
+        makeInvoice({ status: 'sent', currency: 'EUR', exchange_rate: 11.0, total: 1000, invoice_number: 'F-001' })
+
+      it('the revaluation stornoed: its återföring is stornoed on the balansdag, then the balansdag is valued', async () => {
+        mockRates({ EUR: 11.5 })
+        const supabase = createFullMockSupabase({
+          invoices: [eurInvoice()],
+          yearRevaluations: [
+            { id: 'june', source_id: null, status: 'reversed', entry_date: '2024-06-30' },
+            { id: 'june-reversal', source_id: 'june', status: 'posted', entry_date: '2024-07-01' },
+          ],
+        })
+
+        const result = await executeCurrencyRevaluation(supabase, 'company-1', '2024-12-31', 'period-1')
+
+        expect(mockedReverseEntry).toHaveBeenCalledOnce()
+        expect(mockedReverseEntry).toHaveBeenCalledWith(supabase, 'company-1', 'company-1', 'june-reversal', '2024-12-31')
+        expect(mockedReverseEntry.mock.invocationCallOrder[0]).toBeLessThan(mockedCreateEntry.mock.invocationCallOrder[0]!)
+        expect(result?.preview.netEffect).toBe(500)
+      })
+
+      it('the återföring stornoed: the revaluation is not the year\'s own, and is stornoed on the balansdag', async () => {
+        mockRates({ EUR: 11.5 })
+        const supabase = createFullMockSupabase({
+          invoices: [eurInvoice()],
+          yearRevaluations: [
+            { id: 'june', source_id: null, status: 'posted', entry_date: '2024-06-30' },
+            { id: 'june-reversal', source_id: 'june', status: 'reversed', entry_date: '2024-07-01' },
+          ],
+        })
+
+        const result = await executeCurrencyRevaluation(supabase, 'company-1', '2024-12-31', 'period-1', 'user-1')
+
+        expect(mockedReverseEntry).toHaveBeenCalledOnce()
+        expect(mockedReverseEntry).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', 'june', '2024-12-31')
+        expect(mockedCreateEntry).toHaveBeenCalledOnce()
+        expect(result).not.toBeNull()
+      })
+
+      it('stornoes the half left standing also when nothing is open to value on the balansdag', async () => {
+        mockRates({ EUR: 11.5 })
+        const supabase = createFullMockSupabase({
+          yearRevaluations: [
+            { id: 'june', source_id: null, status: 'reversed', entry_date: '2024-06-30' },
+            { id: 'june-reversal', source_id: 'june', status: 'posted', entry_date: '2024-07-01' },
+          ],
+        })
+
+        expect(await executeCurrencyRevaluation(supabase, 'company-1', '2024-12-31', 'period-1')).toBeNull()
+        expect(mockedReverseEntry).toHaveBeenCalledWith(supabase, 'company-1', 'company-1', 'june-reversal', '2024-12-31')
+        expect(mockedCreateEntry).not.toHaveBeenCalled()
+      })
+
+      it('a refusal stornoes nothing: the year already holds its revaluation', async () => {
+        const supabase = createFullMockSupabase({
+          yearRevaluations: [
+            { id: 'december', source_id: null, status: 'posted', entry_date: '2024-12-31' },
+            { id: 'june', source_id: null, status: 'reversed', entry_date: '2024-06-30' },
+            { id: 'june-reversal', source_id: 'june', status: 'posted', entry_date: '2024-07-01' },
+          ],
+        })
+
+        await expect(
+          executeCurrencyRevaluation(supabase, 'company-1', '2024-12-31', 'period-1')
+        ).rejects.toThrow('Currency revaluation already exists for this period')
+        expect(mockedReverseEntry).not.toHaveBeenCalled()
+      })
+
+      it('a rate that is missing stornoes nothing: the valuation is refused first', async () => {
+        mockRates({})
+        const supabase = createFullMockSupabase({
+          invoices: [eurInvoice()],
+          yearRevaluations: [
+            { id: 'june', source_id: null, status: 'reversed', entry_date: '2024-06-30' },
+            { id: 'june-reversal', source_id: 'june', status: 'posted', entry_date: '2024-07-01' },
+          ],
+        })
+
+        await expect(
+          executeCurrencyRevaluation(supabase, 'company-1', '2024-12-31', 'period-1')
+        ).rejects.toThrow(/No Riksbanken exchange rate/)
+        expect(mockedReverseEntry).not.toHaveBeenCalled()
+      })
     })
 
     it('books the receivable gain to 1510 / 3960 with a real Riksbanken rate', async () => {

@@ -72,6 +72,7 @@ export const CORRECTION_BANK_ACCOUNT_CHANGED = 'CORRECTION_BANK_ACCOUNT_CHANGED'
 export const UNATTENDED_COMMIT_LIMIT_EXCEEDED = 'UNATTENDED_COMMIT_LIMIT_EXCEEDED' as const
 export const BOOKING_REVIEW_REQUIRED = 'BOOKING_REVIEW_REQUIRED' as const
 export const ACCRUAL_DRAFT_POSTED_BY_SCHEDULE = 'ACCRUAL_DRAFT_POSTED_BY_SCHEDULE' as const
+export const FX_MONTHLY_REVALUATION_POSTED_IN_PAIR = 'FX_MONTHLY_REVALUATION_POSTED_IN_PAIR' as const
 export const BOOKING_REVIEW_LIMIT = 'BOOKING_REVIEW_LIMIT' as const
 
 // ============================================================================
@@ -1191,6 +1192,25 @@ export class AccrualDraftPostedByScheduleError extends Error {
 }
 
 /**
+ * A draft of a month end's currency revaluation or of its återföring
+ * (lib/bookkeeping/currency-revaluation-monthly.ts) handed to the generic
+ * commit. The two are posted only together, in one transaction, by
+ * commit_monthly_currency_revaluation. A draft a killed run left behind,
+ * posted alone, would be a valuation nothing turns back or an återföring of
+ * nothing. Nothing is posted and no number is drawn; the draft is deleted and
+ * the month end run again.
+ */
+export class MonthlyRevaluationPostedInPairError extends Error {
+  readonly code = FX_MONTHLY_REVALUATION_POSTED_IN_PAIR
+  constructor(public readonly journalEntryId: string) {
+    // No å, ä or ö: a message that reads as Swedish would reach a Swedish UI
+    // verbatim instead of the registry's sentence (isSwedishUserMessage).
+    super('A month end currency revaluation and the entry that turns it back are posted only together, by the monthly revaluation')
+    this.name = 'MonthlyRevaluationPostedInPairError'
+  }
+}
+
+/**
  * A booking a booking review rule matches (booking_review_rules, accounted#130
  * step 2) that was about to be posted without a person's review: by a key,
  * an agent, a grant, cron, a bulk path or a one click. commit_journal_entry
@@ -1476,6 +1496,7 @@ export function isBookkeepingError(err: unknown): boolean {
     err instanceof UnattendedCommitLimitExceededError ||
     err instanceof BookingReviewRequiredError ||
     err instanceof AccrualDraftPostedByScheduleError ||
+    err instanceof MonthlyRevaluationPostedInPairError ||
     err instanceof BookingReviewLimitError ||
     err instanceof BookkeepingDatabaseError ||
     err instanceof MeaninglessCorrectionError ||

@@ -41,6 +41,7 @@ import {
   JournalEntryNotFoundError,
   UnattendedCommitLimitExceededError,
   AccrualDraftPostedByScheduleError,
+  MonthlyRevaluationPostedInPairError,
   isBankBookingContextRefusal,
   stornoCompareAndSetRefusal,
   valueAdjustmentBlockFromRpc,
@@ -63,6 +64,7 @@ import {
 } from '@/lib/bookkeeping/dimension-rules'
 import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
 import { buildStornoLines } from '@/lib/bookkeeping/line-side'
+import { hasMonthEndRevaluationShape } from '@/lib/bookkeeping/month-end-revaluation-shape'
 import { backfillStandardBASAccounts } from '@/lib/bookkeeping/account-backfill'
 import { isPaymentSourceType } from '@/lib/bookkeeping/payment-sync'
 import {
@@ -929,7 +931,9 @@ export async function cancelDraftEntry(
  * schedule, through commitAccrualInstallment or commitAccrualDissolution,
  * which mark the month it books in the same transaction. Committed from here,
  * a draft a killed accrual run left behind would be a verifikat no month
- * points at, and the next run would book the month again.
+ * points at, and the next run would book the month again. A draft of a month
+ * end's currency revaluation or its återföring is refused the same way: the
+ * pair is posted only together, by commitMonthlyCurrencyRevaluation.
  */
 export async function commitEntry(
   supabase: SupabaseClient,
@@ -949,10 +953,48 @@ export async function commitEntry(
     throw new BookkeepingDatabaseError('commit_entry', headerError.message, headerError.code)
   }
   // A draft that is not found falls through: the RPC answers it as it always has.
-  if ((header as { source_type?: string | null } | null)?.source_type === 'accrual') {
+  const sourceType = (header as { source_type?: string | null } | null)?.source_type
+  if (sourceType === 'accrual') {
     throw new AccrualDraftPostedByScheduleError(entryId)
   }
+  if (sourceType === 'currency_revaluation' && (await isMonthEndRevaluationDraft(supabase, companyId, entryId))) {
+    throw new MonthlyRevaluationPostedInPairError(entryId)
+  }
   return postDraftEntry(supabase, companyId, userId, entryId, commitMethod, rubricVersion)
+}
+
+/**
+ * Whether a currency_revaluation draft is half of a month end's pair
+ * (lib/bookkeeping/month-end-revaluation-shape.ts), read from its date and
+ * its fiscal year. Only commitEntry asks, and only for that source type: the
+ * year-end close's revaluation and its återföring never reach it, since
+ * createJournalEntry posts them as it drafts them. A failed read refuses the
+ * commit, as the header read does.
+ */
+async function isMonthEndRevaluationDraft(
+  supabase: SupabaseClient,
+  companyId: string,
+  entryId: string,
+): Promise<boolean> {
+  const { data: entry, error } = await supabase
+    .from('journal_entries')
+    .select('source_id, entry_date, fiscal_period_id')
+    .eq('id', entryId)
+    .eq('company_id', companyId)
+    .eq('status', 'draft')
+    .maybeSingle()
+  if (error) throw new BookkeepingDatabaseError('commit_entry', error.message, error.code)
+  if (!entry) return false
+  const draft = entry as { source_id: string | null; entry_date: string; fiscal_period_id: string }
+  const { data: period, error: periodError } = await supabase
+    .from('fiscal_periods')
+    .select('period_start, period_end')
+    .eq('id', draft.fiscal_period_id)
+    .eq('company_id', companyId)
+    .maybeSingle()
+  if (periodError) throw new BookkeepingDatabaseError('commit_entry', periodError.message, periodError.code)
+  if (!period) return false
+  return hasMonthEndRevaluationShape(draft, period as { period_start: string; period_end: string })
 }
 
 /**

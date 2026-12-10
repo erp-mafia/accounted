@@ -83,6 +83,7 @@ import {
   TransactionLinesNotBalancedError,
   UnattendedCommitLimitExceededError,
   AccrualDraftPostedByScheduleError,
+  MonthlyRevaluationPostedInPairError,
   BookingReviewRequiredError,
   BookingReviewLimitError,
   isBookkeepingError,
@@ -806,6 +807,9 @@ export function extractBookkeepingDetails(err: unknown): { code: string; details
   }
   if (err instanceof AccrualDraftPostedByScheduleError) {
     return { code: err.code, ...(err.journalEntryId ? { details: { journal_entry_id: err.journalEntryId } } : {}) }
+  }
+  if (err instanceof MonthlyRevaluationPostedInPairError) {
+    return { code: err.code, details: { journal_entry_id: err.journalEntryId } }
   }
   if (err instanceof BookingReviewLimitError) {
     return { code: err.code, details: { amount_sek: err.amountSek, limit_sek: err.limitSek } }

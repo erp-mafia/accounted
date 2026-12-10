@@ -5219,8 +5219,25 @@ const FX: Record<string, StructuredErrorEntry> = {
   },
   FX_MONTHLY_REVALUATION_EXISTS: {
     httpStatus: 409,
-    message_sv: 'Valutaomvärdering per det här månadsskiftet är redan bokförd.',
-    message_en: 'A currency revaluation for this month end is already booked.',
+    message_sv:
+      'Valutaomvärdering per det här månadsskiftet är redan bokförd. Ska den bokföras om, makulera omvärderingen eller dess återföring först.',
+    message_en:
+      'A currency revaluation for this month end is already booked. To book it again, storno the revaluation or its återföring first.',
+  },
+  // A draft of a month end's revaluation or its återföring handed to the
+  // generic commit: the pair is posted only together, by
+  // commit_monthly_currency_revaluation (lib/bookkeeping/currency-revaluation-monthly.ts).
+  FX_MONTHLY_REVALUATION_POSTED_IN_PAIR: {
+    httpStatus: 409,
+    message_sv:
+      'Valutaomvärderingen per månadsskifte och dess återföring bokförs bara tillsammans, av omvärderingen själv, och kan inte bokföras härifrån. Utkastet blev kvar från en omvärdering som inte blev klar: radera det och omvärdera per månadsskiftet igen under Inställningar, Bokföring.',
+    message_en:
+      'A month-end currency revaluation and its återföring are posted only together, by the month-end revaluation, and cannot be committed here. This draft was left by a revaluation that did not finish: delete it and run the month-end revaluation again under Settings, Bookkeeping.',
+    retryable: false,
+    remediation: {
+      description:
+        'Do not commit, edit or copy this draft: nothing was posted. Delete it, and its other half if one is left, then run the month-end revaluation for that month end again; it drafts both and posts them together.',
+    },
   },
   FX_MONTHLY_REVALUATION_NO_PERIOD: {
     httpStatus: 404,
